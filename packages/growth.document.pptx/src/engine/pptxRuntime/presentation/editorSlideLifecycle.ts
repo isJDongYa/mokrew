@@ -26,7 +26,7 @@ import { createPptxChart } from './chartCreation.js';
 import { arrangeTopLevelPptxShapes } from './shapeArrangement.js';
 import { validatePptxTransitionEffect } from './transitionValidation.js';
 import { SLIDE_CONTENT_TYPE, NOTES_CONTENT_TYPE, COMMENTS_CONTENT_TYPE, COMMENT_AUTHORS_CONTENT_TYPE, LEGACY_COMMENT_PRESENCE_EXTENSION_URI, CHART_CONTENT_TYPE, IMAGE_FORMATS, VIDEO_FORMATS, AUDIO_FORMATS, SLIDE_SIZE_TYPES, CATEGORY_VALUE_CHARTS, INSERTABLE_PRESET_SHAPES, INSERTABLE_CONNECTOR_PRESETS, BASIC_ENTRANCE_ANIMATIONS, ANIMATION_TRIGGER_NODE_TYPES, SAFE_PPTX_TEXT_ACTIONS, PPTX_RELATIVE_SHAPE_ACTIONS, SECTION_EXTENSION_URI, MEDIA_EXTENSION_URI, MEDIA_RELATIONSHIP_TYPE } from './editorConstants.js';
-import { slideEditContext, requiredSlide, requiredShape, drawingLockContext, setShapeLocks, directShapeIdentity, shapeLockEnabled, assertShapeUnlocked, explicitShapeTransform, assertShapeTransformUnlocked, selectedTopLevelShapes, assertShapeArrangementUnlocked, projectedArrangementBounds, allShapeNodes, shapeIdentity, placeholderType, ensureTextBody, createTextBody, replaceTextBodyParagraphs, paragraphElement, textCharacterPropertiesElement, tabStopListElement, highlightElement, runHyperlinkElement, textSpacingElement, bulletElement, textElement, ensureTransform, transformElement, ensureShapeProperties, setSolidFill, solidFillElement, setLine, removeFillChildren, replaceOrderedChildren, replaceString, distributeText, setElementText, validateParagraphs, validateBounds, allocateSlideId, allocateShapeId, allocateRelationshipId, allocateSiblingPart, allocatePart, relationshipPart, relativeTarget, deletePart, insertionPosition, existingPosition, insertElementAt, insertBeforeNamedChildren, ensureChild, findParent, removeNode, root, elementChildren, elementChildrenInNamespace, firstChildInNamespace, firstChild, allDescendants, descendants, firstDescendant, attribute, elementText, paragraphAlignment, validateColor, validatedId, nonemptyString, string, safeInteger, positiveSafeInteger, nonnegativeInteger, finite, textCoordinate32, positiveFinite, nonnegativeFinite, percentageNumber, requiredBoolean, xmlToken } from './editorXmlSupport.js';
+import { slideEditContext, requiredSlide, requiredShape, drawingLockContext, setShapeLocks, directShapeIdentity, shapeLockEnabled, assertShapeUnlocked, explicitShapeTransform, assertShapeTransformUnlocked, selectedTopLevelShapes, assertShapeArrangementUnlocked, projectedArrangementBounds, allShapeNodes, shapeIdentity, placeholderType, ensureTextBody, createTextBody, replaceTextBodyParagraphs, paragraphElement, textCharacterPropertiesElement, tabStopListElement, highlightElement, runHyperlinkElement, textSpacingElement, bulletElement, textElement, ensureTransform, transformElement, ensureShapeProperties, setSolidFill, solidFillElement, setLine, removeFillChildren, replaceOrderedChildren, replaceString, distributeText, setElementText, validateParagraphs, validateBounds, allocateSlideId, allocateShapeId, allocateRelationshipId, allocateSiblingPart, allocatePart, relationshipPart, relativeTarget, deletePart, insertionPosition, existingPosition, insertElementAt, insertBeforeNamedChildren, ensureChild, findParent, removeNode, root, elementChildren, elementChildrenInNamespace, firstChildInNamespace, firstChild, descendants, firstDescendant, attribute, elementText, paragraphAlignment, validateColor, validatedId, nonemptyString, string, safeInteger, positiveSafeInteger, nonnegativeInteger, finite, textCoordinate32, positiveFinite, nonnegativeFinite, percentageNumber, requiredBoolean, xmlToken } from './editorXmlSupport.js';
 function slideDeclaration(list, relationshipNamespace, slideId, relationshipId) {
   const prefix = list.name.prefix === 'r' ? 'rel' : 'r';
   return ooxmlElement(ooxmlName(list.name.prefix, 'sldId', list.name.namespaceUri), [
@@ -88,21 +88,7 @@ function duplicateSlide(entries, command) {
     }
   }
   insertElementAt(slideList, 'sldId', position, declaration);
-  if (command.sectionId === undefined) insertSectionMembership(mainRoot, slideList, source.id, slideId);
   writeArchiveText(entries, inspection.parts.presentation, serializeOoxmlXml(main));
-}
-
-function insertSectionMembership(presentationRoot, primarySlideList, sourceSlideId, newSlideId) {
-  for (const list of allDescendants(presentationRoot).filter(({ name }) => name.localName === 'sldIdLst')) {
-    if (list === primarySlideList) continue;
-    const ids = elementChildren(list, 'sldId');
-    const source = ids.find((element) => attribute(element, 'id') === sourceSlideId);
-    if (!source) continue;
-    const clone = ooxmlElement(source.name, [{ name: ooxmlName('', 'id', ''), value: newSlideId }]);
-    const index = list.children.indexOf(source);
-    list.children.splice(index + 1, 0, clone);
-    return;
-  }
 }
 
 function cloneOwnedSlideParts(entries, inspection, source, newSlidePart, newSlideId, creationId) {
@@ -424,4 +410,4 @@ function setSlideLayout(entries, command) {
   }] });
 }
 
-export { duplicateSlide, insertSectionMembership, cloneOwnedSlideParts, moveSlide, deleteSlide, isExclusivelyReferencedBy, ownedShapeRelationship, relationshipReferences, relationshipAttributeValue, removeDescendantsWhere, imageBytes, videoBytes, audioBytes, startsWithBytes, containsByteSequence, addSlide, setSlideHidden, setSlideLayout };
+export { duplicateSlide, cloneOwnedSlideParts, moveSlide, deleteSlide, isExclusivelyReferencedBy, ownedShapeRelationship, relationshipReferences, relationshipAttributeValue, removeDescendantsWhere, imageBytes, videoBytes, audioBytes, startsWithBytes, containsByteSequence, addSlide, setSlideHidden, setSlideLayout };

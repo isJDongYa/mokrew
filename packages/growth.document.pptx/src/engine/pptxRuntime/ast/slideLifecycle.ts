@@ -116,6 +116,17 @@ function nextSlidePart(ast, source = undefined) {
   }
 }
 
+function insertSlide(presentation, slide, position, sectionId) {
+  const slides = [...presentation.slides];
+  const neighbor = slides[position - 1] ?? slides[position];
+  const destination = destinationSection(presentation.sections, sectionId, neighbor?.id);
+  slides.splice(position, 0, slide);
+  const sections = destination
+    ? assignSlidesToSection(presentation.sections, slides, new Set([slide.id]), destination)
+    : presentation.sections;
+  return { slides: Object.freeze(slides), sections, sectionNodes: sections === presentation.sections ? [] : [sectionRosterNode] };
+}
+
 export function addPptxAstSlide(ast, command) {
   const slides = ast.presentation.slides;
   const position = command.position ?? slides.length;
@@ -175,12 +186,7 @@ export function addPptxAstSlide(ast, command) {
       extensionSlots: [],
     }),
   });
-  const nextSlides = [...slides];
-  nextSlides.splice(position, 0, slide);
-  const section = destinationSection(ast.presentation.sections, command.sectionId, active?.id);
-  const sections = section ? assignSlidesToSection(ast.presentation.sections, nextSlides, new Set([slideId]), section)
-    : ast.presentation.sections;
-  const sectionNodes = section ? [sectionRosterNode] : [];
+  const { slides: nextSlides, sections, sectionNodes } = insertSlide(ast.presentation, slide, position, command.sectionId);
   const nodeId = `pptx:slide:${slideId}`;
   const rootMeta = dirtyNodeMeta(ast.meta);
   return Object.freeze({
@@ -190,7 +196,7 @@ export function addPptxAstSlide(ast, command) {
       presentation: Object.freeze({
         ...ast.presentation,
         meta: rootMeta,
-        slides: Object.freeze(nextSlides),
+        slides: nextSlides,
         slideCount: nextSlides.length,
         sections,
       }),
@@ -315,13 +321,7 @@ export function duplicatePptxAstSlide(ast, command, copyTextBodies) {
       extensionSlots: [],
     }),
   });
-  const slides = [...ast.presentation.slides];
-  slides.splice(position, 0, copy);
-  const explicitDestination = command.sectionId !== undefined;
-  const targetSection = explicitDestination ? destinationSection(ast.presentation.sections, command.sectionId) : undefined;
-  const sections = targetSection ? assignSlidesToSection(ast.presentation.sections, slides, new Set([slideId]), targetSection)
-    : explicitDestination ? ast.presentation.sections : duplicateSectionMembership(ast.presentation.sections, source.id, slideId);
-  const sectionNodes = explicitDestination && sections !== ast.presentation.sections ? [sectionRosterNode] : [];
+  const { slides, sections, sectionNodes } = insertSlide(ast.presentation, copy, position, command.sectionId);
   const nodeId = `pptx:slide:${slideId}`;
   const rootMeta = dirtyNodeMeta(ast.meta);
   const snapshot = captureCopiedSlideChanges(ast, source, copy, chartParts, diagramParts);
@@ -360,7 +360,7 @@ export function duplicatePptxAstSlide(ast, command, copyTextBodies) {
         ...ast.presentation,
         meta: rootMeta,
         package: copyCustomXmlOwner(ast.presentation.package,source.partPath,partPath,source.notes?.partPath),
-        slides: Object.freeze(slides),
+        slides,
         slideCount: slides.length,
         sections,
       }),
@@ -376,7 +376,6 @@ export function duplicatePptxAstSlide(ast, command, copyTextBodies) {
           slideId: source.id,
           position,
           name,
-          ...(explicitDestination ? { sectionId: command.sectionId } : {}),
           ...(snapshot ? { snapshot } : {}),
         }),
       ]),
@@ -573,19 +572,6 @@ function decorateElements(elements, slideId) {
 
 function filterSlideEdits(edits, slideId) {
   return Object.freeze(edits.filter((edit) => edit.slideId !== slideId));
-}
-
-function duplicateSectionMembership(sections, sourceSlideId, newSlideId) {
-  let inserted = false;
-  return Object.freeze(sections.map((section) => {
-    if (inserted) return section;
-    const index = section.slideIds.indexOf(sourceSlideId);
-    if (index < 0) return section;
-    inserted = true;
-    const slideIds = [...section.slideIds];
-    slideIds.splice(index + 1, 0, newSlideId);
-    return Object.freeze({ ...section, slideIds: Object.freeze(slideIds) });
-  }));
 }
 
 function deepFreeze(value) {

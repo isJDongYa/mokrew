@@ -94,6 +94,7 @@ test('HX-11 MX-025 section members remain ordered by persistent slide ID after m
       { kind: 'presentation.moveSlide', slideId: '257', position: 3, sectionId: second.id },
       { kind: 'presentation.deleteSlide', slideId: '259' },
       { kind: 'presentation.duplicateSlide', slideId: '260', name: 'Section witness' },
+      { kind: 'presentation.duplicateSlide', slideId: '256' },
     ]) {
       const before = validate(doc);
       assert.ok(doc.apply(action).changed);
@@ -107,11 +108,52 @@ test('HX-11 MX-025 section members remain ordered by persistent slide ID after m
     }
     const expected = validate(doc);
     assert.equal(expected.includes('259'), false);
-    assert.equal(expected.length, 5);
+    assert.equal(expected.length, 6);
     await roundTrip(doc, 'section-members', cold => {
       assert.deepEqual(validate(cold), expected);
       assert.deepEqual(deck(cold).sections, deck(doc).sections);
     });
+  } finally { doc.close() }
+});
+
+test('MX-025 copying without a section preserves unrelated slide lists and honors the insertion boundary', async () => {
+  const path = 'ppt/presentation.xml';
+  const name = 'pptx-14-sections-outline-and-notes.pptx';
+  const entries = readOoxmlArchive(sample(name));
+  const foreign = '<x:sldIdLst xmlns:x="urn:test:other"><x:sldId id="256"/></x:sldIdLst>';
+  writeArchiveText(entries, path, readArchiveText(entries, path).replace('<p:extLst>', '<p:extLst><p:ext uri="other">' + foreign + '</p:ext>'));
+  const doc = createPptxDocumentSession(name, writeOoxmlArchive(entries));
+  const deck = () => doc.ast().presentation;
+  const check = (session, order, split) => {
+    const model = session.ast().presentation;
+    assert.deepEqual(model.slides.map(s => s.id), order);
+    assert.deepEqual(model.sections.map(s => s.slideIds), [order.slice(0, split), order.slice(split)]);
+    const xml = parseOoxmlXml(session.readPart(path).toString(), path);
+    assert.deepEqual(findOoxmlElements(xml, 'urn:test:other', 'sldId').map(el => attr(el, 'id')), ['256']);
+    assert.deepEqual(findOoxmlElements(xml, ns.powerpoint2010, 'sldId').map(el => attr(el, 'id')), order);
+  };
+  try {
+    const order = deck().slides.map(s => s.id);
+    let split = 3;
+    const copy = (source, options, first) => {
+      const before = [...order], prior = split;
+      check(doc, before, prior);
+      assert.ok(doc.apply({ kind: 'presentation.duplicateSlide', slideId: source, ...options }).changed);
+      const added = deck().slides.filter(s => !order.includes(s.id));
+      assert.equal(added.length, 1);
+      order.splice(options.position ?? order.length, 0, added[0].id);
+      if (first) split++;
+      check(doc, order, split);
+      assert.ok(doc.undo());
+      check(doc, before, prior);
+      assert.ok(doc.redo());
+      check(doc, order, split);
+    };
+    copy('256', {}, false);
+    copy('260', { position: 0 }, true);
+    copy('259', { position: split }, true);
+    copy('256', { position: split, sectionId: deck().sections[1].id }, false);
+    await roundTrip(doc, 'section-boundaries', cold => check(cold, order, split));
   } finally { doc.close() }
 });
 
