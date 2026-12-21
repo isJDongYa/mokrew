@@ -272,17 +272,14 @@ export function applyXlsxTextToColumnsEdit(entries, edit) {
     checkDelimitedTarget(plan,edit,'split');
     const {sheet,dateRanges,textRanges}=plan;
     const writes=plan.rows.flatMap(row=>row.fields);
-    applyXlsxNativeReportCellWrites(entries,{sheetId:sheet.id,writes});
+    const strings=applyXlsxNativeReportCellWrites(entries,{sheetId:sheet.id,writes});
     const changed=new Set([sheet.partPath]);
+    if(strings)changed.add(strings);
     for(const [ranges,numberFormat] of [[dateRanges,'yyyy-mm-dd'],[textRanges,'@']]){
         if(!ranges.length)continue;
         const [range,...additionalRanges]=ranges;
         for(const part of applyXlsxRangeStyleEdit(entries,{sheetId:sheet.id,range,additionalRanges,style:{numberFormat}}))
             changed.add(part);
-    }
-    if(sheet.cells.some(cell=>cell.content?.kind==='sharedString')){
-        synchronizeSharedStringCounts(entries);
-        changed.add(inspectXlsxPackage(entries).parts.sharedStrings);
     }
     return Object.freeze([...changed].sort());
 }

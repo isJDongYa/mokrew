@@ -229,6 +229,14 @@ function createSharedStringPart(entries, inspection) {
     }, xlsxPartDrafts(entries));
     return partPath;
 }
+// Source edits may drop references without changing the stored string table.
+// Leave optional counts absent on files that do not declare them.
+export function syncDeclaredSharedStringCount(entries) {
+    const strings = parseXlsxSharedStringTable(entries);
+    if (strings?.declaredCount === undefined || strings.declaredCount === strings.referenceCount) return;
+    synchronizeSharedStringCounts(entries, strings.items);
+    return strings.partPath;
+}
 export function synchronizeSharedStringCounts(entries, items) {
     const inspection = inspectXlsxPackage(entries);
     const partPath = inspection.parts.sharedStrings;

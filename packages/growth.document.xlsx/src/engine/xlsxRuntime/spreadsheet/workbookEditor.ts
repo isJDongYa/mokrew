@@ -3,7 +3,7 @@
 import { availableWorksheetName } from '@mokrew/xlsx-shared/worksheet-name';
 import { renamePivotSheetLinks } from './chartSheetLinks.js';
 import { shiftVolatileDependencies } from './volatileDependencies.js';
-import { parseXlsxSharedStringTable,synchronizeSharedStringCounts } from './sharedStrings.js';
+import { syncDeclaredSharedStringCount } from './sharedStrings.js';
 import { copyXlsxPackagePart, diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
 import * as path from 'node:path';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
@@ -283,11 +283,7 @@ function deleteSheet(entries, context, edit) {
     syncSheetStrings(entries, context, sheet);
 }
 function syncSheetStrings(entries, context, sheet) {
-    if (sheet.kind === 'worksheet' && context.inspection.parts.sharedStrings) {
-        const strings=parseXlsxSharedStringTable(entries);
-        if (strings?.declaredCount!==undefined && strings.declaredCount!==strings.referenceCount)
-            synchronizeSharedStringCounts(entries,strings.items);
-    }
+    if (sheet.kind === 'worksheet' && context.inspection.parts.sharedStrings) syncDeclaredSharedStringCount(entries);
 }
 function workbookEditContext(entries) {
     const inspection = inspectXlsxPackage(entries);

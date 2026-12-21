@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { unzipSync } from 'fflate';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { sharedPivotFixture, sharedPivotFixtureParts } from '../xlsx-pivot-revision-cases.mjs';
 
 const fixtures = checkFiles.fixtures;
@@ -201,4 +201,60 @@ test('XLSX-L-115/116 item spacing and print breaks survive native reopening with
     const saved=createXlsxDocumentSession(workbook,doc.serialize());
     try {await verify(saved)} finally {saved.close()}
   } finally{doc.close()}
+});
+
+test('Refreshing two reports sharing a cache accounts for replaced shared labels and preserves other references',()=>{
+  // Model imports which store the two report captions and one unrelated cell in one si.
+  const seed=createXlsxDocumentSession(workbook,source);
+  let parts;
+  try {
+    seed.apply({kind:'sheet.setSharedString',sheetId:sourceId,cell:'H9',item:{kind:'plain',text:'Sum of Amount'}});
+    parts=unzipSync(seed.serialize());
+    for (const id of [portId,shiftId]) {
+      const part=seed.ast().worksheets.get(id).partPath;
+      const label='<c r="B3" t="inlineStr"><is><t>Sum of Amount</t></is></c>';
+      const xml=strFromU8(parts[part]);
+      assert.ok(xml.includes(label));
+      parts[part]=strToU8(xml.replace(label,'<c r="B3" t="s"><v>0</v></c>'));
+    }
+  } finally {seed.close()}
+  const strings='xl/sharedStrings.xml';
+  const original=strFromU8(parts[strings]);
+  assert.match(original,/ count="1"/u);
+  function check(book,count) {
+    const ast=book.ast();
+    assert.deepEqual(ast.parseDiagnostics,[]);
+    assert.deepEqual(ast.sharedStrings.map(i=>i.referenceCount),[count]);
+    const cell=ast.worksheets.get(sourceId).cells.find(c=>c.reference==='H9');
+    assert.equal(cell.content.kind,'sharedString');
+    assert.equal(cell.content.index,0);
+  }
+  for(const declared of [true,false]){
+    parts[strings]=strToU8(original.replace(' count="1"',declared?' count="3"':'').replace(/ uniqueCount="1"/u,declared?' uniqueCount="1"':''));
+    const book=createXlsxDocumentSession(workbook,zipSync(parts),{preview:true});
+    try {
+      check(book,3);
+      const command=refresh(book.readWorkbookView(working));
+      book.apply(setValue);
+      const changed=book.apply(command);
+      assert.equal(changed.changedParts.includes(strings),declared);
+      check(book,1);
+      assert.ok(book.undo());check(book,3);
+      assert.ok(book.redo());check(book,1);
+      assert.equal(cells(book.readWorkbookView(grid(portId))).B6,'270');
+      assert.equal(cells(book.readWorkbookView(grid(shiftId))).B6,'270');
+      for(const mode of ['incremental','full']){
+        const {bytes}=book.compile({mode});
+        assert.equal(strFromU8(unzipSync(bytes)[strings]),declared?original:strFromU8(parts[strings]));
+        const again=createXlsxDocumentSession(workbook,bytes);
+        try {
+          check(again,1);
+          again.apply({...setValue,value:80});
+          const update=again.apply(command);
+          assert.ok(!update.changedParts.includes(strings));
+          check(again,1);
+        } finally {again.close()}
+      }
+    } finally {book.close()}
+  }
 });

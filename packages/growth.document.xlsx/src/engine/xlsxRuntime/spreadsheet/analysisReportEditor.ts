@@ -1,10 +1,11 @@
 // @ts-nocheck
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
-import { firstOoxmlElement,ooxmlName,setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { firstOoxmlElement,getOoxmlAttribute,ooxmlName,setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellReference } from './cellReference.js';
 import { validateXlsxTypedCellContent, writeXlsxTypedCellContent } from './cellContent.js';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
+import { syncDeclaredSharedStringCount } from './sharedStrings.js';
 import { writeConsolidation } from './consolidation.js';
 import { selectedSheetData, ensureXlsxCell, ensureXlsxRow, resolveXlsxRows, updateXlsxWorksheetDimension,
   xlsxCellHasNoSemanticContent, xlsxRowHasNoSemanticContent } from './worksheetGridXml.js';
@@ -19,6 +20,7 @@ export function applyXlsxNativeReportCellWrites(entries,edit) {
   const sheetData=selectedSheetData(root, ns);
   const rows=new Map(resolveXlsxRows(sheetData,ns).map(({element,index})=>[index,element]));
   const touched=new Set();
+  let replacedShared=false;
   for(const {cell:address,content,formula,styleIndex} of edit.writes) {
     // Report plans write scalar formulas and literal inline strings; grouped formulas and metadata use their existing path.
     validateXlsxTypedCellContent(content,formula,0,workbook.properties.dateSystem,address);
@@ -27,6 +29,7 @@ export function applyXlsxNativeReportCellWrites(entries,edit) {
     rows.set(reference.row,row);
     touched.add(row);
     const cell=ensureXlsxCell(row,ns,reference);
+    replacedShared ||= getOoxmlAttribute(cell,undefined,'t')==='s';
     writeXlsxTypedCellContent(cell,ns,content,formula,workbook.properties.dateSystem,address);
     if (styleIndex!==undefined) setOoxmlAttribute(cell,ooxmlName('','s',''),String(styleIndex));
     if(xlsxCellHasNoSemanticContent(cell)) row.children.splice(row.children.indexOf(cell),1);
@@ -35,4 +38,6 @@ export function applyXlsxNativeReportCellWrites(entries,edit) {
   if (edit.writes.length) updateXlsxWorksheetDimension(root,sheetData,ns);
   if (edit.dataConsolidate) writeConsolidation(root,edit.dataConsolidate);
   writeXlsxPartTree(entries, sheet.partPath, document);
+  // Staged grid writes already carry the final AST reference counts.
+  if (replacedShared && edit.kind!=='sheet.writeAnalysisCells') return syncDeclaredSharedStringCount(entries);
 }
