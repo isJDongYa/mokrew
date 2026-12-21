@@ -133,6 +133,23 @@ export async function checkInsertControls(ctx) {
     await move('mouseMoved',x,y,0);await move('mousePressed',x,y,1);await move('mouseReleased',x,y,0);
     await frame();await at(9);
     assert.equal(await evaluate('document.activeElement==='+ui(input)),true);
+    if(i===8){
+      // A rejected number must not become the origin of the next arrow step.
+      const before=await t.status();
+      await t.type('19');await t.enter();
+      await until(()=>evaluate('document.body.innerText.includes("控件的数值或范围无效")'),'spinner rejects the out-of-range value');
+      await at(9);
+      await t.key('Tab','Tab',9);await frame();await at(9);
+      assert.notEqual(await evaluate('document.activeElement==='+ui(input)),true);
+      const rejected=await t.status();
+      for(const key of ['revision','cursor','dirty'])assert.equal(rejected[key],before[key]);
+      await shot('xlsx-control-spin-rejected');
+      await click(input);await t.key('ArrowDown','ArrowDown',40);await t.enter();
+      await roundtrip(9,7,async()=>Number((await controls())[i].control.value));
+      await at(7);
+      await t.history('撤销');await until(async()=>Number((await controls())[i].control.value)===9,'restore before arrow-up');
+      await t.painted();await at(9);await click(input);
+    }
     if(i===7)await t.key('ArrowRight','ArrowRight',39);else await t.key('ArrowUp','ArrowUp',38);
     await roundtrip(9,11,async()=>Number((await controls())[i].control.value));
     await at(11);increments.push({name:choices[i],before:9,step:2,after:11});

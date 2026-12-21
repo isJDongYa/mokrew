@@ -85,6 +85,8 @@ function mountFormNumber(input:HTMLInputElement,control:Fields,put:(value:number
   input.max=String(max);
   input.step='1';
   input.value=String(control.value);
+  const committed=input.value;
+  let previous=input.valueAsNumber;
   if(input.type==='range'){
     // An explicit axis survives a resize. Some imported controls omit
     // the axis, in which case use the actual worksheet drawing bounds.
@@ -106,7 +108,6 @@ function mountFormNumber(input:HTMLInputElement,control:Fields,put:(value:number
       if(value!==input.valueAsNumber)put(value);
     };
   }else{
-    let previous=input.valueAsNumber;
     input.oninput=event=>{
       // The native spin buttons and arrow keys emit an Event. Typed edits
       // emit an InputEvent and must keep the entered value.
@@ -118,7 +119,12 @@ function mountFormNumber(input:HTMLInputElement,control:Fields,put:(value:number
     };
   }
   input.onchange=()=>{
-    if(input.valueAsNumber!==control.value)put(input.valueAsNumber);
+    // Keep the committed value and step origin until the next AST revision.
+    // A rejected edit (including a blocked return cell) has no repaint.
+    const value=input.valueAsNumber;
+    input.value=committed;
+    previous=input.valueAsNumber;
+    if(value!==control.value)put(value);
   };
 }
 
@@ -4451,7 +4457,11 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
             if(Number.isInteger(top)&&top>=0&&top<choices.options.length)choices.dataset.firstItem=String(top);
           }
           choices.disabled=blocked;choices.ariaLabel=title;
-          choices.onchange=()=>put(choices.selectedIndex+1);
+          choices.onchange=()=>{
+            const value=choices.selectedIndex+1;
+            choices.selectedIndex=Number(control.value)-1;
+            put(value);
+          };
           holder.append(choices);
         }else if(kind==='radio'||kind==='spin'||kind==='scroll'){
           const input=element('input');input.disabled=blocked;input.ariaLabel=title;
