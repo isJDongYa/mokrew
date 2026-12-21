@@ -25,7 +25,7 @@ export function assertNativeCheckboxPackage(original,save) {
   assert.match(vml,/<v:shape\b[^>]*id="_x0000_s1026"[^>]*>[\s\S]*?Approve intake survey[\s\S]*?<x:ClientData ObjectType="Checkbox">/u);
   assert.match(vml,/<x:Checked>1<\/x:Checked>/u);
   assert.match(vml,/<x:FmlaLink>'Survey return'!\$B\$4<\/x:FmlaLink>/u);
-  assert.match(strFromU8(after[properties]),/<formControlPr\b[^>]*objectType="CheckBox"[^>]*checked="Checked"[^>]*fmlaLink="'Survey return'!\$B\$4"/u);
+  assert.match(strFromU8(after[properties]),/<formControlPr\b(?=[^>]*\sobjectType="CheckBox")(?=[^>]*\schecked="Checked")(?=[^>]*\sfmlaLink="'Survey return'!\$B\$4")/u);
   const drawing=strFromU8(after[drawingPart]);
   assert.match(drawing,/<xdr:cNvPr id="1026" name="Approve intake survey"/u);
   assert.match(drawing,/<a14:compatExt spid="_x0000_s1026"/u);

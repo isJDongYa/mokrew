@@ -109,7 +109,6 @@ const props=(pkg,fields,inside='')=>{pkg[property]=xml(`<formControlPr xmlns="${
 const list='<itemLst><item val="First"/><item val="Second"/><item val="Third"/></itemLst>';
 const good=(t,pkg)=>{const b=workbook(t,zipSync(pkg));assert.equal(model(b).opaqueSource,undefined,JSON.stringify(b.ast().parseDiagnostics));return b};
 
-
 for(const [kind,fields,expected,items=''] of [
   ['checkbox','objectType="CheckBox" checked="Mixed" fmlaLink="$J$11"',{checked:false,mixed:true,linkedCell:'$J$11'}],
   ['radio','objectType="Radio" checked="Checked" firstButton="true"',{checked:true,firstButton:true}],
@@ -222,7 +221,6 @@ for(const overlap of [false,true])test(overlap
   },[[property,pkg[property]],[other,pkg[other]]]);
 });
 
-
 for(const [name,kind,fields,children=''] of [
   ['invalid state','checkbox','objectType="CheckBox" checked="Maybe"'],
   ['broken cell link','checkbox','objectType="CheckBox" fmlaLink="SUM(A1)"'],
@@ -285,4 +283,42 @@ for(const [name,mutator] of [
   assert.ok(diagnostics.some(d=>d.partPath===page&&/control relationship|ctrlProp/u.test(d.message)),JSON.stringify(diagnostics));
   assert.equal(sha(b.serialize()),sha(bytes));
   report.variants.push({invalid:name,reason:diagnostics[0].message});
+});
+
+for(const kind of ['checkbox','radio']) test('Native '+kind+' writes worksheet endpoints and clears the default state on deselection',t=>{
+  const b=workbook(t,source);
+  apply(b,'addFormControl',{controlType:kind,name:'Coverage',cell:'B5'});
+  const {id:controlId,propertyPartPath}=control(b);
+  const drawingId=model(b).drawings.find(d=>d.control?.id===controlId).id;
+  const check=(doc,checked)=>{
+    const item=control(doc);
+    assert.equal(item.checked,checked);
+    assert.equal(item.mixed,false);
+    const parts=unzipSync(doc.serialize());
+    const sheetXml=text(parts[page]);
+    const prefix=sheetXml.match(/<((?:\w+:)?)worksheet\b/u)[1];
+    const from=sheetXml.indexOf('<'+prefix+'controlPr');
+    const end=sheetXml.indexOf('</'+prefix+'controlPr>',from);
+    assert.ok(from>=0 && end>from);
+    const host=sheetXml.slice(from,end);
+    for(const tag of ['from','to'])assert.ok(host.includes('<'+prefix+tag+'>'),host);
+    assert.equal([...host.matchAll(/<xdr:(?:col|colOff|row|rowOff)>/gu)].length,8);
+    assert.equal(text(parts[propertyPartPath]).match(/\bchecked="([^"]+)"/u)?.[1],checked?'Checked':undefined);
+  };
+  check(b,false);
+  const set=checked=>apply(b,'setFormControlValue',{controlId,checked});
+  set(true);
+  check(b,true);
+  const from={column:4,row:7,columnOffset:9,rowOffset:4};
+  const to={column:6,row:8,columnOffset:40,rowOffset:8};
+  apply(b,'setDrawingAnchor',{drawingId,anchor:{kind:'twoCell',from,to}});
+  set(false);
+  round(b,doc=>{
+    check(doc,false);
+    const anchor=control(doc).anchor;
+    for(const [stored,point] of [[anchor.from,from],[anchor.to,to]]){
+      assert.deepEqual(stored,{column:point.column-1,row:point.row-1,
+        columnOffset:point.columnOffset*9525,rowOffset:point.rowOffset*9525});
+    }
+  });
 });

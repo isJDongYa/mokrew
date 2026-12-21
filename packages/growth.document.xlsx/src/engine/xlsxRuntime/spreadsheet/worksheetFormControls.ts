@@ -153,8 +153,10 @@ export function moveXlsxBoundObject(entries, sheetId, target, model, anchor, mak
         const source=firstOoxmlElement(presentation,ctx.ns,'anchor');
         const xdr=ctx.ns===OOXML_NAMESPACE.strictSpreadsheetml?OOXML_NAMESPACE.strictSpreadsheetDrawing:OOXML_NAMESPACE.spreadsheetDrawing;
         for (const [name,position] of [['from',from],['to',to]]) {
-            const original=firstOoxmlElement(source,xdr,name);
-            const updated=makeMarker(original.name.prefix,xdr,name,position);
+            const original=firstOoxmlElement(source,xdr,name) ?? (!attachment && firstOoxmlElement(source,ctx.ns,name));
+            const column=original && firstOoxmlElement(original,xdr,'col');
+            if (!column) throw Error('控件或附件的定位标记不完整，未移动。');
+            const updated=makeMarker(column.name.prefix,xdr,name,position);
             for (const field of updated.children) {
                 const cell=firstOoxmlElement(original,xdr,field.name.localName);
                 cell.children=field.children;
@@ -257,19 +259,20 @@ export function insertXlsxCheckbox(entries,edit, addDrawing) {
     writeXlsxPartTree(entries, legacy.part, legacy.doc);
 
     const ctrlPart=allocateXlsxPartPath(entries,posix.join(posix.dirname(ctx.pack.parts.workbook),'ctrlProps'),'ctrlProp');
-    const config=numericControl(type)?'min="0" max="100" inc="1" val="0"':choices(type)?'sel="1"':
-        ['checkbox','radio'].includes(type)?'checked="Unchecked"':'';
+    const config=numericControl(type)?'min="0" max="100" inc="1" val="0"':choices(type)?'sel="1"':'';
     const list=choices(type)?'<itemLst><item val="1"/><item val="2"/></itemLst>':'';
     writeXlsxTemplatePart(entries,ctrlPart,`<formControlPr xmlns="${controlsNamespace}" objectType="${formTypes[type]}" ${config} noThreeD="1">${list}</formControlPr>`);
     updateOoxmlContentTypes(entries,{overrides:{[ctrlPart]:controlsContentType}}, xlsxPartDrafts(entries));
     const rel=allocateXlsxRelationshipId(outgoing(readXlsxPackageGraph(entries),ctx.sheetPart).map(item=>item.id),'rIdFormControl');
     updateOoxmlRelationships(entries,ctx.sheetPart,{upsert:[{id:rel,type:ctx.owner+'/ctrlProp',target:posix.relative(posix.dirname(ctx.sheetPart),ctrlPart),targetMode:'Internal'}]}, xlsxPartDrafts(entries));
     const xdr=OOXML_NAMESPACE.spreadsheetDrawing, prefix=scopedPrefix(ctx.root,xdr,'xdr');
-    const marker=(local,point)=>element(prefix,xdr,local,{},[
+    // The worksheet owns the control's endpoints. Their coordinate fields
+    // belong to SpreadsheetDrawing, as do the separate shape's two markers.
+    const sp=ctx.root.name.prefix;
+    const marker=(local,point)=>element(sp,ctx.ns,local,{},[
         element(prefix,xdr,'col',{},text(point.column-1)),element(prefix,xdr,'colOff',{},text((point.columnOffset??0)*9525)),
         element(prefix,xdr,'row',{},text(point.row-1)),element(prefix,xdr,'rowOff',{},text((point.rowOffset??0)*9525)),
     ]);
-    const sp=ctx.root.name.prefix;
     const control=element(sp,ctx.ns,'control',{shapeId,name},[
         element(sp,ctx.ns,'controlPr',{defaultSize:'0',autoFill:'0',autoLine:'0',autoPict:'0'},[
             element(sp,ctx.ns,'anchor',{moveWithCells:'1'},[marker('from',origin),marker('to',end)]),
@@ -485,7 +488,7 @@ export function editXlsxCheckbox(entries,edit,fromWorksheet=false) {
     }
     if(flag && checked!==undefined) {
         if (typeof checked!=='boolean') throw Error('请指定有效的勾选状态。');
-        setOoxmlAttribute(props,ooxmlName('','checked',''),checked?'Checked':'Unchecked');
+        setOoxmlAttribute(props,ooxmlName('','checked',''),checked?'Checked':undefined);
         updates.Checked=checked ? 1 : 0;
     }
     if(numeric || list) {
