@@ -43,6 +43,7 @@ import { parsePptxMediaPicture } from '../parser/media.js';
 import { pptxTextCascade, pptxThemeFontKeys as THEME_FONT_KEYS } from '../ast/textCascade.js';
 import { parsePptxDrawingAction } from '../parser/drawingAction.js';
 import { pptxOfficeMathRoot, projectPptxOfficeMath } from '../parser/mathMarkup.js';
+import { pptxRelationshipRules } from './relationshipRules.js';
 import { PPTX_PHOTO_EXTENSION_URI, PPTX_SVG_EXTENSION_URI, PPTX_SVG_MIME, isPptxSvg, pptxNaturalPictureSize, pptxPhysicalPictureSize } from './pictureResources.js';
 import { readPptxPictureEffectMarkup, projectPptxPictureEffectMarkup } from '../ast/pictureEffectMarkup.js';
 
@@ -688,32 +689,61 @@ function pictureSettings(blip, properties, context) {
     useLocalDpi: local && optionalBoolean(attribute(local, 'val') ?? 'true') });
 }
 
+// Photo-layer corrections are already baked into the display rendition.
+// Keep their source positions separate from the live effects on a:blip.
+function photoCorrections(layer) {
+  const effects = [];
+  const ns = OOXML_NAMESPACE.drawing2010;
+  for (const [index, step] of elementChildren(layer, 'imgEffect').filter(node => node.name.namespaceUri === ns).entries()) {
+    const [op, extra] = elementChildren(step);
+    if (extra || op?.name.namespaceUri !== ns || op.name.localName !== 'brightnessContrast') continue;
+    const percent = key => {
+      const value = op.attributes.find(attr => !attr.name.namespaceUri && attr.name.localName === key)?.value;
+      if (value === undefined) return 0;
+      if (/^[+-]?\d+$/u.test(value) && Math.abs(Number(value)) <= 100000) return Number(value) / 1000;
+    };
+    const brightness = percent('bright'), contrast = percent('contrast');
+    if (brightness !== undefined && contrast !== undefined) {
+      effects.push(Object.freeze({ index, kind: 'brightnessContrast', brightness, contrast }));
+    }
+  }
+  return effects.length ? Object.freeze(effects) : undefined;
+}
+
 function pictureSources(blip, context) {
-  const read = (relationshipId, expectedMime) => {
+  const read = (relationshipId, expectedMime, layer) => {
     if (!relationshipId) return undefined;
     const relationship = context.relationshipMap.get(relationshipId);
-    if (!relationship || !relationship.type.endsWith('/image')) return Object.freeze({ relationshipId });
+    const rule = pptxRelationshipRules.get(relationship?.type);
+    const photo = layer && rule?.role === 'hdphoto' && relationship.targetMode === 'Internal';
+    if (!photo && rule?.role !== 'image') return Object.freeze({ relationshipId });
     const part = relationship.targetMode === 'Internal' ? relationship.resolvedTarget : undefined;
     const bytes = part && context.entries.get(part);
     const mimeType = bytes ? ooxmlContentTypeForPart(context.packageModel.contentTypes, part) ?? mimeTypeForPath(part) : undefined;
-    const usable = bytes && (!expectedMime || mimeType === expectedMime && isPptxSvg(bytes));
+    const usable = bytes && (photo ? mimeType === rule.media
+      : !expectedMime || mimeType === expectedMime && isPptxSvg(bytes));
     const resourceId = usable ? context.addResource(part, mimeType) : undefined;
     return Object.freeze(compact({ relationshipId, target: relationship.target, targetMode: relationship.targetMode,
-      ...(part && !bytes ? { missingPart: part } : {}), resourceId, mimeType, byteLength: bytes?.byteLength }));
+      ...(part && !bytes ? { missingPart: part } : {}), resourceId, mimeType, byteLength: bytes?.byteLength,
+      corrections: layer && usable ? photoCorrections(layer) : undefined }));
   };
   const extension = (uri, namespace, name) => {
-    const container = elementChildren(firstChild(blip, 'extLst'), 'ext').find(node =>
-      attribute(node, 'uri')?.replace(/[{}]/gu, '').toUpperCase() === uri.replace(/[{}]/gu, ''));
+    const list = elementChildren(blip, 'extLst').find(node => node.name.namespaceUri === blip.name.namespaceUri);
+    const container = elementChildren(list, 'ext').find(node =>
+      node.name.namespaceUri === blip.name.namespaceUri && attribute(node, 'uri')?.replace(/[{}]/gu, '').toUpperCase() === uri.replace(/[{}]/gu, ''));
     return elementChildren(container, name).find(node => node.name.namespaceUri === namespace);
   };
   const svg = extension(PPTX_SVG_EXTENSION_URI, OOXML_NAMESPACE.drawingSvg, 'svgBlip');
   const photo = extension(PPTX_PHOTO_EXTENSION_URI, OOXML_NAMESPACE.drawing2010, 'imgProps');
-  const layer = elementChildren(photo, 'imgLayer').find(node => node.name.namespaceUri === OOXML_NAMESPACE.drawing2010);
+  const [layer, extra] = elementChildren(photo, 'imgLayer').filter(node => node.name.namespaceUri === OOXML_NAMESPACE.drawing2010);
   const embedded = read(relationshipAttribute(blip, 'embed'));
   const link = read(relationshipAttribute(blip, 'link'));
   const vector = read(relationshipAttribute(svg, 'embed'), PPTX_SVG_MIME);
   const vectorLink = read(relationshipAttribute(svg, 'link'), PPTX_SVG_MIME);
-  const original = read(relationshipAttribute(layer, 'embed'));
+  const [source, duplicate] = layer?.attributes.filter(({ name }) => name.localName === 'embed'
+    && [OOXML_NAMESPACE.relationshipAttributes, OOXML_NAMESPACE.strictRelationshipAttributes].includes(name.namespaceUri)) ?? [];
+  // Retain the presence of an ambiguous layer so compression cannot discard it.
+  const original = extra || duplicate ? Object.freeze({ ambiguous: true }) : read(source?.value, undefined, layer);
   return Object.freeze(compact({ embedded, link, vector, vectorLink, original,
     fallbackResourceId: (vector || vectorLink) && embedded?.resourceId }));
 }

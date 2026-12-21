@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { unzipSync } from 'fflate';
+import { unzipSync, zipSync } from 'fflate';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-native-picture-effects');
@@ -162,4 +162,84 @@ test('PPTX-P176 authored HSL, signed tint and overlay preserve order and native 
     } finally { cold.close(); }
     saveWitness('pptx-93-native-picture-colour-effects-cold.pptx', bytes);
   } finally { document.close(); }
+});
+
+test('P070/P071 | HD Photo source and recorded corrections stay separate from the rendered picture', () => {
+  const source = 'ppt/media/original.wdp', xml = 'ppt/slides/slide1.xml', rels = 'ppt/slides/_rels/slide1.xml.rels';
+  const type = 'http://schemas.microsoft.com/office/2007/relationships/hdphoto', mime = 'image/vnd.ms-photo';
+  // Test OPC ownership of opaque bytes. Rendering must use the existing PNG.
+  const original = Buffer.from('opaque photo-layer payload');
+  const input = unzipSync(readFileSync(join(fixtures, primary)));
+  const add = (part, from, to) => {
+    const before = Buffer.from(input[part]).toString();
+    assert.ok(before.includes(from));
+    input[part] = Buffer.from(before.replace(from, to));
+  };
+  const ext = '<a:extLst><a:ext uri="{BEBA8EAE-BF5A-486C-A8C5-ECC9F3942E4B}">'
+    + '<a14:imgProps xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main"><a14:imgLayer r:embed="rPhoto">'
+    + '<a14:imgEffect><a14:saturation sat="75000"/></a14:imgEffect>'
+    + '<a14:imgEffect><a14:brightnessContrast bright="20000" contrast="-12500"/></a14:imgEffect>'
+    + '</a14:imgLayer></a14:imgProps></a:ext></a:extLst>';
+  add(xml, '<a:blip r:embed="Rbf4469329fd5467b" />', '<a:blip r:embed="Rbf4469329fd5467b">' + ext + '</a:blip>');
+  add(rels, '</Relationships>', '<Relationship Id="rPhoto" Type="' + type + '" Target="../media/original.wdp"/></Relationships>');
+  add('[Content_Types].xml', '</Types>', '<Default Extension="wdp" ContentType="' + mime + '"/></Types>');
+  input[source] = original;
+  const get = doc => picture(doc, '256', 'Working plate');
+  const check = doc => {
+    const item = get(doc);
+    const layer = item.pictureSources.original;
+    assert.equal(layer.resourceId, source);
+    assert.equal(layer.mimeType, mime);
+    assert.deepEqual(layer.corrections, [{ index: 1, kind: 'brightnessContrast', brightness: 20, contrast: -12.5 }]);
+    assert.equal(item.resourceId, item.pictureSources.embedded.resourceId);
+    assert.equal(item.mimeType, 'image/png');
+    assert.deepEqual(item.pictureEffects ?? [], []);
+    const selector = { scope: 'shape', slideId: '256', shapeId: item.id };
+    assert.deepEqual(doc.preview({view:'pptx-agent-ast', selector}).pptx.shape.pictureSources.original, layer);
+    assert.deepEqual(Buffer.from(doc.preview({view:'pptx-agent-resource', resource:source}).bytes), original);
+    assert.deepEqual(Buffer.from(doc.readPreviewResource(item.resourceId).bytes), Buffer.from(input[item.resourceId]));
+    const row = doc.inspectPackage({section:'relationship-rules', limit:100}).rows.find(r=>r.key==='rPhoto');
+    assert.equal(row.detail.ruleResult, 'role-matched');
+  };
+  const doc = open(primary, zipSync(input));
+  try {
+    check(doc);
+    const base = doc.ast();
+    assert.throws(()=>doc.apply({kind:'presentation.replaceImage', slideId:'256',shapeId:get(doc).id,imageResourceId:source}));
+    assert.strictEqual(doc.ast(), base);
+    doc.apply({kind:'presentation.setImageCrop', slideId:'256', shapeId:get(doc).id, crop:{left:13,top:6,right:4,bottom:0}});
+    check(doc);
+    assert.equal(doc.undo(), true);
+    assert.strictEqual(doc.ast(), base);
+    assert.equal(doc.redo(), true);
+    doc.apply({ kind:'presentation.duplicateShapes', slideId:'256', shapeIds:[get(doc).id], dx:180000, dy:100000 });
+    const bytes = doc.save(), after = unzipSync(bytes);
+    assert.deepEqual(Buffer.from(after[source]), original);
+    assert.match(Buffer.from(after[xml]).toString(), /<a14:saturation sat="75000"\s*\/>/u);
+    const cold = open(primary, bytes);
+    try {
+      check(cold);
+      assert.equal(get(cold).crop.left,13);
+      const [copy] = slide(cold, '256').elements.filter(s=>s.id!==get(cold).id && s.pictureSources?.original);
+      const layer = copy.pictureSources.original;
+      assert.notEqual(layer.resourceId, source);
+      assert.deepEqual(layer.corrections, get(cold).pictureSources.original.corrections);
+      assert.deepEqual(Buffer.from(cold.readPreviewResource(layer.resourceId).bytes), original);
+      const copies = cold.inspectPackage({section:'relationship-rules', limit:100}).rows.filter(r=>r.detail.type===type);
+      assert.equal(copies.length,2);
+      assert.ok(copies.every(r=>r.detail.ruleResult==='role-matched'));
+    } finally { cold.close(); }
+  } finally { doc.close(); }
+  for (const [part, before, bad] of [[rels,type,'urn:other/hdphoto'], ['[Content_Types].xml',mime,'image/png'],
+    [xml,'<a14:imgLayer r:embed="rPhoto"','<a14:imgLayer xmlns:q="urn:unknown/relationships" q:embed="rPhoto"'],
+    [xml,'</a14:imgProps>','<a14:imgLayer r:embed="rPhoto"/></a14:imgProps>'],
+    [rels,'Target="../media/original.wdp"','TargetMode="External" Target="https://example.invalid/original.wdp"']]) {
+    const archive = {...input, [part]:Buffer.from(Buffer.from(input[part]).toString().replace(before,bad))};
+    const other = open(primary, zipSync(archive));
+    try {
+      assert.equal(get(other).pictureSources.original?.resourceId, undefined);
+      assert.equal(get(other).mimeType, 'image/png');
+      assert.throws(()=>other.readPreviewResource(source));
+    } finally { other.close(); }
+  }
 });

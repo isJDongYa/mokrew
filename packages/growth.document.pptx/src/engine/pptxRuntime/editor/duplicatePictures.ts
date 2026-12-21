@@ -23,7 +23,7 @@ export function copyPptxDrawingPictures(ast, entries, slide, members, ids) {
   for (const link of ast.importedRelationships?.[slide.partPath] ?? []) usedIds.add(link.id);
   const namespace = pptxDrawingMarkupProfile(ast.source.conformance).relationshipAttributes;
   const byPath = new Map(), byId = new Map(), patches = new Map();
-  function copyReference(reference, copyId) {
+  function copyReference(reference, image) {
     const { relationshipId, resourceId, mimeType } = reference;
     if (!resourceId || !relationshipId || reference.targetMode !== 'Internal') return reference;
     let part = byPath.get(resourceId);
@@ -40,10 +40,11 @@ export function copyPptxDrawingPictures(ast, entries, slide, members, ids) {
     }
     let link = byId.get(relationshipId);
     if (!link) {
+      const type = image.pictureFillMarkup?.relationships.find(link => link.id === relationshipId)?.type ?? namespace + '/image';
       let index = 1, id;
-      do { id = 'rIdMokrewCopyImage' + copyId + '_' + index++ } while (usedIds.has(id));
+      do { id = 'rIdMokrewCopyImage' + ids.get(image.id) + '_' + index++ } while (usedIds.has(id));
       usedIds.add(id);
-      link = { id, type: namespace + '/image', target: relativeTarget(slide.partPath, part.partPath),
+      link = { id, type, target: relativeTarget(slide.partPath, part.partPath),
         targetMode: 'Internal', resolvedTarget: part.partPath };
       byId.set(relationshipId, link);
     }
@@ -52,7 +53,7 @@ export function copyPptxDrawingPictures(ast, entries, slide, members, ids) {
   for (const image of images) {
     const pictureSources = { ...image.pictureSources };
     for (const role of ['embedded', 'link', 'vector', 'vectorLink', 'original']) {
-      if (pictureSources[role]) pictureSources[role] = copyReference(pictureSources[role], ids.get(image.id));
+      if (pictureSources[role]) pictureSources[role] = copyReference(pictureSources[role], image);
     }
     if (pictureSources.fallbackResourceId) pictureSources.fallbackResourceId = pictureSources.embedded?.resourceId;
     const active = byId.get(image.relationshipId);

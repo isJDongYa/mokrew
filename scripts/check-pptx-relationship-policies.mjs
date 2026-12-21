@@ -31,10 +31,13 @@ function inspect(bytes) {
   return inspectPptxRelationshipRules(parts,model);
 }
 
-test('PT-11 match 109 exact URI strings and inventory the 254 ZIP inputs',()=>{
+test('PT-11 match 109 catalogued URIs and the HD Photo original layer, inventory the 254 ZIP inputs',()=>{
   assert.equal(baseline.records.length,254);
-  assert.equal(pptxRelationshipRules.size,109);
-  assert.deepEqual([...pptxRelationshipRules.keys()].sort(),Object.keys(baseline.relations).sort());
+  const photo='http://schemas.microsoft.com/office/2007/relationships/hdphoto';
+  assert.equal(Object.keys(baseline.relations).length,109);
+  assert.deepEqual([...pptxRelationshipRules.keys()].sort(),[...Object.keys(baseline.relations),photo].sort());
+  assert.deepEqual(pptxRelationshipRules.get(photo),{role:'hdphoto',owners:'sld sldLayout sldMaster notes notesMaster handoutMaster',
+    targetRoot:'',media:'image/vnd.ms-photo',references:'imgLayer:embed',count:'0..n',mode:'Internal',use:'explicit'});
   const policies=catalog.map(({type,standard,profile,intendedMode})=>{
     const spec=pptxRelationshipRules.get(type);
     assert.equal(spec.mode,intendedMode,type);

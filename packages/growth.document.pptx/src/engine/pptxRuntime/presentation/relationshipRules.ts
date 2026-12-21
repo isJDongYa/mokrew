@@ -97,6 +97,7 @@ rules.set(opc+'digital-signature/signature',rule('signature','digital-signature-
 rules.set(opc+'digital-signature/certificate',rule('certificate','Signature','',pkg+'digital-signature-certificate','',many));
 
 // MS-PPTX §2.1, MS-ODRAWXML §2.1; 2011 style references are SDK witnesses.
+extension('2007',rule('hdphoto',content,'','image/vnd.ms-photo','imgLayer:embed',many));
 extension('2007',rule('media',slides,'','audio/* video/*','media:embed media:link',many,both));
 extension('2015/10',rule('revisionInfo','presentation','revInfo',vendor+'powerpoint.revisioninfo+xml'));
 extension('2017/04',rule('track',slides,'','text/vtt','track:embed track:link',many,both));

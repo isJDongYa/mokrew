@@ -36,7 +36,8 @@ function compressionCandidates(ast: Fields, settings: Settings) {
       const w = shape.bounds.width / 914400 / (1 - (left + right) / 100);
       const h = shape.bounds.height / 914400 / (1 - (top + bottom) / 100);
       if (slide.hidden || unsafePictures.has(slide.partPath) || !(w > 0 && h > 0) || !Number.isFinite(w+h)
-        || shape.fillMode === 'tile' || shape.locks?.noSelect || shape.locks?.noCrop || (sources?.original && !sources.original.resourceId)
+        || shape.fillMode === 'tile' || shape.locks?.noSelect || shape.locks?.noCrop
+        || (sources?.original && (!sources.original.resourceId || sources.original.mimeType === 'image/vnd.ms-photo'))
         || sources?.link || sources?.vector || sources?.vectorLink || !source?.resourceId
         || !['image/jpeg','image/png'].includes(source.mimeType)) { skipped++; continue }
       tasks.push({ slideId: slide.id, shape, resource: source.resourceId, mime: source.mimeType, width:w, height:h });
