@@ -7,7 +7,7 @@ const guid = /^\{[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\}$/iu;
 
 // Only the single, well-formed identity below cNvPr owns the drawing.
 // Unknown extension namespaces and malformed / ambiguous data stay opaque.
-function drawingMarker(identity: Element | undefined, drawing: string): Element | undefined {
+export function drawingMarker(identity: Element | undefined, drawing: string): Element | undefined {
   if (!identity) return;
   const markers = childOoxmlElements(identity, drawing, 'extLst')
     .flatMap((list: Element) => childOoxmlElements(list, drawing, 'ext'))

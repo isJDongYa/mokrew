@@ -59,9 +59,9 @@ export function compilePptxArchive(ast: Snapshot, sourceEntries: Parts, original
   options: { readonly incrementalFrom?: Uint8Array } = {}) {
   const slideBindings = new Map<string, { partPath: string; relationshipId: string }>();
   const entries = materializePptxPresentationAst(ast, sourceEntries, slideBindings) as Map<string, Uint8Array>;
-  restorePptxOpaqueMarkup(entries, sourceEntries, ast.source?.opaqueMarkup);
+  const rewritten = restorePptxOpaqueMarkup(entries, sourceEntries, ast.source?.opaqueMarkup);
   if (ast.deliveryCopy) writeDeliveryCopy(entries, ast.deliveryCopy);
-  const validated = validatePptxPackageForSave(entries, slideBindings);
+  const validated = validatePptxPackageForSave(entries, slideBindings, ast.source, rewritten);
   if (validated.conformance !== ast.presentation.conformance) {
     throw new Error('Compiled PPTX conformance differs from the presentation AST');
   }

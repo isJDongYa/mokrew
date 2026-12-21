@@ -43,7 +43,7 @@ export function validatePptxPackageForOpen(entries, inspection) {
   };
 }
 
-export function validatePptxPackageForSave(entries, slideBindings?: ReadonlyMap<string, { partPath: string; relationshipId: string }>) {
+export function validatePptxPackageForSave(entries, slideBindings?: ReadonlyMap<string, { partPath: string; relationshipId: string }>, source?, rewritten?) {
   // Check the newly materialized bytes, including unchanged slides. Reuse each
   // page's syntax only for the duration of its own root and reference checks.
   // Preserve the precedence of package and declaration errors over local errors.
@@ -59,6 +59,17 @@ export function validatePptxPackageForSave(entries, slideBindings?: ReadonlyMap<
     }
   });
   validateRelationshipTargets(entries, inspection, false);
+  for (const record of source?.opaqueMarkup ?? []) {
+    if (!entries.has(record.partPath) || rewritten?.has(record)) continue;
+    for (const id of record.relationshipIds) {
+      const original = pptxRelationshipsFor(source, record.partPath).find(link => link.id === id);
+      const saved = pptxRelationshipsFor(inspection.packageModel, record.partPath).find(link => link.id === id);
+      if (!original || !saved || original.type !== saved.type || original.targetMode !== saved.targetMode ||
+          original.target !== saved.target || original.resolvedTarget !== saved.resolvedTarget) {
+        throw new Error('PPTX 编译会改变保留扩展的关系。' + record.partPath + ' ' + id);
+      }
+    }
+  }
   const declared = validateSlideDeclarations(inspection);
   if (slideBindings?.size) {
     const pages = new Map(inspection.parts.slides.map(slide => [slide.id, slide]));

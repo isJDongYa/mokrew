@@ -37,7 +37,7 @@ export function createDocxDocumentAst(container, mainPart, parts, content, embed
     source: freezeDocxTree({ standard, parts: sourceParts }),
     sourceMissingTargets: freezeDocxTree(source?.sourceMissingTargets ?? container.missingTargets),
     sourceReferenceProblems: source?.sourceReferenceProblems ?? docxReferenceProblems(parts.values(), container.relationshipSets, container.parts),
-    sourceTextMarkup: source?.sourceTextMarkup ?? retainTextMarkup(parts.values(), container, entries),
+    sourceTextMarkup: retainTextMarkup(parts.values(), container, entries, source?.sourceTextMarkup),
     mainPart,
     embeddedWorkbooks: Object.freeze(embeddedWorkbooks),
     xmlParts: Object.freeze([...parts.values()]),

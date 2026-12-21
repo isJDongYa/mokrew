@@ -20,7 +20,7 @@ const allowed = new Map([
 // import the review coordinator, the trial evaluator or another editor.
 const ruleImports = new Map([
   ['ast', new Set(['displayImages','formulas','source'])],
-  ['spreadsheet', new Set(['controlHosts','controlMarkers','displayImages','source','compactRows'])],
+  ['spreadsheet', new Set(['controlHosts','controlMarkers','displayImages','source','compactRows','arrayChain'])],
   ['parser', new Set(['displayImages'])],
   ['editor', new Set(['displayImages'])],
   ['render', new Set(['profiles'])],

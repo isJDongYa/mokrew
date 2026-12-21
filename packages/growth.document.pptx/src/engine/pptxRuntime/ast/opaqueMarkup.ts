@@ -4,6 +4,7 @@ import { guideSettingsExtension, guideSettingsNamespace } from './guideMetadata.
 import { pptxIdentityExtension, pptxIdentityNamespace } from './nodeIdentity.js';
 import { wrappedPptxTransition } from './transitionSource.js';
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { OOXML_NAMESPACE as ns, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 
@@ -12,7 +13,8 @@ type Attribute = { name: Name; value?: string };
 type Node = { kind: string; name: Name; attributes: Attribute[]; children: Node[] };
 type Range = { start: number; end: number };
 type AttributeRange = { start: number; valueEnd: number };
-export type PptxOpaqueMarkup = Readonly<{
+export type PptxMarkupSite = Readonly<{ nativeWriter?: true; previewShapeId?: string }>;
+export type PptxOpaqueMarkup = PptxMarkupSite & Readonly<{
   kind: 'unsupported-element' | 'unsupported-attribute' | 'inactive-compatibility-branch';
   partPath: string; name: string; namespaceUri: string; characterStart: number; characterEnd: number;
   parent: string; position: number; scope: Readonly<Record<string, string>>;
@@ -45,7 +47,7 @@ function nativeId(node: Node) {
 // addresses. Namespace bindings are shared between siblings and immutable.
 export function capturePptxOpaqueMarkup(document: { children: Node[] }, raw: string, partPath: string,
   locations: WeakMap<Node, Range>, attributes: WeakMap<Attribute, AttributeRange>, inactive: WeakSet<Node>,
-  emit: (record: PptxOpaqueMarkup) => void) {
+  emit: (record: PptxOpaqueMarkup) => void, site?: (node: object) => PptxMarkupSite | undefined) {
   const scopes: Readonly<Record<string, string>> = Object.freeze({});
   const root = document.children.find(node => node.kind === 'element');
   const transitionPath = root && wrappedPptxTransition(root)?.ancestors;
@@ -107,7 +109,7 @@ export function capturePptxOpaqueMarkup(document: { children: Node[] }, raw: str
           partPath, name: key.qualifiedName, namespaceUri: key.namespaceUri, characterStart: range.start,
           characterEnd: range.end, parent: attribute ? path : parent, position, scope,
           shapeIds: Object.freeze([...ids]), relationshipIds: Object.freeze([...links]),
-          ...(creationId ? { drawingCreationId: creationId } : {}),
+          ...(creationId ? { drawingCreationId: creationId } : {}), ...site?.(attribute ?? node),
           lexical, fingerprint: digest(attribute ? attribute.value ?? '' : serializeOoxmlXml({ children: [node] })),
           boundary: alternate ? 'alternate' : identity ? 'identity' : !attribute && (ids.size > shapes.length || transitionPath?.includes(node)) ? 'wrapper' : 'preserve',
         }));
@@ -143,9 +145,36 @@ export function inactivePptxBranches(inactive: WeakSet<Node>) {
   };
 }
 
-// Registered Office extensions can be rewritten by the feature that owns
-// them. Foreign extensions lack such a writer and must stay with the owner.
-export function requiresPptxOpaqueOwner(record: PptxOpaqueMarkup) {
-  return (record.boundary === 'preserve' || record.boundary === 'wrapper')
-    && !record.namespaceUri.startsWith('http://schemas.microsoft.com/office/');
+// Look at this text body, including unsaved clones whose IDs have no
+// corresponding entry in the original package.
+export function hasPptxTextOwners(node: Node): boolean {
+  return Boolean(unknown(node.name)) || node.name.namespaceUri === ns.markupCompatibility
+    || needsPptxAttributeLocations(node)
+    || node.children.some(child => child.kind === 'element' && hasPptxTextOwners(child));
+}
+
+// Compare native syntax in the editor, without serializing the part. Plain
+// text can change beside an extension, but a run split must not clone it.
+export function assertPptxTextOwners(before: Node, after: Node, inactive: WeakSet<Node>) {
+  function protectedContent(body: Node) {
+    const items: unknown[] = [];
+    function visit(node: Node, path: string) {
+      if (inactive.has(node) || unknown(node.name)) {
+        items.push([path, node]);
+        return;
+      }
+      for (const attr of node.attributes) if (unknown(attr.name)) items.push([path, attr]);
+      const indexes = new Map<string, number>();
+      for (const child of node.children) if (child.kind === 'element') {
+        const name = child.name.qualifiedName;
+        const index = indexes.get(name) ?? 0;
+        indexes.set(name, index + 1);
+        visit(child, path + '/' + name + '[' + index + ']');
+      }
+    }
+    visit(body, '');
+    return items;
+  }
+  if (!isDeepStrictEqual(protectedContent(before), protectedContent(after)))
+    throw new Error('PPTX 编辑会丢失、复制或移动保留扩展或备用分支。');
 }

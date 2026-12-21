@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/preview/spreadsheet.mjs
+import { missingArrayIssue } from '../spreadsheet/missingArray.js';
 import { xlsxCalendarSystem } from '../spreadsheet/dateSerial.js';
 import { officePackageFromArchive, readArchiveText } from '@mokrew/document/opc/opc/package';
 import { inspectXlsxPackage } from '../spreadsheet/package.js';
@@ -607,7 +608,8 @@ function parseSpreadsheetCell(cellNode, options, fallbackRow, semanticCell, cell
         ...(cellPresentation?.temporal ? { temporal:cellPresentation.temporal } : {}),
         ...(style?.cellControl ? {cellControl:{...style.cellControl,checked:model?.kind==='boolean'?model.value:null}} : {}),
         ...(cellPresentation?.styleDiagnostic ? { styleDiagnostic:cellPresentation.styleDiagnostic } : {}),
-        occupied: !!(semanticCell?.formula || formulaNode || model && model.kind !== 'blank' || getChild(cellNode, 'v') || getChild(cellNode, 'is')),
+        ...(semanticCell?.missingArray ? {calculationIssue:missingArrayIssue(options.name,semanticCell)} : {}),
+        occupied: !!(semanticCell?.missingArray || semanticCell?.formula || formulaNode || model && model.kind !== 'blank' || getChild(cellNode, 'v') || getChild(cellNode, 'is')),
         ...(rawValue ? { rawValue } : {}),
         ...(formula ? { formula } : {}),
         ...(formulaDiagnostic && !formulaDiagnostic.valid ? { formulaDiagnostic } : {}),

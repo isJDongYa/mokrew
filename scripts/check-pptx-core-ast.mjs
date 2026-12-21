@@ -4337,6 +4337,130 @@ test('K010/065/207 | X36 preserves exact tokens, relative order, namespace conte
   assert.deepEqual(Buffer.from(unzipSync(d.serialize())[path]).toString(), original);
 });
 
+test('K010/065/207 | preserve one private owner and its exact relationship across text edits or refuse atomically', async () => {
+  const { OOXML_NAMESPACE: ns } = await from('document', 'opc/ooxml/namespaces.js');
+  const { restorePptxOpaqueMarkup } = await runtime('compiler/opaqueMarkup.js');
+  const { validatePptxPackageForSave } = await runtime('presentation/validation.js');
+  const old = '1234567890123456', updated = old + '7', target = { slideId: '256', shapeId: '3' };
+  const path = 'ppt/slides/slide1.xml', rel = 'ppt/slides/_rels/slide1.xml.rels', bin = 'ppt/attachments/source.bin';
+  const parts = unzipSync(readFileSync(join(fixtures, 'arch07-shrink-16-0e740cc2b025.pptx')));
+  const xml = Buffer.from(parts[path]).toString(), run = '<a:r><a:rPr sz="2400"><a:latin typeface="Courier New"/></a:rPr><a:t>' + old + '</a:t></a:r>';
+  assert.ok(xml.includes(run));
+  const fragment = '<q:extra r:id="rIdExtra">Review &#38; <q:k>26</q:k></q:extra>';
+  const ext = '<a:extLst><a:ext uri="urn:review">' + fragment + '</a:ext></a:extLst>';
+  const alternate = '<mc:AlternateContent><mc:Choice Requires="q"><a:r><a:rPr>' + ext
+    + '</a:rPr><a:t>Private</a:t></a:r></mc:Choice><mc:Fallback>' + run + '</mc:Fallback></mc:AlternateContent>';
+  const attribute = "q:key  =  'other-&#x42;17'";
+  parts[rel] = Buffer.from(Buffer.from(parts[rel]).toString().replace('</Relationships>',
+    '<Relationship Id="rIdExtra" Type="urn:review" Target="../attachments/source.bin"/></Relationships>'));
+  parts[bin] = Buffer.from('original');
+  parts['ppt/attachments/other.bin'] = Buffer.from('different');
+  const adjacent = { kind: 'presentation.formatTextRange', slideId: '256', shapeId: '4', style: { bold: true } };
+  const whole = { kind: 'presentation.setShapeText', ...target, paragraphs: [{ runs: [{ text: updated }] }] };
+  const split = { kind: 'presentation.formatTextRange', ...target, range: { start: 3, end: 10 }, style: { bold: true } };
+  const safe = { kind: 'presentation.setShapeTextCharacters', ...target,
+    replacements: [{ paragraphIndex: 0, runIndex: 0, expected: old, text: updated }] };
+  const agentText = doc => read(doc, { scope: 'shape', ...target, detail: true }).pptx.shape.text;
+  for (const [namespace, native, token] of [
+    ['urn:review:unsupported', run.replace('</a:rPr>', ext + '</a:rPr>'), fragment],
+    [ns.drawing2010 + '/unknown', run.replace('<a:rPr ', '<a:rPr ' + attribute + ' '), attribute],
+    [ns.drawing2010 + '/unknown', alternate, alternate.slice(alternate.indexOf('<mc:Choice'), alternate.indexOf('<mc:Fallback>'))],
+  ]) {
+    const inputXml = xml.replace('<p:sld ', '<p:sld xmlns:mc="' + ns.markupCompatibility + '" xmlns:q="' + namespace
+      + '" mc:Ignorable="q" ').replace(run, native);
+    parts[path] = Buffer.from(inputXml);
+    const input = zipSync(parts), d = open('private.pptx', input);
+    try {
+      const snapshot = d.ast(), source = snapshot.source, original = new Map(Object.entries(parts));
+      assert.equal(agentText(d), old);
+      astOnly(() => {
+        for (const change of native === alternate ? [whole] : [whole, split]) {
+          assert.throws(() => d.preflight(change), /保留扩展/u);
+          assert.throws(() => d.apply({ kind: 'document.batch', commands: [adjacent, change] }), /保留扩展/u);
+          assert.equal(d.ast(), snapshot);
+          assert.equal(d.undo(), false);
+        }
+      });
+      assert.deepEqual(Buffer.from(d.serialize()), Buffer.from(input));
+      for (const invalid of [run, native + native]) {
+        const output = new Map(original).set(path, Buffer.from(inputXml.replace(native, invalid)));
+        assert.throws(() => restorePptxOpaqueMarkup(output, original, source.opaqueMarkup), /保留扩展/u);
+      }
+      if (native === alternate) {
+        const rebound = new Map(original).set(path, Buffer.from(inputXml.replace(namespace, 'urn:review:other')));
+        assert.throws(() => restorePptxOpaqueMarkup(rebound, original, source.opaqueMarkup), /保留扩展/u);
+      }
+      if (token !== attribute) {
+        const rebound = new Map(original).set(rel, Buffer.from(parts[rel].toString().replace('source.bin', 'other.bin')));
+        assert.throws(() => validatePptxPackageForSave(rebound, undefined, source), /保留扩展的关系/u);
+      }
+      astOnly(() => {
+        assert.ok(d.apply({ kind: 'document.batch', commands: [adjacent, safe] }).changed);
+        assert.equal(agentText(d), updated);
+        assert.ok(d.undo());
+        assert.equal(agentText(d), old);
+        assert.ok(d.redo());
+      });
+      for (const archiveMode of ['full', 'incremental']) {
+        const saved = d.serialize({ archiveMode }), output = unzipSync(saved);
+        assert.equal(Buffer.from(output[path]).toString().split(token).length, 2);
+        assert.deepEqual(Buffer.from(output[bin]), parts[bin]);
+        assert.deepEqual(Buffer.from(output[rel]), parts[rel]);
+        const cold = open('cold.pptx', saved);
+        try { assert.equal(agentText(cold), updated); }
+        finally { cold.close(); }
+      }
+    } finally { d.close(); }
+  }
+});
+
+test('K010/065/207 | only a recognized, unambiguous native owner may retire a drawing and its paired syntax', () => {
+  const remove = (slideId, shapeId) => ({ kind: 'presentation.deleteShape', slideId, shapeId });
+  const table = remove('256', '6');
+  const wrongSite = unzipSync(bytes('28')), part = 'ppt/slides/slide1.xml';
+  const xml = Buffer.from(wrongSite[part]).toString();
+  const altered = xml.replace(/<a:ext uri="[^"]+">(?=<a16:rowId )/u, '<a:ext uri="urn:unregistered">');
+  assert.notEqual(altered, xml);
+  wrongSite[part] = Buffer.from(altered);
+  for (const [input, cmd] of [
+    [zipSync(wrongSite), table],
+    [bytes('36'), remove('257', '2')],
+    [bytes('79'), remove('258', '5')],
+    [readFileSync(join(fixtures, 'regressions/drawing-order/pptx-02-multi-shape-compatibility-order.pptx')), remove('256', '5')],
+  ]) {
+    const d = open('protected.pptx', input);
+    try {
+      const snapshot = d.ast();
+      astOnly(() => {
+        assert.throws(() => d.preflight(cmd), /保留扩展/u);
+        assert.throws(() => d.apply(cmd), /保留扩展/u);
+        assert.equal(d.ast(), snapshot);
+        assert.equal(d.undo(), false);
+      });
+      assert.deepEqual(Buffer.from(d.serialize()), Buffer.from(input));
+    } finally { d.close(); }
+  }
+  for (const [id, cmd] of [['28', table], ['49', remove('257','5')], ['68', remove('256','70')]]) {
+    const d = doc(id);
+    try {
+      const prior = d.ast();
+      astOnly(() => {
+        assert.ok(d.preflight(cmd).changed);
+        assert.ok(d.apply(cmd).changed);
+        assert.ok(d.undo());
+        assert.equal(d.ast(), prior);
+        assert.ok(d.redo());
+      });
+      const cold = reopen(d);
+      try {
+        const slide = cold.ast().presentation.slides.find(s => s.id === cmd.slideId);
+        assert(!slide.elements.some(shape => shape.id === cmd.shapeId));
+        assert(!cold.ast().source.opaqueMarkup.some(r => r.partPath === slide.partPath && r.shapeIds.includes(cmd.shapeId)));
+      } finally { cold.close(); }
+    } finally { d.close(); }
+  }
+});
+
 test('K067/139/203 | retain missing image and unrelated text, block unsafe output, repair at the original shape, undo and reload', async () => {
   const parts = unzipSync(bytes('06')), id = 'ppt/media/image.png';
   const image = parts[id];

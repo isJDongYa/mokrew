@@ -1,6 +1,5 @@
 // @ts-nocheck
 import { refreshPptxSlideNumbers } from './textRange.js';
-import { requiresPptxOpaqueOwner } from '../ast/opaqueMarkup.js';
 import { isCellKey, tableIdentity } from '../ast/tableIdentity.js';
 import { assertPptxEditKind } from '../presentation/commandProtocol.js';
 import { editCustomXmlMetadata } from './customXmlMetadata.js';
@@ -127,8 +126,7 @@ const textChanges = new Set([
   'insertMath', 'setMathSlot', 'insertTextToken', 'setTextHyperlink', 'setParagraphProperties',
 ].map(name => 'presentation.' + name));
 
-const structural = new Set(['deleteShape', 'mergeShapes', 'groupShapes', 'ungroupShape', 'ungroupShapes', 'reorderShape',
-  'eraseInk'].map(name => 'presentation.' + name));
+const structural = new Set(['deleteShape', 'mergeShapes', 'groupShapes', 'ungroupShape', 'ungroupShapes', 'eraseInk'].map(name => 'presentation.' + name));
 
 function checkTargetLocks(ast, command) {
   if (!command.slideId) return;
@@ -138,8 +136,8 @@ function checkTargetLocks(ast, command) {
   const slide = ast.presentation.slides.find(s => s.id === command.slideId);
   if (slide && structural.has(command.kind)) {
     const owner = ast.textBodiesBySlide?.[slide.id]?.sourcePart ?? slide.partPath;
-    const unsafe = ast.source.opaqueMarkup?.find(node => node.partPath === owner && requiresPptxOpaqueOwner(node)
-      && node.shapeIds.some(id => targets.has(id)));
+    const unsafe = ast.source.opaqueMarkup?.find(node => node.partPath === owner && !node.nativeWriter
+      && (targets.has(node.previewShapeId) || node.shapeIds.some(id => targets.has(id))));
     if (unsafe) throw new Error('PPTX 保留扩展依赖该对象，无法安全删除或改变层级。' + owner + ' ' + unsafe.name);
   }
   function visit(elements, groupLock) {

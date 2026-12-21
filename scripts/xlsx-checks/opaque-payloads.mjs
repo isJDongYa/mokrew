@@ -73,3 +73,67 @@ test('the compiler refuses dropped, duplicated, reassigned and detached opaque p
   output.delete(rels);
   assert.throws(()=>checkOpaqueValues(book.ast(),before,output,[rels]),rejected);
 });
+
+test('opaque payloads own the content type, targets with a fragment and nested resources',async t=>{
+  const {checkOpaqueValues}=await xlsxPart('compiler/saveChecks.js');
+  const parts=unzipSync(make(replacements.rich));
+  const more='custom/_rels/unknown.xml.rels',child='custom/child.xml';
+  const rel=(id,resource)=>'<Relationship Id="'+id+'" Type="urn:example:private" Target="'+resource+'"/>';
+  parts[more]=strToU8('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+
+    rel('nested','child.xml')+'</Relationships>');
+  parts[child]=strToU8('<nested/>');
+  parts[rels]=strToU8(strFromU8(parts[rels]).replace(resource,resource+'#note'));
+  const bytes=zipSync(parts);
+  const book=open('dependent.xlsx',bytes,{preview:false});
+  t.after(()=>book.close());
+  const opened=book.ast(),before=new Map(Object.entries(parts));
+  book.apply(change('D4',1213));
+  const saved=unzipSync(book.serialize());
+  for(const path of [rels,resource,more,child])assert.deepEqual(saved[path],parts[path]);
+  const manifest='[Content_Types].xml';
+  for(const [file,body] of [
+    [resource,'<different/>'],[child,'<different/>'],
+    [more,strFromU8(parts[more]).replace('nested','other')],
+    [manifest,strFromU8(parts[manifest]).replace('</Types>','<Override PartName="/'+resource+'" ContentType="application/x-data"/></Types>')],
+  ]){
+    const after=new Map(before).set(file,strToU8(body));
+    assert.throws(()=>checkOpaqueValues(opened,before,after,[file]),rejected,file);
+  }
+});
+
+for(const variant of ['entry','element','extension']){
+  test('opaque chain '+variant+' survives scalar history and rejects destructive edits',t=>{
+    const name='arch07-X417-reversed-a7fdf9b94fab.xlsx';
+    const original=readFileSync(join(process.env.MOKREW_TEST1_DIR,'__echoink_document_fixtures__/xlsx',name));
+    const parts=unzipSync(original);
+    const path='xl/calcChain.xml',source=strFromU8(parts[path]);
+    const ns='xmlns:u="urn:unrecognized:calculation" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="u"';
+    const withScope=source.replace('<calcChain ','<calcChain '+ns+' ');
+    const xml=variant==='entry'?withScope.replace('r="B1"','r="B1" u:ticket="E-417"'):
+      variant==='element'?withScope.replace('</calcChain>','<u:ref id="E-417"/></calcChain>'):
+      source.replace('</calcChain>','<extLst><ext uri="{5ABAB842-4430-42EE-911E-5329460B650C}"><u:id xmlns:u="urn:unrecognized:calculation">E-417</u:id></ext></extLst></calcChain>');
+    assert.ok(xml.includes('E-417'));
+    const bytes=zipSync({...parts,[path]:strToU8(xml)});
+    const opts={preview:false,calculateOnOpen:false};
+    const doc=open(name,bytes,opts);
+    t.after(()=>doc.close());
+    const refused={code:'XLSX_OPAQUE_CALCULATION_CHAIN'};
+    assert.ok(doc.ast().workbook.calculationChain.opaquePayload);
+    assert.throws(()=>doc.apply({kind:'document.batch',commands:[change('D4',17),change('B1',88)]}),refused);
+    assert.throws(()=>doc.apply(change('C1',null)),refused);
+    assert.throws(()=>doc.apply({kind:'workbook.rebuildCalculationChain'}),refused);
+    assert.throws(()=>doc.apply({kind:'workbook.deleteCalculationChain'}),refused);
+    assert.equal(doc.undo(),false);
+    doc.apply(change('D4',1209));
+    doc.apply({kind:'sheet.setTypedCell',sheetId:id,cell:'F4',content:{kind:'number',value:1210}});
+    assert.equal(doc.undo(),true);
+    assert.equal(doc.redo(),true);
+    const saved=doc.serialize(),after=unzipSync(saved);
+    assert.deepEqual(after[path],strToU8(xml));
+    const cold=open(name,saved,opts);
+    t.after(()=>cold.close());
+    assert.equal(query(cold,'D4').value,1209);
+    assert.equal(query(cold,'F4').value,1210);
+    assert.throws(()=>cold.apply(change('B1',8)),refused);
+  });
+}

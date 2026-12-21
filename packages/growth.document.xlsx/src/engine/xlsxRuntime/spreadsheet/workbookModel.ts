@@ -1,5 +1,7 @@
 // @ts-nocheck
 import { worksheetNameIssue } from '@mokrew/xlsx-shared/worksheet-name';
+import { isArrayChainChild } from '../compatibility/arrayChain.js';
+import { hasChainPayload } from './chainPayload.js';
 import { readCalculationFeatures } from './calculationFeatures.js';
 import { readXlsxFormulaSpace } from './formula.js';
 import { SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
@@ -264,7 +266,8 @@ function parseCalculationChain(readXmlPart, inspection, sheets) {
     const partPath = inspection.parts.calcChain;
     if (!partPath)
         return undefined;
-    const document = processMarkupCompatibility(readXmlPart(partPath), SUPPORTED_XLSX_NAMESPACES);
+    const raw = readXmlPart(partPath);
+    const document = processMarkupCompatibility(raw, SUPPORTED_XLSX_NAMESPACES);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'calcChain') {
         throw new Error(`XLSX calculation chain root is invalid: ${partPath}`);
@@ -277,7 +280,7 @@ function parseCalculationChain(readXmlPart, inspection, sheets) {
         throw new Error('XLSX calculation chain requires one or more cells followed by at most one extLst');
     const formulas = new Map(sheets.filter(sheet => sheet.kind === 'worksheet')
         .map(sheet => [sheet.sheetId, {sheet, cells: calculationFormulaCells(readXmlPart(sheet.partPath), ns)}]));
-    let currentSheetId, childChain = false;
+    let currentSheetId, childChain = false, previousArray;
     const identities = new Set();
     const cells = elements.map((element, index) => {
         const explicitSheetId = optionalSignedInteger(element, 'i');
@@ -297,26 +300,36 @@ function parseCalculationChain(readXmlPart, inspection, sheets) {
             throw new Error('XLSX calculation chain attributes r and ref are mutually exclusive');
         const cell = reference ?? legacyReference ?? '';
         validateCalculationCellReference(cell);
-        const identity = `${sheet.id}!${cell.toUpperCase()}`;
-        if (identities.has(identity))
-            throw new Error(`Duplicate XLSX calculation chain cell: ${identity}`);
-        identities.add(identity);
-        const formula = sheetCells.get(cell.toUpperCase());
+        const address = cell.toUpperCase();
+        const identity = `${sheet.id}!${address}`;
+        const declaredChild = calculationFlag(element, 's', undefined);
+        // P1 §18.6.1 specifies inheritance even though the XSD supplies false.
+        childChain = declaredChild ?? childChain;
+        const declaredArray = calculationFlag(element, 'a', false);
+        const newDependencyLevel = calculationFlag(element, 'l', false);
+        const newThread = calculationFlag(element, 't', false);
+        let formula = sheetCells.get(address);
+        if (identities.has(identity)) {
+            if (!reference || !isArrayChainChild(previousArray,
+                {identity, cell:address, childChain, declaredArray, newDependencyLevel, newThread}))
+                throw new Error(`Duplicate XLSX calculation chain cell: ${identity}`);
+            formula = previousArray.formula;
+        }
         if (!formula)
             throw new Error(`XLSX calculation chain cell does not contain a formula: ${identity}`);
-        sheetCells.delete(cell.toUpperCase());
-        // P1 §18.6.1 specifies inheritance even though the XSD supplies false.
-        childChain = calculationFlag(element, 's', childChain);
-        const declaredArray = calculationFlag(element, 'a', false);
+        identities.add(identity);
+        sheetCells.delete(address);
+        previousArray = reference && declaredArray
+            ? {identity, formula, declaredChild, newThread} : undefined;
         const arrayFormula = formula.type === undefined ? declaredArray : formula.type === 'array';
         return Object.freeze({
             id: `workbook:calc-chain:${index}`,
             sheetId: sheet.id,
-            cell: cell.toUpperCase(),
+            cell: address,
             referenceAttribute: reference === undefined ? 'ref' : 'r',
-            newDependencyLevel: calculationFlag(element, 'l', false),
+            newDependencyLevel,
             childChain,
-            newThread: calculationFlag(element, 't', false),
+            newThread,
             arrayFormula,
             ...(arrayFormula !== declaredArray && {declaredArray}),
         });
@@ -327,7 +340,7 @@ function parseCalculationChain(readXmlPart, inspection, sheets) {
     for (const {sheet, cells} of formulas.values()) {
         if (cells.size) omissions.push(Object.freeze({sheetId:sheet.id, count:cells.size, first:cells.keys().next().value}));
     }
-    return Object.freeze({partPath, cells:Object.freeze(cells), ...(omissions.length && {omissions:Object.freeze(omissions)})});
+    return Object.freeze({partPath, cells:Object.freeze(cells), ...(hasChainPayload(raw) && {opaquePayload:true}), ...(omissions.length && {omissions:Object.freeze(omissions)})});
 }
 function calculationFormulaCells(document, namespace) {
     const source = processMarkupCompatibility(document, SUPPORTED_XLSX_NAMESPACES);
@@ -337,7 +350,10 @@ function calculationFormulaCells(document, namespace) {
     if (data) for (const row of resolveXlsxRows(data, namespace)) {
         for (const {element,address} of resolveXlsxCells(row.element, row.index, namespace)) {
             const formula = firstOoxmlElement(element, namespace, 'f');
-            if (formula) formulas.set(address, {type:getOoxmlAttribute(formula, undefined, 't')});
+            if (formula) {
+                const type = getOoxmlAttribute(formula, undefined, 't');
+                formulas.set(address, type === 'array' ? {type, ref:getOoxmlAttribute(formula, undefined, 'ref')} : {type});
+            }
         }
     }
     return formulas;

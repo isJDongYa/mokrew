@@ -10,6 +10,7 @@ import {SaxesParser} from 'saxes';
 const checkFiles = documentCheck('docx', 'story-parts');
 // PT-01, PT-02, PT-04, PT-07. Verify ownership independently of flat entity IDs.
 const { createDocxDocumentSession: open,inspectDocxContainer } = await installed('growth.document.docx/dist/engine/docxRuntime/session.js');
+const { compileDocxArchive } = await installed('growth.document.docx/dist/engine/docxRuntime/compiler/package.js');
 const source=checkFiles.fixtures;
 const output=checkFiles.output;
 
@@ -520,5 +521,110 @@ for(const role of ['header','footer']){
       assert.equal(hash(s.save()),hash(bytes));s.close();
       report.diagnosed.push(issue);
     }
+  });
+}
+
+function privateStory(role,strict) {
+  return pageStoryCopy(role,strict,(parts,_,owner)=>{
+    patch(parts,owner,'xmlns:w=', 'xmlns:vendor="urn:docx-test:note" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" '+
+      'mc:Ignorable="vendor" mc:PreserveElements="vendor:note" xmlns:w=');
+    patch(parts,owner,'<w:r><w:t>Shared ','<w:r><w:rPr><vendor:note r:id="rCal">Retained</vendor:note></w:rPr><w:t>Shared ');
+  });
+}
+
+for (const role of ['header','footer']) for (const strict of [false,true]) {
+  const label=role+(strict?'-strict':'-transitional');
+  const sectionId='word:section:1';
+  const fork={kind:'word.editPageStory',story:role,sectionId,type:'default',action:'independent'};
+  const range={...fork,action:'editRange',paragraph:0,startOffset:1,endOffset:3};
+  const split={...range,format:{bold:true}};
+  const loss={code:'docx-text-extension-loss'};
+  const slots=doc=>doc.ast().word.sections.map(s=>s[role+'s'][0]);
+  const checkNote=(doc,path,source)=>{
+    const xml=strFromU8(doc.readPart(path));
+    assert.equal(xml.split('<vendor:note ').length,2);
+    const id=xml.match(/<vendor:note r:id="([^"]+)">Retained<\/vendor:note>/u)?.[1];
+    const desk=xml.match(/<w:hyperlink r:id="([^"]+)"/u)?.[1];
+    const rel=doc.ast().container.relationshipSets.find(s=>s.sourcePart===path);
+    const target=rel.relationships.find(r=>r.id===id).resolvedTarget;
+    assert.equal(hash(doc.readPart(target)),hash(source));
+    assert.equal(rel.relationships.find(r=>r.id===desk).target,storyLink);
+  };
+  test(label+' retains an independent story extension from creation through undo, save and replay',t=>{
+    const bytes=privateStory(role,strict), image=unzipSync(bytes)['media/calibration.png'];
+    const doc=open(label+'.docx',bytes);
+    t.after(()=>doc.close());
+    const before=doc.ast(),state=doc.state(),[original]=before.sourceTextMarkup;
+    assert.equal(original.part,'extra/record.xml');
+    for (const method of ['plan','apply']) {
+      assert.throws(()=>doc[method]({kind:'document.batch',commands:[fork,split]}),
+        e=>e.commandIndex===1&&e.cause?.code===loss.code);
+      assert.equal(doc.ast(),before);
+      assert.deepEqual(doc.state(),state);
+      assert.deepEqual(doc.serialize(),bytes);
+    }
+    doc.apply(fork);
+    const independent=doc.ast(),second=slots(doc)[1].partPath;
+    assert.notEqual(second,original.part);
+    assert.equal(independent.sourceTextMarkup[0],original);
+    assert.equal(independent.sourceTextMarkup[1].part,second);
+    const protect=()=>{
+      const ast=doc.ast(),history=doc.state();
+      assert.throws(()=>doc.plan(split),loss);
+      assert.throws(()=>doc.apply(split),loss);
+      assert.throws(()=>doc.apply({...split,sectionId:'word:section:0'}),loss);
+      assert.equal(doc.ast(),ast);
+      assert.deepEqual(doc.state(),history);
+    };
+    protect();
+    assert.ok(doc.undo());
+    assert.equal(doc.ast(),before);
+    assert.equal(before.sourceTextMarkup.length,1);
+    assert.ok(doc.redo());
+    assert.equal(doc.ast(),independent);
+    protect();
+    doc.apply({...range,text:'AB'});
+    assert.equal(doc.ast().sourceTextMarkup,independent.sourceTextMarkup);
+    doc.apply({...fork,sectionId:'word:section:2'});
+    const third=slots(doc)[2].partPath;
+    assert.equal(new Set([original.part,second,third]).size,3);
+    assert.equal(doc.ast().sourceTextMarkup[1],independent.sourceTextMarkup[1]);
+    assert.throws(()=>doc.apply({...split,sectionId:'word:section:2'}),loss);
+    protect();
+    for (const mode of ['incremental','full']) {
+      const outputBytes=mode==='incremental'?doc.save():compileDocxArchive(doc.ast(),doc.entries(),mode);
+      writeFileSync(join(output,label+'-extension-'+mode+'.docx'),outputBytes);
+      protect();
+      const cold=open(label+'.docx',outputBytes);
+      try {
+        assert.deepEqual(slots(cold).map(s=>s.blocks[0].text),['Shared '+role,'SABred '+role,'SABred '+role]);
+        for (const path of [original.part,second,third]) checkNote(cold,path,image);
+        assert.throws(()=>cold.apply(split),loss);
+      } finally { cold.close(); }
+    }
+  });
+  test(label+' retains imported story extensions and their own media when copying sections',t=>{
+    const donor=privateStory(role,strict),digest=hash(donor);
+    const local=pageStoryCopy(role,strict,parts=>patch(parts,brief,'<w:document ',
+      '<w:document xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" '+
+      'xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" mc:Ignorable="w14" '));
+    const doc=open('local.docx',local),before=doc.ast();
+    t.after(()=>doc.close());
+    let result;
+    doc.composePages({additional:[{name:'external.docx',bytes:donor}],publish:bytes=>{result=bytes;}});
+    assert.equal(doc.ast(),before);
+    assert.deepEqual(doc.serialize(),local);
+    assert.equal(hash(donor),digest);
+    const combined=open('combined.docx',result);
+    t.after(()=>combined.close());
+    const owners=slots(combined);
+    assert.equal(owners.length,6);
+    assert.notEqual(owners[0].partPath,owners[3].partPath);
+    assert.deepEqual(owners.slice(3).map(s=>s.partPath),Array(3).fill(owners[3].partPath));
+    checkNote(combined,owners[3].partPath,unzipSync(donor)['media/calibration.png']);
+    assert.throws(()=>combined.apply({...split,sectionId:'word:section:3'}),loss);
+    combined.apply({...range,text:'AB'});
+    assert.equal(slots(combined)[3].blocks[0].text,'Shared '+role);
+    writeFileSync(join(output,label+'-extension-merged.docx'),combined.save());
   });
 }

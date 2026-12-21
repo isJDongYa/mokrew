@@ -18,6 +18,22 @@ const only=(items:Node[])=>items.length===1?items[0]:undefined;
 const one=(owner:Node|undefined,namespace:string,name:string)=>only(children(owner,namespace,name));
 const attr=(node:Node|undefined,name:string,namespace=''):string|undefined=>node && getOoxmlAttribute(node,namespace,name);
 
+// The editor updates the native frame and the paired preview together.
+export function pairedModelBranch(wrapper: Node) {
+  const mc = ns.markupCompatibility;
+  if (wrapper.name.namespaceUri !== mc || wrapper.name.localName !== 'AlternateContent' || children(wrapper).length !== 2) return;
+  const choice = one(wrapper,mc,'Choice'), fallback = one(wrapper,mc,'Fallback');
+  const frame = only(children(choice)), picture = only(children(fallback));
+  if (!choice || !frame || !picture || frame.name.localName !== 'graphicFrame' || picture.name.localName !== 'pic'
+    || frame.name.namespaceUri !== picture.name.namespaceUri) return;
+  const p = picture.name.namespaceUri;
+  if (p !== ns.presentationml && p !== ns.strictPresentationml) return;
+  const a = p === ns.presentationml ? ns.drawingml : ns.strictDrawingml;
+  const data = one(one(frame,a,'graphic'),a,'graphicData');
+  const model = one(data,'http://schemas.microsoft.com/office/drawing/2017/model3d','model3d');
+  if (model && attr(data,'uri') === model.name.namespaceUri) return { wrapper, choice, picture, frame, model };
+}
+
 // Require a single recognized choice and a single native preview. MCE has
 // already resolved Requires against all in-scope declarations, including aliases.
 export type ChoiceInfo={selected:number|'fallback'|null;choices:{requires:{namespace?:string}[]}[]};

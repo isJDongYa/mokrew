@@ -12,7 +12,7 @@ const tracks = {
 
 // Missing extension IDs are legal in legacy tables. A malformed or ambiguous
 // marker must not be mistaken for a missing ID and assigned a synthetic key.
-export function readPptxTableTrack(node: XmlNode, kind: Track): { nativeId?: number; nativeIdIssue?: string } {
+export function readPptxTableTrack(node: XmlNode, kind: Track, onMarker?: (node: XmlNode) => void): { nativeId?: number; nativeIdIssue?: string } {
   const [localName, uri] = tracks[kind];
   const drawing = node.name.namespaceUri;
   const extensions = childOoxmlElements(node, drawing, 'extLst')
@@ -24,8 +24,9 @@ export function readPptxTableTrack(node: XmlNode, kind: Track): { nativeId?: num
   if (markers.length !== 1) return { nativeIdIssue: markers.length ? 'duplicate-marker' : 'missing-marker' };
   const raw: string | undefined = getOoxmlAttribute(markers[0], '', 'val')?.trim();
   const value = Number(raw);
-  return raw && /^(?:\+?\d+|-0+)$/u.test(raw) && value <= 0xffffffff
-    ? { nativeId: Math.abs(value) } : { nativeIdIssue: 'invalid-value' };
+  if (!raw || !/^(?:\+?\d+|-0+)$/u.test(raw) || value > 0xffffffff) return { nativeIdIssue: 'invalid-value' };
+  onMarker?.(markers[0]);
+  return { nativeId: Math.abs(value) };
 }
 
 function readPptxTableTrackId(node: XmlNode, kind: Track) {

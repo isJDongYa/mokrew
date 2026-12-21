@@ -9,6 +9,46 @@ import { OOXML_NAMESPACE } from './namespaces.js';
 import { parseOoxmlPackageModel, resolveOoxmlInternalRelationshipTarget, } from './packageModel.js';
 import { isXmlNcName, childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from './xmlAst.js';
 import type { OoxmlPartDrafts } from './xmlAst.js';
+type SourceReference = {
+    id: string; type: string; targetMode: string; target: string; resolvedTarget?: string;
+};
+type ReferenceSet = {
+    sourcePart: string; relationshipPart?: string; relationships: readonly SourceReference[];
+};
+
+// Only explicitly referenced IDs belong to opaque markup in its host.
+// Beyond that boundary we cannot interpret a vendor part, so keep every
+// outgoing edge. Follow internal parts once, without opening external links.
+export function retainedOoxmlReferences(sets: readonly ReferenceSet[], owner: string,
+    ids: ReadonlySet<string>, contentType: (part: string) => string | undefined) {
+    const bindings: (string | undefined)[][] = [];
+    const targets = new Set<string>();
+    if (ids.size) {
+        const bySource = new Map(sets.map(set => [set.sourcePart, set]));
+        const roots = new Map(bySource.get(owner)?.relationships.map(link => [link.id, link]));
+        const add = (source: string, link: SourceReference) => {
+            const { id, type, targetMode, target, resolvedTarget } = link;
+            const part = targetMode === 'Internal' && resolvedTarget ? relationshipPartPath(resolvedTarget) : undefined;
+            bindings.push([source, id, type, targetMode, target, resolvedTarget, part && contentType(part)]);
+            if (part) targets.add(part);
+        };
+        for (const id of ids) {
+            const link = roots.get(id);
+            if (link) add(owner, link);
+            else bindings.push([owner, id]);
+        }
+        // Set iteration also visits newly discovered targets, without recursion.
+        for (const part of targets) {
+            if (part === owner) continue;
+            const set = bySource.get(part);
+            if (!set) continue;
+            if (set.relationshipPart) targets.add(set.relationshipPart);
+            for (const link of set.relationships) add(part, link);
+        }
+    }
+    return { bindings, targets: Object.freeze([...targets]) };
+}
+
 export function inspectOoxmlRelationshipGraph(entries, model = parseOoxmlPackageModel(entries)) {
     const issues = [];
     for (const relationshipSet of model.relationshipSets) {

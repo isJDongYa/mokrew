@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { assertPptxTextOwners, hasPptxTextOwners, inactivePptxBranches } from '../ast/opaqueMarkup.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -689,7 +690,12 @@ export function editPptxAstTextRange(ast, command, resourceEntries, updateSyntax
     return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
   }
 
-  const effective = projectTextBodyMarkup(body, nativeSlide);
+  const inactive = hasPptxTextOwners(beforeMarkup) ? new WeakSet() : undefined;
+  const effective = projectTextBodyMarkup(body, nativeSlide, undefined, inactive);
+  if (inactive) {
+    projectTextBodyMarkup(beforeMarkup, nativeSlide, undefined, inactive);
+    assertPptxTextOwners(beforeMarkup, body, inactive);
+  }
   const { assets, entries, relationshipMap, contentTypes } = picture;
   const addResource = path => path;
   const direct = parsePptxTextBody(effective, slide.theme, relationshipMap, addResource, {
@@ -771,11 +777,12 @@ export function projectPptxLayoutMarkup(ast, slide, nativeSlide, theme, resource
   };
 }
 
-function projectTextBodyMarkup(body, nativeSlide, sourceNodes) {
+function projectTextBodyMarkup(body, nativeSlide, sourceNodes, inactive) {
   if (!nativeSlide?.scope?.length) return body;
   const root = ooxmlElement(nativeSlide.rootName, nativeSlide.scope, [body]);
   const projected = processMarkupCompatibility({ kind: 'document', children: [root] }, SUPPORTED_PPTX_NAMESPACES,
-    sourceNodes ? { onElement: (source, effective) => { sourceNodes.set(effective, source); } } : undefined);
+    { onElement: sourceNodes && ((source, effective) => { sourceNodes.set(effective, source); }),
+      onAlternate: inactive && inactivePptxBranches(inactive) });
   return firstOoxmlElement(projected.children[0], body.name.namespaceUri, 'txBody');
 }
 

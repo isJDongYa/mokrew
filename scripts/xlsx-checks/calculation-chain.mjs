@@ -135,6 +135,67 @@ for (const strict of [true,false]) {
       } finally {s.close()}
     }
   });
+  test(family+' array anchor and its explicit child retain both chain records and one formula',()=>{
+    const pair='<c i="1" r="C1" l="1" a="1"/><c i="1" r="C1" s="1"/>';
+    for(const omit of [false,true]) {
+      const input=sample(strict,pair+'<c r="A1"/>'+(omit?'':'<c r="B1" s="0"/>'));
+      const session=start(input);
+      try {
+        const chainModel=session.ast().workbook.calculationChain;
+        assert.deepEqual(chainModel.omissions,omit?[{sheetId:'workbook:sheet:1',count:1,first:'B1'}]:undefined);
+        const rows=chainModel.cells;
+        assert.notEqual(rows[0].id,rows[1].id);
+        assert.deepEqual(rows.slice(0,3).map(c=>[c.cell,c.arrayFormula,c.declaredArray,c.childChain,c.newDependencyLevel]),[
+          ['C1',true,undefined,false,true],['C1',true,false,true,false],['A1',false,undefined,true,false],
+        ]);
+        const original=(book,parts)=>{
+          assert.deepEqual(book.calculationChain,chainModel);
+          assert.deepEqual(parts[chain],input[chain]);
+          assert.deepEqual(parts[sheet],input[sheet]);
+        };
+        roundtrip(session,strict,original);
+        session.apply(rebuild);
+        const rebuilt=book=>assert.deepEqual(book.calculationChain.cells.map(c=>c.cell),['A1','B1','C1']);
+        roundtrip(session,strict,rebuilt);
+        assert.ok(session.undo()); roundtrip(session,strict,original);
+        assert.ok(session.redo()); roundtrip(session,strict,rebuilt);
+      } finally { session.close(); }
+    }
+  });
+  test(family+' inherited child state is valid on a paired entry, explicit reset is not',()=>{
+    const before='<c i="1" r="A1" s="1"/><c r="B1"/><c r="C1" a="true"/>';
+    const input=sample(strict,before+'<c r="c1"/>');
+    const session=start(input);
+    try {
+      const model=session.ast().workbook.calculationChain;
+      assert.equal(model.omissions,undefined);
+      assert.deepEqual(model.cells.map(c=>[c.cell,c.childChain]),[['A1',true],['B1',true],['C1',true],['C1',true]]);
+      roundtrip(session,strict,(book,parts)=>{
+        assert.deepEqual(book.calculationChain,model);
+        assert.deepEqual(parts[chain],input[chain]);
+      });
+    } finally { session.close(); }
+    assert.throws(()=>start(sample(strict,before+'<c r="C1" s="0"/>')),/Duplicate XLSX calculation chain cell/u);
+  });
+  test(family+' duplicates require adjacent array and child flags on the same formula anchor',()=>{
+    const parent='<c i="1" r="C1" a="1"/>', child='<c r="c1" s="true"/>';
+    const reject=parts=>assert.throws(()=>start(parts),/Duplicate XLSX calculation chain cell/u);
+    for(const links of [
+      parent+parent,parent+child+child,parent+'<c r="A1"/>'+child,
+      parent+'<c r="C1"/>',parent+'<c r="C1" s="0"/>',
+      parent+'<c r="C1" s="1" l="1"/>',parent+'<c r="C1" s="1" t="1"/>',
+      parent+'<c r="C1" s="1" a="1"/>','<c r="C1" i="1"/>'+child,
+      '<c r="C1" i="1" a="1" s="1"/>'+child,'<c r="C1" i="1" a="1" t="1"/>'+child,
+      '<c r="A1" i="1" a="1"/><c r="A1" s="1"/>','<c r="B1" i="1" a="1"/><c r="B1" s="1"/>',
+      '<c i="1" r="C1" s="1"/>'+parent,
+      ...(!strict?[parent+'<c ref="C1" s="1"/>', '<c ref="C1" i="1" a="1"/>'+child]:[]),
+    ]) reject(sample(strict,links));
+    for(const ref of ['', ' ref="A1:C1"']){
+      const parts=sample(strict,parent+child);
+      edit(parts,sheet,' t="array" ref="C1"',' t="array"'+ref);
+      reject(parts);
+    }
+  });
   test(family+' S-P01 CT_CalcCell, CT_CalcChain inheritance, array precedence, implicit grid and signed sheet IDs', () => {
     for (const id of [0,70000,2147483647]) {
       const input = sample(strict,'<c i="+'+id+'" r="A1" s="1" t="true"/><c '+(strict?'r':'ref')+'="B1" a="1"/>'

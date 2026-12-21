@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { missingArrayDiagnostic, missingArrayProblem } from '../spreadsheet/missingArray.js';
 import { XLSX_WORKBOOK_AST_KIND, createXlsxNodeMeta, freezeXlsxTree } from '../ast/workbookAst.js';
 import { calculateXlsxModel } from '../spreadsheet/formulaCalculation.js';
 import { cellImageRelationship, calculatedDisplayImage } from '../compatibility/displayImages.js';
@@ -110,7 +111,11 @@ function bindWorkbook(resources, filePath, options, authoredParts, previous, cha
       if (reuse.has(sheet.id)) return [sheet.id, previous.worksheets.get(sheet.id)];
       let worksheet;
       try {
-        worksheet = parseXlsxWorksheetModel(entries, sheet.id, metadataCatalog, { workbook: workbookModel, readXmlPart });
+        worksheet = parseXlsxWorksheetModel(entries, sheet.id, metadataCatalog, {
+          workbook: workbookModel, readXmlPart, inspectMissingArray: !previous,
+        });
+        for (const address of worksheet.missingArrays ?? [])
+          parseDiagnostics.push(missingArrayDiagnostic(sheet,address));
         if (worksheet.background?.resourceDiagnostic) {
           const issue = worksheet.background.resourceDiagnostic;
           parseDiagnostics.push(Object.freeze({ ...issue, sourceNodeId: worksheet.background.id,
@@ -270,7 +275,7 @@ function bindWorkbook(resources, filePath, options, authoredParts, previous, cha
     numberFormatRanges: Object.freeze([]),
     parseDiagnostics: Object.freeze(parseDiagnostics),
   });
-  return deriveUncachedXlsxSpillErrors(ast);
+  return missingArrayProblem(ast) ? ast : deriveUncachedXlsxSpillErrors(ast);
 }
 
 function minimalPreview(filePath, workbook) {

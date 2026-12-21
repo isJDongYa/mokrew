@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/session.mjs
+import { missingArrayProblem, requireArrayFormulas } from './spreadsheet/missingArray.js';
 import { reviewWorkbook } from './compatibility/review.js';
 import { checkWorkbookSave, checkOpaqueValues } from './compiler/saveChecks.js';
 import { relocatedCommands, workbookRelocation } from './ast/relocation.js';
@@ -106,7 +107,8 @@ function openSession(filePath,originalBytes,options) {
   // the first revision. Inspection sessions can still inspect stored caches.
   const retainedParts = new Set();
   const load = documentAst.workbook.calculation;
-  if (options.calculateOnOpen && load?.fullCalculationOnLoad && load.mode !== 'manual') {
+  const missing = missingArrayProblem(documentAst);
+  if (!missing && options.calculateOnOpen && load?.fullCalculationOnLoad && load.mode !== 'manual') {
     options.signal?.throwIfAborted();
     const calculated = recalculateXlsxAst(documentAst, { automatic: true }, options);
     options.signal?.throwIfAborted();
@@ -223,7 +225,7 @@ function openSession(filePath,originalBytes,options) {
   const calculateFeed = (ast, reader) => recalculateXlsxAst(ast, { references: xlsxRtdReferences(ast) },
     { ...options, formulaEnvironment: feedEnvironment(reader) });
   const liveWorkbook = () => {
-    if (!rtd || documentAst.workbook.calculation?.mode === 'manual') return documentAst;
+    if (missing || !rtd || documentAst.workbook.calculation?.mode === 'manual') return documentAst;
     if (rtdProjection?.source !== documentAst) {
       const { ast: live } = calculateFeed(documentAst, rtd);
       rtdProjection = { source: documentAst, ast: live === documentAst ? { ...live } : live };
@@ -517,6 +519,7 @@ function openSession(filePath,originalBytes,options) {
   function preflightSave(rewrite=false){
     checkRevision();
     const unchanged=originalBytes && documentAst===originalAst && sourceEntries===originalEntries;
+    if (rewrite || !unchanged) requireArrayFormulas(documentAst);
     checkWorkbookSave(documentAst,unchanged?new Set():changedPaths(),rewrite);
   }
 
@@ -650,7 +653,7 @@ function openSession(filePath,originalBytes,options) {
       scanned+=cells.length;
       if (visible && (row.hidden || row.height===0)) continue;
       rows.push({index:row.index,cells:(visible?cells.filter(shown):cells).map(c=>({
-        column:c.column,row:c.row,occupied:!!c.formula||!!c.content&&c.content.kind!=='blank',
+        column:c.column,row:c.row,occupied:!!c.missingArray||!!c.formula||!!c.content&&c.content.kind!=='blank',
         rawValue:scalarValue(c,ast.sharedStrings),formula:c.formula?.text,
         calculationIssue:calculationStatus(ast,sheet,c,options.formulaEnvironment).calculationIssue,
       }))});
@@ -660,6 +663,7 @@ function openSession(filePath,originalBytes,options) {
   }
   const session = {
     state,
+    assertEditable:()=>requireArrayFormulas(documentAst),
     checkWorkbookSave:()=>preflightSave(),
     async reviewWorkbook(request) {
       checkRevision();
@@ -1030,6 +1034,8 @@ function openSession(filePath,originalBytes,options) {
           if(parameters!==undefined && (!parameters || typeof parameters!=='object'||Array.isArray(parameters)||
             Object.keys(parameters).some(key=>!['cell','value','formula','range','content','startCell'].includes(key))||
             encodeCommand(parameters).byteLength>32768))throw new TypeError('Invalid preflight arguments');
+          if(missing && (sheetId===undefined || sheet) && (!signature || commandKind==='document.removeDigitalSignatures'))
+            return {kind:'xlsx.ast-selection',xlsx:{scope,commandKind,sheetId,status:'protected',code:missing.code,reason:missing.message}};
           const probe={...parameters,kind:commandKind,sheet:sheetId,sheetId};
           const required=parameters===undefined ? paged : gridExpansionPlan(documentAst,probe);
           const expansionCells=required.reduce((n,s)=>n+s.cells.length,0);

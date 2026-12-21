@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { missingArrayCause } from './missingArray.js';
 import { hasSpillExpression } from '../compatibility/source.js';
 import { subtotalFunctions } from './subtotalFunctions.js';
 import { demandedPredecessors, canonicalCell, cellKey, reverseDependencies, formulaDependents, affectedFormulaCells, executionOrder } from './dependencySchedule.js';
@@ -373,6 +374,12 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
         trialRules:options.trialRules, signal, random: options.random, formulaEnvironment: options.formulaEnvironment, visibleCell: options.visibleCell,
         recentCell: options.recentCell ?? options.references?.at(-1), hyperlinkTargets, linkedSource:options.linkedSource,
     };
+    // Any calculation that actually reads a missing anchor must keep its own cache.
+    for (const {sheet,model} of sheets) for (const address of model.missingArrays ?? []) {
+        const key = cellKey(sheet.id, address);
+        context.unavailable.add(key);
+        context.unavailableDetails.set(key, { ...missingArrayCause, source:key });
+    }
     const localCubeSources = new Map((workbook.localCubes ?? []).flatMap(definition => {
         const source = sheets.find(({sheet}) => sheet.name === definition.sheetName);
         return source ? [[cubeKey(definition.connectionName), {definition, source}]] : [];

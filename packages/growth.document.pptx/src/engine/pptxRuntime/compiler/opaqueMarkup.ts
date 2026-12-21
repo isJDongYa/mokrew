@@ -1,7 +1,7 @@
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { decodeOoxmlXmlSource, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
-import { capturePptxOpaqueMarkup, inactivePptxBranches, requiresPptxOpaqueOwner, type PptxOpaqueMarkup } from '../ast/opaqueMarkup.js';
+import { capturePptxOpaqueMarkup, inactivePptxBranches, type PptxOpaqueMarkup } from '../ast/opaqueMarkup.js';
 
 function key(record: PptxOpaqueMarkup) {
   // Introducing an Office transition or timing choice wraps the native owner.
@@ -25,6 +25,7 @@ export function encodePptxXmlSource(text: string, template: Uint8Array) {
 // substituting source lexemes so edits to active children are never undone.
 export function restorePptxOpaqueMarkup(output: Map<string, Uint8Array>, original: ReadonlyMap<string, Uint8Array>,
   records: readonly PptxOpaqueMarkup[] | undefined) {
+  const rewritten = new Set<PptxOpaqueMarkup>();
   const parts = new Map<string, PptxOpaqueMarkup[]>();
   for (const record of records ?? []) {
     const part = record.partPath;
@@ -44,8 +45,19 @@ export function restorePptxOpaqueMarkup(output: Map<string, Uint8Array>, origina
     const document = parseOoxmlXml(raw, part, { locations, attributeLocations });
     processMarkupCompatibility(document, SUPPORTED_PPTX_NAMESPACES, { onAlternate: inactivePptxBranches(inactive) });
     const byKey = new Map<string, PptxOpaqueMarkup[]>();
+    const occurrences = new Map<string, number>();
+    const countKey = (item: PptxOpaqueMarkup) => JSON.stringify([item.shapeIds, item.namespaceUri, item.name, item.fingerprint]);
+    for (const source of expected) {
+      if (source.boundary === 'wrapper') continue;
+      const id = countKey(source);
+      occurrences.set(id, (occurrences.get(id) ?? 0) + 1);
+    }
     capturePptxOpaqueMarkup(document, raw, part, locations, attributeLocations, inactive, record => {
       const id = key(record), list = byKey.get(id) ?? [];
+      const occurrence = countKey(record);
+      const remaining = occurrences.get(occurrence);
+      if (remaining === 0) throw new Error('PPTX 编译会重复保留扩展。' + part + ' ' + record.name);
+      if (remaining !== undefined) occurrences.set(occurrence, remaining - 1);
       list.push(record);
       byKey.set(id, list);
     });
@@ -56,11 +68,15 @@ export function restorePptxOpaqueMarkup(output: Map<string, Uint8Array>, origina
       seen.set(id, index + 1);
       const current = byKey.get(id)?.[index];
       const equivalent = current && current.fingerprint === source.fingerprint;
-      if (requiresPptxOpaqueOwner(source) && (!current || (!equivalent && source.boundary !== 'wrapper'))) {
+      const rebound = current && Object.keys(source.scope).some(prefix => current.scope[prefix] !== source.scope[prefix]);
+      if (!current || rebound || !equivalent && source.boundary !== 'wrapper') {
+        if (source.nativeWriter) {
+          rewritten.add(source);
+          continue;
+        }
         throw new Error('PPTX 编译会丢失或更改保留扩展。' + part + ' ' + source.parent + ' ' + source.name);
       }
       if (!current || !equivalent || source.lexical === current.lexical) continue;
-      if (Object.keys(source.scope).some(prefix => current.scope[prefix] !== source.scope[prefix])) continue;
       edits.push({ start: current.characterStart, end: current.characterEnd, text: source.lexical });
     }
     if (!edits.length) continue;
@@ -73,4 +89,5 @@ export function restorePptxOpaqueMarkup(output: Map<string, Uint8Array>, origina
     }
     output.set(part, encodePptxXmlSource(result.join('') + raw.slice(offset), bytes));
   }
+  return rewritten;
 }

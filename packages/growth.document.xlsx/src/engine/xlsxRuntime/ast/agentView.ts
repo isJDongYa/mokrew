@@ -1,3 +1,4 @@
+import { missingArrayIssue, missingArrayProblem } from '../spreadsheet/missingArray.js';
 import {formulaRestricted} from './protectionView.js';
 import {branchSummary,gridSourceState} from './worksheetBranches.js';
 import {editableXlsxFormula} from '@mokrew/xlsx-shared/formula-entry';
@@ -57,6 +58,7 @@ type CellFormula = {
 };
 export type Cell = CellAddress & {
   opaqueValue?: true;
+  missingArray?: true;
   displayImage?: import('../compatibility/displayImages.js').DisplayImageBinding;
   metadata?: {richValue?:{
     localImage?:import('../compatibility/displayImages.js').EmbeddedPicture;
@@ -133,7 +135,7 @@ type DefinedName = { id: string; name: string; type: string; hidden?: boolean; f
   scope: { kind: string; sheetId?: string } };
 type Workbook = WorkbookAccess & import('./queryRefresh.js').DataSources & {
   partPath: string; conformance?: string; properties: { dateSystem: string }; calculationFeatures?: readonly string[]; calculation?: { mode?: string; calculationCompleted?: boolean };
-  calculationChain?: {partPath:string; omissions?:readonly {sheetId:string; count:number; first:string}[]};
+  calculationChain?: {partPath:string; opaquePayload?:true; omissions?:readonly {sheetId:string; count:number; first:string}[]};
   sheets: readonly Sheet[]; definedNames: readonly DefinedName[]; advancedData?:XlsxPivotMetadata;
   extensions?: { features: readonly Structure[]; unknownSpreadsheetNamespaces: readonly string[];
     activeContent: readonly Structure[]; futureMetadataParts: readonly string[];
@@ -242,6 +244,10 @@ function formulaView(formula: CellFormula, max: number) {
 
 export function calculationStatus(ast: XlsxReadAst, sheet: Worksheet, cell: Cell, environment?: XlsxFormulaEnvironment):
     { resultSource?: string; calculationIssue?: FormulaIssue; effectiveFormula?: string } {
+  if (cell.missingArray) {
+    const calculationIssue=missingArrayIssue(sheet.name,cell);
+    return { resultSource:calculationIssue.state==='cached'?'part-cache':'missing',calculationIssue };
+  }
   if (!cell.formula && !cell.formulaMembership && !cell.formulaResultSource) return {};
   const hasValue = cell.content !== undefined && cell.content.kind !== 'blank';
   const resultSource = cell.formulaResultSource ?? (hasValue ? 'part-cache' : 'missing');
@@ -298,7 +304,8 @@ function cellView(cell: Cell, ast: XlsxReadAst, sheet: Worksheet, environment?: 
   return {
     id: cell.id, reference: cell.reference, row: cell.row, column: cell.column, present: true,
     ...(cell.opaqueValue ? {valueEditBlocked:'opaque-content'} : {}),
-    storageType: cell.storageType, valueKind: cell.content?.kind ?? 'blank', value,
+    ...(cell.missingArray ? {valueEditBlocked:'missing-array-formula'} : {}),
+    storageType: cell.storageType, valueKind: cell.content?.kind ?? (cell.missingArray?'unavailable':'blank'), value,
     ...(richResult?.fields ? {valueFields:{kind:richResult.kind,count:richResult.fields.size,
       names:Array.from(richResult.fieldNames.values() as Iterable<string>).slice(0,256)}} : {}),
     ...(richResult?.iconIndex!==undefined ? {iconIndex:richResult.iconIndex} : {}),
@@ -540,15 +547,17 @@ function *diagnostics(ast:XlsxReadAst, selected:Sheet|undefined, environment?:Xl
     yield {kind:'package',code:'XLSX_MEDIA_RELATIONSHIP',partPath:media.sourcePart,relationshipId:media.relationshipId,
       role:media.role,reason:media.issue};
   const chain = ast.workbook.calculationChain;
+  if(chain?.opaquePayload) yield {kind:'calculationChain',code:'XLSX_OPAQUE_CALCULATION_CHAIN',
+    partPath:chain.partPath,message:'计算链含有附加内容，保留原始顺序。不能覆盖公式或重建计算链。'};
   for (const entry of chain?.omissions ?? []) {
     if (!selected || selected.id === entry.sheetId)
       yield {kind:'calculationChain',code:'XLSX_CALC_CHAIN_INCOMPLETE',partPath:chain!.partPath,sheetId:entry.sheetId,
-        cell:entry.first,count:entry.count,message:`计算链未列出本表的 ${entry.count} 个公式单元格，可重建计算链。`};
+        cell:entry.first,count:entry.count,message:`计算链未列出本表的 ${entry.count} 个公式单元格${chain?.opaquePayload ? "。" : "，可重建计算链。"}`};
   }
   for (const entry of ast.parseDiagnostics ?? []) {
     const detail = entry as Fields;
     if (!selected || detail.partPath === selected.partPath) {
-      yield { kind:'parse', ...pick(detail,['partPath','sourceNodeId','relationshipId','message','code']) };
+      yield { kind:'parse', ...pick(detail,['partPath','sourceNodeId','relationshipId','message','code','sheetId','cell']) };
     }
   }
   for (const sheet of selected ? [selected] : ast.workbook.sheets) {
@@ -1222,6 +1231,7 @@ export function readXlsxAgentView(input: unknown, selector: unknown, environment
     throw new TypeError('XLSX 读取范围必须指定有效的 scope 和对应参数');
   }
   return structuredClone({ kind: 'xlsx.ast-selection', xlsx: { scope,
+    ...(missingArrayProblem(ast) && {readOnly:true,reason:'missing-array-formula'}),
     ...(ast.source?.signatureParts.length && {readOnly:true,reason:'digital-signatures'}),
     ...readSelection(ast, request, scope, environment) } });
 }

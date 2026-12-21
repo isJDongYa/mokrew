@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { refuseChainRewrite } from '../spreadsheet/chainPayload.js';
 import { refuseOpaqueValue } from '../spreadsheet/opaqueCell.js';
 import { xlsxCalendarSystem } from '../spreadsheet/dateSerial.js';
 import { hasXlsxSheetSpans } from '../spreadsheet/formulaReferences.js';
@@ -1406,14 +1407,17 @@ function planCellMutation(ast, mutation) {
   const nextSemantic = semanticCell(ast.workbook, sheet.id, mutation.cell, reference, content, mutation.formula, metadata?.cells?.get(mutation.cell) ?? previous);
   if (!metadata?.write && sameCell(previous, nextSemantic, mutation.materializeKind)) return noChange(ast);
   if (previous?.opaqueValue) refuseOpaqueValue(mutation.cell);
+  const chain=ast.workbook.calculationChain;
+  if (chain?.opaquePayload && (previous?.formula || nextSemantic?.formula)) refuseChainRewrite(chain.partPath);
   const nodeId = `xlsx:cell:${sheet.id}:${mutation.cell}`;
   const metadataPlan = ast.metadataCatalog ? metadata?.write ?? { additions: [], patches: [] } : undefined;
+  const preserve=chain?.opaquePayload ? {preserveChain:true} : undefined;
   const edit = Object.freeze(mutation.materializeKind === 'sheet.setCell' && content === mutation.content ? {
-    kind: 'sheet.setCell', sheet: sheet.id, cell: mutation.cell, value: mutation.value,
+    kind: 'sheet.setCell', sheet: sheet.id, cell: mutation.cell, value: mutation.value, ...preserve,
     ...(metadataPlan ? { metadataPlan } : {}),
     ...(mutation.formula === undefined ? {} : { formula: mutation.formula }),
   } : {
-    kind: 'sheet.setTypedCell', sheetId: sheet.id, cell: mutation.cell, content,
+    kind: 'sheet.setTypedCell', sheetId: sheet.id, cell: mutation.cell, content, ...preserve,
     ...(metadataPlan ? { metadataPlan } : {}),
     ...(mutation.formula === undefined ? {} : { formula: mutation.formula }),
   });

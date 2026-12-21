@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { requireArrayFormulas } from '../spreadsheet/missingArray.js';
 import { assertGridBranchEdit } from '../ast/worksheetBranches.js';
 import { hasXlsxSheetSpans } from '../spreadsheet/formulaReferences.js';
 import { promotePagePart } from './promotePages.js';
@@ -429,6 +430,7 @@ function applyOne(working, input, context) {
 
 export function applyXlsxTransaction(initial, command, { filePath, options, validationGeneration, calculateFeed, allocateObjectIdentity, collectValidation, replaying, planValidation }) {
   if (command.kind === 'document.batch') checkXlsxProtocol(command);
+  requireArrayFormulas(initial.ast);
   const mergeReview = [];
   // A late observation can be rebased through one semantic operation without
   // re-running volatile formulas or changing the reviewed candidate.

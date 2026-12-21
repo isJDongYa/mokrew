@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { pairedModelBranch } from '../ast/slideAlternatives.js';
 import { DRAWING_LOCK_DEFINITIONS } from '../ast/drawingLocks.js';
 import { pptxTextEffectList } from './textAppearance.js';
 import { hasPptxCompatibilityMarkup } from '../parser/markup.js';
@@ -135,16 +136,8 @@ export function pairedModelDrawing(root, picture) {
   const fallback = findParent(root, picture);
   if (fallback?.name.namespaceUri !== namespace || fallback.name.localName !== 'Fallback') return;
   const wrapper = findParent(root, fallback);
-  if (wrapper?.name.namespaceUri !== namespace || wrapper.name.localName !== 'AlternateContent') return;
-  const branches = elementChildren(wrapper);
-  const choice = branches.find(part => part.name.namespaceUri === namespace && part.name.localName === 'Choice');
-  if (!choice || branches.length !== 2 || elementChildren(choice).length !== 1 || elementChildren(fallback).length !== 1) return;
-  const frame = elementChildren(choice)[0];
-  if (frame.name.localName !== 'graphicFrame' || frame.name.namespaceUri !== picture.name.namespaceUri) return;
-  const graphic = firstChild(firstChild(frame, 'graphic'), 'graphicData');
-  const model = firstChild(graphic, 'model3d');
-  if (model?.name.namespaceUri !== 'http://schemas.microsoft.com/office/drawing/2017/model3d') return;
-  return { wrapper, frame, model };
+  const pair = wrapper && pairedModelBranch(wrapper);
+  return pair?.picture === picture ? pair : undefined;
 }
 
 export function synchronizeModelFrame(pair, transform) {

@@ -5,6 +5,7 @@ import { capturePptxOpaqueMarkup, inactivePptxBranches, needsPptxAttributeLocati
 export type { PptxOpaqueMarkup } from '../ast/opaqueMarkup.js';
 import { matchedAlternative,type ChoiceInfo } from '../ast/slideAlternatives.js';
 import type { DrawingNode } from '../ast/drawingExtensions.js';
+import { nativeMarkupSites } from './nativeMarkupSites.js';
 import { pptxParseFailure } from './diagnostics.js';
 
 type MarkupName = { qualifiedName: string; namespaceUri: string; localName: string };
@@ -67,6 +68,7 @@ export function readPptxMarkupPart(entries: ReadonlyMap<string, Uint8Array>, par
     const raw = decodeOoxmlXmlSource(bytes);
     const attributeLocations = new WeakMap();
     const inactive = new WeakSet<MarkupNode>();
+    const choices = new WeakMap<MarkupNode, ChoiceInfo>();
     const saveInactive=inactivePptxBranches(inactive);
     const alternatives=new WeakMap<MarkupNode,DrawingNode>();
     const document = parseOoxmlXml(raw, partPath, {
@@ -104,12 +106,19 @@ export function readPptxMarkupPart(entries: ReadonlyMap<string, Uint8Array>, par
         }
       },
       onAlternate(info:ChoiceInfo,original:MarkupNode) {
+        if (preserve) choices.set(original, info);
         saveInactive(info,original);
         const match=matchedAlternative(info,original as DrawingNode);
         if(match)alternatives.set(match.picture,match.selected);
       },
     }, locations);
-    if (preserve) capturePptxOpaqueMarkup(document, raw, partPath, locations, attributeLocations, inactive, preserve);
+    if (preserve) {
+      // Keep the original node bindings local to this parse. Files without
+      // opaque records require no additional element walk.
+      let sites: ReturnType<typeof nativeMarkupSites> | undefined;
+      capturePptxOpaqueMarkup(document, raw, partPath, locations, attributeLocations, inactive, preserve,
+        node => (sites ??= nativeMarkupSites(document, choices)).get(node));
+    }
     return projected;
   } catch (cause) {
     throw pptxParseFailure('invalid-markup', cause, { partPath });

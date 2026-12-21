@@ -1,6 +1,9 @@
+import { retainedOoxmlReferences } from '@mokrew/document/opc/ooxml/relationships';
+import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { isDeepStrictEqual } from 'node:util';
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { activeGrid } from '../spreadsheet/worksheetGridXml.js';
+import { refuseChainRewrite } from '../spreadsheet/chainPayload.js';
 import { opaquePayloads, refuseOpaqueValue } from '../spreadsheet/opaqueCell.js';
 import type { XmlElement } from '../spreadsheet/xmlMappedFields.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -68,9 +71,19 @@ function linksIn(nodes:readonly XmlElement[], ids:Set<string>) {
   }
 }
 
-type Relation={id:string;type:string;targetMode:string;target:string;resolvedTarget?:string};
-function links(parts:Archive,path:string):Relation[] {
-  return readXlsxPackageGraph(parts).relationshipSets.find((set:{sourcePart:string})=>set.sourcePart===path)?.relationships??[];
+function retainedLinks(parts:Archive, path:string, ids?:ReadonlySet<string>) {
+  const graph=readXlsxPackageGraph(parts);
+  const types=(name:string)=>ooxmlContentTypeForPart(graph.contentTypes,name);
+  const outgoing=(source:string)=>graph.relationshipSets.find(
+    (set:{sourcePart:string})=>set.sourcePart===source)?.relationships??[];
+  const selected=ids??new Set<string>(outgoing(path).map((link:{id:string})=>link.id));
+  const links=retainedOoxmlReferences(graph.relationshipSets,path,selected,types);
+  return {...links,contentType:types(path)};
+}
+
+function preserved(parts:Archive, output:Archive, changed:Set<string>, path:string, ids?:ReadonlySet<string>) {
+  const before=retainedLinks(parts,path,ids);
+  return !before.targets.some(name=>changed.has(name)) && isDeepStrictEqual(before,retainedLinks(output,path,ids));
 }
 
 // Bulk edits and recalculation can change cells without going through a direct
@@ -78,6 +91,12 @@ function links(parts:Archive,path:string):Relation[] {
 export function checkOpaqueValues(opened:Root,original:Archive,output:Archive,changed:readonly string[]) {
   if (!changed.length) return;
   const paths=new Set(changed);
+  const chain=opened.workbook.calculationChain;
+  if(chain?.opaquePayload) {
+    const path=chain.partPath;
+    if(paths.has(path) || !output.has(path) || !preserved(original,output,paths,path))
+      refuseChainRewrite(path);
+  }
   for(const sheet of opened.workbook.sheets) {
     const cells=opened.worksheets.get(sheet.id)?.cells;
     const protectedCell=cells?.find(cell=>cell.opaqueValue);
@@ -90,11 +109,6 @@ export function checkOpaqueValues(opened:Root,original:Archive,output:Archive,ch
     const ids=new Set<string>();
     for(const nodes of prior.values())linksIn(nodes,ids);
     if(!ids.size)continue;
-    const before=links(original,path),after=links(output,path);
-    for(const id of ids) {
-      const a=before.filter(l=>l.id===id), b=after.filter(l=>l.id===id);
-      if(!isDeepStrictEqual(a,b) || a.some(l=>l.targetMode==='Internal' && l.resolvedTarget && paths.has(l.resolvedTarget)))
-        refuseOpaqueValue(protectedCell.reference);
-    }
+    if(!preserved(original,output,paths,path,ids))refuseOpaqueValue(protectedCell.reference);
   }
 }

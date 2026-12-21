@@ -1,4 +1,6 @@
 // @ts-nocheck
+import { missingArrayProblem } from '../spreadsheet/missingArray.js';
+import { calculationStatus } from '../ast/agentView.js';
 import { authorizedPreviewCell,formulaRestricted } from '../ast/protectionView.js';
 import { cellOffset } from '../ast/gridIndex.js';
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/ast/workbookProjection.mjs
@@ -10,6 +12,7 @@ import { projectXlsxMerges } from '../ast/mergedRanges.js';
 
 export function projectXlsxWorkbookAst(ast, filePath, resourceUrlBuilder = defaultResourceUrl) {
   assertXlsxWorkbookAst(ast);
+  const missing = missingArrayProblem(ast);
   const workbook = Object.freeze({
     ...ast.preview.workbook,
     namedStyles: ast.textResources?.styles.namedStyles,
@@ -55,6 +58,7 @@ export function projectXlsxWorkbookAst(ast, filePath, resourceUrlBuilder = defau
   });
   return {
     ...ast.preview,
+    ...(missing ? {warnings:[...(ast.preview.warnings ?? []),missing.message]} : {}),
     workbook,
     path: filePath,
     title: filePath.split(/[\\/]/u).at(-1) ?? filePath,
@@ -87,6 +91,7 @@ export function readXlsxWorkbookAstPage(ast, request) {
   const columnEnd = Math.min(16_384, columnStart + columnCount - 1);
   if (worksheet.opaqueSource) throw Object.assign(new Error('Unable to read worksheet ' + worksheet.partPath),
     {code:'XLSX_OPAQUE_SHEET',partPath:worksheet.partPath});
+  const missing = missingArrayProblem(ast);
   const selected = [];
   for (let at=cellOffset(worksheet.cells,{row:rowStart,column:columnStart}); at<worksheet.cells.length;) {
     if ((at & 255) === 0) request.signal?.throwIfAborted();
@@ -99,11 +104,14 @@ export function readXlsxWorkbookAstPage(ast, request) {
   const byRow = new Map();
   for (const item of selected) {
     const cells = byRow.get(item.row) ?? [];
+    const issue = missing && !formulaRestricted(worksheet,item.reference)
+      ? calculationStatus(ast,worksheet,item).calculationIssue : undefined;
     cells.push(Object.freeze({
       reference: item.reference,
       row: item.row,
       column: item.column,
       value: cellValue(item, ast.sharedStrings),
+      ...(issue ? {calculationIssue:issue} : {}),
       ...(item.formula && !formulaRestricted(worksheet,item.reference) ? { formula: item.formula.text ?? '' } : {}),
       ...(item.styleIndex !== undefined ? { styleIndex: item.styleIndex } : {}),
     }));

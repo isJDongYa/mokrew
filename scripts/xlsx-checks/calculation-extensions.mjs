@@ -1,3 +1,4 @@
+import {batch,formula,set} from '../xlsx-function-roundtrip.mjs';
 import { createEmptyXlsxDocumentSession as blank, createXlsxDocumentSession as open, xlsxPart, xlsxSchemaCheck } from '../xlsx-session.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -25,7 +26,7 @@ const pack=z=>Buffer.from(zipSync(z));
 const report={originals:[],edits:[],rejections:[]},checks=[];
 const check=(z,p,valid=true)=>checks.push([strFromU8(z[p]),valid]);
 const fixture=n=>readFileSync(join(root,readdirSync(root).find(f=>f.startsWith('xlsx-'+n+'-')&&f.endsWith('.xlsx'))));
-const meta=z=>Object.keys(z).find(p=>/^xl\/metadata\d*\.xml$/i.test(p));
+const meta=z=>Object.keys(z).find(p=>/^xl\/metadata(?:\d*|\/formulas)\.xml$/i.test(p));
 function change(z,p,from,to){
   const old=strFromU8(z[p]),xml=old.replace(from,to);
   assert.notEqual(old,xml,String(from));
@@ -110,6 +111,76 @@ if(root){
       ['bdbb8cdc','00000000',false]])reject(change(z,p,a,b),String(b),/fDynamic|fCollapsed|XLDAPR/,schema?p:null);
   });
 }
+
+test('An active dynamic-array record without an anchor formula is readable as evidence only',()=>{
+  const original=blank('anchor.xlsx');
+  let z;
+  try {
+    batch(original,set('A1',5),{...set('B1',null),formula:{kind:'dynamicArray',text:'_xlfn.SEQUENCE(2,1,11)',range:'B1:B2'}},
+      formula('C1','B1+1'),formula('C2','IFERROR(B1,9)'),formula('C3','SUM(B1:B2)'),formula('D1','IF(FALSE,B1,3)'));
+    z=unzipSync(original.serialize());
+  } finally { original.close(); }
+  validate(z);
+  const lost=change(z,part,/<f t="array"[^>]*>_xlfn\.SEQUENCE\(2,1,11\)<\/f>/,'');
+  const failure={code:'XLSX_MISSING_ARRAY_FORMULA'};
+  for (const cached of [true,false]) {
+    const parts=cached?lost:change(lost,part,'<v>11</v>','');
+    reject(parts,'missing-array-'+cached,/dynamic-array metadata on B1 requires an array formula/);
+    const input=pack(parts);
+    const s=open('anchor.xlsx',input,{preview:true,paged:true,calculateOnOpen:true});
+    try {
+      const before=s.state(),get=cell=>read(s,'cell',{sheetId,cell}).cell;
+      assert.equal(read(s).readOnly,true);
+      assert.equal(read(s,'diagnostics',{sheetId}).items.find(item=>item.code===failure.code)?.cell,'B1');
+      assert.equal(get('A1').value,5);
+      assert.equal(get('B2').value,12);
+      assert.equal(get('D1').value,3);
+      assert.equal(get('D1').calculationIssue,undefined);
+      const anchor=get('B1');
+      assert.equal(anchor.value,cached?11:null);
+      assert.equal(anchor.valueKind,cached?'number':'unavailable');
+      assert.equal(anchor.formula,undefined);
+      assert.equal(anchor.calculationIssue.state,cached?'cached':'pending');
+      assert.equal(anchor.resultSource,cached?'part-cache':'missing');
+      for(const [cell,value] of [['C1',12],['C2',11],['C3',23]]) {
+        const c=get(cell);
+        assert.equal(c.value,value);
+        assert.equal(c.calculationIssue.state,'cached');
+        assert.equal(c.calculationIssue.source,'Sheet1!B1');
+      }
+      const area={rowStart:1,rowCount:3,columnStart:1,columnCount:4};
+      const page=s.readWorkbookPage({sheetId,...area}).rows[0].cells;
+      assert.deepEqual(page[1].calculationIssue,anchor.calculationIssue);
+      assert.equal(page[2].calculationIssue.source,'Sheet1!B1');
+      const grid=s.readWorkbookView({view:'grid',sheet:sheetId,...area}).rows[0].cells;
+      assert.equal(grid[1].occupied,true);
+      assert.deepEqual(grid[1].calculationIssue,anchor.calculationIssue);
+      assert.equal(grid[2].calculationIssue.source,'Sheet1!B1');
+      assert.match(s.readWorkbookView({view:'selection-reference',sheet:sheetId,ranges:['B1:C1'],materialize:true}).text,/缺少动态数组公式 Sheet1!B1/);
+      const status=read(s,'availability',{sheetId,commandKind:'sheet.setCell',parameters:{cell:'A1',value:1}});
+      assert.equal(status.status,'protected');
+      assert.equal(status.code,failure.code);
+      assert.match(status.reason,/Sheet1!B1/);
+      assert.equal(get('A1').availability,'protected');
+      assert.throws(()=>s.assertEditable(),failure);
+      assert.throws(()=>s.prepare(set('A1',7)),failure);
+      assert.throws(()=>s.apply(set('B1',7)),failure);
+      assert.throws(()=>batch(s,set('A1',8),set('B1',9)),failure);
+      assert.throws(()=>s.apply({kind:'workbook.recalculate'}),failure);
+      assert.throws(()=>s.compile({mode:'full'}),failure);
+      assert.deepEqual(s.state(),before);
+      assert.equal(sha(s.serializeForSave()),sha(input));
+      assert.equal(sha(s.compile({mode:'incremental'}).bytes),sha(input));
+    } finally { s.close(); }
+  }
+  const inactive=change(lost,meta(lost),'fDynamic="1"','fDynamic="0"');
+  for(const valid of [z,inactive]){
+    const s=open('writable.xlsx',pack(valid));
+    try {s.assertEditable();probe(s);validate(unzipSync(s.serialize()));} finally {s.close();}
+  }
+  reject(change(lost,part,'cm="1"','cm="999"'),'invalid-index',/metadata/i);
+  reject(change(lost,part,'<v>11</v>','<f>11</f><v>11</v>'),'wrong-formula',/dynamic-array/i);
+});
 
 if(root)test('S-G087 a nested foreign copy does not activate an inactive record or receive new anchors',()=>{
   const z=unzipSync(fixture(15)),p=meta(z);

@@ -166,7 +166,7 @@ export function parseXlsxWorksheetModel(entries, stableSheetId, sharedMetadata, 
     const dynamicArrayMetadata = parseXlsxDynamicArrayMetadata(entries, inspection.parts.metadata, inspection.profile.spreadsheetml, metadata?.indexBase);
     const theme = parseXlsxThemeModel(entries);
     const grid = parseRows(sheetData, stableSheetId, inspection.profile.spreadsheetml, sharedStringCount, dynamicArrayMetadata, metadata, {
-        opaqueValues, styles, theme, columnRanges, dateSystem: xlsxCalendarSystem(workbook), displayImages:workbook.displayImages,
+        opaqueValues, inspectMissingArray:options.inspectMissingArray, styles, theme, columnRanges, dateSystem: xlsxCalendarSystem(workbook), displayImages:workbook.displayImages,
     });
     const layout = createWorksheetLayout(format, columnRanges, grid.rows, resolveXlsxNormalFont(styles, theme));
     const mergedRanges = parseMergedCellRanges(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'mergeCells'), stableSheetId, inspection.profile.spreadsheetml);
@@ -282,6 +282,7 @@ export function parseXlsxWorksheetModel(entries, stableSheetId, sharedMetadata, 
         layout,
         rows: Object.freeze(grid.rows),
         cells: Object.freeze(grid.cells),
+        ...(grid.missingArrays && {missingArrays:grid.missingArrays}),
         cellPresentations: grid.presentations,
         mergedRanges,
         ...(phoneticProperties ? { phoneticProperties } : {}),
@@ -557,7 +558,7 @@ function parseColumnRange(element, stableSheetId, index, styleCount) {
     });
 }
 function parseRows(sheetData, stableSheetId, namespaceUri, sharedStringCount, dynamicArrayMetadata, metadata, styleContext) {
-    const cells = [];
+    const cells = [], missingArrays = [];
     const presentations = new Map();
     const rows = resolveXlsxRows(sheetData, namespaceUri).map(({ element, index }) => {
         const styleCount = styleContext.styles.cellFormats.length;
@@ -574,9 +575,11 @@ function parseRows(sheetData, stableSheetId, namespaceUri, sharedStringCount, dy
                 : dynamicArrayMetadata.get(cellMetadataIndex);
             const resolvedMetadata = resolveXlsxCellMetadata(metadata, cellMetadataIndex, valueMetadataIndex);
             const parsedContent = parseXlsxCellContent(cell.element, namespaceUri, sharedStringCount, `${stableSheetId}:cell:${cell.address}:inline`, cell.address, dynamicMetadata, styleContext.dateSystem);
-            if (dynamicMetadata && !parsedContent.formula) {
+            const missingArray = !!dynamicMetadata && !parsedContent.formula;
+            if (missingArray && !styleContext.inspectMissingArray) {
                 throw new Error(`XLSX dynamic-array metadata on ${cell.address} requires an array formula`);
             }
+            if (missingArray) missingArrays.push(cell.address);
             const rowStyleIndex = rowStyle && booleanAttribute(element, 'customFormat', false) ? rowStyle.styleIndex : undefined;
             const inheritedColumnStyle = columnStyleIndex(styleContext.columnRanges, cell.reference.column);
             const effectiveStyleIndex = cellStyleIndex ?? rowStyleIndex ?? inheritedColumnStyle ?? 0;
@@ -611,6 +614,7 @@ function parseRows(sheetData, stableSheetId, namespaceUri, sharedStringCount, dy
                 ...(displayImage ? { displayImage } : {}),
                 phonetic: booleanAttribute(cell.element, 'ph', false),
                 storageType: parsedContent.storageType,
+                ...(missingArray ? {missingArray:true} : {}),
                 ...(styleContext.opaqueValues.has(cell.element) ? {opaqueValue:true,preserveOnSpillClear:true} : {}),
                 // An array cache may occupy a cell carrying extension data. Preserve the
                 // author-owned shell when the calculated rectangle later contracts.
@@ -650,7 +654,8 @@ function parseRows(sheetData, stableSheetId, namespaceUri, sharedStringCount, dy
             ...(resolution.membership ? { formulaMembership: resolution.membership } : {}),
         });
     });
-    return Object.freeze({ rows: Object.freeze(rows), cells: Object.freeze(resolvedCells), presentations });
+    return Object.freeze({ rows: Object.freeze(rows), cells: Object.freeze(resolvedCells), presentations,
+        ...(missingArrays.length && {missingArrays:Object.freeze(missingArrays)}) });
 }
 
 function worksheetStyleIndex(raw, styleCount) {

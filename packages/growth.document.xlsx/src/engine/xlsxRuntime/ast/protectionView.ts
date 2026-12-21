@@ -1,3 +1,4 @@
+import { missingArrayProblem } from '../spreadsheet/missingArray.js';
 import {sheetCellWritable,type SheetProtectionRanges} from '@mokrew/document/sheet-layout';
 import {parseXlsxCellReference} from '@mokrew/document/xlsx/cell-reference';
 import {resolveXlsxCellFormat} from '../spreadsheet/styles.js';
@@ -68,7 +69,7 @@ export function cellAccess(ast:XlsxReadAst,sheet:Worksheet,point:{row:number;col
   const protectedCell=!sheetCellWritable(active,sheet.protectedRanges??[],point.row,point.column,locked);
   const final=workbookIsFinal(ast.workbook);
   return {protectedCell,final,availability:ast.source?.signatureParts.length?'signed':final?'final':
-    protectedCell?'protected':'requires-command-check'};
+    protectedCell || missingArrayProblem(ast)?'protected':'requires-command-check'};
 }
 
 export const pivotLocked=(protection?:{sheet?:boolean;pivotTables?:boolean})=>

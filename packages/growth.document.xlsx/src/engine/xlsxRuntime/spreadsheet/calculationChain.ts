@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/calculationChain.mjs
-import { readXlsxPackageGraph, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
+import { hasChainPayload, refuseChainRewrite } from './chainPayload.js';
+import { inspectXlsxPartTree, readXlsxPackageGraph, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
 import * as path from 'node:path';
 import { opcPartComparisonKey } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
@@ -9,8 +10,8 @@ import { inspectXlsxPackage } from './package.js';
 import { planXlsxCalculationChain } from './formulaCalculation.js';
 import { applyXlsxCalculationPropertiesEdit } from './workbookModel.js';
 const CALC_CHAIN_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.calcChain+xml';
-export function invalidateXlsxCalculationChain(entries) {
-    const changed = new Set(deleteCalculationChainPart(entries));
+export function invalidateXlsxCalculationChain(entries, keepOrder = false) {
+    const changed = new Set(keepOrder ? [] : deleteCalculationChainPart(entries));
     for (const partPath of applyXlsxCalculationPropertiesEdit(entries, {
         fullCalculationOnLoad: true,
         calculationCompleted: false,
@@ -73,6 +74,8 @@ function deleteCalculationChainPart(entries) {
         .filter(({ type }) => type === `${inspection.profile.documentRelationships}/calcChain`) ?? [];
     if (relationships.length > 1)
         throw new Error('XLSX workbook has multiple calculation chain relationships');
+    const path = inspection.parts.calcChain;
+    if (path && hasChainPayload(inspectXlsxPartTree(entries,path))) refuseChainRewrite(path);
     const changed = new Set();
     const relationship = relationships[0];
     if (relationship) {

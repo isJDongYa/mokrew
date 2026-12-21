@@ -1,3 +1,4 @@
+import { retainedOoxmlReferences } from '@mokrew/document/opc/ooxml/relationships';
 import { createHash } from 'node:crypto';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { decodeOoxmlXmlSource, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -15,7 +16,7 @@ type Protected = {sourceTextMarkup?:readonly Fingerprint[];xmlParts:readonly Doc
 
 // Keep the source reader out of the AST. Opening an unrelated story must not
 // decompress a vendor payload just to establish its original relationship.
-const originals = new WeakMap<readonly Fingerprint[],Reader>();
+const originals = new WeakMap<Fingerprint,Reader>();
 
 function fingerprint(part:DocxXmlPart, model:Package) {
   const items = preservedDocxText(part);
@@ -30,28 +31,28 @@ function fingerprint(part:DocxXmlPart, model:Package) {
       && typeof value.value==='string') references.add(value.value);
     return value;
   });
-  const targets = new Set<string>();
-  const local = model.relationshipSets.find(set=>set.sourcePart===part.path)?.relationships;
-  const links = [...references].map(id=>{
-    const link = local?.find(item=>item.id===id);
-    if (!link) return [id,null];
-    const path = link.targetMode==='Internal' ? link.resolvedTarget.split(/[?#]/u,1)[0] : undefined;
-    if (path) targets.add(path);
-    const type = path && model.parts.find(item=>item.path===path)?.contentType;
-    return [id,link.type,link.targetMode,link.target,link.resolvedTarget,type];
-  });
-  const digest = createHash('sha256').update(xml).update(JSON.stringify(links)).digest('hex');
-  return Object.freeze({part:part.path,digest,targets:Object.freeze([...targets])});
+  const {bindings,targets}=retainedOoxmlReferences(model.relationshipSets,part.path,references,
+    name=>model.parts.find(item=>item.path===name)?.contentType);
+  const digest=createHash('sha256').update(xml).update(JSON.stringify(bindings)).digest('hex');
+  return Object.freeze({part:part.path,digest,targets});
 }
 
-export function retainTextMarkup(parts:Iterable<DocxXmlPart>, model:Package, entries:Reader) {
-  const result:Fingerprint[]=[];
+// A newly independent story may share a frozen XML tree with its source,
+// but has its own part name and local relationships. Bind each protected
+// owner once, without resampling earlier owners or mutating undo snapshots.
+export function retainTextMarkup(parts:Iterable<DocxXmlPart>, model:Package, entries:Reader,
+    previous?:readonly Fingerprint[]) {
+  const known = previous?.length ? new Set(previous.map(item=>item.part)) : undefined;
+  let additions:Fingerprint[]|undefined;
   for (const part of parts) {
+    if (known?.has(part.path)) continue;
     const item = fingerprint(part,model);
-    if (item) result.push(item);
+    if (!item) continue;
+    originals.set(item,entries);
+    (additions??=[]).push(item);
   }
-  if (result.length) originals.set(result,entries);
-  return Object.freeze(result);
+  if (!additions && previous) return previous;
+  return Object.freeze([...(previous??[]),...(additions??[])]);
 }
 
 function lost(part:string):never {
@@ -64,8 +65,9 @@ function lost(part:string):never {
 export function assertTextMarkup(ast:Protected, model:Package, entries:Reader, compiled=false) {
   const baseline = ast.sourceTextMarkup;
   if (!baseline?.length) return;
-  const source = originals.get(baseline);
-  for (const {part,digest,targets} of baseline) {
+  for (const item of baseline) {
+    const {part,digest,targets} = item;
+    const source = originals.get(item);
     const bytes = compiled && entries.get(part);
     const current = compiled
       ? bytes && {path:part,tree:parseOoxmlXml(decodeOoxmlXmlSource(bytes),part),modified:true}
