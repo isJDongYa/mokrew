@@ -786,6 +786,11 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     const state=calculationDescription(issue,app.language.startsWith('zh'));
     return [state,issue.name,issue.source].filter((v,i,a)=>a.indexOf(v)===i).join(' · ');
   }
+  function spokenCellValue(cell:Cell|undefined) {
+    const value = cell?.cellImage ? cell.cellImage.alt || label('单元格图片','Cell image') : scalar(cell?.value);
+    if (cell?.calculationIssue) return [value,issueLabel(cell.calculationIssue)].filter(Boolean).join(' · ');
+    return value || label('空白','Blank');
+  }
   const unavailable = Number(options.calculation?.unavailableCount);
   if (unavailable && options.auditFormula) {
     const status = button(label('未重算 '+unavailable,unavailable+' not calculated'),
@@ -1882,8 +1887,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     if (!current) return;
     if (document.activeElement === activePane?.scroller || !entry && document.activeElement === cellInput) {
       const spokenAddress = useR1C1 ? r1c1Address(active) : id;
-      const value = scalar(cell?.value) || label('空白', 'Blank');
-      const report = [current.sheet.name,spokenAddress,value,...describeCell(active,cell)].join(' · ');
+      const report = [current.sheet.name,spokenAddress,spokenCellValue(cell),...describeCell(active,cell)].join(' · ');
       if (spokenSelection.textContent !== report) spokenSelection.textContent = report;
     }
     if (peers.length) paintPeers();
@@ -3337,9 +3341,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       ? { ...source, value: source.formulaBarValue, textKind: 'string', richText: undefined, cellImage: undefined } : source;
     const name = useR1C1 ? r1c1Address(begin) : id;
     const messages = describeCell(begin,source);
-    const description = model?.cellImage ? model.cellImage.alt || label('单元格图片','Cell image')
-      : scalar(model?.value) || label('空白','Blank');
-    cell.setAttribute('aria-label',[current?.sheet.name,name,description].filter(Boolean).join(' · '));
+    cell.setAttribute('aria-label',[current?.sheet.name,name,spokenCellValue(model)].filter(Boolean).join(' · '));
     paintCell(cell, model, begin, size);
     if (!merged) resolveSharedGridBorders(cell,model,begin);
     const difference = differences.get(id);

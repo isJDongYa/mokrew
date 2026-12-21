@@ -1,10 +1,11 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.document.opc/src/ooxml/packageModel.mjs
 import { packItemKey, packPartKey, resolvePackTarget, parsePackIri as parsePresentationPackIri } from '../opc/packIri.js';
+import { SaxesParser } from 'saxes';
 import * as path from 'node:path';
 import { parsePackIri, resolveOoxmlInternalRelationshipTarget } from './packIri.js';
 export { composePackIri, parsePackIri, equivalentPackIris, resolvePackReference, resolveOoxmlInternalRelationshipTarget } from './packIri.js';
-import { createOoxmlPartLookup, opcPartComparisonKey, readArchiveText, readOoxmlArchive } from '../opc/package.js';
+import { createOoxmlPartLookup, opcPartComparisonKey, readArchiveText, readOoxmlArchive, ooxmlResourceStatus } from '../opc/package.js';
 import { normalizePartPath } from '../projection/pathUtils.js';
 import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml } from './xmlAst.js';
 import { OOXML_NAMESPACE } from './namespaces.js';
@@ -155,7 +156,7 @@ export function ooxmlContentTypeForPart(contentTypes, partPath) {
 }
 // Validate the package entry point without parsing application-specific
 // markup, following external links or expanding unrelated media.
-export function officeEntryType(bytes: Uint8Array, packIri: boolean): string {
+function officeEntry(bytes: Uint8Array, packIri: boolean) {
     const manifest = '[Content_Types].xml';
     const root = '_rels/.rels';
     const parts = readOoxmlArchive(bytes, { packIri }, undefined, undefined,
@@ -171,7 +172,40 @@ export function officeEntryType(bytes: Uint8Array, packIri: boolean): string {
     const target = entries[0].resolvedTarget;
     const type = ooxmlContentTypeForPart(contentTypes, target);
     if (!type || !parts.get(target)?.byteLength) throw new Error('Missing document part or content type');
-    return type;
+    // Check well-formedness all the way to the closing tag without making
+    // a second application AST. Prefix changes do not change the root name.
+    let documentName: string | undefined;
+    const parser = new SaxesParser({ xmlns: true, fileName: target });
+    parser.on('opentag', tag => { documentName ??= JSON.stringify([tag.uri,tag.local]); });
+    parser.on('doctype', () => { throw new Error('Unexpected document type declaration'); });
+    parser.write(readArchiveText(parts, target)).close();
+    const size = name => name ? ooxmlResourceStatus(parts,name)?.size ?? parts.get(name)?.byteLength : 0;
+    return { type, documentName, parts, resolve, size, read };
+}
+
+export function verifyOfficeCompilation(source: Uint8Array, output: Uint8Array, packIri: boolean) {
+    const before = officeEntry(source, packIri);
+    const after = officeEntry(output, packIri);
+    if (after.type !== before.type || after.documentName !== before.documentName)
+        throw new Error('The main document content type or XML root changed');
+
+    // Deleting a part together with its last relationship can be intentional.
+    // Do not accept losing a previously readable target that is still linked.
+    // A pre-existing unresolved reference does not invalidate an unrelated edit.
+    const lost = new Set<string>();
+    for (const path of before.parts.keys()) {
+        if (!after.size(after.resolve(path)) && before.size(path)) lost.add(path);
+    }
+    if (!lost.size) return;
+    for (const path of after.parts.keys()) {
+        if (!isRelationshipPart(path)) continue;
+        const set = parseRelationshipSet(after.parts, path, after.resolve, after.read, packIri);
+        for (const link of set.relationships) {
+            if (link.targetMode !== 'Internal') continue;
+            const target = before.resolve(link.resolvedTarget.split(/[?#]/u,1)[0]);
+            if (target && lost.has(target)) throw new Error('Missing referenced document part: ' + target);
+        }
+    }
 }
 
 export function resolveOoxmlOfficeDocumentPart(entries, expectation, packageModel = parseOoxmlPackageModel(entries)) {

@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { setNativeParagraphId } from './wordAttributeNames.js';
 import { iconColorChange, iconTheme, photoProperties, vectorProperties } from '../../parser/wordPictureSources.js';
 import {gvmlRelationship,removeDrawingExtension} from '../../wordDrawingExtensions.js';
 import { activeWordElements, openWordSettingsPart } from './wordDocumentEditor.part04.js';
@@ -1340,8 +1341,7 @@ function addWordImage(entries, documentPartPath, context, command) {
     const paragraph = node('w:p', declarations, [node('w:r',{},[drawing])]);
     if(command.svgBase64!==undefined)
         installVectorSource(entries,documentPartPath,context,command,descendantElementsByLocalName(paragraph,'blip')[0],'r');
-    setOoxmlAttribute(paragraph, ooxmlName('w14', 'paraId', OOXML_NAMESPACE.word2010), randomWordId());
-    ensureNamespace(paragraph, 'w14', OOXML_NAMESPACE.word2010);
+    setNativeParagraphId(paragraph, randomWordId(), [context.root,context.body]);
     return paragraph;
 }
 

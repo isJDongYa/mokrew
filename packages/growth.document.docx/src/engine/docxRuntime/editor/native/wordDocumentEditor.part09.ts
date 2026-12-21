@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { ensureIgnorableNamespace } from './wordAttributeNames.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part09.mjs
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { nextDocumentIdentifierBytes } from './wordIdentifiers.js';
@@ -596,25 +597,6 @@ function wordRelationshipNamespace(context) {
     return context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml
         ? OOXML_NAMESPACE.strictRelationshipAttributes
         : OOXML_NAMESPACE.relationshipAttributes;
-}
-
-function ensureIgnorableNamespace(root, prefix, namespaceUri) {
-    let changed = false;
-    if (getOoxmlAttribute(root, OOXML_NAMESPACE.xmlns, prefix) !== namespaceUri) {
-        ensureNamespace(root, prefix, namespaceUri);
-        changed = true;
-    }
-    if (getOoxmlAttribute(root, OOXML_NAMESPACE.xmlns, 'mc')
-        !== OOXML_NAMESPACE.markupCompatibility) {
-        ensureNamespace(root, 'mc', OOXML_NAMESPACE.markupCompatibility);
-        changed = true;
-    }
-    const ignorable = getOoxmlAttribute(root, OOXML_NAMESPACE.markupCompatibility, 'Ignorable')?.split(/\s+/u).filter(Boolean) ?? [];
-    if (!ignorable.includes(prefix)) {
-        setOoxmlAttribute(root, ooxmlName('mc', 'Ignorable', OOXML_NAMESPACE.markupCompatibility), [...ignorable, prefix].join(' '));
-        changed = true;
-    }
-    return changed;
 }
 
 function ensureNamespace(element, prefix, namespaceUri) {

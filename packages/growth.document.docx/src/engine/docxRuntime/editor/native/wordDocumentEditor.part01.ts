@@ -1495,7 +1495,6 @@ function insertWordRepeatingSectionItem(pkg, mainContext, command) {
     const sourceItem = items[command.itemIndex];
     const clone = cloneOoxmlNode(sourceItem);
     renumberClonedContentControls(target.root, clone);
-    ensureIgnorableNamespace(target.root, 'w14', OOXML_NAMESPACE.word2010);
     visit(clone, node => {
         if (isWord(node,'p') || isWord(node,'tr')) reidentifyWordText(node);
         if (node.name.namespaceUri === clone.name.namespaceUri && ['tbl','tr','tc'].includes(node.name.localName)

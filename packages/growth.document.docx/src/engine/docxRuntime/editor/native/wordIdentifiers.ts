@@ -1,3 +1,4 @@
+import { setNativeParagraphId } from './wordAttributeNames.js';
 import { nativeWordIdValue } from '@mokrew/docx-shared/positions';
 import { OOXML_NAMESPACE, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -89,8 +90,7 @@ export function reidentifyWordText(node:Parameters<typeof setOoxmlAttribute>[0])
   const paragraph = node.name.localName === 'p';
   if (paragraph) setOoxmlAttribute(node, ooxmlName('eink','id',OOXML_NAMESPACE.mokrewWordIdentifiers), undefined);
   if (paragraph || getOoxmlAttribute(node,OOXML_NAMESPACE.word2010,'paraId')) {
-    setOoxmlAttribute(node, ooxmlName('w14','paraId',OOXML_NAMESPACE.word2010),
-      nextDocumentIdentifierBytes(4).toString('hex').toUpperCase());
+    setNativeParagraphId(node, nextDocumentIdentifierBytes(4).toString('hex').toUpperCase());
   }
   setOoxmlAttribute(node, ooxmlName('w14','textId',OOXML_NAMESPACE.word2010), undefined);
 }

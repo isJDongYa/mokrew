@@ -605,9 +605,7 @@ for (const role of ['header','footer']) for (const strict of [false,true]) {
   });
   test(label+' retains imported story extensions and their own media when copying sections',t=>{
     const donor=privateStory(role,strict),digest=hash(donor);
-    const local=pageStoryCopy(role,strict,parts=>patch(parts,brief,'<w:document ',
-      '<w:document xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" '+
-      'xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" mc:Ignorable="w14" '));
+    const local=pageStoryCopy(role,strict);
     const doc=open('local.docx',local),before=doc.ast();
     t.after(()=>doc.close());
     let result;
@@ -626,5 +624,138 @@ for (const role of ['header','footer']) for (const strict of [false,true]) {
     combined.apply({...range,text:'AB'});
     assert.equal(slots(combined)[3].blocks[0].text,'Shared '+role);
     writeFileSync(join(output,label+'-extension-merged.docx'),combined.save());
+  });
+}
+
+
+// A donor paragraph can inherit from a disappearing body, or sit under an
+// unrelated local binding. Verify the encoded expanded names independently.
+const word14='http://schemas.microsoft.com/office/word/2010/wordml';
+const compat='http://schemas.openxmlformats.org/markup-compatibility/2006';
+const occupied='xmlns:w14="urn:unrelated" xmlns:mc="urn:reserved" xmlns:compat="'+compat+'" compat:Ignorable="w14 mc"';
+const alias='xmlns:pid="'+word14+'" xmlns:ext="'+compat+'" ext:Ignorable="pid"';
+const cases={
+  plain:{},
+  bare:{bare:true},
+  subprefix:{root:'xmlns:mc="'+compat+'" xmlns:w14="urn:unrelated" mc:Ignorable="w14"',
+    attributes:'xmlns:mc="urn:reserved" w14:marker="owner" mc:value="original"'},
+  reserved:{root:occupied,attributes:'w14:marker="owner" mc:value="original"'},
+  local:{body:alias,attributes:'pid:paraId="10000001"'},
+  renamed:{root:alias},
+  shadowed:{root:alias,table:occupied+' xmlns:pid="urn:shadowed"',attributes:'w14:marker="owner" mc:value="original"'},
+};
+function sectionInput(strict,text,{root='',body='',table,attributes='',bare}){
+  return pageStoryCopy('header',strict,parts=>{
+    let content='<w:p '+attributes+'><w:r><w:t>'+text+'</w:t></w:r></w:p>';
+    if(table) content='<w:tbl '+table+'><w:tr><w:tc>'+content+'</w:tc></w:tr></w:tbl>';
+    if(bare){
+      const main=strFromU8(parts[brief]).match(/xmlns:w="([^"]+)"/u)[1];
+      parts[brief]=strToU8('<document xmlns="'+main+'"><body>'+content.replaceAll('w:','')+'<sectPr/></body></document>');
+      return;
+    }
+    patch(parts,brief,'<w:document ','<w:document '+root+' ');
+    patch(parts,brief,/<w:body>[\s\S]*?<\/w:body>/u,'<w:body '+body+'>'+content+'<w:sectPr/></w:body>');
+  });
+}
+function paragraphNames(bytes){
+  const xml=strFromU8(unzipSync(bytes)[brief]);
+  const rows=[],parser=new SaxesParser({xmlns:true}),ignored=[];
+  parser.on('opentag',node=>{
+    const attrs=Object.values(node.attributes);
+    const local=attrs.find(a=>a.uri===compat&&a.local==='Ignorable');
+    const namespaces=new Set(ignored.at(-1));
+    for(const name of local?.value.split(/\s+/u)??[]) namespaces.add(parser.resolve(name));
+    ignored.push(namespaces);
+    if(node.local!=='p')return;
+    const id=attrs.find(a=>a.local==='paraId');
+    if(id){
+      assert.equal(id.uri,word14);
+      assert.ok(namespaces.has(word14));
+      assert.match(id.value,/^[0-7][0-9A-F]{7}$/u);
+    }
+    const retained=attrs.filter(a=>['marker','value'].includes(a.local)).map(a=>[a.uri,a.local,a.value]);
+    rows.push({id:id?.value,prefix:id?.prefix,retained});
+  });
+  parser.on('closetag',()=>ignored.pop());
+  parser.write(xml).close();
+  return rows;
+}
+for (const strict of [false,true]) for (const method of ['append','insert']) {
+  for (const [target,source] of [['plain','plain'],['reserved','plain'],['plain','reserved'],
+    ['reserved','reserved'],['plain','renamed'],['plain','local'],['plain','shadowed'],
+    ['bare','plain'],['bare','bare'],['plain','bare'],['plain','subprefix']]) {
+    const label=[strict?'strict':'transitional',method,target,source].join('-');
+    test('section paragraph identity '+label,t=>{
+      const local=sectionInput(strict,'Destination',cases[target]);
+      const donor=sectionInput(strict,'Source',cases[source]);
+      const original=hash(donor);
+      const doc=open('local.docx',local),start=doc.ast();
+      t.after(()=>doc.close());
+      assert.deepEqual(doc.save(),local);
+      let bytes;
+      if(method==='append'){
+        doc.composePages({additional:[{name:'external.docx',bytes:donor}],publish:b=>{bytes=b;}});
+        assert.equal(doc.ast(),start);
+        assert.deepEqual(doc.serialize(),local);
+      }else{
+        doc.apply({kind:'word.insertDocumentContent',base64:donor.toString('base64')});
+        const after=doc.ast();
+        assert.ok(doc.undo());assert.equal(doc.ast(),start);
+        assert.deepEqual(doc.serialize(),local);
+        assert.ok(doc.redo());assert.equal(doc.ast(),after);
+        bytes=doc.save();
+      }
+      assert.equal(hash(donor),original);
+      const names=paragraphNames(bytes);
+      assert.equal(names.length,2);
+      assert.equal(names[0].id,undefined);
+      const retained=[['urn:unrelated','marker','owner'],['urn:reserved','value','original']];
+      assert.deepEqual(names[0].retained,target==='reserved'?retained:[]);
+      assert.deepEqual(names[1].retained,['reserved','shadowed','subprefix'].includes(source)?retained:[]);
+      assert.ok(names[1].id);
+      assert.notEqual(names[1].id,'10000001');
+      if(['local','renamed'].includes(source)) assert.equal(names[1].prefix,'pid');
+      const cold=open(label+'.docx',bytes);
+      t.after(()=>cold.close());
+      const id='word:para:'+names[1].id;
+      const imported=d=>source==='shadowed'?d.ast().word.blocks[1].rows[0].cells[0].blocks[0]:d.ast().word.blocks[1];
+      assert.equal(imported(cold).id,id);
+      assert.equal(imported(cold).text,'Source');
+      cold.apply({kind:'word.editTextSelection',paragraphId:id,startOffset:1,endOffset:2,text:'X'});
+      const full=compileDocxArchive(cold.ast(),cold.entries(),'full');
+      assert.deepEqual(paragraphNames(full),names);
+      const saved=cold.save();
+      writeFileSync(join(output,label+'.docx'),saved);
+      assert.deepEqual(paragraphNames(saved),names);
+      const again=open('second.docx',saved);
+      try{
+        assert.equal(imported(again).id,id);
+        assert.equal(imported(again).text,'SXurce');
+        assert.equal(again.ast().word.blocks[0].text,'Destination');
+      }finally{again.close();}
+    });
+  }
+}
+
+for(const strict of [false,true]) for(const scheme of ['plain','reserved','bare']){
+  test('only a new native paragraph stamps a namespace '+scheme+' '+strict,t=>{
+    const local=sectionInput(strict,'Name',cases[scheme]);
+    const doc=open('single.docx',local);
+    t.after(()=>doc.close());
+    const id=doc.ast().word.blocks[0].id;
+    doc.apply({kind:'word.editTextSelection',paragraphId:id,startOffset:0,endOffset:1,text:'L'});
+    const first=doc.save();
+    assert.ok(!strFromU8(unzipSync(first)[brief]).includes(word14));
+    const [start]=paragraphNames(first);
+    assert.deepEqual(start,paragraphNames(local)[0]);
+    doc.apply({kind:'word.insertParagraph',afterParagraphId:id,text:'Extra'});
+    const next=doc.ast().word.blocks[1].id,second=doc.save();
+    const [owner,added]=paragraphNames(second);
+    assert.deepEqual(owner,start);
+    assert.equal('word:para:'+added.id,next);
+    const cold=open('single.docx',second);
+    try {
+      assert.deepEqual(cold.ast().word.blocks.map(b=>[b.id,b.text]),[[id,'Lame'],[next,'Extra']]);
+    } finally { cold.close(); }
   });
 }

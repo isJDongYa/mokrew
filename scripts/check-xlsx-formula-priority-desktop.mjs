@@ -40,6 +40,16 @@ export async function checkXlsxFormulaPriority({activeDocument,host,evaluate,unt
     await wait(cell(ref)+'.worksheet-active-cell','active cell '+ref);
     await frames();
   };
+  const checkAnnouncement=async(ref,state)=>{
+    const message=await evaluate(ui(cell(ref)+' .sheet-calculation-issue')+'.title');
+    assert.match(message,/NOLOCAL/u);
+    assert.match(message,state);
+    const label=await evaluate(ui(cell(ref))+'.getAttribute("aria-label")');
+    assert.ok(label.includes(message),label);
+    assert.doesNotMatch(label,/ · (空白|Blank)( · |$)/u);
+    const speech=grid+' .worksheet-accessible-headings[role=status]';
+    await until(()=>evaluate(ui(speech)+'.textContent.includes('+JSON.stringify(message)+')'),'announce '+ref+' calculation issue');
+  };
   const fill=async(selector,value)=>{
     await evaluate('(() => {const node='+ui(selector)+';node.focus();node.value='+JSON.stringify(value)+';node.dispatchEvent(new Event("input",{bubbles:true}))})()');
   };
@@ -143,6 +153,7 @@ export async function checkXlsxFormulaPriority({activeDocument,host,evaluate,unt
   await select('J61');
   await wait(cell('J61')+' [data-formula-cache-state="cached"]');
   await wait('.worksheet-formula .sheet-calculation-issue:not([hidden])');
+  await checkAnnouncement('J61',/上次结果，未重算/u);
   await fx();
   await wait(result+'[data-state="warning"]');
   assert.match(await evaluate(ui(result)+'.textContent'),/NOLOCAL/u);
@@ -156,6 +167,7 @@ export async function checkXlsxFormulaPriority({activeDocument,host,evaluate,unt
   await changed(()=>pressEnter(bar,'=NOLOCAL(C5)'));
   await wait(cell('I5')+' [data-formula-cache-state="pending"]');
   await select('I5');
+  await checkAnnouncement('I5',/未计算，无缓存/u);
   assert.match(await evaluate(ui('.worksheet-formula .sheet-calculation-issue')+'.title'),/NOLOCAL/u);
   await shot('xlsx-f002-no-cache');
   await undo();

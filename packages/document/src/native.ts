@@ -1,5 +1,5 @@
 import { hasOoxmlZipSignature } from './opc/opc/package.js';
-import { officeEntryType } from './opc/ooxml/packageModel.js';
+import { verifyOfficeCompilation } from './opc/ooxml/packageModel.js';
 import { documentTarget } from '@mokrew/contracts/document-review';
 import { CompatibilitySession, type CompatibilityAdapter } from './compatibility.js';
 import type { TargetDecision } from '@mokrew/contracts/document-engine';
@@ -64,8 +64,7 @@ function checkOfficeOutput(source: Uint8Array, output: Uint8Array, encrypted: bo
   }
   if (encrypted || !hasOoxmlZipSignature(source)) return;
   try {
-    if (officeEntryType(output, packIri) !== officeEntryType(source, packIri))
-      throw new Error('The main document content type changed');
+    verifyOfficeCompilation(source, output, packIri);
   } catch (cause) {
     throw Object.assign(new Error('编译结果的主文档或文件结构异常，原文件未替换。', {cause}), {code:'DOCUMENT_INCOMPLETE_OUTPUT'});
   }

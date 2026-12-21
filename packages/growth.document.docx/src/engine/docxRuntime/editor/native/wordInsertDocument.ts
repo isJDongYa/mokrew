@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { wordAttributePrefix, ensureIgnorableNamespace, setNativeParagraphId } from './wordAttributeNames.js';
 import { reidentifyWordDrawing, remapCopiedDrawingExtensions } from './wordNativeVersions.js';
 import { checkWordReferenceCycle } from '../wordLinkedEdits.js';
 import { newWordPart } from '../../ast/wordNodes.js';
@@ -45,21 +46,19 @@ function readDonor(base64,cache,expected) {
   }
 }
 function clone(node,owner) {
-  const copy=cloneOoxmlNode(node);
+  return inherit(cloneOoxmlNode(node),owner);
+}
+
+function inherit(copy,owner) {
   for (const attr of owner.attributes) if (attr.name.namespaceUri===xmlns&&
       !copy.attributes.some(a=>a.name.namespaceUri===xmlns&&a.name.localName===attr.name.localName)) copy.attributes.push({...attr});
   // A prefix declared ignorable on the donor's root still scopes a picture
   // extension after importing into a document with a different root.
   const mc=OOXML_NAMESPACE.markupCompatibility;
-  const inherited=owner.attributes.find(a=>a.name.namespaceUri===mc&&a.name.localName==='Ignorable');
-  if (inherited) {
-    const local=copy.attributes.find(a=>a.name.namespaceUri===mc&&a.name.localName==='Ignorable');
-    const valid=inherited.value.split(/\s+/u).filter(prefix=>{
-      const binding=a=>a.name.namespaceUri===xmlns&&a.name.localName===prefix;
-      return owner.attributes.find(binding)?.value===copy.attributes.find(binding)?.value;
-    });
-    if(local)local.value=[...new Set([...local.value.split(/\s+/u),...valid])].join(' ');
-    else if(valid.length)copy.attributes.push({...inherited,value:valid.join(' ')});
+  const inherited=getOoxmlAttribute(owner,mc,'Ignorable');
+  for (const prefix of inherited?.split(/\s+/u)??[]) {
+    const uri=getOoxmlAttribute(owner,xmlns,prefix);
+    if (uri && uri===getOoxmlAttribute(copy,xmlns,prefix)) ensureIgnorableNamespace(copy,prefix,uri);
   }
   return copy;
 }
@@ -82,6 +81,11 @@ export function insertWordDocument(entries,dest,context,command) {
   const blocks=childOoxmlElements(body).filter(node=>!isWord(node,'sectPr'));
   if (!blocks.length) throw new Error('该文档没有可插入的正文');
   const ns=context.wordNamespace, rel=wordRelationshipNamespace(context), draft=context.partChanges;
+  // Added section boundaries need qualified attributes even if the host
+  // uses a default namespace for all Word elements.
+  if (append && !context.root.name.prefix) {
+    context={...context,wordPrefix:wordAttributePrefix(context)};
+  }
   const read=(node,key)=>node&&getOoxmlAttribute(node,ns,key);
   const write=(node,key,value)=>setOoxmlAttribute(node,wordName(context,key),String(value));
   const token=randomWordId();
@@ -233,6 +237,7 @@ export function insertWordDocument(entries,dest,context,command) {
   }
   const paragraphIds=new Set(descendantElementsByLocalName(context.root,'p')
     .map(p=>getOoxmlAttribute(p,OOXML_NAMESPACE.word2010,'paraId')));
+  const ancestors=[context.root,context.body];
   function walk(node,owner,target) {
     const kind=node.name.localName;
     if (node.name.namespaceUri===ns) {
@@ -280,23 +285,27 @@ export function insertWordDocument(entries,dest,context,command) {
       while (paragraphIds.has(id)) id=randomWordId();
       paragraphIds.add(id);
       setOoxmlAttribute(node,ooxmlName('eink','id',OOXML_NAMESPACE.mokrewWordIdentifiers),undefined);
-      setOoxmlAttribute(node,ooxmlName('w14','paraId',OOXML_NAMESPACE.word2010),id);
+      setNativeParagraphId(node,id,ancestors);
     }
+    ancestors.push(node);
     for (const child of childOoxmlElements(node)) walk(child,owner,target);
+    ancestors.pop();
   }
   const existingNames=used('bookmarkStart','name');
   for (const start of descendantElementsByLocalName(body,'bookmarkStart')) {
     const name=read(start,'name');
     names.set(name,existingNames.has(name)?'_Import'+token+'_'+names.size:name);
   }
+  // The body itself is not copied, but its bindings still scope each block.
+  const sourceScope=inherit({attributes:body.attributes.map(a=>({...a}))},root);
   const imported=blocks.map(block=>{
-    const copy=clone(block,root);
+    const copy=clone(block,sourceScope);
     walk(copy,src,dest);
     return copy;
   });
   if(append) {
     const last=directWordChild(body,'sectPr');
-    const section=last?clone(last,root):wordElement(context,'sectPr');
+    const section=last?clone(last,sourceScope):wordElement(context,'sectPr');
     walk(section,src,dest);
     imported.push(section);
   }

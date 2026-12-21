@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { setNativeParagraphId } from './wordAttributeNames.js';
 import { pairedShapeLabel } from '../../compatibility/shapeLabel.js';
 import { activeWordElements } from './wordDocumentEditor.part04.js';
 import { wordArtEffects } from '@mokrew/docx-shared/word-art';
@@ -315,7 +316,7 @@ function insertTextBox(context, command) {
             node('wp:docPr',{id,name:title}),node('a:graphic',{},[node('a:graphicData',{uri},[content])]),
         ]);
         const paragraph = node('w:p',{...declarations,'mc:Ignorable':prefix},[node('w:r',{},[node('w:drawing',{},[frame])])]);
-        setOoxmlAttribute(paragraph,ooxmlName('w14','paraId',OOXML_NAMESPACE.word2010),randomWordId());
+        setNativeParagraphId(paragraph,randomWordId(),[context.root,context.body]);
         return paragraph;
     };
     if (canvas) {

@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { nativeParagraphName, wordAttributePrefix } from './wordAttributeNames.js';
 import { nativeWordIdentifier } from '../../wordIdentifiers.js';
 import { extendedSymbol } from '../../wordExtendedSymbol.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part05.mjs
@@ -961,10 +962,12 @@ function nextNumericId(used, preferred) {
 
 function createParagraph(context, runs, format?: Record<string, unknown>, requestedId?: string) {
     const id = requestedId === undefined ? randomWordId() : validatedNewParagraphIdentifier(context, requestedId);
-    const identity = nativeWordIdentifier(id) ? ooxmlName('w14', 'paraId', OOXML_NAMESPACE.word2010)
+    if (!context.root.name.prefix) context={...context,wordPrefix:wordAttributePrefix(context)};
+    const identity = nativeWordIdentifier(id) ? nativeParagraphName(context.body ?? context.root, [context.root])
         : ooxmlName('eink', 'id', OOXML_NAMESPACE.mokrewWordIdentifiers);
+    if (identity.namespaceUri===OOXML_NAMESPACE.mokrewWordIdentifiers)
+        ensureIgnorableNamespace(context.root, identity.prefix, identity.namespaceUri);
     const paragraph = wordElement(context, 'p', [attribute(identity, id)]);
-    ensureIgnorableNamespace(context.root, identity.prefix, identity.namespaceUri);
     paragraph.children.push(...runs.map((run) => createEditableRunNode(context, run)));
     if (format)
         patchParagraphFormat(context, paragraph, format);

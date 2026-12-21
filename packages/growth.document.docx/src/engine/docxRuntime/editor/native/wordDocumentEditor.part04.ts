@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { setNativeParagraphId } from './wordAttributeNames.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part04.mjs
 import { modelNamespaces } from '../../wordModel3d.js';
 import { newWordPart } from '../../ast/wordNodes.js';
@@ -754,7 +755,6 @@ function paragraphId(element, index) {
 
 function ensureStableParagraphIdentifiers(context) {
     const active = activeWordElements(context);
-    ensureIgnorableNamespace(context.root, 'w14', OOXML_NAMESPACE.word2010);
     const seen = new Set();
     const native = ooxmlName('w14', 'paraId', OOXML_NAMESPACE.word2010);
     const version = ooxmlName('w14', 'textId', OOXML_NAMESPACE.word2010);
@@ -778,7 +778,8 @@ function ensureStableParagraphIdentifiers(context) {
         let id = syntheticWordParagraphId(index);
         if (seen.has(id)) id = nextDocumentIdentifierBytes(4).toString('hex').toUpperCase();
         seen.add(id);
-        setOoxmlAttribute(paragraph, native, nativeWordIdentifier(id) ? id : undefined);
+        if (nativeWordIdentifier(id)) setNativeParagraphId(paragraph, id, [context.root,context.body]);
+        else setOoxmlAttribute(paragraph, native, undefined);
         setOoxmlAttribute(paragraph, privateId, nativeWordIdentifier(id) ? undefined : id);
         setOoxmlAttribute(paragraph, version, undefined);
     }
@@ -791,7 +792,7 @@ function ensureStableParagraphIdentifiers(context) {
         if (current === undefined && text === undefined) continue;
         if (!nativeWordIdentifier(current) || seen.has(current)) {
             const id = nextDocumentIdentifierBytes(4).toString('hex').toUpperCase();
-            setOoxmlAttribute(row, native, id);
+            setNativeParagraphId(row, id, [context.root,context.body]);
             seen.add(id);
         } else seen.add(current);
         if (text !== undefined && !nativeWordIdentifier(text)) setOoxmlAttribute(row, version, undefined);

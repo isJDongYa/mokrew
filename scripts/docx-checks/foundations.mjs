@@ -13,7 +13,7 @@ const { createDocxDocumentSession: open } = await installed('growth.document.doc
 
 const root=checkFiles.fixtures;
 const output=checkFiles.output;
-const file=n=>readdirSync(root).find(f=>f.startsWith('docx-'+n+'-')&&f.endsWith('.docx'));
+const file=n=>n==='04'?'docx-04-multilingual-formatting.docx':readdirSync(root).find(f=>f.startsWith('docx-'+n+'-')&&f.endsWith('.docx'));
 const bytes=n=>readFileSync(join(root,file(n)));
 const sample=n=>open(file(n),bytes(n));
 const q=(s,scope,params={})=>s.read({scope,...params}).word;

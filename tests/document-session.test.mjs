@@ -301,7 +301,10 @@ test('an incomplete Office compilation cannot acquire an ordinary save receipt',
   const part=strToU8('<root/>');
   const manifest=type=>strToU8('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/items/primary.xml" ContentType="'+type+'"/></Types>');
   const target=(path,mode='Internal')=>strToU8('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="'+path+'" TargetMode="'+mode+'"/></Relationships>');
-  const names={'[Content_Types].xml':manifest('application/x-test+xml'),'_rels/.rels':target('items/primary.xml'),'items/primary.xml':part};
+  const names={'[Content_Types].xml':manifest('application/x-test+xml'),'_rels/.rels':target('items/primary.xml'),'items/primary.xml':part,
+    'items/_rels/primary.xml.rels':strToU8('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r" Type="urn:example:private" Target="picture.bin#fragment"/><Relationship Id="u" Type="urn:example:private" Target="already-missing.bin"/></Relationships>'),
+    'items/picture.bin':new Uint8Array([82,17])};
+  const {'items/picture.bin':_,...missing}=names;
   const source=zipSync(names);
   for(const format of ['docx','xlsx','pptx']) {
     let candidate,receipts=0,accepted=0;
@@ -317,12 +320,15 @@ test('an incomplete Office compilation cannot acquire an ordinary save receipt',
       zipSync({...names,'[Content_Types].xml':manifest('application/x-other+xml')}),
       zipSync({...names,'_rels/.rels':target('items/lost.xml')}),
       zipSync({...names,'_rels/.rels':target('https://example.invalid/item','External')}),
-      zipSync({...names,'items/primary.xml':new Uint8Array()})]) {
+      zipSync({...names,'items/primary.xml':new Uint8Array()}),
+      zipSync({...names,'items/primary.xml':strToU8('<root><element/>')}),
+      zipSync({...names,'items/primary.xml':strToU8('<another/>')}),
+      zipSync(missing),zipSync({...names,'items/picture.bin':new Uint8Array()})]) {
       await assert.rejects(save(),{code:'DOCUMENT_INCOMPLETE_OUTPUT'});
       assert.throws(()=>engine.saved('local',source,'current'),{code:'DOCUMENT_STALE_SAVE'});
     }
     assert.equal(receipts,0);
-    candidate=source;
+    candidate=zipSync({...names,'items/primary.xml':strToU8('<root><edited/></root>')});
     engine.saved('local',await save(),'current');
     assert.equal(accepted,1);
     assert.equal(receipts,1);
