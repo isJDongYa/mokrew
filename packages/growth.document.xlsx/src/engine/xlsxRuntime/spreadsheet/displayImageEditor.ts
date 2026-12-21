@@ -143,12 +143,13 @@ export function writeDisplayImage(entries:Entries, edit:Edit, inspection:Inspect
     }
     writeXlsxPartTree(entries,path,tree);
     if (old && reuse) unlinkUnused(entries,root,inspection,old);
+    // Reusing the picture ID changes only the media. The existing formula and its dependencies stay intact.
     if (!reuse) {
         const text = `DISPIMG("${name}",${old ? prior?.mode : 1})`;
         applyXlsxWorksheetTypedCellEdit(entries,{sheetId:edit.sheetId,cell:edit.cell,
             content:{kind:'formulaString',value:'='+text},formula:{kind:'normal',text:'_xlfn.'+text}},undefined);
+        invalidateXlsxCalculationChain(entries);
     }
-    invalidateXlsxCalculationChain(entries);
 }
 
 

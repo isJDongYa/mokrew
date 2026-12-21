@@ -68,6 +68,49 @@ test('an explicit External insertion is bound by formula ID and follows the AST 
   assert.deepEqual(b.state(),state);
   b.close();
 });
+test('replacing exclusive DISPIMG media preserves its formula, dependent cells and calculation chain',()=>{
+  const start=open('image.xlsx',seed());
+  start.apply(formula('B1','A1'));
+  start.apply(formula('C1','LEN(A1)'));
+  start.apply({kind:'workbook.recalculate'});
+  start.apply({kind:'workbook.rebuildCalculationChain'});
+  try {
+    for(const pending of [false,true]){
+      start.apply({kind:'workbook.setCalculation',fullCalculationOnLoad:pending,forceFullCalculation:pending,
+        calculationCompleted:!pending,calculateOnSave:false});
+      const source=bytes(start), b=open('media.xlsx',source);
+      try {
+        const before=unzipSync(source), old=snapshot(b), value=read(b,'A1').value;
+        const {calculation,calculationChain}=b.ast().workbook;
+        assert.equal(calculation.fullCalculationOnLoad,pending);
+        const unchanged=['xl/workbook.xml','xl/_rels/workbook.xml.rels','xl/worksheets/sheet1.xml',calculationChain.partPath];
+        const change=b.apply(replace('A1'));
+        const verify=(t,media)=>{
+          assert.deepEqual(t.ast().workbook.calculation,calculation);
+          assert.deepEqual(t.ast().workbook.calculationChain,calculationChain);
+          for (const ref of ['A1','B1']){
+            const item=snapshot(t,ref);
+            assert.equal(item.pic.imageId,old.pic.imageId);
+            assert.equal(item.base64,media);
+            assert.equal(read(t,ref).value,value);
+          }
+          assert.equal(read(t,'C1').value,value.length);
+        };
+        const out=unzipSync(bytes(b));
+        for (const part of unchanged){
+          assert.ok(!change.changedParts.includes(part),part);
+          assert.deepEqual(out[part],before[part],part);
+        }
+        verify(b,gif);
+        assert.ok(b.undo());verify(b,png);
+        assert.ok(b.redo());verifyBoth(b,t=>verify(t,gif));
+        b.apply(picture('D1',{storage:'displayImage'}));
+        assert.equal(b.ast().workbook.calculation.fullCalculationOnLoad,true);
+        assert.equal(b.ast().workbook.calculationChain,undefined);
+      } finally {b.close()}
+    }
+  } finally {start.close()}
+});
 test('copy-on-write detaches one of two references across sheets and keeps the original media',()=>{
   const b=open('image.xlsx',seed());
   b.apply({kind:'workbook.addSheet',name:'Shared'});
@@ -75,8 +118,13 @@ test('copy-on-write detaches one of two references across sheets and keeps the o
   const original=snapshot(b);
   b.apply(transfer('A1','D7',other));
   assert.deepEqual(snapshot(b,'D7',other),original);
+  b.apply({kind:'workbook.rebuildCalculationChain'});
+  b.apply({kind:'workbook.setCalculation',fullCalculationOnLoad:false,forceFullCalculation:false,calculationCompleted:true});
+  assert.ok(b.ast().workbook.calculationChain);
   b.apply(replace('A1'));
   verifyBoth(b,t=>{
+    assert.equal(t.ast().workbook.calculation.fullCalculationOnLoad,true);
+    assert.equal(t.ast().workbook.calculationChain,undefined);
     const current=snapshot(t);
     assert.equal(current.base64,gif);
     assert.notEqual(current.pic.imageId,original.pic.imageId);
