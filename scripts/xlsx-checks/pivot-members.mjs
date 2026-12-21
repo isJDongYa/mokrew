@@ -300,3 +300,47 @@ test('C-090 calculated field with empty categories on both axes retains independ
   assert.ok(s.redo());assert.equal(values(s,source,'L8')[0],252);
   grid(s,'C2',21);assert.equal(details(s,source).freshness,'stale');
 });
+
+test('rebuilt report completes implicit subtotal items without moving selected or hidden members',t=>{
+  const s=fixture(t,'xlsx-58-pivot-report-formulas.xlsx');
+  const before=pivot(s,shift);
+  const priorCache=cache(s);
+  const fields=before.fields.filter(f=>f.axis);
+  assert.equal(fields.length,4);
+  assert.ok(fields.every(f=>f.defaultSubtotal&&f.items.length===2&&f.items.every(i=>i.kind==='data')));
+  const verify=doc=>{
+    const report=pivot(doc,shift);
+    assert.deepEqual(report.pageFields,before.pageFields);
+    assert.deepEqual(report.dataFields,before.dataFields);
+    assert.deepEqual(cache(doc),priorCache);
+    for(const field of fields){
+      const current=report.fields[field.index].items;
+      assert.deepEqual(current.map(i=>i.kind),['data','data','default']);
+      const identity=items=>items.slice(0,2).map(({cacheIndex,hidden})=>[cacheIndex,hidden]);
+      assert.deepEqual(identity(current),identity(field.items));
+    }
+    assert.equal(values(doc,shift,'B2')[0],'North');
+  };
+  const originals=new Map(['incremental','full'].map(mode=>[mode,unzipSync(s.compile({mode}).bytes)]));
+  const fold=collapsed=>apply(s,shift,'setPivotGroupCollapsed',{rowIndex:1,collapsed});
+  fold(true);
+  verify(s);
+  assert.ok(s.undo());
+  assert.deepEqual(pivot(s,shift),before);
+  assert.ok(s.redo());
+  verify(s);
+  fold(false);
+  verify(s);
+  for(const mode of ['incremental','full']){
+    const {bytes}=s.compile({mode});
+    const original=originals.get(mode),saved=unzipSync(bytes);
+    for(const name of Object.keys(original).filter(n=>n.startsWith('xl/pivotCache/')||n.includes('echoInkPivot502')))
+      assert.deepEqual(saved[name],original[name],name);
+    const again=open('saved.xlsx',bytes);
+    try {
+      verify(again);
+      apply(again,shift,'setPivotGroupCollapsed',{rowIndex:1,collapsed:true});
+      verify(again);
+    } finally {again.close();}
+  }
+});

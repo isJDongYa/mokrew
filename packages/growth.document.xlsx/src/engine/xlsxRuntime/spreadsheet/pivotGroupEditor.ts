@@ -204,6 +204,23 @@ function checkExtent(catalog,worksheet,table,range,end) {
     }
 }
 
+// A field that declares automatic subtotals also needs the corresponding
+// terminal item. Keep the ordinals of all data members and page selections.
+function completeSubtotalItems(table, fields, toggle, ns) {
+    const parents = new Set(table.rowAxis.fields.slice(0, -1));
+    for (const field of table.fields) {
+        const { index, items, axis } = field;
+        if (axis !== 'axisRow' && axis !== 'axisPage' && axis !== 'axisCol') continue;
+        const automatic = toggle?.summary && parents.has(index) ? toggle.summary !== 'none' : field.defaultSubtotal;
+        if (!automatic || field.subtotals.length || !items.length ||
+            !items.every(item => item.kind === 'data' && item.cacheIndex !== undefined)) continue;
+        const list = firstOoxmlElement(fields[index], ns, 'items');
+        const marker = ooxmlElement(ooxmlName(list.name.prefix, 'item', ns), [{ name: attr('t'), value: 'default' }]);
+        list.children.push(marker);
+        setOoxmlAttribute(list, attr('count'), String(items.length + 1));
+    }
+}
+
 function writeHierarchy(entries,table,range,end,rows,selected,toggle) {
     const document=readXlsxPartTree(entries,table.partPath);
     const root=document.children.find(node=>node.kind==='element'),ns=root.name.namespaceUri;
@@ -222,6 +239,7 @@ function writeHierarchy(entries,table,range,end,rows,selected,toggle) {
                 setOoxmlAttribute(nodes[i],attr('h'),item.hidden?'0':'1');
         }
     }
+    completeSubtotalItems(table, fields, toggle, ns);
     const rowItems=firstOoxmlElement(root,ns,'rowItems');
     const name=local=>ooxmlName(root.name.prefix,local,ns);
     const generated=rows.map(({kind,path,repeat})=>{
