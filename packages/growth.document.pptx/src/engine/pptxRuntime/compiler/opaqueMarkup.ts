@@ -60,6 +60,9 @@ export function restorePptxOpaqueMarkup(output: Map<string, Uint8Array>, origina
     const document = parseOoxmlXml(raw, part, { locations, attributeLocations });
     processMarkupCompatibility(document, SUPPORTED_PPTX_NAMESPACES, { onAlternate: inactivePptxBranches(inactive) });
     const byKey = new Map<string, PptxOpaqueMarkup[]>();
+    // Sibling insertion, removal and reordering can change the physical
+    // AlternateContent ordinal. Both model IDs must still identify one pair.
+    const modelOwners = new Map<string, PptxOpaqueMarkup | null>();
     const occurrences = new Map<string, number>();
     const countKey = (item: PptxOpaqueMarkup) => JSON.stringify([item.shapeIds, item.namespaceUri, item.name, item.fingerprint]);
     for (const source of expected) {
@@ -68,6 +71,10 @@ export function restorePptxOpaqueMarkup(output: Map<string, Uint8Array>, origina
       occurrences.set(id, (occurrences.get(id) ?? 0) + 1);
     }
     capturePptxOpaqueMarkup(document, raw, part, locations, attributeLocations, inactive, record => {
+      if (record.modelFrameId && record.previewShapeId) {
+        for (const shape of new Set([record.modelFrameId, record.previewShapeId]))
+          modelOwners.set(shape, modelOwners.has(shape) ? null : record);
+      }
       const id = key(record), list = byKey.get(id) ?? [];
       const occurrence = countKey(record);
       const remaining = occurrences.get(occurrence);
@@ -81,7 +88,17 @@ export function restorePptxOpaqueMarkup(output: Map<string, Uint8Array>, origina
     for (const source of expected) {
       const id = key(source), index = seen.get(id) ?? 0;
       seen.set(id, index + 1);
-      const current = byKey.get(id)?.[index];
+      let current = byKey.get(id)?.[index];
+      if (source.modelFrameId && source.previewShapeId) {
+        const pair = modelOwners.get(source.modelFrameId);
+        if (!pair || pair !== modelOwners.get(source.previewShapeId)
+          || pair.modelFrameId !== source.modelFrameId || pair.previewShapeId !== source.previewShapeId
+          || pair.parent.replace(/\[\d+\]$/u, '') !== source.parent.replace(/\[\d+\]$/u, ''))
+          throw new Error('PPTX 编译无法唯一定位保留扩展所属的模型与预览。' + part);
+        current = pair;
+        modelOwners.delete(source.modelFrameId);
+        modelOwners.delete(source.previewShapeId);
+      }
       const equivalent = current && current.fingerprint === source.fingerprint;
       const rebound = current && Object.keys(source.scope).some(prefix => current.scope[prefix] !== source.scope[prefix]);
       if (current && !rebound && !equivalent && source.camera) {

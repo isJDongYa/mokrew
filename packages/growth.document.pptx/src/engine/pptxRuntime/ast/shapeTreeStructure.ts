@@ -3,6 +3,19 @@
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { relativePptxShapePosition } from '../presentation/shapeOrder.js';
 
+// Keep model reads in the same depth-first order as the native drawing tree.
+export function orderPptxModels(elements, models) {
+  const positions = new Map();
+  function visit(items) {
+    for (const shape of items) {
+      positions.set(shape.id, positions.size);
+      if (shape.children) visit(shape.children);
+    }
+  }
+  visit(elements);
+  return Object.freeze([...models].sort((a, b) => (positions.get(a.drawingId) ?? -1) - (positions.get(b.drawingId) ?? -1)));
+}
+
 export function editPptxAstShapeTreeStructure(ast, command) {
   if (command.kind === 'presentation.setConnectorConnections') return setConnectorConnections(ast, command);
   if (command.kind !== 'presentation.reorderShape') return undefined;
@@ -19,6 +32,7 @@ export function editPptxAstShapeTreeStructure(ast, command) {
   slides[slideIndex] = Object.freeze({
     ...slide,
     elements: reordered.elements,
+    ...(slide.models3d?.length > 1 ? { models3d: orderPptxModels(reordered.elements, slide.models3d) } : {}),
     directElements: reflectDrawingOrder(slide.directElements ?? slide.elements, reordered.elements),
     meta: dirtyNodeMeta(slide.meta),
   });

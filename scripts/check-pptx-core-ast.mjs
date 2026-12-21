@@ -4630,6 +4630,59 @@ test('K010/026/169/207 | retained ownership follows copied model identities befo
   } finally { d.close(); }
 });
 
+test('K010/026/169 | model pair survives nearby insert, removal and reorder only at one unambiguous owner', async () => {
+  const { restorePptxOpaqueMarkup } = await runtime('compiler/opaqueMarkup.js');
+  const part = 'ppt/slides/slide1.xml', rel = 'ppt/slides/_rels/slide1.xml.rels', parts = unzipSync(bytes('81'));
+  const raw = Buffer.from(parts[part]).toString();
+  const token = "<am3d:futureAction val = '2&#51;' r:id=\"rIdEmbeddedPrism\"/>";
+  const end = raw.lastIndexOf('</am3d:model3d>');
+  const xml = raw.slice(0, end) + token + raw.slice(end);
+  parts[part] = Buffer.from(xml);
+  const sample = zipSync(parts), original = new Map(Object.entries(parts));
+  const ids = d => d.ast().presentation.slides[0].models3d.map(model => model.drawingId);
+  const owner = text => text.match(/<mc:Choice [\s\S]*?<\/mc:Choice>/gu).find(choice => choice.includes(token));
+  assert.ok(owner(xml));
+  for (const cmd of [
+    { kind: 'presentation.deleteShape' },
+    { kind: 'presentation.duplicateShape' },
+    { kind: 'presentation.reorderShape', position: 1 },
+  ]) {
+    const d = open('retained-neighbor.pptx', sample);
+    try {
+      const edit = { ...cmd, slideId: '256', shapeId: '87' };
+      astOnly(() => {
+        assert.ok(d.preflight(edit).changed);
+        assert.ok(d.apply(edit).changed);
+        assert.ok(d.undo());
+        assert.deepEqual(ids(d), ['87', '88']);
+        assert.ok(d.redo());
+      });
+      if (cmd.position) assert.deepEqual(ids(d), ['88', '87']);
+      for (const archiveMode of ['full', 'incremental']) {
+        const output = d.serialize({ archiveMode }), entries = unzipSync(output);
+        const current = Buffer.from(entries[part]).toString();
+        assert.equal(current.split(token).length, 2);
+        assert.equal(owner(current), owner(xml));
+        assert.deepEqual(entries[rel], parts[rel]);
+        const cold = open('cold.pptx', output);
+        try {
+          assert.deepEqual(ids(cold), ids(d));
+          assert.throws(() => cold.preflight({ kind: 'presentation.deleteShape', slideId: '256', shapeId: '88' }), /保留扩展/u);
+        } finally { cold.close(); }
+      }
+      for (const damage of [
+        xml.replace('id="77"', 'id="78"'), xml.replace('id="87"', 'id="88"'),
+        xml.replace('id="88"', 'id="97"'), xml.replace(token, ''),
+        xml.replace(owner(xml), ''), xml.replace(token, token + token),
+      ]) {
+        assert.notEqual(damage, xml);
+        const corrupt = new Map(original).set(part, Buffer.from(damage));
+        assert.throws(() => restorePptxOpaqueMarkup(corrupt, original, d.ast().source.opaqueMarkup), /保留扩展/u);
+      }
+    } finally { d.close(); }
+  }
+});
+
 test('K067/139/203 | retain missing image and unrelated text, block unsafe output, repair at the original shape, undo and reload', async () => {
   const parts = unzipSync(bytes('06')), id = 'ppt/media/image.png';
   const image = parts[id];

@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { newPptxDrawingId, allocatePptxNativeId, PPTX_MAX_SHAPE_ID, pptxNativeId } from '../ast/nodeIdentity.js';
+import { orderPptxModels } from '../ast/shapeTreeStructure.js';
 import { copyPptxTextBodies } from './textRange.js';
 import { capturePptxGroupMedia, registerPptxGroupMedia } from './groupCopyMedia.js';
 import { copyPptxDrawingPictures } from './duplicatePictures.js';
@@ -123,9 +124,7 @@ export function duplicatePptxAstDrawing(ast, command, { copyBounds, copyPlan: pl
   const copies = (slide.models3d ?? []).filter(model => members.has(model.drawingId)).map(model => Object.freeze({
     ...model, drawingId: ids.get(model.drawingId), primaryDrawingId: ids.get(model.primaryDrawingId),
   }));
-  const order = copies.length ? [...indexShapes(elements).keys()] : [];
-  const models = copies.length ? { models3d: Object.freeze([...slide.models3d, ...copies]
-    .sort((a, b) => order.indexOf(a.drawingId) - order.indexOf(b.drawingId))) } : {};
+  const models = copies.length ? { models3d: orderPptxModels(elements, [...slide.models3d, ...copies]) } : {};
   const changedSlide = Object.freeze({ ...slide, elements, directElements, ...models, ...timeline, meta: modified(slide.meta) });
   const activeIds = Object.freeze([...members.keys()]);
   const changedNodeIds = Object.freeze([source.parentId ? nodeKey(source.parentId) : slideKey, ...activeIds.map(id => nodeKey(ids.get(id))),

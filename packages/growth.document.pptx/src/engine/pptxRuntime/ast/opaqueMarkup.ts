@@ -23,6 +23,7 @@ export type PptxOpaqueMarkup = PptxMarkupSite & Readonly<{
   parent: string; position: number; scope: Readonly<Record<string, string>>;
   shapeIds: readonly string[]; relationshipIds: readonly string[];
   drawingCreationId?: string;
+  modelFrameId?: string;
   camera?: Readonly<{ start: number; end: number; fov: string; remainder: string }>;
   lexical: string; fingerprint: string; boundary: 'preserve' | 'identity' | 'alternate' | 'wrapper';
 }>;
@@ -113,10 +114,13 @@ export function capturePptxOpaqueMarkup(document: { children: Node[] }, raw: str
           ? node.attributes.find(attr => attr.name.qualifiedName === 'id')?.value : undefined;
         const lexical = raw.slice(range.start, range.end);
         const binding = site?.(attribute ?? node);
+        let modelOwner: { modelFrameId: string; previewShapeId: string } | undefined;
         let camera: PptxOpaqueMarkup['camera'];
         if (alternate && owner && (!site || binding?.previewShapeId)) {
           const pair = pairedModelBranch(owner as DrawingNode);
           if (pair?.choice === node) {
+            const modelFrameId = nativeId(pair.frame), previewShapeId = nativeId(pair.picture);
+            if (modelFrameId && previewShapeId) modelOwner = { modelFrameId, previewShapeId };
             const lens = modelPerspectiveLens(pair.model);
             const field = lens?.attributes.find(item => item.name.qualifiedName === 'fov');
             const span = field && attributes.get(field);
@@ -132,7 +136,7 @@ export function capturePptxOpaqueMarkup(document: { children: Node[] }, raw: str
           partPath, name: key.qualifiedName, namespaceUri: key.namespaceUri, characterStart: range.start,
           characterEnd: range.end, parent: attribute ? path : parent, position, scope,
           shapeIds: Object.freeze([...ids]), relationshipIds: Object.freeze([...links]),
-          ...(creationId ? { drawingCreationId: creationId } : {}), ...binding, ...(camera ? { camera } : {}),
+          ...(creationId ? { drawingCreationId: creationId } : {}), ...binding, ...modelOwner, ...(camera ? { camera } : {}),
           lexical, fingerprint: digest(attribute ? attribute.value ?? '' : serializeOoxmlXml({ children: [node] })),
           boundary: alternate ? 'alternate' : identity ? 'identity' : !attribute && (ids.size > shapes.length || transitionPath?.includes(node)) ? 'wrapper' : 'preserve',
         }));
