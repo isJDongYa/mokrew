@@ -20,6 +20,7 @@ import { createSheetCompanion } from './sheet-companion.js';
 import { clearSheetSelection, editSheetHyperlink, sheetCellMenu, sheetQuickFormat, type SheetMenuExtras } from './sheet-edit-controls.js';
 import { sheetPictureContext } from './sheet-picture-import.js';
 import { openTabMenu } from './sheet-tab-menu.js';
+import { sheetFormNumbers } from './sheet-form-number.js';
 import { mountSheetView } from './sheet-view.js';
 import { bindWorkbookFile, workbookStorage, workbookView } from './workbook-view.js';
 
@@ -61,6 +62,7 @@ export function createWorkbookSurface(host: Host) {
   const inspector = createSheetInspector(shared, host, caption => officeLabel(app, caption));
   const circledValidationSheets = new Set<string>();
   let companion: ReturnType<typeof createSheetCompanion> | undefined;
+  const formNumbers = sheetFormNumbers();
   let restoreFocus = false;
   let language = app.language;
   const actions = createSheetSelectionActions(shared);
@@ -99,6 +101,7 @@ export function createWorkbookSurface(host: Host) {
   function resetGrid() {
     const active = documentRoot.ownerDocument.activeElement;
     const editing = shared.document?.mode === 'edit';
+    formNumbers.reset(editing);
     restoreFocus = editing && !!(active?.matches('.worksheet-scroll') || input.readyCell(active))
       && documentRoot.contains(active);
     if (!editing) actions.reset();
@@ -151,7 +154,7 @@ export function createWorkbookSurface(host: Host) {
       change => shared.grid?.pickLocalRange(change), pictureUrl);
     const { selection, drawing: retainDrawing } = edits.consumeRestore();
     const grid = mountSheetView(app, documentRoot, view.pageTools, {
-      ...page, ...source, statusTools: session.statusTools, circledValidationSheets, retainDrawing, zoomEdits: edits.zoomEdits,
+      ...page, ...source, statusTools: session.statusTools, circledValidationSheets, retainDrawing, formNumbers, zoomEdits: edits.zoomEdits,
       spell: window.mokrew?.checkSpelling ? review.spell : undefined,
       downloadAttachment: view.sheetAttachment,
       openLocalLink: path => app.openPath(path, tab.workspaceId, undefined, tab),
@@ -215,6 +218,7 @@ export function createWorkbookSurface(host: Host) {
     grid.setPainter(actions.painter);
     if (retainDrawing) grid.restoreDrawing();
     else if (restoreFocus) grid.focus();
+    formNumbers.mounted();
     companion = createSheetCompanion(app, host.center, storage + ':companion', source);
   }
 

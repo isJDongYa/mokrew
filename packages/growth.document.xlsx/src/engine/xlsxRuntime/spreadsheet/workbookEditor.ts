@@ -165,6 +165,7 @@ function copySheet(entries, context, edit) {
     adjustWorkbookViewsForInsert(context, position);
     writeWorkbook(entries, context);
     rewriteXlsxSheetReferences(entries, source.name, edit.name, clonedParts);
+    syncSheetStrings(entries, context, source);
 }
 function assignCopyTableIdentities(entries, clonedParts, namespace) {
     const packageModel = readXlsxPackageGraph(entries);
@@ -276,6 +277,9 @@ function deleteSheet(entries, context, edit) {
     deleteOwnedPartGraph(entries, context.packageModel, sheet.partPath);
     updateOoxmlContentTypes(entries, { cleanupOrphans: true, cleanupUnusedDefaults: true }, xlsxPartDrafts(entries));
     rewriteXlsxSheetReferences(entries, sheet.name, null, undefined, { sheets:context.model.sheets });
+    syncSheetStrings(entries, context, sheet);
+}
+function syncSheetStrings(entries, context, sheet) {
     if (sheet.kind === 'worksheet' && context.inspection.parts.sharedStrings) {
         const strings=parseXlsxSharedStringTable(entries);
         if (strings?.declaredCount!==undefined && strings.declaredCount!==strings.referenceCount)

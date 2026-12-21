@@ -150,7 +150,25 @@ export async function checkInsertControls(ctx) {
       await t.history('撤销');await until(async()=>Number((await controls())[i].control.value)===9,'restore before arrow-up');
       await t.painted();await at(9);await click(input);
     }
-    if(i===7)await t.key('ArrowRight','ArrowRight',39);else await t.key('ArrowUp','ArrowUp',38);
+    // Two consecutive gestures must survive both the in-flight write and
+    // the grid remount. Do not refocus or wait for paint between them.
+    const [key,number]=i===7?['ArrowRight',39]:['ArrowUp',38];
+    const initial=await t.status();
+    for(let step=0;step<2;step++){
+      for(const type of ['keyDown','keyUp'])await ctx.call('Input.dispatchKeyEvent',{type,key,code:key,windowsVirtualKeyCode:number});
+    }
+    await until(async()=>Number((await controls())[i].control.value)===13,'two increments');
+    await t.painted();await at(13);
+    assert.equal((await t.status()).revision,initial.revision+2);
+    assert.equal(await evaluate('document.activeElement==='+ui(input)),true);
+    await shot('xlsx-control-repeat-'+kinds[i]);
+    for(const expected of [11,9]){
+      await t.history('撤销');await until(async()=>Number((await controls())[i].control.value)===expected,'undo increment '+expected);
+      await t.painted();await at(expected);
+    }
+    await move('mouseMoved',x,y,0);await move('mousePressed',x,y,1);await move('mouseReleased',x,y,0);
+    await frame();await at(9);
+    await t.key(key,key,number);
     await roundtrip(9,11,async()=>Number((await controls())[i].control.value));
     await at(11);increments.push({name:choices[i],before:9,step:2,after:11});
     await shot('xlsx-control-increment-'+kinds[i]);

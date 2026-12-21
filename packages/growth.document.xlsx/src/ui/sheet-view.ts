@@ -1,3 +1,4 @@
+import type { sheetFormNumbers } from './sheet-form-number.js';
 import type { SheetSelection } from './sheet-workbench.js';
 import { worksheetColumnHeading, worksheetRowHeading, worksheetFitRows, worksheetFitColumns, worksheetScreen, worksheetScreenAxes, worksheetPanes, type GridTypeface } from './sheet-screen.js';
 import {pivotReference} from './sheet-pivot-reference.js';
@@ -77,7 +78,7 @@ import { mountSheetTouch } from './sheet-touch.js';
 type Fields = Record<string, unknown>;
 // The increment belongs to the arrows. A linked cell or a dragged thumb
 // can hold any integer in the range, including values between arrow steps.
-function mountFormNumber(input:HTMLInputElement,control:Fields,put:(value:number)=>void,tall:boolean) {
+function mountFormNumber(input:HTMLInputElement,control:Fields,put:(value:number|((current:number)=>number))=>void,tall:boolean) {
   const min=Number(control.min),max=Number(control.max??100),step=Number(control.step);
   const next=(value:number,delta:number)=>Math.max(min,Math.min(max,value+delta));
   input.type=control.kind==='spin'?'number':'range';
@@ -87,6 +88,7 @@ function mountFormNumber(input:HTMLInputElement,control:Fields,put:(value:number
   input.value=String(control.value);
   const committed=input.value;
   let previous=input.valueAsNumber;
+  let increment:number|undefined;
   if(input.type==='range'){
     // An explicit axis survives a resize. Some imported controls omit
     // the axis, in which case use the actual worksheet drawing bounds.
@@ -104,16 +106,17 @@ function mountFormNumber(input:HTMLInputElement,control:Fields,put:(value:number
       event.preventDefault();
       const direction=verticalTrack ? -vertical||horizontal
         : vertical||(getComputedStyle(input).direction==='rtl'?-horizontal:horizontal);
-      const value=next(input.valueAsNumber,direction*step);
-      if(value!==input.valueAsNumber)put(value);
+      put(current=>next(current,direction*step));
     };
   }else{
     input.oninput=event=>{
       // The native spin buttons and arrow keys emit an Event. Typed edits
       // emit an InputEvent and must keep the entered value.
+      increment=undefined;
       const delta=input.valueAsNumber-previous;
       if(event.isTrusted && !(event instanceof InputEvent) && Math.abs(delta)===1){
-        input.valueAsNumber=next(previous,delta*step);
+        increment=delta*step;
+        input.valueAsNumber=next(previous,increment);
       }
       previous=input.valueAsNumber;
     };
@@ -124,7 +127,10 @@ function mountFormNumber(input:HTMLInputElement,control:Fields,put:(value:number
     const value=input.valueAsNumber;
     input.value=committed;
     previous=input.valueAsNumber;
-    if(value!==control.value)put(value);
+    const delta=increment;
+    increment=undefined;
+    if(delta!==undefined)put(current=>next(current,delta));
+    else if(value!==control.value)put(value);
   };
 }
 
@@ -254,6 +260,7 @@ type SheetOptions = {
   drawing: (drawing?: Fields) => void;
   chartAction?:(name:string)=>void;
   copyChart?: (sheet:string,drawingId:string,width:number,height:number)=>Promise<void>;
+  formNumbers?: ReturnType<typeof sheetFormNumbers>;
   retainDrawing?: { sheet: string; id: string; seriesIndex?:number; previous?:string[] };
   traces?: readonly SheetTrace[];
   sheetTools?: (anchor: HTMLElement, sheet?: Sheet,named?:boolean) => void;
@@ -3954,6 +3961,18 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     }
     paintTraceArrows(pane);
   }
+  function attachDrawings(pane:GridPane) {
+    const layer=pane.drawingLayer;
+    if (layer.parentElement!==pane.surface) {
+      pane.surface.append(layer);
+      // Object construction precedes the asynchronous cell window. Options
+      // have a measured position only once the layer is in this pane.
+      for(const list of layer.querySelectorAll<HTMLSelectElement>('select[data-first-item]')){
+        const first=list.options[0],item=list.options[Number(list.dataset.firstItem)];
+        if(first&&item)list.scrollTop=item.offsetTop-first.offsetTop;
+      }
+    }
+  }
   function paint(pane: GridPane, windows: GridWindow[], localCells: Map<string, Cell>, pagination: PageWindow[]): void {
     const frozen = frozenPanes();
     const overlays = new Set(current?.sheet.merges?.filter(merge =>
@@ -4020,15 +4039,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     // Keep the drawing layer mounted so refreshing the grid does not blur an object editor.
     const layer=pane.drawingLayer;
     for (const child of Array.from(pane.surface.children)) if (child!==layer) child.remove();
-    if (layer.parentElement!==pane.surface) {
-      pane.surface.append(layer);
-      // Object construction precedes the asynchronous cell window. Options
-      // have a measured position only once the layer is in this pane.
-      for(const list of layer.querySelectorAll<HTMLSelectElement>('select[data-first-item]')){
-        const first=list.options[0],item=list.options[Number(list.dataset.firstItem)];
-        if(first&&item)list.scrollTop=item.offsetTop-first.offsetTop;
-      }
-    }
+    attachDrawings(pane);
     layer.before(...pane.tables, ...pane.overflow.map(item => item.element));
     layer.after(...pane.mergedTables.map(entry => entry.table), ...(pane.pageBoundaries ? [pane.pageBoundaries.root] : []));
     if (pendingDrawingFocus && layer.contains(pendingDrawingFocus) && pendingDrawingFocus.isConnected) {
@@ -4440,9 +4451,10 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         holder.dataset.formType=kind;
         const sheetId=current?.sheet.id;
         const blocked=!!(control.disabled||kind==='radio'&&control.readOnly||current?.sheet.protection?.sheet||!options.editable||!sheetId||!options.axisCommand);
-        const put=(value?:number)=>app.act(()=>options.axisCommand?.({
+        const write=(value?:number)=>options.axisCommand?.({
           kind:'sheet.setFormControlValue',sheetId,controlId:control.id,...(kind==='radio'?{checked:true}:{value}),
-        }));
+        });
+        const put=(value?:number)=>app.act(()=>write(value));
         if(kind==='list'||kind==='combo'){
           const choices=element('select');
           for(const value of Array.isArray(control.items)?control.items:[])choices.append(new Option(String(value)));
@@ -4474,7 +4486,18 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
               event.preventDefault();
               if(!control.checked)put();
             };
-          }else mountFormNumber(input,control,put,height>width);
+          }else {
+            const edits=options.formNumbers;
+            const target=edits && !blocked && sheetId ? {input,sheet:sheetId,pane:pane.name,
+              drawing:stringValue(drawing.id),control:stringValue(control.id),revision:options.revision,value:Number(control.value),write} : undefined;
+            mountFormNumber(input,control,change=>{
+              if(target)app.act(()=>edits?.apply(target,change));
+            },height>width);
+            if(target)edits?.register(target,()=>{
+              attachDrawings(pane);
+              positionTables(pane);
+            });
+          }
           holder.append(input);
           if(kind==='radio')holder.append(element('span','',title));
         }else if(kind==='button'){

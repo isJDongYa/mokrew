@@ -721,3 +721,34 @@ test('C-048 gradient bounds, theme binding, shared styles and conditional effect
   });
   s.close();
 });
+
+test('sheet copies update shared-string references without duplicating items',()=>{
+  const check=(book, count)=>{
+    assert.equal(read(book,'A4').sharedString.referenceCount,count);
+    assert.ok(!book.ast().parseDiagnostics.some(d=>d.code==='XLSX_SHARED_STRING_COUNT'));
+    for (const mode of ['incremental','full']) {
+      const {bytes}=book.compile({mode});
+      const xml=strFromU8(unzipSync(bytes)['xl/sharedStrings.xml']);
+      assert.match(xml,new RegExp('\\bcount="'+count+'"'));
+      assert.match(xml,/\buniqueCount="1"/);
+      const cold=open(file,bytes);
+      try {
+        assert.equal(read(cold,'A4').sharedString.referenceCount,count);
+        assert.ok(!cold.ast().parseDiagnostics.some(d=>d.code==='XLSX_SHARED_STRING_COUNT'));
+        assert.equal(cold.ast().workbook.sheets.length,count/2);
+      } finally {cold.close()}
+    }
+  };
+  const s=open(file,source());
+  try {
+    check(s,2);
+    s.apply({kind:'workbook.copySheet',sheetId,name:'Copy'});
+    const copy=s.ast().workbook.sheets[1].id;
+    assert.equal(agent(s,'cell',{sheetId:copy,cell:'A3'}).cell.value,'retained');
+    check(s,4);
+    assert.ok(s.undo());check(s,2);
+    assert.ok(s.redo());check(s,4);
+    s.apply({kind:'workbook.deleteSheet',sheetId:copy});
+    check(s,2);
+  } finally {s.close()}
+});
