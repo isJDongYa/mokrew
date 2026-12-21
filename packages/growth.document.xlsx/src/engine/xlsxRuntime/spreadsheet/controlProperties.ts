@@ -122,15 +122,34 @@ function fixedEdge(host:VisibleHost,a:NonNullable<Form['anchor']>,grid:Grid,vert
     && start+extent===emu(axis.offset(edge+2));
 }
 
+// A vertical resize can change only the bottom offset. Require both
+// absolute row positions on the source grid. Different default fonts can
+// change the digit width, so also prove that both column origins share
+// one exact scale after subtracting the unchanged horizontal offsets.
+function verticalResize(a:NonNullable<Form['anchor']>,to:SourceMarker,grid:Grid,
+  x:number,y:number,width:number,height:number) {
+  const {from:p,to:q}=a;
+  if(q.columnOffset!==to.columnOffsetEmu||!q.rowOffset||q.row<=p.row||q.column<=p.column)return false;
+  const {columns,rows}=grid;
+  if(rows.size(p.row+1)<=0||to.rowOffsetEmu>=emu(rows.size(q.row+1))||
+      columns.size(p.column+1)<=0||columns.size(q.column+1)<=0)return false;
+  if(y!==emu(rows.offset(p.row+1))+p.rowOffset||y+height!==emu(rows.offset(q.row+1))+q.rowOffset)return false;
+  const first=columns.offset(p.column+1),last=columns.offset(q.column+1);
+  const left=x-p.columnOffset,right=x+width-q.columnOffset;
+  return first>0&&last>first&&left>0&&right>left&&[first,last,left,right].every(Number.isSafeInteger)&&
+    BigInt(first)*BigInt(right)===BigInt(last)*BigInt(left);
+}
+
 // Some form layouts store whole twips while the drawing retains EMUs.
-// Require an independent match at both ends, not a tolerance in EMUs.
-// One changed marker alone cannot establish this conversion.
-function twipHost(host:VisibleHost,shape:Element,a:NonNullable<Form['anchor']>,source:Source) {
-  if(!a.moveWithCells||!a.sizeWithCells||source.editAs!=='twoCell')return false;
+// Require a matching visible frame and either two independent truncations
+// or exact support from both sheet axes for a vertical resize.
+function twipHost(host:VisibleHost,shape:Element,a:NonNullable<Form['anchor']>,source:Source,geometry?:()=>Grid|undefined) {
+  const {from,to}=source;
+  if(!a.moveWithCells||!a.sizeWithCells||source.editAs!=='twoCell'||!from||!to)return false;
   const twip=(value:number)=>Math.floor(value/635)*635;
-  const match=(p:Marker,q:SourceMarker|undefined)=>q&&!same(p,q)&&p.column===q.column&&p.row===q.row&&
+  const match=(p:Marker,q:SourceMarker)=>p.column===q.column&&p.row===q.row&&
     p.columnOffset===twip(q.columnOffsetEmu)&&p.rowOffset===twip(q.rowOffsetEmu);
-  if(!match(a.from,source.from)||!match(a.to,source.to))return false;
+  if(!match(a.from,from)||!match(a.to,to)||same(a.to,to))return false;
   const points=hostPoints(host,a,true);
   if(!points)return false;
   const body=children(shape,shape.name.namespaceUri,'spPr');
@@ -141,8 +160,11 @@ function twipHost(host:VisibleHost,shape:Element,a:NonNullable<Form['anchor']>,s
   if(children(xfrm).length!==2||off?.name.namespaceUri!==ns.drawingml||off.name.localName!=='off'||
     extent?.name.namespaceUri!==ns.drawingml||extent.name.localName!=='ext')return false;
   const x=points('margin-left'),y=points('margin-top'),width=points('width'),height=points('height');
-  return x>=0&&y>=0&&width>0&&height>0&&attr(off,'x')===String(x)&&attr(off,'y')===String(y)&&
-    attr(extent,'cx')===String(width)&&attr(extent,'cy')===String(height);
+  if(!(x>=0&&y>=0&&width>0&&height>0)||attr(off,'x')!==String(x)||attr(off,'y')!==String(y)||
+    attr(extent,'cx')!==String(width)||attr(extent,'cy')!==String(height))return false;
+  if(!same(a.from,from))return true;
+  const grid=geometry?.();
+  return !!grid&&verticalResize(a,to,grid,x,y,width,height);
 }
 
 function matchingAnchors(host:VisibleHost,a:NonNullable<Form['anchor']>,source:Source,geometry?:()=>Grid|undefined) {
@@ -178,7 +200,7 @@ export function visibleControlChoice(owner:Element,props:Element,shape:Element,f
     attr(first(e,ns.drawing2010,'compatExt'),'spid')===id))return false;
   if(matchingAnchors(host,form.anchor,source,geometry))return true;
   return !form.readOnly&&!!form.name&&form.name===attr(props,'name')&&form.name===attr(host.shape,'id')&&
-    twipHost(host,shape,form.anchor,source);
+    twipHost(host,shape,form.anchor,source,geometry);
 }
 
 // MCE projects clones. Match edits back to the selected source node, leaving

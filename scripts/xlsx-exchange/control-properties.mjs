@@ -462,7 +462,7 @@ test('Moving a form edits only its selected drawing and worksheet branches',t=>{
   }
 });
 
-test('A passive form with EMU drawing markers and twip sheet offsets needs matching visible hosts',t=>{
+function twipFixture(){
   const drawing='xl/drawings/drawing1.xml';
   const parts=make('list');
   const vml=Object.keys(parts).find(name=>name.endsWith('.vml'));
@@ -481,6 +481,11 @@ test('A passive form with EMU drawing markers and twip sheet offsets needs match
   mutate(parts,vml,'1, 0, 4, 0, 3, 0, 8, 0','1, 1, 4, 2, 3, 3, 8, 4');
   mutate(parts,vml,'position:absolute;width:100pt;height:15pt',
     'position:absolute;left:0pt;top:0pt;margin-left:85.25pt;margin-top:86.25pt;width:170.5pt;height:110pt');
+  return {parts,drawing,vml,frame};
+}
+
+test('A passive form with EMU drawing markers and twip sheet offsets needs matching visible hosts',t=>{
+  const {parts,drawing,vml,frame}=twipFixture();
   const shape=b=>model(b).drawings.find(d=>d.control);
   const b=good(t,parts),initial=shape(b);
   assert.equal(initial.hidden,false);
@@ -530,4 +535,41 @@ test('A passive form with EMU drawing markers and twip sheet offsets needs match
   reject(drawing,'<xdr:sp>','<xdr:sp macro="blocked">');
   reject(page,'<x:controlPr ','<x:controlPr macro="blocked" ');
   reject(property,'objectType="List"','objectType="List" fmlaMacro="blocked"');
+});
+
+test('A truncated bottom offset must agree with both row edges and both column origins',t=>{
+  const {parts,drawing,vml}=twipFixture();
+  mutate(parts,drawing,/>(15876|29199|47631)</gu,(_,v)=>'>'+({15876:15875,29199:28575,47631:47625})[v]+'<');
+  const shape=b=>model(b).drawings.find(d=>d.control);
+  const b=good(t,parts);
+  assert.equal(shape(b).hidden,false);
+  assert.throws(()=>apply(b,'setFormControlValue',{controlId:control(b).id,value:3}),/数值或范围无效/);
+  apply(b,'setFormControlValue',{controlId:control(b).id,value:2});
+  assert.ok(b.undo());assert.equal(control(b).value,1);assert.ok(b.redo());
+  round(b,doc=>{
+    const d=shape(doc);
+    assert.equal(d.hidden,false);assert.equal(d.tree.hidden,true);assert.equal(d.control.value,2);
+    assert.equal(d.anchorSource.to.rowOffsetEmu,54609);
+    assert.equal(d.control.anchor.to.rowOffset,53975);
+  },[[drawing,parts[drawing]]]);
+  const reject=(...changes)=>{
+    const variant={...parts};
+    for(const [path,from,to] of changes)mutate(variant,path,from,to);
+    const hidden=shape(good(t,variant));
+    assert.equal(hidden.hidden,true,String(changes));
+  };
+  reject([page,'>53975<','>53976<']);
+  reject([drawing,'>54609<','>54610<']);
+  reject([drawing,'>47625<','>47626<']);
+  reject([page,'<x:row r="6" ht="27"','<x:row r="6" ht="27.05"']);
+  reject([page,'<x:row r="3" ht="27"','<x:row r="3" ht="27.05"']);
+  reject([page,'<x:row r="9" ht="27"','<x:row r="9" hidden="1" ht="27"']);
+  reject([page,'<x:col min="3" max="3" width="16"','<x:col min="3" max="3" width="15"']);
+  reject([page,'<x:col min="4" max="4" width="16" hidden="0"','<x:col min="4" max="4" width="16" hidden="1"']);
+  // Even a matching pair of boxes cannot override contradictory sheet axes.
+  reject([drawing,'cy="1397000"','cy="1397635"'],[vml,'height:110pt','height:110.05pt']);
+  reject([drawing,'cx="2165350"','cx="2165985"'],[vml,'width:170.5pt','width:170.55pt']);
+  reject([drawing,'x="1082675"','x="1083310"'],[vml,'margin-left:85.25pt','margin-left:85.3pt']);
+  reject([vml,'position:absolute;left','position:absolute;display:none;left']);
+  reject([drawing,'<xdr:sp>','<xdr:sp macro="blocked">']);
 });
