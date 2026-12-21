@@ -472,6 +472,96 @@ test('Dynamic owners preserve array context through source confirmation, growth,
   } finally {s.close()}
 });
 
+test('A reduction over a transposed range uses array evaluation at one anchor',()=>{
+  const s=blank(name,options);
+  const raw='SUM(TRANSPOSE(B3:C4))';
+  const rows=[
+    ['P22',raw,15],['P23','sUm(tRaNsPoSe(($B$3:$C$4)))',15],['P24','SUM(TRANSPOSE(B3:B3))',1],
+    ['P25','SUM(TRANSPOSE(B3:C4),10)',25],['P26','SUM(TRANSPOSE(TRANSPOSE(B3:C4)))',15],
+    ['P27','SUM(IF(TRUE,TRANSPOSE(B3:C4),0))',15],['P28','AVERAGE(TRANSPOSE(B3:C4))',3.75],
+    ['P29','SUMPRODUCT(TRANSPOSE(B3:C4))',15],['P30','MAX(TRANSPOSE(B3:C4))',7],
+    ['P31','ROWS(TRANSPOSE(B3:C5))',2],['P32','COLUMNS(TRANSPOSE(B3:C5))',3],
+    ['P33','INDEX(TRANSPOSE(B3:C4),2,1)',5],['P34','IFERROR(SUM(TRANSPOSE(B3:C4)),990)',15],
+  ];
+  const ordinary=[
+    ['J2','TRANSPOSE(B3:C4)',1],['J3','SUM(TRANSPOSE({1,5;2,7}))',15],['J4','SUM(TRANSPOSE(C3))',5],
+    ['J5','SUM(B3:C4)',15],['J6','SUMPRODUCT(B3:C4*2)',30],['J7','SUM(B3:C4+1)','#VALUE!'],
+    ['J8','SUM(TRANSPOSE(1/0))','#DIV/0!'],['J9','SUM(TRANSPOSE(7))',7],
+    ['J10','"SUM(TRANSPOSE(B3:C4))"',raw],['J11','SUM(TRANSPOSE(@B3:C4))','#VALUE!'],
+    ['J12','SUM(_xludf.TRANSPOSE(B3:C4))',null],
+    ['J13','ROWS(TRANSPOSE(1/0))','#DIV/0!'],['J14','ROWS(TRANSPOSE({1,#N/A}))',2],
+    ['J15','INDEX(TRANSPOSE({1;#N/A}),1,1)',1],['J16','INDEX(TRANSPOSE({1;#N/A}),1,2)','#N/A'],
+    ['J17','IFERROR(ROWS(TRANSPOSE(1/0)),990)',990],['J18','COUNT(TRANSPOSE(1/0))',0],
+  ];
+  try {
+    batch(s,{kind:'sheet.setRange',sheet,startCell:'B3',values:[[1,5],[2,7],[3,8]]},
+      set('Q22',913),set('Q23',914),...rows.concat(ordinary).map(([r,text])=>formula(r,text)),
+      formula('R2',raw,{kind:'array',range:'R2'}));
+    const verify=(b,bytes)=>{
+      const stored=bytes&&savedFormulas(bytes);
+      for (const [r,text,value]of rows) {
+        const c=read(b,r);
+        assert.deepEqual([c.formula.kind,c.formula.text,c.formula.range,c.value],['dynamicArray',text,r,value],r);
+        assert.equal(c.formulaForms.bar,'='+text,r);
+        if(stored)assert.equal(stored.get(r),text,r);
+      }
+      for (const [r,text,value]of ordinary) {
+        const c=read(b,r);
+        assert.deepEqual([c.formula.kind,c.value],['normal',value],text);
+      }
+      assert.deepEqual([read(b,'R2').formula.kind,read(b,'R2').value],['array',15]);
+      assert.deepEqual(values(b,'Q22 Q23 Q24 K2 K3'),[913,914,null,null,null]);
+    };
+    roundTrip(s,verify);
+    const state=s.state();s.apply(formula('P22',raw));assert.deepEqual(s.state(),state);
+    s.apply(set('B3',11));
+    assert.deepEqual(values(s,'P22 P23 R2 Q22 Q23'),[25,25,25,913,914]);
+    assert.ok(s.undo());verify(s);assert.ok(s.redo());
+    roundTrip(s,b=>assert.deepEqual(values(b,'P22 P23 R2 Q22 Q23'),[25,25,25,913,914]));
+  } finally {s.close()}
+});
+
+test('Stored scalar TRANSPOSE inputs intersect inside reductions and survive reconfirmation',()=>{
+  const s=blank(name,options);
+  const raw='SUM(TRANSPOSE(B3:C4))';
+  const rows=[
+    ['P22',raw,'=SUM(TRANSPOSE(@B3:C4))','#VALUE!'],
+    ['M4','SUM(TRANSPOSE(B3:B4))','=SUM(TRANSPOSE(@B3:B4))',2],
+    ['B22','SUM(TRANSPOSE(B3:C3))','=SUM(TRANSPOSE(@B3:C3))',1],
+    ['P23','SUM(TRANSPOSE(B3:B3))','=SUM(TRANSPOSE(@B3:B3))',1],
+    ['P24','SUM(TRANSPOSE((B3:C4)))','=SUM(TRANSPOSE((@B3:C4)))','#VALUE!'],
+    ['P25','IFERROR(SUM(TRANSPOSE(B3:C4)),990)','=IFERROR(SUM(TRANSPOSE(@B3:C4)),990)',990],
+    ['P26','COUNT(TRANSPOSE(B3:C4))','=COUNT(TRANSPOSE(@B3:C4))',0],
+    ['P27','SUMPRODUCT(B3:C4*TRANSPOSE(B3:C4))','=SUMPRODUCT(B3:C4*TRANSPOSE(@B3:C4))','#VALUE!'],
+    ['P28','ROWS(TRANSPOSE(B3:C5))','=ROWS(TRANSPOSE(@B3:C5))','#VALUE!'],
+    ['P29','COLUMNS(TRANSPOSE(B3:C5))','=COLUMNS(TRANSPOSE(@B3:C5))','#VALUE!'],
+    ['P30','INDEX(TRANSPOSE(B3:C5),2,1)','=INDEX(TRANSPOSE(@B3:C5),2,1)','#VALUE!'],
+  ];
+  try {
+    batch(s,{kind:'sheet.setRange',sheet,startCell:'B3',values:[[1,5],[2,7],[3,8]]},
+      ...rows.map(([cell,text])=>({kind:'sheet.setTypedCell',sheetId:sheet,cell,content:{kind:'blank'},formula:{kind:'normal',text}})),
+      {...formula('B23','SUM(TRANSPOSE(B3:C3))'),value:1},set('Q22',913),formula('Q23','FORMULATEXT(P22)'));
+    const verify=(b,bytes)=>{
+      const stored=bytes&&savedFormulas(bytes);
+      for(const [r,text,bar,value] of rows){
+        const c=read(b,r);
+        assert.deepEqual([c.formula.kind,c.formula.text,c.formulaForms.bar,c.value],['normal',text,bar,value],r);
+        if(stored)assert.equal(stored.get(r),text,r);
+      }
+      assert.equal(read(b,'B23').formula.kind,'normal');
+      assert.deepEqual(values(b,'Q22 Q23 B23'),[913,rows[0][2],1]);
+    };
+    roundTrip(s,verify);
+    for(const input of [raw,rows[0][2].slice(1)]){
+      s.apply(formula('P22',input));verify(s);
+    }
+    s.apply(formula('P22','SUM(TRANSPOSE(B3:C5))'));
+    assert.deepEqual([read(s,'P22').formula.kind,...values(s,'P22 Q22')],['dynamicArray',26,913]);
+    assert.ok(s.undo());verify(s);assert.ok(s.redo());
+    roundTrip(s,b=>assert.deepEqual(values(b,'P22 Q22'),[26,913]));
+  } finally {s.close()}
+});
+
 test('Array expressions retain dynamic context without converting scalar calls, opaque names or fixed groups',()=>{
   const s=blank(name,options);
   const dynamic={kind:'dynamicArray',range:'D1:E2'};
@@ -491,8 +581,11 @@ test('Array expressions retain dynamic context without converting scalar calls, 
       assert.equal(read(s,'D1').formula.range,range,text);
       assert.deepEqual(values(s,'D1 E1 D2 E2 D3 E3'),valuesAfter,text);
     }
+    batch(s,formula('D1','TRANSPOSE(A1:B2)',dynamic),formula('D1','SUM(TRANSPOSE(A1:B3))'));
+    assert.deepEqual([read(s,'D1').formula.kind,read(s,'D1').formula.range],['dynamicArray','D1']);
+    assert.deepEqual(values(s,'D1 E1 D2 E2'),[21,null,null,null]);
     for(const [text,result]of [
-      ['SUM(TRANSPOSE(A1:B3))',21],['@TRANSPOSE(A1:B2)',1],['LET(TRANSPOSE,LAMBDA(x,2),TRANSPOSE(A1:B2))',2],
+      ['@TRANSPOSE(A1:B2)',1],['LET(TRANSPOSE,LAMBDA(x,2),TRANSPOSE(A1:B2))',2],
       ['_xludf.TRANSPOSE(A1:B2)',null],['_xlfn.TRANSPOSE(A1:B2)',1],['A1',1],['1+4',5],
     ]){
       batch(s,formula('D1','TRANSPOSE(A1:B2)',dynamic),formula('D1',text));

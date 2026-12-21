@@ -2,7 +2,7 @@ import { formatXlsxCellReference, parseXlsxCellRangeReference } from '../spreads
 
 type Anchor = {
   identity: string;
-  formula: { type?: string; ref?: string; fixed?: boolean };
+  formula: { type?: string; ref?: string; fixed?: boolean; cached?: boolean };
   declaredChild?: boolean;
   newThread: boolean;
 };
@@ -28,7 +28,7 @@ export function isArrayChainChild(anchor: Anchor | undefined, member: Member): b
   return type === 'array' && !!ref && parseXlsxCellRangeReference(ref).startCell === member.cell;
 }
 
-type Owner = Anchor & {sheetId:string; cell:string};
+type Owner = Anchor & {sheetId:string; cell:string; newDependencyLevel:boolean};
 
 // P1 §18.3.1.40 assigns one formula to the whole ref. A producer may
 // enumerate the cached results of several fixed arrays at a later level.
@@ -36,14 +36,25 @@ type Owner = Anchor & {sheetId:string; cell:string};
 export function fixedArrayChains() {
   type Block = {owner:Owner; start:{row:number; column:number}; size:number; width:number};
   const endpoints = new Map<string,Block>();
-  let active: {block:Block; forward:boolean; index:number; child:boolean} | undefined;
+  let active: {block:Block; order:'forward'|'reverse'|'owner-first'; index:number; child:boolean} | undefined;
+  let paired: Owner | undefined;
+  let pairedSheet: string | undefined;
   let completedSheet: string | undefined;
   function declare(owner:Owner, available:number) {
+    const continues=pairedSheet===owner.sheetId;
+    pairedSheet=undefined;
     if (!owner.formula.fixed || !owner.formula.ref || owner.declaredChild || owner.newThread) return;
     const {startCell,endCell,start,end}=parseXlsxCellRangeReference(owner.formula.ref);
     const width=end.column-start.column+1;
     const size=width*(end.row-start.row+1);
-    if (startCell!==owner.cell || size<2 || size>available) return;
+    if (startCell!==owner.cell || size>available) return;
+    if (size===1) {
+      // A level can consist of adjacent declaration/result pairs for
+      // single-cell fixed arrays. Preserve an omitted child marker as
+      // omitted. Only continue a run started at a real level boundary.
+      if (owner.formula.cached && (owner.newDependencyLevel || continues)) paired=owner;
+      return;
+    }
     const last=owner.sheetId+'!'+endCell;
     if (endpoints.has(owner.identity) || endpoints.has(last))
       throw new Error('Ambiguous XLSX calculation chain array member: '+owner.identity);
@@ -57,6 +68,14 @@ export function fixedArrayChains() {
     endpoints.delete(owner.sheetId+'!'+endCell);
   }
   function consume(member:Member, explicit:boolean, cached:boolean, available:number) {
+    const single=paired;
+    paired=undefined;
+    if (!explicit || !member.declaredArray || member.newThread || member.declaredChild) pairedSheet=undefined;
+    if (single && single.identity===member.identity && explicit && member.declaredChild===undefined &&
+        !member.childChain && !member.declaredArray && !member.newThread && !member.newDependencyLevel) {
+      pairedSheet=single.sheetId;
+      return single.formula;
+    }
     // A level flag starts the first block. Consecutive complete blocks
     // on that sheet need no repeated flag. Keep inherited s in the AST.
     const mayStart=member.newDependencyLevel || completedSheet===member.sheetId;
@@ -64,13 +83,18 @@ export function fixedArrayChains() {
     if (!active && mayStart) {
       const block=endpoints.get(member.identity);
       if (block && block.size<=available) {
-        active={block,forward:block.owner.identity===member.identity,index:0,child:member.childChain};
+        active={block,order:block.owner.identity===member.identity?'forward':'reverse',index:0,child:member.childChain};
         retire(block.owner);
       }
     }
     if (!active) return;
-    const {block:{owner,start,size,width},index,forward,child}=active;
-    const pos=forward ? index : size-index-1;
+    const {block:{owner,start,size,width},index,child}=active;
+    // A master may head a block whose remaining cells are listed
+    // bottom-right first. Select once, then require the exact sequence.
+    if (index===1 && active.order==='forward' && size>2 &&
+        member.cell===parseXlsxCellRangeReference(owner.formula.ref!).endCell)
+      active.order='owner-first';
+    const pos=active.order==='forward' ? index : active.order==='owner-first' ? size-index : size-index-1;
     const expected=formatXlsxCellReference({row:start.row+Math.floor(pos/width),column:start.column+pos%width});
     if (!explicit || member.sheetId!==owner.sheetId || member.cell!==expected || (pos>0 && !cached) ||
         member.declaredChild || member.childChain!==child || member.declaredArray || member.newThread ||

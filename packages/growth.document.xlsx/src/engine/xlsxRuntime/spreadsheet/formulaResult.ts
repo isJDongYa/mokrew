@@ -11,33 +11,47 @@ export const aggregateFunctions = new Set(['SUM', 'AVERAGE', 'MIN', 'MAX', 'COUN
 // Shape analysis for newly entered formulas. Never evaluate a cell, call a
 // provider or infer ownership from cached values in the surrounding grid.
 type Expression = {
-  kind:string; name?:string; namespace?:string; member?:unknown; sheet?:string; workbook?:number;
+  kind:string; value?:unknown; name?:string; namespace?:string; member?:unknown; sheet?:string; workbook?:number;
   callee?:Expression; expression?:Expression; arguments?:Expression[];
   left?:Expression; right?:Expression; operator?:string; operand?:Expression;
 };
-// Scalar cells select one item from a range. A direct argument of an
-// aggregate retains the entire area. Arithmetic in that argument still
-// uses scalar operands. Calls with their own array semantics are opaque.
-export function scalarRangeOperands(root:Expression) {
+// An aggregate consumes a direct area, but legacy TRANSPOSE takes a
+// value from its range argument. Keep that distinction when the outer
+// operation reduces the array to a single cell. A standalone TRANSPOSE
+// still follows its declared result mode.
+type OperandUse = 'value' | 'area' | 'transpose' | 'opaque';
+export function scalarRangeOperands(root:Expression, select:'all'|'transpose'='all') {
   let ranges:Set<Expression>|undefined;
-  function visit(node:Expression, scalar:boolean):void {
+  function visit(node:Expression, use:OperandUse, reduced:boolean):void {
+    const operand = use==='area' ? 'value' : use;
     switch (node.kind) {
       case 'range': case 'axisRange':
-        if (scalar) (ranges ??= new Set()).add(node);
+        if (use==='transpose' || use==='value' && select==='all') (ranges ??= new Set()).add(node);
         return;
-      case 'group': return visit(node.expression!,scalar);
+      case 'group': return visit(node.expression!,use,reduced);
       case 'binary':
-        visit(node.left!,true);
-        return visit(node.right!,true);
+        visit(node.left!,operand,reduced);
+        return visit(node.right!,operand,reduced);
       case 'unary': case 'percent':
-        if (node.operator!=='@') visit(node.operand!,true);
+        if (node.operator!=='@') visit(node.operand!,operand,reduced);
         return;
-      case 'call':
-        if (!node.namespace && !node.sheet && node.workbook===undefined && aggregateFunctions.has(node.name!))
-          for (const arg of node.arguments!) visit(arg,false);
+      case 'call': {
+        if (node.namespace || node.sheet || node.workbook!==undefined || node.member || node.callee) return;
+        const args=node.arguments!, name=node.name!;
+        if (name==='TRANSPOSE' && reduced && args.length===1) return visit(args[0]!,'transpose',true);
+        if (aggregateFunctions.has(name)) {
+          for (const arg of args) visit(arg,use==='opaque'?'opaque':'area',true);
+        } else if (name==='SUMPRODUCT' || name==='ROWS' || name==='COLUMNS' ||
+            name==='INDEX' && args.length===3 && args.slice(1).every(arg=>arg.kind==='number' && Number(arg.value)>0)) {
+          // Do not scalarize these functions' own array operands.
+          for (const arg of args) visit(arg,'opaque',true);
+        } else if (name==='IF' || name==='IFERROR' || name==='IFNA') {
+          for (const arg of args) visit(arg,'opaque',reduced);
+        }
+      }
     }
   }
-  visit(root,true);
+  visit(root,'value',false);
   return ranges;
 }
 

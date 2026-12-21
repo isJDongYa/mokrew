@@ -355,6 +355,53 @@ for (const strict of [true,false]) {
     edit(parts,sheet,'dimension ref="A1:F3"','dimension ref="A1:G3"');
     return parts;
   }
+  test(family+' a level may pair single-cell fixed array declarations with their cached result',()=>{
+    const pairs='<c i="1" r="C1" a="1" l="1"/><c i="1" r="C1"/><c i="1" r="B1" a="1"/><c i="1" r="B1"/>';
+    const single=()=>{
+      const parts=sample(strict,pairs+'<c i="1" r="A1"/>');
+      edit(parts,sheet,'<f t="normal">A1+1</f>','<f t="array" ref="B1">A1+1</f>');
+      return parts;
+    };
+    const parts=single(),s=start(parts);
+    try {
+      const value=s.ast().workbook.calculationChain;
+      assert.deepEqual(value.cells.map(c=>c.cell),['C1','C1','B1','B1','A1']);
+      assert.ok(value.cells.every(c=>!c.childChain));
+      assert.equal(value.omissions,undefined);
+      assert.equal(value.cells[1].declaredArray,false);
+      roundtrip(s,strict,(book,out)=>{
+        assert.deepEqual(book.calculationChain,value);
+        assert.deepEqual(out[chain],parts[chain]);
+      });
+    }finally{s.close()}
+    for (const [p,from,to]of [
+      [chain,' l="1"',''],[chain,'r="C1"/>','r="C1" s="0"/>'],
+      [chain,'r="C1"/>','r="C1" t="1"/>'],[chain,'r="C1"/>','r="C1" l="1"/>'],
+      [chain,'r="C1"/>','r="C1" a="1"/>'],[chain,'r="C1"/>','r="C1"/><c r="C1"/>'],
+      [sheet,' t="array" ref="C1"',''],[sheet,' ref="C1"',' ref="C1:D1"'],
+      [sheet,'<v>10</v>',''],[sheet,'<c r="C1">','<c r="C1" cm="1">'],
+    ]){
+      const bad=single();edit(bad,p,from,to);
+      assert.throws(()=>start(bad),/calculation chain|range|metadata/iu);
+    }
+  });
+  test(family+' fixed results may begin with their master then enumerate every other cell in reverse order',()=>{
+    const ownerFirst='<c r="D1" l="1"/><c r="F2"/><c r="E2"/><c r="D2"/><c r="F1"/><c r="E1"/>';
+    const input=rectangle(master+ownerFirst),s=start(input);
+    try {
+      const model=s.ast().workbook.calculationChain;
+      assert.deepEqual(model.cells.map(c=>c.cell),['C1','D1','D1','F2','E2','D2','F1','E1']);
+      assert.ok(model.cells.slice(2).every(c=>c.arrayFormula&&!c.declaredArray));
+      roundtrip(s,strict,(book,out)=>{
+        assert.deepEqual(book.calculationChain,model);
+        assert.deepEqual(out[chain],input[chain]);
+      });
+    }finally{s.close()}
+    for(const group of [ownerFirst.replace('F2','F1'),ownerFirst.replace('F1','F2'),
+      ownerFirst.replace('F1','D1'),ownerFirst.replace('E1','F3'),ownerFirst.replace('<c r="E1"/>','')])
+      assert.throws(()=>start(rectangle(master+group)),/calculation chain/iu);
+  });
+
   test(family+' delayed fixed-array results admit consecutive complete blocks in either direction',()=>{
     const parts=twoOwners(),s=start(parts);
     try {

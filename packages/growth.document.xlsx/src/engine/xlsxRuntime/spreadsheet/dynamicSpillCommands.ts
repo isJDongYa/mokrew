@@ -4,7 +4,7 @@ import { storedCellFormula } from '../compatibility/formulaEntry.js';
 import { cellAt, groupedFormulas } from '../ast/gridIndex.js';
 import { formatXlsxCellReference, parseXlsxCellReference } from './cellReference.js';
 import { parseXlsxFormula } from './formulaLanguage.js';
-import { authoredArrayResult } from './formulaResult.js';
+import { authoredArrayResult, scalarRangeOperands } from './formulaResult.js';
 import { xlsxRangeMoveBounds } from './rangeMove.js';
 
 export function prepareXlsxSpillCommand(ast, command) {
@@ -72,9 +72,9 @@ export function prepareXlsxSpillCommand(ast, command) {
         const text = sameIntersection ? prior.text : storedCellFormula(formula.text, prior?.text);
         // Confirming just the active formula is not a cache write. A local
         // calculation might not be available to regenerate imported results.
-        if (survivor && command.kind === 'sheet.setCell' && command.value === null && !command.richTextEdits &&
-            formula.kind === 'normal' && Object.keys(formula).every(key => key === 'kind' || key === 'text') &&
-            (formula.text === prior.text || text === prior.text)) return {command, confirmed:true};
+        const entry = command.kind === 'sheet.setCell' && command.value === null && !command.richTextEdits &&
+            formula.kind === 'normal' && Object.keys(formula).every(key => key === 'kind' || key === 'text');
+        if (survivor && entry && (formula.text === prior.text || text === prior.text)) return {command, confirmed:true};
         // A stored scalar can have the same expression as a new spill.
         // Reconfirming it must not adopt adjacent cells.
         if (formula.kind === 'normal' && !(prior?.kind === 'normal' && prior.text === text)) {
@@ -82,7 +82,9 @@ export function prepareXlsxSpillCommand(ast, command) {
             try {
                 tree = parseXlsxFormula(text);
             } catch { /* The formula editor reports the original syntax error. */ }
-            if (tree && authoredArrayResult(tree, !!survivor)) {
+            // A scalar reduction can require array evaluation without
+            // returning multiple values. Preserve typed and cached inputs.
+            if (tree && (authoredArrayResult(tree, !!survivor) || entry && scalarRangeOperands(tree,'transpose'))) {
                 const reference = formatXlsxCellReference(parseXlsxCellReference(command.cell));
                 formula = { kind: 'dynamicArray', text, range: survivor?.formula.range.reference ?? reference };
             }

@@ -325,7 +325,7 @@ function parseCalculationChain(readXmlPart, inspection, sheets) {
         identities.add(identity);
         sheetCells.delete(address);
         previousArray = reference && declaredArray
-            ? {identity, sheetId:sheet.id, cell:address, formula, declaredChild, newThread} : undefined;
+            ? {identity, sheetId:sheet.id, cell:address, formula, declaredChild, newThread, newDependencyLevel} : undefined;
         if (previousArray) arrays.declare(previousArray, elements.length-index-1);
         const arrayFormula = formula.type === undefined ? declaredArray : formula.type === 'array';
         return Object.freeze({
@@ -360,7 +360,8 @@ function calculationFormulaCells(document, namespace, listed) {
                 const type = getOoxmlAttribute(formula, undefined, 't');
                 formulas.set(address, type === 'array' ? {type, ref:getOoxmlAttribute(formula, undefined, 'ref'),
                     fixed:getOoxmlAttribute(element, undefined, 'cm') === undefined &&
-                        formula.children.some(node => node.kind === 'text' && node.value.trim())} : {type});
+                        formula.children.some(node => node.kind === 'text' && node.value.trim()),
+                    cached:!!firstOoxmlElement(element, namespace, 'v')} : {type});
             } else if (listed.has(address) && getOoxmlAttribute(element, undefined, 'cm') === undefined &&
                 firstOoxmlElement(element, namespace, 'v')) cached.add(address);
         }

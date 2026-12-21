@@ -2160,9 +2160,11 @@ function evaluateRegression({ name, arguments: operands }, current, context) {
 function evaluateMatrixFunction(ast, args) {
     const name = ast.name;
     const arity = args.length;
-    // A transpose relocates an error like any other array element. Only
-    // numeric matrix operations propagate one error to the entire result.
-    if (name !== 'TRANSPOSE') {
+    // A failed operand has no matrix to transpose. An error contained
+    // in a valid matrix, on the other hand, moves with its own element.
+    if (name === 'TRANSPOSE') {
+        if (arity === 1 && args[0].kind === 'error') return args[0];
+    } else {
         const fault = flatten(args).find(value => value.kind === 'error');
         if (fault) return fault;
     }
