@@ -4,6 +4,7 @@ import { cloneOoxmlNode, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { findParent, insertBeforeNamedChildren, requiredSlide, root } from '../presentation/editorXmlSupport.js';
+import { writeParagraphClicks } from '../ast/paragraphTiming.js';
 import { inspectPptxPackage } from '../presentation/package.js';
 
 const mc = OOXML_NAMESPACE.markupCompatibility;
@@ -69,6 +70,7 @@ export function writePptxTiming(entries, slide) {
     previous = effectiveSources.get(firstOoxmlElement(projected, projected.name.namespaceUri, 'timing'));
   }
   const timing = slide.timing && cloneOoxmlNode(slide.timing);
+  if (timing) writeParagraphClicks(timing, slide.elements);
   if (previous) {
     const parent = findParent(target, previous);
     const generated = generatedTimingCarrier(target, parent, previous);

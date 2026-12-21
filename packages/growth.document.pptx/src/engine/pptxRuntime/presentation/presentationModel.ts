@@ -393,7 +393,7 @@ function parseSlide({ readMarkup, incomingMarkup, drawingParts, slideSize, addRe
         return Object.freeze(attribute);
       })),
     } : {}),
-    ...capturePptxTiming(timing && sourcePptxTimingMarkup(timing), timing),
+    ...capturePptxTiming(timing && sourcePptxTimingMarkup(timing), timing, elements),
     customerData: parseRelationshipReferences(firstChild(commonSlide, 'custDataLst')),
     tags: parseRelationshipReferences(firstChild(commonSlide, 'tags')),
   });

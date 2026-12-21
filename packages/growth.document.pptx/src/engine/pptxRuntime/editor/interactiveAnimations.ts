@@ -49,7 +49,9 @@ export function withPptxMediaTiming(result, slideId, shapeId, previous) {
 export function shiftParagraphTiming(before,result,command) {
   if (!result?.changed || !command.slideId || !command.shapeId) return result;
   const old=before.presentation.slides.find(s=>s.id===command.slideId);
-  if(!old?.animations.some(a=>a.targetShapeId===command.shapeId && a.paragraphStart!==undefined))return result;
+  const builds=old?.animations.filter(a=>a.targetShapeId===command.shapeId) ?? [];
+  const dynamic=builds.some(a=>a.paragraphBuild==='p' && a.presetClass==='entr' && a.trigger==='onClick' && a.paragraphStart===undefined);
+  if(!dynamic && !builds.some(a=>a.paragraphStart!==undefined))return result;
   const {ast}=result;
   const slides=ast.presentation.slides;
   const index=slides.findIndex(s=>s.id===command.slideId);
@@ -62,10 +64,10 @@ export function shiftParagraphTiming(before,result,command) {
   let start=0,last=a.length;
   while(start<a.length && start<b.length && a[start].text===b[start].text) start++;
   while(last>start && last+delta>start && a[last-1].text===b[last-1+delta].text) last--;
-  if(last===a.length)return result;
+  if(!dynamic && last===a.length)return result;
   const {inspection:{profile},slideRoot}=timingContext(ast,slide);
   const ns=profile.presentationml;
-  let changed=false;
+  let changed=dynamic;
   for(const target of descendants(slideRoot,'spTgt')) {
     if(target.name.namespaceUri!==ns || attribute(target,'spid')!==command.shapeId)continue;
     const range=firstChildInNamespace(firstChildInNamespace(target,'txEl',ns),'pRg',ns);

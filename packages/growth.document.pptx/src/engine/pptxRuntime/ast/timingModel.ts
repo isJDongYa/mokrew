@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { pptxEffectById,pptxNumberProperty } from '@mokrew/pptx-shared/pptx-timeline';
 import { effectivePptxTimingValue } from './timingDefaults.js';
+import { paragraphBuilds, readParagraphClicks } from './paragraphTiming.js';
 import { isDeepStrictEqual } from 'node:util';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -22,9 +23,10 @@ export function freezePptxTiming(node) {
 }
 
 /** Keep source timing for the compiler and its effective compatibility branch for readers. */
-export function capturePptxTiming(source, effective) {
-  const timing = freezePptxTiming(source);
-  const activeTiming = isDeepStrictEqual(source, effective) ? timing : freezePptxTiming(effective);
+export function capturePptxTiming(source, effective, shapes) {
+  const direct = isDeepStrictEqual(source, effective);
+  const timing = freezePptxTiming(direct && source && shapes ? readParagraphClicks(source, shapes) : source);
+  const activeTiming = direct ? timing : freezePptxTiming(effective);
   return { timing, activeTiming, animations: projectPptxAnimations(activeTiming), timingNodeIds: pptxTimingNodeIds(activeTiming) };
 }
 
@@ -35,8 +37,7 @@ export function pptxTimingNodeIds(timing) {
 export function projectPptxAnimations(timing) {
   if (!timing) return Object.freeze([]);
   const output = [];
-  const builds = new Map(elementChildren(firstChild(timing, 'bldLst'), 'bldP').map(entry =>
-    [attribute(entry, 'spid') + ':' + attribute(entry, 'grpId'), entry]));
+  const buildFor = paragraphBuilds(timing);
   const clickTrigger = node => {
     const start = firstChild(node, 'stCondLst');
     const condition = elementChildren(start, 'cond').find(item => attribute(item, 'evt') === 'onClick' && firstDescendant(item, 'spTgt'));
@@ -53,7 +54,7 @@ export function projectPptxAnimations(timing) {
     const filter = firstChild(firstChild(node, 'childTnLst'), 'animEffect');
     const timed = attribute(filter,'filter') === 'fade' && attribute(filter,'transition') === 'in' ? filter : node;
     const behavior = firstDescendant(timed, 'cBhvr');
-    const target = firstDescendant(behavior ?? node, 'spTgt');
+    const target = behavior ? firstChild(firstChild(behavior, 'tgtEl'), 'spTgt') : firstDescendant(node, 'spTgt');
     const condition = firstDescendant(firstChild(node, 'stCondLst'), 'cond');
     const bookmarkTarget = descendants(condition, 'bmkTgt')
       .find(({ name }) => name.namespaceUri === OOXML_NAMESPACE.powerpoint2010);
@@ -64,7 +65,7 @@ export function projectPptxAnimations(timing) {
     // Resolve that actual duration before applying the schema's zero.
     const authoredDuration = attribute(node, 'dur') ?? (timed !== node ? attribute(behaviorTimeNode, 'dur') : undefined);
     const color = attribute(firstDescendant(firstChild(firstDescendant(node, 'animClr'), 'to'), 'srgbClr'), 'val');
-    const build = builds.get(attribute(target, 'spid') + ':' + attribute(node, 'grpId'));
+    const build = buildFor(attribute(target, 'spid'), attribute(node, 'grpId'));
     const paragraphRange = firstDescendant(target, 'pRg');
     const motion = firstDescendant(node, 'animMotion');
     const angle = optionalInteger(attribute(motion,'rAng'));

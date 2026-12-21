@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { unzipSync, zipSync } from 'fflate';
 
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-animation-edit');
@@ -160,4 +161,164 @@ test('PPTX AN-03 the gallery writes all seven additional entrances as native edi
     assert.equal(schema.checkedParts, 1);
     assert.equal(schema.issueCount, 0, JSON.stringify(schema.issues));
   } finally { reopened?.close(); session.close() }
+});
+
+const grouped = join(fixtures, 'pptx-02-shapes-groups-and-layering.pptx');
+const slideId = '258', part = 'ppt/slides/slide3.xml';
+const edit = (doc, action, fields) => doc.apply({ kind: 'presentation.' + action, slideId, ...fields });
+const appear = (doc, fields = {}) => edit(doc, 'addAnimation',
+  { shapeId: '5', preset: 'appear', trigger: 'onClick', paragraphBuild: 'p', ...fields });
+const lines = (doc, ...text) => edit(doc, 'setShapeText', { shapeId: '5', paragraphs: text.map(t => ({ runs: [{ text: t }] })) });
+const effects = doc => doc.ast().presentation.slides[2].animations;
+const steps = doc => doc.preview({ view: 'pptx-agent-ast', selector: { scope: 'timing', slideId, detail: true } }).pptx.schedule.items;
+const slideXml = doc => Buffer.from(doc.entries().get(part)).toString();
+
+test('Grouped text keeps one editable build and a real native click for each paragraph', async () => {
+  let doc = createPptxDocumentSession(grouped, readFileSync(grouped));
+  const current = () => doc.ast().presentation.slides[2].elements.find(item => item.id === '8');
+  const neighbor = current().children[1];
+  const clickSteps = count => {
+    const indexes = Array.from({ length: count }, (_, i) => i);
+    assert.equal(effects(doc).length, 1);
+    assert.equal(effects(doc)[0].paragraphStart, undefined);
+    assert.equal(effects(doc)[0].paragraphBuild, 'p');
+    assert.deepEqual(steps(doc).map(s => [s.shapeId, s.paragraph, s.branch, s.enabled]),
+      indexes.map(i => ['5', i, 'click:' + (i + 1), true]));
+    assert.deepEqual(current().children[1], neighbor);
+    const markup = slideXml(doc);
+    assert.deepEqual([...markup.matchAll(/<p:spTgt spid="5"><p:txEl><p:pRg st="(\d+)" end="\1"\/>/gu)].map(m => Number(m[1])), indexes);
+    assert.equal((markup.match(/nodeType="clickEffect"/gu) ?? []).length, count);
+    const ids = [...markup.matchAll(/<p:cTn id="(\d+)"/gu)].map(m => m[1]);
+    assert.equal(new Set(ids).size, ids.length);
+  };
+  const cold = count => {
+    clickSteps(count);
+    const before = effects(doc), bytes = doc.serialize();
+    doc.close();
+    doc = createPptxDocumentSession(grouped, bytes);
+    assert.deepEqual(effects(doc), before);
+    clickSteps(count);
+  };
+  try {
+    edit(doc, 'setShapeTransform', { shapeId: '8', bounds: current().bounds, rotation: 90 });
+    appear(doc);
+    cold(1);
+    lines(doc, 'Channel A', 'Second');
+    cold(2);
+    lines(doc, 'Channel A', 'Second', 'Third');
+    clickSteps(3);
+    assert.ok(doc.undo());
+    clickSteps(2);
+    assert.ok(doc.redo());
+    cold(3);
+    const animationId = effects(doc)[0].id;
+    edit(doc, 'updateAnimation', { animationId, durationMs: 775, delayMs: 55 });
+    cold(3);
+    assert.ok(steps(doc).every(s => s.duration === 775 && s.delay === 55));
+    const schema = await doc.validateSchema({ part });
+    assert.equal(schema.checkedParts, 1);
+    assert.equal(schema.issueCount, 0, JSON.stringify(schema.issues));
+    lines(doc, 'Restored');
+    cold(1);
+    edit(doc, 'removeAnimation', { animationId });
+    assert.deepEqual(effects(doc), []);
+    assert.doesNotMatch(slideXml(doc), /<p:(?:pRg|bldP)\b/u);
+    assert.ok(doc.undo());
+    cold(1);
+  } finally { doc.close() }
+});
+
+test('Grouped builds preserve independent ranges, foreign timing references and authored click conditions', () => {
+  const session = createPptxDocumentSession(grouped, readFileSync(grouped));
+  const check = (mutate, expected) => {
+    const entries = unzipSync(session.serialize());
+    const xml = Buffer.from(entries[part]).toString(), changed = mutate(xml);
+    assert.notEqual(changed, xml);
+    entries[part] = Buffer.from(changed);
+    const doc = createPptxDocumentSession(grouped, zipSync(entries));
+    try {
+      expected(doc);
+      edit(doc, 'setShapeName', { shapeId: '6', name: 'Neighbor' });
+      assert.equal(slideXml(doc).split('<p:timing>')[1].split('</p:timing>')[0], changed.split('<p:timing>')[1].split('</p:timing>')[0]);
+    } finally { doc.close() }
+  };
+  try {
+    lines(session, 'First', 'Second');
+    appear(session);
+    const ranges = doc => assert.deepEqual(effects(doc).map(a => [a.targetShapeId, a.paragraphStart]), [['5', 0], ['5', 1]]);
+    check(xml => xml.replace(/(<p:cTn [^>]*nodeType="clickEffect"[^>]*>.*?<p:cond delay=")0"/u, (_match, prefix) => prefix + '115"'), doc => {
+      ranges(doc);
+      assert.equal(effects(doc)[0].delayMs, 115);
+    });
+    check(xml => xml.replace(/<p:cond delay="0"\/>/u, '<p:cond delay="0"/><p:cond delay="90"/>'), ranges);
+    check(xml => {
+      const [, firstId] = xml.match(/<p:cTn id="(\d+)"[^>]*nodeType="clickEffect"/u);
+      return xml.replace('</p:nextCondLst>', '<p:cond delay="0"><p:tn val="' + firstId + '"/></p:cond></p:nextCondLst>');
+    }, ranges);
+    check(xml => {
+      const lastId = effects(session)[0].id;
+      return xml.replace('</p:nextCondLst>', '<p:cond delay="0"><p:tn val="0' + lastId + '"/></p:cond></p:nextCondLst>');
+    }, ranges);
+    for (const attr of ['rev="1"', 'advAuto="1300"', 'bldLvl="2"']) {
+      check(xml => xml.replace(' build="p"', ' build="p" ' + attr), ranges);
+    }
+    check(xml => xml.replace(/<p:bldP spid="5" grpId="(\d+)"[^>]*\/>/u, '$&<p:bldP spid="5" grpId="0$1" build="whole"/>'), ranges);
+    check(xml => xml.replace(/ grpId="\d+"/gu, (value, offset) => offset < xml.indexOf('<p:bldLst>') ? '' : value), doc => {
+      ranges(doc);
+      assert.ok(effects(doc).every(a => a.paragraphBuild === undefined));
+    });
+    check(xml => xml.replace(/<p:bldP [^>]*\/>/u, '$&$&'), doc => {
+      ranges(doc);
+      assert.ok(effects(doc).every(a => a.paragraphBuild === undefined));
+    });
+    check(xml => xml.replace(/(<p:cBhvr><p:cTn [^>]+)\/>/u, '$1><p:stCondLst><p:cond evt="onClick"><p:tgtEl><p:spTgt spid="6"/></p:tgtEl></p:cond></p:stCondLst></p:cTn>'), ranges);
+    check(xml => xml.replace('<p:spTgt spid="5">', '<p:spTgt spid="6">'), doc => {
+      assert.deepEqual(effects(doc).map(a => a.targetShapeId), ['6','5']);
+      assert.equal(effects(doc)[0].paragraphBuild, undefined);
+    });
+    edit(session, 'removeAnimation', { animationId: effects(session)[0].id });
+    for (const i of [0, 1]) appear(session, { paragraphStart: i, paragraphEnd: i });
+    const hand = createPptxDocumentSession(grouped, session.serialize());
+    try {
+      ranges(hand);
+      lines(hand, 'New', 'First', 'Second');
+      assert.deepEqual(effects(hand).map(a => a.paragraphStart), [1, 2]);
+      assert.equal(steps(hand).length, 2);
+    } finally { hand.close() }
+  } finally { session.close() }
+});
+
+test('Build IDs remain scoped to their shape, independently of time IDs and unrelated conditions', () => {
+  const session = createPptxDocumentSession(grouped, readFileSync(grouped));
+  try {
+    const explicit = { paragraphStart: 0, paragraphEnd: 0 };
+    appear(session, explicit);
+    const patch = (transform, check) => {
+      const parts = unzipSync(session.serialize());
+      parts[part] = Buffer.from(transform(Buffer.from(parts[part]).toString()));
+      const doc = createPptxDocumentSession(grouped, zipSync(parts));
+      try { check(doc) } finally { doc.close() }
+    };
+    const animationId = effects(session)[0].id;
+    const group = slideXml(session).match(/<p:bldP spid="5" grpId="(\d+)"/u)[1];
+    patch(xml => xml.replace(' grpId="' + group + '"', ''), doc => {
+      assert.equal(effects(doc)[0].paragraphBuild, undefined);
+      edit(doc, 'updateAnimation', { animationId, paragraphBuild: 'allAtOnce' });
+      assert.equal(effects(doc)[0].paragraphBuild, 'allAtOnce');
+      assert.equal(slideXml(doc).match(/<p:bldP /gu).length, 2);
+      edit(doc, 'removeAnimation', { animationId });
+      assert.ok(slideXml(doc).includes('<p:bldP spid="5" grpId="' + group + '" build="p"/>'));
+    });
+    appear(session, { ...explicit, shapeId: '6' });
+    const sameNumber = xml => xml.replace(/ grpId="\d+"/gu, ' grpId="' + group + '"');
+    patch(sameNumber, doc => {
+      edit(doc, 'removeAnimation', { animationId });
+      assert.doesNotMatch(slideXml(doc), /<p:bldP spid="5"/u);
+      assert.deepEqual(effects(doc).map(a => [a.targetShapeId, a.paragraphBuild]), [['6', 'p']]);
+    });
+    patch(xml => sameNumber(xml).replace(/<p:bldP spid="6" [^>]*\/>/u, '').replace('<p:spTgt spid="6"', '<p:spTgt spid="5"'), doc => {
+      edit(doc, 'updateAnimation', { animationId, paragraphBuild: null });
+      assert.deepEqual(effects(doc).map(a => [a.targetShapeId, a.paragraphBuild]), [['5', undefined], ['5', 'p']]);
+    });
+  } finally { session.close() }
 });

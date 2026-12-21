@@ -523,7 +523,7 @@ function setParagraphTarget(context,effect,shapeId,{paragraphStart:start,paragra
   const count=context.requireShape(shapeId).textBody?.paragraphs?.length;
   if (start!==null && (!count || end>=count)) throw new RangeError('PPTX animation paragraph is outside the target text');
   const name=key=>ooxmlName(context.slideRoot.name.prefix,key,context.inspection.profile.presentationml);
-  const targets=descendants(effect,'cBhvr').map(node=>firstDescendant(node,'spTgt'));
+  const targets=descendants(effect,'cBhvr').map(behaviorTarget);
   if (!targets.length || targets.some(node=>!node || attribute(node,'spid')!==shapeId)) {
     throw new Error('PPTX animation targets do not identify one text object');
   }
@@ -539,12 +539,23 @@ function setParagraphTarget(context,effect,shapeId,{paragraphStart:start,paragra
   }
 }
 
+const behaviorTarget = behavior => firstChild(firstChild(behavior, 'tgtEl'), 'spTgt');
+
+function sharesBuild(timing, effect, shapeId, groupId) {
+  return descendants(timing, 'cTn').some(node => node !== effect && attribute(node, 'grpId') === groupId &&
+    descendants(node, 'cBhvr').some(behavior => attribute(behaviorTarget(behavior), 'spid') === shapeId));
+}
+
 function setAnimationTextBuild(context, timing, effect, shapeId, build) {
   if (build === undefined) return;
   const p = context.inspection.profile.presentationml;
-  const id = attribute(effect, 'grpId') ?? attribute(effect, 'id');
+  const linked = attribute(effect, 'grpId');
   let buildList = firstChild(timing, 'bldLst');
-  const previous = elementChildren(buildList, 'bldP').find(node => attribute(node, 'spid') === shapeId && attribute(node, 'grpId') === id);
+  const matches = linked === undefined ? [] : elementChildren(buildList, 'bldP').filter(node =>
+    node.name.namespaceUri === p && attribute(node, 'spid') === shapeId && attribute(node, 'grpId') === linked);
+  if (matches.length > 1) throw new TypeError('PPTX paragraph build is ambiguous');
+  const shared = linked !== undefined && sharesBuild(timing, effect, shapeId, linked);
+  const previous = shared ? undefined : matches[0];
   if (build === null) {
     if (previous) removeNode(buildList, previous);
     if (buildList && !elementChildren(buildList).length) removeNode(timing, buildList);
@@ -555,6 +566,17 @@ function setAnimationTextBuild(context, timing, effect, shapeId, build) {
   if (!buildList) {
     buildList = ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'bldLst', p));
     timing.children.push(buildList);
+  }
+  // The time node number does not identify a build. A retained, unlinked
+  // build may already have that number even when its target is identical.
+  let id = shared ? undefined : linked;
+  if (id === undefined) {
+    const used = new Set(allDescendants(timing).map(n => pptxLocalReferenceId(attribute(n,'grpId'))));
+    let next = Number(attribute(effect, 'id'));
+    if (!Number.isSafeInteger(next) || next < 0) throw new RangeError('Invalid PPTX timing node identity');
+    while (used.has(String(next))) ++next;
+    if (next > 0xffffffff) throw new RangeError('PPTX build id space is exhausted');
+    id = String(next);
   }
   const paragraph = previous ?? ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'bldP', p), [
     { name: ooxmlName('', 'spid', ''), value: shapeId },
@@ -633,7 +655,7 @@ function updateAnimation(context, command, previous) {
   setAnimationPacing(animation, settings);
   setTextInterval(context,animation,previous.targetShapeId,settings.textIntervalMs);
   setParagraphTarget(context,animation,previous.targetShapeId,settings);
-  setAnimationTextBuild(context, timing, animation, attribute(firstDescendant(firstDescendant(animation, 'cBhvr'), 'spTgt'), 'spid'), settings.paragraphBuild);
+  setAnimationTextBuild(context, timing, animation, previous.targetShapeId, settings.paragraphBuild);
   if (settings.motionPath) setOoxmlAttribute(motionBehavior, ooxmlName('', 'path', ''), settings.motionPath);
   if (settings.color) {
     const paint = firstChild(colorBehavior, 'to') ?? ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'to', context.inspection.profile.presentationml));
@@ -1056,9 +1078,9 @@ function removeAnimationNode(timing, animation) {
   removeEmptyInteractiveGate(timing,main);
   const groupId = attribute(animation, 'grpId');
   if (!groupId) return;
-  const shapeId = attribute(firstDescendant(firstDescendant(animation, 'cBhvr'), 'spTgt'), 'spid');
+  const shapeId = attribute(behaviorTarget(firstDescendant(animation, 'cBhvr')), 'spid');
+  if (!shapeId || sharesBuild(timing, animation, shapeId, groupId)) return;
   const buildList = firstChild(timing, 'bldLst');
-  if (allDescendants(timing).some(node => node.name.localName === 'cTn' && attribute(node, 'grpId') === groupId)) return;
   for (const build of elementChildren(buildList, 'bldP')) {
     if (attribute(build, 'grpId') === groupId && attribute(build, 'spid') === shapeId) removeNode(buildList, build);
   }
