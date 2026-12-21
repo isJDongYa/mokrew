@@ -57,12 +57,13 @@ export async function checkPublication(ctx, options, session) {
     atWrite.root=state.revision;
     atWrite.digest=digest();
     atWrite.clean=state.cleanCursor;
-    queued=owner.command(id,{command,revision:state.revision},false);
+    queued=invoke('document_edit',{id,command,revision:state.revision,requestId:'publication-next'});
   }}});
   const saving=call('save',{revision:first.revision});
-  let saved;
+  let saved,firstReceipt;
   try {
     const {bytes,receipt}=await Promise.race([save.promise,saving.then(()=>{throw Error('Save did not compile')})]);
+    firstReceipt=receipt;
     assert.equal(digest(),original);
     copyFileSync(path,shadow);
     const other=await host.runtime.dispatch('document.open',{...scope,id:undefined,workspace,path:shadow});
@@ -107,14 +108,17 @@ export async function checkPublication(ctx, options, session) {
   assert.equal(after.dirty,true);
   assert.equal(after.cursor,first.cursor+1);
   assert.equal(after.cleanCursor,first.cursor);
-  const onDisk=await cold(path);
-  assert.equal(onDisk.value,changed);
-  const actual=await query(selector=>invoke('document_read',{id,...selector}));
-  if(format==='docx') {
-    const paragraphs=await invoke('document_read',{id,word:{scope:'search',query:command.text}});
-    assert.equal(paragraphs.content.word.items.length,1);
-    assert.equal((await invoke('document_read',{path,word:{scope:'search',query:command.text}})).content.word.items.length,0);
-  } else assert.equal(actual.value,queuedValue);
+  const queuedRead=async (source,present)=>{
+    const result=await query(selector=>invoke('document_read',{...source,...selector}));
+    if (format==='docx') {
+      const paragraphs=await invoke('document_read',{...source,word:{scope:'search',query:command.text}});
+      assert.equal(paragraphs.content.word.items.length,Number(present));
+    }
+    assert.equal(result.value,format==='docx'||!present?changed:queuedValue);
+    return result;
+  };
+  const onDisk=await queuedRead({path},false);
+  const actual=await queuedRead({id},true);
   record('acknowledged',{atWrite,command,saved,after,live:actual,disk:onDisk,
     native:current.state?.()});
   assert.throws(()=>provider.saved(id,readFileSync(exportPath)),{code:'DOCUMENT_STALE_SAVE'});
@@ -122,20 +126,73 @@ export async function checkPublication(ctx, options, session) {
   record('late-export-refused',{code:'DOCUMENT_STALE_SAVE',state:await status()});
   copyFileSync(path,join(out,'first.'+format));
   await shot('publication-later');
+  // A tool call can settle before the corresponding view update.
+  // The user must see the queued edit before it can be chosen for Undo.
+  const displayed=async present=>{
+    if (format==='docx') {
+      const page=ctx.ui(options.surface);
+      const text=JSON.stringify(command.text);
+      await ctx.until(()=>ctx.evaluate('Boolean('+page+') && [...'+page+
+        '.querySelectorAll("p[data-paragraph]")].filter(p=>p.innerText.trim()==='+text+').length==='+Number(present)),
+        'queued paragraph '+(present?'visible':'removed'));
+    } else {
+      await options.show(present?queuedValue:changed);
+    }
+  };
+  await displayed(true);
+  const history=async (step,label,expected,dirty)=>{
+    const button='.office-quick-actions button[aria-label="'+label+'"]:not(:disabled)';
+    await ctx.until(()=>ctx.evaluate('Boolean('+ctx.ui(button)+')'),step+' action available');
+    await ctx.hit(label,button);
+    await ctx.until(async()=> (await status()).cursor===expected.cursor,step+' cursor');
+    const state=await status();
+    assert.equal(state.dirty,dirty);
+    assert.equal(state.historyNode,expected.historyNode);
+    assert.equal(state.savedNode,first.historyNode);
+    assert.equal(digest(),saved.version);
+    await queuedRead({id},dirty);
+    await displayed(dirty);
+    record(step,{revision:state.revision,cursor:state.cursor,historyNode:state.historyNode,savedNode:state.savedNode,dirty});
+    await shot('publication-'+step);
+    return state;
+  };
+  await history('undo','撤销',first,false);
+  const resumed=await history('redo','重做',after,true);
   copyFileSync(shadow,path);
   const beforeConflict=digest();
-  await assert.rejects(call('save',{revision:after.revision}),failure=>{
-    record('external-change',{code:failure.code,reason:failure.message});
-    return /外部|磁盘|修改/u.test(failure.message);
-  });
+  // A compiled save must lose its receipt if another writer wins on disk.
+  // Keep the exact rejected output to simulate a late delivery, not a bad token.
+  let abandoned;
+  const concurrent=Object.create(originalProvider,{serialize:{value:async (...args)=>{
+    const bytes=await serialize.apply(originalProvider,args);
+    if(args[0]===id && args[2]?.saveId) abandoned={bytes,receipt:args[2].saveId};
+    return bytes;
+  }}});
+  binding.provider=concurrent;
+  owner.formatEngine=f=>f===format ? concurrent : resolve(f);
+  try {
+    await assert.rejects(call('save',{revision:resumed.revision}),failure=>{
+      record('external-change',{code:failure.code,reason:failure.message});
+      return /外部|磁盘|修改/u.test(failure.message);
+    });
+  } finally {
+    owner.formatEngine=resolve;
+    binding.provider=originalProvider;
+  }
+  assert.ok(abandoned);
+  assert.throws(()=>provider.saved(id,abandoned.bytes,abandoned.receipt),{code:'DOCUMENT_STALE_SAVE'});
   assert.equal(digest(),beforeConflict);
   assert.equal((await status()).dirty,true);
-  const copy=await call('save',{revision:after.revision,path:nextPath});
-  const final=await cold(nextPath);
-  if(format==='docx') {
-    assert.equal((await invoke('document_read',{path:nextPath,word:{scope:'search',query:command.text}})).content.word.items.length,1);
-    assert.equal(final.value,changed);
-  } else assert.equal(final.value,queuedValue);
+  await queuedRead({id},true);
+  assert.equal((await status()).revision,resumed.revision);
+  record('conflict-receipt-refused',{digestRejected:sha(abandoned.bytes),revision:resumed.revision});
+  const copy=await call('save',{revision:resumed.revision,path:nextPath});
+  const staleBytes=readFileSync(join(out,'first.'+format));
+  assert.throws(()=>provider.saved(id,staleBytes,firstReceipt),{code:'DOCUMENT_STALE_SAVE'});
+  assert.equal((await status()).version,copy.version);
+  assert.equal((await status()).dirty,false);
+  record('prior-receipt-refused',{revision:copy.revision,version:copy.version});
+  const final=await queuedRead({path:nextPath},true);
   assert.equal(copy.dirty,false);
   assert.equal(copy.savedNode,after.historyNode);
   assert.equal(digest(),beforeConflict);

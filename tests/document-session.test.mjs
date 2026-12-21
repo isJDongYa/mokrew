@@ -104,6 +104,49 @@ test('only a correlated save may publish, even before a first save or after a fa
   assert.throws(() => engine.saved('doc', second, '3'), stale);
 });
 
+test('discarding an unpublished compilation never acknowledges it or cancels its successor', async () => {
+  const accepted = [];
+  const gate = Promise.withResolvers();
+  const arrived = Promise.withResolvers();
+  let suspended = true;
+  let next = 0;
+  const engine = new NativeFormat('xlsx', { open:async () => ({
+    serializeForSave: async () => {
+      if (suspended) { arrived.resolve(); await gate.promise }
+      return Uint8Array.of(7);
+    },
+    restoreCleanCursor() {},
+    outputReceipt: () => ++next, acceptSaved: ticket => accepted.push(ticket), close() {},
+  }) });
+  const open = () => engine.open({ id:'book', name:'book.xlsx', bytes:new Uint8Array(), history:[],cursor:0,cleanCursor:0 });
+  const compile = saveId => engine.serialize('book',false,{saveId});
+  const stale = {code:'DOCUMENT_STALE_SAVE'};
+  await open();
+  const pending = compile('pending');
+  await arrived.promise;
+  engine.discardSave('book','pending');
+  suspended = false;
+  gate.resolve();
+  await assert.rejects(pending,stale);
+  const abandoned = await compile('blocked');
+  engine.discardSave('book','blocked');
+  assert.throws(() => engine.saved('book',abandoned,'blocked'),stale);
+  const published = await compile('retry');
+  assert.deepEqual(abandoned,published);
+  engine.discardSave('book','blocked');
+  engine.saved('book',published,'retry');
+  engine.discardSave('book','retry');
+  await compile('closing');
+  engine.close('book');
+  engine.discardSave('book','closing');
+  await open();
+  const active = await compile('new');
+  engine.discardSave('book','closing');
+  engine.saved('book',active,'new');
+  assert.deepEqual(accepted,[2,4]);
+  await engine.release();
+});
+
 test('a save acknowledgement belongs to a live document and survives a copied output buffer', async () => {
   const accepted = [];
   const engine = new NativeFormat('docx',{open:async ({id}) => ({

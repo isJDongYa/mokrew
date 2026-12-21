@@ -183,6 +183,7 @@
           "asset",
           "render",
           "saved",
+          "discardSave",
           "close"
         ]
       },
@@ -205,6 +206,7 @@
           "asset",
           "render",
           "saved",
+          "discardSave",
           "close"
         ]
       },
@@ -229,6 +231,7 @@
           "asset",
           "render",
           "saved",
+          "discardSave",
           "close"
         ]
       },
@@ -251,6 +254,7 @@
           "asset",
           "render",
           "saved",
+          "discardSave",
           "close"
         ]
       },

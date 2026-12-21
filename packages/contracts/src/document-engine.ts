@@ -69,10 +69,12 @@ export interface DocumentEngine {
   render(id: string, page: number, signal: AbortSignal): Promise<DocumentAsset>;
   /** Acknowledge the exact published bytes for an ordinary save. */
   saved(id: string, bytes: Uint8Array, saveId: string): void;
+  /** Release an unacknowledged compilation without disturbing a later save or a reopened document. */
+  discardSave(id: string, saveId: string): void;
   close(id: string): void;
 }
 export const documentEngine = (format: Format) => trait<DocumentEngine>('mokrew.document.engine.' + format, 'mixed',
-  'probe', 'open', 'project', 'editable', ...(format === 'pptx' ? ['preflight', 'compare'] as const : []), 'apply', 'undo', 'redo', 'serialize', 'asset', 'render', 'saved', 'close');
+  'probe', 'open', 'project', 'editable', ...(format === 'pptx' ? ['preflight', 'compare'] as const : []), 'apply', 'undo', 'redo', 'serialize', 'asset', 'render', 'saved', 'discardSave', 'close');
 
 export type ScanImage = { name: string; bytes: Uint8Array };
 export type ScanPaper = 'image' | 'a4' | 'letter';

@@ -21,6 +21,7 @@
         "asset",
         "render",
         "saved",
+        "discardSave",
         "close"
       ]
     },

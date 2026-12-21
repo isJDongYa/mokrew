@@ -294,6 +294,10 @@ export class NativeFormat implements DocumentEngine {
     const draw = () => render(page, () => this.project(id, { page }, signal), resource => this.asset(id, resource), signal);
     return device ? device.run(draw, signal) : draw();
   }
+  discardSave(id: string, saveId: string): void {
+    const live = this.live.get(id);
+    if (live && this.publications.get(live)?.saveId === saveId) this.publications.delete(live);
+  }
   saved(id: string, bytes: Uint8Array, saveId: string): void {
     const live = this.get(id);
     const pending = this.publications.get(live);

@@ -3047,7 +3047,8 @@ export class Documents {
     }
     const destination = target ?? entry.path;
     if (!destination) throw new Error('请为资源副本选择保存路径');
-    const path = context ? this.tools.path(context, destination, { mode: 'write' }) : destination;
+    const resolvePath = () => context ? this.tools.path(context, destination, { mode: 'write' }) : destination;
+    const path = resolvePath();
     if (replace && (!context || entry.format !== 'docx' || path === entry.path
       || replace.path !== path || replace.revision !== entry.revision || !replace.version)) {
       throw new Error('原稿或另存位置已变更，请重新确认。');
@@ -3058,6 +3059,17 @@ export class Documents {
     const engine = entry.format === 'docx' && (path !== entry.path || entry.cursor !== entry.cleanCursor)
       ? await this.assertWordDestination(entry, path, signal) : await this.engine(entry);
     const saveId = randomUUID();
+    try {
+      return await this.publishDocument(entry, engine, saveId, path, resolvePath, signal, replace);
+    } finally {
+      // Compilation can succeed before a disk conflict, cancellation or rejected rename.
+      // Only the publication that acquired this receipt can release it.
+      engine.discardSave(id, saveId);
+    }
+  }
+  private async publishDocument(entry: DocumentEntry, engine: DocumentEngine, saveId: string, path: string,
+    resolvePath: () => string, signal?: AbortSignal, replace?: { path: string; version: string; revision: number }): Promise<ReturnType<Documents['view']>> {
+    const { id } = entry;
     const binding = this.engines.get(id);
     const optimistic=binding && (entry.format==='docx' || entry.format==='pptx');
     let acquired=false;
@@ -3177,7 +3189,7 @@ export class Documents {
       signal?.throwIfAborted();
       const receipt = this.files.verifyStaging(staging, identity, path, hash, entry.format);
       assertSaveRevision();
-      if (context && this.tools.path(context, destination, { mode: 'write' }) !== path) throw externalChange();
+      if (resolvePath() !== path) throw externalChange();
       if (path === entry.path || replace) {
         checkReplacement();
         const disk = this.files.readVersion(path);
