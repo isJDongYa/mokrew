@@ -325,3 +325,115 @@ test('C-108 a link cannot overwrite unrelated data and removing the sole control
   });
   book.close();
 });
+
+function addChoice(book,name,cell,anchor,controlType='radio'){
+  apply(book,'addFormControl',{name,cell,controlType,...(anchor?{anchor}:{})});
+  return drawings(book).find(d=>d.control?.name===name).control.id;
+}
+const choose=(book,controlId,checked=true)=>apply(book,'setFormControlValue',{controlId,checked,
+  argumentProfile:'checked='+checked+',controlId=string,sheetId=string'});
+const choices=book=>drawings(book).filter(d=>d.control?.kind==='radio'&&d.control.checked).map(d=>d.control.id);
+
+test('Radio groups isolate two boxes and the sheet default through history and both compilers',t=>{
+  const book=fresh();t.after(()=>book.close());
+  const a=addChoice(book,'West','B4',undefined,'group'),b=addChoice(book,'East','E4',undefined,'group');
+  const a1=addChoice(book,'A1','B5'),a2=addChoice(book,'A2','B7');
+  const b1=addChoice(book,'B1','E5'),b2=addChoice(book,'B2','E7');
+  const u1=addChoice(book,'Outside','H5'),u2=addChoice(book,'Partial','C6');
+  // The A2 bottom and right edges coincide exactly with the group. The
+  // partial control starts inside its box but extends past its right edge.
+  assert.deepEqual([a1,a2,b1,b2,u1,u2].map(id=>control(book,id).groupControlId),[a,a,b,b,undefined,undefined]);
+  choose(book,a1);choose(book,b1);choose(book,u1);
+  assert.deepEqual(choices(book),[a1,b1,u1]);
+  choose(book,a2);
+  assert.deepEqual(choices(book),[a2,b1,u1]);
+  assert.ok(book.undo());assert.deepEqual(choices(book),[a1,b1,u1]);
+  assert.ok(book.redo());assert.deepEqual(choices(book),[a2,b1,u1]);
+  choose(book,u2);choose(book,b1,false);choose(book,b2);
+  assert.deepEqual(choices(book),[a2,b2,u2]);
+  const before=book.serialize();choose(book,u2);
+  assert.deepEqual(book.serialize(),before);
+  round(book,'radio-groups',(copy,parts)=>{
+    assert.deepEqual(choices(copy),[a2,b2,u2]);
+    assert.deepEqual(agent(copy,{scope:'objects'}).filter(d=>d.control?.checked).map(d=>d.control.id),[a2,b2,u2]);
+    assert.equal(text(parts,legacy(parts)).match(/<x:Checked>1<\/x:Checked>/gu)?.length,3);
+  });
+});
+
+test('A single numeric radio link handles direct cell writes, rebinding, disabled peers and rollback',t=>{
+  const book=fresh();t.after(()=>book.close());
+  addChoice(book,'Survey','B4',undefined,'group');
+  const one=addChoice(book,'First','B5'),two=addChoice(book,'Second','B6'),other=addChoice(book,'Other','I5');
+  choose(book,two);choose(book,other);
+  const bind=linkedCell=>apply(book,'setFormControlLink',{controlId:two,linkedCell});
+  bind('H14');
+  const state=(value,expected)=>{
+    assert.equal(cell(book,'H14').content.kind,'number');
+    assert.equal(cell(book,'H14').content.value,value);
+    assert.deepEqual(choices(book),expected);
+  };
+  state(2,[two,other]);choose(book,one);state(1,[one,other]);
+  type(book,'H14',0);state(0,[other]);
+  type(book,'H14',3);state(3,[other]);
+  type(book,'H14',2);state(2,[two,other]);
+  assert.ok(book.undo());state(3,[other]);assert.ok(book.redo());state(2,[two,other]);
+  apply(book,'setFormControlProperties',{controlId:two,disabled:true});
+  const locked=book.serialize();
+  assert.throws(()=>choose(book,one),/禁用/u);
+  assert.throws(()=>type(book,'H14',1),/禁用/u);
+  assert.deepEqual(book.serialize(),locked);
+  choose(book,other,false);state(2,[two]);
+  apply(book,'setFormControlProperties',{controlId:two,disabled:false});
+  type(book,'H15',2);bind('H15');choose(book,one);
+  state(2,[one]);assert.equal(cell(book,'H15').content.value,1);
+  round(book,'radio-link',(copy,parts)=>{
+    for(const id of [one,two])assert.equal(control(copy,id).linkedCell,'$H$15');
+    assert.equal(cell(copy,'H14').content.value,2);
+    assert.equal(cell(copy,'H15').content.value,1);
+    assert.deepEqual(choices(copy),[one]);
+    assert.match(text(parts,control(copy,one).propertyPartPath),/fmlaLink="\$H\$15"/u);
+    assert.doesNotMatch(text(parts,control(copy,two).propertyPartPath),/fmlaLink=/u);
+  });
+});
+
+test('Overlapping radio owners are isolated until the control is moved to an unambiguous box',t=>{
+  const book=fresh();t.after(()=>book.close());
+  const first=addChoice(book,'Left','B4',undefined,'group');
+  addChoice(book,'Right','C4',undefined,'group');
+  const from={column:3,row:5,columnOffset:2,rowOffset:2};
+  const overlap=addChoice(book,'Overlap','C5',{kind:'oneCell',from,width:23,height:10});
+  const free=addChoice(book,'Free','G6');
+  assert.equal(control(book,overlap).readOnly,true);
+  const original=book.serialize();
+  assert.throws(()=>choose(book,overlap),/多个分组框/u);
+  assert.deepEqual(book.serialize(),original);
+  choose(book,free);
+  const target=drawings(book).find(d=>d.control?.id===overlap);
+  apply(book,'setDrawingAnchor',{drawingId:target.id,anchor:{kind:'twoCell',from:{column:2,row:5},to:{column:3,row:6}}});
+  assert.equal(control(book,overlap).groupControlId,first);
+  choose(book,overlap);
+  round(book,'radio-move',copy=>assert.deepEqual(choices(copy),[overlap,free]));
+});
+
+test('Control markers keep exact offsets across fractional rows and reject reversed or oversized regions',t=>{
+  const book=blank('offsets.xlsx');t.after(()=>book.close());
+  apply(book,'setRowProperties',{row:4,height:23});
+  const from={column:2,row:4,columnOffset:12,rowOffset:5};
+  const to={column:3,row:5,columnOffset:16,rowOffset:11};
+  const draw=end=>addChoice(book,'Anchored','B4',{kind:'twoCell',from,to:end},'label');
+  for(const bad of [{...to,column:1},{...to,row:1},{...to,row:1048577},{...to,columnOffset:-1},{...to,rowOffset:2.5},null])
+    assert.throws(()=>draw(bad),/区域/u);
+  draw(to);
+  const anchor={kind:'oneCell',from:{...from,row:10},width:100,height:37};
+  addChoice(book,'Sized','B10',anchor,'group');
+  round(book,'radio-anchors',copy=>{
+    const [start,extent]=drawings(copy);
+    assert.deepEqual(start.anchor,{kind:'twoCell',from,to});
+    assert.equal(start.control.anchor.to.rowOffset,to.rowOffset*9525);
+    assert.equal(start.control.anchor.to.columnOffset,to.columnOffset*9525);
+    const axes=sheetAxes({...model(copy).format,columnDigitWidth:copy.ast().columnDigitWidth});
+    const box=sheetDrawingBox(axes,extent.anchor);
+    assert.equal(box.width,anchor.width);
+    assert.equal(box.height,anchor.height);
+  });
+});

@@ -4355,13 +4355,10 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         const holder=element('div','worksheet-native-control');
         holder.dataset.formType=kind;
         const sheetId=current?.sheet.id;
-        const blocked=!!(control.disabled||current?.sheet.protection?.sheet||!options.editable||!sheetId||!options.axisCommand);
-        const put=(value:number)=>app.act(()=>{
-          const set=(id:unknown,fields:Fields)=>({kind:'sheet.setFormControlValue',sheetId,controlId:id,...fields});
-          if(kind!=='radio')return options.axisCommand?.(set(control.id,{value}));
-          const peers=(current?.sheet.drawings??[]).map(d=>object(d.control)).filter(c=>c.kind==='radio'&&c.id!==control.id&&c.checked&&!c.disabled);
-          return options.axisCommand?.({kind:'document.batch',commands:[...peers.map(c=>set(c.id,{checked:false})),set(control.id,{checked:true})]});
-        });
+        const blocked=!!(control.disabled||kind==='radio'&&control.readOnly||current?.sheet.protection?.sheet||!options.editable||!sheetId||!options.axisCommand);
+        const put=(value?:number)=>app.act(()=>options.axisCommand?.({
+          kind:'sheet.setFormControlValue',sheetId,controlId:control.id,...(kind==='radio'?{checked:true}:{value}),
+        }));
         if(kind==='list'||kind==='combo'){
           const choices=element('select');
           for(const value of Array.isArray(control.items)?control.items:[])choices.append(new Option(String(value)));
@@ -4372,12 +4369,20 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
           holder.append(choices);
         }else if(kind==='radio'||kind==='spin'||kind==='scroll'){
           const input=element('input');input.disabled=blocked;input.ariaLabel=title;
-          if(kind==='radio'){input.type='radio';input.checked=!!control.checked}
-          else {
+          if(kind==='radio'){
+            input.type='radio';input.checked=!!control.checked;
+            if(control.groupIssue)input.title=input.ariaDescription=stringValue(control.groupIssue);
+            // Leave the last committed state visible if a group or its return
+            // cell rejects the edit. The next revision paints the selection.
+            input.onclick=event=>{
+              event.preventDefault();
+              if(!control.checked)put();
+            };
+          }else {
             input.type=kind==='spin'?'number':'range';
             input.min=String(control.min);input.max=String(control.max);input.step=String(control.step);input.value=String(control.value);
           }
-          input.onchange=()=>put(input.valueAsNumber);
+          if(kind!=='radio')input.onchange=()=>put(input.valueAsNumber);
           holder.append(input);
           if(kind==='radio')holder.append(element('span','',title));
         }else if(kind==='button'){

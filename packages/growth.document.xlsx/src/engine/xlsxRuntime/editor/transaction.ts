@@ -364,6 +364,16 @@ function applyOne(working, input, { filePath, options, calculateFeed, allocateOb
   const changed = changedParts.length > 0;
   const changedCells=changed && targets?.length ? sharedFormulaChangeCells(working.ast,ast,targets) : targets;
   const nodes = changed ? changedCells?.map(({sheet,cell}) => 'xlsx:cell:' + sheet + ':' + cell) ?? [nodeId] : [];
+  if(changed && ['sheet.setFormControlLink','sheet.setFormControlValue','sheet.setFormControlProperties'].includes(input.kind)) {
+    const previous=working.ast.worksheets.get(input.sheetId)?.drawings??[];
+    const before=new Map(previous.map(d=>[d.control?.id,d.control]));
+    for(const {control} of ast.worksheets.get(input.sheetId)?.drawings??[]) {
+      if(control?.kind!=='radio'||control.id===input.controlId)continue;
+      const old=before.get(control.id);
+      if(old?.checked!==control.checked || old?.linkedCell!==control.linkedCell)
+        nodes.push('xlsx:worksheet:'+input.sheetId+':control:'+control.id);
+    }
+  }
   const result = Object.freeze({
     changed, changedParts,
     ...(targets && changed ? {validationTargets:targets} : {}),

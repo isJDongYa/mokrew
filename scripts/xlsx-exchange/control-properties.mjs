@@ -200,9 +200,12 @@ test('S-M01 nonconventional property path and shape-less record remain addressab
   },[[path,pkg[path]]]);
 });
 
-test('S-M01 a unique enclosing group overrides the radio link without writing either cell',t=>{
+for(const overlap of [false,true])test(overlap
+    ? 'S-M01 an explicit group formula takes priority over another enclosing box'
+    : 'S-M01 a unique enclosing group overrides the radio link without writing either cell',t=>{
   const source=good(t,make('group'));
   apply(source,'addFormControl',{name:'Option',controlType:'radio',cell:'B6'});
+  if(overlap)apply(source,'addFormControl',{name:'Overlay',controlType:'group',cell:'B6'});
   const pkg=unzipSync(source.serialize());
   const other=control(source,1).propertyPartPath;
   props(pkg,'objectType="GBox" fmlaGroup="$M$2"');

@@ -4,7 +4,7 @@ import { formattedXlsxValue, scalarValue } from './cellDisplay.js';
 
 type Control = {
   id:string; kind:string; linkedCell?:string; inputRange?:string; checked:boolean; mixed?:boolean;
-  value?:number; min?:number; max?:number; items?:string[]; readOnly?:boolean;
+  value?:number; min?:number; max?:number; items?:string[]; readOnly?:boolean; radioIndex?:number; disabled?:boolean;
 };
 
 function area(ast:XlsxReadAst, owner:string, address:string) {
@@ -49,7 +49,13 @@ function linkedValue(ast:XlsxReadAst, owner:string, address:string) {
 }
 
 function state(control:Control,value:ReturnType<typeof linkedValue>) {
-  if (control.kind==='checkbox' || control.kind==='radio') {
+  if(control.kind==='radio') {
+    const checked=control.radioIndex===value;
+    if(checked!==control.checked || control.mixed) {
+      if(control.disabled)throw Error('返回值会更改已禁用的选项按钮。');
+      return {checked};
+    }
+  } else if (control.kind==='checkbox') {
     if (value===null || typeof value==='boolean' || value===0 || value===1) {
       const checked=Boolean(value);
       if (checked!==control.checked || control.mixed) return {checked};

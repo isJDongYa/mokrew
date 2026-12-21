@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
 import { posix } from 'node:path';
-import { sheetAxes, sheetDrawingBox, sheetAddress, sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
+import { sheetAxes, sheetDrawingBox, sheetAddress, sheetColumn, sheetLimits, sheetRange } from '@mokrew/document/sheet-layout';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
@@ -11,6 +11,7 @@ import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttri
 import { EXCEL_VML_NAMESPACE as excel, OFFICE_VML_NAMESPACE as office, VML_NAMESPACE as vml, getXlsxVmlShapeId } from './comments.js';
 import { selectedXlsxVmlShapes } from './legacyDrawingValidation.js';
 import { controlSources, controlSettings, editableFormTypes as formTypes, propertyMime as controlsContentType, propertyNamespace as controlsNamespace } from './controlProperties.js';
+import { projectRadioGroups } from '../ast/radioGroups.js';
 import { parseXlsxObjectAnchor } from './objectAnchor.js';
 import { inspectXlsxPackage } from './package.js';
 import { allocateXlsxPartPath, allocateXlsxRelationshipId } from './metadataPackage.js';
@@ -73,21 +74,7 @@ export function readXlsxWorksheetControls(entries, root, context, model) {
                 code:'XLSX_CONTROL_PROPERTY',partPath:rel.resolvedTarget,relationshipId:rel.id,message:error.message}}]];
         }
     }));
-    // A group's explicit fmlaGroup overrides its radio buttons' individual
-    // links. Only project a unique enclosing group. Never write an inferred
-    // relationship or treat a group index as a checkbox's Boolean value.
-    const groups=[...result.values()].filter(item=>item.kind==='group'&&item.groupLink&&item.anchor);
-    if(groups.length)for(const radio of result.values()){
-        if(radio.kind!=='radio'||!radio.anchor)continue;
-        const within=(a,b,key)=>a[key]<b[key]||a[key]===b[key]&&a[key+'Offset']<=b[key+'Offset'];
-        const owners=groups.filter(group=>['row','column'].every(key=>within(group.anchor.from,radio.anchor.from,key)&&
-            within(radio.anchor.to,group.anchor.to,key)));
-        if(!owners.length)continue;
-        radio.readOnly=true;
-        radio.ignoredLinkedCell=radio.linkedCell;
-        radio.linkedCell=owners.length===1?owners[0].groupLink:undefined;
-        if(owners.length===1)radio.groupControlId=owners[0].id;
-    }
+    projectRadioGroups([...result.values()]);
     return result;
 }
 function contextOf(entries, id) {
@@ -202,20 +189,29 @@ function controlBounds(entries, edit, start, rows) {
         origin:{row:start.row,column:start.column},end:{row:start.row+rows,column:start.column+2},
         style:'position:absolute;width:100pt;height:15pt',
     };
-    const {kind,from,width,height}=edit.anchor;
+    const {kind,from,to}=edit.anchor;
     const offset=value=>Number.isSafeInteger(value)&&value>=0&&value<=1_000_000;
-    if (edit.kind!=='sheet.addFormControl'||kind!=='oneCell'||from?.column!==start.column||from?.row!==start.row||
-        !offset(from.columnOffset??0)||!offset(from.rowOffset??0)||!offset(width)||!offset(height)||width<2||height<2)
+    const point=p=>Number.isSafeInteger(p?.row)&&p.row>0&&p.row<=sheetLimits.rows&&
+        Number.isSafeInteger(p.column)&&p.column>0&&p.column<=sheetLimits.columns&&
+        offset(p.columnOffset??0)&&offset(p.rowOffset??0);
+    if(edit.kind!=='sheet.addFormControl'||!point(from)||from.column!==start.column||from.row!==start.row||
+        !(kind==='oneCell'||kind==='twoCell'&&point(to)&&to.column>=from.column&&to.row>=from.row))
         throw Error('请选择有效的控件区域。');
     const model=parseXlsxWorksheetModel(entries,edit.sheetId);
     const axes=sheetAxes({...model.layout,...model.format,rows:[...model.layout.rows.values()],columns:model.columnRanges,columnDigitWidth:edit.columnDigitWidth});
-    const {start:{x,y}}=sheetDrawingBox(axes,edit.anchor);
+    const {start:{x,y},width,height}=sheetDrawingBox(axes,edit.anchor);
+    // Document row heights are points. Distances between exact markers
+    // can include fractions of a pixel even when both offsets are integers.
+    const extent=n=>n>=2 && n<=1_000_000 && (kind==='twoCell'||Number.isSafeInteger(n));
+    if(!extent(width)||!extent(height))throw Error('请选择有效的控件区域。');
     const marker=(left,top)=>{
         const column=axes.columns.at(left),row=axes.rows.at(top);
         if (column<1 || column>16384 || row<1 || row>1048576) throw Error('控件超出工作表。');
         return {column,row,columnOffset:Math.round(left-axes.columns.offset(column)),rowOffset:Math.round(top-axes.rows.offset(row))};
     };
-    const origin=marker(x,y),end=marker(x+width,y+height);
+    // Screen placement already supplied the exact endpoints. A one-cell
+    // command instead specifies dimensions on the workbook's own axes.
+    const origin=kind==='twoCell'?from:marker(x,y),end=kind==='twoCell'?to:marker(x+width,y+height);
     if(origin.column!==start.column||origin.row!==start.row)throw Error('控件起点超出指定单元格。');
     const style='position:absolute;margin-left:'+x*.75+'pt;margin-top:'+y*.75+'pt;width:'+width*.75+'pt;height:'+height*.75+'pt';
     return {origin,end,style};
@@ -231,6 +227,11 @@ export function insertXlsxCheckbox(entries,edit, addDrawing) {
     if (!start || start.row>=1_048_576 || start.column>16_382) throw Error('Choose a cell with room for the checkbox');
     if(typeof name!=='string' || !name.trim() || name.length>80 || /[\x00-\x1F]/u.test(name)) throw Error('Enter a valid checkbox caption');
 
+    // Read the sheet geometry before creating a pending VML relationship.
+    const rows=type==='list'||type==='group'?4:type==='button'?2:1;
+    const {origin,end,style}=controlBounds(entries,edit,start,rows);
+    if(end.row>1048576)throw Error('控件超出工作表。');
+    const anchor={kind:'twoCell',from:origin,to:end};
     const legacy=openVml(entries,ctx,true);
     const existingControls=controlSources(ctx.root);
     if(existingControls.group&&existingControls.wrapped)throw Error('此表的控件使用兼容分支，未追加新控件。');
@@ -238,10 +239,6 @@ export function insertXlsxCheckbox(entries,edit, addDrawing) {
     const existing=childOoxmlElements(controls,ctx.ns,'control').map(record=>Number(attr(record,'shapeId')));
     const shapes=findOoxmlElements(legacy.root,vml,'shape').map(item=>Number(getXlsxVmlShapeId(item)?.replace(/^_x0000_s/u,'')));
     const ids=[...existing,...shapes].filter(Number.isSafeInteger);
-    const rows=type==='list'||type==='group'?4:type==='button'?2:1;
-    const {origin,end,style}=controlBounds(entries,edit,start,rows);
-    if(end.row>1048576)throw Error('控件超出工作表。');
-    const anchor={kind:'twoCell',from:origin,to:end};
     const shapeId=addDrawing(entries,ctx,edit,anchor,Math.max(1025,...ids.map(id=>id+1)));
     const legacyId='_x0000_s'+shapeId;
     const vp=scopedPrefix(legacy.root,vml,'v'), xp=scopedPrefix(legacy.root,excel,'x');
@@ -327,15 +324,6 @@ function formBinding(entries,edit,remove=false) {
     if(!firstOoxmlElement(ctx.root,ctx.ns,'drawing')&&
        !parseXlsxWorksheetModel(entries,edit.sheetId).drawings.some(item=>item.control?.id===id))
         throw Error('未绑定绘图的表单控件仅能读取。');
-    if(kindFor(props)==='radio'&&!remove){
-        const selected=all.map(node=>[node,ctx.rels.find(link=>link.id===attr(node,'id',ctx.r))]);
-        if(selected.some(([,link])=>byLink(link,'ctrlProp',ctx.owner)&&
-            attr(rootOf(read(entries,link.resolvedTarget)),'fmlaGroup'))){
-            const model=parseXlsxWorksheetModel(entries,edit.sheetId);
-            const active=model.drawings.find(d=>d.control?.id===id)?.control;
-            if(!active||active.readOnly)throw Error('分组控件的返回值需由所属组管理。');
-        }
-    }
     const edges=graph.relationshipSets.flatMap(set=>set.relationships).filter(item=>item.resolvedTarget===part);
     const shared=all.some(node=>node!==record && attr(node,'id',ctx.r)===rel.id);
     if (!remove && (shared || edges.length!==1)) throw Error('控件属性由多个对象共用，未更改。');
@@ -410,6 +398,18 @@ export function editXlsxCheckbox(entries,edit,fromWorksheet=false) {
         ['1','true'].includes(attr(presentation,'disabled')))) throw Error('此控件不能更改状态。');
     if ((edit.items!==undefined || edit.inputRange!==undefined) && !list) throw Error('请选择列表或下拉控件。');
     if (bind && typeof edit.linkedCell!=='string') throw Error('Select one local return-value cell');
+    let radio, members;
+    if(type==='radio'&&!fromWorksheet) {
+        // Resolve against the current worksheet, including earlier commands of
+        // the same transaction. Never trust group or peer IDs from the caller.
+        const model=parseXlsxWorksheetModel(entries,edit.sheetId);
+        const controls=model.drawings.map(d=>d.control).filter(c=>c?.kind==='radio');
+        radio=controls.find(c=>c.id===id);
+        if(!radio?.radioIndex || radio.readOnly)throw Error(radio?.groupIssue??'无法确定选项按钮的分组。');
+        members=controls.filter(c=>c.radioIndex && c.groupControlId===radio.groupControlId);
+        if(bind && radio.radioLinkId!==id)
+            return editXlsxCheckbox(entries,{...edit,controlId:radio.radioLinkId});
+    }
     const updates={};
     function set(field,value) {
         setOoxmlAttribute(props,ooxmlName('',field,''),value===undefined ? undefined : String(value));
@@ -449,11 +449,12 @@ export function editXlsxCheckbox(entries,edit,fromWorksheet=false) {
             props.children.splice(props.children.indexOf(old),1,next);
         } else props.children.unshift(next);
     }
-    const raw=bind ? edit.linkedCell.trim() : attr(props,'fmlaLink') ?? attr(presentation,'linkedCell');
+    const raw=bind ? edit.linkedCell.trim() : radio?.linkedCell ?? attr(props,'fmlaLink') ?? attr(presentation,'linkedCell');
     const target=raw ? linkedTarget(ctx,raw) : undefined;
     const write=!fromWorksheet && (bind || !configure || (flag ? edit.checked!==undefined : edit.value!==undefined));
     if(raw && !target && write) throw Error('The form control return value requires one cell of this workbook');
-    let checked=edit.checked, value=edit.value;
+    let checked=edit.checked, value=bind&&radio ? undefined : edit.value;
+    const booleanLink=type==='checkbox';
     if(target && write) {
         const model=parseXlsxWorksheetModel(entries,target.sheet.id);
         const stored=model.cells.find(item=>item.reference===target.cell);
@@ -461,12 +462,26 @@ export function editXlsxCheckbox(entries,edit,fromWorksheet=false) {
         assertWorkbookProtection({workbook:ctx.workbook,worksheets:new Map([[target.sheet.id,model]])},entries,
             {kind:'sheet.setTypedCell',sheetId:target.sheet.id,cell:target.cell});
         const content=stored?.content;
-        if(stored?.metadata || content && !['blank',flag?'boolean':'number'].includes(content.kind))
+        if(stored?.metadata || content && !['blank',booleanLink?'boolean':'number'].includes(content.kind))
             throw Error('控件不能覆盖返回值单元格中的其他数据。');
-        if(bind && stored?.content?.kind===(flag?'boolean':'number')) {
-            if(flag) checked=stored.content.value;
+        if(bind && stored?.content?.kind===(booleanLink?'boolean':'number')) {
+            if(booleanLink) checked=stored.content.value;
             else value=stored.content.value;
         }
+    }
+    const peers=[];
+    if(radio && write) {
+        if(!bind && typeof checked!=='boolean')throw Error('请指定有效的选中状态。');
+        const previous=members.find(c=>c.checked)?.radioIndex??0;
+        if(bind)value=target ? value??previous : previous;
+        else value=checked?radio.radioIndex:previous===radio.radioIndex?0:previous;
+        for(const member of members) {
+            const selected=value===member.radioIndex;
+            if(selected===member.checked && !member.mixed)continue;
+            if(member.disabled || member.readOnly)throw Error('不能更改同组内已禁用或只读的选项按钮。');
+            if(member.id!==id)peers.push({sheetId:edit.sheetId,controlId:member.id,checked:selected});
+        }
+        checked=value===radio.radioIndex;
     }
     if(flag && checked!==undefined) {
         if (typeof checked!=='boolean') throw Error('请指定有效的勾选状态。');
@@ -507,7 +522,10 @@ export function editXlsxCheckbox(entries,edit,fromWorksheet=false) {
     }
     if(target && write) {
         checked??=attr(props,'checked')==='Checked';
-        applyXlsxWorksheetTypedCellEdit(entries,{sheetId:target.sheet.id,cell:target.cell,content:flag?{kind:'boolean',value:checked}:{kind:'number',value}});
+        applyXlsxWorksheetTypedCellEdit(entries,{sheetId:target.sheet.id,cell:target.cell,content:booleanLink?{kind:'boolean',value:checked}:{kind:'number',value}});
         invalidateXlsxCalculationChain(entries);
     }
+    // Update sibling caches after publishing the current VML edit to the
+    // transaction draft. The group writes its return cell exactly once.
+    for(const peer of peers)editXlsxCheckbox(entries,peer,true);
 }

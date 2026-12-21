@@ -62,8 +62,16 @@ export function shapeTools(tools:OfficeTools,sheetId:string|undefined,grid:Host,
     window.addEventListener('keydown',e=>{
       if (e.key==='Escape') {e.stopImmediatePropagation();e.preventDefault();events.abort()}
     },opts);
+    const underlyingCell=(x:number,y:number)=>document.elementsFromPoint(x,y).find((node):node is HTMLElement=>
+      node instanceof HTMLElement && node.matches('td[data-cell]') && surface.contains(node));
+    const placementCell=(x:number,y:number)=>{
+      const target=document.elementFromPoint(x,y);
+      if(kind==='control' && preset==='radio' && target?.closest('.worksheet-native-control[data-form-type=group]'))
+        return underlyingCell(x,y);
+      return target?.closest<HTMLElement>('td[data-cell]');
+    };
     window.addEventListener('pointerdown',e=>{
-      const td=e.target instanceof Element && e.target.closest<HTMLElement>('td[data-cell]');
+      const td=placementCell(e.clientX,e.clientY);
       if (!td||!surface.contains(td)||e.button!==0) {events.abort();return}
       e.preventDefault();e.stopImmediatePropagation();
       const box=td.getBoundingClientRect();
@@ -84,22 +92,30 @@ export function shapeTools(tools:OfficeTools,sheetId:string|undefined,grid:Host,
       e.preventDefault();e.stopImmediatePropagation();events.abort();
       const dx=e.clientX-start.x,dy=e.clientY-start.y;
       const atX=Math.min(start.x,e.clientX),atY=Math.min(start.y,e.clientY);
-      const td=document.elementFromPoint(atX,atY)?.closest<HTMLElement>('td[data-cell]');
+      const td=placementCell(atX,atY);
       const location=sheetAddress(td?.dataset.cell??start.ref);
       if (!location) return;
       const rect=td?.getBoundingClientRect()??start.box;
       const scale=start.scale;
-      const from={...location,columnOffset:Math.max(0,Math.round((atX-rect.left)/scale)),rowOffset:Math.max(0,Math.round((atY-rect.top)/scale))};
+      const marker=(cell:typeof location,box:DOMRect,x:number,y:number)=>({...cell,
+        columnOffset:Math.max(0,Math.round((x-box.left)/scale)),rowOffset:Math.max(0,Math.round((y-box.top)/scale))});
+      const from=marker(location,rect,atX,atY);
       const click=Math.hypot(dx,dy)<5;
       const width=click?(kind==='shape'?154:264):Math.max(2,Math.round(Math.abs(dx)/scale));
       const height=click?(kind==='shape'?78:92):Math.max(2,Math.round(Math.abs(dy)/scale));
       const anchor={kind:'oneCell',from,width,height};
       if(kind==='control'&&caption) {
+        // A form control is stored with two native cell markers. Capture
+        // both on the same screen ruler, including zoom and font density.
+        const right=atX+Math.max(2,Math.abs(dx)),bottom=atY+Math.max(2,Math.abs(dy));
+        const end=click?undefined:underlyingCell(right,bottom);
+        const cell=end?.dataset.cell && sheetAddress(end.dataset.cell);
+        const bounds=end && cell ? {kind:'twoCell',from,to:marker(cell,end.getBoundingClientRect(),right,bottom)} : anchor;
         const used=new Set(Array.from(surface.querySelectorAll<HTMLElement>('[data-drawing-name]'),n=>n.dataset.drawingName));
         let name=caption;
         for(let i=2;used.has(name);i++) name=caption+' '+i;
         tools.app.act(()=>tools.dispatch({kind:'sheet.addFormControl',sheetId,controlType:preset,name,
-          cell:sheetColumn(location.column)+location.row,...(click?{}:{anchor})}));
+          cell:sheetColumn(location.column)+location.row,...(click?{}:{anchor:bounds})}));
         return;
       }
       const wordArt=kind==='art',box=kind==='text' || tile?.geometry==='textBox' || tile?.geometry==='verticalTextBox';

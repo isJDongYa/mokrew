@@ -508,6 +508,7 @@ try {
       pivotNamedChart: ['./check-xlsx-pivot-sources-desktop.mjs','homeFixtures','checkPivotNamedChart'],
       pivotMultiple: ['./check-xlsx-pivot-sources-desktop.mjs','homeFixtures','checkPivotMultiple'],
       insertControls: ['./check-xlsx-insert-controls-desktop.mjs','homeFixtures','checkInsertControls'],
+      radioGroups: ['./check-xlsx-radio-groups-desktop.mjs','homeFixtures','checkRadioGroups'],
       formControls: ['./check-xlsx-form-controls-desktop.mjs', 'formCheckboxFixtures', 'checkXlsxFormControls'],
       camera: ['./check-xlsx-camera-desktop.mjs', 'cameraFixtures', 'checkXlsxCamera'],
       worksheetAttachments: ['./check-xlsx-worksheet-attachments-desktop.mjs', 'worksheetAttachmentFixtures', 'checkXlsxWorksheetAttachments'],
