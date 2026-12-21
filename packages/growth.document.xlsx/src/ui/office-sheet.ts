@@ -1394,19 +1394,22 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
       const formControl=object(drawing?.control), id=drawing?.id;
       if(!formControl.kind || !id)return;
       const type=stringValue(formControl.kind), list=type==='list'||type==='combo', number=type==='scroll'||type==='spin';
+      const items=Array.isArray(formControl.items)?formControl.items.join('\n'):'';
       const fields=[
         field('name',['控件标题','Caption'],stringValue(formControl.label)),
         field('disabled',['可用状态','Availability'],formControl.disabled?'1':'0','text',[['0',['启用','Enabled']],['1',['停用','Disabled']]]),
-        ...(list?[field('items',['列表项（每行一项）','List items (one per line)'],Array.isArray(formControl.items)?formControl.items.join('\n'):'','textarea')]:[]),
+        ...(list?[field('items',['列表项（每行一项）','List items (one per line)'],items,'textarea')]:[]),
         ...(number?[field('min',['最小值','Minimum'],stringValue(formControl.min),'number'),
           field('max',['最大值','Maximum'],stringValue(formControl.max),'number'),field('step',['步长','Step'],stringValue(formControl.step),'number')]:[]),
         ...(list||number?[field('value',list?['选中项序号','Selected index']:['当前值','Current value'],stringValue(formControl.value),'number')]:[]),
       ];
       const change=sheetProtected?undefined:(values:Record<string,string>)=>({kind:'document.batch',commands:[
         command('setFormControlProperties',{controlId:formControl.id,name:values.name,disabled:values.disabled==='1',
-          ...(list?{items:values.items?.split(/\r?\n/u)}:{}),...(number?{min:Number(values.min),max:Number(values.max),step:Number(values.step)}:{}),
+          // A displayed range is a snapshot. Sending it as literal items detaches the control from its cells.
+          ...(list&&(!formControl.inputRange||values.items!==items)?{items:values.items?.split(/\r?\n/u)}:{}),
+          ...(number?{min:Number(values.min),max:Number(values.max),step:Number(values.step)}:{}),
           ...(list||number?{value:Number(values.value)}:{})}),
-        ...(values.name!==formControl.label?[command('setShapeText',{drawingId:id,text:values.name})]:[]),
+        ...(!list&&!number&&values.name!==formControl.label?[command('setShapeText',{drawingId:id,text:values.name})]:[]),
       ]});
       const settings=tools.form(['控件属性','Control properties'],'settings',fields,change);
       const open=change?(anchor:HTMLElement)=>tools.app.form(anchor.getBoundingClientRect(),fields.map(spec=>({

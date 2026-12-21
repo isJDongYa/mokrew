@@ -27,7 +27,7 @@ import { drawingObjectProperties, worksheetDrawingObject } from './worksheetDraw
 import { linkWorksheetImage, storeWorksheetImage } from './worksheetImageMedia.js';
 import { worksheetWordArt } from '@mokrew/xlsx-shared/worksheet-shapes';
 import { createWorksheetShape, createShapeGeometry } from './worksheetShapeEditor.js';
-import { insertXlsxCheckbox, moveXlsxBoundObject } from './worksheetFormControls.js';
+import { hasXlsxControlCaption, insertXlsxCheckbox, moveXlsxBoundObject } from './worksheetFormControls.js';
 import { slicerDrawingNamespace } from './pivotLinkedParts.js';
 import { createOfficeFileAttachment } from '@mokrew/document/opc/ooxml/embeddedFile';
 import { cameraExtensionUri,cameraSourceRange } from './cameraDrawing.js';
@@ -146,7 +146,7 @@ export function applyXlsxAddCheckboxEdit(entries, edit) {
         const ap14=ensureNamespace(drawing.root,'a14',OOXML_NAMESPACE.drawing2010);
         const caption=command.controlType==='group'?'legend':
             !command.controlType || ['checkbox','radio'].includes(command.controlType)?'label':undefined;
-        const shape=createWorksheetShape({kind:'sheet.addShape',name:command.name,text:command.name,fill:'FFFFFF',stroke:'FFFFFF'},
+        const shape=createWorksheetShape({kind:'sheet.addShape',name:command.name,text:hasXlsxControlCaption(command.controlType)?command.name:'',fill:'FFFFFF',stroke:'FFFFFF'},
             id,{prefix:drawing.root.name.prefix,namespace:xdr},{prefix:ap,namespace:a},caption);
         const props=drawingObjectProperties(shape);
         const compat=ooxmlElement(ooxmlName(ap14,'compatExt',OOXML_NAMESPACE.drawing2010),[unqualified('spid','_x0000_s'+id)]);

@@ -92,6 +92,59 @@ test('C-108 unbinding removes the three links without clearing the previous cell
   book.close();
 });
 
+test('C-108 selector names stay accessible without covering choices or arrows',()=>{
+  const book=blank('selectors.xlsx');
+  const kinds=['list','combo','scroll','spin'];
+  const items=['One & two','Same','Same','Two words'];
+  for(const [i,name] of kinds.entries()) {
+    apply(book,'addFormControl',{controlType:name,name,cell:'D'+(2+i*5)});
+  }
+  round(book,'selector-defaults',(copy,parts)=>{
+    const vml=text(parts,legacy(parts));
+    assert.equal(vml.match(/<x:ListItem>1<\/x:ListItem><x:ListItem>2<\/x:ListItem>/gu)?.length,2);
+    assert.match(vml,/<x:DropLines>8<\/x:DropLines>/u);
+    assert.doesNotMatch(vml,/<v:textbox/u);
+    assert.doesNotMatch(text(parts,'xl/drawings/drawing1.xml'),/<xdr:txBody/u);
+  });
+  for(const [i,name] of kinds.entries()) {
+    const controlId=drawings(book)[i].control.id;
+    apply(book,'setFormControlProperties',{controlId,name:'Select '+name,...(i<2?{items,value:3}:{})});
+    assert.ok(book.undo());assert.equal(control(book,controlId).name,name);
+    assert.ok(book.redo());assert.equal(control(book,controlId).name,'Select '+name);
+  }
+  round(book,'selector-names',(copy,parts)=>{
+    const vml=text(parts,legacy(parts));
+    assert.doesNotMatch(vml,/<v:textbox/u);
+    assert.doesNotMatch(text(parts,'xl/drawings/drawing1.xml'),/<xdr:txBody/u);
+    assert.deepEqual(drawings(copy).map(d=>[d.name,d.control.name]),kinds.map(name=>['Select '+name,'Select '+name]));
+    assert.deepEqual(drawings(copy).slice(0,2).map(d=>[d.control.value,d.control.items]),[[3,items],[3,items]]);
+    const encoded=['One &amp; two','Same','Same','Two words'];
+    assert.deepEqual([...vml.matchAll(/<x:ListItem>(.*?)<\/x:ListItem>/gu)].map(m=>m[1]),[...encoded,...encoded]);
+  });
+  book.close();
+});
+
+test('C-108 enabling removes both disabled markers and keeps the checkbox caption',()=>{
+  const book=fresh(),controlId=check(book);
+  apply(book,'setFormControlProperties',{controlId,disabled:true});
+  const flag=(copy,parts,off)=>{
+    assert.equal(control(copy,controlId).disabled,off);
+    const xml=text(parts,page),vml=text(parts,legacy(parts));
+    assert.match(vml,/Approve/u);
+    if(off){
+      assert.match(xml,/disabled="1"/u);assert.match(vml,/<x:Disabled>True<\/x:Disabled>/u);
+      assert.throws(()=>apply(copy,'setFormCheckboxState',{controlId,checked:true}));
+    }else{
+      assert.doesNotMatch(xml,/\bdisabled=/u);assert.doesNotMatch(vml,/<x:Disabled/u);
+      apply(copy,'setFormCheckboxState',{controlId,checked:true});assert.equal(control(copy,controlId).checked,true);
+    }
+  };
+  apply(book,'setFormControlProperties',{controlId,disabled:false});
+  assert.ok(book.undo());round(book,'disable',(copy,parts)=>flag(copy,parts,true));
+  assert.ok(book.redo());round(book,'enable',(copy,parts)=>flag(copy,parts,false));
+  book.close();
+});
+
 test('C-108 list and combo track row and column input ranges, selected positions and manual items',()=>{
   const book=fresh();
   apply(book,'setRange',{sheet:second,sheetId:second,startCell:'H2',values:[['red','green'],['blue','yellow']]});
@@ -119,7 +172,16 @@ test('C-108 list and combo track row and column input ranges, selected positions
   });
   const controlId=drawings(book)[0].control.id;
   apply(book,'setFormControlProperties',{controlId,items:['A','B']});
-  assert.equal(control(book,controlId).inputRange,undefined);
+  const checkSource=(copy,parts,inline)=>{
+    assert.equal(control(copy,controlId).inputRange,inline?undefined:"'Survey return'!$H$2:$H$3");
+    const xml=text(parts,legacy(parts));
+    assert.equal(xml.match(/<x:FmlaRange>/gu)?.length,inline?1:2);
+    assert.deepEqual([...xml.matchAll(/<x:ListItem>(.*?)<\/x:ListItem>/gu)].map(m=>m[1]),inline?['A','B']:[]);
+  };
+  assert.ok(book.undo());round(book,'list-range-restored',(copy,parts)=>checkSource(copy,parts,false));
+  assert.ok(book.redo());round(book,'list-manual',(copy,parts)=>checkSource(copy,parts,true));
+  apply(book,'setFormControlProperties',{controlId,inputRange:"'Survey return'!H2:H3"});
+  round(book,'list-range-again',(copy,parts)=>checkSource(copy,parts,false));
   book.close();
 });
 

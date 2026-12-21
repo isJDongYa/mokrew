@@ -37,6 +37,10 @@ const outgoing = (model,part) => model.relationshipSets.find(set=>set.sourcePart
 const kindFor=props=>Object.keys(formTypes).find(key=>formTypes[key]===attr(props,'objectType'));
 const choices=type=>type==='list'||type==='combo';
 const numericControl=type=>type==='scroll'||type==='spin';
+// The list or numeric selector owns its display. Its accessible name lives on the
+// control and non-visual drawing properties, not in text over the value or arrows.
+export const hasXlsxControlCaption=type=>!choices(type)&&!numericControl(type);
+const vmlItems=(prefix,items)=>items.map(val=>element(prefix,excel,'ListItem',{},text(val)));
 const bounded=(value,low,high)=>{
     const n=Number(value);
     if(!Number.isInteger(n)||n<low||n>high)throw Error('控件的数值或范围无效。');
@@ -285,14 +289,16 @@ export function insertXlsxCheckbox(entries,edit, addDrawing) {
     const vp=scopedPrefix(legacy.root,vml,'v'), xp=scopedPrefix(legacy.root,excel,'x');
     const coords=p=>[p.column-1,p.columnOffset??0,p.row-1,p.rowOffset??0];
     const checkbox=element(vp,vml,'shape',{id:legacyId,type:formShapeType(legacy.root,vp),style,filled:'f',stroked:'f'},[
-        element(vp,vml,'textbox',{},[element('','','div',{},text(name))]),
+        ...(hasXlsxControlCaption(type)?[element(vp,vml,'textbox',{},[element('','','div',{},text(name))])]:[]),
         element(xp,excel,'ClientData',{ObjectType:type==='checkbox'?'Checkbox':formTypes[type]},[
             element(xp,excel,'MoveWithCells'),element(xp,excel,'Anchor',{},text([...coords(origin),...coords(end)].join(', '))),
             element(xp,excel,'TextHAlign',{},text('Left')),
             ...(type==='group'?[]:[element(xp,excel,'TextVAlign',{},text('Center'))]),
             ...(['checkbox','radio'].includes(type)?[element(xp,excel,'Checked',{},text(0))]:[]),
             ...(numericControl(type)?['Val','Min','Max','Inc'].map((n,i)=>element(xp,excel,n,{},text([0,0,100,1][i]))):[]),
-            ...(choices(type)?[element(xp,excel,'Sel',{},text(1))]:[]),element(xp,excel,'NoThreeD'),
+            ...(choices(type)?[element(xp,excel,'Sel',{},text(1)),...vmlItems(xp,['1','2'])]:[]),
+            ...(type==='combo'?[element(xp,excel,'DropLines',{},text(8))]:[]),
+            element(xp,excel,'NoThreeD'),
         ]),
     ]);
     legacy.root.children.push(checkbox);
@@ -380,7 +386,7 @@ function formBinding(entries,edit,remove=false) {
     return {ctx,id,group,record,rel,part,document,props,presentation,legacy,shape,client,shared,edges};
 }
 
-function renameShape(entries,ctx,id,name) {
+function renameShape(entries,ctx,id,name,caption) {
     const link=firstOoxmlElement(ctx.root,ctx.ns,'drawing');
     const rel=link && ctx.rels.find(item=>item.id===attr(link,'id',ctx.r));
     if (!byLink(rel,'drawing',ctx.owner)) return;
@@ -391,7 +397,7 @@ function renameShape(entries,ctx,id,name) {
     const props=findOoxmlElements(shapes[0],root.name.namespaceUri,'cNvPr')[0];
     setOoxmlAttribute(props,ooxmlName('','name',''),name);
     const runs=findOoxmlElements(shapes[0],OOXML_NAMESPACE.drawingml,'t');
-    for (const [index,run] of runs.entries()) run.children=text(index===0 ? name : '');
+    if(caption)for (const [index,run] of runs.entries()) run.children=text(index===0 ? name : '');
     writeXlsxPartTree(entries,rel.resolvedTarget,document);
 }
 
@@ -461,15 +467,16 @@ export function editXlsxCheckbox(entries,edit,fromWorksheet=false) {
     if(configure) {
         if(edit.name!==undefined) {
             if(typeof edit.name!=='string'||!edit.name.trim()||edit.name.length>80||/[\x00-\x1F]/u.test(edit.name))throw Error('请填写有效控件名称。');
-            renameShape(entries,ctx,id,edit.name);
+            renameShape(entries,ctx,id,edit.name,hasXlsxControlCaption(type));
             setOoxmlAttribute(record,ooxmlName('','name',''),edit.name);
             const label=shape && firstOoxmlElement(shape,vml,'textbox');
-            if(label)label.children=[element('','','div',{},text(edit.name))];
+            if(label && hasXlsxControlCaption(type))label.children=[element('','','div',{},text(edit.name))];
         }
         if(edit.disabled!==undefined) {
             if(!presentation || typeof edit.disabled!=='boolean') throw Error('无法设置控件禁用状态。');
-            setOoxmlAttribute(presentation,ooxmlName('','disabled',''),edit.disabled?'1':'0');
-            updates.Disabled=edit.disabled?'True':'False';
+            // An enabled control uses the worksheet default and no VML disabled flag.
+            setOoxmlAttribute(presentation,ooxmlName('','disabled',''),edit.disabled?'1':undefined);
+            updates.Disabled=edit.disabled?'True':undefined;
         }
         if(numeric && [edit.min,edit.max,edit.step].some(item=>item!==undefined)) {
             const min=bounded(edit.min??attr(props,'min')??0,0,30000);
@@ -549,6 +556,17 @@ export function editXlsxCheckbox(entries,edit,fromWorksheet=false) {
     if(bind || configure) writeXlsxPartTree(entries,ctx.sheetPart,ctx.document);
     writeXlsxPartTree(entries,part,document);
     if(client) {
+        if(list && configure && (edit.items!==undefined || edit.inputRange!==undefined)) {
+            // ISO 29500-4 §19.4.2.36. Keep ordered duplicates only for inline
+            // choices. Range-backed controls must read their source cells.
+            const old=new Set(childOoxmlElements(client,excel,'ListItem'));
+            client.children=client.children.filter(child=>!old.has(child));
+            if(!attr(props,'fmlaRange') && !attr(presentation,'listFillRange')) {
+                const items=firstOoxmlElement(props,controlsNamespace,'itemLst');
+                if(items)client.children.push(...vmlItems(client.name.prefix,
+                    childOoxmlElements(items,controlsNamespace,'item').map(item=>attr(item,'val'))));
+            }
+        }
         for (const [name,value] of Object.entries(updates)) {
             let node=firstOoxmlElement(client,excel,name);
             if (value===undefined) {
