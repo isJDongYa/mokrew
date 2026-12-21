@@ -8,7 +8,8 @@ import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel'
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellReference } from './cellReference.js';
-import { EXCEL_VML_NAMESPACE, OFFICE_VML_NAMESPACE, VML_NAMESPACE, findXlsxVmlNoteClients, getXlsxVmlShapeId, validXlsxVmlAnchorSpan, xlsxThreadPlaceholderId } from './comments.js';
+import { EXCEL_VML_NAMESPACE, OFFICE_VML_NAMESPACE, VML_NAMESPACE, findXlsxVmlNoteClients, validXlsxVmlAnchorSpan, xlsxThreadPlaceholderId } from './comments.js';
+import { legacyIds } from './legacyDrawingIds.js';
 import { selectedXlsxVmlShapes } from './legacyDrawingValidation.js';
 import { inspectXlsxPackage } from './package.js';
 import { createXlsxRichStringElement, validateXlsxRichStringEdit } from './richText.js';
@@ -87,16 +88,18 @@ export function applyXlsxSetCommentEdit(entries, edit, threadId, layoutOnly = fa
         ? readXlsxPartTree(entries, vmlPart)
         : createVmlDocument(vmlPart);
     const vmlRoot = requiredVmlRoot(vmlDocument, vmlPart);
+    let allocate;
+    const nextId=()=> (allocate ??= legacyIds(entries,context.sheet.partPath,vmlPart,vmlRoot))();
     if (!legacyDrawing) {
         for (const existing of context.model.comments) {
             if (findVmlNoteShape(vmlRoot, existing.reference))
                 continue;
-            vmlRoot.children.push(createVmlNoteShape(vmlRoot, existing.reference, defaultAnchor(existing.reference), existing.presentation.kind === 'vml-note' && existing.presentation.visible, existing.presentation.kind === 'vml-note' && existing.presentation.moveWithCells, existing.presentation.kind === 'vml-note' && existing.presentation.sizeWithCells));
+            vmlRoot.children.push(createVmlNoteShape(vmlRoot, nextId(), existing.reference, defaultAnchor(existing.reference), existing.presentation.kind === 'vml-note' && existing.presentation.visible, existing.presentation.kind === 'vml-note' && existing.presentation.moveWithCells, existing.presentation.kind === 'vml-note' && existing.presentation.sizeWithCells));
         }
     }
     let shape = findVmlNoteShape(vmlRoot, cell);
     if (!shape) {
-        shape = createVmlNoteShape(vmlRoot, cell, anchor ?? defaultAnchor(cell), edit.visible ?? false, anchor?.moveWithCells ?? false, anchor?.sizeWithCells ?? false);
+        shape = createVmlNoteShape(vmlRoot, nextId(), cell, anchor ?? defaultAnchor(cell), edit.visible ?? false, anchor?.moveWithCells ?? false, anchor?.sizeWithCells ?? false);
         vmlRoot.children.push(shape);
     }
     else {
@@ -280,12 +283,11 @@ function compactCommentAuthors(authors, commentList, namespaceUri) {
 }
 function createVmlDocument(partPath) {
     return parseOoxmlXml(`<xml xmlns:v="${VML_NAMESPACE}" xmlns:o="${OFFICE_VML_NAMESPACE}" xmlns:x="${EXCEL_VML_NAMESPACE}">
-    <o:shapelayout v:ext="edit"><o:idmap v:ext="edit" data="1"/></o:shapelayout>
     <v:shapetype id="_x0000_t202" coordsize="21600,21600" o:spt="202" path="m,l,21600r21600,l21600,xe"><v:stroke joinstyle="miter"/><v:path gradientshapeok="t" o:connecttype="rect"/></v:shapetype>
   </xml>`, partPath);
 }
-function createVmlNoteShape(root, cell, anchor, visible, moveWithCells, sizeWithCells) {
-    const shapeId = allocateVmlShapeId(root);
+function createVmlNoteShape(root, id, cell, anchor, visible, moveWithCells, sizeWithCells) {
+    const shapeId = '_x0000_s'+id;
     const vmlPrefix = ensureNamespace(root, 'v', VML_NAMESPACE);
     const officePrefix = ensureNamespace(root, 'o', OFFICE_VML_NAMESPACE);
     const excelPrefix = ensureNamespace(root, 'x', EXCEL_VML_NAMESPACE);
@@ -467,13 +469,6 @@ function allocateRelationshipId(existing, stem) {
     while (ids.has(`${stem}${index}`))
         index += 1;
     return `${stem}${index}`;
-}
-function allocateVmlShapeId(root) {
-    const ids = new Set(findOoxmlElements(root, VML_NAMESPACE, 'shape').map(getXlsxVmlShapeId));
-    let index = 1025;
-    while (ids.has(`_x0000_s${index}`))
-        index += 1;
-    return `_x0000_s${index}`;
 }
 function relativeTarget(sourcePart, targetPart) {
     return path.posix.relative(path.posix.dirname(sourcePart), targetPart);

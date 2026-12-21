@@ -114,3 +114,56 @@ test('only simple centered labels can move into a group, rich and linked stories
   assert.deepEqual(read(cold).shapeLabel,label);
   cold.close();s.close();
 });
+
+test('omitted txBox keeps a centered label on a native preset and does not invent the attribute on save',()=>{
+  const s=shape();
+  change(s,'Gate');
+  for(const preset of ['flowChartDecision','ellipse','rect'])for(const flag of ['', ' txBox="false"']){
+    const p=alter(s,xml=>xml.replace(' txBox="0"',flag).replace('prst="flowChartDecision"','prst="'+preset+'"'));
+    const before=read(p);
+    assert.equal(before.drawingKind,'shape');
+    assert.equal(before.shapeLabel.text,'Gate');
+    assert.equal(before.geometryDetail.preset,preset);
+    assert.equal(before.canEditShapeText,true);
+    const xml=p.readPart(path).toString();
+    assert.throws(()=>p.apply({kind:'word.setTextBoxDirection',drawingId:'1',direction:'eaVert'}));
+    assert.throws(()=>p.apply({kind:'word.editTextBoxParagraph',drawingId:'1',paragraphIndex:0,startOffset:0,endOffset:1,text:'Z'}));
+    assert.deepEqual(read(p),before);
+    change(p,'Hold');
+    assert.ok(p.undo());assert.deepEqual(read(p),before);assert.ok(p.redo());
+    assert.equal(p.readPart(path).toString(),xml.replace('>Gate<','>Hold<'));
+    const cold=open(file,p.save());
+    assert.deepEqual(read(cold).geometryDetail,before.geometryDetail);
+    assert.equal(read(cold).shapeLabel.text,'Hold');
+    cold.close();p.close();
+  }
+  for(const mutate of [
+    xml=>xml.replace('txBox="0"','txBox="true"'),
+    xml=>xml.replace('txBox="0"','txBox="other"'),
+    xml=>xml.replace('<wsh:cNvSpPr txBox="0"/>',''),
+    xml=>xml.replace('<wsh:cNvSpPr txBox="0"/>','<wsh:cNvSpPr/><wsh:cNvSpPr txBox="1"/>'),
+    xml=>xml.replace(' txBox="0"','').replace('prst="flowChartDecision"','prst="line"'),
+    xml=>xml.replace(' txBox="0"','').replace('prst="flowChartDecision"','prst="unknown"'),
+    xml=>xml.replace(' txBox="0"','').replace('anchor="ctr"','anchor="t"'),
+    xml=>xml.replace(' txBox="0"','').replace('w:val="center"','w:val="left"'),
+    xml=>xml.replace(' txBox="0"','').replace('<wsh:txbx ','<wsh:txbx id="7" '),
+    xml=>xml.replace(' txBox="0"','').replace('</w:r>','</w:r><w:r><w:t>Track</w:t></w:r>'),
+    xml=>xml.replace('<wsh:cNvSpPr txBox="0"/>','<wsh:cNvSpPr><a:spLocks noTextEdit="1"/></wsh:cNvSpPr>'),
+  ]){
+    const p=alter(s,mutate),prior=p.serialize();
+    assert.ok(!read(p).canEditShapeText);
+    assert.throws(()=>change(p,'Hold'));
+    assert.deepEqual(p.serialize(),prior);p.close();
+  }
+  for(const geometry of ['rect','ellipse']){
+    const p=open(file,Buffer.from(createBlankDocx()));
+    p.apply({kind:'word.insertTextBox',geometry,text:'Gate'});
+    const cold=open(file,p.save());
+    assert.equal(read(cold).drawingKind,'text-box');
+    assert.throws(()=>change(cold,'Hold'));
+    cold.apply({kind:'word.setTextBoxText',drawingId:'1',text:'Box'});
+    assert.equal(read(cold).text,'Box');
+    cold.close();p.close();
+  }
+  s.close();
+});

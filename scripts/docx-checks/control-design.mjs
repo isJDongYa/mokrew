@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { unzipSync } from 'fflate';
+import { unzipSync, zipSync } from 'fflate';
 import { controlDesignFixtures, boundStoreId, boundPath, namedStation, enteredOperator, editableOrderSample } from '../docx-control-design-cases.mjs';
 
 const checkFiles = documentCheck('docx', 'control-design');
@@ -159,9 +159,12 @@ test('Strict source retains its own namespace while inserting and updating stand
   assert.deepEqual(insert.changedParts, [session.ast().mainPart.path]);
   const review = controlByTitle(session, 'Review state');
   session.apply({ kind: 'word.updateContentControl', contentControlId: review.contentControlId, value: 'Approve' });
+  session.apply({kind:'word.updateContentControlOptions',contentControlId:review.contentControlId,tag:'review-state',controlLocked:true});
   const saved = session.save();
   const reopened = open(name, saved);
   assert.equal(reopened.ast().word.documentFamily, 'strict');
+  assert.equal(controlByTitle(reopened,'Review state').tag,'review-state');
+  assert.equal(controlByTitle(reopened,'Review state').lock,'control');
   assert.equal(controlByTitle(reopened, 'Review date').date.fullDate, '2026-12-05T00:00:00Z');
   assert.equal(controlByTitle(reopened, 'Review state').text, 'Approve');
   assert.equal(controlByTitle(reopened, 'Review state').selectedValue, 'Approve');
@@ -173,3 +176,61 @@ function copy(name, bytes) {
 
   writeFileSync(join(output, name), bytes);
 }
+
+test('new control properties follow CT_SdtPr order without sorting existing nodes or dropping extensions',async()=>{
+  const path='word/document.xml';
+  // Materialize the source's missing paragraph IDs once, before the byte-for-byte checks.
+  const sourceDoc=source(mapping);
+  sourceDoc.apply({kind:'word.updateContentControl',contentControlId:controlByTitle(sourceDoc,'Inspection station').contentControlId,value:'Gate'});
+  const parts=unzipSync(sourceDoc.save());
+  sourceDoc.close();
+  const xml=Buffer.from(parts[path]).toString();
+  const start='<w:alias w:val="Inspection station"/><w:tag w:val="inspection-station"/><w:id w:val="76101"/>';
+  assert.ok(xml.includes(start));
+  const make=body=>open(mapping,Buffer.from(zipSync({...parts,[path]:Buffer.from(xml.replace(start,body))})));
+  const control=s=>s.ast().word.contentControls.find(x=>x.id==='76101');
+  const edit=(s,options)=>s.apply({kind:'word.updateContentControlOptions',contentControlId:control(s).contentControlId,...options});
+  const id='<w:id w:val="76101"/>';
+  const run='<w:rPr><w:b/></w:rPr>';
+  const alias='<w:alias w:val="Duty"/>';
+  const tag='<w:tag w:val="unit"/>';
+  for(const first of [run+tag+id,run+alias+id,run+id]){
+    const s=make(first);
+    assert.equal((await s.validateSchema()).issueCount,0);
+    const before=s.serialize();
+    edit(s,{title:'Duty',tag:'unit',contentLocked:true,controlLocked:true});
+    const after=xml.replace(start,run+alias+tag+id+'<w:lock w:val="sdtContentLocked"/>');
+    assert.equal(s.readPart(path).toString(),after);
+    assert.ok(s.undo());assert.deepEqual(s.serialize(),before);assert.ok(s.redo());
+    for(const mode of ['full','incremental']){
+      const cold=open(mapping,compileDocxArchive(s.ast(),s.entries(),mode));
+      assert.equal(control(cold).lock,'both');
+      assert.equal((await cold.validateSchema()).issueCount,0);
+      assert.deepEqual(cold.readPart(storePath),s.readPart(storePath));
+      edit(cold,{controlLocked:false,contentLocked:false});
+      assert.equal(control(cold).lock,undefined);
+      assert.equal((await cold.validateSchema()).issueCount,0);
+      cold.close();
+    }
+    s.close();
+  }
+  const extra='<x:id xmlns:x="urn:local:test" x:val="preserve"/>';
+  const vendor='<w:lock xmlns:x="urn:local:test" w:val="sdtLocked" x:flag="retain"/>';
+  const original=make(run+alias+extra+id+vendor);
+  edit(original,{tag:'unit',controlLocked:false});
+  assert.equal(original.readPart(path).toString(),xml.replace(start,
+    run+alias+tag+extra+id+vendor.replace('sdtLocked','unlocked')));
+  original.close();
+  const legacy=run+alias+'<w:lock w:val="sdtLocked"/>'+id;
+  const untouched=make(legacy);
+  const incoming=untouched.serialize();
+  assert.equal(control(untouched).lock,'control');
+  assert.deepEqual(untouched.save(),incoming);
+  untouched.apply({kind:'word.updateContentControl',contentControlId:control(untouched).contentControlId,value:'Shift B'});
+  assert.ok(untouched.readPart(path).toString().includes(legacy));
+  untouched.close();
+  const duplicate=make(start+'<w:lock w:val="sdtLocked"/><w:lock w:val="sdtLocked"/>');
+  const prior=duplicate.serialize();
+  assert.throws(()=>edit(duplicate,{controlLocked:false}));
+  assert.deepEqual(duplicate.serialize(),prior);duplicate.close();
+});

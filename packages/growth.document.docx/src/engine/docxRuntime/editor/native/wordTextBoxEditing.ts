@@ -166,7 +166,8 @@ export function writeWordTextBoxCommand(context, command) {
 function requireTextBox(context, id) {
     const placement = requireWordDrawing(context, id, 'wsp');
     const shapes = findOoxmlElements(placement, shapeNamespace, 'wsp');
-    if (shapes.length !== 1 || !shapeChild(shapes[0], 'txbx') && !shapeChild(shapes[0], 'linkedTxbx')) {
+    if (shapes.length !== 1 || wordShapeTextNode(shapes[0])
+        || !shapeChild(shapes[0], 'txbx') && !shapeChild(shapes[0], 'linkedTxbx')) {
         throw new Error('Select a single native Word text box');
     }
     return shapes[0];

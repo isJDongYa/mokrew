@@ -1140,3 +1140,146 @@ test('A pathless custom shape retains its anchor but never covers the worksheet 
   assert.ok(!drawings(label)[1].tree.emptyGeometry);
   label.close();
 });
+
+test('Notes, controls and copied radio boxes keep their worksheet-specific shape identities',t=>{
+  const book=blank('grouped.xlsx',{preview:false});
+  t.after(()=>book.close());
+  const note=(sheetId,cell)=>apply(book,'setComment',{sheetId,cell,author:'Station',text:{kind:'plain',text:'Inspect'}});
+  note(sheet,'C10');
+  book.apply({kind:'workbook.addSheet',name:'Survey'});
+  const add=(name,cell,controlType)=>apply(book,'addFormControl',{sheetId:second,name,cell,controlType});
+  add('Day','B4','group'); add('Night','E4','group');
+  for(const [name,cell] of [['AM','B5'],['PM','B6'],['Low','E5'],['High','E6']])add(name,cell,'radio');
+  const members=(b,id)=>drawings(b,id).map(d=>d.control).filter(Boolean);
+  const ids=(b,id)=>members(b,id).map(c=>c.id);
+  const originals=ids(book,second);
+  assert.deepEqual(originals,['2049','2050','2051','2052','2053','2054']);
+  apply(book,'setFormControlLink',{sheetId:second,controlId:originals[2],linkedCell:'H4'});
+  apply(book,'setFormControlValue',{sheetId:second,controlId:originals[2],checked:true});
+  apply(book,'setFormControlValue',{sheetId:second,controlId:originals[5],checked:true});
+  note(second,'K4');
+  const before=book.serialize();
+  book.apply({kind:'workbook.copySheet',sheetId:second,name:'Survey copy',position:0});
+  const twin=book.ast().workbook.sheets[0].id;
+  const copies=ids(book,twin);
+  assert.deepEqual(copies,['3073','3074','3075','3076','3077','3078']);
+  assert.ok(book.undo());
+  // A sheet ID is never reused, even after undo. All other parts, including
+  // every pre-existing drawing and relationship, must be byte-identical.
+  const original=unzipSync(before),rolledBack=unzipSync(book.serialize());
+  const workbook='xl/workbook.xml';
+  assert.match(text(rolledBack,workbook),/sheetIdentity\b[^>]*maximumId="3"/u);
+  assert.equal(text(rolledBack,workbook).replace(/<extLst><ext uri="urn:mokrew:xlsx:sheet-identity:1"><mkSheet:sheetIdentity [^>]*\/><\/ext><\/extLst>/u,''),text(original,workbook));
+  delete original[workbook];delete rolledBack[workbook];
+  assert.deepEqual(rolledBack,original);
+  assert.ok(book.redo());assert.deepEqual(ids(book,twin),copies);
+  book.apply({kind:'workbook.moveSheet',sheetId:second,position:0});
+  book.apply({kind:'workbook.addSheet',name:'New intake',position:1});
+  const inserted=book.ast().workbook.sheets[1].id;
+  apply(book,'addFormCheckbox',{sheetId:inserted,cell:'B5',name:'Inspector'});
+  apply(book,'setFormControlValue',{sheetId:twin,controlId:copies[3],checked:true});
+  round(book,'legacy-clusters',(b,parts)=>{
+    assert.deepEqual(ids(b,inserted),['4097']);
+    const checkRadio=(id,list,selected)=>{
+      const buttons=members(b,id);
+      assert.deepEqual(buttons.map(c=>c.id),list);
+      assert.deepEqual(buttons.slice(2).map(c=>c.groupControlId),[list[0],list[0],list[1],list[1]]);
+      assert.deepEqual(buttons.filter(c=>c.checked).map(c=>c.id),[list[selected+1],list[5]]);
+      assert.equal(cell(b,'H4',id).content.value,selected);
+      assert.equal(model(b,id).comments[0].reference,'K4');
+      const host=text(parts,drawings(b,id)[0].drawingPartPath);
+      for(const key of list){
+        assert.ok(text(parts,model(b,id).partPath).includes('shapeId="'+key+'"'));
+        assert.ok(host.includes('cNvPr id="'+key+'"'));
+        assert.ok(host.includes('spid="_x0000_s'+key+'"'));
+      }
+    };
+    checkRadio(second,originals,1);checkRadio(twin,copies,2);
+    const groups=Object.keys(parts).filter(k=>k.endsWith('.vml')).map(k=>{
+      const xml=text(parts,k),cluster=Number(xml.match(/<o:idmap\b[^>]*data="(\d+)"/u)?.[1]);
+      const shapes=[...xml.matchAll(/<v:shape id="_x0000_s(\d+)"/gu)].map(m=>Number(m[1]));
+      assert.equal(shapes.length,cluster===2||cluster===3?7:1);
+      assert.ok(shapes.every(id=>Math.floor((id-1)/1024)===cluster));
+      return cluster;
+    });
+    assert.deepEqual(groups.sort(),[1,2,3,4]);
+  });
+});
+
+test('A full legacy cluster skips neighboring owners and local drawing IDs without renumbering them',t=>{
+  const seed=blank('limits.xlsx',{preview:false});
+  t.after(()=>seed.close());
+  const keep=check(seed,'Existing','D3');
+  seed.apply({kind:'workbook.addSheet',name:'Other'});
+  apply(seed,'addFormCheckbox',{sheetId:second,cell:'D3',name:'Existing'});
+  apply(seed,'addShape',{name:'Chart key',anchor:{kind:'oneCell',from:{row:1,column:1},width:100,height:60}});
+  const drawing=drawings(seed)[0].drawingPartPath,parts=unzipSync(seed.serialize());
+  const first=legacy(parts),full=Array.from({length:1023},(_,i)=>'<v:rect id="_x0000_s'+(1026+i)+'"/>').join('');
+  mutate(parts,first,'</xml>',full+'</xml>');
+  mutate(parts,drawing,'id="1026" name="Chart key"','id="3073" name="Chart key"');
+  const book=fresh(zip(parts));t.after(()=>book.close());
+  assert.equal(check(book,'Current','G4'),'3074');
+  round(book,'legacy-cluster-limit',(b,saved)=>{
+    assert.equal(keep,'1025');
+    assert.equal(control(b,keep).name,'Existing');
+    assert.equal(control(b,'3074').name,'Current');
+    assert.equal(drawings(b,second)[0].control.id,'2049');
+    assert.ok(text(saved,first).includes(full));
+    assert.match(text(saved,first),/<o:idmap\b[^>]*data="1,3"/u);
+    assert.match(text(saved,drawing),/id="3073" name="Chart key"/u);
+  });
+});
+
+test('A copied foreign caption keeps its spelling, source IDs and unrelated objects; inconsistent hosts refuse atomically',t=>{
+  const seed=blank('foreign.xlsx',{preview:false});t.after(()=>seed.close());
+  const id=check(seed,'Read 1025','D3');
+  assert.equal(id,'1025');
+  const parts=unzipSync(seed.serialize()),vml=legacy(parts),drawing=drawings(seed)[0].drawingPartPath;
+  mutate(parts,vml,'<v:shape id="_x0000_s1025"','<v:shape id="Read 1025" o:spid="_x0000_s1025"');
+  mutate(parts,vml,'</xml>','<v:rect id="Badge 1025" title="_x0000_s1025"/></xml>');
+  const book=fresh(zip(parts));t.after(()=>book.close());
+  const command={kind:'workbook.copySheet',sheetId:sheet,name:'Details'};
+  book.apply(command);
+  const newId=drawings(book,second)[0].control.id;
+  assert.equal(newId,'2049');
+  apply(book,'setFormControlValue',{sheetId:second,controlId:newId,checked:true});
+  round(book,'legacy-caption',(b,archive)=>{
+    assert.equal(control(b,id).checked,false);
+    const target=drawings(b,second)[0].control;
+    assert.deepEqual([target.id,target.name,target.checked],['2049','Read 1025',true]);
+    const copied=Object.keys(archive).find(k=>k.endsWith('.vml')&&k!==vml);
+    assert.match(text(archive,copied),/id="Read 1025" o:spid="_x0000_s2049"/u);
+    assert.match(text(archive,copied),/id="Badge 1025" title="_x0000_s1025"/u);
+    assert.deepEqual(archive[vml],parts[vml]);
+    assert.deepEqual(archive[drawing],parts[drawing]);
+  });
+  mutate(parts,drawing,'spid="_x0000_s1025"','spid="_x0000_s1026"');
+  const conflict=fresh(zip(parts));t.after(()=>conflict.close());
+  const state=conflict.ast(),bytes=conflict.serialize(),before=conflict.historyInfo();
+  assert.throws(()=>conflict.apply(command),/编号不一致/u);
+  assert.equal(conflict.ast(),state);
+  assert.deepEqual(conflict.historyInfo(),before);
+  assert.deepEqual(conflict.serialize(),bytes);
+});
+
+test('Adding a new control leaves existing cross-sheet collisions and foreign idmap attributes intact',t=>{
+  const seed=blank('overlap.xlsx',{preview:false});t.after(()=>seed.close());
+  check(seed,'North');
+  seed.apply({kind:'workbook.addSheet',name:'Other'});
+  apply(seed,'addFormCheckbox',{sheetId:second,cell:'D2',name:'South'});
+  const archive=unzipSync(seed.serialize()),files=Object.keys(archive).filter(k=>k.endsWith('.vml'));
+  const south=files.find(k=>text(archive,k).includes('_x0000_s2049'));
+  const north=files.find(k=>k!==south);
+  const host=drawings(seed,second)[0].drawingPartPath;
+  for(const path of [south,host,model(seed,second).partPath])mutate(archive,path,/2049/gu,'1025');
+  mutate(archive,south,'data="2"','data="1" xmlns:test="urn:shape-data" test:source="retained"');
+  const book=fresh(zip(archive));t.after(()=>book.close());
+  apply(book,'addFormCheckbox',{sheetId:second,cell:'D4',name:'Added'});
+  round(book,'legacy-overlap',(b,parts)=>{
+    assert.deepEqual(drawings(b).map(d=>[d.control.id,d.name]),[['1025','North']]);
+    assert.deepEqual(drawings(b,second).map(d=>[d.control.id,d.name]),[['1025','South'],['2049','Added']]);
+    assert.deepEqual(parts[north],archive[north]);
+    assert.match(text(parts,south),/data="1,2" xmlns:test="urn:shape-data" test:source="retained"/u);
+    assert.match(text(parts,south),/id="_x0000_s1025"/u);
+  });
+});

@@ -1057,27 +1057,40 @@ function unwrapWordControl(context,command) {
     target.write();
 }
 
+// CT_SdtPr starts with rPr, alias, tag, id, lock. Insert just the new
+// property, leaving authored siblings and extension nodes in place.
+function controlPropertyIndex(properties, name) {
+    const order = ['rPr', 'alias', 'tag', 'id', 'lock'];
+    const before = order.slice(0, order.indexOf(name));
+    return properties.children.findLastIndex(node => node.kind === 'element'
+        && before.some(key => isWord(node,key))) + 1;
+}
+
 function updateWordContentControlOptions(entries, pkg, context, command) {
     const target = openWordContentControl(context, command.contentControlId);
     const properties = directWordChild(target.sdt, 'sdtPr');
     if (['contentLocked','controlLocked','title','tag'].some(key=>command[key]!==undefined)) {
-        const set=(name,value)=>{
+        const unique=name=>{
             const nodes=directWordChildrenInEngine(properties,name);
             if(nodes.length>1)throw new Error('Ambiguous content control property: '+name);
-            const index=properties.children.indexOf(directWordChild(properties,'id'));
-            const item=nodes[0]??ensureWordChild(context,properties,name,Math.max(0,index));
+            return nodes[0];
+        };
+        const set=(name,value,existing)=>{
+            const item=existing??ensureWordChild(context,properties,name,controlPropertyIndex(properties,name));
             setOoxmlAttribute(item,wordName(context,'val'),value);
         };
-        if(command.title!==undefined)set('alias',command.title);
-        if(command.tag!==undefined)set('tag',command.tag);
+        if(command.title!==undefined)set('alias',command.title,unique('alias'));
+        if(command.tag!==undefined)set('tag',command.tag,unique('tag'));
         if(command.contentLocked!==undefined || command.controlLocked!==undefined){
-            const lock=directWordChild(properties,'lock');
-            const current=getOoxmlAttribute(lock,undefined,'val');
+            const lock=unique('lock');
+            const current=getOoxmlAttribute(lock,context.wordNamespace,'val');
             const fixed=command.controlLocked??['sdtLocked','sdtContentLocked'].includes(current);
             const sealed=command.contentLocked??['contentLocked','sdtContentLocked'].includes(current);
-            if (!fixed && !sealed && (!lock||lock.attributes.length===1)) {
-                if (lock) removeNode(properties,lock);
-            } else set('lock',sealed ? fixed?'sdtContentLocked':'contentLocked' : fixed?'sdtLocked':'unlocked');
+            const unlock=!fixed && !sealed;
+            const removable=lock && !lock.children.length && lock.attributes.every(({name}) =>
+                name.namespaceUri===context.wordNamespace && name.localName==='val');
+            if (unlock && removable) removeNode(properties,lock);
+            else if (!unlock || lock) set('lock',sealed ? fixed?'sdtContentLocked':'contentLocked' : fixed?'sdtLocked':'unlocked',lock);
         }
         target.write();
         return;
@@ -1814,9 +1827,7 @@ function renumberClonedContentControls(root, clone) {
         let id = directWordChild(properties, 'id');
         if (!id) {
             id = create('id');
-            const index = properties.children.findIndex(child => child.kind === 'element'
-                && !['rPr', 'alias', 'tag'].some(name => isWord(child, name)));
-            properties.children.splice(index < 0 ? properties.children.length : index, 0, id);
+            properties.children.splice(controlPropertyIndex(properties,'id'), 0, id);
         }
         if (next > 0x7fffffff) next = 1;
         while (used.has(next)) next++;

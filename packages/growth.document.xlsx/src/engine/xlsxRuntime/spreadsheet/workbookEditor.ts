@@ -11,6 +11,7 @@ import { ooxmlContentTypeForPart, } from '@mokrew/document/opc/ooxml/packageMode
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, cloneOoxmlNode, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, visitOoxmlElements, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { assignCopiedLegacyIds } from './legacyDrawingIds.js';
 import { rebaseXlsxFormControls } from './worksheetFormControls.js';
 import { rewriteFormulaTextNodes, rewriteXlsxSheetReferences, rewriteXlsxFormulaSheetReference } from './formulaReferences.js';
 import { inspectXlsxPackage } from './package.js';
@@ -73,6 +74,7 @@ export function applyXlsxWorksheetTransferParts(entries, source, preferred, posi
         if (upsert.length) updateOoxmlRelationships(entries,target,{upsert}, xlsxPartDrafts(entries));
     }
     updateOoxmlContentTypes(entries,{overrides}, xlsxPartDrafts(entries));
+    assignCopiedLegacyIds(entries,sheet.partPath,cloned);
     const tableNames=assignCopyTableIdentities(entries,cloned,source.namespace);
     rewriteXlsxSheetReferences(entries,source.name,name,cloned);
     for (const local of source.localNames) {
@@ -139,6 +141,7 @@ function copySheet(entries, context, edit) {
     const relationshipId = allocateRelationshipId(context, sheetId);
     const partPath = allocateSiblingCopyPath(entries, source.partPath, sheetId);
     const clonedParts = cloneXlsxPartGraph(entries, context.packageModel, source.partPath, partPath, sheetId);
+    assignCopiedLegacyIds(entries,partPath,clonedParts);
     const tableNames = assignCopyTableIdentities(entries, clonedParts, context.inspection.profile.spreadsheetml);
     const sourceRelationship = context.packageModel.relationshipSets
         .find(({ sourcePart }) => sourcePart === context.partPath)?.relationships

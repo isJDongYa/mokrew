@@ -3,6 +3,8 @@ import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, findOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { nextListMarker, parseEastAsianLayout, parseRunProperties } from './word.part04.js';
 import { parseParagraphProperties } from './word.part03.js';
+import { isDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
+import { hasDrawingShapePreset } from '@mokrew/document/drawing/shape-geometry-core';
 import { wordArtPresets } from '@mokrew/docx-shared/word-art';
 import { paint } from './wordDiagramDrawing.js';
 
@@ -95,8 +97,16 @@ export function wordArtTextNode(shape) {
 
 // Leave linked stories, rich paragraphs and text-box shapes with the story editor.
 export function wordShapeTextNode(shape) {
-    if (shape?.name.namespaceUri !== wsh || !['0','false'].includes(prop(wsp(shape,'cNvSpPr'),'txBox'))
-        || wsp(shape,'linkedTxbx') || prop(wsp(shape,'txbx'),'id') !== undefined) return;
+    if (shape?.name.namespaceUri !== wsh || wsp(shape,'linkedTxbx') || prop(wsp(shape,'txbx'),'id') !== undefined) return;
+    const [properties, duplicate] = childOoxmlElements(shape, wsh, 'cNvSpPr');
+    if (!properties || duplicate) return;
+    // CT_NonVisualDrawingShapeProps defaults txBox to false. Only infer a
+    // label from a known preset when the document omits the flag.
+    const box = prop(properties,'txBox');
+    if (box === undefined) {
+        const preset = prop(pick(wsp(shape,'spPr'),drawing,'prstGeom'),'prst');
+        if (!hasDrawingShapePreset(preset) || isDrawingLinePreset(preset)) return;
+    } else if (!['0','false'].includes(box)) return;
     const body = wsp(shape,'bodyPr');
     if (prop(body,'anchor') !== 'ctr' || (prop(body,'vert') ?? 'horz') !== 'horz' || pick(body,drawing,'prstTxWarp')) return;
     const paragraph = pick(pick(wsp(shape,'txbx'),word,'txbxContent'),word,'p');

@@ -10,6 +10,7 @@ import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationshi
 import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement,
     ooxmlName, parseOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { EXCEL_VML_NAMESPACE as excel, OFFICE_VML_NAMESPACE as office, VML_NAMESPACE as vml, getXlsxVmlShapeId } from './comments.js';
+import { legacyIds, isGeneratedIdMap, scopedPrefix } from './legacyDrawingIds.js';
 import { selectedXlsxVmlShapes } from './legacyDrawingValidation.js';
 import { controlSources, controlRemovalOwner, controlSettings, listWindow, editableFormTypes as formTypes, propertyMime as controlsContentType, propertyNamespace as controlsNamespace } from './controlProperties.js';
 import { projectRadioGroups } from '../ast/radioGroups.js';
@@ -88,14 +89,6 @@ function contextOf(entries, id) {
     const sheetPart=sheet.partPath, document=read(entries,sheetPart), root=rootOf(document);
     const model=readXlsxPackageGraph(entries);
     return {pack,workbook,sheet,ns,r,owner,sheetPart,document,root,rels:outgoing(model,sheetPart)};
-}
-function scopedPrefix(root, namespace, wanted) {
-    const existing=root.attributes.find(item=>item.name.prefix==='xmlns' && item.value===namespace);
-    if(existing) return existing.name.localName;
-    let prefix=wanted;
-    while(root.attributes.some(item=>item.name.namespaceUri===OOXML_NAMESPACE.xmlns && item.name.localName===prefix)) prefix+='x';
-    setOoxmlAttribute(root,ooxmlName('xmlns',prefix,OOXML_NAMESPACE.xmlns),namespace);
-    return prefix;
 }
 function worksheetElement(ctx, local) {
     const current=firstOoxmlElement(ctx.root,ctx.ns,local);
@@ -257,7 +250,7 @@ function formShapeType(root,vp) {
 // Retain unknown attributes, comments, extension nodes and foreign types.
 function containsVmlData(root) {
     if (root.attributes.some(a=>a.name.namespaceUri!==OOXML_NAMESPACE.xmlns)) return true;
-    const items=root.children.filter(node=>node.kind!=='text'||node.value.trim());
+    const items=root.children.filter(node=>(node.kind!=='text'||node.value.trim())&&!isGeneratedIdMap(node));
     return items.length>0 && (items.length!==1 || !isDeepStrictEqual(items[0],hostType('v','o')));
 }
 
@@ -286,10 +279,8 @@ export function insertXlsxCheckbox(entries,edit, addDrawing) {
     const existingControls=controlSources(ctx.root);
     if(existingControls.group&&existingControls.wrapped)throw Error('此表的控件使用兼容分支，未追加新控件。');
     const controls=worksheetElement(ctx,'controls');
-    const existing=childOoxmlElements(controls,ctx.ns,'control').map(record=>Number(attr(record,'shapeId')));
-    const shapes=findOoxmlElements(legacy.root,vml,'shape').map(item=>Number(getXlsxVmlShapeId(item)?.replace(/^_x0000_s/u,'')));
-    const ids=[...existing,...shapes].filter(Number.isSafeInteger);
-    const shapeId=addDrawing(entries,ctx,edit,anchor,Math.max(1025,...ids.map(id=>id+1)));
+    const id=legacyIds(entries,ctx.sheetPart,legacy.part,legacy.root)();
+    const shapeId=addDrawing(entries,ctx,edit,anchor,id);
     const legacyId='_x0000_s'+shapeId;
     const vp=scopedPrefix(legacy.root,vml,'v'), xp=scopedPrefix(legacy.root,excel,'x');
     const coords=p=>[p.column-1,p.columnOffset??0,p.row-1,p.rowOffset??0];

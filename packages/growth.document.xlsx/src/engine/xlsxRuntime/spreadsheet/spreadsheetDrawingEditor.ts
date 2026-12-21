@@ -139,9 +139,9 @@ export function applyXlsxAddAttachmentEdit(entries, edit) {
 }
 
 export function applyXlsxAddCheckboxEdit(entries, edit) {
-    insertXlsxCheckbox(entries,edit,(archive,context,command,anchor,preferred)=>{
+    insertXlsxCheckbox(entries,edit,(archive,context,command,anchor,shapeId)=>{
         const drawing=ensureDrawing(archive,{inspection:context.pack,sheet:context.sheet});
-        const id=String(Math.max(preferred,Number(nextDrawingId(drawing.root))));
+        const id=String(shapeId);
         const xdr=drawing.root.name.namespaceUri;
         const a=OOXML_NAMESPACE.drawingml;
         const ap=ensureNamespace(drawing.root,'a',a);
