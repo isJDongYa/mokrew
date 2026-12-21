@@ -65,7 +65,7 @@ export function visibleVmlControls(entries:ReadonlyMap<string,Uint8Array>,part:s
 
 type Marker={column:number;row:number;columnOffset:number;rowOffset:number};
 type SourceMarker={column:number;row:number;columnOffsetEmu:number;rowOffsetEmu:number};
-type Form={id:string;kind:string;objectType?:string;anchor?:{from:Marker;to:Marker;moveWithCells:boolean;sizeWithCells:boolean}};
+type Form={id:string;name?:string;kind:string;readOnly?:boolean;objectType?:string;anchor?:{from:Marker;to:Marker;moveWithCells:boolean;sizeWithCells:boolean}};
 type Source={from?:SourceMarker;to?:SourceMarker;editAs:string};
 type Grid=ReturnType<typeof sheetAxes>;
 type Axis=Grid['rows'];
@@ -82,32 +82,67 @@ function sameEdge(axis:Axis,a:number,x:number,b:number,y:number):boolean {
   return a+1===b && y===0 && x>0 && axis.size(b+1)>0 && x===emu(axis.size(a+1));
 }
 
-// A fixed-size object's host can retain a pre-resize offset beyond the end
-// of a cell. The matching VML anchor must independently record both host
-// markers in points, and its absolute box must end exactly on the drawing edge.
-function fixedEdge(host:VisibleHost,a:NonNullable<Form['anchor']>,grid:Grid,vertical:boolean) {
+// The legacy drawing records cell offsets in points and an absolute box.
+// A whole-twip form can have a fractional point in its sheet marker.
+function hostPoints(host:VisibleHost,a:NonNullable<Form['anchor']>,twips:boolean) {
   const anchors=children(host.client,host.client.name.namespaceUri,'Anchor');
-  if(anchors.length!==1 || children(anchors[0]).length)return false;
+  if(anchors.length!==1 || children(anchors[0]).length)return;
   const raw=anchors[0]!.children.map(n=>n.value??'').join('').split(',').map(t=>t.trim());
-  const expected=[a.from,a.to].flatMap(p=>[p.column,p.columnOffset/12700,p.row,p.rowOffset/12700]);
-  if(raw.length!==8 || !raw.every((v,i)=>/^\d+$/u.test(v)&&Number(v)===expected[i]))return false;
+  const point=(n:number)=>twips?Math.floor(n/12700):n/12700;
+  const expected=[a.from,a.to].flatMap(p=>[p.column,point(p.columnOffset),p.row,point(p.rowOffset)]);
+  if(raw.length!==8 || !raw.every((v,i)=>/^\d+$/u.test(v)&&Number(v)===expected[i]))return;
   const style=new Map<string,string>();
   for(const property of (attr(host.shape,'style')??'').split(';')) {
     if(!property.trim())continue;
     const [name,value,extra]=property.trim().toLowerCase().split(':');
-    if(!name||!value||extra!==undefined||style.has(name.trim()))return false;
+    if(!name||!value||extra!==undefined||style.has(name.trim()))return;
     style.set(name.trim(),value.trim());
   }
-  if(style.get('position')!=='absolute' || ['top','left','rotation','transform','margin'].some(n=>style.has(n)))return false;
+  if(style.get('position')!=='absolute' || ['rotation','transform','margin'].some(n=>style.has(n)))return;
+  for(const key of ['top','left'])if(style.has(key)&&(!twips||style.get(key)!=='0pt'))return;
   const points=(key:string)=>{
     const m=/^(\d+(?:\.\d+)?)pt$/u.exec(style.get(key)??'');
-    return m?Math.round(Number(m[1])*12700):NaN;
+    const pt=m?Number(m[1]):NaN,units=Math.round(pt*12700);
+    if(twips&&(!Number.isSafeInteger(units)||units%635!==0||units/12700!==pt))return NaN;
+    return units;
   };
+  return points;
+}
+
+// A fixed-size object's host can retain a pre-resize offset beyond the end
+// of a cell. The matching VML anchor must independently record both host
+// markers in points, and its absolute box must end exactly on the drawing edge.
+function fixedEdge(host:VisibleHost,a:NonNullable<Form['anchor']>,grid:Grid,vertical:boolean) {
+  const points=hostPoints(host,a,false);
+  if(!points)return false;
   const start=points(vertical?'margin-top':'margin-left'),extent=points(vertical?'height':'width');
   const axis=vertical?grid.rows:grid.columns;
   const origin=vertical?a.from.row:a.from.column,edge=vertical?a.to.row:a.to.column;
   return extent>0 && start===emu(axis.offset(origin+1))+(vertical?a.from.rowOffset:a.from.columnOffset)
     && start+extent===emu(axis.offset(edge+2));
+}
+
+// Some form layouts store whole twips while the drawing retains EMUs.
+// Require an independent match at both ends, not a tolerance in EMUs.
+// One changed marker alone cannot establish this conversion.
+function twipHost(host:VisibleHost,shape:Element,a:NonNullable<Form['anchor']>,source:Source) {
+  if(!a.moveWithCells||!a.sizeWithCells||source.editAs!=='twoCell')return false;
+  const twip=(value:number)=>Math.floor(value/635)*635;
+  const match=(p:Marker,q:SourceMarker|undefined)=>q&&!same(p,q)&&p.column===q.column&&p.row===q.row&&
+    p.columnOffset===twip(q.columnOffsetEmu)&&p.rowOffset===twip(q.rowOffsetEmu);
+  if(!match(a.from,source.from)||!match(a.to,source.to))return false;
+  const points=hostPoints(host,a,true);
+  if(!points)return false;
+  const body=children(shape,shape.name.namespaceUri,'spPr');
+  const transforms=children(body[0],ns.drawingml,'xfrm');
+  const xfrm=transforms[0];
+  if(body.length!==1||transforms.length!==1||!xfrm||['rot','flipH','flipV'].some(k=>attr(xfrm,k)!==undefined))return false;
+  const [off,extent]=children(xfrm);
+  if(children(xfrm).length!==2||off?.name.namespaceUri!==ns.drawingml||off.name.localName!=='off'||
+    extent?.name.namespaceUri!==ns.drawingml||extent.name.localName!=='ext')return false;
+  const x=points('margin-left'),y=points('margin-top'),width=points('width'),height=points('height');
+  return x>=0&&y>=0&&width>0&&height>0&&attr(off,'x')===String(x)&&attr(off,'y')===String(y)&&
+    attr(extent,'cx')===String(width)&&attr(extent,'cy')===String(height);
 }
 
 function matchingAnchors(host:VisibleHost,a:NonNullable<Form['anchor']>,source:Source,geometry?:()=>Grid|undefined) {
@@ -141,7 +176,9 @@ export function visibleControlChoice(owner:Element,props:Element,shape:Element,f
   const extensions=children(first(props,ns.drawingml,'extLst'),ns.drawingml,'ext');
   if(!extensions.some(e=>attr(e,'uri')?.toUpperCase()==='{63B3BB69-23CF-44E3-9099-C40C66FF867C}'&&
     attr(first(e,ns.drawing2010,'compatExt'),'spid')===id))return false;
-  return matchingAnchors(host,form.anchor,source,geometry);
+  if(matchingAnchors(host,form.anchor,source,geometry))return true;
+  return !form.readOnly&&!!form.name&&form.name===attr(props,'name')&&form.name===attr(host.shape,'id')&&
+    twipHost(host,shape,form.anchor,source);
 }
 
 // MCE projects clones. Match edits back to the selected source node, leaving

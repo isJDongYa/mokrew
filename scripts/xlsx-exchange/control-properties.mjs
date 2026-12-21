@@ -461,3 +461,73 @@ test('Moving a form edits only its selected drawing and worksheet branches',t=>{
     assert.deepEqual(drawing(locked).anchor,original);
   }
 });
+
+test('A passive form with EMU drawing markers and twip sheet offsets needs matching visible hosts',t=>{
+  const drawing='xl/drawings/drawing1.xml';
+  const parts=make('list');
+  const vml=Object.keys(parts).find(name=>name.endsWith('.vml'));
+  const offsets=(xml,values)=>xml.replace(/(<xdr:(?:col|row)Off>)0</gu,(_,open)=>open+values.shift()+'<');
+  // B5:D9 on the 84pt x 27pt fixture grid. The two edges are offset
+  // 1.25/2.25 and 3.75/4.25 points. Keep sub-twip drawing remainders.
+  const markers=[15875,28575,47625,53975];
+  mutate(parts,page,/<x:anchor moveWithCells="1">.*?<\/x:anchor>/su,
+    xml=>offsets(xml,[...markers]).replace('moveWithCells="1"','moveWithCells="1" sizeWithCells="1"'));
+  const frame='<a:xfrm><a:off x="1082675" y="1095375"/><a:ext cx="2165350" cy="1397000"/></a:xfrm>';
+  const choice='<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="a14">';
+  mutate(parts,drawing,/<xdr:twoCellAnchor>.*?<\/xdr:twoCellAnchor>/su,xml=>choice+
+    offsets(xml,[15876,29199,47631,54609]).replace('<xdr:cNvPr ','<xdr:cNvPr hidden="1" ')
+      .replace('<xdr:spPr>','<xdr:spPr>'+frame)+'</mc:Choice><mc:Fallback/></mc:AlternateContent>');
+  mutate(parts,vml,'id="_x0000_s1026" type="#_x0000_t201"','id="Source" o:spid="_x0000_s1026" type="#_x0000_t201"');
+  mutate(parts,vml,'1, 0, 4, 0, 3, 0, 8, 0','1, 1, 4, 2, 3, 3, 8, 4');
+  mutate(parts,vml,'position:absolute;width:100pt;height:15pt',
+    'position:absolute;left:0pt;top:0pt;margin-left:85.25pt;margin-top:86.25pt;width:170.5pt;height:110pt');
+  const shape=b=>model(b).drawings.find(d=>d.control);
+  const b=good(t,parts),initial=shape(b);
+  assert.equal(initial.hidden,false);
+  apply(b,'setFormControlValue',{controlId:control(b).id,value:2});
+  assert.ok(b.undo());assert.equal(control(b).value,1);assert.ok(b.redo());
+  round(b,doc=>{
+    const d=shape(doc);
+    assert.equal(d.hidden,false);assert.equal(d.tree.hidden,true);assert.equal(d.control.value,2);
+    assert.deepEqual(d.control.anchor,initial.control.anchor);
+    assert.deepEqual(d.anchorSource,initial.anchorSource);
+  },[[drawing,parts[drawing]]]);
+  const reject=(path,from,to)=>{
+    const variant={...parts};mutate(variant,path,from,to);
+    const hidden=shape(good(t,variant));
+    assert.equal(hidden.tree.hidden,true);assert.equal(hidden.hidden,true,String(from));
+  };
+  reject(page,'>15875<','>15876<');
+  reject(page,'sizeWithCells="1"','sizeWithCells="0"');
+  reject(page,'moveWithCells="1"','moveWithCells="0"');
+  reject(drawing,'<xdr:twoCellAnchor>','<xdr:twoCellAnchor editAs="oneCell">');
+  reject(page,'>53975<','>53974<');
+  reject(drawing,'>54609<','>54610<');
+  reject(drawing,'>47631<','>47624<');
+  // All four offsets identical except a single extra drawing EMU.
+  reject(drawing,/>(29199|47631|54609)</gu,(_,v)=>'>'+({29199:28575,47631:47625,54609:53975})[v]+'<');
+  reject(drawing,'<xdr:col>1<','<xdr:col>2<');
+  reject(drawing,frame,'');
+  reject(drawing,frame,frame+frame);
+  reject(drawing,'cy="1397000"','cy="1397001"');
+  reject(drawing,'<a:xfrm>','<a:xfrm flipV="1">');
+  reject(vml,'1, 1, 4, 2, 3, 3, 8, 4','1, 1, 4, 2, 3, 3, 8, 5');
+  reject(vml,'margin-top:86.25pt','margin-top:86.2pt');
+  reject(vml,'left:0pt','left:1pt');
+  reject(vml,'width:170.5pt','width:170.5pt;display:none');
+  reject(vml,'o:spid="_x0000_s1026"','o:spid="_x0000_s1027"');
+  reject(vml,'id="Source"','id="Unrelated"');
+  const duplicate={...parts};
+  mutate(duplicate,vml,'<v:shape id="Source"','<v:shape id="Other" o:spid="_x0000_s1026"/><v:shape id="Source"');
+  const bytes=zipSync(duplicate),invalid=workbook(t,bytes);
+  assert.equal(model(invalid).opaqueSource,true);
+  assert.ok(invalid.ast().parseDiagnostics.some(d=>d.partPath===page&&/Duplicate XLSX VML shape id/u.test(d.message)));
+  assert.equal(sha(invalid.serialize()),sha(bytes));
+  reject(vml,'top:0pt','top:0pt;visibility:hidden');
+  reject(drawing,'name="Source"','name="Other"');
+  reject(vml,'ObjectType="List"','ObjectType="Drop"');
+  reject(vml,'<x:ClientData ObjectType="List">','<x:ClientData ObjectType="List"><x:FmlaMacro>blocked</x:FmlaMacro>');
+  reject(drawing,'<xdr:sp>','<xdr:sp macro="blocked">');
+  reject(page,'<x:controlPr ','<x:controlPr macro="blocked" ');
+  reject(property,'objectType="List"','objectType="List" fmlaMacro="blocked"');
+});
