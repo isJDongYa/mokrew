@@ -315,6 +315,13 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
       if (seriesIndex !== undefined && !appearance.series.some(s => s.index === seriesIndex)) {
         throw new Error('PPTX chart series was not found');
       }
+      // A reader may treat a new dLbls as a complete set of flags. Carry
+      // through the effective plot defaults unless this series overrides them.
+      const defaults = Object.freeze({
+        showLegend: appearance.labels?.showLegend ?? false,
+        showPercent: appearance.labels?.showPercent ?? false,
+        showBubble: appearance.labels?.showBubble ?? false,
+      });
       const fields = Object.keys(labels) as (keyof typeof labels)[];
       const changed = (current: typeof appearance.labels, inherited = false) => {
         // A plot edit must reach conflicting series defaults. Keep inherited
@@ -322,10 +329,10 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
         const { hidden, ...settings } = current ?? {};
         if (hidden === undefined && !fields.some(key =>
           (!inherited || settings[key] !== undefined) && settings[key] !== labels[key])) return current;
-        return Object.freeze({ ...settings, ...labels });
+        return Object.freeze({ ...defaults, ...settings, ...labels });
       };
-      const defaults = seriesIndex === undefined ? changed(appearance.labels) : appearance.labels;
-      const plot = defaults !== appearance.labels;
+      const plotLabels = seriesIndex === undefined ? changed(appearance.labels) : appearance.labels;
+      const plot = plotLabels !== appearance.labels;
       const indices: number[] = [];
       const series = appearance.series.map(item => {
         if (seriesIndex !== undefined && item.index !== seriesIndex) return item;
@@ -338,8 +345,8 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
         return Object.freeze({ ...item, labels: settings });
       });
       if (!plot && !indices.length) return undefined;
-      return finish({ ...target, kind: 'chartLabels', plot, labels, series: Object.freeze(indices) },
-        { ...appearance, ...(plot && { labels: defaults }), series: Object.freeze(series) });
+      return finish({ ...target, kind: 'chartLabels', plot, labels, defaults, series: Object.freeze(indices) },
+        { ...appearance, ...(plot && { labels: plotLabels }), series: Object.freeze(series) });
     }
     case 'presentation.setChartPointLabel': {
       const current = appearance.series.filter(item => item.index === command.seriesIndex);

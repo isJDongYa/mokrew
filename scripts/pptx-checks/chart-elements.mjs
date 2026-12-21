@@ -213,6 +213,11 @@ test('PPTX chart labels update existing series defaults and retain point excepti
     assert.deepEqual(after.series[0].points, before.series[0].points);
     assert.deepEqual(labels(), [[0,0],[0,2],[1,0],[1,1],[1,2]]);
     assert.ok(after.series.every(item => item.labels.position === 't' && item.labels.separator === ' & '));
+    for (const defaults of [after.labels, ...after.series.map(item => item.labels)]) {
+      assert.equal(defaults.showLegend, false);
+      assert.equal(defaults.showPercent, false);
+      assert.equal(defaults.showBubble, false);
+    }
     assert.equal(set('t').changed, false);
     assert.ok(doc.undo());
     assert.deepEqual(labels(), [[1,0],[1,1],[1,2]]);
@@ -227,6 +232,31 @@ test('PPTX chart labels update existing series defaults and retain point excepti
     assert.equal(labels().length, 6);
     assert.equal(chart(doc).chartAppearance.series[0].points[0].text, 'Harbor');
     await check();
+  } finally { doc.close() }
+});
+
+test('PPTX data label defaults inherit the plot flags and retain authored series flags', async () => {
+  const parts = unzipSync(bytes), part = 'ppt/slides/charts/chart2.xml';
+  const flags = value => '<c:dLbls><c:showLegendKey val="' + value + '"/><c:showVal val="0"/></c:dLbls>';
+  const xml = Buffer.from(parts[part]).toString().replace('<c:cat>', flags(0) + '<c:cat>')
+    .replace('<c:axId', flags(1) + '<c:axId');
+  parts[part] = Buffer.from(xml);
+  const source = zipSync(parts), doc = open(source);
+  try {
+    await validate(doc, part);
+    const set = {kind:'presentation.setChartDataLabels', ...target(doc), position:'l',
+      showValue:true, showSeries:false, showCategory:false, separator:', '};
+    doc.apply(set);
+    assert.equal(chart(doc).chartAppearance.series[1].labels, undefined);
+    doc.apply({...set,seriesIndex:1,position:'r'});
+    const after = chart(doc).chartAppearance;
+    assert.equal(after.labels.showLegend, true);
+    assert.deepEqual(after.series.map(item => item.labels.showLegend), [false,true]);
+    const cold = open(serialize(doc, part, source));
+    try {
+      assert.deepEqual(chart(cold).chartAppearance, after);
+      await validate(cold, part);
+    } finally { cold.close() }
   } finally { doc.close() }
 });
 

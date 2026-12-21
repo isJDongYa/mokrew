@@ -155,7 +155,8 @@ export type PptxChartAppearanceEdit = Target & (
   Readonly<{ kind: 'chartSeriesFilter'; hiddenSeries: readonly number[] }> |
   Readonly<{ kind: 'chartAxisTitle'; axis: PptxChartAxisRole; axisId: string; text: string | null }> |
   Readonly<{ kind: 'chartLegend'; position: LegendPosition | null }> |
-  Readonly<{ kind: 'chartLabels'; plot: boolean; series: readonly number[]; labels: LabelSettings }> |
+  Readonly<{ kind: 'chartLabels'; plot: boolean; series: readonly number[]; labels: LabelSettings;
+    defaults: Required<Pick<ChartLabels, 'showLegend' | 'showPercent' | 'showBubble'>> }> |
   Readonly<{ kind: 'chartPointNumberFormat'; seriesIndex: number; pointIndex: number; format: string }> |
   Readonly<{ kind: 'chartPointLabel'; disableRange?:boolean; overrideDefault?:boolean; seriesIndex: number; pointIndex: number; text: string; position: 'outEnd' | 't' }> |
   Readonly<{ kind: 'chartSeriesMarker'; seriesIndex: number; pointIndex?: number; marker: PptxChartMarker }> |
