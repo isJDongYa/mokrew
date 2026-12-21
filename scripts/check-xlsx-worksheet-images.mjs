@@ -164,6 +164,37 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       } finally {book.close()}
     }
   });
+  const imageLinks=['rdRichValue','rdRichValueStructure','richValueRel'];
+  test('cell pictures link the same rich parts from the workbook without changing current identifiers or resources', () => {
+    const parts=unzipSync(original), rel='xl/_rels/workbook.xml.rels';
+    const existing='<Relationship Id="rSite" Type="http://schemas.microsoft.com/office/2017/06/relationships/rdRichValueStructure" Target="richData/station-structures.xml"/>';
+    parts[rel]=Buffer.from(xmlOf(parts,rel).replace('Id="rMeta"','Id="rRichValues"').replace('</Relationships>',existing+'</Relationships>'));
+    const book=open(file,zipSync(parts)), command={kind:'sheet.insertCellImage',sheetId,cell:'B3',...media(0)};
+    try {
+      const full=unzipSync(book.compile({mode:'full'}).bytes);
+      assert.deepEqual(book.ast().metadataCatalog.richValues.workbookOwned,['rdRichValueStructure']);
+      assert.ok(book.apply(command).changedParts.includes(rel));
+      assert.deepEqual(book.ast().metadataCatalog.richValues.workbookOwned,imageLinks);
+      assert.ok(book.undo());
+      assert.deepEqual(book.ast().metadataCatalog.richValues.workbookOwned,['rdRichValueStructure']);
+      assert.ok(book.redo());
+      for (const mode of ['incremental','full']) {
+        const {bytes}=book.compile({mode}), out=unzipSync(bytes);
+        for (const part of ['xl/_rels/metadata.xml.rels','xl/richData/_rels/station-values.xml.rels'])
+          assert.deepEqual(out[part],mode==='full'?full[part]:parts[part],part);
+        assert.ok(xmlOf(out,rel).includes(existing));
+        assert.match(xmlOf(out,rel),/<Relationship\b(?=[^>]* Id="rRichValues")(?=[^>]* Target="metadata\.xml")/u);
+        const again=open(file,bytes);
+        try {
+          assert.deepEqual(again.ast().metadataCatalog.richValues.workbookOwned,imageLinks);
+          assert.equal(inspect(again).cells.B3.cellImage.partPath,'xl/media/image1.png');
+          assert.ok(!again.apply({...command,...media(2)}).changedParts.includes(rel));
+          assert.deepEqual(unzipSync(again.serialize())[rel],out[rel]);
+          assert.deepEqual(inspect(again).cells.B2.cellImage,snapshot.cells.B2.cellImage);
+        } finally {again.close()}
+      }
+    } finally {book.close()}
+  });
   test('a workbook with no rich-value parts bootstraps native local pictures', () => {
     const clean = unzipSync(original);
     for (const name of Object.keys(clean).filter(name => name.startsWith('xl/richData/') || /^xl\/(?:_rels\/)?metadata\.xml(?:\.rels)?$/u.test(name))) delete clean[name];
@@ -173,9 +204,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     replace('xl/worksheets/sheet1.xml',/<(?:\w+:)?c\b[^>]*r="B2"[^>]*>.*?<\/(?:\w+:)?c>/su);
     const fresh = open(file,zipSync(clean));
     fresh.apply({kind:'sheet.insertCellImage',sheetId,cell:'B3',...media(0)});
-    const freshReopen = inspect(open(file,fresh.save()));
-    assert.equal(freshReopen.cells.B3.cellImage.partPath,'xl/media/image1.png');
-    assert.equal(freshReopen.cells.B3.formula,undefined);
+    const again = open(file,fresh.save());
+    try {
+      assert.deepEqual(again.ast().metadataCatalog.richValues.workbookOwned,imageLinks);
+      const freshReopen = inspect(again);
+      assert.equal(freshReopen.cells.B3.cellImage.partPath,'xl/media/image1.png');
+      assert.equal(freshReopen.cells.B3.formula,undefined);
+    } finally {again.close(); fresh.close()}
   });
   mkdirSync(output,{recursive:true});
   writeFileSync(join(output,worksheetImageFixture),saved);

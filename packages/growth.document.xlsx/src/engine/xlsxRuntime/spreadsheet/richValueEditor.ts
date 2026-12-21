@@ -22,6 +22,22 @@ import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { selectedSheetData, ensureXlsxCell, ensureXlsxRow, updateXlsxWorksheetDimension, } from './worksheetGridXml.js';
 import { clearDisplayImage, writeDisplayImage } from './displayImageEditor.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
+function ensureRichPartLinks(entries, source, {data, structure, relations}) {
+    const existing = readXlsxPackageGraph(entries).relationshipSets.find(item => item.sourcePart === source)?.relationships ?? [];
+    const ids = existing.map(item => item.id);
+    const upsert = [];
+    for (const [part, type, base] of [
+        [data, XLSX_RICH_VALUE_RELATIONSHIP, 'rRichValues'],
+        [structure, XLSX_RICH_VALUE_STRUCTURE_RELATIONSHIP, 'rRichValueStructures'],
+        [relations, RICH_RELATIONS_TYPE, 'rRichValueRel'],
+    ]) {
+        if (!part || existing.some(item => item.type === type)) continue;
+        const id = allocateXlsxRelationshipId(ids, base);
+        ids.push(id);
+        upsert.push({id, type, target:path.posix.relative(path.posix.dirname(source),part), targetMode:'Internal'});
+    }
+    if (upsert.length) updateOoxmlRelationships(entries, source, {upsert}, xlsxPartDrafts(entries));
+}
 export function applyXlsxInsertCellImageEdit(entries, edit) {
     const inspection = inspectXlsxPackage(entries);
     const cell = edit.cell;
@@ -63,12 +79,10 @@ export function applyXlsxInsertCellImageEdit(entries, edit) {
         document = parseOoxmlXml(xml, part);
         writeXlsxPartTree(entries, part, document);
         updateOoxmlContentTypes(entries, { overrides:{ [part]:RICH_RELATIONS_CONTENT } }, xlsxPartDrafts(entries));
-        const relations = readXlsxPackageGraph(entries).relationshipSets.find(item => item.sourcePart === data)?.relationships ?? [];
-        updateOoxmlRelationships(entries, data, { upsert:[{
-            id:allocateXlsxRelationshipId(relations.map(item => item.id), 'rRichValueRel'),
-            type:RICH_RELATIONS_TYPE, target:path.posix.relative(path.posix.dirname(data),part), targetMode:'Internal',
-        }] }, xlsxPartDrafts(entries));
+        ensureRichPartLinks(entries, data, {relations:part});
     }
+    // Some readers discover local pictures directly from the workbook. Both paths must name the same parts.
+    ensureRichPartLinks(entries, inspection.parts.workbook, {data, structure:metadata.richValues.parts.structure, relations:part});
     const root = rootElement(document, RICH_RELATIONS_NAMESPACE, 'richValueRels', part);
     const media = storeWorksheetImage(entries, inspection.parts.workbook, edit);
     const id = linkWorksheetImage(entries, part, media, inspection.profile);
@@ -644,24 +658,8 @@ function createRichValueCatalog(entries, inspection, edit) {
             [dataPart]: XLSX_RICH_VALUE_CONTENT_TYPE,
             [structurePart]: XLSX_RICH_VALUE_STRUCTURE_CONTENT_TYPE,
         } }, xlsxPartDrafts(entries));
-    let packageModel = readXlsxPackageGraph(entries);
-    const metadataRelationships = packageModel.relationshipSets
-        .find(({ sourcePart }) => sourcePart === metadataPart)?.relationships ?? [];
-    updateOoxmlRelationships(entries, metadataPart, { upsert: [{
-                id: allocateXlsxRelationshipId(metadataRelationships.map(({ id }) => id), 'rRichValues'),
-                type: XLSX_RICH_VALUE_RELATIONSHIP,
-                target: path.posix.relative(path.posix.dirname(metadataPart), dataPart),
-                targetMode: 'Internal',
-            }] }, xlsxPartDrafts(entries));
-    packageModel = readXlsxPackageGraph(entries);
-    const dataRelationships = packageModel.relationshipSets
-        .find(({ sourcePart }) => sourcePart === dataPart)?.relationships ?? [];
-    updateOoxmlRelationships(entries, dataPart, { upsert: [{
-                id: allocateXlsxRelationshipId(dataRelationships.map(({ id }) => id), 'rRichValueStructures'),
-                type: XLSX_RICH_VALUE_STRUCTURE_RELATIONSHIP,
-                target: path.posix.relative(path.posix.dirname(dataPart), structurePart),
-                targetMode: 'Internal',
-            }] }, xlsxPartDrafts(entries));
+    ensureRichPartLinks(entries, metadataPart, {data:dataPart});
+    ensureRichPartLinks(entries, dataPart, {structure:structurePart});
     ensureRichValueMetadataContainers(entries, metadataPart, inspection.profile.spreadsheetml);
 }
 function ensureRichValueMetadataContainers(entries, metadataPart, namespaceUri) {
