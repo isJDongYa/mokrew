@@ -485,11 +485,48 @@ test('a new list retains its visible rows and scrollbar across choice edits and 
     assert.deepEqual([c.options.page,c.options.dx,c.value,c.items],[4,14,6,items]);
     assert.equal(cell(copy,'B16').content.value,6);
     const host=text(parts,legacy(parts));
+    assert.equal(c.options.max,4);
+    assert.match(host,/<x:Max>4<\/x:Max>/u);
     assert.equal(host.match(/<x:Inc>1<\/x:Inc>/gu)?.length,1);
     assert.match(host,/<x:Page>4<\/x:Page>/u);
     assert.match(host,/<x:Dx>14<\/x:Dx>/u);
     assert.equal(host.match(/<x:ListItem>West<\/x:ListItem>/gu).length,2);
   });
+  book.close();
+});
+
+test('list scroll limits follow the input size without confusing selection with the saved top row',()=>{
+  const seed=blank('viewport.xlsx');
+  apply(seed,'addFormControl',{name:'North',controlType:'list',cell:'D3'});
+  const controlId=drawings(seed)[0].control.id;
+  const items=['one','same','three','four','five','same','seven','eight'];
+  apply(seed,'setFormControlProperties',{controlId,items,value:3});
+  const parts=unzipSync(seed.compile({mode:'full'}).bytes);
+  seed.close();
+  // A saved program may leave page size only on the drawing.
+  mutate(parts,controlPart,'page="4"','val="3"');
+  mutate(parts,legacy(parts),'<x:Page>4','<x:Val>3</x:Val><x:Page>4');
+  const book=fresh(zip(parts));
+  const check=(b,files,value,top,max)=>{
+    const c=control(b,controlId);
+    assert.deepEqual([c.value,c.scrollPosition,c.options.max],[value,top,max]);
+    const xml=text(files,legacy(files));
+    for(const [key,n] of [['Val',top],['Max',max],['Sel',value]]){
+      assert.equal(xml.split('<x:'+key+'>').length,2);
+      assert.ok(xml.includes('<x:'+key+'>'+n+'</x:'+key+'>'));
+    }
+  };
+  apply(book,'setFormControlValue',{controlId,value:8});
+  round(book,'list-last-choice',(b,f)=>check(b,f,8,3,4));
+  apply(book,'setFormControlProperties',{controlId,items:items.slice(0,5),value:5});
+  round(book,'list-shorter',(b,f)=>check(b,f,5,1,1));
+  assert.ok(book.undo());round(book,'list-restore',(b,f)=>check(b,f,8,3,4));
+  assert.ok(book.redo());round(book,'list-redo',(b,f)=>check(b,f,5,1,1));
+  apply(book,'setRange',{sheet,startCell:'B14',values:[items]});
+  apply(book,'setFormControlProperties',{controlId,inputRange:'B14:I14',value:6});
+  round(book,'list-range-grow',(b,f)=>check(b,f,6,1,4));
+  apply(book,'setFormControlProperties',{controlId,items:items.slice(0,3),value:2});
+  round(book,'list-fits',(b,f)=>check(b,f,2,0,0));
   book.close();
 });
 

@@ -562,6 +562,7 @@ export function editXlsxCheckbox(entries,edit,fromWorksheet=false) {
     const type=kindFor(props),configure=edit.kind==='sheet.setFormControlProperties';
     const flag=type==='checkbox'||type==='radio', numeric=numericControl(type), list=choices(type);
     const bind=edit.kind==='sheet.setFormControlLink';
+    const sourceChanged=list && configure && (edit.inputRange!==undefined || edit.items!==undefined);
     if(edit.kind==='sheet.setFormCheckboxState' && type!=='checkbox') throw Error('请选择复选框。');
     if(!configure && !flag && !numeric && !list) throw Error('此控件没有返回值。');
     if(!fromWorksheet && !configure && !bind && (flag && typeof edit.checked!=='boolean' ||
@@ -607,7 +608,7 @@ export function editXlsxCheckbox(entries,edit,fromWorksheet=false) {
             const max=bounded(edit.max??attr(props,'max')??100,min,30000);
             set('min',min);set('max',max);set('inc',bounded(edit.step??attr(props,'inc')??1,0,30000));
         }
-        if(list && (edit.inputRange!==undefined || edit.items!==undefined)) {
+        if(sourceChanged) {
             const input=edit.inputRange||undefined;
             set('fmlaRange',input);
             if(presentation)setOoxmlAttribute(presentation,ooxmlName('','listFillRange',''),input);
@@ -670,6 +671,20 @@ export function editXlsxCheckbox(entries,edit,fromWorksheet=false) {
             range && (range.start.row===range.end.row || range.start.column===range.end.column)
                 ? range.end.column-range.start.column+range.end.row-range.start.row+1
                 : findOoxmlElements(props,controlsNamespace,'item').length;
+        // The selection is one-based. Max instead limits the zero-based
+        // top item. Preserve the saved viewport on unrelated edits.
+        if(type==='list' && sourceChanged) {
+            const legacyValue=name=>client && firstOoxmlElement(client,excel,name);
+            const pageNode=legacyValue('Page');
+            const rows=Number(attr(props,'page')??(pageNode && valueOf(pageNode)));
+            if(Number.isInteger(rows) && rows>0) {
+                const last=Math.max(0,max-rows);
+                set('max',last);
+                const position=legacyValue('Val');
+                if(Number(attr(props,'val'))>last || position && Number(valueOf(position))>last)
+                    set('val',last);
+            }
+        }
         value=bounded(value??attr(props,field)??min,min,max);
         set(field,value);
     }
@@ -680,7 +695,7 @@ export function editXlsxCheckbox(entries,edit,fromWorksheet=false) {
     if(bind || configure) writeXlsxPartTree(entries,ctx.sheetPart,ctx.document);
     writeXlsxPartTree(entries,part,document);
     if(client) {
-        if(list && configure && (edit.items!==undefined || edit.inputRange!==undefined)) {
+        if(sourceChanged) {
             // ISO 29500-4 §19.4.2.36. Keep ordered duplicates only for inline
             // choices. Range-backed controls must read their source cells.
             const old=new Set(childOoxmlElements(client,excel,'ListItem'));
