@@ -985,8 +985,18 @@ export async function checkRibbonCommentPane(context){
   const initialView=await inspect('closed');
   assert.equal(initialView.selection,original);
   const toggle=async()=>{
-    await d.click(ribbon+' .office-group-trigger[aria-label="批注"]');
-    await d.click('.office-group-popup button[aria-label="批注窗格"]');
+    const pane='button[aria-label="批注窗格"]';
+    const mode=await evaluate('document.querySelector('+JSON.stringify(ribbon+' '+pane)+')?.closest(".office-group-slot")?.dataset.officeGroup');
+    assert.ok(['inline','compact','hidden'].includes(mode),'批注窗格所在的功能组 '+mode);
+    if(mode==='inline')await d.click(ribbon+' '+pane);
+    else {
+      if(mode==='compact')await d.click(ribbon+' .office-group-trigger[aria-label="批注"]');
+      else {
+        await d.click(ribbon+' .office-group-overflow:not([hidden])');
+        await d.click(menuItem('批注'));
+      }
+      await d.click('.office-group-popup '+pane);
+    }
     await d.paint();
   };
   await toggle();
