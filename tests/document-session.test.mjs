@@ -334,3 +334,39 @@ test('an incomplete Office compilation cannot acquire an ordinary save receipt',
     assert.equal(receipts,1);
   }
 });
+
+test('an unowned package branch must survive ordinary publication even when the writer removes all its links',async t=>{
+  const {strToU8,zipSync}=await import('fflate');
+  const rels=xml=>strToU8('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+xml+'</Relationships>');
+  const primary='<Relationship Id="main" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="doc.xml"/>';
+  const privateLink='<Relationship Id="r1" Type="urn:example:aux" Target="data/vault.bin#mark"/>';
+  const outside='<Relationship Id="remote" Type="urn:example:note" TargetMode="External" Target="https://example.invalid/a"/>';
+  const nested='<Relationship Id="more" Type="urn:example:extra" Target="item.bin"/>';
+  const content=type=>strToU8('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'+
+    '<Default Extension="xml" ContentType="application/xml"/><Default Extension="bin" ContentType="'+type+'"/></Types>');
+  const root='_rels/.rels',side='data/_rels/vault.bin.rels',binding='[Content_Types].xml';
+  const main={[binding]:content('application/octet-stream'),[root]:rels(primary),'doc.xml':strToU8('<doc/>')};
+  const original={...main,[root]:rels(primary+privateLink),'data/vault.bin':strToU8('a'),
+    'data/item.bin':strToU8('b'),[side]:rels(outside+nested),
+    'data/_rels/item.bin.rels':rels(nested.replace('item.bin','vault.bin'))};
+  for(const format of ['docx','xlsx','pptx']){
+    let output,receipts=0;
+    const engine=new NativeFormat(format,{open:async()=>({restoreCleanCursor(){},close(){},
+      serialize:()=>zipSync(output),outputReceipt:()=>++receipts,acceptSaved(){}})});
+    t.after(()=>engine.close('doc'));
+    await engine.open({id:'doc',name:'doc.'+format,bytes:zipSync(original),history:[],cursor:0,cleanCursor:0});
+    const save=()=>engine.serialize('doc',false,{saveId:'trial'});
+    for(output of [main,{...original,[root]:rels(primary+privateLink.replace('vault','item'))},
+      {...original,[binding]:content('application/x-other')},{...original,'data/item.bin':strToU8('c')},
+      {...original,[side]:rels(outside+nested.replace('item','vault'))},
+      {...original,[side]:rels(outside.replace('/a','/b')+nested)}]){
+      await assert.rejects(save(),{code:'DOCUMENT_INCOMPLETE_OUTPUT'});
+    }
+    assert.equal(receipts,0);
+    // A normal edit can still add document metadata and reorder package bindings.
+    const props='<Relationship Id="props" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="props.xml"/>';
+    output={...original,[root]:rels(privateLink+primary+props),'props.xml':strToU8('<metadata/>'),'doc.xml':strToU8('<doc>edited</doc>')};
+    engine.saved('doc',await save(),'trial');
+    assert.equal(receipts,1);
+  }
+});

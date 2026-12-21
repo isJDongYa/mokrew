@@ -6,6 +6,23 @@ import { capturePptxGroupMedia, registerPptxGroupMedia } from './groupCopyMedia.
 import { copyPptxDrawingPictures } from './duplicatePictures.js';
 import { duplicatePptxDrawingTiming } from './clipboardPaste.js';
 
+// A duplicate has a new drawing identity immediately, before the compiler
+// creates its XML. Follow this snapshot's copy operations back to the source
+// on this slide. Undo and redo change that history together with the drawing.
+export function retainedDrawingOwner(ast, slide, ids, previewOnly = false) {
+  const part = ast.textBodiesBySlide?.[slide.id]?.sourcePart ?? slide.partPath;
+  const records = ast.source.opaqueMarkup?.filter(item => item.partPath === part && !item.nativeWriter);
+  if (!records?.length) return;
+  const owners = new Set(ids);
+  const edits = ast.shapeStructureEdits;
+  for (let i = edits.length - 1; i >= 0; i--) {
+    const edit = edits[i];
+    if (edit.kind !== 'presentation.duplicateShape' || edit.slideId !== slide.id) continue;
+    for (const [original, copy] of Object.entries(edit.identities)) if (owners.has(copy)) owners.add(original);
+  }
+  return records.find(item => owners.has(item.previewShapeId) || !previewOnly && item.shapeIds.some(id => owners.has(id)));
+}
+
 // Reserve the entire selection before inserting any siblings. A connector
 // may precede both its endpoints, including ones inside another group.
 export function planPptxDrawingCopies(ast, slideId, roots) {

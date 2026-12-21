@@ -11,7 +11,7 @@ import { checkDrawingLocks } from '../ast/drawingLocks.js';
 import { validateChartSeries } from '../presentation/editorChart.js';
 import { planWholeText, replaceDrawingText } from './wholeText.js';
 import { extensionChange } from './drawingExtensions.js';
-import { duplicatePptxAstDrawing } from './duplicateShape.js';
+import { duplicatePptxAstDrawing, retainedDrawingOwner } from './duplicateShape.js';
 import { editPptxAstMergeShapes } from './mergeShapes.js';
 import { addPptxAstTable } from './addTable.js';
 import { addPptxAstDrawing } from './addDrawing.js';
@@ -649,8 +649,7 @@ function splitDiagram(ast, command, sourceEntries) {
 
 function retainedModelBranch(ast, slide, shapeId) {
   if (!slide.models3d?.some(model => model.drawingId === shapeId && model.pairedDrawing)) return;
-  const owner = ast.textBodiesBySlide?.[slide.id]?.sourcePart ?? slide.partPath;
-  return ast.source.opaqueMarkup?.find(record => record.partPath === owner && record.previewShapeId === shapeId);
+  return retainedDrawingOwner(ast, slide, [shapeId], true);
 }
 
 function setObject3d(ast, command) {

@@ -21,7 +21,7 @@ import { shiftParagraphTiming } from './interactiveAnimations.js';
 import { planPptxEdit } from './changePlan.js';
 import { freezePptxSnapshot, isSealedPptxSnapshot } from '../ast/immutable.js';
 import { applyPptxPictureCarousel } from './pictureCarousel.js';
-import { planPptxDrawingCopies } from './duplicateShape.js';
+import { planPptxDrawingCopies, retainedDrawingOwner } from './duplicateShape.js';
 import { pptxShapeCopyPlacements, pptxShapeNudges, pptxNestedShapeTranslation } from './nudgeShapes.js';
 import { pictureReplacementEdits } from './pictureSources.js';
 import { planPptxPictureBatch } from './pictureBatch.js';
@@ -135,10 +135,8 @@ function checkTargetLocks(ast, command) {
   if (!targets.size) return;
   const slide = ast.presentation.slides.find(s => s.id === command.slideId);
   if (slide && structural.has(command.kind)) {
-    const owner = ast.textBodiesBySlide?.[slide.id]?.sourcePart ?? slide.partPath;
-    const unsafe = ast.source.opaqueMarkup?.find(node => node.partPath === owner && !node.nativeWriter
-      && (targets.has(node.previewShapeId) || node.shapeIds.some(id => targets.has(id))));
-    if (unsafe) throw new Error('PPTX 保留扩展依赖该对象，无法安全删除或改变层级。' + owner + ' ' + unsafe.name);
+    const unsafe = retainedDrawingOwner(ast, slide, targets);
+    if (unsafe) throw new Error('PPTX 保留扩展依赖该对象，无法安全删除或改变层级。' + unsafe.partPath + ' ' + unsafe.name);
   }
   function visit(elements, groupLock) {
     for (const shape of elements) {

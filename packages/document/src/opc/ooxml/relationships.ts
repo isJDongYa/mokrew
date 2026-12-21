@@ -19,12 +19,12 @@ type ReferenceSet = {
 // Only explicitly referenced IDs belong to opaque markup in its host.
 // Beyond that boundary we cannot interpret a vendor part, so keep every
 // outgoing edge. Follow internal parts once, without opening external links.
-export function retainedOoxmlReferences(sets: readonly ReferenceSet[], owner: string,
+export function retainedOoxmlReferences(sets: readonly ReferenceSet[] | ((source: string) => ReferenceSet | undefined), owner: string,
     ids: ReadonlySet<string>, contentType: (part: string) => string | undefined) {
     const bindings: (string | undefined)[][] = [];
     const targets = new Set<string>();
     if (ids.size) {
-        const bySource = new Map(sets.map(set => [set.sourcePart, set]));
+        const bySource = typeof sets === 'function' ? { get: sets } : new Map(sets.map(set => [set.sourcePart, set]));
         const roots = new Map(bySource.get(owner)?.relationships.map(link => [link.id, link]));
         const add = (source: string, link: SourceReference) => {
             const { id, type, targetMode, target, resolvedTarget } = link;
@@ -208,7 +208,7 @@ function assertUniqueMutationIds(mutations, removeIds) {
             throw new TypeError(`OPC relationship Id cannot be updated and removed together: ${id}`);
     }
 }
-function relationshipPartForSource(sourcePart) {
+export function relationshipPartForSource(sourcePart: string) {
     if (!sourcePart)
         return '_rels/.rels';
     return path.posix.join(path.posix.dirname(sourcePart), '_rels', `${path.posix.basename(sourcePart)}.rels`);

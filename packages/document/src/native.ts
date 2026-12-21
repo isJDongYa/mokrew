@@ -1,5 +1,5 @@
 import { hasOoxmlZipSignature } from './opc/opc/package.js';
-import { verifyOfficeCompilation } from './opc/ooxml/packageModel.js';
+import { verifyOfficeCompilation } from './opc/ooxml/publication.js';
 import { documentTarget } from '@mokrew/contracts/document-review';
 import { CompatibilitySession, type CompatibilityAdapter } from './compatibility.js';
 import type { TargetDecision } from '@mokrew/contracts/document-engine';

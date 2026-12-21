@@ -4551,6 +4551,85 @@ test('K010/065/207 | unregistered payload in a known namespace protects its draw
   } finally { ambiguous.close(); }
 });
 
+test('K010/026/169/207 | retained ownership follows copied model identities before save, after undo and on reopen', () => {
+  const part = 'ppt/slides/slide1.xml', rel = 'ppt/slides/_rels/slide1.xml.rels', payload = 'ppt/attachments/proof.xml';
+  const input = unzipSync(bytes('81'));
+  const xml = name => Buffer.from(input[name]).toString();
+  const marker = '<a:futureAction r:id="rProof" val="23"/>';
+  input[part] = Buffer.from(xml(part).replace('</am3d:model3d>', marker + '</am3d:model3d>'));
+  input[rel] = Buffer.from(xml(rel).replace('</Relationships>',
+    '<Relationship Id="rProof" Type="urn:retained" Target="../attachments/proof.xml"/></Relationships>'));
+  input[payload] = Buffer.from('<proof xmlns="urn:retained"><v>unchanged</v></proof>');
+  input['[Content_Types].xml'] = Buffer.from(xml('[Content_Types].xml').replace('</Types>',
+    '<Override PartName="/ppt/attachments/proof.xml" ContentType="application/xml"/></Types>'));
+  const slideId = '256', page = d => d.ast().presentation.slides[0];
+  const ids = d => page(d).models3d.map(m => m.drawingId);
+  const duplicate = shapeId => ({ kind: 'presentation.duplicateShape', slideId, shapeId, offsetX: 100000 });
+  const remove = shapeId => ({ kind: 'presentation.deleteShape', slideId, shapeId });
+  const move = shapeId => ({ kind: 'presentation.setShapeTransform', slideId, shapeId, transformProperty: 'x', value: 1900000 });
+  function protectedIds(d, targets) {
+    const prior = d.ast();
+    for (const shapeId of targets) {
+      for (const cmd of [remove(shapeId), move(shapeId)]) {
+        assert.throws(() => d.preflight(cmd), /保留扩展/u);
+        assert.throws(() => d.apply(cmd), /保留扩展/u);
+        assert.equal(d.ast(), prior);
+      }
+    }
+  }
+  function copy(d, cmd) {
+    const before = ids(d);
+    assert.ok(d.preflight(cmd).changed);
+    assert.ok(d.apply(cmd).changed);
+    const created = ids(d).filter(id => !before.includes(id));
+    assert.equal(created.length, cmd.shapeIds?.length ?? 1);
+    return created;
+  }
+  const d = open('retained.pptx', zipSync(input));
+  try {
+    let first, second, plain;
+    astOnly(() => {
+      [first] = copy(d, duplicate('87'));
+      protectedIds(d, ['87', first]);
+      assert.ok(d.undo());
+      assert.deepEqual(ids(d), ['87', '88']);
+      assert.ok(d.redo());
+      protectedIds(d, [first]);
+      [second, plain] = copy(d, { kind: 'presentation.duplicateShapes', slideId, shapeIds: [first, '88'], dx: 20000, dy: 30000 });
+      protectedIds(d, [first, second]);
+      assert.ok(d.undo());
+      assert.ok(!ids(d).includes(second));
+      assert.ok(d.redo());
+      protectedIds(d, [first, second]);
+      assert.ok(d.apply(remove(plain)).changed);
+      assert.ok(!ids(d).includes(plain));
+      assert.ok(d.undo());
+      assert.ok(d.redo());
+      assert.ok(d.apply({ kind: 'presentation.setObject3d', slideId, shapeId: second,
+        aspect: 'modelCamera', settings: { fieldOfView: 41 } }).changed);
+      protectedIds(d, ['87', first, second]);
+    });
+    for (const archiveMode of ['full', 'incremental']) {
+      const saved = d.serialize({ archiveMode }), output = unzipSync(saved);
+      assert.equal(Buffer.from(output[part]).toString().split(marker).length - 1, 3);
+      assert.deepEqual(Buffer.from(output[payload]), input[payload]);
+      assert.equal(Buffer.from(output[rel]).toString().split('Id="rProof"').length - 1, 1);
+      const cold = open('cold.pptx', saved);
+      try {
+        assert.deepEqual(ids(cold), ids(d));
+        assert.ok(!ids(cold).includes(plain));
+        const records = cold.ast().source.opaqueMarkup.filter(r => r.relationshipIds.includes('rProof'));
+        assert.deepEqual(records.map(r => r.previewShapeId).sort(), ['87', first, second].sort());
+        for (const model of page(cold).models3d) {
+          const value = model.drawingId === second ? '2460000' : '2550000';
+          assert.equal(model.display.camera.perspective.fov, value);
+        }
+        astOnly(() => protectedIds(cold, ['87', first, second]));
+      } finally { cold.close(); }
+    }
+  } finally { d.close(); }
+});
+
 test('K067/139/203 | retain missing image and unrelated text, block unsafe output, repair at the original shape, undo and reload', async () => {
   const parts = unzipSync(bytes('06')), id = 'ppt/media/image.png';
   const image = parts[id];

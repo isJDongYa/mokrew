@@ -25,6 +25,27 @@ const DEFAULT_PACKAGE_MODEL_LIMITS = Object.freeze({
     maxContentTypeDefaults: 100_000,
     maxContentTypeOverrides: 1_000_000,
 });
+const properties = {
+    core: [
+        'http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties',
+    ],
+    extended: [
+        'http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties',
+        'http://purl.oclc.org/ooxml/officeDocument/relationships/extendedProperties',
+        'http://purl.oclc.org/ooxml/officeDocument/relationships/extended-properties',
+    ],
+    custom: [
+        'http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties',
+        'http://purl.oclc.org/ooxml/officeDocument/relationships/customProperties',
+        'http://purl.oclc.org/ooxml/officeDocument/relationships/custom-properties',
+    ],
+};
+const managedMetadata = new Set([
+    ...properties.core, ...properties.extended, ...properties.custom,
+    OOXML_NAMESPACE.relationships + '/metadata/thumbnail',
+    OOXML_NAMESPACE.strictRelationshipAttributes + '/metadata/thumbnail',
+    OOXML_NAMESPACE.relationships + '/digital-signature/origin',
+]);
 export function parseOoxmlPackageModel(entries, limits = {}) {
     const steps = parseOoxmlPackageModelSteps(entries, limits);
     for (;;) {
@@ -68,19 +89,9 @@ export function* parseOoxmlPackageModelSteps(entries, limits = {}) {
         relationshipSets.push(relationshipSet);
     }
     const propertyParts = Object.freeze({
-        ...optionalRelatedPart(entries, relationshipSets, [
-            'http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties',
-        ], 'core'),
-        ...optionalRelatedPart(entries, relationshipSets, [
-            'http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties',
-            'http://purl.oclc.org/ooxml/officeDocument/relationships/extendedProperties',
-            'http://purl.oclc.org/ooxml/officeDocument/relationships/extended-properties',
-        ], 'extended'),
-        ...optionalRelatedPart(entries, relationshipSets, [
-            'http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties',
-            'http://purl.oclc.org/ooxml/officeDocument/relationships/customProperties',
-            'http://purl.oclc.org/ooxml/officeDocument/relationships/custom-properties',
-        ], 'custom'),
+        ...optionalRelatedPart(entries, relationshipSets, properties.core, 'core'),
+        ...optionalRelatedPart(entries, relationshipSets, properties.extended, 'extended'),
+        ...optionalRelatedPart(entries, relationshipSets, properties.custom, 'custom'),
     });
     return Object.freeze({
         contentTypes,
@@ -156,7 +167,7 @@ export function ooxmlContentTypeForPart(contentTypes, partPath) {
 }
 // Validate the package entry point without parsing application-specific
 // markup, following external links or expanding unrelated media.
-function officeEntry(bytes: Uint8Array, packIri: boolean) {
+export function officeEntry(bytes: Uint8Array, packIri: boolean) {
     const manifest = '[Content_Types].xml';
     const root = '_rels/.rels';
     const parts = readOoxmlArchive(bytes, { packIri }, undefined, undefined,
@@ -164,7 +175,8 @@ function officeEntry(bytes: Uint8Array, packIri: boolean) {
     const read = name => parseOoxmlXml(readArchiveText(parts, name), name);
     const contentTypes = parseContentTypes(read(manifest), true, packIri);
     const resolve = createOoxmlPartLookup(parts, packIri ? packItemKey : opcPartComparisonKey);
-    const { relationships } = parseRelationshipSet(parts, root, resolve, read, packIri);
+    const rootSet = parseRelationshipSet(parts, root, resolve, read, packIri);
+    const relationships = rootSet.relationships;
     const entries = relationships.filter(({type}) => type === OOXML_NAMESPACE.relationshipAttributes + '/officeDocument'
         || type === OOXML_NAMESPACE.strictRelationshipAttributes + '/officeDocument');
     if (entries.length !== 1 || entries[0].targetMode !== 'Internal')
@@ -180,32 +192,17 @@ function officeEntry(bytes: Uint8Array, packIri: boolean) {
     parser.on('doctype', () => { throw new Error('Unexpected document type declaration'); });
     parser.write(readArchiveText(parts, target)).close();
     const size = name => name ? ooxmlResourceStatus(parts,name)?.size ?? parts.get(name)?.byteLength : 0;
-    return { type, documentName, parts, resolve, size, read };
-}
-
-export function verifyOfficeCompilation(source: Uint8Array, output: Uint8Array, packIri: boolean) {
-    const before = officeEntry(source, packIri);
-    const after = officeEntry(output, packIri);
-    if (after.type !== before.type || after.documentName !== before.documentName)
-        throw new Error('The main document content type or XML root changed');
-
-    // Deleting a part together with its last relationship can be intentional.
-    // Do not accept losing a previously readable target that is still linked.
-    // A pre-existing unresolved reference does not invalidate an unrelated edit.
-    const lost = new Set<string>();
-    for (const path of before.parts.keys()) {
-        if (!after.size(after.resolve(path)) && before.size(path)) lost.add(path);
+    const retained = new Set<string>();
+    for (const link of relationships) {
+        if (link !== entries[0] && !managedMetadata.has(link.type)) retained.add(link.id);
     }
-    if (!lost.size) return;
-    for (const path of after.parts.keys()) {
-        if (!isRelationshipPart(path)) continue;
-        const set = parseRelationshipSet(after.parts, path, after.resolve, after.read, packIri);
-        for (const link of set.relationships) {
-            if (link.targetMode !== 'Internal') continue;
-            const target = before.resolve(link.resolvedTarget.split(/[?#]/u,1)[0]);
-            if (target && lost.has(target)) throw new Error('Missing referenced document part: ' + target);
-        }
-    }
+    const contentType = (name: string) => ooxmlContentTypeForPart(contentTypes, name);
+    const links = (name: string) => {
+        if (name === root) return rootSet;
+        const member = resolve(name);
+        return member && isRelationshipPart(member) ? parseRelationshipSet(parts, member, resolve, read, packIri) : undefined;
+    };
+    return { type, documentName, parts, resolve, size, retained, contentType, links };
 }
 
 export function resolveOoxmlOfficeDocumentPart(entries, expectation, packageModel = parseOoxmlPackageModel(entries)) {
