@@ -20,7 +20,8 @@ export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:
   const local=(caption:Caption)=>officeLabel(app,caption);
   const title=local(['透视字段布局','Pivot fields and layout']);
   const panel=element('div','menu form-popover sheet-pivot-fields');
-  panel.setAttribute('role','dialog');
+  // The persistent field list can coexist with a floating layout dialog.
+  panel.setAttribute('role',dock ? 'region' : 'dialog');
   panel.setAttribute('aria-label',title);
   const content=element('div','sheet-pivot-panel-content');
   const source=element('div','sheet-pivot-field-list');

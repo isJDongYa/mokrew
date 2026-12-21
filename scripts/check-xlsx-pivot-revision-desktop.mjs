@@ -51,6 +51,8 @@ export async function checkXlsxPivotRevision(context){
   async function drag(index,axis){
     const field=popup+' [data-pivot-field='+JSON.stringify(String(index))+']';
     const drop=popup+' [data-pivot-axis='+JSON.stringify(axis)+']';
+    assert.equal(await evaluate('document.querySelectorAll('+JSON.stringify(popup)+').length'),1);
+    assert.equal(await evaluate('Boolean('+ui(popup)+'.closest(".overlay-layer"))'),true);
     const from=await mousePoint(field);
     const to=await until(()=>evaluate(`(() => {
       const zone=${ui(drop)};
@@ -107,6 +109,8 @@ export async function checkXlsxPivotRevision(context){
   await hit('open the docked field list','button[aria-label="字段列表"]:not(:disabled)');
   const side='.sheet-pivot-dock';
   await contains(side+' [role=status]','6 条缓存记录');
+  assert.equal(await evaluate(ui(side)+'.getAttribute("role")'), 'region');
+  assert.equal(await evaluate('document.querySelectorAll('+JSON.stringify(popup)+').length'),0);
   await evaluate('(()=>{const q='+ui(side+' input[aria-label="搜索字段"]')+'; q.value="Port";q.dispatchEvent(new Event("input",{bubbles:true}))})()');
   await until(()=>evaluate('document.querySelectorAll(".sheet-pivot-dock [data-pivot-field]:not([hidden])").length===1'),
     'only the matching source field stays visible');
