@@ -510,10 +510,11 @@ function wordParagraphs(context) {
     return findOoxmlElements(context.document, context.wordNamespace, 'p');
 }
 
-export function activeWordElements(context) {
+export function activeWordElements(context, onAlternate = undefined) {
     const elements = new Set();
     const locked = [];
     processMarkupCompatibility(context.document, new Set([...SUPPORTED_DOCX_NAMESPACES,...modelNamespaces]), {
+        onAlternate,
         onElement: source => {
             const {namespaceUri, localName} = source.name;
             if (namespaceUri === context.wordNamespace) elements.add(source);

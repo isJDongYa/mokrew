@@ -54,11 +54,20 @@ function paragraphText(node:Node) {
   return text;
 }
 
+export function advanceWordTextVersion(node:Node,peer?:Node) {
+  const stamp=native(node,'textId');
+  if (!stamp) return;
+  const copy=peer && native(peer,'textId');
+  const next=nextDocumentIdentifierBytes(4).toString('hex').toUpperCase();
+  if (copy && copy.value===stamp.value) copy.value=next;
+  stamp.value=next;
+}
+
 export function updateWordTextVersion(source:Node,draft:Node) {
   const stamp=native(draft,'textId');
   if(stamp && native(draft,'paraId') && stamp.value===native(source,'textId')?.value &&
       paragraphText(source)!==paragraphText(draft))
-    stamp.value=nextDocumentIdentifierBytes(4).toString('hex').toUpperCase();
+    advanceWordTextVersion(draft);
 }
 
 function stamped(node:Node, visit:(key:string,item:Node)=>void) {

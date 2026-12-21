@@ -551,7 +551,7 @@ test('DOCX-K-165 geometry and styles remain independent; retain the unknown exte
 });
 
 test('DOCX-K-117 preserve adjacent formatted runs through middle-of-run typing',()=>{
-  const doc=sample('04');
+  const doc=named('docx-04-multilingual-formatting.docx');
   const paragraph=s=>base(s).find(p=>p.id===p4);
   const p=paragraph(doc),pos=p.text.indexOf('Bold')+1;
   assert.ok(pos>0&&p.runs.length>=4);

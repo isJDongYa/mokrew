@@ -223,3 +223,108 @@ test('editing an existing label preserves authored or omitted spacing, wrap and 
   }
   source.close();
 });
+
+const {OOXML_NAMESPACE:ns,parseOoxmlXml,processMarkupCompatibility,findOoxmlElements,
+  getOoxmlAttribute,SUPPORTED_DOCX_NAMESPACES}=await installed('document/dist/opc/ooxml/index.js');
+
+// Assemble inputs only. The editor must keep both branches as real independent
+// nodes, using the same MC resolver as the reader.
+function alternateLabel(source, transform=xml=>xml) {
+  return alter(source,xml=>{
+    const drawing=xml.match(/<w:drawing>.*?<\/w:drawing>/su)[0];
+    const text=drawing.match(/<w:txbxContent>.*?<\/w:txbxContent>/su)[0];
+    const alternate='<mc:AlternateContent xmlns:v="'+ns.vml+'" xmlns:o="'+ns.officeVml+'"'+
+      ' xmlns:sh="'+ns.wordprocessingShape+'" xmlns:other="urn:independent">'+
+      '<mc:Choice Requires="sh">'+drawing+'</mc:Choice>'+
+      '<mc:Fallback><w:pict><v:shape id="Shape 1"><v:textbox>'+text+
+      '</v:textbox></v:shape></w:pict></mc:Fallback></mc:AlternateContent>';
+    return transform(xml.replace(drawing,alternate));
+  });
+}
+const noShapes=new Set(SUPPORTED_DOCX_NAMESPACES);
+assert.ok(noShapes.delete(ns.wordprocessingShape));
+function projectedLabel(xml,namespaces) {
+  const branch=[];
+  const selected=processMarkupCompatibility(parseOoxmlXml(xml,path),namespaces,{
+    validateOrder:true,onAlternate:decision=>branch.push(decision.selected),
+  });
+  const [story,another]=findOoxmlElements(selected,ns.wordprocessingml,'txbxContent');
+  assert.ok(story&&!another);
+  const [paragraph]=findOoxmlElements(story,ns.wordprocessingml,'p');
+  return {branch,text:findOoxmlElements(story,ns.wordprocessingml,'t')[0].children[0].value,
+    id:getOoxmlAttribute(paragraph,ns.word2010,'paraId'),version:getOoxmlAttribute(paragraph,ns.word2010,'textId')};
+}
+
+test('one equivalent DrawingML/VML label survives a profile switch and a second save',()=>{
+  const source=shape();change(source,'Gate');
+  for(const stamp of [false,true]){
+    let s=alternateLabel(source,xml=>stamp?xml.replaceAll('<w:txbxContent><w:p ',
+      '<w:txbxContent><w:p w14:textId="12A23B45" '):xml.replace(' txBox="0"',''));
+    for(const value of [' Hold <1> & 2 ','已确认']){
+      const initial=s.ast(),before=read(s),previous=projectedLabel(s.readPart(path).toString(),noShapes);
+      assert.equal(previous.text,before.shapeLabel.text);
+      const result=change(s,value),updated=s.ast(),after=read(s);
+      assert.deepEqual(result.changedParts,[path]);
+      assert.deepEqual(after.shapeLabel,{...before.shapeLabel,text:value});
+      assert.ok(s.undo());assert.equal(s.ast(),initial);assert.deepEqual(read(s),before);
+      assert.ok(s.redo());assert.equal(s.ast(),updated);assert.deepEqual(read(s),after);
+      const bytes=s.save(),xml=strFromU8(unzipSync(bytes)[path]);
+      const primary=projectedLabel(xml,SUPPORTED_DOCX_NAMESPACES),fallback=projectedLabel(xml,noShapes);
+      assert.deepEqual(primary.branch,[0]);assert.deepEqual(fallback.branch,previous.branch);
+      assert.notDeepEqual(primary.branch,fallback.branch);
+      assert.equal(primary.text,value);assert.equal(fallback.text,value);
+      assert.equal(primary.id,previous.id);assert.equal(fallback.id,primary.id);
+      assert.equal(primary.version,fallback.version);
+      if(stamp){
+        assert.notEqual(primary.version,previous.version);
+        assert.match(primary.version,/^[0-7][\dA-F]{7}$/u);
+      }else assert.equal(primary.version,undefined);
+      s.close();s=open(file,bytes);assert.deepEqual(read(s),after);
+    }
+    s.close();
+  }
+  source.close();
+});
+
+test('a non-equivalent, locked or ambiguous fallback stays byte-for-byte intact',()=>{
+  const source=shape();change(source,'Gate');
+  const fallback=(xml,edit)=>xml.replace(/<mc:Fallback>.*?<\/mc:Fallback>/su,edit);
+  const cases={
+    'manual text':xml=>fallback(xml,x=>x.replace('>Gate<','>Keep<')),
+    'manual style':xml=>fallback(xml,x=>x.replace('w:val="FFFFFF"','w:val="00AABB"')),
+    'different stamp':xml=>fallback(xml,x=>x.replace('<w:p ','<w:p w14:textId="11111111" ')),
+    'unrelated owner':xml=>xml.replace('<v:shape id="Shape 1"','<v:shape id="Other"'),
+    'different paragraph':xml=>fallback(xml,x=>x.replace(/w14:paraId="\w+"/u,'w14:paraId="21ADCDEA"')),
+    'missing identity':xml=>xml.replaceAll(/<w:txbxContent><w:p w14:paraId="\w+"/gu,'<w:txbxContent><w:p'),
+    'duplicated identity':xml=>xml.replace('<w:p eink:id="E0000000"/>','<w:p '+
+      xml.match(/<w:txbxContent><w:p (w14:paraId="\w+")/u)[1]+'/>'),
+    'extra shape':xml=>xml.replace('<v:shape ','<v:shape id="Other"/><v:shape '),
+    'more choices':xml=>xml.replace('<mc:Choice ','<mc:Choice Requires="other"><w:t>Other</w:t></mc:Choice><mc:Choice '),
+    'unrelated requirement':xml=>xml.replace('Requires="sh"','Requires="w14"'),
+    'format revision':xml=>xml.replaceAll('</w:rPr>','<w:rPrChange w:id="1" w:author="Writer"><w:rPr/></w:rPrChange></w:rPr>'),
+    'locked text':xml=>xml.replace('</v:shape>','<o:lock v:ext="edit" text="t"/></v:shape>'),
+    'linked box':xml=>xml.replace('<v:textbox>','<v:textbox id="Link">'),
+    'linked style':xml=>xml.replace('<v:shape ','<v:shape style="mso-next-textbox:#box" '),
+    'raster preview':xml=>xml.replace('</v:shape>','<v:imagedata src="preview.png"/></v:shape>'),
+    'unknown payload':xml=>xml.replace('</v:shape>','<other:state/></v:shape>'),
+    'unknown attribute':xml=>xml.replace('<v:shape ','<v:shape other:state="keep" '),
+    'locked type':xml=>xml.replace('<v:shape ','<v:shapetype id="shape"><o:lock text="t"/></v:shapetype><v:shape type="#shape" '),
+    'unknown local attribute':xml=>xml.replace('<v:shape ','<v:shape custom="1" '),
+    'unknown label owner':xml=>xml.replace('<wsh:txbx ','<wsh:txbx other:link="2" '),
+    'extra fallback story':xml=>xml.replace('</v:shape>','<v:textbox/></v:shape>'),
+    'alternate type':xml=>xml.replace('<v:shape ','<v:shapetype id="triangle"/><v:shape type="#square" '),
+  };
+  for(const [label,mutate] of Object.entries(cases)){
+    const s=alternateLabel(source,xml=>{const edited=mutate(xml);assert.notEqual(edited,xml,label);return edited});
+    const initial=s.ast(),original=s.readPart(path).toString();
+    assert.equal(read(s).shapeLabel.text,'Gate',label);
+    change(s,'Closed');
+    assert.ok(s.undo());assert.equal(s.ast(),initial);assert.ok(s.redo());
+    const bytes=s.save(),xml=strFromU8(unzipSync(bytes)[path]);
+    assert.equal(xml,original.replace('>Gate<','>Closed<'),label);
+    const cold=open(file,bytes);
+    assert.equal(read(cold).shapeLabel.text,'Closed',label);
+    cold.close();s.close();
+  }
+  source.close();
+});
