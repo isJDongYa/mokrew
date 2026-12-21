@@ -768,11 +768,8 @@ function patchWordShading(context, properties, shading) {
         return;
     }
     const target = existing ?? wordElement(context, 'shd');
-    target.attributes = [];
-    if (shading.pattern !== undefined) {
-        const pattern = validatedShortToken(shading.pattern, 'shading pattern');
-        target.attributes.push(wordAttribute(context, 'val', pattern));
-    }
+    const pattern = shading.pattern === undefined ? 'clear' : validatedShortToken(shading.pattern, 'shading pattern');
+    target.attributes = [wordAttribute(context, 'val', pattern)];
     if (shading.color !== undefined)
         target.attributes.push(wordAttribute(context, 'color', validatedOoxmlColor(shading.color)));
     if (shading.fill !== undefined)

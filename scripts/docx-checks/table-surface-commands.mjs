@@ -62,4 +62,26 @@ for(const [r,c,action,expected,ids] of [
   },ids);
   s.close();
 }
+// A solid cell fill can come from the Agent without a pattern. The
+// serialized shading still needs an explicit pattern in both WML families.
+{
+  const s=next(id),target=cell(t,1,2);
+  const set=shading=>({kind:'word.setTableCellProperties',tableId:t.id,cellId:target.id,properties:{shading}});
+  for(const [label,shading,expected] of [
+    ['fill',{fill:'#FFC000'},{pattern:'clear',fill:'#FFC000'}],
+    ['pattern',{pattern:'pct20',color:'#120043',fill:'#FFC000'},{pattern:'pct20',color:'#120043',fill:'#FFC000'}],
+    ['remove',null,undefined],
+  ]){
+    await trial(s,id,'cell-shading-'+label,set(shading),session=>{
+      const now=table(session),current=cell(now,1,2);
+      assert.equal(current.id,target.id);
+      assert.deepEqual(current.directCellProperties.shading,expected);
+      assert.deepEqual(current.shading,expected??target.shading);
+      assert.deepEqual(cell(now,1,1).directCellProperties,cell(t,1,1).directCellProperties);
+      assert.deepEqual(values(now),grid);
+      return current.shading;
+    },['UI-T356']);
+  }
+  s.close();
+}
 await finish();
