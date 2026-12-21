@@ -28,7 +28,7 @@ import { linkWorksheetImage, storeWorksheetImage } from './worksheetImageMedia.j
 import { worksheetWordArt } from '@mokrew/xlsx-shared/worksheet-shapes';
 import { createWorksheetShape, createShapeGeometry } from './worksheetShapeEditor.js';
 import { xlsxMarkerValues } from './objectAnchor.js';
-import { controlChoice, controlRemovalOwner } from './controlProperties.js';
+import { controlChoice, controlRemovalOwner } from '../compatibility/controlHosts.js';
 import { hasXlsxControlCaption, insertXlsxCheckbox, moveXlsxBoundObject } from './worksheetFormControls.js';
 import { slicerDrawingNamespace } from './pivotLinkedParts.js';
 import { createOfficeFileAttachment } from '@mokrew/document/opc/ooxml/embeddedFile';

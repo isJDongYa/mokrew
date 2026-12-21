@@ -12,7 +12,7 @@ mkdirSync(output,{recursive:true});
 const write=(name,data)=>writeFileSync(join(output,name),typeof data==='string'||Buffer.isBuffer(data)?data:JSON.stringify(data,null,2)+'\n');
 
 const engine=await installed('growth.documents/dist/xlsx-read.js');
-const {formulaPolicy,analyzeFormulaCompatibility}=await xlsxPart('spreadsheet/formulaCompatibility.js');
+const {formulaPolicy,analyzeFormulaCompatibility}=await xlsxPart('compatibility/formulas.js');
 const {xlsxFunctionInventory}=await xlsxPart('spreadsheet/functionInventory.js');
 const ids=cases.map(x=>x[0]);
 assert.equal(new Set(ids).size,72);

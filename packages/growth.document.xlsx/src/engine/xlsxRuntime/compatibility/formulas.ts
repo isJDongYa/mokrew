@@ -1,9 +1,8 @@
-import { parseXlsxFormula, visitXlsxFormula } from './formulaLanguage.js';
+import { parseXlsxFormula, visitXlsxFormula } from '../spreadsheet/formulaLanguage.js';
 
 // This is an observed input profile. Absence from it does not certify a function.
 // No provider lookup, lexical search and replace, or stored result substitution.
-import { formulaProfile } from './formulaProfile.js';
-export { formulaProfile } from './formulaProfile.js';
+import { formulaProfile } from './profiles.js';
 const unresolved=new Set((
   'BETA.DIST BETA.INV CEILING.PRECISE CHISQ.DIST.RT CHISQ.INV.RT CHISQ.TEST COMBINA CONFIDENCE.NORM CONFIDENCE.T '+
   'ECMA.CEILING EFFECT ERF.PRECISE ERFC.PRECISE EXPON.DIST F.DIST F.DIST.RT F.INV F.INV.RT F.TEST '+
@@ -59,4 +58,8 @@ export function analyzeFormulaCompatibility(text:string):Analysis {
     return true;
   });
   return {issues};
+}
+
+export function cellFormulaRisks(source:string|undefined, profile?:string) {
+  if (source && (profile===undefined || profile===formulaProfile)) return analyzeFormulaCompatibility(source).issues;
 }

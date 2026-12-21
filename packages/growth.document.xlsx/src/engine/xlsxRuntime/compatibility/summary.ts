@@ -1,7 +1,8 @@
-import {worksheetBranchRisk} from './worksheetBranches.js';
-import type {XlsxPackageSource} from './packageSource.js';
-import {pivotRisks,type PivotWorkbook} from './pivotCompatibility.js';
-import {analyzeFormulaCompatibility,formulaProfile} from '../spreadsheet/formulaCompatibility.js';
+import {formulaProfile} from './profiles.js';
+import {worksheetBranchRisk} from '../ast/worksheetBranches.js';
+import type {XlsxPackageSource} from '../ast/packageSource.js';
+import {pivotRisks,type PivotWorkbook} from './pivots.js';
+import {analyzeFormulaCompatibility} from './formulas.js';
 import {formulaText} from '../spreadsheet/formulaCalculation.js';
 
 type FormulaCell={reference:string;row:number;column:number;formula?:{kind:string;text:string;role?:string};formulaMembership?:unknown;

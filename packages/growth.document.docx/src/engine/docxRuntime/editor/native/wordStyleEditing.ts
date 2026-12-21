@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { bandDefaults } from '../../compatibility/tableBands.js';
 import { newWordPart } from '../../ast/wordNodes.js';
 import path from 'node:path';
 import { OOXML_NAMESPACE, childOoxmlElements, decodeOoxmlXmlSource, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
@@ -311,8 +312,9 @@ function copyStyleInto(part, source) {
 }
 
 export function ensureTableStyleBands(context, table, look) {
-    if (!look?.horizontalBanding && !look?.verticalBanding) return;
     const definition = directWordChild(table, 'tblPr');
+    const defaults = bandDefaults(look,definition);
+    if (!defaults) return;
     const ref = directWordChild(definition, 'tblStyle');
     const id = value(ref, 'val');
     if (!id) return;
@@ -320,42 +322,23 @@ export function ensureTableStyleBands(context, table, look) {
     if (!primary?.nodes.has(id)) return;
     const other = openStyles(context, true, false);
     const parts = other?.nodes.has(id) ? [primary, other] : [primary];
-    const axes = [
-        ['horizontalBanding', 'tblStyleRowBandSize', 'band1Horz', 'band2Horz'],
-        ['verticalBanding', 'tblStyleColBandSize', 'band1Vert', 'band2Vert'],
-    ].filter(([key, field]) => look[key] && !directWordChild(definition, field));
-    if (!axes.length) return;
     const pending = [];
     for (const part of parts) {
         const style = part.nodes.get(id);
         if (value(style, 'default') && !['0','off','false'].includes(value(style, 'default'))) return;
         const parents = tableStylePath(part,id);
         if (!parents) return;
-        const conditions = new Set();
-        for (const node of parents) {
-            for (const child of childOoxmlElements(node)) {
-                if (isWord(child,'tblStylePr')) conditions.add(value(child,'type'));
-            }
-        }
-        for (const [, field, odd, even] of axes) {
-            if (!conditions.has(odd) && !conditions.has(even)) continue;
-            // Never replace an authored or inherited size, including an explicit zero.
-            if (parents.some(node => {
-                const props = directWordChild(node, 'tblPr');
-                return props && directWordChild(props, field);
-            })) continue;
-            pending.push({part,style,field});
-        }
+        for (const item of defaults(parents)) pending.push({part,style,...item});
     }
     if (!pending.length) return;
     // An explicit band selection may make the implicit one-row/column
     // default portable. It must never change another table or derived style.
     if (styleReference(context.entries, context.partChanges, parts, id, childValue(primary.nodes.get(id),'name'),
         {document:context.document,partPath:context.partPath,ref})) return;
-    for (const {part,style,field} of pending) {
+    for (const {part,style,field,period} of pending) {
         const props = ensureWordChild(part.context,style,'tblPr');
         reorderStyleChild(style,'tblPr');
-        patchWordPropertyValue(part.context,props,field,'1','val');
+        patchWordPropertyValue(part.context,props,field,period,'val');
     }
     for (const part of new Set(pending.map(item=>item.part))) commitStylePart(part);
 }

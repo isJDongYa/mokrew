@@ -1,6 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/package.mjs
-import { readDisplayImages } from './displayImages.js';
+import { readDisplayImages } from '../compatibility/displayImages.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';

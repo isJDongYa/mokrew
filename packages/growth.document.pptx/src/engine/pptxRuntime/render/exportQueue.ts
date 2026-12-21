@@ -1,10 +1,10 @@
 import { setImmediate } from 'node:timers/promises';
 import type { createPptxPageCache } from './pageCache.js';
 import type { Source } from './pageRaster.js';
+import { slideRenderOptions, type SlideRules } from '../compatibility/profiles.js';
 
 type Cache = ReturnType<typeof createPptxPageCache>;
 type Output = ReturnType<Cache['render']> & { revision: number; snapshot: string };
-import { slideRenderOptions, type SlideRules } from './fitPolicy.js';
 type Request = { target?: unknown; snapshot: string; slideIds: string[]; width: number; signal?: AbortSignal };
 
 // Exporters own a read-only version. Foreground edits, page selection and

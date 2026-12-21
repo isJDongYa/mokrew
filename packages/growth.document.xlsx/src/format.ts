@@ -1,6 +1,5 @@
 import { macGridRuler } from './grid-ruler.js';
-import { profileVersion } from './engine/xlsxRuntime/spreadsheet/formulaProfile.js';
-import { workbookPolicy } from './engine/xlsxRuntime/render/workbookTarget.js';
+import { profileVersion, workbookPolicy, workbookReceivers } from './engine/xlsxRuntime/compatibility/profiles.js';
 import { readFileSync } from 'node:fs';
 import { DocumentDevice, NativeFormat, resourceUrl } from '@mokrew/document/native';
 import { hasLegacySpreadsheetBof, inspectOfficeCompoundContainer } from '@mokrew/document/opc/ooxml/encryption';
@@ -31,10 +30,7 @@ export function create(drawing?: CanvasEnvironment | null, files?: Pick<FileEnvi
     policy: workbookPolicy,
     compatibility:{
       version:profileVersion,
-      targets:[
-        {product:'desktop-sheets',version:'12.1.29182',platform:'macos',language:'zh-CN',fonts:'device',purpose:'display'},
-        {product:'excel',version:'16.118.26121439',platform:'macos',language:'zh-CN',fonts:'device',purpose:'display'},
-      ],
+      targets: workbookReceivers,
       checkSave:native=>(native as WorkbookSession).checkWorkbookSave(),
       review:(native,context)=>(native as WorkbookSession).reviewWorkbook(context),
     },

@@ -1,12 +1,13 @@
 import type { CompatibilityIssue, TargetDecision } from '@mokrew/contracts/document-engine';
 import type { CompatibilityAdapter, ReviewContext, ReviewResult } from '@mokrew/document/native';
-import { docxLayoutProfiles, docxLayoutTarget, docxLineRules, docxOrphanLines } from '@mokrew/docx-shared/reflow';
+import { docxLayoutProfiles, docxLayoutTarget, docxReviewTargets, docxLineRules, docxOrphanLines } from '@mokrew/docx-shared/reflow';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import type { DocxReadAst } from './ast/agentView.js';
 import { docxReadAccess,denyDocxRead } from './ast/access.js';
 import { assertDocxProjection } from './ast/projectionBinding.js';
 import { docxReferenceProblems } from './ast/nativeReferences.js';
 import { findParagraphLocation } from './ast/documentTree.js';
+import { breakDecision, bandResaveDecision } from './compatibility/profile.js';
 import { latestDocxLayout } from './ast/layout.js';
 
 type Ast = DocxReadAst & {
@@ -41,10 +42,10 @@ function checkReferences(ast:Ast, add:Findings) {
     add('signed-package',root,ast.xmlParts.some(part=>part.modified)?'blocked':'preserve');
 }
 
-function paragraphPolicy(ast:Ast, request:ReviewContext, decisions:TargetDecision[], add:Findings) {
+function paragraphPolicy(ast:Ast, request:ReviewContext, profile:ReturnType<typeof docxLayoutTarget>,
+    decisions:TargetDecision[], add:Findings) {
   const {object,target}=request;
   const {word}=ast;
-  const profile=target ? docxLayoutTarget(target) : docxLayoutProfiles.standard;
   const settings=word.settings;
   const mode=settings?.compatibilityMode;
   decisions.push({rule:'compatibility-mode',behavior:mode && /^\d{1,3}$/u.test(mode)?mode:'standard',
@@ -65,9 +66,7 @@ function paragraphPolicy(ast:Ast, request:ReviewContext, decisions:TargetDecisio
     decisions.push({rule:'implicit-digits',basis:'document',behavior:rules.source+'='+
       (rules.source==='wordWrap'?style.wordWrap:settings?.legacyCompatibility?.lineWrapLikeWord6)});
   }
-  decisions.push({rule:'break-source',behavior:rules.source,basis:rules.source==='standard'?'standard':
-    rules.source==='consecutive-digits'?'observed':'document',
-    ...(rules.source==='consecutive-digits'?{evidence:'DOCX-07-ST-05/06'}:{})},
+  decisions.push(breakDecision(rules.source),
     {rule:'orphan-lines',behavior:String(docxOrphanLines(style,profile)),
       basis:typeof style.widowControl==='boolean'?'document':'standard'});
 }
@@ -102,7 +101,8 @@ function reviewDocx(session:Session,request:ReviewContext):ReviewResult {
     checked.push('native-references','signature-coverage');
     checkReferences(ast,add);
   }
-  paragraphPolicy(ast,request,decisions,add);
+  const profile=target ? docxLayoutTarget(target) : docxLayoutProfiles.standard;
+  paragraphPolicy(ast,request,profile,decisions,add);
   const localScope=!!object && object!==root;
   const pageReview=stage==='display'||stage==='print'||stage==='calculate';
   const layout=pageReview ? latestDocxLayout(ast,viewId,stage==='print'?'print':'display') : undefined;
@@ -110,7 +110,6 @@ function reviewDocx(session:Session,request:ReviewContext):ReviewResult {
     word.settings?.legacyCompatibility,word.sections.map(section=>section.pageLayout),layout?.fingerprint]);
   if (localScope) unchecked.push('outside-requested-object');
   if (pageReview) {
-    const profile=target?docxLayoutTarget(target):docxLayoutProfiles.standard;
     checked.push('layout-environment');
     if (!layout || layout.purpose!==(stage==='print'?'print':'display') || layout.profile!==profile.id) {
       unchecked.push('matching-pagination');
@@ -137,9 +136,7 @@ function reviewDocx(session:Session,request:ReviewContext):ReviewResult {
 
   if (!access) {
     checked.push('alternate-content','opaque-parts','retained-imports','external-addresses','table-conditions');
-    // Only the observed build has a demonstrated loss of authored band
-    // switches on re-save. Preserve all source declarations in normal output.
-    const resave=stage==='save' && target && docxLayoutTarget(target)===docxLayoutProfiles.desktop;
+    const bandRisk = bandResaveDecision(stage, profile);
     for (const block of word.blocks) {
       if (block.type!=='table' || !('lookDeclaration' in block) || localScope && object!==block.id) continue;
       const table=block as {id:string;lookDeclaration?:{switches:Record<string,{conflict:boolean}>};
@@ -147,11 +144,9 @@ function reviewDocx(session:Session,request:ReviewContext):ReviewResult {
       if (!table.lookDeclaration) continue;
       if (Object.values(table.lookDeclaration.switches).some(flag=>flag.conflict))
         add('table-look-named-over-mask',table.id,'preserve');
-      if (resave && table.rows.some(row=>row.cells.some(cell=>/^band[12]Horz$/u.test(cell.styleTrace?.shadingSource??'')))) {
+      if (bandRisk && table.rows.some(row=>row.cells.some(cell=>/^band[12]Horz$/u.test(cell.styleTrace?.shadingSource??'')))) {
         add('recipient-band-switch-loss-on-resave',table.id,'loss');
-        if (!decisions.some(d=>d.rule==='row-banding-resave')) decisions.push({
-          rule:'row-banding-resave',behavior:'keep-authored-switches-warn-resave',basis:'observed',
-          evidence:'DOCX-07-DS-05/D008/07aca519153f/1d599d7a56'});
+        if (!decisions.some(d=>d.rule===bandRisk.rule)) decisions.push(bandRisk);
       }
     }
     for (const [i,branch] of (word.compatibility?.alternateContent??[]).entries()) {
@@ -186,10 +181,7 @@ function reviewDocx(session:Session,request:ReviewContext):ReviewResult {
 
 export const docxCompatibility:CompatibilityAdapter={
   version:'docx-3',
-  targets:[
-    {product:'desktop-word',version:docxLayoutProfiles.desktop.version,platform:'macos',language:'zh-CN',fonts:'device',purpose:'display'},
-    {product:'microsoft-word',version:'16.118.26121439',platform:'macos',language:'zh-CN',fonts:'device',purpose:'display'},
-  ],
+  targets:docxReviewTargets,
   review(native,request){ return reviewDocx(native as unknown as Session,request) },
   checkSave(native) {
     checkReferences((native as unknown as Session).ast(),(code,object,effect)=>{

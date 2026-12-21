@@ -8,6 +8,7 @@ import type {
   PptxChartSeriesFilter, PptxChartAppearance, PptxChartAppearanceCommand, PptxChartAppearanceEdit, PptxChartDataTable, PptxChartValueAxis,
 } from '../ast/chartAppearance.js';
 
+import { labelDefaults } from '../compatibility/chartLabels.js';
 import { editChartAdornment } from './chartAdornment.js';
 import { chartAxisIdRepair, validChartAxisId } from '../ast/chartAxisIds.js';
 
@@ -315,13 +316,7 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
       if (seriesIndex !== undefined && !appearance.series.some(s => s.index === seriesIndex)) {
         throw new Error('PPTX chart series was not found');
       }
-      // A reader may treat a new dLbls as a complete set of flags. Carry
-      // through the effective plot defaults unless this series overrides them.
-      const defaults = Object.freeze({
-        showLegend: appearance.labels?.showLegend ?? false,
-        showPercent: appearance.labels?.showPercent ?? false,
-        showBubble: appearance.labels?.showBubble ?? false,
-      });
+      const defaults = labelDefaults(appearance.labels);
       const fields = Object.keys(labels) as (keyof typeof labels)[];
       const changed = (current: typeof appearance.labels, inherited = false) => {
         // A plot edit must reach conflicting series defaults. Keep inherited

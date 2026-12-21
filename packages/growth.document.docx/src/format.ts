@@ -1,5 +1,5 @@
 import { recognitionPng, type imageRecognition } from '@mokrew/document/canvas/image-recognition';
-import { docxLayoutTarget, docxLayoutProfiles } from '@mokrew/docx-shared/reflow';
+import { docxPolicy } from './engine/docxRuntime/compatibility/profile.js';
 import { NativeFormat, resourceUrl } from '@mokrew/document/native';
 import type { DocumentDevice, NativeSession } from '@mokrew/document/native';
 import type { WordConformance, WordConversion, WordSourceAttributes } from '@mokrew/contracts/word-conformance';
@@ -42,14 +42,7 @@ export function create(device?: DocumentDevice, {maxUndoEntries=100, maxUndoReso
     device,
     compatibility:docxCompatibility,
     scopedReads:true,
-    policy: target => [
-      {rule:'pagination',behavior:'section-and-paragraph-constraints',basis:'document'},
-      {rule:'keep-lines',behavior:'relax-only-if-taller-than-empty-page',basis:'standard'},
-      {rule:'word-wrap',behavior:'explicit-paragraph-before-legacy-default',basis:'document'},
-      docxLayoutTarget(target)===docxLayoutProfiles.desktop
-        ? {rule:'implicit-digits',behavior:'whole-word-then-emergency-split',basis:'observed',evidence:'DOCX-07-ST-05/06'}
-        : {rule:'implicit-digits',behavior:'language-line-break',basis:'standard'},
-    ],
+    policy:docxPolicy,
     originalIfUnchanged: true,
     async projection({ native, source }, request, signal) {
       const access=docxReadAccess(request.access);

@@ -5,7 +5,7 @@ import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { nextDocumentGuid } from '@mokrew/document/opc/opc/documentIdentifier';
 import { readOfficeFileAttachment } from '@mokrew/document/opc/ooxml/embeddedFile';
 import { decryptOfficeOpenXmlPackage, encryptOfficeOpenXmlPackage } from '@mokrew/document/opc/ooxml/encryption';
-import { reviewPresentation } from './compatibility.js';
+import { reviewPresentation } from './compatibility/review.js';
 import { pptxPreflightKey } from './editor/preflightIdentity.js';
 import { normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
 import { pptxCopyIdentity } from './ast/packageIdentity.js';
@@ -21,7 +21,7 @@ import { agentPageReview } from './ast/agentPageReview.js';
 import { projectPptxDeliveryFormat } from './ast/deliveryFormat.js';
 import { deliveryReport } from './render/delivery.js';
 import { createPptxExportQueue } from './render/exportQueue.js';
-import { localSlideRules, slideRenderOptions } from './render/fitPolicy.js';
+import { localSlideRules, slideRenderOptions } from './compatibility/profiles.js';
 import { createPptxPageCache } from './render/pageCache.js';
 import { resetPptxFontIndex } from './render/localFonts.js';
 import { createFrameProjection } from './render/authorFrames.js';
@@ -506,8 +506,8 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       if (!requestedSelector || typeof requestedSelector !== 'object' || Array.isArray(requestedSelector)) throw new TypeError('PPTX 选择器无效。');
       if (requestedSelector.scope!=='playback' && ['timeMs','history'].some(key=>Object.hasOwn(requestedSelector,key)))
         throw new TypeError('时刻和触发历史只能用于放映状态查询。');
-      if (Object.hasOwn(requestedSelector,'omitMasterDecoration') || Object.hasOwn(requestedSelector,'fitSteps') || Object.hasOwn(requestedSelector,'fitJoint') || Object.hasOwn(requestedSelector,'measuredFace') || Object.hasOwn(requestedSelector,'renderTarget'))
-        throw new TypeError('请选择渲染目标，不能直接设置内部排版参数。');
+      if (['fitProfile','omitMasterDecoration','renderTarget'].some(key=>Object.hasOwn(requestedSelector,key)))
+        throw new TypeError('不能直接设置内部排版参数。');
       const selector = previewOptions.target === undefined ? requestedSelector :
         { ...requestedSelector, ...slideRenderOptions(previewOptions.target, rules) };
       if (selector.compareSaved === true && (selector.baselineSnapshot !== undefined || selector.offset > 0)

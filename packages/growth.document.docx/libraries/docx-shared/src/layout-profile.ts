@@ -1,16 +1,6 @@
-// Local layout preferences supply missing rules only. Authored settings
-// always precede target defaults, even when the explicit value is false.
-type Fields = Record<string,unknown>;
-export type DocxLayoutProfile = Readonly<{
-  id:string; version:string;
-  digits?:'whole-then-split';
-  orphanLines?:1|2;
-}>;
+import { docxLayoutProfiles, implicitDigitWrap, type DocxLayoutProfile } from './compatibility/layout.js';
 
-export const docxLayoutProfiles = {
-  standard: Object.freeze({id:'standard',version:'1'}),
-  desktop: Object.freeze({id:'desktop',version:'12.1.29182',digits:'whole-then-split',orphanLines:2}),
-} as const satisfies Record<string,DocxLayoutProfile>;
+type Fields = Record<string,unknown>;
 
 export function docxLineRules(style:Fields, compatibility:Fields, text:string,
   profile:DocxLayoutProfile=docxLayoutProfiles.standard) {
@@ -18,23 +8,17 @@ export function docxLineRules(style:Fields, compatibility:Fields, text:string,
   const explicit = typeof style.wordWrap==='boolean';
   let lineBreak = eastAsian ? 'strict' : style.kinsoku===false ? 'loose' : undefined;
   let overflowWrap = eastAsian ? 'normal' : undefined;
-  let wordBreak = explicit ? (style.wordWrap ? 'break-all' : 'normal') : undefined;
-  const targetDigits = !explicit && profile.digits==='whole-then-split' && /[0-9]{2}/u.test(text)
-    && compatibility.lineWrapLikeWord6===undefined;
+  const wordBreak = explicit ? (style.wordWrap ? 'break-all' : 'normal') : undefined;
   if (style.kinsoku===undefined) {
     if (compatibility.doNotUseEastAsianBreakRules) lineBreak='auto';
     else if (compatibility.doNotWrapTextWithPunct || compatibility.applyBreakingRules) lineBreak='strict';
     else if (compatibility.useWord97LineBreakRules) lineBreak='normal';
   }
   if (compatibility.lineWrapLikeWord6 && !explicit) overflowWrap='anywhere';
-  if (targetDigits) {
-    wordBreak='normal';
-    overflowWrap='anywhere';
-  }
+  const source = explicit ? 'wordWrap' : compatibility.lineWrapLikeWord6!==undefined ? 'lineWrapLikeWord6' : 'standard';
   return {
-    eastAsian, lineBreak, overflowWrap, wordBreak,
-    source:explicit ? 'wordWrap' : compatibility.lineWrapLikeWord6!==undefined ? 'lineWrapLikeWord6'
-      : targetDigits ? 'consecutive-digits' : 'standard',
+    eastAsian, lineBreak, overflowWrap, wordBreak, source,
+    ...(source==='standard' ? implicitDigitWrap(profile,text) : undefined),
   };
 }
 
@@ -52,13 +36,6 @@ export function docxConstraintOrigins(flow: readonly {block:Fields; before?:unkn
     result.push(i && flags[i-1] ? result[i-1]! : i);
     return result;
   },[]);
-}
-
-export function docxLayoutTarget(target:{product:string;version:string;platform:string;language?:string;fonts?:string}) {
-  return target.product==='desktop-word' && target.platform==='macos'
-    && target.language==='zh-CN' && (target.fonts==='device'||target.fonts==='local')
-    && target.version===docxLayoutProfiles.desktop.version
-    ? docxLayoutProfiles.desktop : docxLayoutProfiles.standard;
 }
 
 const verticalParagraphs = new Map<string, { mode: 'vertical-lr' | 'vertical-rl'; orientation: 'mixed' | 'upright'; reverse?: true }>([

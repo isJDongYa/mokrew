@@ -3,7 +3,7 @@ import {
   childOoxmlElements, cloneOoxmlNode, findOoxmlElements, firstOoxmlElement,
   getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute,
 } from '@mokrew/document/opc/ooxml/xmlAst';
-import { pptxLocalReferenceId, pptxTimingNodeReference } from './timingReferences.js';
+import { paragraphBuilds, pptxLocalReferenceId, pptxTimingNodeReference } from '../ast/timingReferences.js';
 
 type Node = Parameters<typeof getOoxmlAttribute>[0];
 type Shape = { id: string; children?: readonly Shape[]; textBody?: { paragraphs: readonly { level?: number }[] } };
@@ -11,20 +11,6 @@ const read = (node: Node, key: string) => getOoxmlAttribute(node, '', key);
 const set = (node: Node, key: string, value?: string) => setOoxmlAttribute(node, ooxmlName('', key, ''), value);
 const first = (node: Node, key: string) => node && firstOoxmlElement(node, node.name.namespaceUri, key);
 const all = (node: Node, key: string) => findOoxmlElements(node, node.name.namespaceUri, key) as Node[];
-
-function buildKey(shape: string, group: string) {
-  return pptxLocalReferenceId(shape) + ':' + pptxLocalReferenceId(group);
-}
-
-export function paragraphBuilds(timing: Node) {
-  const builds = new Map<string, Node>();
-  const list = first(timing, 'bldLst');
-  for (const entry of list ? childOoxmlElements(list, timing.name.namespaceUri, 'bldP') : []) {
-    const key = buildKey(read(entry, 'spid'), read(entry, 'grpId'));
-    builds.set(key, builds.has(key) ? undefined : entry);
-  }
-  return (shape: string, group?: string) => group === undefined ? undefined : builds.get(buildKey(shape, group));
-}
 
 // An authored build may carry templates, reverse order or automatic timing.
 // Such a build is not the plain paragraph sequence produced by this editor.

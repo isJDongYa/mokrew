@@ -11,7 +11,7 @@ type Layout = Extract<ReturnType<typeof inspectPage>,{boxes:unknown}>;
 type Delivery = Pick<Image['metadata'],'resources'|'fonts'> & { issues:Props[] };
 type Entry = { size:number; value:Image } | { size:number; layout:Layout } | { size:number; delivery:Delivery };
 const layoutFields = new Set(['scope','page','slideId','shapeId','cellId','offset','limit','detail','snapshot',
-  'tablePolicy','characterOffset','characterLimit','width','height','output','renderTarget','fitSteps','fitJoint','measuredFace','omitMasterDecoration']);
+  'tablePolicy','characterOffset','characterLimit','width','height','output','renderTarget','fitProfile','omitMasterDecoration']);
 function layoutSelector(options:Props, fallbackPage?:number) {
   if (options.scope !== 'layout' || (fallbackPage !== undefined && !Number.isSafeInteger(fallbackPage)) ||
       ![null,Object.prototype].includes(Object.getPrototypeOf(options))) return;
@@ -69,7 +69,7 @@ export function createPptxPageCache(limit = 16 * 1024 * 1024) {
     const { slide,position }=selectPptxPage(deck,options);
     const { width,height }=pptxPagePixels(deck.slideSize,options);
     const key=JSON.stringify([id(slide),position,id(deck.embeddedFonts),id(slide.theme),deck.slideSize.width,deck.slideSize.height,
-      localFontGeneration(),width,height,options.tablePolicy ?? 'fixed',options.output ?? 'screen',options.renderTarget,options.fitSteps,options.fitJoint,options.measuredFace,options.omitMasterDecoration]);
+      localFontGeneration(),width,height,options.tablePolicy ?? 'fixed',options.output ?? 'screen',options.renderTarget,options.fitProfile,options.omitMasterDecoration]);
     // An unchanged slide without a table is independent of the style index.
     // Keep table variants distinct so undo/redo can hit both entries.
     const tableKey=key+'/'+id(deck.tableStyles);

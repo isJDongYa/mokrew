@@ -9,7 +9,7 @@ import { allocateXlsxPartPath, allocateXlsxRelationshipId } from './metadataPack
 import { applyXlsxWorksheetTypedCellEdit } from './worksheetGridEditor.js';
 import { linkWorksheetImage, storeWorksheetImage } from './worksheetImageMedia.js';
 import { invalidateXlsxCalculationChain } from './calculationChain.js';
-import { cellImageRelationship, cellImageMime, cellImageNamespace, displayImageNodes, type DisplayImageBinding } from './displayImages.js';
+import { cellImageRelationship, cellImageMime, cellImageNamespace, displayImageNodes, type DisplayImageBinding } from '../compatibility/displayImages.js';
 import type { XmlElement } from './xmlMappedFields.js';
 
 type Entries = Map<string, Uint8Array>;

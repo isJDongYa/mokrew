@@ -1,5 +1,5 @@
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
-import { usesLegacyWorkbookConventions } from './workbookProducer.js';
+import { connectionOnlyMap, nonIgnorableFilter } from '../compatibility/source.js';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { OOXML_NAMESPACE, SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -210,41 +210,17 @@ function tableFormulas(table: Element): Element[] {
 
 // The legacy XSD lacks the 2026 CT_TableFormula xml:space attribute. Validate
 // it separately and omit only that attribute from a disposable schema copy.
-// An external editor sometimes omits mc:Ignorable on its boolean autoFilter flag.
-// Some files use an empty, connection-only FileBinding. The normal
-// binding checks above still require an active connection and a known map.
-// Supply that map's own schema to the legacy XSD validator on a copy only.
-// Never invent a payload for an unbound map or change the authored part.
-function connectionOnlyMap(entries: Entries, original: ReturnType<typeof inspectXlsxPartTree>, graph: Graph) {
-  if(!usesLegacyWorkbookConventions(entries,graph))return original;
-  const tree=structuredClone(original);
-  const info=tree.children.find((item:{kind:string})=>item.kind==='element') as Element|undefined;
-  if(!info || info.name.namespaceUri!==OOXML_NAMESPACE.spreadsheetml)return original;
-  let projected=false;
-  for(const map of children(info,'Map')){
-    const binding=child(map,'DataBinding');
-    if(!binding || binding.children.length || attr(binding,'FileBinding')!=='true' ||
-      attr(binding,'DataBindingLoadMode')!=='1'||!attr(binding,'ConnectionID')||binding.attributes.length!==3)continue;
-    const schema=children(info,'Schema').find(s=>attr(s,'ID')===attr(map,'SchemaID'));
-    const payload=schema?.children.find(node=>node.kind==='element' && node.name.namespaceUri==='http://www.w3.org/2001/XMLSchema' && node.name.localName==='schema');
-    if(payload){binding.children.push(structuredClone(payload));projected=true}
-  }
-  return projected ? tree : original;
-}
 function schemaInput(entries: Entries, {role,path,element}: Binding, graph:Graph) {
   const original = inspectXlsxPartTree(entries, path);
   if(role==='xmlMaps')return connectionOnlyMap(entries,original,graph);
   if (role!=='table') return original;
-  const ns = 'http://www.wps.cn/officeDocument/2017/etCustomData';
-  const name = 'filterBottomFollowUsedRange';
-  const flag = getOoxmlAttribute(child(element,'autoFilter'),ns,name);
-  const projectFilter = ['0','1','true','false'].includes(flag??'');
+  const projectFilter = nonIgnorableFilter(child(element,'autoFilter'));
   if (!projectFilter && !tableFormulas(element).some(f=>readXlsxFormulaSpace(f)!==undefined)) return original;
   const tree = structuredClone(original);
   const root = tree.children.find((node: {kind:string})=>node.kind==='element') as Element | undefined;
   if (!root) return original;
   const filter = child(root,'autoFilter');
-  if (projectFilter && filter) filter.attributes = filter.attributes.filter(a=>a.name.namespaceUri!==ns || a.name.localName!==name);
+  if (projectFilter && filter) filter.attributes = filter.attributes.filter(a=>a.name.namespaceUri!==projectFilter.namespace || a.name.localName!==projectFilter.name);
   for (const f of tableFormulas(root)) {
     if (readXlsxFormulaSpace(f)!==undefined)
       f.attributes = f.attributes.filter(a=>a.name.namespaceUri!==OOXML_NAMESPACE.xml || a.name.localName!=='space');

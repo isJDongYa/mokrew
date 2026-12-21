@@ -1,7 +1,7 @@
 import type { DocumentTarget } from '@mokrew/contracts/document-engine';
-import { formulaPolicy, formulaProfile } from './formulaCompatibility.js';
-import { calculateXlsxModel } from './formulaCalculation.js';
-import { measuredFunctions,measuredStorage,observedCall,lexicalProfile,profileVersion } from './formulaProfile.js';
+import { formulaPolicy } from './formulas.js';
+import { calculateXlsxModel } from '../spreadsheet/formulaCalculation.js';
+import { formulaProfile,measuredFunctions,measuredStorage,observedCall,lexicalProfile,profileVersion } from './profiles.js';
 import { trialInput, type WorkbookTrial } from './trialInput.js';
 
 // Rules are registered by the format package. A document, a consumer and a

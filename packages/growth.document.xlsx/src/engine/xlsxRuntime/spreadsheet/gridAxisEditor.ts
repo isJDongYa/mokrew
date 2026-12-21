@@ -1,6 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/gridAxisEditor.mjs
-import { controlChoice } from './controlProperties.js';
+import { controlChoice } from '../compatibility/controlHosts.js';
 import { moveXlsxBoundObject, rebaseXlsxFormControls } from './worksheetFormControls.js';
 import { shiftVolatileDependencies } from './volatileDependencies.js';
 import { rewriteXlsxAxisPivots, translatedAxisRange } from './axisBindings.js';

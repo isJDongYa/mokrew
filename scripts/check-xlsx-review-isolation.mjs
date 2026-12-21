@@ -7,7 +7,7 @@ import {test} from 'node:test';
 import {fixture,first,second,set,sheet,ledger,formula,source} from './xlsx-review-fixtures.mjs';
 const { createXlsxDocumentSession: open } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
 const { CompatibilitySession } = await installed('document/dist/compatibility.js');
-const { workbookPolicy } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/render/workbookTarget.js');
+const { workbookPolicy } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/compatibility/profiles.js');
 const out=resolve(process.argv[2]);
 mkdirSync(out,{recursive:true});
 const digest=data=>createHash('sha256').update(data).digest('hex');

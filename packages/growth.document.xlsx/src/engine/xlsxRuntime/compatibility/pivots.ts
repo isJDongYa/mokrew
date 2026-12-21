@@ -1,4 +1,4 @@
-import type {XlsxPivotMetadata} from './pivotMetadataView.js';
+import type {XlsxPivotMetadata} from '../ast/pivotMetadataView.js';
 
 export type PivotWorkbook={
   sheets?:readonly {id:string;sheetId?:number;partPath?:string}[];

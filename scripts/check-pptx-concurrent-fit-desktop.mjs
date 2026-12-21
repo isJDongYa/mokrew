@@ -31,6 +31,27 @@ function inspect(selector,show) {
     source:box.dataset.slideTextOwner,scale:+box.style.getPropertyValue('--slide-text-scale'),lines};
 }
 
+// The stage publishes the frozen revision before its text is laid out.
+// Observe the very first layout, then let the next frame test the stable state.
+function launchShow(button,selector,read) {
+  return new Promise(resolve=>{
+    const mount=new MutationObserver(()=>{
+      const surface=document.querySelector(selector);
+      if(!surface?.querySelector('.slide-text-box'))return;
+      mount.disconnect();
+      const layout=new ResizeObserver(([entry])=>{
+        if(!entry.contentRect.width||!entry.contentRect.height)return;
+        layout.disconnect();
+        const first=read(selector,true);
+        requestAnimationFrame(()=>resolve(first));
+      });
+      layout.observe(surface);
+    });
+    mount.observe(document.body,{childList:true,subtree:true});
+    button.click();
+  });
+}
+
 export async function checkConcurrentFit(ctx){
   const {host,ui,until,savedChecklistSamples:out}=ctx;
   const guide=pptxGuideDesktopDriver(ctx);
@@ -100,7 +121,10 @@ export async function checkConcurrentFit(ctx){
         await open(other);
         await choose(other,17,text.slice(17));
         await click(show,'.document-ribbon:not([hidden]) [role=tab][aria-label="放映"]');
-        await click(show,'.document-ribbon:not([hidden]) button[aria-label="从头放映"]');
+        const start=ui('.document-ribbon:not([hidden]) button[aria-label="从头放映"]');
+        await until(()=>show.evaluate('Boolean('+start+'?.getClientRects().length)'),'visible start show');
+        const first=await show.evaluate('('+launchShow.toString()+')('+start+','+JSON.stringify(stage)+','+inspect.toString()+')');
+        record('first-layout',{first});
         const prior=await guide.status();
         const state=async()=>({a:await see(ctx),b:await see(other),frozen:await see(show,true)});
         const frames=await until(async()=>{
@@ -112,7 +136,10 @@ export async function checkConcurrentFit(ctx){
         const frame=panel.presentation.slides[0].textFrames['3'];
         record('concurrent',{prior,frames,frame,agent:await read()});
         assert.deepEqual(frame.lines.map(l=>l.end),[21,41]);
-        for(const view of [frames.a,frames.b,frames.frozen]){
+        assert.equal(first.revision,String(prior.revision));
+        assert.equal(first.snapshot,frames.frozen.snapshot);
+        assert.equal(first.text,text);
+        for(const view of [first,frames.a,frames.b,frames.frozen]){
           assert.equal(view.source,'engine');
           assert.equal(view.scale,frame.displayScale??frame.scale);
           assert.deepEqual(view.lines.map(l=>l.end),[21,41]);

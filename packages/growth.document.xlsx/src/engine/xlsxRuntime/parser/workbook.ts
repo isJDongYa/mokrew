@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { XLSX_WORKBOOK_AST_KIND, createXlsxNodeMeta, freezeXlsxTree } from '../ast/workbookAst.js';
 import { calculateXlsxModel } from '../spreadsheet/formulaCalculation.js';
-import { cellImageRelationship, calculatedDisplayImage } from '../spreadsheet/displayImages.js';
+import { cellImageRelationship, calculatedDisplayImage } from '../compatibility/displayImages.js';
 import { indexedWorksheet } from '../spreadsheet/gridSource.js';
 import { XlsxRowPages } from '../ast/rowPages.js';
 import { xlsxArchiveView } from '../opc/archiveView.js';

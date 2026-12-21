@@ -4,7 +4,7 @@ import { cloneOoxmlNode, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { findParent, insertBeforeNamedChildren, requiredSlide, root } from '../presentation/editorXmlSupport.js';
-import { writeParagraphClicks } from '../ast/paragraphTiming.js';
+import { writeParagraphClicks } from '../compatibility/paragraphTiming.js';
 import { inspectPptxPackage } from '../presentation/package.js';
 
 const mc = OOXML_NAMESPACE.markupCompatibility;

@@ -12,7 +12,9 @@ import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttri
 import { EXCEL_VML_NAMESPACE as excel, OFFICE_VML_NAMESPACE as office, VML_NAMESPACE as vml, getXlsxVmlShapeId } from './comments.js';
 import { legacyIds, isGeneratedIdMap, scopedPrefix } from './legacyDrawingIds.js';
 import { selectedXlsxVmlShapes } from './legacyDrawingValidation.js';
-import { controlSources, controlRemovalOwner, controlSettings, listWindow, editableFormTypes as formTypes, propertyMime as controlsContentType, propertyNamespace as controlsNamespace } from './controlProperties.js';
+import { controlRemovalOwner, listWindow } from '../compatibility/controlHosts.js';
+import { controlMarkerNamespace, listHostDefaults } from '../compatibility/controlMarkers.js';
+import { controlSources, controlSettings, editableFormTypes as formTypes, propertyMime as controlsContentType, propertyNamespace as controlsNamespace } from './controlProperties.js';
 import { projectRadioGroups } from '../ast/radioGroups.js';
 import { parseXlsxObjectAnchor, xlsxMarkerValues } from './objectAnchor.js';
 import { inspectXlsxPackage } from './package.js';
@@ -153,7 +155,7 @@ export function moveXlsxBoundObject(entries, sheetId, target, model, anchor, col
         const source=firstOoxmlElement(presentation,ctx.ns,'anchor');
         const xdr=ctx.ns===OOXML_NAMESPACE.strictSpreadsheetml?OOXML_NAMESPACE.strictSpreadsheetDrawing:OOXML_NAMESPACE.spreadsheetDrawing;
         for (const [name,position] of [['from',from],['to',to]]) {
-            const original=firstOoxmlElement(source,xdr,name) ?? (!attachment && firstOoxmlElement(source,ctx.ns,name));
+            const original=firstOoxmlElement(source,xdr,name) ?? (!attachment && firstOoxmlElement(source,controlMarkerNamespace(ctx.ns,xdr),name));
             const column=original && firstOoxmlElement(original,xdr,'col');
             if (!column) throw Error('控件或附件的定位标记不完整，未移动。');
             for (const [key,value] of Object.entries(xlsxMarkerValues(position,offsets?.[name]))) {
@@ -270,9 +272,7 @@ export function insertXlsxCheckbox(entries,edit, addDrawing) {
     // Choose the track direction once on creation. Subsequent moves and
     // value edits must preserve the orientation stored by the author.
     const horizontal=type==='scroll' && wide;
-    // A list needs a visible row count in the legacy host. Omitting it can
-    // leave the entire item area blank while the selection still changes.
-    const listBox=type==='list'?{rows:4,scrollWidth:14}:undefined;
+    const listBox=type==='list'?listHostDefaults:undefined;
     if(end.row>1048576)throw Error('控件超出工作表。');
     const anchor={kind:'twoCell',from:origin,to:end};
     const legacy=openVml(entries,ctx,true);
@@ -318,10 +318,9 @@ export function insertXlsxCheckbox(entries,edit, addDrawing) {
     const rel=allocateXlsxRelationshipId(outgoing(readXlsxPackageGraph(entries),ctx.sheetPart).map(item=>item.id),'rIdFormControl');
     updateOoxmlRelationships(entries,ctx.sheetPart,{upsert:[{id:rel,type:ctx.owner+'/ctrlProp',target:posix.relative(posix.dirname(ctx.sheetPart),ctrlPart),targetMode:'Internal'}]}, xlsxPartDrafts(entries));
     const xdr=OOXML_NAMESPACE.spreadsheetDrawing, prefix=scopedPrefix(ctx.root,xdr,'xdr');
-    // The worksheet owns the control's endpoints. Their coordinate fields
-    // belong to SpreadsheetDrawing, as do the separate shape's two markers.
     const sp=ctx.root.name.prefix;
-    const marker=(local,point)=>element(sp,ctx.ns,local,{},[
+    const endpoints=controlMarkerNamespace(ctx.ns,xdr);
+    const marker=(local,point)=>element(endpoints===xdr?prefix:sp,endpoints,local,{},[
         element(prefix,xdr,'col',{},text(point.column-1)),element(prefix,xdr,'colOff',{},text((point.columnOffset??0)*9525)),
         element(prefix,xdr,'row',{},text(point.row-1)),element(prefix,xdr,'rowOff',{},text((point.rowOffset??0)*9525)),
     ]);

@@ -1,6 +1,7 @@
 // @ts-nocheck
+import { lostDynamicSection, restoreDynamicBinding } from '../compatibility/source.js';
 import { xlsxCalendarSystem } from '../spreadsheet/dateSerial.js';
-import { calculatedDisplayImage, displayImagePreview } from '../spreadsheet/displayImages.js';
+import { calculatedDisplayImage, displayImagePreview } from '../compatibility/displayImages.js';
 import { independentPages, recalculatePages } from './pagedWorkbook.js';
 import { cellOffset, rowOffset, inheritGroups } from './gridIndex.js';
 import { createMetadataBindingPlanner } from './metadataBindings.js';
@@ -106,11 +107,7 @@ export function recalculateXlsxAst(ast, selection, options) {
   const changedParts = [];
   let omittedSpill = false;
   let dynamicMetadataPart;
-  // An external editor can drop the whole XLDAPR section on import. Only repair this
-  // producer's file when a catalog survived, the original cell has no cm
-  // binding and a verified spill actually resized or hit a blocker.
-  const missingDynamicSection = metadataCatalog && !metadataCatalog.types.some(type => type.name === 'XLDAPR')
-    && /^WPS(?:\s|$)/iu.test(ast.workbook.documentProperties?.extended?.Application ?? '');
+  const missingDynamicSection = lostDynamicSection(metadataCatalog, ast.workbook.documentProperties?.extended?.Application);
   const dirty = meta => meta.dirtyState === 'modified' ? meta : createNodeMeta({ ...meta, dirtyState: 'modified' });
   for (const [sheetId, sheet] of worksheets) {
     if (selection.sheetId && selection.sheetId !== sheetId) continue;
@@ -154,9 +151,8 @@ export function recalculateXlsxAst(ast, selection, options) {
         member.membership?.range!==cell.formulaMembership?.range || member.membership?.kind!==cell.formulaMembership?.kind);
       // A propagated error alone does not establish a blocker at this
       // anchor. Neither do spelling changes such as E10:E10 -> E10.
-      const restore = missingDynamicSection && dynamicRange && cell.formula?.kind === 'array'
-        && cell.cellMetadataIndex === undefined && (calculation.spillSources.get(key)?.blocked ||
-          (changedRange && result.kind !== 'error'));
+      const restore = missingDynamicSection && dynamicRange && restoreDynamicBinding(cell,
+        calculation.spillSources.get(key)?.blocked, changedRange, result.kind);
       if (!restore && !changedRange && !changedMembership && sameCache) continue;
       const nodeId = `xlsx:cell:${sheetId}:${cell.reference}`;
       const savedRange = dynamicRange ?? pending.get(key)?.dynamicRange;

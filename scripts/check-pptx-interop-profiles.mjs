@@ -52,6 +52,11 @@ async function outputProfiles(){
   try{
     edit(text(18));
     const root=native.ast(),before=await compile(),state=native.state();
+    const ordinary=await layout();
+    assert.equal(ordinary.box.fitMethod,'measure-and-reflow');
+    for(const fitProfile of ['joint-reflow','measured-steps','local-steps']) {
+      await assert.rejects(project({view:'pptx-agent-ast',selector:{scope:'layout',...address,fitProfile}}),/排版参数/);
+    }
     for(const target of [office,stepped]){
       const trial=await project({view:'presentation-text-fit',target,command:text(17)});
       assert.equal(trial.proposed.scale,target===office ? .925 : .9);
@@ -80,10 +85,16 @@ async function outputProfiles(){
       assert.notEqual(paper.results[0].key,content.results[0].key);
       assert.deepEqual(box.authoredFit.fontScale,undefined);
       assert.deepEqual(box.authoredFit.lineSpaceReduction,undefined);
+      assert.deepEqual(await layout(),ordinary);
       assert.equal(native.ast(),root);
       assert.deepEqual(native.state(),state);
       assert.equal(hash(await compile()),hash(before));
       report.outputs.push({target,trial,box,frame,content,paper,printed,exported});
+    }
+    for(const difference of [{version:'unmeasured'},{language:'en-US'},{platform:'windows'},{fonts:'Arial'}]){
+      const alternate=await layout({...office,...difference});
+      assert.equal(alternate.box.fitMethod,'measure-and-reflow');
+      assert.deepEqual(alternate.box.lines,ordinary.box.lines);
     }
     assert.notEqual(report.outputs[0].exported,report.outputs[1].exported);
     assert.notEqual(report.outputs[0].printed,report.outputs[1].printed);
@@ -135,7 +146,10 @@ async function ordinarySave(){
     assert.equal(hash(initial),digest);
     edit(text(17,'Courier New',where));
     const root=native.ast(),state=native.state(),before=await compile();
-    report=await review('save',[office,stepped],owner);
+    report=await review('save',undefined,owner);
+    assert.deepEqual(report.results.map(row=>row.target),[stepped,office]);
+    const explicit=await review('save',[office,stepped],owner);
+    assert.deepEqual(explicit.results,report.results.toReversed());
     assert.equal(report.origin.revision,state.revision);
     assert.equal(report.results.length,2);
     assert.ok(!('copy' in report));

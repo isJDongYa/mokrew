@@ -1,7 +1,5 @@
 // @ts-nocheck
-import { isDeepStrictEqual } from 'node:util';
-import { advanceWordTextVersion } from './wordNativeVersions.js';
-import { nativeWordIdentifier } from '../../wordIdentifiers.js';
+import { pairedShapeLabel } from '../../compatibility/shapeLabel.js';
 import { activeWordElements } from './wordDocumentEditor.part04.js';
 import { wordArtEffects } from '@mokrew/docx-shared/word-art';
 import { parseRunProperties } from '../../parser/word.part04.js';
@@ -220,86 +218,6 @@ function newCaptionPitch(surface, body, placement, size) {
     return Math.max(minimum,Math.min(natural,Math.floor(available/lines)))/20;
 }
 
-// A VML fallback is independently authored unless the selected shape and
-// its peer carry exactly the same single paragraph, identity and styling.
-// Never rebuild the VML subtree or guess which one of several choices to edit.
-function pairedShapeLabel(context, placement, shape) {
-    const {markupCompatibility:mc,wordprocessingml:w,wordprocessingDrawing:wp,vml:v,
-        officeVml:o,wordVml:w10,word2010:w14,drawingml:a,xmlns,xml} = OOXML_NAMESPACE;
-    const matches = (node,uri,name) => node?.name.namespaceUri===uri && node.name.localName===name;
-    const alternate = findAncestor(context.root,placement,n=>matches(n,mc,'AlternateContent'));
-    if (!alternate || context.wordNamespace!==w || placement.name.namespaceUri!==wp) return;
-    const [choice,fallback,extra] = childOoxmlElements(alternate);
-    if (extra || !matches(choice,mc,'Choice') || !matches(fallback,mc,'Fallback')) return;
-    const only = (node,uri,name) => {
-        const elements = node && childOoxmlElements(node);
-        if (elements?.length===1 && matches(elements[0],uri,name)) return elements[0];
-    };
-    const drawing = only(choice,w,'drawing'), pict = only(fallback,w,'pict');
-    if (!pict || !drawing || only(drawing,wp,placement.name.localName)!==placement) return;
-    const [graphic,second] = childOoxmlElements(placement,a,'graphic');
-    const data = only(graphic,a,'graphicData');
-    if (second || only(data,shapeNamespace,'wsp')!==shape || attribute(data,'uri')!==shapeNamespace
-        || childOoxmlElements(shape,shapeNamespace,'txbx').length!==1) return;
-    const bare = item=>item.attributes.every(attr=>attr.name.namespaceUri===xmlns);
-    if (![alternate,fallback,pict,shapeChild(shape,'txbx')].every(bare) || choice.attributes.some(attr=>
-        attr.name.namespaceUri!==xmlns && !matches(attr,'','Requires'))) return;
-    let selected = false;
-    const active = activeWordElements(context,(decision,node)=>{
-        if (node!==alternate) return;
-        const required = decision.choices[0]?.requires;
-        selected = decision.selected===0 && required?.length===1 && required[0].namespace===shapeNamespace;
-    });
-    if (!selected || !active.has(drawing)) return;
-
-    const [props,another] = childOoxmlElements(placement,wp,'docPr');
-    const name = getOoxmlAttribute(props,'','name');
-    const [legacy,duplicate] = childOoxmlElements(pict,v,'shape');
-    if (!name?.trim() || another || duplicate || !legacy || getOoxmlAttribute(legacy,'','id')!==name
-        || childOoxmlElements(pict).some(n=>n!==legacy && !matches(n,v,'shapetype'))) return;
-    const unique = (uri,tag,key) => findOoxmlElements(context.root,uri,tag)
-        .filter(n=>getOoxmlAttribute(n,'',key)===name).length===1;
-    if (!unique(wp,'docPr','name') || !unique(v,'shape','id')) return;
-    const [definition,otherType] = childOoxmlElements(pict,v,'shapetype');
-    if (otherType || definition && (!getOoxmlAttribute(definition,'','id') ||
-        getOoxmlAttribute(legacy,'','type')!=='#'+getOoxmlAttribute(definition,'','id') ||
-        childOoxmlElements(definition).some(n=>childOoxmlElements(n).length ||
-            !matches(n,v,'stroke') && !matches(n,v,'path')))) return;
-    const [box,linked] = childOoxmlElements(legacy,v,'textbox');
-    if (!box || linked || !bare(box) || /mso-next-textbox/iu.test(attribute(legacy,'style')??'')
-        || legacy.attributes.some(({name:n})=>n.namespaceUri!==xmlns && !(
-            n.namespaceUri===o && ['spid','spt','gfxdata'].includes(n.localName) ||
-            !n.namespaceUri && ['id','type','style','coordsize','fillcolor','filled','stroked',
-                'strokecolor','strokeweight'].includes(n.localName)))) return;
-    for (const child of childOoxmlElements(legacy)) {
-        if (child===box) continue;
-        if (childOoxmlElements(child).length) return;
-        if (matches(child,o,'lock')) {
-            if (child.attributes.some(a=>a.name.namespaceUri!==xmlns && !matches(a,v,'ext') &&
-                !['0','false','f','off'].includes(a.value))) return;
-        } else if (matches(child,v,'imagedata')) {
-            if (child.attributes.some(a=>a.name.namespaceUri!==xmlns && !(matches(a,o,'title') && a.value===''))) return;
-        } else if (!matches(child,v,'fill') && !matches(child,v,'stroke') &&
-            !matches(child,w10,'wrap') && !matches(child,w10,'anchorlock')) return;
-    }
-
-    const content = only(shapeChild(shape,'txbx'),w,'txbxContent'), peer = only(box,w,'txbxContent');
-    if (!content || !peer || !isDeepStrictEqual(content,peer)) return;
-    const paragraph = only(peer,w,'p');
-    const version = getOoxmlAttribute(paragraph,w14,'textId');
-    if (version!==undefined && !nativeWordIdentifier(version)) return;
-    const id = getOoxmlAttribute(paragraph,w14,'paraId');
-    if (!nativeWordIdentifier(id) || findOoxmlElements(context.root,w,'p')
-        .filter(p=>getOoxmlAttribute(p,w14,'paraId')?.toUpperCase()===id.toUpperCase()).length!==2) return;
-    const plain = node => node.name.namespaceUri===w && !/Change$/u.test(node.name.localName) &&
-        node.attributes.every(a=>[w,w14,xml,xmlns].includes(a.name.namespaceUri)) &&
-        childOoxmlElements(node).every(plain);
-    const [target,other] = findOoxmlElements(peer,w,'t');
-    if (target && !other && plain(peer) && target.children.length===1 && target.children[0].kind==='text') {
-        return {target,owner:only(content,w,'p'),paragraph};
-    }
-}
-
 export function setWordShapeText(context, shape, value, placement) {
     const properties = shapeChild(shape,'cNvSpPr'), body = shapeChild(shape,'bodyPr');
     const surface=shapeChild(shape,'spPr');
@@ -312,11 +230,8 @@ export function setWordShapeText(context, shape, value, placement) {
     if (shapeChild(shape,'txbx')) {
         const existing = wordShapeTextNode(shape);
         if (!existing) throw new Error('请使用文本框编辑器修改此图形中的内容');
-        const mirror = pairedShapeLabel(context, placement, shape);
-        // Both branches encode the same paragraph. Letting the final reconciliation
-        // stamp each copy separately would split their identity on the next edit.
-        if (mirror && mirror.target.children[0].value!==value) advanceWordTextVersion(mirror.owner,mirror.paragraph);
-        for (const target of mirror ? [existing, mirror.target] : [existing]) {
+        const mirror = pairedShapeLabel(context, placement, shape, value, {findAncestor, activeWordElements});
+        for (const target of mirror ? [existing, mirror] : [existing]) {
             setElementText(target,value);
             if (/^\s|\s$/u.test(value)) setOoxmlAttribute(target,ooxmlName('xml','space',OOXML_NAMESPACE.xml),'preserve');
         }

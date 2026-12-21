@@ -1,7 +1,8 @@
+import { needsStripePrefix, selectorBands } from '../../compatibility/tableBands.js';
 import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import type { NativeElement as Element } from '../../ast/wordNodes.js';
 import { mergeTableStyle, mergeTableSurface, parseTableStyle } from '../../parser/word.part01.js';
-import { parseTableLook, parseTableSurface, tableBandSize, tableSelectors, tableConditionalRegion, tableRegionGrid, tableRegionTypes } from '../../parser/word.part02.js';
+import { parseTableLook, parseTableSurface, tableSelectors, tableConditionalRegion, tableRegionGrid, tableRegionTypes } from '../../parser/word.part02.js';
 import { wordBoolean } from '../../parser/wordSchemaValues.js';
 import { wordTableCellSpan } from '../../wordTableGrid.js';
 import { tableStyleDefinitions } from './wordStyleEditing.js';
@@ -21,7 +22,6 @@ const gridEdits = new Set(['word.insertTableRow', 'word.deleteTableRow', 'word.i
     'word.mergeTableCells', 'word.splitTableCell', 'word.splitTable', 'word.reorderTableBand', 'word.reshapeTable', 'word.sortTableRows']);
 const keys = tableSelectors.map(([, key]) => key);
 const regionFlags: readonly string[] = tableSelectors.map(([flag]) => flag);
-const striped = (mask: string) => keys.some((k,i) => k.startsWith('band') && mask[i]==='1');
 const child = (node: Element | undefined, name: string): Element | undefined => node && directWordChild(node, name);
 const value = (node: Element | undefined, name: string) => node && getOoxmlAttribute(node,node.name.namespaceUri,name);
 const pending = (props: Element | undefined) => props && (child(props,props.name.localName+'Change')
@@ -55,14 +55,7 @@ function selections(context: Context, table: Element) {
     const multi = context.partChanges.tableSettings?.officeSettings?.differentiateMultirowTableHeaders;
     const controls = new Map();
     const {rows,rowGrids,columnCount,styledHeaders,look} = tableRegionGrid(table,child(table,'tblGrid'),resolved,surface,multi,controls);
-    // An explicitly authored zero is not an implicit one. A named style
-    // without a usable period must not acquire an alternate representation
-    // of stripes that were never enabled in that definition.
-    const enabled = (field: string) => {
-        const source = child(props,field) ? props : parents.map(node => child(node,'tblPr')).find(pr => child(pr,field));
-        return source && tableBandSize(source,field) !== undefined;
-    };
-    const horizontal = enabled('tblStyleRowBandSize'), vertical = enabled('tblStyleColBandSize');
+    const [horizontal,vertical] = selectorBands(props,parents);
     for (const [index,row] of rows.entries()) {
         if (controls.has(row) || pending(child(row,'trPr'))) continue;
         const exception = child(row,'tblPrEx');
@@ -101,9 +94,7 @@ function sync(context: Context, before: Map<Element,Selection>, table: Element, 
         const prior = before.get(member)?.mask;
         const props = child(member,properties);
         const old = child(props,'cnfStyle');
-        // Do not generate unrelated header or corner properties just because
-        // another member moved. A new stripe sequence must include its prefix.
-        if (prior === mask && (old || !apply && !striped(mask))) continue;
+        if (prior === mask && (old || !apply && !needsStripePrefix(mask))) continue;
         // Only shift zero paragraph masks on a structural change. Explicit
         // style application must not turn an authored all-off marker on.
         if (old && (!prior || !derived(old,prior,!apply && properties==='pPr'))) continue;

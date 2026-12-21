@@ -1,5 +1,5 @@
-import { measuredRegularFace } from './fitPolicy.js';
-import { solveJointFit, jointAdvance, jointGrowthHeight, jointLineHeight } from './jointFit.js';
+import { fitMeasurement, measuredFit, jointAdvance, jointGrowthHeight, jointLineHeight } from '../compatibility/textFit.js';
+import type { FitProfile } from '../compatibility/profiles.js';
 import { solvePptxTextFit } from '@mokrew/pptx-shared/pptx-text-fit';
 import { visualPositions, shapedClusters } from './shapedText.js';
 import type { DrawingFrame } from '@mokrew/pptx-shared/drawing-frame';
@@ -32,7 +32,7 @@ export const EMU = 12700;
 export type Props = Readonly<Record<string, any>>;
 export type Point = { x: number; y: number };
 export type Frame = { x: number; y: number; width: number; height: number };
-export type LayoutPage = { measuredFace?:boolean; fitJoint?:boolean; fitSteps?: boolean; frame:DrawingFrame; width: number; height: number; sx: number; sy: number; theme: Props; remaining: number; typefaces: PageFonts };
+export type LayoutPage = { fitProfile?:FitProfile; frame:DrawingFrame; width: number; height: number; sx: number; sy: number; theme: Props; remaining: number; typefaces: PageFonts };
 type Piece = { pictureBullet?:string; math?: ReturnType<typeof layoutMath>; mathId?: string; text: string; start: number; end: number; font: string; size: number; color: string; width: number;
   shift: number; tracking: number; kerning: 'none' | 'normal' | 'auto'; index: number; gap?: number;
   ascent: number; descent: number; rtl: boolean; underline: boolean; strike: boolean };
@@ -184,25 +184,13 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
   const width = turned ? allWidth : Math.max(0, (allWidth - (columns - 1) * gutter) / columns);
   const height = turned ? Math.max(0, (allHeight - (columns - 1) * gutter) / columns) : allHeight;
   const toPage = localToPage(page.frame,origin,angle,EMU,{x:-w/2+left,y:-h/2+top});
-  // An explicit profile, including its standard fallback, takes precedence.
-  // Otherwise an authored pair may be replayed only on the measured face.
-  const unprofiled = page.fitJoint === undefined && page.fitSteps === undefined;
-  const simpleBox = unprofiled && !cell && !turned && columns === 1 && !p.textWarp;
-  const authored = simpleBox && p.overflow === 'text-autofit' &&
-    ((p.fontScale ?? 100) < 100 || (p.lineSpaceReduction ?? 0) > 0);
-  const eligible = (!page.measuredFace && !authored) || !cell && !turned && !p.textWarp &&
-    body.paragraphs?.every((para:Props)=>!para.bullet && !para.lineSpacing && !para.rightToLeft &&
-      para.runs?.every((run:Props)=>{
-        const style=effectivePptxRun(para,run,page.theme.fonts).values;
-        return !run.math && !run.fieldId && /^[0-9]+$/u.test(run.text) &&
-          style.fontFamily==='Courier New' && style.fontSize===24 && !style.bold && !style.italic &&
-          !style.spacing && !style.baseline;
-      })) && !page.typefaces.resolve('Courier New','regular') && page.typefaces.has('Courier New') &&
-    page.typefaces.system('Courier New','regular')?.digest===measuredRegularFace;
-  const stepped = eligible && page.fitSteps === true && p.overflow === 'text-autofit';
-  const requestedJoint = eligible && page.fitJoint === true;
+  const plain = !cell && !turned && !p.textWarp;
+  const simpleBox = !page.fitProfile && plain && columns === 1;
+  const method = fitMeasurement(page,body,p,plain,columns);
+  const requestedJoint = method === 'joint-reflow';
   // Permit a twip of rounding in fractional advances at a line boundary.
-  const allowance = stepped || requestedJoint || simpleBox && p.horizontalOverflow !== 'clip' && p.verticalOverflow !== 'clip' ? .05 : 0;
+  const allowance = method === 'measured-steps' || requestedJoint ||
+    simpleBox && p.horizontalOverflow !== 'clip' && p.verticalOverflow !== 'clip' ? .05 : 0;
   const baseLimitations = [...limitations];
   function flow(scale: number, reduction = p.lineSpaceReduction ?? 0, joint = requestedJoint) {
     const limitations = new Set(baseLimitations);
@@ -456,20 +444,15 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
       fits:fits(trial), excessWidth:Math.max(0,trial.maxWidth-width),excessHeight:Math.max(0,trial.usedHeight-height)});
     return trial;
   };
-  const trial = p.overflow === 'text-autofit' && (requestedJoint || authored && eligible)
-    ? solveJointFit((scale, reduction) => measureStep(scale, reduction, true), fits) : undefined;
-  // A stored scale is never a ceiling. Remeasure the current text and frame,
-  // including alternatives at the same scale but with different leading.
-  const joint = requestedJoint || (!!trial && !trial.exhausted &&
-    trial.scale * 100 === (p.fontScale ?? 100) && trial.layout.reduction === (p.lineSpaceReduction ?? 0));
-  if (trial && !joint) attempts.length = 0;
-  const fit = p.overflow !== 'text-autofit' ? undefined : joint ? trial :
-    solvePptxTextFit(initialScale, measureStep, fits, columns > 1 || !!turned, !!stepped);
+  const shrink = p.overflow === 'text-autofit';
+  const trial = shrink && method ? measuredFit(method,p,measureStep,fits) : undefined;
+  if (!trial && attempts.length) attempts.length = 0;
+  const fit = shrink ? trial ?? solvePptxTextFit(initialScale,measureStep,fits,columns > 1 || !!turned) : undefined;
   const result = fit?.layout ?? flow(initialScale);
   for (const item of result.limitations) limitations.add(item);
   const { lines, fonts, scale, maxWidth, usedHeight } = result;
   const anchor = cell?.anchor ?? p.anchor ?? 'top';
-  const requiredHeight = joint && p.overflow==='shape-autofit' && fonts.length && columns===1
+  const requiredHeight = requestedJoint && p.overflow==='shape-autofit' && fonts.length && columns===1
     ? Math.max(usedHeight,jointGrowthHeight(fonts[0]!.size,lines.length)) : usedHeight;
   const grownHeight = p.overflow === 'shape-autofit' && !cell && columns === 1 ? Math.max(height, requiredHeight) : height;
   if (p.overflow === 'shape-autofit' && columns > 1) limitations.add('multicolumn-autogrow');
@@ -607,7 +590,7 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
   return { lines: boxes, lineCount: lines.length, lastBaseline: boxes.at(-1)?.baseline, glyphs, scale,
     fonts, fontRanges: fontRanges.slice(0, 1024), fontRangesTruncated: fontRanges.length > 1024, columns, anchor,
     fit: p.overflow ?? 'none', initialScale, fitProbes: fit?.probes, fitExhausted: fit?.exhausted, lineSpaceReduction: result.reduction,
-    fitMethod: joint && fit ? 'joint-reflow' : stepped ? 'measured-steps' : fit ? 'measure-and-reflow' : p.overflow ?? 'none',
+    fitMethod: trial?.method ?? (fit ? 'measure-and-reflow' : p.overflow ?? 'none'),
     localFrame:{units:'pt',width:w,height:h,insets:{top,right,bottom,left},columnWidth:width,columnHeight:height,gutter},
     authoredFit:{fontScale:p.fontScale, lineSpaceReduction:p.lineSpaceReduction},
     usedHeight,displaySizes:fonts.map(f=>Math.round(f.size)),

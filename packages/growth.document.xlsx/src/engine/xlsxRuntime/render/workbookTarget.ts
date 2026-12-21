@@ -1,30 +1,10 @@
-import { formulaProfile, measuredFunctions, measuredStorage, lexicalProfile } from '../spreadsheet/formulaProfile.js';
-import type { DocumentTarget } from '@mokrew/contracts/document-engine';
-import type { TargetDecision } from '@mokrew/document/native';
+import { functionProfile } from '../compatibility/profiles.js';
 import { documentTarget } from '@mokrew/contracts/document-review';
 import { sheetAddress, sheetSplitPanes, type SheetView, type sheetAxes } from '@mokrew/document/sheet-layout';
 
-type Profile=Readonly<DocumentTarget>;
 type Mode={ mode?:string; referenceMode?:string; calculationCompleted?:boolean; calculateOnSave?:boolean };
 type Bounds={top:number;bottom:number;left:number;right:number};
 type Axes=ReturnType<typeof sheetAxes>;
-
-// A display warning can suggest a separate export. It must not supply a
-// function result or override the document's calculation/reference settings.
-export function workbookPolicy(target:Profile):readonly TargetDecision[] {
-  return [
-    {rule:'date-epoch',behavior:'workbook-date-system',basis:'document'},
-    {rule:'calculation',behavior:'workbook-calculation-mode',basis:'document'},
-    {rule:'grid',behavior:target.purpose==='print'?'print-bands':'worksheet-view',basis:'standard'},
-    {rule:'references',behavior:'use-refMode-or-A1',basis:'document'},
-    {rule:'result-cache',behavior:'respect-calcMode-and-pending-calculation',basis:'document'},
-    measuredFunctions(target)
-      ? {rule:'functions',behavior:formulaProfile,basis:'observed',evidence:'formula-corpus/F146,F183,E056-E060,E128-E130'}
-      : measuredStorage(target)
-        ? {rule:'functions',behavior:lexicalProfile,basis:'observed',evidence:'prefix/B1:D1,B3:E4;edge/P10:Q17'}
-        : {rule:'functions',behavior:'standard',basis:'standard'},
-  ];
-}
 
 function displayArea(axes:Axes,view:SheetView|undefined,bounds:Bounds) {
   const pane=view?.pane;
@@ -59,7 +39,7 @@ export class WorkbookDisplayWindow {
     const cached=this.last?.axes===axes && this.last.key===key;
     if(!cached)this.last={key,axes,area:displayArea(axes,view,bounds)};
     return {target,cacheHit:cached,position:structuredClone(this.last!.area),
-      functions:measuredFunctions(target)?formulaProfile:measuredStorage(target)?lexicalProfile:'standard',
+      functions:functionProfile(target),
       references:calc?.referenceMode??'A1',calculation:calc?.mode??'auto',
       pending:calc?.calculationCompleted===false,calculateOnSave:calc?.calculateOnSave!==false};
   }

@@ -1,4 +1,5 @@
-export { docxVerticalParagraph, docxContinuationLimit, initialDocxExtent, docxLayoutTarget, docxLayoutProfiles, docxLineRules, docxOrphanLines, docxConstraintOrigins, type DocxLayoutProfile } from './layout-profile.js';
+export { docxVerticalParagraph, docxContinuationLimit, initialDocxExtent, docxLineRules, docxOrphanLines, docxConstraintOrigins } from './layout-profile.js';
+export { docxLayoutTarget, docxLayoutProfiles, docxReviewTargets, type DocxLayoutProfile } from './compatibility/layout.js';
 
 // Format-specific pagination rules. The device supplies measured line boxes,
 // note extents and column geometry, never a second editable paragraph model.

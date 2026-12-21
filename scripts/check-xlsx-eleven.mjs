@@ -36,7 +36,7 @@ const verifyModes=(s,verify)=>{
   recalc(b);verify(b);b.close();
  }
 };
-const {analyzeFormulaCompatibility:analyze}=await import(pathToFileURL(join(toolsPath,'growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/formulaCompatibility.js')));
+const {analyzeFormulaCompatibility:analyze}=await import(pathToFileURL(join(toolsPath,'growth.document.xlsx/dist/engine/xlsxRuntime/compatibility/formulas.js')));
 {
  const b=blank('fields.xlsx',options);
  run(b,set('A1',7),formula('B1','FIELDVALUE(A1,"Height")'),formula('B2','FIELDVALUE("sample","Height")'),

@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { xlsxCalendarSystem } from '../spreadsheet/dateSerial.js';
 import { hasXlsxSheetSpans } from '../spreadsheet/formulaReferences.js';
-import { displayImageBinding } from '../spreadsheet/displayImages.js';
+import { displayImageBinding } from '../compatibility/displayImages.js';
 import { checkDelimitedTarget } from '../ast/delimitedTarget.js';
 import { validateCalculationPropertiesEdit } from '../spreadsheet/workbookModel.js';
 import { validateXlsxWorksheetViewEdit } from '../spreadsheet/worksheetViewEditor.js';

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const runtime = fileURLToPath(new URL('../packages/growth.document.xlsx/src/engine/xlsxRuntime/', import.meta.url));
 const allowed = new Map([
+  ['compatibility',new Set(['compatibility','spreadsheet','ast'])],
   ['ast', new Set(['ast','spreadsheet'])],
   ['spreadsheet',new Set(['spreadsheet','ast','opc'])],
   ['opc',new Set(['opc','ast','spreadsheet'])],
@@ -13,6 +14,16 @@ const allowed = new Map([
   ['editor', new Set(['editor','parser','ast','spreadsheet','opc'])],
   ['render', new Set(['render','ast','spreadsheet','preview'])],
   ['compiler', new Set(['compiler','ast','spreadsheet','opc'])],
+]);
+
+// Only the relevant rules are callable at each boundary. A stage cannot
+// import the review coordinator, the trial evaluator or another editor.
+const ruleImports = new Map([
+  ['ast', new Set(['displayImages','formulas','source'])],
+  ['spreadsheet', new Set(['controlHosts','controlMarkers','displayImages','source','compactRows'])],
+  ['parser', new Set(['displayImages'])],
+  ['editor', new Set(['displayImages'])],
+  ['render', new Set(['profiles'])],
 ]);
 
 function sources(directory) {
@@ -27,9 +38,22 @@ for (const [layer, permitted] of allowed) {
   assert.ok(files.length > 0, 'Missing XLSX layer ' + layer);
   for (const file of files) {
     const source = readFileSync(file, 'utf8');
+    if (layer !== 'compatibility') {
+      assert.doesNotMatch(source, /\btarget\.(?:product|platform|version)\s*[!=]==?/u, relative(runtime,file));
+    }
     for (const [, target] of source.matchAll(/\b(?:from\s+|import\s*\(\s*)['"](\.[^'"]+\.js)['"]/gu)) {
       const path = relative(runtime, resolve(dirname(file), target));
       const dependency = path.split(sep)[0];
+      if (dependency === 'compatibility' && layer !== dependency) {
+        const [, rule] = /^compatibility\/([a-zA-Z]+)\.js$/u.exec(path.split(sep).join('/')) ?? [];
+        assert.ok(ruleImports.get(layer)?.has(rule), relative(runtime, file) + ' cannot use ' + path);
+        continue;
+      }
+      if (layer === 'compatibility') {
+        const owner = relative(runtime,file).split(sep).join('/');
+        if (owner === 'compatibility/review.ts' && path === join('compiler','saveChecks.js')) continue;
+        if (owner === 'compatibility/source.ts' && path === join('opc','partTrees.js')) continue;
+      }
       assert.ok(permitted.has(dependency), relative(runtime, file) + ' depends on ' + path);
     }
   }

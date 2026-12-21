@@ -1,8 +1,8 @@
 /** Fit in shape-local units. A saved fontScale is a seed, never a ceiling.
  * Callers provide a complete line/column reflow for every distinct probe. */
 export function solvePptxTextFit<T>(initial: number, measure: (scale:number) => T,
-  fits: (measurement:T) => boolean, discrete = false, stepped = false) {
-  const minimum = stepped ? .25 : .01;
+  fits: (measurement:T) => boolean, discrete = false) {
+  const minimum = .01;
   const seed = Math.max(minimum, Math.min(1, Number.isFinite(initial) ? initial : 1));
   const probes: {scale: number; fits: boolean}[] = [];
   let best: {scale:number; layout:T} | undefined;
@@ -18,12 +18,7 @@ export function solvePptxTextFit<T>(initial: number, measure: (scale:number) => 
     if (!best && scale === minimum) best = {scale, layout};
     return ok;
   }
-  if (stepped) {
-    // The target only accepts discrete percentages. Reflow the entire text
-    // at each size, including the floor even if it still does not fit.
-    for (let percent=100; percent>=30; percent-=10) if (probe(percent/100)) break;
-    if (!best) probe(minimum);
-  } else if (!probe(1)) {
+  if (!probe(1)) {
     let high = 1;
     if (discrete) {
       // A column jump can make a larger size fit after a smaller one failed.

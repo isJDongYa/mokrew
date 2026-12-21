@@ -1,6 +1,6 @@
 import { PptxDrawingClipboard } from './engine/pptxRuntime/drawingClipboard.js';
 import { PptxSlideClipboard } from './engine/pptxRuntime/slideClipboard.js';
-import { fitRules, localSlideRules, overrides, slideTargets, type SlideRules } from './engine/pptxRuntime/render/fitPolicy.js';
+import { localSlideRules, slidePolicy, slideTargets, type SlideRules } from './engine/pptxRuntime/compatibility/profiles.js';
 import { NativeFormat, resourceUrl } from '@mokrew/document/native';
 import type { DocumentDevice, NativeSession, ReviewContext, ReviewResult } from '@mokrew/document/native';
 import { imageRecognition } from '@mokrew/document/canvas/image-recognition';
@@ -34,16 +34,7 @@ export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: 
         return device.run(async()=>session.compatibility(request,true),request.signal);
       },
     },
-    policy: target => {
-      const override = overrides(target, rules);
-      return [
-        {rule:'typeface',behavior:'theme-and-script',basis:'document'},
-        {rule:'master-text',behavior:'explicit-run-before-layout-and-master',basis:'document'},
-        ...(override?.masterGraphics ? [{ rule:'master-graphics', behavior:override.masterGraphics, basis:'local' as const }] : []),
-        ...fitRules(target,rules),
-        {rule:'shape-autofit',behavior:'report-required-extent',basis:'standard'},
-      ];
-    },
+    policy: target => slidePolicy(target,rules),
     originalIfUnchanged: true,
     async open({ name, bytes, password }, signal) {
       signal?.throwIfAborted();

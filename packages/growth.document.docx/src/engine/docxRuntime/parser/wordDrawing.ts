@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/wordDrawing.mjs
+import { varyChartPoints } from '../compatibility/chartColors.js';
 import { OOXML_NAMESPACE, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { parseInkMl } from '@mokrew/document/opc/ooxml/ink-ml';
 import { parseRelationships } from '@mokrew/document/opc/projection/xml';
@@ -125,10 +126,8 @@ export function parseWordChartContent(pkg, partPath, palette = {}) {
     const blanks = firstChild(chart, 'dispBlanksAs');
     const displayBlanksAs = blanks && (valueOf(blanks) ?? 'zero');
     const extensions = officeChartExtensions(root);
-    // Office applies varyColors only to a single series. Keep the cycle
-    // separate from authored dPt overrides, including gaps in sparse caches.
-    const single = plots.length === 1 && plots[0].series.length === 1 && !plots[0].filteredSeries?.length;
-    const vary = single && plots[0].varyColors === true && ['bar', 'line', 'pie'].includes(plots[0].type);
+    // Keep the cycle separate from dPt overrides, including gaps in sparse caches.
+    const vary = varyChartPoints(plots);
     const slots = plots.reduce((count,plot) => Math.max(count, vary || plot.type === 'pie'
         ? plot.series[0]?.valuePointCount ?? plot.series[0]?.values.length ?? 0 : plot.series.length), 0);
     const styles = readWordChartStyle(pkg, relationships, palette, slots);

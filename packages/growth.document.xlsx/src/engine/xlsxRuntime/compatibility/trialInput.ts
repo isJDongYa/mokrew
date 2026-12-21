@@ -1,6 +1,6 @@
 import type { DocumentTarget } from '@mokrew/contracts/document-engine';
 import { documentTarget } from '@mokrew/contracts/document-review';
-import { formatXlsxCellReference, parseXlsxCellReference } from './cellReference.js';
+import { formatXlsxCellReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
 
 export interface WorkbookTrial {
   readonly target: Readonly<DocumentTarget>;

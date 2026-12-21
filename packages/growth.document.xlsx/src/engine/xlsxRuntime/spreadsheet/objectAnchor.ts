@@ -1,3 +1,4 @@
+import { controlMarkerNamespace } from '../compatibility/controlMarkers.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 
@@ -48,12 +49,10 @@ export function parseXlsxObjectAnchor(host: Element, formControl = false) {
         throw new Error('XLSX ' + host.name.localName + ' requires one anchor');
     const anchor = anchors[0];
     const markers: Element[] = childOoxmlElements(anchor, undefined, undefined);
-    // Some Excel-produced Transitional controls wrap xdr marker fields
-    // with worksheet from/to. Keep this exception local to controlPr.
-    const paired = formControl && host.name.localName === 'controlPr' && ns === OOXML_NAMESPACE.spreadsheetml &&
-        markers.every(marker => marker.name.namespaceUri === ns);
+    const endpoint = formControl && host.name.localName === 'controlPr' && markers.every(m=>m.name.namespaceUri===ns)
+        ? controlMarkerNamespace(ns,xdr) : xdr;
     if (markers.length !== 2 || markers[0]?.name.localName !== 'from' || markers[1]?.name.localName !== 'to'
-        || (!paired && markers.some(item => item.name.namespaceUri !== xdr)))
+        || markers.some(item => item.name.namespaceUri !== endpoint))
         throw new Error('XLSX object anchor requires from and to');
     const points = markers.map(marker => {
         const values: Element[] = childOoxmlElements(marker, undefined, undefined);

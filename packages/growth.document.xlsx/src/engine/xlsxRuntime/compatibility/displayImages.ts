@@ -2,7 +2,7 @@ import {parseXlsxFormula} from '@mokrew/document/xlsx/formula-language';
 import {OOXML_NAMESPACE as ns} from '@mokrew/document/opc/ooxml/namespaces';
 import {ooxmlContentTypeForPart} from '@mokrew/document/opc/ooxml/packageModel';
 import {childOoxmlElements, getOoxmlAttribute} from '@mokrew/document/opc/ooxml/xmlAst';
-import type {XmlElement} from './xmlMappedFields.js';
+import type {XmlElement} from '../spreadsheet/xmlMappedFields.js';
 
 // The name, not picture order,
 // numeric shape id, cached text or a guessed path, identifies a picture.

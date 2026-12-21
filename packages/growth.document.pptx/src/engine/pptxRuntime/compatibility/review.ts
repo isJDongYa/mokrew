@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { CompatibilityIssue, TargetDecision } from '@mokrew/contracts/document-engine';
 import type { ReviewContext, ReviewResult } from '@mokrew/document/native';
-import { localFontGeneration } from './render/localFonts.js';
-import { slideRenderOptions, type SlideRules } from './render/fitPolicy.js';
-import { renderPage } from './render/pageRaster.js';
-import { chartSourceOwners } from './ast/chartSharing.js';
+import { localFontGeneration } from '../render/localFonts.js';
+import { slideRenderOptions, type SlideRules } from './profiles.js';
+import { renderPage } from '../render/pageRaster.js';
+import { chartSourceOwners } from '../ast/chartSharing.js';
 
 type Node = Readonly<Record<string, any>>;
 type Draft = {ast: Node; sourceEntries: ReadonlyMap<string,Uint8Array>};

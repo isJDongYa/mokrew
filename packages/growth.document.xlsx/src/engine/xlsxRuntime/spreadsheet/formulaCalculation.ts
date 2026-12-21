@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { hasSpillExpression } from '../compatibility/source.js';
 import { subtotalFunctions } from './subtotalFunctions.js';
 import { demandedPredecessors, canonicalCell, cellKey, reverseDependencies, formulaDependents, affectedFormulaCells, executionOrder } from './dependencySchedule.js';
 import { xlsxCalendarSystem } from './dateSerial.js';
@@ -9,7 +10,7 @@ import { xlsxFunctionSignature } from './functionSignatures.js';
 import { forecastSeries } from './formulaForecast.js';
 import { localXmlValues } from './formulaXml.js';
 import { integerFunctions, integerFunction } from './formulaInteger.js';
-import { displayImageValue } from './displayImages.js';
+import { displayImageValue } from '../compatibility/displayImages.js';
 import { NumericSum, sumNumbers } from '../ast/accumulator.js';
 import { cellAt } from '../ast/gridIndex.js';
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/formulaCalculation.mjs
@@ -272,9 +273,7 @@ function indexXlsxModel(workbook, models, sharedStrings, options) {
         results.set(key,value);
         return value;
     };
-    // Some local External saves remove XLDAPR metadata but retain an array
-    // ref and explicit ANCHORARRAY consumers. Match both pieces of evidence
-    // without changing the source formula kind or promoting ordinary CSE.
+    // Collect explicit, unambiguous references to spill anchors.
     const requestedSpills = new Set();
     if (!reuse) for (const {item,cell,ast,text} of formulas.values()) {
         if (!ast || !/(?:ANCHORARRAY|#)/iu.test(text)) continue;
@@ -300,8 +299,7 @@ function indexXlsxModel(workbook, models, sharedStrings, options) {
     const arrayFollowers = new Map();
     if (!reuse) for (const [key, formula] of formulas) {
         const dynamic = formula.cell.formula.kind === 'dynamicArray' ||
-            formula.cell.formula.kind==='array' && requestedSpills.has(key) &&
-            formula.ast?.kind==='call' && (formula.ast.member||dynamicXlsxFunctions.has(formula.ast.name)||['FORMATNUMBER','VALUETOTEXT','MUNIT','RANDARRAY','MAKEARRAY','XLOOKUP','MODE.MULT','GROUPBY','PIVOTBY','TRIMRANGE','REPTARRAY','REGEXP','REGEXEXTRACT','SHEETSNAME'].includes(formula.ast.name));
+            requestedSpills.has(key) && hasSpillExpression(formula.cell.formula.kind,formula.ast,dynamicXlsxFunctions);
         const legacy = formula.cell.formula.kind === 'array' && fixedMatrixExpression(formula.ast);
         if (!dynamic && !legacy) continue;
         const sourceRange = formula.cell.formula.range;

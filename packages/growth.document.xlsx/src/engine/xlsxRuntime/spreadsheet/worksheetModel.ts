@@ -5,7 +5,7 @@ import { pivotSubtotalSettings } from './pivotSubtotalSettings.js';
 import { parseXlsxFormula } from './formulaLanguage.js';
 import { parseXlsxNumberFormat } from './numberFormat.js';
 import { xlsxCalendarSystem } from './dateSerial.js';
-import { displayImageBinding } from './displayImages.js';
+import { displayImageBinding } from '../compatibility/displayImages.js';
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { heightAttributes, onLayoutAttribute } from './layoutAttributes.js';
 import { OOXML_NAMESPACE, SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';

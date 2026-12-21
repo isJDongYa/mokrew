@@ -1,18 +1,19 @@
+import {saveProblems} from '../compiler/saveChecks.js';
 import type {CompatibilityIssue,TargetDecision} from '@mokrew/contracts/document-engine';
 import type {ReviewContext,ReviewResult} from '@mokrew/document/native';
 import {parseXlsxCellRangeReference,parseXlsxCellReference} from '../spreadsheet/cellReference.js';
 import {parseXlsxFormula,visitXlsxFormula} from '../spreadsheet/formulaLanguage.js';
 import {formulaText} from '../spreadsheet/formulaCalculation.js';
-import {calculateTrial} from '../spreadsheet/calculationTrial.js';
-import {measuredFunctions,measuredStorage,observedCall,functionIdentity} from '../spreadsheet/formulaProfile.js';
-import {analyzeFormulaCompatibility} from '../spreadsheet/formulaCompatibility.js';
+import {calculateTrial} from './calculationTrial.js';
+import {measuredFunctions,measuredStorage,observedCall,functionIdentity} from './profiles.js';
+import {analyzeFormulaCompatibility} from './formulas.js';
 import {manualCalculationPending} from '../spreadsheet/formulaSnapshot.js';
-import {branchSummary} from './worksheetBranches.js';
-import {pivotRisks} from './pivotCompatibility.js';
-import {formattedXlsxValue,scalarValue} from './cellDisplay.js';
-import {cellOffset} from './gridIndex.js';
-import type {Cell,Worksheet,XlsxReadAst} from './agentView.js';
-import type {XlsxPackageSource} from './packageSource.js';
+import {branchSummary} from '../ast/worksheetBranches.js';
+import {pivotRisks} from './pivots.js';
+import {formattedXlsxValue,scalarValue} from '../ast/cellDisplay.js';
+import {cellOffset} from '../ast/gridIndex.js';
+import type {Cell,Worksheet,XlsxReadAst} from '../ast/agentView.js';
+import type {XlsxPackageSource} from '../ast/packageSource.js';
 
 type Root=XlsxReadAst & {source:XlsxPackageSource};
 type Context={
@@ -40,36 +41,6 @@ function contains(range:Range|undefined,address:string) {
   if(!range)return true;
   const {row,column}=parseXlsxCellReference(address);
   return row>=range.start.row&&row<=range.end.row&&column>=range.start.column&&column<=range.end.column;
-}
-
-// This guard is shared by incremental/full compilation, save-as relocation and
-// ordinary saves. A damaged, untouched part may still be preserved verbatim.
-export function saveProblems(ast:Root,changed:ReadonlySet<string>,rewrite=false) {
-  const issues:CompatibilityIssue[]=[];
-  const block=(code:string,object:string)=>issues.push({code,object,effect:'blocked'});
-  if(changed.size||rewrite){
-    for(const path of ast.source.signatureParts)block('signature-coverage',path);
-    if(!ast.source.signatureParts.length)for(const link of ast.source.relationships)
-      if(link.type.endsWith('/digital-signature/origin')&&link.mode==='Internal')
-        block('signature-coverage',link.target);
-  }
-  for(const sheet of ast.workbook.sheets){
-    const model=ast.worksheets.get(sheet.id);
-    if(!model||!changed.has(sheet.partPath))continue;
-    if(model.opaqueSource){block('unreadable-sheet',sheet.id);continue}
-    const grid=branchSummary(ast.source.xmlParts.get(sheet.partPath));
-    if(grid?.unavailable||grid?.competing&&!grid.sameAddresses)block('ambiguous-sheet-data',sheet.id);
-  }
-  for(const link of ast.source.diagnostics)
-    if(changed.has(link.part) && link.issue)block('invalid-relationship',link.part+'#'+link.id);
-  return issues;
-}
-export function checkWorkbookSave(ast:Root,changed:ReadonlySet<string>,rewrite=false) {
-  const issues=saveProblems(ast,changed,rewrite);
-  if(!issues.length)return;
-  const signed=issues.some(item=>item.code==='signature-coverage');
-  throw Object.assign(new Error(signed?'Remove digital signatures before rewriting this XLSX':
-    '工作簿包含无法安全改写的数据分支或关系。请保留原件。'),{code:signed?'XLSX_SIGNED':'XLSX_UNSAFE_SAVE',issues});
 }
 
 export function reviewWorkbook(ast:Root,request:ReviewContext,context:Context):ReviewResult{

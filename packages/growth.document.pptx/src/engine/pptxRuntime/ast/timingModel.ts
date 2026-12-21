@@ -1,7 +1,8 @@
 // @ts-nocheck
 import { pptxEffectById,pptxNumberProperty } from '@mokrew/pptx-shared/pptx-timeline';
 import { effectivePptxTimingValue } from './timingDefaults.js';
-import { paragraphBuilds, readParagraphClicks } from './paragraphTiming.js';
+import { paragraphBuilds } from './timingReferences.js';
+import { readParagraphClicks } from '../compatibility/paragraphTiming.js';
 import { isDeepStrictEqual } from 'node:util';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';

@@ -13,7 +13,7 @@ import { drawingObjectProperties, readWorksheetAnchorSource, readWorksheetCrop, 
 import { drawingChoice,readDrawingExtension } from './drawingExtensions.js';
 import { readXlsxChartStyles } from './chartSourceStyles.js';
 import { readChartShapes } from './chartDrawing.js';
-import { controlChoice, listWindow, visibleControlChoice, visibleVmlControls } from './controlProperties.js';
+import { controlChoice, listWindow, visibleControlChoice, visibleVmlControls } from '../compatibility/controlHosts.js';
 import { readXlsxWorksheetControls } from './worksheetFormControls.js';
 import { cameraChoice,readWorksheetCamera } from './cameraDrawing.js';
 import { worksheetDrawingTheme } from './theme.js';

@@ -1,3 +1,4 @@
+import {cellImageMime,cellImageRelationship} from '../compatibility/displayImages.js';
 import { crc32 } from 'node:zlib';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlContentTypeForPart,type parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
@@ -121,12 +122,12 @@ const imageOwners=new Map([
   ['diagramData',ooxml+'drawingml.diagramdata+xml'],['diagramLayout',ooxml+'drawingml.diagramlayout+xml'],
   ['theme',ooxml+'theme+xml'],['richValueRel','application/vnd.ms-excel.richvaluerel+xml'],
   ['rdRichValueWebImage','application/vnd.ms-excel.rdrichvaluewebimage+xml'],
-  ['cellImage','application/vnd.wps-officedocument.cellimage+xml'],
+  ['cellImage',cellImageMime],
   ['chartEx','application/vnd.ms-office.chartex+xml'],['diagramDrawing','application/vnd.ms-office.drawingml.diagramdrawing+xml'],
 ]);
 const extensionOwners=new Map([
   ['http://schemas.microsoft.com/office/2020/07/relationships/rdRichValueWebImage','rdRichValueWebImage'],
-  ['http://www.wps.cn/officeDocument/2020/cellImage','cellImage'],
+  [cellImageRelationship,'cellImage'],
   ['http://schemas.microsoft.com/office/2022/10/relationships/richValueRel','richValueRel'],
   ['http://schemas.microsoft.com/office/2014/relationships/chartEx','chartEx'],
   ['http://schemas.microsoft.com/office/2007/relationships/diagramDrawing','diagramDrawing'],

@@ -1,5 +1,5 @@
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 
 type NativeElement = Parameters<typeof getOoxmlAttribute>[0];
 
@@ -22,4 +22,18 @@ export function pptxTimingNodeReference(element: NativeElement, presentationName
   if (element.name.namespaceUri === presentationNamespace && element.name.localName === 'tn') {
     return pptxLocalReferenceId(getOoxmlAttribute(element, undefined, 'val'));
   }
+}
+
+function buildKey(shape: string, group: string) {
+  return pptxLocalReferenceId(shape) + ':' + pptxLocalReferenceId(group);
+}
+
+export function paragraphBuilds(timing: NativeElement) {
+  const builds = new Map<string, NativeElement>();
+  const list = firstOoxmlElement(timing, timing.name.namespaceUri, 'bldLst');
+  for (const entry of list ? childOoxmlElements(list, timing.name.namespaceUri, 'bldP') : []) {
+    const key = buildKey(getOoxmlAttribute(entry, '', 'spid'), getOoxmlAttribute(entry, '', 'grpId'));
+    builds.set(key, builds.has(key) ? undefined : entry);
+  }
+  return (shape: string, group?: string) => group === undefined ? undefined : builds.get(buildKey(shape, group));
 }

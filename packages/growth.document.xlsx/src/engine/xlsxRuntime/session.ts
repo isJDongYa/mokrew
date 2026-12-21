@@ -1,8 +1,9 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/session.mjs
-import { reviewWorkbook,checkWorkbookSave } from './ast/workbookReview.js';
+import { reviewWorkbook } from './compatibility/review.js';
+import { checkWorkbookSave } from './compiler/saveChecks.js';
 import { relocatedCommands, workbookRelocation } from './ast/relocation.js';
-import { calculateTrial } from './spreadsheet/calculationTrial.js';
+import { calculateTrial } from './compatibility/calculationTrial.js';
 import { WorkbookDisplayWindow } from './render/workbookTarget.js';
 import { sheetAddress } from '@mokrew/document/sheet-layout';
 import { cellAccess,workbookIsFinal } from './ast/protectionView.js';
@@ -27,8 +28,8 @@ import { normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
 import { summarizeXlsxChange, xlsxCommands, xlsxProtocol } from './ast/contract.js';
 import { lookupCell, advanceHandles } from './editor/handles.js';
 import { scalarFailure, validateScalarInput } from './editor/workbook.js';
-import { compatibilityPage, compatibilitySummary } from './ast/compatibility.js';
-import { analyzeFormulaCompatibility,formulaProfile } from './spreadsheet/formulaCompatibility.js';
+import { compatibilityPage, compatibilitySummary } from './compatibility/summary.js';
+import { cellFormulaRisks } from './compatibility/formulas.js';
 import { historyBudget, historyCharge } from './ast/historyBudget.js';
 import { createCalculationRecord, changeLog } from './ast/sessionRecords.js';
 import { openXlsxPackage } from './parser/package.js';
@@ -1185,10 +1186,7 @@ function openSession(filePath,originalBytes,options) {
             const source=summaryCell(sheet.cells,c);
             if(!source)return c;
             const manual=live.workbook.calculation?.mode==='manual' && live.workbook.calculation.calculationCompleted===false;
-            // The legacy workbench still requests the built-in warnings. An
-            // explicit standard or unknown target must not inherit them.
-            const warn=!projected.window || projected.window.functions===formulaProfile;
-            const issues=warn && source.formula?.text && analyzeFormulaCompatibility(source.formula.text).issues;
+            const issues=cellFormulaRisks(source.formula?.text,projected.window?.functions);
             return {...c,...(manual&&!c.calculationIssue&&calculationStatus(live,sheet,source,options.formulaEnvironment)),
               ...(issues?.length&&{compatibility:issues})};
           })}))};

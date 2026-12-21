@@ -127,7 +127,7 @@ test('implicit intersection keeps its row, column, absolute markers, edits and b
   }finally{s.close();}
 });
 test('distinguish implicit intersection, bare ranges and references',async()=>{
-  const {analyzeFormulaCompatibility:analyze}=await xlsxPart('spreadsheet/formulaCompatibility.js');
+  const {analyzeFormulaCompatibility:analyze}=await xlsxPart('compatibility/formulas.js');
   assert.equal(analyze('B3:B6').issues[0].risk,'bare-range');
   for(const expr of ['@B6:B3','@Other!B3:B6','@B3:B6'])assert.equal(analyze(expr).issues[0].risk,'implicit-intersection');
   for(const expr of ['@A1','@E2#'])assert.equal(analyze(expr).issues.length,0);

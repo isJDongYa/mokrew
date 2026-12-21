@@ -8,7 +8,7 @@ import { createEmptyXlsxDocumentSession as blank, createXlsxDocumentSession as s
 import { documentCheck, installed } from '../document-check.mjs';
 
 const { validateOoxmlSchema } = await installed('document/dist/opc/ooxml/schemaValidation.js');
-const { cellImageNamespace } = await xlsxPart('spreadsheet/displayImages.js');
+const { cellImageNamespace } = await xlsxPart('compatibility/displayImages.js');
 const { fixtures } = documentCheck('xlsx', 'table-filters');
 const files = [...xlsxFixtureBaseline(fixtures)].filter(name => name.endsWith('.xlsx')).sort();
 const data=name=>readFileSync(join(fixtures,name));

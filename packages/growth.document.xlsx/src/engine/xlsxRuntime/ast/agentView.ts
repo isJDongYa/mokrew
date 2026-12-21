@@ -21,7 +21,7 @@ import { resolveXlsxStyle } from '../spreadsheet/styles.js';
 import { formattedXlsxValue, scalarValue } from './cellDisplay.js';
 export { formattedXlsxValue, scalarValue } from './cellDisplay.js';
 import { readXlsxCellFormulaSyntax } from './formulaSyntax.js';
-import { analyzeFormulaCompatibility,formulaPolicy,arrayFormulaDisplay } from '../spreadsheet/formulaCompatibility.js';
+import { analyzeFormulaCompatibility,formulaPolicy,arrayFormulaDisplay } from '../compatibility/formulas.js';
 import { xlsxFunctionInventory } from '../spreadsheet/functionInventory.js';
 import type { XlsxRowPages } from './rowPages.js';
 import { xlsxCommands, xlsxProtocol } from './contract.js';
@@ -56,9 +56,9 @@ type CellFormula = {
   inactiveAttributes?: {rowInput?:boolean};
 };
 export type Cell = CellAddress & {
-  displayImage?: import('../spreadsheet/displayImages.js').DisplayImageBinding;
+  displayImage?: import('../compatibility/displayImages.js').DisplayImageBinding;
   metadata?: {richValue?:{
-    localImage?:import('../spreadsheet/displayImages.js').EmbeddedPicture;
+    localImage?:import('../compatibility/displayImages.js').EmbeddedPicture;
     webImage?:import('../spreadsheet/richImageData.js').RichWebImage;
     index:number; structureIndex:number; type:string; displayText?:string; unknownType:boolean;
     fallback?:Fields; entries:readonly (Fields & {visibility:{excludeFromFile:boolean}})[];

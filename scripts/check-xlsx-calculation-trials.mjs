@@ -8,7 +8,7 @@ import { sha } from './xlsx-function-roundtrip.mjs';
 import { fixtureTree } from '../tests/tree-fixture.mjs';
 
 const {create}=await installed('growth.document.xlsx/dist/format.js');
-const {calculateTrial}=await xlsxPart('spreadsheet/calculationTrial.js');
+const {calculateTrial}=await xlsxPart('compatibility/calculationTrial.js');
 const {fixtures,output:out}=documentCheck('xlsx','calculation-trials');
 const build=buildId();
 const sheet='workbook:sheet:1',id='trial';
