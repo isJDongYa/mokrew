@@ -10,7 +10,6 @@ import type { PrintPreviews } from '@mokrew/document/ui/office-print';
 import { newWorkbook, chooseWorkbook, showSheetFiles } from './sheet-file-menu.js';
 import { openSheetPreferences } from './sheet-preferences.js';
 import { openWorkbookPackageInspection } from './workbook-package-inspection.js';
-import { sheetCompatibleCopy } from './sheet-compatible-copy.js';
 import { sheetCompressCopy } from './sheet-compress-copy.js';
 import { workbookTools } from './sheet-local-data.js';
 import { printWorkbook, type SheetPrintAction } from './sheet-print-preview.js';
@@ -133,8 +132,6 @@ export function createWorkbookFiles(shared: WorkbookContext & { current: number 
       run: () => app.popups.menu(anchor, [
         { label: local(['本机备份', 'Local backups']), icon: 'archive-restore', run: () => run('versions') },
       ]),
-    }, {
-      ...sheetCompatibleCopy(tools, readContent), icon: 'copy',
     }, {
       ...sheetCompressCopy(tools, readContent), icon: 'archive',
     }, {

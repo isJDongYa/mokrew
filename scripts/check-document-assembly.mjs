@@ -201,7 +201,7 @@ async function checkDisplayIsolation(handles) {
   const marker=roots.pptx.presentation.slides[0].elements.find(item=>item.name==='Native marker');
   const samples=[];
   for (const selected of [standard,slideTarget,{...slideTarget,version:'unmeasured'},
-    {...slideTarget,fonts:'local'},{...slideTarget,platform:'linux'},{...slideTarget,purpose:'compatible-copy'},standard]) {
+    {...slideTarget,fonts:'local'},{...slideTarget,platform:'linux'},{...slideTarget,language:'de-DE'},standard]) {
     const providers={};
     for (const format of formats) {
       const policy=await engine(format).project(handles[format],{view:'document-policy',target:selected});
@@ -229,7 +229,7 @@ async function checkDisplayIsolation(handles) {
   const wordTarget={...target,product:'desktop-word'};
   const wordSamples=[];
   for(const selected of [standard,wordTarget,{...wordTarget,version:'unmeasured'},
-    {...wordTarget,platform:'linux'},{...wordTarget,purpose:'compatible-copy'},standard]){
+    {...wordTarget,platform:'linux'},{...wordTarget,language:'de-DE'},standard]){
     const providers={};
     for(const format of formats){
       const outcome=await engine(format).project(handles[format],{view:'document-policy',target:selected});

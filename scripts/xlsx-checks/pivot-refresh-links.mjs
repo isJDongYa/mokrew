@@ -214,9 +214,11 @@ test('B11/B12 compatibility report identifies timeline cache peers, not unrelate
   for(const [sample,location,connected,side] of [[native,'Port summary!A3',[true,false],0],
     [shipment,'Outline report!B4',[true,true],1]]){
     const s=fixture(t,sample);
-    const view='sheet-compatible-copy',request=s.readWorkbookView({view,inspect:true});
-    assert.deepEqual(request.examples,[location]);
-    assert.equal(request.blocked,1);
+    const before=s.compile().bytes;
+    const {report,bytes}=s.compile({inspectCompatibility:true});
+    assert.deepEqual(bytes,before);
+    const request=report.compatibility;
+    assert.deepEqual(request.examples.map(e=>s.ast().worksheets.get(e.sheetId).name+'!'+e.cell),[location]);
     assert.equal(request.pivotLoss.timelineCaches,1);
     assert.equal(request.pivotLoss.reports,2);
     assert.equal(request.pivotLoss.slicers,side);
@@ -236,16 +238,18 @@ test('B11/B12 compatibility report identifies timeline cache peers, not unrelate
     assert.deepEqual(pages[0].reports.map(p=>p.connected),connected);
     assert.equal(lookup(s,{scope:'compatibility',sheetId:s.ast().workbook.sheets[0].id}).items.length,0);
     assert.equal(lookup(s,{scope:'compatibility',sheetId:pages[0].sheetId}).items[0].field,pages[0].field);
-    for(const operation of [()=>s.compile({target:'compatible-copy'}),
-      ()=>s.readWorkbookView({view,expected:request.expected,export:true})]){
-      verifyRollback(s,operation,e=>e.code==='XLSX_UNSAFE_COMPATIBLE_COPY'&&e.report.pivotLoss.reports===2);
-    }
+    const reopened=open(sample+'.xlsx',bytes);
+    try{
+      assert.deepEqual(reopened.compile({inspectCompatibility:true}).report.compatibility.pivotLoss,request.pivotLoss);
+      assert.deepEqual(signature(reopened),signature(s));
+    }finally{reopened.close()}
     await reopen(s,d=>assert.deepEqual(signature(d),signature(s)));
   }
   const s=fixture(t,harbor);
   addSlicer(s);
-  assert.equal(s.readWorkbookView({view:'sheet-compatible-copy',inspect:true}).blocked,0);
-  const copy=open('single-slicer.xlsx',s.compile({target:'compatible-copy'}).bytes);
+  const out=s.compile({inspectCompatibility:true});
+  assert.equal(out.report.compatibility.pivotLoss,undefined);
+  const copy=open('single-slicer.xlsx',out.bytes);
   t.after(()=>copy.close());
   choose(copy,'South');
   totals(copy,130,210);

@@ -35,7 +35,6 @@ export function createSlideTextEditing(canvas: SlideEditorCursor, host: Host) {
   const { app, currentSlide, currentSlideSurface, currentSlideInlineEditor, activeSlideCell } = canvas;
   const { clipboard, focus, recovery } = host;
   const rangeTools = mountSlideRangeTools(canvas, host);
-  let fitTarget: Fields | undefined;
   let review: { slideId: string; shapeId: string; revision: number } | undefined;
 
   function reviewing(slideId: unknown, shapeId: unknown) {
@@ -51,27 +50,19 @@ export function createSlideTextEditing(canvas: SlideEditorCursor, host: Host) {
   async function submitText(command: Fields, slideId: string, shapeId: string, slideTextSource?: SlideTextSource) {
     const revision = canvas.document?.revision;
     const { signal } = canvas;
-    const previous = fitTarget;
     if (reviewing(slideId, shapeId) && revision !== undefined && signal) {
       const fields = { view: 'presentation-text-fit', command, revision };
       const plan = await canvas.read(fields, signal);
-      const selection = await confirmSlideTextFit(app, plan.content, signal, async target =>
-        (await canvas.read({ ...fields, target }, signal)).content);
+      const choice = await confirmSlideTextFit(app, plan.content, signal);
       signal.throwIfAborted();
-      if (selection.choice === 'cancel') throw new Error(officeLabel(app, ['保留了本次文字草稿。', 'The text draft was retained.']));
-      if (plan.document.revision !== revision || selection.plan.revision !== plan.content.revision || canvas.document?.revision !== revision) {
+      if (choice === 'cancel') throw new Error(officeLabel(app, ['保留了本次文字草稿。', 'The text draft was retained.']));
+      if (plan.document.revision !== revision || canvas.document?.revision !== revision) {
         throw new Error(officeLabel(app, ['文本框已变化，请重新核对。', 'Review the updated text frame.']));
       }
-      fitTarget = selection.choice === 'adjust' ? selection.target : undefined;
-      if (selection.choice === 'adjust') command = fitTarget ? { ...command, fitTarget } : obj(selection.plan.combined);
+      if (choice === 'adjust') command = obj(plan.content.combined);
       review = undefined;
     }
-    try {
-      await host.apply({ slideTextSource, command });
-    } catch (error) {
-      fitTarget = previous;
-      throw error;
-    }
+    await host.apply({ slideTextSource, command });
   }
 
   // The page owns temporary DOM. The cursor resolves live selection and revisions
@@ -277,10 +268,5 @@ export function createSlideTextEditing(canvas: SlideEditorCursor, host: Host) {
 
   return {
     page, reviewing, toggleFit, dismissTools: rangeTools.dismiss,
-    request(view: unknown) {
-      return fitTarget && ['workbench', 'presentation-frame-text', 'presentation-frame-resize'].includes(String(view))
-        ? { target: fitTarget } : {};
-    },
-    printTarget: () => fitTarget && { ...fitTarget, purpose: 'print' },
   };
 }

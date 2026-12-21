@@ -61,30 +61,28 @@ export async function checkConcurrentFit(ctx){
       await click(view,'.document-mode[aria-label="编辑"]');
   };
   const prompt='dialog.slide-text-fit-dialog[open]';
-  const choose=async(view,index,length,hold=false)=>{
+  const choose=async(view,length,next,hold=false)=>{
     const self={...view,ui,until,hit:(_label,selector)=>click(view,selector)};
     const before=await guide.status();
     const point=await until(async()=>(await see(view))?.lines[0]?.point,'native first line');
     for(const type of ['mousePressed','mouseReleased'])await view.call('Input.dispatchMouseEvent',{type,...point,button:'left',buttons:type==='mousePressed'?1:0,clickCount:1});
     await click(view,'.document-ribbon:not([hidden]) [role=tab][aria-label="开始"]');
     await chooseTextTool(self,'编辑后核对框尺寸');
-    await typeInSlideShape(self,screen,'3',length,String((length+1)%10));
-    const select=ui(prompt+' select');
-    await until(()=>view.evaluate(select+'?.options.length===3'),'review target');
-    await view.evaluate('(()=>{const field='+select+';field.value="'+index+'";field.dispatchEvent(new Event("change",{bubbles:true}))})()');
+    await typeInSlideShape(self,screen,'3',length,next);
     if(hold)return;
-    await until(()=>view.evaluate('!'+ui(prompt)+'.innerText.includes("正在试排")'),'fit ready');
+    await until(()=>view.evaluate('!!'+ui(prompt)),'fit ready');
+    assert.equal(await view.evaluate('!!'+ui(prompt+' select')),false);
     const label=await view.evaluate(ui(prompt)+'.innerText');
-    record('proposal',{index,length,label});
-    await click(view,prompt+' button[aria-label="调整并提交"]:enabled');
+    record('proposal',{length,label});
+    await click(view,prompt+' button[aria-label="只提交文字"]:enabled');
     await until(async()=>(await guide.status()).cursor===before.cursor+1,'one text edit');
     await guide.painted();
   };
-  const text='123456789012345678';
+  const text='1234567890'.repeat(4)+'1';
   const gate=Promise.withResolvers();
   const project=runtime.driver.projection;
   const completion=Promise.withResolvers();
-  const capture=Promise.withResolvers();
+  let captured;
   let active;
   const invoke=async(name,input)=>{
     let r=await host.runtime.dispatch('tool.invoke',{workspace:ctx.workspace.id,name,input:{...input,id:await ctx.activeDocument()}});
@@ -94,13 +92,13 @@ export async function checkConcurrentFit(ctx){
   };
   const read=()=>invoke('document_read',{pptx:{scope:'shape',slideId:'256',shapeId:'3',detail:true}});
   try {
-    await choose(ctx,0,16);
+    await choose(ctx,16,'7');
     record('main',{status:await guide.status(),view:await see(ctx),agent:await read()});
     await peer(ctx,async show=>{
       await open(show);
       await peer(ctx,async other=>{
         await open(other);
-        await choose(other,1,17);
+        await choose(other,17,text.slice(17));
         await click(show,'.document-ribbon:not([hidden]) [role=tab][aria-label="放映"]');
         await click(show,'.document-ribbon:not([hidden]) button[aria-label="从头放映"]');
         const prior=await guide.status();
@@ -108,13 +106,18 @@ export async function checkConcurrentFit(ctx){
         const frames=await until(async()=>{
           const values=await state();
           return Object.values(values).every(v=>v?.text===text&&String(prior.revision)===v.revision)&&values;
-        },'two fit contexts and frozen show on one revision');
+        },'two editors and frozen show on one revision');
         active={root:session.ast(),prior,frames};
-        record('concurrent',{prior,frames,agent:await read()});
-        assert.equal(frames.a.scale,.9);
-        assert.equal(frames.b.scale,22/24);
-        for(const view of [frames.a,frames.b]){
+        const panel=(await host.runtime.dispatch('document.preview',{id,view:'workbench'})).content;
+        const frame=panel.presentation.slides[0].textFrames['3'];
+        record('concurrent',{prior,frames,frame,agent:await read()});
+        assert.deepEqual(frame.lines.map(l=>l.end),[21,41]);
+        for(const view of [frames.a,frames.b,frames.frozen]){
           assert.equal(view.source,'engine');
+          assert.equal(view.scale,frame.displayScale??frame.scale);
+          assert.deepEqual(view.lines.map(l=>l.end),[21,41]);
+        }
+        for(const view of [frames.a,frames.b]){
           assert.deepEqual(view.lines.map(l=>l.hit),['3','3']);
         }
         await ctx.shot('first-view');
@@ -124,15 +127,19 @@ export async function checkConcurrentFit(ctx){
         runtime.driver.projection=async function(...args) {
           const result=await project.apply(this,args);
           const request=args[1];
-          if(request.view==='presentation-text-fit'&&request.target){
-            capture.resolve({revision:result.revision,proposal:result.proposed,target:request.target});
+          if(request.view==='presentation-text-fit'){
+            captured={revision:result.revision,combined:result.combined,target:request.target};
             await gate.promise;
             completion.resolve();
           }
           return result;
         };
-        await choose(other,1,18,true);
-        record('pending',{view:other.pid,result:await capture.promise});
+        await choose(other,text.length,'2',true);
+        await until(()=>captured,'late native measurement');
+        assert.equal(captured.revision,session.state().revision);
+        assert.equal(captured.target,undefined);
+        assert.equal(captured.combined,undefined);
+        record('pending',{view:other.pid,result:captured});
       });
       record('closed',{view:await see(ctx),playback:await see(show,true)});
       gate.resolve();
@@ -149,7 +156,7 @@ export async function checkConcurrentFit(ctx){
       await until(()=>ctx.evaluate('!!'+ui(shape+'.office-active-object')),'hit kept frame');
     });
   }finally{gate.resolve();runtime.driver.projection=project}
-  for (const [label,value] of [['撤销',text.slice(0,-1)],['重做',text]]) {
+  for (const [label,value] of [['撤销',text.slice(0,17)],['重做',text]]) {
     await guide.history(label);
     await until(async()=>(await see(ctx))?.text===value,label);
     assert.equal((await read()).content.pptx.shape.text,value);

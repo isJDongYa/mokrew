@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto';
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {strFromU8,unzipSync} from 'fflate';
+const {compatibilityProtocol}=await installed('contracts/dist/document-engine.js');
 const { create } = await installed('growth.document.pptx/dist/format.js');
 const { createPptxDocumentSession: createSession } = await installed('growth.document.pptx/dist/engine/pptxRuntime/session.js');
 
@@ -32,13 +33,13 @@ async function open(label,file,rules) {
   const native=engine.get(label).native;
   const project=request=>engine.project(label,request);
   const edit=command=>engine.apply(label,command);
-  const compile=copy=>engine.serialize(label,false,copy?{copy}:{});
+  const compile=()=>engine.serialize(label,false);
   const layout=async(target,where=address)=>{
     const response=await project({view:'pptx-agent-ast',target,selector:{scope:'layout',detail:true,...where,characterLimit:64}});
     return {snapshot:response.snapshot,box:response.pptx.boxes.items[0]};
   };
-  const review=(stage,targets,owner=object,destination)=>project({view:'document-compatibility',protocol:'document-compatibility/1',
-    origin:{source:'active',binding:label,revision:native.state().revision,version:digest},review:{stage,targets,object:owner},destination});
+  const review=(stage,targets,owner=object)=>project({view:'document-compatibility',protocol:compatibilityProtocol,
+    origin:{source:'active',binding:label,revision:native.state().revision,version:digest},review:{stage,targets,object:owner}});
   const close=()=>{engine.close(label);assert.equal(hash(readFileSync(join(dir,name))),digest)};
   return {digest,native,project,edit,layout,review,compile,close};
 }
@@ -52,6 +53,13 @@ async function outputProfiles(){
     edit(text(18));
     const root=native.ast(),before=await compile(),state=native.state();
     for(const target of [office,stepped]){
+      const trial=await project({view:'presentation-text-fit',target,command:text(17)});
+      assert.equal(trial.proposed.scale,target===office ? .925 : .9);
+      assert.equal(trial.proposed.lineCount,1);
+      assert.equal(trial.proposed.resize,undefined);
+      assert.equal(trial.proposed.adjust,undefined);
+      assert.equal(trial.combined,undefined);
+      assert.equal(trial.targets,undefined);
       const {box,snapshot}=await layout(target);
       const frame=(await project({view:'workbench',target})).presentation.slides[0].textFrames['3'];
       assert.deepEqual(frame.lines.map(l=>l.end),box.lines.map(l=>l.end));
@@ -75,7 +83,7 @@ async function outputProfiles(){
       assert.equal(native.ast(),root);
       assert.deepEqual(native.state(),state);
       assert.equal(hash(await compile()),hash(before));
-      report.outputs.push({target,box,frame,content,paper,printed,exported});
+      report.outputs.push({target,trial,box,frame,content,paper,printed,exported});
     }
     assert.notEqual(report.outputs[0].exported,report.outputs[1].exported);
     assert.notEqual(report.outputs[0].printed,report.outputs[1].printed);
@@ -117,43 +125,57 @@ async function boundaries(){
     }finally{close()}
   }
 }
-async function copyScope(){
-  const x=await open('CM-08',matrix);
-  const {digest,edit,review,compile,native}=x;
-  const destination=join(dir,'fixed.pptx');
-  const request=()=>review('copy',[{...office,purpose:'compatible-copy'}],'pptx:shape:256:5',destination);
-  const approve=r=>({planId:r.copy.planId,approved:r.copy.changes,destination,origin:r.origin});
+async function ordinarySave(){
+  const {digest,edit,review,compile,native,close}=await open('CM-08',matrix);
+  const where={slideId:'256',shapeId:'5'},owner='pptx:shape:256:5';
+  const name='CM-08.pptx',path=join(dir,name);
+  let saved, report;
   try{
-    const prior=await request();
-    assert.ok(prior.copy,JSON.stringify(prior));
-    edit(text(17,'Arial'));
-    await assert.rejects(compile(approve(prior)),{code:'DOCUMENT_STALE_REVIEW'});
-    const stale=await request();
+    const initial=await compile();
+    assert.equal(hash(initial),digest);
+    edit(text(17,'Courier New',where));
+    const root=native.ast(),state=native.state(),before=await compile();
+    report=await review('save',[office,stepped],owner);
+    assert.equal(report.origin.revision,state.revision);
+    assert.equal(report.results.length,2);
+    assert.ok(!('copy' in report));
+    for(const row of report.results){
+      assert.deepEqual(row.checked,[owner]);
+      assert.equal(row.local,'allowed');
+      assert.ok(row.decisions.some(d=>d.rule==='measured-fit'));
+    }
     native.clearPageCache({fonts:true});
-    await assert.rejects(compile(approve(stale)),{code:'DOCUMENT_STALE_REVIEW'});
-    const plan=await request(),root=native.ast(),state=native.state(),before=await compile();
-    await assert.rejects(compile({...approve(plan),approved:[]}),/确认/);
-    await assert.rejects(compile({...approve(plan),destination:destination+'.pptx'}),{code:'DOCUMENT_STALE_REVIEW'});
-    const bytes=await compile(approve(plan));
-    write('fixed.pptx',bytes);
+    saved=await compile();
     assert.equal(native.ast(),root);
     assert.deepEqual(native.state(),state);
-    assert.equal(hash(await compile()),hash(before));
-    for(const label of ['T0','T2','T3','T4'])assert.equal(shapeXml(bytes,label),shapeXml(before,label));
-    assert.match(shapeXml(bytes,'T1'),/<a:noAutofit/u);
-    assert.match(shapeXml(before,'T1'),/<a:normAutofit/u);
-    await assert.rejects(compile(approve(plan)),{code:'DOCUMENT_STALE_REVIEW'});
-    const cold=createSession('fixed.pptx',readFileSync(destination));
-    try{
-      const shapes=cold.ast().presentation.slides[0].elements;
-      const mode=name=>shapes.find(s=>s.name===name).textBody.properties.overflow;
-      assert.equal(mode('T1'),'none');
-      assert.equal(mode('T2'),'text-autofit');
-      cold.apply(text(20,'Courier New',{slideId:'256',shapeId:'5'}));
-      assert.equal(cold.ast().presentation.slides[0].elements.find(s=>s.name==='T1').text,digits(20));
-    }finally{cold.close()}
-    record('CM-08',{build,digest,prior,stale,plan,state,active:hash(before),copy:hash(bytes)});
-  }finally{x.close()}
+    assert.deepEqual(saved,before);
+    for(const label of ['T0','T2','T3','T4'])assert.equal(shapeXml(saved,label),shapeXml(initial,label));
+    assert.match(shapeXml(saved,'T1'),/<a:normAutofit/u);
+  }finally{close()}
+  const first=write(name,saved);
+  const cold=createSession(name,readFileSync(path));
+  const frame=doc=>doc.ast().presentation.slides[0].elements.find(s=>s.id===where.shapeId);
+  let second;
+  try{
+    assert.equal(frame(cold).text,digits(17));
+    assert.equal(frame(cold).textBody.properties.overflow,'text-autofit');
+    const original=cold.ast();
+    assert.ok(cold.apply(text(20,'Courier New',where)).changed);
+    assert.ok(cold.undo());
+    assert.equal(cold.ast(),original);
+    assert.ok(cold.redo());
+    const bytes=cold.serialize();
+    assert.match(shapeXml(bytes,'T1'),/<a:normAutofit/u);
+    for(const label of ['T0','T2','T3','T4'])assert.equal(shapeXml(bytes,label),shapeXml(saved,label));
+    second=write(name,bytes);
+  }finally{cold.close()}
+  const reopened=createSession(name,readFileSync(path));
+  try{
+    assert.equal(frame(reopened).text,digits(20));
+    assert.equal(frame(reopened).textBody.properties.overflow,'text-autofit');
+    assert.equal(hash(reopened.serialize()),second);
+  }finally{reopened.close()}
+  record('CM-08',{build,digest,report,first,second});
 }
 async function permissionScope(){
   const name='pptx-05-hidden-slides-and-notes.pptx',bytes=readFileSync(join(folder,name));
@@ -274,7 +296,7 @@ function authoredFit(){
   } finally { session.close() }
 }
 
-const tasks={authoredFit,outputProfiles,boundaries,copyScope,permissionScope};
+const tasks={authoredFit,outputProfiles,boundaries,ordinarySave,permissionScope};
 for(const [name,fn] of Object.entries(tasks)){
   if(process.argv[4] && !process.argv.slice(4).includes(name))continue;
   try{await fn();console.log('PASS',name)}

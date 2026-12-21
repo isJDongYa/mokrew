@@ -234,9 +234,7 @@ for(const strict of [false,true])for(const {name,expr,start,first,change,second,
   });
 }
 
-// The parser must not force an old source into the spelling used by new
-// formulas. A target:'compatible-copy' export is disposable and may use local aliases.
-for(const legacy of [false,true])test('extension source spellings and opt-in the target application copy, legacy='+legacy,()=>{
+for(const legacy of [false,true])test('extension source spelling across dependency edits, legacy='+legacy,()=>{
   const sample=rows.filter(r=>extension.has(r.name));
   const initial=sample.map((r,i)=>['D'+(i+1),r.expr.replace('A1','A'+(i+1))]);
   const s=blank(file,options);
@@ -260,31 +258,17 @@ for(const legacy of [false,true])test('extension source spellings and opt-in the
     const before=round(t,file,options,checks(false));
     batch(t,...sample.map((r,i)=>set('A'+(i+1),r.change)));
     recalc(t);
-    const edited=round(t,file,options,checks(true));
-    const compatibility=[];
-    for(const mode of ['incremental','full']){
-      const exported=t.compile({mode,target:'compatible-copy',acceptFormulaTextChange:true});
-      const copy=open(file,exported.bytes,options);
-      try{
-        recalc(copy);
-        const values=edited.cases.map(([cell,text,expected])=>{
-          const c=read(copy,cell);
-          if(typeof expected==='number')verifyValue(c,expected,text);
-          else assert.equal(c.value,expected,text);
-          return {formula:c.formula.text,value:c.value};
-        });
-        assert.equal(read(copy,'G1').formula.text,'"IMCOSH(1)"');
-        assert.equal(read(copy,'G2').value,'2');
-        compatibility.push({mode,values,sha256:sha(exported.bytes)});
-      }finally{copy.close()}
-      assert.equal(read(t,'G2').formula.text,'IMSQRT("4")');
-      assert.deepEqual(checks(true),edited.cases);
-    }
+    const edited=round(t,file,options,checks(true),doc=>{
+      assert.equal(read(doc,'G1').formula.text,'"IMCOSH(1)"');
+      assert.equal(read(doc,'G2').formula.text,'IMSQRT("4")');
+      assert.equal(read(doc,'G2').value,'2');
+    });
+    assert.deepEqual(checks(true),edited.cases);
     batch(t,...sample.map((r,i)=>set('A'+(i+1),r.start)));
     const restored=round(t,file,options,before.cases);
     assert.deepEqual(restored.values,before.values);
     assert.equal(sha(source),startHash);
-    report.legacy.push({legacy,startHash,before,edited,compatibility,restored});
+    report.legacy.push({legacy,startHash,before,edited,restored});
   }finally{t.close()}
 });
 after(()=>{

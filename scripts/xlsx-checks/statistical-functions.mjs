@@ -369,15 +369,13 @@ for(const strict of [false,true])for(const {name,expr,start,first,change,second,
   });
 }
 
-// Preserve the original formula text and domains for all four previously
-// blocked External exports, including when a cell supplies the degrees of freedom.
 const edges=[
   ['PERMUTATIONA(0,3)',num],['PERMUTATIONA(0,0)',1],
   ['CHISQ.DIST.RT(10000000000,10000000000)',chi],['CHISQ.DIST(10000000000,10000000000,TRUE)',1-chi],
   ['T.DIST(1,10000000000,TRUE)',1-t1],['T.DIST(1,10000000000,FALSE)',.24197072450704482],
   ['T.DIST.RT(1,10000000000)',t1],['T.DIST.2T(1,10000000000)',2*t1],['HYPGEOM.DIST(0,1,0,2,FALSE)',num],
 ];
-test('separate External export keeps modern degrees, tails and edge domains',()=>{
+test('reopening after diagnostics keeps modern degrees, tails and edge domains',()=>{
   const s=blank(file,options);
   try{
     const calls=[...edges,['CHISQ.INV.RT(.5,1E10)',9999999999.333334],
@@ -389,8 +387,9 @@ test('separate External export keeps modern degrees, tails and edge domains',()=
     round(s,file,options,mapped);
     for(const mode of ['incremental','full']){
       const source=s.state();
-      const out=s.compile({mode,target:'compatible-copy',acceptFormulaTextChange:true});
+      const out=s.compile({mode,inspectCompatibility:true});
       assert.deepEqual(s.state(),source);
+      assert.ok(out.report.compatibility.total>0);
       const copy=open(file,out.bytes,options);
       try{
         recalc(copy);
@@ -398,7 +397,7 @@ test('separate External export keeps modern degrees, tails and edge domains',()=
           assert.equal(read(s,ref).formula.text,expr);
           const formula=read(copy,ref).formula.text;
           verify(copy,ref,value,formula);
-          if(['D10','D11','D12','D13','D14','D15','D16'].includes(ref))assert.equal(formula,expr);
+          assert.equal(formula,expr);
           return {ref,expr,formula,value:read(copy,ref).value};
         });
         report.edges.push({mode,sha256:sha(out.bytes),stored});

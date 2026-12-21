@@ -8,9 +8,6 @@ import {fixture,first,second,set,sheet,ledger,formula,source} from './xlsx-revie
 const { createXlsxDocumentSession: open } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
 const { CompatibilitySession } = await installed('document/dist/compatibility.js');
 const { workbookPolicy } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/render/workbookTarget.js');
-const { planCompatibility, sameCopyResult } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/ast/compatibility.js');
-const { calculateXlsxModel } = await installed('growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/formulaCalculation.js');
-
 const out=resolve(process.argv[2]);
 mkdirSync(out,{recursive:true});
 const digest=data=>createHash('sha256').update(data).digest('hex');
@@ -29,18 +26,26 @@ function sample(t,key,bytes=fixture(key),options={}) {
     assert.equal(digest(readFileSync(path)),digest(bytes));
   };
   const reviews=new CompatibilitySession();
-  const adapter={version:'xlsx-interop/2',review:(native,request)=>native.reviewWorkbook(request)};
+  const adapter={version:'xlsx-interop/2',targets:[first,second],review:(native,request)=>native.reviewWorkbook(request)};
   const query=(review,signal,policy=workbookPolicy,extra={})=>reviews.review('xlsx',book,adapter,policy,
     {origin:{source:'active',revision:book.state().generation,binding:'test-'+t.name,version:digest(bytes)},review,...extra},signal);
   return {book,report,query};
 }
-test('CM-03',async t=>{
-  const {book,report,query}=sample(t,'prefix');
+for(const [name,key] of [['save-policy','spelling'],['CM-03','prefix']])test(name,async t=>{
+  if(key==='prefix'&&!process.env.MOKREW_XLSX_EVIDENCE)return t.skip('Requires the original incoming/Prefix07.xlsx');
+  const {book,report,query}=sample(t,key);
   const conflict={rule:'functions',behavior:'conflicting-target',basis:'observed',evidence:'control/other'};
   const inject=target=>[...workbookPolicy(target),conflict,{rule:'functions',basis:'standard',behavior:'standard'}];
-  const request={stage:'save',targets:[first,second],object:sheet+'!B1:D1'};
+  const request={stage:'save',object:sheet+'!B1:D1'};
   const before=book.ast();
+  await assert.rejects(query({stage:'copy',targets:[{...first,purpose:'compatible-copy'}]}));
+  await assert.rejects(query({...request,targets:[{...first,purpose:'compatible-copy'}]}));
+  await assert.rejects(query(request,undefined,workbookPolicy,{destination:'ignored.xlsx'}));
+
   const observed=await query(request),ambiguous=await query(request,undefined,inject);
+  assert.deepEqual(observed.results.map(r=>r.target),[first,second]);
+  assert.equal(Object.hasOwn(observed,'copy'),false);
+  assert.deepEqual(observed,await query({...request,targets:[first,second]}));
   assert.notEqual(observed.results[0].decisions.find(d=>d.rule==='functions').behavior,
     observed.results[1].decisions.find(d=>d.rule==='functions').behavior);
   for(const row of ambiguous.results){
@@ -115,31 +120,37 @@ for(const [tag,key] of [['XF-09','restricted'],['XF-10','errors'],['XF-11','tiny
     direct:read(book,{scope:'precedents',cell:'B1'}),state:book.state()});
   const inspect=label=>{
     const before=snapshot(),ast=book.ast();
-    const plan=planCompatibility(ast);
-    assert.equal(plan.commands.length,1);
-    const calc=calculateXlsxModel(ast.workbook,ast.worksheets,ast.sharedStrings,{snapshot:true});
-    const pairs=plan.branches.map(({source,replacement})=>({source,replacement,
-      original:calc.previewAt(sheet,'B1',source).value,variant:calc.previewAt(sheet,'B1',replacement).value}));
-    assert.ok(pairs.some(row=>!sameCopyResult(row.original,row.variant)));
-    assert.throws(()=>book.compile({target:'compatible-copy'}),{code:'XLSX_UNSAFE_COMPATIBLE_COPY',reason:'different'});
+    const text=before.b.formula.text;
+    const risk=read(book,{scope:'compatibility'}).items.find(item=>item.cell==='B1');
+    assert.equal(risk.source,text);
+    assert.ok(risk.issues.some(issue=>issue.risk==='unrecognized-name'));
+    for(const mode of ['incremental','full']){
+      const {bytes}=book.compile({mode,inspectCompatibility:true});
+      const isolated=open('candidate.xlsx',bytes,{preview:false});
+      try{
+        const cells=()=>['B1','C1'].map(c=>{
+          const v=cell(isolated,c);
+          return [v.formula.text,v.valueKind,v.value];
+        });
+        const expected=[before.b,before.c].map(v=>[v.formula.text,v.valueKind,v.value]);
+        assert.deepEqual(cells(),expected);
+        if(label==='inactive')isolated.apply(set('A1',1));
+        const active=cells();
+        if(key==='errors'){assert.equal(active[0][2],'#NUM!');assert.equal(active[1][2],77)}
+        if(key==='tiny'){assert.ok(active[0][2]>0);assert.equal(active[1][2],true)}
+        if(key==='restricted')assert.equal(active[0][2],3*0.1);
+        // Compare one non-equivalent alternative under the same condition,
+        // including an error-code distinction and a sub-display precision tail.
+        const alternative={errors:'(105-0)/0*360/(45100-45000)',restricted:'INT(0.3/0.1)*0.1',tiny:'1-FDIST(1E-20,2,2)'}[key];
+        isolated.apply(formula('B1','IF(A1=1,'+alternative+',-1)'));
+        const compared=cells();
+        assert.notDeepEqual(active[0].slice(1),compared[0].slice(1));
+        if(key==='tiny')assert.notEqual(active[1][2],compared[1][2]);
+        isolated.undo();assert.deepEqual(cells(),active);
+        report(label+'-'+mode,{before,risk,active,compared});
+      }finally{isolated.close()}
+    }
     assert.equal(book.ast(),ast);assert.deepEqual(snapshot(),before);
-    const isolated=open('candidate.xlsx',fixture(key),{preview:false});
-    try{
-      isolated.apply(set('A1',1));
-      const old=[cell(isolated,'B1'),cell(isolated,'C1')];
-      isolated.apply(plan.commands[0]);
-      const candidate=[cell(isolated,'B1'),cell(isolated,'C1')];
-      report(label,{before,pairs,old,candidate});
-      assert.notDeepEqual([old[0].valueKind,old[0].value],[candidate[0].valueKind,candidate[0].value]);
-      if(key==='errors')assert.equal(old[1].value,77);
-      if(key==='tiny')assert.notEqual(old[1].value,candidate[1].value);
-      assert.deepEqual(snapshot(),before);
-    }finally{isolated.close()}
   };
   inspect('inactive');book.apply(set('A1',1));inspect('active');
-  const number=value=>({kind:'number',value});
-  for(const [x,y] of [[1e-20,0],[1,1+Number.EPSILON],[0.1+0.2,0.3]]){
-    assert.equal(x.toFixed(4),y.toFixed(4));assert.equal(sameCopyResult(number(x),number(y)),false);
-  }
-  assert.equal(sameCopyResult({kind:'error',code:'#NUM!'},{kind:'text',value:'#NUM!'}),false);
 });

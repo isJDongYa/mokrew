@@ -5,9 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
 
-// Exercise the production workspace and provider bridge. This test controls
-// review capability only. Both source and copy are real native documents.
-test('an explicitly approved output is isolated from the live document and the regular save path',async t=>{
+// Exercise the production workspace and provider bridge with a real document.
+test('review is read-only and obsolete output requests never fall through to a normal save',async t=>{
   const base=realpathSync(mkdtempSync(join(tmpdir(),'mokrew-output-')));
   const workspacePath=join(base,'workspace');
   mkdirSync(workspacePath);
@@ -87,7 +86,7 @@ test('an explicitly approved output is isolated from the live document and the r
       const report=JSON.parse(check.text).content;
       assert.deepEqual(report.results[0].unchecked,['restricted-scope']);
       assert.equal(report.results[0].recipient,'unknown');
-      await assert.rejects(read({...side,review:{stage:'copy'}}),/授权范围/);
+      await assert.rejects(read({...side,review:{stage:'copy'}}));
     }
     assert.deepEqual(await call('status'),first);
   } finally {
@@ -95,64 +94,41 @@ test('an explicitly approved output is isolated from the live document and the r
     driver.scopedReads=scoped;
     driver.compatibility=prior;
   }
-  const target={product:'test',version:'1',platform:'macos',language:'zh-CN',fonts:'device',purpose:'compatible-copy'};
-  const review={stage:'copy',targets:[target]};
-  const preview=(revision,dest=destination)=>call('preview',{revision,view:'document-compatibility',review,destination:dest});
-  driver.compatibility=undefined;
-  const legacy=(await preview(first.revision)).content;
-  assert.equal(legacy.results[0].local,'unknown');
+  const preview=(revision,extra={})=>call('preview',{revision,view:'document-compatibility',review:{stage:'save'},...extra});
   const links=reviewLinks();
   assert.equal(links.length,1);
   assert.equal(links[0].consumer,'mokrew.documents');
-  assert.deepEqual(links[0].authority.operations,['inspect','confirm']);
+  assert.deepEqual(links[0].authority.operations,['inspect']);
   assert.deepEqual(app.tree.seed.facts().filter(link=>link.consumer==='mokrew.documents/compatibility'),[]);
-  assert.equal(legacy.copy,undefined);
-  await assert.rejects(call('save',{copy:'unknown',path,revision:first.revision}));
-  await assert.rejects(call('save',{planId:'forged',path,revision:first.revision}));
-  await assert.rejects(preview(first.revision,path));
-  await assert.rejects(preview(first.revision,join(workspacePath,'other.xlsx')));
-  await assert.rejects(preview(first.revision,join(base,'state','protected.docx')),/运行端/);
-  const approved=['preserve-content'];
-  let calls=0;
-  driver.compatibility={version:'test-1',targets:[{...target,purpose:'display'}],review(native,context){
-    const root=native.ast();
-    return {local:'allowed',recipient:'unknown',environment:'unit',checked:['document'],unchecked:[],issues:[],
-      copy:{changes:approved,valid:()=>native.ast()===root,compile:()=>{
-        calls++;
-        return native.serialize();
-      }}};
-  }};
-  const ask=async revision=>{
-    const {content}=await preview(revision);
-    assert.equal(content.targets[0].product,target.product);
-    assert.equal(content.origin.revision,revision);
-    assert.deepEqual(content.copy.changes,approved);
-    return {path:destination,copy:'compatible-copy',planId:content.copy.planId,revision,approved};
-  };
-  const partial=await ask(first.revision);
-  await assert.rejects(call('save',{...partial,approved:[]}));
-  const expired=await ask(first.revision);
+  const report=(await preview(first.revision)).content;
+  assert.ok(report.targets.length>=2);
+  assert.deepEqual(report.results.map(result=>result.target),report.targets);
+  assert.equal('copy' in report,false);
+  const review={stage:'copy',targets:[{...report.targets[0],purpose:'compatible-copy'}]};
+  await assert.rejects(preview(first.revision,{review}));
+  await assert.rejects(preview(first.revision,{destination}));
+  await assert.rejects(preview(first.revision,{destination:path}));
   const second=await edit(first.revision,'expected-second');
-  await assert.rejects(call('save',expired));
-  await assert.rejects(call('save',{...expired,revision:second.revision}));
-  assert.equal(calls,0);
-  assert.equal(existsSync(destination),false);
-  const accepted=await ask(second.revision);
-  const result=await call('save',accepted);
-  assert.equal(result.path,destination);
+  await assert.rejects(preview(first.revision));
+  const guard=join(workspacePath,'target-appeared.docx');
+  writeFileSync(guard,'other editor');
+  const local=app.tree.startById('mokrew.documents').context({workspace},new AbortController().signal);
+  for(const invalid of [{copy:'unknown'},{copy:'compatible-copy'},{planId:'forged'},{approved:[]},
+      {copy:'compatible-copy',planId:'forged',approved:['a']}]){
+    await assert.rejects(async()=>app.tools.prepare('document_save',
+      {id,path:destination,revision:second.revision,...invalid},local));
+    for(const out of [destination,guard,path]){
+      await assert.rejects(call('save',{...invalid,path:out,revision:second.revision}));
+    }
+  }
   assert.deepEqual(readFileSync(path),original);
-  const status=await call('status');
-  assert.equal(status.revision,second.revision);
-  assert.equal(status.dirty,true);
-  assert.equal(status.historyNode,second.historyNode);
-  assert.match(JSON.stringify((await invoke('document_read',{path:destination})).content),/expected-second/);
-  await assert.rejects(call('save',accepted));
-  const moved=join(workspacePath,'target-appeared.docx');
-  const plan=(await preview(second.revision,moved)).content.copy;
-  writeFileSync(moved,'other editor');
-  await assert.rejects(call('save',{...accepted,path:moved,planId:plan.planId}));
-  assert.equal(readFileSync(moved,'utf8'),'other editor');
-  assert.equal(calls,1);
+  assert.equal(readFileSync(guard,'utf8'),'other editor');
+  assert.equal(existsSync(destination),false);
+  assert.deepEqual(await call('status'),second);
+  const live=(await preview(second.revision)).content;
+  assert.equal(live.origin.revision,second.revision);
   assert.equal((await call('save',{revision:second.revision})).dirty,false);
-  assert.match(JSON.stringify((await invoke('document_read',{path})).content),/expected-second/);
+  const disk=await invoke('document_read',{path});
+  assert.match(JSON.stringify(disk.content),/expected-first/);
+  assert.match(JSON.stringify(disk.content),/expected-second/);
 });

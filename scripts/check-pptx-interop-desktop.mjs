@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {copyFileSync,existsSync,readFileSync,writeFileSync} from 'node:fs';
+import {copyFileSync,readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {checkSessionDesktop} from './check-document-session-desktop.mjs';
 import {chooseTextTool} from './pptx-selected-text-controls.mjs';
@@ -44,8 +44,9 @@ export async function checkInteropFit(ctx){
   const owner=surface+' [data-slide-shape="'+shapeId+'"]';
   const show=text=>until(()=>evaluate('('+title+'?.textContent??"").replace(/\\s/gu,"")==='+JSON.stringify(text.replace(/\s/gu,''))),'slide text '+text.length);
   const textCommand=(expected,text)=>({kind:'presentation.setShapeTextCharacters',slideId:'256',shapeId,
-    replacements:[{paragraphIndex:0,runIndex:0,expected,text}],fitTarget:target});
-  const inspect=async(id,snapshot,recipient=target)=>{
+    replacements:[{paragraphIndex:0,runIndex:0,expected,text}]});
+  let explicitFit;
+  const inspect=async(id,snapshot,recipient)=>{
     const {content}=await host.runtime.dispatch('document.preview',{id,view:'pptx-agent-ast',target:recipient,
       selector:{scope:'layout',slideId:'256',shapeId,detail:true,snapshot,characterLimit:48}});
     assert.equal(content.snapshot,snapshot);
@@ -56,8 +57,8 @@ export async function checkInteropFit(ctx){
     assert.equal(box.fonts[0].originalSize,24);
     assert.equal(box.scale,ratio);
     assert.equal(box.lineSpaceReduction,gap);
-    assert.equal(box.authoredFit.fontScale,ratio===1?undefined:ratio*100);
-    assert.equal(box.authoredFit.lineSpaceReduction,gap||undefined);
+    assert.equal(box.authoredFit.fontScale,explicitFit?.fontScale);
+    assert.equal(box.authoredFit.lineSpaceReduction,explicitFit?.lineSpaceReduction);
     assert.deepEqual(box.displaySizes,[Math.round(24*ratio)]);
     if(scenario!=='PF-12')assert.equal(box.fitMethod,measuredStep?'measured-steps':'joint-reflow');
   }
@@ -72,20 +73,24 @@ export async function checkInteropFit(ctx){
     assert.equal(text.content.snapshot,snapshot);
     const value=text.content.pptx.paragraphs.items.map(p=>p.text).join('\n');
     const saved=reply.document.readSource==='saved';
-    const box=saved?undefined:await inspect(reply.document.id,snapshot);
+    const box=saved?undefined:await inspect(reply.document.id,snapshot,target);
+    const native=saved?undefined:await inspect(reply.document.id,snapshot);
+    if(native)assert.deepEqual(native.authoredFit,box.authoredFit);
     if(box && initialStage && value===changed)check(box,scale,reduction);
     const hits=[];
     if(box && scenario==='PF-06') {
-      for(const glyph of box.characters.items.filter(g=>[15,16,17].includes(g.start))) {
-        const midpoint=key=>Math.round(glyph.visible.reduce((sum,p)=>sum+p[key],0)/glyph.visible.length);
-        const region={x:midpoint('x')-250,y:midpoint('y')-250,width:500,height:500};
-        const hit=(await host.runtime.dispatch('document.preview',{id:reply.document.id,view:'pptx-agent-ast',target,
-          selector:{scope:'region',slideId,detail:true,snapshot,region}})).content.pptx.hits.items.find(item=>item.shapeId===shapeId);
-        assert.ok(hit?.textRanges?.some(r=>r.start===glyph.start && r.end===glyph.end));
-        hits.push({region,ranges:hit.textRanges});
+      for(const [layout,profile] of [[box,target],[native,undefined]]){
+        for(const glyph of layout.characters.items.filter(g=>[15,16,17,20,21].includes(g.start))) {
+          const midpoint=key=>Math.round(glyph.visible.reduce((sum,p)=>sum+p[key],0)/glyph.visible.length);
+          const region={x:midpoint('x')-250,y:midpoint('y')-250,width:500,height:500};
+          const hit=(await host.runtime.dispatch('document.preview',{id:reply.document.id,view:'pptx-agent-ast',target:profile,
+            selector:{scope:'region',slideId,detail:true,snapshot,region}})).content.pptx.hits.items.find(item=>item.shapeId===shapeId);
+          assert.ok(hit?.textRanges?.some(r=>r.start===glyph.start && r.end===glyph.end));
+          hits.push({profile,region,ranges:hit.textRanges});
+        }
       }
     }
-    return {reply,slideId,shapeId,value,box,hits};
+    return {reply,slideId,shapeId,value,box,native,hits};
   }
   async function manual({reply,value},next=changed) {
     const editor=ui(owner+' [data-slide-inline-editor]');
@@ -134,18 +139,17 @@ export async function checkInteropFit(ctx){
     await call('Input.insertText',{text:next.slice(value.length)});
     await commitSlideText(ctx);
     const prompt='dialog.slide-text-fit-dialog[open]';
-    const select=ui(prompt+' select');
-    await until(()=>evaluate(select+'?.options.length===3'),'two measurement profiles');
-    await evaluate('(()=>{const node='+select+';node.value="'+Number(!measuredStep)+'";node.dispatchEvent(new Event("change",{bubbles:true}))})()');
-    await until(()=>evaluate('!'+ui(prompt)+'.innerText.includes("正在试排")'),'measure text before commit');
+    await until(()=>evaluate('!!'+ui(prompt)),'measure document before commit');
     const result=await evaluate(ui(prompt)+'.innerText');
     console.log('Measured',result);
-    assert.ok(await evaluate(ui(prompt+' button[aria-label="调整并提交"]')+'?.offsetWidth'),result);
+    const resize=scenario==='PF-12';
+    assert.equal(await evaluate('!!'+ui(prompt+' select')),false);
+    assert.equal(await evaluate('!!'+ui(prompt+' button[aria-label="调整并提交"]')+'?.offsetWidth'),resize,result);
     const status=await host.runtime.dispatch('document.status',{id:reply.document.id});
     assert.equal(status.revision,reply.document.revision);
     assert.equal(status.dirty,reply.document.dirty);
     await shot('fit-proposal');
-    await hit('apply text and layout',prompt+' button[aria-label="调整并提交"]');
+    await hit('apply text with the confirmed size',prompt+' button[aria-label="'+(resize?'调整并提交':'只提交文字')+'"]');
     try {
       await until(async()=>(await host.runtime.dispatch('document.status',{id:reply.document.id})).dirty,'text commit');
     } catch(error) {
@@ -154,15 +158,31 @@ export async function checkInteropFit(ctx){
       throw error;
     }
   }
+  let agentCommand;
   await checkSessionDesktop(ctx,{
     name:interopFixtures[0],surface,initial,changed,show,query,manual,
-    agent:({value})=>textCommand(value,changed),
+    async beforeAgent({reply,value}){
+      agentCommand=textCommand(value,changed);
+      if(scenario!=='PF-12')return;
+      const {id,revision}=reply.document;
+      const preview=fields=>host.runtime.dispatch('document.preview',{id,revision,view:'presentation-text-fit',command:agentCommand,...fields});
+      const measured=(await preview({target})).content;
+      assert.equal(measured.combined,undefined);
+      assert.equal(measured.proposed.resize,undefined);
+      const {document,content:local}=await preview({});
+      assert.equal(document.revision,revision);
+      assert.equal(local.revision,measured.revision);
+      assert.equal(local.combined.commands[1].bounds.height,1028700);
+      assert.deepEqual(local.combined.commands[0],agentCommand);
+      agentCommand=local.combined;
+    },
+    agent:()=>agentCommand,
     async afterAgent(){
       if(scenario!=='PF-14')return;
       const id=await ctx.activeDocument();
       const state=()=>host.runtime.dispatch('document.status',{id});
       const before=await state();
-      const {pptx,snapshot}= (await host.runtime.dispatch('document.preview',{id,target,view:'pptx-agent-ast',
+      const {pptx,snapshot}= (await host.runtime.dispatch('document.preview',{id,view:'pptx-agent-ast',
         selector:{scope:'layout',slideId:'256',shapeId,detail:true}})).content;
       const box=pptx.boxes.items[0];
       const ends=box.lines.map(line=>line.end);
@@ -180,12 +200,12 @@ export async function checkInteropFit(ctx){
       };
       await grab('editing','.document-body '+surface);
       await grab('thumbnail','.office-nav [data-slide-number="1"] .slide-surface');
-      const panel=await host.runtime.dispatch('document.preview',{id,view:'workbench',target});
+      const panel=await host.runtime.dispatch('document.preview',{id,view:'workbench'});
       const frame=panel.content.presentation.slides[0].textFrames[shapeId];
       assert.deepEqual(frame.lines.map(l=>l.end),ends);
       const outputs=[];
       for(const width of [240,1920]) {
-        const image=(await host.runtime.dispatch('document.preview',{id,view:'pptx-agent-page',target,
+        const image=(await host.runtime.dispatch('document.preview',{id,view:'pptx-agent-page',
           selector:{snapshot,page:1,width}})).content;
         assert.equal(image.metadata.layoutHash,pptx.layoutHash);
         outputs.push({width,hash:image.metadata.sha256,layout:image.metadata.layoutHash});
@@ -206,6 +226,7 @@ export async function checkInteropFit(ctx){
     },
     compare:(x,y)=>{
       assert.deepEqual(x.reply.content.pptx.shape.bounds,y.reply.content.pptx.shape.bounds);
+      assert.deepEqual(x.native.lines,y.native.lines);
       assert.deepEqual(x.box.lines,y.box.lines);
       assert.deepEqual(x.box.authoredFit,y.box.authoredFit);
     },
@@ -239,7 +260,7 @@ export async function checkInteropFit(ctx){
   const where={slideId:'256',shapeId};
   const original=current.reply.content.pptx.shape.bounds;
   const move=(changes,ratio,gap)=>commit({kind:'presentation.setShapeTransform',...where,
-    bounds:{...original,...changes},fitTarget:target},current.value,ratio,gap);
+    bounds:{...original,...changes}},current.value,ratio,gap);
   record();
   if(scenario==='CM-02'||scenario==='CM-03'){
     const targets=[target,{...target,product:'desktop-slides',version:'12.1.29182'}];
@@ -275,45 +296,32 @@ export async function checkInteropFit(ctx){
     const previous=await status();
     const original=join(ctx.project,interopFixtures[0]);
     const bytes=readFileSync(original);
-    const alternative=interopFixtures[0].replace('.pptx','-copy.pptx');
-    const output=join(ctx.project,alternative);
     await ctx.mouseClick(surface+' [data-slide-shape="5"]');
     await hit('file menu','.document-ribbon:not([hidden]) .office-file-menu');
     await hit('review one shape','[role=menuitem][aria-label="兼容性检查"]');
     const dialog='.office-review[open]';
     const report=()=>evaluate(ui(dialog)+'?.innerText');
     await until(async()=>(await report())?.includes('pptx:shape:256:5'),'selected frame');
-    await hit('select receiving environment',dialog+' .office-review-choices label:nth-of-type(2) input');
-    await until(()=>evaluate('!!'+ui(dialog+' footer button:first-child:enabled')),'enable copy preview');
-    await hit('choose compatible destination',dialog+' footer button:first-child:enabled');
-    const picker='.path-picker[open]';
-    await until(()=>evaluate('!!'+ui(picker+' .path-picker-accept:enabled')),'pick output');
-    assert.equal(await evaluate(ui(picker+' .path-picker-details input')+'.value'),alternative);
-    await hit('prepare copy',picker+' .path-picker-accept');
-    await until(async()=>(await report())?.includes('副本预览'),'show prepared plan');
-    const before=await report();
-    console.log(before);
-    assert.ok(before.includes('fixed-text/pptx:shape:256:5'));
-    assert.ok(!existsSync(output));
-    await shot('before-copy');
-    await hit('approve selected frame',dialog+' .office-review-results input[type=checkbox]');
-    await hit('save a copy',dialog+' .office-review-results button:enabled');
-    await until(async()=>(await report())?.includes('副本已写入'),'copy only');
-    const after=await report();
-    await shot('after-copy');
+    const summary=await report();
+    assert.ok(!await evaluate('Boolean('+ui(dialog+' select, '+dialog+' input[type=checkbox]')+')'));
+    assert.ok(!summary.includes('副本'));
+    await shot('save-review');
     await hit('close review',dialog+' header button');
+    await until(()=>evaluate('!'+ui(dialog)),'review dismissed');
     assert.deepEqual(readFileSync(original),bytes);
-    assert.equal((await status()).historyNode,previous.historyNode);
-    assert.equal((await status()).dirty,true);
-    copyFileSync(output,join(savedChecklistSamples,'fixed.pptx'));
-    writeFileSync(join(savedChecklistSamples,'copy.json'),JSON.stringify({before,after,previous,status:await status()},null,2));
+    const after=await status();
+    assert.equal(after.historyNode,previous.historyNode);
+    assert.equal(after.revision,previous.revision);
+    assert.equal(after.dirty,true);
+    writeFileSync(join(savedChecklistSamples,'save-review.json'),JSON.stringify({summary,previous,after},null,2));
   }else if(scenario==='PF-14'){
     await change(17,.9,0);
   }else if(scenario==='PF-02'){
     await change(8,1,0);
     await change(17,.925,0);
     const prior=current.box;
-    await commit({kind:'presentation.setTextBoxProperties',...where,properties:{fontScale:25,lineSpaceReduction:20}},number(17));
+    explicitFit={fontScale:25,lineSpaceReduction:20};
+    await commit({kind:'presentation.setTextBoxProperties',...where,properties:explicitFit},number(17));
     assert.equal(current.box.initialScale,.25);
     assert.equal(current.box.scale,.925);
     assert.equal(current.box.fonts[0].originalSize,24);
@@ -336,11 +344,11 @@ export async function checkInteropFit(ctx){
       assert.equal(layout.lineCount,lines);
       assert.equal(layout.scale,1);
       const after=reply.content.pptx.shape.bounds;
-      if(other==='5')assert.equal(after.height,1107996);
-      else assert.deepEqual(before.content.pptx.shape.bounds,after);
+      if(other==='5')assert.equal(layout.requiredHeight,1107996);
+      assert.deepEqual(before.content.pptx.shape.bounds,after);
       items.push({addr,before,after,layout});
     }
-    await commit({kind:'presentation.setTextBoxProperties',...where,properties:{wrap:'none'},fitTarget:target},changed);
+    await commit({kind:'presentation.setTextBoxProperties',...where,properties:{wrap:'none'}},changed);
     assert.equal(current.box.lineCount,1);
     writeFileSync(join(savedChecklistSamples,'modes.json'),JSON.stringify(items,null,2));
   }else if(scenario==='PF-04'){
@@ -395,13 +403,17 @@ export async function checkInteropFit(ctx){
     check(current.box,.925,20);
     steps.push(current);
     record();
+    assert.deepEqual(current.box.lines.map(l=>l.end),[17,18]);
+    await change(41);
+    assert.deepEqual(current.native.lines.map(l=>l.end),[21,41]);
+    const boundary=current.native.lines[0].end;
     const editor=ui(owner+' [data-slide-inline-editor]');
     await evaluate(ui(owner)+'.focus({preventScroll:true})');
     for(const type of ['keyDown','keyUp'])await call('Input.dispatchKeyEvent',{type,key:'F2',code:'F2',windowsVirtualKeyCode:113});
     await until(()=>evaluate('document.activeElement==='+editor),'text caret after reopen');
     const selections=[];
-    for(const offset of [16,17]){
-      const line=JSON.stringify('[data-slide-line="'+(offset===16?0:17)+'"]');
+    for(const offset of [boundary-1,boundary]){
+      const line=JSON.stringify('[data-slide-line="'+(offset<boundary?0:boundary)+'"]');
       const point=await until(()=>evaluate('(()=>{const n='+editor+';const r=n?.querySelector('+line+');if(!r)return;const g=r.getBoundingClientRect();return {x:g.x+g.width*('+offset+'-Number(r.dataset.slideLine)+.23)/r.textContent.length,y:g.y+.5*g.height}})()'),'line at '+offset);
       for(const type of ['mousePressed','mouseReleased'])await call('Input.dispatchMouseEvent',{type,...point,clickCount:1,button:'left'});
       const selection=await evaluate('(()=>{const s=document.getSelection(),run=s.anchorNode?.parentElement.closest("[data-slide-text-offset]");return {collapsed:s.isCollapsed,offset:Number(run?.dataset.slideTextOffset)+s.anchorOffset}})()');
@@ -416,7 +428,7 @@ export async function checkInteropFit(ctx){
     await change(16,1,0);
   }else if(scenario==='PF-07'){
     await commit({kind:'presentation.setShapeStyle',...where,fill:{color:'#426FB7'}},changed,.85,20);
-    await commit({kind:'presentation.setTextBoxProperties',...where,properties:{leftInset:35},fitTarget:target},changed);
+    await commit({kind:'presentation.setTextBoxProperties',...where,properties:{leftInset:35}},changed);
     assert.ok(current.box.scale<.85);
   }else if(scenario==='PF-08'){
     await change(40);
@@ -432,7 +444,9 @@ export async function checkInteropFit(ctx){
     await change(42);
     await change(41,1,10);
   }else if(scenario==='PF-12'){
-    assert.equal(original.height,1107996);
+    assert.equal(original.height,1028700);
+    assert.equal(current.native.requiredHeight,original.height);
+    assert.equal(current.box.requiredHeight,1107996);
     await change(40);
   }else if(scenario.startsWith('PF-15')){
     const before=await status();
@@ -468,13 +482,12 @@ export async function checkInteropFit(ctx){
     assert.ok(current.box.fitExhausted && current.box.uncontainedRanges.length);
     for(const n of [320,1280]){
       const paragraphs=Array.from({length:n/80},()=>({runs:[{text:number(80),fontFamily:'Courier New',fontSize:24}]}));
-      await commit({kind:'presentation.setShapeText',...where,paragraphs,fitTarget:target},
+      await commit({kind:'presentation.setShapeText',...where,paragraphs},
         paragraphs.map(p=>p.runs[0].text).join('\n'),.25,20);
       assert.equal(current.box.fitExhausted,n===1280);
       assert.equal(current.box.uncontainedRanges.length>0,n===1280);
     }
-    await commit({kind:'presentation.setShapeText',...where,paragraphs:[{runs:[{text:number(8),fontFamily:'Courier New',fontSize:24}]}],
-      fitTarget:target},number(8),1,0);
+    await commit({kind:'presentation.setShapeText',...where,paragraphs:[{runs:[{text:number(8),fontFamily:'Courier New',fontSize:24}]}]},number(8),1,0);
   }
   await shot('fit-after-reopen');
   if((await status()).dirty)await ctx.saveDocument();

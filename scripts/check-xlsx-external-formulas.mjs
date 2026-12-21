@@ -1,18 +1,10 @@
-import { packageFile } from './document-check.mjs';
-// Run at the root of a built checkout. No desktop or external connection is needed.
+// The external runner changes A1 from 0 to 1 in the same working file.
 import assert from 'node:assert/strict';
-import {writeFileSync,existsSync,mkdirSync} from 'node:fs';
+import {writeFileSync,readFileSync,existsSync,mkdirSync} from 'node:fs';
 import {cases} from './xlsx-third-round-cases.mjs';
-import {readFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
-import {pathToFileURL} from 'node:url';
-import {createRequire} from 'node:module';
 import {createHash} from 'node:crypto';
-const root=process.cwd();
-const req=createRequire(join(root,'package.json'));
-const {zipSync,unzipSync}=req('fflate');
-const toolsPath=packageFile('');
-const {createXlsxDocumentSession:open,createEmptyXlsxDocumentSession:blank}=await import(pathToFileURL(join(toolsPath,'growth.document.xlsx/dist/engine/xlsxRuntime/session.js')));
+import {createXlsxDocumentSession as open} from './xlsx-session.mjs';
 
 const sid='workbook:sheet:1';
 const set=(cell,value,sheet=sid)=>({kind:'sheet.setCell',cell,value,sheet});
@@ -21,10 +13,6 @@ const run=(s,...commands)=>s.apply({kind:'document.batch',commands});
 const read=(s,selector)=>s.readWorkbookView({view:'xlsx-agent-ast',selector}).xlsx;
 const cell=(s,cell,sheetId=sid)=>read(s,{scope:'cell',cell,sheetId}).cell;
 const val=(b,address,sheet)=>cell(b,address,sheet).value;
-const grid=(s,row=1,count=4,column=1,width=5,sheet=sid)=>s.readWorkbookView({view:'grid',sheet,rowStart:row,rowCount:count,columnStart:column,columnCount:width}).rows.flatMap(r=>r.cells);
-const bytes=(s,mode='incremental')=>s.compile({mode}).bytes;
-const reopen=(s,options)=>open('roundtrip.xlsx',s.serialize(),options);
-
 const options={preview:false,clock:{now:()=>new Date(2026,11,13,12)},random:()=>.5,formulaEnvironment:{locale:'zh-CN',documentPath:'check.xlsx'}};
 const output=resolve(process.argv[2]??'dist/test-results/xlsx-round-three');
 mkdirSync(output,{recursive:true});
@@ -33,15 +21,6 @@ const saveJson=(s,keys)=>keys.map(address=>{
   const c=cell(s,address);
   return {address,kind:c.valueKind,value:c.value??null,formula:c.formula?.text,issue:c.calculationIssue?.code};
 });
-function seed(){
- const book=blank('check.xlsx',options);
- const cmds=[set('A1',1),formula('E2','SEQUENCE(2,1,1)'),formula('K2','1+2'),set('M2',true),set('M3','ABC'),
-  {kind:'sheet.setRange',sheet:sid,startCell:'B2',values:[['No','Price'],[1,5],[2,7],[3,8],[4,9]]},
-  {kind:'sheet.setRange',sheet:sid,startCell:'G2',values:[[1,1,1],[2,2,3],[3,2,1],[4,3,3],[5,5,1],[6,7,3]]}];
- run(book,...cmds);
- return book;
-}
-
 const K=resolve(process.argv[3]);
 const input=readFileSync(join(K,'基线/K3-输入.xlsx'));
 const m=JSON.parse(readFileSync(join(K,'基线/本机重算.json')));
@@ -75,25 +54,32 @@ const expected=saveJson(s,address);
 const state=s.state();
 const standard=s.compile({inspectCompatibility:true});
 const digest=b=>createHash('sha256').update(b).digest('hex');
-const record={original:digest(standard.bytes),before:expected,extra,meta:m.meta};
-write('K3-普通导出.xlsx',standard.bytes);
-const created=s.compile({target:'compatible-copy',acceptFormulaTextChange:true});
+const record={version:4,original:digest(standard.bytes),before:expected,extra,meta:m.meta,report:standard.report.compatibility};
+const file=join(output,'K3-普通导出.xlsx'),native=join(output,'K3-native-recalc.xlsx');
+if(existsSync(file))assert.equal(digest(readFileSync(file)),record.original,'Use an empty directory for a different input');
+else {
+  assert.ok(!existsSync(native),'An external return needs its matching ordinary-save input');
+  writeFileSync(file,standard.bytes,{flag:'wx'});
+}
+if(process.argv.includes('--prepare'))writeFileSync(native,standard.bytes,{flag:'wx'});
+assert.equal(val(s,'A1'),0);
 assert.deepEqual(s.state(),state);
 assert.deepEqual(saveJson(s,address),expected);
-assert.equal(created.copy,true);
-record.copy=digest(created.bytes);
-record.report=created.report.compatibility;
-write('K3-兼容导出.xlsx',created.bytes);
-if(process.argv.includes('--prepare')){
-  writeFileSync(join(output,'K3-native-recalc.xlsx'),created.bytes,{flag:'wx'});
-}
-for(const [key,data] of [['original',standard.bytes],['copy',created.bytes]]){
+for(const key of ['incremental','full']){
+ const data=s.compile({mode:key}).bytes;
+ if(key==='incremental')assert.deepEqual(data,standard.bytes);
  const t=open('check.xlsx',data,options);
+ assert.deepEqual(saveJson(t,address).map(c=>c.formula),expected.map(c=>c.formula));
  t.apply(set('A1',1));t.apply({kind:'workbook.recalculate'});
  const rows=saveJson(t,address);
  const traces=rows.map(x=>read(t,{scope:'calculation',sheetId:sid,cell:x.address}));
- record[key+'Results']=rows;
- record[key+'Traces']=traces;
+ if(key==='incremental'){
+   record.originalResults=rows;
+   record.originalTraces=traces;
+ }else{
+   assert.deepEqual(rows,record.originalResults);
+   assert.deepEqual(traces.map(x=>x.execution),record.originalTraces.map(x=>x.execution));
+ }
  for(const mode of ['incremental','full']){
    const saved=t.compile({mode}).bytes;
    const u=open('check.xlsx',saved,options);
@@ -105,20 +91,16 @@ for(const [key,data] of [['original',standard.bytes],['copy',created.bytes]]){
  }
  t.close();
 }
-const delta=record.originalResults.filter((x,i)=>x.kind!==record.copyResults[i].kind ||
- (x.value!==record.copyResults[i].value && !(typeof x.value==='number'&&typeof record.copyResults[i].value==='number'&&
-  x.value!==0&&Math.abs((x.value-record.copyResults[i].value)/x.value)<1e-12)));
-assert.deepEqual(delta,[]);
-const native=join(output,'K3-native-recalc.xlsx');
-if(existsSync(native)&&digest(readFileSync(native))!==record.copy){
- const t=open('check.xlsx',readFileSync(native),options);
+if(existsSync(native)&&digest(readFileSync(native))!==record.original){
+ const received=readFileSync(native);
+ const t=open('check.xlsx',received,options);
  assert.equal(val(t,'A1'),1);
- record.native=digest(readFileSync(native));
+ record.native=digest(received);
  record.nativeRead=saveJson(t,address);
  t.apply({kind:'workbook.recalculate'});
  record.nativeRecalculated=saveJson(t,address);
  t.close();
 }
 write('交互复算.json',record);
-console.log('External export',record.copy,record.report.rewritten.length,'conversions, no local drift',address.length);
+console.log('Normal save',record.original,address.length,'positions',record.native?'return received':'external recalculation pending');
 s.close();

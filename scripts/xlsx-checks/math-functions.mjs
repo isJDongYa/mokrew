@@ -18,7 +18,7 @@ const batch=(s,...commands)=>s.apply({kind:'document.batch',commands});
 const read=(s,cell)=>s.readWorkbookView({view:'xlsx-agent-ast',selector:{scope:'cell',sheetId:sheet,cell}}).xlsx.cell;
 const recalc=s=>s.apply({kind:'workbook.recalculate'});
 const output = checkFiles.output + '/report.json';
-const report={cases:[],arrays:[],copies:[]};
+const report={cases:[],arrays:[],sources:[]};
 const num='#NUM!',bad='#VALUE!',zero='#DIV/0!',na='#N/A';
 const future=new Set(('ACOT ACOTH AGGREGATE ARABIC BASE CEILING.MATH CEILING.PRECISE COMBINA COT COTH CSC CSCH DECIMAL '+
   'FLOOR.MATH FLOOR.PRECISE MUNIT RANDARRAY SEC SECH').split(' '));
@@ -111,11 +111,11 @@ function xmlChecks(bytes,formulas) {
     assert.equal(match?.[1]?.replaceAll('&quot;','"'),encoded,cell+' encoded formula');
   }
 }
-function round(s,formulas,verify,settings={}){
+function round(s,formulas,verify){
   const outputs=[];
   for(const mode of ['incremental','full']){
-    const {bytes,report:r}=s.compile({mode,...settings});
-    if(mode==='incremental'&&!settings.target)assert.deepEqual(r.unplanned,[]);
+    const {bytes,report:r}=s.compile({mode});
+    if(mode==='incremental')assert.deepEqual(r.unplanned,[]);
     if(formulas)xmlChecks(bytes,formulas);
     const t=open(file,bytes,options);
     try{
@@ -237,7 +237,7 @@ test('MUNIT oversize result requests recalculation and avoids a nonstandard cach
   }finally{s.close()}
 });
 
-for(const legacy of [false,true])test((legacy?'legacy':'authored')+' formula spelling survives neighboring edits and separate External export',()=>{
+for(const legacy of [false,true])test((legacy?'legacy':'authored')+' formula spelling survives neighboring edits and recalculation',()=>{
   const formulas=['AGGREGATE(13,0,{2;2;9})','COMBINA(3,2)','INDEX(MUNIT(3),2,2)','CEILING.PRECISE(-2.5,1)','ISO.CEILING(4.3)'];
   const names=['AGGREGATE','COMBINA','MUNIT','CEILING.PRECISE','ISO.CEILING'];
   const expected=[2,6,1,-2,5],addresses=formulas.map((_,i)=>'D'+(i+1));
@@ -267,14 +267,9 @@ for(const legacy of [false,true])test((legacy?'legacy':'authored')+' formula spe
     s.apply(set('H7',42));
     recalc(s);verify(s);
     const ordinary=round(s,texts,verify);
-    const copies=round(s,undefined,t=>addresses.map((cell,i)=>{
-      const c=read(t,cell);
-      if(i<3)assert.notEqual(c.formula.text,texts[i][1]);
-      return {formula:c.formula.text,value:same(c,expected[i],cell)};
-    }),{target:'compatible-copy',acceptFormulaTextChange:true});
     verify(s);
     for(const mode of ['incremental','full'])xmlChecks(s.compile({mode}).bytes,texts);
-    report.copies.push({legacy,input:sha(input),texts,ordinary,copies});
+    report.sources.push({legacy,input:sha(input),texts,ordinary});
   }finally{s.close()}
 });
 test('255 arguments, one too many, and a single reference covering 256 numbers',()=>{

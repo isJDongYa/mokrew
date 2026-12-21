@@ -178,7 +178,7 @@ export const documentContracts = {
       id: text, path: text, page: { type: 'integer' }, word: wordReadSelectorSchema, pdf: pdfReadSelectorSchema,
       pptx: pptxReadSelectorSchema, xlsx: xlsxAgentSelectorSchema,
       review: { type:'object', required:['stage'], additionalProperties:false, properties:{
-        stage:{type:'string',enum:['inspect','display','calculate','print','save','copy']},
+        stage:{type:'string',enum:['inspect','display','calculate','print','save']},
         targets:{type:'array'},object:text,viewId:text,
       } },
     },
@@ -270,9 +270,9 @@ function documentTool(name: keyof DocumentHandlers, prepare: Tool['prepare'], re
   const fields = Object.fromEntries(Object.entries(properties).map(([key, value]) => [key, publicField(value)]));
   const contract = { properties, required, additionalProperties: false };
   return tool(name, description, fields, required, (args, context) => {
-    // Local desktop calls have a separate contract. Model calls always pass
-    // through full validation before any permission plan or engine operation.
-    if (context.callId !== undefined) validateToolInput(args, contract);
+    // This save operation has one contract for local and model callers.
+    // Reject unknown fields before a write can be planned.
+    if (context.callId !== undefined || name === 'document_save') validateToolInput(args, contract);
     if (context.documentAccess && name!=='document_read')
       throw Object.assign(new Error('当前文档授权仅允许读取指定范围的 AST'),{code:'DOCUMENT_SCOPE_DENIED'});
     return prepare(args, context);

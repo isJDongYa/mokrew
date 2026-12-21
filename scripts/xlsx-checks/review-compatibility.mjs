@@ -11,7 +11,7 @@ const {parseXlsxWorksheetModel}=await xlsxPart('spreadsheet/worksheetModel.js');
 const fixtures=checkFiles.fixtures;
 const id='workbook:sheet:1';
 const read=(s,scope,extra={})=>s.readWorkbookView({view:'xlsx-agent-ast',selector:{scope,sheetId:id,...extra}}).xlsx;
-const inspect=s=>s.readWorkbookView({view:'sheet-compatible-copy',inspect:true});
+const inspect=s=>s.compile({inspectCompatibility:true}).report.compatibility;
 const ws=s=>s.ast().worksheets.get(id);
 const review=s=>s.ast().preview.workbook.sheets[0].review;
 const input=f=>readFileSync(join(fixtures,'xlsx-'+f+'.xlsx'));
@@ -55,9 +55,8 @@ for(const [name,cell,count,authors] of cases)test('S-M17/S-M18 '+name,()=>{
     const t=ws(s).reviewConversations[0],root=t.messages[0];
     assert.equal(t.reference,cell);
     const preview=inspect(s);
-    assert.equal(preview.blocked,1);
     assert.deepEqual(preview.threadLoss,{threads:1,messages:count,authors,examples:[{sheetId:id,cell}]});
-    assert.ok(preview.examples.includes(ws(s).name+'!'+cell));
+    assert.ok(preview.examples.some(e=>e.sheetId===id&&e.cell===cell&&e.risks.includes('thread-loss')));
     const all=[];
     let offset=0;
     do {
@@ -70,12 +69,8 @@ for(const [name,cell,count,authors] of cases)test('S-M17/S-M18 '+name,()=>{
     assert.deepEqual(risk.map(r=>[r.cell,r.messages,r.issues[0].risk]),[[cell,count,'thread-loss']]);
     assert.doesNotMatch(JSON.stringify(risk),/personId|userId|providerId|text/);
     const before=s.state();
-    const approved={acceptFormulaTextChange:true,acceptCellImageConversion:true};
-    for(const attempt of [()=>s.compile({target:'compatible-copy',...approved}),
-        ()=>s.readWorkbookView({view:'sheet-compatible-copy',export:true,expected:preview.expected,...approved})]){
-      assert.throws(attempt,e=>e.code==='XLSX_UNSAFE_COMPATIBLE_COPY'&&e.report.threadLoss.messages===count);
-      assert.deepEqual(s.state(),before);
-    }
+    assert.deepEqual(s.compile().bytes,Buffer.from(bytes));
+    assert.deepEqual(s.state(),before);
     if(t.done){
       assert.throws(()=>add(s,cell,t.messages.at(-1).id),/Reopen/);
       assert.deepEqual(s.state(),before);
@@ -104,8 +99,8 @@ test('Empty cells, multiple pages, two conversations with one author and a class
   const s=blank('no-cells.xlsx');
   try {
     s.apply({kind:'sheet.setComment',sheetId:id,cell:'D9',text:{kind:'plain',text:'Legacy'},author:'Test'});
-    assert.equal(inspect(s).blocked,0);
-    assert.ok(s.compile({target:'compatible-copy'}).bytes.length);
+    assert.equal(inspect(s).threadLoss,undefined);
+    assert.ok(s.compile().bytes.length);
     for(const ref of ['A5','D2'])add(s,ref);
     const first=read(s,'compatibility',{limit:1});
     const second=read(s,'compatibility',{limit:1,offset:first.nextOffset});
@@ -114,7 +109,7 @@ test('Empty cells, multiple pages, two conversations with one author and a class
     assert.equal(inspect(s).threadLoss.authors,1);
     assert.equal(inspect(s).threadLoss.threads,2);
     s.undo();s.undo();
-    assert.equal(inspect(s).blocked,0);
+    assert.equal(inspect(s).threadLoss,undefined);
   }finally{s.close()}
 });
 
@@ -150,7 +145,7 @@ for(const [scenario,part,mutate,message] of [
     assert.equal(ws(s).opaqueSource,true);
     assert.equal(inspect(s).incomplete,true);
     assert.throws(()=>read(s,'objects'));
-    assert.throws(()=>s.compile({target:'compatible-copy'}),{code:'XLSX_UNSAFE_COMPATIBLE_COPY'});
+    assert.deepEqual(s.compile().bytes,Buffer.from(bytes));
   }finally{s.close()}
 });
 test('The matching legacy placeholder sets the visible reference, not a second note',()=>{
@@ -160,7 +155,7 @@ test('The matching legacy placeholder sets the visible reference, not a second n
     assert.equal(ws(s).reviewConversations[0].reference,'B8');
     assert.deepEqual(read(s,'objects').items.filter(r=>r.kind==='note').map(n=>n.reference),['B4']);
     assert.deepEqual(review(s).classicComments.map(n=>n.ref),['B4']);
-    assert.deepEqual(inspect(s).examples,['Inventory!B8']);
+    assert.deepEqual(inspect(s).threadLoss.examples,[{sheetId:id,cell:'B8'}]);
   }finally{s.close()}
 });
 

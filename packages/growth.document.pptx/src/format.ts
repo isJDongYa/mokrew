@@ -31,10 +31,7 @@ export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: 
         const session=native as PresentationSession;
         if (!device) return session.compatibility(request,true);
         if (!await device.available()) return session.compatibility(request,false);
-        const result=await device.run(async()=>session.compatibility(request,true),request.signal);
-        const plan=result.copy;
-        if(!plan) return result;
-        return {...result,copy:{...plan,compile:signal=>device.run(async()=>plan.compile(signal),signal)}};
+        return device.run(async()=>session.compatibility(request,true),request.signal);
       },
     },
     policy: target => {

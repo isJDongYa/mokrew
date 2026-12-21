@@ -1,7 +1,7 @@
 import {isDeepStrictEqual} from 'node:util';
 import {processMarkupCompatibility} from '@mokrew/document/opc/ooxml/mce';
 import {OOXML_NAMESPACE as ns,SUPPORTED_XLSX_NAMESPACES} from '@mokrew/document/opc/ooxml/namespaces';
-import {createXlsxXmlPartDraft,type XlsxXmlPart,type XlsxXmlTree} from './xmlPart.js';
+import type {XlsxXmlPart,XlsxXmlTree} from './xmlPart.js';
 import type {XlsxPackageSource} from './packageSource.js';
 import {activeGrid,resolveXlsxCells,resolveXlsxRows} from '../spreadsheet/worksheetGridXml.js';
 import {formatXlsxCellReference,parseXlsxCellReference} from '../spreadsheet/cellReference.js';
@@ -58,8 +58,8 @@ function selection(part:XlsxXmlPart):Selection|null {
     const branch=pick.selected==='fallback'?members.findIndex(m=>mc(m,'Fallback')):pick.selected;
     const active=members[branch];
     if(!active || !elements(active).includes(source))continue;
-    // With a populated alternative, a sibling payload or branch-level MCE
-    // instructions, promoting just the grid would discard authored semantics.
+    // Only an isolated grid with empty alternatives has no peer payload.
+    // Keep the enclosing markup and every inactive branch in the source.
     const safe=!hasGridBranches(source,root.name.namespaceUri) && wrapper.attributes.every(xmlns) && whitespace(wrapper) &&
       members.every((member,i)=>{
         if(!mc(member,'Choice')&&!mc(member,'Fallback'))return false;
@@ -143,33 +143,8 @@ export function worksheetBranchRisk(part:XlsxXmlPart|undefined,sheetId:string,ce
   if(!match || !part)return;
   return {sheetId,cell:'',kind:'worksheetBranch' as const,cellCount:cells.length,partPath:part.path,
     origins:origins(part,match,cells),
-    selected:match.selected,requires:[...match.requires],canProject:match.safe,
+    selected:match.selected,requires:[...match.requires],singlePayload:match.safe,
     issues:[{name:'sheetData',risk:'worksheet-data-loss',severity:'critical'}]};
-}
-
-// Only the detached export receives new XML part drafts. Grid edits still
-// materialize through the normal workbook writer on this same AST revision.
-export function projectWorksheetBranches<T extends {source:XlsxPackageSource}>(
-  ast:T,paths:readonly string[]){
-  if(!paths.length)return ast;
-  const parts=new Map(ast.source.xmlParts);
-  for(const path of paths){
-    const part=parts.get(path);
-    const match=part && locate(part);
-    if(!part||!match?.safe)throw Object.assign(new Error('不能安全展开工作表数据分支'),{code:'XLSX_UNSAFE_COMPATIBLE_COPY',path});
-    const draft=createXlsxXmlPartDraft(part);
-    const root:Element=draft.tree.children.find((n:Element)=>n.kind==='element')!;
-    const wrapper=elements(root)[match.container]!;
-    const branch=elements(wrapper)[match.branch]!;
-    const grid=elements(branch)[0]!;
-    for(const parent of [branch,wrapper])for(const attr of parent.attributes){
-      if(xmlns(attr)&&!grid.attributes.some(a=>a.name.qualifiedName===attr.name.qualifiedName))
-        grid.attributes.push(attr);
-    }
-    root.children[root.children.indexOf(wrapper)]=grid;
-    parts.set(path,draft.commit());
-  }
-  return {...ast,source:{...ast.source,xmlParts:parts}};
 }
 
 // These commands can stage deferred grid edits. Reject an ambiguous write
@@ -302,7 +277,7 @@ export function branchSummary(part:XlsxXmlPart|undefined) {
     }
     for(const cell of cells.keys())if(!active.has(cell))add(cell,'alternative-only');
   }
-  return {partPath:part.path,selected,requires,canProject:safe,unavailable:!!unavailable,
+  return {partPath:part.path,selected,requires,singlePayload:safe,unavailable:!!unavailable,
     competing:!!competing,sameAddresses,unsafeObjects:match.unsafeObjects,candidates:maps.map(m=>m.info),differences,differenceCount};
 }
 

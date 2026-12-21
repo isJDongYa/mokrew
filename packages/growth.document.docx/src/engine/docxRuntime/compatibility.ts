@@ -8,7 +8,6 @@ import { assertDocxProjection } from './ast/projectionBinding.js';
 import { docxReferenceProblems } from './ast/nativeReferences.js';
 import { findParagraphLocation } from './ast/documentTree.js';
 import { latestDocxLayout } from './ast/layout.js';
-import { layoutConversion } from './editor/layoutCopy.js';
 
 type Ast = DocxReadAst & {
   container: { signatureInspection:{ signatures:readonly unknown[] } };
@@ -16,8 +15,6 @@ type Ast = DocxReadAst & {
 };
 type Session = {
   ast():Ast;
-  encrypted():boolean;
-  planLayoutConversion():ReviewResult['copy'];
 };
 type Findings = (code:string,object:string,effect:CompatibilityIssue['effect'])=>void;
 const digest = (value:unknown)=>sha256Hex(Buffer.from(JSON.stringify(value)));
@@ -78,7 +75,7 @@ function paragraphPolicy(ast:Ast, request:ReviewContext, decisions:TargetDecisio
 function reviewDocx(session:Session,request:ReviewContext):ReviewResult {
   const {object,stage,target,viewId,signal}=request;
   const access=docxReadAccess(request.access);
-  if(access && (!access.scopes.includes('body') || stage==='copy'))denyDocxRead();
+  if(access && !access.scopes.includes('body'))denyDocxRead();
   const ast=session.ast();
   const {word,container}=ast;
   const issues:CompatibilityIssue[]=[];
@@ -107,7 +104,6 @@ function reviewDocx(session:Session,request:ReviewContext):ReviewResult {
   }
   paragraphPolicy(ast,request,decisions,add);
   const localScope=!!object && object!==root;
-  const copy=stage==='copy';
   const pageReview=stage==='display'||stage==='print'||stage==='calculate';
   const layout=pageReview ? latestDocxLayout(ast,viewId,stage==='print'?'print':'display') : undefined;
   const environment=digest([ast.source.standard.profile,word.settings?.compatibilityMode,
@@ -139,19 +135,7 @@ function reviewDocx(session:Session,request:ReviewContext):ReviewResult {
     }
   }
 
-  // Copy changes a single declaration on a private root. Ordinary save and
-  // rendering always keep all branches and authored compatibility flags.
-  let proposal:ReviewResult['copy'];
-  if (copy) {
-    checked.push('mode-conversion');
-    if (container.signatureInspection.signatures.length || session.encrypted() || word.settings?.documentProtection?.enforcement)
-      add('protected-mode-conversion',root,'blocked');
-    else if (!layoutConversion(ast)) unchecked.push('unambiguous-legacy-mode');
-    else if (!localScope) {
-      proposal=session.planLayoutConversion();
-      add('compatibility-mode-to-15',word.settings!.partPath!,'change');
-    }
-  } else if(!access) {
+  if (!access) {
     checked.push('alternate-content','opaque-parts','retained-imports','external-addresses','table-conditions');
     // Only the observed build has a demonstrated loss of authored band
     // switches on re-save. Preserve all source declarations in normal output.
@@ -193,15 +177,15 @@ function reviewDocx(session:Session,request:ReviewContext):ReviewResult {
     for (const set of container.relationshipSets) for (const link of set.relationships)
       if (link.targetMode==='External') add('external-not-fetched',set.sourcePart+'#'+link.id,'preserve');
   }
-  if (target && !copy) unchecked.push('recipient-runtime');
+  if (target) unchecked.push('recipient-runtime');
   const blocked=issues.some(issue=>issue.effect==='blocked');
   return {local:blocked?'blocked':access?'unknown':issues.some(issue=>issue.code==='object-unavailable')?'unknown':'allowed',
     recipient:target && issues.some(issue=>issue.effect==='unknown'||issue.effect==='loss')?'risk':'unknown',
-    checked,unchecked,issues,environment,decisions,copy:proposal};
+    checked,unchecked,issues,environment,decisions};
 }
 
 export const docxCompatibility:CompatibilityAdapter={
-  version:'docx-2',
+  version:'docx-3',
   targets:[
     {product:'desktop-word',version:docxLayoutProfiles.desktop.version,platform:'macos',language:'zh-CN',fonts:'device',purpose:'display'},
     {product:'microsoft-word',version:'16.118.26121439',platform:'macos',language:'zh-CN',fonts:'device',purpose:'display'},

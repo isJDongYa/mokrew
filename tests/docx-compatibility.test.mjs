@@ -115,22 +115,52 @@ test('Changing just the device invalidates page-sensitive plans only in that vie
   s.close();
 });
 
-test('Explicit copy changes only the chosen mode on an isolated root and cannot acknowledge an ordinary save',()=>{
-  const bytes=sample(),s=open('original.docx',bytes),ast=s.ast();
-  const copy=s.planLayoutConversion();
-  const other=copy.compile(),changed=unzipSync(other);
-  assert.match(strFromU8(changed[settings]),/w:val="15"/u);
-  for(const [part,value] of Object.entries(unzipSync(bytes)))if(part!==settings)assert.deepEqual(changed[part],value);
-  assert.throws(()=>s.outputReceipt(other),/原件/u);
-  assert.strictEqual(s.ast(),ast);
-  assert.equal(s.ast().word.settings.compatibilityMode,'12');
-  s.apply(edit(ast.word.blocks[0].id));
-  s.undo();
-  assert.equal(copy.valid(),false);
-  assert.throws(()=>copy.compile(),{code:'docx-revision-conflict'});
-  const ambiguous=open('ambiguous.docx',sample(mode+mode));
-  assert.equal(ambiguous.planLayoutConversion(),undefined);
-  s.close();ambiguous.close();
+test('Normal save keeps the original mode declarations across edits and reopen',()=>{
+  const declaration=value=>mode.replace('w:val="12"','w:val="'+value+'"');
+  for(const [expected,xml] of [
+    ...['11','12','13','14','15'].map(value=>[value,declaration(value)]),
+    [undefined,''],['12',mode+mode],['14',mode+declaration('14')],
+    [undefined,mode.replace('http://schemas.microsoft.com/office/word','urn:vendor')],
+  ]) {
+    const bytes=sample(xml),original=unzipSync(bytes),s=open('original.docx',bytes);
+    const check=session=>{
+      const ast=session.ast();
+      assert.equal(ast.word.settings.compatibilityMode,expected);
+      const info=readDocxAgentView(ast,{scope:'package',id:settings},'current').word.part;
+      assert.equal(info.settings.compatibilityMode,expected);
+      assert.equal(info.modified,false);
+      for(const target of review.targets) {
+        const result=review.review(session,{stage:'save',target,decisions:[]});
+        assert.equal(result.local,'allowed');
+        assert.ok(result.decisions.some(d=>d.rule==='compatibility-mode' && d.behavior===(expected??'standard')));
+      }
+      assert.strictEqual(session.ast(),ast);
+    };
+    check(s);
+    review.checkSave(s,'save');
+    assert.deepEqual(Buffer.from(s.save()),Buffer.from(bytes));
+    const p=s.ast().word.blocks[0];
+    s.apply(edit(p.id));
+    check(s);
+    assert.equal(s.undo(),true);
+    assert.deepEqual(Buffer.from(s.serialize()),Buffer.from(bytes));
+    assert.equal(s.redo(),true);
+    assert.throws(()=>s.outputReceipt(bytes),/原件/u);
+    review.checkSave(s,'save');
+    const output=s.serializeForSave();
+    assert.equal(s.state().dirty,true);
+    s.acceptSaved(s.outputReceipt(output));
+    assert.equal(s.state().dirty,false);
+    const changed=unzipSync(output);
+    assert.notDeepEqual(changed[main],original[main]);
+    for(const [part,value] of Object.entries(original))if(part!==main)assert.deepEqual(changed[part],value,part);
+    s.close();
+    const cold=open('original.docx',output);
+    check(cold);
+    assert.equal(cold.ast().word.blocks[0].text,'DXigit 123');
+    assert.deepEqual(Buffer.from(cold.save()),Buffer.from(output));
+    cold.close();
+  }
 });
 
 test('Observed line breaking is confined to the measured version, platform, language and font environment',()=>{
@@ -138,6 +168,6 @@ test('Observed line breaking is confined to the measured version, platform, lang
   const profile=target=>docxLayoutTarget(target);
   assert.strictEqual(profile(desktop),docxLayoutProfiles.desktop);
   for(const t of [other,{...desktop,version:desktop.version+'.1'},{...desktop,language:'en-US'},
-    {...desktop,fonts:'other'},{...desktop,platform:'other'},{...desktop,purpose:'compatible-copy'}])
+    {...desktop,fonts:'other'},{...desktop,platform:'other'}])
     assert.strictEqual(profile(t),docxLayoutProfiles.standard);
 });

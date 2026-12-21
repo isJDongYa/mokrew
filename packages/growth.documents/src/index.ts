@@ -15,7 +15,7 @@ export function start(wiring: Wiring, { store }: StorageContext) {
   const scope = { ...toolkit, operations: ['scope', 'path', 'plan'] };
   const fileAccess = trait<Omit<DocumentFiles, keyof DocumentStorage>>('sand.file', 'call', 'mkdirSync', 'readdirSync',
     'existsSync', 'statSync', 'lstatSync', 'realpathSync', 'readFileSync', 'unlinkSync', 'rmdirSync');
-  const reviews = trait<DocumentReviews>('mokrew.documents.reviews', 'call', 'inspect', 'confirm');
+  const reviews = trait<DocumentReviews>('mokrew.documents.reviews', 'call', 'inspect');
   const publication = trait<DocumentStorage>('mokrew.documents.storage', 'call', 'readVersion', 'initializeBackups',
     'cleanBackups', 'stageBackup', 'settleBackup', 'readBackup', 'atomicWrite', 'atomicWriteNew', 'verifyStaging', 'reconcile');
   const files = { ...wiring.use(fileAccess), ...wiring.use(publication, './storage') };

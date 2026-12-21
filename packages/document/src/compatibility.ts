@@ -1,7 +1,7 @@
 import { documentTarget, failReview as fail, reviewField as field, reviewObject as fields, reviewRequest } from '@mokrew/contracts/document-review';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { compatibilityProtocol } from '@mokrew/contracts/document-engine';
-import type { CompatibilityReport, CopyConfirmation, DocumentReadAccess, DocumentFields, DocumentTarget, Format,
+import type { CompatibilityReport, DocumentReadAccess, DocumentFields, DocumentTarget, Format,
   ReviewFindings, ReviewOrigin, ReviewStage, TargetDecision } from '@mokrew/contracts/document-engine';
 import type { NativeSession } from './native.js';
 
@@ -10,15 +10,7 @@ export type ReviewContext = Readonly<{
   origin: ReviewOrigin; access?: DocumentReadAccess;
   decisions: readonly TargetDecision[]; signal?: AbortSignal;
 }>;
-export type ReviewResult = ReviewFindings & {
-    decisions?: readonly TargetDecision[];
-    copy?: {
-      changes: readonly string[];
-      // Recheck private dependencies (e.g. measurements and calculation epochs).
-      valid(): boolean;
-      compile(signal?: AbortSignal): Uint8Array | Promise<Uint8Array>;
-    };
-  };
+export type ReviewResult = ReviewFindings & { decisions?: readonly TargetDecision[] };
 export type CompatibilityAdapter = {
   readonly version: string;
   readonly targets?: readonly Readonly<DocumentTarget>[];
@@ -67,35 +59,33 @@ export function resolveDecisions(source: readonly TargetDecision[]) {
   return {decisions:Object.freeze(choices), conflicts:conflicts.sort()};
 }
 
-type Plan = {origin: ReviewOrigin; version: string; destination: string; copy: NonNullable<ReviewResult['copy']>};
 function stale(): never { fail('文档或兼容条件已变化，请重新检查', 'DOCUMENT_STALE_REVIEW') }
 
-// Owned by one native binding, including isolated reads. Plans never travel
-// through the bridge and expire even when undo returns to the same content.
+// An in-flight read belongs to exactly one live AST generation.
 export class CompatibilitySession {
   private epoch=0;
-  private readonly plans=new Map<string,Plan>();
-  invalidate() { this.epoch++; this.plans.clear() }
+  invalidate() { this.epoch++ }
   async review(format: Format, native: NativeSession, adapter: CompatibilityAdapter | undefined,
       policy: ((target: Readonly<DocumentTarget>)=>readonly TargetDecision[]) | undefined,
       request: DocumentFields, signal?: AbortSignal): Promise<CompatibilityReport> {
     const query = reviewRequest(request.review);
     const access=request.access as DocumentReadAccess | undefined;
-    if (access && (query.stage==='copy' || request.destination!==undefined)) fail('局部读取不允许写出副本');
+    if (request.destination!==undefined) fail('文档检查不接受写入路径');
     const owner = fields(request.origin);
     if (typeof owner.revision!=='number' || !Number.isSafeInteger(owner.revision) || owner.revision<0 ||
         owner.source!=='active' && owner.source!=='saved') fail('无效的检查来源');
     const origin: ReviewOrigin = Object.freeze({revision:owner.revision,binding:field(owner.binding,'binding'),
       version:field(owner.version,'version'),source:owner.source});
     const {stage,object,viewId}=query;
-    const destination=request.destination;
-    if (destination!==undefined && (stage!=='copy' || origin.source!=='active' || typeof destination!=='string' || !destination))
-      fail('副本需要活动文档及单独的目标路径');
     const epoch=this.epoch;
     const rulesVersion=adapter ? field(adapter.version,'version') : 'policy-only';
     const results: CompatibilityReport['results'][number][]=[];
-    let proposal: Plan['copy'] | undefined;
-    for (const target of query.targets?.length ? query.targets : [undefined]) {
+    const targets=adapter?.targets?.map(documentTarget);
+    // A save review compares all declared receivers on the same snapshot.
+    // Ordinary compilation is independent of the requested diagnostic scope.
+    const requested=query.targets?.length ? query.targets : stage==='save' ? targets : undefined;
+    if (requested?.length && !query.targets?.length) reviewRequest({stage,targets:requested});
+    for (const target of requested?.length ? requested : [undefined]) {
       signal?.throwIfAborted();
       const defaults=resolveDecisions(target && policy ? policy(target) : []);
       const context=Object.freeze({stage,target,object,viewId,origin,access,decisions:defaults.decisions,signal});
@@ -127,36 +117,8 @@ export class CompatibilitySession {
       const key=createHash('sha256').update(JSON.stringify([format,origin,stage,object,viewId,target,rulesVersion,access,
         environment,decisions,conflicts])).digest('hex');
       results.push({target,decisions,checked,unchecked,issues,local,recipient,environment,key});
-      if (stage==='copy' && destination && !incomplete && local==='allowed' && result.copy) {
-        const changes=labels(result.copy.changes);
-        if (new Set(changes).size!==changes.length) fail('副本更改标识重复');
-        proposal={...result.copy,changes};
-      }
     }
-    const targets=adapter?.targets?.map(documentTarget);
-    const report: CompatibilityReport={protocol:compatibilityProtocol, origin, stage, object, viewId, rulesVersion, results,
+    return {protocol:compatibilityProtocol, origin, stage, object, viewId, rulesVersion, results,
       ...(targets?.length && {targets})};
-    if (!proposal || typeof destination!=='string') return report;
-    const planId=randomUUID();
-    if (this.plans.size>=16) this.plans.delete(this.plans.keys().next().value!);
-    this.plans.set(planId,{origin,version:rulesVersion,destination,copy:proposal});
-    return {...report,copy:{planId,changes:proposal.changes}};
-  }
-  async compile(confirmation: CopyConfirmation, adapter: CompatibilityAdapter | undefined, signal?: AbortSignal) {
-    signal?.throwIfAborted();
-    const {planId, origin, destination, approved}=confirmation;
-    const plan=this.plans.get(planId);
-    if (!plan || !adapter || !origin || plan.origin.binding!==origin.binding ||
-        plan.origin.revision!==origin.revision || plan.origin.version!==origin.version || origin.source!=='active' ||
-        plan.destination!==destination || plan.version!==adapter.version || !plan.copy.valid()) stale();
-    if (!Array.isArray(approved) || approved.length!==plan.copy.changes.length ||
-        !plan.copy.changes.every((change,i)=>change===approved[i])) fail('请逐项确认副本的实际更改');
-    this.plans.delete(planId);
-    const epoch=this.epoch;
-    const output=await plan.copy.compile(signal);
-    signal?.throwIfAborted();
-    if (epoch!==this.epoch || adapter.version!==plan.version || !plan.copy.valid()) stale();
-    if (!(output instanceof Uint8Array) || !output.byteLength) fail('未能生成有效副本');
-    return output;
   }
 }

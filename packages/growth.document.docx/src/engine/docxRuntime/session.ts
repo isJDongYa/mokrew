@@ -5,7 +5,6 @@ import { createBlankDocxAst } from '../../blank.js';
 import { checkDocxReference, resolveDocxReferences } from '@mokrew/contracts/docx-reference';
 import { compileBindingChanges } from './compiler/binding.js';
 import { inspectionScope, cleanInspectionParts, checkInspectionCopy } from './editor/inspectionCopy.js';
-import { layoutConversion } from './editor/layoutCopy.js';
 import { closedDocxView, docxPaginationVersion, retireDocxLayouts } from './ast/layout.js';
 import { readDocxAgentOverview, readDocxAgentView } from './ast/agentView.js';
 import { checkTextTarget, textPositionChanges } from './ast/textPositions.js';
@@ -642,24 +641,6 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       const original=Object.freeze({stateId:stateIds.get(documentAst),byteLength:bytes.length,sequence:++outputSequence});
       receipts.add(original);
       return original;
-    },
-    planLayoutConversion() {
-      const {ast,sourceEntries:resources}=snapshot();
-      const operation=layoutConversion(ast);
-      if (!operation || encryptedSource || ast.container.signatureInspection.signatures.length ||
-          ast.word.settings?.documentProtection?.enforcement) return;
-      const expectedRevision=revision;
-      const valid=()=>documentAst===ast && revision===expectedRevision;
-      return {changes:operation.changes,valid,compile(signal?:AbortSignal) {
-        signal?.throwIfAborted();
-        if (!valid()) throw conflict(expectedRevision);
-        const edited=operation.commit();
-        const candidate=parseDocxDocumentAst(resources, filePath, { xmlParts: edited, source: ast, signal });
-        if (candidate.word.settings?.compatibilityMode!=='15' || !valid())
-          throw new Error('Word 兼容模式预检已失效');
-        signal?.throwIfAborted();
-        return compileDocxArchive(candidate,resources,'incremental',originals);
-      }};
     },
     apply(command,context?) {
       try {return submit(command,context)} catch(error) {docxFailure(error)}

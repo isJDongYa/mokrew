@@ -11,7 +11,7 @@ export const slideTargets:readonly Readonly<DocumentTarget>[] = Object.freeze([
 // document's run sizes and explicit noAutoFit and spAutoFit remain authoritative.
 export function steppedFit(target: Readonly<DocumentTarget>) {
   return target.product === 'desktop-slides' && target.version === '12.1.29182' &&
-    target.platform === 'macos' && target.language === 'zh-CN' && target.fonts === 'Courier New' && target.purpose !== 'compatible-copy';
+    target.platform === 'macos' && target.language === 'zh-CN' && target.fonts === 'Courier New';
 }
 
 // Supplied by the format's composition root. An individual read may select a
@@ -68,6 +68,5 @@ export function slideRenderOptions(input: unknown, rules?: SlideRules) {
 export const measuredRegularFace = 'c886ca3172d8ce9189976992d145ec090500a4ff516ecb9d4df56b1a78336247';
 export function jointFit(target: Readonly<DocumentTarget>) {
   return target.product === 'powerpoint' && target.version === '16.118.26121439' &&
-    target.platform === 'macos' && target.language === 'zh-CN' && target.fonts === 'Courier New' &&
-    target.purpose !== 'compatible-copy';
+    target.platform === 'macos' && target.language === 'zh-CN' && target.fonts === 'Courier New';
 }

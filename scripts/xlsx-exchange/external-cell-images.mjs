@@ -261,7 +261,7 @@ test('nonstandard part paths, namespace aliases, duplicate IDs, missing and exte
   }
 });
 
-test('Changing image storage is explicit and exporting a separate copy does not mutate the book, history or receipt',()=>{
+test('Normal save retains native image storage, metadata, dependants and receipt',()=>{
   const b=blank('native.xlsx');
   b.apply(picture('D2'));
   const before=snapshot(b,'D2');
@@ -269,26 +269,22 @@ test('Changing image storage is explicit and exporting a separate copy does not 
   const standard=b.compile({inspectCompatibility:true});
   const receipt=b.outputReceipt();
   assert.equal(standard.report.compatibility.cellImages,1);
-  assert.throws(()=>b.compile({target:'compatible-copy'}),{code:'XLSX_UNSAFE_COMPATIBLE_COPY'});
-  for(const mode of ['incremental','full']){
-    const copy=b.compile({mode,target:'compatible-copy',acceptCellImageConversion:true});
-    assert.equal(copy.copy,true);
-    assert.deepEqual(copy.report.compatibility.convertedCellImages,[{sheetId:id,cell:'D2'}]);
-    const t=open('external.xlsx',copy.bytes);
-    const converted=snapshot(t,'D2');
-    assert.equal(converted.pic.storage,'displayImage');
-    assert.equal(converted.pic.alt,before.pic.alt);
-    assert.equal(converted.base64,before.base64);
-    assert.equal(raw(t,'D2').valueMetadataIndex,undefined);
-    t.close();
-  }
+  verifyBoth(b,t=>{
+    assert.deepEqual(snapshot(t,'D2'),before);
+    assert.equal(raw(t,'D2').valueMetadataIndex,raw(b,'D2').valueMetadataIndex);
+  });
+  assert.deepEqual(bytes(b),standard.bytes);
   assert.deepEqual(b.state(),state);
   assert.deepEqual(b.outputReceipt(),receipt);
   assert.deepEqual(snapshot(b,'D2'),before);
   assert.deepEqual(bytes(b),standard.bytes);
   b.apply(formula('D3','ISERROR(D2)'));
   assert.equal(read(b,'D3').value,true);
-  assert.throws(()=>b.compile({target:'compatible-copy',acceptCellImageConversion:true}),{code:'XLSX_UNSAFE_COMPATIBLE_COPY'});
+  verifyBoth(b,t=>{
+    assert.equal(read(t,'D3').formula.text,'ISERROR(D2)');
+    assert.equal(read(t,'D3').value,true);
+    assert.deepEqual(snapshot(t,'D2'),before);
+  });
   assert.deepEqual(snapshot(b,'D2'),before);
   assert.equal(read(b,'D3').value,true);
   b.close();
@@ -310,12 +306,14 @@ test('W050 W065 L166: real shared media, empty catalog and the separate floating
       };
       if (name==='l166'){
         const source=snapshot(b,'B2');
-        const copy=b.compile({target:'compatible-copy',acceptCellImageConversion:true});
-        const t=open('external.xlsx',copy.bytes);
-        check(t);
-        assert.equal(snapshot(t,'B2').base64,source.base64);
-        assert.equal(image(t,'B2').storage,'displayImage');
-        t.close();assert.deepEqual(Buffer.from(b.serialize()),input);
+        assert.equal(source.pic.storage,'richValue');
+        assert.deepEqual(Buffer.from(b.serialize()),input);
+        b.apply(set('D21','Image B'));
+        verifyBoth(b,t=>{
+          check(t);
+          assert.deepEqual(snapshot(t,'B2'),source);
+          assert.equal(read(t,'D21').value,'Image B');
+        });
       }else{
         assert.equal(sheet.cells.filter(c=>c.displayImage?.picture).length,name==='w050'?2:0);
         const sibling=name==='w050'?snapshot(b,'F21'):undefined;
@@ -331,29 +329,30 @@ test('W050 W065 L166: real shared media, empty catalog and the separate floating
   }
 });
 
-test('the local copy dialog requires a fresh preview and keeps the session revision unchanged',()=>{
-  const b=blank('example.xlsx'),view='sheet-compatible-copy';
-  const inspect=()=>b.readWorkbookView({view,inspect:true});
-  const save=(expected,acceptCellImageConversion=true)=>b.readWorkbookView({view,export:true,expected,acceptCellImageConversion});
-  b.apply(picture('A1'));
-  const original=snapshot(b);
-  const first=inspect();
-  assert.equal(first.images,1);
-  assert.equal(first.formulas,0);
-  assert.match(first.examples[0],/!A1$/u);
-  assert.throws(()=>save(undefined));
-  assert.throws(()=>save(first.expected,false),{code:'XLSX_UNSAFE_COMPATIBLE_COPY'});
-  b.apply(set('B1','keep'));
-  assert.throws(()=>save(first.expected),{code:'XLSX_STALE_REVISION'});
-  const state=b.state();
-  const result=save(inspect().expected);
-  assert.equal(result.filename,'example（兼容副本）.xlsx');
-  const copy=open(result.filename,Buffer.from(result.base64,'base64'));
-  assert.equal(snapshot(copy).pic.storage,'displayImage');
-  assert.equal(snapshot(copy).base64,original.base64);
-  assert.equal(read(copy,'B1').value,'keep');
-  copy.close();
-  assert.deepEqual(b.state(),state);
-  assert.deepEqual(snapshot(b),original);
-  b.close();
+test('Withdrawn export options cannot publish bytes or replace a pending native receipt',()=>{
+  const b=blank('example.xlsx');
+  try{
+    b.apply(picture('A1'));
+    const original=snapshot(b);
+    const {bytes,revision}=b.compile({inspectCompatibility:true});
+    const state=b.state();
+    const view='sheet-compatible-copy';
+    for(const request of [{target:'compatible-copy'},{target:'unknown'},{acceptFormulaTextChange:true},
+      {acceptCellImageConversion:false},{acceptSheetDataProjection:true}]){
+      assert.throws(()=>b.compile(request),TypeError);
+    }
+    for(const request of [{view,inspect:true},{view,expected:revision,export:true},
+      {view,sheet:id,rowStart:1,columnStart:1,rowCount:1,columnCount:1}]){
+      assert.throws(()=>b.readWorkbookView(request));
+    }
+    assert.deepEqual(b.outputReceipt(),revision);
+    assert.deepEqual(b.state(),state);
+    assert.deepEqual(snapshot(b),original);
+    b.apply(set('B1','keep'));
+    assert.throws(()=>b.readWorkbookView({view:'workbench',expected:revision}),{code:'XLSX_STALE_REVISION'});
+    const output=b.compile();
+    assert.notDeepEqual(output.bytes,bytes);
+    const t=open('example.xlsx',output.bytes);
+    try{assert.deepEqual(snapshot(t),original);assert.equal(read(t,'B1').value,'keep')}finally{t.close()}
+  }finally{b.close()}
 });

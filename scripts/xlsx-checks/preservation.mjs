@@ -8,13 +8,13 @@ import { join } from 'node:path';
 import {strFromU8,strToU8,unzipSync,zipSync} from 'fflate';
 import { createXlsxDocumentSession as open } from '../xlsx-session.mjs';
 
-test('Check copy eligibility without changing grid alternatives and review objects', () => {
-  const check=documentCheck('xlsx', 'copy-preflight');
+test('Diagnose and save without changing grid alternatives and review objects', () => {
+  const check=documentCheck('xlsx', 'preservation');
   const root=check.fixtures;
   const out=check.output,part='xl/worksheets/locked.xml',cells=['A1','A3','B3','A4','B4'];
   const build=buildId();
-  const unsafe={code:'XLSX_UNSAFE_COMPATIBLE_COPY'};
-  const inspect=book=>book.readWorkbookView({view:'sheet-compatible-copy',inspect:true});
+  const inspect=book=>book.compile({inspectCompatibility:true}).report.compatibility;
+  const places=(book,report)=>report.examples.map(e=>book.ast().worksheets.get(e.sheetId).name+'!'+e.cell);
   const cell=(book,ref)=>book.readWorkbookView({view:'xlsx-agent-ast',selector:{scope:'cell',sheetId:'workbook:sheet:1',cell:ref}}).xlsx.cell;
   const values=book=>cells.map(ref=>cell(book,ref).value);
   function checkCase(name,action) {
@@ -55,36 +55,26 @@ test('Check copy eligibility without changing grid alternatives and review objec
         assert.deepEqual(grid.origins,[
           {branch:0,active:true,cells,incomplete:false},
           {branch:'fallback',active:false,cells:blocked?['H9']:[],incomplete:false}]);
-        assert.equal(grid.canProject,!blocked);
+        assert.equal(grid.singlePayload,!blocked);
         assert.equal(cell(s,'H9').value,null);
         const query=s.readWorkbookView({view:'xlsx-agent-ast',selector:{scope:'compatibility'}});
         assert.deepEqual(query.xlsx.items.find(i=>i.kind==='worksheetBranch').origins,grid.origins);
         const artifacts=[];
         for(const mode of ['full','incremental']){
-          for(const target of [undefined,'compatible-copy']){
-            const options={mode,target,acceptSheetDataProjection:true};
-            if(target && blocked){
-              assert.throws(()=>s.compile(options),error=>{
-                assert.equal(error.code,unsafe.code);
-                assert.deepEqual(error.report.worksheetOrigins[0].origins,grid.origins);
-                return true;
-              });
-              continue;
-            }
-            const {bytes}=s.compile(options);
-            const path=[file.slice(0,-5),mode,target??'ordinary'].join('-')+'.xlsx';
-            writeFileSync(join(out,path),bytes);
-            const actual=readFileSync(join(out,path));
-            const xml=strFromU8(unzipSync(actual)[part]);
-            assert.equal(xml.includes('mc:AlternateContent'),!target);
-            assert.equal(xml.includes('r="H9"'),blocked);
-            const again=open(path,actual,{preview:false});
-            try{
-              assert.deepEqual(values(again),before);
-              assert.equal(again.ast().source.standard.profile,family);
-              artifacts.push({mode,target:target??'ordinary',path,output:hash(actual),values:values(again)});
-            }finally{again.close();}
-          }
+          const {bytes}=s.compile({mode});
+          const path=[file.slice(0,-5),mode].join('-')+'.xlsx';
+          writeFileSync(join(out,path),bytes);
+          const actual=readFileSync(join(out,path));
+          const xml=strFromU8(unzipSync(actual)[part]);
+          assert.ok(xml.includes('mc:AlternateContent'));
+          assert.equal(xml.includes('r="H9"'),blocked);
+          const again=open(path,actual,{preview:false});
+          try{
+            assert.deepEqual(values(again),before);
+            assert.equal(again.ast().source.standard.profile,family);
+            assert.deepEqual(inspect(again).worksheetOrigins,report.worksheetOrigins);
+            artifacts.push({mode,path,output:hash(actual),values:values(again)});
+          }finally{again.close();}
         }
         return {blocked,artifacts};
       }));
@@ -96,37 +86,35 @@ test('Check copy eligibility without changing grid alternatives and review objec
     ['image','xlsx-97-native-worksheet-images.xlsx']]){
     objects.push(checkCase(name,(s,plan)=>{
       if(kind==='threads'){
-        assert.deepEqual(plan.examples,['Inventory!B8']);
+        assert.deepEqual(places(s,plan),['Inventory!B8']);
         assert.deepEqual([plan.threadLoss.threads,plan.threadLoss.messages,plan.threadLoss.authors],[1,3,3]);
       }
       if(kind==='linked'){
-        assert.deepEqual(plan.examples,['Outline report!B4']);
+        assert.deepEqual(places(s,plan),['Outline report!B4']);
         assert.deepEqual([plan.pivotLoss.slicers,plan.pivotLoss.charts,plan.pivotLoss.reports],[1,1,2]);
       }
       if(kind==='image'){
-        assert.equal(plan.images,1);assert.deepEqual(plan.examples,['Image inventory!B2']);
+        assert.equal(plan.cellImages,1);assert.deepEqual(places(s,plan),['Image inventory!B2']);
       }
-      if(kind!=='independent'){
-        assert.throws(()=>s.compile({target:'compatible-copy'}),unsafe);
-        assert.throws(()=>s.readWorkbookView({view:'sheet-compatible-copy',expected:plan.expected,export:true}),unsafe);
-      }
-      if(kind==='threads'||kind==='linked')return {kind,denied:true};
       if(kind==='independent'){
         const pivotId=s.ast().workbook.advancedData.pivotTables[0].id;
         assert.ok(s.apply({kind:'sheet.insertPivotSlicer',sheetId:'workbook:sheet:2',pivotId,field:0,cell:'D3',caption:'Harbor location'}).changed);
         assert.ok(s.undo());assert.ok(s.redo());
-        assert.equal(inspect(s).blocked,0);
+        assert.equal(inspect(s).pivotLoss,undefined);
       }
       const source=unzipSync(s.compile().bytes);
-      const {bytes}=s.compile({target:'compatible-copy',acceptCellImageConversion:true});
+      const {bytes}=s.compile({inspectCompatibility:true});
       const path=kind+'.xlsx';
       writeFileSync(join(out,path),bytes);
       const saved=readFileSync(join(out,path));
       const again=open(path,saved);
       try {
         const after=inspect(again);
-        assert.equal(after.blocked,0);
-        assert.equal(after.images,0);
+        assert.deepEqual(after,inspect(s));
+        if(kind==='linked'||kind==='threads'){
+          assert.equal(hash(saved),hash(readFileSync(join(root,name))));
+          return {kind,path,output:hash(saved),after};
+        }
         if(kind==='independent'){
           const names=Object.keys(source).filter(f=>f.match(/slicer/iu));
           assert.ok(names.length>=2);
@@ -141,7 +129,7 @@ test('Check copy eligibility without changing grid alternatives and review objec
           return {kind,path,output:hash(saved),parts:names,choice};
         }
         const image=cell(again,'B2').cellImage;
-        assert.equal(image.storage,'displayImage');
+        assert.equal(image.storage,'richValue');
         const media=hash(again.entries().get(image.partPath));
         assert.equal(media,hash(s.entries().get(cell(s,'B2').cellImage.partPath)));
         return {kind,path,output:hash(saved),media};
@@ -150,4 +138,18 @@ test('Check copy eligibility without changing grid alternatives and review objec
   }
   writeFileSync(join(out,'preflight.json'),JSON.stringify({build,cases,objects,controls},null,2)+'\n');
   console.log(controls);
+});
+
+test('Unmodified signed bytes stay readable and a complete rewrite is rejected',()=>{
+  const {fixtures}=documentCheck('xlsx','signed-preservation');
+  const file='xlsx-37-signed-intake-custody.xlsx',bytes=readFileSync(join(fixtures,file));
+  const book=open(file,bytes,{preview:false});
+  try{
+    const before=book.state();
+    assert.deepEqual(book.compile({mode:'incremental',inspectCompatibility:true}).bytes,bytes);
+    assert.throws(()=>book.compile({mode:'full'}),error=>error.code==='XLSX_SIGNED'&&
+      error.issues.some(issue=>issue.code==='signature-coverage'&&issue.object==='_xmlsignatures/sig1.xml'&&issue.effect==='blocked'));
+    assert.deepEqual(book.state(),before);
+    assert.deepEqual(readFileSync(join(fixtures,file)),bytes);
+  }finally{book.close()}
 });

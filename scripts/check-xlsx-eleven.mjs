@@ -47,7 +47,8 @@ const {analyzeFormulaCompatibility:analyze}=await import(pathToFileURL(join(tool
  assert.equal(trace(b,'B1').diagnostic.reason,'not-rich');
  assert.equal(trace(b,'B2').diagnostic.reason,'not-one-reference');
  b.apply(formula('C1','IFERROR(#FIELD!,7)'));
- assert.throws(()=>b.compile({target:'compatible-copy'}),{code:'XLSX_UNSAFE_COMPATIBLE_COPY'});
+ assert.equal(analyze('IFERROR(#FIELD!,7)').issues[0].risk,'formula-loss');
+ verifyModes(b,t=>{assert.equal(val(t,'C1'),7);assert.equal(cell(t,'C1').formula.text,'IFERROR(#FIELD!,7)')});
  assert.ok(!analyze('"#FIELD!"').issues.length);
  b.close();
  if(process.argv[3]){
@@ -282,9 +283,9 @@ const {analyzeFormulaCompatibility:analyze}=await import(pathToFileURL(join(tool
 for(const f of ['PROPER(A1)','PROPER("中ß")','IMSQRT("-4+1e-12i")','FILTERXML(A1,"//x")',
  'FORECAST.ETS(5,{2;4;6;9},{1;2;3;4})','FORECAST.ETS(5,{2;4;6;8},{1;2;3;4},2)',
  'FORECAST.ETS.STAT({2;4;6;8},{1;2;3;4},9)','FORMULATEXT(E2)']){
- assert.equal(analyze(f).proposal,undefined,f);
+ assert.ok(analyze(f).issues.length>0,f);
 }
-assert.equal(analyze('PROPER("ß")',undefined,new Set(['REPLACE'])).proposal,undefined);
+assert.equal(analyze('PROPER("ß")').issues[0].risk,'unicode-case');
 // An offline witness for native recalc. The cached inputs all contain zero.
 // Only the reader of a separately saved External file can attest the native values.
 {

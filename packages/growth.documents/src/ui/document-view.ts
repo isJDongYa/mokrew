@@ -130,7 +130,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
     const query = fields ?? {page:1, view:'workbench'};
     return preview({
       ...wordEditor?.revisions.query(),
-      ...(document?.format === 'pptx' ? deckEditor.text.request(query.view) : undefined),
       ...query,
     }, signal);
   };

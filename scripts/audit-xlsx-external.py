@@ -109,47 +109,41 @@ def evaluate(folder,write=False):
     folder=Path(folder)
     samples=folder/'最终兼容'
     info=load(samples/'交互复算.json')
+    check(info.get('version')==4 and info.get('native'),'ordinary-save external capture required')
     local=load(folder/'input-paths.json')
-    paths={'original':samples/'K3-普通导出.xlsx','copy':samples/'K3-兼容导出.xlsx','native':samples/'K3-native-recalc.xlsx',
+    paths={'original':samples/'K3-普通导出.xlsx','native':samples/'K3-native-recalc.xlsx',
            'entryInput':folder/'K3-entry-source.xlsx','entryNative':folder/'K3-entry.xlsx'}
     hashes={key:digest(path) for key,path in paths.items()}
-    for tag in ['original','copy','native']:
+    for tag in ['original','native']:
         check(info[tag]==hashes[tag],'document hash mismatch '+tag)
     profile=info['report']['profile']
     check(profile=='spreadsheet-compatibility-v1','wrong External profile')
-    old,source,native,untouched,entry=[extract(path) for path in paths.values()]
+    source,native,untouched,entry=[extract(path) for path in paths.values()]
     check(source['A1']['value']==untouched['A1']['value']==0 and native['A1']['value']==entry['A1']['value']==1,'sentinel')
     check(len(info['meta'])==len({x['name'] for x in info['meta']})==len(local['test'])==72,'missing function')
     expected=[c+str(n) for n in range(12,84) for c in 'CDEFGHIJ']+[k for k,_ in info['extra']]
     check(len(set(expected))==len(expected)==616,'position count')
-    for slot in ['originalResults','copyResults','nativeRead','nativeRecalculated']:
-        check([x['address'] for x in info[slot]]==expected,'missing or moved position '+slot)
-    rewrites={item['cell'] for item in info['report']['rewritten']}
-    check(len(rewrites)==len(info['report']['rewritten']) and rewrites.issubset(set(expected)),'bad rewrite list')
+    for slot in ['before','originalResults','originalTraces','nativeRead','nativeRecalculated']:
+        check([x['cell' if slot=='originalTraces' else 'address'] for x in info[slot]]==expected,'missing or moved position '+slot)
     report={}
-    grid=[['地址','名称','转换','原式','输出公式','输出属性','原值类型','本地值','执行状态','WPS保存公式','WPS属性','缓存类型','原始v','解码值','公式拼写','判定','重开重算值']]
+    grid=[['地址','名称','普通保存公式','公式属性','原值类型','本地值','执行状态','WPS保存公式','WPS属性','缓存类型','原始v','解码值','公式拼写','判定','重开重算值']]
     for i,key in enumerate(expected):
         name=info['meta'][i//8]['name'] if i<576 else 'control'
-        start=old[key]
         before=source[key]
         after=native.get(key,{})
-        candidate=info['copyResults'][i]
-        trace=info['copyTraces'][i]
-        check(trace['cell']==key and before['f'] and start['f'],'missing input '+key)
-        check(candidate.get('formula')==before['f'],'cached formula mismatch '+key)
-        if key in rewrites:check(trace['execution']=='evaluated','not recalculated '+key)
-        check((start['f']!=before['f'])==(key in rewrites),'unexpected edit '+key)
+        candidate=info['originalResults'][i]
+        trace=info['originalTraces'][i]
+        check(trace['cell']==key and before['f'],'missing input '+key)
+        check(info['before'][i].get('formula')==candidate.get('formula')==before['f'],'formula drift '+key)
         result=compare(before,after,candidate)
         check(result not in {'lost','text','constant','group','formula'},'formula loss '+key)
-        if key in rewrites:
-            check(result in ('exact','precision'),'unsafe conversion '+key+' '+result)
         change=before['f']!=after['f']
-        report[key]={'name':name,'rewritten':key in rewrites,'result':result,'formula':after.get('f'),
+        report[key]={'name':name,'result':result,'formula':after.get('f'),
             'attributes':after['attrs'],'type':after['type'],'value':after['value'],'source':trace['execution'],'renamed':change}
-        grid.append([key,name,int(key in rewrites),start['f'],before['f'],dump(before['attrs']),candidate['kind'],
+        grid.append([key,name,before['f'],dump(before['attrs']),candidate['kind'],
             dump(candidate['value']),trace['execution'],after['f'],dump(after['attrs']),after['type'],dump(after['raw']),
             dump(after['value']),int(change),result,dump(info['nativeRecalculated'][i]['value'])])
-    pathsTable=[['名称','单格地址','提交公式','单格保存公式','t','v','同式文件地址','文件保存公式','t','v','IF兼容副本','判定','差异说明']]
+    pathsTable=[['名称','单格地址','提交公式','单格保存公式','t','v','同式文件地址','文件保存公式','t','v','IF普通保存','判定','差异说明']]
     individual={}
     for i,row in enumerate(info['meta']):
         k='A'+str(i+2)
@@ -165,8 +159,8 @@ def evaluate(folder,write=False):
             dump(b.get('value')),main,report[main]['result'],'编辑框提示函数参数错，取消输入。文件保存后缺式' if refused else
             ('两种拼写或结果不同' if a.get('f')!=b.get('f') or a.get('value')!=b.get('value') else '相同')])
     check(len(individual)==72,'entry count')
-    summary={'version':3,'profile':profile,'hashes':hashes,'cells':report,'typed':individual,
-       'counts':dict(Counter(row['main'] for row in individual.values())),'replacements':len(rewrites)}
+    summary={'version':4,'profile':profile,'hashes':hashes,'cells':report,'typed':individual,
+       'counts':dict(Counter(row['main'] for row in individual.values()))}
     if write:
         table(folder/'WPS逐格.tsv',grid)
         table(folder/'输入路径.tsv',pathsTable)
@@ -232,7 +226,7 @@ def semantic_results(folder,result):
     rows=load(samples/'交互复算.json')
     native=field_bindings(samples/'K3-native-recalc.xlsx')
     counts,main=Counter(),Counter()
-    for local,opened in zip(rows['copyResults'],rows['nativeRead']):
+    for local,opened in zip(rows['originalResults'],rows['nativeRead']):
         k=local['address']
         raw=result['cells'][k]
         status=raw['result']
@@ -249,7 +243,7 @@ def fingerprint(obj):
     return sha256(dump(obj).encode()).hexdigest()
 
 def differences(current,baseline):
-    check(baseline['version']==current['version']==3 and baseline['profile']==current['profile'],'incompatible baseline')
+    check(baseline['version']==current['version']==4 and baseline['profile']==current['profile'],'incompatible baseline')
     check(set(current['cells'])==set(baseline['cells']) and set(current['typed'])==set(baseline['typed']),'incomplete reference')
     check(all(current['hashes'][k]==baseline['hashes'][k] for k in ['original','entryInput']),'different test input')
     for name,row in current['typed'].items():
@@ -311,7 +305,7 @@ if __name__=='__main__':
     try:review(result,result,{})
     except ValueError:pass
     else:raise ValueError('gate accepted missing approval')
-    print('External',len(result['typed']),'positions',len(result['cells']),'changes',result['replacements'],result['counts'])
+    print('External',len(result['typed']),'positions',len(result['cells']),result['counts'])
     print('negative controls OK')
     identity_path=folder/'构建身份.json'
     if '--candidate' in sys.argv:

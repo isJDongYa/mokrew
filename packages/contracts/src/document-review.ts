@@ -16,7 +16,7 @@ export function reviewObject(input: unknown): DocumentFields {
 export function documentTarget(input: unknown): Readonly<DocumentTarget> {
   const data = reviewObject(input);
   const purpose = data.purpose;
-  if (purpose !== 'print' && purpose !== 'display' && purpose !== 'compatible-copy') failReview('文档目标用途无效');
+  if (purpose !== 'print' && purpose !== 'display') failReview('文档目标用途无效');
   return Object.freeze({product:reviewField(data.product,'product'),version:reviewField(data.version,'version'),
     platform:reviewField(data.platform,'platform'),language:reviewField(data.language,'language'),fonts:reviewField(data.fonts,'fonts'),purpose});
 }
@@ -27,12 +27,12 @@ export function reviewRequest(input: unknown): ReviewRequest {
   if (!reviewStages.includes(stage) || Object.keys(data).some(k=>!['stage','object','viewId','targets'].includes(k)))
     failReview('文档检查阶段或范围无效');
   const supplied = data.targets === undefined ? [] : data.targets;
-  if (!Array.isArray(supplied) || supplied.length > (stage==='save' ? 8 : 1) || stage==='copy' && supplied.length!==1)
+  if (!Array.isArray(supplied) || supplied.length > (stage==='save' ? 8 : 1))
     failReview('文档检查目标数量无效');
   const targets = Array.from(supplied, documentTarget);
   if (new Set(targets.map(t=>JSON.stringify(t))).size!==targets.length) failReview('文档目标重复');
   for (const target of targets) {
-    const purpose = stage==='copy' ? 'compatible-copy' : stage==='print' ? 'print' : 'display';
+    const purpose = stage==='print' ? 'print' : 'display';
     if (target.purpose !== purpose) failReview('文档目标用途与操作不符');
   }
   return Object.freeze({stage, targets:Object.freeze(targets),

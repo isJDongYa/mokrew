@@ -278,7 +278,7 @@ test('localized display, strict escaping, typed error text and 32767 boundary',(
   report.supplement.push({name:'locales',runs});
 });
 
-test('source spellings survive both compilers, independent External copy and predecessor restoration',()=>{
+test('source spellings survive both compilers and predecessor restoration',()=>{
   const s=blank(file,options);
   const rows=cases.filter(c=>extension.has(c.name)).map(c=>c.name==='ARRAYTOTEXT'?
     {...c,expr:'ARRAYTOTEXT(A1,1)',first:'{"甲"}',second:'{"é"}'}:c);
@@ -303,21 +303,7 @@ test('source spellings survive both compilers, independent External copy and pre
         return [ref,expr.replaceAll('A1','A'+(i+1)),Array.isArray(a)?a[0][0]:a];
       });
       const result=roundMatrices(t,file,options,checks,matrices);
-      const copies=[];
-      for(const mode of ['incremental','full']){
-        const exported=t.compile({mode,target:'compatible-copy',acceptFormulaTextChange:true});
-        const copy=open(file,exported.bytes,options);
-        try{
-          recalc(copy);
-          const targets=checks.map(([ref,,value])=>{
-            assert.equal(read(copy,ref).value,value,ref);
-            return read(copy,ref).formula.text;
-          });
-          copies.push({mode,targets,sha256:sha(exported.bytes)});
-        }finally{copy.close()}
-        for(const [ref,text] of checks)assert.equal(read(t,ref).formula.text,text);
-      }
-      runs.push({changed,checks,outputs:outputs(result),copies});
+      runs.push({changed,checks,outputs:outputs(result)});
     }
     assert.equal(sha(source),original);
     report.supplement.push({name:'imported',original,runs});

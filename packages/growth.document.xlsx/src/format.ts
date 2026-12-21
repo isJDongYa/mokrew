@@ -111,7 +111,7 @@ export function create(drawing?: CanvasEnvironment | null, files?: Pick<FileEnvi
       if (request.view === 'selection-locate' || request.view === 'table-style-preview' || request.view === 'conditional-scale' || request.view === 'print-break-preview' || request.view === 'print-band-preview') {
         return value.native?.readWorkbookView?.(request);
       }
-      if (request.view === 'sheet-compatible-copy' || request.view === 'sheet-compressed-copy' || request.view === 'sheet-removable-objects' || request.view === 'sheet-picture-source') return value.native?.readWorkbookView?.(request);
+      if (request.view === 'sheet-compressed-copy' || request.view === 'sheet-removable-objects' || request.view === 'sheet-picture-source') return value.native?.readWorkbookView?.(request);
       if (request.view === 'sheet-organization' || request.view === 'blank-rows' || request.view === 'rtd-feed') return value.native?.readWorkbookView?.(request);
       if (request.view === 'sheet-copy-package') return value.native?.readWorkbookView?.(request);
       if (request.view === 'workbook-schema-validation') {

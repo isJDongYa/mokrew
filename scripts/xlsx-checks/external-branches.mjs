@@ -17,60 +17,68 @@ const examples={
   E329:'YIELDDISC(45000,45100,0,100,3)',E332:'YIELDMAT(45000,45100,45050,0.06,99,3)',
 };
 const options={preview:false};
-function reject(s,cell){
+function checkSource(s,cell){
   const before=s.state(),previous=read(s,cell);
   for(const mode of ['incremental','full']){
-    assert.throws(()=>s.compile({mode,target:'compatible-copy',acceptFormulaTextChange:true}),{
-      code:'XLSX_UNSAFE_COMPATIBLE_COPY',scope:'conditional-branch',sheetId:sheet,cell,reason:'different',
-    });
+    const out=s.compile({mode,inspectCompatibility:true});
+    assert.ok(out.report.compatibility.examples.some(e=>e.cell===cell));
+    const reopened=open('branches.xlsx',out.bytes,options);
+    try{
+      const expected=[previous.formula.text,previous.valueKind,previous.value];
+      for(const recalc of [false,true]){
+        if(recalc)reopened.apply({kind:'workbook.recalculate'});
+        const c=read(reopened,cell);
+        assert.deepEqual([c.formula.text,c.valueKind,c.value],expected);
+      }
+    }finally{reopened.close()}
     assert.deepEqual(s.state(),before);
     assert.deepEqual(read(s,cell),previous);
   }
 }
 for(const [id,expr] of Object.entries(examples)){
-  test(id+' active and dormant branches preserve the same input after refusal',()=>{
+  test(id+' active and dormant branches preserve the same input after diagnostics',()=>{
     const s=blank(id+'.xlsx',options);
     try{
       s.apply({kind:'document.batch',commands:[set('A1',0),formula('P10','IF($A$1=1,'+expr+',-987654321)')]});
       const original=s.compile().bytes;
       assert.equal(read(s,'P10').value,-987654321);
-      reject(s,'P10');
+      checkSource(s,'P10');
       assert.deepEqual(s.compile().bytes,original);
       s.apply(set('A1',1));
       assert.notEqual(read(s,'P10').value,-987654321);
-      reject(s,'P10');
+      checkSource(s,'P10');
       s.undo();assert.equal(read(s,'P10').value,-987654321);
       s.redo();assert.equal(read(s,'A1').value,1);
       for(const mode of ['incremental','full']){
         const t=open(id+'.xlsx',s.compile({mode}).bytes,options);
         try{
-          t.apply(set('A1',0));reject(t,'P10');
+          t.apply(set('A1',0));checkSource(t,'P10');
         }finally{t.close();}
       }
     }finally{s.close();}
   });
 }
-test('nested IF, inactive else and a second rewrite in the same formula',()=>{
+test('nested IF, inactive else and a second risk in the same formula',()=>{
   const s=blank('nested.xlsx',options);
   try{
     s.apply(formula('C2','IF(TRUE,ERF.PRECISE(0),IF(FALSE,3,FLOOR.PRECISE(0.3,0.1)))'));
-    reject(s,'C2');
+    checkSource(s,'C2');
     s.apply(formula('C2','IF(FALSE,IF(F.DIST(1E-20,2,2,TRUE),3,4),0)'));
-    reject(s,'C2');
+    checkSource(s,'C2');
   }finally{s.close();}
 });
-test('safe conditional copy stays editable and does not replace the ordinary save',()=>{
+test('conditional arms remain editable after ordinary save',()=>{
   const s=blank('ok.xlsx',options);
   try{
     s.apply({kind:'document.batch',commands:[set('A1',0),set('B2',1),formula('C2','IF(A1=1,ERF.PRECISE(B2),-1)')]});
     const before=s.state();
     for(const mode of ['incremental','full']){
-      const result=s.compile({mode,target:'compatible-copy'});
-      assert.deepEqual(result.report.compatibility.rewritten,[{sheetId:sheet,cell:'C2'}]);
+      const result=s.compile({mode,inspectCompatibility:true});
+      assert.ok(result.report.compatibility.examples.some(e=>e.cell==='C2'));
       const t=open('copy.xlsx',result.bytes,options);
       try{
         assert.equal(read(t,'C2').value,-1);
-        assert.equal(read(t,'C2').formula.text,'IF(A1=1,ERF(B2),-1)');
+        assert.equal(read(t,'C2').formula.text,read(s,'C2').formula.text);
         t.apply(set('A1',1));assert.ok(Math.abs(read(t,'C2').value-.842700792949715)<1e-12);
         t.apply(set('B2',0));assert.equal(read(t,'C2').value,0);
       }finally{t.close();}
@@ -84,9 +92,7 @@ test('unknown and volatile dormant expressions cannot be approved from matching 
   try{
     for(const expr of ['RAND()','UNKNOWN_FN(1)']){
       s.apply(formula('C2','IF(FALSE,ERF.PRECISE('+expr+'),7)'));
-      assert.throws(()=>s.compile({target:'compatible-copy'}),{
-        code:'XLSX_UNSAFE_COMPATIBLE_COPY',sheetId:sheet,cell:'C2',reason:'unavailable',
-      });
+      checkSource(s,'C2');
       assert.equal(read(s,'C2').value,7);
     }
   }finally{s.close();}
@@ -104,15 +110,12 @@ test('implicit intersection keeps its row, column, absolute markers, edits and b
     const values=t=>cells.map(c=>read(t,c).value);
     assert.deepEqual(values(s),[13,33,'#VALUE!',42]);
     for(const mode of ['incremental','full']){
-      const ordinary=open('ordinary.xlsx',s.compile({mode}).bytes,options);
-      try{assert.deepEqual(cells.map(c=>read(ordinary,c).formula.text),source);}
-      finally{ordinary.close();}
-      const copy=s.compile({mode,target:'compatible-copy'});
-      assert.deepEqual(copy.report.compatibility.rewritten.map(r=>r.cell),cells);
-      assert.deepEqual(cells.map(c=>read(s,c).formula.text),source);
-      const t=open('copy.xlsx',copy.bytes,options);
+      const saved=s.compile({mode,inspectCompatibility:true});
+      const risks=saved.report.compatibility.examples;
+      for(const cell of cells)assert.ok(risks.some(e=>e.cell===cell&&e.risks.includes('implicit-intersection')));
+      const t=open('at.xlsx',saved.bytes,options);
       try{
-        assert.match(read(t,'C9').formula.text,/INDEX\(\$B\$3:D\$3/);
+        assert.deepEqual(cells.map(c=>read(t,c).formula.text),source);
         assert.deepEqual(values(t),[13,33,'#VALUE!',42]);
         t.apply({kind:'document.batch',commands:[set('B4',22),set('C3',64)]});
         assert.deepEqual(values(t),[22,33,'#VALUE!',64]);
@@ -123,17 +126,17 @@ test('implicit intersection keeps its row, column, absolute markers, edits and b
     }
   }finally{s.close();}
 });
-test('do not infer lost syntax, cross-sheet ranges or shadowed names',async()=>{
+test('distinguish implicit intersection, bare ranges and references',async()=>{
   const {analyzeFormulaCompatibility:analyze}=await xlsxPart('spreadsheet/formulaCompatibility.js');
   assert.equal(analyze('B3:B6').issues[0].risk,'bare-range');
-  for(const expr of ['B3:B6','@B6:B3','@Other!B3:B6','@A1','@E2#'])assert.equal(analyze(expr).proposal,undefined);
-  for(const name of ['IF','INDEX','ROW','COLUMN','SINGLE'])assert.equal(analyze('@B3:B6',undefined,new Set([name])).proposal,undefined);
+  for(const expr of ['@B6:B3','@Other!B3:B6','@B3:B6'])assert.equal(analyze(expr).issues[0].risk,'implicit-intersection');
+  for(const expr of ['@A1','@E2#'])assert.equal(analyze(expr).issues.length,0);
 });
 
-test('QUARTILE.INC: guarded and plain formulas survive three edits and a final trial',()=>{
+for(const spelling of ['QUARTILE.INC','QUARTILE'])test(spelling+' guarded and plain formulas survive three edits and a final trial',()=>{
   const rows=['A1','B1','C1','D1'];
   const values=[[0,2,2,-987654321],[1,4,3,3],[0,1,1,-987654321],[1,2,2,2]];
-  const plain='QUARTILE(B1:B5,2)',guard='IF(A1=1,'+plain+',-987654321)';
+  const plain=(spelling==='QUARTILE.INC'?'_xlfn.':'')+spelling+'(B1:B5,2)',guard='IF(A1=1,'+plain+',-987654321)';
   const modes=['incremental','full'];
   function verify(t,i){
     assert.deepEqual(rows.map(c=>read(t,c).value),values[i]);
@@ -165,15 +168,11 @@ test('QUARTILE.INC: guarded and plain formulas survive three edits and a final t
   }
   const s=blank('control.xlsx',options);
   try{
-    const source=expr=>expr.replace('QUARTILE','QUARTILE.INC');
     s.apply({kind:'document.batch',commands:[set('A1',0),
       {kind:'sheet.setRange',sheet,startCell:'B1',values:[[2],[1],[3],[0],[5]]},
-      formula('C1',source(plain)),formula('D1',source(guard))]});
-    const original=s.compile().bytes;
-    const [copy,full]=modes.map(mode=>s.compile({mode,target:'compatible-copy'}).bytes);
+      formula('C1',plain),formula('D1',guard)]});
+    const [copy,full]=modes.map(mode=>s.compile({mode,inspectCompatibility:true}).bytes);
     assert.equal(sha(copy),sha(full));
-    assert.equal(sha(original),sha(s.compile().bytes));
-    s.apply({kind:'document.batch',commands:[formula('C1',plain),formula('D1',guard)]});
     for(const mode of modes)assert.equal(sha(copy),sha(s.compile({mode}).bytes));
     const first=edit(copy,0);
     assert.equal(sha(first[0]),sha(first[1]));
@@ -183,7 +182,7 @@ test('QUARTILE.INC: guarded and plain formulas survive three edits and a final t
     }
     // C03/C04 archived exchanges must independently match the original paired files.
     const dir=process.env.MOKREW_XLSX_FORMULA_CONTROLS;
-    if(dir){
+    if(dir&&spelling==='QUARTILE'){
       const saved=key=>readFileSync(join(dir,key+'.xlsx'));
       const match=(name,bytes)=>assert.equal(sha(saved(name)),sha(bytes),name);
       match('csi',copy);match('cbi',first[0]);

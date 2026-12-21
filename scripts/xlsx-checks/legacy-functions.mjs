@@ -206,7 +206,7 @@ const comparisons=[
   ['COVAR({1,2},{1,2})',.25,'COVARIANCE.S({1,2},{1,2})',.5],
   ['CONFIDENCE(.05,1,1)',1.9599639845400542,'CONFIDENCE.T(.05,1,1)',div],
 ];
-for(const legacy of [false,true])test('paired names, original ZIP and disposable External copy, plain='+legacy,()=>{
+for(const legacy of [false,true])test('paired names, original ZIP and regular saves, plain='+legacy,()=>{
   const s=blank(file,options);
   let source;
   const checks=changed=>comparisons.flatMap(([a,v,b,w,v2=v,w2=w],i)=>[
@@ -227,23 +227,7 @@ for(const legacy of [false,true])test('paired names, original ZIP and disposable
       if(i)doc.apply(set('A1',a));
       const data=checks(i===1);
       const result=round(doc,file,options,data);
-      const copies=[];
-      for(const mode of ['incremental','full']){
-        const exported=doc.compile({mode,target:'compatible-copy',acceptFormulaTextChange:true});
-        const copy=open(file,exported.bytes,options);
-        try{
-          recalc(copy);
-          const stored=data.map(([ref,text,target])=>{
-            const actual=read(copy,ref);
-            if(typeof target==='number')assert.ok(Math.abs(actual.value-target)<=Math.abs(target)*1e-11,text);
-            else assert.equal(actual.value,target,text);
-            assert.equal(read(doc,ref).formula.text,text);
-            return [ref,actual.formula.text,actual.value];
-          });
-          copies.push({mode,sha256:sha(exported.bytes),stored});
-        }finally{copy.close()}
-      }
-      runs.push({a,data,outputs:digests(result),copies});
+      runs.push({a,data,outputs:digests(result)});
     }
     assert.equal(sha(source),before);
     report.sources.push({legacy,before,runs});

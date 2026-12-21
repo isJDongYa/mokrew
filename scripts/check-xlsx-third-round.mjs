@@ -122,29 +122,27 @@ assert.equal(ids.filter(n=>formulaPolicy(n).risk==='unrecognized-name').length,6
  run(s,formula('A11','IF(A1=1,RANK.AVG(2,{1;2;2;3},0),0)'),formula('A12','RANK.EQ(2,{1;2;2;3},0)'),
    formula('A13','RMB(-1234.565,2)'),formula('A14','CHISQ.DIST.RT(B3,2)'),formula('A15','1+1'));
  const a=s.ast(),state=s.state(),original=s.compile().bytes,receipt=s.outputReceipt();
- const copy=s.compile({target:'compatible-copy'});
- assert.equal(copy.copy,true);assert.equal(copy.report.compatibility.rewritten.length,4);
+ const inspected=s.compile({inspectCompatibility:true});
+ assert.deepEqual(inspected.bytes,original);
  assert.deepEqual(s.outputReceipt(),receipt);assert.deepEqual(s.state(),state);assert.equal(s.ast(),a);
- assert.deepEqual(s.compile().bytes,original);
- const t=open('copy.xlsx',copy.bytes,options);
- assert.ok(!cell(t,'A11').formula.text.includes('RANK'));
- assert.ok(cell(t,'A13').formula.text.startsWith('DOLLAR('));
- assert.ok(cell(t,'A14').formula.text.startsWith('CHIDIST('));
+ for(const ref of ['A11','A12','A13','A14'])assert.ok(inspected.report.compatibility.examples.some(e=>e.cell===ref),ref);
+ const t=open('test.xlsx',inspected.bytes,options);
+ for(const ref of ['A11','A12','A13','A14'])assert.equal(cell(t,ref).formula.text,cell(s,ref).formula.text);
  assert.equal(val(t,'A11'),2.5);assert.equal(val(t,'A12'),2);
  t.apply(set('A1',0));assert.equal(val(t,'A11'),0);
  t.apply(set('B3',6));assert.ok(consistent(val(t,'A14'),Math.exp(-3)));
  t.close();
  assert.equal(analyzeFormulaCompatibility('"RANK.AVG(2,{1;2;2;3})"').issues.length,0);
- assert.equal(analyzeFormulaCompatibility('RANK.EQ(A1,{1;2;2;3})').proposal,undefined);
- assert.equal(analyzeFormulaCompatibility('LET(x,1,RANK.EQ(2,{1;2;2;3}))').proposal,undefined);
- assert.equal(analyzeFormulaCompatibility('RMB(2,2)','en-US').proposal,undefined);
- assert.equal(analyzeFormulaCompatibility('F.DIST(1,2,3,TRUE)').proposal,'1-FDIST(1,2,3)');
- assert.equal(analyzeFormulaCompatibility('F.DIST(1,2,3,FALSE)').proposal,undefined);
- assert.equal(analyzeFormulaCompatibility('F.DIST(A1,2,3,TRUE)').proposal,undefined);
+ for(const f of ['RANK.EQ(A1,{1;2;2;3})','LET(x,1,RANK.EQ(2,{1;2;2;3}))'])
+  assert.equal(analyzeFormulaCompatibility(f).issues[0].risk,'formula-loss');
+ assert.equal(analyzeFormulaCompatibility('RMB(2,2)').issues[0].risk,'currency');
+ for(const f of ['F.DIST(1,2,3,TRUE)','F.DIST(1,2,3,FALSE)','F.DIST(A1,2,3,TRUE)'])
+  assert.equal(analyzeFormulaCompatibility(f).issues[0].risk,'unrecognized-name');
  s.apply(formula('A16','RANK.AVG(B3,{1;2;2;3})'));
- assert.throws(()=>s.compile({target:'compatible-copy'}),{code:'XLSX_UNSAFE_COMPATIBLE_COPY'});
+ const loaded=open('test.xlsx',s.compile().bytes,options);
+ try{assert.equal(cell(loaded,'A16').formula.text,cell(s,'A16').formula.text)}finally{loaded.close()}
  s.close();
- console.log('compatible copy, source isolation, name and loss controls OK');
+ console.log('ordinary save, diagnostic isolation, name and loss controls OK');
 }
 
 {
@@ -291,8 +289,8 @@ assert.equal(ids.filter(n=>formulaPolicy(n).risk==='unrecognized-name').length,6
  assert.equal(results[2][1].solver.status,'invalid-domain');
  assert.equal(results[3][1].solver.model,'additive-ETS-v2');
  assert.equal(results[4][0],'');assert.equal(results[5][0],2.5);
- const w=open('copy.xlsx',s.compile({target:'compatible-copy'}).bytes,options);
- assert.equal(val(w,'T6'),2.5);assert.ok(!cell(w,'T6').formula.text.includes('RANK'));
+ const w=open('solver.xlsx',s.compile().bytes,options);
+ assert.equal(val(w,'T6'),2.5);assert.equal(cell(w,'T6').formula.text,cell(s,'T6').formula.text);
  w.close();s.close();
  write('solver.json',results);
  console.log('calculation method, normalized residual, phonetic and negative ties OK');

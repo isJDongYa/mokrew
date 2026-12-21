@@ -1089,66 +1089,19 @@ export class Documents {
     const check=this.sessions.guard(entry,engine);
     const origin={source:'active' as const,binding:this.sessions.generation(id)!,revision:entry.revision,version:entry.version};
     if (request.binding!==undefined && origin.binding!==request.binding) throw new Error('文档绑定已变更，请重新检查');
-    const destination=request.destination===undefined ? undefined : string(request.destination,'副本路径');
-    if (destination && (entry.path===destination || extname(destination).toLowerCase()!==extname(entry.name).toLowerCase() ||
-        this.files.existsSync(destination))) throw new Error('请选择新的同格式副本路径');
+    if (request.destination!==undefined) throw new Error('文档检查不接受写入路径');
     check(this.get(id));
-    const output=destination ? { scope: this.sessions.scope(id)!, destination } : undefined;
     const content=await reviewDocument(engine,id,origin,request.review,this.reviews(),signal,{
-      output, verify: () => check(this.get(id)),
+      verify: () => check(this.get(id)),
     });
     check(this.get(id));
     return {document:this.view(entry), content};
-  }
-
-  async saveCompatibleCopy(id: string, args: Fields, context: ToolContext, signal: AbortSignal) {
-    return this.sessions.run(id,async()=>{
-      signal.throwIfAborted();
-      const entry=this.get(id);
-      if (entry.format==='pdf' || args.password!==undefined || args.replaceWordTarget!==undefined)
-        throw new Error('不支持此兼容副本请求');
-      const resolve=()=>this.tools.path(context,string(args.path,'副本路径'),{mode:'write',followTargetSymlink:false});
-      const path=resolve();
-      const engine=await this.engine(entry);
-      const check=this.sessions.guard(entry,engine);
-      const verify=()=>{
-        signal.throwIfAborted();
-        check(this.get(id));
-        this.documentInScope(id,context);
-        if (path===entry.path || this.files.existsSync(path) || path!==resolve()) throw new Error('副本目标已变化');
-      };
-      verify();
-      const copy=this.reviews().confirm(this.sessions.scope(id)!,path,entry.revision,entry.version,{
-        revision:args.revision,planId:args.planId,approved:args.approved,
-      });
-      const bytes=Buffer.from(await engine.serialize(id,false,{copy,signal}));
-      verify();
-      const version=versionOf(bytes);
-      this.files.atomicWriteNew(path,bytes,0o600,staged=>{
-        if (versionOf(this.files.readFileSync(staged))!==version) throw new Error('副本输出校验失败');
-        verify();
-      });
-      return {id,revision:entry.revision,path,version,planId:copy.planId,changes:copy.approved};
-    });
   }
 
   async preview(id: string, request: Fields = {}, signal?: AbortSignal): Promise<unknown> {
     const entry = this.get(id);
     if (request.view === 'document-compatibility') return this.sessions.snapshot(id,()=>this.review(id,request,signal));
     if (request.view === 'workbook-relocation') throw new Error('请使用工作簿另存命令。');
-    if (entry.format==='xlsx' && request.view==='sheet-compatible-copy' && request.export===true) {
-      // Admission precedes the first await. Closing the final view must keep
-      // the provider alive for the accepted export without locking new edits.
-      return this.sessions.snapshot(id,async()=>{
-        signal?.throwIfAborted();
-        const provider=await this.engine(entry);
-        if (this.get(id).revision!==entry.revision) throw new Error('工作簿已变更，请重新预览兼容副本。');
-        const document=this.view(entry);
-        const content=await provider.project(id,request,signal);
-        signal?.throwIfAborted();
-        return {document,content};
-      });
-    }
     const wordAst = request.view === 'word-agent-ast' || request.view === 'word-paper-positions';
     if (request.view === 'word-paper-positions' && request.revision !== entry.revision)
       throw new Error('Word 纸面布局的版本已过期');
@@ -4010,13 +3963,9 @@ export const documentOperations = {
   'document.preview': (owner, args, signal) => {
     const id=documentId(owner,args,signal);
     if (args.view!=='document-compatibility') return owner.preview(id,args,signal);
-    const context=owner.context(args,signal);
-    const resolve=()=>args.destination===undefined ? undefined :
-      owner.tools.path(context,string(args.destination,'副本路径'),{mode:'write',followTargetSymlink:false});
-    const destination=resolve();
-    return owner.preview(id,{...args,destination},signal).then(result=>{
+    return owner.preview(id,args,signal).then(result=>{
       signal.throwIfAborted();
-      if (documentId(owner,args,signal)!==id || resolve()!==destination) throw new Error('文档检查范围已变化');
+      if (documentId(owner,args,signal)!==id) throw new Error('文档检查范围已变化');
       return result;
     });
   },
@@ -4037,7 +3986,6 @@ export const documentOperations = {
   'document.pdfEdit': (owner, args, signal) => owner.editPdf(documentId(owner, args, signal), args),
   'document.save': (owner, args, signal) => {
     const id = documentId(owner, args, signal);
-    if (args.copy==='compatible-copy') return owner.saveCompatibleCopy(id,args,owner.context(args,signal),signal);
     if(args.copy==='pdf-revision'){
       const context=owner.context(args,signal);
       const target=owner.tools.path(context,args.path,{mode:'write',followTargetSymlink:false});

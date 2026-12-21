@@ -9,18 +9,15 @@ import {analyzeFormulaCompatibility} from '../spreadsheet/formulaCompatibility.j
 import {manualCalculationPending} from '../spreadsheet/formulaSnapshot.js';
 import {branchSummary} from './worksheetBranches.js';
 import {pivotRisks} from './pivotCompatibility.js';
-import {planCompatibility,branchComparisons} from './compatibility.js';
 import {formattedXlsxValue,scalarValue} from './cellDisplay.js';
 import {cellOffset} from './gridIndex.js';
 import type {Cell,Worksheet,XlsxReadAst} from './agentView.js';
 import type {XlsxPackageSource} from './packageSource.js';
 
 type Root=XlsxReadAst & {source:XlsxPackageSource};
-type CopyPlan=ReturnType<typeof planCompatibility>;
 type Context={
   generation:number;epoch:number;environmentRevision:number;providerRevision:number;
-  encrypted:boolean;device:boolean;locale?:string;changed:ReadonlySet<string>;
-  valid:()=>boolean;compile:(plan:CopyPlan,signal?:AbortSignal)=>Uint8Array;
+  device:boolean;locale?:string;changed:ReadonlySet<string>;
 };
 type Range=ReturnType<typeof parseXlsxCellRangeReference>;
 
@@ -75,18 +72,9 @@ export function checkWorkbookSave(ast:Root,changed:ReadonlySet<string>,rewrite=f
     '工作簿包含无法安全改写的数据分支或关系。请保留原件。'),{code:signed?'XLSX_SIGNED':'XLSX_UNSAFE_SAVE',issues});
 }
 
-function copyChanges(plan:CopyPlan){
-  return [
-    ...plan.commands.map(c=>'formula:'+c.sheet+'!'+c.cell),
-    ...plan.images.map(c=>'cell-image:'+c.sheetId+'!'+c.cell),
-    ...plan.worksheetBranches.map(c=>'sheet-data:'+c.sheetId),
-    ...(plan.commands.length && plan.report.readsFormula?['formula-text:dependents']:[]),
-  ];
-}
 export function reviewWorkbook(ast:Root,request:ReviewContext,context:Context):ReviewResult{
   const {target,stage,object,signal}=request;
   const {id,range}=scope(ast,object);
-  const copy=stage==='copy';
   const legacy=!!target&&measuredFunctions(target);
   const storage=!!target&&measuredStorage(target);
   const calc=ast.workbook.calculation;
@@ -124,10 +112,7 @@ export function reviewWorkbook(ast:Root,request:ReviewContext,context:Context):R
   decision('calculation-mode',calc?.mode??'auto','document');
   if(target&&!legacy&&!storage)issue('unverified-environment','workbook','unknown');
   if(['display','print'].includes(stage)&&!context.device)cover(unchecked,'device-measurements');
-  if(copy && !legacy)issue('copy-profile-unverified','workbook','unknown');
-  for(const item of saveProblems(ast,context.changed,copy))issue(item.code,item.object,item.effect);
-  if(copy&&context.encrypted)issue('encrypted-source','workbook','blocked');
-  if(copy&&ast.source.identity!=='xlsx')issue('copy-format','workbook','blocked');
+  for(const item of saveProblems(ast,context.changed))issue(item.code,item.object,item.effect);
   if(!id)cover(checked,'workbook');
   for(const owner of ast.workbook.sheets){
     signal?.throwIfAborted();
@@ -138,24 +123,23 @@ export function reviewWorkbook(ast:Root,request:ReviewContext,context:Context):R
     const grid=branchSummary(ast.source.xmlParts.get(owner.partPath));
     if(sheet.opaqueSource){
       cover(unchecked,key);
-      issue(grid?.unavailable?'capability-gated':'unreadable-sheet',key,copy?'blocked':'unknown');
+      issue(grid?.unavailable?'capability-gated':'unreadable-sheet',key,'unknown');
       continue;
     }
     cover(checked,range?key+'!'+range.reference:key);
     if(range)cover(unchecked,key+'!outside('+range.reference+')');
     if(sheet.protection?.sheet)issue('sheet-protected',key,'preserve');
     if(grid){
-      const simple=grid.canProject&&grid.selected===0&&grid.candidates.length===2&&grid.candidates[1]?.branch==='fallback'&&
+      const simple=grid.singlePayload&&grid.selected===0&&grid.candidates.length===2&&grid.candidates[1]?.branch==='fallback'&&
         grid.candidates[1].count===0&&grid.requires.length===1&&
         ['http://schemas.openxmlformats.org/spreadsheetml/2006/main','http://purl.oclc.org/ooxml/spreadsheetml/main'].includes(grid.requires[0]!);
       if(simple&&(legacy||storage))decision('sheetData:'+key,legacy?'may-read-empty':'choice:0','observed','worksheet-branches/strict,transitional');
       issue('source-branch:'+String(grid.selected),key,'preserve');
-      if(!grid.canProject&&copy)issue('unsafe-projection',key,'blocked');
       if(grid.competing){
         for(const diff of grid.differences)if(contains(range,diff.cell))issue('branch-'+diff.reason,key+'!'+diff.cell,'unknown');
         if(grid.differenceCount>grid.differences.length)cover(unchecked,key+'!branch-differences');
       }
-      if(grid.canProject&&legacy&&sheet.protectedRanges?.some(r=>r.securityDescriptors?.length))
+      if(grid.singlePayload&&legacy&&sheet.protectedRanges?.some(r=>r.securityDescriptors?.length))
         issue('protected-range-descriptors',key,'loss');
       for(const cell of selectedCells(sheet,range)){
         const position=key+'!'+cell.reference;
@@ -165,14 +149,14 @@ export function reviewWorkbook(ast:Root,request:ReviewContext,context:Context):R
       }
     }
     for(const thread of sheet.reviewConversations??[]){
-      if(contains(range,thread.reference))issue('threaded-comment',key+'!'+thread.reference,legacy?copy?'blocked':'loss':'preserve');
+      if(contains(range,thread.reference))issue('threaded-comment',key+'!'+thread.reference,legacy?'loss':'preserve');
     }
     let count=0;
     for(const cell of selectedCells(sheet,range)){
       if((count++&255)===0)signal?.throwIfAborted();
       const position=key+'!'+cell.reference;
       if(sheet.protection?.sheet&&sheet.cellPresentations?.get(cell.reference)?.resolvedStyle?.protection?.hidden){
-        if(cell.formula)issue('protected-formula',position,copy?'blocked':'preserve');
+        if(cell.formula)issue('protected-formula',position,'preserve');
         continue;
       }
       if((stage==='print'||stage==='display')&&range){
@@ -188,7 +172,7 @@ export function reviewWorkbook(ast:Root,request:ReviewContext,context:Context):R
       }
       if(!cell.formula || !target || (!storage&&!legacy))continue;
       const source=formulaText(cell)??cell.formula.text;
-      if(legacy)for(const risk of analyzeFormulaCompatibility(source,target.language).issues)
+      if(legacy)for(const risk of analyzeFormulaCompatibility(source).issues)
         issue(risk.risk,position,risk.severity==='info'?'preserve':'loss');
       if(!/(?:TEXTBEFORE|LEFT|BETAINV|BETA\.INV|AGGREGATE|_xludf\.)/iu.test(source))continue;
       try{
@@ -208,7 +192,7 @@ export function reviewWorkbook(ast:Root,request:ReviewContext,context:Context):R
   }
   for(const risk of pivotRisks(ast.workbook,id,signal)){
     if(!range||risk.cell&&contains(range,risk.cell))
-      issue('timeline-cache',risk.sheetId+(risk.cell?'!'+risk.cell:''),legacy?copy?'blocked':'loss':'preserve');
+      issue('timeline-cache',risk.sheetId+(risk.cell?'!'+risk.cell:''),legacy?'loss':'preserve');
   }
   if(target&&trial.length){
     const result=calculateTrial(ast,{target,cells:trial.slice(0,1024)},signal);
@@ -219,29 +203,8 @@ export function reviewWorkbook(ast:Root,request:ReviewContext,context:Context):R
       if(cell.code)issue('trial-unavailable',label,'unknown');
     }
   }
-  let candidate:ReviewResult['copy'];
-  if(copy&&legacy&&!id&&!trimmed){
-    const plan=planCompatibility(ast,target!.language,signal);
-    if(plan.report.blocked||plan.report.incomplete)issue('incomplete-copy','workbook','blocked');
-    // Compare unchosen arms without changing the live IF condition. Publish
-    // type/code only so a branch probe cannot reveal a protected input.
-    let index=0;
-    if(!plan.report.incomplete)for(const item of branchComparisons(ast,plan.branches,{signal})){
-      const position=item.sheetId+'!'+item.cell;
-      const describe=(value:typeof item.original)=>value&&({kind:value.kind,code:value.code});
-      decision('branch:'+position+':'+(++index),JSON.stringify({comparison:item.reason,precision:'exact',
-        original:describe(item.original),variant:describe(item.variant)}),'local');
-      if(item.reason!=='equal')issue('branch-'+item.reason,position,'blocked');
-    }
-    const changes=copyChanges(plan);
-    if(changes.length>4000)cover(unchecked,'copy-change-limit');
-    else{
-      for(const change of changes)issue('proposed',change,'change');
-      candidate={changes,valid:context.valid,compile:signal=>context.compile(plan,signal)};
-    }
-  }
   if(trimmed)unchecked.push('report-limit');
   const blocked=issues.some(i=>i.effect==='blocked');
   return {local:blocked?'blocked':unchecked.length?'unknown':'allowed',recipient:issues.some(i=>i.effect==='loss')?'risk':'unknown',
-    checked,unchecked,issues,environment,decisions,...(candidate&&{copy:candidate})};
+    checked,unchecked,issues,environment,decisions};
 }

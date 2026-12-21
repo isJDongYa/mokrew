@@ -1,21 +1,17 @@
 import { createHash } from 'node:crypto';
 import type { CompatibilityIssue, TargetDecision } from '@mokrew/contracts/document-engine';
 import type { ReviewContext, ReviewResult } from '@mokrew/document/native';
-import { applyPptxTransaction } from './editor/transaction.js';
-import { planFixedText, verifyFixedText } from './editor/fixedTextCopy.js';
-import { localFontGeneration, localFont } from './render/localFonts.js';
+import { localFontGeneration } from './render/localFonts.js';
 import { slideRenderOptions, type SlideRules } from './render/fitPolicy.js';
-import { measurePageText } from './render/pageInspection.js';
 import { renderPage } from './render/pageRaster.js';
 import { chartSourceOwners } from './ast/chartSharing.js';
 
 type Node = Readonly<Record<string, any>>;
-type Draft = {ast: Node; sourceEntries: ReadonlyMap<string,Uint8Array>; revision:number};
+type Draft = {ast: Node; sourceEntries: ReadonlyMap<string,Uint8Array>};
 type Owner = {slide:Node; shape?:Node; id:string};
 type Context = {
   draft:Draft; version:string; rules?: SlideRules; canvas:boolean;
-  protectedCopy:boolean; restricted:boolean; hidden:boolean; writable:boolean;
-  current():boolean; compile(draft:Draft):Uint8Array;
+  restricted:boolean; hidden:boolean; writable:boolean;
 };
 
 function scope(deck:Node, object:string|undefined, hidden:boolean) {
@@ -48,19 +44,15 @@ function containsMath(shape:Node) {
 // A read-only view of the current root. No source XML, relationship targets,
 // author text or scoped-down slide contents leave the provider.
 export function reviewPresentation(context: Context, query:ReviewContext):ReviewResult {
-  const {draft,version,rules,current,compile,canvas}=context;
+  const {draft,version,rules,canvas}=context;
   const {target,stage,signal,object}=query;
   const deck=draft.ast.presentation;
   const whole='pptx:presentation';
-  const selected=scope(deck,object,context.hidden);
-  // Conversion is scoped to the requested frame. Every part of the published
-  // presentation remains subject to the structural and access checks.
-  const owners=stage==='copy' && object ? scope(deck,undefined,context.hidden) : selected;
+  const owners=scope(deck,object,context.hidden);
   const checked:string[]=[], unchecked:string[]=[], issues:CompatibilityIssue[]=[];
   const decisions:TargetDecision[]=[...query.decisions];
   const fonts = new Map<string,Node>();
   const generation=localFontGeneration();
-  const writing=stage==='save' || stage==='copy';
   const options=slideRenderOptions(target,rules);
   const source={ast:draft.ast,entries:draft.sourceEntries,snapshot:version};
   let overflow=false, hasRisk=false;
@@ -70,15 +62,14 @@ export function reviewPresentation(context: Context, query:ReviewContext):Review
     if (effect!=='preserve') hasRisk=true;
   }
   if(!context.hidden && !object) unchecked.push('restricted-pages');
-  if(writing && !context.writable) issue(whole,'modification-restricted','blocked');
-  if(stage==='copy' && (context.protectedCopy || context.restricted)) issue(whole,'copy-restricted','blocked');
+  if(stage==='save' && !context.writable) issue(whole,'modification-restricted','blocked');
   if(stage==='calculate') unchecked.push('embedded-calculation');
   if(draft.ast.presentation.package.specialParts.signatures.length) issue(whole,'signed-original','preserve');
-  if(draft.ast.identityConflicts?.length) issue(whole,'ambiguous-drawing-identity',writing?'blocked':'unknown');
+  if(draft.ast.identityConflicts?.length) issue(whole,'ambiguous-drawing-identity',stage==='save'?'blocked':'unknown');
   if(!owners.length && !object) checked.push(whole);
-  if(!canvas && (stage==='display' || stage==='print' || stage==='copy')) unchecked.push('device-measurement');
+  if(!canvas && (stage==='display' || stage==='print')) unchecked.push('device-measurement');
   let page:Node|undefined, raster:ReturnType<typeof renderPage>|undefined;
-  const measured=canvas && (stage==='display' || stage==='print' || stage==='copy' || !!object && !!target);
+  const measured=canvas && (stage==='display' || stage==='print' || !!object && !!target);
   let fitPolicy:string|undefined;
   for(const {id,shape,slide} of owners) {
     signal?.throwIfAborted();
@@ -95,7 +86,7 @@ export function reviewPresentation(context: Context, query:ReviewContext):Review
       issue(id,kind+'-native-save','preserve');
       for (const stage of ['display','editing','roundtrip']) issue(id,kind+'-recipient-'+stage,'unknown');
     }
-    if(!measured || !shape.textBody || stage==='copy' && id!==object) continue;
+    if(!measured || !shape.textBody) continue;
     if(page!==slide) {
       page=slide;
       try { raster=renderPage(source,slide,{width:640,...options},signal) }
@@ -124,34 +115,6 @@ export function reviewPresentation(context: Context, query:ReviewContext):Review
   }
   const digest=createHash('sha256').update(JSON.stringify([...fonts.keys()].sort())).digest('hex');
   const environment=[canvas?'canvas':'structure','generation='+generation,'faces='+digest].join('/');
-  let copy:ReviewResult['copy'];
-  if(stage==='copy' && !issues.some(i=>i.effect==='blocked') && !unchecked.length) {
-    const owner=selected.find(o=>o.id===object);
-    if(!owner?.shape?.textBody || selected.length!==1) issue(object??whole,'select-one-text-shape','blocked');
-    else {
-      const plan=planFixedText(draft,version,measurePageText,false,signal,{slideId:owner.slide.id,shapeId:owner.shape.id});
-      if(plan.blockers.length || plan.changes.length!==1) issue(owner.id,'cannot-fix-text-losslessly','blocked');
-      else {
-        const change=plan.changes[0]!;
-        issue(owner.id,'automatic-fitting-removed','loss');
-        copy={
-          changes:['fixed-text/'+owner.id+'/'+Math.round(change.scale*100000)],
-          valid:()=>current() && localFontGeneration()===generation && [...fonts.values()].every(f=>{
-            if(f.source!=='system') return true;
-            const now=localFont(f.family,f.variant);
-            return !!now && f.digest===now.digest && f.face===now.face;
-          }),
-          compile(signal) {
-            signal?.throwIfAborted();
-            const candidate=applyPptxTransaction(draft,{kind:'document.batch',commands:plan.commands},{signal},draft.revision);
-            verifyFixedText(candidate,plan.changes,version,measurePageText,signal);
-            signal?.throwIfAborted();
-            return compile({...candidate,revision:draft.revision});
-          },
-        };
-      }
-    }
-  }
   return {local:issues.some(i=>i.effect==='blocked')?'blocked':overflow?'unknown':'allowed',
-    recipient:target && hasRisk?'risk':'unknown', checked,unchecked,issues,environment,decisions,copy};
+    recipient:target && hasRisk?'risk':'unknown', checked,unchecked,issues,environment,decisions};
 }

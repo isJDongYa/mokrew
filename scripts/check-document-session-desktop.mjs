@@ -229,16 +229,16 @@ export async function checkSessionDesktop(ctx, options) {
       await hit('open the file menu','.document-ribbon:not([hidden]) .office-file-menu');
       await hit('open compatibility check','[role=menuitem][aria-label="兼容性检查"]');
       const count=n=>ctx.evaluate('document.querySelectorAll(".office-review[open] .office-review-results section").length==='+n);
-      await until(()=>count(1),'render local findings');
-      if (active.content.targets?.length>=2) {
-        for (const index of [1,2]) {
-          await hit('choose recipient '+index,'.office-review-choices label:nth-of-type('+index+') input');
-          await until(()=>ctx.evaluate('!!document.querySelector(".office-review[open] footer button:last-child:enabled")'),'check ready');
-        }
-        await until(()=>count(2),'both receiver reports');
-      }
+      const expected=active.content.targets?.length||1;
+      await until(()=>count(expected),'automatic save findings');
+      assert.equal(await ctx.evaluate('document.querySelectorAll(".office-review[open] input, .office-review[open] select").length'),0);
+      assert.equal(await ctx.evaluate('document.querySelectorAll(".office-review[open] footer button").length'),1);
+      await hit('repeat read only review','.office-review[open] footer button');
+      await until(()=>count(expected),'refresh all save findings');
       const text=await ctx.evaluate('document.querySelector(".office-review").innerText');
       assert.match(text,/普通保存/);
+      assert.doesNotMatch(text,/副本|批准/);
+      for(const receiver of active.content.targets??[]) assert.ok(text.includes(receiver.product+' '+receiver.version));
       await shot('session-review');
       await hit('close check','.office-review header button');
       await until(()=>ctx.evaluate('!document.querySelector(".office-review[open]")'),'close review');

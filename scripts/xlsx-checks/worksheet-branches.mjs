@@ -10,10 +10,9 @@ const checkFiles = documentCheck('xlsx', 'worksheet-branches');
 
 const root=checkFiles.fixtures;
 const id='workbook:sheet:1',ledger='workbook:sheet:2';
-const opts={preview:false},path='xl/worksheets/locked.xml',view='sheet-compatible-copy';
+const opts={preview:false},path='xl/worksheets/locked.xml';
 const read=(s,selector)=>s.readWorkbookView({view:'xlsx-agent-ast',selector}).xlsx;
-const inspect=s=>s.readWorkbookView({view,inspect:true});
-const copy={target:'compatible-copy',acceptSheetDataProjection:true};
+const inspect=s=>s.compile({inspectCompatibility:true}).report.compatibility;
 const source=family=>readFileSync(join(root,'xlsx-39-'+family+'-calibration-schema.xlsx'));
 const document=bytes=>open('branch.xlsx',bytes,opts);
 const xml=(bytes,name=path)=>strFromU8(unzipSync(bytes)[name]);
@@ -40,12 +39,12 @@ function check(s,family,total){
 for(const family of ['strict','transitional']){
  const src=source(family);
  const main=xml(src).match(/xmlns:x="([^"]+)"/)[1];
- test(family+' active worksheet branch is paged, explicit and isolated across copies',()=>{
+ test(family+' active worksheet branch is paged, explicit and isolated across saves',()=>{
    const s=document(src);
    try{
      const preview=inspect(s);
-     assert.deepEqual(preview.worksheetData,{sheets:1,cells:5,unsafe:0,protectedSheets:1});
-     assert.deepEqual(preview.examples,['Calibration']);
+     assert.deepEqual(preview.worksheetData,{sheets:1,cells:5,complex:0,protectedSheets:1});
+     assert.deepEqual(preview.examples,[{sheetId:id,cell:'',risks:['worksheet-data-loss']}]);
      const page=offset=>read(s,{scope:'compatibility',offset,limit:1,scanLimit:5});
      assert.deepEqual(page(0).items,[]);
      const second=page(page(0).nextOffset);
@@ -56,52 +55,38 @@ for(const family of ['strict','transitional']){
      assert.deepEqual(row.requires,[main]);
      assert.equal(row.selected,0);
      assert.equal(row.partPath,path);
-     assert.equal(row.canProject,true);
+     assert.equal(row.singlePayload,true);
      assert.equal(row.issues[0].risk,'worksheet-data-loss');
      assert.deepEqual(page(second.nextOffset).items,[]);
      assert.deepEqual(read(s,{scope:'compatibility',sheetId:ledger}).items,[]);
      assert.deepEqual(s.compile().bytes,src);
      for(const edited of [false,true]){
        if(edited)s.apply(set('B4',9));
-       const before=s.state(),p=inspect(s);
+       const before=s.state();
        const v=edited?27:23;
        check(s,family,v);
        for(const mode of ['incremental','full']){
          const normal=s.compile({mode,inspectCompatibility:true});
          assert.match(xml(normal.bytes),/mc:AlternateContent/);
          assert.equal(normal.report.compatibility.worksheetData.cells,5);
-         assert.equal(normal.report.compatibility.projectedSheetData,undefined);
-         assert.throws(()=>s.compile({mode,target:'compatible-copy',acceptFormulaTextChange:true,acceptCellImageConversion:true}),
-           {code:'XLSX_UNSAFE_COMPATIBLE_COPY'});
-         const out=s.compile({...copy,mode});
-         assert.equal(out.copy,true);
-         assert.ok(out.report.changed.includes(path));
-         if(mode==='incremental')assert.deepEqual(out.report.unplanned,[]);
-         const base=unzipSync(normal.bytes),output=unzipSync(out.bytes);
-         assert.deepEqual(Object.keys(output).sort(),Object.keys(base).sort());
-         for(const part of Object.keys(base))if(part!==path)assert.deepEqual(output[part],base[part],part);
-         assert.equal(out.report.compatibility.projectedSheetData[0].sheetId,id);
-         assert.deepEqual(out.report.compatibility.projectedSheetData[0].requires,[main]);
-         const text=xml(out.bytes);
-         assert.doesNotMatch(text,/mc:(Choice|AlternateContent|Fallback)/);
+         assert.deepEqual(normal.report.compatibility.worksheetOrigins,preview.worksheetOrigins);
+         if(mode==='incremental')assert.deepEqual(normal.report.unplanned,[]);
+         const text=xml(normal.bytes);
+         assert.equal(text,xml(src));
+         for(const part of ['mc:AlternateContent','mc:Choice','mc:Fallback'])assert.ok(text.includes(part));
          assert.match(text,/survey:station="North &amp; South"/);
          assert.match(text,/<survey:note>Catalog entry for a retired probe<\/survey:note>/);
          assert.match(text,/x:protectedRange /);
-         const t=document(out.bytes);
+         const t=document(normal.bytes);
          try{
            check(t,family,v);
-           assert.equal(inspect(t).worksheetData,undefined);
+           assert.deepEqual(inspect(t).worksheetData,preview.worksheetData);
            t.apply(set('B5',22));check(t,family,v+4);
          }finally{t.close();}
          assert.deepEqual(s.state(),before);
          assert.deepEqual(s.compile({mode}).bytes,normal.bytes);
        }
-       const x=s.readWorkbookView({view,expected:p.expected,export:true,acceptSheetDataProjection:true});
-       assert.equal(x.filename,'branch（兼容副本）.xlsx');
-       assert.doesNotMatch(xml(Buffer.from(x.base64,'base64')),/mc:AlternateContent/);
-       assert.deepEqual(s.state(),before);
      }
-     assert.throws(()=>s.readWorkbookView({view,expected:preview.expected,export:true,acceptSheetDataProjection:true}));
      s.undo();check(s,family,23);
      s.redo();check(s,family,27);
    }finally{s.close();}
@@ -112,7 +97,7 @@ for(const family of ['strict','transitional']){
      .replace('</x:worksheet>','<x:extLst><x:ext uri="urn:keep"><survey:note>opaque</survey:note></x:ext></x:extLst></x:worksheet>')));
    try{
      for(const mode of ['incremental','full']){
-       const out=s.compile({...copy,mode}).bytes;
+       const out=s.compile({mode}).bytes;
        assert.ok(xml(out).includes('xmlns:g="'+main+'"'));
        assert.match(xml(out),/<survey:note>opaque<\/survey:note>/);
        const t=document(out);
@@ -126,14 +111,14 @@ for(const family of ['strict','transitional']){
      const bytes=modify(src,change),s=document(bytes);
      try{
        const p=inspect(s);
-       assert.equal(p.worksheetData.unsafe,1);
-       assert.equal(p.blocked,1);
+       assert.equal(p.worksheetData.complex,1);
+       assert.equal(p.worksheetOrigins[0].singlePayload,false);
        for(const mode of ['incremental','full']){
-         assert.throws(()=>s.compile({...copy,mode}),{code:'XLSX_UNSAFE_COMPATIBLE_COPY'});
-         assert.match(xml(s.compile({mode}).bytes),/mc:Fallback/);
+         const out=s.compile({mode}).bytes;
+         assert.equal(xml(out),xml(bytes));
+         const r=document(out);
+         try{assert.deepEqual(inspect(r).worksheetOrigins,p.worksheetOrigins)}finally{r.close()}
        }
-       assert.throws(()=>s.readWorkbookView({view,expected:p.expected,export:true,acceptSheetDataProjection:true}),
-         {code:'XLSX_UNSAFE_COMPATIBLE_COPY'});
        assert.deepEqual(s.compile().bytes,bytes);
      }finally{s.close();}
    }
@@ -154,7 +139,7 @@ for(const family of ['strict','transitional'])for(const fallback of [false,true]
     z[ledgerPath]=strToU8(raw);
     const b=document(Buffer.from(zipSync(z)));
     try{
-      assert.deepEqual(inspect(b).worksheetData,{sheets:2,cells:12,unsafe:0,protectedSheets:1});
+      assert.deepEqual(inspect(b).worksheetData,{sheets:2,cells:12,complex:0,protectedSheets:1});
       assert.equal(read(b,{scope:'compatibility',sheetId:ledger}).items[0].selected,fallback?'fallback':0);
       b.apply(set('B4',9));b.apply(set('B5',22));check(b,family,31);
       b.apply({kind:'sheet.setRangeStyle',sheetId:ledger,range:'B4',style:{font:{bold:true}}});
@@ -173,14 +158,18 @@ for(const family of ['strict','transitional'])for(const fallback of [false,true]
           check(retained,family,31);verifyLayout(retained);
           assert.equal(read(retained,{scope:'compatibility',sheetId:ledger}).items[0].selected,fallback?'fallback':0);
         }finally{retained.close();}
-        const out=b.compile({...copy,mode});
-        assert.equal(out.report.compatibility.projectedSheetData.length,2);
+        const out=b.compile({mode,inspectCompatibility:true});
+        assert.deepEqual(out.bytes,before);
+        assert.equal(out.report.compatibility.worksheetOrigins.length,2);
         if(mode==='incremental')assert.deepEqual(out.report.unplanned,[]);
-        assert.doesNotMatch(xml(out.bytes,ledgerPath),/mc:AlternateContent/);
         const t=document(out.bytes);
         try{
           check(t,family,31);verifyLayout(t);
           t.apply(set('B4',13));check(t,family,35);
+          const saved=t.compile({mode}).bytes;
+          assert.match(xml(saved,ledgerPath),/mc:Fallback/);
+          const again=document(saved);
+          try{check(again,family,35);verifyLayout(again)}finally{again.close()}
         }finally{t.close();}
         assert.deepEqual(b.compile({mode}).bytes,before);
       }
@@ -209,7 +198,7 @@ for (const family of ['strict','transitional']) {
       const s=document(Buffer.from(zipSync(z)));
       try{
         check(s,family,23);
-        assert.equal(inspect(s).worksheetData.unsafe,1);
+        assert.equal(inspect(s).worksheetData.complex,1);
         const before=s.state();
         if(scope!=='process'){
           const edits=[
@@ -226,7 +215,7 @@ for (const family of ['strict','transitional']) {
         s.apply(scope==='value'?set('B5',22):set('B4',9));
         check(s,family,27);
         for(const mode of ['incremental','full']){
-          assert.throws(()=>s.compile({...copy,mode}),{code:'XLSX_UNSAFE_COMPATIBLE_COPY'});
+          assert.deepEqual(s.compile({mode,inspectCompatibility:true}).bytes,s.compile({mode}).bytes);
           const out=s.compile({mode}).bytes;
           assert.match(xml(out,part),scope==='process'?/<u:box>/:/<x:v>91<\/x:v>/);
           const saved=document(out);

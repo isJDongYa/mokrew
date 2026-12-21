@@ -84,12 +84,12 @@ def check_external(folder, history):
         require(not base, 'missing External cells')
     witness = folder/'兼容'
     actual = api['evaluate'](witness, False)
-    require(digest(witness/'WPS证据.json') == '4f948989ede8586a621868205e010f9af7571791912bedf08f008375a5ab46e2',
-            'changed compatibility capture needs independent review')
+    # A historical capture against different input cannot approve an ordinary save.
+    baseline=os.environ.get('XLSX_K3_REVIEWED_BASELINE')
+    approval=os.environ.get('XLSX_K3_REVIEW')
+    require(baseline and approval, 'ordinary-save capture requires independent baseline and review')
+    api['review'](actual,data(Path(baseline)),data(Path(approval)),api['provenance'](actual))
     semantics = api['semantic_results'](witness, actual)
-    require(semantics['main'] == {'exact':54,'precision':17,'same-extended-error':1}, 'External copy drift')
-    require(semantics['counts'] == {'exact':338,'precision':236,'same-extended-error':6,'type':31,'value':5},
-            'External expansion drift')
     require(data(witness/'核心复现.json')['cache'] ==
             {'injected':477,'before':477,'sourceCounts':{'calculated':477},'differences':[]}, 'poisoned cache')
     return semantics['counts']
@@ -183,6 +183,16 @@ def archives(design, first, second):
         base = k3/'2026-12-13-差异初版' if name.startswith('XLSX差异清单/') else design
         path = checked_file(base, name, allow_empty=int(size)==0)
         require(path.stat().st_size == int(size) and digest(path)==sha, name)
+    frozen=k3/'2026-12-13-十一项修复/WPS证据.json'
+    require(digest(frozen)=='4f948989ede8586a621868205e010f9af7571791912bedf08f008375a5ab46e2',
+            'changed historical calculation capture')
+    historical=k3/'2026-12-13-十一项修复/扩展错误.json'
+    require(digest(historical)=='bbb59d8e9eccd2e14bb55e4e71e05a9e4461432e3c2546d2b3bfd291139974a8',
+            'changed historical error bindings')
+    semantics=data(historical)
+    require(semantics['main'] == {'exact':54,'precision':17,'same-extended-error':1}, 'historical main drift')
+    require(semantics['counts'] == {'exact':338,'precision':236,'same-extended-error':6,'type':31,'value':5},
+            'historical expansion drift')
     require(digest(second/'证据摘要.tsv')=='90fda1a99b2012d38a3b859d60d683037ecdd753b26271c734865ca5286c6b07','K2 receipt')
     for name, sha in rows(second/'证据摘要.tsv'):
         require(digest(checked_file(second.parents[1],name,allow_empty=True))==sha, name)

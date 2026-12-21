@@ -293,15 +293,10 @@
 .word-schema-dialog { inline-size: min(660px, 94vw) }
 .word-file-versions { inline-size: min(680px, 94vw) }
 .office-review { inline-size: min(600px, 94vw) }
-.office-review :is(p, label, summary, small) { overflow-wrap: anywhere }
-.office-review :is(label, section) { display: flex; gap: 8px; padding: 6px 0; align-items: center }
-.office-review input[type=checkbox] { inline-size: 16px; block-size: 16px; flex: none }
-.office-review-choices:not(:empty) { margin-block-start: 12px }
-.office-review-results section { align-items: stretch; flex-direction: column; border-block-start: 1px solid var(--line); padding-block: 12px }
+.office-review :is(p, summary, small) { overflow-wrap: anywhere }
+.office-review-results section { display: flex; gap: 8px; flex-direction: column; border-block-start: 1px solid var(--line); padding-block: 12px }
 .office-review-results p { margin: 2px 0 }
 .office-review-results summary { color: var(--muted); cursor: pointer }
-.office-review-results button { align-self: end }
-.office-review footer button[hidden] { display: none }
 .word-file-details-body .word-versions-details { margin-block:8px; grid-template-columns:minmax(6.5em,1fr) minmax(0,2.4fr) }
 .word-versions-details { display: grid; grid-template-columns: minmax(8em, 1fr) minmax(0, 3.2fr); gap: 7px 11px }
 .word-versions-details dd { margin: 0; overflow-wrap: anywhere }

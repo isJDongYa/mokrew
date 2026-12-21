@@ -1,4 +1,3 @@
-import type { CopyConfirmation } from './document-compatibility.js';
 export * from './document-compatibility.js';
 import { trait } from '@mokrew/trait';
 import type { PdfAccessPermission } from './pdf-protection.js';
@@ -42,7 +41,6 @@ export interface DocumentCompileOptions {
   saveId?: string;
   /** Set by the destination owner for a new file. Never supplied by document commands. */
   newFile?: boolean;
-  copy?: CopyConfirmation;
   signal?: AbortSignal;
 }
 export interface DocumentTarget {
@@ -51,7 +49,7 @@ export interface DocumentTarget {
   platform: string;
   language: string;
   fonts: string;
-  purpose: 'display' | 'print' | 'compatible-copy';
+  purpose: 'display' | 'print';
 }
 export interface DocumentEngine {
   probe(name: string, signature?: Uint8Array): boolean;

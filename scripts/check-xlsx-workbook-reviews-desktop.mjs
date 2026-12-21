@@ -1,3 +1,4 @@
+import { unzipSync } from 'fflate';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { copyFileSync,readFileSync,writeFileSync,existsSync } from 'node:fs';
@@ -52,34 +53,39 @@ export async function checkWorkbookReviews(ctx) {
       xlsx:{scope,sheetId,...(cell&&{cell})}})).content.xlsx;
     const value=async(cell,sheetId=sheet,saved=false)=>(await read('cell',cell,sheetId,saved)).cell;
     const preview=async args=>(await invoke('document.preview',{id,...args})).content;
-    const review=async(query,destination)=>{
-      const before=await status();
-      const panel=await preview({view:source,revision:before.revision,review:query,...(destination&&{destination})});
-      if(!destination){
-        const agent=await tool('document_read',{id,review:query});
-        assert.deepEqual(JSON.parse(JSON.stringify(panel)),JSON.parse(JSON.stringify(agent.content)));
-        const disk=await tool('document_read',{path,review:query});
-        assert.notEqual(disk.content.origin.binding,panel.origin.binding);
-        assert.equal(disk.content.origin.source,'saved');
-        record('saved-report',{query,report:disk.content});
+    const review=async(query={stage:'save'})=>{
+      const before=await status(),digest=sha(path);
+      const panel=await preview({view:source,revision:before.revision,review:query});
+      const agent=await tool('document_read',{id,review:query});
+      assert.deepEqual(JSON.parse(JSON.stringify(panel)),JSON.parse(JSON.stringify(agent.content)));
+      const disk=await tool('document_read',{path,review:query});
+      assert.notEqual(disk.content.origin.binding,panel.origin.binding);
+      assert.equal(disk.content.origin.source,'saved');
+      if(query.stage==='save'&&!query.targets){
+        assert.deepEqual(panel.targets,targets);
+        assert.deepEqual(disk.content.targets,targets);
+        assert.equal(Object.hasOwn(panel,'copy'),false);
       }
+      record('saved-report',{query,report:disk.content});
       record('review',{query,panel});
       assert.equal((await status()).revision,before.revision);
       assert.equal((await status()).historyNode,before.historyNode);
+      assert.equal(sha(path),digest);
       return panel;
     };
-    const saveCopy=async (out,approved,plan,ok=true)=>{
-      const before=await status(),digest=sha(path);
-      const args={id,copy:'compatible-copy',path:out,revision:before.revision,approved,planId:plan};
-      if(ok){
-        const result=await invoke('document.save',args);
-        assert.ok(existsSync(out));record('copy',{args,result,output:sha(out)});
-        copyFileSync(out,join(savedChecklistSamples,tag+'-copy.xlsx'));
-      }else{
-        await assert.rejects(()=>invoke('document.save',args),error=>{record('refused-copy',{args,error:error.message});return true});
-        assert.equal(existsSync(out),false);
+    const rejectExport=async()=>{
+      const before=await status(),digest=sha(path),revision=before.revision;
+      const target=join(project,'rejected-'+tag+'.xlsx');
+      await assert.rejects(()=>preview({view:source,revision,review:{stage:'copy'}}));
+      await assert.rejects(()=>preview({view:source,revision,review:{stage:'save',targets:[{...first,purpose:'compatible-copy'}]}}));
+      for(const args of [{copy:'compatible-copy'},{planId:'expired'},{approved:[]}]){
+        await assert.rejects(()=>invoke('document.save',{id,path:target,revision,...args}));
+        assert.equal(existsSync(target),false);
       }
-      assert.equal(sha(path),digest);assert.equal((await status()).historyNode,before.historyNode);
+      assert.equal(sha(path),digest);
+      assert.equal((await status()).historyNode,before.historyNode);
+      assert.equal((await status()).revision,before.revision);
+      record('rejected-export',{revision});
     };
     const enter=async()=>{
       if((await status()).mode!=='edit')await hit('edit workbook','button.document-mode[aria-label="编辑"]');
@@ -100,7 +106,12 @@ export async function checkWorkbookReviews(ctx) {
     const move=async delta=>{
       const before=await status(),label=delta<0?'撤销':'重做';
       if(tag.startsWith('XO-')||['XC-06','XC-03','XB-05b','XF-07','XQ-04','XF-08'].includes(tag))await tool('document_edit',{id,direction:delta<0?'undo':'redo',revision:before.revision,requestId:tag+'-'+(++seq)});
-      else await hit(label,'.office-quick-actions button[aria-label="'+label+'"]:not(:disabled)');
+      else {
+        // A previous undo entry can already enable the button before the agent's new grid is visible.
+        await until(()=>evaluate(ui(selector)+'?.dataset.documentRevision==='+JSON.stringify(String(before.revision))),
+          'active grid revision '+before.revision,120000);
+        await hit(label,'.office-quick-actions button[aria-label="'+label+'"]:not(:disabled)');
+      }
       await until(async()=>(await status()).cursor===before.cursor+delta,label,120000);
       record(label,{state:await status()});
     };
@@ -142,8 +153,6 @@ export async function checkWorkbookReviews(ctx) {
       const before=await value(ref,owner);
       await edit(set(ref,n,owner));await expect(ref,n,owner);await move(-1);await expect(ref,before.value,owner);
     };
-    const copyReview=(out,t=first)=>review({stage:'copy',viewId:'window-one',targets:[{...t,purpose:'compatible-copy'}]},out);
-    const out=join(project,'copy-'+tag+'.xlsx');
     const insertRow=(beforeRow,sheetId=sheet)=>edit({kind:'sheet.insertRows',sheetId,beforeRow,count:1});
     const transfer=(range,destinationCell,move=false)=>edit({kind:move?'sheet.moveRange':'sheet.copyRange',
       sourceSheetId:sheet,destinationSheetId:sheet,range,destinationCell,...(!move&&{paste:'all'})});
@@ -185,9 +194,13 @@ export async function checkWorkbookReviews(ctx) {
       await enter();await again('D21','Later');
     }else if(key==='signed'){
       await gridValue('Intake Ledger','B5','14');
-      const r=await copyReview(out);assert.equal(r.copy,undefined);
-      assert.ok(r.results[0].issues.some(i=>i.code==='signature-coverage'));
-      await enter();await edit(set('B5',19),false);
+      const r=await review();
+      // Reviewing untouched bytes is safe. The covered worksheet remains immutable.
+      for(const row of r.results)assert.equal(row.local,'allowed');
+      const model=await read('cell','B5');
+      assert.equal(model.readOnly,true);assert.equal(model.reason,'digital-signatures');
+      await enter();const denied=await edit(set('B5',19),false);
+      assert.equal(denied.code,'XLSX_SIGNED');
       await expect('B5',14);assert.equal(sha(path),original);
     }else if(key==='validation'){
       await round('Sheet1','C3',null,'red');
@@ -223,7 +236,11 @@ export async function checkWorkbookReviews(ctx) {
         assert.notEqual(last.personId,root.personId);assert.ok(!JSON.stringify(rows).includes('review.example'));
       };
       await check();await move(-1);assert.equal((await comments()).length,before.length);await move(1);
-      assert.equal((await copyReview(out)).copy,undefined);await reopen();await check();await enter();await again('B4',125);
+      const commentsReport=await review();
+      for(const [i,effect] of ['loss','preserve'].entries())assert.ok(commentsReport.results[i].issues.some(issue=>
+        issue.code==='threaded-comment'&&issue.object===sheet+'!B8'&&issue.effect===effect));
+      assert.ok(!JSON.stringify(commentsReport).includes('review.example'));
+      await reopen();await check();await enter();await again('B4',125);
     }else if(key==='merge'){
       await round('Treatment','F5',null,7);
       const range='B5:C6',merge={kind:'sheet.mergeCells',sheetId:sheet,range};
@@ -266,6 +283,7 @@ export async function checkWorkbookReviews(ctx) {
       record('table',{model:await table(),binding:await audit('F1')});await reopen();await expect('C8',93);await expect('F1',93);await expect('J1',93);
     }else if(tag==='XQ-01'){
       await expect('A1',417);
+      const out=join(project,'copy-'+tag+'.xlsx');
       const prior=id;await reopenSavedOffice(name,selector,90000);id=await activeDocument();
       assert.notEqual(id,prior);assert.equal(sha(path),original);record('readonly-close',{prior,id});
       await enter();await hit('File','.document-ribbon:not([hidden]) .office-file-menu');
@@ -370,7 +388,7 @@ export async function checkWorkbookReviews(ctx) {
       const table=(await read('tables')).items[0];
       await edit({kind:'sheet.manageStructuredTable',action:'column-formula',sheetId:sheet,column:2,formula:'=[@Score]*2',tableId:table.id});
       await expect('F2',14);await expect('F3',22);await audit('F3');await reopen();await expect('B4',30);await expect('F3',22);
-    }else if(key==='saved'||key==='projected'){
+    }else if(key==='saved'||key==='direct'){
       await gridValue('Calibration','B4','14');await enter();await edit(set('B4',8),false);
       const check=async()=>{
         const model=await read('sheet',undefined,sheet);
@@ -385,10 +403,9 @@ export async function checkWorkbookReviews(ctx) {
       await enter();await again('B4',13,ledger);
     }else if(key==='adjacent'||key==='multi'){
       const preflight=async locked=>{
-        const r=await copyReview(out);
-        assert.equal(r.copy,undefined);
+        const r=await review();
         const issues=r.results[0].issues;
-        assert.ok(issues.some(i=>i.code==='unsafe-projection'&&i.object===ledger));
+        assert.ok(issues.some(i=>i.code==='source-branch:0'&&i.object===ledger&&i.effect==='preserve'));
         assert.equal(issues.some(i=>i.code==='sheet-protected'&&i.object===sheet),locked);
         assert.ok(issues.some(i=>i.code==='branch-different'&&i.object===ledger+'!B4'));
         assert.ok(issues.some(i=>i.code==='branch-alternative-only'&&i.object===ledger+'!H9'));
@@ -519,6 +536,7 @@ export async function checkWorkbookReviews(ctx) {
       const range=await tool('document_read',{id,xlsx:{scope:'range',sheetId:sheet,range:'A8192:B8192'}});
       record('pages',{range});
     }else if(['strict','transitional','double','conflict','replica'].includes(key)){
+      const locked='xl/worksheets/locked.xml',protectedPart=unzipSync(readFileSync(path))[locked];
       const grid=async()=>{
         const model=await read('sheet',undefined,sheet);
         const rows=await Promise.all(cells.map(ref=>value(ref)));
@@ -527,7 +545,7 @@ export async function checkWorkbookReviews(ctx) {
         assert.ok(rows.every(c=>c.sourceBranch===0&&c.protectedCell));assert.equal(model.sheet.branches.candidates.length,2);
       };
       await gridValue('Calibration','B4','14');await grid();
-      const report=await review({stage:'save',targets});
+      const report=await review();
       for(const [i,code] of ['recipient-may-read-empty','recipient-reads-choice'].entries())
         assert.deepEqual(report.results[i].issues.filter(v=>v.code===code).map(v=>v.object),cells.map(c=>sheet+'!'+c));
       const scope=await review({stage:'save',targets,object:sheet+'!A3:B4'});
@@ -540,16 +558,18 @@ export async function checkWorkbookReviews(ctx) {
         assert.equal(model.branches.competing,true);
         assert.ok(model.branches.differences.some(d=>d.cell==='H9'));
         await edit(set('B4',9,ledger),false);
-        assert.equal((await copyReview(out)).copy,undefined);
+        const conflict=await review();
+        for(const row of conflict.results)assert.ok(row.issues.some(i=>i.code==='branch-alternative-only'&&i.object===ledger+'!H9'));
+        assert.equal(sha(path),original);
       }else{
         await round('Survey Ledger','B4',5,9,ledger);
         await expect('B6',27,ledger);await grid();
         await again('B5',22,ledger);
         if(tag==='XB-06'){
-          const plan=await copyReview(out);
-          assert.deepEqual(plan.copy.changes,['sheet-data:'+sheet]);
-          await saveCopy(out,[],plan.copy.planId,false);
-          const fresh=await copyReview(out);await saveCopy(out,fresh.copy.changes,fresh.copy.planId);
+          assert.deepEqual(unzipSync(readFileSync(path))[locked],protectedPart);
+          const final=await review();
+          assert.deepEqual(final.results.map(r=>r.issues),report.results.map(r=>r.issues));
+          await rejectExport();
           await grid();
         }
       }
@@ -613,34 +633,51 @@ export async function checkWorkbookReviews(ctx) {
       await round('Data','A1',417,4172);await expect('B1',4173);await expect('C1',8346);await again('A1',418);
     }else if(key==='spelling'){
       await round('Data','A1',1,2);
-      const before=await value('C1');const report=await copyReview(out);
-      assert.ok(report.copy.changes.some(c=>c.startsWith('formula-text:')));
-      await saveCopy(out,[report.copy.changes[0]],report.copy.planId,false);
+      const before=await value('C1'),formulaText=(await value('B1')).formula.text;
+      assert.equal(formulaText,'_xlfn.ERF.PRECISE(A1)');
+      assert.equal(before.value,'='+formulaText);
+      assert.equal(before.formula.text,'_xlfn.FORMULATEXT(B1)');
+      const report=await review();
+      for(const [ref,code] of [['B1','unrecognized-name'],['C1','formula-spelling']])assert.ok(
+        report.results[0].issues.some(i=>i.object===sheet+'!'+ref&&i.code===code));
       if(tag==='CM-08'){
-        const firstTarget=await copyReview(out);assert.equal((await copyReview(out,second)).copy,undefined);
-        await saveCopy(out,firstTarget.copy.changes,firstTarget.copy.planId,false);
-        for(const change of [{kind:'workbook.setCalculation',mode:'manual'},picture('F1')]){
-          const previous=await copyReview(out);await edit(change);
-          await saveCopy(out,previous.copy.changes,previous.copy.planId,false);
+        await rejectExport();
+        for(const change of [{kind:'workbook.setCalculation',mode:'manual'},picture('F1'),set('A1',3)]){
+          await edit(change);
+          const updated=await review();
+          assert.ok(updated.origin.revision>report.origin.revision);
+          await rejectExport();
           if(change.kind==='sheet.insertCellImage'){
-            const added=await copyReview(out);assert.ok(added.copy.changes.some(c=>c.startsWith('cell-image:')));
-            await saveCopy(out,previous.copy.changes,added.copy.planId,false);
+            assert.ok(updated.results[0].issues.some(i=>i.code==='local-cell-image'&&i.object===sheet+'!F1'));
+            assert.equal((await value('F1',sheet,true)).present,false);
+          }else if(change.kind==='workbook.setCalculation'){
+            assert.equal(updated.results[0].decisions.find(d=>d.rule==='calculation-mode').behavior,'manual');
+          }else{
+            await expect('A1',3);assert.equal((await value('A1',sheet,true)).value,2);
           }
           await move(-1);
+          const restored=await review();
+          assert.deepEqual(restored.results.map(r=>r.issues),report.results.map(r=>r.issues));
         }
       }
-      const old=await copyReview(out);await edit(set('A1',3));
-      await saveCopy(out,old.copy.changes,old.copy.planId,false);await move(-1);
-      const fresh=await copyReview(out);await saveCopy(out,fresh.copy.changes,fresh.copy.planId);
       assert.deepEqual(await value('C1'),before);
     }else if(['restricted','errors','tiny'].includes(key)){
-      const reject=async()=>{
-        const result=await copyReview(out);
-        if(result.copy)await saveCopy(out,result.copy.changes,result.copy.planId,false);
-        else assert.equal(result.results[0].local,'blocked');
-        record('branch-values',{b:await value('B1'),c:await value('C1')});
-      };
-      await enter();await reject();await round('Data','A1',0,1);await reject();await again('A1',0);
+      const initial=await value('B1'),dependent=await value('C1');
+      assert.equal(initial.value,-1);assert.equal(dependent.value,key==='tiny'?false:-1);
+      await review();
+      await round('Data','A1',0,1);
+      const result=await review();
+      assert.equal(result.results[0].local,'allowed');
+      for(const saved of [false,true]){
+        const b=await value('B1',sheet,saved),c=await value('C1',sheet,saved);
+        assert.equal(b.formula.text,initial.formula.text);
+        assert.equal(c.formula.text,dependent.formula.text);
+        if(key==='errors'){assert.equal(b.value,'#NUM!');assert.equal(c.value,77)}
+        if(key==='tiny'){assert.ok(b.value>0&&b.value<1e-19);assert.equal(c.value,true)}
+        if(key==='restricted'){assert.equal(b.value,3*0.1);assert.equal(c.value,b.value)}
+        record('branch-values',{saved,b,c});
+      }
+      await again('A1',0);
     }else if(key.startsWith('manual')){
       await enter();await manual('A1',4172);await expect('B1',418);
       await move(-1);await move(1);await move(-1);await edit(set('A1',4172));await expect('B1',418);

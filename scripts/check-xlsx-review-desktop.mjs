@@ -1,3 +1,4 @@
+import { inspectRegularSave } from './xlsx-review-panel.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -151,7 +152,7 @@ export async function checkXlsxNoteLayout({activeDocument,call,evaluate,hit,host
   console.log('XLSX-092 XLSX-093: classic and threaded hover, source and fill hit regions, native note layout, history and saved reopen verified.');
 }
 
-export async function checkXlsxReview({ openOffice, reopenSavedOffice, readable, saveDocument, evaluate, ui, until, shot, hit, click,
+export async function checkXlsxReview({ activeDocument,host,openOffice, reopenSavedOffice, readable, saveDocument, evaluate, ui, until, shot, hit, click,
   resize, toggleMax, pressEnter, project, savedChecklistSamples, passed }) {
   const grid = '.worksheet-grid';
   const panel = '.sheet-review';
@@ -217,23 +218,15 @@ export async function checkXlsxReview({ openOffice, reopenSavedOffice, readable,
 
   await hit('switch the workbook to native edit mode', 'button.document-mode[aria-label="编辑"]');
   await until(() => evaluate('Boolean(' + ui('.worksheet-formula-editing') + ')'), 'editable workbook surface');
-  const copyTitle='另存为兼容副本';
-  const copyDialog='dialog[open][aria-label="'+copyTitle+'"]';
-  await hit('open File for the current review workbook','.document-ribbon .office-file-menu');
-  await hit('check losing threaded comments','.sheet-file-panel button[aria-label="'+copyTitle+'"]');
-  const checkLoss=async()=>{
-    await until(()=>evaluate(ui(copyDialog)+'?.textContent.includes("1 组批注对话，共 3 条消息，涉及 3 位作者")'),'review-loss summary');
-    const text=await evaluate(ui(copyDialog)+'.textContent');
-    assert.match(text,/Inventory!B8/);
-    assert.doesNotMatch(text,/opening order|Mira Lee|userId|providerId/);
-    assert.equal(await evaluate(ui(copyDialog+' button[aria-label="保存副本"]')+'.disabled'),true);
-    assert.equal(await evaluate(ui(copyDialog+' input[type=checkbox]')+'.getClientRects().length'),0);
-  };
-  await checkLoss();
-  await hit('check again without changing approval',copyDialog+' button[aria-label="重新检查"]');
-  await checkLoss();
-  await shot('xlsx-56-prevent-thread-loss');
-  await hit('keep the original workbook',copyDialog+' button[aria-label="取消"]');
+  const messages=(await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'xlsx-agent-ast',
+    selector:{scope:'objects',sheetId:'workbook:sheet:1'}})).content.xlsx.items.filter(item=>item.kind==='threadedComment');
+  assert.equal(messages.length,3);
+  assert.equal(new Set(messages.map(message=>message.personId)).size,3);
+  const reports=await inspectRegularSave({activeDocument,host,evaluate,hit,until,shot},fixturePath,'xlsx-56-thread-review');
+  for(const [i,action] of ['可能丢失','保留原样'].entries()){
+    assert.ok(reports[i].includes(action+' · workbook:sheet:1!B8 · threaded-comment'));
+    assert.doesNotMatch(reports[i],/opening order|Mira Lee|userId|providerId/);
+  }
   await hit('open the same legacy note in edit mode', marker('B4'));
   await hit('edit the classic note', within('编辑备注'));
   assert.equal(await evaluate(ui(body + ' textarea') + '.value'), 'Original supplier note');

@@ -20,17 +20,16 @@ type Fit = {
 
 // Measure on the current AST. Only include explicit normal AutoFit text.
 // Inherited and unfamiliar content must not be converted to guessed styles.
-export function planFixedText(draft: Draft, snapshot: string, measure: MeasureBoxes, omitHidden: boolean, signal?: AbortSignal,
-  selected?: {slideId:string;shapeId:string}) {
+export function planFixedText(draft: Draft, snapshot: string, measure: MeasureBoxes, omitHidden: boolean, signal?: AbortSignal) {
   const source = {ast:draft.ast,entries:draft.sourceEntries,snapshot};
   const commands: Fields[] = [], changes:Fit[] = [], blockers:string[] = [];
   const pages: Fields[] = draft.ast.presentation.slides;
   for (const [index,slide] of pages.entries()) {
     signal?.throwIfAborted();
-    if (omitHidden && slide.hidden || selected && slide.id!==selected.slideId) continue;
+    if (omitHidden && slide.hidden) continue;
     const candidates: Fields[] = [];
     function visit(node:Fields) {
-      if ((!selected || selected.shapeId===node.id) && node.textBody?.properties?.overflow==='text-autofit' && node.text) candidates.push(node);
+      if (node.textBody?.properties?.overflow==='text-autofit' && node.text) candidates.push(node);
       for (const child of node.children ?? []) visit(child);
     }
     slide.elements.forEach(visit);
@@ -52,7 +51,6 @@ export function planFixedText(draft: Draft, snapshot: string, measure: MeasureBo
       const edits:Fields[]=[];
       let position=0, invalid=false;
       for (const paragraph of shape.textBody.paragraphs) {
-        if (selected && shape.placeholderSources?.autofit && shape.placeholderSources.autofit!=='direct') invalid=true;
         if (paragraph.bullet || !paragraph.runs.length) invalid=true;
         for (const run of paragraph.runs) {
           const size=Math.floor(run.fontSize*box.scale*100+1e-7)/100;

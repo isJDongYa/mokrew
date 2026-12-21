@@ -27,8 +27,7 @@ import { normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
 import { summarizeXlsxChange, xlsxCommands, xlsxProtocol } from './ast/contract.js';
 import { lookupCell, advanceHandles } from './editor/handles.js';
 import { scalarFailure, validateScalarInput } from './editor/workbook.js';
-import { projectWorksheetBranches } from './ast/worksheetBranches.js';
-import { verifyFormulaProjection,checkDisplayImageDependencies,checkPortableBranches,compatibilityPage,planCompatibility,sameCopyResult } from './ast/compatibility.js';
+import { compatibilityPage, compatibilitySummary } from './ast/compatibility.js';
 import { analyzeFormulaCompatibility,formulaProfile } from './spreadsheet/formulaCompatibility.js';
 import { historyBudget, historyCharge } from './ast/historyBudget.js';
 import { createCalculationRecord, changeLog } from './ast/sessionRecords.js';
@@ -520,17 +519,12 @@ function openSession(filePath,originalBytes,options) {
     checkWorkbookSave(documentAst,unchanged?new Set():changedPaths(),rewrite);
   }
 
-  // An explicit compatibility export is an isolated AST transaction. It cannot
-  // mark the editable workbook saved or replace an existing save receipt.
-  function compileSnapshot({mode='incremental',strict=true,target,relocation,inspectCompatibility=false,saveSignal,
-      acceptFormulaTextChange=false,acceptCellImageConversion=false,acceptSheetDataProjection=false}={},detached=false,ordinary=false,approvedPlan) {
+  function compileSnapshot({mode='incremental',strict=true,relocation,inspectCompatibility=false,saveSignal}={},detached=false,ordinary=false) {
       const signal=saveSignal && options.signal ? AbortSignal.any([options.signal,saveSignal]) : saveSignal ?? options.signal;
       signal?.throwIfAborted();
-      const copy=target==='compatible-copy';
-      if(target!==undefined && !copy)throw new TypeError('Unknown XLSX compilation target');
       checkRevision();
       if (!['incremental','full'].includes(mode)) throw new TypeError('Invalid XLSX compilation mode');
-      preflightSave(mode==='full'||copy||!!relocation?.length);
+      preflightSave(mode==='full'||!!relocation?.length);
       const planned=changedPaths();
       let ast = serializableAst();
       let inputs=sourceEntries;
@@ -542,86 +536,12 @@ function openSession(filePath,originalBytes,options) {
         for (const path of calculated.result.changedParts) planned.add(path);
       }
       if (relocation?.length) {
-        if (!detached || copy) throw new Error('另存链接需要独立的工作簿快照');
+        if (!detached) throw new Error('另存链接需要独立的工作簿快照');
         ast=Object.freeze({...ast,relocation});
         for (const link of relocation) planned.add(link.part);
       }
       if(calculated||relocation?.length)checkWorkbookSave(ast,planned);
-      const compatibility=approvedPlan??((copy||inspectCompatibility) ? planCompatibility(ast,options.formulaEnvironment?.locale,options.signal):undefined);
-      let comparison;
-      if(copy){
-        const {commands,images,report}=compatibility;
-        if (ast.source.signatureParts.length)throw Object.assign(new Error('Signed XLSX'),{code:'XLSX_SIGNED'});
-        if (report.pivotLoss)
-          throw Object.assign(new Error('目标软件保存时可能丢失时间线和关联的透视数据。请正常保存并保留原工作簿。'),
-            {code:'XLSX_UNSAFE_COMPATIBLE_COPY',report});
-        if (report.threadLoss)
-          throw Object.assign(new Error('目标软件保存时可能丢失批注对话、回复和人员信息。请保留原工作簿。'),
-            {code:'XLSX_UNSAFE_COMPATIBLE_COPY',report});
-        if (report.worksheetData && (report.worksheetData.unsafe || acceptSheetDataProjection!==true))
-          throw Object.assign(new Error(report.worksheetData.unsafe
-            ?'工作表有多个数据分支，生成副本会丢失内容。请保留原工作簿。'
-            :'目标软件可能忽略工作表数据。请确认仅在兼容副本中展开有效数据分支。'),
-            {code:'XLSX_UNSAFE_COMPATIBLE_COPY',report});
-        if (images.length && acceptCellImageConversion!==true)
-          throw Object.assign(new Error('目标软件可能丢失富值图片。仅在确认后将副本中的单元格图片转换为 DISPIMG。'),
-            {code:'XLSX_UNSAFE_COMPATIBLE_COPY',report});
-        if (report.blocked || report.incomplete || commands.length && report.readsFormula && !acceptFormulaTextChange)
-          throw Object.assign(new Error('兼容副本可能丢失公式或改变公式文本。请检查兼容性报告。'),
-            {code:'XLSX_UNSAFE_COMPATIBLE_COPY',report});
-        if(commands.length){
-          checkPortableBranches(ast,compatibility.branches,options);
-          const plan=applyXlsxTransaction({...snapshot(),ast},{kind:'document.batch',commands},{
-            filePath,options:{...options,cellLocator},validationGeneration,calculateFeed,
-            allocateObjectIdentity:xlsxObjectIdentityAllocation().allocate,planValidation:true});
-          if(plan.validationIssues.length) throw Object.assign(new Error('兼容转换需要重新验证输入'),{code:'XLSX_VALIDATION'});
-          // An independent evaluation of both ASTs is required even if the original
-          // cached value happens to agree with the proposed replacement.
-          comparison=verifyFormulaProjection(ast,plan.working.ast,compatibility,acceptFormulaTextChange,options);
-          const base=recalculateXlsxAst(ast,{},options).ast;
-          const variant=recalculateXlsxAst(plan.working.ast,{},options).ast;
-          for(const command of commands){
-            const key={sheetId:command.sheet,cell:command.cell};
-            const a=lookupCell(base,key),b=lookupCell(variant,key);
-            if(!a?.formula||!b?.formula||!sameCopyResult(a.content,b.content))
-              throw Object.assign(new Error('兼容转换后的公式与原式结果不同'),{code:'XLSX_UNSAFE_COMPATIBLE_COPY',...key});
-          }
-          ast=plan.working.ast;
-          inputs=plan.working.sourceEntries;
-          for(const path of plan.result.changedParts)planned.add(path);
-        }
-        if (images.length) {
-          // Read media only through bindings on this revision. Never publish the
-          // converted catalog, selection or clean cursor into the editable book.
-          const source=images.map(key=>{
-            const native=lookupCell(ast,key)?.metadata?.richValue?.localImage;
-            const data=native && inputs.get(native.partPath);
-            if (!data) throw Object.assign(new Error('缺少单元格图片资源'),{code:'XLSX_UNSAFE_COMPATIBLE_COPY',...key});
-            return {native,data};
-          });
-          const imageCommands=images.map((key,i)=>({kind:'sheet.insertCellImage',...key,storage:'displayImage',
-            mimeType:source[i].native.contentType,alt:source[i].native.alt??'',
-            dataBase64:Buffer.from(source[i].data).toString('base64')}));
-          const plan=applyXlsxTransaction({...snapshot(),ast,sourceEntries:inputs},{kind:'document.batch',commands:imageCommands},{
-            filePath,options:{...options,cellLocator},validationGeneration,calculateFeed,
-            allocateObjectIdentity:xlsxObjectIdentityAllocation().allocate,planValidation:true});
-          if (plan.validationIssues.length) throw Object.assign(new Error('图片转换需要重新验证输入'),{code:'XLSX_VALIDATION'});
-          for (const [i,key] of images.entries()) {
-            const pic=lookupCell(plan.working.ast,key)?.displayImage?.picture;
-            const data=pic && plan.working.sourceEntries.get(pic.partPath);
-            if (!data || pic.contentType!==source[i].native.contentType || pic.alt!==(source[i].native.alt??'') ||
-                !Buffer.from(data).equals(source[i].data))
-              throw Object.assign(new Error('兼容副本的图片内容或绑定已改变'),{code:'XLSX_UNSAFE_COMPATIBLE_COPY',...key});
-          }
-          checkDisplayImageDependencies(ast,plan.working.ast,images,options);
-          ast=plan.working.ast;
-          inputs=plan.working.sourceEntries;
-          for (const path of plan.result.changedParts) planned.add(path);
-        }
-        const paths=compatibility.worksheetBranches.map(item=>item.partPath);
-        ast=projectWorksheetBranches(ast,paths);
-        for(const path of paths)planned.add(path);
-      }
+      const compatibility=inspectCompatibility ? compatibilitySummary(ast,signal) : undefined;
       let report;
       const inspect = output => {
         report = xlsxCompileReport(originalEntries,output,planned,mode);
@@ -635,12 +555,8 @@ function openSession(filePath,originalBytes,options) {
           .filter(path=>parts.get(path)!==savedParts.get(path)).sort() : report.changed;
         report=Object.freeze({...report,baseline:'opened',savedGeneration,
           changedSinceSaved:Object.freeze(sinceSaved)});
-        if(compatibility)report=Object.freeze({...report,compatibility:{...compatibility.report,...(comparison&&{comparison}),
-          ...(copy && compatibility.worksheetBranches.length && {projectedSheetData:compatibility.worksheetBranches.map(
-            ({sheetId,partPath,cellCount,selected,requires})=>({sheetId,partPath,cellCount,selected,requires}))}),
-          ...(copy && compatibility.images.length && {convertedCellImages:compatibility.images}),
-          rewritten:copy?compatibility.commands.map(c=>({sheetId:c.sheet,cell:c.cell})):[]}});
-        return copy || detached ? {bytes,report,copy:true} : {bytes,report,revision:bindOutput(bytes,parts,ordinary,calculated)};
+        if(compatibility)report=Object.freeze({...report,compatibility});
+        return detached ? {bytes,report} : {bytes,report,revision:bindOutput(bytes,parts,ordinary,calculated)};
       };
       if (originalBytes && mode === 'incremental' && ast === originalAst && sourceEntries === originalEntries) {
         inspect(originalEntries);
@@ -655,31 +571,6 @@ function openSession(filePath,originalBytes,options) {
       signal?.throwIfAborted();
       return finish(bytes);
     }
-
-  // A copy must never publish a normal save receipt or advance the clean cursor.
-  function compatibleCopy(request) {
-    if (encryptedSource || documentAst.source.signatureParts.length)
-      throw new Error('加密或签名的文件不能直接生成兼容副本');
-    if (!/\.xlsx$/iu.test(filePath)) throw new Error('请先另存为 XLSX 文件');
-    if (request.inspect===true) {
-      const {report,images,commands,worksheetBranches}=planCompatibility(documentAst,options.formulaEnvironment?.locale,options.signal);
-      const places=(report.threadLoss?.examples??[]).concat(report.pivotLoss?.examples??[],worksheetBranches,images).concat(commands.map(item=>({sheetId:item.sheet,cell:item.cell})));
-      return {expected:{id:sessionId,generation:validationGeneration,environmentRevision},
-        total:report.total,blocked:report.blocked,incomplete:report.incomplete,images:images.length,formulas:commands.length,
-        ...(report.pivotLoss && {pivotLoss:report.pivotLoss}),
-        ...(report.threadLoss && {threadLoss:report.threadLoss}),
-        ...(report.worksheetData && {worksheetData:report.worksheetData,
-          worksheetOrigins:report.worksheetOrigins.map(grid=>({...grid,name:documentAst.worksheets.get(grid.sheetId)?.name}))}),
-        examples:places.slice(0,12).map(key=>documentAst.worksheets.get(key.sheetId)?.name+(key.cell?'!'+key.cell:''))};
-    }
-    if (request.export!==true || !request.expected || request.expected.environmentRevision===undefined)
-      throw new Error('请先预览兼容副本');
-    const {bytes,report}=compileSnapshot({target:'compatible-copy',acceptCellImageConversion:request.acceptCellImageConversion===true,
-        acceptSheetDataProjection:request.acceptSheetDataProjection===true,
-        acceptFormulaTextChange:request.acceptFormulaTextChange===true},true);
-    return {filename:filePath.split(/[\\/]/u).pop().replace(/\.xlsx$/iu,'（兼容副本）.xlsx'),
-      base64:Buffer.from(bytes).toString('base64'),compatibility:report.compatibility};
-  }
 
   function compressedCopy(request) {
     if (encryptedSource || documentAst.source.signatureParts.length)
@@ -774,7 +665,7 @@ function openSession(filePath,originalBytes,options) {
       signal?.throwIfAborted();
       const ast=documentAst,generation=validationGeneration,epoch=evaluationEpoch,context=readContext();
       const env=environmentRevision,provider=providerRevision;
-      const key=request.stage==='copy'||request.stage==='calculate'&&request.viewId
+      const key=request.stage==='calculate'&&request.viewId
         ? JSON.stringify([request.stage,request.viewId??'']) : undefined;
       const ticket=Symbol();
       if(key){
@@ -791,17 +682,8 @@ function openSession(filePath,originalBytes,options) {
       signal?.throwIfAborted();
       checkRevision({id:sessionId,generation,environmentRevision:env});
       const result=reviewWorkbook(ast,request,{generation,epoch,environmentRevision:env,providerRevision:provider,
-        encrypted:encryptedSource,device:!!options.layoutMetrics,locale:options.formulaEnvironment?.locale,
-        changed:ast===originalAst?new Set():changedPaths(),valid,
-        compile(plan,compileSignal){
-          compileSignal?.throwIfAborted();
-          if(!valid())throw Object.assign(new Error('工作簿或试算环境已变更。'),{code:'DOCUMENT_STALE_REVIEW'});
-          const out=compileSnapshot({target:'compatible-copy',acceptCellImageConversion:!!plan.images.length,
-            acceptFormulaTextChange:plan.report.readsFormula,acceptSheetDataProjection:!!plan.worksheetBranches.length},
-            true,false,plan);
-          compileSignal?.throwIfAborted();
-          return out.bytes;
-        }});
+        device:!!options.layoutMetrics,locale:options.formulaEnvironment?.locale,
+        changed:ast===originalAst?new Set():changedPaths()});
       signal?.throwIfAborted();
       if(!valid())throw Object.assign(new Error('工作簿或计算环境已变更。'),{code:'DOCUMENT_STALE_REVIEW'});
       return result;
@@ -923,7 +805,10 @@ function openSession(filePath,originalBytes,options) {
       record('redo','local',summarizeXlsxChange(history[cursor-1].result));
       return true;
     },
-    compile(request) {
+    compile(request={}) {
+      if (!request || typeof request!=='object' || Array.isArray(request) ||
+          Object.keys(request).some(key=>!['mode','strict','inspectCompatibility'].includes(key)))
+        throw new TypeError('Invalid XLSX compilation options');
       if (encryptedSource) throw new Error('Use serializeEncrypted for encrypted workbooks');
       return compileSnapshot(request);
     },
@@ -1050,7 +935,6 @@ function openSession(filePath,originalBytes,options) {
         checkRevision({id:sessionId,generation:revision});
         return {...trial,generation:revision};
       }
-      if (request.view === 'sheet-compatible-copy') return compatibleCopy(request);
       if (request.view === 'sheet-compressed-copy') return compressedCopy(request);
       if (request.view === 'blank-rows') {
         return {spans:blankRowPlan(documentAst.worksheets.get(request.sheet),request.range),
@@ -1104,7 +988,7 @@ function openSession(filePath,originalBytes,options) {
           return {kind:'xlsx.ast-selection',xlsx:sheetDependencies(documentAst,selector,request.signal??options.signal)};
         }
         if(selector?.scope==='compatibility')
-          return {kind:'xlsx.ast-selection',xlsx:compatibilityPage(documentAst,selector,options.formulaEnvironment?.locale,request.signal??options.signal)};
+          return {kind:'xlsx.ast-selection',xlsx:compatibilityPage(documentAst,selector,request.signal??options.signal)};
         if(selector?.scope==='changeLog')
           return {kind:'xlsx.ast-selection',xlsx:publications.read(selector,validationGeneration)};
         if(selector?.scope==='calculation'){
@@ -1296,9 +1180,6 @@ function openSession(filePath,originalBytes,options) {
       if(request.view==='grid' && projected.rows) {
         const sheet=live.worksheets.get(request.sheet);
         if(sheet) {
-          const shadowed=projected.window?.functions===formulaProfile
-            ? new Set(live.workbook.definedNames.filter(name=>!name.scope?.sheetId||name.scope.sheetId===request.sheet)
-              .map(name=>name.name.toUpperCase())) : undefined;
           return {...projected,rows:projected.rows.map(row=>({...row,cells:row.cells.map(c=>{
             if(!c.formula) return c;
             const source=summaryCell(sheet.cells,c);
@@ -1307,8 +1188,7 @@ function openSession(filePath,originalBytes,options) {
             // The legacy workbench still requests the built-in warnings. An
             // explicit standard or unknown target must not inherit them.
             const warn=!projected.window || projected.window.functions===formulaProfile;
-            const issues=warn && source.formula?.text && analyzeFormulaCompatibility(source.formula.text,projected.window?.target.language,
-              shadowed).issues;
+            const issues=warn && source.formula?.text && analyzeFormulaCompatibility(source.formula.text).issues;
             return {...c,...(manual&&!c.calculationIssue&&calculationStatus(live,sheet,source,options.formulaEnvironment)),
               ...(issues?.length&&{compatibility:issues})};
           })}))};

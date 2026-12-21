@@ -11,9 +11,9 @@
 
 DOCX、XLSX、PPTX 可用 `document_read({"id":"活动ID","review":{"stage":"save"}})` 查询当前 AST 的普通保存条件。只核磁盘稿时将 id 换成 path。检查请求不能同时带 word、xlsx、pptx、pdf、page 或 view。对照两份报告时先核 content.origin 的 source、binding、revision 和 version。换稿或换绑定后重新定位对象。
 
-- 先看 content.targets 中由当前格式引擎给出的可选接收条件。将需要核对的条目原样放进 review.targets，可一次核对至多八个不同接收者。普通保存检查使用 purpose 为 `display` 的条件。未知版本、模拟结果、缺失字体和没有已知接收端的情况都不能推断为兼容。
-- 单独检查可指定 stage 为 `inspect`、`display`、`calculate`、`print` 或 `copy`。前四种至多一个目标，副本检查恰好一个。打印目的用 `print`，副本目的用 `compatible-copy`，其他目的用 `display`。可按格式提供的 AST 对象引用传 review.object。viewId 只标识当前观察视图，不授予读取权限。
-- 逐项核对 results 中的 local、recipient、checked、unchecked、issues 及 decisions。说明已查范围、未查范围和实际风险。即使本地写入安全，接收者再次保存仍可能有损失。工具不能替用户批准有损变换。检查自身不会生成副本或更新域、计算缓存与作者设置。
+- 普通保存检查会按同一修订自动核对引擎已登记的接收环境。正常打开、编辑和保存无需指定软件或版本。诊断某个差异时可用 review.targets 缩小检查范围，保存检查最多八项。未知版本、模拟结果、缺少字体或没有已知接收环境时，不能推断兼容。
+- 专项检查可用 `inspect`、`display`、`calculate`、`print`，至多指定一个环境。打印用 `print`，其余用 `display`。可用 review.object 传入 AST 对象引用。viewId 只标识观察视图，不授予读取权限。
+- 逐项核对 results 中的 local、recipient、checked、unchecked、issues 及 decisions。说明已查范围、未查范围和实际风险。即使本地写入安全，接收者再次保存仍可能有损失。检查只读，不会改动文件、域、计算缓存或作者设置。
 
 ## 执行和核验
 

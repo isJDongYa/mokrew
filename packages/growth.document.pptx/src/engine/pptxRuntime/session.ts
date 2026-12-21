@@ -5,7 +5,6 @@ import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { nextDocumentGuid } from '@mokrew/document/opc/opc/documentIdentifier';
 import { readOfficeFileAttachment } from '@mokrew/document/opc/ooxml/embeddedFile';
 import { decryptOfficeOpenXmlPackage, encryptOfficeOpenXmlPackage } from '@mokrew/document/opc/ooxml/encryption';
-import { prepareTargetFit } from './editor/targetFit.js';
 import { reviewPresentation } from './compatibility.js';
 import { pptxPreflightKey } from './editor/preflightIdentity.js';
 import { normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
@@ -22,7 +21,7 @@ import { agentPageReview } from './ast/agentPageReview.js';
 import { projectPptxDeliveryFormat } from './ast/deliveryFormat.js';
 import { deliveryReport } from './render/delivery.js';
 import { createPptxExportQueue } from './render/exportQueue.js';
-import { localSlideRules, slideRenderOptions, slideTargets } from './render/fitPolicy.js';
+import { localSlideRules, slideRenderOptions } from './render/fitPolicy.js';
 import { createPptxPageCache } from './render/pageCache.js';
 import { resetPptxFontIndex } from './render/localFonts.js';
 import { createFrameProjection } from './render/authorFrames.js';
@@ -133,10 +132,6 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
   let encryptedSource = options.encryptedSource === true;
   const pageCache = createPptxPageCache(options.pageCacheBytes);
   const rules = localSlideRules(options.rules);
-  const targetMeasurement = target => {
-    const renderOptions = slideRenderOptions(target, rules);
-    return (source, shape, signal) => candidateTextFit(source, shape, signal, renderOptions);
-  };
   const exports = createPptxExportQueue(pageCache, rules);
   const sessionId = 'pptx:' + randomBytes(16).toString('hex');
   const sourceDigest = sha256Hex(input);
@@ -245,11 +240,9 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
     };
     // A later edit may refer to a newly allocated row or column by its stable key.
     // Recovery must reproduce those native IDs before replaying the next edit.
-    const fitted=command.fitTarget===undefined ? undefined : prepareTargetFit(working,command,targetMeasurement,signal);
-    const resolved=fitted?.combined ?? command;
     const tracks = tableTrackJournal(replayTrackIds);
     const modifications = drawingRevisionJournal(replayModificationIds);
-    const candidate = prepared?.plan ?? applyPptxTransaction(working, resolved, {
+    const candidate = prepared?.plan ?? applyPptxTransaction(working, command, {
       ...options, signal, derived, dryRun, resolveClipboard, recovering, allocateTableTrack: tracks.allocate,
       allocateModification: modifications.allocate,
     }, baseRevision);
@@ -287,8 +280,8 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       ...(captured.size ? { snapshots: [...captured] } : {}),
       ...(trackIds.length ? { trackIds } : {}),
       ...(modificationIds.length ? { modificationIds } : {}),
-      command: structuredClone(resolved),
-    }) : fitted && !derived ? freezePptxSnapshot(structuredClone(resolved)) : undefined;
+      command: structuredClone(command),
+    }) : undefined;
     lastPreflight.delete(documentAst);
     documentAst = candidate.ast;
     branchIdentityAst = undefined;
@@ -352,7 +345,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
         throw new TypeError('请选择一个文字框。');
       const candidate=applyPptxTransaction(snapshot(),command,{...options,signal,dryRun:true},revision);
       const source={ast:candidate.ast,entries:candidate.sourceEntries,snapshot:sessionId+'@'+revision};
-      const page=createFrameProjection()(source,candidate.ast.presentation,command,slideRenderOptions(previewOptions.target??command.fitTarget,rules))
+      const page=createFrameProjection()(source,candidate.ast.presentation,command,slideRenderOptions(previewOptions.target,rules))
         .slides.find(slide=>slide.id===command.slideId);
       signal?.throwIfAborted();
       return {revision,frame:page?.textFrames?.[command.shapeId]};
@@ -363,14 +356,13 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       if (!['presentation.setShapeTextCharacters','presentation.setShapeText','presentation.replaceTextRange'].includes(command?.kind))
         throw new Error('请选择单个文本框的文字修改。');
       const before=snapshot();
-      if (previewOptions.target!==undefined || command.fitTarget!==undefined) return {revision,targets:slideTargets,
-        ...prepareTargetFit(before,{...command,fitTarget:previewOptions.target??command.fitTarget},targetMeasurement,signal)};
+      const projection=previewOptions.target===undefined ? undefined : slideRenderOptions(previewOptions.target,rules);
       const tryEdit=edit=>applyPptxTransaction(before,edit,{...options,signal,dryRun:true},revision);
       const draft=tryEdit(command);
       const measure=candidate=>candidateTextFit({ast:candidate.ast,entries:candidate.sourceEntries,
-        snapshot:sessionId+'@'+revision},command,signal);
+        snapshot:sessionId+'@'+revision},command,signal,projection);
       const proposed=draft.result.changed && measure(draft);
-      if (!proposed?.resize) return {revision,targets:slideTargets,proposed};
+      if (!proposed?.resize) return {revision,proposed};
       // Re-run from the committed snapshot, including all normal transform,
       // group, connection and lock checks. Neither candidate is published.
       const combined={kind:'document.batch',commands:[command,proposed.resize]};
@@ -378,8 +370,8 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       signal?.throwIfAborted();
       if (!verified || verified.temporary || verified.clipped.length || verified.overflow.x || verified.overflow.y ||
           verified.lineCount!==proposed.lineCount || verified.lines.some((line,i)=>line.end!==proposed.lines[i]?.end) ||
-          verified.fontIds.some((digest,i)=>digest!==proposed.fontIds[i])) return {revision,targets:slideTargets,proposed};
-      return {revision,targets:slideTargets,proposed,verified,combined};
+          verified.fontIds.some((digest,i)=>digest!==proposed.fontIds[i])) return {revision,proposed};
+      return {revision,proposed,verified,combined};
     }
     if (previewOptions.view === 'presentation-playback') {
       const { action, token, resource, snapshot: requested } = previewOptions;
@@ -822,13 +814,9 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
     projectionGuard,
     canComparePresentation: () => readHidden && readNotes,
     compatibility(request,canvas) {
-      const draft=snapshot();
       let writable=true;
       try { assertEditable() } catch { writable=false }
-      return reviewPresentation({draft,version:sessionId+'@'+revision,rules,canvas,restricted,hidden:readHidden,writable,
-        protectedCopy:encryptedSource || sourceSigned || !/\.pptx$/iu.test(filePath),
-        current:()=>documentAst===draft.ast && revision===draft.revision && sourceEntries===draft.sourceEntries,
-        compile:copy=>compilePptxArchive(copy.ast,copy.sourceEntries,initialEntries).bytes,
+      return reviewPresentation({draft:snapshot(),version:sessionId+'@'+revision,rules,canvas,restricted,hidden:readHidden,writable,
       },request);
     },
     checkSave(operation) {

@@ -10,6 +10,7 @@ import {unzipSync,zipSync,strFromU8,strToU8} from 'fflate';
 import { createXlsxDocumentSession as open } from '../xlsx-session.mjs';
 
 const checkFiles = documentCheck('xlsx', 'detached-output');
+const { start } = await installed('growth.documents/dist/compatibility/index.js');
 const { Documents } = await installed('growth.documents/dist/documents.js');
 const { Store,atomicWrite,atomicWriteNew } = await installed('storage/dist/index.js');
 const { create } = await installed('growth.document.xlsx/dist/format.js');
@@ -32,12 +33,13 @@ async function fixture(t,tag,name,make=x=>x){
   const parent=join(samples,name),body=make(read(parent));
   fs.writeFileSync(path,body,{flag:'wx'});
   const report={build,name,original:sha(parent),source:sha(path),steps:[]};
-  const store=new Store(join(root,'session')),provider=create();
+  const store=new Store(join(root,'session')),provider=create(),reviews=start();
   const context={callId:'project',session:{id:'reader',workspaceId:'book',turns:[]},signal:new AbortController().signal};
   const documents=new Documents(store,{},{
     path:(_,file)=>{if(file!==path&&file!==target)throw new Error('Outside authorization');return file},
     plan:(_context,_retry,execute)=>({execute}),
-  },fixtureFiles({...fs,atomicWrite,atomicWriteNew}),{},()=>provider,()=>context);
+  },fixtureFiles({...fs,atomicWrite,atomicWriteNew}),{},()=>provider,()=>context,
+    undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,()=>reviews);
   t.after(async()=>{await documents.close();store.close();await provider.release();fs.rmSync(join(root,'session'),{recursive:true,force:true})});
   const {id}=await documents.open({path},context);await documents.mode(id,true);
   const edit=async command=>documents.command(id,{revision:documents.get(id).revision,command});
@@ -113,48 +115,51 @@ test('Resolve workbook links on a detached revision before changing the open fil
   finish();
 });
 
-for(const cancel of [false,true])test('The accepted compatible copy retains its provider on last-view close, cancel='+cancel,async t=>{
-  const {documents,id,path,target,provider,step,edit,finish}=await fixture(t,cancel?'abort':'complete','arch07-X417-73b932fb.xlsx');
-  const view='sheet-compatible-copy';
+for(const outcome of ['current','stale','abort'])test('An accepted save review retains its provider on last-view close: '+outcome,async t=>{
+  const {documents,id,path,target,provider,step,edit,finish}=await fixture(t,outcome,'arch07-X417-73b932fb.xlsx');
+  const view='document-compatibility';
   const command=n=>({kind:'sheet.setCell',sheet:first,cell:'A1',value:n});
   await edit(command(11));
-  const {content:inspect}=await documents.preview(id,{view,inspect:true});
+  const revision=documents.get(id).revision;
+  const request={view,revision,review:{stage:'save'}};
+  const {content}=await documents.preview(id,request);
+  assert.equal(content.results.length,2);
+  assert.equal(content.origin.revision,revision);
   const acquired=Promise.withResolvers(),release=Promise.withResolvers();
   const project=provider.project.bind(provider),close=provider.close.bind(provider);
   let closed=false,afterClose=0;
   provider.close=key=>{if(key===id){closed=true;step('released')}return close(key)};
   provider.project=async (key,request,signal)=>{
     const result=await project(key,request,signal);
-    if(request.view===view&&request.export){
-      step('accepted',{generation:request.expected.generation});acquired.resolve();
+    if(request.view===view){
+      step('accepted',{revision});acquired.resolve();
       await release.promise;
       if(closed)afterClose++;
     }
     return result;
   };
   const token=new AbortController();
-  const pending=documents.preview(id,{view,expected:inspect.expected,export:true},token.signal);
-  await Promise.race([acquired.promise,pending.then(()=>assert.fail('no retained export'))]);
-  await edit(command(19));
-  assert.equal(readCell(provider.get(id).native,'A1'),19);
-  step('later-edit',{value:19});
+  const pending=documents.preview(id,request,token.signal);
+  await Promise.race([acquired.promise,pending.then(()=>assert.fail('review was not held'))]);
+  if(outcome!=='current'){
+    await edit(command(19));
+    assert.equal(readCell(provider.get(id).native,'A1'),19);
+    step('later-edit',{value:19});
+  }
   const closing=documents.discard(id);
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(closed,false);
-  if(cancel)token.abort();
+  if(outcome==='abort')token.abort();
   release.resolve();
-  if(cancel){
-    await assert.rejects(pending,{name:'AbortError'});
-    step('cancelled');assert.equal(fs.existsSync(target),false);
+  if(outcome==='current'){
+    const result=await pending;
+    assert.deepEqual(result.content,content);
+    step('current',{origin:result.content.origin});
   }else{
-    const {content}=await pending;
-    fs.writeFileSync(target,Buffer.from(content.base64,'base64'),{flag:'wx'});
-    const check=open(target,read(target),{preview:false});
-    try{
-      assert.deepEqual(['A1','B1','C1'].map(key=>readCell(check,key)),[11,12,24]);
-      step('snapshot',{output:sha(target),values:[11,12,24]});
-    }finally{check.close()}
+    await assert.rejects(pending,outcome==='abort'?{name:'AbortError'}:{code:'DOCUMENT_STALE_RESULT'});
+    step(outcome);
   }
+  assert.equal(fs.existsSync(target),false);
   await closing;
   assert.equal(afterClose,0);assert.equal(closed,true);
   assert.throws(()=>provider.get(id));assert.throws(()=>documents.get(id));

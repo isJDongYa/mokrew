@@ -93,24 +93,20 @@ export function edit(s,stage,observe=check){
 export function publish(s,stage,on=1,observe=check){
   const outputs=new Map(),hashes={};
   for(const mode of ['incremental','full']){
-    for(const external of [false,true]){
-      const settings=external?{mode,target:'compatible-copy',acceptFormulaTextChange:true}:{mode};
-      const {bytes,report}=s.compile(settings);
-      if(external)assert.equal(report.compatibility.rewritten.length,0);
-      const hash=sha(bytes);
-      hashes[mode+(external?'-external':'-ordinary')]=hash;
-      const t=reopen(bytes);
-      try{
-        const result=observe(t,stage,on);
-        if(!outputs.has(hash))outputs.set(hash,{bytes,result});
-      }finally{t.close();}
-    }
+    const {bytes}=s.compile({mode});
+    const hash=sha(bytes);
+    hashes[mode]=hash;
+    const t=reopen(bytes);
+    try{
+      const result=observe(t,stage,on);
+      if(!outputs.has(hash))outputs.set(hash,{bytes,result});
+    }finally{t.close();}
   }
   observe(s,stage,on);
   return {hashes,outputs};
 }
 if(import.meta.main){
-  test('235 scalar formulas survive recalculation, undo, normal and compatible exports',()=>{
+  test('235 scalar formulas survive recalculation, undo, incremental and full saves',()=>{
     assert.equal(new Set(cases.map(c=>c.cell)).size,cases.length);
     let s=prepare();
     try{

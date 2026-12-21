@@ -9,17 +9,16 @@ import { compatibilityProtocol as protocol } from '../dist/tree/node_modules/@mo
 const origin={revision:7,binding:'test',source:'active',version:'base'};
 const target={product:'reader',platform:'macos',version:'1',language:'zh',fonts:'local',purpose:'display'};
 const flags={local:'allowed',recipient:'supported',checked:['one'],unchecked:[],issues:[],environment:'device-1'};
-async function fixture(t,review,policy,checkSave) {
+async function fixture(t,review,policy,checkSave,targets) {
   let value=0;
-  const engine=new NativeFormat('docx',{policy,compatibility:{version:'1',review,checkSave},
+  const engine=new NativeFormat('docx',{policy,compatibility:{version:'1',review,checkSave,targets},
     open:async()=>({apply:()=>++value,undo:()=>!!(value--),redo:()=>!!(++value),
       restoreCleanCursor(){},outputReceipt:()=>value,acceptSaved:()=>{},serialize:()=>new Uint8Array([value]),close:()=>{},ast:()=>({model:value})})});
   const open=()=>engine.open({id:'a',name:'a.docx',bytes:new Uint8Array([0]),history:[],cursor:0,cleanCursor:0});
   await open();
   t.after(()=>engine.release());
-  const reviews=startReviews(),scope=Object.freeze({binding:origin.binding});
-  const request=(review,signal,destination)=>reviewDocument(engine,'a',origin,review,reviews,signal,
-    {output:destination ? {scope,destination} : undefined});
+  const reviews=startReviews();
+  const request=(review,signal)=>reviewDocument(engine,'a',origin,review,reviews,signal);
   return {engine,request,open};
 }
 
@@ -80,66 +79,43 @@ test('late review cannot cross edit, undo, close or cancellation',async t=>{
   assert.equal((await ok).results[0].local,'allowed');
 });
 
-test('an isolated copy cannot consume an ordinary receipt or survive approval changes',async t=>{
-  let valid=true;
-  const {request,engine}=await fixture(t,()=>({...flags,copy:{changes:['one'],valid:()=>valid,
-    compile:()=>new Uint8Array([42])}}));
-  const path='/test/other.docx';
-  const prepare=async()=>{
-    const r=await request({stage:'copy',targets:[{...target,purpose:'compatible-copy'}]},undefined,path);
-    return {planId:r.copy.planId,origin,destination:path,approved:['one']};
-  };
+test('save diagnostics inspect all declared receivers without changing compiled bytes or receipts',async t=>{
+  const receivers=[target,{...target,product:'other'}];
+  const seen=[];
+  const {request,engine}=await fixture(t,(_native,context)=>{
+    seen.push([context.target?.product,context.origin.revision]);
+    return flags;
+  },undefined,undefined,receivers);
   const ordinary=await engine.serialize('a',false,{saveId:'save'});
-  const copy=await prepare();
-  const run=options=>engine.serialize('a',false,options);
-  await assert.rejects(run({saveId:'save',copy}));
-  for(const change of [{approved:[]},{approved:['one','one']},{destination:'other'},{origin:{...origin,revision:8}}])
-    await assert.rejects(run({copy:{...copy,...change}}));
-  assert.deepEqual(await run({copy}),new Uint8Array([42]));
-  await assert.rejects(run({copy}));
+  const report=await request({stage:'save'});
+  assert.deepEqual(report.results.map(r=>r.target),receivers);
+  assert.deepEqual(seen,[['reader',7],['other',7]]);
+  assert.equal('copy' in report,false);
+  const single=await request({stage:'save',targets:receivers.slice(1)});
+  assert.deepEqual(single.results,[report.results[1]]);
+  const inspect=await request({stage:'inspect'});
+  assert.equal(inspect.results.length,1);
+  assert.equal(inspect.results[0].target,undefined);
+  await assert.rejects(engine.serialize('a',false,{copy:{}}),TypeError);
   engine.saved('a',ordinary,'save');
-  const stale=await prepare();
-  engine.apply('a',{});
-  await assert.rejects(run({copy:stale}));
-  const reflow=await prepare();
-  valid=false;
-  await assert.rejects(run({copy:reflow}));
+  assert.deepEqual(await engine.serialize('a',false),ordinary);
 });
 
-test('only a matching report and exact ordered confirmation can redeem a private copy scope',async t=>{
-  const {request}=await fixture(t,()=>({...flags,copy:{changes:['one','two'],valid:()=>true,compile:()=>new Uint8Array([1])}}));
-  const destination='/test/other.docx';
-  const review=reviewRequest({stage:'copy',targets:[{...target,purpose:'compatible-copy'}]});
-  const report=await request(review,undefined,destination);
-  const plans=startReviews(),scope=Object.freeze({binding:origin.binding});
-  const planId=report.copy.planId,output={scope,destination};
-  const args={planId,approved:['one','two'],revision:7};
-  const invalid={code:'DOCUMENT_REVIEW_UNAVAILABLE'},stale={code:'DOCUMENT_STALE_REVIEW'};
-  for (const patch of [{origin:{...origin,binding:'other'}},{stage:'print'},{object:'another'},
-    {viewId:'other'},{copy:{planId,changes:['one','one']}},{copy:{planId:'',changes:[]}},
-    ...[{unchecked:['unresolved']},{checked:[]},{local:'blocked'},{issues:[{effect:'unknown'}]},
-      {target:{...review.targets[0],version:'other'}}].map(change=>({results:[{...report.results[0],...change}]}))])
-    assert.throws(()=>plans.inspect(origin,review,{...report,...patch},output),invalid);
-  assert.throws(()=>plans.inspect(origin,review,report),invalid);
-  assert.throws(()=>plans.confirm(scope,destination,7,'base',args),stale);
-  plans.inspect(origin,review,report,output);
-  assert.throws(()=>plans.inspect(origin,review,report,output),stale);
-  assert.throws(()=>plans.confirm({...scope},destination,7,'base',args),stale);
-  assert.throws(()=>plans.confirm(scope,destination,8,'base',args),stale);
-  assert.throws(()=>plans.confirm(scope,destination,7,'another',args),stale);
-  assert.throws(()=>plans.confirm(scope,'/other.docx',7,'base',args),stale);
-  for(const approved of [[],['two','one'],['one','two','three']])
-    assert.throws(()=>plans.confirm(scope,destination,7,'base',{...args,approved}),stale);
-  assert.deepEqual(plans.confirm(scope,destination,7,'base',args),{planId,destination,approved:args.approved,origin});
-  assert.throws(()=>plans.confirm(scope,destination,7,'base',args),stale);
-
-  // A late result cannot leave a redeemable receipt after the guard failed.
-  const held=startReviews();
-  await assert.rejects(reviewDocument({project:()=>report},'a',origin,review,held,undefined,
-    {output,verify:()=>{throw new Error('rebound')}}),/rebound/);
-  assert.throws(()=>held.confirm(scope,destination,7,'base',args),stale);
-  await assert.rejects(reviewDocument({project:()=>assert.fail('scoped copy reached engine')},'a',origin,review,held,
-    undefined,{access:{id:'reader',scopes:['body']}}),{code:'DOCUMENT_SCOPE_DENIED'});
+test('read-only reviews reject output stages, mismatched reports and fabricated write requests',async t=>{
+  const {request}=await fixture(t,()=>flags);
+  const review={stage:'save',targets:[target]};
+  const report=await request(review);
+  const service=startReviews();
+  assert.deepEqual(Object.keys(service),['inspect']);
+  assert.throws(()=>documentTarget({...target,purpose:'compatible-copy'}),TypeError);
+  assert.throws(()=>reviewRequest({stage:'copy',targets:[target]}),TypeError);
+  for(const changed of [{...report,copy:{}},{...report,origin:{...origin,version:'other'}},
+    {...report,stage:'inspect'},{...report,protocol:'unknown'},{...report,results:[]},
+    {...report,results:[{...report.results[0],target:{...target,product:'different'}}]}]){
+    assert.throws(()=>service.inspect(origin,review,changed),{code:'DOCUMENT_REVIEW_UNAVAILABLE'});
+  }
+  await assert.rejects(reviewDocument({project:()=>assert.fail('invalid stage reached engine')},'a',origin,
+    {stage:'copy'},service,undefined,{access:{id:'reader',scopes:['body']}}),TypeError);
 });
 
 test('ordinary local safety checks do not require a receiver or mutate an authorized export',async t=>{

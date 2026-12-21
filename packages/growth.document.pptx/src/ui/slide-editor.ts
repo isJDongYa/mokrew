@@ -764,10 +764,9 @@ export function createPresentationEditor(session: SlideEditorHost) {
     projection.requirePrintable(document);
     const presentation = cursor.presentation;
     const version = text(session.snapshot.snapshot);
-    const target = slideTextEditing.printTarget();
     return openSlidePrintPreview(app, {
       renderPrintImage: async (slideId, signal) => {
-        const { content } = await get({ view: 'presentation-print-page', snapshot: version, slideId, target }, signal);
+        const { content } = await get({ view: 'presentation-print-page', snapshot: version, slideId }, signal);
         signal.throwIfAborted();
         if (content.snapshot !== version || content.slideId !== slideId || !content.base64) {
           throw new Error(local(['请重新打开打印预览', 'Reopen print preview']));
@@ -1546,7 +1545,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
   return {
     status: pages.views.status, files, search: slideSearch, references: createSlideReferences(slideFocus),
     history: slideFocus.history, menus: slideMenus,
-    text: slideTextEditing, panels: slidePanels, activity, flush: cursor.flush,
+    panels: slidePanels, activity, flush: cursor.flush,
     inlineEditor: currentSlideInlineEditor, mount: pages.mount, projection,
     stopEditing() {
       currentSlideInlineEditor()?.retainDraft();

@@ -56,46 +56,44 @@ async function insert(ctx,id,position,text) {
   await ctx.call('Input.insertText',{text});
 }
 
-async function copyTest(ctx,test,record) {
+async function preserveMode(ctx,test,record) {
+  const path=join(ctx.project,name),source=readFileSync(path),before=unzipSync(source);
+  const check=async(step,left)=>{
+    const section=(await test.read({scope:'overview'})).items[0];
+    const {part}=await test.read({scope:'package',id:mode});
+    assert.equal(section.pageLayout.margins.left,left);
+    assert.equal(part.settings.compatibilityMode,'12');
+    assert.equal(part.modified,false);
+    record({step,left,mode:part.settings.compatibilityMode,modified:part.modified});
+  };
   const id=await ctx.activeDocument();
-  const run=(action,args)=>ctx.host.runtime.dispatch(action,{id,...args});
-  const status=()=>run('document.status',{});
-  const path=join(ctx.project,'layout-copy.docx');
-  const review={stage:'copy',targets:[{...target,purpose:'compatible-copy'}]};
-  const plan=async()=> (await run('document.preview',{view:'document-compatibility',review,destination:path})).content;
-  const compile=report=>run('document.save',{copy:'compatible-copy',path,revision:report.origin.revision,
-    planId:report.copy.planId,approved:report.copy.changes});
-  const baseline=await status(), cancelled=await plan();
-  assert.deepEqual(cancelled.copy.changes,['settings.compatibilityMode:12->15']);
-  assert.ok(!existsSync(path));
-  assert.equal((await status()).historyNode,baseline.historyNode);
-  const stale=await plan();
+  const state=await ctx.host.runtime.dispatch('document.status',{id});
+  assert.equal(state.dirty,false);
+  const saved=await ctx.host.runtime.dispatch('document.save',{id,revision:state.revision});
+  assert.equal(saved.dirty,false);
+  assert.equal(saved.historyNode,state.historyNode);
+  assert.deepEqual(readFileSync(path),source);
+  record({unchanged:sha(source),settings:sha(before[mode])});
   const section=(await test.read({scope:'overview'})).items[0];
+  const left=section.pageLayout.margins.left;
+  assert.notEqual(left,84);
+  await check('before-layout',left);
   await test.edit({kind:'word.setSectionLayout',sectionId:section.id,margins:{left:84}});
-  await assert.rejects(compile(stale),/确认|预览|变化|过期/u);
-  assert.ok(!existsSync(path));
-  const before=await status();
-  const next=await plan();
-  const output=await compile(next);
-  const after=await status();
-  assert.equal(after.historyNode,before.historyNode);
-  assert.equal(after.revision,before.revision);
-  assert.equal(after.dirty,true);
-  const bytes=readFileSync(path),parts=unzipSync(bytes);
-  const original=unzipSync(readFileSync(join(ctx.project,name)));
-  const modern=strFromU8(parts[mode]), source=strFromU8(original[mode]);
-  // XML declaration quotes have no bearing on the document element.
-  const declaration=xml=>xml.match(/^<\?xml[^>]*>/u)?.[0];
-  record({declarations:[declaration(source),declaration(modern)]});
-  assert.equal(modern.replace(declaration(modern),declaration(source)),source.replace(/(w:name="compatibilityMode"[^>]*w:val=")12"/u,'$115"'));
-  assert.ok(strFromU8(parts[main]).includes('w:left="1680"'));
-  writeFileSync(join(ctx.savedChecklistSamples,'layout-copy.docx'),bytes);
-  record({cancelled,stale,next,before,after,output,sha:sha(bytes)});
+  await check('layout',84);
+  for (const [label,expected] of [['撤销',left],['重做',84]]) {
+    await ctx.hit(label,'.office-quick-actions button[aria-label="'+label+'"]:enabled');
+    await ctx.until(async()=>(await test.read({scope:'overview'})).items[0].pageLayout.margins.left===expected,label+' layout');
+    await check(label,expected);
+  }
+  assert.deepEqual(readFileSync(path),source);
   await test.reopen();
-  const ordinary=unzipSync(readFileSync(join(ctx.project,name)));
-  assert.deepEqual(ordinary[mode],original[mode]);
-  for(const part of Object.keys(ordinary))if(part!==mode)assert.deepEqual(parts[part],ordinary[part],part);
-  assert.equal((await test.read({scope:'overview'})).items[0].pageLayout.margins.left,84);
+  assert.notEqual(await ctx.activeDocument(),id);
+  const output=readFileSync(path),after=unzipSync(output);
+  assert.match(strFromU8(after[main]),/w:left="1680"/u);
+  assert.notDeepEqual(after[main],before[main]);
+  for(const [part,value] of Object.entries(before))if(part!==main&&!part.endsWith('/'))assert.deepEqual(after[part],value,part);
+  await check('reopen-layout',84);
+  record({saved:sha(output),settings:sha(after[mode])});
 }
 
 export async function checkInteropReview(ctx) {
@@ -157,6 +155,7 @@ export async function checkInteropReview(ctx) {
     assert.notEqual(review.results[0].key,review.results[1].key);
     for(const result of review.results){
       const codes=result.issues.map(i=>i.code);
+      if(scenario==='mode')assert.ok(result.decisions.some(d=>d.rule==='compatibility-mode' && d.behavior==='12' && d.basis==='document'));
       if(scenario==='damaged')assert.ok(codes.includes('damaged-import-retained'));
       if(scenario==='branches')for(const code of ['alternate-representations','recipient-reedit-and-resave','opaque-part'])
         assert.ok(codes.includes(code),code);
@@ -208,7 +207,7 @@ export async function checkInteropReview(ctx) {
     record({local:result.content});
   }
   await ctx.hit('edit after disk reopen','button.document-mode[aria-label="编辑"]');
-  if (scenario==='mode') await copyTest(ctx,test,record);
+  if (scenario==='mode') await preserveMode(ctx,test,record);
   else {
     const current=await test.read({scope:'paragraph',id});
     await test.edit({kind:'word.editTextSelection',paragraphId:id,startOffset:current.text.length,endOffset:current.text.length,text:'R'});

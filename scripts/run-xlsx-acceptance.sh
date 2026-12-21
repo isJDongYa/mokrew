@@ -95,10 +95,12 @@ for file in 本机重算.mjs 核心复现.mjs; do
   sed -e 's#\.\./\.\./\.\./core list2/验收/2026-12-13-第二轮#../../2026-12-13-第二轮#g' \
       -e 's#\.\./\.\./基线#../../../../core list3/基线#g' "$B/$file" > "$E/$file"
 done
-node scripts/check-xlsx-external-copy.mjs "$E/最终兼容" "$K"
-cmp "$B/最终兼容/K3-兼容导出.xlsx" "$E/最终兼容/K3-兼容导出.xlsx"
-cp "$B/最终兼容/K3-native-recalc.xlsx" "$E/最终兼容/"
-node scripts/check-xlsx-external-copy.mjs "$E/最终兼容" "$K"
+node scripts/check-xlsx-external-formulas.mjs "$E/最终兼容" "$K"
+# Require the paired input and native save from an ordinary workbook handoff.
+: "${XLSX_K3_CAPTURE:?Supply the ordinary workbook and the independently saved recalculation in XLSX_K3_CAPTURE}"
+cmp "$XLSX_K3_CAPTURE/K3-普通导出.xlsx" "$E/最终兼容/K3-普通导出.xlsx"
+cp "$XLSX_K3_CAPTURE/K3-native-recalc.xlsx" "$E/最终兼容/"
+node scripts/check-xlsx-external-formulas.mjs "$E/最终兼容" "$K"
 python3 scripts/audit-xlsx-external.py "$E" --write
 python3 scripts/audit-xlsx-external.py "$E"
 node "$E/本机重算.mjs" > "$E/本机重算.log"

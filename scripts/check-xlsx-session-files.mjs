@@ -32,7 +32,7 @@ if(!mode) {
     execFileSync(process.execPath,[process.argv[1],resolve(evidence),variant],{stdio:'inherit',timeout:60000});
     assert.equal(file(source),ui.original);
   }
-  verifyDetachedCopy();
+  verifyNativeSave();
 } else {
   assert.ok(modes.includes(mode));
   verifyCalculation(mode);
@@ -106,9 +106,8 @@ function verifyCalculation(mode) {
   console.log(mode,logCase.output);
 }
 
-// A copy may convert a cell image and change a formula's displayed spelling.
-// Neither the copy nor a refusal can consume the pending native save receipt.
-function verifyDetachedCopy() {
+// Inspecting the workbook must preserve the editable formula and native image.
+function verifyNativeSave() {
   const original=join(folder,'editable.xlsx');
   const standard=join(folder,'native.xlsx');
   const sheet='workbook:sheet:1';
@@ -145,7 +144,7 @@ function verifyDetachedCopy() {
   const report=ordinary.report.compatibility;
   assert.equal(report.readsFormula,true);
   assert.equal(report.cellImages,1);
-  const log={original:ui.original,build:ui.build,report,before,receipt,initial,standard:file(standard),refusals:[],copies:[]};
+  const log={original:ui.original,build:ui.build,report,before,receipt,initial,standard:file(standard),outputs:[]};
   const check=()=>{
     assert.equal(session.ast(),ast);
     assert.deepEqual(session.state(),before);
@@ -154,43 +153,24 @@ function verifyDetachedCopy() {
     assert.equal(file(standard),receipt.outputHash);
     assert.equal(file(original),ui.original);
   };
-  for (const permissions of [{},{acceptCellImageConversion:true},{acceptFormulaTextChange:true}]) {
-    assert.throws(()=>session.compile({target:'compatible-copy',...permissions}),e=>{
-      assert.equal(e.code,'XLSX_UNSAFE_COMPATIBLE_COPY');
-      log.refusals.push({permissions,code:e.code,message:e.message,report:e.report});
-      return true;
-    });
-    check();
-  }
-  for (const mode of ['incremental','full']) {
-    const exported=session.compile({mode,target:'compatible-copy',acceptCellImageConversion:true,acceptFormulaTextChange:true});
-    assert.equal(exported.copy,true);
-    assert.deepEqual(exported.report.compatibility.rewritten,[{sheetId:sheet,cell:'D1'}]);
-    assert.deepEqual(exported.report.compatibility.convertedCellImages,[{sheetId:sheet,cell:'F1'}]);
-    const fileName=join(folder,mode+'.xlsx');
-    writeFileSync(fileName,exported.bytes);
-    const copy=open(fileName,readFileSync(fileName),{preview:false});
-    const details=inspect(copy);
-    assert.equal(details.formula,'ERF(1)');
-    assert.equal(details.storage,'displayImage');
-    assert.notEqual(details.display,initial.display);
-    log.copies.push({mode,sha:file(fileName),details,report:exported.report.compatibility});
-    copy.close();
-    check();
-  }
-  const view='sheet-compatible-copy';
-  const plan=session.readWorkbookView({view,inspect:true});
-  const expected=plan.expected;
-  assert.equal(expected.generation,receipt.generation);
-  assert.equal(expected.id,receipt.id);
-  const task={view,expected,export:true,acceptFormulaTextChange:true,acceptCellImageConversion:true};
-  const exported=session.readWorkbookView(task);
-  const bytes=Buffer.from(exported.base64,'base64');
-  assert.equal(digest(bytes),log.copies[0].sha);
-  assert.notEqual(digest(bytes),receipt.outputHash);
-  assert.notEqual(exported.filename,before.filePath.split('/').pop());
-  log.detached={filename:exported.filename,output:digest(bytes),expected};
+  const observed=session.readWorkbookView({view:'xlsx-agent-ast',expected:receipt,selector:{scope:'compatibility'}});
+  assert.ok(observed.xlsx.items.some(i=>i.cell==='F1'&&i.issues.some(q=>q.risk==='cell-image-loss')));
   check();
+  for(const mode of ['incremental','full']){
+    const result=session.compile({mode,inspectCompatibility:true});
+    assert.deepEqual(result.report.compatibility,report);
+    const fileName=join(folder,mode+'.xlsx');
+    writeFileSync(fileName,result.bytes);
+    const reopened=open(fileName,readFileSync(fileName),{preview:false});
+    try{
+      const details=inspect(reopened);
+      assert.equal(details.storage,'richValue');
+      assert.deepEqual(details,initial);
+      log.outputs.push({mode,sha:file(fileName),details});
+    }finally{reopened.close()}
+    assert.deepEqual(session.state(),before);
+    assert.equal(session.ast(),ast);
+  }
   const repeated=session.compile({mode:'incremental'});
   assert.equal(digest(repeated.bytes),receipt.outputHash);
   assert.equal(repeated.revision.token,receipt.token);
@@ -208,7 +188,7 @@ function verifyDetachedCopy() {
   assert.ok(session.undo());
   assert.equal(read(session,'D1').value,null);
   assert.equal(session.state().dirty,true);
-  assert.throws(()=>session.readWorkbookView(task),{code:'XLSX_STALE_REVISION'});
+  assert.throws(()=>session.readWorkbookView({view:'workbench',expected:receipt}),{code:'XLSX_STALE_REVISION'});
   assert.ok(session.redo());
   assert.equal(session.state().dirty,false);
   assert.deepEqual(inspect(session),initial);
@@ -219,5 +199,5 @@ function verifyDetachedCopy() {
   saved.close();
   assert.equal(file(source),ui.original);
   writeFileSync(join(folder,'report.json'),JSON.stringify(log,null,2)+'\n');
-  console.log('verified',JSON.stringify(initial),JSON.stringify(log.copies[0].details));
+  console.log('verified',JSON.stringify(initial),JSON.stringify(log.outputs[0].details));
 }

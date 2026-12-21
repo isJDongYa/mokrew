@@ -91,7 +91,7 @@
   "cell-semantics": {"script": "scripts/xlsx-checks/cell-semantics.mjs", "input": "environment", "minimum": 15, "suite": "standards"},
   "command-feedback": {"script": "scripts/xlsx-checks/command-feedback.mjs", "input": "environment", "minimum": 4, "suite": "history"},
   "control-styles": {"script": "scripts/xlsx-checks/control-styles.mjs", "input": "environment", "minimum": 6, "suite": "standards"},
-  "copy-preflight": {"script": "scripts/xlsx-checks/copy-preflight.mjs", "input": "environment", "minimum": 1, "suite": "history"},
+  "preservation": {"script": "scripts/xlsx-checks/preservation.mjs", "input": "environment", "minimum": 1, "suite": "history"},
   "custom-data": {"script": "scripts/xlsx-checks/custom-data.mjs", "input": "environment", "minimum": 38, "suite": "standards"},
   "date-storage": {"script": "scripts/xlsx-checks/date-storage.mjs", "input": "environment", "minimum": 6, "suite": "standards"},
   "drawing-content": {"script": "scripts/xlsx-checks/drawing-content.mjs", "input": "environment", "minimum": 22, "suite": "standards"},

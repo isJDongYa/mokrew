@@ -913,6 +913,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     const objects=request.image===true || 'endNotes' in page ? [] : pageObjects(page,view.axes,view.outline.drawings);
     return { ...surface, cells, merges, mergeAnchors, ...(objects.length && {objects}), count: layout.count };
   }
+  if (request.view !== 'grid') throw new TypeError('Unknown XLSX view');
   function coordinate(field: string, maximum: number): number {
     const value = request[field];
     if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > maximum)

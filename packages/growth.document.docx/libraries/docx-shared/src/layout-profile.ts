@@ -54,10 +54,10 @@ export function docxConstraintOrigins(flow: readonly {block:Fields; before?:unkn
   },[]);
 }
 
-export function docxLayoutTarget(target:{product:string;version:string;platform:string;purpose:string;language?:string;fonts?:string}) {
+export function docxLayoutTarget(target:{product:string;version:string;platform:string;language?:string;fonts?:string}) {
   return target.product==='desktop-word' && target.platform==='macos'
     && target.language==='zh-CN' && (target.fonts==='device'||target.fonts==='local')
-    && target.version===docxLayoutProfiles.desktop.version && target.purpose!=='compatible-copy'
+    && target.version===docxLayoutProfiles.desktop.version
     ? docxLayoutProfiles.desktop : docxLayoutProfiles.standard;
 }
 

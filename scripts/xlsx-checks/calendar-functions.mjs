@@ -14,7 +14,7 @@ const options={preview:false,clock:{now:()=>new Date(2024,1,29,13,14,15,125)},fo
 const project=(s,scope,cell)=>s.readWorkbookView({view:'xlsx-agent-ast',selector:{scope,sheetId:sheet,cell}}).xlsx;
 const spell=f=>f.replace(/\b(DAYS|ISOWEEKNUM)\(/gu,'_xlfn.$1(');
 const output=checkFiles.output + '/report.json';
-const report={locale:'zh-CN',wallTime:'2024-02-29T13:14:15.125',cases:[],copies:[],clocks:[]};
+const report={locale:'zh-CN',wallTime:'2024-02-29T13:14:15.125',cases:[],sources:[],clocks:[]};
 const num='#NUM!',bad='#VALUE!';
 const fraction=(h,m,s)=>(3600*h+60*m+s)/86400;
 const midday=fraction(13,14,15.125);
@@ -232,7 +232,7 @@ for(const strict of [false,true])for(const system of ['1900','1904'])test('cache
   }finally{s.close()}
 });
 
-// Do not respell already authored formulas while editing a precedent or compiling a compatibility copy.
+// Do not respell already authored formulas while editing a precedent.
 for(const legacy of [false,true])test('calendar extension spellings legacy='+legacy,()=>{
   const formulas=['DAYS(A1,1)','ISOWEEKNUM(A1)','NETWORKDAYS.INTL(A1,A1)','WORKDAY.INTL(A1,1)'];
   const s=blank(file,options);
@@ -254,25 +254,11 @@ for(const legacy of [false,true])test('calendar extension spellings legacy='+leg
     const check=(a,w)=>texts.map((text,i)=>['D'+(i+1),text,[a-1,w,1,a+1][i]]);
     const original=round(t,file,options,check(45292,1));
     t.apply(set('A1',45299));
-    const edited=round(t,file,options,check(45299,2));
-    const compatibility=[];
-    for(const mode of ['incremental','full']){
-      const exported=t.compile({mode,target:'compatible-copy',acceptFormulaTextChange:true});
-      const copy=open(file,exported.bytes,options);
-      try{
-        recalc(copy);
-        const values=check(45299,2).map(([cell,,expected])=>{
-          const c=read(copy,cell);
-          assert.equal(c.value,expected);
-          return {text:c.formula.text,value:c.value};
-        });
-        assert.equal(read(copy,'E1').formula.text,'"DAYS(1,2)"');
-        compatibility.push({mode,values,sha256:sha(exported.bytes)});
-      }finally{copy.close()}
-    }
-    const after=round(t,file,options,check(45299,2));
-    assert.deepEqual(after.values,edited.values);
-    report.copies.push({legacy,source:sha(bytes),original,edited,compatibility});
+    const edited=round(t,file,options,check(45299,2),doc=>{
+      assert.equal(read(doc,'E1').formula.text,'"DAYS(1,2)"');
+    });
+    assert.deepEqual(round(t,file,options,check(45299,2)).values,edited.values);
+    report.sources.push({legacy,source:sha(bytes),original,edited});
   }finally{t.close()}
 });
 after(()=>{if(output)writeFileSync(output,JSON.stringify(report,null,2)+'\n')});

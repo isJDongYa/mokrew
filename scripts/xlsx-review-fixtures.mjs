@@ -25,9 +25,11 @@ export function patch(bytes,edits) {
 }
 export function fixture(key) {
   if(['strict','transitional'].includes(key))return source(family(key));
-  if(key==='saved'||key==='projected')return readFileSync(join(process.env.MOKREW_XLSX_SAVED_BRANCH,
-    key==='saved'?'07-XB-06.xlsx':'XB-06-copy.xlsx'));
   const locked='xl/worksheets/locked.xml';
+  if(key==='saved')return readFileSync(join(process.env.MOKREW_XLSX_SAVED_BRANCH,'07-XB-06.xlsx'));
+  if(key==='direct')return patch(fixture('saved'),{[locked]:xml=>xml
+    .replace('<mc:AlternateContent><mc:Choice Requires="x">','')
+    .replace('</mc:Choice><mc:Fallback><x:sheetData/></mc:Fallback></mc:AlternateContent>','')});
   if(key==='adjacent'||key==='multi')return patch(fixture('conflict'),{[locked]:xml=>key==='multi'?
     xml.replace(' password="ABCD"',''):xml.replace(/<x:sheetProtection[\s\S]*?<\/x:protectedRanges>/,'')});
   if(key==='structure')return patch(fixture('replica'),{
@@ -111,7 +113,7 @@ export function fixture(key) {
 export const cases={
   'XO-01a':'two','XO-01b':'catalog','XO-02':'nativeImage','XO-02b':'excelImage','XO-04':'merge','XO-05':'thread','XO-08':'validation','XQ-05b':'signed',
   'XB-05c':'foreign','XF-01b':'dependent','XF-02':'implicit','XF-06':'base','XF-07':'group','XF-08':'spill',
-  'XC-05':'dynamic','XC-06':'base','XB-04b':'adjacent','XB-05b':'structure','XB-06b':'saved','XB-06c':'projected','XB-07b':'multi',
+  'XC-05':'dynamic','XC-06':'base','XB-04b':'adjacent','XB-05b':'structure','XB-06b':'saved','XB-06c':'direct','XB-07b':'multi',
   'XB-10a':'ignorable','XB-10b':'mandatory','XC-01u':'graphU','XC-01v':'graphV','XC-02':'graphX','XC-03':'graphX','XQ-04':'mixed',
   'CM-04b':'protected','XB-01b':'broken','XB-01c':'gated','XB-01d':'pages','XB-02b':'fallback',
   'XB-02c':'gated','XO-11':'protected','CM-02':'prefix','CM-03':'prefix','CM-04':'hidden','CM-05':'manual','CM-06':'base','CM-07':'strict','CM-08':'spelling',

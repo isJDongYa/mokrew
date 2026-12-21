@@ -25,7 +25,7 @@ function fingerprint(value: unknown): string {
 /** A lane belongs to one opened document, never to a format or a file path. */
 export class DocumentSessions<TBinding extends Binding = Binding> {
   readonly bindings = new Map<string, TBinding>();
-  private readonly scopes = new WeakMap<Binding, Readonly<{ binding: string }>>();
+  private readonly generations = new WeakMap<Binding, string>();
   private readonly tails = new Map<string, Promise<void>>();
   private readonly requests = new Map<string, Map<string, Replay>>();
   private readonly snapshots = new Map<string, Set<Promise<void>>>();
@@ -33,17 +33,13 @@ export class DocumentSessions<TBinding extends Binding = Binding> {
 
   constructor(private readonly resolve: (format: Format) => DocumentEngine | undefined) {}
 
-  // The public binding ID can be sent to a client. Possession of its text
-  // never confers the in-process right to redeem a copy plan.
-  scope(id: string) {
+  generation(id: string) {
     const active = this.bindings.get(id);
     if (!active) return;
-    let scope = this.scopes.get(active);
-    if (!scope) this.scopes.set(active, scope = Object.freeze({ binding: randomUUID() }));
-    return scope;
+    let generation = this.generations.get(active);
+    if (!generation) this.generations.set(active, generation = randomUUID());
+    return generation;
   }
-
-  generation(id: string) { return this.scope(id)?.binding }
 
   /** A provider can be rebound without a content revision change. */
   guard(entry: Version, provider: DocumentEngine) {

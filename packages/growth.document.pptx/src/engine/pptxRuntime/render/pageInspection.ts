@@ -163,16 +163,14 @@ export function candidateTextFit(source:Source, target:{slideId:string;shapeId:s
   const matching=raster.boxes.filter(box=>!box.inherited && !box.cellId && box.shapeId===target.shapeId);
   const box=matching[0];
   if (matching.length!==1 || !box || !options && box.fit!=='shape-autofit') return;
-  const adjust=options && box.fit==='text-autofit' && ['measured-steps','joint-reflow'].includes(box.fitMethod)
-    ? {kind:'presentation.setTextBoxProperties',slideId:slide.id,shapeId:box.shapeId,
-      properties:{overflow:'text-autofit',fontScale:box.scale===1?null:Math.round(box.scale*100000)/1000,
-        lineSpaceReduction:box.lineSpaceReduction||null}} : undefined;
-  const resize=resizeProposal(box,slide,raster.page,true);
+  // Recipient measurements describe a projection. Only the document's own
+  // layout may propose a geometry change for explicit author confirmation.
+  const resize=options ? undefined : resizeProposal(box,slide,raster.page,true);
   let scope=slide.elements;
   for (const id of box.groupPath) scope=scope.find((s:Props)=>s.id===id)?.children??[];
   const original=scope.find((s:Props)=>s.id===box.shapeId)?.bounds;
   return {original,resize,groupPath:box.groupPath,anchor:box.anchor,
-    ...(options && {adjust,scale:box.scale,lineSpaceReduction:box.lineSpaceReduction,fitMethod:box.fitMethod,
+    ...(options && {scale:box.scale,lineSpaceReduction:box.lineSpaceReduction,fitMethod:box.fitMethod,
       limitations:box.limitations,attempts:box.fitAttempts,uncontained:box.uncontainedRanges}),
     fontIds:box.fonts.map(f=>f.digest),temporary:box.fonts.some(f=>f.fallback || !f.digest),
     lineCount:box.lineCount,overflow:box.overflow,clipped:box.clippedRanges,

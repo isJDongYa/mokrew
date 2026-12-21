@@ -238,12 +238,8 @@ export class NativeFormat implements DocumentEngine {
   async serialize(id: string, unchanged: boolean, options?: DocumentCompileOptions): Promise<Uint8Array> {
     const live = this.get(id);
     options?.signal?.throwIfAborted();
-    if (options?.copy) {
-      const session=this.reviews.get(live);
-      if (!session || options.saveId!==undefined || options.password!==undefined || live.source.isolatedRead)
-        throw Object.assign(new Error('副本确认无效，请重新检查'),{code:'DOCUMENT_STALE_REVIEW'});
-      return session.compile(options.copy,this.driver.compatibility,options.signal);
-    }
+    if (options && Object.keys(options).some(k=>!['password','saveId','newFile','signal'].includes(k)))
+      throw new TypeError('不支持的文档写入选项');
     const { native, source } = live;
     const { saveId, password: outputPassword, signal } = options ?? {};
     // Only a protected Office session can reuse its opening credential.
