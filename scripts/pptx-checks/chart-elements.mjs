@@ -442,6 +442,16 @@ test('PPTX line smoothing respects plot and series flags with shared paint and s
         const probe={x:(from.x+to.x)/2,y:(from.y+to.y)/2};
         assert.equal(chartHit(curve,probe,{x:.1,y:.1}).target.seriesIndex,id);
       }
+      for (const values of [[42,40,50,48,32],[40,35,46,0,0]]) {
+        const sample=render({...item,series:[{...item.series[id],values}]});
+        const bounds=sample.scene.find(r=>r.target.kind==='plot').box;
+        const parts=segments(sample,id);
+        assert.ok(parts.length>values.length);
+        for (const [i,part] of parts.entries()) {
+          if (i) assert.deepEqual(parts[i-1].shape.to,part.shape.from);
+          for (const {y} of [part.shape.from,part.shape.to]) assert.ok(y>=bounds.y && y<=bounds.y+bounds.height);
+        }
+      }
       const hole={...item,series:[{...item.series[id],values:[42,'',50]}]};
       assert.equal(segments(render({...hole,displayBlanksAs:'gap'}),id).length,0);
       assert.equal(segments(render({...hole,displayBlanksAs:'span'}),id).length,1);

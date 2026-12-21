@@ -111,6 +111,15 @@ function seriesLine(context: CanvasRenderingContext2D, item: Series, smooth: boo
     return index;
   };
   const connected = (a: number, b: number) => a >= 0 && b < item.values.length && (item.span || b === a + 1);
+  // A weighted harmonic mean keeps each span within its adjacent values.
+  // At a peak, trough or plateau, a tilted tangent would clip the curve
+  // at an automatic axis bound, leaving a visible gap and a stale hit area.
+  const tangent = (a:number, b:number, c:number) => {
+    const left = b-a, right = c-b;
+    const low = (y(b)-y(a))/left, high = (y(c)-y(b))/right;
+    if (!low || !high || Math.sign(low) !== Math.sign(high)) return 0;
+    return 3*(left+right) / ((2*right+left)/low + (2*left+right)/high);
+  };
   context.beginPath();
   let previous = -1;
   for (let i = next(-1), j = next(i); i < item.values.length; previous = i, i = j, j = next(i)) {
@@ -121,8 +130,8 @@ function seriesLine(context: CanvasRenderingContext2D, item: Series, smooth: boo
     let q = 0, r = 0, slope = dy, count = 1;
     if (smooth) {
       const after = next(j);
-      if (connected(previous, i)) slope = (y(j) - y(previous)) * (j - i) / (j - previous);
-      const end = connected(j, after) ? (y(after) - y0) * (j - i) / (after - i) : dy;
+      if (connected(previous, i)) slope = tangent(previous,i,j) * (j - i);
+      const end = connected(j, after) ? tangent(i,j,after) * (j - i) : dy;
       q = 3 * dy - 2 * slope - end;
       r = slope + end - 2 * dy;
       // Linear interpolation error is bounded by max |y''| / (8 n²).
