@@ -355,3 +355,64 @@ test('A single VML host type serves the native controls without taking ownership
     assert.doesNotMatch(legacy.match(/<x:ClientData ObjectType="GBox".*?<\/x:ClientData>/su)[0],/TextVAlign/u);
   });
 });
+
+test('Hidden control choices require exact edges or an independently positioned fixed-size host',t=>{
+  const drawing='xl/drawings/drawing1.xml';
+  const vml=Object.keys(make('combo')).find(path=>path.endsWith('.vml'));
+  const marker=(col,x,row,y)=>'<xdr:col>'+col+'</xdr:col><xdr:colOff>'+x+'</xdr:colOff><xdr:row>'+row+'</xdr:row><xdr:rowOff>'+y+'</xdr:rowOff>';
+  const original=marker(3,0,5,0);
+  const choice='<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="a14">';
+  // Row 6 has a custom height of 27 points. Column D is 16 digits wide
+  // (112 px on the intrinsic sheet grid). B5 starts at 84 pt on both axes.
+  function makeEdge(vertical,extra=0) {
+    const parts=make('combo');
+    const host=vertical?marker(3,0,5,342900+extra):marker(3,1066800+extra,5,0);
+    const next=vertical?marker(3,0,6,0):marker(4,0,5,0);
+    mutate(parts,page,original,host);
+    mutate(parts,drawing,/<xdr:twoCellAnchor>.*?<\/xdr:twoCellAnchor>/su,s=>choice+
+      s.replace('<xdr:twoCellAnchor>','<xdr:twoCellAnchor editAs="oneCell">').replace(original,next)
+        .replace('<xdr:cNvPr ','<xdr:cNvPr hidden="1" ')+'</mc:Choice><mc:Fallback/></mc:AlternateContent>');
+    const pos=vertical?'3, 0, 5, '+(27+extra/12700):'3, '+(84+extra/12700)+', 5, 0';
+    mutate(parts,vml,'1, 0, 4, 0, 3, 0, 5, 0','1, 0, 4, 0, '+pos);
+    mutate(parts,vml,'position:absolute;width:100pt;height:15pt','position:absolute;margin-left:84pt;margin-top:84pt;'+
+      (vertical?'width:168pt;height:54pt':'width:252pt;height:27pt'));
+    return parts;
+  }
+  const shape=b=>model(b).drawings.find(d=>d.control);
+  for(const vertical of [true,false]){
+    for(const excess of [0,12700]){
+      const parts=makeEdge(vertical,excess), b=good(t,parts);
+      const before=control(b).anchor;
+      assert.equal(shape(b).hidden,false);
+      apply(b,'setFormControlValue',{controlId:control(b).id,value:2});
+      assert.ok(b.undo());assert.equal(control(b).value,1);assert.ok(b.redo());
+      round(b,doc=>{
+        assert.equal(shape(doc).tree.hidden,true);assert.equal(shape(doc).hidden,false);
+        assert.equal(control(doc).value,2);assert.deepEqual(control(doc).anchor,before);
+      },[[drawing,parts[drawing]]]);
+    }
+    for(const delta of [-1,1])assert.equal(shape(good(t,makeEdge(vertical,delta))).hidden,true);
+  }
+  const reject=(path,from,to,vertical=true,excess=12700)=>{
+    const p=makeEdge(vertical,excess);mutate(p,path,from,to);
+    const b=good(t,p);
+    assert.equal(shape(b).tree.hidden,true);assert.equal(shape(b).hidden,true,String(from));
+  };
+  reject(vml,'height:54pt','height:53pt');
+  reject(vml,'width:252pt','width:251pt',false);
+  reject(vml,'margin-top:84pt;','');
+  reject(vml,'3, 0, 5, 28','3, 0, 5, 27');
+  reject(vml,'<x:Anchor>1, 0, 4, 0, 3, 0, 5, 28</x:Anchor>','');
+  reject(vml,'ObjectType="Drop"','ObjectType="List"');
+  reject(vml,'position:absolute;margin-left:84pt','position:absolute;visibility:hidden;margin-left:84pt');
+  reject(vml,'<x:ClientData ObjectType="Drop">','<x:ClientData ObjectType="Drop"><x:FmlaMacro>unavailable</x:FmlaMacro>');
+  reject(drawing,'editAs="oneCell"','editAs="twoCell"');
+  reject(drawing,marker(3,0,6,0),marker(3,0,6,1));
+  reject(drawing,marker(3,0,6,0),marker(3,0,7,0));
+  reject(drawing,marker(1,0,4,0),marker(1,0,4,1));
+  reject(page,'moveWithCells="1"','moveWithCells="1" sizeWithCells="1"');
+  reject(page,'<x:row r="6" ht="27"','<x:row r="6" ht="28"',true,0);
+  reject(page,'<x:row r="6" ht="27"','<x:row r="6" hidden="1" ht="27"',true,0);
+  reject(page,'<x:col min="4" max="4" width="16"','<x:col min="4" max="4" width="15"',false,0);
+  reject(page,'<x:col min="4" max="4" width="16" hidden="0"','<x:col min="4" max="4" width="16" hidden="1"',false,0);
+});

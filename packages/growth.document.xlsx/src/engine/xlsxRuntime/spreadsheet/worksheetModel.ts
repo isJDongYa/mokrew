@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/worksheetModel.mjs
+import { sheetAxes } from '@mokrew/document/sheet-layout';
 import { pivotSubtotalSettings } from './pivotSubtotalSettings.js';
 import { parseXlsxFormula } from './formulaLanguage.js';
 import { parseXlsxNumberFormat } from './numberFormat.js';
@@ -221,8 +222,15 @@ export function parseXlsxWorksheetModel(entries, stableSheetId, sharedMetadata, 
         relationshipAttributeNamespace: inspection.profile.relationshipAttributes,
         documentRelationshipNamespace: inspection.profile.documentRelationships,
     };
-    if (occurrences.has('controls'))
+    if (occurrences.has('controls')) {
         drawingContext.formControls=readXlsxWorksheetControls(entries,root,drawingContext,readXlsxPackageGraph(entries));
+        // Identity must use the same intrinsic grid when loading and editing,
+        // independent of UI zoom and the current device's font substitution.
+        let controlGrid;
+        if (!format?.zeroHeight) drawingContext.controlGrid=()=>controlGrid??=sheetAxes({
+            ...format,rows:[...layout.rows.values()],columns:columnRanges,
+        });
+    }
     const drawings = parseXlsxWorksheetDrawings(entries, root, drawingContext);
     const attachedControls=new Set(drawings.map(d=>d.control?.id));
     const standaloneControls=Array.from(drawingContext.formControls?.values()??[])

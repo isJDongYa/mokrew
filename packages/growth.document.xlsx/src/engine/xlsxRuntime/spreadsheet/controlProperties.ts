@@ -3,7 +3,7 @@ import { childOoxmlElements, firstOoxmlElement, findOoxmlElements, getOoxmlAttri
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { EXCEL_VML_NAMESPACE, getXlsxVmlShapeId } from './comments.js';
 import { xlsxLegacyDrawingRoot, xlsxVmlVisibility } from './legacyDrawingValidation.js';
-import { sheetRange, sheetColumn } from '@mokrew/document/sheet-layout';
+import { type sheetAxes, sheetRange, sheetColumn } from '@mokrew/document/sheet-layout';
 
 type Element = {kind:'element';name:{namespaceUri:string;localName:string};children:{kind:string;value?:string}[]};
 const children=(node:Element|undefined,uri?:string,name?:string)=>node?childOoxmlElements(node,uri,name) as Element[]:[];
@@ -36,8 +36,9 @@ export function controlChoice(root:Element,owner:Element,controls:ReadonlyMap<st
 
 // A hidden DrawingML placeholder is not the visible form. Use only a
 // uniquely matched VML control from the sheet's selected legacy drawing.
+type VisibleHost={kind:string;shape:Element;client:Element};
 export function visibleVmlControls(entries:ReadonlyMap<string,Uint8Array>,part:string|undefined) {
-  const visible=new Map<string,string>();
+  const visible=new Map<string,VisibleHost>();
   if(!part)return visible;
   const seen=new Set<string>();
   const root=xlsxLegacyDrawingRoot(entries,part);
@@ -57,27 +58,90 @@ export function visibleVmlControls(entries:ReadonlyMap<string,Uint8Array>,part:s
     const flag=flags[0]?.children.map(c=>c.value??'').join('').trim().toLowerCase();
     if(flag!==undefined&&!['','t','true','1'].includes(flag))continue;
     const visibility=xlsxVmlVisibility(attr(shape,'style'),flag);
-    if(visibility===undefined||visibility.toLowerCase()==='visible')visible.set(id,kind.toLowerCase());
+    if(visibility===undefined||visibility.toLowerCase()==='visible')visible.set(id,{kind:kind.toLowerCase(),shape,client});
   }
   return visible;
 }
 
 type Marker={column:number;row:number;columnOffset:number;rowOffset:number};
 type SourceMarker={column:number;row:number;columnOffsetEmu:number;rowOffsetEmu:number};
-type Form={id:string;kind:string;objectType?:string;anchor?:{from:Marker;to:Marker}};
-export function visibleControlChoice(owner:Element,props:Element,shape:Element,form:Form,source:{from?:SourceMarker;to?:SourceMarker},visible:ReadonlyMap<string,string>) {
+type Form={id:string;kind:string;objectType?:string;anchor?:{from:Marker;to:Marker;moveWithCells:boolean;sizeWithCells:boolean}};
+type Source={from?:SourceMarker;to?:SourceMarker;editAs:string};
+type Grid=ReturnType<typeof sheetAxes>;
+type Axis=Grid['rows'];
+
+const same=(a:Marker,b:SourceMarker)=>a.column===b.column&&a.row===b.row&&
+  a.columnOffset===b.columnOffsetEmu&&a.rowOffset===b.rowOffsetEmu;
+const emu=(pixels:number)=>Math.round(pixels*9525);
+
+// A full-cell offset and the following zero offset identify the same edge.
+// Require both adjacent cells to have extent. Never skip a hidden dimension.
+function sameEdge(axis:Axis,a:number,x:number,b:number,y:number):boolean {
+  if(a===b)return x===y;
+  if(a>b)return sameEdge(axis,b,y,a,x);
+  return a+1===b && y===0 && x>0 && axis.size(b+1)>0 && x===emu(axis.size(a+1));
+}
+
+// A fixed-size object's host can retain a pre-resize offset beyond the end
+// of a cell. The matching VML anchor must independently record both host
+// markers in points, and its absolute box must end exactly on the drawing edge.
+function fixedEdge(host:VisibleHost,a:NonNullable<Form['anchor']>,grid:Grid,vertical:boolean) {
+  const anchors=children(host.client,host.client.name.namespaceUri,'Anchor');
+  if(anchors.length!==1 || children(anchors[0]).length)return false;
+  const raw=anchors[0]!.children.map(n=>n.value??'').join('').split(',').map(t=>t.trim());
+  const expected=[a.from,a.to].flatMap(p=>[p.column,p.columnOffset/12700,p.row,p.rowOffset/12700]);
+  if(raw.length!==8 || !raw.every((v,i)=>/^\d+$/u.test(v)&&Number(v)===expected[i]))return false;
+  const style=new Map<string,string>();
+  for(const property of (attr(host.shape,'style')??'').split(';')) {
+    if(!property.trim())continue;
+    const [name,value,extra]=property.trim().toLowerCase().split(':');
+    if(!name||!value||extra!==undefined||style.has(name.trim()))return false;
+    style.set(name.trim(),value.trim());
+  }
+  if(style.get('position')!=='absolute' || ['top','left','rotation','transform','margin'].some(n=>style.has(n)))return false;
+  const points=(key:string)=>{
+    const m=/^(\d+(?:\.\d+)?)pt$/u.exec(style.get(key)??'');
+    return m?Math.round(Number(m[1])*12700):NaN;
+  };
+  const start=points(vertical?'margin-top':'margin-left'),extent=points(vertical?'height':'width');
+  const axis=vertical?grid.rows:grid.columns;
+  const origin=vertical?a.from.row:a.from.column,edge=vertical?a.to.row:a.to.column;
+  return extent>0 && start===emu(axis.offset(origin+1))+(vertical?a.from.rowOffset:a.from.columnOffset)
+    && start+extent===emu(axis.offset(edge+2));
+}
+
+function matchingAnchors(host:VisibleHost,a:NonNullable<Form['anchor']>,source:Source,geometry?:()=>Grid|undefined) {
+  const {from,to}=source;
+  if(!from||!to)return false;
+  if(same(a.from,from)&&same(a.to,to))return true;
+  const grid=geometry?.();
+  if(!grid)return false;
+  const row=(p:Marker,q:SourceMarker)=>sameEdge(grid.rows,p.row,p.rowOffset,q.row,q.rowOffsetEmu);
+  const col=(p:Marker,q:SourceMarker)=>sameEdge(grid.columns,p.column,p.columnOffset,q.column,q.columnOffsetEmu);
+  if(!row(a.from,from)||!col(a.from,from))return false;
+  if(row(a.to,to)&&col(a.to,to))return true;
+  if(source.editAs!=='oneCell'||!a.moveWithCells||a.sizeWithCells||!same(a.from,from))return false;
+  const overflow=(axis:Axis,index:number,offset:number,next:number,end:number)=>
+    index+1===next && end===0 && axis.size(next+1)>0 && axis.size(index+1)>0 && offset>emu(axis.size(index+1));
+  if(a.to.column===to.column&&a.to.columnOffset===to.columnOffsetEmu &&
+      overflow(grid.rows,a.to.row,a.to.rowOffset,to.row,to.rowOffsetEmu))return fixedEdge(host,a,grid,true);
+  if(a.to.row===to.row&&a.to.rowOffset===to.rowOffsetEmu &&
+      overflow(grid.columns,a.to.column,a.to.columnOffset,to.column,to.columnOffsetEmu))return fixedEdge(host,a,grid,false);
+  return false;
+}
+
+export function visibleControlChoice(owner:Element,props:Element,shape:Element,form:Form,source:Source,visible:ReadonlyMap<string,VisibleHost>,geometry?:()=>Grid|undefined) {
   const branches=children(owner);
   if(branches.length>2||branches[0]?.name.localName!=='Choice'||children(branches[0]).length!==1)return false;
   if(branches[1]&&(branches[1].name.namespaceUri!==ns.markupCompatibility||branches[1].name.localName!=='Fallback'||children(branches[1]).length))return false;
   if(!Object.hasOwn(editableFormTypes,form.kind)||!form.anchor||!shape||shape.name.localName!=='sp'||attr(shape,'macro'))return false;
   const id='_x0000_s'+form.id;
-  if(!form.objectType||visible.get(id)!==form.objectType.toLowerCase())return false;
+  const host=visible.get(id);
+  if(!host||!form.objectType||host.kind!==form.objectType.toLowerCase())return false;
   const extensions=children(first(props,ns.drawingml,'extLst'),ns.drawingml,'ext');
   if(!extensions.some(e=>attr(e,'uri')?.toUpperCase()==='{63B3BB69-23CF-44E3-9099-C40C66FF867C}'&&
     attr(first(e,ns.drawing2010,'compatExt'),'spid')===id))return false;
-  const same=(a:Marker,b?:SourceMarker)=>b&&a.column===b.column&&a.row===b.row&&
-    a.columnOffset===b.columnOffsetEmu&&a.rowOffset===b.rowOffsetEmu;
-  return same(form.anchor.from,source.from)&&same(form.anchor.to,source.to);
+  return matchingAnchors(host,form.anchor,source,geometry);
 }
 
 // MCE projects clones. Match edits back to the selected source node, leaving

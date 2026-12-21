@@ -254,7 +254,7 @@ export function parseXlsxWorksheetDrawings(entries, worksheetRoot, context, role
                         ? rel.resolvedTarget : undefined;
                     visibleControls=visibleVmlControls(entries,part);
                 }
-                if (visibleControlChoice(owner,properties,top,control,anchorSource,visibleControls)) common.hidden=false;
+                if (visibleControlChoice(owner,properties,top,control,anchorSource,visibleControls,context.controlGrid)) common.hidden=false;
             }
             return Object.freeze({ ...common, kind:'control', control, ...(top ? {tree:readWorksheetShapeTree(top,textImage,theme)} : {}) });
         }
