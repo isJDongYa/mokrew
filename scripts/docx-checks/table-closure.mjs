@@ -150,7 +150,11 @@ function head(t,src){
       const inserted=cell(now,2,0);
       assert.equal(inserted.colSpan,2);
       assert.equal(inserted.width.value,252);
-      assert.deepEqual(now.rows[2].directRowProperties,rowStyle);
+      assert.deepEqual(now.rows[2].directRowProperties,{...rowStyle,conditionalRegion:{
+        mask:'000000100000',flags:{firstRow:false,lastRow:false,firstColumn:false,lastColumn:false,
+          oddHBand:true,evenHBand:false,oddVBand:false,evenVBand:false,firstRowFirstColumn:false,
+          firstRowLastColumn:false,lastRowFirstColumn:false,lastRowLastColumn:false},
+      }});
       result.continuation={...appearance(inserted),...rowStyle};
     }
     return result;

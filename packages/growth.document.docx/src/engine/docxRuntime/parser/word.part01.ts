@@ -1061,29 +1061,27 @@ function optionalNumberSummary(key, value) {
     return value === undefined ? {} : { [key]: value };
 }
 
-function parseTableStyle(style, themeFonts) {
+// A structural edit needs the table region definitions and header extent
+// only. Do not resolve theme fonts or text formatting in that projection.
+function parseTableStyle(style, themeFonts?) {
+    const level = (node, conditions = new Map()) => {
+        const table = parseTableSurface(directWordChild(node, 'tblPr'));
+        const row = parseTableRowSurface(directWordChild(node, 'trPr'));
+        if (!themeFonts) return { table, row, conditions };
+        return {
+            paragraph: parseParagraphProperties(directWordChild(node, 'pPr')),
+            run: parseRunProperties(directWordChild(node, 'rPr'), themeFonts),
+            table, row,
+            cell: parseTableCellSurface(directWordChild(node, 'tcPr')),
+            conditions,
+        };
+    };
     const conditions = new Map();
     for (const conditional of directWordChildren(style, 'tblStylePr')) {
         const type = wordAttribute(conditional, 'type');
-        if (!type)
-            continue;
-        conditions.set(type, {
-            paragraph: parseParagraphProperties(directWordChild(conditional, 'pPr')),
-            run: parseRunProperties(directWordChild(conditional, 'rPr'), themeFonts),
-            table: parseTableSurface(directWordChild(conditional, 'tblPr')),
-            row: parseTableRowSurface(directWordChild(conditional, 'trPr')),
-            cell: parseTableCellSurface(directWordChild(conditional, 'tcPr')),
-            conditions: new Map(),
-        });
+        if (type) conditions.set(type, level(conditional));
     }
-    return {
-        paragraph: parseParagraphProperties(directWordChild(style, 'pPr')),
-        run: parseRunProperties(directWordChild(style, 'rPr'), themeFonts),
-        table: parseTableSurface(directWordChild(style, 'tblPr')),
-        row: parseTableRowSurface(directWordChild(style, 'trPr')),
-        cell: parseTableCellSurface(directWordChild(style, 'tcPr')),
-        conditions,
-    };
+    return level(style, conditions);
 }
 
 function mergeTableStyle(base, own) {

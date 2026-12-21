@@ -934,6 +934,32 @@ function parseWordInkContent(pkg, partPath) {
     return recognitions.length ? {...model,recognitions} : model;
 }
 
+// Use the same logical tracks and leading header extent for rendering and
+// for the conditional selectors written after a change to this table.
+export function tableRegionGrid(table, grid, resolvedStyle, tableSurface, multirowHeaderStyle, wrappers) {
+    const rows = wordTableMembers(table, 'tr', wrappers);
+    // Repetition is always driven by the leading tblHeader rows. The
+    // compatibility switch only extends their first-row formatting.
+    let styledHeaders = 1;
+    if (multirowHeaderStyle) {
+        const end = rows.findIndex(row => {
+            const flag = directWordChild(directWordChild(row, 'trPr'), 'tblHeader');
+            return !(flag ? onOffElement(flag) : resolvedStyle.row?.repeatHeader);
+        });
+        styledHeaders = Math.max(1, end < 0 ? rows.length : end);
+    }
+    // A table can retain a style's conditional definitions while removing tblLook.
+    // Keep the base and wholeTable formats, without inventing active regions.
+    const look = tableSurface.look ?? {
+        firstRow: false, lastRow: false, firstColumn: false, lastColumn: false,
+        horizontalBanding: false, verticalBanding: false,
+    };
+    const authored = directWordChildren(grid, 'gridCol').map(column => twipPoints(wordAttribute(column, 'w')));
+    const rowGrids = rows.map(row => wordTableRowGrid(row, authored.length || undefined, wordTableMembers(row, 'tc', wrappers)));
+    const columnCount = rowGrids.reduce((count, row) => Math.max(count, row.before + row.occupied + row.after), authored.length);
+    return { rows, rowGrids, styledHeaders, authored, columnCount, look };
+}
+
 function parseTable(table, relationships, context, sourcePartPath = context.documentPart, location = {}) {
     const tableIndex = context.tableIndex++;
     const tableAnchor = context.sourceNodes.get(table);
@@ -967,26 +993,8 @@ function parseTable(table, relationships, context, sourcePartPath = context.docu
         }
         return scope;
     }
-    const rows = wordTableMembers(table, 'tr', wrappers);
-    // Repetition is always driven by the leading tblHeader rows. The
-    // compatibility switch only extends their first-row formatting.
-    let styledHeaders = 1;
-    if (context.multirowHeaderStyle) {
-        const end = rows.findIndex(row => {
-            const flag = directWordChild(directWordChild(row, 'trPr'), 'tblHeader');
-            return !(flag ? onOffElement(flag) : resolvedStyle.row?.repeatHeader);
-        });
-        styledHeaders = Math.max(1, end < 0 ? rows.length : end);
-    }
-    // A table can retain a style's conditional definitions while removing tblLook.
-    // Keep the base and wholeTable formats, without inventing active regions.
-    const look = tableSurface.look ?? {
-        firstRow: false, lastRow: false, firstColumn: false, lastColumn: false,
-        horizontalBanding: false, verticalBanding: false,
-    };
-    const authored = directWordChildren(grid, 'gridCol').map(column => twipPoints(wordAttribute(column, 'w')));
-    const rowGrids = rows.map(row => wordTableRowGrid(row, authored.length || undefined, wordTableMembers(row, 'tc', wrappers)));
-    const columnCount = rowGrids.reduce((count, row) => Math.max(count, row.before + row.occupied + row.after), authored.length);
+    const { rows, rowGrids, styledHeaders, authored, columnCount, look } =
+        tableRegionGrid(table, grid, resolvedStyle, tableSurface, context.multirowHeaderStyle, wrappers);
     const columnWidths = Array.from({ length: columnCount }, (_, index) => authored[index] ?? 0);
     return {
         type: 'table',
@@ -1132,8 +1140,8 @@ function parseTableSurface(properties) {
         ...optional('cellSpacing', tableMeasurePoints(directWordChild(properties, 'tblCellSpacing'))),
         ...optional('shading', parseShading(directWordChild(properties, 'shd'))),
         ...optional('borders', parseTableBorders(directWordChild(properties, 'tblBorders'))),
-        ...optional('rowBandSize', bandSize(properties, 'tblStyleRowBandSize')),
-        ...optional('columnBandSize', bandSize(properties, 'tblStyleColBandSize')),
+        ...optional('rowBandSize', tableBandSize(properties, 'tblStyleRowBandSize')),
+        ...optional('columnBandSize', tableBandSize(properties, 'tblStyleColBandSize')),
         ...tableLookDeclaration(directWordChild(properties, 'tblLook')),
         ...optional('borderDeclarations', directWordChild(properties, 'tblBorders') && wordInfrastructureAst(directWordChild(properties, 'tblBorders'))),
         ...optional('cellMargins', parseCellMargins(directWordChild(properties, 'tblCellMar'))),
@@ -1212,19 +1220,23 @@ function parseTableLook(element) {
     return tableLookDeclaration(element).look;
 }
 
-function bandSize(properties, field) {
+export function tableBandSize(properties, field) {
     const value = Number(wordAttribute(directWordChild(properties, field), 'val'));
     return Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
 
-const regionFlags = ['firstRow', 'lastRow', 'firstColumn', 'lastColumn', 'oddVBand', 'evenVBand',
-    'oddHBand', 'evenHBand', 'firstRowLastColumn', 'firstRowFirstColumn', 'lastRowLastColumn', 'lastRowFirstColumn'];
+// ST_Cnf order associates each named flag with its tblStylePr type.
+export const tableSelectors = [
+    ['firstRow', 'firstRow'], ['lastRow', 'lastRow'], ['firstColumn', 'firstCol'], ['lastColumn', 'lastCol'],
+    ['oddVBand', 'band1Vert'], ['evenVBand', 'band2Vert'], ['oddHBand', 'band1Horz'], ['evenHBand', 'band2Horz'],
+    ['firstRowLastColumn', 'neCell'], ['firstRowFirstColumn', 'nwCell'], ['lastRowLastColumn', 'seCell'], ['lastRowFirstColumn', 'swCell'],
+] as const;
 
-function tableConditionalRegion(element) {
+export function tableConditionalRegion(element) {
     if (!element) return undefined;
     const raw = wordAttribute(element, 'val');
     const mask = element.name.namespaceUri === OOXML_NAMESPACE.wordprocessingml && /^[01]{12}$/u.test(raw ?? '') ? raw : undefined;
-    const flags = Object.fromEntries(regionFlags.flatMap((flag, index) => {
+    const flags = Object.fromEntries(tableSelectors.flatMap(([flag], index) => {
         const value = wordBoolean(wordAttribute(element, flag), element.name.namespaceUri) ??
             (mask === undefined ? undefined : mask[index] === '1');
         return value === undefined ? [] : [[flag, value]];
@@ -1232,7 +1244,7 @@ function tableConditionalRegion(element) {
     return { ...optional('mask', mask), flags };
 }
 
-function tableConditionalStyles(style, look, rowIndex, rowCount, styledHeaders, cellIndex, cellCount, surface = style.table, span = 1, types = []) {
+export function tableRegionTypes(look, rowIndex, rowCount, styledHeaders, cellIndex, cellCount, surface, span = 1, types: string[] = []) {
     const bandRowIndex = rowIndex - (look.firstRow ? styledHeaders : 0);
     if (look.horizontalBanding && bandRowIndex >= 0)
         types.push(Math.floor(bandRowIndex / (surface.rowBandSize ?? 1)) % 2 === 0 ? 'band1Horz' : 'band2Horz');
@@ -1257,6 +1269,11 @@ function tableConditionalStyles(style, look, rowIndex, rowCount, styledHeaders, 
         types.push('swCell');
     if (look.lastRow && look.lastColumn && cellCount !== undefined && cellIndex + span === cellCount && rowIndex === rowCount - 1)
         types.push('seCell');
+    return types;
+}
+
+function tableConditionalStyles(style, look, rowIndex, rowCount, styledHeaders, cellIndex, cellCount, surface = style.table, span = 1, types = []) {
+    tableRegionTypes(look, rowIndex, rowCount, styledHeaders, cellIndex, cellCount, surface, span, types);
     return types.flatMap((type) => {
         const condition = style.conditions.get(type);
         return condition ? [condition] : [];

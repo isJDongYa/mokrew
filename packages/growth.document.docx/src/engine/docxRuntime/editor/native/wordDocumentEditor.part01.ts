@@ -22,6 +22,7 @@ import { writeWordPermissionRange } from './writeWordPermissionRange.js';
 import { wordBoolean } from '../../parser/wordSchemaValues.js';
 import { wordHardBreaks } from '../../wordHardBreaks.js';
 import { wordTableMembers } from '../../wordTableGrid.js';
+import { editTableSelectors } from './wordTableSelectors.js';
 import { moveWordChapter } from './wordChapterEditing.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part01.mjs
 import { patchWordPageBackground, patchWordSectionPageBorders, patchWordSectionLineNumbers } from './pageSurfaces.js';
@@ -154,6 +155,8 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     if (!preserveStructure)
         ensureStableContextStructuralIdentifiers(context, ensureStableParagraphIdentifiers(context));
     const trackChanges = wordTrackChangesEnabled(partChanges, partPath);
+    const selectors = trackChanges ? undefined : editTableSelectors(context, command);
+    let split;
     if (isWordShapeGroupCommand(command)) {
         if (trackChanges) throw new Error('请先关闭修订再组合图形');
         writeWordShapeGrouping(context, command);
@@ -343,7 +346,7 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     }
     else if (isWordTableLayoutEdit(command)) {
         if (trackChanges) throw new Error('Turn off change tracking before changing DOCX table layout');
-        writeWordTableLayoutEdit(context, requireTable(context, command.tableId), command);
+        split = writeWordTableLayoutEdit(context, requireTable(context, command.tableId), command);
     }
     else if (command.kind === 'word.insertTableRow') {
         const table = editableTableGrid(context, command);
@@ -731,6 +734,7 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
         }
         deleteWordComment(partPath, context, [...context.removedComments.keys()]);
     }
+    selectors?.(split);
     pruneGeneratedWordListDefinitions(context);
     if (!preserveStructure) ensureStableContextStructuralIdentifiers(context);
 }

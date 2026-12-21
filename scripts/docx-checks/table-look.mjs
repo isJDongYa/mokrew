@@ -1,3 +1,4 @@
+import { verifyTableSelectors } from '../docx-table-selectors.mjs';
 import { installed, documentCheck } from '../document-check.mjs';
 const checkFiles = documentCheck('docx', 'table-look');
 import assert from 'node:assert/strict';
@@ -174,6 +175,8 @@ for (const [label,properties,expected] of [
   (report.bandPeriod??=[]).push({label,expected,sha256:digest(bytes)});
   session.close();reopened.close();
 }
+
+report.selectors=await verifyTableSelectors({open,output,file,handbook,standard,conditions,digest});
 
 if (process.env.MOKREW_DOCX_TABLE_HANDOVER) {
   for (const stage of ['S0','S1','S2','S3']) {

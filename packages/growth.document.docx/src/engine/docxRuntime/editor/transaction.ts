@@ -173,6 +173,7 @@ export function editDocxParts(
       contentControls?: readonly {contentControlId:string; dataBinding?:unknown; type?:string;lock?:string;sourcePartPath?:string}[];
       numbering?: {partPath:string};
       styleSheet?: {partPath:string};
+      settings?: {officeSettings?: {differentiateMultirowTableHeaders?:boolean};documentProtection?: {enforcement?:boolean}};
       partDiagnostics?: readonly {part:string; role?:string}[];
     };
     embeddedWorkbooks?: readonly DocxWorkbook[]; mainPart: DocxXmlPart; xmlParts: readonly DocxXmlPart[]; container: ReturnType<typeof parseOoxmlPackageModel> },
@@ -240,6 +241,8 @@ export function editDocxParts(
     importCache,
     documentPart: ast.mainPart.path,
     numberingPart: ast.word?.numbering?.partPath,
+    tableSettings: ast.word?.settings,
+    stylePart: ast.word?.styleSheet?.partPath,
     definitionPart(role: 'numbering' | 'styles', conventional: string) {
       // Creating a missing definition is allowed. Adopting an unrelated XML
       // part or trying to repair an invalid relationship is a separate edit.

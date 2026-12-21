@@ -292,7 +292,7 @@ function reshapeTable(context,table,{action,cellId,repeatHeader}) {
     insertAfter(context.root,separator,next);
     relayout(table,columns,width.slice(0,c));
     relayout(next,right,width.slice(c));
-    return;
+    return next;
   }
   if (action==='transpose') {
     assertGridSize(nc,nr);
@@ -444,6 +444,7 @@ function splitTable(context, table, rowId) {
   const next = wordElement(context, 'tbl', [], [...copies, ...moved]);
   insertAfter(context.root, table, separator);
   insertAfter(context.root, separator, next);
+  return next;
 }
 
 function distributeRows(context, table, command) {

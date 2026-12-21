@@ -102,14 +102,7 @@ function openStyles(context, companion, create) {
     const document = existing ? changes.read(partPath) : newWordPart(namespace, 'styles');
     const root = childOoxmlElements(document).find(node => node.name.namespaceUri === namespace && node.name.localName === 'styles');
     if (!root) throw new Error(`Invalid DOCX style definitions part: ${partPath}`);
-    const nodes = new Map(), duplicates = new Set();
-    for (const node of childOoxmlElements(root)) {
-        if (!isWord(node, 'style')) continue;
-        const id = value(node, 'styleId');
-        if (!id) continue;
-        if (nodes.has(id)) duplicates.add(id);
-        nodes.set(id, node);
-    }
+    const { nodes, duplicates } = styleIndex(root);
     if (!relation && !companion) {
         const base = namespace === OOXML_NAMESPACE.strictWordprocessingml ? 'http://purl.oclc.org/ooxml/officeDocument/relationships'
             : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -119,6 +112,39 @@ function openStyles(context, companion, create) {
         ensureContentTypeOverride(changes, `/${partPath}`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml');
     }
     return { root, nodes, duplicates, document, partPath, context: { ...context, root, wordPrefix: root.name.prefix || 'w' } };
+}
+
+function styleIndex(root) {
+    const nodes = new Map(), duplicates = new Set();
+    for (const node of childOoxmlElements(root)) {
+        if (!isWord(node, 'style')) continue;
+        const id = value(node, 'styleId');
+        if (!id) continue;
+        if (nodes.has(id)) duplicates.add(id);
+        nodes.set(id, node);
+    }
+    return {nodes, duplicates};
+}
+
+function tableStylePath(part, key) {
+    const parents = new Set();
+    while (key) {
+        const node = part.nodes.get(key);
+        if (!node || part.duplicates.has(key) || value(node,'type') !== 'table' || parents.has(node)) return;
+        parents.add(node);
+        key = childValue(node,'basedOn');
+    }
+    return [...parents];
+}
+
+export function tableStyleDefinitions(context, table) {
+    const path = context.partChanges.stylePart;
+    if (!path) return;
+    const props = directWordChild(table, 'tblPr');
+    const id = childValue(props, 'tblStyle');
+    if (!id) return [];
+    const root = childOoxmlElements(context.partChanges.inspect(path), context.wordNamespace, 'styles')[0];
+    if (root) return tableStylePath(styleIndex(root),id);
 }
 
 function commitStylePart(part) {
@@ -303,22 +329,18 @@ export function ensureTableStyleBands(context, table, look) {
     for (const part of parts) {
         const style = part.nodes.get(id);
         if (value(style, 'default') && !['0','off','false'].includes(value(style, 'default'))) return;
-        const parents = new Set();
+        const parents = tableStylePath(part,id);
+        if (!parents) return;
         const conditions = new Set();
-        let key = id;
-        while (key) {
-            const node = part.nodes.get(key);
-            if (!node || part.duplicates.has(key) || value(node,'type') !== 'table' || parents.has(node)) return;
-            parents.add(node);
+        for (const node of parents) {
             for (const child of childOoxmlElements(node)) {
                 if (isWord(child,'tblStylePr')) conditions.add(value(child,'type'));
             }
-            key = childValue(node,'basedOn');
         }
         for (const [, field, odd, even] of axes) {
             if (!conditions.has(odd) && !conditions.has(even)) continue;
             // Never replace an authored or inherited size, including an explicit zero.
-            if ([...parents].some(node => {
+            if (parents.some(node => {
                 const props = directWordChild(node, 'tblPr');
                 return props && directWordChild(props, field);
             })) continue;
