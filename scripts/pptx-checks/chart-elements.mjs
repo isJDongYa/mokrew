@@ -466,6 +466,22 @@ test('PPTX line smoothing respects plot and series flags with shared paint and s
   }
 });
 
+test('PPTX category axis tolerance yields to the data drawn on its baseline',async()=>{
+  const {chartHit}=await installed('document/dist/drawing/slide-chart-scene.js');
+  const doc=open();
+  try {
+    for(const item of [chart(doc),dataChart(doc)]){
+      const series=[{...item.series[0],values:[40,0,0]}];
+      const {scene}=render({...item,series,chartAppearance:{...item.chartAppearance,hideCategory:false}});
+      const plot=scene.find(q=>q.target.kind==='plot').box;
+      const target=(fraction,dy)=>chartHit(scene,{x:plot.x+plot.width*fraction,y:plot.y+plot.height+dy},{x:2,y:3}).target;
+      assert.deepEqual(target(.5,-.9),{kind:'point',seriesIndex:0,pointIndex:1});
+      if(item.chartAppearance.plot==='line')assert.deepEqual(target(2/3,-.8),{kind:'series',seriesIndex:0});
+      assert.deepEqual(target(.5,10),{kind:'axis',axis:'category'});
+    }
+  } finally {doc.close()}
+});
+
 test('PPTX series colors follow native identities when rows are moved or filtered',()=>{
   const doc=open();
   try {

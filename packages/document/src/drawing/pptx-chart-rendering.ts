@@ -306,6 +306,9 @@ export function paintPptxChart(
     for (let i=0;i<columns;i++) { context.moveTo(mapX(i),bottom);context.lineTo(mapX(i),bottom+3) }
   }
   context.stroke();
+  // Register both axes behind the data. The category axis tolerance must
+  // not cover zero-valued points and horizontal segments on the baseline.
+  if (!appearance.hideCategory) scene?.push({ target: { kind: 'axis', axis: 'category' }, box: { x: left, y: bottom, width: right - left, height: 20 } });
   if (!appearance.hideValue) scene?.push({ target: { kind: 'axis', axis: 'value' }, box: { x: left - 37, y: top - 5, width: 37, height: bottom - top + 10 } });
   const labels: { x: number; y: number; text: string; max: number; align: CanvasTextAlign; layout: unknown; target?: ChartElement }[] = [];
   const pointRegions: ChartRegion[] = [];
@@ -403,7 +406,6 @@ export function paintPptxChart(
   } else if (!appearance.hideCategory) series[0]?.labels.forEach((label,index) => {
     if (index % Math.max(1,Math.ceil(45/step)) === 0) context.fillText(label,mapX(index),bottom+16,Math.max(23,step-2));
   });
-  if (!appearance.hideCategory) scene?.push({ target: { kind: 'axis', axis: 'category' }, box: { x: left, y: bottom, width: right - left, height: 20 } });
   context.fillStyle = '#28323c';
   context.font = 'bold 12px sans-serif';
   const titleLayouts = object(appearance.axisTitleLayouts);
