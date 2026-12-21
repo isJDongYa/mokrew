@@ -1,4 +1,4 @@
-import { wordThemeTone } from '@mokrew/docx-shared/theme-tone';
+import { resolveWordThemeColor, wordThemeSlotName } from '@mokrew/docx-shared/theme-tone';
 import { readThemeFormats, type ThemeFormats } from './wordThemeFormats.js';
 import { docxSharedValue } from '../ast/sharedValues.js';
 import { themeDrawingOptions } from '../wordDrawingOptions.js';
@@ -12,11 +12,6 @@ export const wordDefaultPalette: Record<WordThemeSlot, string> = {
 };
 export const wordThemeFontRoles = ['latin','ea','cs'] as const;
 
-const wordSlotNames: Record<string, WordThemeSlot> = {
-  dark1:'dk1', light1:'lt1', dark2:'dk2', light2:'lt2',
-  text1:'dk1', background1:'lt1', text2:'dk2', background2:'lt2',
-  hyperlink:'hlink', followedHyperlink:'folHlink',
-};
 const mappingKeys: Record<string, string> = {
   text1:'t1', background1:'bg1', text2:'t2', background2:'bg2',
   accent1:'accent1', accent2:'accent2', accent3:'accent3', accent4:'accent4', accent5:'accent5', accent6:'accent6',
@@ -95,7 +90,7 @@ const drawingRoles: Record<string,string> = {
 function drawingColors(palette:WordThemePalette['palette'], mappings:WordThemePalette['mappings']) {
   const effective:Record<string,string> = {...palette};
   for (const [role,destination] of Object.entries(mappings)) {
-    const slot = wordSlotNames[destination] ?? destination;
+    const slot = wordThemeSlotName(destination);
     if (Object.hasOwn(palette,slot)) effective[drawingRoles[role] ?? role] = palette[slot as WordThemeSlot];
   }
   return effective;
@@ -131,15 +126,6 @@ export function parseWordThemePalette(document: unknown, mapping: WordThemeEleme
     mappings,
   };
   return {themePalette,drawingPalette};
-}
-
-export function resolveWordThemeColor(theme: WordThemePalette | undefined, token: string | undefined, tint?: string, shade?: string): string | undefined {
-  if (!token || token === 'none' || !theme?.authored) return;
-  const mapped = theme.mappings[token] ?? token;
-  const name = wordSlotNames[mapped] ?? mapped;
-  const value = theme.palette[name as WordThemeSlot];
-  if (!value) return;
-  return wordThemeTone(value, tint, shade);
 }
 
 type SurfaceInk = {

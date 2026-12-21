@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { resolveWordThemeColor } from '@mokrew/docx-shared/theme-tone';
 import { readWordBookmarks } from './wordBookmarks.js';
 import { checkStoreChecksums } from '../wordBindingChecksum.js';
 import { attachControlLinks } from '../wordControlLinks.js';
@@ -11,7 +12,7 @@ import { readFieldStamp } from '../fieldCache.js';
 import { bindWordFormatSources } from '../ast/formatSources.js';
 import { numberingIdentityIndex } from '../wordDurableId.js';
 import { wordBoolean } from './wordSchemaValues.js';
-import { parseWordThemePalette, resolveWordThemeColor, themeNamespace, themedWordSurface } from './wordTheme.js';
+import { parseWordThemePalette, themeNamespace, themedWordSurface } from './wordTheme.js';
 import { registerWordPermissionRanges } from './wordPermissionRanges.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/word.part01.mjs
 import { collectWordContentsGroups, contentsOwners, wordHeadingContentsOptions } from '../wordContentsGroups.js';

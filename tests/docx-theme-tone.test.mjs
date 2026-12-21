@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { wordThemeTone } from '../dist/tree/node_modules/@mokrew/docx-shared/dist/theme-tone.js';
+import { wordThemeTone, resolveWordThemeColor } from '../dist/tree/node_modules/@mokrew/docx-shared/dist/theme-tone.js';
 
 test('theme bands retain their authored channel boundaries when read or selected', () => {
   assert.equal(wordThemeTone('4F81BD','3F'),'D3DFEE');
@@ -33,4 +33,15 @@ test('hue interpolation and luminance use their own integer boundaries', () => {
   assert.equal(wordThemeTone('336699','99'),'75A2D1');
   assert.equal(wordThemeTone('C0504D','33'),'F2DBDB');
   assert.equal(wordThemeTone('C0504D',undefined,'10'),'0C0404');
+});
+
+test('table previews and document surfaces resolve the same role once before applying a modifier', () => {
+  const palette = Object.freeze({accent1:'4F81BD',accent2:'C0504D',dk2:'336699'});
+  const theme = Object.freeze({authored:true,palette,mappings:{accent2:'accent1',accent1:'dark2'}});
+  assert.equal(resolveWordThemeColor(theme,'accent2','3F'),'D3DFEE');
+  assert.equal(resolveWordThemeColor(theme,'accent1',undefined,'CC'),'28517A');
+  assert.equal(resolveWordThemeColor(theme,'text2'),'336699');
+  assert.equal(resolveWordThemeColor({...theme,authored:false},'accent2','3F'),undefined);
+  for (const token of ['none','accent6','constructor','toString',undefined])
+    assert.equal(resolveWordThemeColor(theme,token),undefined);
 });

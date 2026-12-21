@@ -1,3 +1,4 @@
+import { resolveWordThemeColor, type WordThemeColors } from '@mokrew/docx-shared/theme-tone';
 import { tableStylePresets, standardTablePresets, otherTablePresets } from './word-table-presets.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { type Fields, numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
@@ -7,20 +8,27 @@ type Paint = { fill?: string; edge?: string };
 const child = (node:unknown, name:string) => records(object(node).children).find(n=>n.name===name);
 const attr = (node:unknown, name:string) => records(object(node).attributes).find(n=>n.name===name)?.value;
 
-// Read the resolved style from the document. Cached document colors stay independent of the UI theme.
-function surface(properties:Fields):Paint {
+// The style's stored RGB can still describe the previous document theme.
+function surface(properties:Fields, colors:WordThemeColors):Paint {
+  const ink = (node:unknown, field:'fill'|'color') => {
+    const token = field === 'fill' ? 'themeFill' : 'themeColor';
+    const prefix = field === 'fill' ? 'themeFill' : 'theme';
+    const resolved = resolveWordThemeColor(colors,stringValue(attr(node,token)),
+      stringValue(attr(node,prefix+'Tint')),stringValue(attr(node,prefix+'Shade')));
+    return solidColor(resolved ?? attr(node,field));
+  };
   const fill = child(properties.cell,'shd') ?? child(properties.table,'shd');
   const borders = child(properties.cell,'tcBorders') ?? child(properties.table,'tblBorders');
   const line = child(borders,'bottom') ?? child(borders,'insideH') ?? child(borders,'top');
-  const color = solidColor(attr(fill,attr(fill,'val')==='solid'?'color':'fill'));
-  const edge = solidColor(attr(line,'color'));
+  const color = ink(fill,attr(fill,'val')==='solid'?'color':'fill');
+  const edge = ink(line,'color');
   return {...(color ? {fill:color} : {}), ...(edge ? {edge} : {})};
 }
 
-function tablePaint(style:Fields, look:Fields) {
+function tablePaint(style:Fields, look:Fields, colors:WordThemeColors) {
   const resolved = object(style.computed);
-  const conditions = new Map(records(resolved.conditions).map(c=>[c.type,surface(object(c.computed))]));
-  const base = {...surface(resolved), ...conditions.get('wholeTable')};
+  const conditions = new Map(records(resolved.conditions).map(c=>[c.type,surface(object(c.computed),colors)]));
+  const base = {...surface(resolved,colors), ...conditions.get('wholeTable')};
   const band = (name:string) => numeric(Number(attr(child(resolved.table,name),'val'))) || 1;
   const rowBand = band('tblStyleRowBandSize'), columnBand = band('tblStyleColBandSize');
   return (row:number, col:number, lastRow:boolean, lastCol:boolean, rowLook:Fields=look) => {
@@ -45,6 +53,12 @@ export function wordTableStyleGallery(tools:OfficeTools, word:Fields, table:Fiel
   const styles = records(object(word.styleSheet).styles).filter(s=>s.type==='table' && s.id);
   const quick = element('div','word-quick-styles word-table-gallery');
   const look = object(table.look);
+  const theme = object(word.themePalette);
+  const colors = {authored:theme.authored===true, palette:object(theme.palette), mappings:object(theme.mappings)};
+  const accentInk = (index:number) => {
+    const token=index?'accent'+index:'dk1';
+    return solidColor(resolveWordThemeColor(colors,token) ?? colors.palette[token]);
+  };
   const set = (styleId:unknown) => ({kind:'word.setTableProperties',tableId:table.id,properties:{styleId}});
   const restores:(()=>void)[] = [];
   let owner:HTMLElement|undefined;
@@ -95,7 +109,7 @@ export function wordTableStyleGallery(tools:OfficeTools, word:Fields, table:Fiel
   };
   const tile = (item:Fields, popup=false) => {
     const name=stringValue(item.name??item.id);
-    const paint=tablePaint(item,look);
+    const paint=tablePaint(item,look,colors);
     const control=button(name,()=>{
       reset();
       if (popup) tools.app.popups.close();
@@ -216,11 +230,10 @@ export function wordTableStyleGallery(tools:OfficeTools, word:Fields, table:Fiel
     ] as const;
     const draft=Object.fromEntries(choices.map(([key])=>[key,!!look[key]]));
     const accentNodes:HTMLButtonElement[]=[];
-    const palette=object(object(word.themePalette).palette);
     for(let i=0;i<=6;i++){
       const name=tools.label(i?['强调色 '+i,'Accent '+i]:['黑色','Black']);
       const swatch=button(name,()=>{accent=i;refresh()});
-      const bg=solidColor(palette[i?'accent'+i:'dk1'])||['#000000','#4F81BD','#C0504D','#9BBB59','#8064A2','#4BACC6','#F79646'][i]!;
+      const bg=accentInk(i)||['#000000','#4F81BD','#C0504D','#9BBB59','#8064A2','#4BACC6','#F79646'][i]!;
       swatch.style.cssText='min-width:22px;width:22px;height:22px;min-height:22px;border:1px solid var(--line);padding:0;border-radius:50%;background:'+bg+';color:white;text-shadow:0 1px 2px #222';
       swatch.dataset.wordTableAccent=String(i);swatch.title=name;
       accentNodes.push(swatch);theme.append(swatch);
@@ -237,7 +250,7 @@ export function wordTableStyleGallery(tools:OfficeTools, word:Fields, table:Fiel
       const change={kind:'word.setTableProperties',tableId:table.id,properties:{styleId:item.id,look:{...draft}}};
       const cell=records(records(table.rows)[0]?.cells)[0];
       if(diagonal&&cell){
-        const edge={style:'single',size:.5,color:solidColor(palette[accent?'accent'+accent:'dk1'])||'#000000'};
+        const edge={style:'single',size:.5,color:accentInk(accent)||'#000000'};
         tools.app.act(()=>tools.dispatch({kind:'document.batch',commands:[change,{kind:'word.setTableCellProperties',tableId:table.id,cellId:cell.id,
           properties:{borders:{...object(object(cell.directCellProperties).borders),diagonalDown:edge}}}]}));
       }else tools.app.act(()=>tools.dispatch(change));
@@ -257,8 +270,8 @@ export function wordTableStyleGallery(tools:OfficeTools, word:Fields, table:Fiel
         control.dataset.hint=name;
         control.style.cssText='width:100%;height:48px;padding:4px;background:white;display:grid;gap:0;align-items:stretch;justify-items:stretch;overflow:hidden;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:repeat(4,minmax(0,1fr));border:1px solid var(--line)';
         control.setAttribute('aria-pressed',String(item.id===styleId&&!diagonal));
-        const paint=tablePaint(item,draft);
-        const tint=solidColor(palette[accent?'accent'+accent:'dk1'])||'#000000';
+        const paint=tablePaint(item,draft,colors);
+        const tint=accentInk(accent)||'#000000';
         for(let i=0;i<16;i++){
           const part=element('span'),style=paint(Math.floor(i/4),i%4,i>=12,i%4===3);
           const grid=/Grid/u.test(family);

@@ -10,7 +10,7 @@ import { readWordVmlAnchor, readWordVmlBorders, wordVmlWrap } from './wordVmlAnc
 import { wordBoolean, wordDecimal, wordHex, wordMeasure, wordTextScale } from './wordSchemaValues.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/word.part04.mjs
 import { isWordArtBorder } from '@mokrew/docx-shared/word-art-borders';
-import { resolveWordThemeColor } from './wordTheme.js';
+import { resolveWordThemeColor } from '@mokrew/docx-shared/theme-tone';
 import { OOXML_NAMESPACE, SUPPORTED_DOCX_NAMESPACES, childOoxmlElements, classifyOoxmlName, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml, processMarkupCompatibility, } from '@mokrew/document/opc/ooxml/index';
 import { parseWordAltChunkSource } from './wordAltChunk.js';
 import { parseWordDocumentSettings, parseWordFontTable, parseWordWebSettings, wordInfrastructureAst, } from './wordInfrastructure.js';

@@ -26,3 +26,30 @@ export function wordThemeTone(rgb: string, tint?: string, shade?: string): strin
     return Math.floor(adjusted / 6).toString(16).padStart(2,'0');
   }).join('').toUpperCase();
 }
+
+const wordSlotNames: Record<string, string> = {
+  dark1:'dk1', light1:'lt1', dark2:'dk2', light2:'lt2',
+  text1:'dk1', background1:'lt1', text2:'dk2', background2:'lt2',
+  hyperlink:'hlink', followedHyperlink:'folHlink',
+};
+
+export function wordThemeSlotName(token: string): string {
+  return Object.hasOwn(wordSlotNames,token) ? wordSlotNames[token]! : token;
+}
+
+export type WordThemeColors = {
+  authored: boolean;
+  palette: Readonly<Record<string,unknown>>;
+  mappings: Readonly<Record<string,unknown>>;
+};
+
+// A document without a theme must keep its explicit fallback colors. A
+// mapped role is resolved once, before tint or shade changes its lightness.
+export function resolveWordThemeColor(theme: WordThemeColors | undefined, token: string | undefined, tint?: string, shade?: string) {
+  if (!token || token === 'none' || !theme?.authored) return;
+  const mapped = theme.mappings[token];
+  const name = wordThemeSlotName(typeof mapped === 'string' ? mapped : token);
+  const value = theme.palette[name];
+  if (typeof value !== 'string' || !/^[0-9a-f]{6}$/iu.test(value)) return;
+  return wordThemeTone(value, tint, shade);
+}
