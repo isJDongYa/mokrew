@@ -9,11 +9,11 @@ import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribu
 import { wordNamespaces } from './wordDocumentEditor.part01.js';
 import { protectedComplexFieldBoundary, cloneWordElement, cloneOoxmlNode, wordVisibleTextLength, isMathRoot,
   isWordTextElement, removeWordCommentAnchors, findRelatedWordPart, validatedTextOffset,
-  wordParagraphHasUnresolvedTextRevision } from './wordDocumentEditor.part03.js';
+  wordParagraphHasUnresolvedTextRevision, setFieldText } from './wordDocumentEditor.part03.js';
 import { wordTrackChangesEnabled, wordParagraphs, requireParagraph, paragraphId, replaceEditableParagraphContent,
   replaceTrackedParagraphContent, assertWordNoteReferencesPreserved, assertWordDynamicBlocksPreserved,
   assertWordLastRenderedPageBreaksPreserved } from './wordDocumentEditor.part04.js';
-import { isLowSurrogate, isHighSurrogate, patchParagraphFormat, nextNumericId, createParagraph } from './wordDocumentEditor.part05.js';
+import { commonTextAffixes, wordVisibleTextValue, isLowSurrogate, isHighSurrogate, patchParagraphFormat, nextNumericId, createParagraph } from './wordDocumentEditor.part05.js';
 import { insertWordPropertyChild } from './wordDocumentEditor.part06.js';
 import { textNode, ensurePartRelationship, ensureContentTypeOverride, ensureWordChild, directWordChild, wordElement,
   wordAttribute, wordName, attribute, ensureIgnorableNamespace, ensureNamespace, isWord, insertAfter, removeNode,
@@ -321,6 +321,78 @@ function validatedWordBookmarkName(value) {
     return name;
 }
 
+// A comment's last paragraph owns the thread. Text shown by the editor uses
+// the same newline for a paragraph boundary and for an inline break. Keep the
+// source boundaries and replace only the changed text in the original runs.
+function updateCommentText(context, comment, text) {
+    const lines = [[]];
+    const paragraphs = childOoxmlElements(comment);
+    let anchored = false;
+    let boundaries = '';
+    const boundary = value => {
+        boundaries += value;
+        lines.push([]);
+    };
+    const unsafe = () => { throw new Error('DOCX comment contains a protected structure in the edited text'); };
+    for (const [index, paragraph] of paragraphs.entries()) {
+        if (!isWord(paragraph, 'p') || wordParagraphHasUnresolvedTextRevision(context, paragraph)) unsafe();
+        assertStableWordParagraphMark(paragraph);
+        if (index) boundary('\n');
+        for (const run of childOoxmlElements(paragraph)) {
+            if (isWord(run, 'pPr')) continue;
+            if (isWord(run, 'bookmarkStart') || isWord(run, 'bookmarkEnd')) {
+                anchored = true;
+                lines.at(-1).push(run);
+                continue;
+            }
+            if (!isWord(run, 'r')) unsafe();
+            for (const node of childOoxmlElements(run)) {
+                if (isWord(node, 'rPr') || isWord(node, 'annotationRef')) continue;
+                if (isWord(node, 't')) lines.at(-1).push(node);
+                else if (['br', 'cr', 'tab', 'softHyphen', 'noBreakHyphen'].some(name => isWord(node, name))) {
+                    if (isWord(node, 'br') && (getOoxmlAttribute(node, context.wordNamespace, 'type') ?? 'textWrapping') !== 'textWrapping') unsafe();
+                    boundary(wordVisibleTextValue(node));
+                } else unsafe();
+            }
+        }
+    }
+    // An explicit replacement can collapse a plain discussion to one line.
+    // Never infer which hard breaks to delete from a mixed multiline draft.
+    const segments = text.split(/([\t\n\u00ad\u2011])/u);
+    if (segments.filter((_, i) => i % 2).join('') !== boundaries) {
+        if (anchored || (paragraphs.length > 1 && text.includes('\n'))) unsafe();
+        return false;
+    }
+    for (const [index, nodes] of lines.entries()) {
+        const before = nodes.map(wordVisibleTextValue).join('');
+        const after = segments[index * 2];
+        if (before === after) continue;
+        const {prefix, suffix} = commonTextAffixes(before, after);
+        const end = before.length - suffix;
+        let offset = 0;
+        let inserted = false;
+        for (const node of nodes) {
+            if (!isWord(node, 't')) {
+                if (prefix < offset && offset < end) unsafe();
+                continue;
+            }
+            const value = wordVisibleTextValue(node);
+            const next = offset + value.length;
+            const insertion = prefix === end && !inserted && prefix <= next;
+            if (insertion || (prefix < next && end > offset)) {
+                const updated = value.slice(0, Math.max(0, prefix - offset))
+                    + (inserted ? '' : after.slice(prefix, after.length - suffix))
+                    + value.slice(Math.max(0, end - offset));
+                setFieldText(node, updated, /^\s|\s$/u.test(updated) || getOoxmlAttribute(node, OOXML_NAMESPACE.xml, 'space') === 'preserve');
+                inserted = true;
+            }
+            offset = next;
+        }
+        if (!inserted) unsafe();
+    }
+    return true;
+}
+
 function updateWordComment(documentPartPath, context, command) {
     const parts = context.partChanges;
     const id = command.commentId.trim();
@@ -348,12 +420,12 @@ function updateWordComment(documentPartPath, context, command) {
     const currentAuthor = getOoxmlAttribute(comment, commentContext.wordNamespace, 'author') ?? '';
     const currentInitials = getOoxmlAttribute(comment, commentContext.wordNamespace, 'initials');
     const currentDate = getOoxmlAttribute(comment, commentContext.wordNamespace, 'date');
-    const nextText = command.text === undefined ? undefined : command.text.trim();
+    const nextText = command.text === undefined ? undefined : command.text.trim().replace(/\r\n?/gu, '\n');
     const nextAuthor = command.author === undefined ? currentAuthor : command.author.trim();
     const nextInitials = command.initials === undefined ? currentInitials : command.initials ?? undefined;
     const nextDate = command.date === undefined ? currentDate : command.date ?? undefined;
     validateWordCommentTextAndAuthor(nextText ?? 'preserved', nextAuthor, nextInitials, nextDate);
-    if (nextText !== undefined) {
+    if (nextText !== undefined && !updateCommentText(commentContext, comment, nextText)) {
         const paragraphId = ensureCommentParagraphIdentifier(commentsRoot, comment);
         const replacement = createWordCommentParagraph(commentContext, nextText);
         ensureNamespace(commentsRoot, 'w14', OOXML_NAMESPACE.word2010);

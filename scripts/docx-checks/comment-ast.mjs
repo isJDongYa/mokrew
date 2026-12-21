@@ -300,3 +300,69 @@ test('DOCX leaves unrelated cyclic replies and foreign extensions intact when cr
     assert.equal(byId(session, '44').resolved, true);
   } finally { session.close(); }
 });
+
+test('DOCX edits comment text without flattening paragraphs, runs, line breaks or reply identities', () => {
+  const styled = reviewCopy(x => x.replace('Confirm the correct relay',
+    'Confirm the</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve"> correct</w:t></w:r><w:r><w:t xml:space="preserve"> relay')
+    .replace('station log.</w:t></w:r>', 'station log.</w:t></w:r><w:bookmarkStart w:id="7" w:name="Label"/><w:bookmarkEnd w:id="7"/>')
+    .replace('Use the same label', 'Use the</w:t><w:br w:type="textWrapping"/><w:t>same label'), comments);
+  for (const [name, input] of [['native',source(thread)], ['styled',styled]]) {
+    const s = open(thread, input);
+    try {
+      const original = s.ast(), root = byId(s,'42'), before = unzipSync(input);
+      const expected = root.text.replace('correct','confirmed').replace('station log.', 'dispatch log.');
+      const check = current => {
+        const c = byId(current,'42');
+        assert.equal(c.text,expected);
+        assert.equal(current.read({scope:'comments',id:'42'}).word.comment.text,expected);
+        assert.equal(c.commentParagraphId,'2700B2A1');
+        assert.equal(c.durableId,root.durableId);
+        assert.deepEqual(anchoredAt(c),anchoredAt(root));
+        assert.deepEqual(current.ast().word.comments.filter(x=>x.id!=='42'),original.word.comments.filter(x=>x.id!=='42'));
+      };
+      for (const text of [root.text.replace('correct','confirmed'), expected]) {
+        const prior = s.ast();
+        assert.deepEqual(applied(s,{kind:'word.updateComment',commentId:'42',text}).changedParts,[comments]);
+        const modified = s.ast();
+        assert.equal(s.undo(),true);assert.strictEqual(s.ast(),prior);
+        assert.equal(s.redo(),true);assert.strictEqual(s.ast(),modified);
+      }
+      check(s);
+      for (const mode of ['incremental','full']) {
+        const bytes = compileDocxArchive(s.ast(), readOoxmlArchive(input), mode);
+        const members = unzipSync(bytes);
+        const markup = parts => xml(parts,comments).match(/<w:comment [^>]*w:id="42"[\s\S]*?<\/w:comment>/u)[0];
+        assert.equal(markup(members),markup(before).replace('correct','confirmed').replace('station log.','dispatch log.'));
+        if (mode==='incremental') for (const key of Object.keys(before)) {
+          if (key!==comments) assert.deepEqual(members[key],before[key],key);
+        }
+        const cold = open(thread,bytes);
+        try { check(cold); } finally { cold.close(); }
+        writeFileSync(join(output,'comment-'+name+'-'+mode+'.docx'),bytes);
+      }
+    } finally { s.close(); }
+  }
+});
+
+test('DOCX refuses destructive comment text changes around fields, tracked edits, bookmarks and foreign data', () => {
+  const content = '<w:r><w:t>Use the same label in the station log.</w:t></w:r>';
+  const marker = '<w:bookmarkStart w:id="7" w:name="Label"/><w:bookmarkEnd w:id="7"/>';
+  const split = content.replace('same label','same</w:t></w:r>'+marker+'<w:r><w:t> label');
+  for (const [replacement, collapse] of [
+    ['<w:fldSimple w:instr="DATE">'+content+'</w:fldSimple>', false],
+    ['<w:ins w:id="1" w:author="Editor">'+content+'</w:ins>', false],
+    [split, false], [content+marker, true],
+    ['<x:future xmlns:x="urn:unknown"/>'+content, true],
+  ]) {
+    const input = Buffer.from(reviewCopy(x => x.replace(content, replacement), comments));
+    const s = open(thread,input);
+    try {
+      const snapshot = s.ast(), history = s.historyUsage();
+      const text = collapse ? 'One line.' : 'New first line.\nEntirely different second line.';
+      assert.throws(()=>s.apply({kind:'word.updateComment',commentId:'42',text}), /comment contains a protected structure/u);
+      assert.strictEqual(s.ast(),snapshot);
+      assert.deepEqual(s.historyUsage(),history);
+      assert.deepEqual(s.save(),input);
+    } finally { s.close(); }
+  }
+});
