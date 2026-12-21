@@ -28,6 +28,7 @@ import { linkWorksheetImage, storeWorksheetImage } from './worksheetImageMedia.j
 import { worksheetWordArt } from '@mokrew/xlsx-shared/worksheet-shapes';
 import { createWorksheetShape, createShapeGeometry } from './worksheetShapeEditor.js';
 import { xlsxMarkerValues } from './objectAnchor.js';
+import { controlChoice } from './controlProperties.js';
 import { hasXlsxControlCaption, insertXlsxCheckbox, moveXlsxBoundObject } from './worksheetFormControls.js';
 import { slicerDrawingNamespace } from './pivotLinkedParts.js';
 import { createOfficeFileAttachment } from '@mokrew/document/opc/ooxml/embeddedFile';
@@ -993,6 +994,21 @@ function appendPivotChartFormat(entries, context, part, format) {
     writeXlsxPartTree(entries, part, document);
 }
 
+// Keep an alternate form shape in the same active branch as the reader.
+// A fallback can use the same drawing ID, so never search across branches.
+function formAnchorParent(root,target) {
+    // A radio with an ambiguous owner can resolve it by moving. The
+    // worksheet binding checks the source's read-only and macro flags.
+    if (target.hidden || target.control.disabled)
+        throw Error('隐藏或停用的控件不能移动。');
+    const controls=new Map([[target.control.id,target.control]]);
+    for (const owner of childOoxmlElements(root,OOXML_NAMESPACE.markupCompatibility,'AlternateContent')) {
+        const anchor=controlChoice(root,owner,controls);
+        if (anchor) return childOoxmlElements(owner).find(choice=>choice.children.includes(anchor));
+    }
+    return root;
+}
+
 export function applyXlsxSetDrawingAnchorEdit(entries, edit) {
     const before = snapshotXlsxPartState(entries);
     const context = drawingContext(entries, edit.sheetId);
@@ -1005,14 +1021,14 @@ export function applyXlsxSetDrawingAnchorEdit(entries, edit) {
     const drawing = openDrawing(entries, context, target.drawingPartPath);
     const pair=target.camera && target.camera.legacyShapeId!=='0'
         ? cameraPair(entries,drawing.partPath,drawing.root,target.numericId) : undefined;
-    const anchor = pair?.anchor ?? drawingAnchorById(drawing.root, target.numericId);
+    const parent=pair?.parent ?? (target.control ? formAnchorParent(drawing.root,target) : drawing.root);
+    const anchor = pair?.anchor ?? drawingAnchorById(parent, target.numericId);
     const replacement = createAnchor(drawing, edit.anchor, anchor.children.find((node) => node.kind === 'element'
         && !['from', 'to', 'pos', 'ext', 'clientData'].includes(node.name.localName)));
     if (replacement.name.localName === anchor.name.localName) replacement.attributes = [...anchor.attributes];
     const client = firstOoxmlElement(anchor, anchor.name.namespaceUri, 'clientData');
     if (client) replacement.children[replacement.children.length - 1] = client;
     if(pair)moveCameraPair(entries,pair,model,edit.anchor);
-    const parent=pair?.parent ?? drawing.root;
     parent.children.splice(parent.children.indexOf(anchor), 1, replacement);
     writeXlsxPartTree(entries, drawing.partPath, drawing.document);
     if (target.control || target.kind==='attachment')

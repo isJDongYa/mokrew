@@ -49,6 +49,36 @@ export async function checkInsertControls(ctx) {
     }
     if(i===2)await shot('xlsx-controls-label-group-button');
     await roundtrip(i,i+1,count);
+    if(i===2){
+      const button=object(i)+' button';
+      const rev=(await t.status()).revision;
+      await click(button);await wait(object(i)+'.office-active-object');
+      assert.equal(await evaluate('document.activeElement==='+ui(object(i))),true);
+      assert.equal((await t.status()).revision,rev);
+      const current=async()=>JSON.stringify((await controls())[i].anchor);
+      const original=await current();
+      for(const resize of [false,true]){
+        const before=await current();
+        const target=object(i)+(resize?' .worksheet-drawing-handle[data-x=right][data-y=bottom]':'');
+        const p=await evaluate('(()=>{const b='+ui(target)+'.getBoundingClientRect();return '+(resize?
+          '{x:b.left+b.width/2,y:b.top+b.height/2}':'{x:b.right-3,y:b.top+b.height/4}')+'})()');
+        await move('mouseMoved',p.x,p.y,0);await move('mousePressed',p.x,p.y,1);
+        await move('mouseMoved',p.x+19,p.y+13,1);await frame();await move('mouseReleased',p.x+19,p.y+13,0);
+        await until(async()=>await current()!==before,'move button frame');
+        await t.painted();
+        const next=await current();
+        const prior=JSON.parse(before),after=JSON.parse(next);
+        if(resize)assert.deepEqual(after.from,prior.from);else assert.notDeepEqual(after.from,prior.from);
+        assert.notDeepEqual(after.to,prior.to);
+        await roundtrip(before,next,current);
+        if(!resize){await click(button);await wait(object(i)+'.office-active-object')}
+      }
+      for(let n=0;n<2;n++){
+        const before=await current();
+        await t.history('撤销');await until(async()=>await current()!==before,'restore button frame');await t.painted();
+      }
+      assert.equal(await current(),original);
+    }
   }
   await prove('U-D28',{labels,cancelledBeforeDrag:true,activeCaption:'标签'});
   await prove('U-D29',{placements:dimensions.slice(0,3)});

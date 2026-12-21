@@ -416,3 +416,48 @@ test('Hidden control choices require exact edges or an independently positioned 
   reject(page,'<x:col min="4" max="4" width="16"','<x:col min="4" max="4" width="15"',false,0);
   reject(page,'<x:col min="4" max="4" width="16" hidden="0"','<x:col min="4" max="4" width="16" hidden="1"',false,0);
 });
+
+test('Moving a form edits only its selected drawing and worksheet branches',t=>{
+  const shape='xl/drawings/drawing1.xml';
+  const parts=make('list');
+  const vml=Object.keys(parts).find(name=>name.endsWith('.vml'));
+  const begin='<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">';
+  const wrap=body=>begin+'<mc:Choice Requires="a14">'+body+'</mc:Choice><mc:Fallback/></mc:AlternateContent>';
+  mutate(parts,shape,/<xdr:twoCellAnchor>.*?<\/xdr:twoCellAnchor>/su,
+    node=>wrap(node.replace('<xdr:cNvPr ','<xdr:cNvPr hidden="1" ')));
+  const fallback='<mc:Fallback><x:controls/></mc:Fallback>';
+  mutate(parts,page,/<x:controls>.*?<\/x:controls>/su,
+    node=>begin+'<mc:Choice xmlns:x14="'+x14+'" Requires="x14">'+node+'</mc:Choice>'+fallback+'</mc:AlternateContent>');
+  const drawing=b=>model(b).drawings.find(d=>d.control);
+  const from={column:4,row:7,columnOffset:7,rowOffset:2},to={column:6,row:9,columnOffset:3,rowOffset:6};
+  const move=b=>apply(b,'setDrawingAnchor',{drawingId:drawing(b).id,anchor:{kind:'twoCell',from,to}});
+  const b=good(t,parts);
+  const original=drawing(b).anchor;
+  assert.equal(drawing(b).hidden,false);
+  move(b);
+  assert.ok(b.undo());assert.deepEqual(drawing(b).anchor,original);
+  assert.ok(b.redo());
+  round(b,doc=>{
+    const saved=unzipSync(doc.serialize()),item=drawing(doc);
+    assert.deepEqual(item.anchor,{kind:'twoCell',from,to});
+    assert.equal(item.hidden,false);assert.equal(item.tree.hidden,true);
+    assert.equal(item.control.value,1);
+    assert.deepEqual(item.control.anchor.from,{row:6,column:3,rowOffset:19050,columnOffset:66675});
+    assert.deepEqual(item.control.anchor.to,{row:8,column:5,rowOffset:57150,columnOffset:28575});
+    assert.ok(text(saved[page]).includes(fallback));
+    assert.match(text(saved[shape]),/<mc:Choice Requires="a14"><xdr:twoCellAnchor>.*?<\/xdr:twoCellAnchor><\/mc:Choice><mc:Fallback\/>/su);
+    assert.ok(text(saved[vml]).includes('<x:Anchor>3, 7, 6, 2, 5, 3, 8, 6</x:Anchor>'));
+  },[[property,parts[property]]]);
+  for(const [part,source,replacement]of [
+    [vml,'position:absolute;width:100pt;height:15pt','position:absolute;visibility:hidden;width:100pt;height:15pt'],
+    [shape,'<mc:Fallback/>','<mc:Fallback><xdr:sp/></mc:Fallback>'],
+    [page,'<x:controlPr ','<x:controlPr disabled="1" '],
+  ]){
+    const variant={...parts};
+    mutate(variant,part,source,replacement);
+    const locked=good(t,variant);
+    assert.ok(drawing(locked).hidden||control(locked).disabled,part);
+    assert.throws(()=>move(locked),/隐藏或停用/,part);
+    assert.deepEqual(drawing(locked).anchor,original);
+  }
+});
