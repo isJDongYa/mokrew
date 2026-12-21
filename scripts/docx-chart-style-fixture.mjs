@@ -44,3 +44,20 @@ export function styledChart(bytes,{badMime=false,duplicate=false,external=false}
   change(trackedChart,'<c:cat>','<c:dPt><c:idx val="0"/><c:spPr><a:solidFill>'+rgb('9D269A')+'</a:solidFill></c:spPr></c:dPt><c:cat>');
   return zipSync(parts);
 }
+
+// D069 supplies the authored category/value ranges and workbook. Retain its
+// first series and point override when isolating the one-series color rule.
+export function pointPaletteChart(bytes,{flag='<c:varyColors val="1"/>',multiple=false,cycle=true}={}){
+  const parts=unzipSync(styledChart(bytes));
+  let count=0;
+  const plot=strFromU8(parts[trackedChart]).replace(/<c:ser>[\s\S]*?<\/c:ser>/gu,series=>
+    ++count===1||multiple?series:'').replace('<c:ser>',flag+'<c:ser>');
+  if(count!==3)throw new Error('Expected three chart series before isolating points');
+  parts[trackedChart]=strToU8(plot);
+  if(!cycle){
+    parts[relations]=strToU8(strFromU8(parts[relations]).replace(/<Relationship Id="cycle"[^>]*\/>/u,''));
+    parts[types]=strToU8(strFromU8(parts[types]).replace('<Override PartName="/'+colors+'" ContentType="application/vnd.ms-office.chartcolorstyle+xml"/>',''));
+    delete parts[colors];
+  }
+  return zipSync(parts);
+}

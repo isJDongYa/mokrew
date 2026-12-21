@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { unzipSync } from 'fflate';
 import {trackingInputs,trackingCase,trackingTarget} from '../docx-chart-tracking-fixture.mjs';
-import {styledChart,style,theme,colors,relations} from '../docx-chart-style-fixture.mjs';
+import {styledChart,style,theme,colors,relations,pointPaletteChart} from '../docx-chart-style-fixture.mjs';
 
 const checkFiles = documentCheck('docx', 'chart');
 const { compileDocxArchive } = await installed('growth.document.docx/dist/engine/docxRuntime/compiler/package.js');
@@ -407,4 +407,37 @@ for(const key of ['badMime','external','duplicate'])test('ignore unsupported cha
   assert.deepEqual(chart.colorStyle.cycle,['#3CA474','#1E523A']);
   assert.deepEqual(series(session).values,[42,39,52]);
   assert.deepEqual(session.serialize(),Buffer.from(source));
+});
+
+for(const [label,options,expected] of [
+  ['all chart style color variations',{},['#3CA474','#1E523A']],
+  ['theme override without a color part',{flag:'<c:varyColors/>',cycle:false},['#3CA474',...Array(5).fill('#585858')]],
+  ['absent switch',{flag:''}],
+  ['explicit false',{flag:'<c:varyColors val="0"/>'}],
+  ['multiple series',{multiple:true}],
+  ['foreign switch',{flag:'<a:varyColors val="1"/>'}],
+  ['unknown value',{flag:'<c:varyColors val="invalid"/>'}],
+  ['conflicting switches',{flag:'<c:varyColors val="0"/><c:varyColors val="1"/>'}],
+])test('Word chart point colors preserve authored overrides and '+label,()=>{
+  const source=pointPaletteChart(input,options),doc=open(name,source);
+  const check=(session,title)=>{
+    const chart=session.read({scope:'drawings',id:'11'}).word.item.chart;
+    assert.equal(chart.title,title);
+    assert.deepEqual(chart.pointPalette,expected);
+    assert.equal(chart.plots[0].series.length,options.multiple?3:1);
+    assert.deepEqual(chart.plots[0].series[0].pointColors,{0:'#9D269A'});
+    assert.deepEqual(chart.plots[0].series[0].values,[42,39,52]);
+  };
+  const originalTitle=drawings(doc)[0].chart.title;
+  check(doc,originalTitle);
+  doc.apply(update({title:'After reading the point palette'}));
+  check(doc,'After reading the point palette');
+  assert.ok(doc.undo());check(doc,originalTitle);
+  assert.deepEqual(doc.serialize(),Buffer.from(source));
+  assert.ok(doc.redo());
+  const bytes=doc.serialize(),prior=unzipSync(source),after=unzipSync(bytes);
+  check(open(name,bytes),'After reading the point palette');
+  for(const part of Object.keys(prior))if(part!==chartPart)assert.deepEqual(after[part],prior[part]);
+  const xml=parts=>Buffer.from(parts[chartPart]).toString().match(/<c:barChart>[\s\S]*?<\/c:barChart>/u)?.[0];
+  assert.ok(xml(prior));assert.equal(xml(after),xml(prior));
 });

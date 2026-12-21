@@ -124,12 +124,22 @@ export function parseWordChartContent(pkg, partPath, palette = {}) {
     const blanks = firstChild(chart, 'dispBlanksAs');
     const displayBlanksAs = blanks && (valueOf(blanks) ?? 'zero');
     const extensions = officeChartExtensions(root);
-    const slots = plots.reduce((count,plot) => Math.max(count, plot.type === 'pie'
+    // Office applies varyColors only to a single series. Keep the cycle
+    // separate from authored dPt overrides, including gaps in sparse caches.
+    const single = plots.length === 1 && plots[0].series.length === 1 && !plots[0].filteredSeries?.length;
+    const vary = single && plots[0].varyColors === true && ['bar', 'line', 'pie'].includes(plots[0].type);
+    const slots = plots.reduce((count,plot) => Math.max(count, vary || plot.type === 'pie'
         ? plot.series[0]?.valuePointCount ?? plot.series[0]?.values.length ?? 0 : plot.series.length), 0);
     const styles = readWordChartStyle(pkg, relationships, palette, slots);
+    const cycle = styles.colorStyle?.cycle;
+    const pointPalette = vary && (cycle?.length ? cycle : Array.from({ length: 6 }, (_, index) => {
+        const color = palette['accent' + (index + 1)];
+        return color && '#' + color;
+    }));
     return {
         format: 'classic',
         ...styles,
+        ...(pointPalette && { pointPalette }),
         ...(extensions.length ? {extensions} : {}),
         options: wordChartOptions(root),
         drawingOptions,
@@ -441,7 +451,9 @@ function parseChartPlot(element, palette) {
     const scatterStyle = valueOf(firstChild(element, 'scatterStyle'));
     const radarStyle = valueOf(firstChild(element, 'radarStyle'));
     const firstSliceAngle = numberValue(firstChild(element, 'firstSliceAng'));
-    const varyColors = booleanValue(firstChild(element, 'varyColors'));
+    const flags = childElements(element, 'varyColors').filter(node => node.name.namespaceUri === element.name.namespaceUri);
+    const varyColors = flags.length === 1 && ['1', '0', 'true', 'false', 'on', 'off'].includes(valueOf(flags[0]) ?? '1')
+        ? booleanValue(flags[0]) : undefined;
     return {
         type,
         ...(directionValue === 'bar' || directionValue === 'col'
