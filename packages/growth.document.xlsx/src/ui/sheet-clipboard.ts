@@ -1,3 +1,4 @@
+import { longDigitString } from './sheet-value-entry.js';
 import { encodeBase64 } from '@mokrew/workbench/ui/values';
 import type { SheetSelection } from './sheet-workbench.js';
 import { sheetAddress, sheetAxes, sheetColumn, sheetHiddenDimensions, sheetLimits, sheetRange, sheetRangeAxis } from '@mokrew/document/sheet-layout';
@@ -40,6 +41,7 @@ type Model = {
   signal: () => AbortSignal | undefined;
   read: (sheet: string, range: string, trimAxisExtent?: boolean, includeHidden?:boolean) => Promise<string>;
   picture:(sheet:string,range:string,choice:PictureChoice)=>Promise<Record<string,Blob>>;
+  numericTargets: (sheet:string,start:Range['start'],rows:number,columns:number) => Promise<ReadonlySet<string>>;
   exportSource: (sheet: string, range: string, tableAppearance?:boolean) => Promise<unknown>;
   foreignPaste: (request: Fields) => Promise<Fields[]>;
   dispatch: (command: Fields, area: PasteArea) => Promise<void>;
@@ -424,7 +426,7 @@ export function createSheetClipboard(app: Workbench, model: Model) {
       if (!portable && !plain) return;
       if (!portable && copied?.source === target.id) throw new RangeError(model.message(
         '原生可见区域粘贴超出可复制的值范围。请缩小源区域。','The copied range is too large for a native visible-cell paste. Select a smaller source range.'));
-      const matrix = plain ? readDelimited(plain).map(row=>row.map(plainValue)) : undefined;
+      const matrix = plain ? readDelimited(plain) : undefined;
       const height = matrix?.length ?? copied!.range.end.row-copied!.range.start.row+1;
       const width = matrix?.[0]?.length ?? copied!.range.end.column-copied!.range.start.column+1;
       const axes = sheetAxes(model.layout(selection.sheet));
@@ -439,11 +441,13 @@ export function createSheetClipboard(app: Workbench, model: Model) {
       if (blocks.length > 64) throw new RangeError(model.message('可见粘贴含超过 64 个区域，请缩小范围。',
         'The visible paste spans more than 64 areas. Select a smaller range.'));
       const first = blocks[0]!;
-      const commands = matrix ? blocks.map(block => ({ kind:'sheet.setRange',sheet:selection.sheet,
-        startCell:sheetColumn(block.start.column)+block.start.row,values:matrix.slice(block.row.first,block.row.last+1)
-          .map(row=>row.slice(block.column.first,block.column.last+1)) }))
-        : await model.foreignPaste({mode:'values',sheet:selection.sheet,source:portable,rows,columns,
-          cell:sheetColumn(first.start.column)+first.start.row});
+      const commands = matrix ? [] : await model.foreignPaste({mode:'values',sheet:selection.sheet,source:portable,rows,columns,
+        cell:sheetColumn(first.start.column)+first.start.row});
+      if (matrix) for (const block of blocks) {
+        const fields = matrix.slice(block.row.first,block.row.last+1).map(row=>row.slice(block.column.first,block.column.last+1));
+        commands.push({kind:'sheet.setRange',sheet:selection.sheet,startCell:sheetColumn(block.start.column)+block.start.row,
+          values:await plainValues(model,selection.sheet,block.start,fields)});
+      }
       if (!matchesSelection()) throw new Error(model.message('目标选区已更改，请重新粘贴','The destination changed. Paste again.'));
       if (!commands.length) return;
       await model.dispatch(commands.length === 1 ? commands[0]! : {kind:'document.batch',commands},{
@@ -471,17 +475,17 @@ export function createSheetClipboard(app: Workbench, model: Model) {
       plain ??= await navigator.clipboard.readText();
       if (!plain) return;
       const matrix = readDelimited(plain);
-      let values = matrix.map(row=>row.map(plainValue));
+      const fields = transpose ? matrix[0]!.map((_,column)=>matrix.map(row=>row[column]!)) : matrix;
+      const area = areaFor(fields.length,fields[0]!.length);
+      const values = await plainValues(model,selection.sheet,area.start,fields);
       if (skipBlanks) {
         const source = portableText(values);
-        const area = transpose ? areaFor(source.width,source.height) : areaFor(source.height,source.width);
-        const commands = await model.foreignPaste({mode:'values',sheet:selection.sheet,cell:reference,source,skipBlanks,transpose});
+        const commands = await model.foreignPaste({mode:'values',sheet:selection.sheet,cell:reference,source,skipBlanks});
         if (commands.length) await write({kind:'document.batch',commands},area);
         return;
       }
-      if (transpose) values = values[0]!.map((_, column)=>values.map(row=>row[column] ?? null));
       if (!matchesSelection()) throw new Error(model.message('目标选区已更改，请重新粘贴','The destination changed. Paste again.'));
-      await write({kind:'sheet.setRange',sheet:selection.sheet,startCell:reference,values},areaFor(values.length,values[0]!.length));
+      await write({kind:'sheet.setRange',sheet:selection.sheet,startCell:reference,values},area);
       return;
     }
     const { start, end } = copied.range;
@@ -628,6 +632,13 @@ function readDelimited(source: string): string[][] {
   if (rows.length*width>20_000) throw new RangeError('Spreadsheet clipboard range is too large');
   return rows.map(row=>Array.from({length:width},(_,index)=>row[index]??''));
 }
+async function plainValues(model: Model, sheet: string, start: Range['start'], fields: string[][]) {
+  if (!fields.some(row=>row.some(longDigitString))) return fields.map(row=>row.map(plainValue));
+  const numeric = await model.numericTargets(sheet,start,fields.length,fields[0]!.length);
+  return fields.map((row,r)=>row.map((value,c)=>longDigitString(value)
+    && !numeric.has(sheetColumn(start.column+c)+(start.row+r)) ? value : plainValue(value)));
+}
+
 function plainValue(value: string): string | number | boolean | null {
   if (value === '') return null;
   if (/^(?:true|false)$/iu.test(value)) return value.toLowerCase()==='true';

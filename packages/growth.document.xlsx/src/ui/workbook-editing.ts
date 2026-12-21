@@ -1,3 +1,4 @@
+import { numericTarget } from './sheet-value-entry.js';
 import { numeric as number, object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
 import { decodeBase64, encodeBase64, officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { downloadFile, safeFilename } from '@mokrew/workbench/ui/download';
@@ -116,6 +117,11 @@ export function createWorkbookEditing(shared: WorkbookContext, view: OfficeView,
     sheetName: sheetId => text(sheets().find(item=>item.id===sheetId)?.name) || undefined,
     signal: () => shared.signal,
     read: async (sheet,range,trimAxisExtent,includeHidden=true) => text((await shared.read({view:'selection-copy',sheet,ranges:[range],includeHidden,trimAxisExtent},shared.signal)).content.text),
+    numericTargets: async (sheet,start,rowCount,columnCount) => {
+      const {content}=await shared.read({view:'grid',sheet,rowStart:start.row,columnStart:start.column,rowCount,columnCount},shared.signal);
+      const cells=list(content.rows).flatMap(row=>list(row.cells));
+      return new Set(cells.filter(cell=>numericTarget(cell.textKind,obj(cell.style).numberFormat)).map(cell=>text(cell.ref)));
+    },
     picture:async(sheet,source,choice)=>{
       const signal=shared.signal??shared.lifetime;
       const page=(await shared.read({view:'camera',sheet,source},signal)).content as unknown as SheetCameraPage;

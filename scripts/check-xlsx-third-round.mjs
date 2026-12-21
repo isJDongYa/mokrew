@@ -330,9 +330,13 @@ assert.equal(ids.filter(n=>formulaPolicy(n).risk==='unrecognized-name').length,6
 
 {
  const matrices=[];
- for(const kind of ['normal','array','dynamicArray']){
+ // Typed storage is a separate contract from entering a new formula.
+ for(const entryKind of ['normal','array','dynamicArray','entry']){
    for(const expression of ['MUNIT(3)','TRANSPOSE(A1:B3)','TRANSPOSE({1,2;3,4;5,6})',
      'IF(TRUE,TRANSPOSE(A1:B3),0)','IF(TRUE,MUNIT(3),0)']){
+     const rootRange = expression==='TRANSPOSE(A1:B3)';
+     if(entryKind==='entry' && !rootRange)continue;
+     const kind=entryKind==='entry'?'dynamicArray':entryKind;
      const b=blank('matrix.xlsx',options);
      const unit=expression.includes('MUNIT');
      const range=unit?'D1:F3':'D1:F2';
@@ -341,28 +345,38 @@ assert.equal(ids.filter(n=>formulaPolicy(n).risk==='unrecognized-name').length,6
      const verify=(s,updated=false)=>{
        const expected=vector.slice();
        if(updated&&expression.includes('A1:B3'))expected[4]=9;
-       if(kind==='normal')expected.fill(null,1);
+       if(kind==='normal'){
+         expected.fill(null,1);
+         // D1 cannot select one value from a two-dimensional range.
+         if(rootRange)expected[0]='#VALUE!';
+       }
        assert.deepEqual(refs.map(x=>val(s,x)??null),expected,kind+' '+expression);
        const anchor=cell(s,'D1').formula;
        assert.equal(anchor.kind,kind);
+       assert.equal(anchor.text,expression.replace('MUNIT(', '_xlfn.MUNIT('));
        if(kind!=='normal')assert.equal(anchor.range,range);
+       if(rootRange)assert.equal(cell(s,'D1').formulaForms.bar,
+         kind==='normal'?'=@TRANSPOSE(@A1:B3)':'=TRANSPOSE(A1:B3)');
      };
      run(b,{kind:'sheet.setRange',sheet:sid,startCell:'A1',values:[[1,2],[3,4],[5,6]]},
-         {...set('D1',null),formula:{kind,text:expression,...(kind==='normal'?{}:{range})}});
+         entryKind==='entry'?formula('D1',expression)
+           :entryKind==='normal'?{kind:'sheet.setTypedCell',cell:'D1',sheetId:sid,content:{kind:'blank'},formula:{kind,text:expression}}
+           :{...set('D1',null),formula:{kind,text:expression,range}});
      verify(b);
      b.apply(set('B2',9));verify(b,true);
      for(const mode of ['incremental','full']){
        const raw=bytes(b,mode);
        const t=open('reopened.xlsx',raw,options);
        t.apply({kind:'workbook.recalculate'});verify(t,true);
-       matrices.push({kind,expression,mode,cells:saveJson(t,refs)});
+       matrices.push({kind,expression,mode,entry:entryKind,cells:saveJson(t,refs)});
        t.close();
      }
      b.undo();verify(b);b.close();
    }
  }
+ assert.equal(matrices.length,32);
  write('matrices.json',matrices);
- console.log('scalar, fixed, dynamic × 5 matrices × 2 compilation modes, edits and undo OK');
+ console.log('scalar, fixed, dynamic × 5 matrices and fresh entry × 2 compilation modes, edits and undo OK');
 }
 {
  const s=seed();

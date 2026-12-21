@@ -143,7 +143,9 @@ scenario('rectangular and vector results, ordinary versus explicit array formula
     E26:'E26:E27',E29:'E29:G29',E31:'E31:E32',E34:'E34:F35',E40:'E40:G40',E42:'E42:G42'};
   const kind=r=>['E4','E12','E16','E22','E40'].includes(r)?'array':'dynamicArray';
   batch(s,range('A1',[[1,'a','x'],[2,'b','x'],[3,'a','y']]),range('D38',[[1,2,3],['a','b','c']]),
-    ...cases(2).map(([r,expr])=>plan[r]&&!['E29','E31'].includes(r)?{...set(r,null),formula:{kind:kind(r),text:expr,range:kind(r)==='dynamicArray'?r:plan[r]}}:formula(r,expr)));
+    ...cases(2).map(([r,expr])=>!plan[r]
+      ? {kind:'sheet.setTypedCell',sheetId:sheet,cell:r,content:{kind:'blank'},formula:{kind:'normal',text:expr}}
+      : !['E29','E31'].includes(r)?{...set(r,null),formula:{kind:kind(r),text:expr,range:kind(r)==='dynamicArray'?r:plan[r]}}:formula(r,expr)));
   report.arrays=[];
   for(const value of [2,7,2]){
     if(report.arrays.length)batch(s,set('A2',value),set('E38',value));

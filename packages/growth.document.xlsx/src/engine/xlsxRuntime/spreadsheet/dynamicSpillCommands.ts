@@ -4,7 +4,7 @@ import { storedCellFormula } from '../compatibility/formulaEntry.js';
 import { cellAt, groupedFormulas } from '../ast/gridIndex.js';
 import { formatXlsxCellReference, parseXlsxCellReference } from './cellReference.js';
 import { parseXlsxFormula } from './formulaLanguage.js';
-import { authoredArrayResult, scalarRangeOperands } from './formulaResult.js';
+import { authoredArrayResult, scalarFormulaContext } from './formulaResult.js';
 import { xlsxRangeMoveBounds } from './rangeMove.js';
 
 export function prepareXlsxSpillCommand(ast, command) {
@@ -82,9 +82,9 @@ export function prepareXlsxSpillCommand(ast, command) {
             try {
                 tree = parseXlsxFormula(text);
             } catch { /* The formula editor reports the original syntax error. */ }
-            // A scalar reduction can require array evaluation without
-            // returning multiple values. Preserve typed and cached inputs.
-            if (tree && (authoredArrayResult(tree, !!survivor) || entry && scalarRangeOperands(tree,'transpose'))) {
+            // Only fresh, untyped entry may infer array evaluation from
+            // operands. Imported, explicitly typed and cached cells retain their mode.
+            if (tree && (authoredArrayResult(tree, !!survivor) || entry && scalarFormulaContext(tree).arrayEntry)) {
                 const reference = formatXlsxCellReference(parseXlsxCellReference(command.cell));
                 formula = { kind: 'dynamicArray', text, range: survivor?.formula.range.reference ?? reference };
             }

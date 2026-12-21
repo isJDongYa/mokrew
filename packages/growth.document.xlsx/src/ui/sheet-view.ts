@@ -1,3 +1,4 @@
+import { longDigitString, numericTarget } from './sheet-value-entry.js';
 import type { sheetFormNumbers } from './sheet-form-number.js';
 import type { SheetSelection } from './sheet-workbench.js';
 import { worksheetColumnHeading, worksheetRowHeading, worksheetFitRows, worksheetFitColumns, worksheetScreen, worksheetScreenAxes, worksheetPanes, type GridTypeface } from './sheet-screen.js';
@@ -164,7 +165,7 @@ export type SheetInputChange = { before: SheetViewAnchor; after: SheetViewAnchor
   richTextEdits?: ReturnType<typeof textReplacement>[]; groupedSheets?: readonly string[] };
 export type SheetInputResult = 'applied' | 'cancelled' | 'retry';
 type GridPreferences = { row: boolean; column: boolean; eye: boolean };
-type FormulaEntry = { sheetId: string; cell: string; original: string; writable: boolean; textOnly: boolean; numberFormat?: string };
+type FormulaEntry = { sheetId: string; cell: string; original: string; writable: boolean; textOnly: boolean; numeric: boolean; numberFormat?: string };
 type CellDraft = FormulaEntry & { selection: SheetViewAnchor; input: HTMLTextAreaElement; mode: 'input' | 'edit';
   richText?: { text: string; edits: ReturnType<typeof textReplacement>[] }; groupedSheets?: readonly string[];
   inputTouched?: boolean; formulaIssue?: string; autoSumName?:string };
@@ -2857,6 +2858,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     const id = address(active);
     const original = cells.get(id);
     return { sheetId: current.sheet.id, cell: id, original: editableText(original), writable: writable(),
+      numeric: numericTarget(original?.textKind, original?.style?.numberFormat),
       textOnly: original?.style?.numberFormat === '@' && !original.formula, numberFormat: original?.style?.numberFormat };
   }
   function showSourceAddress(draft: CellDraft): string {
@@ -3079,7 +3081,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     activePane?.scroller.focus({ preventScroll: true });
     const calendarOrder=cells.get(draft.cell)?.temporal && /^\d{4}[./-]/u.test(value) ? 'year-month-day' : dateOrder;
     const pending = options.commit(draft.sheetId, draft.cell, value, calendarOrder, {
-      before: draft.selection, after, revision: options.revision, textOnly: draft.textOnly, numberFormat: draft.numberFormat,
+      before: draft.selection, after, revision: options.revision, numberFormat: draft.numberFormat,
+      textOnly: draft.textOnly || !draft.numeric && longDigitString(value),
       richTextEdits: draft.richText?.edits, groupedSheets:draft.groupedSheets,
     }).then(result => {
       if(result==='applied'&&!draft.textOnly){

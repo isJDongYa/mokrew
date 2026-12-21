@@ -67,7 +67,31 @@ export async function checkVisibleClipboard(ctx){
   await shot('paste-modes');await click(menu('转置'));
   await roundtrip('|||','Tide Beacon|North Pier|18.2|18.8',post);
   await prove('U-O34',{geometry,list,entry:'J8',transposed:await post()});
+  const account='012345678901234569',identifier='123456789012345679',number='11111111111111110';
+  const put=async(ref,entry)=>{
+    const before=await t.status();
+    await select(ref);await ctx.pressEnter(t.bar,entry);
+    await until(async()=>(await t.status()).cursor===before.cursor+1,'input '+ref);await painted();
+  };
+  const digits=async(ref)=>{const cell=(await read())[ref];return cell?.textKind==='number'?cell.rawValue:String(cell?.value??'')};
+  await put('H1',account);await roundtrip('',account,()=>digits('H1'));
+  await put('I1',identifier);await roundtrip('',identifier,()=>digits('I1'));
+  await put('J2','1.25e3');await put('K1','20');
+  await put('K1',number);await roundtrip('20',number,()=>digits('K1'));
+  await evaluate('navigator.clipboard.writeText('+JSON.stringify(identifier)+')');
+  await paste('H2');await roundtrip('',identifier,()=>digits('H2'));
+  const block=[identifier,'123456789012345',account,number];
+  await evaluate('navigator.clipboard.writeText('+JSON.stringify(block.join('\t'))+')');
+  await paste('H1');await roundtrip('',account,()=>digits('J1'));
+  const checkTypes=async()=>{
+    const actual=await read();
+    assert.deepEqual(['H1','I1','J1','K1','H2'].map(ref=>actual[ref].textKind),['text','number','text','number','text']);
+    assert.deepEqual([actual.H1.value,actual.I1.rawValue,actual.J1.value,actual.K1.rawValue],block);
+    assert.equal(actual.H2.value,identifier);assert.equal(actual.J2.rawValue,'1250');
+  };
+  await checkTypes();await shot('long-integer-entry');
   await finish(async sheet=>{
+    await checkTypes();
     assert.ok(await hidden());assert.equal(await post(),'Tide Beacon|North Pier|18.2|18.8');
     const saved=Object.fromEntries(sheet.cells.filter(c=>['J4','J5','J6','C5'].includes(c.reference)).map(c=>[c.reference,c.content]));
     console.log('hidden-saved',JSON.stringify(saved));

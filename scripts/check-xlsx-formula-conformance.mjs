@@ -14,6 +14,9 @@ const name='formula-check.xlsx';
 const options={preview:false,formulaEnvironment:{locale:'zh-CN',documentPath:name}};
 const set=(cell,value,sheetId=sheet)=>({kind:'sheet.setCell',sheet:sheetId,cell,value});
 const formula=(cell,text,shape={},sheetId=sheet)=>({...set(cell,null,sheetId),formula:{kind:'normal',text,...shape}});
+// A typed cell provides a storage mode. A fresh grid entry supplies
+// text and lets the editor infer whether evaluation needs an array.
+const storedScalar=(cell,text)=>({kind:'sheet.setTypedCell',sheetId:sheet,cell,content:{kind:'blank'},formula:{kind:'normal',text}});
 const batch=(s,...commands)=>s.apply({kind:'document.batch',commands});
 const read=(s,cell,sheetId=sheet)=>s.readWorkbookView({view:'xlsx-agent-ast',selector:{scope:'cell',sheetId,cell}}).xlsx.cell;
 const values=(s,refs,sheetId=sheet)=>refs.split(' ').map(addr=>read(s,addr,sheetId)?.value??null);
@@ -484,7 +487,7 @@ test('A reduction over a transposed range uses array evaluation at one anchor',(
     ['P33','INDEX(TRANSPOSE(B3:C4),2,1)',5],['P34','IFERROR(SUM(TRANSPOSE(B3:C4)),990)',15],
   ];
   const ordinary=[
-    ['J2','TRANSPOSE(B3:C4)',1],['J3','SUM(TRANSPOSE({1,5;2,7}))',15],['J4','SUM(TRANSPOSE(C3))',5],
+    ['J2','TRANSPOSE(B3:C4)','#VALUE!'],['J3','SUM(TRANSPOSE({1,5;2,7}))',15],['J4','SUM(TRANSPOSE(C3))',5],
     ['J5','SUM(B3:C4)',15],['J6','SUMPRODUCT(B3:C4*2)',30],['J7','SUM(B3:C4+1)','#VALUE!'],
     ['J8','SUM(TRANSPOSE(1/0))','#DIV/0!'],['J9','SUM(TRANSPOSE(7))',7],
     ['J10','"SUM(TRANSPOSE(B3:C4))"',raw],['J11','SUM(TRANSPOSE(@B3:C4))','#VALUE!'],
@@ -495,7 +498,7 @@ test('A reduction over a transposed range uses array evaluation at one anchor',(
   ];
   try {
     batch(s,{kind:'sheet.setRange',sheet,startCell:'B3',values:[[1,5],[2,7],[3,8]]},
-      set('Q22',913),set('Q23',914),...rows.concat(ordinary).map(([r,text])=>formula(r,text)),
+      set('Q22',913),set('Q23',914),...rows.map(([r,text])=>formula(r,text)),...ordinary.map(([r,text])=>storedScalar(r,text)),
       formula('R2',raw,{kind:'array',range:'R2'}));
     const verify=(b,bytes)=>{
       const stored=bytes&&savedFormulas(bytes);
@@ -521,6 +524,76 @@ test('A reduction over a transposed range uses array evaluation at one anchor',(
   } finally {s.close()}
 });
 
+test('Fresh matrix entry spills. A stored normal root intersects without taking its neighbours',()=>{
+  const s=blank(name,options),raw='TRANSPOSE(B3:C5)';
+  try {
+    batch(s,{kind:'sheet.setRange',sheet,startCell:'B3',values:[[1,5],[2,7],[3,8]]},
+      formula('R2',raw),formula('P47','SUM(B3:C4+0)'),formula('P48','SUM(B3:B5+1)'),
+      storedScalar('G2',raw),storedScalar('H4','tRaNsPoSe(($B$3:$B$5))'),
+      storedScalar('B12','TRANSPOSE(B3:C3)'),storedScalar('G4','SUM(B3:C4+0)'),
+      formula('G5','FORMULATEXT(G2)'),formula('J2','SUM(@B3:C4+0)'),
+      formula('J3','SUMPRODUCT(B3:C4*2)'),formula('J4','SUM(B3:C4)'),
+      set('H2',94),set('Q22',913),set('Q23',914),set('Q47',915));
+    const verify=(b,bytes)=>{
+      assert.deepEqual(values(b,'R2 S2 T2 R3 S3 T3'),[1,2,3,5,7,8]);
+      assert.equal(read(b,'R2').formula.range,'R2:T3');
+      assert.equal(read(b,'T3').formulaMembership.masterCell,'R2');
+      assert.deepEqual(values(b,'P47 P48 G2 H4 B12 G4'),[15,9,'#VALUE!',2,1,'#VALUE!']);
+      for(const r of ['P47','P48'])assert.deepEqual([read(b,r).formula.kind,read(b,r).formula.range],['dynamicArray',r]);
+      assert.equal(read(b,'G2').formula.kind,'normal');
+      assert.equal(read(b,'G2').formulaForms.bar,'=@TRANSPOSE(@B3:C5)');
+      assert.equal(read(b,'G5').value,'=@TRANSPOSE(@B3:C5)');
+      assert.equal(read(b,'H4').formulaForms.bar,'=@tRaNsPoSe((@$B$3:$B$5))');
+      assert.deepEqual(values(b,'H2 Q22 Q23 Q47'),[94,913,914,915]);
+      assert.deepEqual(values(b,'J2 J3 J4'),['#VALUE!',30,15]);
+      for(const r of ['J2','J3','J4'])assert.equal(read(b,r).formula.kind,'normal');
+      if(bytes)assert.equal(savedFormulas(bytes).get('G2'),raw);
+    };
+    roundTrip(s,verify);
+    const state=s.state();
+    for(const input of [raw,'@TRANSPOSE(@B3:C5)']){
+      s.apply(formula('G2',input));assert.deepEqual(s.state(),state);verify(s);
+    }
+    s.apply(set('B3',11));
+    assert.deepEqual(values(s,'P47 P48 R2 G2 H4 B12 H2'),[25,19,11,'#VALUE!',2,11,94]);
+    assert.ok(s.undo());verify(s);assert.ok(s.redo());
+    s.apply(formula('G2','TRANSPOSE(B3:C4)'));
+    roundTrip(s,b=>{
+      assert.deepEqual(values(b,'G2 H2 G3 H3'),['#SPILL!',94,null,null]);
+      assert.equal(read(b,'G2').formula.kind,'dynamicArray');
+    });
+    s.apply(set('H2',null));
+    roundTrip(s,b=>assert.deepEqual(values(b,'G2 H2 G3 H3'),[11,2,5,7]));
+  }finally{s.close()}
+});
+
+test('Fixed evaluation lifts arithmetic inside reductions independently of the declared output width',()=>{
+  const s=blank(name,options);
+  const rows=[
+    ['P31','SUM(TRANSPOSE(B3:C4+0))',15,25],['P45','SUM(TRANSPOSE(B3:C4)*1)',15,25],
+    ['P46','SUM(TRANSPOSE(B3:C4)+1)',19,29],['P47','SUM(B3:C4+0)',15,25],
+    ['P48','SUM(-B3:C4)',-15,-25],['P49','SUM(B3:C4%)*100',15,25],
+  ];
+  try {
+    batch(s,{kind:'sheet.setRange',sheet,startCell:'B3',values:[[1,5],[2,7]]},
+      ...rows.map(([cell,expr])=>formula(cell,expr,{kind:'array',range:cell})),
+      formula('J1','-(B3:C4+1)',{kind:'array',range:'J1:K2'}),
+      formula('J3','B3:C4%',{kind:'dynamicArray',range:'J3'}),set('Q47',915));
+    const verify=(b,edited)=>{
+      for(const [r,text,base,next]of rows){
+        assert.equal(read(b,r).formula.kind,'array');
+        assert.equal(read(b,r).formula.text,text);
+        assert.ok(Math.abs(read(b,r).value-(edited?next:base))<1e-10,r);
+      }
+      assert.deepEqual(values(b,'J1 K1 J2 K2 Q47'),[edited?-12:-2,-6,-3,-8,915]);
+      assert.deepEqual(values(b,'J3 K3 J4 K4'),[edited?0.11:0.01,0.05,0.02,0.07]);
+      assert.equal(read(b,'K2').formulaMembership.masterCell,'J1');
+    };
+    roundTrip(s,b=>verify(b,false));s.apply(set('B3',11));verify(s,true);
+    assert.ok(s.undo());verify(s,false);assert.ok(s.redo());roundTrip(s,b=>verify(b,true));
+  }finally{s.close()}
+});
+
 test('Stored scalar TRANSPOSE inputs intersect inside reductions and survive reconfirmation',()=>{
   const s=blank(name,options);
   const raw='SUM(TRANSPOSE(B3:C4))';
@@ -539,7 +612,7 @@ test('Stored scalar TRANSPOSE inputs intersect inside reductions and survive rec
   ];
   try {
     batch(s,{kind:'sheet.setRange',sheet,startCell:'B3',values:[[1,5],[2,7],[3,8]]},
-      ...rows.map(([cell,text])=>({kind:'sheet.setTypedCell',sheetId:sheet,cell,content:{kind:'blank'},formula:{kind:'normal',text}})),
+      ...rows.map(([cell,text])=>storedScalar(cell,text)),
       {...formula('B23','SUM(TRANSPOSE(B3:C3))'),value:1},set('Q22',913),formula('Q23','FORMULATEXT(P22)'));
     const verify=(b,bytes)=>{
       const stored=bytes&&savedFormulas(bytes);
@@ -567,7 +640,7 @@ test('Array expressions retain dynamic context without converting scalar calls, 
   const dynamic={kind:'dynamicArray',range:'D1:E2'};
   try {
     batch(s,{kind:'sheet.setRange',sheet,startCell:'A1',values:[[1,2],[3,4],[5,6]]},
-      formula('D1','TRANSPOSE(A1:B2)',dynamic),formula('H1','TRANSPOSE(A1:B2)'),set('I1',93),
+      formula('D1','TRANSPOSE(A1:B2)',dynamic),storedScalar('H1','TRANSPOSE(A1:B2)'),set('I1',93),
       formula('D6','TRANSPOSE(A1:B2)',{kind:'array',range:'D6:E7'}));
     for(const [text,range,valuesAfter]of [
       ['A1:B3','D1:E3',[1,2,3,4,5,6]],
@@ -592,12 +665,12 @@ test('Array expressions retain dynamic context without converting scalar calls, 
       assert.equal(read(s,'D1').formula.kind,'normal',text);
       assert.deepEqual(values(s,'D1 E1 D2 E2'),[result,null,null,null],text);
     }
-    s.apply(formula('H1','TRANSPOSE(A1:B3)'));
+    s.apply(storedScalar('H1','TRANSPOSE(A1:B3)'));
     assert.throws(()=>s.apply(formula('D6','TRANSPOSE(A1:B3)')),/D6:E7/u);
     roundTrip(s,b=>{
       assert.equal(read(b,'D6').formula.kind,'array');
       assert.equal(read(b,'H1').formula.kind,'normal');
-      assert.deepEqual(values(b,'D6 E6 D7 E7 H1 I1'),[1,3,2,4,1,93]);
+      assert.deepEqual(values(b,'D6 E6 D7 E7 H1 I1'),[1,3,2,4,'#VALUE!',93]);
     });
     s.apply(formula('D1','TRANSPOSE(A1:B2)',dynamic));
     s.apply({kind:'sheet.setProtectedRanges',sheetId:sheet,ranges:[{name:'Input',ranges:['A1:B2']}]});
@@ -973,7 +1046,7 @@ test('Scalar ranges keep the same intersection in displayed formulas, evaluation
   ];
   try{
     batch(s,{kind:'sheet.setRange',sheet,startCell:'H2',values:[[1],[2],[2],[3]]},
-      ...rows.flatMap(([r,expr],i)=>[formula(r,expr),formula('M'+(i+2),'FORMULATEXT('+r+')')]));
+      ...rows.flatMap(([r,expr],i)=>[storedScalar(r,expr),formula('M'+(i+2),'FORMULATEXT('+r+')')]));
     const verify=(b,bytes)=>{
       const saved=bytes && savedFormulas(bytes);
       for(const [i,[r,expr,bar,value]]of rows.entries()){

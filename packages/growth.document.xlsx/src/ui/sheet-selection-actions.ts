@@ -1,3 +1,4 @@
+import { longDigitString, numericTarget } from './sheet-value-entry.js';
 import { createSheetAudit } from './sheet-audit.js';
 import type { SelectionHost, SheetWrite, SheetSelection, SheetSelectionEdit, SheetFillEdit } from './sheet-workbench.js';
 import type { Anchor } from '@mokrew/workbench/ui/elements';
@@ -364,7 +365,8 @@ export function createSheetSelectionActions(context: SelectionHost) {
         throw new Error(local([location+' 已锁定。',location+' is locked.']));
       }
       const numberFormat = text(style.numberFormat);
-      return entryCommands(target,{numberFormat,textOnly:numberFormat==='@' && !previous?.formula});
+      return entryCommands(target,{numberFormat,textOnly:numberFormat==='@' && !previous?.formula
+        || longDigitString(value) && !numericTarget(previous?.textKind,numberFormat)});
     }
     const primary = entryCommands(sheetId,change);
     const commands = Array.isArray(primary) ? primary : await primary;

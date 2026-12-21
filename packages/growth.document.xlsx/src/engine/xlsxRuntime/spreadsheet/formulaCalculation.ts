@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { cellFormulaBar } from './formulaPresentation.js';
-import { aggregateFunctions, scalarRangeOperands, textAggregates } from './formulaResult.js';
+import { aggregateFunctions, scalarFormulaContext, textAggregates } from './formulaResult.js';
 import { missingArrayCause } from './missingArray.js';
 import { hasSpillExpression } from '../compatibility/source.js';
 import { subtotalFunctions } from './subtotalFunctions.js';
@@ -68,8 +68,12 @@ const cashFlowFunctions = new Set(['NPV', 'IRR', 'MIRR', 'XIRR', 'XNPV', 'FVSCHE
 // formula with the same expression keeps its scalar context. IF returns
 // one branch directly, so its array-producing branches matter here too.
 function fixedMatrixExpression(node,depth=0){
-    if(node?.kind==='range')return true;
-    if(node?.kind!=='call'||depth>32)return false;
+    if(!node || depth>32)return false;
+    if(node.kind==='range')return true;
+    if(node.kind==='group')return fixedMatrixExpression(node.expression,depth+1);
+    if(node.kind==='binary')return fixedMatrixExpression(node.left,depth+1) || fixedMatrixExpression(node.right,depth+1);
+    if(node.kind==='percent' || node.kind==='unary')return node.operator!=='@' && fixedMatrixExpression(node.operand,depth+1);
+    if(node.kind!=='call')return false;
     if(node.name==='IF')return node.arguments.some(arg=>['array','range','axisRange'].includes(arg.kind)
         || fixedMatrixExpression(arg,depth+1));
     return ['MUNIT','RANDARRAY','MODE.MULT','IFERROR','IFNA','CHOOSE','COLUMN','ROW','INDEX','XLOOKUP','NOT','SWITCH','IFS'].includes(node.name)
@@ -600,7 +604,10 @@ function readCalculatedCell(key, context) {
     const formula = context.formulas.get(key);
     let result;
     const pending = {};
-    const local = { ...context, ownerKey:key, callDepth:(context.callDepth ?? 0)+1, pending, cell:formula.cell, arrayMode:context.dynamicArrays.has(key) };
+    // A fixed formula evaluates its operands as arrays even when a
+    // reduction returns only one cell. Spill ownership stays independent.
+    const local = { ...context, ownerKey:key, callDepth:(context.callDepth ?? 0)+1, pending, cell:formula.cell,
+        arrayMode:context.dynamicArrays.has(key) || formula.cell.formula.kind==='array' };
     const displayBinding=formula.cell.displayImage;
     if (displayBinding?.picture && !displayBinding.derived) result = text(displayImageValue(displayBinding));
     else if (displayBinding?.issue==='mode' && formula.ast?.arguments?.length===2 && formula.ast.arguments[1]?.kind==='number') result = error('#VALUE!');
@@ -785,7 +792,7 @@ function spillReference(operand, current, context, names) {
 }
 
 function evaluateCellExpression(ast, current, context, asCell) {
-    const operands = asCell ? scalarRangeOperands(ast) : undefined;
+    const operands = asCell ? scalarFormulaContext(ast).ranges : undefined;
     return evaluateAst(ast, current, { ...context, scalarRanges: operands });
 }
 
@@ -858,15 +865,13 @@ function evaluateAstNode(ast, current, context) {
         if (!areas?.length) return error('#CALC!');
         return readReferenceAreas(areas, context, ast.kind === 'reference',context.sparseOperand===ast);
     }
-    if (ast.kind === 'percent') {
-        const operand = scalar(evaluateAst(ast.operand, current, context));
-        return operand.kind === 'error' ? operand : numericResult(operand, (value) => value / 100);
-    }
-    if (ast.kind === 'unary') {
+    if (ast.kind === 'percent' || ast.kind === 'unary') {
         if (ast.operator === '@') return implicitIntersection(ast.operand, current, context);
-        const operand = scalar(evaluateAst(ast.operand, current, context));
-        if (operand.kind === 'error') return operand;
-        return numericResult(operand, (value) => ast.operator === '-' ? -value : value);
+        const operand = evaluateAst(ast.operand, current, context);
+        const apply = value => value.kind === 'error' ? value : numericResult(value,
+            n => ast.kind === 'percent' ? n / 100 : ast.operator === '-' ? -n : n);
+        if (context.arrayMode && operand.kind === 'array') return array(operand.rows.map(row => row.map(apply)));
+        return apply(scalar(operand));
     }
     if (ast.kind === 'binary')
         return evaluateBinary(ast, current, context);

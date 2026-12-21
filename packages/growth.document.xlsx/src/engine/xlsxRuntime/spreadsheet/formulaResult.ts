@@ -15,18 +15,23 @@ type Expression = {
   callee?:Expression; expression?:Expression; arguments?:Expression[];
   left?:Expression; right?:Expression; operator?:string; operand?:Expression;
 };
-// An aggregate consumes a direct area, but legacy TRANSPOSE takes a
-// value from its range argument. Keep that distinction when the outer
-// operation reduces the array to a single cell. A standalone TRANSPOSE
-// still follows its declared result mode.
-type OperandUse = 'value' | 'area' | 'transpose' | 'opaque';
-export function scalarRangeOperands(root:Expression, select:'all'|'transpose'='all') {
+// The same syntax may be a stored scalar expression or an array entry.
+// Only value operands of scalar formulas intersect. An aggregate consumes
+// a direct range whole, but an operation on that range can require an
+// array calculation even when the aggregate returns a single value.
+type OperandUse = 'value' | 'area' | 'opaque';
+export function scalarFormulaContext(root:Expression) {
+  while (root.kind==='group') root=root.expression!;
   let ranges:Set<Expression>|undefined;
+  let arrayEntry=false, intersectResult=false;
   function visit(node:Expression, use:OperandUse, reduced:boolean):void {
     const operand = use==='area' ? 'value' : use;
     switch (node.kind) {
       case 'range': case 'axisRange':
-        if (use==='transpose' || use==='value' && select==='all') (ranges ??= new Set()).add(node);
+        if (use==='value') {
+          (ranges ??= new Set()).add(node);
+          if (reduced) arrayEntry=true;
+        }
         return;
       case 'group': return visit(node.expression!,use,reduced);
       case 'binary':
@@ -38,12 +43,16 @@ export function scalarRangeOperands(root:Expression, select:'all'|'transpose'='a
       case 'call': {
         if (node.namespace || node.sheet || node.workbook!==undefined || node.member || node.callee) return;
         const args=node.arguments!, name=node.name!;
-        if (name==='TRANSPOSE' && reduced && args.length===1) return visit(args[0]!,'transpose',true);
+        if (name==='TRANSPOSE' && args.length===1 && (reduced || node===root)) {
+          // A result-level intersection and an argument intersection
+          // are distinct. Explicit @ has already stopped the walk.
+          if (node===root) intersectResult=true;
+          return visit(args[0]!,'value',true);
+        }
         if (aggregateFunctions.has(name)) {
           for (const arg of args) visit(arg,use==='opaque'?'opaque':'area',true);
         } else if (name==='SUMPRODUCT' || name==='ROWS' || name==='COLUMNS' ||
             name==='INDEX' && args.length===3 && args.slice(1).every(arg=>arg.kind==='number' && Number(arg.value)>0)) {
-          // Do not scalarize these functions' own array operands.
           for (const arg of args) visit(arg,'opaque',true);
         } else if (name==='IF' || name==='IFERROR' || name==='IFNA') {
           for (const arg of args) visit(arg,'opaque',reduced);
@@ -52,7 +61,7 @@ export function scalarRangeOperands(root:Expression, select:'all'|'transpose'='a
     }
   }
   visit(root,'value',false);
-  return ranges;
+  return {ranges,arrayEntry,intersectResult};
 }
 
 type Result = 'array' | 'scalar' | { params:string[]; body:Expression; captured:Scope };
