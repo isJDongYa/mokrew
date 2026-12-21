@@ -22,15 +22,29 @@ export async function checkXlsxNativeShapes({openOffice,reopenSavedOffice,saveDo
   async function positioned(sample,ref) {
     await until(()=>evaluate(`(() => {
       const art=${ui(selected(sample))}?.getBoundingClientRect(), cell=${ui(cell(ref))}?.getBoundingClientRect();
+      const css=getComputedStyle(${ui(cell(ref))});
+      const scale=Number(css.getPropertyValue('--sheet-axis-zoom')||1)*Number(css.getPropertyValue('--worksheet-grid-density')||1);
       return art && cell && Math.abs(art.left-cell.left)<2 && Math.abs(art.top-cell.top)<2
-        && Math.abs(art.width-${sample.width})<2 && Math.abs(art.height-${sample.height})<2;
+        && Math.abs(art.width-${sample.width}*scale)<2 && Math.abs(art.height-${sample.height}*scale)<2;
     })()`),'the native drawing position and extent match '+ref);
   }
   async function insert(action, ref, fields) {
     await pressEnter('.worksheet-formula-editing input:first-child',ref);
     await ready(cell(ref)+'.worksheet-active-cell','select '+ref+' as the drawing placement');
     await hit('open Insert tools',tab('插入'));
-    await hit('start '+action,button(action));
+    const reachable=selector=>evaluate('Boolean('+ui(selector)+'?.getClientRects().length && !'+ui(selector)+'?.closest("[inert]"))');
+    const group='其他插入选项';
+    let command=button(action);
+    if (!await reachable(command)) {
+      const compact='.office-group-trigger[aria-label="'+group+'"]:not([hidden])';
+      if(await reachable(compact))await hit('open precision insertion tools',compact);
+      else{
+        await hit('open insertion overflow','.document-ribbon:not([hidden]) .office-group-overflow:not([hidden])');
+        await hit('open precision group','[role=menuitem][aria-label="'+group+'"]');
+      }
+      command='.office-group-popup button[aria-label="'+action+'"]:not(:disabled)';
+    }
+    await hit('start '+action,command);
     await ready(submit,'show the drawing creation controls');
     for (const [label,value] of Object.entries(fields)) await valueOf(form(label),value);
     await hit('commit '+action,submit);
@@ -41,9 +55,13 @@ export async function checkXlsxNativeShapes({openOffice,reopenSavedOffice,saveDo
     await positioned(box,'E4');
     await positioned(art,'C10');
     const shapePanel = ui(selected(shape)+' .sheet-drawing-shape[data-preset="ellipse"]');
-    await until(()=>evaluate(shapePanel+' && getComputedStyle('+shapePanel+').backgroundColor === "rgb(199, 68, 96)"'),
-      'paint the new filled worksheet ellipse');
-    assert.equal(await evaluate('getComputedStyle('+shapePanel+').borderTopLeftRadius'),'50%');
+    const ellipse=await until(()=>evaluate(`(() => {
+      const edge=${shapePanel}?.querySelector('svg path[fill]:not([fill="none"])');
+      if(!edge)return;
+      const {width,height}=edge.getBBox(),p=(x,y)=>edge.isPointInFill(new DOMPoint(x*width,y*height));
+      return {fill:getComputedStyle(edge).fill,inside:[p(.5,.5),p(.05,.5),p(.5,.05)],corners:[p(.05,.05),p(.95,.05),p(.05,.95),p(.95,.95)]};
+    })()`),'paint the native vector ellipse');
+    assert.deepEqual(ellipse,{fill:'rgb(199, 68, 96)',inside:[true,true,true],corners:[false,false,false,false]});
     const html = await evaluate(`Array.from(${ui(selected(box))}.querySelectorAll('.sheet-drawing-text-box .sheet-drawing-paragraph'),row=>{
       const box=row.getBoundingClientRect(), run=row.querySelector('span');
       return {text:row.textContent,top:box.top,height:box.height,font:run&&getComputedStyle(run).fontSize};

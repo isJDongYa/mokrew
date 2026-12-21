@@ -34,11 +34,21 @@ export async function checkShapeText(ctx){
     await roundtrip(size,size+1,count);
     const item=(await items()).find(d=>d.name===label);
     assert.ok(item);assert.equal(item.tree.text,text);assert.equal(Boolean(item.tree.vertical),direction==='竖向文本框');
-    assert.ok(Math.abs(item.anchor.width-delta.x)<=1&&Math.abs(item.anchor.height-delta.y)<=1);
+    // The pointer uses screen CSS pixels. An anchor uses unscaled worksheet
+    // units. Check the rendered endpoints independently of the stored size.
+    const measured=await evaluate(`(() => {
+      const td=${ui(grid+' td[data-cell='+cell+']')},style=getComputedStyle(td);
+      const scale=Number(style.getPropertyValue('--sheet-axis-zoom')||1)*Number(style.getPropertyValue('--worksheet-grid-density')||1);
+      const b=${ui(draw(label))}.getBoundingClientRect();
+      return {scale,x:b.left,y:b.top,right:b.right,bottom:b.bottom};
+    })()`);
+    assert.ok(measured.scale>0);
+    assert.ok(Math.abs(item.anchor.width*measured.scale-delta.x)<=1&&Math.abs(item.anchor.height*measured.scale-delta.y)<=1,JSON.stringify({measured,delta,anchor:item.anchor}));
+    assert.ok(Math.abs(measured.x-start.x)<=1&&Math.abs(measured.y-start.y)<=1&&Math.abs(measured.right-end.x)<=1&&Math.abs(measured.bottom-end.y)<=1,JSON.stringify({measured,start,end}));
     const visual=draw(label)+' .sheet-drawing-text-box';
     await wait(visual);
     assert.equal(await evaluate('getComputedStyle('+ui(visual)+').writingMode'),direction==='竖向文本框'?'vertical-rl':'horizontal-tb');
-    boxes.push({label,text,anchor:item.anchor,vertical:Boolean(item.tree.vertical)});
+    boxes.push({label,text,screen:measured,anchor:item.anchor,vertical:Boolean(item.tree.vertical)});
   }
   await prove('U-D13',{groups,boxes});await prove('U-D16',{boxes});
   const box=draw('文本框'),editor=box+' textarea.sheet-shape-edit';
