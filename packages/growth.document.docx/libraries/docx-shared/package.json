@@ -87,6 +87,10 @@
       "types": "./src/table-formula.ts",
       "default": "./dist/table-formula.js"
     },
+    "./theme-tone": {
+      "types": "./src/theme-tone.ts",
+      "default": "./dist/theme-tone.js"
+    },
     "./word-art": {
       "types": "./src/word-art.ts",
       "default": "./dist/word-art.js"

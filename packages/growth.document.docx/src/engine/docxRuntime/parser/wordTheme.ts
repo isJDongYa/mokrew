@@ -1,3 +1,4 @@
+import { wordThemeTone } from '@mokrew/docx-shared/theme-tone';
 import { readThemeFormats, type ThemeFormats } from './wordThemeFormats.js';
 import { docxSharedValue } from '../ast/sharedValues.js';
 import { themeDrawingOptions } from '../wordDrawingOptions.js';
@@ -138,20 +139,7 @@ export function resolveWordThemeColor(theme: WordThemePalette | undefined, token
   const name = wordSlotNames[mapped] ?? mapped;
   const value = theme.palette[name as WordThemeSlot];
   if (!value) return;
-  if (!/^[0-9a-f]{2}$/iu.test(shade ?? '') && !/^[0-9a-f]{2}$/iu.test(tint ?? '')) return value;
-  const valueAt = (index: number) => Number.parseInt(value.slice(index,index+2),16) / 255;
-  const r = valueAt(0), g = valueAt(2), b = valueAt(4);
-  const max = Math.max(r,g,b), min = Math.min(r,g,b);
-  const oldLight = (max + min) / 2;
-  const span = max - min;
-  const sat = span && span / (1 - Math.abs(2 * oldLight - 1));
-  const tone = shade && /^[0-9a-f]{2}$/iu.test(shade) ? Number.parseInt(shade,16) / 255 : undefined;
-  const light = tone !== undefined ? oldLight * tone : 1 - (1 - oldLight) * Number.parseInt(tint ?? 'FF',16) / 255;
-  const spread = sat * (1 - Math.abs(2 * light - 1));
-  const shift = light - spread / 2;
-  const channel = (color: number) => Math.round(255 * (shift + (span ? (color - min) * spread / span : 0)))
-    .toString(16).padStart(2,'0').toUpperCase();
-  return [r,g,b].map(channel).join('');
+  return wordThemeTone(value, tint, shade);
 }
 
 type SurfaceInk = {

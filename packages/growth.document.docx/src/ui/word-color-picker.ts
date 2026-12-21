@@ -1,3 +1,4 @@
+import { wordThemeTone } from '@mokrew/docx-shared/theme-tone';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import type { WordColorSampler } from './word-color-sample.js';
 import { object, solidColor, type Fields } from '@mokrew/contracts/field-values';
@@ -24,15 +25,13 @@ function shadingTones(swatches:Swatch[],font=false) {
   const tones=[font?[80,60,40,-25,-50]:[20,40,60,-25,-50],[5,15,25,35,50],[50,35,25,15,5]] as const;
   return [...base,...[0,1,2,3,4].flatMap(i=>base.map(s=>{
     const rgb=[1,3,5].map(offset=>parseInt(s.color.slice(offset,offset+2),16)/255);
-    const high=Math.max(...rgb),low=Math.min(...rgb),range=high-low,light=(high+low)/2;
+    const high=Math.max(...rgb),low=Math.min(...rgb),light=(high+low)/2;
     const delta=light>.9?-tones[1][i]!:light<.1?tones[2][i]!:tones[0][i]!;
     const factor=Math.round(255*(1-Math.abs(delta)/100));
     const tone=factor.toString(16).padStart(2,'0').toUpperCase();
-    const target=delta<0?light*factor/255:1-(1-light)*factor/255;
-    const spread=range?range/(1-Math.abs(2*light-1))*(1-Math.abs(2*target-1)):0;
-    const color='#'+rgb.map(v=>Math.round(255*(target-spread/2+(range?(v-low)*spread/range:0)))
-      .toString(16).padStart(2,'0')).join('').toUpperCase();
-    return {...s,color,...(delta<0?{shade:tone}:{tint:tone})};
+    const change=delta<0?{shade:tone}:{tint:tone};
+    const color='#'+wordThemeTone(s.color.slice(1),change.tint,change.shade);
+    return {...s,color,...change};
   }))];
 }
 

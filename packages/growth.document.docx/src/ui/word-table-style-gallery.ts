@@ -1,3 +1,4 @@
+import { tableStylePresets, standardTablePresets, otherTablePresets } from './word-table-presets.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { type Fields, numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
@@ -119,7 +120,8 @@ export function wordTableStyleGallery(tools:OfficeTools, word:Fields, table:Fiel
     });
     return control;
   };
-  const neutral=styles.filter(s=>!/-Accent[1-6]$/u.test(stringValue(s.id)));
+  const presets = tableStylePresets(styles);
+  const neutral=styles.filter(s=>!presets.accent(s));
   const shortlist=(neutral.length?neutral:styles).slice(0,12), active=styles.find(s=>s.id===table.styleId);
   if(active&&!shortlist.includes(active))shortlist[Math.min(shortlist.length,11)]=active;
   for (const style of shortlist) quick.append(tile(style));
@@ -206,7 +208,7 @@ export function wordTableStyleGallery(tools:OfficeTools, word:Fields, table:Fiel
     for (const grid of [standard,other])grid.style.cssText='display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px';
     standard.dataset.wordTableTemplates='standard';other.dataset.wordTableTemplates='other';
     const styleId=stringValue(table.styleId);
-    let accent=Number(/-Accent([1-6])$/u.exec(styleId)?.[1]??0);
+    let accent=presets.accent(active);
     const choices=[
       ['firstRow',['首行','First row']],['firstColumn',['首列','First column']],
       ['horizontalBanding',['隔行','Banded rows']],['verticalBanding',['隔列','Banded columns']],
@@ -244,11 +246,8 @@ export function wordTableStyleGallery(tools:OfficeTools, word:Fields, table:Fiel
       reset();
       accentNodes.forEach((n,i)=>{n.textContent=i===accent?'✓':'';n.setAttribute('aria-pressed',String(i===accent))});
       standard.replaceChildren();other.replaceChildren();
-      const base=['TableNormal','LightShading','LightList','MediumList1','MediumList2','TableGrid',
-        'MediumShading1','TableGrid','MediumGrid1','MediumGrid2','LightGrid','MediumGrid3'];
-      const extras=['ColorfulShading','ColorfulGrid','MediumShading2','ColorfulList','DarkList','MediumGrid3','MediumShading1','MediumShading2'];
-      [...base,...extras].forEach((family,index)=>{
-        const item=styles.find(s=>s.id===family+'-Accent'+accent)??styles.find(s=>s.id===family);
+      [...standardTablePresets,...otherTablePresets].forEach((family,index)=>{
+        const item=presets.find(family,accent);
         if(!item)return;
         const diagonal=index===5;
         const name=diagonal?tools.label(['斜线表头','Diagonal header']):stringValue(item.name??item.id);
@@ -274,7 +273,7 @@ export function wordTableStyleGallery(tools:OfficeTools, word:Fields, table:Fiel
         }
         for(const event of ['pointerenter','focus'])control.addEventListener(event,()=>preview(control,paint));
         for(const event of ['pointerleave','blur'])control.addEventListener(event,()=>{if(owner===control)reset()});
-        (index<base.length?standard:other).append(control);
+        (index<standardTablePresets.length?standard:other).append(control);
       });
     }
     refresh();
