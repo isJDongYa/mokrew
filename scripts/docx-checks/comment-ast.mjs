@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { unzipSync } from 'fflate';
+import { unzipSync, zipSync } from 'fflate';
 
 const checkFiles = documentCheck('docx', 'comment-ast');
 const { compileDocxArchive } = await installed('growth.document.docx/dist/engine/docxRuntime/compiler/package.js');
@@ -177,4 +177,126 @@ test('DOCX Strict creates and writes back native comments relationships and pres
   const nativePeople = compileAndReopen(review, reviewerInput, 'docx-91-reviewer-directory-ast.docx');
   assert.deepEqual(nativePeople.members[person], unzipSync(reviewerInput)[person]);
   assert.deepEqual(nativePeople.reopened.ast().word.people, review.ast().word.people);
+});
+
+// D038 has separate discussions 42→43/44 and 14→18. The latter already
+// contains a resolved parent and an unresolved reply. Keep unrelated mixed
+// states intact even when a different discussion is closed or reopened.
+function reviewCopy(edit, path = extended) {
+  const members = unzipSync(source(thread));
+  const before = xml(members, path);
+  const after = edit(before);
+  assert.notEqual(before, after);
+  members[path] = Buffer.from(after);
+  return zipSync(members);
+}
+
+test('DOCX resolves only the selected discussion, including nested replies and mixed states', () => {
+  const input = reviewCopy(s => s.replace('w15:paraIdParent="2700B2A1"', 'w15:paraIdParent="2700b2c0" w15:done="1"')
+    .replace('</w15:commentsEx>', '<x:commentEx xmlns:x="urn:foreign" w15:paraId="2700B2A1" w15:done="1"/>' +
+      '<w15:commentEx w15:paraId="0100DEAD" w15:paraIdParent="2700B2A1" w15:done="1"/>' +
+      '<w15:commentEx w15:done="1"/>' +
+      '</w15:commentsEx>'));
+  const session = open(thread, input);
+  try {
+    const original = session.ast();
+    const states = s => ['42', '43', '44', '14', '18'].map(id => Number(!!byId(s, id).resolved));
+    assert.deepEqual(states(session), [0, 1, 0, 1, 0]);
+    const before = unzipSync(input);
+    const strip = ast => ast.word.comments.map(({ resolved, ...comment }) => comment);
+    const check = (label, expected) => {
+      assert.deepEqual(states(session), expected);
+      for (const mode of ['incremental', 'full']) {
+        const bytes = compileDocxArchive(session.ast(), readOoxmlArchive(input), mode);
+        const cold = open(thread, bytes);
+        try {
+          assert.deepEqual(states(cold), expected);
+          assert.equal(byId(cold, '43').replyToCommentId, '44');
+          assert.equal(byId(cold, '44').replyToCommentId, '42');
+          assert.deepEqual(strip(cold.ast()), strip(original));
+          const after = unzipSync(bytes);
+          if (mode === 'incremental') for (const key of Object.keys(before)) {
+            if (key !== extended) assert.deepEqual(after[key], before[key], key);
+          }
+          assert.match(xml(after, extended), /<x:commentEx [^>]*w15:done="1"/u);
+          assert.match(xml(after, extended), /w15:paraId="0100DEAD" [^>]*w15:done="1"/u);
+          assert.match(xml(after, extended), /<w15:commentEx w15:done="1"\/>/u);
+          writeFileSync(join(output, 'discussion-' + label + '-' + mode + '.docx'), bytes);
+        } finally { cold.close(); }
+      }
+    };
+    const history = [original];
+    for (const [id, done, label, expected] of [
+      ['43', false, 'reopen-child', [0, 0, 0, 1, 0]],
+      ['42', true, 'close', [1, 1, 1, 1, 0]],
+      ['14', true, 'finish-partial', [1, 1, 1, 1, 1]],
+      ['44', false, 'reopen', [0, 0, 0, 1, 1]],
+    ]) {
+      const command = resolveThread(id, done);
+      assert.deepEqual(applied(session, command).changedParts, [extended]);
+      history.push(session.ast());
+      assert.equal(session.apply(command).changed, false);
+      assert.strictEqual(session.ast(), history.at(-1));
+      check(label, expected);
+    }
+    for (const snapshot of history.slice(0, -1).reverse()) {
+      assert.ok(session.undo());
+      assert.strictEqual(session.ast(), snapshot);
+    }
+    assert.deepEqual(Buffer.from(session.serialize()), Buffer.from(input));
+    for (const snapshot of history.slice(1)) {
+      assert.ok(session.redo());
+      assert.strictEqual(session.ast(), snapshot);
+    }
+    check('redo', [0, 0, 0, 1, 1]);
+  } finally { session.close(); }
+});
+
+test('DOCX refuses an ambiguous or disconnected discussion without changing its source', () => {
+  for (const [path, from, to, id, problem] of [
+    [comments, '2700B5A0', '2700B2A1', '42', /Ambiguous DOCX comment paragraph identifiers/u],
+    [comments, 'w:id="90"', 'w:id="42"', '42', /DOCX comment was not found: 42/u],
+    [extended, 'w15:paraIdParent="2700B2A1"', 'w15:paraIdParent="2700DEAD"', '43', /Missing or ambiguous DOCX comment parent/u],
+    [extended, 'w15:done="0"', 'w15:done="other"', '42', /Invalid DOCX comment resolution state/u],
+    [extended, 'w15:done="0"', 'w15:paraIdParent="2700B2B0"', '43', /DOCX comment thread contains a cycle/u],
+    [extended, '</w15:commentsEx>', '<w15:commentEx w15:paraId="2700B2B0" w15:paraIdParent="2700B070"/></w15:commentsEx>', '42', /Ambiguous DOCX comment thread ownership/u],
+  ]) {
+    const input = reviewCopy(s => s.replace(from, to), path);
+    const session = open(thread, input);
+    try {
+      const before = session.ast();
+      assert.throws(() => session.apply(resolveThread(id, true)), problem);
+      assert.strictEqual(session.ast(), before);
+      assert.deepEqual(Buffer.from(session.save()), Buffer.from(input));
+    } finally { session.close(); }
+  }
+});
+
+test('DOCX leaves unrelated cyclic replies and foreign extensions intact when creating a missing parent state', () => {
+  const input = reviewCopy(s => s
+    .replace('<w15:commentEx w15:paraId="2700B2A1" w15:done="0"/>',
+      '<x:commentEx xmlns:x="urn:foreign" w15:paraId="2700B2A1" w15:done="0"/>')
+    .replace('w15:paraId="2700B0E0"', 'w15:paraId="2700B0E0" w15:paraIdParent="2700B120"')
+    .replaceAll('w15:', 'review:').replace('xmlns:w15=', 'xmlns:review='));
+  const session = open(thread, input);
+  try {
+    const cycle = s => ['14', '18'].map(id => [byId(s, id).replyToCommentId, !!byId(s, id).resolved]);
+    assert.deepEqual(cycle(session), [['18', true], ['14', false]]);
+    assert.deepEqual(applied(session, resolveThread('42', true)).changedParts, [extended]);
+    for (const mode of ['incremental', 'full']) {
+      const bytes = compileDocxArchive(session.ast(), readOoxmlArchive(input), mode);
+      const cold = open(thread, bytes);
+      try {
+        assert.deepEqual(cycle(cold), cycle(session));
+        for (const id of ['42', '43', '44']) assert.equal(byId(cold, id).resolved, true);
+        const value = xml(unzipSync(bytes), extended);
+        assert.match(value, /<x:commentEx [^>]*review:done="0"/u);
+        assert.match(value, /review:paraId="2700B2B0"[^>]*review:done="1"/u);
+      } finally { cold.close(); }
+    }
+    applied(session, {kind:'word.deleteComment', commentId:'43'});
+    assert.equal(byId(session, '43'), undefined);
+    assert.equal(byId(session, '42').resolved, true);
+    assert.equal(byId(session, '44').resolved, true);
+  } finally { session.close(); }
 });

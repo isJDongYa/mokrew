@@ -369,57 +369,66 @@ function updateWordComment(documentPartPath, context, command) {
     parts.write(commentsPartPath, commentsDocument);
 }
 
-function deleteWordComment(documentPartPath, context, commentId) {
+// Ownership is given by the last comment paragraph and its w15 parent,
+// never by the comment's position, author, body anchor or durable id.
+function wordCommentSelection(documentPartPath, context, targets) {
     const parts = context.partChanges;
-    // Table cells can contain both the thread anchor and mirrored reply anchors.
-    // Resolve all IDs against the original part and remove the whole set once.
-    const tableRemoval = Array.isArray(commentId);
-    const deletedIds = new Set((tableRemoval ? commentId : [commentId]).map(value => value.trim()));
-    if (!deletedIds.size || deletedIds.has(''))
-        throw new TypeError('DOCX comment id must not be empty');
+    const ids = new Set(targets.map(id => id.trim()));
+    if (!ids.size || ids.has('')) throw new TypeError('DOCX comment id must not be empty');
     const commentsPartPath = findRelatedWordPart(parts, documentPartPath, /\/comments$/u)
         ?? (parts.has(path.posix.join(path.posix.dirname(documentPartPath), 'comments.xml'))
             ? path.posix.join(path.posix.dirname(documentPartPath), 'comments.xml')
             : undefined);
     if (!commentsPartPath)
-        throw new Error(`DOCX comment was not found: ${[...deletedIds][0]}`);
+        throw new Error(`DOCX comment was not found: ${[...ids][0]}`);
     const commentsDocument = parts.read(commentsPartPath);
     const commentsRoot = commentsDocument.children.find((node) => node.kind === 'element' && wordNamespaces.has(node.name.namespaceUri) && node.name.localName === 'comments');
     if (!commentsRoot)
         throw new Error(`DOCX comments root is missing: ${commentsPartPath}`);
-    const comments = childOoxmlElements(commentsRoot).filter((node) => wordNamespaces.has(node.name.namespaceUri) && node.name.localName === 'comment');
-    const paragraphIdByCommentId = new Map(comments.flatMap((comment) => {
-        const commentIdentifier = getOoxmlAttribute(comment, context.wordNamespace, 'id');
-        const paragraphIdentifier = commentParagraphIdentifier(comment);
-        return commentIdentifier && paragraphIdentifier
-            ? [[commentIdentifier, paragraphIdentifier.toUpperCase()]]
-            : [];
-    }));
-    const existingIds = new Set(comments.map(comment => getOoxmlAttribute(comment, context.wordNamespace, 'id')));
-    for (const id of deletedIds) {
-        if (!existingIds.has(id)) throw new Error(`DOCX comment was not found: ${id}`);
-    }
     const extended = openCommentsExtended(parts, documentPartPath);
-    const commentIdByParagraphId = new Map([...paragraphIdByCommentId].map(([commentIdentifier, paragraphIdentifier]) => [paragraphIdentifier, commentIdentifier]));
-    if (commentIdByParagraphId.size !== paragraphIdByCommentId.size)
-        throw new Error('Ambiguous DOCX comment paragraph identifiers');
-    const repliesByCommentId = new Map();
+    const comments = new Map(), paragraphIdByCommentId = new Map(), owners = new Map();
+    for (const comment of childOoxmlElements(commentsRoot, context.wordNamespace, 'comment')) {
+        const id = getOoxmlAttribute(comment, context.wordNamespace, 'id');
+        if (!id) continue;
+        if (comments.has(id)) throw new Error('Ambiguous DOCX comment identifiers');
+        comments.set(id, comment);
+        const key = commentParagraphIdentifier(comment)?.toUpperCase();
+        if (!key) continue;
+        if (owners.has(key)) throw new Error('Ambiguous DOCX comment paragraph identifiers');
+        owners.set(key, id);
+        paragraphIdByCommentId.set(id, key);
+    }
+    for (const id of ids) {
+        if (!comments.has(id)) throw new Error(`DOCX comment was not found: ${id}`);
+    }
+    const replies = new Map(), extensions = new Map();
+    const ns = OOXML_NAMESPACE.word2012;
     if (extended) {
-        const nodes = new Set();
-        for (const extension of childOoxmlElements(extended.root, OOXML_NAMESPACE.word2012, 'commentEx')) {
-            const reply = commentIdByParagraphId.get(getOoxmlAttribute(extension, OOXML_NAMESPACE.word2012, 'paraId')?.toUpperCase());
-            const parent = commentIdByParagraphId.get(getOoxmlAttribute(extension, OOXML_NAMESPACE.word2012, 'paraIdParent')?.toUpperCase());
-            if (reply && nodes.has(reply)) throw new Error('Ambiguous DOCX comment thread ownership');
-            if (reply) nodes.add(reply);
-            if (!reply || !parent) continue;
-            const replies = repliesByCommentId.get(parent) ?? [];
-            replies.push(reply);
-            repliesByCommentId.set(parent, replies);
+        if (extended.root.name.namespaceUri !== ns) throw new Error('DOCX commentsEx root is missing');
+        for (const entry of childOoxmlElements(extended.root, ns, 'commentEx')) {
+            const id = owners.get(getOoxmlAttribute(entry, ns, 'paraId')?.toUpperCase());
+            if (!id) continue;
+            if (extensions.has(id)) throw new Error('Ambiguous DOCX comment thread ownership');
+            extensions.set(id, entry);
+            const parent = owners.get(getOoxmlAttribute(entry, ns, 'paraIdParent')?.toUpperCase());
+            if (!parent) continue;
+            if (!replies.has(parent)) replies.set(parent, []);
+            replies.get(parent).push(id);
         }
     }
-    for (const deletedId of deletedIds) {
-        for (const reply of repliesByCommentId.get(deletedId) ?? []) deletedIds.add(reply);
+    for (const id of ids) {
+        for (const reply of replies.get(id) ?? []) ids.add(reply);
     }
+    return { commentsPartPath, commentsDocument, commentsRoot, extended, ids, comments, extensions, paragraphIdByCommentId };
+}
+
+function deleteWordComment(documentPartPath, context, commentId) {
+    const parts = context.partChanges;
+    // Table cells can contain both the thread anchor and mirrored reply anchors.
+    // Resolve all IDs against the original part and remove the whole set once.
+    const tableRemoval = Array.isArray(commentId);
+    const { commentsPartPath, commentsDocument, commentsRoot, extended, ids: deletedIds, paragraphIdByCommentId } =
+        wordCommentSelection(documentPartPath, context, tableRemoval ? commentId : [commentId]);
     if (tableRemoval) {
         visit(context.root, node => {
             if (node.name.namespaceUri === context.wordNamespace
@@ -527,25 +536,33 @@ function mirrorWordCommentAnchors(context, parentId, replyId) {
 function setWordCommentResolved(documentPartPath, context, commentId, resolved) {
     const parts = context.partChanges;
     const id = commentId.trim();
-    if (!id)
-        throw new TypeError('DOCX comment id must not be empty');
-    const commentsPartPath = findRelatedWordPart(parts, documentPartPath, /\/comments$/u)
-        ?? path.posix.join(path.posix.dirname(documentPartPath), 'comments.xml');
-    if (!parts.has(commentsPartPath))
-        throw new Error(`DOCX comment was not found: ${id}`);
-    const commentsDocument = parts.read(commentsPartPath);
-    const commentsRoot = commentsDocument.children.find((node) => node.kind === 'element' && wordNamespaces.has(node.name.namespaceUri) && node.name.localName === 'comments');
-    const comment = commentsRoot && childOoxmlElements(commentsRoot).find((node) => wordNamespaces.has(node.name.namespaceUri)
-        && node.name.localName === 'comment'
-        && getOoxmlAttribute(node, context.wordNamespace, 'id') === id);
-    if (!commentsRoot || !comment)
-        throw new Error(`DOCX comment was not found: ${id}`);
-    const paragraphId = ensureCommentParagraphIdentifier(commentsRoot, comment);
-    parts.write(commentsPartPath, commentsDocument);
-    const extended = ensureCommentsExtended(parts, documentPartPath);
-    const extension = ensureCommentExtension(extended.root, paragraphId);
-    setOoxmlAttribute(extension, ooxmlName('w15', 'done', OOXML_NAMESPACE.word2012), resolved ? '1' : '0');
-    parts.write(extended.partPath, extended.document);
+    const ns = OOXML_NAMESPACE.word2012;
+    const { commentsPartPath, commentsDocument, commentsRoot, ids, comments, extensions, extended } =
+        wordCommentSelection(documentPartPath, context, [id]);
+    // The planner has already followed a reply id to its root. A remaining
+    // parent reference here cannot identify an independent root safely.
+    if (getOoxmlAttribute(extensions.get(id), ns, 'paraIdParent') !== undefined)
+        throw new Error('Missing or ambiguous DOCX comment parent');
+    let target = extended;
+    let changed = false;
+    for (const member of ids) {
+        let extension = extensions.get(member);
+        const current = getOoxmlAttribute(extension, ns, 'done')?.toLowerCase();
+        if (current !== undefined && !['1', '0', 'true', 'false', 'on', 'off'].includes(current))
+            throw new Error('Invalid DOCX comment resolution state');
+        if (['1', 'true', 'on'].includes(current) === resolved) continue;
+        if (!extension) {
+            const comment = comments.get(member);
+            const paragraphId = ensureCommentParagraphIdentifier(commentsRoot, comment);
+            parts.write(commentsPartPath, commentsDocument);
+            target ??= ensureCommentsExtended(parts, documentPartPath);
+            extension = ensureCommentExtension(target.root, paragraphId);
+        }
+        const prefix = extension.attributes.find(a => a.name.namespaceUri === ns && a.name.localName === 'paraId').name.prefix;
+        setOoxmlAttribute(extension, ooxmlName(prefix, 'done', ns), resolved ? '1' : '0');
+        changed = true;
+    }
+    if (changed) parts.write(target.partPath, target.document);
 }
 
 function validateWordCommentTextAndAuthor(text, author, initials, date) {
@@ -584,9 +601,11 @@ function ensureCommentParagraphIdentifier(commentsRoot, comment) {
     const paragraph = findOoxmlElements(comment, comment.name.namespaceUri, 'p').at(-1);
     if (!paragraph)
         throw new Error('DOCX comment paragraph is missing');
-    const existing = paragraph.attributes.find(({ name }) => name.localName === 'paraId')?.value;
+    const existing = getOoxmlAttribute(paragraph, OOXML_NAMESPACE.word2010, 'paraId');
     if (existing)
         return existing;
+    const declared = getOoxmlAttribute(commentsRoot, OOXML_NAMESPACE.xmlns, 'w14');
+    if (declared && declared !== OOXML_NAMESPACE.word2010) throw new Error('Ambiguous DOCX comment paragraph namespace');
     const id = randomWordId();
     ensureIgnorableNamespace(commentsRoot, 'w14', OOXML_NAMESPACE.word2010);
     setOoxmlAttribute(paragraph, ooxmlName('w14', 'paraId', OOXML_NAMESPACE.word2010), id);
@@ -638,8 +657,11 @@ function ensureCommentsExtended(parts, documentPartPath) {
 }
 
 function ensureCommentExtension(root, paragraphId) {
-    const existing = childOoxmlElements(root).find((element) => element.name.localName === 'commentEx'
-        && getOoxmlAttribute(element, undefined, 'paraId')?.toUpperCase() === paragraphId.toUpperCase());
+    const ns = OOXML_NAMESPACE.word2012;
+    const existing = childOoxmlElements(root, ns, 'commentEx').find(element =>
+        getOoxmlAttribute(element, ns, 'paraId')?.toUpperCase() === paragraphId.toUpperCase());
+    const declared = getOoxmlAttribute(root, OOXML_NAMESPACE.xmlns, 'w15');
+    if (declared && declared !== ns) throw new Error('Ambiguous DOCX comments namespace');
     ensureNamespace(root, 'w15', OOXML_NAMESPACE.word2012);
     if (existing)
         return existing;

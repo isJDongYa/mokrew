@@ -388,9 +388,8 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     if (command.kind === 'word.setCommentResolved' && typeof command.resolved !== 'boolean') {
       throw new TypeError('DOCX comment resolution must be a boolean');
     }
-    if (command.kind === 'word.setCommentResolved' && Boolean(comment.resolved) === command.resolved) {
-      return Object.freeze({ ...noChange(ast), skipWrite: true });
-    }
+    // Resolution applies to the discussion. A child can differ even when
+    // the parent already has the requested state.
     return Object.freeze({
       ...reparseWordChange(ast, command, `docx:comment:${comment.id}`, command.kind === 'word.replyComment' ? 'insert' : 'replace'),
       writeCommand: { ...command, commentId: comment.id },
