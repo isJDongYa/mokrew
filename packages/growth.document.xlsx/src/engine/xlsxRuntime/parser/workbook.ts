@@ -9,7 +9,7 @@ import { readXlsxPackageSource } from './package.js';
 import { bindSpecialSheets } from './specialSheets.js';
 import { readXlsxXmlPart } from './xmlPart.js';
 import { deriveUncachedXlsxSpillErrors } from '../ast/calculation.js';
-import { bindXlsxControlRanges } from '../ast/formControlLinks.js';
+import { bindXlsxControlState } from '../ast/formControlLinks.js';
 import { xlsxTextResources } from '../preview/spreadsheet.js';
 import { xlsxPreviewSource } from '../opc/partTrees.js';
 import { parseXlsxPreviewArchive } from '../preview/index.js';
@@ -206,7 +206,7 @@ function bindWorkbook(resources, filePath, options, authoredParts, previous, cha
       }
     }
   }
-  bindXlsxControlRanges({workbook,worksheets,sharedStrings,conditionalStyles},worksheets);
+  bindXlsxControlState({workbook,worksheets,sharedStrings,conditionalStyles},worksheets);
   let preview;
   let textResources;
   try {

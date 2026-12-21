@@ -186,13 +186,6 @@ function sheetDrawings(ast: WorkbookAst, sheet: Sheet, drawings: Drawing[], visi
       return {...drawing,slicer:readXlsxSlicerDrawing(catalog,sheet.partPath,drawing.slicerName)};
     }
     if (drawing.timelineName) return {...drawing,timeline:readXlsxTimelineDrawing(ast.workbook.advancedData,sheet.partPath,drawing.timelineName,ast.workbook.sheets)};
-    if (typeof drawing.control?.linkedCell === 'string') {
-      const source = addressRange(ast.workbook.sheets,sheet,drawing.control.linkedCell);
-      const cell = source && ast.worksheets.get(source.fromSheet.id)?.cells
-        .find(item=>item.row===source.start.row && item.column===source.start.column);
-      if(cell?.content?.kind==='number') return {...drawing,control:{...drawing.control,value:cell.content.value}};
-      if(cell?.content?.kind==='boolean') return {...drawing,control:{...drawing.control,checked:cell.content.value===true,mixed:false}};
-    }
     if (!drawing.chart) return drawing;
     const chart = drawing.chart;
     const values = (formula: unknown, cache: unknown) => chart.pivotSource && Array.isArray(cache) && cache.length

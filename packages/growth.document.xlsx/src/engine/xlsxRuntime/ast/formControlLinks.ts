@@ -3,6 +3,7 @@ import type { XlsxReadAst } from './agentView.js';
 import { formattedXlsxValue, scalarValue } from './cellDisplay.js';
 
 type Control = {
+  sourceState?:Readonly<{checked:boolean;mixed?:boolean}|{value?:number}>;
   id:string; kind:string; linkedCell?:string; inputRange?:string; checked:boolean; mixed?:boolean;
   value?:number; min?:number; max?:number; items?:string[]; readOnly?:boolean; radioIndex?:number; disabled?:boolean;
 };
@@ -50,9 +51,9 @@ function linkedValue(ast:XlsxReadAst, owner:string, address:string) {
 
 function state(control:Control,value:ReturnType<typeof linkedValue>) {
   if(control.kind==='radio') {
+    if (!control.radioIndex || !Number.isInteger(value) && value!==null) return;
     const checked=control.radioIndex===value;
     if(checked!==control.checked || control.mixed) {
-      if(control.disabled)throw Error('返回值会更改已禁用的选项按钮。');
       return {checked};
     }
   } else if (control.kind==='checkbox') {
@@ -67,19 +68,29 @@ function state(control:Control,value:ReturnType<typeof linkedValue>) {
   }
 }
 
-// A producer can save a stale itemLst, or omit it entirely. A valid
-// fmlaRange supplies the list in both cases without dirtying the package.
-export function bindXlsxControlRanges(ast:XlsxReadAst,worksheets:Map<string,unknown>) {
+// Linked cells and list ranges are the live values. Preserve a conflicting
+// source cache for the editor without changing the part on a read-only open.
+export function bindXlsxControlState(ast:XlsxReadAst,worksheets:Map<string,unknown>) {
   for (const owner of ast.worksheets.values()) {
-    if (!owner.drawings?.some(obj=>(obj.control as Control|undefined)?.inputRange)) continue;
+    if (!owner.drawings?.some(obj=>obj.control)) continue;
     let changed=false;
     const drawings=owner.drawings.map(drawing=>{
       const control=drawing.control as Control|undefined;
-      if (!control?.inputRange) return drawing;
-      const list=inputItems(ast,owner.id,control.inputRange);
-      if (!list || JSON.stringify(list.items)===JSON.stringify(control.items)) return drawing;
+      if (!control) return drawing;
+      const list=control.inputRange ? inputItems(ast,owner.id,control.inputRange) : undefined;
+      const newItems=list && JSON.stringify(list.items)!==JSON.stringify(control.items);
+      const value=control.linkedCell && !control.readOnly ? linkedValue(ast,owner.id,control.linkedCell) : undefined;
+      const {sourceState,...fields}=control;
+      const stored=sourceState ? {...fields,...sourceState} : fields;
+      if (newItems) stored.items=list.items;
+      const live=value==null ? undefined : state(stored,value);
+      if (!newItems && !sourceState && !live) return drawing;
       changed=true;
-      return Object.freeze({...drawing,control:Object.freeze({...control,items:Object.freeze(list.items)})});
+      if (!live) return Object.freeze({...drawing,control:Object.freeze(stored)});
+      const flags='checked' in live;
+      const source=flags ? {checked:stored.checked,mixed:stored.mixed} : {value:stored.value};
+      const bound={...stored,...live,...(flags && {mixed:false}),sourceState:Object.freeze(source)};
+      return Object.freeze({...drawing,control:Object.freeze(bound)});
     });
     if (changed) worksheets.set(owner.id,Object.freeze({...owner,drawings:Object.freeze(drawings)}));
   }
@@ -97,7 +108,10 @@ export function changedXlsxFormControls(before:XlsxReadAst,after:XlsxReadAst) {
       let next,items;
       if (linkedCell) {
         const value=linkedValue(after,owner.id,linkedCell);
-        if (value!==undefined && value!==linkedValue(before,owner.id,linkedCell)) next=state(control,value);
+        if (value!==undefined && value!==linkedValue(before,owner.id,linkedCell)) {
+          next=state(control.sourceState ? {...control,...control.sourceState} : control,value);
+          if (next && control.kind==='radio' && control.disabled) throw Error('返回值会更改已禁用的选项按钮。');
+        }
       }
       if (inputRange) {
         const list=inputItems(after,owner.id,inputRange);

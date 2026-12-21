@@ -55,6 +55,72 @@ function round(book,name,inspect) {
   }
 }
 
+test('a stale checked property cannot make agent, worksheet and workbench disagree on a linked boolean',()=>{
+  const seed=fresh(),id=check(seed);
+  apply(seed,'setFormControlLink',{controlId:id,linkedCell:'F21'});
+  type(seed,'F21',true);
+  const parts=unzipSync(seed.compile({mode:'full'}).bytes);
+  seed.close();
+  mutate(parts,page,'<x:c r="F21" t="b"><x:v>1</x:v>', '<x:c r="F21" t="b"><x:v>0</x:v>');
+  const bytes=zip(parts),book=fresh(bytes,true),authored=control(book,id).propertyPartPath;
+  const verify=(b,expected)=>{
+    const ast=control(b,id);
+    const view=b.readWorkbookView({view:'workbench'}).workbook.sheets[0].drawings.find(d=>d.control?.id===id);
+    assert.equal(ast.checked,expected);
+    assert.equal(agent(b,{scope:'objects'}).find(d=>d.control?.id===id).control.checked,expected);
+    assert.equal(view.control.checked,expected);
+    assert.equal(cell(b,'F21').content.value,expected);
+  };
+  verify(book,false);
+  assert.equal(control(book,id).sourceState.checked,true);
+  assert.equal(sha(book.compile({mode:'incremental'}).bytes),sha(bytes));
+  type(book,'H28',17);
+  round(book,'stale-unrelated',(copy,archive)=>{
+    verify(copy,false);
+    assert.equal(text(archive,authored),text(parts,authored));
+    assert.equal(text(archive,legacy(archive)),text(parts,legacy(parts)));
+  });
+  apply(book,'setFormCheckboxState',{controlId:id,checked:true});
+  verify(book,true);
+  assert.ok(book.undo());verify(book,false);
+  assert.ok(book.redo());verify(book,true);
+  type(book,'F21',false);
+  round(book,'stale-refresh',(copy,archive)=>{
+    verify(copy,false);
+    assert.equal(control(copy,id).sourceState,undefined);
+    assert.ok(!text(archive,authored).includes('checked="Checked"'));
+    assert.ok(text(archive,legacy(archive)).includes('<x:Checked>0</x:Checked>'));
+  });
+  book.close();
+});
+
+test('the live linked position of a spinner and a list is available without modifying the saved cache',()=>{
+  const seed=fresh();
+  const cases=[['spin','D4','J21',6,8],['combo','D9','H21',2,3]];
+  for (const [kind,cellRef,link,old] of cases){
+    apply(seed,'addFormControl',{controlType:kind,cell:cellRef,name:'Option '+kind});
+    const controlId=drawings(seed).at(-1).control.id;
+    const spec=kind==='combo'?{items:['One','Two','Three']}:{min:2,max:14,step:2};
+    apply(seed,'setFormControlProperties',{controlId,...spec,value:old});
+    apply(seed,'setFormControlLink',{controlId,linkedCell:link});
+  }
+  const parts=unzipSync(seed.compile({mode:'full'}).bytes);
+  for(const [,,link,old,next] of cases) {
+    const start='<x:c r="'+link+'"><x:v>';
+    mutate(parts,page,start+old+'</x:v>',start+next+'</x:v>');
+  }
+  seed.close();
+  const bytes=zip(parts),book=fresh(bytes,true);
+  const values=list=>list.filter(d=>d.control).map(d=>d.control.value);
+  assert.deepEqual(values(drawings(book)),[8,3]);
+  assert.deepEqual(values(agent(book,{scope:'objects'})),[8,3]);
+  assert.deepEqual(values(book.readWorkbookView({view:'workbench'}).workbook.sheets[0].drawings),[8,3]);
+  assert.equal(sha(book.compile({mode:'incremental'}).bytes),sha(bytes));
+  type(book,'J21',12);
+  round(book,'live-position',copy=>assert.deepEqual(values(drawings(copy)),[12,3]));
+  book.close();
+});
+
 test('row insertion follows the linked cell in the model, the worksheet, the property and the fallback',()=>{
   const book=fresh(),id=check(book);
   apply(book,'setFormControlLink',{controlId:id,linkedCell:'F20'});
