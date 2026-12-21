@@ -340,6 +340,54 @@ for (const strict of [true,false]) {
       reject(parts);
     }
   });
+  // Two fixed owners at the first level. A single-cell array has a
+  // separate child entry; its inherited s flag survives the next level.
+  const parentRows='<c i="1" r="D1" a="1"/><c r="C1" a="1"/><c r="C1" s="1"/><c r="G1" a="1"/><c r="B1"/>';
+  const extraResult='<c r="G1"/><c r="G2"/>';
+  function twoOwners(body=parentRows+order+extraResult) {
+    const parts=rectangle();
+    edit(parts,chain,'<c i="1" r="C1" l="1"/>'+master+order,body);
+    edit(parts,sheet,'<c><v>5</v></c><c><f>A1+1</f><v>2</v></c>',
+      '<c><f>4+1</f><v>5</v></c><c><f t="array" ref="C1">A1+1</f><v>2</v></c>');
+    edit(parts,sheet,'<c><v>3</v></c></row><row><c><v>2</v></c>',
+      '<c><v>3</v></c><c r="G1"><f t="array" ref="G1:G2">A1:A2</f><v>1</v></c></row><row><c><v>2</v></c>');
+    edit(parts,sheet,'<c r="F2"><v>8</v></c>','<c r="F2"><v>8</v></c><c><v>2</v></c>');
+    edit(parts,sheet,'dimension ref="A1:F3"','dimension ref="A1:G3"');
+    return parts;
+  }
+  test(family+' delayed fixed-array results admit consecutive complete blocks in either direction',()=>{
+    const parts=twoOwners(),s=start(parts);
+    try {
+      const source=s.ast().workbook.calculationChain;
+      assert.equal(source.omissions,undefined);
+      assert.deepEqual(source.cells.map(c=>c.cell),['D1','C1','C1','G1','B1','F2','E2','D2','F1','E1','D1','G1','G2']);
+      assert.ok(source.cells.slice(5).every(c=>c.arrayFormula && c.childChain && c.declaredArray===false));
+      assert.deepEqual(source.cells.filter(c=>c.newDependencyLevel).map(c=>c.cell),['F2']);
+      const intact=(book,p)=>{
+        assert.deepEqual(book.calculationChain,source);
+        assert.deepEqual(p[chain],parts[chain]);
+      };
+      roundtrip(s,strict,intact);
+      s.apply(rebuild);
+      const unique=book=>assert.deepEqual(book.calculationChain.cells.map(c=>c.cell).sort(),['B1','C1','D1','G1']);
+      roundtrip(s,strict,unique);
+      assert.ok(s.undo());roundtrip(s,strict,intact);
+      assert.ok(s.redo());roundtrip(s,strict,unique);
+    }finally{s.close()}
+  });
+  test(family+' delayed array results reject ambiguous membership and extra records',()=>{
+    const entries=parentRows+order;
+    for (const body of [
+      entries+'<c r="G1"/>',entries+'<c r="G2"/>',entries+extraResult+extraResult,
+      entries+extraResult.replace('G2','F3'),entries+extraResult.replace('"G2"','"G2" s="1"'),
+      entries+extraResult.replace('G2','B1'),entries+extraResult.replace('"G1"','"G1" a="1"'),
+      entries+extraResult.replace('"G1"','"G1" t="1"'),entries+extraResult.replace('"G2"','"G2" s="0"'),
+      entries.replace(' l="1"','')+extraResult,entries.replace('r="E1"','r="E1" s="0"')+extraResult,
+      entries.replace('<c r="G1" a="1"/>','')+extraResult,entries+extraResult+order,
+      parentRows+'<c r="G1" l="1"/><c r="G2"/><c r="G1"/>',
+    ]) assert.throws(()=>start(twoOwners(body)),/calculation chain|range/iu);
+  });
+
   test(family+' fixed array chain with extra markup is preserved and cannot be overwritten',()=>{
     const parts=rectangle(master+order+'<extLst><ext uri="urn:test"><keep xmlns="urn:test"/></ext></extLst>');
     const s=start(parts);

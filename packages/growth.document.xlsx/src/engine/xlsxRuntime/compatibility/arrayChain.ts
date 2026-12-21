@@ -7,6 +7,8 @@ type Anchor = {
   newThread: boolean;
 };
 type Member = {
+  sheetId: string;
+  declaredChild?: boolean;
   identity: string;
   cell: string;
   childChain: boolean;
@@ -26,28 +28,59 @@ export function isArrayChainChild(anchor: Anchor | undefined, member: Member): b
   return type === 'array' && !!ref && parseXlsxCellRangeReference(ref).startCell === member.cell;
 }
 
-// P1 §18.3.1.40 identifies one formula over the master's ref. Some fixed
-// arrays also enumerate the entire result in the next calculation level,
-// from the bottom-right cell back to the master. A mere in-range address
-// does not establish this representation.
-export function fixedArrayChain(anchor: (Anchor & {sheetId:string; cell:string}) | undefined, available:number) {
-  if (!anchor?.formula.fixed || !anchor.formula.ref || anchor.declaredChild || anchor.newThread) return;
-  const {startCell,start,end}=parseXlsxCellRangeReference(anchor.formula.ref);
-  const width=end.column-start.column+1;
-  const size=width*(end.row-start.row+1);
-  if (startCell!==anchor.cell || size<2 || size>available) return;
-  let remaining=size;
-  return {
-    formula:anchor.formula,
-    get complete() {return remaining===0;},
-    accept(member: Member & {sheetId:string}, cached:boolean) {
-      const position=remaining-1;
-      if (member.sheetId!==anchor.sheetId || member.childChain || member.declaredArray || member.newThread ||
-          member.newDependencyLevel!==(remaining===size) || (position>0 && !cached)) return false;
-      const expected=formatXlsxCellReference({row:start.row+Math.floor(position/width),column:start.column+position%width});
-      if (member.cell!==expected) return false;
-      remaining--;
-      return true;
-    },
-  };
+type Owner = Anchor & {sheetId:string; cell:string};
+
+// P1 §18.3.1.40 assigns one formula to the whole ref. A producer may
+// enumerate the cached results of several fixed arrays at a later level.
+// Index the two endpoints only, never expand a sheet-sized reference.
+export function fixedArrayChains() {
+  type Block = {owner:Owner; start:{row:number; column:number}; size:number; width:number};
+  const endpoints = new Map<string,Block>();
+  let active: {block:Block; forward:boolean; index:number; child:boolean} | undefined;
+  let completedSheet: string | undefined;
+  function declare(owner:Owner, available:number) {
+    if (!owner.formula.fixed || !owner.formula.ref || owner.declaredChild || owner.newThread) return;
+    const {startCell,endCell,start,end}=parseXlsxCellRangeReference(owner.formula.ref);
+    const width=end.column-start.column+1;
+    const size=width*(end.row-start.row+1);
+    if (startCell!==owner.cell || size<2 || size>available) return;
+    const last=owner.sheetId+'!'+endCell;
+    if (endpoints.has(owner.identity) || endpoints.has(last))
+      throw new Error('Ambiguous XLSX calculation chain array member: '+owner.identity);
+    const block={owner,start,size,width};
+    endpoints.set(owner.identity,block);
+    endpoints.set(last,block);
+  }
+  function retire(owner:Owner) {
+    if (!endpoints.delete(owner.identity)) return;
+    const {endCell}=parseXlsxCellRangeReference(owner.formula.ref!);
+    endpoints.delete(owner.sheetId+'!'+endCell);
+  }
+  function consume(member:Member, explicit:boolean, cached:boolean, available:number) {
+    // A level flag starts the first block. Consecutive complete blocks
+    // on that sheet need no repeated flag. Keep inherited s in the AST.
+    const mayStart=member.newDependencyLevel || completedSheet===member.sheetId;
+    completedSheet=undefined;
+    if (!active && mayStart) {
+      const block=endpoints.get(member.identity);
+      if (block && block.size<=available) {
+        active={block,forward:block.owner.identity===member.identity,index:0,child:member.childChain};
+        retire(block.owner);
+      }
+    }
+    if (!active) return;
+    const {block:{owner,start,size,width},index,forward,child}=active;
+    const pos=forward ? index : size-index-1;
+    const expected=formatXlsxCellReference({row:start.row+Math.floor(pos/width),column:start.column+pos%width});
+    if (!explicit || member.sheetId!==owner.sheetId || member.cell!==expected || (pos>0 && !cached) ||
+        member.declaredChild || member.childChain!==child || member.declaredArray || member.newThread ||
+        (index>0 && member.newDependencyLevel))
+      throw new Error('Invalid XLSX calculation chain array member: '+member.identity);
+    if (++active.index===size) {
+      completedSheet=owner.sheetId;
+      active=undefined;
+    }
+    return owner.formula;
+  }
+  return {declare,retire,consume};
 }

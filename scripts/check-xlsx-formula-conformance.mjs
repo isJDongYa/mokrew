@@ -840,6 +840,23 @@ test('B14 normal range results intersect, preserve syntax, and never collapse ar
   } finally {s.close();}
 });
 
+test('A fixed range projects its members without making them dynamic or scalar',()=>{
+  const s=blank(name,options);
+  try {
+    batch(s,{kind:'sheet.setRange',sheet,startCell:'H2',values:[[1],[2],[2],[3]]},
+      formula('K15','H2:H5',{kind:'array',range:'K15:K18'}),
+      formula('M15','FORMULATEXT(K15)'),formula('M16','FORMULATEXT(K16)'),
+      formula('N15','H2:H5',{kind:'dynamicArray',range:'N15:N18'}),formula('O16','FORMULATEXT(N16)'));
+    const check=(b,expected)=>assert.deepEqual(values(b,'K15 K16 K17 K18 M15 M16 N16 O16'),
+      [1,expected,2,3,'{=H2:H5}','{=H2:H5}',expected,'#N/A']);
+    roundTrip(s,b=>check(b,2));
+    s.apply(set('H3',13));
+    roundTrip(s,b=>check(b,13));
+    assert.ok(s.undo());check(s,2);
+    assert.ok(s.redo());check(s,13);
+  } finally {s.close();}
+});
+
 test('Scalar ranges keep the same intersection in displayed formulas, evaluation and formula text',()=>{
   const s=blank(name,options);
   const rows=[

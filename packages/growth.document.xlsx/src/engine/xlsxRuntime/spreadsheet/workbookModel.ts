@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { worksheetNameIssue } from '@mokrew/xlsx-shared/worksheet-name';
-import { fixedArrayChain, isArrayChainChild } from '../compatibility/arrayChain.js';
+import { fixedArrayChains, isArrayChainChild } from '../compatibility/arrayChain.js';
 import { hasChainPayload } from './chainPayload.js';
 import { readCalculationFeatures } from './calculationFeatures.js';
 import { readXlsxFormulaSpace } from './formula.js';
@@ -281,7 +281,8 @@ function parseCalculationChain(readXmlPart, inspection, sheets) {
     const listed = new Set(elements.map(element => getOoxmlAttribute(element, undefined, 'r')?.toUpperCase()));
     const formulas = new Map(sheets.filter(sheet => sheet.kind === 'worksheet')
         .map(sheet => [sheet.sheetId, {sheet, ...calculationFormulaCells(readXmlPart(sheet.partPath), ns, listed)}]));
-    let currentSheetId, childChain = false, previousArray, members;
+    let currentSheetId, childChain = false, previousArray;
+    const arrays = fixedArrayChains();
     const identities = new Set();
     const cells = elements.map((element, index) => {
         const explicitSheetId = optionalSignedInteger(element, 'i');
@@ -309,18 +310,14 @@ function parseCalculationChain(readXmlPart, inspection, sheets) {
         const declaredArray = calculationFlag(element, 'a', false);
         const newDependencyLevel = calculationFlag(element, 'l', false);
         const newThread = calculationFlag(element, 't', false);
-        let formula = sheetCells.get(address);
-        const member = {identity, sheetId:sheet.id, cell:address, childChain, declaredArray, newDependencyLevel, newThread};
-        if (!members && !formula && cached.has(address) && newDependencyLevel)
-            members = fixedArrayChain(previousArray, elements.length-index);
-        if (members) {
-            if (!reference || !members.accept(member, cached.has(address) && !identities.has(identity)))
-                throw new Error(`Invalid XLSX calculation chain array member: ${identity}`);
-            formula = members.formula;
-            if (members.complete) members = undefined;
-        } else if (identities.has(identity)) {
+        const member = {identity, sheetId:sheet.id, cell:address, declaredChild, childChain, declaredArray, newDependencyLevel, newThread};
+        const repeated = identities.has(identity);
+        const resultOwner = arrays.consume(member, !!reference, cached.has(address) && !repeated, elements.length-index);
+        let formula = resultOwner ?? sheetCells.get(address);
+        if (!resultOwner && repeated) {
             if (!reference || !isArrayChainChild(previousArray, member))
                 throw new Error(`Duplicate XLSX calculation chain cell: ${identity}`);
+            arrays.retire(previousArray);
             formula = previousArray.formula;
         }
         if (!formula)
@@ -329,6 +326,7 @@ function parseCalculationChain(readXmlPart, inspection, sheets) {
         sheetCells.delete(address);
         previousArray = reference && declaredArray
             ? {identity, sheetId:sheet.id, cell:address, formula, declaredChild, newThread} : undefined;
+        if (previousArray) arrays.declare(previousArray, elements.length-index-1);
         const arrayFormula = formula.type === undefined ? declaredArray : formula.type === 'array';
         return Object.freeze({
             id: `workbook:calc-chain:${index}`,

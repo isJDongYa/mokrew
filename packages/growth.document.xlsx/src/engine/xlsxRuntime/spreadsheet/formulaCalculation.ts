@@ -68,6 +68,7 @@ const cashFlowFunctions = new Set(['NPV', 'IRR', 'MIRR', 'XIRR', 'XNPV', 'FVSCHE
 // formula with the same expression keeps its scalar context. IF returns
 // one branch directly, so its array-producing branches matter here too.
 function fixedMatrixExpression(node,depth=0){
+    if(node?.kind==='range')return true;
     if(node?.kind!=='call'||depth>32)return false;
     if(node.name==='IF')return node.arguments.some(arg=>['array','range','axisRange'].includes(arg.kind)
         || fixedMatrixExpression(arg,depth+1));
