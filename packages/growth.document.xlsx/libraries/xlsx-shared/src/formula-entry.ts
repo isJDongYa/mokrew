@@ -1,7 +1,10 @@
 import { tokenizeXlsxFormula } from '@mokrew/document/xlsx/formula-language';
 
 export type FormulaSpan = { start: number; end: number };
-type Token = FormulaSpan & { type: string; value: string; scope?: { sheet?: string; sheetEnd?: string; workbook?: string } };
+type Token = FormulaSpan & {
+  type: string; value: string; scope?: { sheet?: string; sheetEnd?: string; workbook?: string };
+  selector?: { sections: readonly string[]; firstColumn?: string; lastColumn?: string };
+};
 type Reference = FormulaSpan & { operands: readonly Token[]; scope?: Token['scope'] };
 
 function tokensOf(formula: string): readonly Token[] | undefined {
@@ -10,9 +13,9 @@ function tokensOf(formula: string): readonly Token[] | undefined {
   catch { return undefined }
 }
 
-/** Render storage-only markers without touching literals, quoted sheets or structured selectors. */
+/** Render storage-only markers without touching literals or quoted sheet names. */
 export function editableXlsxFormula(source:string):string {
-  if (!/_(?:xl(?:fn|pm|eta)|wpsfn)\./iu.test(source)) return source;
+  if (!source.includes('[#This Row]') && !/_(?:xl(?:fn|pm|eta)|wpsfn)\./iu.test(source)) return source;
   const tokens = tokensOf(source);
   if (!tokens) return source;
   const edits: {start:number;end:number;value:string}[] = [];
@@ -22,6 +25,17 @@ export function editableXlsxFormula(source:string):string {
     if (token.type==='operator' && token.value==='(') {
       calls.push(previous?.type==='identifier'?previous.value.toUpperCase().replace(/^_XLFN\./u,''):'');
     } else if (token.type==='operator' && token.value===')') calls.pop();
+    if (token.type==='structured' && token.selector?.sections[0]==='thisRow') {
+      const {firstColumn,lastColumn}=token.selector;
+      const prefix='[[#This Row],';
+      if (token.value==='[#This Row]') edits.push({...token,value:'[@]'});
+      else if (token.value.startsWith(prefix)) {
+        const bounds=firstColumn && !lastColumn && /^[\p{L}\p{N}_.]+$/u.test(firstColumn)
+          ? firstColumn : token.value.slice(prefix.length,-1);
+        edits.push({...token,value:'[@'+bounds+']'});
+      }
+      return;
+    }
     if (token.type!=='identifier' || previous?.type==='sheet') return;
     const name = token.value;
     if (/^_xlpm\./iu.test(name) && calls.some(fn=>fn==='LET'||fn==='LAMBDA')

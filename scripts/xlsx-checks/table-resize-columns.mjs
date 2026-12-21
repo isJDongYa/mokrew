@@ -1,4 +1,4 @@
-import { documentCheck } from '../document-check.mjs';
+import { documentCheck, installed } from '../document-check.mjs';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {readFileSync,writeFileSync} from 'node:fs';
@@ -67,8 +67,8 @@ test('U-K04 · adding left columns preserves native ids, calculated columns and 
       assert.equal(table(t).filter.reference,'A3:D6');
       assert.equal(table(t).filter.columns[0].columnId,2);
       assert.deepEqual(columns(t),[[4,'Owner'],...prior]);
-      assert.equal(table(t).columns[3].calculatedColumnFormula.text,'[@Score]*2');
-      assert.equal(read(t,'D6').formula.text,'[@Score]*2');
+      assert.equal(table(t).columns[3].calculatedColumnFormula.text,'[[#This Row],[Score]]*2');
+      assert.equal(read(t,'D6').formula.text,'[[#This Row],[Score]]*2');
       assert.equal(read(t,'C5').value,4);
       assert.equal(read(t,'A4').value,'Ada');
     });
@@ -127,14 +127,17 @@ test('A calculated column replaces a complete sparse shared group, including hid
   const s=open('Orders.xlsx',zipSync(parts),{preview:false});
   const cell=(t,ref)=>page(t).cells.find(item=>item.reference===ref);
   const check=t=>{
-    assert.equal(table(t).columns[2].calculatedColumnFormula.text,'[@Units]*2');
+    assert.equal(table(t).columns[2].calculatedColumnFormula.text,'[[#This Row],[Units]]*2');
     assert.equal(t.readWorkbookView({view:'workbench'}).workbook.sheets[0].layout.rows.find(item=>item.row===5).hidden,true);
     for(const [i,value] of [4,6,10,14].entries()){
       const ref='C'+(i+3);
       assert.equal(cell(t,ref).formula.kind,'normal');
-      assert.equal(cell(t,ref).formula.text,'[@Units]*2');
+      assert.equal(cell(t,ref).formula.text,'[[#This Row],[Units]]*2');
       assert.equal(read(t,ref).value,value,ref);
     }
+    const {formulaForms}=read(t,'C3');
+    assert.equal(formulaForms.stored,'[[#This Row],[Units]]*2');
+    assert.equal(formulaForms.bar,'=[@Units]*2');
     assert.equal(read(t,'F3').value,34);
     assert.equal(cell(t,'E6').formula.masterCell,'E3');
     assert.equal(read(t,'E6').value,21);
@@ -144,6 +147,12 @@ test('A calculated column replaces a complete sparse shared group, including hid
     assert.equal(cell(s,'C4').formula,undefined);
     assert.equal(cell(s,'C5').formula.masterCell,'C3');
     replaceColumn(s);
+    const parts=unzipSync(s.serialize());
+    for(const [part,count] of [['xl/worksheets/sheet1.xml',4],[table(s).partPath,1]]){
+      const xml=strFromU8(parts[part]);
+      assert.equal(xml.split('[[#This Row],[Units]]*2').length-1,count);
+      assert.ok(!xml.includes('[@Units]'));
+    }
     round(s,check);
     s.undo();
     assert.equal(sha(s.serialize()),prior);
@@ -161,4 +170,45 @@ test('Reject calculated columns that split a shared group or overwrite an array'
       assert.equal(sha(s.serialize()),prior);
     }finally{s.close()}
   }
+});
+
+test('Current-row selectors preserve table qualifiers, ranges, escapes and adjacent formula tokens',async()=>{
+  const {xlsxStoredFormulaText:store}=await installed('document/dist/xlsx/formula-language.js');
+  const {editableXlsxFormula:edit}=await installed('xlsx-shared/dist/formula-entry.js');
+  for(const [entry,stored] of [
+    ['=SUM(Orders[@[Wet mass]:[Dry mass]])','=SUM(Orders[[#This Row],[Wet mass]:[Dry mass]])'],
+    ["=Orders[@['@north'#1]]+['@literal]","=Orders[[#This Row],['@north'#1]]+['@literal]"],
+    ["=SUM([@[A']B]])","=SUM([[#This Row],[A']B]])"],
+    ['=IF([@甲]>3,"[@甲]","[[#This Row],[甲]]")','=IF([[#This Row],[甲]]>3,"[@甲]","[[#This Row],[甲]]")'],
+    ['=COUNT([@])','=COUNT([#This Row])'],
+    ['=SUM(A1#,[@Qty])+@A1','=SUM(_xlfn.ANCHORARRAY(A1),[[#This Row],[Qty]])+_xlfn.SINGLE(A1)'],
+    ["='[@A]'!B2+Orders[@A]","='[@A]'!B2+Orders[[#This Row],[A]]"]
+  ]){
+    assert.equal(store(entry),stored);
+    assert.equal(store(stored),stored);
+    assert.equal(edit(stored),entry);
+  }
+});
+
+test('An unrelated style edit leaves existing formula spellings intact',()=>{
+  const source=open('Orders.xlsx',groupedColumn(),{preview:false});
+  let part,parts;
+  try{
+    replaceColumn(source);
+    part=table(source).partPath;
+    parts=unzipSync(source.serialize());
+  }finally{source.close()}
+  const targets=[part,'xl/worksheets/sheet1.xml'];
+  for(const path of targets)parts[path]=strToU8(strFromU8(parts[path]).replaceAll('[[#This Row],[Units]]','[@Units]'));
+  const input=zipSync(parts);
+  const s=open('Imported.xlsx',input,{preview:false});
+  try{
+    assert.equal(sha(s.serialize()),sha(input));
+    s.apply({kind:'sheet.updateTable',sheetId:sheet,tableId:table(s).id,style:{showLastColumn:true}});
+    round(s,t=>{
+      assert.equal(table(t).style.showLastColumn,true);
+      assert.equal(table(t).columns[2].calculatedColumnFormula.text,'[@Units]*2');
+      assert.equal(read(t,'C4').formula.text,'[@Units]*2');
+    });
+  }finally{s.close()}
 });

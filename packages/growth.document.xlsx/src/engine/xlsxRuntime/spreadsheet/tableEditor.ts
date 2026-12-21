@@ -17,6 +17,7 @@ import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationshi
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellRangeReference } from './cellReference.js';
 import { rewriteFormulaHost } from './formulaHosts.js';
+import { xlsxStoredFormulaText } from './formulaLanguage.js';
 import { inspectXlsxPackage } from './package.js';
 import { rewriteTableNames, rewriteWorkbookTables } from './tableReferenceEditor.js';
 import { parseXlsxWorkbookModel, validateXlsxDefinedName } from './workbookModel.js';
@@ -642,7 +643,8 @@ function normalizedTableFormula(column, current, field) {
         || typeof formula.text !== 'string'
         || (formula.array !== undefined && typeof formula.array !== 'boolean'))
         throw new TypeError(`XLSX table column ${field} must be a formula object or null`);
-    return { text: formula.text, array: formula.array === true };
+    const text = formula.text === current?.[field]?.text ? formula.text : xlsxStoredFormulaText(formula.text);
+    return { text, array: formula.array === true };
 }
 function validateTableStyleEdit(style) {
     if (style === undefined || style === null)

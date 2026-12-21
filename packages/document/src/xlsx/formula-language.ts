@@ -333,9 +333,20 @@ export function xlsxStoredFormulaText(source, functionNamespaces?: ReadonlyMap<s
     if (!/[#@(]/u.test(source)) return source;
     const edits = [];
     try {
-        const parser = new FormulaParser(source, tokenizeXlsxFormula(source), edits, functionNamespaces);
+        const tokens = tokenizeXlsxFormula(source);
+        const parser = new FormulaParser(source, tokens, edits, functionNamespaces);
         parser.expression(0);
         parser.expect('eof');
+        // MS-OI29500 §3.2.3.1.1. The entry shorthand is a row selector,
+        // not the implicit-intersection operator or part of a column name.
+        for (const token of tokens) {
+            if (token.type!=='structured' || token.selector.sections[0]!=='thisRow') continue;
+            const inner = token.value.slice(1,-1).trim();
+            if (!inner.startsWith('@')) continue;
+            const column = inner.slice(1).trimStart();
+            const bounds = column.startsWith('[') ? column : '['+column+']';
+            edits.push([token.start, token.end, column ? '[[#This Row],'+bounds+']' : '[#This Row]']);
+        }
     } catch { return source; }
     let result = source;
     for (const [start, end, replacement] of edits.sort((a, b) => b[0] - a[0])) {

@@ -162,8 +162,14 @@ export async function checkXlsxStructuredTable({ openOffice, activeDocument, reo
     for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key,code:key,windowsVirtualKeyCode});
   };
   const suggestion = (kind,title) => '.worksheet-function-candidates [data-suggestion-kind='+JSON.stringify(kind)+'][aria-label^='+JSON.stringify(title+' · ')+']';
-  const awaitSuggestion = async (kind,title,summary) => until(()=>evaluate(ui(suggestion(kind,title))
-    +'?.textContent.includes('+JSON.stringify(summary)+')'),title+' displays the actual workbook reference scope');
+  const awaitSuggestion = async (kind,title,summary) => until(()=>evaluate(`(() => {
+    const option = ${ui(suggestion(kind,title))};
+    const hint = option?.closest('[role=listbox]')?.querySelector('.worksheet-candidate-hint');
+    return option?.getAttribute('aria-selected') === 'true'
+      && option.getAttribute('aria-description') === ${JSON.stringify(summary)}
+      && ${ui(formulaBox)}?.getAttribute('aria-activedescendant') === option.id
+      && hint?.getClientRects().length > 0 && hint.textContent === ${JSON.stringify(summary)};
+  })()`),title+' displays the actual workbook reference scope');
 
   await resize(1700,960);
   await openOffice(file,grid);
@@ -212,6 +218,11 @@ export async function checkXlsxStructuredTable({ openOffice, activeDocument, reo
   await form('计算列公式',{ '公式':'=[@Count]*2' });
   await show('C5','28');
   await show('C8','12');
+  const currentRowBar=async()=>{
+    await select('C5');
+    await until(()=>evaluate(ui(formulaBox)+'?.value==="=[@Count]*2"'),'current row formula in the entry bar');
+  };
+  await currentRowBar();
   await toggle('汇总行');
   await show('A9','汇总');
   await select('B9');
@@ -234,7 +245,9 @@ export async function checkXlsxStructuredTable({ openOffice, activeDocument, reo
   assert.equal(table.headerRowCount,1);
   assert.equal(table.totalsRowShown,true);
   assert.deepEqual(table.columns.map(item => item.name),['Station','Count','Doubled']);
-  assert.equal(table.columns[2].calculatedColumnFormula.text,'[@Count]*2');
+  const stored='[[#This Row],[Count]]*2';
+  assert.equal(table.columns[2].calculatedColumnFormula.text,stored);
+  for(let row=4;row<=8;row++)assert.equal(parsedCell(preserved,'C'+row).formula.text,stored);
   assert.match(parsedCell(preserved,'E11').formula.text,/InventoryIntake\[Count\]/u);
   assert.equal(parsedCell(preserved,'B9').content.value,61);
   assert.equal(parsedCell(preserved,'C9').content.value,122);
@@ -248,6 +261,10 @@ export async function checkXlsxStructuredTable({ openOffice, activeDocument, reo
   await show('C9','122');
   await show('E11','61');
   await editMode();
+  await currentRowBar();
+  const beforeEntry=await status();
+  await mouseClick(formulaBox);await key('Enter',13);
+  assert.equal((await status()).revision,beforeEntry.revision);
   await select('B5');
   await tabState(true);
   const filter = '.worksheet-filter-picker[data-filter-range="A3:C8"]';

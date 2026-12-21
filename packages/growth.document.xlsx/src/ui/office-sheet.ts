@@ -16,6 +16,7 @@ import { sheetPictureOcr } from './sheet-picture-ocr.js';
 import { openSpellingLanguage, openProofTools } from './sheet-proof-tools.js';
 import { seriesTools } from './sheet-series.js';
 import { openSheetSort, warnSortScope } from './sheet-sorting.js';
+import { editableXlsxFormula } from '@mokrew/xlsx-shared/formula-entry';
 import { tableStyleTools, tableStyleGallery } from './sheet-table-styles.js';
 import { openSheetXmlMaps } from './sheet-xml-maps.js';
 import {conditionalMenu} from './sheet-conditional-tools.js';
@@ -2074,7 +2075,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
         tools.form(['重命名当前列', 'Rename current column'], 'pencil', [field('name', ['列名', 'Column name'], stringValue(tableColumnInfo?.name))],
           values => tableCommand('rename-column', { column: tableColumn, name: values.name })),
         tools.form(['计算列公式', 'Calculated column formula'], 'function-square', [field('formula', ['公式', 'Formula'],
-          stringValue(object(tableColumnInfo?.calculatedColumnFormula).text))], values => tableCommand('column-formula',
+          editableXlsxFormula(stringValue(object(tableColumnInfo?.calculatedColumnFormula).text)))], values => tableCommand('column-formula',
           { column: tableColumn, formula: values.formula })))), contextual: true });
   }
   if (target) {
