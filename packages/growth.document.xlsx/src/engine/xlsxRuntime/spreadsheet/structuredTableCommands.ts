@@ -26,6 +26,7 @@ export function applyXlsxStructuredTableCommand(entries, edit) {
     const byCell = new Map(model.cells.map(cell => [cell.reference,cell]));
     const table = model.tables.find(item => item.id === edit.tableId);
     const writes = [];
+    let calculatedBody;
     const rangeAt = (row, column, lastRow, lastColumn) =>
         parseXlsxCellRangeReference(address(row,column) + ':' + address(lastRow,lastColumn));
     const writeHeaders = (range,names) => {
@@ -213,8 +214,9 @@ export function applyXlsxStructuredTableCommand(entries, edit) {
             update({columns});
             const first = original.start.row + table.headerRowCount;
             const last = original.end.row - table.totalsRowCount;
+            calculatedBody = {column:original.start.column+column, first, last};
             for (let row=first;row<=last;row++) {
-                writes.push({cell:address(row,original.start.column+column),content:blank,
+                writes.push({cell:address(row,calculatedBody.column),content:blank,
                     formula:formula(translateXlsxFormulaA1References(expression,row-first,0))});
             }
         } else {
@@ -223,7 +225,15 @@ export function applyXlsxStructuredTableCommand(entries, edit) {
     }
     if (writes.some(({cell}) => {
         const previous=byCell.get(cell);
-        return previous?.formulaMembership || previous?.formula && previous.formula.kind !== 'normal' || previous?.metadata;
+        if (previous?.formulaMembership || previous?.metadata) return true;
+        const old=previous?.formula;
+        if (!old || old.kind==='normal') return false;
+        // A column formula overwrites every data row, including filtered rows.
+        // Check the resolved shared range even when its members have gaps.
+        if (old.kind!=='shared' || !calculatedBody) return true;
+        const {column,first,last}=calculatedBody;
+        return old.range.start.column!==column || old.range.end.column!==column
+            || old.range.start.row<first || old.range.end.row>last;
     })) throw new Error('表格操作与已有公式组或单元格元数据冲突。');
     if (writes.length) applyXlsxNativeReportCellWrites(entries,{sheetId:sheet.id,writes});
     invalidateXlsxCalculationChain(entries);
