@@ -184,9 +184,13 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
   const width = turned ? allWidth : Math.max(0, (allWidth - (columns - 1) * gutter) / columns);
   const height = turned ? Math.max(0, (allHeight - (columns - 1) * gutter) / columns) : allHeight;
   const toPage = localToPage(page.frame,origin,angle,EMU,{x:-w/2+left,y:-h/2+top});
-  // A line is measured in points. Allow one twip in this profile,
-  // avoiding spurious wraps from fractional advances at an exact boundary.
-  const eligible = !page.measuredFace || !cell && !turned && !p.textWarp &&
+  // An explicit profile, including its standard fallback, takes precedence.
+  // Otherwise an authored pair may be replayed only on the measured face.
+  const unprofiled = page.fitJoint === undefined && page.fitSteps === undefined;
+  const simpleBox = unprofiled && !cell && !turned && columns === 1 && !p.textWarp;
+  const authored = simpleBox && p.overflow === 'text-autofit' &&
+    ((p.fontScale ?? 100) < 100 || (p.lineSpaceReduction ?? 0) > 0);
+  const eligible = (!page.measuredFace && !authored) || !cell && !turned && !p.textWarp &&
     body.paragraphs?.every((para:Props)=>!para.bullet && !para.lineSpacing && !para.rightToLeft &&
       para.runs?.every((run:Props)=>{
         const style=effectivePptxRun(para,run,page.theme.fonts).values;
@@ -196,10 +200,11 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
       })) && !page.typefaces.resolve('Courier New','regular') && page.typefaces.has('Courier New') &&
     page.typefaces.system('Courier New','regular')?.digest===measuredRegularFace;
   const stepped = eligible && page.fitSteps === true && p.overflow === 'text-autofit';
-  const joint = eligible && page.fitJoint === true;
-  const allowance = stepped || joint ? .05 : 0;
+  const requestedJoint = eligible && page.fitJoint === true;
+  // Permit a twip of rounding in fractional advances at a line boundary.
+  const allowance = stepped || requestedJoint || simpleBox && p.horizontalOverflow !== 'clip' && p.verticalOverflow !== 'clip' ? .05 : 0;
   const baseLimitations = [...limitations];
-  function flow(scale: number, reduction = p.lineSpaceReduction ?? 0) {
+  function flow(scale: number, reduction = p.lineSpaceReduction ?? 0, joint = requestedJoint) {
     const limitations = new Set(baseLimitations);
     const lines: Line[] = [];
     const fonts: Props[] = [], cache = new Map<string, { font: string; index: number }>();
@@ -437,13 +442,13 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
   }
 
   const attempts:Props[] = [];
-  // Horizontal overflow is intentional for the measured unwrapped mode.
-  // Keep its true extent in the report even when only height constrains fit.
-  const horizontalFit = !joint || p.wrap!=='none' || p.horizontalOverflow==='clip';
+  // An unwrapped box may intentionally extend beyond its width. Report that
+  // extent without shrinking to fit unless horizontal clipping is requested.
+  const horizontalFit = !(simpleBox || requestedJoint) || p.wrap!=='none' || p.horizontalOverflow==='clip';
   const fits = (t:ReturnType<typeof flow>)=> (!horizontalFit || t.maxWidth <= width + allowance + 1e-6) &&
     t.usedHeight <= height + allowance + 1e-6;
-  const measureStep = (ratio:number, reduction?:number) => {
-    const trial=flow(ratio,reduction);
+  const measureStep = (ratio:number, reduction?:number, joint = requestedJoint) => {
+    const trial=flow(ratio,reduction,joint);
     const sample=trial.lines.slice(0,256);
     attempts.push({scale:ratio, reduction:trial.reduction, lineCount:trial.lines.length, maxWidth:trial.maxWidth,
       usedHeight:trial.usedHeight, lineEnds:sample.map(line=>line.pieces.at(-1)?.end ?? 0),
@@ -451,7 +456,14 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
       fits:fits(trial), excessWidth:Math.max(0,trial.maxWidth-width),excessHeight:Math.max(0,trial.usedHeight-height)});
     return trial;
   };
-  const fit = p.overflow !== 'text-autofit' ? undefined : joint ? solveJointFit(measureStep,fits) :
+  const trial = p.overflow === 'text-autofit' && (requestedJoint || authored && eligible)
+    ? solveJointFit((scale, reduction) => measureStep(scale, reduction, true), fits) : undefined;
+  // A stored scale is never a ceiling. Remeasure the current text and frame,
+  // including alternatives at the same scale but with different leading.
+  const joint = requestedJoint || (!!trial && !trial.exhausted &&
+    trial.scale * 100 === (p.fontScale ?? 100) && trial.layout.reduction === (p.lineSpaceReduction ?? 0));
+  if (trial && !joint) attempts.length = 0;
+  const fit = p.overflow !== 'text-autofit' ? undefined : joint ? trial :
     solvePptxTextFit(initialScale, measureStep, fits, columns > 1 || !!turned, !!stepped);
   const result = fit?.layout ?? flow(initialScale);
   for (const item of result.limitations) limitations.add(item);

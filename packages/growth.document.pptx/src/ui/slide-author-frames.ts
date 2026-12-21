@@ -1,15 +1,15 @@
 type Line = { start:number; end:number; paragraph:number; x:number; y:number; width:number };
 export type SlideFrame = {scale:number;displayScale?:number;clipped:boolean;exhausted:boolean;lines:Line[]};
 
-// Keep a single logical run for editing and lookup. Visual line fragments are
+// Keep the logical runs for editing and lookup. Visual line fragments are
 // not paragraph breaks and add no characters to the selection or clipboard.
 export function slideFramePainter(box:HTMLElement, shape:HTMLElement, frame:SlideFrame, source:string) {
   const width=shape.style.width, height=shape.style.height;
   let current: {part:HTMLElement; line:Line}[]=[];
-  let original: {parent:HTMLElement; run:HTMLElement; parts:HTMLElement[]}[]=[];
+  let original: {parent:HTMLElement; runs:HTMLElement[]; parts:HTMLElement[]}[]=[];
   const clear=()=>{
-    for (const {parent,run,parts} of original)
-      if (parent.parentNode===box && parts.every(n=>n.parentElement===parent)) parent.replaceChildren(run);
+    for (const {parent,runs,parts} of original)
+      if (parent.parentNode===box && parts.every(n=>n.parentElement===parent)) parent.replaceChildren(...runs);
     current=[];original=[];
     delete box.dataset.slideTextOwner;
   };
@@ -17,30 +17,43 @@ export function slideFramePainter(box:HTMLElement, shape:HTMLElement, frame:Slid
     const paragraphs=[...box.querySelectorAll<HTMLElement>(':scope > .slide-text-paragraph')];
     if (paragraphs.map(p=>p.textContent).join('\n')!==source || box.querySelector('[data-slide-font-missing]')) return false;
     let offset=0;
-    const jobs:{run:HTMLElement; text:string; lines:Line[]}[]=[];
-    for(const [i,p] of paragraphs.entries()){
+    const jobs:{parent:HTMLElement; runs:HTMLElement[]; lines:Line[]}[]=[];
+    for(const [i,parent] of paragraphs.entries()){
       const lines=frame.lines.filter(l=>l.paragraph===i);
-      const run=p.firstElementChild;
-      if (!(run instanceof HTMLSpanElement) || p.childElementCount!==1 || run.childElementCount || !run.textContent ||
-          lines[0]?.start!==offset || lines.at(-1)?.end!==offset+run.textContent.length ||
+      const runs=[...parent.children];
+      if (!runs.length || parent.childNodes.length!==runs.length ||
+          !runs.every((run): run is HTMLSpanElement=>run instanceof HTMLSpanElement && !run.childElementCount && !!run.textContent) ||
+          lines[0]?.start!==offset || lines.at(-1)?.end!==offset+parent.textContent.length ||
           lines.some((l,i)=>l.end<=l.start || i>0 && l.start!==lines[i-1]!.end)) return false;
-      jobs.push({run,text:run.textContent,lines});
-      offset+=run.textContent.length+1;
+      jobs.push({parent,runs,lines});
+      offset+=parent.textContent.length+1;
     }
     if (!jobs.length) return false;
-    for (const {run,lines} of jobs) {
-      const parent=run.parentElement!,parts:HTMLElement[]=[];
-      original.push({parent,run,parts});
+    for (const {parent,runs,lines} of jobs) {
+      const parts:HTMLElement[]=[];
+      original.push({parent,runs,parts});
+      let index=0,offset=lines[0]!.start;
       for (const line of lines) {
-        const part=run.cloneNode(false) as HTMLElement;
-        if (part.dataset.slideTextOffset!==undefined) {
-          part.dataset.slideTextOffset=String(line.start);
-          part.dataset.slideTextLength=String(line.end-line.start);
+        const pieces:HTMLElement[]=[];
+        for (let pos=line.start;pos<line.end;) {
+          const run=runs[index]!;
+          const next=offset+run.textContent.length;
+          const end=Math.min(next,line.end);
+          const copy=run.cloneNode(false) as HTMLElement;
+          if (copy.dataset.slideTextOffset!==undefined) {
+            copy.dataset.slideTextOffset=String(pos);
+            copy.dataset.slideTextLength=String(end-pos);
+          }
+          copy.textContent=source.slice(pos,end);
+          pieces.push(copy);
+          if (end===next) {index++;offset=end}
+          pos=end;
         }
+        const part=pieces.length===1?pieces[0]!:box.ownerDocument.createElement('span');
+        if (pieces.length>1) part.append(...pieces);
         part.dataset.slideLine=String(line.start);
         part.style.left=line.x*100+'%';
         part.style.top=line.y*100+'%';
-        part.textContent=source.slice(line.start,line.end);
         parts.push(part);
         current.push({part,line});
       }

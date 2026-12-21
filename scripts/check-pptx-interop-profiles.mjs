@@ -198,7 +198,83 @@ async function permissionScope(){
     record('CM-04',{...audit,report});
   }finally{limited.close();control.close()}
 }
-const tasks={outputProfiles,boundaries,copyScope,permissionScope};
+function authoredFit(){
+  // Simulate a producer splitting a run at a language boundary while
+  // retaining the original size and writing its normal AutoFit pair.
+  const path=join(source,matrix);
+  const start=createSession(path,readFileSync(path));
+  const run={fontFamily:'Courier New',fontSize:24};
+  const original=[{...run,text:digits(16)},{...run,text:'78',language:'en-US'}];
+  const setRuns=runs=>({kind:'presentation.setShapeText',...address,paragraphs:[{runs}]});
+  const setFit=properties=>({kind:'presentation.setTextBoxProperties',...address,properties});
+  let bytes;
+  try {
+    start.apply(setRuns(original));
+    start.apply(setFit({overflow:'text-autofit',fontScale:92.5,lineSpaceReduction:20}));
+    bytes=start.serialize();
+  } finally { start.close() }
+  const cold=join(dir,'saved-fit.pptx');
+  writeFileSync(cold,bytes);
+  const session=createSession(cold,readFileSync(cold));
+  try {
+    const shape=()=>session.ast().presentation.slides[0].elements.find(s=>s.id===address.shapeId);
+    const frame=()=>session.preview({view:'workbench',authorFrames:true}).presentation.slides[0].textFrames?.[address.shapeId];
+    const layout=target=>session.preview({view:'pptx-agent-ast',target,selector:{scope:'layout',...address,detail:true}}).pptx.boxes.items[0];
+    const runs=shape().textBody.paragraphs[0].runs;
+    assert.deepEqual(runs.map(r=>[r.text,r.fontSize,r.language]),[[digits(16),24,undefined],['78',24,'en-US']]);
+    const box=layout(),projected=frame();
+    assert.equal(box.scale,.925);
+    assert.equal(box.lineSpaceReduction,20);
+    assert.equal(projected.displayScale,22/24);
+    assert.deepEqual(box.lines.map(l=>l.end),[17,18]);
+    assert.deepEqual(projected.lines.map(l=>l.end),[17,18]);
+    assert.equal(layout(unknown).fitMethod,'measure-and-reflow');
+    assert.equal(layout(stepped).fitMethod,'measured-steps');
+    assert.equal(hash(session.serialize()),hash(bytes));
+    const resize=bounds=>({kind:'presentation.setShapeTransform',...address,bounds:{...shape().bounds,...bounds}});
+    function revise(command,verify){
+      session.apply(command);
+      const revised=layout();
+      assert.equal(revised.fitMethod,'measure-and-reflow');
+      verify(revised);
+      assert.ok(session.undo());
+      assert.deepEqual(frame(),projected);
+    }
+    revise(resize({width:500*12700}),b=>assert.equal(b.scale,1));
+    revise(resize({width:90*12700}),b=>assert.ok(b.scale<.925));
+    revise(text(8),b=>assert.equal(b.scale,1));
+    revise(text(18,'Pptx Missing Face'),b=>{
+      assert.ok(b.fonts.some(f=>f.fallback));
+      assert.equal(frame(),undefined);
+    });
+    revise(setFit({lineSpaceReduction:10}),b=>assert.notEqual(b.scale,.925));
+    for(const difference of [{bold:true},{fontSize:20},{color:'#cc2233'}]){
+      session.apply(setRuns([original[0],{...original[1],...difference}]));
+      assert.equal(frame(),undefined);
+      assert.ok(session.undo());
+    }
+    session.apply(setRuns([{...original[0],text:'A '},{...original[1],text:' B'}]));
+    assert.equal(shape().text,'A  B');
+    assert.equal(frame().lines.at(-1).end,4);
+    assert.ok(session.undo());
+    session.apply(text(41));
+    session.apply(resize({height:79*12700}));
+    session.apply(setFit({fontScale:null,lineSpaceReduction:10}));
+    const leading=layout();
+    assert.equal(leading.scale,1);
+    assert.equal(leading.lineSpaceReduction,10);
+    assert.deepEqual(leading.lines.map(l=>l.end),[16,32,41]);
+    assert.equal(leading.authoredFit.fontScale,undefined);
+    session.apply(setFit({fontScale:null,lineSpaceReduction:null,wrap:'none',horizontalOverflow:'overflow'}));
+    assert.equal(layout().scale,1);
+    assert.ok(layout().overflow.x>0);
+    session.apply(setFit({horizontalOverflow:'clip'}));
+    assert.ok(layout().scale<1);
+    record('authored-fit',{build,source:hash(bytes),box,projected});
+  } finally { session.close() }
+}
+
+const tasks={authoredFit,outputProfiles,boundaries,copyScope,permissionScope};
 for(const [name,fn] of Object.entries(tasks)){
   if(process.argv[4] && !process.argv.slice(4).includes(name))continue;
   try{await fn();console.log('PASS',name)}

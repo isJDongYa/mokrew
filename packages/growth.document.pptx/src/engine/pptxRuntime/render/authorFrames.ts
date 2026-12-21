@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+import { effectivePptxRun } from '../ast/textCascade.js';
 import { pageFrame } from '@mokrew/pptx-shared/drawing-frame';
 import { pptxPictureCanvas } from '../presentation/pictureRaster.js';
 import { measurePptxText, type Props } from './textLayout.js';
@@ -8,16 +10,29 @@ import type { Source } from './pageRaster.js';
 // Keep authored objects separate from the derived, shape-local line records.
 // Browser-only effects, field expansion and unresolved fonts stay on the
 // existing interactive layout path until a complete line map is available.
-function supportsFrame(shape:Props) {
+function supportsFrame(shape:Props, fonts?:Props) {
   const body=shape.textBody, p=body?.properties;
   if (!shape.bounds || !shape.text || shape.hidden || shape.type!=='shape' || !shape.textBox ||
       shape.geometry?.preset && shape.geometry.preset!=='rect' ||
       p?.overflow!=='text-autofit' || p.columns>1 || p.vertical && p.vertical!=='horizontal' ||
       p.rotation || p.textWarp || p.textFormat3d || p.textRotation3d || shape.text.length>16000) return false;
-  return body.paragraphs.every((paragraph:Props)=> !paragraph.bullet && !paragraph.rightToLeft &&
-    paragraph.runs.length===1 && paragraph.runs.every((r:Props)=>r.text && !r.math && !r.break && !r.fieldId &&
-    !r.fieldType && !r.hyperlink && !r.hoverAction && !r.rightToLeft && !r.baseline && !r.textEffect &&
-    !/[\t\r\n\v\p{Script=Hebrew}\p{Script=Arabic}]/u.test(r.text)));
+  return body.paragraphs.every((paragraph:Props)=>{
+    if (paragraph.bullet || paragraph.rightToLeft || !paragraph.runs.length) return false;
+    const simpleText = paragraph.runs.length>1 && paragraph.runs.every((run:Props)=>/^[\x20-\x7e]+$/u.test(run.text));
+    let first: Props | undefined;
+    return paragraph.runs.every((r:Props)=>{
+      if (!r.text || r.math || r.break || r.fieldId || r.fieldType || r.hyperlink || r.hoverAction ||
+          r.rightToLeft || r.baseline || r.textEffect || /[\t\r\n\v\p{Script=Hebrew}\p{Script=Arabic}]/u.test(r.text)) return false;
+      if (paragraph.runs.length===1) return true;
+      // Editors may split one style at a language change. Keep the runs and
+      // their languages intact. Only compare the effective drawing attributes.
+      const values=effectivePptxRun(paragraph,r,fonts).values;
+      const {language,alternativeLanguage,...appearance}=values;
+      const style=simpleText ? appearance : values;
+      first ??= style;
+      return isDeepStrictEqual(first,style);
+    });
+  });
 }
 
 export function createFrameProjection() {
@@ -33,7 +48,7 @@ export function createFrameProjection() {
     const slides=presentation.slides.map((slide:Props,index:number)=>{
       if (focus && slide.id!==focus.slideId) return slide;
       const original=source.ast.presentation.slides[index];
-      const candidates=slide.elements?.filter((s:Props)=>(!focus || s.id===focus.shapeId) && supportsFrame(s)) ?? [];
+      const candidates=slide.elements?.filter((s:Props)=>(!focus || s.id===focus.shapeId) && supportsFrame(s,slide.theme?.fonts)) ?? [];
       if (!candidates.length) return slide;
       const cached=!focus && measurements.get(original);
       if (cached) return {...slide,textFrames:cached};
