@@ -6,9 +6,8 @@ export { docxLayoutTarget, docxLayoutProfiles, docxReviewTargets, type DocxLayou
 type Fields = Record<string,unknown>;
 // The same point measures drive paragraph controls, paper and shape labels.
 // An exact source height is not a multiple of the natural line box.
-export function docxParagraphLeading(style:Fields, size:number) {
+export function docxParagraphLeading(style:Fields, size:number, natural=size*1.2) {
   const line=typeof style.lineSpacing==='number' && Number.isFinite(style.lineSpacing) ? style.lineSpacing : 0;
-  const natural=size*1.2;
   return style.lineRule==='exact' ? line : style.lineRule==='atLeast' ? Math.max(natural,line) : natural*(line||1);
 }
 

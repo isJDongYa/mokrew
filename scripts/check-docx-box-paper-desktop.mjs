@@ -679,3 +679,98 @@ export async function checkBoxNumbered(c){
   await d.pass('list-type',()=>d.typing('中'),async()=>verify('list-after','B中ravo'),id);
   await d.save('list-numbered',id);await verify('list-cold','B中ravo');c.passed('WC-084');
 }
+
+export async function checkBoxMetrics(c) {
+  const d = await open(c,136), id = '900', box = get(d.original,id);
+  assert.deepEqual(lines(box),['Independent radio dispatch.']);
+  const inspectFrame = async (selector,stage,text,focus = 0) => {
+    await d.show(selector);
+    const state = await readNode(c,selector,n => {
+      const story = n.querySelector('.word-text-box-story');
+      const ctx = document.createElement('canvas').getContext('2d');
+      const rows = [...story.querySelectorAll('.word-text-box-paragraph')].map(p => {
+        const style = getComputedStyle(p);
+        const font = getComputedStyle(p.querySelector('span'));
+        ctx.font = [font.fontStyle,font.fontWeight,font.fontSize,font.fontFamily].join(' ');
+        const m = ctx.measureText(p.textContent);
+        const range = document.createRange();
+        range.selectNodeContents(p);
+        const b = range.getBoundingClientRect();
+        const hit = document.elementsFromPoint(b.left + 2,b.top + b.height / 2).some(t => p.contains(t));
+        return {text:p.textContent,hit,size:parseFloat(font.fontSize),family:font.fontFamily,
+          height:m.fontBoundingBoxAscent + m.fontBoundingBoxDescent,line:parseFloat(style.lineHeight),gap:parseFloat(style.marginBottom)};
+      });
+      const frame = getComputedStyle(n);
+      return {width:parseFloat(frame.width),height:parseFloat(frame.height),top:story.scrollTop,
+        inner:story.clientHeight,content:story.scrollHeight,rows};
+    });
+    d.note(stage,state);
+    close(state.width,box.width * 4/3);
+    close(state.height,box.height * 4/3);
+    assert.deepEqual(state.rows.map(r => r.text),text);
+    for (const r of state.rows) {
+      close(r.size,13 * 4/3);
+      assert.match(r.family,/Arial/u);
+      close(r.gap,r === state.rows.at(-1) ? 0 : 10 * 4/3);
+      close(r.line,r.height * 1.15);
+    }
+    if (text.length === 2) {
+      close(state.inner,(box.height - box.box.insets.top - box.box.insets.bottom) * 4/3,1);
+      assert.ok(state.content > state.inner);
+      assert.equal(state.top > 0,focus === 1);
+      assert.deepEqual(state.rows.map(r => r.hit),[focus === 0,focus === 1]);
+    }
+    await c.shot('box-metrics-' + stage);
+  };
+  await inspectFrame(frame(id),'initial',lines(box));
+  await d.clickGlyph(line(id),12);
+  const split = ['Independent ','radio dispatch.'];
+  await d.pass('box-split',() => d.key('Enter'),async p => assert.deepEqual(lines(p),split),id);
+  await d.clickGlyph(line(id),1);
+  await d.key('ArrowDown');
+  assert.equal((await caret(d)).id,id + '/paragraph/1');
+  await inspectFrame(frame(id),'scroll',split,1);
+  await d.clickGlyph(line(id,1),1);
+  await d.idle();
+  const cursor = await caret(d);
+  d.note('hit-second',{cursor});
+  assert.equal(cursor.id,id + '/paragraph/1');
+  assert.equal(cursor.offset,1);
+  await d.select(line(id,1),line(id,1),0,5,true);
+  assert.equal(await c.evaluate('getSelection().toString()'),'radio');
+  const changed = ['Independent ','Radio dispatch.'];
+  await d.pass('box-change',() => d.typing('Radio'),async p => assert.deepEqual(lines(p),changed),id);
+  await d.save('box-metrics',id);
+  await d.click('button.document-mode[aria-label="只读"]');
+  const preview = '.document-reading-controls button[aria-label="打印预览"]';
+  await d.observe(preview);
+  await inspectFrame(page + ' .word-text-box','reading',changed);
+  await d.click(preview);
+  await inspectFrame('.word-print-preview[open] .word-print-paper .word-text-box','preview',changed);
+  const {collectDownloads} = await import('./check-docx-theme-print-desktop.mjs');
+  await c.evaluate('(' + collectDownloads + ')()');
+  try {
+    await d.click('dialog.word-print-preview[open] [data-word-print-export-pdf]:enabled');
+    const bytes = Buffer.from(await c.until(() => c.evaluate('window.docxThemePdf'),'box PDF'),'base64');
+    if (c.savedChecklistSamples) writeFileSync(join(c.savedChecklistSamples,'box-metrics.pdf'),bytes);
+    const {getDocument} = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    const task = getDocument({data:new Uint8Array(bytes),verbosity:0});
+    try {
+      const pdf = await task.promise, items = [];
+      for (let i = 1; i <= pdf.numPages; i++) {
+        const page = await pdf.getPage(i);
+        const text = await page.getTextContent();
+        for (const item of text.items) if (item.str) items.push({i,s:item.str,x:item.transform[4],y:item.transform[5],h:item.height});
+      }
+      d.note('pdf',{sha:sha(bytes),items});
+      const first = items.filter(item => item.s.trim() === changed[0].trim());
+      assert.equal(first.length,1);
+      close(first[0].h,13);
+      assert.doesNotMatch(items.map(item => item.s).join(''),/Radio dispatch/u);
+      assert.ok(items.some(item => item.s === 'Note anchor counter.'));
+    } finally { await task.destroy(); }
+  } finally { await c.evaluate('window.docxFinishTheme()'); }
+  await d.key('Escape');
+  await d.gone('.word-print-preview[open]');
+  c.passed('DOCX independent frame metrics');
+}

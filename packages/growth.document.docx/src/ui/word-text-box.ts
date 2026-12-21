@@ -11,6 +11,10 @@ import type { OfficeOption, OfficeTab } from '@mokrew/document/ui/office-ribbon'
 import type { WordWorkbench } from './word-workbench.js';
 import { renderWordArt } from '@mokrew/document/ui/word-art';
 import { wordArtRibbon } from './word-art-tools.js';
+import { docxParagraphGap, docxParagraphLeading } from '@mokrew/docx-shared/reflow';
+import { officeFontFamily, type OfficeTypography } from '@mokrew/document/ui/office-typography';
+import { paintWordRunFonts, wordRangeFamily } from './word-typography.js';
+import { applyWordContextSpacing } from './word/render/word-pages.js';
 
 type TextBoxFragment = {
   paragraph: Fields;
@@ -159,11 +163,38 @@ function fitTextBoxParagraph(ctx: CanvasRenderingContext2D, paragraph: Fields, w
   return { taken: { ...paragraph, runs: first }, left: { ...paragraph, runs: second }, length: limit, height: allowed * line };
 }
 
+// An unlinked frame owns its own paragraph styles. Font measurements affect
+// the displayed line boxes only, never the paragraph properties in the file.
+function paintBoxParagraph(row: HTMLElement, paragraph: Fields, painter: CanvasRenderingContext2D | null,
+  typography?: OfficeTypography) {
+  const style = object(paragraph.paragraphFormat);
+  const runs = records(paragraph.runs);
+  const first = runs[0] ?? object(paragraph.paragraphMark);
+  let natural = 0;
+  if (painter && style.lineRule !== 'exact') {
+    for (const run of runs.length ? runs : [first]) {
+      const text = stringValue(run.text) || ' ';
+      const family = officeFontFamily(stringValue(wordRangeFamily(run, text)) || 'serif', typography);
+      painter.font = (run.italic ? 'italic ' : '') + (run.bold ? 'bold ' : '') + measure(size(run)) + ' ' + family;
+      const metrics = painter.measureText(text);
+      natural = Math.max(natural, (metrics.fontBoundingBoxAscent + metrics.fontBoundingBoxDescent) * .75);
+    }
+  }
+  const leading = docxParagraphLeading(style, size(first), natural || undefined);
+  row.style.fontSize = measure(size(first));
+  row.style.lineHeight = measure(leading);
+  row.style.marginTop = measure(docxParagraphGap(style, 'spaceBefore', leading));
+  row.style.marginBottom = measure(docxParagraphGap(style, 'spaceAfter', leading));
+}
+
 export function renderWordTextBox(drawing: Fields, flows: TextBoxFlow,
-  paperParagraph?: (element: HTMLElement, fragment: TextBoxFragment) => void): HTMLElement {
+  paperParagraph?: (element: HTMLElement, fragment: TextBoxFragment) => void, typography?: OfficeTypography): HTMLElement {
   const authored = object(drawing.box);
   const insets = object(authored.insets);
   const frame = element('span', 'word-text-box');
+  const fragments = flows.get(boxId(drawing)) ?? textBoxParagraphs(drawing);
+  const styled = !!fragments[0]?.paragraph.directParagraphFormat;
+  const painter = styled ? document.createElement('canvas').getContext('2d') : null;
   const width = numeric(drawing.width) || 240, height = numeric(drawing.height) || 90;
   frame.style.width = measure(width);
   frame.style.height = measure(height);
@@ -176,7 +207,12 @@ export function renderWordTextBox(drawing: Fields, flows: TextBoxFlow,
     frame.dataset.wordBoxGeometry = stringValue(authored.geometry);
   } else {
     frame.style.backgroundColor = fill;
-    frame.style.border = measure(numeric(authored.lineWidth)) + ' solid ' + stroke;
+    const weight = measure(numeric(authored.lineWidth));
+    // The text insets start at the shape bounds, not at the inner edge of the stroke.
+    if (styled) {
+      frame.style.borderColor = stroke;
+      frame.style.boxShadow = 'inset 0 0 0 ' + weight + ' ' + stroke;
+    } else frame.style.border = weight + ' solid ' + stroke;
   }
   frame.style.padding = ['top', 'right', 'bottom', 'left'].map(edge => measure(numeric(insets[edge]))).join(' ');
   if (!outline && authored.geometry === 'roundRect') frame.style.borderRadius='7%';
@@ -207,10 +243,12 @@ export function renderWordTextBox(drawing: Fields, flows: TextBoxFlow,
   if (authored.edge === 'ctr') frame.style.justifyContent = 'center';
   else if (authored.edge === 'b') frame.style.justifyContent = 'flex-end';
   frame.append(block);
-  for (const fragment of flows.get(boxId(drawing)) ?? textBoxParagraphs(drawing)) {
+  if (styled) block.dataset.wordBoxLayout = '';
+  for (const fragment of fragments) {
     const { paragraph } = fragment;
     const row = element('span', 'word-text-box-paragraph');
     row.dataset.wordBoxParagraph=String(fragment.index);
+    if (styled) paintBoxParagraph(row, paragraph, painter, typography);
     const marker=stringValue(object(paragraph.listMarker).text);
     if (!fragment.offset && marker) {
       row.dataset.wordBoxMarker=marker;
@@ -225,7 +263,8 @@ export function renderWordTextBox(drawing: Fields, flows: TextBoxFlow,
       const span = element('span', '', stringValue(run.text));
       paintWordRunDirection(span,run.rightToLeft,run.text);
       span.style.fontSize = measure(size(run));
-      if (run.fontFamily) span.style.fontFamily = stringValue(run.fontFamily);
+      if (styled) paintWordRunFonts(span, run, typography);
+      else if (run.fontFamily) span.style.fontFamily = stringValue(run.fontFamily);
       if (run.color) span.style.color = stringValue(run.color);
       if (run.bold) span.style.fontWeight = 'bold';
       if (run.italic) span.style.fontStyle = 'italic';
@@ -244,6 +283,14 @@ export function renderWordTextBox(drawing: Fields, flows: TextBoxFlow,
     if (!row.textContent) row.append(element('br'));
     if (fragment.editable && fragment.drawingId) paperParagraph?.(row, fragment);
     block.append(row);
+  }
+  if (styled) {
+    const blocks = fragments.map(({ paragraph }) => ({ type: 'paragraph',
+      paragraphFormat: paragraph.paragraphFormat, styleId: object(paragraph.paragraphFormat).styleId }));
+    applyWordContextSpacing(blocks, Array.from(block.children) as HTMLElement[]);
+    // The final after-spacing separates paragraphs. It must not create an
+    // overflow warning when the last line fits and there is no next paragraph.
+    (block.lastElementChild as HTMLElement).style.marginBottom = '0px';
   }
   return frame;
 }

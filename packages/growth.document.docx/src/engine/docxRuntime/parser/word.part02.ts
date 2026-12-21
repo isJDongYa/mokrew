@@ -132,8 +132,7 @@ function parseInlineNodes(nodes, state, context, sourcePartPath = context.docume
     return { runs, images };
 }
 
-function parseRun(run, state, context, sourcePartPath) {
-    const properties = directWordChild(run, 'rPr');
+function resolveRunFormat(properties, paragraphRun, context) {
     const direct = parseRunProperties(properties, context.themeFonts);
     const reviewMarkers = wordRevisionMarkers(properties);
     const characterStyleId = wordAttribute(directWordChild(properties, 'rStyle'), 'val');
@@ -142,7 +141,7 @@ function parseRun(run, state, context, sourcePartPath) {
         : undefined;
     const characterStyle = characterStyleDefinition?.run;
     const format = {
-        ...state.paragraphRun,
+        ...paragraphRun,
         ...(characterStyle ?? {}),
         ...direct,
         ...(characterStyleId ? { styleId: characterStyleDefinition?.summary.id ?? characterStyleId } : {}),
@@ -150,7 +149,7 @@ function parseRun(run, state, context, sourcePartPath) {
         ...(reviewMarkers.length ? { reviewMarkers } : {}),
     };
     if (format.openType) {
-        format.openType = { ...state.paragraphRun?.openType, ...characterStyle?.openType, ...direct.openType };
+        format.openType = { ...paragraphRun?.openType, ...characterStyle?.openType, ...direct.openType };
         format.openTypeEnabled = context.openTypeEnabled === true;
     }
     // A direct East Asian font supplies a fallback alias within rPr, but
@@ -165,6 +164,12 @@ function parseRun(run, state, context, sourcePartPath) {
             if (!Object.hasOwn(direct, key)) delete format[key];
         }
     }
+    return format;
+}
+
+function parseRun(run, state, context, sourcePartPath) {
+    const format = resolveRunFormat(directWordChild(run, 'rPr'), state.paragraphRun, context);
+    const direct = format.directFormat;
     const runs = [];
     const images = [];
     const textParts = [];
@@ -851,7 +856,10 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
         const story = readWordTextBox(isWord(source, 'drawing') ? source : drawingElement, theme, child => {
             const placement = childOoxmlElements(child).find(n => ['anchor', 'inline'].includes(n.name.localName));
             if (wordPicturePart(placement)) return parseRunImages(child, relationships, context, sourcePartPath)[0];
-        }, context.numbering);
+        }, context.numbering, {
+            paragraph: labelStyle,
+            run: (properties, defaults) => resolveRunFormat(properties, defaults, context),
+        });
         const text = descendantsByLocalName(source, 'txbxContent').map(visibleText).join('\n');
         const geometry = getOoxmlAttribute(descendantsByLocalName(run, 'prstGeom')[0], undefined, 'prst');
         const shape = descendantsByLocalName(run, 'wsp')[0] ?? descendantsByLocalName(run, 'sp')[0] ?? descendantsByLocalName(run, 'cxnSp')[0];

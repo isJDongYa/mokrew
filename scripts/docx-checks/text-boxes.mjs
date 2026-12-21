@@ -1,3 +1,4 @@
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { documentCheck, installed } from '../document-check.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -109,4 +110,79 @@ test('DOCX text box presets reject unsupported geometry and malformed paint with
     assert.throws(()=>session.apply({kind:'word.insertTextBox',name:'Invalid',text:'Test',...extra}),/text box (?:geometry|color)/u);
     assert.equal(body(session),before);
   }
+});
+
+test('DOCX independent text frames resolve paragraph, character and direct formats without materializing inherited values', () => {
+  const filename = 'docx-90-spillway-separate-stories.docx';
+  const raw = readFileSync(join(checkFiles.fixtures,filename));
+  const source = unzipSync(raw);
+  const main = 'word/document.xml', styles = 'word/styles.xml';
+  const original = strFromU8(source[main]);
+  const tx = s => byName(s,'Radio dispatch text box');
+  const first = s => tx(s).box.paragraphs[0];
+  const story = s => tx(s).box.paragraphs.map(p => p.text);
+  const doc = open(filename,raw);
+  try {
+    assert.deepEqual(doc.serialize(),raw);
+    const p = first(doc);
+    assert.deepEqual(p.directParagraphFormat,{});
+    assert.equal(p.paragraphFormat.spaceAfter,10);
+    assert.equal(p.paragraphFormat.lineSpacing,1.15);
+    assert.equal(p.paragraphFormat.lineRule,'auto');
+    assert.equal(p.runs[0].fontSize,13);
+    assert.equal(p.runs[0].fontFamily,'Arial');
+    assert.deepEqual(p.runs[0].directFormat,{});
+    assert.deepEqual(tx(doc).box.insets,{left:7.2,right:7.2,top:3.6,bottom:3.6});
+    assert.deepEqual([tx(doc).width,tx(doc).height],[172,35]);
+    const before = doc.ast();
+    assert.ok(doc.apply({kind:'word.editTextBoxParagraph',drawingId:tx(doc).drawingId,
+      paragraphIndex:0,startOffset:12,endOffset:12,split:true,text:''}).changed);
+    const after = doc.ast();
+    assert.deepEqual(story(doc),['Independent ','radio dispatch.']);
+    assert.ok(doc.undo());assert.strictEqual(doc.ast(),before);
+    assert.ok(doc.redo());assert.strictEqual(doc.ast(),after);
+    const bytes = doc.save(), archived = unzipSync(bytes);
+    for (const [key,value] of Object.entries(source)) if (key !== main && !key.endsWith('/')) {
+      assert.deepEqual(archived[key],value,key);
+    }
+    const xml = strFromU8(archived[main]);
+    const inner = xml.match(/<w:txbxContent>([\s\S]+?)<\/w:txbxContent>/u)[1];
+    assert.doesNotMatch(inner,/<w:(?:sz|spacing|rFonts)\b/u);
+    assert.equal(xml.slice(xml.indexOf('<wp:inline'),xml.indexOf('<w:txbxContent>')),
+      original.slice(original.indexOf('<wp:inline'),original.indexOf('<w:txbxContent>')));
+    const cold = open(filename,bytes);
+    try { assert.deepEqual(tx(cold).box,tx(doc).box); } finally { cold.close(); }
+  } finally { doc.close(); }
+
+  const style = '<w:style w:type="paragraph" w:styleId="LabelBase"><w:basedOn w:val="Normal"/>' +
+    '<w:pPr><w:spacing w:after="140"/></w:pPr><w:rPr><w:sz w:val="32"/></w:rPr></w:style>' +
+    '<w:style w:type="paragraph" w:styleId="Label"><w:basedOn w:val="LabelBase"/></w:style>' +
+    '<w:style w:type="character" w:styleId="Tag"><w:rPr><w:i/><w:sz w:val="24"/></w:rPr></w:style>';
+  const extension = '<a:extLst><a:ext uri="urn:frame-note"><n:data xmlns:n="urn:annotation" key="4">opaque</n:data></a:ext></a:extLst>';
+  const derived = zipSync({...source,
+    [styles]:strToU8(strFromU8(source[styles]).replace('</w:styles>',style+'</w:styles>')),
+    [main]:strToU8(original.replace('</wps:spPr>',extension + '</wps:spPr>').replace('<w:r><w:t>Independent radio dispatch.</w:t></w:r>',
+      '<w:pPr><w:pStyle w:val="Label"/><w:spacing w:line="360" w:lineRule="exact"/></w:pPr>' +
+      '<w:r><w:t>Independent</w:t></w:r><w:r><w:rPr><w:rStyle w:val="Tag"/></w:rPr><w:t>radio</w:t></w:r>' +
+      '<w:r><w:rPr><w:rStyle w:val="Tag"/><w:i w:val="0"/><w:sz w:val="20"/></w:rPr><w:t>dispatch.</w:t></w:r>'))
+  });
+  const named = open(filename,derived);
+  try {
+    const {runs,paragraphFormat:p,directParagraphFormat:q} = first(named);
+    assert.deepEqual([p.spaceAfter,p.lineRule,p.lineSpacing,q.spaceAfter],[7,'exact',18,undefined]);
+    assert.deepEqual(runs.map(r=>[r.fontSize,!!r.italic,r.fontFamily]),[[16,false,'Arial'],[12,true,'Arial'],[10,false,'Arial']]);
+    assert.deepEqual(runs.map(r=>r.directFormat.fontSize),[undefined,undefined,10]);
+    assert.deepEqual(named.serialize(),Buffer.from(derived));
+    assert.ok(named.apply({kind:'word.editTextBoxParagraph',drawingId:tx(named).drawingId,
+      paragraphIndex:0,startOffset:0,endOffset:1,text:'A'}).changed);
+    const saved = named.save();
+    const zipped = unzipSync(saved);
+    assert.deepEqual(zipped[styles],unzipSync(derived)[styles]);
+    assert.ok(strFromU8(zipped[main]).includes(extension));
+    const cold = open(filename,saved);
+    try {
+      assert.equal(first(cold).text,'Andependentradiodispatch.');
+      assert.deepEqual(tx(cold).box,tx(named).box);
+    } finally { cold.close(); }
+  } finally { named.close(); }
 });

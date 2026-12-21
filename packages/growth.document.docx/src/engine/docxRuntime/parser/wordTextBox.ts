@@ -31,22 +31,33 @@ function wordArtEffects(properties) {
     };
 }
 
-function wordStoryParagraph(paragraph,insideRuby=false,readPicture,wordArt=false) {
+function directBoxRun(properties, wordArt) {
+    const font = prop(pick(properties, word, 'sz'), 'val');
+    const fonts = pick(properties, word, 'rFonts');
+    const fontFamily = prop(fonts, 'ascii');
+    const eastAsiaFont = prop(fonts, 'eastAsia');
+    const color = prop(pick(properties, word, 'color'), 'val');
+    const explicit = kind => {
+        const flag = pick(properties, word, kind);
+        return flag ? !['false', '0', 'off'].includes(prop(flag, 'val')) : undefined;
+    };
+    const layout=parseEastAsianLayout(pick(properties,word,'eastAsianLayout'));
+    return { ...(wordArt ? wordArtEffects(properties) : {}), ...(layout?{eastAsianLayout:layout}:{}), ...(font && Number(font) > 0 ? { fontSize: Number(font) / 2 } : {}),
+        ...(fontFamily ? { fontFamily } : {}), ...(eastAsiaFont ? { eastAsiaFont } : {}),
+        ...(/^[0-9a-f]{6}$/iu.test(color ?? '') ? { color: '#' + color } : {}),
+        ...(pick(properties,word,'rtl') ? {rightToLeft:explicit('rtl')} : {}),
+        bold: explicit('b'), italic: explicit('i') };
+}
+
+function wordStoryParagraph(paragraph,insideRuby=false,readPicture,wordArt=false,styles) {
     const nativeId = getOoxmlAttribute(paragraph, OOXML_NAMESPACE.word2010, 'paraId');
     const style = pick(paragraph, word, 'pPr');
+    const directParagraphFormat = parseParagraphProperties(style);
+    const defaults = styles?.paragraph(directParagraphFormat.styleId);
+    const paragraphFormat = defaults ? mergeParagraphFormats(defaults.paragraph, directParagraphFormat) : directParagraphFormat;
     const alignment = prop(pick(style, word, 'jc'), 'val');
     const runs = childOoxmlElements(paragraph, undefined, 'r').filter(item => namespace(item, word)).flatMap(run => {
         const properties = pick(run, word, 'rPr');
-        const font = prop(pick(properties, word, 'sz'), 'val');
-        const fonts = pick(properties, word, 'rFonts');
-        const fontFamily = prop(fonts, 'ascii');
-        const eastAsiaFont = prop(fonts, 'eastAsia');
-        const color = prop(pick(properties, word, 'color'), 'val');
-        const explicit = kind => {
-            const flag = pick(properties, word, kind);
-            return flag ? !['false', '0', 'off'].includes(prop(flag, 'val')) : undefined;
-        };
-        const layout=parseEastAsianLayout(pick(properties,word,'eastAsianLayout'));
         const phonetic=!insideRuby&&pick(run,word,'ruby');
         const annotation=phonetic&&pick(phonetic,word,'rt'),base=phonetic&&pick(phonetic,word,'rubyBase');
         const settings=phonetic&&pick(phonetic,word,'rubyPr');
@@ -63,11 +74,8 @@ function wordStoryParagraph(paragraph,insideRuby=false,readPicture,wordArt=false
             if (['br', 'cr'].includes(child.name.localName)) return '\n';
             return '';
         };
-        const format = { ...(wordArt ? wordArtEffects(properties) : {}), ...(ruby?{ruby}:{}), ...(layout?{eastAsianLayout:layout}:{}), ...(font && Number(font) > 0 ? { fontSize: Number(font) / 2 } : {}),
-            ...(fontFamily ? { fontFamily } : {}), ...(eastAsiaFont ? { eastAsiaFont } : {}),
-            ...(/^[0-9a-f]{6}$/iu.test(color ?? '') ? { color: '#' + color } : {}),
-            ...(pick(properties,word,'rtl') ? {rightToLeft:explicit('rtl')} : {}),
-            bold: explicit('b'), italic: explicit('i') };
+        const format = defaults ? styles.run(properties, defaults.run) : directBoxRun(properties, wordArt);
+        if (ruby) format.ruby = ruby;
         const result = [];
         let contents = '';
         for (const child of childOoxmlElements(run)) {
@@ -80,8 +88,9 @@ function wordStoryParagraph(paragraph,insideRuby=false,readPicture,wordArt=false
         if (contents || !result.length) result.push({ text:contents, ...format });
         return result;
     });
-    const paragraphFormat=parseParagraphProperties(style);
-    return { runs, ...(Object.keys(paragraphFormat).length ? {paragraphFormat} : {}), ...(nativeId ? { nativeId } : {}), ...(alignment ? { alignment } : {}), text: runs.map(run => run.text).join('') };
+    return { runs, ...(defaults ? { directParagraphFormat,
+            ...(!runs.length ? { paragraphMark: styles.run(pick(style,word,'rPr'),defaults.run) } : {}) } : {}),
+        ...(Object.keys(paragraphFormat).length ? {paragraphFormat} : {}), ...(nativeId ? { nativeId } : {}), ...(alignment ? { alignment } : {}), text: runs.map(run => run.text).join('') };
 }
 
 export {wordArtPresets};
@@ -103,7 +112,7 @@ export function wordShapeInsets(body) {
     };
 }
 
-export function readWordTextBox(drawingElement, theme, readPicture, numbering) {
+export function readWordTextBox(drawingElement, theme, readPicture, numbering, styles = undefined) {
     if (!drawingElement) return;
     const shapes = drawingElement.name?.namespaceUri===wsh && drawingElement.name.localName==='wsp'
         ? [drawingElement] : findOoxmlElements(drawingElement, wsh, 'wsp');
@@ -134,8 +143,12 @@ export function readWordTextBox(drawingElement, theme, readPicture, numbering) {
     // A box owns its own list counters, including when its overflow is
     // displayed in later frames. Never advance the outer document's lists.
     const storyLists = {numbering, listCounters:new Map()};
+    // Only an independent horizontal text box uses this paragraph layout.
+    // Linked stories, rotated text and shape captions have their own flows.
+    const independent = initial && !linked && prop(initial,'id') === undefined && !preset && !rotatedLegacy
+        && (direction ?? 'horz') === 'horz' && ['1','true'].includes(prop(wsp(shape,'cNvSpPr'),'txBox'));
     const readParagraph = p => {
-        const parsed = wordStoryParagraph(p,false,readPicture,Boolean(preset));
+        const parsed = wordStoryParagraph(p,false,readPicture,Boolean(preset),independent ? styles : undefined);
         const {numberingId,numberingLevel=0} = parsed.paragraphFormat ?? {};
         if (numbering && numberingId && numberingId !== '0') {
             const marker = nextListMarker(storyLists,numberingId,numberingLevel);

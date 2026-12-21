@@ -616,7 +616,7 @@ export function createWordBlockRenderer(host: BlockHost) {
               if (offset) node.dataset.wordFragmentStart = String(offset);
               editor.index.wordTextBoxParagraphs.set(id, { drawingId, index });
               wordNodes.set(id, { ...source, id, type: 'paragraph' });
-            } : undefined)
+            } : undefined, typography)
           : inkDrawing ? renderWordInk(image, local(['墨迹', 'Ink']))
           : groupDrawing ? renderWordShapeGroup(image, local(image.drawingKind === 'locked-canvas'
             ? ['锁定画布', 'Locked canvas'] : image.drawingKind === 'word-canvas'

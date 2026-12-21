@@ -47,6 +47,24 @@ export type TargetHost = {
   scheduleRibbon(): void;
 };
 
+// Resolve the active caret in the frame's own CSS coordinates, including at page zoom.
+function revealBoxSelection(frame: HTMLElement, selection?: Selection | null) {
+  const node = selection?.focusNode;
+  const story = frame.querySelector<HTMLElement>('[data-word-box-layout]');
+  if (!node || !story || !story.contains(node)) return;
+  const range = story.ownerDocument.createRange();
+  range.setStart(node, selection.focusOffset);
+  range.collapse(true);
+  const line = range.getClientRects()[0];
+  const rect = story.getBoundingClientRect();
+  if (!line || !rect.height || !rect.width) return;
+  const shift = (from: number, to: number) => Math.min(0, from) + Math.max(0, to);
+  story.scrollBy({
+    top: shift(line.top - rect.top, line.bottom - rect.bottom) * story.offsetHeight / rect.height,
+    left: shift(line.left - rect.left, line.right - rect.right) * story.offsetWidth / rect.width,
+  });
+}
+
 // Keep the range in document offsets, even when the browser selection spans
 // multiple page fragments, or the active paragraph survives a projection.
 export function wordSelectionTarget(host: TargetHost) {
@@ -231,8 +249,10 @@ export function wordSelectionTarget(host: TargetHost) {
       placePictureTools(pictureElement);
     }
     if (graphic && graphicElement) {
-      if (editingBoxText) graphicElement.dataset.wordTextEdit = '';
-      else graphicElement.dataset.selected = '';
+      if (editingBoxText) {
+        graphicElement.dataset.wordTextEdit = '';
+        revealBoxSelection(graphicElement, selection);
+      } else graphicElement.dataset.selected = '';
     }
     if (equationElement) equationElement.dataset.selected = '';
     syncWordLanguage();

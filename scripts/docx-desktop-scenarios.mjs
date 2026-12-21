@@ -774,6 +774,7 @@ const batches = {
     boxPaperRight: ['./check-docx-box-paper-desktop.mjs','boxPaperFiles','checkRight'],
     boxPaperWide: ['./check-docx-box-paper-desktop.mjs','boxPaperFiles','checkWide'],
     boxPaperTall: ['./check-docx-box-paper-desktop.mjs','boxPaperFiles','checkTall'],
+    boxPaperMetrics: ['./check-docx-box-paper-desktop.mjs','boxPaperFiles','checkBoxMetrics'],
     boxPaperSelect: ['./check-docx-box-paper-desktop.mjs','boxPaperFiles','checkSelect'],
     boxPaperFlow: ['./check-docx-box-paper-desktop.mjs','boxPaperFiles','checkFlow'],
     boxPaperNext: ['./check-docx-box-paper-desktop.mjs','boxPaperFiles','checkNext'],

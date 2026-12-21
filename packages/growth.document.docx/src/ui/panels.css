@@ -1211,6 +1211,8 @@
   background: var(--word-selection-fill);
 }
 .word-text-box-story { display: block; max-inline-size: 100%; max-block-size: 100% }
+.word-text-box > .word-text-box-story[data-word-box-layout] { display: flow-root; overflow: clip; min-block-size: 0 }
+.word-text-box:is([data-word-text-edit],:focus,:active) > .word-text-box-story[data-word-box-layout] { overflow: hidden }
 .word-text-box-paragraph { display: block; white-space: pre-wrap; overflow-wrap: anywhere }
 .word-text-box-paragraph[data-word-box-marker]::before {
   content: attr(data-word-box-marker) "\00a0";
