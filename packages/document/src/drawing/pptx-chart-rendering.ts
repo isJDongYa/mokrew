@@ -112,8 +112,11 @@ export function paintPptxChart(
   const inLayout = !legend.overlay;
   const layout = object(appearance.layout);
   const x = numeric(layout.x), y = numeric(layout.y), w = numeric(layout.width), h = numeric(layout.height);
+  // Omitted size modes are proportional. Keep the original declarations in
+  // the chart model and use one plot rectangle for painting and hit testing.
+  const factor = (mode: unknown) => mode === undefined || mode === 'factor';
   const manual = layout.target === 'inner' && layout.xMode === 'edge' && layout.yMode === 'edge'
-    && layout.wMode === 'factor' && layout.hMode === 'factor' && x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= 1 && y + h <= 1;
+    && factor(layout.wMode) && factor(layout.hMode) && x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= 1 && y + h <= 1;
   const left = manual ? x * width : 52 + (titleY ? 19 : 0) + (leftLegend && inLayout ? 116 : 0);
   const right = manual ? (x + w) * width : width - 27 - (rightLegend && inLayout ? 125 : 0);
   const top = manual ? y * height : (appearance.titleOverlay || appearance.titlePresent === false ? 17 : 49) + (position === 't' && inLayout ? 24 : 0);

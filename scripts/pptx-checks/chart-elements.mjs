@@ -260,6 +260,46 @@ test('PPTX data label defaults inherit the plot flags and retain authored series
   } finally { doc.close() }
 });
 
+test('PPTX omitted plot size modes keep proportional geometry and selectable chart elements', async () => {
+  const seed = open(), part = chart(seed).partPath;
+  let packed, expected;
+  try {
+    seed.apply({kind:'presentation.setChartLayout', ...target(seed), mode:'compact'});
+    seed.apply({kind:'presentation.setChartPointLabel', ...target(seed), seriesIndex:1, pointIndex:1, text:'Selected point'});
+    expected = render(chart(seed));
+    packed = unzipSync(serialize(seed, part));
+  } finally { seed.close() }
+  const xml = Buffer.from(packed[part]).toString();
+  const plot = scene => scene.find(item => item.target.kind === 'plot').box;
+  const box = plot(expected.scene);
+  near(box.x,128); near(box.y,80); near(box.width,416); near(box.height,153.6);
+  assert.ok(expected.scene.some(item => item.target.kind === 'label' && item.label === 'Selected point'));
+  for (const [w,h] of [[undefined,undefined], ['factor',undefined], [undefined,'factor'], ['edge',undefined], [undefined,'edge']]) {
+    const mode = (field,value) => value ? '<c:' + field + 'Mode val="' + value + '"/>' : '';
+    const source = zipSync({...packed, [part]:Buffer.from(xml.replace(mode('w','factor'),mode('w',w))
+      .replace(mode('h','factor'),mode('h',h)))});
+    const doc = open(source);
+    try {
+      const layout = chart(doc).chartAppearance.layout;
+      assert.equal(layout.wMode,w);
+      assert.equal(layout.hMode,h);
+      const live = render(chart(doc));
+      if (w === 'edge' || h === 'edge') {
+        assert.notDeepEqual(plot(live.scene),box);
+        continue;
+      }
+      assert.deepEqual(live,expected);
+      doc.apply({kind:'presentation.setChartLegend', ...target(doc), position:'l'});
+      const cold = open(serialize(doc, part, source));
+      try {
+        assert.deepEqual(chart(cold).chartAppearance.layout,layout);
+        assert.deepEqual(plot(render(chart(cold)).scene),box);
+        await validate(cold,part);
+      } finally { cold.close() }
+    } finally { doc.close() }
+  }
+});
+
 test('PPTX selected data changes preserve category bindings and only rewrite chart series',async()=>{
   const session=open();
   try {
