@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { retainedAttachmentCycles } from '../opc/attachmentCycles.js';
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { validatePivotDynamicAnchors } from './pivotDynamicSource.js';
 import { validateXlsxPivotBindings } from './pivotBindings.js';
@@ -30,7 +31,7 @@ const CALC_CHAIN_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.s
 const EXTERNAL_LINK_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml';
 const CONNECTIONS_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.connections+xml';
 const PIVOT_CACHE_DEFINITION_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheDefinition+xml';
-export function validateXlsxPackageForSave(entries) {
+export function validateXlsxPackageForSave(entries, source?: ReadonlyMap<string, Uint8Array>) {
     try {
         const model = readXlsxPackageGraph(entries);
         const inspection = inspectXlsxPackage(entries, model);
@@ -82,7 +83,8 @@ export function validateXlsxPackageForSave(entries) {
         validateFeaturePropertyBags(workbook.extensions.featureBags);
         validateXlsxPivotBindings(entries, model, inspection, workbook, boundTables);
         const relationshipGraph = inspectOoxmlRelationshipGraph(entries, model);
-        if (relationshipGraph.issues.length > 0) {
+        if (relationshipGraph.issues.length > 0 &&
+            !retainedAttachmentCycles(source, entries, model, inspection.parts.workbook, relationshipGraph.issues)) {
             const issues = relationshipGraph.issues.map((issue) => issue.kind === 'cycle'
                 ? `cycle ${issue.cycle?.join(' -> ')}`
                 : `${issue.kind} ${issue.sourcePart || '<package>'}#${issue.relationshipId || '<none>'} -> ${issue.target}`)

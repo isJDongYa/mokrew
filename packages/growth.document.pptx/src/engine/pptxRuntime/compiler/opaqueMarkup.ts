@@ -1,3 +1,4 @@
+import { modelPerspective, type PptxModel3d } from '../ast/model3d.js';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { decodeOoxmlXmlSource, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -21,10 +22,24 @@ export function encodePptxXmlSource(text: string, template: Uint8Array) {
   return big ? bytes.swap16() : bytes;
 }
 
+export type ModelSlide = { partPath: string; models3d?: readonly PptxModel3d[] };
+
+// Allow one typed field only when the active AST requests its exact value
+// and the entire remaining syntax still belongs to the same original branch.
+function cameraEdit(source: PptxOpaqueMarkup, current: PptxOpaqueMarkup, slides: readonly ModelSlide[]) {
+  const before = source.camera, after = current.camera;
+  if (!before || !after || !source.previewShapeId || before.remainder !== after.remainder) return;
+  const models = slides.filter(slide => slide.partPath === source.partPath)
+    .flatMap(slide => slide.models3d?.filter(model => model.drawingId === source.previewShapeId) ?? []);
+  const field = models.length === 1 ? modelPerspective(models[0]) : undefined;
+  if (field === undefined || String(Math.round(field * 60_000)) !== after.fov) return;
+  return source.lexical.slice(0, before.start) + after.fov + source.lexical.slice(before.end);
+}
+
 // Run only during explicit compilation. Compare projected native syntax before
 // substituting source lexemes so edits to active children are never undone.
 export function restorePptxOpaqueMarkup(output: Map<string, Uint8Array>, original: ReadonlyMap<string, Uint8Array>,
-  records: readonly PptxOpaqueMarkup[] | undefined) {
+  records: readonly PptxOpaqueMarkup[] | undefined, slides: readonly ModelSlide[] = []) {
   const rewritten = new Set<PptxOpaqueMarkup>();
   const parts = new Map<string, PptxOpaqueMarkup[]>();
   for (const record of records ?? []) {
@@ -69,6 +84,13 @@ export function restorePptxOpaqueMarkup(output: Map<string, Uint8Array>, origina
       const current = byKey.get(id)?.[index];
       const equivalent = current && current.fingerprint === source.fingerprint;
       const rebound = current && Object.keys(source.scope).some(prefix => current.scope[prefix] !== source.scope[prefix]);
+      if (current && !rebound && !equivalent && source.camera) {
+        const text = cameraEdit(source, current, slides);
+        if (text !== undefined) {
+          edits.push({ start: current.characterStart, end: current.characterEnd, text });
+          continue;
+        }
+      }
       if (!current || rebound || !equivalent && source.boundary !== 'wrapper') {
         if (source.nativeWriter) {
           rewritten.add(source);

@@ -5,8 +5,8 @@ import { childOoxmlElements, getOoxmlAttribute, visitOoxmlElements } from '@mokr
 import { getMimeTypeByPartPath } from '@mokrew/document/opc/projection/pathUtils';
 import { parsePptxUniversalTimeOffset } from '../ast/nativeTime.js';
 import { pptxMediaPlaybackDefaults } from '../ast/mediaPlayback.js';
-import { MEDIA_NARRATION_URI, MEDIA_EXTENSION_URI, MEDIA_RELATIONSHIP_TYPE, PPTX_MEDIA_TRACK_EXTENSION,
-  PPTX_MEDIA_TRACK_RELATIONSHIP } from '../presentation/editorConstants.js';
+import { mediaExtensionSites } from '../ast/drawingExtensionPayload.js';
+import { MEDIA_RELATIONSHIP_TYPE, PPTX_MEDIA_TRACK_RELATIONSHIP } from '../presentation/editorConstants.js';
 
 const standardRelationships = [
   OOXML_NAMESPACE.relationshipAttributes, OOXML_NAMESPACE.strictRelationshipAttributes,
@@ -27,11 +27,6 @@ function link(node, name) {
 function compact(fields) {
   return Object.freeze(Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)));
 }
-function namedExtension(node, ownNamespace, presentationNamespace, uri) {
-  const list = child(node, ownNamespace, 'extLst');
-  return list && childOoxmlElements(list, presentationNamespace, 'ext').find(item => read(item, 'uri')?.toUpperCase() === uri);
-}
-
 function blobRelationship(node) {
   // CT_Media and CT_Track give r:link precedence when both attributes exist.
   return link(node, 'link') ?? link(node, 'embed');
@@ -48,10 +43,8 @@ function readSource(context, relationshipId, expectedKinds, allowMediaExtension 
   return { part, mimeType, relationshipId };
 }
 
-function readCaptions(media, context, presentationNamespace) {
+function readCaptions(tracks, context) {
   const ns = OOXML_NAMESPACE.powerpoint2017MediaTracks;
-  const holder = namedExtension(media, extension, presentationNamespace, PPTX_MEDIA_TRACK_EXTENSION);
-  const tracks = child(holder, ns, 'tracksInfo');
   const list = child(tracks, ns, 'trackLst');
   if (!tracks) return undefined;
   return Object.freeze((list ? childOoxmlElements(list, ns, 'track') : []).map(track => {
@@ -73,10 +66,8 @@ function readCaptions(media, context, presentationNamespace) {
 export function parsePptxMediaPicture(picture, blip, context) {
   const pml = picture.name.namespaceUri;
   const drawing = pml === OOXML_NAMESPACE.strictPresentationml ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
-  const nonVisual = child(child(picture, pml, 'nvPicPr'), pml, 'nvPr');
+  const { nonVisual, media, narration, tracks } = mediaExtensionSites(picture);
   const authored = nonVisual && childOoxmlElements(nonVisual, drawing).find(node => mediaFiles.includes(node.name.localName));
-  const holder = namedExtension(nonVisual, pml, pml, MEDIA_EXTENSION_URI);
-  const media = child(holder, extension, 'media');
   if (!authored && !media) return undefined;
 
   const legacyId = blobRelationship(authored);
@@ -95,12 +86,10 @@ export function parsePptxMediaPicture(picture, blip, context) {
   const trim = child(media, extension, 'trim');
   const fade = child(media, extension, 'fade');
   const marks = child(media, extension, 'bmkLst');
-  const narration = type === 'audio' && child(namedExtension(nonVisual, pml, pml, MEDIA_NARRATION_URI),
-    OOXML_NAMESPACE.powerpoint2012, 'isNarration');
   return compact({
     type,
     relationshipId,
-    shapeNarration: narration ? boolean(read(narration, 'val'), false) : undefined,
+    shapeNarration: type === 'audio' && narration ? boolean(read(narration, 'val'), false) : undefined,
     mediaLegacyRelationshipId: legacyId,
     mediaExtensionRelationshipId,
     activeMediaRelationshipId: active?.relationshipId !== relationshipId ? active?.relationshipId : undefined,
@@ -122,7 +111,7 @@ export function parsePptxMediaPicture(picture, blip, context) {
     mediaBookmarks: media ? Object.freeze((marks ? childOoxmlElements(marks, extension, 'bmk') : []).map(mark => Object.freeze({
       name: read(mark, 'name') ?? '', timeMs: parsePptxUniversalTimeOffset(read(mark, 'time')) ?? 0,
     }))) : undefined,
-    mediaCaptions: readCaptions(media, context, pml),
+    mediaCaptions: readCaptions(tracks, context),
   });
 }
 

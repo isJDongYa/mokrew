@@ -2,12 +2,11 @@ import {OOXML_NAMESPACE as ns} from '@mokrew/document/opc/ooxml/namespaces';
 import {getOoxmlAttribute} from '@mokrew/document/opc/ooxml/xmlAst';
 import {internalDocxTarget} from './opc/internalTarget.js';
 import type {NativeElement as Node} from './ast/wordNodes.js';
+import {modelNamespaces} from './ast/wordMarkup.js';
 
-export const modelNamespace='http://schemas.microsoft.com/office/drawing/2017/model3d';
+export const modelNamespace:string=modelNamespaces[0];
 const relationship='http://schemas.microsoft.com/office/2017/06/relationships/model3d';
-const animation='http://schemas.microsoft.com/office/drawing/2018/animation';
-const embedded=animation+'/model3d';
-export const modelNamespaces=[modelNamespace,animation,embedded];
+const [,animation,embedded]=modelNamespaces;
 type Relation={type:string;target:string;targetMode?:string};
 type Package={hasPart(path:string):boolean;readBuffer(path:string):Uint8Array|undefined;partTypes?:ReadonlyMap<string,string>};
 const elements=(n?:Node)=>n?.children.filter((c):c is Node=>c.kind==='element')??[];

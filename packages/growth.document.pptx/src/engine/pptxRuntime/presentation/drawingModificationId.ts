@@ -8,7 +8,7 @@ const nonVisual = new Set(['nvSpPr', 'nvGrpSpPr', 'nvPicPr', 'nvCxnSpPr', 'nvGra
 // MS-PPTX §2.2.9. Search only the drawing's own nvPr. Never consume
 // a nested drawing's marker, a cNvPr creationId or a vendor namesake.
 type Source = (properties: Element) => Element;
-function marker(node: Element, source?: Source) {
+export function drawingModificationMarker(node: Element, source?: Source) {
   const ns = node.name.namespaceUri;
   if (ns !== OOXML_NAMESPACE.presentationml && ns !== OOXML_NAMESPACE.strictPresentationml) return;
   const extensions = childOoxmlElements(node, ns, undefined)
@@ -27,11 +27,11 @@ function marker(node: Element, source?: Source) {
 }
 
 export function readPptxDrawingModificationId(node: Element, source?: Source): number | undefined {
-  return marker(node, source)?.value;
+  return drawingModificationMarker(node, source)?.value;
 }
 
 export function writePptxDrawingModificationId(node: Element, value: number) {
-  const target = marker(node);
+  const target = drawingModificationMarker(node);
   if (!target) throw new Error('PPTX drawing modification marker is missing or ambiguous');
   setOoxmlAttribute(target.node, ooxmlName('', 'val', ''), String(value));
 }

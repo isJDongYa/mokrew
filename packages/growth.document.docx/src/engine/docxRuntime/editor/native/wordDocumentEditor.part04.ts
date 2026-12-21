@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { setNativeParagraphId } from './wordAttributeNames.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part04.mjs
-import { modelNamespaces } from '../../wordModel3d.js';
+import { modelNamespaces } from '../../ast/wordMarkup.js';
 import { newWordPart } from '../../ast/wordNodes.js';
 import { collectWordMoveRanges as collectMoveRanges, completeWordMovePairs } from '../../wordMoveRanges.js';
 import { nextDocumentIdentifierBytes } from './wordIdentifiers.js';

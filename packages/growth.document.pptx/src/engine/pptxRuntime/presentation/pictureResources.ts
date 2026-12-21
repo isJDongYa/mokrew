@@ -1,8 +1,25 @@
-import { parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
+import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
+import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 
 export const PPTX_SVG_EXTENSION_URI = '{96DAC541-7B7A-43D3-8B79-37D633B846F1}';
 export const PPTX_PHOTO_EXTENSION_URI = '{BEBA8EAE-BF5A-486C-A8C5-ECC9F3942E4B}';
 export const PPTX_SVG_MIME = 'image/svg+xml';
+
+type Element = { name: { localName: string; namespaceUri: string } };
+
+export function pictureExtension(blip: Element, key: 'svg' | 'photo' | 'dpi') {
+  const a = blip.name.namespaceUri;
+  const list = childOoxmlElements(blip, a, 'extLst')[0];
+  if (!list) return;
+  const extensions = childOoxmlElements(list, a, 'ext');
+  const uri = (node: Element): string | undefined => getOoxmlAttribute(node, '', 'uri')?.toUpperCase();
+  if (key === 'dpi') return extensions.filter((node: Element) => uri(node) === '{28A0092B-C50C-407E-A947-70E740481C1C}')
+    .flatMap((node: Element) => childOoxmlElements(node, ns.drawing2010, 'useLocalDpi'))[0];
+  const expected = (key === 'svg' ? PPTX_SVG_EXTENSION_URI : PPTX_PHOTO_EXTENSION_URI).replace(/[{}]/gu, '');
+  const container = extensions.find((node: Element) => uri(node)?.replace(/[{}]/gu, '') === expected);
+  return container && (key === 'svg' ? childOoxmlElements(container, ns.drawingSvg, 'svgBlip')
+    : childOoxmlElements(container, ns.drawing2010, 'imgProps'))[0];
+}
 
 type SvgRoot = { kind: string; name: { localName: string; namespaceUri: string };
   attributes: { name: { localName: string; namespaceUri: string }; value: string }[] };

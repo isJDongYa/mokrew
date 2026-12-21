@@ -1,6 +1,7 @@
 import {gvmlPart} from '../wordDrawingExtensions.js';
 import { shapeStyleReferences, type ThemeFormats } from './wordThemeFormats.js';
-import { wordShapeTextNode, readWordTextBox, shapeCaption } from './wordTextBox.js';
+import { wordShapeTextNode } from '../ast/shapeLabel.js';
+import { readWordTextBox, shapeCaption } from './wordTextBox.js';
 import { groupDrawingOptions } from '../wordDrawingOptions.js';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';

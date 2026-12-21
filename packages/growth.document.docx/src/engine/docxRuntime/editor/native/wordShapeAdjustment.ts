@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { wordShapeTextNode } from '../../parser/wordTextBox.js';
+import { wordShapeTextNode } from '../../ast/shapeLabel.js';
 import { drawingShapeHandleAxes, readDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry';
 import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { descendantElementsByLocalName, findParent, removeNode } from './wordDocumentEditor.part09.js';

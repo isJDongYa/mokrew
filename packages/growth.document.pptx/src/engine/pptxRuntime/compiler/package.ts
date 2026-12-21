@@ -4,11 +4,11 @@ import { discoverOoxmlDigitalSignatureParts, parseOoxmlPackageModel } from '@mok
 import type { PptxPresentationSnapshot } from '../ast/model.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
 import { writeDeliveryCopy } from './deliveryCopy.js';
-import { restorePptxOpaqueMarkup } from './opaqueMarkup.js';
+import { restorePptxOpaqueMarkup, type ModelSlide } from './opaqueMarkup.js';
 import { materializePptxPresentationAst } from './presentationMaterializer.js';
 
 type Parts = ReadonlyMap<string, Uint8Array>;
-type Snapshot = PptxPresentationSnapshot<{ readonly conformance: 'strict' | 'transitional' }>;
+type Snapshot = PptxPresentationSnapshot<{ readonly conformance: 'strict' | 'transitional'; readonly slides?: readonly ModelSlide[] }>;
 
 function changedParts(original: Parts, compiled: Parts): readonly string[] {
   return Object.freeze([...new Set([...original.keys(), ...compiled.keys()])]
@@ -59,7 +59,7 @@ export function compilePptxArchive(ast: Snapshot, sourceEntries: Parts, original
   options: { readonly incrementalFrom?: Uint8Array } = {}) {
   const slideBindings = new Map<string, { partPath: string; relationshipId: string }>();
   const entries = materializePptxPresentationAst(ast, sourceEntries, slideBindings) as Map<string, Uint8Array>;
-  const rewritten = restorePptxOpaqueMarkup(entries, sourceEntries, ast.source?.opaqueMarkup);
+  const rewritten = restorePptxOpaqueMarkup(entries, sourceEntries, ast.source?.opaqueMarkup, ast.presentation.slides);
   if (ast.deliveryCopy) writeDeliveryCopy(entries, ast.deliveryCopy);
   const validated = validatePptxPackageForSave(entries, slideBindings, ast.source, rewritten);
   if (validated.conformance !== ast.presentation.conformance) {

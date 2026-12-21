@@ -137,3 +137,60 @@ for(const variant of ['entry','element','extension']){
     assert.throws(()=>cold.apply(change('B1',8)),refused);
   });
 }
+
+function referenceLoop() {
+  const parts=unzipSync(make(cell));
+  const relation=(id,to)=>'<Relationship Id="'+id+'" Type="urn:example:private" Target="'+to+'"/>';
+  const wrap=xml=>strToU8('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+xml+'</Relationships>');
+  const root='_rels/.rels';
+  parts[root]=strToU8(strFromU8(parts[root]).replace('</Relationships>',relation('a','data/left.xml')+'</Relationships>'));
+  for(const [name,to] of [['left','right'],['right','left']]) {
+    parts['data/'+name+'.xml']=strToU8('<x xmlns="urn:example:unread">'+name+'</x>');
+    parts['data/_rels/'+name+'.xml.rels']=wrap(relation('b',to+'.xml'));
+  }
+  return parts;
+}
+
+test('an isolated package attachment can retain a private reference loop across an unrelated edit',t=>{
+  const input=referenceLoop();
+  const book=open('loop.xlsx',zipSync(input),{preview:false});
+  t.after(()=>book.close());
+  book.apply(change('D4',1212));
+  assert.equal(book.undo(),true);
+  assert.equal(book.redo(),true);
+  for(const saved of [book.serialize(),book.compile({mode:'incremental'}).bytes,book.compile({mode:'full'}).bytes]){
+    const parts=unzipSync(saved);
+    for(const key of Object.keys(input).filter(k=>k.startsWith('data/')))assert.deepEqual(parts[key],input[key]);
+    const reopened=open('loop.xlsx',saved,{preview:false});
+    t.after(()=>reopened.close());
+    assert.equal(query(reopened,'D4').value,1212);
+  }
+});
+
+test('new, connected and altered cycles remain save errors, including in conversions',async()=>{
+  const {validateXlsxPackageForSave}=await xlsxPart('spreadsheet/validation.js');
+  const parts=referenceLoop();
+  const source=new Map(Object.entries(parts));
+  assert.throws(()=>validateXlsxPackageForSave(source),/cycle/u);
+  const replace=(path,from,to)=>{
+    const text=strFromU8(parts[path]);
+    assert.ok(text.includes(from));
+    return new Map(source).set(path,strToU8(text.replace(from,to)));
+  };
+  const close='</Relationships>';
+  const link=target=>'<Relationship Id="extra" Type="urn:example:ref" Target="'+target+'"/>'+close;
+  const rel='data/_rels/left.xml.rels';
+  for(const changed of [
+    replace('data/left.xml','>left<','>changed<'),
+    replace('_rels/.rels','Id="a"','Id="rebound"'),
+    replace(rel,'Id="b"','Id="new"'),
+    replace('[Content_Types].xml','</Types>','<Override PartName="/data/left.xml" ContentType="application/vnd.example.dat+xml"/></Types>'),
+  ])assert.throws(()=>validateXlsxPackageForSave(changed,source),/cycle/u);
+  assert.throws(()=>validateXlsxPackageForSave(source,new Map(source).set(rel,strToU8(strFromU8(parts[rel]).replace('right.xml','left.xml')))),/cycle/u);
+  for(const linked of [
+    replace('xl/_rels/workbook.xml.rels',close,link('../data/left.xml')),
+    replace(rel,close,link('../xl/workbook.xml')),
+  ])assert.throws(()=>validateXlsxPackageForSave(linked,linked),/cycle/u);
+  const dangling=replace(rel,close,link('missing.xml'));
+  assert.throws(()=>validateXlsxPackageForSave(dangling,dangling),/dangling/u);
+});

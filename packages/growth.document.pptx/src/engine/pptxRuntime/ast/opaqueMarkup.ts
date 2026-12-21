@@ -1,3 +1,6 @@
+import { modelPerspectiveLens, pairedModelBranch } from './slideAlternatives.js';
+import type { DrawingNode } from './drawingExtensions.js';
+import { unregisteredDrawingPayloads } from './drawingExtensionPayload.js';
 import { PPTX_HANDOUT_EXTENSION } from './printProperties.js';
 import { ownedPptxCustomValue } from './customPropertyValue.js';
 import { guideSettingsExtension, guideSettingsNamespace } from './guideMetadata.js';
@@ -12,7 +15,7 @@ type Name = { qualifiedName: string; localName: string; namespaceUri: string };
 type Attribute = { name: Name; value?: string };
 type Node = { kind: string; name: Name; attributes: Attribute[]; children: Node[] };
 type Range = { start: number; end: number };
-type AttributeRange = { start: number; valueEnd: number };
+type AttributeRange = { start: number; valueStart: number; valueEnd: number };
 export type PptxMarkupSite = Readonly<{ nativeWriter?: true; previewShapeId?: string }>;
 export type PptxOpaqueMarkup = PptxMarkupSite & Readonly<{
   kind: 'unsupported-element' | 'unsupported-attribute' | 'inactive-compatibility-branch';
@@ -20,6 +23,7 @@ export type PptxOpaqueMarkup = PptxMarkupSite & Readonly<{
   parent: string; position: number; scope: Readonly<Record<string, string>>;
   shapeIds: readonly string[]; relationshipIds: readonly string[];
   drawingCreationId?: string;
+  camera?: Readonly<{ start: number; end: number; fov: string; remainder: string }>;
   lexical: string; fingerprint: string; boundary: 'preserve' | 'identity' | 'alternate' | 'wrapper';
 }>;
 const drawing = new Set(['sp', 'grpSp', 'pic', 'graphicFrame', 'cxnSp', 'contentPart']);
@@ -29,10 +33,10 @@ const reserved = new Set<string>([ns.xmlns, ns.xml, ns.markupCompatibility]);
 const understood: ReadonlySet<string> = SUPPORTED_PPTX_NAMESPACES;
 const unknown = (name: Name) => name.namespaceUri && !reserved.has(name.namespaceUri)
   && !understood.has(name.namespaceUri);
-// Use exactly the predicate used by preserve(attribute) below. When any
-// attribute needs a lexical range the parser records the entire opening tag.
-export function needsPptxAttributeLocations(node: Pick<Node, 'attributes'>): boolean {
-  return node.attributes.some(attribute => unknown(attribute.name));
+// Preserve the value span of a model lens separately. A retained branch
+// can accept a camera edit without reserializing any unknown siblings.
+export function needsPptxAttributeLocations(node: Pick<Node, 'name' | 'attributes'>): boolean {
+  return node.name.localName === 'perspective' || node.attributes.some(attribute => unknown(attribute.name));
 }
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
@@ -51,8 +55,9 @@ export function capturePptxOpaqueMarkup(document: { children: Node[] }, raw: str
   const scopes: Readonly<Record<string, string>> = Object.freeze({});
   const root = document.children.find(node => node.kind === 'element');
   const transitionPath = root && wrappedPptxTransition(root)?.ancestors;
+  const unregistered = new WeakSet<object>();
   let total = 0;
-  function walk(nodes: Node[], parent: string, inherited: Readonly<Record<string, string>>, owners: string[], owner?: Node) {
+  function walk(nodes: Node[], parent: string, inherited: Readonly<Record<string, string>>, owners: string[], owner?: Node, drawing?: Node) {
     const ordinals = new Map<string, number>();
     let index = -1;
     for (const node of nodes) {
@@ -60,6 +65,9 @@ export function capturePptxOpaqueMarkup(document: { children: Node[] }, raw: str
       index++;
       const name = node.name.qualifiedName;
       const drawingId = nativeId(node);
+      const shape = drawingId ? node : drawing;
+      if (shape && owner && node.name.localName === 'extLst')
+        for (const payload of unregisteredDrawingPayloads(shape, owner, node)) unregistered.add(payload);
       const shapes = drawingId ? [...owners, drawingId] : owners;
       // Deleting a section or property removes its p:ext or a:ext. Siblings must still
       // match their own extension URI, even if their physical index changes.
@@ -104,12 +112,27 @@ export function capturePptxOpaqueMarkup(document: { children: Node[] }, raw: str
             && attr.value?.toUpperCase() === '{FF2B5EF4-FFF2-40B4-BE49-F238E27FC236}')
           ? node.attributes.find(attr => attr.name.qualifiedName === 'id')?.value : undefined;
         const lexical = raw.slice(range.start, range.end);
+        const binding = site?.(attribute ?? node);
+        let camera: PptxOpaqueMarkup['camera'];
+        if (alternate && owner && (!site || binding?.previewShapeId)) {
+          const pair = pairedModelBranch(owner as DrawingNode);
+          if (pair?.choice === node) {
+            const lens = modelPerspectiveLens(pair.model);
+            const field = lens?.attributes.find(item => item.name.qualifiedName === 'fov');
+            const span = field && attributes.get(field);
+            if (field && span && /^\d+$/u.test(field.value)) {
+              const remainder = digest(JSON.stringify(node, (_, item) => item === field ? null : item));
+              camera = Object.freeze({ start: span.valueStart - range.start, end: span.valueEnd - range.start,
+                fov: field.value, remainder });
+            }
+          }
+        }
         emit(Object.freeze({
           kind: attribute ? 'unsupported-attribute' : alternate ? 'inactive-compatibility-branch' : 'unsupported-element',
           partPath, name: key.qualifiedName, namespaceUri: key.namespaceUri, characterStart: range.start,
           characterEnd: range.end, parent: attribute ? path : parent, position, scope,
           shapeIds: Object.freeze([...ids]), relationshipIds: Object.freeze([...links]),
-          ...(creationId ? { drawingCreationId: creationId } : {}), ...site?.(attribute ?? node),
+          ...(creationId ? { drawingCreationId: creationId } : {}), ...binding, ...(camera ? { camera } : {}),
           lexical, fingerprint: digest(attribute ? attribute.value ?? '' : serializeOoxmlXml({ children: [node] })),
           boundary: alternate ? 'alternate' : identity ? 'identity' : !attribute && (ids.size > shapes.length || transitionPath?.includes(node)) ? 'wrapper' : 'preserve',
         }));
@@ -125,10 +148,10 @@ export function capturePptxOpaqueMarkup(document: { children: Node[] }, raw: str
       const ownedHandoutOrder = node.name.namespaceUri === PPTX_HANDOUT_EXTENSION && node.name.localName === 'order'
         && owner?.name.localName === 'ext' && presentation.has(owner.name.namespaceUri)
         && owner.attributes.some(a => a.name.qualifiedName === 'uri' && a.value === PPTX_HANDOUT_EXTENSION);
-      if (alternate || unknown(node.name) && !ownedGuideSettings && !ownedIdentity && !ownedProperty && !ownedHandoutOrder) preserve();
+      if (alternate || unregistered.has(node) || unknown(node.name) && !ownedGuideSettings && !ownedIdentity && !ownedProperty && !ownedHandoutOrder) preserve();
       if (alternate) continue;
       node.attributes.forEach((attribute, i) => { if (unknown(attribute.name)) preserve(attribute, i); });
-      walk(node.children, path, scope, shapes, node);
+      walk(node.children, path, scope, shapes, node, shape);
     }
   }
   walk(document.children, '', scopes, []);
@@ -148,7 +171,7 @@ export function inactivePptxBranches(inactive: WeakSet<Node>) {
 // Look at this text body, including unsaved clones whose IDs have no
 // corresponding entry in the original package.
 export function hasPptxTextOwners(node: Node): boolean {
-  return Boolean(unknown(node.name)) || node.name.namespaceUri === ns.markupCompatibility
+  return node.name.localName === 'extLst' || Boolean(unknown(node.name)) || node.name.namespaceUri === ns.markupCompatibility
     || needsPptxAttributeLocations(node)
     || node.children.some(child => child.kind === 'element' && hasPptxTextOwners(child));
 }
@@ -159,7 +182,7 @@ export function assertPptxTextOwners(before: Node, after: Node, inactive: WeakSe
   function protectedContent(body: Node) {
     const items: unknown[] = [];
     function visit(node: Node, path: string) {
-      if (inactive.has(node) || unknown(node.name)) {
+      if (inactive.has(node) || node.name.localName === 'extLst' || unknown(node.name)) {
         items.push([path, node]);
         return;
       }

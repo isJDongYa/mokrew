@@ -52,7 +52,7 @@ export function compileXlsxArchive(ast: WorkbookSnapshot, sourceEntries: Readonl
     }
   }
   const output = (preserveCompatibility ?? retainWorkbookCompatibilityLexicals(indexed))(entries);
-  validateXlsxPackageForSave(output);
+  validateXlsxPackageForSave(output, indexed);
   if (signed && !isDeepStrictEqual(inspectOoxmlDigitalSignatures(indexed), inspectOoxmlDigitalSignatures(output))) {
     throw new Error('XLSX digital signature coverage or integrity would change on save');
   }

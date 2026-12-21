@@ -3,15 +3,13 @@ import { formatListCounter } from '@mokrew/docx-shared/list-numbering';
 import { officeChild, wordOpenType } from './wordOfficeFeatures.js';
 import { internalDocxTarget } from '../opc/internalTarget.js';
 import { chartExChoiceSupport } from './wordChartEx.js';
-import { modelNamespaces } from '../wordModel3d.js';
-import { chartExNamespace } from '../wordChartDrawing.js';
-import { cacheNamespace } from '../fieldCache.js';
+import { wordPartNamespaces } from '../ast/wordMarkup.js';
 import { readWordVmlAnchor, readWordVmlBorders, wordVmlWrap } from './wordVmlAnchor.js';
 import { wordBoolean, wordDecimal, wordHex, wordMeasure, wordTextScale } from './wordSchemaValues.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/word.part04.mjs
 import { isWordArtBorder } from '@mokrew/docx-shared/word-art-borders';
 import { resolveWordThemeColor } from '@mokrew/docx-shared/theme-tone';
-import { OOXML_NAMESPACE, SUPPORTED_DOCX_NAMESPACES, childOoxmlElements, classifyOoxmlName, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml, processMarkupCompatibility, } from '@mokrew/document/opc/ooxml/index';
+import { OOXML_NAMESPACE, childOoxmlElements, classifyOoxmlName, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml, processMarkupCompatibility, } from '@mokrew/document/opc/ooxml/index';
 import { parseWordAltChunkSource } from './wordAltChunk.js';
 import { parseWordDocumentSettings, parseWordFontTable, parseWordWebSettings, wordInfrastructureAst, } from './wordInfrastructure.js';
 import { parseWordExtensions } from './wordExtension.js';
@@ -464,7 +462,7 @@ function parsePart(pkg, partPath, families, compatibility = {}) {
     }
     try {
         const visit = pkg.namespaceAudit?.visitPart(partPath);
-        return processMarkupCompatibility(document, new Set([...SUPPORTED_DOCX_NAMESPACES,cacheNamespace,chartExNamespace,...modelNamespaces,...partNamespaces]), { ...callbacks, validateOrder: true,
+        return processMarkupCompatibility(document, wordPartNamespaces(partNamespaces), { ...callbacks, validateOrder: true,
             supportsChoice: chartExChoiceSupport(pkg, partPath),
             onAlternate(decision, node) {
                 if (node.children.some(child => (child.kind === 'text' || child.kind === 'cdata') && child.value.trim()))

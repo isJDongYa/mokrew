@@ -1,7 +1,7 @@
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 
-const decorativeExtensionUri = '{C183D7F6-B498-43B3-948B-1728B52AA6E4}';
+export const decorativeExtensionUri = '{C183D7F6-B498-43B3-948B-1728B52AA6E4}';
 type Name = ReturnType<typeof ooxmlName>;
 type Element = { name: Name; children: { kind: string }[]; kind: string };
 

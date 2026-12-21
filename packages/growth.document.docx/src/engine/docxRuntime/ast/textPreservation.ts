@@ -2,6 +2,7 @@ import { retainedOoxmlReferences } from '@mokrew/document/opc/ooxml/relationship
 import { createHash } from 'node:crypto';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { decodeOoxmlXmlSource, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
+import { labelProjection } from './labelPreservation.js';
 import { preservedDocxText } from './nativeReferences.js';
 import type { DocxXmlPart } from './xmlPart.js';
 
@@ -22,6 +23,9 @@ function fingerprint(part:DocxXmlPart, model:Package) {
   const items = preservedDocxText(part);
   if (!items.length) return;
   const references = new Set<string>();
+  const alternatives = new Set(items.map(item=>item.node).filter(node=>
+    node.name?.namespaceUri===ns.markupCompatibility && node.name.localName==='AlternateContent'));
+  const projection = alternatives.size ? labelProjection(part,alternatives) : undefined;
   // Keep the order and multiplicity of the markup, even when two occurrences
   // point to the same local relationship. Source offsets can change on edit.
   const xml = JSON.stringify(items,(key,value)=>{
@@ -29,7 +33,7 @@ function fingerprint(part:DocxXmlPart, model:Package) {
     const uri = value?.name?.namespaceUri;
     if ((uri===ns.relationshipAttributes || uri===ns.strictRelationshipAttributes)
       && typeof value.value==='string') references.add(value.value);
-    return value;
+    return projection?.get(value) ?? value;
   });
   const {bindings,targets}=retainedOoxmlReferences(model.relationshipSets,part.path,references,
     name=>model.parts.find(item=>item.path===name)?.contentType);

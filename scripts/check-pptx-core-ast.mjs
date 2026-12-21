@@ -4363,6 +4363,8 @@ test('K010/065/207 | preserve one private owner and its exact relationship acros
   const agentText = doc => read(doc, { scope: 'shape', ...target, detail: true }).pptx.shape.text;
   for (const [namespace, native, token] of [
     ['urn:review:unsupported', run.replace('</a:rPr>', ext + '</a:rPr>'), fragment],
+    [ns.drawingml, run.replace('</a:rPr>', ext + '</a:rPr>'), fragment],
+    [ns.drawing2010, run.replace('</a:rPr>', ext + '</a:rPr>'), fragment],
     [ns.drawing2010 + '/unknown', run.replace('<a:rPr ', '<a:rPr ' + attribute + ' '), attribute],
     [ns.drawing2010 + '/unknown', alternate, alternate.slice(alternate.indexOf('<mc:Choice'), alternate.indexOf('<mc:Fallback>'))],
   ]) {
@@ -4425,6 +4427,7 @@ test('K010/065/207 | only a recognized, unambiguous native owner may retire a dr
   for (const [input, cmd] of [
     [zipSync(wrongSite), table],
     [bytes('36'), remove('257', '2')],
+    [readFileSync(join(fixtures, 'regressions/relationship-witnesses/pptx-relationships-transitional-metadata.pptx')), remove('256','91')],
     [bytes('79'), remove('258', '5')],
     [readFileSync(join(fixtures, 'regressions/drawing-order/pptx-02-multi-shape-compatibility-order.pptx')), remove('256', '5')],
   ]) {
@@ -4440,7 +4443,7 @@ test('K010/065/207 | only a recognized, unambiguous native owner may retire a dr
       assert.deepEqual(Buffer.from(d.serialize()), Buffer.from(input));
     } finally { d.close(); }
   }
-  for (const [id, cmd] of [['28', table], ['49', remove('257','5')], ['68', remove('256','70')]]) {
+  for (const [id, cmd] of [['28', table], ['49', remove('257','5')], ['68', remove('256','70')], ['55', remove('256','90')], ['81', remove('256','87')]]) {
     const d = doc(id);
     try {
       const prior = d.ast();
@@ -4459,6 +4462,93 @@ test('K010/065/207 | only a recognized, unambiguous native owner may retire a dr
       } finally { cold.close(); }
     } finally { d.close(); }
   }
+});
+
+test('K010/065/207 | unregistered payload in a known namespace protects its drawing, including paired model previews', async () => {
+  const { restorePptxOpaqueMarkup } = await runtime('compiler/opaqueMarkup.js');
+  const parts = unzipSync(bytes('81')), part = 'ppt/slides/slide1.xml', rel = 'ppt/slides/_rels/slide1.xml.rels';
+  const xml = Buffer.from(parts[part]).toString(), original = new Map(Object.entries(parts));
+  const remove = { kind: 'presentation.deleteShape', slideId: '256', shapeId: '87' };
+  const camera = { kind: 'presentation.setObject3d', slideId: '256', shapeId: '87', aspect: 'modelCamera', settings: { fieldOfView: 41 } };
+  const move = { kind: 'presentation.setShapeTransform', slideId: '256', shapeId: '87', transformProperty: 'x', value: 1500000 };
+  const adjacent = { kind: 'presentation.setSlideBackground', slideId: '256', background: { color: '#334455' } };
+  const wrongHost = '<a14:useLocalDpi xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" val="0"/>';
+  const clip = '<ma:embedAnim xmlns:ma="http://schemas.microsoft.com/office/drawing/2018/animation/model3d" animId="0"><ma:animPr length="12s"/>';
+  for (const [tag, uri, content] of [
+    ['direct', '', '<am3d:futureAction val="23"/>'],
+    ['direct', '', '<a:futureAction val="23"/>'],
+    ['am3d', 'urn:animation', clip + '<a:futureAction/></ma:embedAnim>'],
+    ['am3d', 'urn:animation', clip + '<am3d:futureAction/></ma:embedAnim>'],
+    ['am3d', 'urn:future', '<am3d:futureAction val="23"/>'],
+    ['am3d', 'urn:future', '<a:futureAction val="23"/>'],
+    ['am3d', 'urn:future', '<am3d:camera/>'],
+    ['am3d', '{28A0092B-C50C-407E-A947-70E740481C1C}', wrongHost],
+    ['a', 'urn:future', '<a:futureAction r:id="rIdEmbeddedPrism"/>'],
+  ]) {
+    const token = tag === 'direct' ? content : '<' + tag + ':extLst><a:ext uri="' + uri + '">' + content + '</a:ext></' + tag + ':extLst>';
+    const authored = xml.replace('fov="2550000"', "fov  =  '25&#53;0000'");
+    const modified = tag !== 'a' ? authored.replace('</am3d:model3d>', token + '</am3d:model3d>')
+      : xml.replace('descr="Survey prism preview"/>', 'descr="Survey prism preview">' + token + '</p:cNvPr>');
+    assert.notEqual(modified, xml);
+    const input = zipSync({ ...parts, [part]: Buffer.from(modified) });
+    const d = open('protected.pptx', input);
+    try {
+      const snapshot = d.ast();
+      astOnly(() => {
+        assert.throws(() => d.preflight(remove), /保留扩展/u);
+        assert.throws(() => d.apply({ kind: 'document.batch', commands: [adjacent, remove] }), /保留扩展/u);
+        assert.equal(d.ast(), snapshot);
+        assert.equal(d.undo(), false);
+      });
+      assert.deepEqual(Buffer.from(d.serialize()), Buffer.from(input));
+      assert.throws(() => restorePptxOpaqueMarkup(new Map(original), new Map(original).set(part, Buffer.from(modified)),
+        snapshot.source.opaqueMarkup), /保留扩展/u);
+      if (tag !== 'a') {
+        assert.throws(() => d.preflight(move), /保留扩展/u);
+        assert.throws(() => d.apply(move), /保留扩展/u);
+        assert.equal(d.ast(), snapshot);
+      }
+      assert.ok(d.preflight(camera).changed);
+      assert.ok(d.apply({ kind: 'document.batch', commands: [adjacent, camera] }).changed);
+      assert.ok(d.undo());
+      assert.ok(d.redo());
+      for (const archiveMode of ['full', 'incremental']) {
+        const saved = d.serialize({ archiveMode }), output = unzipSync(saved);
+        const savedXml = Buffer.from(output[part]).toString();
+        assert.equal(savedXml.split(token).length, 2);
+        if (tag !== 'a') {
+          const firstChoice = text => text.match(/<mc:Choice [\s\S]*?<\/mc:Choice>/u)[0];
+          const expected = firstChoice(modified).replace('25&#53;0000', '2460000');
+          assert.equal(firstChoice(savedXml), expected);
+          for (const damage of [savedXml.replace('2460000', '2460001'), savedXml.replace(token, '')]) {
+            assert.notEqual(damage, savedXml);
+            assert.throws(() => restorePptxOpaqueMarkup(new Map(original).set(part, Buffer.from(damage)),
+              new Map(original).set(part, Buffer.from(modified)), snapshot.source.opaqueMarkup, d.ast().presentation.slides),
+              /保留扩展/u);
+          }
+        }
+        assert.deepEqual(output[rel], parts[rel]);
+        const cold = open('cold.pptx', saved);
+        try {
+          const slide = cold.ast().presentation.slides[0];
+          assert.equal(slide.background.fill.color, '#334455');
+          assert.ok(slide.models3d.length);
+          assert.equal(slide.models3d[0].display.camera.perspective.fov, '2460000');
+          assert.deepEqual(slide.models3d.slice(1), snapshot.presentation.slides[0].models3d.slice(1));
+          assert.throws(() => cold.preflight(remove), /保留扩展/u);
+        } finally { cold.close(); }
+      }
+    } finally { d.close(); }
+  }
+  const duplicate = xml.replace('</am3d:camera>', '<am3d:perspective fov="1800000"/></am3d:camera>');
+  const ambiguous = open('ambiguous.pptx', zipSync({ ...parts, [part]: Buffer.from(duplicate) }));
+  try {
+    const snapshot = ambiguous.ast();
+    assert.throws(() => ambiguous.preflight(camera), /保留扩展/u);
+    assert.throws(() => ambiguous.apply(camera), /保留扩展/u);
+    assert.equal(ambiguous.ast(), snapshot);
+    assert.equal(ambiguous.undo(), false);
+  } finally { ambiguous.close(); }
 });
 
 test('K067/139/203 | retain missing image and unrelated text, block unsafe output, repair at the original shape, undo and reload', async () => {

@@ -1,0 +1,11 @@
+import { SUPPORTED_DOCX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
+import { cacheNamespace } from '../fieldCache.js';
+import { chartExNamespace } from '../wordChartDrawing.js';
+
+const animation = 'http://schemas.microsoft.com/office/drawing/2018/animation';
+export const modelNamespaces = ['http://schemas.microsoft.com/office/drawing/2017/model3d',
+  animation, animation+'/model3d'] as const;
+
+export function wordPartNamespaces(extra:readonly string[] = []) {
+  return new Set([...SUPPORTED_DOCX_NAMESPACES,cacheNamespace,chartExNamespace,...modelNamespaces,...extra]);
+}

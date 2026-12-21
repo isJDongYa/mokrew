@@ -41,6 +41,13 @@ const nodes = (item?: DrawingNode, ns?: string, name?: string): DrawingNode[] =>
 const attr = (node: DrawingNode, name: string): string | undefined => getOoxmlAttribute(node,'',name);
 const plain = (node?: DrawingNode) => node;
 
+export function drawingExtensionRule(host: string, uri: string, name: { localName: string; namespaceUri: string }) {
+  if (!Object.hasOwn(rules, name.localName)) return;
+  const rule = rules[name.localName]!;
+  if (rule.ns === name.namespaceUri && rule.hosts.includes(host as Host)
+    && (!rule.uri || rule.uri === uri.replace(/^\{|\}$/gu, '').toUpperCase())) return rule;
+}
+
 export function extensionSites(shape: DrawingNode, source: typeof plain = plain) {
   const p = shape.name.namespaceUri, a = p === OOXML_NAMESPACE.strictPresentationml ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
   const nv = nodes(shape,p).find(n => /^nv(Sp|CxnSp|GrpSp|Pic|GraphicFrame)Pr$/u.test(n.name.localName));
@@ -64,10 +71,8 @@ export function extensionSites(shape: DrawingNode, source: typeof plain = plain)
       if (!uri) return [];
       return nodes(ext).flatMap(marker => {
         const kind = marker.name.localName;
-        if (!Object.hasOwn(rules, kind)) return [];
-        const rule = rules[kind]!;
-        if (rule.ns !== marker.name.namespaceUri || !rule.hosts.includes(host)
-          || rule.uri && rule.uri !== uri.replace(/^\{|\}$/gu,'').toUpperCase()) return [];
+        const rule = drawingExtensionRule(host, uri, marker.name);
+        if (!rule) return [];
         return [{ node, owner, host, a, list, ext, uri, marker, kind, rule }];
       });
     }));

@@ -1,4 +1,4 @@
-import { wordShapeTextNode } from '../../parser/wordTextBox.js';
+import { wordShapeTextNode } from '../../ast/shapeLabel.js';
 import { drawingIdentity } from './wordNativeVersions.js';
 import { childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';

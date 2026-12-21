@@ -34,6 +34,12 @@ export function pairedModelBranch(wrapper: Node) {
   if (model && attr(data,'uri') === model.name.namespaceUri) return { wrapper, choice, picture, frame, model };
 }
 
+export function modelPerspectiveLens(model: Node) {
+  const uri = model.name.namespaceUri;
+  const camera = one(model, uri, 'camera');
+  return camera && !children(camera, uri, 'orthographic').length ? one(camera, uri, 'perspective') : undefined;
+}
+
 // Require a single recognized choice and a single native preview. MCE has
 // already resolved Requires against all in-scope declarations, including aliases.
 export type ChoiceInfo={selected:number|'fallback'|null;choices:{requires:{namespace?:string}[]}[]};

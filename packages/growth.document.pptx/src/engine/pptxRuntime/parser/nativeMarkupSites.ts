@@ -1,3 +1,5 @@
+import { unregisteredDrawingPayloads } from '../ast/drawingExtensionPayload.js';
+import { modelSites } from './model3d.js';
 import { OOXML_NAMESPACE as ns, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { pptxOfficeMathRoot } from './mathMarkup.js';
@@ -25,10 +27,19 @@ export function nativeMarkupSites(document: { children: Node[] }, choices: WeakM
   function own(node?: object) {
     if (node) result.set(node, writable);
   }
-  function native(node: Node, extra?: (node: Node) => boolean): boolean {
-    return (supported.has(node.name.namespaceUri) || !!extra?.(node))
-      && node.attributes.every(attr => !attr.name.namespaceUri || supported.has(attr.name.namespaceUri))
-      && elements(node).every(child => native(child, extra));
+  function native(node: Node, extra?: (node: Node) => boolean, extensions?: ReadonlySet<object>): boolean {
+    function check(current: Node, shape: Node, parent?: Node): boolean {
+      if (!supported.has(current.name.namespaceUri) && !extra?.(current)) return false;
+      if (presentation.has(current.name.namespaceUri) && ['sp', 'pic', 'graphicFrame', 'grpSp', 'cxnSp'].includes(current.name.localName))
+        shape = current;
+      if (parent && current.name.localName === 'extLst') {
+        for (const child of unregisteredDrawingPayloads(shape, parent, current))
+          if (!extensions?.has(child)) return false;
+      }
+      return current.attributes.every(attr => !attr.name.namespaceUri || supported.has(attr.name.namespaceUri))
+        && elements(current).every(child => check(child, shape, current));
+    }
+    return check(node, node);
   }
   const p = root.name.namespaceUri;
   const a = p === ns.presentationml ? ns.drawingml : ns.strictDrawingml;
@@ -100,9 +111,10 @@ export function nativeMarkupSites(document: { children: Node[] }, choices: WeakM
         if (previewShapeId) result.set(choice, { previewShapeId });
         if (pair && required.length === 1 && required[0] === pair.model.name.namespaceUri) {
           const marker = drawingMarker(directShapeIdentity(pair.frame), a);
-          if (native(choice, child => child === marker || child.name.namespaceUri === pair.model.name.namespaceUri
-            || child.name.namespaceUri === 'http://schemas.microsoft.com/office/drawing/2018/animation/model3d'
-              && ['embedAnim','animPr','posterFrame'].includes(child.name.localName))) own(choice);
+          const { seen, complete, animation: { poster, clip } } = modelSites(pair.model, a);
+          const extensions = new Set<object>();
+          for (const payload of [marker, poster, clip]) if (payload) extensions.add(payload);
+          if (complete && native(choice, child => child === marker || seen.has(child), extensions)) own(choice);
         }
         if (matchedAlternative(info, node)) {
           // The drawing writer removes a complete, verified preview pair.

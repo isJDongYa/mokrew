@@ -10,7 +10,7 @@ const modelGlbMime = 'model/gltf-binary';
 const modelContentTypes = new Set([modelGlbMime, 'model/gltf.binary']);
 const mc = OOXML_NAMESPACE.markupCompatibility;
 
-type Element = { kind: 'element'; name: { namespaceUri: string; localName: string } };
+type Element = { name: { namespaceUri: string; localName: string } };
 type Relationship = { id: string; type: string; target: string; targetMode: string; resolvedTarget?: string };
 type ModelSource = { entries: ReadonlyMap<string, Uint8Array>; relationshipMap: ReadonlyMap<string, Relationship>;
   contentTypes: unknown; relationshipNamespace: string; addResource: (part: string, mime?: string) => string | undefined };
@@ -69,14 +69,18 @@ const embeddedAnimation = 'http://schemas.microsoft.com/office/drawing/2018/anim
 const animation = 'http://schemas.microsoft.com/office/drawing/2018/animation';
 const timeOffset = /^\d+(?:\.\d+)?(?:h|min|s|ms|µs|ns)?$/iu;
 
-function readAnimations(model: Element, bytes: Uint8Array | undefined) {
+function modelAnimationSites(model: Element) {
   const list = children(model,pptxModel3dNamespace,'extLst')[0];
-  if (!list) return {};
   const extensions = children(list).filter(item => item.name.localName === 'ext' &&
     (item.name.namespaceUri === OOXML_NAMESPACE.drawingml || item.name.namespaceUri === OOXML_NAMESPACE.strictDrawingml));
   const entries = extensions.flatMap(item => children(item,embeddedAnimation));
   const poster = entries.find(item => item.name.localName === 'posterFrame');
   const clip = entries.find(item => item.name.localName === 'embedAnim');
+  const properties = children(clip,embeddedAnimation,'animPr')[0] ?? children(clip,animation,'animPr')[0];
+  return { list, poster, clip, properties };
+}
+
+function readAnimations({ poster, clip, properties }: ReturnType<typeof modelAnimationSites>, bytes: Uint8Array | undefined) {
   if (!poster && !clip) return {};
   // Only inspect the GLB JSON directory. Never open glTF resource URIs.
   let clips: unknown[] | undefined;
@@ -100,7 +104,6 @@ function readAnimations(model: Element, bytes: Uint8Array | undefined) {
   };
   const posterRef = reference(poster), clipRef = reference(clip);
   const frame = read(poster,'frame');
-  const properties = children(clip,embeddedAnimation,'animPr')[0] ?? children(clip,animation,'animPr')[0];
   const props: Record<string,string> = {};
   for (const key of ['name','count','auto','length','offset','st','end']) {
     const value = read(properties,key);
@@ -116,12 +119,13 @@ function readAnimations(model: Element, bytes: Uint8Array | undefined) {
 export function describePptxModel3d(model: Element, source: ModelSource): PptxModel3d {
   const native = sources(model, source, 'model');
   const primary = defaultSource(native);
-  const raster = children(model, pptxModel3dNamespace, 'raster')[0];
-  const rasterSources = sources(children(raster, pptxModel3dNamespace, 'blip')[0], source, 'image');
+  const a = source.relationshipNamespace === OOXML_NAMESPACE.strictRelationshipAttributes
+    ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
+  const { raster, blip, attribution, animation } = modelSites(model, a);
+  const rasterSources = sources(blip, source, 'image');
   const image = defaultSource(rasterSources);
-  const attribution = children(model, pptxModel3dNamespace, 'attrSrcUrl')[0];
   return Object.freeze({
-    ...readAnimations(model, native.embedded?.resourceId ? source.entries.get(native.embedded.resourceId) : undefined),
+    ...readAnimations(animation, native.embedded?.resourceId ? source.entries.get(native.embedded.resourceId) : undefined),
     relationshipId: primary?.relationshipId,
     relationshipType: primary?.relationshipType,
     targetMode: primary?.targetMode,
@@ -137,20 +141,23 @@ export function describePptxModel3d(model: Element, source: ModelSource): PptxMo
   });
 }
 
-export function readPptxSlideModels(slide: Element, presentationNamespace: string, source: ModelSource) {
-  const group = (node: Element) =>
-    node.name.namespaceUri === presentationNamespace && ['spTree', 'grpSp', 'cSld', 'sld'].includes(node.name.localName);
-  const frame = (node: Element) => node.name.namespaceUri === presentationNamespace && node.name.localName === 'graphicFrame';
-  const a = presentationNamespace === OOXML_NAMESPACE.strictPresentationml ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
-  const output: PptxModel3d[] = [];
-  function modelFor(node: Element) {
-    if (!frame(node)) return undefined;
-    const graphic = children(node, a, 'graphic')[0];
-    const graphicData = children(graphic, a, 'graphicData')[0];
-    return read(graphicData, 'uri') === pptxModel3dNamespace ? children(graphicData, pptxModel3dNamespace, 'model3d')[0] : undefined;
-  }
-  function leaves(node: Element, predicate: (node: Element) => boolean): Element[] {
-    return children(node).flatMap(child => group(child) ? leaves(child, predicate) : predicate(child) ? [child] : []);
+// The model and its preview share one owner. Only grant that owner the
+// exact XML nodes visited while reading the model, never its entire namespace.
+const modelReaders = new WeakMap<Element, ReturnType<typeof inspectModel>>();
+export function modelSites(node: Element, a: string) {
+  const cached = modelReaders.get(node);
+  if (cached?.drawing === a) return cached;
+  const syntax = inspectModel(node, a);
+  modelReaders.set(node, syntax);
+  return syntax;
+}
+
+function inspectModel(node: Element, a: string) {
+  const seen = new Set<Element>([node]);
+  function child(p: Element | undefined, name: string) {
+    const item = children(p, pptxModel3dNamespace, name)[0];
+    if (item) seen.add(item);
+    return item;
   }
   function display(node: Element) {
     const properties = (parent: Element | undefined, names: string[]) => {
@@ -160,7 +167,6 @@ export function readPptxSlideModels(slide: Element, presentationNamespace: strin
         return value === undefined ? [] : [[key, value.slice(0, 128)]];
       })));
     };
-    const child = (p: Element | undefined, name: string) => children(p, pptxModel3dNamespace, name)[0];
     const camera = child(node, 'camera'), transform = child(node, 'trans');
     const xyz = ['x', 'y', 'z'], vector = ['dx', 'dy', 'dz'];
     const ratio = (part: Element | undefined) => properties(part, ['n', 'd']);
@@ -185,8 +191,10 @@ export function readPptxSlideModels(slide: Element, presentationNamespace: strin
       viewport: viewport && Object.freeze({ kind: viewport.name.localName, ...properties(viewport, ['viewportSz']) }),
       ...(lights.length > 32 ? { lightCount: lights.length } : {}),
       lighting: Object.freeze(lights.slice(0, 32).map(light => {
+        seen.add(light);
         const color = children(child(light, 'clr'), a).find(input =>
           ['srgbClr', 'scrgbClr', 'hslClr', 'schemeClr', 'prstClr', 'sysClr'].includes(input.name.localName));
+        if (color) seen.add(color);
         return Object.freeze({
           kind: light.name.localName, ...properties(light, ['enabled', 'rad', 'spotAng', 'angularRad']),
           color: color && Object.freeze({ kind: color.name.localName,
@@ -197,12 +205,41 @@ export function readPptxSlideModels(slide: Element, presentationNamespace: strin
       })),
     });
   }
+  const view = display(node);
+  const shape = child(node, 'spPr'), raster = child(node, 'raster'), blip = child(raster, 'blip');
+  const attribution = child(node, 'attrSrcUrl'), animation = modelAnimationSites(node);
+  for (const element of Object.values(animation)) if (element) seen.add(element);
+  // Properties and raster effects use ordinary DrawingML. Extension slots
+  // are checked separately, including every sibling of a registered item.
+  const complete = [...seen].every(parent => parent.name.namespaceUri === a || children(parent).every(item => {
+    if (parent === animation.list) return item.name.namespaceUri === a && item.name.localName === 'ext';
+    if (parent === shape || parent === blip) return item.name.namespaceUri === a;
+    return seen.has(item);
+  }));
+  return { drawing: a, seen, complete, display: view, raster, blip, attribution, animation };
+}
+
+export function readPptxSlideModels(slide: Element, presentationNamespace: string, source: ModelSource) {
+  const group = (node: Element) =>
+    node.name.namespaceUri === presentationNamespace && ['spTree', 'grpSp', 'cSld', 'sld'].includes(node.name.localName);
+  const frame = (node: Element) => node.name.namespaceUri === presentationNamespace && node.name.localName === 'graphicFrame';
+  const a = presentationNamespace === OOXML_NAMESPACE.strictPresentationml ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
+  const output: PptxModel3d[] = [];
+  function modelFor(node: Element) {
+    if (!frame(node)) return undefined;
+    const graphic = children(node, a, 'graphic')[0];
+    const graphicData = children(graphic, a, 'graphicData')[0];
+    return read(graphicData, 'uri') === pptxModel3dNamespace ? children(graphicData, pptxModel3dNamespace, 'model3d')[0] : undefined;
+  }
+  function leaves(node: Element, predicate: (node: Element) => boolean): Element[] {
+    return children(node).flatMap(child => group(child) ? leaves(child, predicate) : predicate(child) ? [child] : []);
+  }
   function record(node: Element, fallbackId?: string, pairedDrawing = false) {
     const model = modelFor(node);
     if (!model) return;
     const primaryDrawingId = shapeId(node, presentationNamespace);
     output.push(Object.freeze({ drawingId: fallbackId ?? primaryDrawingId, primaryDrawingId, pairedDrawing,
-      display: display(model), ...describePptxModel3d(model, source) }));
+      display: modelSites(model, a).display, ...describePptxModel3d(model, source) }));
   }
   function visit(node: Element) {
     if (group(node)) {

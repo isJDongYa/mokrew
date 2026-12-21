@@ -328,3 +328,101 @@ test('a non-equivalent, locked or ambiguous fallback stays byte-for-byte intact'
   }
   source.close();
 });
+
+const {compileDocxArchive}=await installed('growth.document.docx/dist/engine/docxRuntime/compiler/package.js');
+const {parseDocxDocumentAst}=await installed('growth.document.docx/dist/engine/docxRuntime/parser/document.js');
+const {assertTextMarkup}=await installed('growth.document.docx/dist/engine/docxRuntime/ast/textPreservation.js');
+const rels='word/_rels/document.xml.rels',asset='word/vendor/note.bin';
+const unselected='<mc:Choice Requires="other"><w:t>Other</w:t><other:note xmlns:r="'+ns.relationshipAttributes+
+  '" r:id="rIdOther">Private text</other:note></mc:Choice>';
+function mixedLabel() {
+  const s=shape();
+  change(s,'Gate');
+  const mixed=alternateLabel(s,xml=>xml.replace('<mc:Choice ',unselected+'<mc:Choice ')
+    .replace('<w:txbxContent><w:p ','<w:txbxContent><w:p w14:textId="11111111" ')
+    .replace('<w:t xml:space="preserve">Gate','<w:t other:tag="intact">Gate'));
+  const data=unzipSync(mixed.serialize());
+  mixed.close();s.close();
+  assert.ok(!data[rels]);
+  data[rels]=strToU8('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+
+    '<Relationship Id="rIdOther" Type="urn:label:other" Target="vendor/note.bin"/>'+
+    '<Relationship Id="rIdAlias" Type="urn:label:other" Target="vendor/note.bin"/></Relationships>');
+  data[asset]=strToU8('Independent branch');
+  data['[Content_Types].xml']=strToU8(strFromU8(data['[Content_Types].xml']).replace('</Types>',
+    '<Override PartName="/'+asset+'" ContentType="application/octet-stream"/></Types>'));
+  return Buffer.from(zipSync(data));
+}
+
+test('a mixed alternative edits only the selected native label across two saves and three reading profiles',()=>{
+  const input=mixedLabel(),old=unzipSync(input);
+  let s=open(file,input);
+  const fallback=projectedLabel(strFromU8(old[path]),noShapes);
+  assert.equal(fallback.text,'Gate');
+  for(const value of [' Hold <1> & 2 ','再次确认']){
+    const initial=s.ast(),previous=projectedLabel(s.readPart(path).toString(),SUPPORTED_DOCX_NAMESPACES);
+    assert.deepEqual(change(s,value).changedParts,[path]);
+    const updated=s.ast();
+    assert.ok(s.undo());assert.equal(s.ast(),initial);assert.equal(read(s).shapeLabel.text,previous.text);
+    assert.ok(s.redo());assert.equal(s.ast(),updated);assert.equal(read(s).shapeLabel.text,value);
+    const saved=s.save();
+    for(const bytes of [saved,compileDocxArchive(updated,s.entries(),'full')]){
+      const data=unzipSync(bytes),xml=strFromU8(data[path]);
+      const primary=projectedLabel(xml,SUPPORTED_DOCX_NAMESPACES);
+      assert.deepEqual(primary.branch,[1]);assert.equal(primary.text,value);
+      assert.equal(primary.id,previous.id);assert.notEqual(primary.version,previous.version);
+      assert.match(primary.version,/^[0-7][\dA-F]{7}$/u);
+      assert.deepEqual(projectedLabel(xml,noShapes),fallback);
+      const vendor=processMarkupCompatibility(parseOoxmlXml(xml,path),
+        new Set([...SUPPORTED_DOCX_NAMESPACES,'urn:independent']),{validateOrder:true});
+      assert.equal(findOoxmlElements(vendor,ns.wordprocessingml,'t').at(-1).children[0].value,'Other');
+      assert.ok(xml.includes(unselected));assert.ok(xml.includes('other:tag="intact"'));
+      assert.deepEqual(data[rels],old[rels]);assert.deepEqual(data[asset],old[asset]);
+      const cold=open(file,bytes);assert.equal(read(cold).shapeLabel.text,value);cold.close();
+    }
+    s.close();s=open(file,saved);
+  }
+  s.close();
+});
+
+test('mixed alternatives pin every inactive branch, opaque label data and local resource before commit and on output',t=>{
+  const input=mixedLabel(),data=unzipSync(input),s=open(file,input);
+  t.after(()=>s.close());
+  const original=s.ast(),loss={code:'docx-text-extension-loss'};
+  for(const [name,from,to] of [
+    [path,'>Other<','>Wrong<'],[path,'Private text','Altered'],[path,unselected,''],
+    [path,unselected,unselected+unselected],[path,'Requires="other"','Requires="sh"'],
+    [path,'>Gate</w:t></w:r></w:p></w:txbxContent></v:textbox>','>Wrong</w:t></w:r></w:p></w:txbxContent></v:textbox>'],
+    [path,'other:tag="intact"','other:tag="wrong"'],[path,'w:val="FFFFFF"','w:val="001122"'],
+    [path,'r:id="rIdOther"','r:id="rIdAlias"'],[rels,'urn:label:other','urn:label:wrong'],
+    [rels,'vendor/note.bin','./vendor/note.bin'],[asset,'Independent branch','Changed resource'],
+  ]) {
+    const text=strFromU8(data[name]),edit=text.replace(from,to);
+    assert.notEqual(edit,text,from);
+    const entries=new Map(Object.entries(data));
+    entries.set(name,strToU8(edit));
+    const draft=parseDocxDocumentAst(entries,file,{source:original});
+    assert.throws(()=>assertTextMarkup(draft,draft.container,entries),loss,from);
+    for(const mode of ['incremental','full'])assert.throws(()=>compileDocxArchive(draft,entries,mode),loss,from);
+  }
+  assert.equal(s.ast(),original);assert.deepEqual(s.serialize(),input);
+});
+
+test('an earlier supported text choice leaves even a simple native label in a later choice protected',t=>{
+  const data=unzipSync(mixedLabel());
+  const xml=strFromU8(data[path]).replace('Requires="other"','Requires="w14"');
+  data[path]=strToU8(xml);
+  const input=Buffer.from(zipSync(data)),s=open(file,input);
+  t.after(()=>s.close());
+  const before=s.ast(),selected=[];
+  processMarkupCompatibility(parseOoxmlXml(xml,path),SUPPORTED_DOCX_NAMESPACES,{
+    validateOrder:true,onAlternate:item=>selected.push(item.selected),
+  });
+  assert.deepEqual(selected,[0]);
+  const entries=new Map(Object.entries(data));
+  entries.set(path,strToU8(xml.replace('>Gate<','>Wrong<')));
+  const draft=parseDocxDocumentAst(entries,file,{source:before});
+  const loss={code:'docx-text-extension-loss'};
+  assert.throws(()=>assertTextMarkup(draft,draft.container,entries),loss);
+  for(const mode of ['incremental','full'])assert.throws(()=>compileDocxArchive(draft,entries,mode),loss);
+  assert.equal(s.ast(),before);assert.deepEqual(s.serialize(),input);
+});

@@ -44,7 +44,7 @@ import { pptxTextCascade, pptxThemeFontKeys as THEME_FONT_KEYS } from '../ast/te
 import { parsePptxDrawingAction } from '../parser/drawingAction.js';
 import { pptxOfficeMathRoot, projectPptxOfficeMath } from '../parser/mathMarkup.js';
 import { pptxRelationshipRules } from './relationshipRules.js';
-import { PPTX_PHOTO_EXTENSION_URI, PPTX_SVG_EXTENSION_URI, PPTX_SVG_MIME, isPptxSvg, pptxNaturalPictureSize, pptxPhysicalPictureSize } from './pictureResources.js';
+import { pictureExtension, PPTX_SVG_MIME, isPptxSvg, pptxNaturalPictureSize, pptxPhysicalPictureSize } from './pictureResources.js';
 import { readPptxPictureEffectMarkup, projectPptxPictureEffectMarkup } from '../ast/pictureEffectMarkup.js';
 
 const DEFAULT_BOUNDS = Object.freeze({ x: 0, y: 0, width: 0, height: 0 });
@@ -661,10 +661,7 @@ function pictureSettings(blip, properties, context) {
   const a = blip.name.namespaceUri;
   const extensions = parent => elementChildren(firstChild(parent, 'extLst'), 'ext')
     .filter(item => item.name.namespaceUri === a);
-  const local = extensions(blip)
-    .filter(node => attribute(node, 'uri')?.toUpperCase() === '{28A0092B-C50C-407E-A947-70E740481C1C}')
-    .flatMap(node => elementChildren(node, 'useLocalDpi'))
-    .find(item => item.name.namespaceUri === OOXML_NAMESPACE.drawing2010);
+  const local = pictureExtension(blip, 'dpi');
   const attribution = [...extensions(blip), ...extensions(properties)]
     .flatMap(node => elementChildren(node, 'picAttrSrcUrl'))
     .find(item => item.name.namespaceUri === 'http://schemas.microsoft.com/office/drawing/2016/11/main');
@@ -727,14 +724,8 @@ function pictureSources(blip, context) {
       ...(part && !bytes ? { missingPart: part } : {}), resourceId, mimeType, byteLength: bytes?.byteLength,
       corrections: layer && usable ? photoCorrections(layer) : undefined }));
   };
-  const extension = (uri, namespace, name) => {
-    const list = elementChildren(blip, 'extLst').find(node => node.name.namespaceUri === blip.name.namespaceUri);
-    const container = elementChildren(list, 'ext').find(node =>
-      node.name.namespaceUri === blip.name.namespaceUri && attribute(node, 'uri')?.replace(/[{}]/gu, '').toUpperCase() === uri.replace(/[{}]/gu, ''));
-    return elementChildren(container, name).find(node => node.name.namespaceUri === namespace);
-  };
-  const svg = extension(PPTX_SVG_EXTENSION_URI, OOXML_NAMESPACE.drawingSvg, 'svgBlip');
-  const photo = extension(PPTX_PHOTO_EXTENSION_URI, OOXML_NAMESPACE.drawing2010, 'imgProps');
+  const svg = pictureExtension(blip, 'svg');
+  const photo = pictureExtension(blip, 'photo');
   const [layer, extra] = elementChildren(photo, 'imgLayer').filter(node => node.name.namespaceUri === OOXML_NAMESPACE.drawing2010);
   const embedded = read(relationshipAttribute(blip, 'embed'));
   const link = read(relationshipAttribute(blip, 'link'));

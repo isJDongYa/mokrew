@@ -647,6 +647,12 @@ function splitDiagram(ast, command, sourceEntries) {
   });
 }
 
+function retainedModelBranch(ast, slide, shapeId) {
+  if (!slide.models3d?.some(model => model.drawingId === shapeId && model.pairedDrawing)) return;
+  const owner = ast.textBodiesBySlide?.[slide.id]?.sourcePart ?? slide.partPath;
+  return ast.source.opaqueMarkup?.find(record => record.partPath === owner && record.previewShapeId === shapeId);
+}
+
 function setObject3d(ast, command) {
   const target = shapeContext(ast, command.slideId, command.shapeId);
   if (command.aspect === 'modelCamera') {
@@ -658,6 +664,9 @@ function setObject3d(ast, command) {
     const source = paired[0];
     const updated = withModelFieldOfView(source, command.settings);
     if (updated === source) return noChange(ast);
+    const branch = retainedModelBranch(ast, slide, element.id);
+    if (branch && !branch.camera)
+      throw new Error('PPTX 保留扩展的模型镜头位置不唯一，无法安全调整视野。');
     const models3d = Object.freeze(models.map(model => model === source ? updated : model));
     const slides = replaceSlide(ast.presentation.slides, target.slideIndex, { ...slide, models3d, meta:dirtyNodeMeta(slide.meta) });
     const result = rootChange(ast, {
@@ -1544,6 +1553,8 @@ function setShapeTransform(ast, command) {
   });
   if (JSON.stringify(previous) === JSON.stringify(value)) return noChange(ast);
   assertShapeTransformUnlocked(target.element, previous, value);
+  if (retainedModelBranch(ast, target.slide, target.element.id))
+    throw new Error('PPTX 模型含保留扩展，无法安全同步模型视口与预览图变换。');
   const elements = updateElement(target.slide.elements, target.element.id, (element) => Object.freeze({
     ...element,
     ...value,
