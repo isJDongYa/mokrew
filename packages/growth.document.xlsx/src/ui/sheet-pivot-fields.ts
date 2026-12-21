@@ -50,12 +50,11 @@ export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:
   let subtotal:HTMLSelectElement|undefined;
   let grouping:HTMLSelectElement|undefined;
   let activeDate:number|undefined;
-  let busy=false;
+  let busy=false, pinned=false;
   const transfer='text/x-mokrew-pivot-field';
 
   if (dock) {
     if(!dock.automatic)app.popups.closeAll();
-    let pinned=false;
     const pin=button(local(['固定字段列表','Pin field list']),()=>{
       pinned=!pinned;pin.setAttribute('aria-pressed',String(pinned));
     },'pin');
@@ -78,10 +77,17 @@ export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:
     for(const node of source.querySelectorAll<HTMLElement>('[data-pivot-field]'))
       node.hidden=!node.textContent?.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase());
   };
+  panel.setAttribute('aria-busy','true');
   void query(context,controller.signal).then(result=>{
     if(controller.signal.aborted)return;
     value=result as unknown as Pivot;
-    if(value.error){status.textContent=value.error;return}
+    if(value.error){
+      // An unavailable automatic panel must not cover a newly inserted control.
+      // Explicitly opened or pinned panels still explain the limitation.
+      if(dock?.automatic && !pinned)close();
+      else status.textContent=value.error;
+      return;
+    }
     if(result.query===true){
       const report=result as unknown as QueryReport;
       mountQueryPivot(app,panel,report,close,async queryFields=>{
@@ -94,7 +100,7 @@ export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:
       return;
     }
     mount(value);
-  }).catch(report);
+  }).catch(report).finally(()=>panel.removeAttribute('aria-busy'));
   status.textContent=local(['正在读取原生透视字段…','Reading native pivot fields…']);
   save.disabled=refresh.disabled=true;
 

@@ -89,7 +89,16 @@ export async function checkSlicerChoices(ctx){
   await insert(true);await shot('M07-fields');await check('Port');await check('Zone');await cancel();
   assert.equal(await exists('.worksheet-slicer'),false);
   await insert(true);await check('Port');await check('Zone');await shot('M07-choice');await confirm();
-  await wait(item('Gate 1'));await wait(item('North'));await shot('M07-created');
+  await wait(item('Gate 1'));await wait(item('North'));
+  const dock='.sheet-pivot-dock';
+  await until(async()=>!await exists(dock),'an unavailable automatic field list leaves both slicers reachable');
+  await shot('M07-created');
+  await hit('open field list explicitly',tool('字段列表'));
+  await wait(dock+'[role=region]:not([aria-busy=true])');
+  await until(()=>evaluate(ui(dock+' [role=status]')+'?.textContent.length > 0 && !'+ui(dock+' [data-pivot-field]')),
+    'explicit field list still reports a restriction');
+  await click(dock+' button[aria-label="关闭"]');
+  await until(async()=>!await exists(dock),'close the explicit field list');
   const connect=async()=>{
     await click(figure('Gate 1')+' .worksheet-slicer-caption');
     await hit('slicer tab',tab('slicer'));await hit('report connections',tool('报表连接'));

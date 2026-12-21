@@ -5,6 +5,18 @@ import { assertPivotLinksPreserved, pivotLinkedFixture } from './check-xlsx-pivo
 
 export const pivotLinkedFixtures = [pivotLinkedFixture];
 
+export async function verifyShipmentColumns({ evaluate, until }, canvas) {
+  await until(() => evaluate(canvas + '?.getBoundingClientRect().width >= 300'), 'paint the PivotChart in the worksheet');
+  const bars = await evaluate(`(() => {
+    const plot = ${canvas}, context = plot.getContext('2d');
+    return [Math.round(plot.width * .31), Math.round(plot.width * .746)].map(column =>
+      Array.from({length:plot.height-50}, (_,row) => context.getImageData(column,row + 40,1,1).data)
+        // The authored series fill in this fixture is sRGB 297B80.
+        .filter(([r,g,b]) => r===41 && g===123 && b===128).length);
+  })()`);
+  assert.ok(bars[0] > 100 && bars[1] > bars[0] * 1.4 && bars[1] < bars[0] * 1.6, 'painted column ratio 300:450, observed ' + bars);
+}
+
 export async function checkXlsxPivotLinked({ openOffice, reopenSavedOffice, saveDocument, evaluate, ui, until, shot, hit, click,
   resize, toggleMax, pressEnter, gridValue, project, savedChecklistSamples, passed }) {
   const grid = '.worksheet-grid';
@@ -45,16 +57,7 @@ export async function checkXlsxPivotLinked({ openOffice, reopenSavedOffice, save
   async function paintedChart(suffix) {
     await gridValue('Outline report', 'D5', '300');
     await gridValue('Outline report', 'D7', '450');
-    const canvas = ui(chart);
-    await until(() => evaluate(canvas + '?.getBoundingClientRect().width >= 300'), 'paint the PivotChart in the worksheet');
-    const bars = await evaluate(`(() => {
-      const plot = ${canvas}, context = plot.getContext('2d');
-      return [Math.round(plot.width * .31), Math.round(plot.width * .746)].map(column =>
-        Array.from({length:plot.height-50}, (_,row) => context.getImageData(column,row + 40,1,1).data)
-          // The authored series fill in this fixture is sRGB 297B80.
-          .filter(([r,g,b]) => r===41 && g===123 && b===128).length);
-    })()`);
-    assert.ok(bars[0] > 100 && bars[1] > bars[0] * 1.4 && bars[1] < bars[0] * 1.6, 'painted column ratio 300:450, observed ' + bars);
+    await verifyShipmentColumns({ evaluate, until }, ui(chart));
     await shot('xlsx-63-native-pivot-chart-' + suffix);
   }
   async function reportLinks(suffix) {

@@ -1628,8 +1628,8 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .sheet-ribbon .office-tool-group:is([aria-label="剪贴板"],[aria-label="单元格"],[aria-label="Clipboard"],[aria-label="Cells"]) .office-action.icon-button:not(.office-primary) { padding-inline: 3px; gap: 3px }
 .sheet-ribbon .office-tool-group:is([aria-label="数据操作"],[aria-label="Data operations"]) .office-action.icon-button { gap: 2px; padding-inline: 3px }
 
-.worksheet-slicer-items [role=option][aria-selected=true] { background: #c7e3fa; color: #10375b; border-color: #89b8dc }
-.worksheet-slicer-items [role=option][aria-selected=true]:hover { background: #a7d6fb }
+.worksheet-slicer-items button[role=option][aria-selected=true] { background: #c7e3fa; color: #10375b; border-color: #89b8dc }
+.worksheet-slicer-items button[role=option][aria-selected=true]:hover { background: #a7d6fb }
 
 .sheet-settings { inline-size:min(650px,94vw); max-height:90vh; background:var(--chrome); color:var(--text); padding:16px; border:1px solid var(--line); border-radius:7px; box-shadow: 0 12px 40px #0003 }
 .sheet-settings::backdrop { background:#1115 }

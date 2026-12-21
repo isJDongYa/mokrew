@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 import { assertSavedPivotRendering, pivotRenderingFixture } from './check-xlsx-pivot-rendering.mjs';
 
+import { verifyShipmentColumns } from './check-xlsx-pivot-linked-desktop.mjs';
+
 export const pivotRenderingFixtures = [pivotRenderingFixture];
 
 export async function checkXlsxPivotGroups({activeDocument,call,evaluate,gridValue,hit,host,mouseClick,openOffice,
@@ -116,14 +118,7 @@ export async function checkXlsxPivotRendering({ openOffice, reopenSavedOffice, s
       return { width: box.width, x: anchor && box.left - anchor.left, y: anchor && box.top - anchor.top };
     })()`);
     assert.ok(geometry.width >= 180 && Math.abs(geometry.x - 8) < 2 && Math.abs(geometry.y) < 2, JSON.stringify(geometry));
-    await until(() => evaluate('Boolean(' + ui(chart) + '?.width)'), 'the visible native chart canvas is painted');
-    const bars = await evaluate(`(() => {
-      const plot = ${ui(chart)}, context = plot.getContext('2d');
-      return [Math.round(plot.width * .31), Math.round(plot.width * .746)].map(column =>
-        Array.from({length:plot.height-50}, (_,row) => context.getImageData(column,row + 40,1,1).data)
-          .filter(([r,g,b]) => r < 115 && g > r + 20 && b > g + 20).length);
-    })()`);
-    assert.ok(bars[0] > 100 && bars[1] > bars[0] * 1.4 && bars[1] < bars[0] * 1.6, 'rendered the 300:450 authored series cache ' + bars);
+    await verifyShipmentColumns({ evaluate, until }, ui(chart));
     await shot('xlsx-71-pivot-and-slicer-' + suffix);
   }
 
