@@ -76,6 +76,42 @@ export async function checkRadioGroups(ctx) {
   await ctx.call('Input.insertText',{text:'2'});await t.enter();
   await verify(['A2','B1','U2'],'from-cell');
   assert.equal(await value(),2);
+  const all=(await controls()).map(d=>d.control.id);
+  const remove=async(key,action)=>{
+    const drawing=items.get(key),css=object(drawing),before=(await t.status()).revision;
+    const point=await evaluate('(()=>{const b='+ui(css)+'.getBoundingClientRect();return {x:b.right-4,y:b.top+b.height/4}})()');
+    await move('mouseMoved',point.x,point.y,0);
+    await move('mousePressed',point.x,point.y,1);await move('mouseReleased',point.x,point.y,0);
+    await wait(css+'.office-active-object');
+    assert.ok(await evaluate('document.activeElement==='+ui(css)));
+    assert.equal((await t.status()).revision,before,'selecting the frame keeps the linked value');
+    if(action==='ribbon'){
+      await click('.document-ribbon [role=tab][aria-label="表单控件"]');
+      await click(tool('删除控件'));
+    } else await t.key(action,action,action==='Delete'?46:8);
+    const remaining=all.filter(id=>id!==drawing.control.id);
+    const removed=async step=>{
+      await until(async()=>(await controls()).length===remaining.length,'remove '+action);
+      await painted();
+      const ds=await controls();
+      assert.deepEqual(ds.map(d=>d.control.id),remaining);
+      const kept=key==='A1';
+      const survivor=ds.find(d=>d.control.id===items.get(kept?'A2':'A1').control.id).control;
+      assert.deepEqual([survivor.radioIndex,survivor.linkedCell,survivor.checked],[1,'$H$14',kept]);
+      assert.deepEqual(state(ds),(kept?['A2','B1','U2']:['B1','U2']).map(k=>items.get(k).control.id));
+      assert.equal(await value(),kept?1:0);
+      assert.equal(await evaluate('!!'+ui(css)),false);
+      await shot('xlsx-radio-'+action+'-'+step);
+    };
+    await removed('removed');
+    await t.history('撤销');await verify(['A2','B1','U2'],action+'-undo');
+    assert.equal(await value(),2);
+    await t.history('重做');await removed('redo');
+    await t.history('撤销');await verify(['A2','B1','U2'],action+'-restore');
+    assert.equal(await value(),2);
+  };
+  await remove('A1','Delete');
+  await remove('A2','ribbon');
   await t.finish(async native=>{
     const ds=native.drawings.filter(d=>d.control);
     assert.equal(ds.length,8);

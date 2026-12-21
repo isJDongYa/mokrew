@@ -522,6 +522,54 @@ function renameShape(entries,ctx,id,name,caption) {
     writeXlsxPartTree(entries,rel.resolvedTarget,document);
 }
 
+// The return value is a one-based rank, not the shape ID. Removing a
+// member must never select its successor or leave the group's link orphaned.
+function reconcileRemovedControl(entries,ctx,model,removed) {
+    if(removed.kind!=='radio' && removed.kind!=='group')return;
+    const radios=sheet=>sheet.drawings.map(d=>d.control).filter(c=>c?.kind==='radio');
+    const before=radios(model);
+    if(removed.kind==='group') {
+        const after=new Map(radios(parseXlsxWorksheetModel(entries,ctx.sheet.id)).map(c=>[c.id,c]));
+        for(const previous of before) {
+            const next=after.get(previous.id);
+            if(!next || previous.groupIssue!==next.groupIssue || previous.radioIndex!==next.radioIndex ||
+               previous.radioLinkId!==next.radioLinkId || previous.linkedCell!==next.linkedCell ||
+               previous.groupControlId!==next.groupControlId && (previous.readOnly || next.groupControlId))
+                throw Error('删除此分组框会合并或改变选项按钮分组，请先调整控件位置。');
+        }
+        return;
+    }
+    if(!removed.radioIndex || removed.readOnly)throw Error(removed.groupIssue??'无法确定选项按钮的分组。');
+    if(!removed.linkedCell)return;
+    const members=before.filter(c=>c.radioIndex && c.groupControlId===removed.groupControlId);
+    if(members.length===1)return;
+    const target=linkedTarget(ctx,removed.linkedCell);
+    if(!target)throw Error('无法确定选项按钮的返回值单元格。');
+    const sheetModel=sheet=>sheet.id===ctx.sheet.id ? model : parseXlsxWorksheetModel(entries,sheet.id);
+    const stored=sheetModel(target.sheet).cells.find(c=>c.reference===target.cell);
+    const current=stored?.content?.value;
+    const transfer=removed.radioLinkId===removed.id;
+    const shift=Number.isInteger(current) && current>=removed.radioIndex && current<=members.length;
+    if(!transfer && !shift)return;
+    if(shift) {
+        for(const sheet of ctx.workbook.sheets) {
+            if(sheet.kind!=='worksheet')continue;
+            for(const {control} of sheetModel(sheet).drawings) {
+                if(!control?.linkedCell || sheet.id===ctx.sheet.id && members.includes(control))continue;
+                const other=linkedTarget({...ctx,sheet},control.linkedCell);
+                if(other?.sheet.id===target.sheet.id && other.cell===target.cell)
+                    throw Error('其他控件共用此返回值单元格，不能更改选项编号。');
+            }
+        }
+    }
+    const keep=members.find(c=>c.id!==removed.id);
+    // Resolve the surviving owner from the new group. The ordinary binding
+    // path checks protection, formula cells, disabled peers and cached values.
+    const value=shift ? current===removed.radioIndex ? 0 : current-1 : undefined;
+    editXlsxCheckbox(entries,{kind:'sheet.setFormControlLink',sheetId:ctx.sheet.id,
+        controlId:keep.id,linkedCell:removed.linkedCell},false,{value});
+}
+
 export function deleteXlsxFormControl(entries,edit,removeDrawing) {
     const {ctx,id,record,group,rel,part,presentation,legacy,shape,shared,edges}=formBinding(entries,edit,true);
     const model=parseXlsxWorksheetModel(entries,edit.sheetId);
@@ -555,9 +603,10 @@ export function deleteXlsxFormControl(entries,edit,removeDrawing) {
     // The generic drawing remover still rejects all live controls and groups
     // with embedded children. Only this verified, detached shape may be removed.
     removeDrawing(entries,{sheetId:edit.sheetId,drawingId:drawings[0].id});
+    reconcileRemovedControl(entries,ctx,model,drawings[0].control);
 }
 
-export function editXlsxCheckbox(entries,edit,fromWorksheet=false) {
+export function editXlsxCheckbox(entries,edit,fromWorksheet=false,reindex=undefined) {
     const {ctx,id,record,part,document,props,presentation,legacy,shape,client}=formBinding(entries,edit);
     const type=kindFor(props),configure=edit.kind==='sheet.setFormControlProperties';
     const flag=type==='checkbox'||type==='radio', numeric=numericControl(type), list=choices(type);
@@ -579,7 +628,7 @@ export function editXlsxCheckbox(entries,edit,fromWorksheet=false) {
         if(!radio?.radioIndex || radio.readOnly)throw Error(radio?.groupIssue??'无法确定选项按钮的分组。');
         members=controls.filter(c=>c.radioIndex && c.groupControlId===radio.groupControlId);
         if(bind && radio.radioLinkId!==id)
-            return editXlsxCheckbox(entries,{...edit,controlId:radio.radioLinkId});
+            return editXlsxCheckbox(entries,{...edit,controlId:radio.radioLinkId},false,reindex);
     }
     const updates={};
     function set(field,value) {
@@ -626,7 +675,7 @@ export function editXlsxCheckbox(entries,edit,fromWorksheet=false) {
     }
     const raw=bind ? edit.linkedCell.trim() : radio?.linkedCell ?? attr(props,'fmlaLink') ?? attr(presentation,'linkedCell');
     const target=raw ? linkedTarget(ctx,raw) : undefined;
-    const write=!fromWorksheet && (bind || !configure || (flag ? edit.checked!==undefined : edit.value!==undefined));
+    const write=!fromWorksheet && (!reindex || reindex.value!==undefined) && (bind || !configure || (flag ? edit.checked!==undefined : edit.value!==undefined));
     if(raw && !target && write) throw Error('The form control return value requires one cell of this workbook');
     let checked=edit.checked, value=bind&&radio ? undefined : edit.value;
     const booleanLink=type==='checkbox';
@@ -648,7 +697,7 @@ export function editXlsxCheckbox(entries,edit,fromWorksheet=false) {
     if(radio && write) {
         if(!bind && typeof checked!=='boolean')throw Error('请指定有效的选中状态。');
         const previous=members.find(c=>c.checked)?.radioIndex??0;
-        if(bind)value=target ? value??previous : previous;
+        if(bind)value=target ? reindex?.value??value??previous : previous;
         else value=checked?radio.radioIndex:previous===radio.radioIndex?0:previous;
         for(const member of members) {
             const selected=value===member.radioIndex;

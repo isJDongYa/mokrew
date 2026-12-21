@@ -46,6 +46,7 @@ import { worksheetTabInteractions } from './sheet-tab-interactions.js';
 import { worksheetTabStrip } from './sheet-tab-strip.js';
 import { worksheetObjectSelection } from './sheet-object-selection.js';
 import { arrangeDrawings, anchorCommand } from './sheet-drawing-arrange.js';
+import { formControlDeletion } from './sheet-object-removal.js';
 import { installSheetDrawingEditor } from './sheet-drawing-edit.js';
 import type { DrawingBox } from './sheet-drawing-edit.js';
 import { positionValidationPrompt, type SheetValidationRule, type SheetValidationCollection } from './sheet-validation.js';
@@ -4661,9 +4662,12 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
             clearDrawingSelection();
             focusGrid();
           } else if ((event.key==='Delete' || mac && event.key==='Backspace') && !event.ctrlKey && !event.metaKey && !event.altKey
-              && changeAxis && editObjects && !drawing.control && !isPivotControl) {
+              && changeAxis && editObjects && !isPivotControl) {
             event.preventDefault();
-            app.act(()=>changeAxis({kind:'sheet.deleteDrawing',sheetId:sheet.id,drawingId:drawing.id}));
+            if(drawing.control && (event.repeat || entry || writing || composing))return;
+            const remove=drawing.control ? formControlDeletion(sheet.id,control,!editObjects)
+              : {kind:'sheet.deleteDrawing',sheetId:sheet.id,drawingId:drawing.id};
+            if(remove)app.act(()=>changeAxis(remove));
           }
         });
         if (copyChart) node.addEventListener('contextmenu',event=>{

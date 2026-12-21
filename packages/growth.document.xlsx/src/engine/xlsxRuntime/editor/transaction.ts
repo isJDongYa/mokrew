@@ -219,6 +219,14 @@ function sourceCellTargets(ast, input) {
   return targets;
 }
 
+function formReturnCell(ast,sheetId,control) {
+  const area=control?.linkedCell && sheetRange(control.linkedCell);
+  if(!area)return;
+  const sheet=area.sheet===undefined ? sheetId :
+    ast.workbook.sheets.find(s=>s.name.toLowerCase()===area.sheet.toLowerCase())?.id;
+  if(sheet)return {sheet,cell:formatXlsxCellReference(area.start),start:area.start};
+}
+
 function applyOne(working, input, { filePath, options, calculateFeed, allocateObjectIdentity }) {
   if (input.kind==='sheet.setRange' && input.queryRefresh!==undefined)input=projectQueryRefresh(working.ast,input);
   if (input.kind==='sheet.setRange' && input.delimitedTarget!==undefined) {
@@ -332,7 +340,7 @@ function applyOne(working, input, { filePath, options, calculateFeed, allocateOb
   if (!sourceEdit) throw Object.assign(new Error('XLSX does not support edit command ' + command.kind),{code:'XLSX_UNSUPPORTED_COMMAND'});
 
   const grid = ['sheet.setCell','sheet.setTypedCell','sheet.setRange'].includes(input.kind);
-  const targets = shared ?? (grid ? sourceCellTargets(working.ast, input) : undefined);
+  let targets = shared ?? (grid ? sourceCellTargets(working.ast, input) : undefined);
   let linkedSource;
   const apply = command.kind==='workbook.refreshLinkedWorkbook' ? entries => {
     linkedSource=sourceEdit.apply(entries);
@@ -364,13 +372,29 @@ function applyOne(working, input, { filePath, options, calculateFeed, allocateOb
   const changed = changedParts.length > 0;
   const changedCells=changed && targets?.length ? sharedFormulaChangeCells(working.ast,ast,targets) : targets;
   const nodes = changed ? changedCells?.map(({sheet,cell}) => 'xlsx:cell:' + sheet + ':' + cell) ?? [nodeId] : [];
-  if(changed && ['sheet.setFormControlLink','sheet.setFormControlValue','sheet.setFormControlProperties'].includes(input.kind)) {
+  if(changed && ['sheet.deleteFormControl','sheet.setFormControlLink','sheet.setFormControlValue','sheet.setFormControlProperties'].includes(input.kind)) {
     const previous=working.ast.worksheets.get(input.sheetId)?.drawings??[];
     const before=new Map(previous.map(d=>[d.control?.id,d.control]));
+    if(input.kind==='sheet.deleteFormControl') {
+      const removed=before.get(input.controlId);
+      const link=removed?.kind==='radio' && formReturnCell(working.ast,input.sheetId,removed);
+      if(link) {
+        // The old owner may have disappeared. Only a changed rank writes
+        // the cell and invalidates its dependents, including during replay.
+        const {sheet,cell,start}=link;
+        const value=book=>book.worksheets.get(sheet)?.cells.find(c=>c.reference===cell)?.content?.value;
+        if(value(working.ast)!==value(ast)) {
+          assertCellDestination(ast,ast.worksheets.get(sheet),start,cell);
+          targets=[{sheet,cell}];
+          nodes.push('xlsx:cell:'+sheet+':'+cell);
+        }
+      }
+    }
     for(const {control} of ast.worksheets.get(input.sheetId)?.drawings??[]) {
       if(control?.kind!=='radio'||control.id===input.controlId)continue;
       const old=before.get(control.id);
-      if(old?.checked!==control.checked || old?.linkedCell!==control.linkedCell)
+      if(old?.checked!==control.checked || old?.linkedCell!==control.linkedCell ||
+          old?.groupControlId!==control.groupControlId || old?.radioIndex!==control.radioIndex || old?.radioLinkId!==control.radioLinkId)
         nodes.push('xlsx:worksheet:'+input.sheetId+':control:'+control.id);
     }
   }
@@ -572,16 +596,12 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
         && ['sheet.setFormControlLink','sheet.setFormCheckboxState','sheet.setFormControlProperties','sheet.setFormControlValue'].includes(nested.kind)) {
       const drawings = working.ast.worksheets.get(nested.sheetId)?.drawings;
       const control = drawings?.find(item => item.control?.id === String(nested.controlId))?.control;
-      const area = control?.linkedCell && sheetRange(control.linkedCell);
-      if (area) {
-        const target = area.sheet === undefined ? nested.sheetId
-          : working.ast.workbook.sheets.find(sheet => sheet.name.toLowerCase() === area.sheet.toLowerCase())?.id;
-        if (target) {
-          working.recentCell = [target,formatXlsxCellReference(area.start)];
-          references.push(working.recentCell);
-          assertCellDestination(working.ast,working.ast.worksheets.get(target),area.start,working.recentCell[1]);
-          addValidation({sheet:target,cell:working.recentCell[1]});
-        }
+      const link=formReturnCell(working.ast,nested.sheetId,control);
+      if (link) {
+        working.recentCell = [link.sheet,link.cell];
+        references.push(working.recentCell);
+        assertCellDestination(working.ast,working.ast.worksheets.get(link.sheet),link.start,link.cell);
+        addValidation({sheet:link.sheet,cell:link.cell});
       }
     }
     if (working.result.changed && ['workbook.moveDefinedNameScope','workbook.renameDefinedName','workbook.deleteDefinedName'].includes(nested.kind))
@@ -618,7 +638,7 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
       working.recentCell = [nested.destinationSheetId,nested.destinationCell];
       references.push(working.recentCell);
     }
-    if (['sheet.setCell', 'sheet.setRange', 'sheet.setTypedCell', 'sheet.setSharedString', 'sheet.autoSumSelection', 'sheet.mergeCells', 'sheet.unmergeCells', 'sheet.textToColumns', 'sheet.removeDuplicates', 'sheet.appendRecord', 'sheet.categorizedSubtotal', 'sheet.consolidateRanges', 'sheet.createPivotTable'].includes(nested.kind)) {
+    if (['sheet.setCell', 'sheet.setRange', 'sheet.setTypedCell', 'sheet.setSharedString', 'sheet.autoSumSelection', 'sheet.mergeCells', 'sheet.unmergeCells', 'sheet.textToColumns', 'sheet.removeDuplicates', 'sheet.appendRecord', 'sheet.categorizedSubtotal', 'sheet.consolidateRanges', 'sheet.createPivotTable', 'sheet.deleteFormControl'].includes(nested.kind)) {
       for (const nodeId of working.result.changedNodeIds ?? []) {
         const split = nodeId.lastIndexOf(':');
         if (nodeId.startsWith('xlsx:cell:')) {

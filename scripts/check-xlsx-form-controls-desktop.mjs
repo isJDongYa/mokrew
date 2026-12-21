@@ -78,6 +78,25 @@ export async function checkXlsxFormControls({openOffice,reopenSavedOffice,saveDo
   await shot('xlsx-107-checked-form-control');
   await returnValue(true);
   await shot('xlsx-107-native-return-cell-and-formula');
+  await mouseClick(cell('B4')+' input.worksheet-cell-checkbox');
+  await shot('B4-after');
+  await returnValue(false);
+  await shot('B4-false-pending');
+  await gridValue('Choice board','A4','Gate sample');
+  await shot('host-after-source');
+  await state(false);
+  await hit('undo input toggle',button('撤销'));
+  await shot('undo-input');
+  await returnValue(true);
+  await gridValue('Choice board','A4','Gate sample');
+  await state(true);
+  await hit('redo input toggle',button('重做'));await returnValue(false);
+  await mouseClick(cell('B4')+' input.worksheet-cell-checkbox');
+  await returnValue(true);
+  await gridValue('Choice board','A4','Gate sample');
+  await state(true);
+  await shot('host-after-return');
+
   await gridValue('Choice board','A4','Gate sample');
   await mouseClick(checkbox);
   await state(false);

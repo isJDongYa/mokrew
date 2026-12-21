@@ -3,6 +3,11 @@ import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { button, element, input, type MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Fields } from '@mokrew/contracts/field-values';
 
+export function formControlDeletion(sheetId:string|undefined,control:Fields,locked:boolean) {
+  if(!sheetId || locked || control.readOnly || typeof control.id!=='string' || !control.kind)return;
+  return {kind:'sheet.deleteFormControl',sheetId,controlId:control.id};
+}
+
 type Category='picture'|'cellImage'|'shape'|'textbox'|'attachment'|'ole'|'other';
 type Item={id:string;name:string;cell?:string;media?:string;category:Category;protected?:string;clearFallback?:boolean};
 type Snapshot={items:Item[];expected:Fields};

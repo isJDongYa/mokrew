@@ -835,6 +835,84 @@ test('A single numeric radio link handles direct cell writes, rebinding, disable
   });
 });
 
+test('Deleting a radio keeps the return cell tied to the surviving option through history and file recovery',t=>{
+  const seed=fresh();t.after(()=>seed.close());
+  for(const column of [12,15])apply(seed,'addShape',{name:'Peer '+column,geometry:'rect',text:'Keep '+column,
+    anchor:{kind:'oneCell',from:{row:2,column},width:120,height:80}});
+  apply(seed,'groupDrawings',{drawingIds:drawings(seed).filter(d=>d.name?.startsWith('Peer ')).map(d=>d.id)});
+  const owner=addChoice(seed,'Survey','B4',undefined,'group');
+  const ids=['First','Second','Third'].map((name,i)=>addChoice(seed,name,'B'+(5+i)));
+  addChoice(seed,'Independent','F4',undefined,'group');
+  const peer=addChoice(seed,'Keep','F5');
+  choose(seed,ids[1]);choose(seed,peer);
+  apply(seed,'setFormControlLink',{controlId:ids[1],linkedCell:'H14'});
+  apply(seed,'setCell',{sheet,cell:'I14',value:null,formula:{kind:'normal',text:'H14+100'}});
+  const original=seed.serialize();
+  function verify(book,keep,rank) {
+    const group=drawings(book).find(d=>d.kind==='group');
+    assert.deepEqual(group.tree.children.map(d=>d.text),['Keep 12','Keep 15']);
+    assert.deepEqual(choices(book),[...(rank && keep.length?[keep[rank-1]]:[]),peer]);
+    assert.equal(cell(book,'H14').content.value,rank);
+    assert.equal(cell(book,'I14').formula.text,'H14+100');
+    assert.equal(cell(book,'I14').content.value,rank+100);
+    const members=drawings(book).map(d=>d.control).filter(c=>c?.groupControlId===owner);
+    assert.deepEqual(members.map(c=>[c.id,c.radioIndex,c.radioLinkId,c.linkedCell]),
+      keep.map((id,i)=>[id,i+1,keep[0],'$H$14']));
+  }
+  for(const [i,rank] of [1,0,2].entries()) {
+    const book=fresh(original,true);t.after(()=>book.close());
+    const keep=ids.filter(id=>id!==ids[i]);
+    const command={kind:'sheet.deleteFormControl',sheetId:sheet,controlId:ids[i]};
+    verify(book,ids,2);
+    const change=book.apply(command);
+    assert.equal(change.changedNodeIds.includes('xlsx:cell:'+sheet+':H14'),rank!==2);
+    if(i===0)for(const id of keep)assert.ok(change.changedNodeIds.includes('xlsx:worksheet:'+sheet+':control:'+id));
+    verify(book,keep,rank);
+    assert.ok(book.undo());verify(book,ids,2);
+    assert.ok(book.redo());verify(book,keep,rank);
+    round(book,'radio-delete-'+i,(copy,parts)=>{
+      verify(copy,keep,rank);
+      assert.match(text(parts,control(copy,keep[0]).propertyPartPath),/fmlaLink="\$H\$14"/u);
+      assert.doesNotMatch(text(parts,control(copy,keep[1]).propertyPartPath),/fmlaLink=/u);
+      assert.equal(text(parts,legacy(parts)).match(/<x:FmlaLink>\$H\$14<\/x:FmlaLink>/gu)?.length,1);
+    });
+    const replay=fresh(original,true);t.after(()=>replay.close());
+    replay.replay(command);verify(replay,keep,rank);
+    if(i===0) {
+      apply(book,'deleteFormControl',{controlId:ids[2]});verify(book,[ids[1]],1);
+      apply(book,'deleteFormControl',{controlId:ids[1]});verify(book,[],1);
+      assert.ok(book.undo());verify(book,[ids[1]],1);
+      assert.ok(book.redo());round(book,'radio-delete-last',copy=>verify(copy,[],1));
+    }
+  }
+});
+
+test('A radio deletion cannot overwrite a formula, a protected cell, or another group binding',t=>{
+  const book=fresh();t.after(()=>book.close());
+  const owner=addChoice(book,'Survey','B4',undefined,'group');
+  const a=addChoice(book,'First','B5'),b=addChoice(book,'Second','B6'),peer=addChoice(book,'Independent','J5');
+  choose(book,b);choose(book,peer);
+  const link=(controlId,linkedCell)=>apply(book,'setFormControlLink',{controlId,linkedCell});
+  const reject=(controlId,reason)=>{
+    const before=book.serialize(),history=book.historyInfo();
+    assert.throws(()=>apply(book,'deleteFormControl',{controlId}),reason);
+    assert.deepEqual(book.serialize(),before);
+    assert.deepEqual(book.historyInfo(),history);
+  };
+  reject(owner,/分组/u);
+  link(a,'H14');link(peer,'H14');
+  reject(a,/共用/u);
+  link(peer,'');
+  apply(book,'setCell',{sheet,cell:'H14',value:null,formula:{kind:'normal',text:'1+1'}});
+  reject(a,/formula/u);
+  type(book,'H14',2);
+  link(a,"'"+model(book,second).name+"'!F16");
+  protect(book,second);
+  reject(a,/保护/u);
+  protect(book,sheet);
+  reject(b,/保护/u);
+});
+
 test('Overlapping radio owners are isolated until the control is moved to an unambiguous box',t=>{
   const book=fresh();t.after(()=>book.close());
   const first=addChoice(book,'Left','B4',undefined,'group');
@@ -845,6 +923,8 @@ test('Overlapping radio owners are isolated until the control is moved to an una
   assert.equal(control(book,overlap).readOnly,true);
   const original=book.serialize();
   assert.throws(()=>choose(book,overlap),/多个分组框/u);
+  assert.throws(()=>apply(book,'deleteFormControl',{controlId:overlap}),/多个分组框/u);
+  assert.throws(()=>apply(book,'deleteFormControl',{controlId:first}),/分组/u);
   assert.deepEqual(book.serialize(),original);
   choose(book,free);
   const target=drawings(book).find(d=>d.control?.id===overlap);

@@ -263,7 +263,7 @@ register('sheet.addFileAttachment', direct(applyXlsxAddAttachmentEdit));
 register('sheet.addCamera', direct(applyXlsxAddCameraEdit));
 register('sheet.addFormControl',direct(applyXlsxAddCheckboxEdit));
 register('sheet.setCellCheckbox',direct(setXlsxCellCheckbox),{invalidatesCalculation:true});
-register('sheet.deleteFormControl',(entries,edit)=>deleteXlsxFormControl(entries,edit,applyXlsxDeleteDrawingEdit));
+register('sheet.deleteFormControl',(entries,edit)=>deleteXlsxFormControl(entries,edit,applyXlsxDeleteDrawingEdit),{invalidatesCalculation:true});
 register('sheet.setFormControlProperties',direct(editXlsxCheckbox),{invalidatesCalculation:true});
 register('sheet.setFormControlValue',direct(editXlsxCheckbox),{invalidatesCalculation:true});
 register('sheet.addFormCheckbox',direct(applyXlsxAddCheckboxEdit));

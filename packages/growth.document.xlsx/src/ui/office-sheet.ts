@@ -9,7 +9,7 @@ import { cancelHeaderFreeze, queueHeaderFreeze } from './sheet-freeze.js';
 import { sheetMatchTools } from './sheet-match-tools.js';
 import { askMerge, mergePreference, mergeSettings } from './sheet-merge-actions.js';
 import { openSheetNames, createNamesFromLabels } from './sheet-names.js';
-import { sheetObjectRemoval } from './sheet-object-removal.js';
+import { formControlDeletion, sheetObjectRemoval } from './sheet-object-removal.js';
 import { sheetOrganizeTools } from './sheet-organize-tools.js';
 import { sheetPictureEffects } from './sheet-picture-effects.js';
 import { sheetPictureOcr } from './sheet-picture-ocr.js';
@@ -2297,7 +2297,9 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
       tabs.push({...tools.tab('drawing',['表单控件','Form control'],tools.group(['绑定','Binding'],settings,
         tools.form(['绑定返回值单元格','Link return-value cell'],'link',[
           field('target',['返回值单元格','Return-value cell'],stringValue(formControl.linkedCell)),
-        ],sheetProtected||['label','group','button'].includes(type) ? undefined : values => command('setFormControlLink',{controlId:formControl.id,linkedCell:values.target})))),contextual:true});
+        ],sheetProtected||['label','group','button'].includes(type) ? undefined : values => command('setFormControlLink',{controlId:formControl.id,linkedCell:values.target}))),
+        tools.group(['移除','Remove'],tools.command(['删除控件','Delete control'],'trash-2',
+          formControlDeletion(sheetId,formControl,sheetProtected&&sheetProtection.objects!==false)))),contextual:true});
       return tabs;
     }
     const graphicTools = [
