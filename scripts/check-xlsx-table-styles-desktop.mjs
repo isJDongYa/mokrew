@@ -185,6 +185,23 @@ export async function checkTableStyles(ctx){
     await capture('applied',await checked());
     const styled=await save('table-style');
     assert.match(strFromU8(styled['xl/tables/table1.xml']),/TableStyleLight3/);
+    await table();await tap(button('表格样式'));
+    await change('clear table style',menu+' .sheet-table-more button:first-child');
+    await table();await checked();
+    const cleared='.sheet-table-strip-tools [data-variant=clear][aria-pressed=true]';
+    await wait(cleared);
+    await change('first column without style name',button('第一列'));
+    await table();await wait(cleared);
+    await capture('unnamed',await checked([true,false,true,false,true,false]));
+    const unnamed=await save('table-unnamed');
+    const flagsOnly=strFromU8(unnamed['xl/tables/table1.xml']).match(/<[^<>]*tableStyleInfo\b[^>]*>/u)?.[0];
+    assert.ok(flagsOnly);
+    assert.doesNotMatch(flagsOnly,/\sname=/u);
+    assert.match(flagsOnly,/\sshowFirstColumn="1"/u);
+    assert.match(flagsOnly,/\sshowRowStripes="1"/u);
+    await undo();await table();await wait(cleared);await checked();
+    await undo();await table();
+    await wait('.sheet-table-strip-tools [aria-label="TableStyleLight3"][aria-pressed=true]');
     await undo();
     for(const i of [2,3,5,4,0]){
       await table();

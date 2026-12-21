@@ -2037,7 +2037,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
     const {tableProperties,tableConvert}=tableEditControls({tools,sheet,sheets,table,definedNames,tableCommand,
       currentSheet:()=>selected()?.sheet,pick:formulaTools.pick,preview:formulaTools.previewSort});
     const tableStyle=object(table.style);
-    const patchTable=(patch:Fields)=>command('updateTable',{tableId:table.id,style:{...tableStyle,...patch}});
+    const patchTable=(style:Fields)=>command('updateTable',{tableId:table.id,style});
     const checked=(caption:Caption,active:boolean,run:(anchor:HTMLElement)=>void)=>{
       const control=tools.action(caption,'check',run);
       control.setAttribute('role','checkbox');
