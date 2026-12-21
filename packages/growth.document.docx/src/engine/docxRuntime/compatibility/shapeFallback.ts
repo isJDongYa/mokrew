@@ -13,12 +13,12 @@ export type Navigation = {
 const children:(parent:Element, ns?:string, tag?:string)=>Element[] = childOoxmlElements;
 
 // A VML fallback is independently authored unless the selected shape and
-// its peer carry exactly the same single paragraph, identity and styling.
+// its peer carry exactly the same story, paragraph identities and styling.
 // Never rebuild the VML subtree or guess which one of several choices to edit.
-export function pairedShapeStory(context:Context, placement:Element, shape:Element, layout:boolean,
+export function pairedShapeStories(context:Context, placement:Element, shape:Element, layout:boolean,
     {findAncestor, activeWordElements}:Navigation) {
     const {markupCompatibility:mc,wordprocessingml:w,wordprocessingDrawing:wp,vml:v,
-        officeVml:o,wordVml:w10,word2010:w14,drawingml:a,wordprocessingShape:shapeNamespace,xmlns,xml} = OOXML_NAMESPACE;
+        officeVml:o,wordVml:w10,word2010:w14,drawingml:a,wordprocessingShape:shapeNamespace,xmlns} = OOXML_NAMESPACE;
     const matches = (node:Pick<Element,'name'>|undefined,uri:string,name:string) => node?.name.namespaceUri===uri && node.name.localName===name;
     const alternate = findAncestor(context.root,placement,n=>matches(n,mc,'AlternateContent'));
     if (!alternate || context.wordNamespace!==w || placement.name.namespaceUri!==wp) return;
@@ -80,24 +80,41 @@ export function pairedShapeStory(context:Context, placement:Element, shape:Eleme
 
     const content = only(txbx,w,'txbxContent'), peer = only(box,w,'txbxContent');
     if (!content || !peer || !isDeepStrictEqual(content,peer)) return;
-    const paragraph = only(peer,w,'p'), owner = only(content,w,'p');
-    if (!paragraph || !owner) return;
-    const version = getOoxmlAttribute(paragraph,w14,'textId');
-    if (version!==undefined && !nativeWordIdentifier(version)) return;
-    const id = getOoxmlAttribute(paragraph,w14,'paraId');
-    if (!nativeWordIdentifier(id) || findOoxmlElements(context.root,w,'p')
-        .filter((p:Element)=>getOoxmlAttribute(p,w14,'paraId')?.toUpperCase()===id.toUpperCase()).length!==2) return;
+    const paragraphs = children(peer,w,'p');
+    if (!paragraphs.length || paragraphs.length!==children(peer).length) return;
+    const ids = new Map<string,number>();
+    for (const p of paragraphs) {
+        const version = getOoxmlAttribute(p,w14,'textId');
+        if (version!==undefined && !nativeWordIdentifier(version)) return;
+        const id = getOoxmlAttribute(p,w14,'paraId')?.toUpperCase();
+        if (!nativeWordIdentifier(id) || ids.has(id)) return;
+        ids.set(id,0);
+    }
+    for (const p of findOoxmlElements(context.root,w,'p')) {
+        const id = getOoxmlAttribute(p,w14,'paraId')?.toUpperCase();
+        if (ids.has(id)) ids.set(id,ids.get(id)!+1);
+    }
+    for (const count of ids.values()) if (count!==2) return;
+    return {box,legacy,definition,content,peer};
+}
+
+// Shape labels and the existing layout operation still require one text slot.
+export function singleShapeParagraph({content,peer}: NonNullable<ReturnType<typeof pairedShapeStories>>) {
+    const {wordprocessingml:w,word2010:w14,xml,xmlns} = OOXML_NAMESPACE;
+    const [owner,second] = children(content,w,'p'), [paragraph] = children(peer,w,'p');
+    if (!paragraph || !owner || second) return;
     const plain = (node:Element):boolean => node.name.namespaceUri===w && !/Change$/u.test(node.name.localName) &&
         node.attributes.every(a=>[w,w14,xml,xmlns].includes(a.name.namespaceUri)) &&
         children(node).every(plain);
     const [target,other]: Element[] = findOoxmlElements(peer,w,'t');
     if (target && !other && plain(peer) && target.children.length===1 && target.children[0]?.kind==='text') {
-        return { box,legacy,definition,target,owner,paragraph,text:target.children[0].value };
+        return { target,owner,paragraph,text:target.children[0].value };
     }
 }
 
 export function pairedShapeLabel(context:Context, placement:Element, shape:Element, value:string, navigation:Navigation) {
-    const pair = pairedShapeStory(context,placement,shape,false,navigation);
+    const stories = pairedShapeStories(context,placement,shape,false,navigation);
+    const pair = stories && singleShapeParagraph(stories);
     if (pair) {
         const {target,owner,paragraph} = pair;
         // Advance one shared stamp before reconciliation can give the two

@@ -118,7 +118,8 @@ function parseTablePart(entries, partPath, context) {
         throw new Error(`XLSX table autoFilter requires a header row: ${name}`);
     const id = `${context.stableSheetId}:table:${readXlsxTableIdentity(root) ?? partPath}`;
     const filter = autoFilter && parseXlsxAutoFilter(selectedFilterChild(root,autoFilter), context.namespaceUri, `${id}:auto-filter`);
-    const sortState = parseXlsxSortState(selectedFilterChild(root,firstOoxmlElement(root,context.namespaceUri,'sortState')),context.namespaceUri,id+':sort');
+    const sortState = parseXlsxSortState(selectedFilterChild(root,firstOoxmlElement(root,context.namespaceUri,'sortState')),
+        context.namespaceUri,id+':sort',{root,range,headerRowCount,totalsRowCount,columns});
     const filterReference = autoFilter && range.startCell + ':' + formatXlsxCellReference({
         row: range.end.row - totalsRowCount, column: range.end.column,
     });

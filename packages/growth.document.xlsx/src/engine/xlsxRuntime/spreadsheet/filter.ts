@@ -5,6 +5,7 @@ import { parseXlsxCellRangeReference } from './cellReference.js';
 import { xmlDateTime } from './xmlDateTime.js';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { decodeSpreadsheetText } from './spreadsheetText.js';
+import { tableHeaderSortKey } from '../compatibility/source.js';
 import { readRichFilter, richSortEntries, richSortFields } from './richFilterSort.js';
 const x14=ns.spreadsheet2010DataValidation;
 const isExtended=element=>element.name.namespaceUri===x14;
@@ -115,7 +116,7 @@ export function parseXlsxAutoFilter(element, namespaceUri, stableId) {
         ...(sortState ? { sortState } : {}),
     });
 }
-export function parseXlsxSortState(element, namespaceUri, stableId) {
+export function parseXlsxSortState(element, namespaceUri, stableId, table = undefined) {
     if (!element)
         return undefined;
     const rawReference = getOoxmlAttribute(element, '', 'ref');
@@ -146,9 +147,14 @@ export function parseXlsxSortState(element, namespaceUri, stableId) {
         if (!rawConditionReference)
             throw new Error('XLSX sortCondition reference is required');
         const key = filterRange(rawConditionReference);
+        let referenceKey = key;
         if (key.start.row<range.start.row || key.end.row>range.end.row ||
-            key.start.column<range.start.column || key.end.column>range.end.column)
-            throw new Error('XLSX sortCondition '+rawConditionReference+' is outside sortState '+reference);
+            key.start.column<range.start.column || key.end.column>range.end.column) {
+            referenceKey = table && !columnSort && !rich && conditions.length === 1 &&
+                tableHeaderSortKey(table, range, key);
+            if (!referenceKey)
+                throw new Error('XLSX sortCondition '+rawConditionReference+' is outside sortState '+reference);
+        }
         const sortBy = enumAttribute(condition, 'sortBy', ['value', 'cellColor', 'fontColor', 'icon'], 'value', 'sortCondition');
         const extended=isExtended(condition);
         const iconSet = optionalEnumAttribute(condition, 'iconSet', rich || extended ?
@@ -161,7 +167,8 @@ export function parseXlsxSortState(element, namespaceUri, stableId) {
         const record = {
             id: `${stableId}:${rich?'rich-condition':'condition'}:${index}`,
             index,
-            reference: key.reference,
+            reference: referenceKey.reference,
+            ...(referenceKey !== key ? {sourceReference: rawConditionReference} : {}),
             descending: booleanAttribute(condition, 'descending', false, 'sortCondition'),
             sortBy,
             ...(customList !== undefined ? { customList } : {}),

@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { setNativeParagraphId } from './wordAttributeNames.js';
 import { pairedShapeLabel } from '../../compatibility/shapeFallback.js';
+import { pairedTextBoxStory } from '../../compatibility/textBoxStory.js';
 import { pairedTextBoxLayout } from '../../compatibility/textBoxLayout.js';
 import { activeWordElements } from './wordDocumentEditor.part04.js';
 import { wordArtEffects } from '@mokrew/docx-shared/word-art';
@@ -57,6 +58,7 @@ export function writeWordTextBoxCommand(context, command) {
         if (!Number.isSafeInteger(command.paragraphIndex) || !paragraph || wordArtPreset(box)) {
             throw new Error('Select a paragraph in a native Word text box story');
         }
+        const updatePeer = pairedTextBoxStory(context,box,{findAncestor,activeWordElements});
         if (command.endParagraphIndex !== undefined && command.endParagraphIndex!==command.paragraphIndex) {
             // Linked boxes share one logical story. Keep the suffix's original
             // runs and properties, even when it paints in another frame.
@@ -82,6 +84,7 @@ export function writeWordTextBoxCommand(context, command) {
             if(command.startOffset!==length||command.text||command.runs||command.split)
               writeWordTextSelectionEdit(context,{...command,kind:command.split?'word.splitAtSelection':'word.editTextSelection',
                 endOffset:length},paragraph);
+            updatePeer?.();
             return;
         }
         if(command.guide!==undefined)writeWordTextSelectionEdit(context,{...command,kind:'word.setPhoneticGuide'},paragraph);
@@ -92,6 +95,7 @@ export function writeWordTextBoxCommand(context, command) {
                 expectedLength:command.expectedLength??wordVisibleTextLength(paragraph),
                 kind: command.split ? 'word.splitAtSelection' : 'word.editTextSelection' }, paragraph);
         }
+        updatePeer?.();
         return;
     }
     if (command.kind === 'word.setTextBoxText') {
@@ -121,7 +125,9 @@ export function writeWordTextBoxCommand(context, command) {
         if (command.color !== undefined || command.preset !== undefined) throw new TypeError('Select a WordArt shape');
         const contents = plainStory(context, box);
         if (!contents) throw new Error('Edit rich text or linked continuations in the first text box using its source application');
+        const updatePeer = pairedTextBoxStory(context,box,{findAncestor,activeWordElements});
         contents.children = storyParagraphs(context, command.text);
+        updatePeer?.();
         return;
     }
     const target = requireTextBox(context, command.targetDrawingId);

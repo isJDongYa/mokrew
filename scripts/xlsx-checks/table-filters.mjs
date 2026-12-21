@@ -630,6 +630,78 @@ test('S-P21 · External autoFilter flags survive both compilers without relaxing
 });
 
 const retainedFlag='etc:filterBottomFollowUsedRange="0"';
+test('S-P21 · a single marked table header key denotes its own data column only',()=>{
+  const source=fixture('85'), path='xl/tables/table1.xml';
+  const marked=mutate(source,path,'<autoFilter ','<autoFilter xmlns:etc="'+cellImageNamespace+'" '+retainedFlag+' ');
+  const add=(parts,attrs)=>mutate(parts,path,'<tableColumns ',
+    '<sortState ref="A3:C7"><sortCondition '+attrs+'/></sortState><tableColumns ');
+  const make=attrs=>add(marked,attrs);
+  const state=doc=>table(doc).sortState.conditions[0];
+  const value=(doc,ref,sid=sheetId)=>doc.readWorkbookView({view:'xlsx-agent-ast',
+    selector:{scope:'cell',sheetId:sid,cell:ref}}).xlsx.cell.value;
+  for(const descending of [false,true]){
+    const parts=make('ref="B2"'+(descending?' descending="1"':''));
+    const bytes=zipSync(parts),doc=open(bytes);
+    try{
+      assert.deepEqual(new Uint8Array(doc.serialize()),bytes);
+      const key=state(doc);
+      assert.equal(key.reference,'B3:B7');
+      assert.equal(key.sourceReference,'B2');
+      assert.equal(key.descending,descending);
+      assert.equal(value(doc,'B3'),10);
+      set(doc,'G7',9);
+      assert.ok(doc.undo());assert.ok(doc.redo());
+      round(doc,(copy,out,mode)=>{
+        assert.deepEqual(state(copy),key);
+        assert.equal(value(copy,'G7'),9);
+        assert.equal(value(copy,'A2','workbook:sheet:3'),187);
+        assert.ok(strFromU8(out[path]).includes(retainedFlag));
+        assert.ok(strFromU8(out[path]).includes('<sortCondition ref="B2"'));
+        if(mode==='incremental')assert.deepEqual(out[path],parts[path]);
+      });
+      doc.apply({kind:'sheet.sortRange',sheetId,range:'A2:C7',tableId:table(doc).id,hasHeader:true,
+        keys:[{column:2,order:'descending'}]});
+      assert.equal(value(doc,'A7'),'Oak');
+      assert.ok(doc.undo());assert.deepEqual(state(doc),key);
+      assert.ok(doc.redo());
+      round(doc,(copy,out)=>{
+        assert.equal(state(copy).reference,'B3:B7');
+        assert.equal(state(copy).sourceReference,undefined);
+        assert.equal(state(copy).descending,true);
+        assert.equal(value(copy,'A7'),'Oak');
+        assert.equal(value(copy,'D3'),'Ready');
+        assert.ok(strFromU8(out[path]).includes(retainedFlag));
+        assert.ok(strFromU8(out[path]).includes('ref="B3:B7"'));
+      });
+    }finally{doc.close()}
+  }
+  const bad=make('ref="B2"');
+  const alter=(before,after)=>mutate(bad,path,before,after);
+  for(const parts of [
+    add(source,'ref="B2"'),alter(retainedFlag,'etc:filterBottomFollowUsedRange="9"'),
+    alter('ref="B2"','ref="B1"'),alter('ref="B2"','ref="D2"'),alter('ref="B2"','ref="B2:B3"'),
+    alter('ref="B2"','ref="B2:C2"'),alter('ref="B2"','ref="B8"'),
+    alter('ref="A3:C7"','ref="A3:D7"'),alter('ref="A3:C7"','ref="A3:C6"'),
+    alter('ref="A3:C7"','ref="A4:C7"'),alter('<sortState ','<sortState columnSort="1" '),
+    alter('</sortState>','<sortCondition ref="C3:C7"/></sortState>'),
+    alter('name="Stage"','name="flow"'),make('ref="B2" sortBy="fontColor" dxfId="0"'),
+    alter('<sortState ','<sortState bogus="1" '),
+    alter('headerRowCount="1"','headerRowCount="0"'),
+  ]){
+    const doc=open(parts);
+    try{
+      assert.throws(()=>value(doc,'B3'),{code:'XLSX_OPAQUE_SHEET'});
+      rejected(doc,()=>set(doc,'B3',40),/cannot be edited/u);
+      assert.equal(value(doc,'A2','workbook:sheet:3'),187);
+    }finally{doc.close()}
+  }
+  const ordinary=open(make('ref="B4"'));
+  try{
+    assert.equal(state(ordinary).reference,'B4');
+    assert.equal(state(ordinary).sourceReference,undefined);
+  }finally{ordinary.close()}
+});
+
 test('S-P21 offset table keeps its filter attribute and original anchor across resize history',()=>{
   const seed=blank('offset.xlsx');
   try {

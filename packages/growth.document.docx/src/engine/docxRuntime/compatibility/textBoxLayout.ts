@@ -1,7 +1,7 @@
 import { OOXML_NAMESPACE as ns, childOoxmlElements, findOoxmlElements, getOoxmlAttribute,
     ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import type { NativeElement as Element } from '../ast/wordNodes.js';
-import { pairedShapeStory, type Context, type Navigation } from './shapeFallback.js';
+import { pairedShapeStories, singleShapeParagraph, type Context, type Navigation } from './shapeFallback.js';
 
 const {wordprocessingDrawing:wp, wordprocessingShape:wps, drawingml:a} = ns;
 const style = ooxmlName('','style','');
@@ -50,15 +50,13 @@ function linkedSize(raw:string, extent:Element, inner:Element) {
     if (axes.size===2) return ()=>edits.every(edit=>edit()) ? fields.join(';') : undefined;
 }
 
-// Match the same selected, single-paragraph pair as a native shape label.
 // A prior divergence in either dimension or flow disqualifies the entire pair.
-// Read the final numbers only after the native operation has validated them.
-export function pairedTextBoxLayout(context:Context,shape:Element,navigation:Navigation) {
+export function matchedTextBox(context:Context,shape:Element,navigation:Navigation) {
     const props = child(shape,wps,'cNvSpPr');
     if (!props || !['1','true'].includes(attr(props,'txBox')??'') || childOoxmlElements(props).length) return;
     const placement = navigation.findAncestor(context.root,shape,node=>node.name.namespaceUri===wp && node.name.localName==='inline');
     if (!placement) return;
-    const pair = pairedShapeStory(context,placement,shape,true,navigation);
+    const pair = pairedShapeStories(context,placement,shape,true,navigation);
     if (!pair) return;
     const {box,legacy,definition} = pair;
     const type = getOoxmlAttribute(legacy,ns.officeVml,'spt');
@@ -88,6 +86,14 @@ export function pairedTextBoxLayout(context:Context,shape:Element,navigation:Nav
     const oldSize = attr(legacy,'style')??'';
     const resize = linkedSize(oldSize,extent,inner);
     if (!resize) return;
+    return {pair,resize,body,oldSize,before,flow};
+}
+
+// Read the final numbers only after the native operation has validated them.
+export function pairedTextBoxLayout(context:Context,shape:Element,navigation:Navigation) {
+    const match = matchedTextBox(context,shape,navigation);
+    if (!match || !singleShapeParagraph(match.pair)) return;
+    const {pair:{box,legacy},resize,body,oldSize,before,flow} = match;
     return ()=>{
         const size = resize();
         const after = attr(body,'vert');

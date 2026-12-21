@@ -553,3 +553,115 @@ test('a failed layout operation leaves the matched fallback, revision and histor
   }
   s.close();
 });
+
+const boxRange=(startOffset,endOffset,change,paragraphIndex=0)=>({
+  kind:'word.editTextBoxParagraph',drawingId:'1',paragraphIndex,startOffset,endOffset,...change,
+});
+function editBox(s,command) {
+  const before=s.ast();
+  assert.deepEqual(s.apply(command).changedParts,[path]);
+  const after=s.ast();
+  assert.ok(s.undo());assert.equal(s.ast(),before);
+  assert.ok(s.redo());assert.equal(s.ast(),after);
+}
+function pairedStories(xml) {
+  const select=profile=>{
+    const root=processMarkupCompatibility(parseOoxmlXml(xml,path),profile,{validateOrder:true});
+    const boxes=findOoxmlElements(root,ns.wordprocessingml,'txbxContent');
+    assert.equal(boxes.length,1);
+    return boxes[0];
+  };
+  const owner=select(SUPPORTED_DOCX_NAMESPACES);
+  assert.deepEqual(select(noShapes),owner);
+  return findOoxmlElements(owner,ns.wordprocessingml,'p');
+}
+
+test('paired text box ranges keep stamps, formatting, splits and the following edit across both writes',()=>{
+  let s=layoutBox(xml=>xml.replaceAll('<w:txbxContent><w:p ','<w:txbxContent><w:p w14:textId="12223344" ')
+    .replaceAll('<w:r><w:t xml:space="preserve">Ready',
+      '<w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t xml:space="preserve">Ready')
+    .replaceAll('Ready</w:t>', 'Re</w:t></w:r><w:r w:rsidR="11882233"><w:t>ad</w:t></w:r><w:r><w:t>y</w:t>'));
+  const xml=()=>s.readPart(path).toString();
+  const shell=str=>fallbackXml(str).replace(/<w:txbxContent>.*?<\/w:txbxContent>/su,'');
+  const before=shell(xml());
+  function verify(expected){
+    const [first]=pairedStories(xml());
+    const saved=s.save();
+    for(const bytes of [saved,compileDocxArchive(s.ast(),s.entries(),'full')]){
+      const part=strFromU8(unzipSync(bytes)[path]);
+      const paragraphs=pairedStories(part);
+      assert.equal(shell(part),before);
+      assert.equal(paragraphs.length,expected.length);
+      const cold=open(file,bytes);
+      const id=cold.read({scope:'stories'}).word.items.find(x=>x.kind==='text-box').id;
+      assert.deepEqual(cold.read({scope:'stories',id}).word.items.map(p=>p.preview),expected);
+      cold.close();
+    }
+    s.close();s=open(file,saved);
+    return [getOoxmlAttribute(first,ns.word2010,'paraId'),getOoxmlAttribute(first,ns.word2010,'textId')];
+  }
+  const [id,stamp]=verify(['Ready']);
+  editBox(s,boxRange(2,4,{text:'u\u0308'}));
+  const [same,next]=verify(['Reu\u0308y']);
+  assert.equal(same,id);assert.match(next,/^[0-7][\dA-F]{7}$/u);assert.notEqual(next,stamp);
+  const initial=s.ast(),state=s.state();
+  assert.throws(()=>s.apply({kind:'document.batch',commands:[
+    boxRange(0,1,{text:'r'}),boxRange(3,4,{text:'x'}),
+  ]}),/grapheme cluster/);
+  assert.equal(s.ast(),initial);assert.deepEqual(s.state(),state);
+  editBox(s,boxRange(1,4,{format:{bold:true,color:'804000'}}));
+  assert.match(fallbackXml(xml()),/<w:color w:val="804000"/u);
+  assert.deepEqual(verify(['Reu\u0308y']),[id,next]);
+  editBox(s,boxRange(2,2,{split:true,text:''}));
+  const [first,split]=verify(['Re','u\u0308y']);
+  assert.equal(first,id);assert.notEqual(split,next);
+  editBox(s,boxRange(2,3,{text:'Z'},1));
+  assert.deepEqual(verify(['Re','u\u0308Z']),[id,split]);
+  editBox(s,boxRange(1,2,{endParagraphIndex:1,text:'\t & '}));
+  verify(['R\t & Z']);
+  s.close();
+});
+
+test('a whole replacement and an empty text box retain the paired story for the next command',()=>{
+  const s=layoutBox();
+  editBox(s,{kind:'word.setTextBoxText',drawingId:'1',text:'一\n二'});
+  assert.equal(pairedStories(s.readPart(path).toString()).length,2);
+  editBox(s,boxRange(0,1,{text:''}));
+  pairedStories(s.readPart(path).toString());
+  editBox(s,boxRange(0,0,{text:'新'}));
+  const saved=s.save(),cold=open(file,saved);
+  const part=cold.readPart(path).toString();
+  assert.equal(pairedStories(part).length,2);
+  assert.match(fallbackXml(part),/>新</u);
+  cold.close();s.close();
+});
+
+test('ambiguous, locked, marked or non-text branches stay independent even when both stories look alike',()=>{
+  for(const [name,change] of [
+    ['lock',xml=>xml.replace('<v:textbox>','<o:lock v:ext="edit" text="t"/><v:textbox>')],
+    ['different name',xml=>xml.replace('id="Brief"','id="Another"')],
+    ['different style',xml=>xml.replace('<w:r><w:t xml:space="preserve">Ready','<w:r><w:rPr><w:i/></w:rPr><w:t xml:space="preserve">Ready')],
+    ['unrelated text',xml=>xml.replace(fallbackXml(xml),fallbackXml(xml).replace('Ready</w:t>','Draft</w:t>'))],
+    ['duplicate paragraph',xml=>xml.replaceAll(/<w:txbxContent>(.*?)<\/w:txbxContent>/gsu,'<w:txbxContent>$1$1</w:txbxContent>')],
+    ['foreign attribute',xml=>xml.replaceAll('>Ready</w:t>',' other:key="1">Ready</w:t>')],
+    ['unknown attribute',xml=>xml.replaceAll('>Ready</w:t>',' w:other="1">Ready</w:t>')],
+    ['properties',xml=>xml.replaceAll('<w:r><w:t xml:space="preserve">Ready',
+      '<w:r><w:rPr><w:color w:val="FFFFFF" other:hint="yy"/></w:rPr><w:t xml:space="preserve">Ready')],
+    ['duplicate property',xml=>xml.replaceAll('<w:r><w:t xml:space="preserve">Ready',
+      '<w:r><w:rPr><w:i/><w:i/></w:rPr><w:t xml:space="preserve">Ready')],
+    ['marker',xml=>xml.replaceAll('Ready</w:t></w:r>','Ready</w:t></w:r><w:proofErr w:type="spellStart"/>')],
+    ['field',xml=>xml.replaceAll('Ready</w:t></w:r>','Ready</w:t></w:r><w:fldSimple w:instr=" PAGE "><w:r><w:t>7</w:t></w:r></w:fldSimple>')],
+  ]){
+    const s=layoutBox(change);
+    const original=fallbackXml(s.readPart(path).toString());
+    editBox(s,boxRange(0,1,{text:'r'}));
+    for(const bytes of [s.save(),compileDocxArchive(s.ast(),s.entries(),'full')]){
+      const xml=strFromU8(unzipSync(bytes)[path]);
+      assert.equal(fallbackXml(xml),original,name);
+      const active=processMarkupCompatibility(parseOoxmlXml(xml,path),SUPPORTED_DOCX_NAMESPACES,{validateOrder:true});
+      const [content]=findOoxmlElements(active,ns.wordprocessingml,'txbxContent');
+      assert.ok(findOoxmlElements(content,ns.wordprocessingml,'t').map(t=>t.children[0].value).join('').startsWith('ready'),name);
+    }
+    s.close();
+  }
+});

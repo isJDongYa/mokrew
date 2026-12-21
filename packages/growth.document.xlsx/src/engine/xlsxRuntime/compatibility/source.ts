@@ -1,3 +1,4 @@
+import { formatXlsxCellReference, parseXlsxCellRangeReference } from '../spreadsheet/cellReference.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import type { XmlElement as Element } from '../spreadsheet/xmlMappedFields.js';
 import { cellImageNamespace } from './displayImages.js';
@@ -41,6 +42,44 @@ export function nonIgnorableFilter(filter?:Element) {
   const name='filterBottomFollowUsedRange';
   const value=getOoxmlAttribute(filter,cellImageNamespace,name);
   if (['0','1','true','false'].includes(value??'')) return {name,namespace:cellImageNamespace};
+}
+
+type Range = ReturnType<typeof parseXlsxCellRangeReference>;
+type TableSort = {
+  root: Element; range: Range; headerRowCount: number; totalsRowCount: number;
+  columns: readonly {name:string}[];
+};
+
+// §18.3.1.91 requires the key to lie within the sort body. A marked
+// table can instead store its single value key at the column heading.
+// Project that column for reads only. Do not move the source attribute.
+export function tableHeaderSortKey(table: TableSort, body: Range, key: Range) {
+  const {root, range, headerRowCount, totalsRowCount, columns} = table;
+  const main = OOXML_NAMESPACE.spreadsheetml;
+  if (root.name.localName !== 'table' || root.name.namespaceUri !== main || headerRowCount !== 1 || totalsRowCount !== 0 ||
+      key.startCell !== key.endCell || key.start.row !== range.start.row ||
+      key.start.column < range.start.column || key.start.column > range.end.column ||
+      body.start.row !== range.start.row + 1 || body.start.column !== range.start.column ||
+      body.endCell !== range.endCell) return;
+  const filters = childOoxmlElements(root,main,'autoFilter') as Element[];
+  const states = childOoxmlElements(root,main,'sortState') as Element[];
+  if (filters.length !== 1 || states.length !== 1 || !nonIgnorableFilter(filters[0]) ||
+      getOoxmlAttribute(filters[0],'','ref') !== range.reference ||
+      childOoxmlElements(filters[0],main,'sortState').length ||
+      new Set(columns.map(c=>c.name.toLowerCase())).size !== columns.length) return;
+  const state = states[0]!;
+  const conditions = childOoxmlElements(state) as Element[];
+  const condition = conditions[0];
+  if (state.attributes.some(({name})=>name.namespaceUri !== OOXML_NAMESPACE.xmlns &&
+        (name.namespaceUri || !['ref','columnSort','caseSensitive','sortMethod'].includes(name.localName))) ||
+      conditions.length !== 1 || !condition || condition.name.namespaceUri !== main ||
+      condition.name.localName !== 'sortCondition' ||
+      getOoxmlAttribute(condition,'','ref') !== key.reference ||
+      condition.attributes.some(({name})=>name.namespaceUri !== OOXML_NAMESPACE.xmlns &&
+        (name.namespaceUri || !['ref','descending','sortBy'].includes(name.localName))) ||
+      (getOoxmlAttribute(condition,'','sortBy') ?? 'value') !== 'value') return;
+  return parseXlsxCellRangeReference([body.start,body.end].map(({row})=>
+    formatXlsxCellReference({row,column:key.start.column})).join(':'));
 }
 
 // Some files use an empty, connection-only FileBinding. The normal
