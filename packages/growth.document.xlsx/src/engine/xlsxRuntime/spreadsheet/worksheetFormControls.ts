@@ -305,6 +305,8 @@ export function insertXlsxCheckbox(entries,edit, addDrawing) {
             ...(numericControl(type)?['Val','Min','Max','Inc'].map((n,i)=>element(xp,excel,n,{},text([0,0,100,1][i]))):[]),
             ...(horizontal?[element(xp,excel,'Horiz')]:[]),
             ...(listBox?[
+                // A single arrow scrolls one entry, independently of paging.
+                element(xp,excel,'Inc',{},text(1)),
                 element(xp,excel,'Page',{},text(listBox.rows)),
                 element(xp,excel,'Dx',{},text(listBox.scrollWidth)),
             ]:[]),

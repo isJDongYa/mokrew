@@ -485,6 +485,7 @@ test('a new list retains its visible rows and scrollbar across choice edits and 
     assert.deepEqual([c.options.page,c.options.dx,c.value,c.items],[4,14,6,items]);
     assert.equal(cell(copy,'B16').content.value,6);
     const host=text(parts,legacy(parts));
+    assert.equal(host.match(/<x:Inc>1<\/x:Inc>/gu)?.length,1);
     assert.match(host,/<x:Page>4<\/x:Page>/u);
     assert.match(host,/<x:Dx>14<\/x:Dx>/u);
     assert.equal(host.match(/<x:ListItem>West<\/x:ListItem>/gu).length,2);
