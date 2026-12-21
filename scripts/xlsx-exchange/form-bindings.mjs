@@ -55,6 +55,88 @@ function round(book,name,inspect) {
   }
 }
 
+test('row insertion follows the linked cell in the model, the worksheet, the property and the fallback',()=>{
+  const book=fresh(),id=check(book);
+  apply(book,'setFormControlLink',{controlId:id,linkedCell:'F20'});
+  type(book,'F20',true);
+  const binding=(b,ref)=>{
+    assert.equal(control(b,id).linkedCell,ref);
+    assert.equal(control(b,id).checked,true);
+    assert.equal(agent(b,{scope:'objects'}).find(d=>d.control?.id===id).control.linkedCell,ref);
+    assert.equal(cell(b,ref.replaceAll('$','')).content.value,true);
+  };
+  apply(book,'insertRows',{beforeRow:19,count:1});
+  binding(book,'$F$21');
+  assert.ok(book.undo());binding(book,'$F$20');
+  assert.ok(book.redo());binding(book,'$F$21');
+  round(book,'form-insert-row',(copy,parts)=>{
+    binding(copy,'$F$21');
+    assert.ok(text(parts,page).includes('linkedCell="$F$21"'));
+    assert.ok(text(parts,control(copy,id).propertyPartPath).includes('fmlaLink="$F$21"'));
+    assert.ok(text(parts,legacy(parts)).includes('<x:FmlaLink>$F$21</x:FmlaLink>'));
+    type(copy,'F20',false);binding(copy,'$F$21');
+    type(copy,'F21',false);assert.equal(control(copy,id).checked,false);
+  });
+  book.close();
+});
+
+test('a foreign sheet column edit moves a qualified list and checkbox while the local return cell stays put',()=>{
+  const book=fresh(),flag=check(book);
+  apply(book,'setFormControlLink',{controlId:flag,linkedCell:"'Survey return'!B4"});
+  apply(book,'setRange',{sheet:second,sheetId:second,startCell:'H2',values:[['Elm'],['Pine']]});
+  apply(book,'addFormControl',{name:'Species',controlType:'combo',cell:'C9'});
+  const id=drawings(book).at(-1).control.id;
+  apply(book,'setFormControlProperties',{controlId:id,inputRange:"'Survey return'!H2:H3",value:2});
+  apply(book,'setFormControlLink',{controlId:id,linkedCell:'G17'});
+  apply(book,'insertColumns',{sheetId:second,beforeColumn:2,count:2});
+  round(book,'foreign-column',(copy,parts)=>{
+    assert.equal(control(copy,flag).linkedCell,"'Survey return'!$D$4");
+    assert.equal(control(copy,id).inputRange,"'Survey return'!$J$2:$J$3");
+    assert.equal(control(copy,id).linkedCell,'$G$17');
+    assert.deepEqual(control(copy,id).items,['Elm','Pine']);
+    assert.ok(text(parts,legacy(parts)).includes('!$J$2:$J$3'));
+    apply(copy,'setRange',{sheet:second,sheetId:second,startCell:'J3',values:[['Oak']]});
+    assert.deepEqual(control(copy,id).items,['Elm','Oak']);
+  });
+  book.apply({kind:'workbook.renameSheet',sheetId:second,name:"Seller's list"});
+  round(book,'foreign-title',(copy,parts)=>{
+    assert.equal(control(copy,flag).linkedCell,"'Seller''s list'!$D$4");
+    assert.equal(control(copy,id).inputRange,"'Seller''s list'!$J$2:$J$3");
+    assert.deepEqual(control(copy,id).items,['Elm','Pine']);
+    assert.equal(control(copy,id).linkedCell,'$G$17');
+  });
+  book.close();
+});
+
+test('removing the only return cell cannot redirect the control to a neighbour',()=>{
+  const book=fresh(),id=check(book);
+  apply(book,'setFormControlLink',{controlId:id,linkedCell:'F20'});
+  type(book,'F20',true);type(book,'F21',false);
+  assert.throws(()=>apply(book,'deleteRows',{startRow:20,count:1}),/控件引用/);
+  assert.equal(control(book,id).linkedCell,'$F$20');
+  assert.equal(cell(book,'F20').content.value,true);
+  assert.equal(cell(book,'F21').content.value,false);
+  apply(book,'deleteRows',{startRow:18,count:1});
+  assert.equal(control(book,id).linkedCell,'$F$19');
+  assert.equal(control(book,id).checked,true);
+  book.close();
+});
+
+test('a conflicting fallback blocks only a change that would move its bound cell',()=>{
+  const seed=fresh(),id=check(seed);
+  apply(seed,'setFormControlLink',{controlId:id,linkedCell:'F20'});
+  const parts=unzipSync(seed.compile({mode:'full'}).bytes);
+  seed.close();
+  mutate(parts,legacy(parts),'<x:FmlaLink>$F$20</x:FmlaLink>','<x:FmlaLink>$G$20</x:FmlaLink>');
+  const book=fresh(zip(parts));
+  apply(book,'insertRows',{beforeRow:25,count:1});
+  const before=sha(book.compile({mode:'full'}).bytes);
+  assert.throws(()=>apply(book,'insertRows',{beforeRow:18,count:1}),/绑定来源不一致/);
+  assert.equal(sha(book.compile({mode:'full'}).bytes),before);
+  assert.equal(control(book,id).linkedCell,'$F$20');
+  book.close();
+});
+
 test('C-108 two floating checkboxes follow one linked cell with preview disabled and keep the dependent formula',()=>{
   const book=fresh(),one=check(book),two=check(book,'Second','D5');
   for (const controlId of [one,two]) apply(book,'setFormControlLink',{controlId,linkedCell:"'Survey return'!B4"});

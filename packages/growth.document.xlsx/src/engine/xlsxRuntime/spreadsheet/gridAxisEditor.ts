@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/gridAxisEditor.mjs
+import { rebaseXlsxFormControls } from './worksheetFormControls.js';
 import { shiftVolatileDependencies } from './volatileDependencies.js';
 import { rewriteXlsxAxisPivots, translatedAxisRange } from './axisBindings.js';
 import { isPassiveGridPart } from './gridSource.js';
@@ -56,6 +57,8 @@ export function applyXlsxGridAxisMutationEdit(entries, edit) {
     let model = parseXlsxWorksheetModel(entries, edit.sheetId);
     if (edit.mutation === 'move') assertReorderScope(model,edit);
     assertInsertionDoesNotOverflow(model, edit);
+    const refs=referenceTransform(edit,sheet.name);
+    rebaseXlsxFormControls(entries,workbook,(value,owner)=>refs.formula(value,{transformUnqualified:owner.id===sheet.id}),model);
     shiftVolatileDependencies(entries,workbook,sheet,edit);
     rewriteXlsxAxisPivots(entries,workbook.advancedData,model,edit,inspection.profile.spreadsheetml);
     removeSemanticsDeletedWithAxis(entries, edit, model);
@@ -646,14 +649,14 @@ function rewriteCommentParts(entries, model, edit) {
 function transformZeroBasedAnchor(value, edit) {
     return referenceTransform(edit).zeroBasedCoordinate(value);
 }
-function referenceTransform(edit) {
+function referenceTransform(edit,targetSheetName) {
     return createXlsxReferenceTransform({
         axis: edit.axis,
         mutation: edit.mutation,
         start: edit.start,
         count: edit.count,
         ...(edit.mutation === 'move' ? { before:edit.before,overwrite:edit.overwrite } : {}),
-    });
+    },{targetSheetName});
 }
 function vmlChildText(parent, localName) {
     const child = childOoxmlElements(parent, parent.name.namespaceUri, localName)[0];

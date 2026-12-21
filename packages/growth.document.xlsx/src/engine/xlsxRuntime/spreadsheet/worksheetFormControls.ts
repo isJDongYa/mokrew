@@ -351,6 +351,69 @@ function linkedTarget(ctx, address) {
     return {sheet,cell,absolute,row:range.start.row,column:range.start.column};
 }
 
+// A structure edit relocates references, never the value of a bound cell.
+// Only the selected worksheet, property and VML owners can mirror a binding.
+const referenceFields=[
+    ['linkedCell','fmlaLink','linkedCell'],['inputRange','fmlaRange','listFillRange'],
+    ['groupLink','fmlaGroup'],['textSource','fmlaTxbx'],
+];
+export function rebaseXlsxFormControls(entries, workbook, rewrite, current) {
+    const graph=readXlsxPackageGraph(entries);
+    for (const sheet of workbook.sheets) {
+        if (sheet.kind!=='worksheet' || !outgoing(graph,sheet.partPath).some(rel=>rel.type.endsWith('/ctrlProp'))) continue;
+        const model=sheet.id===current?.id ? current : parseXlsxWorksheetModel(entries,sheet.id);
+        for (const {control} of [...model.drawings,...(model.standaloneControls??[])]) {
+            if (!control) continue;
+            const edits=[];
+            for (const [field,property,mirror] of referenceFields) {
+                const address=control[field];
+                if (!address) continue;
+                const next=rewrite(address,sheet);
+                if (next===address) continue;
+                if (!sheetRange(next)) throw Error('结构编辑会使表单控件引用失效，请先修改绑定。');
+                edits.push({address,property,mirror});
+            }
+            if (!edits.length) continue;
+            if (control.readOnly) throw Error('只读控件的绑定将受影响，未更改。');
+            const binding=formBinding(entries,{sheetId:sheet.id,controlId:control.id});
+            const {ctx,document,part,props,presentation,client,legacy}=binding;
+            // Preserve each producer's absolute flags and qualification. A stale
+            // mirror must not silently bind to a different cell after the move.
+            const mapped=(value,expected)=>{
+                const a=sheetRange(value),b=sheetRange(expected);
+                if (!a || !b || (a.sheet??sheet.name).toLowerCase()!==(b.sheet??sheet.name).toLowerCase() ||
+                    !isDeepStrictEqual(a.start,b.start) || !isDeepStrictEqual(a.end,b.end))
+                    throw Error('控件的多个绑定来源不一致，未更改。');
+                return rewrite(value,sheet);
+            };
+            let properties=false,host=false,shape=false;
+            for (const {address,property,mirror} of edits) {
+                const source=attr(props,property);
+                if (source!==undefined) {
+                    setOoxmlAttribute(props,ooxmlName('',property,''),mapped(source,address));
+                    properties=true;
+                }
+                const alias=mirror && presentation && attr(presentation,mirror);
+                if (alias) {
+                    setOoxmlAttribute(presentation,ooxmlName('',mirror,''),mapped(alias,address));
+                    host=true;
+                }
+                if (!client) continue;
+                const nodes=childOoxmlElements(client,excel,'F'+property.slice(1));
+                if (nodes.length>1) throw Error('控件存在多个同名绑定，未更改。');
+                if (!nodes.length) continue;
+                const chunks=nodes[0].children.filter(n=>n.kind==='text' || n.kind==='cdata');
+                const next=mapped(chunks.map(n=>n.value).join(''),address);
+                replaceRunText(chunks,next);
+                shape=true;
+            }
+            if (properties) writeXlsxPartTree(entries,part,document);
+            if (host) writeXlsxPartTree(entries,ctx.sheetPart,ctx.document);
+            if (shape) writeXlsxPartTree(entries,legacy.part,legacy.doc);
+        }
+    }
+}
+
 function formBinding(entries,edit,remove=false) {
     const ctx=contextOf(entries,edit.sheetId);
     const id=String(edit.controlId);
@@ -387,7 +450,7 @@ function formBinding(entries,edit,remove=false) {
 }
 
 // Keep existing run properties, wrapper elements and unrecognized extensions.
-function setCaptionText(nodes,name) {
+function replaceRunText(nodes,name) {
     const chars=Array.from(name);
     for(const [index,node] of nodes.entries()) {
         const count=index===nodes.length-1?chars.length:Array.from(node.value).length;
@@ -418,7 +481,7 @@ function renameVmlControl(root,shape,previous,name,caption) {
         }
     }
     collect(label);
-    if(nodes.length)setCaptionText(nodes,name);
+    if(nodes.length)replaceRunText(nodes,name);
     else if(!label.children.length)label.children=[element('','','div',{},text(name))];
 }
 
@@ -437,7 +500,7 @@ function renameShape(entries,ctx,id,name,caption) {
         const a=OOXML_NAMESPACE.drawingml;
         const nodes=childOoxmlElements(body,a,'p').flatMap(p=>childOoxmlElements(p,a,'r'))
             .flatMap(r=>childOoxmlElements(r,a,'t')).flatMap(t=>t.children.filter(n=>n.kind==='text'));
-        setCaptionText(nodes,name);
+        replaceRunText(nodes,name);
     }
     writeXlsxPartTree(entries,rel.resolvedTarget,document);
 }

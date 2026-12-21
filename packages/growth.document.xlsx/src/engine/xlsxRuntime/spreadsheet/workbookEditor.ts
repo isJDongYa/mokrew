@@ -11,6 +11,7 @@ import { ooxmlContentTypeForPart, } from '@mokrew/document/opc/ooxml/packageMode
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, cloneOoxmlNode, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, visitOoxmlElements, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { rebaseXlsxFormControls } from './worksheetFormControls.js';
 import { rewriteFormulaTextNodes, rewriteXlsxSheetReferences, rewriteXlsxFormulaSheetReference } from './formulaReferences.js';
 import { inspectXlsxPackage } from './package.js';
 import { tokenizeXlsxFormula } from './formulaLanguage.js';
@@ -121,6 +122,7 @@ function renameSheet(entries, context, edit) {
     assertAvailableSheetName(context, edit.name, sheet.id);
     if (sheet.name === edit.name)
         return;
+    rebaseXlsxFormControls(entries,context.model,value=>rewriteXlsxFormulaSheetReference(value,sheet.name,edit.name));
     for (const container of context.sheetsContainers) {
         const element = requiredSheetElement(container, context, sheet.relationshipId);
         setOoxmlAttribute(element, ooxmlName('', 'name', ''), edit.name);
