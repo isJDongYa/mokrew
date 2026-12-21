@@ -34,12 +34,44 @@ function destinationSection(sections, sectionId, neighboringSlideId) {
   return target;
 }
 
-function assignSlidesToSection(sections, orderedSlides, movedIds, destination) {
+// Check only the placement of the inserted block. Imported decks may already
+// contain gaps which an unrelated edit must not repair or reject.
+function assertSectionPlacement(sections, slides, position, count, target) {
+  if (!sections.length) return;
+  const left = slides[position - 1]?.id, right = slides[position + count]?.id;
+  if (!target) {
+    if (sections.some(section => section.slideIds.includes(left) && section.slideIds.includes(right))) {
+      throw new RangeError('PPTX unassigned slides cannot split a section');
+    }
+    return;
+  }
+  if (target.slideIds.includes(left) || target.slideIds.includes(right)) return;
+
+  // An empty section, including one whose entire contents are moving, fits
+  // between the preceding and following sections.
+  const positions = new Map(slides.map((slide, index) => [slide.id, index]));
+  const destination = sections.indexOf(target);
+  for (const [index, section] of sections.entries()) {
+    for (const id of section.slideIds) {
+      const at = positions.get(id);
+      if (at === undefined || (at >= position && at < position + count)) continue;
+      if (at < position ? index >= destination : index <= destination) {
+        throw new RangeError('PPTX slide position is outside the target section');
+      }
+    }
+  }
+}
+
+function assignSlidesToSection(sections, orderedSlides, movedIds, destination, position) {
   let changed = false;
   const updated = sections.map(section => {
-    const original = new Set(section.slideIds);
-    const slideIds = orderedSlides.filter(slide => movedIds.has(slide.id) ? section === destination : original.has(slide.id))
-      .map(slide => slide.id);
+    const slideIds = section.slideIds.filter(id => !movedIds.has(id));
+    if (section === destination) {
+      const index = slideIds.indexOf(orderedSlides[position - 1]?.id);
+      const next = slideIds.indexOf(orderedSlides[position + movedIds.size]?.id);
+      const offset = index >= 0 ? index + 1 : next >= 0 ? next : slideIds.length;
+      slideIds.splice(offset, 0, ...orderedSlides.slice(position, position + movedIds.size).map(slide => slide.id));
+    }
     if (slideIds.length === section.slideIds.length && slideIds.every((id, index) => id === section.slideIds[index])) return section;
     changed = true;
     return Object.freeze({ ...section, slideIds: Object.freeze(slideIds) });
@@ -72,7 +104,8 @@ export function movePptxAstSlides(ast, command) {
   const destination = destinationSection(sections, command.sectionId, (slides[command.position] ?? slides.at(-1))?.id);
   const orderChanged = ordered.some((slide, index) => slide !== slides[index]);
   if (!orderChanged && ids.every(id => destinationSection(sections, undefined, id) === destination)) return { ast, changed: false };
-  const relocated = assignSlidesToSection(sections, ordered, moving, destination);
+  assertSectionPlacement(sections, ordered, insertion, moving.size, destination);
+  const relocated = assignSlidesToSection(sections, ordered, moving, destination, insertion);
   const changedNodes = [slideOrderNode, ...(relocated === sections ? [] : [sectionRosterNode])];
   const rootMeta = dirtyNodeMeta(ast.meta);
   return Object.freeze({
@@ -121,8 +154,9 @@ function insertSlide(presentation, slide, position, sectionId) {
   const neighbor = slides[position - 1] ?? slides[position];
   const destination = destinationSection(presentation.sections, sectionId, neighbor?.id);
   slides.splice(position, 0, slide);
+  assertSectionPlacement(presentation.sections, slides, position, 1, destination);
   const sections = destination
-    ? assignSlidesToSection(presentation.sections, slides, new Set([slide.id]), destination)
+    ? assignSlidesToSection(presentation.sections, slides, new Set([slide.id]), destination, position)
     : presentation.sections;
   return { slides: Object.freeze(slides), sections, sectionNodes: sections === presentation.sections ? [] : [sectionRosterNode] };
 }
@@ -555,7 +589,12 @@ export function deletePptxAstSlide(ast, command) {
 }
 
 function allocateSlideId(ast) {
-  return allocatePptxNativeId([...ast.presentation.slides.map(({ id }) => id), ...ast.retiredIdentities.slides], 256, PPTX_MAX_SLIDE_ID);
+  // A dangling section reference must not silently acquire a newly inserted slide.
+  return allocatePptxNativeId([
+    ...ast.presentation.slides.map(({ id }) => id),
+    ...ast.presentation.sections.flatMap(section => section.slideIds),
+    ...ast.retiredIdentities.slides,
+  ], 256, PPTX_MAX_SLIDE_ID);
 }
 
 function decorateElements(elements, slideId) {

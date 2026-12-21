@@ -116,6 +116,67 @@ test('HX-11 MX-025 section members remain ordered by persistent slide ID after m
   } finally { doc.close() }
 });
 
+test('MX-025 section placement rejects split ranges without changing history or filling existing gaps', () => {
+  const doc = openSample('pptx-14-sections-outline-and-notes.pptx');
+  const deck = () => doc.ast().presentation;
+  const reject = command => {
+    const before = doc.ast(), state = doc.state();
+    for (const method of ['preflight', 'apply']) {
+      assert.throws(() => doc[method](command), /section/);
+      assert.equal(doc.ast(), before);
+      assert.deepEqual(doc.state(), state);
+    }
+  };
+  try {
+    const [first, second] = deck().sections;
+    for (const command of [
+      { kind: 'presentation.addSlide' },
+      { kind: 'presentation.duplicateSlide', slideId: '256' },
+      { kind: 'presentation.moveSlide', slideId: '260' },
+      { kind: 'presentation.moveSlides', slideIds: ['260'] },
+    ]) {
+      reject({ ...command, sectionId: second.id, position: 0 });
+      reject({ ...command, sectionId: null, position: 1 });
+      reject({ ...command, sectionId: second.id, position: 1 });
+      reject({ ...command, sectionId: first.id, position: command.kind === 'presentation.moveSlide' ? 4 : 5 });
+    }
+    const insert = { kind: 'presentation.duplicateSlide', slideId: '260', position: 3, sectionId: null };
+    assert.ok(doc.apply(insert).changed);
+    assert.deepEqual(deck().sections, [first, second]);
+    assert.ok(doc.undo());
+    assert.ok(doc.apply({ kind: 'presentation.addSection', startSlideId: '259', name: 'Tail' }).changed);
+    assert.deepEqual(deck().sections[1].slideIds, []);
+    reject({ ...insert, position: 0, sectionId: second.id });
+    assert.ok(doc.apply({ ...insert, sectionId: second.id }).changed);
+    assert.deepEqual(deck().sections[1].slideIds, [deck().slides[3].id]);
+    assert.ok(doc.undo());
+    assert.deepEqual(deck().sections[1].slideIds, []);
+    assert.ok(doc.redo());
+    assert.deepEqual(deck().sections.flatMap(s => s.slideIds), deck().slides.map(s => s.id));
+  } finally { doc.close() }
+});
+
+test('MX-025 a copy in another section leaves imported members in their original order', () => {
+  const name = 'pptx-14-sections-outline-and-notes.pptx', part = 'ppt/presentation.xml';
+  const entries = readOoxmlArchive(sample(name));
+  const members = ['257', '256', '261', '258'];
+  const list = members.map(id => '<p14:sldId id="' + id + '"/>').join('');
+  writeArchiveText(entries, part, readArchiveText(entries, part)
+    .replace(/<p14:sldIdLst>.*?<\/p14:sldIdLst>/u, '<p14:sldIdLst>' + list + '</p14:sldIdLst>'));
+  const doc = createPptxDocumentSession(name, writeOoxmlArchive(entries));
+  const first = session => session.ast().presentation.sections[0].slideIds;
+  try {
+    assert.deepEqual(first(doc), members);
+    assert.ok(doc.apply({ kind: 'presentation.duplicateSlide', slideId: '260' }).changed);
+    assert.deepEqual(first(doc), members);
+    const cold = createPptxDocumentSession(name, doc.serialize());
+    try {
+      assert.ok(!cold.ast().presentation.slides.some(s => s.id === '261'));
+      assert.deepEqual(first(cold), members);
+    } finally { cold.close() }
+  } finally { doc.close() }
+});
+
 test('MX-025 copying without a section preserves unrelated slide lists and honors the insertion boundary', async () => {
   const path = 'ppt/presentation.xml';
   const name = 'pptx-14-sections-outline-and-notes.pptx';
