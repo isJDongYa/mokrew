@@ -7,6 +7,7 @@ import type { LicenseInfo, Order } from './license-grant.js';
 
 const files = new Map([
   ['en','LICENSE'], ['zh-CN','LICENSE.zh-CN'], ['notice','NOTICE'],
+  ['components','LICENSES/third-party/components.json'], ['sbom','LICENSES/third-party/sbom.cdx.json'],
   ['third-party','LICENSES/third-party/THIRD-PARTY-NOTICES.txt'], ['source','LICENSES/release.json'],
   ...(['commercial/Commercial-Grants','contributor/MCCALA','notices/Notices','guidance/Guide','guidance/Examples'] as const)
     .flatMap(file => ['en','zh-CN'].map(lang => [file.split('/')[1]+'-'+lang,

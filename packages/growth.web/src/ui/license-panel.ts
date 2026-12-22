@@ -24,6 +24,8 @@ export function createLicensePanel(app:Workbench, body:HTMLElement):Panel {
     ['Commercial-Grants',t('商业授权及订单','Commercial grants and orders')], ['MCCALA','MCCALA'],
     ['Notices',t('声明模板','Notice templates')], ['Guide',t('适用说明','Guide')],
     ['Examples',t('适用案例','Examples')], ['third-party',t('第三方声明','Third-party notices')],
+    ['components',t('组件及对应源码','Components and sources')], ['sbom','CycloneDX SBOM'],
+    ['growth-notices',t('已安装的 Growth','Installed Growth packages')],
     ['source',t('发行清单','Release manifest')],
   ] as const) documents.add(new Option(label,id));
   language.add(new Option('中文','zh-CN'));
@@ -42,28 +44,66 @@ export function createLicensePanel(app:Workbench, body:HTMLElement):Panel {
   let termsId = '';
   let busy = false;
   const save = element('a','legal-link',t('下载','Download'));
-  toolbar.append(documents,language,save);
+  const filter = input(t('查找组件或作者','Find a component or author'),'','search');
+  filter.placeholder = t('查找组件或作者','Find a component or author');
+  const installed = element('select');
+  installed.setAttribute('aria-label',t('已安装的版本','Installed version'));
+  filter.hidden = installed.hidden = true;
+  toolbar.append(documents,language,installed,filter,save);
+  let blocks:string[] = [];
+  const separator = '\n\n--------------------\n\n';
+  function find() {
+    const term = filter.value.trim().toLowerCase();
+    const matches = term ? blocks.filter(block=>block.toLowerCase().includes(term)) : blocks;
+    reader.textContent = matches.length ? matches.join(separator) : t('没有匹配的组件','No matching components');
+    reader.scrollTop = 0;
+  }
+  filter.oninput = find;
+  installed.onchange = () => { void render(true).catch(fail) };
   async function read(key:string) {
     const response = await fetch('/license/'+key,{signal,credentials:'omit'});
     if (!response.ok) throw new Error(t('文档无法读取','Cannot read document'));
     return response.text();
   }
-  async function render() {
+  async function render(reuse = false) {
     const id = ++serial;
     const name = documents.value;
-    language.disabled = ['source','notice','third-party'].includes(name);
+    const growth = name === 'growth-notices';
+    language.disabled = ['source','notice','third-party','components','sbom','growth-notices'].includes(name);
+    filter.value = '';
+    blocks = [];
+    installed.hidden = filter.hidden = true;
     const key = name === 'license' ? language.value : language.disabled ? name : name+'-'+language.value;
     reader.textContent = '';
     save.hidden = true;
     record.hidden = true;
-    const text = await read(key);
+    if (growth && !reuse) {
+      const choices:{id:string;version:string;evidence:string}[] = await app.licenseAction({action:name},signal);
+      if (id !== serial || signal.aborted) return;
+      installed.replaceChildren(...choices.map(c=>new Option(c.id+' '+c.version+' · '+c.evidence.slice(0,8),c.evidence)));
+      if (!choices.length) {
+        reader.textContent = t('没有额外安装的 Growth','No additional Growth packages installed');
+        return;
+      }
+    }
+    const text:string = growth ? (await app.licenseAction({action:name,evidence:installed.value},signal)).text : await read(key);
     if (id !== serial || signal.aborted) return;
-    reader.textContent = text;
+    installed.hidden = !growth;
+    filter.hidden = !growth && name !== 'third-party' && name !== 'components';
+    if (filter.hidden) reader.textContent = text;
+    else {
+      if (name === 'components') {
+        const inventory = JSON.parse(text);
+        blocks = [...inventory.npm,...inventory.supplements,...inventory.resources,...inventory.sources].map(item=>JSON.stringify(item,null,2));
+      } else blocks = text.split(separator);
+      find();
+    }
     reader.scrollTop = 0;
     reader.lang = language.disabled ? '' : language.value;
     reader.setAttribute('aria-label',documents.selectedOptions[0]!.text);
+    if (growth) return;
     save.href = '/license/'+key;
-    save.download = 'Mokrew-'+key+(key === 'source' ? '.json' : '.txt');
+    save.download = 'Mokrew-'+key+(['source','components','sbom'].includes(key) ? '.json' : '.txt');
     save.hidden = false;
     record.hidden = name !== 'license';
   }

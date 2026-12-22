@@ -65,7 +65,8 @@ export class RunningTree {
     const info = JSON.parse(licenseText('source', release)!);
     this.legal = {
       licenseText: key => licenseText(key,release),
-      licenseAction: request => licensing(this.directory,info,request),
+      licenseAction: request => request.action === 'growth-notices'
+        ? this.catalogue.notices(request.evidence) : licensing(this.directory,info,request),
     };
     this.store = new Store(directory, complete => { this.completeUpgrade = complete });
     let tree: Tree | undefined;

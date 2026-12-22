@@ -308,6 +308,24 @@ export class GrowthCatalogue {
   }
   get revision() { return this.state.revision }
   get pending() { return Boolean(this.state.pending) }
+  // Called only from the authenticated local license panel. Clients select a
+  // verified version, never a filesystem path or an arbitrary package member.
+  notices(evidence?: unknown) {
+    if (evidence === undefined) return [...this.packages.values()]
+      .filter(pack => pack.source !== 'builtin' && pack.directory && pack.files)
+      .map(({id,version,license,evidence})=>({id,version,license,evidence}));
+    const pack = typeof evidence === 'string' ? this.packages.get(evidence) : undefined;
+    if (!pack?.directory || !pack.files || pack.source === 'builtin') throw new Error('未知的 Growth 版本');
+    const documents = ['LICENSE','LICENSE.txt','LICENSE.md','LICENSE.zh-CN','NOTICE','NOTICE.txt',
+      'THIRD-PARTY-NOTICES.md','THIRD-PARTY-NOTICES.txt','LICENSES/third-party/THIRD-PARTY-NOTICES.txt'];
+    return { text: [pack.id+' '+pack.version,pack.license,...documents.filter(file=>pack.files!.has(file)).map(file=>{
+      const path = checkedFile(pack,file);
+      if (lstatSync(path).size > 8*1024*1024) throw new Error('许可文件过大，请在包内查看');
+      const body=readFileSync(path);
+      if (hash(body)!==pack.files!.get(file)) throw new Error('Growth 声明已改变');
+      return file+'\n\n'+body.toString('utf8');
+    })].filter(Boolean).join('\n\n--------------------\n\n') };
+  }
   protected(id: string) { return this.permanent.has(id) }
   get fingerprint() {
     return digest([...this.live.values()].map(pack => [pack.id, pack.evidence]).sort());

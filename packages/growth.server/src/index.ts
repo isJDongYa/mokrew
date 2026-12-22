@@ -86,7 +86,7 @@ function staticFile(path: string, response: ServerResponse, platform: ServerPlat
     const key = path === '/license' ? 'en' : path.slice('/license/'.length);
     const body = platform.licenseText?.(key);
     if (body === undefined) { json(response, 404, {error:'Unknown license document'}); return true }
-    response.writeHead(200, { 'content-type':(key === 'source' ? 'application/json' : 'text/plain') + '; charset=utf-8',
+    response.writeHead(200, { 'content-type':(['source','components','sbom'].includes(key) ? 'application/json' : 'text/plain') + '; charset=utf-8',
       'cache-control':'no-cache', 'x-content-type-options':'nosniff' });
     response.end(body);
     return true;
@@ -244,7 +244,7 @@ function handle(entries: ServerEntries, token: string, httpEnabled: boolean, pla
           json(res, 403, {error:'请在本地通过 mk license 管理授权'}); return;
         }
         const request = record(await bodyOf(req, 64 * 1024));
-        if (!['status','accept','import','add','remove','replace'].includes(String(request.action))) {
+        if (!['status','accept','import','add','remove','replace','growth-notices'].includes(String(request.action))) {
           json(res, 400, {error:'未知许可操作'}); return;
         }
         json(res, 200, platform.licenseAction(request));

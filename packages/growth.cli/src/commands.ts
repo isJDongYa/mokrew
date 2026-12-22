@@ -543,7 +543,8 @@ export const commands = [
       showGoal((await context.call<Session>('goal.' + action, { session: context.needSession().id })).goal))),
   command('version', '', '显示 Mokrew 版本'),
   command('license', '', '查看 Mokrew License 全文、声明和源码', noArgs, undefined, [
-    option('lang', 'zh-CN 或 en', '语言'), option('third-party','第三方声明'), option('source','源码及发行信息'),
+    option('lang', 'zh-CN 或 en', '语言'), option('third-party','第三方声明'),
+    option('components','第三方组件、许可及对应源码'), option('sbom','CycloneDX 软件物料清单'), option('source','源码及发行信息'),
     option('notice','版权与来源'), option('document','Commercial-Grants、MCCALA、Notices、Guide 或 Examples','文档')]),
   command('license status', '', '本机确认记录与授权状态'),
   command('license accept', '<条款摘要> <签署人> <本人或代表权限>', '确认已阅读并接受指定版本，独立于启动导览', [3,3], undefined, [option('lang','zh-CN 或 en','语言')]),

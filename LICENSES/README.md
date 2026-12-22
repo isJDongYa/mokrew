@@ -24,6 +24,8 @@ mk license --lang zh-CN
 mk license --notice
 mk license --source --json
 mk license --third-party
+mk license --components --json
+mk license --sbom --json
 mk license --document MCCALA --lang zh-CN
 mk license --document Commercial-Grants
 mk license status
