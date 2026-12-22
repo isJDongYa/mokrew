@@ -41,6 +41,7 @@ import type { EditorLocation, EditorState } from './editor.js';
 import { editorStateForStorage, restoreEditorState } from './editor.js';
 import { createManagement } from './management.js';
 import { AccountControl } from './account.js';
+import { createRailMore } from './rail-more.js';
 import type { ManagementPage, Preferences, SettingsSection } from './management.js';
 import { installTypography, readingSizeChanged } from './typography.js';
 import { showTerminalWindow } from './terminal-window.js';
@@ -100,6 +101,7 @@ const compactWidth = 768;
 const centerPages: Record<string, ManagementPage | undefined> = { settings: 'settings' };
 const defaultSideWidth = () => Math.max(1, Math.round(extent * Math.min(.25, 224 / Math.max(1, innerWidth - 48))));
 const graphicalLayout = () => initialWindowLayout(defaultSideWidth());
+const extraRailWindows = new Set<WindowKind>(['archived']);
 const windowEntries = [
   { id: 'sessions', label: 'sessionTree', icon: 'message-square', feature: 'sessions' },
   { id: 'session', label: 'session', icon: 'messages-square', feature: 'sessions' },
@@ -226,6 +228,9 @@ export class Workbench {
   language: Language = retained('mokrew-language', defaultAppearance.language);
   theme: 'dark' | 'light' = retained('mokrew-theme', defaultAppearance.theme);
   readonly account = new AccountControl(this);
+  private railMore?: ReturnType<typeof createRailMore>;
+  private railKey = '';
+  private readonly railControls = new Map<WindowKind, HTMLButtonElement>();
   private readonly initialFonts = readTypography({ conversationSize: Number(retained('mokrew-conversation-size', defaultAppearance.conversationSize)) });
   private savedFonts = this.initialFonts;
   private typography = this.initialFonts;
@@ -997,6 +1002,7 @@ export class Workbench {
   }
   private replaceLayout(layout: WindowLayout): void {
     this.saveLayout(layout);
+    this.railMore?.close();
     this.popups.closeAll();
     this.layout = layout;
     this.render();
@@ -1754,6 +1760,7 @@ export class Workbench {
     this.openManagement('settings');
   }
   openManagement(page: ManagementPage = 'home', section?: SettingsSection): void {
+    this.railMore?.close();
     if (!this.management) {
       this.managementReturn = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
       this.management = createManagement(this, () => this.closeManagement());
@@ -1806,25 +1813,47 @@ export class Workbench {
     });
   }
   private renderActivity(): void {
-    const previous = (document.activeElement as HTMLElement | null)?.dataset.railView;
+    const entries = this.availableWindows();
+    const key = [this.language, ...entries.map(entry => entry.id)].join('/');
+    // Keep the rail, its scroll position and the open strip intact across live session updates.
+    if (this.railKey !== key) {
+      this.mountActivity(entries);
+      this.railKey = key;
+    }
     const shown = new Set(displayedDocks(this.layout, this.compact).map(dock => dock.window));
-    const navigation = element('div', 'rail-main');
-    const utility = element('div', 'rail-utility');
-    for (const entry of this.availableWindows()) {
-      const control = button(this.tr(entry.label), () => this.activateRail(entry.id), entry.icon);
-      const visible = String(shown.has(entry.id));
-      control.dataset.railView = entry.id;
+    for (const [id, control] of this.railControls) {
+      const visible = String(shown.has(id));
       control.dataset.selected = visible;
       control.setAttribute('aria-pressed', visible);
-      const menu = (anchor: Anchor) => this.popups.menu(anchor, this.dockChoices(entry.id), { caption: this.tr('moveToDock') });
+    }
+    if (this.railMore) this.railMore.trigger.dataset.selected = String([...shown].some(id => extraRailWindows.has(id)));
+  }
+  private mountActivity(entries: typeof windowEntries[number][]): void {
+    this.railMore?.close();
+    const previous = (document.activeElement as HTMLElement | null)?.dataset.railView;
+    const navigation = element('div', 'rail-main');
+    const utility = element('div', 'rail-utility');
+    const more = createRailMore(this.tr('more'));
+    this.railControls.clear();
+    for (const entry of entries) {
+      const control = button(this.tr(entry.label), () => this.activateRail(entry.id), entry.icon);
+      this.railControls.set(entry.id, control);
+      control.dataset.railView = entry.id;
+      const extra = extraRailWindows.has(entry.id);
+      const menu = (anchor: Anchor) => {
+        more.close();
+        this.popups.menu(extra && anchor === control ? more.trigger : anchor, this.dockChoices(entry.id), { caption: this.tr('moveToDock') });
+      };
       control.addEventListener('contextmenu', event => { event.preventDefault(); menu(cursor(event)) });
       control.addEventListener('keydown', event => {
         if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') { event.preventDefault(); menu(control) }
       });
-      if (entry.id === 'files' || entry.id === 'editor') navigation.append(element('div', 'rail-separator'));
-      navigation.append(control);
+      if (!extra && (entry.id === 'files' || entry.id === 'editor')) navigation.append(element('div', 'rail-separator'));
+      (extra ? more.strip : navigation).append(control);
     }
     utility.append(this.account.railButton());
+    this.railMore = more.strip.childElementCount ? more : undefined;
+    if (this.railMore) utility.append(more.root);
     activity.replaceChildren(navigation, utility);
     if (previous) activity.querySelector<HTMLElement>('[data-rail-view="' + CSS.escape(previous) + '"]')?.focus({ preventScroll: true });
   }

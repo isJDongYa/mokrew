@@ -13,6 +13,7 @@ import { promisify } from 'node:util';
 import { unzipSync, zipSync } from 'fflate';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { checkWindowHeaders } from './check-window-headers.mjs';
+import { checkRailMore } from './check-rail-more.mjs';
 
 if (process.argv[2] === '--help') {
   console.log('Usage: node scripts/check-desktop.mjs [app]\n' +
@@ -2459,7 +2460,9 @@ try {
   }
   const centerDock = await evaluate('document.querySelector("[data-view=session]").dataset.dock');
   assert.equal(await evaluate('document.querySelector("#connection").hidden'), true);
-  assert.deepEqual(await evaluate('[...document.querySelectorAll("#activity .rail-utility button")].map(button => button.dataset.railView)'), ['account']);
+  await checkRailMore({ evaluate, call, until, shot });
+  await evaluate('document.querySelector("#activity [data-rail-view=session]").click()');
+  assert.equal(await evaluate('document.querySelector("[data-view=session]").dataset.dock'), centerDock);
   assert.ok(await evaluate('Boolean(document.querySelector("#activity .account-avatar .icon"))'), 'the signed-out desktop client uses the default avatar');
   await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 24, y: 360 });
   assert.deepEqual(await evaluate('[...document.querySelectorAll(".dock-nav-menu")].map(menu => getComputedStyle(menu).opacity)'), ['1', '1']);

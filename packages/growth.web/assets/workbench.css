@@ -185,16 +185,41 @@ svg, .icon { display: inline-block; inline-size: 16px; block-size: 16px; flex: n
 }
 #activity {
   flex: 0 0 48px;
+  min-inline-size: 0;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   gap: 6px;
-  overflow: hidden;
   background: var(--rail);
 }
 .rail-main, .rail-utility { display: grid; grid-auto-rows: min-content; align-items: start }
 .rail-main { min-block-size: 0; overflow: auto; scrollbar-width: none }
 .rail-utility { flex: none; margin-block-start: auto }
+.rail-more { --rail-gap: 5px; position: relative; display: grid; z-index: 8 }
+/* Keep the visual gap inside the hover target, even when the pointer rests there. */
+.rail-more:has(> .rail-strip:not([hidden]))::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 100%;
+  inline-size: var(--rail-gap);
+}
+.rail-strip {
+  position: absolute;
+  inset-inline-start: calc(100% + var(--rail-gap));
+  inset-block-end: 0;
+  display: grid;
+  gap: 2px;
+  inline-size: 48px;
+  max-block-size: calc(100dvh - var(--status-height) - 8px);
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 3px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--rail);
+  box-shadow: var(--popup-shadow);
+}
 .account-avatar {
   inline-size: 30px;
   block-size: 30px;
@@ -217,7 +242,8 @@ svg, .icon { display: inline-block; inline-size: 16px; block-size: 16px; flex: n
   position: relative;
 }
 #activity button .icon { inline-size: 22px; block-size: 22px }
-#activity button:hover { color: var(--text); background: var(--hover) }
+#activity .rail-strip button { block-size: 40px; border-radius: 8px }
+#activity button:hover, #activity .rail-more > button[aria-expanded="true"] { color: var(--text); background: var(--hover) }
 #activity button[data-selected="true"] { color: var(--text); background: var(--hover) }
 #activity button[data-selected="true"]::before {
   position: absolute;
