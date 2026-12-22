@@ -17,6 +17,7 @@ const mac = process.platform === 'darwin';
 const windows = process.platform === 'win32';
 const program = join(bundle, mac ? 'Contents/Resources/app' : 'resources/app');
 verifyPlatformContents(program, { platform: process.platform, arch: process.arch });
+execFileSync(process.execPath,['scripts/license-audit.mjs','verify','--installed',program],{stdio:'inherit'});
 const executable = join(bundle, mac ? 'Contents/MacOS/mokrew' : windows ? 'mokrew.exe' : 'mokrew');
 const commands = ['mokrew', 'mk'];
 const bin = join(bundle, mac ? 'Contents/Resources/bin' : 'bin');

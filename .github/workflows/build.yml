@@ -46,12 +46,28 @@ jobs:
       - run: npm run license:check
       - run: npm run build
       - run: npm run license:check -- --tree dist/tree
+      - run: npm run license:verify
+      - name: Verify standalone packages and headless installation
+        shell: bash
+        run: |
+          mkdir -p dist/license-test
+          for format in docx xlsx pptx pdf; do
+            node scripts/growth.mjs pack "packages/growth.document.$format" "dist/license-test/$format.growth"
+          done
+          npm run license:pack -- @mokrew/seed dist/license-test
+          npm run license:pack -- @mokrew/xlsx-shared dist/license-test
+          npm run license:verify -- dist/license-test/*.growth dist/license-test/*.tgz
+          npm run build -- --profile=headless
+          node scripts/package.mjs --tree=tree-headless --isolated dist/license-test
+          npm run license:verify -- --installed dist/license-test/tree-headless
       - name: Check designated release and preserve corresponding source
         if: github.ref_type == 'tag'
         shell: bash
         run: |
           npm run license:check -- --tree dist/tree --release
+          npm run license:release
           if [[ "$RUNNER_OS" == Linux ]]; then
+            npm run license:sources
             git archive --format=zip --prefix=mokrew-"$GITHUB_REF_NAME"/ -o dist/mokrew-"$GITHUB_REF_NAME"-source.zip HEAD
           fi
       - name: Prepare Linux native tool tests
@@ -65,7 +81,7 @@ jobs:
       - name: Test Windows file, document, and desktop tools
         if: runner.os == 'Windows'
         run: |
-          node --test tests/licenses.test.mjs tests/contracts.test.mjs tests/platform-tools.test.mjs tests/platform-runtime.test.mjs tests/document-pages.test.mjs tests/computer.test.mjs tests/skills.test.mjs
+          node --test tests/licenses.test.mjs tests/third-party.test.mjs tests/document-private-identifiers.test.mjs tests/contracts.test.mjs tests/platform-tools.test.mjs tests/platform-runtime.test.mjs tests/document-pages.test.mjs tests/computer.test.mjs tests/skills.test.mjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node dist/cli.js tui --help
       - name: Test Windows Agent tool dispatch
@@ -173,14 +189,20 @@ jobs:
         if: github.ref_type == 'tag'
         with:
           name: mokrew-${{ matrix.target }}
-          path: dist/installers/*.${{ matrix.extension }}
+          path: |
+            dist/installers/*.${{ matrix.extension }}
+            dist/compliance/*-third-party-notices.zip
+            dist/compliance/*-sbom.cdx.json
+            dist/compliance/*-audit.txt
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v6
         if: github.ref_type == 'tag' && runner.os == 'Linux'
         with:
           name: mokrew-source
-          path: dist/mokrew-*-source.zip
+          path: |
+            dist/mokrew-*-source.zip
+            dist/compliance/*-third-party-sources.zip
           if-no-files-found: error
 
   publish:
@@ -203,5 +225,11 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#v}"
           packages=("mokrew-$version-macos-arm64.dmg" "mokrew-$version-windows-x64-setup.exe" "mokrew-$version-linux-x64.deb" "mokrew-$GITHUB_REF_NAME-source.zip")
+          mv installers/* compliance/* .
+          packages+=("mokrew-$version-third-party-sources.zip")
+          for target in darwin-arm64 win32-x64 linux-x64; do
+            stem="mokrew-$version-$target-full"
+            packages+=("$stem-third-party-notices.zip" "$stem-sbom.cdx.json" "$stem-audit.txt")
+          done
           sha256sum -- "${packages[@]}" > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${packages[@]}" SHA256SUMS
