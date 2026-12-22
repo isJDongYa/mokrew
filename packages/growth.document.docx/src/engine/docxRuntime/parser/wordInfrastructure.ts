@@ -1,6 +1,5 @@
 // @ts-nocheck
 import { wordOfficeSettings } from './wordOfficeFeatures.js';
-// Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/wordInfrastructure.mjs
 import { wordMergeReferenceId, wordMergeRelationshipRole, wordRecipientBinding } from '../wordRecipientRules.js';
 import { wordBoolean, wordHex } from './wordSchemaValues.js';
 import { internalDocxTarget } from '../opc/internalTarget.js';

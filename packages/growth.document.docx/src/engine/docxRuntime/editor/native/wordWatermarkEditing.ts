@@ -88,7 +88,7 @@ function textShape(context: StoryContext, option: Extract<Options,{type:'text'}>
   const anchor = node('wp:anchor',{distT:0,distB:0,distL:0,distR:0,simplePos:0,relativeHeight:0,
     behindDoc:1,locked:0,layoutInCell:0,allowOverlap:1},[
     node('wp:simplePos',{x:0,y:0}),align('H'),align('V'),node('wp:extent',{cx,cy}),node('wp:wrapNone'),
-    node('wp:docPr',{id,name:'EchoInkWatermarkText'}),node('wp:cNvGraphicFramePr'),
+    node('wp:docPr',{id,name:'MokrewWatermarkText'}),node('wp:cNvGraphicFramePr'),
     node('a:graphic',{},[node('a:graphicData',{uri:wsh},[shape])]),
   ]);
   return node('w:p',{...declarations,'mc:Ignorable':'wsh w14'},[node('w:r',{},[node('w:drawing',{},[anchor])])]);
@@ -99,7 +99,7 @@ function pictureShape(entries: Map<string,Uint8Array>,path: string,context: Stor
   const paragraph = addWordImage(entries,path,context,{...option,alt:'Picture watermark'}) as WordWatermarkXmlElement;
   context.root.children.push(paragraph);
   const info=within(paragraph,'docPr')[0]!;
-  setOoxmlAttribute(info,raw('name'),'EchoInkWatermarkPicture');
+  setOoxmlAttribute(info,raw('name'),'MokrewWatermarkPicture');
   patchWordImageProperties(entries,path,context,{
     drawingId:getOoxmlAttribute(info,'','id'), placement:'floating',wrap:'none',behindText:true,
   });

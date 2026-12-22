@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/capabilities/pdfCapabilities.mjs
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { addUniqueCapabilityIssue, featureFromCapabilityIssues, } from './pdfCapabilityIssues.js';

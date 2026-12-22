@@ -176,7 +176,7 @@ function copyTableBandNodes(context, items, wholeTable = false) {
       if (wholeTable) reidentifyWordDrawing(copy);
       if (isWord(copy, 'p') || isWord(copy, 'tr')) reidentifyWordText(copy);
       if (['tbl', 'tr', 'tc'].includes(copy.name.localName) && copy.name.namespaceUri === context.wordNamespace) {
-        setOoxmlAttribute(copy, ooxmlName('eink','id',OOXML_NAMESPACE.mokrewWordIdentifiers), nextDocumentIdentifierBytes(16).toString('hex'));
+        setOoxmlAttribute(copy, ooxmlName('mkid','id',OOXML_NAMESPACE.mokrewWordIdentifiers), nextDocumentIdentifierBytes(16).toString('hex'));
       }
     };
     assign(node);

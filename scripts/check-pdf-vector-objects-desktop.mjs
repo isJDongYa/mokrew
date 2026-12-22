@@ -197,7 +197,7 @@ export async function checkPdfVectorDesktop(context) {
   const saved = readFileSync(source);
   assert.ok(saved.length > original.length);
   assert.deepEqual(saved.subarray(0, original.length), original);
-  assert.match(saved.subarray(original.length).toString('latin1'), /\/EchoInkVectorShape \/rectangle/);
+  assert.match(saved.subarray(original.length).toString('latin1'), /\/MokrewVectorShape \/rectangle/);
   if (savedChecklistSamples) {
     mkdirSync(savedChecklistSamples, { recursive:true });
     writeFileSync(join(savedChecklistSamples, 'pdf-80-native-vector-desktop-saved-reopened.pdf'), saved);

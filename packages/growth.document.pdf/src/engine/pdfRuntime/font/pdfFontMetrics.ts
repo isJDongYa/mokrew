@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/font/pdfFontMetrics.mjs
 import { pdfArrayValue as arrayValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 const TIMES_ROMAN_WIDTHS = {
     space: 250,

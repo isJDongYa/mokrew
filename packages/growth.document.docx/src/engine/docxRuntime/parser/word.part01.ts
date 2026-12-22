@@ -15,7 +15,6 @@ import { numberingIdentityIndex } from '../wordDurableId.js';
 import { wordBoolean } from './wordSchemaValues.js';
 import { parseWordThemePalette, themeNamespace, themedWordSurface } from './wordTheme.js';
 import { registerWordPermissionRanges } from './wordPermissionRanges.js';
-// Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/word.part01.mjs
 import { collectWordContentsGroups, contentsOwners, wordHeadingContentsOptions } from '../wordContentsGroups.js';
 import { wordFieldAutoTextOptions } from '../wordInteractiveFields.js';
 import { parseWordMailMergeSource } from '../wordMailMergeSource.js';

@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/graphics/pdfHalftones.mjs
 import { pdfDictFromValue, pdfNameValue, pdfNumericValue, pdfStreamFromValue, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 function halftoneDict(objects, value) {
     const resolved = resolvePdfValue(objects, value);

@@ -88,8 +88,8 @@ async function verify(c,collision){
   for(const tag of native.filter(x=>x.includes('w14:textId='))){
     assert.ok(valid(tag.match(/w14:textId="([^"]+)"/u)[1]));assert.match(tag,/w14:paraId=/u);
   }
-  assert.match(xml,/<w:p\b[^>]*eink:id="E0000000"/u);assert.match(xml,/mc:Ignorable="[^"]*\bw14\b[^"]*"/u);
-  assert.match(xml,/mc:Ignorable="[^"]*\beink\b[^"]*"/u);
+  assert.match(xml,/<w:p\b[^>]*mkid:id="E0000000"/u);assert.match(xml,/mc:Ignorable="[^"]*\bw14\b[^"]*"/u);
+  assert.match(xml,/mc:Ignorable="[^"]*\bmkid\b[^"]*"/u);
   t.log('native IDs',{paraIds,owners:native.length});
   await clickGlyph(selector(copy.paragraph),2);await c.shot(key+'-reopened');c.passed('HX-09');
 }

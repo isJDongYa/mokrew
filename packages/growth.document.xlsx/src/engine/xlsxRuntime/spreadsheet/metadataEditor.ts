@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/metadataEditor.mjs
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, xlsxXmlPartReader } from '../opc/partTrees.js';
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';

@@ -142,7 +142,7 @@ function cmykStreams(model,manifest,updated) {
   const xObjects=model.resolve(resources.XObject).entries;
   if (updated) {
     const states=model.resolve(resources.ExtGState).entries;
-    assert.equal(model.resolve(states.EchoInkImageAlpha500000).entries.ca,.5);
+    assert.equal(model.resolve(states.MokrewImageAlpha500000).entries.ca,.5);
   }
   return manifest.records.map(item=>{
     const {id,parameter,cmyk,adobe}=item;

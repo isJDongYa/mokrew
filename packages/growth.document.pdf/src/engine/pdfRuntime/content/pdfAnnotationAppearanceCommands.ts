@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfAnnotationAppearanceCommands.mjs
 import { restorePdfGraphicsState, snapshotPdfGraphicsState, } from './pdfGraphicsStateOperations.js';
 import { clearPdfPathState } from './pdfPathOperations.js';
 import { pdfFreeTextAppearanceProgram, pdfFreeTextStyle } from '../editing/pdfFreeTextEditing.js';

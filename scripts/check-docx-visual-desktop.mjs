@@ -3964,7 +3964,7 @@ export async function checkDocxPaperTableInsertTargets(context) {
   await waitCount(before.rows + 1, before.columns + 1, 'redo restores the inserted column');
   await saveDocument();
   const xml = strFromU8(unzipSync(readFileSync(join(project, fixture)))['word/document.xml']);
-  const native = xml.match(new RegExp('<w:tbl\\b[^>]*eink:id="' + id.split(':').at(-1) + '"[^>]*>[\\s\\S]*?<\\/w:tbl>', 'u'))?.[0];
+  const native = xml.match(new RegExp('<w:tbl\\b[^>]*mkid:id="' + id.split(':').at(-1) + '"[^>]*>[\\s\\S]*?<\\/w:tbl>', 'u'))?.[0];
   assert.ok(native);
   assert.equal([...native.matchAll(/<w:tr(?=[\s>])/gu)].length, before.rows + 1);
   assert.equal([...native.matchAll(/<w:gridCol(?=[\s>])/gu)].length, before.columns + 1);
@@ -5038,7 +5038,7 @@ export async function checkDocxPaperTableTab(context) {
   await saveDocument();
   const file = join(project, tableIme);
   const xml = strFromU8(unzipSync(readFileSync(file))['word/document.xml']);
-  const native = xml.match(new RegExp('<w:tbl\\b[^>]*eink:id="' + id.split(':').at(-1) + '"[^>]*>[\\s\\S]*?<\\/w:tbl>', 'u'))?.[0];
+  const native = xml.match(new RegExp('<w:tbl\\b[^>]*mkid:id="' + id.split(':').at(-1) + '"[^>]*>[\\s\\S]*?<\\/w:tbl>', 'u'))?.[0];
   assert.equal([...native.matchAll(/<w:tr(?=[\s>])/gu)].length, 5);
   assert.match(native, /<w:tr\b[^>]*>[\s\S]*?<w:tc[\s>][\s\S]*?新增行/u);
   await reopenSavedOffice(tableIme, target);

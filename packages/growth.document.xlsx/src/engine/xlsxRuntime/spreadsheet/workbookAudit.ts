@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/workbookAudit.mjs
 import { readXlsxPackageGraph } from '../opc/partTrees.js';
 import { parseXlsxStylesModel } from './styles.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';

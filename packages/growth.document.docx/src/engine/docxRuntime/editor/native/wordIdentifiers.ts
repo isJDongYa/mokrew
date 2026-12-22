@@ -88,7 +88,7 @@ export function nextDocumentParagraphId(): string {
 // need only their private row key. Paragraphs require a fresh address.
 export function reidentifyWordText(node:Parameters<typeof setOoxmlAttribute>[0]) {
   const paragraph = node.name.localName === 'p';
-  if (paragraph) setOoxmlAttribute(node, ooxmlName('eink','id',OOXML_NAMESPACE.mokrewWordIdentifiers), undefined);
+  if (paragraph) setOoxmlAttribute(node, ooxmlName('mkid','id',OOXML_NAMESPACE.mokrewWordIdentifiers), undefined);
   if (paragraph || getOoxmlAttribute(node,OOXML_NAMESPACE.word2010,'paraId')) {
     setNativeParagraphId(node, nextDocumentIdentifierBytes(4).toString('hex').toUpperCase());
   }

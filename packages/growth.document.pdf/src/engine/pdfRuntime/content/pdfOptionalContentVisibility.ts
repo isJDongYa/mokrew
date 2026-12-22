@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfOptionalContentVisibility.mjs
 import { pdfArrayValue, pdfDictFromValue, pdfDictValue, pdfNameValue, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfName, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfStructureRefKey } from '../document/pdfDocumentStructureHelpers.js';

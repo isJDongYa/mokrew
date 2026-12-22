@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfExtGstateAdvancedOperations.mjs
 import { resolvePdfHalftone } from '../graphics/pdfHalftones.js';
 import { resolvePdfTransferFunction } from '../graphics/pdfTransferFunctions.js';
 import { pdfDictValue as dictValue, pdfNameValue as nameValue, resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';

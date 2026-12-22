@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/spreadsheetDrawing.mjs
 import { xlsxImageIssue } from './mediaResources.js';
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { officePackageFromArchive } from '@mokrew/document/opc/opc/package';

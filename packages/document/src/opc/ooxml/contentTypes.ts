@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.document.opc/src/ooxml/contentTypes.mjs
 import * as path from 'node:path';
 import { readArchiveText, writeArchiveText } from '../opc/package.js';
 import { normalizePartPath } from '../projection/pathUtils.js';

@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { privateValue } from '../privateEntries.js';
 import { isPdfName, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { validateRgb } from './pdfEditingValidation.js';
 import { addPdfImageObjects, pdfImportedImage } from './pdfImageReplacement.js';
@@ -6,11 +7,11 @@ import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { pdfDict, pdfName } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 export function isPdfPageBackground(stream) {
-    return isPdfStream(stream) && stream.dict.entries.EchoInkPageBackground === true;
+    return isPdfStream(stream) && privateValue(stream.dict.entries, 'MokrewPageBackground') === true;
 }
 
-const backgroundKey = 'EchoInkBackground';
-const watermarkKey = 'EchoInkWatermark';
+const backgroundKey = 'MokrewBackground';
+const watermarkKey = 'MokrewWatermark';
 
 export function validatePdfPageSurfaceCommand(command) {
     if (command.kind === 'pdf.setPageBackground' && Object.hasOwn(command, 'color')) {
@@ -79,7 +80,7 @@ export function writePdfPageSurfaces({ page, entries, background, watermarks, im
         const previous = isPdfPageBackground(first) ? first : undefined;
         if (previous) {
             contents.shift();
-            const binding = previous.dict.entries.EchoInkDecorationResource;
+            const binding = privateValue(previous.dict.entries, 'MokrewDecorationResource');
             if (isPdfName(binding)) delete xObjects[binding.value];
         }
         if (background.color !== null) {
@@ -100,8 +101,8 @@ export function writePdfPageSurfaces({ page, entries, background, watermarks, im
                     throw new RangeError('背景图片完全在可见页面之外，请调整缩放或偏移。');
                 program = draw(resource, matrix([w,0,0,h,x,y]));
             }
-            contents.unshift(makeStream(program, { EchoInkPageBackground: true,
-                ...(resource ? { EchoInkDecorationResource: pdfName(resource) } : {}) }));
+            contents.unshift(makeStream(program, { MokrewPageBackground: true,
+                ...(resource ? { MokrewDecorationResource: pdfName(resource) } : {}) }));
         }
     }
     if (watermarks.length) {

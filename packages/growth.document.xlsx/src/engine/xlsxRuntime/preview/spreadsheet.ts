@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/preview/spreadsheet.mjs
 import { missingArrayIssue } from '../spreadsheet/missingArray.js';
 import { xlsxCalendarSystem } from '../spreadsheet/dateSerial.js';
 import { officePackageFromArchive, readArchiveText } from '@mokrew/document/opc/opc/package';

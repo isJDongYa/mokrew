@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfPageFontResolver.mjs
 import { createPdfFontDefinition, } from '../font/pdfFontDefinition.js';
 import { pdfDictFromValue as dictFromValue, pdfDictValue as dictValue, resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfRef, } from '@mokrew/document/pdf/syntax/pdfValues';

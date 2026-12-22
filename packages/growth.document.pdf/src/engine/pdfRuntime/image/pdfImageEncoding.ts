@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/image/pdfImageEncoding.mjs
 import { getUnsupportedPdfStreamFilters, } from '../filters/pdfFilters.js';
 import { canDecodePdfImagePixels, decodePdfImagePixels, } from './pdfImagePixels.js';
 import { encodeOpaqueEightBitPdfImage, } from './pdfImageDirectEncoding.js';

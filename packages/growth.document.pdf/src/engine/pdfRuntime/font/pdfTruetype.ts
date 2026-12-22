@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/font/pdfTruetype.mjs
 import { parsePdfTrueTypeCmap } from './pdfTruetypeCmap.js';
 import { parsePdfLoca, pdfSfntTableSlice, readPdfInt16, readPdfSfntTables, readPdfUInt16, readPdfUInt32, } from './pdfTruetypeReader.js';
 import { parsePdfTrueTypeGlyphContours, pdfTrueTypeContoursToPath, } from './pdfTruetypeGlyphs.js';

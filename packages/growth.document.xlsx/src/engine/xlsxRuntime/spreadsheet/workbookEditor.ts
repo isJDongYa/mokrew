@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/workbookEditor.mjs
 import { availableWorksheetName } from '@mokrew/xlsx-shared/worksheet-name';
 import { renamePivotSheetLinks } from './chartSheetLinks.js';
 import { shiftVolatileDependencies } from './volatileDependencies.js';

@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/font/pdfCffCharstring.mjs
 function subrBias(count) {
     if (count < 1240)
         return 107;

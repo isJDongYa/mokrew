@@ -3,7 +3,6 @@ import { pdfMarkupData, pdfReviewState, usePdfBorderStyle } from './pdfAnnotatio
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { describePdfDate } from '../syntax/pdfDate.js';
 import { readPdfAnnotationPath, supportsPdfAnnotationPath } from './pdfAnnotationPath.js';
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfAnnotationStructure.mjs
 import { pdfBooleanValue, pdfNameValue, pdfNumberArray, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfDict, isPdfRef, isPdfStream, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { missingAnnotationEntries } from './pdfAnnotationRequirements.js';

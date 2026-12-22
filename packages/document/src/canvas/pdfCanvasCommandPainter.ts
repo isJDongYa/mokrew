@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from the Echo Ink Studio PDF canvas renderer.
 import { composePdfTransparencyGroupSurfaceWithAlpha, createPdfTransparencyGroupSurface, multiplyPdfCanvasMatrix, } from './pdfCanvasTransparencyGroups.js';
 import { clampPdfAlpha, pdfBlendModeToCanvasOperation, } from './canvasBasics.js';
 import { unsupportedRenderOpError } from './canvasGlyphs.js';

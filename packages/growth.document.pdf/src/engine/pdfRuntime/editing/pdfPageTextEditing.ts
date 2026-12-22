@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfPageTextEditing.mjs
 import { readPdfDocumentContentStreamAst, replacePdfContentStreamAstNodes } from '../document/pdfDocumentAst.js';
 import { interpretPdfPage } from '../content/pdfPageInterpreter.js';
 import { createParsedPdfDocumentFromModel } from '../document/pdfParsedDocument.js';

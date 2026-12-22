@@ -112,7 +112,7 @@ function importCover(entries,pkg,context,command,sdtIDs,occupiedDrawingIDs) {
       if (isWord(node, 'p') || isWord(node, 'tr')) {
         for (const name of ['paraId','textId']) setOoxmlAttribute(node, ooxmlName('w14', name, OOXML_NAMESPACE.word2010), undefined);
       }
-      setOoxmlAttribute(node, ooxmlName('eink', 'id', OOXML_NAMESPACE.mokrewWordIdentifiers), undefined);
+      setOoxmlAttribute(node, ooxmlName('mkid', 'id', OOXML_NAMESPACE.mokrewWordIdentifiers), undefined);
       if (node.name.localName === 'docPr') {
         if (++drawings > 25) throw new Error('The DOCX cover contains too many drawings');
         const id = nextNumericId(occupiedDrawingIDs, 1);

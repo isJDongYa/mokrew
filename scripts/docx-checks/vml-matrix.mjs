@@ -65,7 +65,7 @@ const report={suite,build:buildId(),source:sha(source),
   strict:catalog.Strict.sha,transitional:catalog.Transitional.sha,template:sha(template),image:sha(image),
   schema:Object.fromEntries(Object.entries(catalog.Transitional.schemas).map(([p,v])=>[p,sha(v)])),rows:[],mismatches:[]};
 const ignored=new Set(['http://schemas.microsoft.com/office/word/2010/wordml','http://www.w3.org/2000/xmlns/',
-  'https://echo.ink/ns/word-identifiers/2026']);
+  'urn:mokrew:word-identifiers:2026']);
 const canon=n=>n.kind==='text'?n.value:[n.name.namespaceUri,n.name.localName,
   n.attributes.filter(a=>!ignored.has(a.name.namespaceUri)).map(a=>[a.name.namespaceUri,a.name.localName,a.value]).sort(),
   n.children.filter(c=>c.kind==='text'||c.kind==='element').map(canon)];

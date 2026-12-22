@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/ast/workbookProperties.mjs
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 
 const NATIVE_WORKBOOK_PROPERTY_FIELDS = Object.freeze(['codeName', 'defaultThemeVersion']);

@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/font/pdfFontBinary.mjs
 export function createPdfUint16(value) {
     const buffer = Buffer.alloc(2);
     buffer.writeUInt16BE(value & 0xffff, 0);

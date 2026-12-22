@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/codec/ccitt/pdfCcittTypes.mjs
 export class CcittBitReader {
     data;
     bitOffset = 0;

@@ -14,7 +14,6 @@ import { themedWordSurface } from './wordTheme.js';
 import { shapeStyleReferences } from './wordThemeFormats.js';
 import { internalDocxTarget } from '../opc/internalTarget.js';
 import { pictureSources } from './wordPictureSources.js';
-// Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/word.part02.mjs
 import { parseInkMl, parseInkElement, parseInkTraceSamples, inkTracePoints, xmlId, finiteNumber } from '@mokrew/document/opc/ooxml/ink-ml';
 import { parseOfficeMathElement } from '@mokrew/document/opc/ooxml/office-math';
 import { wordMathLinearSource } from '../wordMathLinear.js';

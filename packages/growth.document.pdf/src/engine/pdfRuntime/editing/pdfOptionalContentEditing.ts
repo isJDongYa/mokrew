@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfOptionalContentEditing.mjs
 import { extractPdfOptionalContent } from '../document/pdfOptionalContentStructure.js';
 import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { samePdfRef as sameRef } from './pdfSessionMutationValues.js';

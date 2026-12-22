@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/viewProperties.mjs
 import path from 'node:path';
 import { allocateViewPropertiesPath } from '../ast/slideViewport.js';
 

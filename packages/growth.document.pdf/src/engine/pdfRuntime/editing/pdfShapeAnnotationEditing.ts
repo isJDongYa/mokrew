@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfShapeAnnotationEditing.mjs
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { isPdfDict, isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
 import { decodePdfTextString, encodePdfTextStringHex } from '@mokrew/document/pdf/syntax/pdfTextString';

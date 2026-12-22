@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfChoiceFieldEditing.mjs
 const PDF_CHOICE_EDIT = 1 << 18;
 const PDF_CHOICE_MULTI_SELECT = 1 << 21;
 

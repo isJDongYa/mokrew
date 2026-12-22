@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/capabilities/pdfCapabilityResources.mjs
 import { pdfBlendModeFromValue, resolvePdfSoftMask, } from '../../graphics/pdfTransparency.js';
 import { resolvePdfHalftone } from '../../graphics/pdfHalftones.js';
 import { resolvePdfTransferFunction } from '../../graphics/pdfTransferFunctions.js';

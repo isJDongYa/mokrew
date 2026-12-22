@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfTextAnnotationEditing.mjs
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { validatePdfTextString, validateRgb } from './pdfEditingValidation.js';
 import { pdfDict as dict, pdfName as name } from '@mokrew/document/pdf/syntax/pdfObjectValues';

@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/image/pdfImageAlpha.mjs
 import { resolvePdfImageColorSpace } from '../color/pdfColorspaces.js';
 import { pdfDictValue as dictValue, pdfNumberArray as numberArray, pdfStreamFromValue as streamFromValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { resolvePdfImageMask } from './pdfImages.js';

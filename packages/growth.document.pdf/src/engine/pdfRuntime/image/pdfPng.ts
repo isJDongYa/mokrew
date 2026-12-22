@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/image/pdfPng.mjs
 import * as zlib from 'node:zlib';
 import { pdfCrc32 } from './pdfCrc32.js';
 function pngChunk(type, data) {

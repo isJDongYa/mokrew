@@ -92,14 +92,14 @@ test('Four native shapes reset inherited graphics state and retain selectable pa
     for (const shape of shapeSpecs.slice(2)) checkedEdit(doc, add(shape));
   });
   const streams = contents(ast).map(value => ast.model.resolve(value));
-  assert.deepEqual(streams.map(item => item.dict.entries.EchoInkVectorBoundary?.value).filter(Boolean), ['Start', 'End']);
+  assert.deepEqual(streams.map(item => item.dict.entries.MokrewVectorBoundary?.value).filter(Boolean), ['Start', 'End']);
   for (const n of [4, 5]) assert.deepEqual(object(ast, n), object(baseline.ast, n));
   const shapes = page.pathHits.map(({ source }) => {
     const number = source.streamObjectNumber, operators = nodes(ast, number);
     assert.equal(operators[0].operator, 'q');
     assert.equal(operators[source.startOperatorIndex].operator, 'm');
     assert.equal(operators.at(-1).operator, 'Q');
-    return [object(ast, number).dict.entries.EchoInkVectorShape.value, operators[source.operatorIndex].operator];
+    return [object(ast, number).dict.entries.MokrewVectorShape.value, operators[source.operatorIndex].operator];
   });
   assert.deepEqual(shapes, [['rectangle', 'B'], ['ellipse', 'f'], ['triangle', 'f'], ['line', 'S']]);
 });

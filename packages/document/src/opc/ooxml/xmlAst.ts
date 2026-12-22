@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.document.opc/src/ooxml/xmlAst.mjs
 import { activeOoxmlBudget } from '../readBudget.js';
 import { SaxesParser } from 'saxes';
 import { OOXML_NAMESPACE } from './namespaces.js';
@@ -217,9 +216,17 @@ export function childOoxmlElements(parent, namespaceUri?: string, localName?: st
         && (localName === undefined || node.name.localName === localName));
 }
 export function getOoxmlAttribute(element, namespaceUri, localName) {
-    return element?.attributes.find(({ name }) => name.localName === localName && (namespaceUri === undefined || name.namespaceUri === namespaceUri))?.value;
+    const value = element?.attributes.find(({ name }) => name.localName === localName && (namespaceUri === undefined || name.namespaceUri === namespaceUri))?.value;
+    if (value !== undefined || namespaceUri !== OOXML_NAMESPACE.mokrewWordIdentifiers) return value;
+    return element?.attributes.find(({ name }) => name.localName === localName && name.namespaceUri === OOXML_NAMESPACE.legacyWordIdentifiers)?.value;
 }
 export function setOoxmlAttribute(element, name, value) {
+    // Migrate only the specific identifier being edited. Preserve unrelated
+    // extensions and remove stale aliases even when clearing an identifier.
+    if (name.namespaceUri === OOXML_NAMESPACE.mokrewWordIdentifiers) {
+        const old = element.attributes.findIndex(({ name: key }) => key.namespaceUri === OOXML_NAMESPACE.legacyWordIdentifiers && key.localName === name.localName);
+        if (old >= 0) element.attributes.splice(old, 1);
+    }
     const index = element.attributes.findIndex((attribute) => attribute.name.namespaceUri === name.namespaceUri && attribute.name.localName === name.localName);
     if (value === undefined) {
         if (index >= 0)

@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/graphics/pdfTransparency.mjs
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream, objectKey, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfNameValue, pdfNumberArray, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { resolvePdfSoftMaskTransferFunction } from './pdfSoftMaskTransferFunctions.js';

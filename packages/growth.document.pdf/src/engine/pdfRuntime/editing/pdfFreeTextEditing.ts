@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfFreeTextEditing.mjs
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { pdfHelveticaWinAnsiWidths } from '../font/pdfFontMetrics.js';
 import { pdfPredefinedEncodingNames } from '../font/pdfStandardEncodingTables.js';

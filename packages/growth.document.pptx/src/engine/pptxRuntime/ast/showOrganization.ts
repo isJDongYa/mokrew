@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/showOrganization.mjs
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 
 const SECTION_ID_PREFIX = '{00000000-0000-0000-0000-';

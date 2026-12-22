@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/dataSemantics.mjs
 import { xlsxQuotedItems } from '@mokrew/xlsx-shared/validation-list';
 import { xlsxSerialToDateTime } from './dateSerial.js';
 import { parseXlsxCellRangeReference, parseXlsxCellReference } from './cellReference.js';

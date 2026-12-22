@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/capabilities/pdfAnnotationRenderCapabilities.mjs
 import { pdfAnnotationHasNormalAppearance, pdfAnnotationIsVisible, pdfAnnotationIsWidget, pdfAnnotationRequiresPaintedAppearance, pdfAnnotationSupportsGeneratedAppearance, } from '../pdfAnnotationAppearanceResolver.js';
 import { pdfArrayValue, pdfDictFromValue, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { addUniqueCapabilityIssue } from './pdfCapabilityIssues.js';

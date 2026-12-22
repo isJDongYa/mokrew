@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfButtonFieldEditing.mjs
 const PDF_FIELD_FLAG_RADIO = 1 << 15;
 const PDF_FIELD_FLAG_PUSHBUTTON = 1 << 16;
 

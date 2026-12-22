@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfImageReplacement.mjs
 import { parsePdfImageResourceId, sanitizePdfResourceToken } from '../document/pdfResourceIds.js';
 import { createPdfAuthoredContentStreamAst } from '../document/pdfDocumentAst.js';
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';

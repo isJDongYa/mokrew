@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfAcroformStructure.mjs
 import { decodePdfStreamData } from '../filters/pdfFilters.js';
 import { pdfIntegerValue, pdfNameValue, pdfNumberArray, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';

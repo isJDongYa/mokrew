@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.document.opc/src/ooxml/packageModel.mjs
 import { packItemKey, packPartKey, resolvePackTarget, parsePackIri as parsePresentationPackIri } from '../opc/packIri.js';
 import { SaxesParser } from 'saxes';
 import * as path from 'node:path';

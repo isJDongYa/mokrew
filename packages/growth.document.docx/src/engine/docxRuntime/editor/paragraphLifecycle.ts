@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/ast/paragraphLifecycle.mjs
 import { nextDocumentParagraphId } from './native/wordIdentifiers.js';
 import { findParagraphLocation } from '../ast/documentTree.js';
 

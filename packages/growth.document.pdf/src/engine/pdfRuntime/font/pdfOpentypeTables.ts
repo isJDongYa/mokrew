@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/font/pdfOpentypeTables.mjs
 import { sanitizePdfResourceToken } from '../document/pdfResourceIds.js';
 import { createPdfFixed16, createPdfInt16, createPdfUint16, createPdfUint32, padPdfTable4, pdfTableChecksum, } from './pdfFontBinary.js';
 export function buildPdfNameTable(displayName) {

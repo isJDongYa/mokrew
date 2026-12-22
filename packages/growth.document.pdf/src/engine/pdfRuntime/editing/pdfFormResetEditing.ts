@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfFormResetEditing.mjs
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
 import { formTextAppearancePlan } from './pdfTextAppearanceEditing.js';
 import { validatePdfButtonFieldValue, isPdfPushbuttonField } from './pdfButtonFieldEditing.js';

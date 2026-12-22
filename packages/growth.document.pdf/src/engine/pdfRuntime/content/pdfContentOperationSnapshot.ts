@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfContentOperationSnapshot.mjs
 import { pdfBatesPropertyList } from '../document/pdfPaginationArtifact.js';
 import { serializePdfOperand } from './pdfOperatorHelpers.js';
 import { isPdfDict, isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';

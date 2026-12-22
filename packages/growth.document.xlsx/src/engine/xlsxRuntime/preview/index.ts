@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/preview/index.mjs
 import { createOpcDocumentPreview } from '@mokrew/document/opc/projection/documentPreview';
 import { freezeXlsxTree } from '../ast/workbookAst.js';
 import { parseWorkbookPreview } from './spreadsheet.js';

@@ -93,7 +93,7 @@ export async function checkPdfPageSurfacesDesktop(context) {
   await saveDocument();
   const saved = readFileSync(join(project,pdf));
   assert.deepEqual(saved.subarray(0,original.length),original);
-  assert.match(saved.subarray(original.length).toString('latin1'),/\/EchoInkPageBackground true/);
+  assert.match(saved.subarray(original.length).toString('latin1'),/\/MokrewPageBackground true/);
   assert.match(saved.subarray(original.length).toString('latin1'),/\/ca 0.35\b/);
   await reopenSavedOffice(pdf,'canvas.pdf-page');
   await goto(1);

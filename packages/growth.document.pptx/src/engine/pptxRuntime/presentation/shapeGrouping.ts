@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/shapeGrouping.mjs
 import { ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 

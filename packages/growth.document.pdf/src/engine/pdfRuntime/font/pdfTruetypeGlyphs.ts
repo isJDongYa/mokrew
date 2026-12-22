@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/font/pdfTruetypeGlyphs.mjs
 import { readPdfFixed2Dot14, readPdfInt16, readPdfUInt16, } from './pdfTruetypeReader.js';
 const ARG_1_AND_2_ARE_WORDS = 0x0001;
 const ARGS_ARE_XY_VALUES = 0x0002;

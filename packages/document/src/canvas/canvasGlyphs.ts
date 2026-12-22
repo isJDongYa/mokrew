@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from the Echo Ink Studio PDF canvas renderer.
 import { PdfCanvasRenderError } from './canvasBasics.js';
 export const unsupportedRenderOpError = (command) => (new PdfCanvasRenderError('pdf-render-canvas.unsupported-render-op', `PDF canvas device cannot execute render operation: ${String(command.type ?? 'unknown')}.`));
 export const missingGlyphResourceError = (glyphIndex) => (new PdfCanvasRenderError('pdf-render-canvas.glyph-resource-missing', `PDF canvas device cannot find glyph resource: ${glyphIndex}.`));

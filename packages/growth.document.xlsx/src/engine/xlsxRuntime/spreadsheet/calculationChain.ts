@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/calculationChain.mjs
 import { hasChainPayload, refuseChainRewrite } from './chainPayload.js';
 import { inspectXlsxPartTree, readXlsxPackageGraph, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
 import * as path from 'node:path';

@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.document.opc/src/opc/package.mjs
 import { strFromU8, strToU8, unzipSync, inflateSync, Zip, ZipDeflate, zipSync } from 'fflate';
 import { activeOoxmlBudget } from '../readBudget.js';
 export { withOoxmlReadBudget, withOoxmlReadBudgetAsync, type OoxmlReadLimits } from '../readBudget.js';

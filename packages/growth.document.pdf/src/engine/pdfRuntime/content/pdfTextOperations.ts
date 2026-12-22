@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfTextOperations.mjs
 import { IDENTITY_PDF_MATRIX as IDENTITY_MATRIX, multiplyPdfMatrix as multiplyMatrix, } from '../geometry/pdfGeometry.js';
 import { isPdfName, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { lastPdfNumberOperand } from './pdfOperatorHelpers.js';

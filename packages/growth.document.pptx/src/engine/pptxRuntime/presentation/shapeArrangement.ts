@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/shapeArrangement.mjs
 import { ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 
 const ALIGNMENTS = new Set(['left', 'center', 'right', 'top', 'middle', 'bottom']);

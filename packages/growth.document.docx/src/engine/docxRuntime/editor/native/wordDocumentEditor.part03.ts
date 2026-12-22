@@ -5,7 +5,6 @@ import { extendedSymbol, setExtendedSymbol } from '../../wordExtendedSymbol.js';
 import { usesIntrinsicResult } from '../../wordIntrinsicFields.js';
 import { cacheNamespace } from '../../fieldCache.js';
 import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
-// Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part03.mjs
 import { readWordInteractiveField } from '../../wordInteractiveFields.js';
 import { readWordIndexCache } from '../../wordIndexCache.js';
 import { scanWordParagraphFields, wordFieldText, wordFieldValue } from '../../wordFieldNodes.js';

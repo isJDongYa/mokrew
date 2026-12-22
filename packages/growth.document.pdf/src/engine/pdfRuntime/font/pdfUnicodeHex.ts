@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/font/pdfUnicodeHex.mjs
 export function pdfUnicodeFromUtf16BeHex(hex) {
     const normalized = hex.replace(/\s+/g, '');
     const bytes = Buffer.from(normalized.length % 2 === 0 ? normalized : `${normalized}0`, 'hex');

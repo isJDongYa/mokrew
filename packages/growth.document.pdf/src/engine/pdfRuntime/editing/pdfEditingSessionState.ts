@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfEditingSessionState.mjs
 export function pdfEditingSessionState(session) {
     return Object.freeze({
         id: session.sessionId,

@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/capabilities/pdfCapabilityIssues.mjs
 export function addUniqueCapabilityIssue(issues, issue) {
     if (issues.some((entry) => entry.feature === issue.feature && entry.objectNumber === issue.objectNumber && entry.pageNumber === issue.pageNumber)) {
         return;

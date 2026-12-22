@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/wordIdentifiers.mjs
 import { OOXML_NAMESPACE, findOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 
@@ -9,7 +8,7 @@ export function wordSupplementarySymbolMarker(node, text) {
     if (!node || text.length !== 2 || text.codePointAt(0) <= 0xffff) return undefined;
     const code = text.codePointAt(0).toString(16).toUpperCase();
     return node.attributes.find(({ name, value }) =>
-        name.namespaceUri === OOXML_NAMESPACE.mokrewWordIdentifiers && name.localName === 'symbol' && value === code);
+        (name.namespaceUri === OOXML_NAMESPACE.mokrewWordIdentifiers || name.namespaceUri === OOXML_NAMESPACE.legacyWordIdentifiers) && name.localName === 'symbol' && value === code);
 }
 
 // MS-DOCX §§2.6.2.3–4 restrict paraId and textId to positive 31-bit
@@ -33,13 +32,17 @@ export function syntheticWordParagraphId(index) {
     return `E${index.toString(16).toUpperCase().padStart(7, '0')}`;
 }
 
+// Part of the on-disk identity algorithm. A different domain separator
+// would disconnect existing comments, selections and undo anchors.
+export const wordIdentityDomain = 'echo-ink-word-node-id';
+
 export function syntheticWordStructuralId(partPath, kind, index) {
     if (typeof partPath !== 'string' || !partPath || typeof kind !== 'string' || !kind
         || !Number.isSafeInteger(index) || index < 0) {
         throw new TypeError('DOCX structural source identity is invalid');
     }
     return sha256Hex([
-        'echo-ink-word-node-id', partPath, kind, String(index), '0',
+        wordIdentityDomain, partPath, kind, String(index), '0',
     ].join('\u0000')).slice(0, 32);
 }
 export function stableWordNodeId(kind, value) {

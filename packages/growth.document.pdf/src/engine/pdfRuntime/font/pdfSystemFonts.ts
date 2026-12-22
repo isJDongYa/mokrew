@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/font/pdfSystemFonts.mjs
 import { createHash } from 'node:crypto';
 import { win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';

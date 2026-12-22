@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/sparklineEditor.mjs
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { newXlsxObjectIdentity } from './objectIdentity.js';

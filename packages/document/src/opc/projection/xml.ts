@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.document.opc/src/projection/xml.mjs
 import * as path from 'node:path';
 import { parseOoxmlXml, } from '../ooxml/index.js';
 export function parseXmlDocument(xml) {

@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/capabilities/pdfCapabilityStreams.mjs
 import { getUnsupportedPdfStreamFilters } from '../../filters/pdfFilters.js';
 import { isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { addUniqueCapabilityIssue } from './pdfCapabilityIssues.js';

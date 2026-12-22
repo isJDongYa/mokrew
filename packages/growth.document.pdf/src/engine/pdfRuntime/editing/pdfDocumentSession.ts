@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfDocumentSession.mjs
 import { isPdfDict, isPdfName, isPdfRef, objectKey, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { createPdfFreeTextAppearanceStream, pdfFreeTextEntries, pdfFreeTextStyle, validatePdfFreeTextCommand, } from './pdfFreeTextEditing.js';
 import { createPdfInkAppearanceStream, pdfInkStyle, validatePdfInkCommand, } from './pdfInkEditing.js';

@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfDocumentStructureHelpers.mjs
 import { pdfArrayValue, pdfDictFromValue, pdfDictValue, pdfNameArray, pdfNameValue, pdfNumberArray, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfRef, isPdfStream, objectKey, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { decodePdfTextString } from '@mokrew/document/pdf/syntax/pdfTextString';

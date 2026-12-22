@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfGlyphResourceRegistry.mjs
 function compactNumber(value) {
     return Number.isFinite(value) ? Number(value.toFixed(4)) : 0;
 }

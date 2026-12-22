@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/image/pdfCrc32.mjs
 const CRC32_TABLE = Uint32Array.from({ length: 256 }, (_value, index) => {
     let entry = index;
     for (let bit = 0; bit < 8; bit += 1) {

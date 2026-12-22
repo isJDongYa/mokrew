@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfContentDiagnostics.mjs
 import { validatePdfContentStreamAst } from './pdfContentStream.js';
 export function appendPdfContentDiagnostics(diagnostics, ast, pageNumber) {
     for (const diagnostic of ast.diagnostics ?? validatePdfContentStreamAst(ast)) {

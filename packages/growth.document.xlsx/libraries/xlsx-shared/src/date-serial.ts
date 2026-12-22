@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/dateSerial.mjs
 const NANOSECONDS_PER_SECOND = 1_000_000_000;
 const SECONDS_PER_DAY = 86_400;
 const NANOSECONDS_PER_DAY = SECONDS_PER_DAY * NANOSECONDS_PER_SECOND;

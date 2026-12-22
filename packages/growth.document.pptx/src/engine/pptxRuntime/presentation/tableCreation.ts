@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/tableCreation.mjs
 import { ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 

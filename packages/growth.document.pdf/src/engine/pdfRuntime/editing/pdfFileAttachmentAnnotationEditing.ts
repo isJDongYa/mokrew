@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfFileAttachmentAnnotationEditing.mjs
 import { pdfNameTreeTextKey } from './pdfNameTreeEditing.js';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';

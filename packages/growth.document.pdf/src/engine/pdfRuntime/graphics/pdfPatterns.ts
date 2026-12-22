@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/graphics/pdfPatterns.mjs
 import { pdfDictFromValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, pdfStreamFromValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 function resolvePatternValue(context, value) {
     return context.resolveValue(value);

@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/graphics/pdfMeshShadingReader.mjs
 import { colorFromPdfPaintingSpace } from '../color/pdfColorspaces.js';
 import { pdfColorComponentCount } from '../color/pdfColorComponents.js';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';

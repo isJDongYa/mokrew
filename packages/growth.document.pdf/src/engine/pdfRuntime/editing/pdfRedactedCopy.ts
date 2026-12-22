@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { privateValue } from '../privateEntries.js';
 import { createHash } from 'node:crypto';
 import { isPdfLigature } from '../font/pdfTextRun.js';
 import { interpretPdfPage } from '../content/pdfPageInterpreter.js';
@@ -303,7 +304,7 @@ function analyzePage(model, document, page, marks, environmentBonds, canvas, ima
             if (ast.trailingOperandCount) throw new Error('The PDF has text operands split across streams. No copy was created.');
         },
         skipStream(source, ref, state) {
-            if (source.dict.entries.EchoInkOCR !== true) return false;
+            if (privateValue(source.dict.entries, 'MokrewOCR') !== true) return false;
             if (textOpen || state.pathOpen) throw new Error(failure);
             const shape = verifyNativePdfOcrBounds(model,page,source,state,pageMatrix).map(p => point(pageMatrix,p));
             const hit = groups.filter(group => group.regions.some(polygon => overlaps(polygon,shape)));
@@ -506,11 +507,11 @@ export function planPdfContentRedaction(source, request, environmentBonds, canva
         if (result.removedOcr.size) {
             const fonts = { ...model.resolve(page.resources?.entries.Font)?.entries };
             const active = new Set(contents.flatMap(value => {
-                const names = model.resolve(value)?.dict?.entries.EchoInkOCRFonts;
+                const names = privateValue(model.resolve(value)?.dict?.entries, 'MokrewOCRFonts');
                 return Array.isArray(names) ? names.map(name => name.value) : [];
             }));
             for (const [name,ref] of Object.entries(fonts)) {
-                if (model.resolve(ref)?.entries?.EchoInkOCRFont === true && !active.has(name)) delete fonts[name];
+                if (privateValue(model.resolve(ref)?.entries, 'MokrewOCRFont') === true && !active.has(name)) delete fonts[name];
             }
             entries.Resources = pdfDict({ ...page.resources?.entries, Font:pdfDict(fonts) });
         }
@@ -587,7 +588,7 @@ export function verifyRedactedPage(model,pageNumber,ranges,environmentBonds) {
     const analysis={
         includeHidden:true,
         skipStream(stream,source,state) {
-            if (stream.dict.entries.EchoInkOCR!==true) return false;
+            if (privateValue(stream.dict.entries, 'MokrewOCR')!==true) return false;
             const shape=verifyNativePdfOcrBounds(model,page,stream,state,matrix).map(p=>point(matrix,p));
             for (const group of groups) if (group.regions.some(region=>overlaps(region,shape))) group.hits++;
             return true;

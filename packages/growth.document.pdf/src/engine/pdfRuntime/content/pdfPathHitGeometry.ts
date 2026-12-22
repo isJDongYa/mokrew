@@ -2,7 +2,7 @@
 import { IDENTITY_PDF_MATRIX } from '../geometry/pdfGeometry.js';
 import { appendPdfHitPath } from './pdfGlyphHitGeometry.js';
 
-export const pdfVectorShapeKey = 'EchoInkVectorShape';
+export const pdfVectorShapeKey = 'MokrewVectorShape';
 
 const pathParts=new Set(['moveTo','lineTo','curveTo','closePath','rectangle']);
 const paintOps=new Set(['fill','stroke','fillStroke']);

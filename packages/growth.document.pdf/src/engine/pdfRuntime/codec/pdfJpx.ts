@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/codec/pdfJpx.mjs
 import { JpxImage } from 'jpeg2000';
 function* jpxBoxes(data) {
     for (let offset = 0; offset + 8 <= data.length;) {

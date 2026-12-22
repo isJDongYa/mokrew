@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfTilingPatternCommands.mjs
 import { colorFromOperandsForColorSpace } from '../color/pdfColorspaces.js';
 import { invertPdfMatrix, isIdentityPdfMatrix, multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
 import { resolvePdfTilingPattern } from '../graphics/pdfPatterns.js';

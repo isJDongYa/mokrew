@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.document.opc/src/ooxml/mce.mjs
 import { OOXML_NAMESPACE, SUPPORTED_XLSX_NAMESPACES } from './namespaces.js';
 import { cloneOoxmlNode, getOoxmlAttribute, isXmlNcName } from './xmlAst.js';
 const emptyContext = {

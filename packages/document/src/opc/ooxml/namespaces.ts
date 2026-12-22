@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.document.opc/src/ooxml/namespaces.mjs
 export const OOXML_NAMESPACE = Object.freeze({
     xml: 'http://www.w3.org/XML/1998/namespace',
     xmlns: 'http://www.w3.org/2000/xmlns/',
@@ -78,7 +77,8 @@ export const OOXML_NAMESPACE = Object.freeze({
     word2023: 'http://schemas.microsoft.com/office/word/2023/wordml/word16du',
     word2024SdtFormatLock: 'http://schemas.microsoft.com/office/word/2024/wordml/sdtformatlock',
     word2026CommentEntityInfo: 'http://schemas.microsoft.com/office/word/2026/wordml/cei',
-    mokrewWordIdentifiers: 'https://echo.ink/ns/word-identifiers/2026',
+    mokrewWordIdentifiers: 'urn:mokrew:word-identifiers:2026',
+    legacyWordIdentifiers: 'https://echo.ink/ns/word-identifiers/2026',
 });
 const packageNamespaces = new Set([
     OOXML_NAMESPACE.contentTypes,
@@ -165,6 +165,7 @@ export const SUPPORTED_DOCX_NAMESPACES = new Set([
     OOXML_NAMESPACE.xml,
     OOXML_NAMESPACE.xmlns,
     OOXML_NAMESPACE.mokrewWordIdentifiers,
+    OOXML_NAMESPACE.legacyWordIdentifiers,
 ]);
 const strictSheetDrawingNamespaces = new Set([
     OOXML_NAMESPACE.strictChartDrawing,

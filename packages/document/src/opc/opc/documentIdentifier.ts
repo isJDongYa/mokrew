@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.document.opc/src/opc/documentIdentifier.mjs
 let identifierSequence = 0n;
 
 export function nextDocumentIdentifierBytes(size) {

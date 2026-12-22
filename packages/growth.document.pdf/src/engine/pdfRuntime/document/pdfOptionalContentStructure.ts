@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfOptionalContentStructure.mjs
 import {pdfProcessingStep} from './pdfProcessingSteps.js';
 import { pdfArrayValue, pdfNameValue, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfDict, isPdfRef, isPdfStream, } from '@mokrew/document/pdf/syntax/pdfValues';

@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/font/pdfCffData.mjs
 const PDF_CFF_STANDARD_STRINGS = {
     0: '.notdef',
     1: 'space',

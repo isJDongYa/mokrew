@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfAttachmentEditing.mjs
 import { collectPdfNameTree, pdfStructureResolvedDict } from '../document/pdfDocumentStructureHelpers.js';
 import { collectPdfAttachmentContexts, PDF_AF_RELATIONSHIPS } from '../document/pdfAttachmentStructure.js';
 import { decodePdfTextString, encodePdfTextStringHex } from '@mokrew/document/pdf/syntax/pdfTextString';

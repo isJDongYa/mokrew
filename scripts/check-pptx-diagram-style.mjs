@@ -44,7 +44,7 @@ test('PPTX-E217 transposes native SmartArt layout rules, geometry and arrows whi
   const after = unzipSync(bytes);
   assert.match(xml(after, 'layout'), /<dgm:param type="linDir" val="fromT"/u);
   assert.match(xml(after, 'layout'), /<dgm:param type="linDir" val="fromB"/u);
-  assert.match(xml(after, 'data'), /loTypeId="urn:echoink:drawingml:layout\/vertical-process\/1"/u);
+  assert.match(xml(after, 'data'), /loTypeId="urn:mokrew:drawingml:layout\/vertical-process\/1"/u);
   const reopened = open(bytes);
   try {
     assert.equal(source(reopened).appearance.layout, 'vertical');

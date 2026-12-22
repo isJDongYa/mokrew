@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfNamedDestinationEditing.mjs
 import { decodePdfTextString } from '@mokrew/document/pdf/syntax/pdfTextString';
 import { editPdfNameTree, pdfNameTreeTextKey } from './pdfNameTreeEditing.js';
 import { collectPdfNamedDestinationContexts } from '../document/pdfDestinationStructure.js';

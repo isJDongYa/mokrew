@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.document.opc/src/ooxml/digitalSignatures.mjs
 import * as path from 'node:path';
 import { createHash, verify, X509Certificate } from 'node:crypto';
 import { createOoxmlPartLookup, readArchiveText } from '../opc/package.js';

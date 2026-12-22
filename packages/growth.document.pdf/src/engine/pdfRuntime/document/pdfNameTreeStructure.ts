@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfNameTreeStructure.mjs
 import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { collectPdfNameTree, pdfStructureRefSnapshot, pdfStructureResolvedDict, pdfStructureResolvedValue, pdfStructureValueType, } from './pdfDocumentStructureHelpers.js';
 import { pdfStructureActionSnapshot } from './pdfActionStructure.js';

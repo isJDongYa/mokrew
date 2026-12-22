@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/mediaProperties.mjs
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { pptxMediaDuration } from './mediaDuration.js';
 import { readPptxResourceBytes } from './resourceBytes.js';

@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/color/pdfCieColorspaces.mjs
 import { pdfDictFromValue as dictFromValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, pdfStreamFromValue as streamFromResolved, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfColorComponentCount } from './pdfColorComponents.js';

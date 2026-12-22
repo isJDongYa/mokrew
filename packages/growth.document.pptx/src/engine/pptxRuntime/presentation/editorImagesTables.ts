@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/editorImagesTables.mjs
 import { picturePlacementElement } from './pictureFillMarkup.js';
 import { reconcilePptxTextRelationships } from './editorTextTransition.js';
 import { preparePptxPictureFill } from '../compiler/shapePictureFill.js';

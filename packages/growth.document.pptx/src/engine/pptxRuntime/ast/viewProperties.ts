@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/viewProperties.mjs
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { currentPptxView } from './slideViewport.js';
 import { validatePptxViewProperties } from '../presentation/viewProperties.js';

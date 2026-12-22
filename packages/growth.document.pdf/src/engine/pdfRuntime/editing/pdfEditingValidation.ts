@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfEditingValidation.mjs
 import { encodePdfTextStringHex } from '@mokrew/document/pdf/syntax/pdfTextString';
 import { isPdfDict, isPdfRef, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 

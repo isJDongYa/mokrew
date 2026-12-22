@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfPathOperations.mjs
 import { lastPdfNumberOperands } from './pdfOperatorHelpers.js';
 export function initialPdfPathState() {
     return {

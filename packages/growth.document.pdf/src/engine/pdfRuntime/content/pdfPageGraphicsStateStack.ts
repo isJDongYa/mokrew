@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfPageGraphicsStateStack.mjs
 import { restorePdfGraphicsState, snapshotPdfGraphicsState, } from './pdfGraphicsStateOperations.js';
 export function applyPdfPageGraphicsStateStackOperator(context, operator) {
     if (operator === 'q') {

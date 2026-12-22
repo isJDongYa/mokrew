@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/font/pdfCffOpentype.mjs
 import { pdfNumberArray as numberArray, pdfNumericValue as numericValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { pdfCffGlyphNameAliases } from './pdfCffData.js';
 import { parsePdfCffInfo } from './pdfCffInfo.js';

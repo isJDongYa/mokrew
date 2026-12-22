@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/cellContent.mjs
 import { hasOpaqueValue, refuseOpaqueValue } from './opaqueCell.js';
 import { parseXlsxNumberLiteral, serializeXlsxNumberLiteral } from '@mokrew/document/xlsx/formula-language';
 import { encodeSpreadsheetText, decodeSpreadsheetText, validateSpreadsheetText } from './spreadsheetText.js';

@@ -2,7 +2,6 @@
 import {wordFieldBookmark} from '@mokrew/docx-shared/field-syntax';
 import { commentDurableId as normalizeDurableId } from '../../wordDurableId.js';
 import { docxStage } from '../../diagnostics.js';
-// Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part02.mjs
 import { nextDocumentGuid, nextDocumentIdentifierBytes } from './wordIdentifiers.js';
 import * as path from 'node:path';
 import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/index';

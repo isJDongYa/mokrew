@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/validation.mjs
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';

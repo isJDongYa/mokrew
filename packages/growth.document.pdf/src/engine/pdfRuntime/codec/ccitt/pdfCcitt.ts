@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/codec/ccitt/pdfCcitt.mjs
 import { decodePdfCcittParams } from './pdfCcittParams.js';
 import { decodeCcitt1DRow, decodeCcitt2DRow, readCcittBlockEnd, readCcittEol, seekCcittEol } from './pdfCcittRows.js';
 import { CcittBitReader } from './pdfCcittTypes.js';

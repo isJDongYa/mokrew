@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/graphics/pdfMeshShadings.mjs
 import { pdfDictValue, pdfNumericValue, pdfStreamFromValue, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { createPdfMeshBitReader, createPdfMeshReadContext, pdfMeshTriangleSnapshot, pdfMeshVertexBitCount, readPdfMeshVertex, validPdfMeshBits, } from './pdfMeshShadingReader.js';
 import { resolvePdfPatchMeshShading } from './pdfPatchMeshShadings.js';

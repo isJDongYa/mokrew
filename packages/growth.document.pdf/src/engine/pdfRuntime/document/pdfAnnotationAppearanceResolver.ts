@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfAnnotationAppearanceResolver.mjs
 import { pdfDictFromValue, pdfDictValue, pdfNameValue, pdfNumberArray, pdfNumericValue, pdfStreamFromValue, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { usePdfBorderStyle } from './pdfAnnotationSemantics.js';
 import { isStandardPdfAnnotationSubtype } from './pdfAnnotationTypes.js';

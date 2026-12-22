@@ -1,6 +1,5 @@
 // @ts-nocheck
 import { setNativeParagraphId } from './wordAttributeNames.js';
-// Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part04.mjs
 import { modelNamespaces } from '../../ast/wordMarkup.js';
 import { newWordPart } from '../../ast/wordNodes.js';
 import { collectWordMoveRanges as collectMoveRanges, completeWordMovePairs } from '../../wordMoveRanges.js';
@@ -758,7 +757,7 @@ function ensureStableParagraphIdentifiers(context) {
     const seen = new Set();
     const native = ooxmlName('w14', 'paraId', OOXML_NAMESPACE.word2010);
     const version = ooxmlName('w14', 'textId', OOXML_NAMESPACE.word2010);
-    const privateId = ooxmlName('eink', 'id', OOXML_NAMESPACE.mokrewWordIdentifiers);
+    const privateId = ooxmlName('mkid', 'id', OOXML_NAMESPACE.mokrewWordIdentifiers);
     ensureIgnorableNamespace(context.root, privateId.prefix, privateId.namespaceUri);
     for (const [index, paragraph] of wordParagraphs(context).entries()) {
         if (!active.has(paragraph)) continue;
@@ -801,7 +800,7 @@ function ensureStableParagraphIdentifiers(context) {
 }
 
 function ensureStableContextStructuralIdentifiers(context, active = activeWordElements(context)) {
-    ensureIgnorableNamespace(context.root, 'eink', OOXML_NAMESPACE.mokrewWordIdentifiers);
+    ensureIgnorableNamespace(context.root, 'mkid', OOXML_NAMESPACE.mokrewWordIdentifiers);
     const seen = new Set();
     for (const [localName, kind] of [['tbl', 'table'], ['tr', 'row'], ['tc', 'cell']]) {
         for (const [index, element] of findOoxmlElements(context.document, context.wordNamespace, localName).entries()) {
@@ -815,7 +814,7 @@ function ensureStableContextStructuralIdentifiers(context, active = activeWordEl
             let id = syntheticWordStructuralId(context.partPath, kind, index);
             if (seen.has(`${kind}:${id}`)) id = nextDocumentIdentifierBytes(16).toString('hex');
             seen.add(`${kind}:${id}`);
-            setOoxmlAttribute(element, ooxmlName('eink', 'id', OOXML_NAMESPACE.mokrewWordIdentifiers), id);
+            setOoxmlAttribute(element, ooxmlName('mkid', 'id', OOXML_NAMESPACE.mokrewWordIdentifiers), id);
         }
     }
 }

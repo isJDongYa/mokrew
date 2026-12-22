@@ -1,3 +1,4 @@
+import { privateValue, legacyPdfKey } from '../privateEntries.js';
 import { pdfShapeMap } from '../content/pdfShapedSpan.js';
 import { decodePdfTextString, encodePdfTextStringHex } from '@mokrew/document/pdf/syntax/pdfTextString';
 import { interpretPdfPage } from '../content/pdfPageInterpreter.js';
@@ -16,7 +17,7 @@ import { planPdfEditableFont } from './pdfEditableFont.js';
 import { measurePdfTextBlock } from './pdfTextBlockLayout.js';
 import type { PdfTextBlockOptions } from './pdfTextBlockLayout.js';
 
-const typographyKey = 'EchoInkTypography';
+const typographyKey = 'MokrewTypography';
 type Pdf = ReturnType<typeof parsePdfDocumentModel>;
 type Ref = ReturnType<typeof pdfRef>;
 type Font = ReturnType<typeof createPdfFontDefinition>;
@@ -212,7 +213,7 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, environmentBon
   while(markerEnd<ast.nodes.length && wrapperSuffix.has(ast.nodes[markerEnd]!.operator)) markerEnd++;
   const marker=ast.nodes[markerIndex];
   const tags=marker?.operator==='BDC' ? pdfDictFromValue(marker.operands[1])?.entries : undefined;
-  const baseline=tags?.[typographyKey];
+  const baseline=privateValue(tags, typographyKey);
   const authored=Array.isArray(baseline) && baseline.length===7 && isPdfName(baseline[0]) &&
     baseline.slice(1).every(value=>typeof value==='number' && Number.isFinite(value)) &&
     ast.nodes[markerIndex-1]?.operator==='q' && ast.nodes[markerEnd]?.operator==='Q' && ast.nodes[markerEnd+1]?.operator==='EMC';
@@ -276,7 +277,7 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, environmentBon
       const suffix=ast.nodes.slice(end+1,markerEnd).map(n=>n.operator).join(' ');
       if (pathOpen && lines || suffix!==(lines ? 'cm w'+' m l S'.repeat(lines) : '') ||
         ast.nodes.slice(start,end+1).map(n=>n.operator).join(' ')!=='BT Tf Tc Tw Tz Ts Tr TL Tm Tj ET' ||
-        Object.keys(tags!).some(k=>![typographyKey,'Underline','Strike'].includes(k))) {
+        Object.keys(tags!).some(k=>![typographyKey,legacyPdfKey(typographyKey),'Underline','Strike'].includes(k))) {
         throw new Error('当前文字包含其他绘制内容，不能拆分清除格式。');
       }
       const prefix=ast.nodes.slice(markerIndex-1,start).map(n=>node(n.operator,[...n.operands]));

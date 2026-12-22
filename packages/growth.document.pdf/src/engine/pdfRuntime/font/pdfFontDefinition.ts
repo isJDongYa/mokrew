@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/font/pdfFontDefinition.mjs
 import { createHash } from 'node:crypto';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { pdfFontFileStreamForDescriptor } from './pdfFontDescriptors.js';

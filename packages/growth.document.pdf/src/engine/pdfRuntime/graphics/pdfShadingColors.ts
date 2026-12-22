@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/graphics/pdfShadingColors.mjs
 import { colorFromPdfPaintingSpace, resolvePdfImageColorSpace, resolvePdfPaintingColorSpace, } from '../color/pdfColorspaces.js';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { evaluatePdfShadingFunctions, pdfFunctionGradientComponentStops, } from '../functions/pdfFunctions.js';

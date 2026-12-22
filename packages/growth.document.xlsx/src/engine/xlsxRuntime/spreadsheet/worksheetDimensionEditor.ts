@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/worksheetDimensionEditor.mjs
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { ensureExtensionNamespace } from './layoutAttributes.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';

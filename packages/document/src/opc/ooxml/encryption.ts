@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.document.opc/src/ooxml/encryption.mjs
 import CFB from 'cfb';
 import { readOoxmlArchive } from '../opc/package.js';
 import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml } from './xmlAst.js';

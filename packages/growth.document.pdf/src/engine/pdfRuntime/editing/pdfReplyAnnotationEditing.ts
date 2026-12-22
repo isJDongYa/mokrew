@@ -1,6 +1,5 @@
 // @ts-nocheck
 import { encodeFormValue as encodeTextValue } from './pdfTextAppearanceEditing.js';
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfReplyAnnotationEditing.mjs
 import { isPdfName, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { parseRefSnapshot, validatePdfTextString, validateRgb } from './pdfEditingValidation.js';
 

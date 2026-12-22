@@ -1,5 +1,3 @@
-// @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/editorConstants.mjs
 import { pptxInsertableConnectorPresets, pptxInsertableShapePresets } from '@mokrew/pptx-shared/pptx-drawing-presets';
 
 import { pptxEffectPresets,pptxNumberEffect } from '@mokrew/pptx-shared/pptx-timeline';

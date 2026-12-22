@@ -1,6 +1,5 @@
 // @ts-nocheck
 import { MAIN_CONTENT_TYPES } from '../ast/packageIdentity.js';
-// Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/package.mjs
 import { pptxOwnerRelationships } from '../ast/sourceGraph.js';
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';

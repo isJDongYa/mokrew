@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { privateValue } from '../privateEntries.js';
 import { pdfShapeMap } from './pdfShapedSpan.js';
 
 // ActualText by itself never grants editability. Only recognise a complete
@@ -95,7 +96,7 @@ export function createPdfMarkedTextState(){
                 language,
                 segments:0,
                 artifact:mark?.tag==='Artifact',
-                editorStyle:Array.isArray(mark?.properties?.EchoInkTypography) ? {
+                editorStyle:Array.isArray(privateValue(mark?.properties, 'MokrewTypography')) ? {
                     underline:mark.properties.Underline===true, strike:mark.properties.Strike===true,
                 } : undefined,
                 mcid:Number.isSafeInteger(mark?.properties?.MCID) ? mark.properties.MCID : undefined,

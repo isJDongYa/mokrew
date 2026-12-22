@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/geometry/pdfPageGeometry.mjs
 import { invertPdfMatrix,multiplyPdfMatrix } from './pdfGeometry.js';
 
 export function pdfPageBoxSize(box) {

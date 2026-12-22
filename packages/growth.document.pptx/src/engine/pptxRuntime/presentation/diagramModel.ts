@@ -135,6 +135,7 @@ export function projectPptxDiagramMarkup(markup, parseDrawing, readColor, parsed
   const appearance = diagramAppearance(parts.data.element, drawing, layout, parts.colors?.element, parts.quickStyle?.element);
   const id = attribute(layout,'uniqueId');
   const supported = !!appearance.layout || id === 'urn:microsoft.com/office/officeart/2005/8/layout/hierarchy1'
+    || id === 'urn:mokrew:drawingml:layout/picture-caption-list/1'
     || id === 'urn:echoink:drawingml:layout/picture-caption-list/1'
     || Object.keys(pptxDiagramComposites).some(kind => id === pptxDiagramLayoutId(kind));
   const anchors = new Map(shapes.filter(shape => shape.diagramModelId)

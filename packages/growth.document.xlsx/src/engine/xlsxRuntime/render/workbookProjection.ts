@@ -3,7 +3,6 @@ import { missingArrayProblem } from '../spreadsheet/missingArray.js';
 import { calculationStatus } from '../ast/agentView.js';
 import { authorizedPreviewCell,formulaRestricted } from '../ast/protectionView.js';
 import { cellOffset } from '../ast/gridIndex.js';
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/ast/workbookProjection.mjs
 import { assertXlsxWorkbookAst, freezeXlsxTree } from '../ast/workbookAst.js';
 import { normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
 import { projectXlsxNumberFormatRows } from '../ast/numberFormatView.js';

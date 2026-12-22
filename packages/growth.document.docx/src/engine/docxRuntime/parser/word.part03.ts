@@ -5,7 +5,6 @@ import { commentDurableId as normalizeCommentDurableId } from '../wordDurableId.
 import { wordControlBinding } from '../wordControlBinding.js';
 import { internalDocxTarget } from '../opc/internalTarget.js';
 import { readFieldStamp } from '../fieldCache.js';
-// Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/word.part03.mjs
 import { OOXML_NAMESPACE, SUPPORTED_DOCX_NAMESPACES, childOoxmlElements, classifyOoxmlName, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml, processMarkupCompatibility, } from '@mokrew/document/opc/ooxml/index';
 import { wordMergeField } from '../wordMailMergeRules.js';
 import { readWordInteractiveField } from '../wordInteractiveFields.js';

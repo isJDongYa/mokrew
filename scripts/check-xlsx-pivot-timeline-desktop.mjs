@@ -61,7 +61,7 @@ export async function checkXlsxPivotTimeline(context) {
     'xl/drawings/drawing1.xml','xl/pivotTables/echoInkPivot2.xml','xl/pivotCache/echoInkCache1.xml','xl/pivotCache/echoInkRecords1.xml'])
     assert.deepEqual(saved[part],original[part],part);
   assert.match(Buffer.from(saved[state]).toString(),/<x15:selection startDate="2026-02-01T00:00:00" endDate="2026-04-20T00:00:00"\/>/u);
-  assert.match(Buffer.from(saved[report]).toString(),/<filter fld="4" type="dateBetween" id="0" name="EchoInkTimelineRange">/u);
+  assert.match(Buffer.from(saved[report]).toString(),/<filter fld="4" type="dateBetween" id="0" name="MokrewTimelineRange">/u);
   await reopenSavedOffice(workbook,grid);
   await gridValue(sheet,'B8','160');
   await range('2026-02-01','2026-04-20');
@@ -105,7 +105,7 @@ export async function checkXlsxPivotTimeline(context) {
   await saveDocument();
   const cleared=unzipSync(readFileSync(target));
   assert.doesNotMatch(Buffer.from(cleared[state]).toString(),/<(?:\w+:)?selection\b/u);
-  assert.doesNotMatch(Buffer.from(cleared[report]).toString(),/EchoInkTimelineRange/u);
+  assert.doesNotMatch(Buffer.from(cleared[report]).toString(),/MokrewTimelineRange/u);
   await reopenSavedOffice(workbook,grid);
   await range('2025-12-02','2026-04-20');
   await gridValue(sheet,'B10','210');

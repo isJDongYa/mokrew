@@ -176,7 +176,7 @@ export async function checkDocxPaperTableEdges({ activeDocument, call, evaluate,
   await saveDocument();
   const filename = join(project, file);
   const xml = strFromU8(unzipSync(readFileSync(filename))['word/document.xml']);
-  const nativeRow = xml.match(new RegExp('<w:tr\\b[^>]*eink:id="' + previous.id.split(':').at(-1) + '"[^>]*>[\\s\\S]*?<\\/w:tr>', 'u'))?.[0];
+  const nativeRow = xml.match(new RegExp('<w:tr\\b[^>]*mkid:id="' + previous.id.split(':').at(-1) + '"[^>]*>[\\s\\S]*?<\\/w:tr>', 'u'))?.[0];
   assert.match(nativeRow, /<w:trHeight\b[^>]*w:hRule="atLeast"/u);
   await reopenSavedOffice(file, row);
   await until(async () => Math.abs(await height() - result) < 1, 'reopen restores measured row height');
@@ -356,7 +356,7 @@ export async function checkDocxPaperColumnEdges({ activeDocument, call, evaluate
   await waitWidths(final);
   await saveDocument();
   const xml = strFromU8(unzipSync(readFileSync(filename))['word/document.xml']);
-  const native = xml.match(new RegExp('<w:tbl\\b[^>]*eink:id="' + id.split(':').at(-1) + '"[^>]*>[\\s\\S]*?<\\/w:tbl>', 'u'))?.[0];
+  const native = xml.match(new RegExp('<w:tbl\\b[^>]*mkid:id="' + id.split(':').at(-1) + '"[^>]*>[\\s\\S]*?<\\/w:tbl>', 'u'))?.[0];
   assert.ok(native);
   assert.deepEqual([...native.matchAll(/<w:gridCol w:w="([0-9]+)"\s*\/>/gu)].map(match => Number(match[1]) / 20), final);
   await reopenSavedOffice(file, table);

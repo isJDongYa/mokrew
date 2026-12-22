@@ -5,7 +5,6 @@ import { checkDrawingLocks } from './wordShapeGrouping.js';
 import { localDiagramParts } from './wordLocalDiagram.js';
 import { wordDrawingFrame } from './wordDrawingFrame.js';
 import { wordNodes } from '../../ast/wordNodes.js';
-// Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part08.mjs
 import { nextDocumentGuid, nextDocumentIdentifierBytes } from './wordIdentifiers.js';
 import { appendWordProcessNode } from './wordProcessDiagram.js';
 import { diagramSources, diagramReference, editDiagramDefinition } from '../../wordDiagramOptions.js';

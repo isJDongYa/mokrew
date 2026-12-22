@@ -10,7 +10,6 @@ import { parsePdfDocumentHeader } from '@mokrew/document/pdf/document/pdfVersion
 import { pdfExternalXrefFileLimit, pdfExternalXrefName, pdfExternalXrefRequiredCode } from '@mokrew/contracts/pdf-protection';
 import { parseClassicXrefSection, pdfOffsetFromValue } from '@mokrew/document/pdf/document/xref/classic';
 
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/xref/parser.mjs
 
 export interface PdfXrefOptions {
     parseBudget?: import('@mokrew/document/pdf/document/pdfParseBudget').PdfParseBudget;

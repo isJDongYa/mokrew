@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfAnnotationReviewEditing.mjs
 import { checkedPdfTimestamp } from '../syntax/pdfDate.js';
 import { isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
 import { validatePdfTextString } from './pdfEditingValidation.js';

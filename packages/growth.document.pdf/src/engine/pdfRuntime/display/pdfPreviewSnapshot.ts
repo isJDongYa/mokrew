@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/display/pdfPreviewSnapshot.mjs
 import { analyzePdfDisplayConformance } from './pdfDisplayConformance.js';
 import { mergePdfPreviewTextItems } from './pdfPreviewTextLayer.js';
 import { applyPdfPreviewRgbTransfer } from './pdfPreviewRgbTransfer.js';

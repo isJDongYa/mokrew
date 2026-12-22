@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/hyperlink.mjs
 import { readXlsxPackageGraph } from '../opc/partTrees.js';
 import { dirname, resolve } from 'node:path';
 import { localHyperlink } from './localHyperlink.js';

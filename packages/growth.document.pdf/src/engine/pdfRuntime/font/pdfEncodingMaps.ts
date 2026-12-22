@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/font/pdfEncodingMaps.mjs
 import { pdfArrayValue as arrayValue, pdfDictFromValue as dictFromValue, pdfDictValue as dictValue, pdfNameValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfName, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { glyphNameToUnicode } from './pdfGlyphNames.js';

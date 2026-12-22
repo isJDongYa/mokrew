@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/color/pdfColorConversion.mjs
 function clampUnit(value) {
     return Math.max(0, Math.min(1, value));
 }

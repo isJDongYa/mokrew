@@ -2,7 +2,6 @@
 import { nativeParagraphName, wordAttributePrefix } from './wordAttributeNames.js';
 import { nativeWordIdentifier } from '../../wordIdentifiers.js';
 import { extendedSymbol } from '../../wordExtendedSymbol.js';
-// Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part05.mjs
 import { wordPicture } from './wordDrawingFrame.js';
 import { newWordPart, wordNodes } from '../../ast/wordNodes.js';
 import { patchWordParagraphBorders, patchWordParagraphDirection } from './paragraphSurface.js';
@@ -964,7 +963,7 @@ function createParagraph(context, runs, format?: Record<string, unknown>, reques
     const id = requestedId === undefined ? randomWordId() : validatedNewParagraphIdentifier(context, requestedId);
     if (!context.root.name.prefix) context={...context,wordPrefix:wordAttributePrefix(context)};
     const identity = nativeWordIdentifier(id) ? nativeParagraphName(context.body ?? context.root, [context.root])
-        : ooxmlName('eink', 'id', OOXML_NAMESPACE.mokrewWordIdentifiers);
+        : ooxmlName('mkid', 'id', OOXML_NAMESPACE.mokrewWordIdentifiers);
     if (identity.namespaceUri===OOXML_NAMESPACE.mokrewWordIdentifiers)
         ensureIgnorableNamespace(context.root, identity.prefix, identity.namespaceUri);
     const paragraph = wordElement(context, 'p', [attribute(identity, id)]);

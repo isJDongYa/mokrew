@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/display/pdfDisplayConformance.mjs
 import { findPdf2ConformanceEntry, pdf2ConformanceEntryForFeature, } from '../document/capabilities/pdf2ConformanceLedger.js';
 const PDF2_STANDARD = 'ISO 32000-2:2020';
 const PDF2_ERRATA = 'Errata Collection 3';

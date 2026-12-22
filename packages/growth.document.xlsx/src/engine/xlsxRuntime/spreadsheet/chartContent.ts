@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/preview/wordDrawing.mjs
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { readChartStyleChoice } from './chartSourceStyles.js';
 import { chart2012,importNativeChartFilter } from './chartFilter.js';

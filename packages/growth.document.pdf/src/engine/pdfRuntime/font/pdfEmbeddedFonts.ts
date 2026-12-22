@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/font/pdfEmbeddedFonts.mjs
 import { pdfFontFamilyFromResourceId, pdfFontResourceId, } from '../document/pdfResourceIds.js';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { pdfDictValue as dictValue, pdfNameValue as nameValue, pdfNumericValue, pdfStreamFromValue as streamFromValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';

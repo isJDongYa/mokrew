@@ -6,7 +6,6 @@ import { chartExChoiceSupport } from './wordChartEx.js';
 import { wordPartNamespaces } from '../ast/wordMarkup.js';
 import { readWordVmlAnchor, readWordVmlBorders, wordVmlWrap } from './wordVmlAnchor.js';
 import { wordBoolean, wordDecimal, wordHex, wordMeasure, wordTextScale } from './wordSchemaValues.js';
-// Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/word.part04.mjs
 import { isWordArtBorder } from '@mokrew/docx-shared/word-art-borders';
 import { resolveWordThemeColor } from '@mokrew/docx-shared/theme-tone';
 import { OOXML_NAMESPACE, childOoxmlElements, classifyOoxmlName, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml, processMarkupCompatibility, } from '@mokrew/document/opc/ooxml/index';

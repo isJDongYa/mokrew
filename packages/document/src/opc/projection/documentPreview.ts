@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.document.opc/src/projection/documentPreview.mjs
 import { basename } from 'node:path';
 import { officePackageFromArchive } from '../opc/package.js';
 import { getMimeTypeByPartPath, normalizePartPath } from './pathUtils.js';

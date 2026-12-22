@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/ast/inlineSymbols.mjs
 import { findParagraph } from '../ast/documentTree.js';
 
 export function applyDocxInlineSymbolCommand(ast, command) {

@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfSignatureEditingPolicy.mjs
 import { pdfNameValue, resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { formerPdfSignatureObjects } from '../document/pdfSignatureCoverage.js';
 import { isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';

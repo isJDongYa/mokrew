@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfGeneratedAnnotationAppearances.mjs
 import { decodePdfTextString } from '@mokrew/document/pdf/syntax/pdfTextString';
 import { parsePdfContentStreamAst } from './pdfContentStream.js';
 import { inheritedPdfFormFieldValue, pdfAcroFormDefaultAppearance, pdfAcroFormDefaultResources, pdfAnnotationBorderWidth, pdfAnnotationIsWidget, pdfAnnotationSubtype, pdfAnnotationSupportsGeneratedAppearance, } from '../document/pdfAnnotationAppearanceResolver.js';

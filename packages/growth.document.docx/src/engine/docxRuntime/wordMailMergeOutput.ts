@@ -202,7 +202,7 @@ function reindexMergeRecipient(context, copy, number, path) {
         key = deterministicWordIdentifier(path, 'merge-' + name + '-' + number, index++, name === 'p' ? 8 : 32, 0);
       } while (name === 'p' && paragraphIds.has(key.toUpperCase()));
       if (name === 'p') paragraphIds.add(key.toUpperCase());
-      setOoxmlAttribute(node, ooxmlName('eink', 'id', OOXML_NAMESPACE.mokrewWordIdentifiers), key);
+      setOoxmlAttribute(node, ooxmlName('mkid', 'id', OOXML_NAMESPACE.mokrewWordIdentifiers), key);
     }
     if (name === 'docPr' && getOoxmlAttribute(node, '', 'id')) setOoxmlAttribute(node, ooxmlName('', 'id', ''), String(drawingID++));
     if (!isWord(node, 'bookmarkStart')) return;

@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/ast/mergedRanges.mjs
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { updateGridShape, updateSharedStringReferences } from './gridIndex.js';
 import { planXlsxMergedMetadata } from './metadataBindings.js';

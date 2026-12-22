@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/session.mjs
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { nextDocumentGuid } from '@mokrew/document/opc/opc/documentIdentifier';

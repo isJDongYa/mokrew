@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfGraphicsStateOperations.mjs
 import { validPdfDashPattern } from './pdfContentOperands.js';
 import { multiplyPdfMatrix as multiplyMatrix, } from '../geometry/pdfGeometry.js';
 import { pdfNameValue as nameValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';

@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/codec/pdfJbig2.mjs
 import { decodePdfJbig2Raster } from './pdfJbig2Runtime.js';
 const JBIG2_FILE_MAGIC = Buffer.from([0x97, 0x4a, 0x42, 0x32, 0x0d, 0x0a, 0x1a, 0x0a]);
 function hasJbig2FileHeader(data) {

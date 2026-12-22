@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { ensureIgnorableNamespace } from './wordAttributeNames.js';
-// Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part09.mjs
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
+import { wordIdentityDomain } from '../../wordIdentifiers.js';
 import { nextDocumentIdentifierBytes } from './wordIdentifiers.js';
 import { insertWordSetting } from './wordSettingsOrder.js';
 import { wordSettingsContext, writeWordSettingsPart, openWordSettingsPart, ensureWordSettingsPart } from './wordDocumentEditor.part04.js';
@@ -729,7 +729,7 @@ function randomWordId() {
 
 function deterministicWordIdentifier(partPath, kind, index, length, attempt) {
     return sha256Hex([
-        'echo-ink-word-node-id',
+        wordIdentityDomain,
         partPath,
         kind,
         String(index),

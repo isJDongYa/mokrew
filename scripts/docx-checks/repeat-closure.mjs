@@ -79,7 +79,7 @@ function tree(bytes){
   const root={name:'root',children:[]},stack=[root],p=new SaxesParser({xmlns:true});
   const paragraphIds=new Set();
   const generated=(a,host)=>{
-    if(a.uri!=='https://echo.ink/ns/word-identifiers/2026'||a.local!=='id')return false;
+    if(a.uri!=='urn:mokrew:word-identifiers:2026'||a.local!=='id')return false;
     if(host==='p'){
       assert.match(a.value,/^[0-9A-F]{8}$/u);
       assert.ok(!paragraphIds.has(a.value),'duplicate paragraph identifier');

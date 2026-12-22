@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/conditionalFormatting.mjs
 import { parseXlsxStyleColor } from './styleColor.js';
 import { importedXlsxObjectIdentity, readXlsxConditionalRuleIdentity } from './objectIdentity.js';
 import { childOoxmlElements, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';

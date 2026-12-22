@@ -61,7 +61,7 @@ test('XLSX E218 native timeline applies a contiguous date range to its bound Piv
     assert.deepEqual(Object.keys(before).filter(key=>!Buffer.from(before[key]).equals(after[key])).sort(),permitted.sort());
     const xml=part=>Buffer.from(after[part]).toString();
     assert.match(xml(cachePart),/filterType="dateBetween"[\s\S]*<x15:selection startDate="2026-02-01T00:00:00" endDate="2026-04-20T00:00:00"\/>/u);
-    assert.match(xml(reportPart),/<filters count="1"><filter fld="4" type="dateBetween" id="0" name="EchoInkTimelineRange">/u);
+    assert.match(xml(reportPart),/<filters count="1"><filter fld="4" type="dateBetween" id="0" name="MokrewTimelineRange">/u);
     assert.match(xml(reportPart),/operator="greaterThanOrEqual" val="46054"/u);
     await dispatch('document.discard',{id});
     const reopened=await open();

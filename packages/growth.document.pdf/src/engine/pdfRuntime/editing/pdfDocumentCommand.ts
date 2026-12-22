@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfDocumentCommand.mjs
 import { withPdfAnnotationTimestamps } from './pdfAnnotationReviewEditing.js';
 import { withPdfAttachmentTimestamp } from './pdfAttachmentEditing.js';
 

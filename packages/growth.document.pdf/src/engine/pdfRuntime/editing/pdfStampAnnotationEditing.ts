@@ -1,6 +1,5 @@
 // @ts-nocheck
 import { checkedPdfTimestamp } from '../syntax/pdfDate.js';
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfStampAnnotationEditing.mjs
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { pdfImportedImage } from './pdfImageReplacement.js';
 import { isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';

@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/shapeArrangement.mjs
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { pptxAspectRatioMatches } from '../presentation/aspectRatio.js';
 

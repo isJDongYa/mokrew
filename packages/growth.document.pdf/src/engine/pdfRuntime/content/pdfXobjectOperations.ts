@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfXobjectOperations.mjs
 import { multiplyPdfMatrix as multiplyMatrix, } from '../geometry/pdfGeometry.js';
 import { resolvePdfShading } from '../graphics/pdfShadings.js';
 import { resolvePdfTransparencyGroup } from '../graphics/pdfTransparency.js';

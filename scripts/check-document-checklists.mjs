@@ -9076,7 +9076,7 @@ test('PDF-E203 PDF-E204 PDF-R058 writes a native invisible text layer with Unico
     const model = session.ast().model;
     for (const source of syntheticOcr) {
       const page = model.getPages()[source.pageNumber - 1];
-      const streams = page.contents.filter(stream => stream.dict.entries.EchoInkOCR === true);
+      const streams = page.contents.filter(stream => stream.dict.entries.MokrewOCR === true);
       assert.equal(streams.length, source.runs.length);
       for (const stream of streams) {
         const content = readPdfDocumentContentStreamAst(model, stream);
@@ -9084,7 +9084,7 @@ test('PDF-E203 PDF-E204 PDF-R058 writes a native invisible text layer with Unico
         if (reopened) assert.match(stream.data.toString(), /\b3 Tr\b/u);
       }
       const fonts = model.resolve(page.resources.entries.Font)?.entries;
-      const font = model.resolve(Object.values(fonts).find(ref => model.resolve(ref)?.entries.EchoInkOCRFont));
+      const font = model.resolve(Object.values(fonts).find(ref => model.resolve(ref)?.entries.MokrewOCRFont));
       assert.equal(font.entries.Subtype.value, 'Type3');
       assert.match(model.resolve(font.entries.ToUnicode).data.toString(), /beginbfchar/u);
     }
@@ -9153,7 +9153,7 @@ test('PDF-E205 writes visible editable OCR blocks, edits both scripts after reop
     assert.equal(line?.glyphOutlineStatus, 'rendered');
     assert.equal(line.ocrBlock.ref.split(':').length, 2);
     const layers = saved.ast().model.getPages()[index].contents;
-    const generated = layers.find(layer => layer.dict.entries.EchoInkOCRText);
+    const generated = layers.find(layer => layer.dict.entries.MokrewOCRText);
     assert.ok(generated);
     const operations = pdfOperations(saved.ast().model, generated);
     const rect = operations.findIndex(([operator]) => operator === 're');
@@ -9162,7 +9162,7 @@ test('PDF-E205 writes visible editable OCR blocks, edits both scripts after reop
     const rendering = pdfOperatorSequence(operations, [['Tr', 0]]);
     assert.ok(rendering > rect + 2);
     assert.ok(operations.slice(rendering + 1).some(([operator]) => operator === 'Tj'));
-    assert.ok(generated.dict.entries.EchoInkOCRBox.every((value, index) => Math.abs(value - page.runs[0].rect[index]) < .000001));
+    assert.ok(generated.dict.entries.MokrewOCRBox.every((value, index) => Math.abs(value - page.runs[0].rect[index]) < .000001));
     assert.ok(originalSession.ast().model.getPages()[index].contents.every(original =>
       layers.some(layer => layer.data.equals(original.data))));
     const planned = await project({ view: 'ocr-block-prepare', page: page.pageNumber, blockRef: line.ocrBlock.ref, text: editedTexts[index] });
@@ -9524,9 +9524,9 @@ test('PDF-E226 PDF-E229 rewrites both quote operators on a rotated page and remo
   assert.ok(spaced >= 0);
   assert.equal(quote[spaced + 3][0], 'TJ');
   assert.ok(Array.isArray(quote[spaced + 3][1]));
-  const ocr = pages[1].contents.filter(stream=>stream.dict.entries.EchoInkOCR === true);
+  const ocr = pages[1].contents.filter(stream=>stream.dict.entries.MokrewOCR === true);
   assert.equal(ocr.length,1);
-  assert.equal(ocr[0].dict.entries.EchoInkOCRText,undefined);
+  assert.equal(ocr[0].dict.entries.MokrewOCRText,undefined);
   const old = open('pdf',27);
   const textBefore = scanAssets(old).readTextPages().map(page=>page.text).join(' ');
   const textAfter = scanAssets(session).readTextPages().map(page=>page.text).join(' ');
@@ -9563,9 +9563,9 @@ test('PDF-E226 PDF-E229 refuses split source operands and inconsistent OCR geome
   const sourceOcr = pdf(27);
   const ocrPage = sourceOcr.getPages()[1];
   const refs = resolvePdfArray(sourceOcr,ocrPage.dict.entries.Contents);
-  const ref = refs.find(item=>typeof sourceOcr.resolve(item)?.dict.entries.EchoInkOCRText === 'string');
+  const ref = refs.find(item=>typeof sourceOcr.resolve(item)?.dict.entries.MokrewOCRText === 'string');
   const stream = sourceOcr.resolve(ref);
-  assertRefused(sourceOcr, [{ ref,value:pdfStream(stream.data,{ ...stream.dict.entries, EchoInkOCRBounds:[430,455,530,484] }) }],
+  assertRefused(sourceOcr, [{ ref,value:pdfStream(stream.data,{ ...stream.dict.entries, MokrewOCRBounds:[430,455,530,484] }) }],
     [2], /OCR source geometry could not be verified/u);
 });
 

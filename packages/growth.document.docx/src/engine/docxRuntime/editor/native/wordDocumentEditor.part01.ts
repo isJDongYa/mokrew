@@ -24,7 +24,6 @@ import { wordHardBreaks } from '../../wordHardBreaks.js';
 import { wordTableMembers } from '../../wordTableGrid.js';
 import { editTableSelectors } from './wordTableSelectors.js';
 import { moveWordChapter } from './wordChapterEditing.js';
-// Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part01.mjs
 import { patchWordPageBackground, patchWordSectionPageBorders, patchWordSectionLineNumbers } from './pageSurfaces.js';
 import * as path from 'node:path';
 import { parseRelationships } from '@mokrew/document/opc/projection/xml';
@@ -1499,7 +1498,7 @@ function insertWordRepeatingSectionItem(pkg, mainContext, command) {
         if (isWord(node,'p') || isWord(node,'tr')) reidentifyWordText(node);
         if (node.name.namespaceUri === clone.name.namespaceUri && ['tbl','tr','tc'].includes(node.name.localName)
             && getOoxmlAttribute(node,OOXML_NAMESPACE.mokrewWordIdentifiers,'id'))
-            setOoxmlAttribute(node,ooxmlName('eink','id',OOXML_NAMESPACE.mokrewWordIdentifiers), nextDocumentIdentifierBytes(16).toString('hex'));
+            setOoxmlAttribute(node,ooxmlName('mkid','id',OOXML_NAMESPACE.mokrewWordIdentifiers), nextDocumentIdentifierBytes(16).toString('hex'));
         reidentifyWordDrawing(node);
     });
     if (command.copy!==undefined && typeof command.copy!=='boolean') throw new TypeError('Invalid repeating section copy option');

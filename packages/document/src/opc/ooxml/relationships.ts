@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.document.opc/src/ooxml/relationships.mjs
 import * as path from 'node:path';
 import { createOoxmlPartLookup, readArchiveText, writeArchiveText } from '../opc/package.js';
 import { normalizePartPath } from '../projection/pathUtils.js';

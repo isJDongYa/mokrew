@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/color/pdfColorspaces.mjs
 import { colorFromAlternateComponents, colorFromRawOperands, } from './pdfColorConversion.js';
 import { pdfDictFromValue as dictFromValue, pdfNumericValue as numericValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfName, isPdfStream, } from '@mokrew/document/pdf/syntax/pdfValues';

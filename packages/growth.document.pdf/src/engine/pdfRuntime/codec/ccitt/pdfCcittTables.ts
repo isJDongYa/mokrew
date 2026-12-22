@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/codec/ccitt/pdfCcittTables.mjs
 import { CcittModeTrieNode, CcittTrieNode, } from './pdfCcittTypes.js';
 function addCode(root, code) {
     let node = root;

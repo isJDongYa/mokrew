@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { privateValue } from '../privateEntries.js';
 import { createPdfAuthoredContentStreamAst, readEditedPdfContentStreams,
     readPdfDocumentContentStreamAst, replacePdfContentStreamAstNodes } from '../document/pdfDocumentContentAst.js';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
@@ -14,9 +15,9 @@ import { multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
 import { validateRgb } from './pdfEditingValidation.js';
 import { isolatedFormTextNodes } from './pdfPageTextEditing.js';
 
-const shapeMarker = 'EchoInkReusableShape';
-const privateMarker = 'EchoInkFormInstance';
-const fillMarker = 'EchoInkFormFill';
+const shapeMarker = 'MokrewReusableShape';
+const privateMarker = 'MokrewFormInstance';
+const fillMarker = 'MokrewFormFill';
 const operator = (operator, operands = []) => ({ operator, operands });
 
 function editingPage(model, pageNumber) {
@@ -69,7 +70,7 @@ function mutation(model, context) {
         isolateVectorPaint(contents, resolve, stream);
         contents.push(stream([operator('q'), operator('cm', [1, 0, 0, 1, Number(x.toFixed(6)), Number(y.toFixed(6))]),
             operator('Do', [pdfName(name)]), operator('Q')],
-            { EchoInkFormPlacement:true }));
+            { MokrewFormPlacement:true }));
     };
     return { changes: { objects, contentStreams }, next, put, setContent, author, stream, attach, place, persistPage };
 }
@@ -126,7 +127,7 @@ export function validatePdfFormInstanceTarget(model,command) {
 
 export function planPdfPlaceReusableForm(model, command) {
     const context = selectedForm(model, command);
-    if (!pdfNameValue(context.form.dict.entries[shapeMarker])) throw new Error('The selected Form is not an authored reusable shape');
+    if (!pdfNameValue(privateValue(context.form.dict.entries, shapeMarker))) throw new Error('The selected Form is not an authored reusable shape');
     const native = mutation(model, context);
     native.place(context.name, command.x, command.y);
     native.persistPage();
@@ -242,7 +243,7 @@ export function planPdfSetFormInstanceFill(model, command) {
     validateRgb(command.fillColor);
     const context = selectedForm(model, command);
     const { form, reference } = context;
-    if (form.dict.entries[privateMarker] !== true || form.dict.entries[fillMarker] !== true) {
+    if (privateValue(form.dict.entries, privateMarker) !== true || privateValue(form.dict.entries, fillMarker) !== true) {
         throw new Error('Copy the Form instance to its own resource before changing its fill');
     }
     if ((model.objectReferences.incoming.get(objectKey(reference.objectNumber, reference.generationNumber)) ?? []).length !== 1) {
@@ -265,9 +266,9 @@ export function planPdfSetFormInstanceFill(model, command) {
 
 export function pdfFormOccurrenceProperties(stream) {
     return {
-        reusableShape: pdfNameValue(stream.dict.entries[shapeMarker]),
-        privateResources: stream.dict.entries[privateMarker] === true,
-        editableFill: stream.dict.entries[fillMarker] === true,
+        reusableShape: pdfNameValue(privateValue(stream.dict.entries, shapeMarker)),
+        privateResources: privateValue(stream.dict.entries, privateMarker) === true,
+        editableFill: privateValue(stream.dict.entries, fillMarker) === true,
     };
 }
 

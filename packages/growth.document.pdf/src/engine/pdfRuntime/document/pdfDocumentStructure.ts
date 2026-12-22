@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfDocumentStructure.mjs
 import { extractPdfCatalogResources } from './pdfCatalogResources.js';
 import { extractPdfAcroForm, extractPdfAcroFormFields } from './pdfAcroformStructure.js';
 import { extractPdfAttachments } from './pdfAttachmentStructure.js';

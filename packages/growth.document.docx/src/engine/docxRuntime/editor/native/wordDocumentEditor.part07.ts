@@ -28,7 +28,6 @@ import { reusableWordPicture, CHART_PLOT_LOCAL_NAMES, requireWordDrawing, patchC
 import { wordPicture } from './wordDrawingFrame.js';
 import { wordNodes } from '../../ast/wordNodes.js';
 import { wordSvgExtension, wordSvgMime, wordVectorIconBytes } from '../../wordVectorIcon.js';
-// Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part07.mjs
 import { nextDocumentIdentifierBytes } from './wordIdentifiers.js';
 import { chartWorkbook, readChartWorkbookValues } from '@mokrew/document/drawing/chart-workbook';
 import { CHART_WORKBOOK_TYPE, applyOfficeChartSeriesPaint, createOfficeChartParts } from '@mokrew/document/drawing/chart-creation';
@@ -312,7 +311,7 @@ function createTableCell(context, width, paragraphId?: string, run = {text:''}) 
     ]);
     setOoxmlAttribute(
         cell,
-        ooxmlName('eink', 'id', OOXML_NAMESPACE.mokrewWordIdentifiers),
+        ooxmlName('mkid', 'id', OOXML_NAMESPACE.mokrewWordIdentifiers),
         nextDocumentIdentifierBytes(16).toString('hex'),
     );
     return cell;
@@ -466,10 +465,10 @@ function patchSectionLayout(context, command) {
     } else if (command.grid !== undefined) {
         const value = normalizeWordDocumentGrid(command.grid);
         const manuscript = value.manuscript;
-        if (manuscript) ensureIgnorableNamespace(context.root, 'eink', OOXML_NAMESPACE.mokrewWordIdentifiers);
+        if (manuscript) ensureIgnorableNamespace(context.root, 'mkid', OOXML_NAMESPACE.mokrewWordIdentifiers);
         const grid = ensureWordChild(context, section, 'docGrid');
         for (const key of ['rows','columns','color','previousOrientation','previousDirection']) {
-            const attr = ooxmlName('eink', 'manuscript_' + key, OOXML_NAMESPACE.mokrewWordIdentifiers);
+            const attr = ooxmlName('mkid', 'manuscript_' + key, OOXML_NAMESPACE.mokrewWordIdentifiers);
             setOoxmlAttribute(grid, attr, manuscript ? String(manuscript[key]) : undefined);
         }
         setOoxmlAttribute(grid, wordName(context, 'type'), value.type);
@@ -599,7 +598,7 @@ function sectionBreakAtWordCaret(context, paragraph, bodyIndex, offset) {
     const added = createParagraph(context, []);
     added.attributes.push(...paragraph.attributes.filter(({ name }) =>
         !(name.namespaceUri === OOXML_NAMESPACE.word2010 && ['paraId', 'textId'].includes(name.localName))
-        && !(name.namespaceUri === OOXML_NAMESPACE.mokrewWordIdentifiers && name.localName === 'id')).map(({ name, value }) => ({ name, value })));
+        && !((name.namespaceUri === OOXML_NAMESPACE.mokrewWordIdentifiers || name.namespaceUri === OOXML_NAMESPACE.legacyWordIdentifiers) && name.localName === 'id')).map(({ name, value }) => ({ name, value })));
     const addedProperties = properties ? cloneOoxmlNode(properties) : undefined;
     if (addedProperties) {
         removeDirectWordChild(addedProperties, 'pPrChange');

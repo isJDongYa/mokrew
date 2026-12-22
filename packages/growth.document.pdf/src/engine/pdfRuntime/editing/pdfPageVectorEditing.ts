@@ -1,3 +1,4 @@
+import { privateValue } from '../privateEntries.js';
 import { localObjectMatrix, objectMatrix } from '../geometry/pdfObjectMatrix.js';
 import { multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
 import { pdfVectorShapeKey } from '../content/pdfPathHitGeometry.js';
@@ -36,7 +37,7 @@ type StreamRef = ReturnType<typeof pdfRef>;
 type Stream = ReturnType<typeof pdfStream> & { kind: 'stream' };
 type ContentAst = ReturnType<typeof createPdfAuthoredContentStreamAst>;
 type Operation = Parameters<typeof createPdfAuthoredContentStreamAst>[2][number];
-const boundaryKey = 'EchoInkVectorBoundary';
+const boundaryKey = 'MokrewVectorBoundary';
 const pathOperators = new Set(['m', 'l', 'c', 'v', 'y', 'h', 're']);
 const paintOperators = new Set(['S', 's', 'f', 'F', 'f*', 'B', 'B*', 'b', 'b*']);
 
@@ -92,7 +93,7 @@ export function vectorProgram(command: VectorShape): Operation[] {
 }
 
 function streamMarker(value: unknown, key: string): string | undefined {
-    return isPdfStream(value) ? pdfNameValue((value as Stream).dict.entries[key]) : undefined;
+    return isPdfStream(value) ? pdfNameValue(privateValue((value as Stream).dict.entries, key)) : undefined;
 }
 
 export function isolateVectorPaint(contents: unknown[], resolveValue: (value: unknown) => unknown,
@@ -100,7 +101,7 @@ export function isolateVectorPaint(contents: unknown[], resolveValue: (value: un
     const isOriginal = (source: unknown) => {
         const stream = resolveValue(source);
         return !streamMarker(stream, pdfVectorShapeKey)
-            && !(isPdfStream(stream) && (stream as Stream).dict.entries.EchoInkFormPlacement === true);
+            && !(isPdfStream(stream) && privateValue((stream as Stream).dict.entries, 'MokrewFormPlacement') === true);
     };
     const firstOriginal = contents.find(isOriginal);
     if (firstOriginal === undefined) return;

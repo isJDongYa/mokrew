@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/commandProtocol.mjs
 import { applyXlsxWorksheetEdit } from './editor.js';
 import { applyXlsxWorkbookPropertiesEdit, applyXlsxWorkbookViewEdit, applyXlsxCalculationPropertiesEdit, applyXlsxWorkbookSecurityEdit, parseXlsxWorkbookModel } from './workbookModel.js';
 import { applyXlsxWorkbookStructureEdit } from './workbookEditor.js';

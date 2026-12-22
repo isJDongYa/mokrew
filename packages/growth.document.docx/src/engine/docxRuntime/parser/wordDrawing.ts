@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/wordDrawing.mjs
 import { varyChartPoints } from '../compatibility/chartColors.js';
 import { OOXML_NAMESPACE, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { parseInkMl } from '@mokrew/document/opc/ooxml/ink-ml';

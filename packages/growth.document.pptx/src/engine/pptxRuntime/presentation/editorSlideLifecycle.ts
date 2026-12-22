@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/editorSlideLifecycle.mjs
 import { PPTX_MODERN_COMMENTS_CONTENT_TYPE, PPTX_MODERN_COMMENTS_RELATIONSHIP } from './modernComments.js';
 import { writePptxSlideCreationId } from './slideCreationId.js';
 import { slideDesignTagUri } from '../ast/designMetadata.js';

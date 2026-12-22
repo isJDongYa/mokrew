@@ -296,7 +296,7 @@ test('a non-equivalent, locked or ambiguous fallback stays byte-for-byte intact'
     'unrelated owner':xml=>xml.replace('<v:shape id="Shape 1"','<v:shape id="Other"'),
     'different paragraph':xml=>fallback(xml,x=>x.replace(/w14:paraId="\w+"/u,'w14:paraId="21ADCDEA"')),
     'missing identity':xml=>xml.replaceAll(/<w:txbxContent><w:p w14:paraId="\w+"/gu,'<w:txbxContent><w:p'),
-    'duplicated identity':xml=>xml.replace('<w:p eink:id="E0000000"/>','<w:p '+
+    'duplicated identity':xml=>xml.replace('<w:p mkid:id="E0000000"/>','<w:p '+
       xml.match(/<w:txbxContent><w:p (w14:paraId="\w+")/u)[1]+'/>'),
     'extra shape':xml=>xml.replace('<v:shape ','<v:shape id="Other"/><v:shape '),
     'more choices':xml=>xml.replace('<mc:Choice ','<mc:Choice Requires="other"><w:t>Other</w:t></mc:Choice><mc:Choice '),

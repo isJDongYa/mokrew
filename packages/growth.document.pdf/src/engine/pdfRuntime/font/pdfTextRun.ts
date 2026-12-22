@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/font/pdfTextRun.mjs
 import { pdfGlyphVerticalMetrics, pdfGlyphWidth } from './pdfFontMetrics.js';
 import { readPdfCmapCode } from './pdfCidCmap.js';
 import { decodePdfTextBytes, glyphNameCandidatesForUnicode, pdfTextHexKeyFromBytes, winAnsiCharacter, winAnsiGlyphName, } from './pdfTextEncoding.js';

@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfPageSequence.mjs
 import { isPdfDict, isPdfName, isPdfRef, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { isTagPageEdge } from './pdfPageStructureProjection.js';
 import { extractPdfNamedDestinations } from '../document/pdfDestinationStructure.js';

@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/layoutMetrics.mjs
 import { parseXlsxCellRangeReference } from './cellReference.js';
 import { applyXlsxWorksheetColumnPropertiesEdits, applyXlsxWorksheetRowPropertiesEdits } from './worksheetDimensionEditor.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';

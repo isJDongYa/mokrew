@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/display/pdfPreviewTextLayer.mjs
 function sameOptionalNumber(left, right) {
     return left === right || (typeof left === 'number'
         && typeof right === 'number'

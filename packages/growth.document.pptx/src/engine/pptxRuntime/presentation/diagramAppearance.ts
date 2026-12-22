@@ -4,7 +4,7 @@ import { processDiagramLayout } from '@mokrew/document/drawing/process-diagram';
 import { cloneOoxmlNode, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { allDescendants, attribute, elementChildren, firstChild, insertBeforeNamedChildren, removeNode } from './editorXmlSupport.js';
 
-const verticalProcess = 'urn:echoink:drawingml:layout/vertical-process/1';
+const verticalProcess = 'urn:mokrew:drawingml:layout/vertical-process/1';
 const officeColors = 'urn:microsoft.com/office/officeart/2005/8/colors/';
 const simpleStyle = 'urn:microsoft.com/office/officeart/2005/8/quickstyle/simple1';
 const drawingNamespace = 'http://schemas.microsoft.com/office/drawing/2008/diagram';
@@ -111,7 +111,7 @@ export function diagramAppearance(model, drawing, layout, colors, quickStyle) {
   const source = logicalProperties(model);
   const palette = colorKey(source);
   const style = Object.keys(styles).find(key => styles[key].id === attribute(source,'qsTypeId'));
-  const mode = layoutId === processDiagramLayout ? 'horizontal' : layoutId === verticalProcess ? 'vertical' : undefined;
+  const mode = layoutId === processDiagramLayout ? 'horizontal' : (layoutId === verticalProcess || layoutId === 'urn:echoink:drawingml:layout/vertical-process/1') ? 'vertical' : undefined;
   return Object.freeze({
     ...(mode && drawing ? { layout: mode } : {}),
     ...(mode === 'horizontal' && drawing && presentationRoot(model) ? { direction: processDirection(model) } : {}),

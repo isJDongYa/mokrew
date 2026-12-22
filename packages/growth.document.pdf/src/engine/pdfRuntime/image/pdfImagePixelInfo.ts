@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/image/pdfImagePixelInfo.mjs
 import { resolvePdfImageColorSpace, resolvePdfPaintingColorSpace } from '../color/pdfColorspaces.js';
 import { pdfColorComponentCount } from '../color/pdfColorComponents.js';
 import { decodePdfJpxImage } from '../codec/pdfJpx.js';

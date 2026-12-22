@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/slideLifecycle.mjs
 import { copyCustomXmlOwner, removeCustomXmlOwner } from './customXml.js';
 import { pptxSlideLabel } from './slideLabel.js';
 import { newPptxDrawingId } from './nodeIdentity.js';

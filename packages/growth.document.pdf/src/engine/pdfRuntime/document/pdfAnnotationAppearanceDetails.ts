@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfAnnotationAppearanceDetails.mjs
 import { pdfActiveMember } from './pdfFieldUse.js';
 import { pdfNameValue, pdfNumberArray, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';

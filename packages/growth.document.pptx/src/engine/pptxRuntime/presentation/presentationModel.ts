@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/presentationModel.mjs
 import { pptxThumbnails } from './thumbnails.js';
 import { readRecentColors } from '../parser/documentDefaults.js';
 import { readPptxCustomXml } from '../parser/customXml.js';

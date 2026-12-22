@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/geometry/pdfGeometry.mjs
 export const IDENTITY_PDF_MATRIX = [1, 0, 0, 1, 0, 0];
 export function multiplyPdfMatrix(left, right) {
     return [

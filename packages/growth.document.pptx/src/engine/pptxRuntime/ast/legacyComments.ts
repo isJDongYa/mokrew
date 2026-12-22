@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/legacyComments.mjs
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 
 const KINDS = new Set([

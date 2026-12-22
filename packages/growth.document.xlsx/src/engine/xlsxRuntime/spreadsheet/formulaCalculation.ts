@@ -16,7 +16,6 @@ import { integerFunctions, integerFunction } from './formulaInteger.js';
 import { displayImageValue } from '../compatibility/displayImages.js';
 import { NumericSum, sumNumbers } from '../ast/accumulator.js';
 import { cellAt } from '../ast/gridIndex.js';
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/formulaCalculation.mjs
 import { readOoxmlArchive } from '@mokrew/document/opc/opc/package';
 import { parseXlsxCellReference, parseXlsxCellRangeReference, formatXlsxCellReference, MAX_XLSX_COLUMN, MAX_XLSX_ROW } from './cellReference.js';
 import { visitXlsxFormula } from '@mokrew/document/xlsx/formula-language';

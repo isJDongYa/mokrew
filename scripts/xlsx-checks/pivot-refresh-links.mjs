@@ -80,7 +80,7 @@ test('C-091 native timeline filters only its report, retains dates on shared ref
     totals(d,220,220);
     assert.equal(timeline(d).selection,undefined);
     assert.ok(catalog(d).pivotTables[0].fields[4].items.every(i=>!i.hidden));
-    if(parts)assert.doesNotMatch(Buffer.from(parts[catalog(d).pivotTables[0].partPath]).toString(),/EchoInkTimelineRange/);
+    if(parts)assert.doesNotMatch(Buffer.from(parts[catalog(d).pivotTables[0].partPath]).toString(),/MokrewTimelineRange/);
   });
   assert.ok(s.undo());
   check(s,100,220);

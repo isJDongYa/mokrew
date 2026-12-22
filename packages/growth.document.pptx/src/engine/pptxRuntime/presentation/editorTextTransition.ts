@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/editorTextTransition.mjs
 import * as path from 'node:path';
 import { pptxNotesBody } from './notesBody.js';
 import { localPptxFileAction } from '../ast/drawingAction.js';

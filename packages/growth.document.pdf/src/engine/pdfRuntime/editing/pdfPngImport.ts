@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfPngImport.mjs
 import * as zlib from 'node:zlib';
 import { pdfStreamOutputLimit } from '@mokrew/document/pdf/filters/pdfStreamLimits';
 import { pdfCrc32 } from '../image/pdfCrc32.js';

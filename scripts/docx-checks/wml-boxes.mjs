@@ -28,7 +28,7 @@ function snapshot(xml,target){
   const tree=parseOoxmlXml(strFromU8(xml),main);
   const select=(n,tag)=>(n.children??[]).flatMap(c=>c.kind!=='element'?[]:qname(c)===tag?[c]:select(c,tag));
   const text=n=>select(n,'w:t').map(t=>t.children.map(c=>c.value).join('')).join('');
-  const generated=['http://schemas.microsoft.com/office/word/2010/wordml','http://www.w3.org/2000/xmlns/','https://echo.ink/ns/word-identifiers/2026'];
+  const generated=['http://schemas.microsoft.com/office/word/2010/wordml','http://www.w3.org/2000/xmlns/','urn:mokrew:word-identifiers:2026'];
   const canonical=n=>n.kind==='text'?n.value:[n.name.namespaceUri,n.name.localName,
     n.attributes.filter(a=>!generated.includes(a.name.namespaceUri)).map(a=>[a.name.namespaceUri,a.name.localName,a.value]).sort(),
     n.children.filter(c=>c.kind==='element'||c.kind==='text').map(canonical)];

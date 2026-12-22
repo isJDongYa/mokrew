@@ -85,7 +85,7 @@ export function writeWordHeadingContents(context, command) {
             : runs;
         const previousId = index === 0 && group && group.start.attributes.find(({name}) =>
             name.namespaceUri === OOXML_NAMESPACE.word2010 && name.localName === 'paraId'
-            || name.namespaceUri === OOXML_NAMESPACE.mokrewWordIdentifiers && name.localName === 'id');
+            || (name.namespaceUri === OOXML_NAMESPACE.mokrewWordIdentifiers || name.namespaceUri === OOXML_NAMESPACE.legacyWordIdentifiers) && name.localName === 'id');
         return wordElement(context, 'p', [
             previousId ? { ...previousId } : { name: ooxmlName('w14', 'paraId', OOXML_NAMESPACE.word2010), value: idFor() },
         ], [properties, ...contents]);

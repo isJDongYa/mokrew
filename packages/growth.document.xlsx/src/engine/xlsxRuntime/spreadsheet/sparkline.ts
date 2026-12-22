@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/sparkline.mjs
 import { sheetRange } from '@mokrew/document/sheet-layout';
 import { parseXlsxFormula } from '@mokrew/document/xlsx/formula-language';
 import { importedXlsxObjectIdentity } from './objectIdentity.js';

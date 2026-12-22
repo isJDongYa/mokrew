@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/fontStructure/cmap.mjs
 import { decodePdfEmbeddedStreamData } from '../../filters/pdfEmbeddedStreamData.js';
 import { pdfArrayValue, pdfDictFromValue, pdfDictValue, pdfNameValue, pdfNumericValue, pdfNumberArray, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { parsePdfCidCmap } from '../../font/pdfCidCmap.js';

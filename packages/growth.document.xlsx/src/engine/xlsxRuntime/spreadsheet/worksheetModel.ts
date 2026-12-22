@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/worksheetModel.mjs
 import { sheetAxes } from '@mokrew/document/sheet-layout';
 import { pivotSubtotalSettings } from './pivotSubtotalSettings.js';
 import { parseXlsxFormula } from './formulaLanguage.js';

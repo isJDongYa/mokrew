@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/codec/ccitt/pdfCcittParams.mjs
 import { isPdfDict, } from '@mokrew/document/pdf/syntax/pdfValues';
 function numericParam(dict, key, fallback) {
     const value = dict.entries[key];

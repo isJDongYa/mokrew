@@ -219,7 +219,7 @@ function input(mode,row){
 }
 const issues=async(s,part)=>(await s.validateSchema(undefined,part)).issues.map(({xpath,detail})=>({xpath,detail}));
 const normal=xml=>xml.replace(/<(w|m):(\w+)([^>]*?)\s*\/>/gu,'<$1:$2$3></$1:$2>')
-  .replace(/ (?:w14:paraId|eink:id)="[^"]*"/gu,'');
+  .replace(/ (?:w14:paraId|mkid:id)="[^"]*"/gu,'');
 async function validate(mode,row,index){
   const {bytes,part,main}=input(mode,row);
   const name=mode+'.docx',s=open(name,bytes);

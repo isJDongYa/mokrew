@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/filters/pdfLzwFilter.mjs
 function readLzwCode(data, bitOffset, codeSize) {
     let code = 0;
     for (let bit = 0; bit < codeSize; bit += 1) {

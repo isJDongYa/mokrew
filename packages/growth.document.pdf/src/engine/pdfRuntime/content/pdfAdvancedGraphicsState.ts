@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfAdvancedGraphicsState.mjs
 export function createInitialPdfAdvancedGraphicsState() {
     return {
         transferFunction: { kind: 'identity' },

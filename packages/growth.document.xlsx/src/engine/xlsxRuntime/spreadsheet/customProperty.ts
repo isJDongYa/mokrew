@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/customProperty.mjs
 import { readXlsxPackageGraph } from '../opc/partTrees.js';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { ooxmlContentTypeForPart, } from '@mokrew/document/opc/ooxml/packageModel';

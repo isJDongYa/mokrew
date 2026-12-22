@@ -8941,7 +8941,7 @@ try {
       })()`),'keep the invisible recognized layer searchable and outside the native inline edit targets');
       await saveDocument();
       const stored = readFileSync(join(project,name)).toString('latin1');
-      assert.match(stored,/\/EchoInkOCR true/u);
+      assert.match(stored,/\/MokrewOCR true/u);
       assert.match(stored,/\/ToUnicode \d+ 0 R/u);
       assert.match(stored,/\b3 Tr\b/u);
       passed('PDF-E204');
@@ -9087,7 +9087,7 @@ try {
       await saveDocument();
       const stored = readFileSync(join(project, name));
       assert.deepEqual(stored.subarray(0, original.length), original, 'incremental write keeps the unchanged original bytes');
-      assert.match(stored.subarray(original.length).toString('latin1'), /\/EchoInkOCRText\s+\(/u);
+      assert.match(stored.subarray(original.length).toString('latin1'), /\/MokrewOCRText\s+\(/u);
       await readable('the written block stays visible in read mode');
       await until(() => evaluate(`${ui(block)}?.textContent === ${JSON.stringify(edited)}`), 'the read-only renderer reopens the saved native block');
       await shot('checklist-pdf-editable-ocr');

@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/font/pdfTruetypeCmap.mjs
 import { readPdfInt16, readPdfUInt16, readPdfUInt32, } from './pdfTruetypeReader.js';
 function parseCmapFormat0(subtable) {
     const mapping = new Map();

@@ -3,7 +3,6 @@ import { pairedModelBranch } from '../ast/slideAlternatives.js';
 import { DRAWING_LOCK_DEFINITIONS } from '../ast/drawingLocks.js';
 import { pptxTextEffectList } from './textAppearance.js';
 import { hasPptxCompatibilityMarkup } from '../parser/markup.js';
-// Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/editorXmlSupport.mjs
 import * as path from 'node:path';
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';

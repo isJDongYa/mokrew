@@ -142,13 +142,13 @@ export async function checkPdfStaticQualityDesktop({openOffice,activeDocument,un
   await hit('inspect the authenticated PDF/SigQ build descriptor','button[aria-label="数字签名"]');
   await until(()=>evaluate(`(() => {
     const result=${ui(detail)}?.textContent ?? '';
-    return result.includes('PDF/SigQ 1') && result.includes('EchoInk.StaticSigQ') && result.includes('Darwin');
+    return result.includes('PDF/SigQ 1') && result.includes('Mokrew.StaticSigQ') && result.includes('Darwin');
   })()`),'show the checker identity, profile and OS from the signed bytes');
   const {content:report}=await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'signatures'});
   const [signature]=report.entries;
   assert.equal(signature.integrity,'valid');
   assert.deepEqual(signature.declaredQuality,{
-    profileVersion:1,checkerRevision:1,name:'EchoInk.StaticSigQ',operatingSystems:['Darwin'],
+    profileVersion:1,checkerRevision:1,name:'Mokrew.StaticSigQ',operatingSystems:['Darwin'],
   });
   assert.deepEqual(readFileSync(join(project,file)),original);
   await shot('pdf17-static-signature-quality-covered-build-data');

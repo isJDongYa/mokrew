@@ -3,10 +3,12 @@ import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel
 import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellRangeReference } from './cellReference.js';
 
-export const cubeNamespace = 'https://echo.ink/spreadsheet/local-cube/1';
-const relationship = `${cubeNamespace}/workbook-cube`;
-const contentType = 'application/vnd.echoink.xlsx-cube+xml';
-const connectionMarker = 'Provider=EchoInk.InWorkbookCube;';
+export const cubeNamespace = 'urn:mokrew:spreadsheet:local-cube:1';
+// Require the whole profile to match. A provider marker alone never opts in.
+const profiles = [
+  { namespace: cubeNamespace, contentType: 'application/vnd.mokrew.xlsx-cube+xml', marker: 'Provider=Mokrew.InWorkbookCube;' },
+  { namespace: 'https://echo.ink/spreadsheet/local-cube/1', contentType: 'application/vnd.echoink.xlsx-cube+xml', marker: 'Provider=EchoInk.InWorkbookCube;' },
+];
 const aggregations = ['sum', 'count', 'min', 'max', 'average'] as const;
 type Scalar = string | number | boolean;
 type Aggregate = typeof aggregations[number];
@@ -36,7 +38,7 @@ type Fact = { coordinates: Map<string, CubeMember>; values: Map<CubeMember, numb
 export type LocalCube = LocalCubeDefinition & { facts: readonly Fact[] };
 export const cubeKey = (value: string) => value.trim().toLowerCase();
 const attr = (node: XmlElement, name: string) => getOoxmlAttribute(node, undefined, name) as string | undefined;
-const children = (node: XmlElement, name: string) => childOoxmlElements(node, cubeNamespace, name) as XmlElement[];
+const children = (node: XmlElement, name: string) => childOoxmlElements(node, node.name.namespaceUri, name) as XmlElement[];
 function required(node: XmlElement, name: string): string {
   const value = attr(node, name)?.trim();
   if (!value || value.length > 512) throw new TypeError(`Invalid local cube ${name}`);
@@ -51,26 +53,27 @@ export function parseXlsxLocalCubeDefinitions(entries: Map<string, Uint8Array>, 
     connections: readonly WorkbookConnection[]): LocalCubeDefinition[] {
   const links = model.relationshipSets.find(({sourcePart}) => sourcePart === workbookPath)?.relationships ?? [];
   const definitions = new Map<string, LocalCubeDefinition[]>();
-  const candidates = links.filter(({type}) => type === relationship);
+  const candidates = links.filter(({type}) => profiles.some(profile => type === `${profile.namespace}/workbook-cube`));
   // A duplicate beyond the bounded scan must not make the first binding look unique.
   if (candidates.length > 16) return [];
   const active = connections.filter(item => !item.deleted);
   for (const link of candidates) {
+    const profile = profiles.find(item => link.type === `${item.namespace}/workbook-cube`)!;
     const partPath = link.resolvedTarget;
     const bytes = entries.get(partPath);
     if (link.targetMode !== 'Internal' || !bytes || bytes.length > 512 * 1024
-        || ooxmlContentTypeForPart(model.contentTypes, partPath) !== contentType) continue;
+        || ooxmlContentTypeForPart(model.contentTypes, partPath) !== profile.contentType) continue;
     try {
       const xml = parseOoxmlXml(readArchiveText(entries, partPath), partPath, {maxDepth: 8, maxElements: 4096});
       if (xml.children.some((item: {kind: string}) => item.kind === 'doctype')) continue;
       const node = xml.children.find((item: {kind: string}) => item.kind === 'element') as XmlElement | undefined;
-      if (node?.name.namespaceUri !== cubeNamespace || node.name.localName !== 'cube') continue;
+      if (node?.name.namespaceUri !== profile.namespace || node.name.localName !== 'cube') continue;
       const id = required(node, 'connectionId');
       if (!/^\+?\d+$/u.test(id)) continue;
       const primary = active.find(item => item.connectionId === Number(id));
       // P1 §18.13.1. A deleted connection can leave stale provider fields.
       // A Web, text or ODBC source cannot opt in by retaining the marker either.
-      if (!primary || primary.source?.kind !== 'database' || primary.source.connectionString !== connectionMarker
+      if (!primary || primary.source?.kind !== 'database' || primary.source.connectionString !== profile.marker
           || primary.type !== undefined && ![2,3,5,7,8].includes(primary.type)
           || active.some(other => other !== primary && cubeKey(other.name) === cubeKey(primary.name))) continue;
       const definition = parseDefinition(node, partPath, primary);

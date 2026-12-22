@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/formulaLanguage.mjs
 import { parseXlsxNumberLiteral } from './number-literal.js';
 export { parseXlsxNumberLiteral, serializeXlsxNumberLiteral } from './number-literal.js';
 import { MAX_XLSX_ROW, parseXlsxCellReference } from './cell-reference.js';

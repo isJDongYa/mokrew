@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/worksheetExtension.mjs
 import { worksheetWebBindings,webBindingUri,x15Namespace } from './worksheetWebExtensions.js';
 import { ids as x14ReviewUris } from './worksheetReviewExtensions.js';
 import { ruleExtensionDetails } from './worksheetRuleExtensions.js';

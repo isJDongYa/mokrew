@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/tableRange.mjs
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { plainTableParagraphs, withPptxSlideTable, withTableCellText } from './tableStructure.js';
 

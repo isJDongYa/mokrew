@@ -93,7 +93,7 @@ function latestPageStream(locked,savedPrefix) {
     // The catalog can be encrypted inside an object stream. The first uncompressed
     // changed shape stream in the newest revision was created by native vector editing.
     return [...locked.objects.entries()].filter(([key,{value}]) => value.kind==='stream'
-        && value.dict.entries.EchoInkVectorShape?.value==='rectangle' && locked.objectSources.get(key).offset>=savedPrefix)
+        && value.dict.entries.MokrewVectorShape?.value==='rectangle' && locked.objectSources.get(key).offset>=savedPrefix)
         .map(([, {value}])=>value).at(-1);
 }
 

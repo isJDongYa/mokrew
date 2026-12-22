@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/worksheetSchema.mjs
 export const XLSX_WORKSHEET_CHILD_ORDER = Object.freeze([
     'sheetPr',
     'dimension',

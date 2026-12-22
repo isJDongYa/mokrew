@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/formula.mjs
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellRangeReference, parseXlsxCellReference, } from './cellReference.js';

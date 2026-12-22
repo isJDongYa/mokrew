@@ -1,11 +1,10 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfImagePlacement.mjs
 const MATRIX_TOLERANCE = 1e-7;
 const NUMBER_PRECISION = 1e6;
 
 export function pdfImageOpacityResource(node) {
     const name = node?.operator === 'gs' && node.operands.length === 1 ? node.operands[0] : undefined;
-    return name?.kind === 'name' && /^EchoInkImageAlpha\d+$/u.test(name.value) ? name.value : undefined;
+    return name?.kind === 'name' && /^(?:Mokrew|EchoInk)ImageAlpha\d+$/u.test(name.value) ? name.value : undefined;
 }
 
 export function decomposePdfImagePlacement(matrix) {

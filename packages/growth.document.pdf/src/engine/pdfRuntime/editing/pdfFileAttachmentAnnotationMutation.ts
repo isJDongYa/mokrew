@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfFileAttachmentAnnotationMutation.mjs
 import { setPdfNormalAppearance } from './pdfSessionMutationValues.js';
 import { encodeFormValue as encodeTextValue } from './pdfTextAppearanceEditing.js';
 import { pdfAnnotationTimestampEntries } from './pdfAnnotationReviewEditing.js';

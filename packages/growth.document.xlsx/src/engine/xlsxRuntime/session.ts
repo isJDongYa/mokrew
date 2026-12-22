@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/session.mjs
 import { missingArrayProblem, requireArrayFormulas } from './spreadsheet/missingArray.js';
 import { reviewWorkbook } from './compatibility/review.js';
 import { checkWorkbookSave, checkOpaqueValues } from './compiler/saveChecks.js';

@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfParsedDocument.mjs
 import { analyzePdfDocumentCapabilities, } from './capabilities/pdfCapabilities.js';
 import { extractPdfDocumentStructure, } from './pdfDocumentStructure.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';

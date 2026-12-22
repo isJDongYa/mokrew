@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfViewerPreferencesStructure.mjs
 import {
     pdfBooleanValue, pdfDictValue, pdfIntegerValue, pdfNameArray, pdfNameValue, pdfNumberArray, resolvePdfValue,
 } from '@mokrew/document/pdf/syntax/pdfValueAccessors';

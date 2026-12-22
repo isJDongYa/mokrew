@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/font/pdfWinAnsiEncoding.mjs
 const WIN_ANSI_EXTRA = {
     128: '\u20ac',
     130: '\u201a',

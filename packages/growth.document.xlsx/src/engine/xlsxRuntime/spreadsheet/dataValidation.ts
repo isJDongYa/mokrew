@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/dataValidation.mjs
 import { xlsxQuotedItems } from '@mokrew/xlsx-shared/validation-list';
 import { decodeSpreadsheetText } from './spreadsheetText.js';
 import { worksheetRulePayloads } from './worksheetRuleExtensions.js';

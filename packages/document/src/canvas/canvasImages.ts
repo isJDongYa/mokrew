@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from the Echo Ink Studio PDF canvas renderer.
 import { clampPdfAlpha, PdfCanvasRenderError } from './canvasBasics.js';
 export const decodeBase64Bytes = (value) => {
     const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';

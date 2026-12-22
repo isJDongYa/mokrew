@@ -136,7 +136,7 @@ function processRoot(family,n,root,variant){
 import {probePart} from './wml-part-edits.mjs';
 import {casesFor} from './wml-cases.mjs';
 const generated=new Set(['http://schemas.microsoft.com/office/word/2010/wordml','http://www.w3.org/2000/xmlns/',
-  'https://echo.ink/ns/word-identifiers/2026']);
+  'urn:mokrew:word-identifiers:2026']);
 function fingerprint(part,path,after,inserted=false,containsTrack=false){
   const root=parseOoxmlXml(strFromU8(part),path).children.find(n=>n.kind==='element');
   if(after&&!containsTrack&&path==='word/settings.xml'){

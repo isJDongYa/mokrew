@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfColorOperations.mjs
 import { resolvePdfShadingPattern } from '../graphics/pdfShadings.js';
 import { colorFromOperandsForColorSpace, colorFromPdfPaintingSpace, pdfSpaceUsesProfile, resolvePdfPaintingColorSpace } from '../color/pdfColorspaces.js';
 import { pdfColorComponentCount } from '../color/pdfColorComponents.js';

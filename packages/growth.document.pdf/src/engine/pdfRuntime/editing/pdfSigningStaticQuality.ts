@@ -1,3 +1,4 @@
+import { legacyPdfKey } from '../privateEntries.js';
 import { type as osType } from 'node:os';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { writePdfWithFullCrossReference } from '@mokrew/document/pdf/document/pdfIncrementalUpdate';
@@ -10,7 +11,7 @@ type Entries = Record<string, unknown>;
 type Ref = ReturnType<typeof pdfRef>;
 
 export const staticQualitySubFilter = 'adbe.pkcs7.detached';
-const checker = 'EchoInk.StaticSigQ';
+const checker = 'Mokrew.StaticSigQ';
 // PDF/SigQ version 1 in the upper word. Increment the lower word when the checker changes.
 const checkerRevision = 0x0001_0001;
 
@@ -65,7 +66,7 @@ function paintOnly(data: Buffer, pageWidth: number, pageHeight: number): boolean
 function signingBuildMatches(value: unknown): boolean {
   const build = entriesOf(value, 'SigQ');
   const quality = entriesOf(build?.SigQ, 'Name R OS');
-  return isName(quality?.Name, checker) && quality?.R === checkerRevision
+  return (isName(quality?.Name, checker) || isName(quality?.Name, legacyPdfKey(checker))) && quality?.R === checkerRevision
     && Array.isArray(quality.OS) && quality.OS.length === 1 && quality.OS[0] === osType();
 }
 

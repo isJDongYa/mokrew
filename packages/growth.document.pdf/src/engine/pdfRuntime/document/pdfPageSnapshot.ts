@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfPageSnapshot.mjs
 export function classifyPdfPage(hasText, imageCount) {
     if (hasText && imageCount > 0)
         return 'mixed';

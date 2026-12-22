@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/wordExtension.mjs
 import { OOXML_NAMESPACE, childOoxmlElements, parseOoxmlXml, } from '@mokrew/document/opc/ooxml/index';
 import { wordInfrastructureAst } from './wordInfrastructure.js';
 const WORD_EXTENSION_EDITIONS = new Map([

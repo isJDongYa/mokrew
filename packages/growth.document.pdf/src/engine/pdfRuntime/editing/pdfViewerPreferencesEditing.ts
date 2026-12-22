@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfViewerPreferencesEditing.mjs
 import { pdfExtensionDeclarations } from '../document/pdfDocumentHeader.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';

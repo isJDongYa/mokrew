@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfImagePlacementEditing.mjs
 import { decomposePdfImagePlacement, pdfImageOpacityResource, pdfImagePlacementMatrix } from '../content/pdfImagePlacement.js';
 import { createPdfAuthoredContentStreamAst, readPdfDocumentContentStreamAst, replacePdfContentStreamAstNodes } from '../document/pdfDocumentAst.js';
 import { pdfInlineImageEditName } from '../document/pdfResourceIds.js';
@@ -90,11 +89,11 @@ export function writePdfImageOccurrenceCommands({
             const resources = resolveDictionary(entries.Resources) ?? page.resources;
             const states = { ...resolveDictionary(resources.entries.ExtGState)?.entries };
             let suffix = Math.round(command.opacity * 1_000_000);
-            let name = `EchoInkImageAlpha${suffix}`;
+            let name = `MokrewImageAlpha${suffix}`;
             while (Object.hasOwn(states, name)) {
                 const existing = resolveDictionary(states[name]);
                 if (existing?.entries.ca === command.opacity && Object.keys(existing.entries).every(key => key === 'Type' || key === 'ca')) break;
-                name = `EchoInkImageAlpha${++suffix}`;
+                name = `MokrewImageAlpha${++suffix}`;
             }
             if (!Object.hasOwn(states, name)) states[name] = pdfDict({ Type: pdfName('ExtGState'), ca: command.opacity });
             entries.Resources = pdfDict({ ...resources.entries, ExtGState: pdfDict(states) });

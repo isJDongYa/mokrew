@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/font/pdfPredefinedCmaps.mjs
 import { TextDecoder } from 'node:util';
 const GBK_DECODER = new TextDecoder('gbk', { fatal: false });
 function codeFromBytes(bytes) {

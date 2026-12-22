@@ -169,8 +169,8 @@ for i,name in enumerate(sys.argv[4:]):
  assert c[i].get_pixmap().samples!=a[i].get_pixmap().samples
 assert c[2].get_pixmap().samples==a[2].get_pixmap().samples
 with pikepdf.open(sys.argv[2]) as f:
- block=next(s for s in f.pages[0].Contents if s.get('/EchoInkOCRText'))
- assert list(map(float,block.EchoInkOCRBackground))!=[1,0,0]
+ block=next(s for s in f.pages[0].Contents if s.get('/MokrewOCRText'))
+ assert list(map(float,block.MokrewOCRBackground))!=[1,0,0]
 print(json.dumps(dict(images=images(c),texts=[p.get_text() for p in c])))`,join(fixtures,fixture),first,second,...expected);
   save('visible-ocr',{fixture,entries,recognition,expected,proof});
 }));

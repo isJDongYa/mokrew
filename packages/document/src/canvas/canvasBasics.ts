@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from the Echo Ink Studio PDF canvas renderer.
 export class PdfCanvasRenderError extends Error {
     code;
     constructor(code, message) {

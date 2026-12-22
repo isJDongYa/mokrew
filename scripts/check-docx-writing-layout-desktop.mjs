@@ -220,7 +220,7 @@ export async function pwSymbols(c){
       const element=[...paragraph.querySelectorAll('[data-word-declared-font]')].find(el=>glyph&&el.textContent===glyph);
       return {text:paragraph.textContent,family:element?.dataset.wordDeclaredFont,advance:element?.getBoundingClientRect().width};
     },sel(p),glyph);
-    const markers=[...cold.xml.matchAll(/eink:symbol="([A-F0-9]+)"/gu)].map(m=>m[1]);
+    const markers=[...cold.xml.matchAll(/mkid:symbol="([A-F0-9]+)"/gu)].map(m=>m[1]);
     d.note(action+'-identity',{markers,crop});
     assert.equal(crop.text,text);assert.equal(crop.family,fontFamily);
     if(codePoint)assert.ok(crop.advance>0);

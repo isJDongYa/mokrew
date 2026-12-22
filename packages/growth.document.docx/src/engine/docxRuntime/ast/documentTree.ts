@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/ast/documentTree.mjs
 // The index only contains addresses. It never holds old paragraph objects after an edit.
 const addresses = new WeakMap();
 function paragraphAddresses(blocks) {

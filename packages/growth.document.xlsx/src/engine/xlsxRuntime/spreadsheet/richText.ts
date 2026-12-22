@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/richText.mjs
 import { parseXlsxStyleColor } from './styleColor.js';
 import { encodeSpreadsheetText, decodeSpreadsheetText, validateSpreadsheetText } from './spreadsheetText.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';

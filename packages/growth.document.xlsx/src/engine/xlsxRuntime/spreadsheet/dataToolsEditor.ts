@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/dataToolsEditor.mjs
 import { parseXlsxCellRangeReference, formatXlsxCellReference } from './cellReference.js';
 import { xlsxCalendarSystem, xlsxIsoDateSerial } from './dateSerial.js';
 import { XLSX_ICON_SET_TYPES } from './filter.js';

@@ -1,5 +1,3 @@
-// @ts-nocheck
-// Ported from Echo Ink Studio echoink.document.opc/src/ooxml/index.mjs
 export * from './contentTypes.js';
 export * from './digitalSignatures.js';
 export * from './encryption.js';

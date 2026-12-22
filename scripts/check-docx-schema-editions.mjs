@@ -30,7 +30,7 @@ function authored(bytes,path,edited=false){
   const root=tree.children.find(element);
   const owner=path===settings?root:root.children.find(node=>node.name?.localName==='body');
   const generated=new Set(['http://schemas.microsoft.com/office/word/2010/wordml',
-    'http://www.w3.org/2000/xmlns/','https://echo.ink/ns/word-identifiers/2026']);
+    'http://www.w3.org/2000/xmlns/','urn:mokrew:word-identifiers:2026']);
   const walk=node=>[node.name.namespaceUri,node.name.localName,
     node.attributes.filter(a=>!generated.has(a.name.namespaceUri)).map(a=>[a.name.namespaceUri,a.name.localName,a.value]).sort(),
     node.children.filter(n=>element(n)||n.kind==='text'&&n.value.trim()).map(n=>element(n)?walk(n):n.value)];

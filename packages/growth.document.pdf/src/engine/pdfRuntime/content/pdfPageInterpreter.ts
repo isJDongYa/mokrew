@@ -1,5 +1,5 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfPageInterpreter.mjs
+import { privateValue } from '../privateEntries.js';
 import { pdfColorFallbacks } from './pdfColorFallbacks.js';
 import { readPdfEditableOcrBlock } from '../editing/pdfOcrTextLayer.js';
 import { pdfFormOccurrenceProperties } from '../editing/pdfFormObjectEditing.js';
@@ -596,11 +596,11 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
             && typeof proof.Languages==='string' && /^[a-zA-Z,-]{1,80}$/u.test(proof.Languages)
             ? {ocrRecognition:{channel:proof.Channel.value,revision:proof.RequestRevision,pageRevision:proof.SourceRevision,
                 line:proof.Line,input:proof.Input,languages:proof.Languages,reviewed:proof.ReviewCount,confirmed:proof.Confirmed===true}}:{};
-        activeOcr = stream.dict.entries.EchoInkOCR === true ? { source: 'ocr', confidence: stream.dict.entries.EchoInkOCRConfidence,
-            ...(typeof stream.dict.entries.EchoInkOCRCorrected==='boolean'
-                ? {ocrCorrected:stream.dict.entries.EchoInkOCRCorrected}:{}),
+        activeOcr = privateValue(stream.dict.entries, 'MokrewOCR') === true ? { source: 'ocr', confidence: privateValue(stream.dict.entries, 'MokrewOCRConfidence'),
+            ...(typeof privateValue(stream.dict.entries, 'MokrewOCRCorrected')==='boolean'
+                ? {ocrCorrected:privateValue(stream.dict.entries, 'MokrewOCRCorrected')}:{}),
             ...recognized,...(block ? { ocrBlock: block } : {}) } : undefined;
-        activeVectorLayer = isPdfName(stream.dict.entries[pdfVectorShapeKey]);
+        activeVectorLayer = isPdfName(privateValue(stream.dict.entries, pdfVectorShapeKey));
         processContent(stream, source);
     }
     activeOcr = undefined;

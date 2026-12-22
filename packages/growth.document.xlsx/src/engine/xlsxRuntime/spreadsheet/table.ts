@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/table.mjs
 import { readXlsxFormulaSpace } from './formula.js';
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';

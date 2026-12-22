@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/pdfEngine.mjs
 import { interpretPdfPage } from './content/pdfPageInterpreter.js';
 import { createPdfOptionalContentVisibilityContext } from './content/pdfOptionalContentVisibility.js';
 import { readPdfPageDecorations } from './editing/pdfPageDecorations.js';

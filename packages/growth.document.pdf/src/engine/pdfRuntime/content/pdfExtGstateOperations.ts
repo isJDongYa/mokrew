@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfExtGstateOperations.mjs
 import { pdfBlendModeFromValue, resolvePdfSoftMask, } from '../graphics/pdfTransparency.js';
 import { colorFromPdfPaintingSpace, resolvePdfImageColorSpace } from '../color/pdfColorspaces.js';
 import { pdfColorComponentCount } from '../color/pdfColorComponents.js';

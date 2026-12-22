@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/font/pdfGlyphNames.mjs
 import { pdfUnicodeFromUtf16BeHex } from './pdfUnicodeHex.js';
 const GLYPH_NAME_MAP = {
     space: ' ',

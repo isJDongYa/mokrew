@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/metadata.mjs
 import { inspectXlsxPartTree, readXlsxPackageGraph, xlsxXmlPartReader } from '../opc/partTrees.js';
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
 import { richImageReader, webImageContent, webImageNamespace, webImageRelationship } from './richImageData.js';

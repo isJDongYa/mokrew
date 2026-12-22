@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfStandardAes256Security.mjs
 import { pdfBooleanValue, pdfNumericValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { pdfSecurityStringBuffer } from './pdfSecurityValues.js';
 import { preparePdfPassword } from './pdfPasswordPreparation.js';

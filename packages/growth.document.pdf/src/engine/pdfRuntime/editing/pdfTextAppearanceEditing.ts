@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfTextAppearanceEditing.mjs
 import { taggedFormAppearances } from './pdfTaggedFormFont.js';
 import { encodePdfTextForFont } from './pdfPageTextEditing.js';
 import { decodeAndMeasurePdfText, pdfNativeTextEditRestriction } from '../font/pdfTextRun.js';

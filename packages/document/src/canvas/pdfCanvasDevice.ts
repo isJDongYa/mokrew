@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from the Echo Ink Studio PDF canvas renderer.
 import { composePdfSoftMaskSurface, copyPdfCanvasState, createPdfSoftMaskSurface, initialPdfCanvasMatrix, normalizeSoftMaskAlpha, paintPdfKnockoutObject, } from './pdfCanvasTransparencyGroups.js';
 import { clampPdfAlpha, PdfCanvasRenderError, resolvePdfCanvasBitmapSize } from './canvasBasics.js';
 import { averagePdfMeshColor, makePdfCanvasShadingPattern, paintPdfCanvasShading, pdfColorToCss } from './canvasShading.js';

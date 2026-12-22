@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/workbookResources.mjs
 import { localQueryTitle, readLocalQuery } from './localQuery.js';
 import { readTextSettings } from './textConnection.js';
 import { parseVolatileDependencies } from './volatileDependencies.js';

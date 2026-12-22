@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/filters/pdfFilters.mjs
 import { brotliDecompressSync, inflateSync, constants as zlibConstants } from 'node:zlib';
 import { decodePdfAscii85, decodePdfAsciiHex, decodePdfRunLength, } from './pdfAsciiFilters.js';
 import { decodePdfCcittFaxData } from '../codec/ccitt/pdfCcitt.js';

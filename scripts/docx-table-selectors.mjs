@@ -83,8 +83,8 @@ export async function verifyTableSelectors({open,output,file,handbook,standard,c
     const prior=outside(strFromU8(old[part])), after=outside(xml);
     // The first edit assigns missing paragraph identities. Preserve all
     // existing identities and check all other source text byte for byte.
-    const normalized=prior.includes('xmlns:eink=')?after:
-      after.replace(' eink" xmlns:eink="https://echo.ink/ns/word-identifiers/2026"','"').replace(/ eink:id="E[0-9A-F]{7}"/gu,'');
+    const normalized=prior.includes('xmlns:mkid=')?after:
+      after.replace(' mkid" xmlns:mkid="urn:mokrew:word-identifiers:2026"','"').replace(/ mkid:id="E[0-9A-F]{7}"/gu,'');
     assert.equal(normalized,prior,label);
     assert.doesNotMatch(xml.match(/<w:tbl\b[\s\S]*?<\/w:tbl>/u)[0],/<w:shd\b/u);
     for(const match of xml.matchAll(/<w:cnfStyle\b[^>]*\/>/gu)){

@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/image/pdfImageDirectEncoding.mjs
 import { resolvePdfImagePixels } from './pdfImagePixelInfo.js';
 import { pdfImageDecodeArray } from './pdfImageSamples.js';
 import { encodePdfPng } from './pdfPng.js';

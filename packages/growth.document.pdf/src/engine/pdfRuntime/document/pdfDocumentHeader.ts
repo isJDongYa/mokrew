@@ -5,7 +5,6 @@ import { decodePdfTextString } from '@mokrew/document/pdf/syntax/pdfTextString';
 import { inspectPdfLinearization } from './pdfLinearization.js';
 import { effectivePdfVersion, pdfVersionDeclarations, versionParts, versionIsHigher } from '@mokrew/document/pdf/document/pdfVersion';
 
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfDocumentHeader.mjs
 
 // PDF Association, publicly documented developer extensions as of December 2026.
 const publishedExtensions = {

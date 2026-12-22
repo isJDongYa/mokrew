@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/capabilities/pdfImageResourceCapabilities.mjs
 import { createPdfImageEncodingContext } from '../../content/pdfStreamContexts.js';
 import { resolvePdfImageMask } from '../../image/pdfImages.js';
 import { resolvePdfImagePixelInfo } from '../../image/pdfImagePixelInfo.js';

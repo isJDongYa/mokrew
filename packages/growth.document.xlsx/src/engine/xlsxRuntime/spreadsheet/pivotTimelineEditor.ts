@@ -10,7 +10,7 @@ import { XLSX_WORKSHEET_EXTENSION_X15_NAMESPACE as x15 } from './worksheetExtens
 import { timelineDay } from './timelineDate.js';
 import { xlsxDateTimeToSerial } from './dateSerial.js';
 
-const filterName='EchoInkTimelineRange';
+const filterName='MokrewTimelineRange';
 const key=local=>ooxmlName('',local,'');
 const get=(node,local)=>getOoxmlAttribute(node,'',local);
 const set=(node,local,value)=>setOoxmlAttribute(node,key(local),String(value));
@@ -61,7 +61,7 @@ export function applyXlsxPivotTimeline(entries,ast,command){
     const {root}=readPart(entries,report.partPath);
     const ns=root.name.namespaceUri;
     const filters=firstOoxmlElement(root,ns,'filters');
-    if(filters&&childOoxmlElements(filters,ns,'filter').some(item=>get(item,'name')!==filterName||Number(get(item,'fld'))!==field.index))
+    if(filters&&childOoxmlElements(filters,ns,'filter').some(item=>(get(item,'name')!==filterName&&get(item,'name')!=='EchoInkTimelineRange')||Number(get(item,'fld'))!==field.index))
       throw new Error('The selected report has an independent advanced filter');
   }
   const primary=reports[0];

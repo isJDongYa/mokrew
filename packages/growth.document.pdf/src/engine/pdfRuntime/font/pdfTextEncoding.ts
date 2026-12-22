@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/font/pdfTextEncoding.mjs
 export { buildPdfEncodingMaps } from './pdfEncodingMaps.js';
 export { glyphNameCandidatesForUnicode, glyphNameToUnicode, } from './pdfGlyphNames.js';
 export { parsePdfToUnicodeCMap } from './pdfToUnicodeCmap.js';

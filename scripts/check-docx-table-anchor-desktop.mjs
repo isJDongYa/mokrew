@@ -87,11 +87,11 @@ export async function tableAnchorMove(c){
     await d.save('table-anchor',1);assert.deepEqual(await verify('cold',true,target.text),moved);
     const xml=strFromU8(unzipSync(readFileSync(join(c.project,files[0])))['word/document.xml']);
     assert.equal(xml.match(/<w:tbl\b[^>]*>/gu)?.length,1);
-    assert.ok(xml.includes('eink:id="'+t.id.split(':').at(-1)+'"'));
+    assert.ok(xml.includes('mkid:id="'+t.id.split(':').at(-1)+'"'));
     assert.match(xml,/<w:tblpPr\b/u);
     const cells=xml.match(/<w:tc\b[^>]*>[\s\S]*?<\/w:tc>/gu);
     assert.equal(cells.length,3);
-    assert.ok(cells[1].includes('eink:id="'+t.rows[1].cells[0].id.split(':').at(-1)+'"'));
+    assert.ok(cells[1].includes('mkid:id="'+t.rows[1].cells[0].id.split(':').at(-1)+'"'));
     assert.match(cells[1],/<w:bookmarkStart [^>]*w:name="GateDepth"[^>]*\/>[\s\S]*?4\.7 m[\s\S]*?<w:bookmarkEnd [^>]*\/>/u);
     c.passed('TB-09');
   }finally{await d.clip.dispose()}

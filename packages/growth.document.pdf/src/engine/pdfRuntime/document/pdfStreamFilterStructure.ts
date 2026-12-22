@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfStreamFilterStructure.mjs
 import { canonicalPdfStreamFilterName, getPdfStreamDecodeParams, getPdfStreamFilters, } from '../filters/pdfFilters.js';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';

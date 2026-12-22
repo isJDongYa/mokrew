@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfLinkAnnotationEditing.mjs
 import { validateCurrentPageNumber } from './pdfPageSequence.js';
 
 const SAFE_URI_SCHEMES = new Set(['https:', 'http:', 'mailto:']);

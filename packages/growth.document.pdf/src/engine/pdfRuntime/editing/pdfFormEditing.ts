@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfFormEditing.mjs
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
 import { pdfNumberAppearance, validPdfStandardDate } from '../document/pdfStandardFormRules.js';
 import { validatePdfButtonFieldValue } from './pdfButtonFieldEditing.js';

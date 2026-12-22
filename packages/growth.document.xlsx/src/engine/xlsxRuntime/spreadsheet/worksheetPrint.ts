@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/worksheetPrint.mjs
 import { isSheetPaperSize, sheetPaperDimensions } from '@mokrew/document/sheet-layout';
 import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { readXlsxXmlSpace } from './xmlSpace.js';

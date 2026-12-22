@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/codec/ccitt/pdfCcittRows.mjs
 import { readCcitt2DMode, readCcittRunLength, } from './pdfCcittTables.js';
 export function readCcittEol(reader) {
     const start = reader.offset;

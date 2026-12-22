@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/functions/pdfFunctionHelpers.mjs
 export function resolvePdfFunctionValue(context, value) {
     return typeof value === 'undefined' ? undefined : context.resolveValue(value);
 }

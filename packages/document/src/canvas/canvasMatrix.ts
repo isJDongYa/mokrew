@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from the Echo Ink Studio PDF canvas renderer.
 export const applyPdfMatrixToContext = (context, matrix) => {
     if (matrix.length < 6) {
         return;

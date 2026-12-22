@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/ast/documentAst.mjs
 import { captionReferenceParts } from '@mokrew/docx-shared/reference-number';
 import { coverArea } from './native/wordCoverDesign.js';
 import { coverDesigns } from '@mokrew/docx-shared/cover-pages';

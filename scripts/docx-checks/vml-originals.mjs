@@ -21,7 +21,7 @@ const samples={
 };
 const report={build:buildId(),rows:[]};
 const ns={'urn:schemas-microsoft-com:vml':'v','urn:schemas-microsoft-com:office:office':'o'};
-const ignored=['http://schemas.microsoft.com/office/word/2010/wordml','http://www.w3.org/2000/xmlns/','https://echo.ink/ns/word-identifiers/2026'];
+const ignored=['http://schemas.microsoft.com/office/word/2010/wordml','http://www.w3.org/2000/xmlns/','urn:mokrew:word-identifiers:2026'];
 const elements=n=>n.children.filter(c=>c.kind==='element');
 const canon=n=>n.kind==='text'?n.value:[n.name.namespaceUri,n.name.localName,
   n.attributes.filter(a=>!ignored.includes(a.name.namespaceUri)).map(a=>[a.name.namespaceUri,a.name.localName,a.value]).sort(),

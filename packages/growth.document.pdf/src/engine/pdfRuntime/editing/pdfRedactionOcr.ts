@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { privateValue } from '../privateEntries.js';
 import { readPdfDocumentContentStreamAst } from '../document/pdfDocumentAst.js';
 import { multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
@@ -47,11 +48,11 @@ function glyphSource(model, font, code, blank, cache) {
 
 export function verifyNativePdfOcrBounds(model, page, stream, state, pageMatrix) {
     const entries = stream.dict.entries;
-    const bounds = normalizedBox(entries.EchoInkOCRBounds);
+    const bounds = normalizedBox(privateValue(entries, 'MokrewOCRBounds'));
     if (!bounds || bounds[0] >= bounds[2] || bounds[1] >= bounds[3] || state.ctm.some((n,i) => n !== pageMatrix[i])
         || state.text.charSpacing !== 0 || state.text.wordSpacing !== 0 || state.text.textRise !== 0) throw invalidOcr();
     const { nodes, trailingOperandCount } = readPdfDocumentContentStreamAst(model, stream);
-    const visible = typeof entries.EchoInkOCRText === 'string';
+    const visible = typeof privateValue(entries, 'MokrewOCRText') === 'string';
     const grammar = visible ? /^q q cm rg re f Q rg BT Tr Tz Tm (?:Tf Tj )+ET Q$/u
         : /^q BT Tr Tz Tm (?:Tf Tj )+ET Q$/u;
     if (trailingOperandCount || !grammar.test(nodes.map(node => node.operator).join(' '))
@@ -73,7 +74,7 @@ export function verifyNativePdfOcrBounds(model, page, stream, state, pageMatrix)
         if (width <= 0 || height <= 0 || matrix.slice(0,4).some((value,i) => !approximately(value,transform[i]))) throw invalidOcr();
         match(boxPolygon([x,y,x+width,y+height]).map(p => point(matrix,p)));
     }
-    const fontNames = new Set((Array.isArray(entries.EchoInkOCRFonts) ? entries.EchoInkOCRFonts : []).filter(isPdfName).map(font => font.value));
+    const fontNames = new Set((Array.isArray(privateValue(entries, 'MokrewOCRFonts')) ? privateValue(entries, 'MokrewOCRFonts') : []).filter(isPdfName).map(font => font.value));
     const fonts = model.resolve(page.resources?.entries.Font);
     const cache = new Map();
     let cursor = 0;
@@ -85,7 +86,7 @@ export function verifyNativePdfOcrBounds(model, page, stream, state, pageMatrix)
             || typeof data !== 'string' || !data.length || !(size > 0) || !Number.isFinite(size)) throw invalidOcr();
         const font = model.resolve(fonts?.entries[fontName.value]);
         const matrix = font?.entries?.FontMatrix;
-        if (!isPdfDict(font) || font.entries.EchoInkOCRFont !== true || pdfNameValue(font.entries.Subtype) !== 'Type3'
+        if (!isPdfDict(font) || privateValue(font.entries, 'MokrewOCRFont') !== true || pdfNameValue(font.entries.Subtype) !== 'Type3'
             || !Array.isArray(matrix) || matrix.length !== 6 || matrix.some((n,i) => n !== (i === 0 || i === 3 ? .001 : 0))) throw invalidOcr();
         if (lineHeight !== undefined && lineHeight !== size) throw invalidOcr();
         lineHeight = size;

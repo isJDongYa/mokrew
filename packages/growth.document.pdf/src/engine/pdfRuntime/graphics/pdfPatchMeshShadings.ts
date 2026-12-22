@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/graphics/pdfPatchMeshShadings.mjs
 import { pdfDictValue, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { createPdfMeshBitReader, createPdfMeshReadContext, pdfMeshColorBitCount, pdfMeshPointBitCount, pdfMeshTriangleSnapshot, readPdfMeshColor, readPdfMeshPoint, validPdfMeshBits, } from './pdfMeshShadingReader.js';
 const PATCH_SUBDIVISIONS = 4;

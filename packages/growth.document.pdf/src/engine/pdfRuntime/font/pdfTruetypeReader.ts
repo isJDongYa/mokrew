@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/font/pdfTruetypeReader.mjs
 export function readPdfUInt16(data, offset) {
     return offset + 2 <= data.length ? data.readUInt16BE(offset) : null;
 }

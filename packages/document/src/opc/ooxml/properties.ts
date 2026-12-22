@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.document.opc/src/ooxml/properties.mjs
 import { checkPropertyScalar, validPropertyDate } from './propertyValues.js';
 export { validPropertyDate } from './propertyValues.js';
 import { readArchiveText, writeArchiveText } from '../opc/package.js';

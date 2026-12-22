@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/capabilities/pdf2ConformanceLedger.mjs
 export const PDF2_CONFORMANCE_LEDGER = {
     standard: 'ISO 32000-2:2020',
     errata: 'Errata Collection 3',

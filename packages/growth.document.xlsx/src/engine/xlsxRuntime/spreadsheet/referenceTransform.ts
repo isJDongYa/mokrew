@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/referenceTransform.mjs
 import { formatXlsxCellReference, parseXlsxCellRangeReference } from './cellReference.js';
 import { rewriteXlsxFormulaGridReferences } from './formulaReferences.js';
 

@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/cellReference.mjs
 export const MAX_XLSX_ROW = 1_048_576;
 export const MAX_XLSX_COLUMN = 16_384;
 export function parseXlsxCellReference(value) {

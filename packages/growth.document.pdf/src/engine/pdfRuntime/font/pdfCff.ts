@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/font/pdfCff.mjs
 import { appendPdfCffGlyphPath } from './pdfCffCharstring.js';
 import { pdfCffGlyphNameAliases } from './pdfCffData.js';
 import { parsePdfCffData } from './pdfCffParser.js';

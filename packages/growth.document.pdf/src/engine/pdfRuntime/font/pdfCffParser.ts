@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/font/pdfCffParser.mjs
 import { parsePdfCffCharset } from './pdfCffCharset.js';
 import { pdfCffDictEntry, pdfCffDictOperand, parsePdfCffDictNumbers, readPdfCffIndex, } from './pdfCffData.js';
 function parsePrivateData(data, offset, size) {

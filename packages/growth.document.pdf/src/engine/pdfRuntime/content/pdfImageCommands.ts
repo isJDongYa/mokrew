@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfImageCommands.mjs
 import { createPdfImageEncodingContext } from './pdfStreamContexts.js';
 import { pdfImageResourceId, pdfInlineImageEditName } from '../document/pdfResourceIds.js';
 import { pdfImageMimeType } from '../image/pdfImageEncoding.js';

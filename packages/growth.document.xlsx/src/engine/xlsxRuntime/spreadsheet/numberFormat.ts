@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/numberFormat.mjs
 import { xlsxSerialToDateTime, xlsxSerialToDuration } from './dateSerial.js';
 
 export const XLSX_BUILTIN_NUMBER_FORMATS = Object.freeze(new Map([

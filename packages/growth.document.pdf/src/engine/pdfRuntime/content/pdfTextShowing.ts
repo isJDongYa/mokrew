@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfTextShowing.mjs
 import { decodeAndMeasurePdfText, pdfNativeTextEditRestriction, pdfTextRenderingModePaints, } from '../font/pdfTextRun.js';
 import { multiplyPdfMatrix as multiplyMatrix } from '../geometry/pdfGeometry.js';
 import { appendPdfFontGlyphs, } from './pdfGlyphPainting.js';

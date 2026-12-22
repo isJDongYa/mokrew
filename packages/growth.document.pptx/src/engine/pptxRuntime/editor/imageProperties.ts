@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/imageProperties.mjs
 import { cropDrawingFrame, localDrawingBounds, validatedDrawingCrop } from './drawingFrame.js';
 import { normalizePictureFillPlacement } from '../ast/pictureFills.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';

@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.document.opc/src/ooxml/standardProfile.mjs
 
 const pptxCapability = (id, layer, title, ...standardClauses) => Object.freeze({
     id,

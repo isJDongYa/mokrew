@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfLogicalStructure.mjs
 import { pdfBatesDeclared } from './pdfPaginationArtifact.js';
 import { resolvePdfStructureAttributes, pdfStructureAttribute } from './pdfEffectiveAttributes.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';

@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfAnnotationTypes.mjs
 export const PDF_MARKUP_ANNOTATION_SUBTYPES = Object.freeze([
     'Text', 'FreeText', 'Line', 'Square', 'Circle', 'Polygon', 'PolyLine',
     'Highlight', 'Underline', 'Squiggly', 'StrikeOut', 'Stamp', 'Caret', 'Ink',

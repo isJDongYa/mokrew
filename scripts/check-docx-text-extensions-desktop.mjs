@@ -33,7 +33,7 @@ export async function textExtensions(c){
   assert.deepEqual(changed,[main]);
   for(const part of [numbering,settings])assert.deepEqual(b[part],a[part]);
   const text=strFromU8(b[main]);
-  for(const piece of ['mc:Ignorable="ink sect w14 eink"','ink:glow ink:rad="63500"','ink:srgbClr ink:val="2366AA"'])assert.ok(text.includes(piece));
+  for(const piece of ['mc:Ignorable="ink sect w14 mkid"','ink:glow ink:rad="63500"','ink:srgbClr ink:val="2366AA"'])assert.ok(text.includes(piece));
   for(const n of [1,2,3])for(const [key,digit]of [['paraId',2],['textId',3]])assert.ok(text.includes('ink:'+key+'="'+digit+'000000'+n+'"'));
   await inspect('reopen',true);
   c.passed('EX-03');

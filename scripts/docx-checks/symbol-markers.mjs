@@ -17,13 +17,13 @@ mkdirSync(out,{recursive:true});
 const report={build:buildId(),cases:[]};
 const sha=data=>createHash('sha256').update(data).digest('hex');
 const mc='http://schemas.openxmlformats.org/markup-compatibility/2006';
-const uri='https://echo.ink/ns/word-identifiers/2026';
+const uri='urn:mokrew:word-identifiers:2026';
 const foreign='urn:registrar:custom-word-fields';
 const glyph='𝛂';
 const familyName='Cambria Math';
 const props='<w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math" w:eastAsia="Cambria Math" w:cs="Cambria Math" w:hint="default"/></w:rPr>';
-const tagged=(uri,value)=>'<w:t xmlns:mc="'+mc+'" xmlns:eink="'+uri+'" mc:Ignorable="eink" eink:symbol="'+value+'">'+glyph+'</w:t>';
-const marker=(s)=>s.match(/\beink:symbol="[A-F0-9]+"/gu)??[];
+const tagged=(uri,value)=>'<w:t xmlns:mc="'+mc+'" xmlns:mkid="'+uri+'" mc:Ignorable="mkid" mkid:symbol="'+value+'">'+glyph+'</w:t>';
+const marker=(s)=>s.match(/\bmkid:symbol="[A-F0-9]+"/gu)??[];
 for(const [family,name,path] of [
   ['transitional','docx-04-multilingual-formatting.docx','word/document.xml'],
   ['strict','docx-37-canal-service-notice-strict.docx','brief.xml'],
@@ -58,9 +58,9 @@ for(const [family,name,path] of [
         for(const block of [view,p])assert.deepEqual(block.runs.filter(r=>r.symbol).map(r=>r.symbol.codePoint),wanted);
         assert.equal(sha(native.serialize()),sha(bytes));
         const owned=xml.replace(expect??'','');
-        assert.deepEqual(marker(owned),symbol>65535?['eink:symbol="'+symbol.toString(16).toUpperCase()+'"']:[]);
-        if(symbol>65535)assert.ok(owned.includes('mc:Ignorable="eink"'));
-        else assert.doesNotMatch(owned,/<w:t\s[^>]*mc:Ignorable="eink"/u);
+        assert.deepEqual(marker(owned),symbol>65535?['mkid:symbol="'+symbol.toString(16).toUpperCase()+'"']:[]);
+        if(symbol>65535)assert.ok(owned.includes('mc:Ignorable="mkid"'));
+        else assert.doesNotMatch(owned,/<w:t\s[^>]*mc:Ignorable="mkid"/u);
         if(symbol===0x266b)assert.ok(owned.includes('w:char="266B"'));
         chain.observations.push({stage,file,digest:sha(bytes),checked:validation.checkedParts,issues:validation.issues,
           preserved:expect?sha(expect):undefined,markers:marker(owned),symbols:wanted,text:p.text.slice(0,24),id:p.id});

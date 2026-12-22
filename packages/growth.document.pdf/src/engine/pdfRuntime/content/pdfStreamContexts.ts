@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfStreamContexts.mjs
 import { decodePdfEmbeddedStreamData, pdfStreamStorageDictionary, resolvePdfStreamStorage } from '../filters/pdfEmbeddedStreamData.js';
 import { decodePdfStreamData } from '../filters/pdfFilters.js';
 import { evaluatePdfFunctionValue, } from '../functions/pdfFunctions.js';

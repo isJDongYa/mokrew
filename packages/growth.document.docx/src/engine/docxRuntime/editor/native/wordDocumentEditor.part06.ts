@@ -3,7 +3,6 @@ import { resolveTableDesign, tablePaint } from '@mokrew/docx-shared/table-design
 import { extendedSymbolChoice } from '../../wordExtendedSymbol.js';
 import { patchRunProperties, validateWordRunFormat } from './runFormatting.js';
 import { docxStage } from '../../diagnostics.js';
-// Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part06.mjs
 import { nextDocumentIdentifierBytes } from './wordIdentifiers.js';
 import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { collectWordTableRemoval, insertWordTableMember, changeWordRowGap, tableCellsForExactGridRange,
@@ -302,8 +301,8 @@ function createRun(context, edit) {
             ]));
         } else {
             const text = wordElement(context, 't', [], [{ kind: 'text', value: edit.text }]);
-            ensureIgnorableNamespace(text, 'eink', OOXML_NAMESPACE.mokrewWordIdentifiers);
-            setOoxmlAttribute(text, ooxmlName('eink','symbol',OOXML_NAMESPACE.mokrewWordIdentifiers), symbol.hex);
+            ensureIgnorableNamespace(text, 'mkid', OOXML_NAMESPACE.mokrewWordIdentifiers);
+            setOoxmlAttribute(text, ooxmlName('mkid','symbol',OOXML_NAMESPACE.mokrewWordIdentifiers), symbol.hex);
             run.children.push(text);
         }
     }
@@ -1009,7 +1008,7 @@ function insertWordTableRow(context, table, rowIndex, referenceIndex) {
 function assignNewStructuralIdentity(element) {
     setOoxmlAttribute(
         element,
-        ooxmlName('eink', 'id', OOXML_NAMESPACE.mokrewWordIdentifiers),
+        ooxmlName('mkid', 'id', OOXML_NAMESPACE.mokrewWordIdentifiers),
         nextDocumentIdentifierBytes(16).toString('hex'),
     );
 }

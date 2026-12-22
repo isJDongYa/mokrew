@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfGlyphPainting.mjs
 import { pdfTextRenderingModeCanUseGlyphPaths, } from '../font/pdfTextRun.js';
 import { glyphNameCandidatesForUnicode, } from '../font/pdfTextEncoding.js';
 import { multiplyPdfMatrix as multiplyMatrix, } from '../geometry/pdfGeometry.js';

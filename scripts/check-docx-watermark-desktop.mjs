@@ -68,7 +68,7 @@ export async function checkDocxWatermark({openOffice,reopenSavedOffice,saveDocum
   const textArchive=saved();
   const textHeader=nativeHeaders(textArchive)[0];
   assert.match(textHeader,/<wp:anchor[^>]+behindDoc="1"/u);
-  assert.match(textHeader,/<wp:docPr[^>]+name="EchoInkWatermarkText"/u);
+  assert.match(textHeader,/<wp:docPr[^>]+name="MokrewWatermarkText"/u);
   assert.match(textHeader,/<w:t[^>]*>REVIEW COPY<\/w:t>/u);
   assert.match(textHeader,/<w14:alpha w14:val="34000"/u);
   assert.ok(!textHeader.includes('PowerPlusWaterMarkObject077'));
@@ -96,7 +96,7 @@ export async function checkDocxWatermark({openOffice,reopenSavedOffice,saveDocum
   await saveDocument();
   const pictureArchive=saved();
   const pictureHeader=nativeHeaders(pictureArchive)[0];
-  assert.match(pictureHeader,/<wp:docPr[^>]+name="EchoInkWatermarkPicture"/u);
+  assert.match(pictureHeader,/<wp:docPr[^>]+name="MokrewWatermarkPicture"/u);
   assert.match(pictureHeader,/<a:alphaModFix amt="28000"\/>/u);
   const pictureBytes = readFileSync(picture);
   const mediaPart = Object.keys(pictureArchive).find(path => path.startsWith('word/media/')
@@ -132,9 +132,9 @@ export async function checkDocxWatermark({openOffice,reopenSavedOffice,saveDocum
 
   const finalArchive=saved();
   const remaining=nativeHeaders(finalArchive);
-  assert.ok(remaining.some(value=>value.includes(headerText) && !value.includes('EchoInkWatermark')));
-  assert.ok(remaining.some(value=>value.includes(headerText) && value.includes('EchoInkWatermarkPicture')));
-  assert.equal(remaining.filter(value=>value.includes('EchoInkWatermarkPicture')).length,1);
+  assert.ok(remaining.some(value=>value.includes(headerText) && !value.includes('MokrewWatermark')));
+  assert.ok(remaining.some(value=>value.includes(headerText) && value.includes('MokrewWatermarkPicture')));
+  assert.equal(remaining.filter(value=>value.includes('MokrewWatermarkPicture')).length,1);
   await reopenSavedOffice(name,paper(1));
   await waitMark(2,'picture');
   assert.equal(await evaluate('Boolean('+q(watermark(1))+')'),false);

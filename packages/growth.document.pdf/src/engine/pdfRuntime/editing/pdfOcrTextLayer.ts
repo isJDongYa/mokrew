@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { privateValue } from '../privateEntries.js';
 import { pdfPageToUserTransform, pdfPageViewportSize } from '../geometry/pdfPageGeometry.js';
 import { isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { decodePdfTextString, encodePdfTextStringHex } from '@mokrew/document/pdf/syntax/pdfTextString';
@@ -60,7 +61,7 @@ function validText(value) {
 
 const pathOperands = { m: 2, l: 2, c: 6, h: 0 };
 const validColor = value => Array.isArray(value) && value.length === 3 && value.every(channel => Number.isFinite(channel) && channel >= 0 && channel <= 1);
-const editableBlock = entries => entries.EchoInkOCR === true && typeof entries.EchoInkOCRText === 'string';
+const editableBlock = entries => privateValue(entries, 'MokrewOCR') === true && typeof privateValue(entries, 'MokrewOCRText') === 'string';
 const contentsOf = (model, page) => {
     const current = page.dict.entries.Contents;
     const resolved = model.resolve(current);
@@ -70,7 +71,7 @@ const contentsOf = (model, page) => {
 export function readPdfEditableOcrBlock(streamValue, source) {
     const entries = streamValue.dict.entries;
     if (!isPdfRef(source) || !editableBlock(entries)) return undefined;
-    return { ref: source.objectNumber + ':' + source.generationNumber, text: decodePdfTextString(entries.EchoInkOCRText) };
+    return { ref: source.objectNumber + ':' + source.generationNumber, text: decodePdfTextString(privateValue(entries, 'MokrewOCRText')) };
 }
 
 export function planPdfOcrBlockEdit(model, command) {
@@ -83,8 +84,13 @@ export function planPdfOcrBlockEdit(model, command) {
     if (!isPdfStream(source) || !editableBlock(source.dict.entries)) throw new Error('Choose an editable OCR block on this page');
     if (!validText(text)) throw new RangeError('An editable OCR line must contain 1–1024 characters without line breaks');
     encodePdfTextStringHex(text);
-    const { EchoInkOCRBox:rect, EchoInkOCRCover:cover=rect, EchoInkOCRMatrix:matrix, EchoInkOCRBackground:background, EchoInkOCRColor:color,
-        EchoInkOCRConfidence:confidence } = source.dict.entries;
+    const read = key => privateValue(source.dict.entries, key);
+    const rect = read('MokrewOCRBox');
+    const cover = read('MokrewOCRCover') ?? rect;
+    const matrix = read('MokrewOCRMatrix');
+    const background = read('MokrewOCRBackground');
+    const color = read('MokrewOCRColor');
+    const confidence = read('MokrewOCRConfidence');
     if (!validBox(rect) || !Array.isArray(matrix) || matrix.length !== 6 || matrix.some(value => !Number.isFinite(value))
         || !validColor(background) || !validColor(color) || !Number.isFinite(confidence)) throw new Error('Invalid editable OCR block geometry');
 
@@ -148,7 +154,7 @@ function unicodeMap(characters) {
         blocks.push(block.length + ' beginbfchar\n' + block.join('\n') + '\nendbfchar');
     }
     return ascii('/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n'
-        + '/CIDSystemInfo << /Registry (Mokrew) /Ordering (OCR) /Supplement 0 >> def\n/CMapName /EchoInkOCR def\n/CMapType 2 def\n'
+        + '/CIDSystemInfo << /Registry (Mokrew) /Ordering (OCR) /Supplement 0 >> def\n/CMapName /MokrewOCR def\n/CMapType 2 def\n'
         + '1 begincodespacerange\n<00> <FF>\nendcodespacerange\n' + blocks.join('\n')
         + '\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n');
 }
@@ -184,19 +190,19 @@ export function buildPdfOcrLayers(model, command) {
             const content = model.resolve(value);
             if (!isPdfStream(content)) return true;
             const meta = content.dict.entries;
-            if (meta.EchoInkOCRBoundary === true) hasBoundary = true;
+            if (privateValue(meta, 'MokrewOCRBoundary') === true) hasBoundary = true;
             if (editing) {
                 if (value === target) { editIndex = index; return false }
                 return true;
             }
-            if (meta.EchoInkOCR !== true) return true;
-            const bounds = meta.EchoInkOCRBounds;
+            if (privateValue(meta, 'MokrewOCR') !== true) return true;
+            const bounds = privateValue(meta, 'MokrewOCRBounds');
             if (visible) return !validBox(bounds) || !runBoxes.some(box => intersects(box, bounds));
             return editableBlock(meta) || scope && validBox(bounds) && !intersects(scope, bounds);
         });
         if (!hasBoundary && contents.length && !editing) {
-            const head = addContent([operation('q')], { EchoInkOCRBoundary:true });
-            const tail = addContent([operation('Q')], { EchoInkOCRBoundary:true });
+            const head = addContent([operation('q')], { MokrewOCRBoundary:true });
+            const tail = addContent([operation('Q')], { MokrewOCRBoundary:true });
             contents.unshift(head);
             contents.push(tail);
         }
@@ -205,20 +211,20 @@ export function buildPdfOcrLayers(model, command) {
         const fonts = { ...(isPdfDict(original) ? original.entries : {}) };
         const activeFonts = new Set(contents.flatMap(value => {
             const content = model.resolve(value);
-            return isPdfStream(content) && content.dict.entries.EchoInkOCR === true
-                && Array.isArray(content.dict.entries.EchoInkOCRFonts)
-                ? content.dict.entries.EchoInkOCRFonts.map(item => item.value) : [];
+            return isPdfStream(content) && privateValue(content.dict.entries, 'MokrewOCR') === true
+                && Array.isArray(privateValue(content.dict.entries, 'MokrewOCRFonts'))
+                ? privateValue(content.dict.entries, 'MokrewOCRFonts').map(item => item.value) : [];
         }));
         for (const key of Object.keys(fonts)) {
             const source = model.resolve(fonts[key]);
-            if (isPdfDict(source) && source.entries.EchoInkOCRFont === true && !activeFonts.has(key)) delete fonts[key];
+            if (isPdfDict(source) && privateValue(source.entries, 'MokrewOCRFont') === true && !activeFonts.has(key)) delete fonts[key];
         }
         const outputRuns = visible ? runs : runs.filter(run => {
             const box = transformPdfOcrBox(run.rect, matrix);
             return !contents.some(value => {
                 const content = model.resolve(value);
                 return isPdfStream(content) && editableBlock(content.dict.entries)
-                    && validBox(content.dict.entries.EchoInkOCRBounds) && intersects(box, content.dict.entries.EchoInkOCRBounds);
+                    && validBox(privateValue(content.dict.entries, 'MokrewOCRBounds')) && intersects(box, privateValue(content.dict.entries, 'MokrewOCRBounds'));
             });
         });
         const characters = Array.from(new Set(outputRuns.flatMap(run => Array.from(run.text))));
@@ -227,7 +233,7 @@ export function buildPdfOcrLayers(model, command) {
         for (let offset=0; offset<characters.length; offset+=255) {
             const group = characters.slice(offset,offset+255);
             let resource;
-            do { resource = 'EchoInkOCR' + (++fontIndex) } while (Object.hasOwn(fonts, resource));
+            do { resource = 'MokrewOCR' + (++fontIndex) } while (Object.hasOwn(fonts, resource));
             const labels = group.map((char,index) => {
                 const code = index+1;
                 codes.set(char, { resource, code });
@@ -247,7 +253,7 @@ export function buildPdfOcrLayers(model, command) {
                 return glyphRefs.get(char);
             });
             fonts[resource] = add(dict({
-                Type:name('Font'), Subtype:name('Type3'), Name:name(resource), EchoInkOCRFont:true,
+                Type:name('Font'), Subtype:name('Type3'), Name:name(resource), MokrewOCRFont:true,
                 FontBBox:bbox, FontMatrix:[.001,0,0,.001,0,0],
                 CharProcs:dict(Object.fromEntries(labels.map((label,index) => [label,refs[index]]))),
                 Encoding:dict({ Type:name('Encoding'), Differences:[1,...labels.map(name)] }),
@@ -278,15 +284,15 @@ export function buildPdfOcrLayers(model, command) {
                 operation('re', [cover[0], cover[1], cover[2]-cover[0], cover[3]-cover[1]]), operation('f'),
                 operation('Q'), operation('rg', color)] : [];
             const block = addContent([operation('q'), ...paint, ...drawText, operation('Q')], {
-                EchoInkOCR:true, EchoInkOCRBounds:transformPdfOcrBox(rect,matrix), EchoInkOCRConfidence:confidence,
-                ...(typeof corrected==='boolean'?{EchoInkOCRCorrected:corrected}:{}),
+                MokrewOCR:true, MokrewOCRBounds:transformPdfOcrBox(rect,matrix), MokrewOCRConfidence:confidence,
+                ...(typeof corrected==='boolean'?{MokrewOCRCorrected:corrected}:{}),
                 ...(recognition?{MokrewRecognition:dict({Channel:name(recognition.channel),
                     RequestRevision:recognition.revision,SourceRevision:recognition.pageRevision,Line:recognition.line,
                     Input:recognition.input,Languages:recognition.languages,ReviewCount:recognition.reviewed,
                     Confirmed:recognition.confirmed})}:{}),
-                EchoInkOCRFonts:[...used].map(name),
-                ...(visible ? { EchoInkOCRText:Buffer.from(encodePdfTextStringHex(text),'hex').toString('latin1'),
-                    EchoInkOCRBox:rect, EchoInkOCRCover:cover, EchoInkOCRMatrix:matrix, EchoInkOCRBackground:background, EchoInkOCRColor:color } : {}),
+                MokrewOCRFonts:[...used].map(name),
+                ...(visible ? { MokrewOCRText:Buffer.from(encodePdfTextStringHex(text),'hex').toString('latin1'),
+                    MokrewOCRBox:rect, MokrewOCRCover:cover, MokrewOCRMatrix:matrix, MokrewOCRBackground:background, MokrewOCRColor:color } : {}),
             });
             if (editing) {
                 contents.splice(editIndex, 0, block);

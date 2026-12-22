@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/filters/pdfPredictors.mjs
 function numericFilterValue(value) {
     return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }

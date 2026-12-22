@@ -8,7 +8,7 @@ import { allDescendants, textElement, transformElement } from './editorXmlSuppor
 const cacheNamespace = 'http://schemas.microsoft.com/office/drawing/2008/diagram';
 const simpleStyle = 'urn:microsoft.com/office/officeart/2005/8/quickstyle/simple1';
 const basePalette = 'urn:microsoft.com/office/officeart/2005/8/colors/accent1_2';
-const pictureLayout = 'urn:echoink:drawingml:layout/picture-caption-list/1';
+const pictureLayout = 'urn:mokrew:drawingml:layout/picture-caption-list/1';
 
 export function createPptxDiagramNodes({ profile, selection, identity, ids, newId }) {
   const p = makeElements('p', profile.presentationml);

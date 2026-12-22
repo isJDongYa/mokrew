@@ -100,11 +100,11 @@ export async function mixedCleanup(c){
   const guards=s=>{
     const table=s.match(/<w:tbl\b.*?<\/w:tbl>/su)[0];
     // The compiler assigns a stable ID to the table, row and cell on the first save.
-    const ids=Array.from(table.matchAll(/<w:(tbl|tr|tc) eink:id="[0-9a-f]{32}">/gu),m=>m[1]);
+    const ids=Array.from(table.matchAll(/<w:(tbl|tr|tc) mkid:id="[0-9a-f]{32}">/gu),m=>m[1]);
     const lock=s.match(/<w:sdt>.*?<\/w:sdt>/su)[0];
     const sections=Array.from(s.matchAll(/<w:sectPr\b.*?<\/w:sectPr>/gsu),x=>x[0]);
     assert.equal(sections.length,2);
-    return {ids,blocks:[table.replace(/(<w:(?:tbl|tr|tc)) eink:id="[0-9a-f]{32}">/gu,'$1>'),lock,...sections]};
+    return {ids,blocks:[table.replace(/(<w:(?:tbl|tr|tc)) mkid:id="[0-9a-f]{32}">/gu,'$1>'),lock,...sections]};
   };
   const original=guards(xml('input')),saved=guards(xml('saved'));
   note('protected-xml',{original,saved});

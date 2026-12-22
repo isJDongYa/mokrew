@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from the Echo Ink Studio PDF canvas renderer.
 import { decodeBase64Bytes, drawRgbaImageData } from './canvasImages.js';
 import { applyPdfMatrixToContext } from './canvasMatrix.js';
 import { multiplyPdfCanvasMatrix } from './pdfCanvasTransparencyGroups.js';

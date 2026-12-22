@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/extensions.mjs
 import { inspectFilterAlternates, isExtendedFilterNode } from './filterAlternates.js';
 import { revisionIdentifier, xr9 } from './revisionIdentifiers.js';
 import { inspectPivotRichInfo, pivotRichNamespace } from './pivotRichInfo.js';

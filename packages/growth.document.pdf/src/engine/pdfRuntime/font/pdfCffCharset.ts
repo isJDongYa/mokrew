@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/font/pdfCffCharset.mjs
 import { pdfCffSidName } from './pdfCffData.js';
 export function parsePdfCffCharset(data, offset, glyphCount, strings, cidKeyed = false) {
     const glyphNames = ['.notdef'];

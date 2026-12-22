@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfRedactAnnotationEditing.mjs
 import { setPdfNormalAppearance } from './pdfSessionMutationValues.js';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { validatePdfTextString } from './pdfEditingValidation.js';

@@ -1,3 +1,4 @@
+import { privateValue } from '../privateEntries.js';
 import { objectMatrix } from '../geometry/pdfObjectMatrix.js';
 import { interpretPdfPage } from '../content/pdfPageInterpreter.js';
 import {
@@ -98,7 +99,7 @@ function ownedSources(model: Model, page: Page): Source[] {
     const counts = new Map<string, number>();
     for (const { key } of sources) counts.set(key, (counts.get(key) ?? 0) + 1);
     return sources.filter(source => {
-        if (counts.get(source.key) !== 1 || source.stream.dict.entries.F !== undefined || source.stream.dict.entries.EchoInkOCR === true) return false;
+        if (counts.get(source.key) !== 1 || source.stream.dict.entries.F !== undefined || privateValue(source.stream.dict.entries, 'MokrewOCR') === true) return false;
         try {
             assertPageOwnedContentStream(model, page, source);
             return true;
@@ -122,7 +123,7 @@ function decorated(nodes: ContentAst['nodes'], first: number) {
     const marker = nodes[before];
     if (marker?.operator !== 'BDC') return false;
     const typography = pdfDictFromValue(marker.operands[1])?.entries;
-    return Array.isArray(typography?.EchoInkTypography) && (typography?.Underline === true || typography?.Strike === true);
+    return Array.isArray(privateValue(typography, 'MokrewTypography')) && (typography?.Underline === true || typography?.Strike === true);
 }
 
 function boundsFor(runs: Run[]) {

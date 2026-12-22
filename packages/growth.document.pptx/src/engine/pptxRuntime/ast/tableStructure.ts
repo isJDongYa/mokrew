@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/tableStructure.mjs
 import { identifyTracks } from './tableIdentity.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { allocatePptxTableTrackId, distributePptxTableTracks, resizedPptxTableHeight } from '../presentation/tableTracks.js';

@@ -1,5 +1,4 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/calculationEditor.mjs
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { serializeXlsxNumberLiteral } from '@mokrew/document/xlsx/formula-language';
 import { ensureXlsxDynamicArrayMetadata, writeXlsxDynamicArrayUris } from './formulaMetadata.js';

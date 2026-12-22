@@ -150,7 +150,7 @@ test('generated Word addresses survive native serialization, while existing priv
   const saved = edit.serialize();
   const xml = strFromU8(unzipSync(saved)['word/document.xml']);
   for (const id of inserted.slice(0,3)) assert.ok(xml.includes('w14:paraId="' + id.slice(-8) + '"'));
-  assert.ok(xml.includes('eink:id="E1000000"'));
+  assert.ok(xml.includes('mkid:id="E1000000"'));
   assert.deepEqual(ids(open('reopened.docx', saved).ast().word), inserted);
 });
 

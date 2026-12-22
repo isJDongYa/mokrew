@@ -2,7 +2,6 @@
 import { extractPdfPageLabels } from '../document/pdfPageLabelStructure.js';
 import { pdfPageLabelNumberTree } from '@mokrew/document/pdf/document/pdfPageLabelNumberTree';
 
-// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfPageLabelEditing.mjs
 
 const PAGE_LABEL_STYLES = ['D', 'R', 'r', 'A', 'a'];
 
