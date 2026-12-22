@@ -1,5 +1,7 @@
 import { chmodSync, cpSync, existsSync, lstatSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { windowsQpdfFiles } from './stage-qpdf.mjs';
 import { transformSync } from 'esbuild';
 
 function supports(allowed, actual) {
@@ -99,6 +101,10 @@ export function copyTerminalRuntime(source, destination, target) {
       && (rest.length === 0 || binaries.includes(rest[0]));
     return false;
   } });
+  if (windows) {
+    cpSync(join(source,'deps/winpty/LICENSE'),join(destination,'LICENSE-winpty.txt'));
+    cpSync(fileURLToPath(new URL('../LICENSES/third-party/native/conpty.txt',import.meta.url)),join(destination,'LICENSE-ConPTY.txt'));
+  }
   prepareTerminalRuntime(destination, target);
   for (const name of windows ? ['index.js'] : ['index.js', 'unixTerminal.js']) {
     const file = join(destination, 'lib', name);
@@ -152,6 +158,14 @@ export function verifyPlatformContents(program, target) {
     throw new Error('安装包包含其他平台的 node-pty 二进制');
   }
   const windows = target.platform === 'win32';
+  if (windows) {
+    for (const name of ['LICENSE-winpty.txt','LICENSE-ConPTY.txt']) {
+      if (!existsSync(join(terminal,name))) throw new Error('Windows 终端缺少许可 '+name);
+    }
+    const qpdf=join(modules,'@mokrew/sand.process/qpdf');
+    const binaries=readdirSync(qpdf).filter(name=>/\.(?:exe|dll)$/iu.test(name));
+    if (binaries.sort().join()!==[...windowsQpdfFiles].sort().join()) throw new Error('Windows QPDF 运行库与分发清单不一致');
+  }
   const takes = windows ? 'conpty.node' : 'pty.node';
   if (!['prebuilds/' + platform, 'build/Release', 'build/Debug'].some(directory => existsSync(join(terminal, directory, takes)))) {
     throw new Error('安装包缺少当前平台的 node-pty 二进制');

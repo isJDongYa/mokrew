@@ -14,7 +14,7 @@ import { nativeTarget } from './native-target.mjs';
 import { createInstaller } from './release-installers.mjs';
 import { macIcon, setWindowsIcon } from './app-icons.mjs';
 import { fileAssociations } from './file-associations.mjs';
-import { qpdfVersion, stageQpdf } from './stage-qpdf.mjs';
+import { qpdfVersion, smokeQpdf, stageQpdf } from './stage-qpdf.mjs';
 import { copyTerminalRuntime, runtimeDependencies, verifyPlatformContents } from './package-runtime.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -125,8 +125,12 @@ async function assemble(app) {
   if (windows) setWindowsIcon(executable);
   const resources = join(app, mac ? 'Contents/Resources' : 'resources');
   for (const name of ['LICENSE', 'LICENSES.chromium.html']) {
-    if (existsSync(join(electron, name))) cpSync(join(electron, name), join(resources, name));
+    if (!readFileSync(join(electron,name)).length) throw new Error('Electron 许可为空 '+name);
+    cpSync(join(electron,name),join(resources,name));
   }
+  const ffmpeg = mac ? 'Contents/Frameworks/Electron Framework.framework/Libraries/libffmpeg.dylib'
+    : windows ? 'ffmpeg.dll' : 'libffmpeg.so';
+  if (!existsSync(join(app,ffmpeg))) throw new Error('Electron 缺少共享 FFmpeg 库');
   const program = join(resources, 'app');
   await stageProgram(program);
   addCommands(app);
@@ -169,6 +173,12 @@ async function stageProgram(program) {
     if (run(qpdf, ['--version'], { timeout: 10_000 }).split(/\r?\n/u)[0] !== 'qpdf version ' + qpdfVersion) {
       throw new Error('安装包内的 qpdf 无法运行');
     }
+    // Run the packaged binary in an empty directory. Exercise real PDF
+    // operations and Unicode paths without relying on a developer's PATH.
+    const cwd=mkdtempSync(join(stage,'qpdf-'));
+    try {
+      smokeQpdf(qpdf,cwd,run,windows ? {...process.env,PATH:join(process.env.SystemRoot,'System32')} : process.env);
+    } finally { rmSync(cwd,{recursive:true,force:true}) }
   }
 }
 
