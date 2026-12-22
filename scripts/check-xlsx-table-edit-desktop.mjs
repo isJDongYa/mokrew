@@ -4,6 +4,7 @@ import {readFileSync,writeFileSync,copyFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
+import { sheetOutlineColor } from './xlsx-edit-mode.mjs';
 
 const review='xlsx-04-tables-validation-review.xlsx', pair='xlsx-01-operations-workbook.xlsx';
 export const tableEditFixtures=[review,pair];
@@ -206,7 +207,7 @@ export async function checkTableEdit({host,activeDocument,resize,openOffice,reop
   const edge=cell('F23')+' .worksheet-table-boundary[data-preview]';
   await wait(edge);
   const appearance=await evaluate(`((s)=>[s.borderRightStyle,s.borderBottomColor])(getComputedStyle(${ui(edge)}))`);
-  assert.deepEqual(appearance,['solid','rgb(83, 204, 156)']);
+  assert.deepEqual(appearance,['solid',await sheetOutlineColor(evaluate)]);
   await capture('drag',{corner,appearance});
   await evaluate('window.dispatchEvent(new Event("blur"))');
   await drop();

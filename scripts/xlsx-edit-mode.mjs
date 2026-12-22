@@ -1,3 +1,12 @@
+// The grid uses a darker outline than the ribbon so it stays readable on white cells.
+export function sheetOutlineColor(evaluate) {
+  return evaluate(`(() => {
+    const style = document.createElement('span').style;
+    style.color = getComputedStyle(document.querySelector('.worksheet')).getPropertyValue('--sheet-active-outline');
+    return style.color;
+  })()`);
+}
+
 // A template can already be open as an editable workbook.
 export async function editWorkbook({ hit, evaluate, ui, until }) {
   const editable = () => evaluate('Boolean(' + ui('.worksheet-formula-editing') + ')');

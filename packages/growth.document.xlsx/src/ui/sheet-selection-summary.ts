@@ -62,7 +62,7 @@ export function sheetSelectionSummary(app:Workbench,container:HTMLElement,storag
     const priority=['maximum','minimum','numeric','count','average','cached','sum','unavailable'];
     let shown=items.length;
     for(const key of priority){
-      if(shown<=1||!items.some(n=>!n.hidden&&n.scrollWidth>n.clientWidth+1))break;
+      if(shown<=1||bar.scrollWidth<=bar.clientWidth)break;
       const item=items.find(n=>n.dataset.summary===key);
       if(item){item.hidden=true;shown--}
     }

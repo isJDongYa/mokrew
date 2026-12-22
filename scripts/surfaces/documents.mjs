@@ -2,6 +2,62 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+async function checkSheetFooter(evaluate, mode) {
+  const layout = await evaluate(`(() => {
+    const bar = document.querySelector('.document-toolbar');
+    const actions = bar.querySelector('.editor-tools');
+    const tools = bar.querySelector('.sheet-status-tools');
+    const bounds = bar.getBoundingClientRect();
+    const rect = actions.getBoundingClientRect();
+    const blocked = [...bar.querySelectorAll('button,input')].filter(node => {
+      const box = node.getBoundingClientRect();
+      return box.width && !node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    });
+    return { right: bounds.right - rect.right, blocked: blocked.map(node => node.ariaLabel || node.className),
+      buttons: actions.querySelectorAll('button').length, overflow: tools.scrollWidth - tools.clientWidth,
+      stacked: tools.getBoundingClientRect().top >= rect.bottom };
+  })()`);
+  assert.equal(layout.buttons, 3);
+  assert.ok(Math.abs(layout.right) < 1, 'XLSX copy, download and mode controls align to the right in ' + mode);
+  assert.deepEqual(layout.blocked, [], 'XLSX footer controls remain clickable in ' + mode);
+  assert.ok(layout.overflow <= 1, 'XLSX status and zoom controls fit in ' + mode);
+  assert.equal(layout.stacked, mode === 'narrow');
+}
+
+async function checkSheetThemes(evaluate) {
+  const themes = await evaluate(`(() => {
+    const root = document.documentElement;
+    const previous = root.dataset.theme;
+    const style = document.createElement('span').style;
+    const color = value => { style.color = value; return style.color };
+    const css = selector => getComputedStyle(document.querySelector(selector));
+    const tab = document.querySelector('.sheet-ribbon .document-ribbon-tab[aria-selected=true]');
+    try {
+      return ['dark', 'light'].map(theme => {
+        root.dataset.theme = theme;
+        // Read the final color even when the workbench animates the theme change.
+        for (const transition of tab.getAnimations()) if (transition.transitionProperty === 'color') transition.finish();
+        const sheet = css('.worksheet');
+        const shared = getComputedStyle(root);
+        return {
+          inherited: ['--accent', '--focus', '--accent-fill'].every(key =>
+            sheet.getPropertyValue(key) === shared.getPropertyValue(key)),
+          tab: getComputedStyle(tab).color,
+          accent: color(shared.getPropertyValue('--accent')),
+          zoom: css('.worksheet-zoom-slider').accentColor, focus: color(shared.getPropertyValue('--focus')),
+          outline: sheet.getPropertyValue('--sheet-active-outline').trim(),
+        };
+      });
+    } finally { root.dataset.theme = previous }
+  })()`);
+  for (const theme of themes) {
+    assert.ok(theme.inherited);
+    assert.equal(theme.tab, theme.accent);
+    assert.equal(theme.zoom, theme.focus);
+  }
+  assert.deepEqual(themes.map(theme => theme.outline), ['#84461c', '#924711']);
+}
+
 export async function checkDocumentWorkspace(web, project, navigation, specimens, maximizeEditor) {
   const { call, evaluate, until, resize, shot, dockId, openFileTree, pathPicker, pickerAccept, pickerRow } = web;
   const { runtime, home, workspace, first, nested } = project;
@@ -81,6 +137,7 @@ export async function checkDocumentWorkspace(web, project, navigation, specimens
     const paper = spreadsheet ? '.sheet-paper' : portable ? '.pdf-stage' : '[data-document-page]';
     const paintedLast = spreadsheet ? '.sheet-paper-grid' : portable ? 'canvas.pdf-page' : name.endsWith('.docx') ? 'p,table' : '.slide-shape';
     if (spreadsheet) {
+      await checkSheetFooter(evaluate, 'read');
       assert.equal(await evaluate(docView('.worksheet-formula-input[aria-label="公式栏"]') + '.readOnly'), true);
       const zoom = docView('.document-reading-controls input[data-zoom]');
       assert.equal(await evaluate(zoom + '.value'), '100%');
@@ -232,6 +289,10 @@ export async function checkDocumentWorkspace(web, project, navigation, specimens
       })()`), 'font selectors share a row above adjacent glyph buttons in ' + name);
     }
     await shot('document-wide-edit-' + name.split('.').at(-1));
+    if (spreadsheet) {
+      await checkSheetFooter(evaluate, 'edit');
+      await checkSheetThemes(evaluate);
+    }
     await assert.rejects(runtime.dispatch('document.command', { id: activeId, direction: 'undo', revision: readOnly.revision }),
       /读取当前文档版本/u);
     const undo = async () => {
@@ -466,6 +527,7 @@ export async function checkDocumentWorkspace(web, project, navigation, specimens
     await shot('document-' + name.split('.').at(-1));
     await resize(920, 820);
     await until(() => evaluate('innerWidth === 920 && document.querySelectorAll(".dock").length === 3'), 'compact ribbon in ' + name);
+    if (spreadsheet) await checkSheetFooter(evaluate, 'narrow');
     await openRibbon(portable ? '编辑' : '开始');
     const more = docView('.office-group-overflow:not([hidden])');
     await until(async () => {

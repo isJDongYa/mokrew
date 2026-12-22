@@ -1,4 +1,5 @@
 import { frozenEdges } from './xlsx-pane-geometry.mjs';
+import { sheetOutlineColor } from './xlsx-edit-mode.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -253,10 +254,11 @@ async function exercise({resize,openOffice,activeDocument,host,evaluate,ui,until
   const frame=split.panes[0];
   assert.deepEqual(frame.gutter,[0,0]);
   near(frame.box[2],base.fixed.C5[0]);near(frame.box[3],base.fixed.C5[1]);
+  const outline = await sheetOutlineColor(evaluate);
   for(const line of split.split){
     const col=line.axis==='column';
     assert.equal(line.box[col?2:3],5);assert.equal(line.box[col?1:0],0);
-    near(line.box[col?0:1]+2,frame.box[col?2:3]);assert.equal(line.color,'rgb(0, 158, 106)');
+    near(line.box[col?0:1]+2,frame.box[col?2:3]);assert.equal(line.color,outline);
   }
   const titles = split.panes.filter(p=>['topLeft','topRight'].includes(p.pane)).map(p=>p.title);
   assert.equal(titles.length,2);

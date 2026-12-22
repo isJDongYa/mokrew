@@ -60,13 +60,20 @@ export async function checkStatusValues(ctx){
   const narrow=await layout(),sum=narrow.items.at(-1);
   await shot('status-narrow');
   assert.ok(narrow.end<=narrow.view&&sum[1]>=narrow.start-1&&sum[2]<=narrow.end+1&&sum[4]>=sum[3]-1);
+  await ctx.resize(440,720);await frame();
+  const compact = await layout();
+  const visible = compact.items.filter(item => item[4] > 0);
+  assert.ok(visible.some(item => item[0] === 'sum'));
+  assert.ok(visible.every(item => item[3] <= item[4] && item[2] <= compact.end + 1), 'show whole statistics on a narrow sheet');
   await ctx.resize(1730,940);
   await prove('U-P18',{single,blank:[],all,wide,narrow});
   await select('C5');await expect({sum:17.6});
   const point=await ctx.mousePoint(grid+' td[data-cell="J6"]');
   for(const type of ['mousePressed','mouseReleased'])await call('Input.dispatchMouseEvent',{type,...point,button:'left',modifiers:4,buttons:type==='mousePressed'?1:0,clickCount:1});
   await frame();
-  const area=await value(field);
+  // The name box displays the active cell and describes the entire selection.
+  assert.equal(await value(field),'J6');
+  const area=await ctx.evaluate(ctx.ui(field)+'.getAttribute("aria-description")');
   assert.equal(area,'C5,J6');
   const disjoint=await expect({average:17.6,count:1,sum:17.6});
   await shot('status-disjoint');

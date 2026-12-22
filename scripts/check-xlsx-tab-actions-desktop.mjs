@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {homeTools,homeFixtures} from './check-xlsx-home-tools-desktop.mjs';
+import { sheetOutlineColor } from './xlsx-edit-mode.mjs';
 export const tabFixtures=[...homeFixtures,'xlsx-12-criteria-and-products.xlsx'];
 const add='.worksheet-new-tab',strip='.worksheet-tabs',dialog='.sheet-tab-dialog[open]';
 const tab=name=>strip+' .worksheet-tab[aria-label='+JSON.stringify(name)+']';
@@ -194,7 +195,7 @@ export async function checkTabDisplay(ctx){
   const selected=await measure(strip+' .worksheet-tab[aria-selected=true]');
   const other=await measure(strip+' .worksheet-tab[aria-selected=false]');
   assert.equal(selected.background,'rgb(255, 255, 255)');assert.equal(other.background,selected.background);
-  assert.equal(selected.color,'rgb(7, 116, 70)');assert.notEqual(other.color,selected.color);
+  assert.equal(selected.color,await sheetOutlineColor(evaluate));assert.notEqual(other.color,selected.color);
   await shot('group-members');await pop(tab('Review'),'left',4);
   await until(async()=>await grouped()===0,'unselect sheet group');
   assert.equal((await status()).revision,rev);
@@ -211,7 +212,7 @@ export async function checkTabPositions(ctx){
   const review=await measure(tab('Review'));
   const plus=await measure(add);
   assert.ok(Math.abs(plus.x-review.right)<1.5);
-  assert.equal(review.background,'rgb(255, 255, 255)');assert.equal(review.color,'rgb(7, 116, 70)');
+  assert.equal(review.background,'rgb(255, 255, 255)');assert.equal(review.color,await sheetOutlineColor(evaluate));
   await shot('one-sheet');
   await create();await select('A1');await ctx.pressEnter(bar,'917');
   await until(async()=>await cell('Sheet1')==='917','draft value entered');
