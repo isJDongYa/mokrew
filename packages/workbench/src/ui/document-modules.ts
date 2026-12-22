@@ -31,7 +31,8 @@ export async function loadDocumentClient<F extends keyof Interfaces>(format: F):
 
 export async function loadDocumentWorkspace() {
   if (!extensions.size) return;
-  const entry = '/_ui/documents/index.js';
+  const fallback = document.documentElement.dataset.documentWorkspace;
+  const entry = fallback ? '/_ui/document-' + fallback + '/workspace.js' : '/_ui/documents/index.js';
   const workspace = await import(entry) as typeof import('@mokrew/growth.documents/ui');
   if (workspace.uiVersion !== 1) throw new Error('文档工作台版本不匹配');
   return workspace;

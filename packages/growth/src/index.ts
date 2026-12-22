@@ -14,6 +14,7 @@ export interface Wiring extends Activities {
   readonly declaration: Declaration;
   use<T extends object>(contract: Trait<T>, provider?: string): T;
   available(contract: Trait, provider?: string): boolean;
+  keys(contract: Trait): readonly string[];
   select<T extends object>(contract: Trait<T>, key: string): T | undefined;
   optional<T extends object>(contract: Trait<T>, provider?: string): T | undefined;
   import<T extends object>(contract: Trait<T>, provider: string): T;
@@ -31,7 +32,7 @@ export interface Growth<T extends object> {
   providerReplaced?(instance: T, contract: Trait, previous: object, current: object): void;
   release?(instance: T): void | Promise<void>;
 }
-interface Link { value: object; bond: StagedBond<object> }
+interface Link { value: object; bond: StagedBond<object>; selectable?: boolean }
 interface Mounted {
   activity: ActivityScope;
   component: Component;
@@ -85,6 +86,45 @@ export class Tree {
     }
     return definition;
   }
+  /** Only the lifecycle owner may detach its published endpoints. Other holders
+   * must finish or explicitly switch provider before a definition can leave. */
+  async unmount(id: string, owner: string): Promise<void> {
+    if (this.closing || id === this.options.root || this.positions.get(id)?.parent || !this.definitions.has(id)) {
+      throw new Error('不能移除当前 Growth ' + id);
+    }
+    const belongs = (key: string) => key === id || key.startsWith(id + '/');
+    if ([...this.releasing].some(belongs)) await Promise.all(this.disposals);
+    const retiring = [...this.running].filter(([key]) => belongs(key));
+    const imports: [Mounted, string, Link][] = [];
+    for (const [key, instance] of this.running) {
+      if (belongs(key)) continue;
+      if ([...instance.loaded].some(belongs)) throw new Error('Growth 仍被依赖 ' + key);
+      for (const [name, link] of instance.links) {
+        if (!belongs(link.bond.record.provider)) continue;
+        if (key !== owner && !link.selectable) {
+          throw new Error('Growth 仍被使用 ' + key);
+        }
+        imports.push([instance, name, link]);
+      }
+    }
+    if ([...this.starting.keys(), ...this.releasing].some(belongs)) throw new Error('Growth 正在切换 ' + id);
+    for (const [instance, name, link] of imports) { instance.links.delete(name); link.bond.close() }
+    for (const [key, instance] of retiring) {
+      this.releasing.add(key);
+      try { this.definitions.get(key)?.quiesce?.(instance.value) } catch (error) { this.releaseErrors.push(error) }
+    }
+    const task = this.releaseGrowths(this.releaseOrder(retiring));
+    this.disposals.add(task);
+    try {
+      this.releaseErrors.push(...await task);
+      this.seed.unregister(id);
+      for (const key of this.positions.keys()) if (belongs(key)) {
+        this.positions.delete(key);
+        this.definitions.delete(key);
+      }
+      await this.options.soil.releaseUnused(this.seed);
+    } finally { this.disposals.delete(task) }
+  }
   declarations(): Declaration[] {
     return [...this.positions.values()].filter(slot => !slot.parent).map(({ declaration }) => {
       const external = (id: string) => !this.positions.get(id)?.parent;
@@ -114,6 +154,9 @@ export class Tree {
     const candidates = [...this.positions.values()].flatMap(slot => {
       const { declaration, position } = slot;
       if (!visible(source, slot, need.trait)) return [];
+      // Process-only providers cannot silently satisfy a native consumer's optional need.
+      if (declaration.isolation === 'process' && consumer.isolation !== 'process' && !need.provider
+        && !need.isolation && configured !== position) return [];
       const component = { id: position, isolation: declaration.isolation ?? 'local' };
       return declaration.provides.filter(expression => (key === undefined || key === expression.key) && compatible(need, expression, component)).map(trait => ({ position, trait }));
     });
@@ -130,7 +173,7 @@ export class Tree {
     const environment = this.options.soil.checkpoint();
     try {
       const bond = this.stage(consumer, need, undefined, key);
-      return bond ? { bond, value: bond.activate() } : undefined;
+      return bond ? { bond, value: bond.activate(), selectable: key !== undefined } : undefined;
     } catch (error) {
       this.rollback(existing, environment);
       throw error;
@@ -224,6 +267,18 @@ export class Tree {
           const need = declaration.needs.find(item => item.provider === id && digest(item.trait) === digest(contract));
           if (!need) throw new Error('未声明 Trait ' + contract.id);
           return Boolean(this.provider(component, need));
+        },
+        keys: contract => {
+          check();
+          const need = declaration.needs.find(item => item.optional && !item.provider && digest(item.trait) === digest(contract));
+          if (!need) throw new Error('未声明的按键选配 ' + contract.id);
+          const keys = new Set<string>();
+          for (const slot of this.positions.values()) for (const expression of slot.declaration.provides) {
+            if (expression.id === contract.id && expression.key && this.provider(component, need, undefined, expression.key)) {
+              keys.add(expression.key);
+            }
+          }
+          return [...keys].sort();
         },
         select: <V extends object>(contract: Trait<V>, key: string) => {
           const need = declaration.needs.find(item => item.optional && !item.provider && digest(item.trait) === digest(contract));

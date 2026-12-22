@@ -61,7 +61,7 @@ export class Host {
   ) {}
 
   static async open(directory: string, options?: ServeOptions): Promise<Host> {
-    const runtime = new RunningTree(directory, options?.browserHost);
+    const runtime = await RunningTree.open(directory, options?.browserHost);
     try {
       const listener = options && { host: options.host, port: options.port, cert: options.cert, key: options.key,
         desktopHostToken: options.browserHost && !options.activeDesktopHostToken ? options.desktopHostToken ?? randomUUID() : undefined };

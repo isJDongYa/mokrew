@@ -9,8 +9,12 @@ import { record, string, strings } from '@mokrew/contracts/schema';
 import type { Store } from '@mokrew/storage';
 import { digest } from '@mokrew/trait';
 
-type QueryName = 'status' | 'sessions';
-type Directory = Partial<Record<QueryName, (signal?: AbortSignal) => Promise<unknown>>>;
+type QueryName = 'status' | 'sessions' | `growth.${string}`;
+type Directory = Partial<Record<QueryName, (signal?: AbortSignal, input?: unknown) => Promise<unknown>>>;
+interface GrowthExports {
+  peerExports(): { capability: string; growth: string; operation: string }[];
+  readExport(capability: string, input: unknown, signal?: AbortSignal): Promise<unknown>;
+}
 type Args = Record<string, unknown>;
 const allowed = new Set<QueryName>(['status', 'sessions']);
 const peerTrait = 'mokrew.peer.read';
@@ -32,7 +36,7 @@ export class PeerError extends Error {
 }
 function selected(value: unknown): QueryName[] {
   const names = [...new Set(strings(value, 'Peer 能力'))].sort() as QueryName[];
-  if (!names.length || names.some(name => !allowed.has(name))) throw new Error('Peer 能力未声明');
+  if (!names.length || names.some(name => !allowed.has(name) && !/^growth\.[a-f0-9]{64}$/u.test(name))) throw new Error('Peer 能力未声明');
   return names;
 }
 function peerEndpoint(value: unknown): URL {
@@ -75,7 +79,7 @@ export class Peers {
 
   constructor(private readonly store: Store, private readonly tree: Pick<Tree, 'stagePeer'>,
     private readonly identityOf: () => { tree: string; boot: string }, private readonly service: Directory,
-    private readonly credentials: CredentialEnvironment, private readonly network: NetworkEnvironment) {}
+    private readonly credentials: CredentialEnvironment, private readonly network: NetworkEnvironment, private readonly exports: GrowthExports) {}
   get identity() { return this.identityOf().tree }
   private signing() {
     const stored = this.store.read().peerIdentity;
@@ -100,6 +104,7 @@ export class Peers {
     const issuedTo = string(args.tree, '对端 Tree');
     if (issuedTo === this.identity) throw new Error('Peer 必须是独立 Tree');
     const capabilities = selected(args.capabilities);
+    this.checkExports(capabilities);
     const hours = args.hours === undefined ? 24 : Number(args.hours);
     if (!Number.isFinite(hours) || hours <= 0 || hours > 720) throw new Error('邀请有效期必须在 0–720 小时内');
     const token = randomBytes(32).toString('base64url');
@@ -110,6 +115,12 @@ export class Peers {
     this.store.write(next => { (next.invitations ??= []).push(invitation) });
     const { secret: _secret, ...publicValue } = invitation;
     return { ...publicValue, token, key: this.signing().key };
+  }
+  private checkExports(capabilities: QueryName[]) {
+    const current = this.exports.peerExports();
+    for (const name of capabilities) if (!allowed.has(name) && !current.some(item => item.capability === name)) {
+      throw new PeerError(403, 'Growth 未开放此能力');
+    }
   }
   private async request(url: string, token: string, params: Args, signal?: AbortSignal) {
     const combined = AbortSignal.any([this.stopped.signal, AbortSignal.timeout(8000), ...(signal ? [signal] : [])]);
@@ -178,8 +189,8 @@ export class Peers {
     signal.throwIfAborted();
     const cached = this.outbound.get(config.id);
     const transcript = digest(terms);
-    const calls = Object.fromEntries(config.capabilities.map(name => [name, (requestSignal?: AbortSignal) => {
-      const query = this.signed({ id, transcript, operation: name, request: randomUUID() });
+    const calls = Object.fromEntries(config.capabilities.map(name => [name, (requestSignal?: AbortSignal, input?: unknown) => {
+      const query = this.signed({ id, transcript, operation: name, request: randomUUID(), input });
       return this.request(config.url, token, { action: 'query', query }, requestSignal);
     }])) as Directory;
     const local = cached && digest(cached.terms) === transcript ? cached : this.stage(terms, calls, issuer.tree, true);
@@ -224,7 +235,7 @@ export class Peers {
         return local.receipt;
       }
       case 'query': {
-        const request = decode<{ id: string; transcript: string; operation: QueryName; request: string }>(data.query);
+        const request = decode<{ id: string; transcript: string; operation: QueryName; request: string; input?: unknown }>(data.query);
         const { id, transcript, operation } = request.body;
         const agreement = this.agreement(grant, id);
         if (!authentic(request, agreement.terms.consumer.key) || !grant.capabilities.includes(operation)
@@ -234,7 +245,8 @@ export class Peers {
         }
         const endpoint = this.inbound.get(id)?.endpoint;
         if (!agreement.remote || !endpoint) throw new PeerError(409, 'Peer Bond 尚未激活');
-        return endpoint[operation]!(signal);
+        this.checkExports([operation]);
+        return endpoint[operation]!(signal, request.body.input);
       }
       default: throw new PeerError(403, 'Peer 操作未声明');
     }
@@ -265,7 +277,12 @@ export class Peers {
     if (cached && digest(cached.terms) === digest(terms)) return cached.receipt;
     const challenge = this.challenges.get(terms.offer);
     if (!challenge || challenge.grant !== grant.id || challenge.expires < Date.now()) throw new PeerError(409, 'Peer 提案已过期');
-    const staged = this.stage(terms, this.service, consumer.tree, false);
+    this.checkExports(operations);
+    const exposed = { ...this.service };
+    for (const name of operations) if (!allowed.has(name)) {
+      exposed[name] = (signal, input) => this.exports.readExport(name, input, signal);
+    }
+    const staged = this.stage(terms, exposed, consumer.tree, false);
     try { this.saveAgreement({ terms, local: staged.receipt }) }
     catch (error) { staged.staged.close(); throw error }
     cached?.staged.close();
@@ -274,13 +291,13 @@ export class Peers {
     return staged.receipt;
   }
 
-  async invoke(id: string, action: string, signal?: AbortSignal) {
+  async invoke(id: string, action: string, signal?: AbortSignal, input?: unknown) {
     const config = this.store.read().peers?.find(item => item.id === id);
     if (!config || !config.capabilities.includes(action as QueryName) || config.expires <= Date.now()) throw new Error('未取得有效 Peer 授权');
     const run = async () => {
       const current = this.store.read().peers?.find(item => item.id === id);
       if (!current) throw new Error('Peer 授权已撤销');
-      return (await this.ensure(current, signal)).endpoint![action as QueryName]!(signal);
+      return (await this.ensure(current, signal)).endpoint![action as QueryName]!(signal, input);
     };
     try { return await run() }
     catch (error) {
@@ -336,6 +353,6 @@ export const peerOperations = {
   'peer.list': owner => owner.display(),
   'peer.invite': (owner, args) => owner.invite(args),
   'peer.connect': (owner, args, signal) => owner.connect(args, signal),
-  'peer.call': (owner, args, signal) => owner.invoke(string(args.id, 'Peer'), string(args.action, 'Peer 动作'), signal),
+  'peer.call': (owner, args, signal) => owner.invoke(string(args.id, 'Peer'), string(args.action, 'Peer 动作'), signal, args.input),
   'peer.revoke': (owner, args) => owner.revoke(string(args.id, 'Peer')),
 } satisfies Operations<Peers>;

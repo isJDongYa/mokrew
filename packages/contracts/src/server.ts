@@ -60,6 +60,7 @@ export interface RuntimeConnections {
 
 export interface ServerPlatform {
   material(name: string): string | undefined;
+  presentation?(path: string, body: Buffer): Buffer;
   listen(handler: RequestListener, options: ListenOptions, tls?: { cert: Buffer; key: Buffer }): Promise<Server>;
   runtimeInfo?(): ManagedRuntimeInfo | undefined;
   desktopHostToken?(): string | undefined;

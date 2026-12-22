@@ -1,25 +1,29 @@
+import { scopedEnvironment } from './scoped-environment.js';
 import { join, relative } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
-import type { Declaration, Trait, Tree, Wiring } from '@mokrew/growth';
-import { componentDeclaration, packageEvidence } from '@mokrew/growth/manifest';
-import type { PackageIdentity } from '@mokrew/growth/manifest';
-import type { FileEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
+import type { Declaration, Trait, Wiring } from '@mokrew/growth';
+import { packageEvidence } from '@mokrew/growth/manifest';
+import { inspectPackage, localMaterial, publicPackage } from '@mokrew/growth/catalogue';
+import type { GrowthPackage } from '@mokrew/growth/catalogue';
+import { definition } from '@mokrew/growth/module';
+import type { ExtensionContext } from '@mokrew/growth/module';
+import type { FileEnvironment, NetworkEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
 import type { Environment } from '@mokrew/growth.environment/environment';
 import type { Operations } from '@mokrew/contracts/operations';
 import { createHash } from 'node:crypto';
 import { errorText, record, string, strings } from '@mokrew/contracts/schema';
-import { inside, tool } from '@mokrew/contracts/tool';
+import { tool } from '@mokrew/contracts/tool';
 import type { ToolKit } from '@mokrew/growth.tools/toolkit';
 
 type Command = (input: unknown, signal?: AbortSignal) => Promise<unknown>;
 type Interface = Record<string, Command>;
 type Facade = Record<string, (input: unknown) => unknown>;
 type ExternalTool = { name: string; operation: string; description: string; parameters: Record<string, unknown>; readOnly: boolean };
-type ExternalView = { id: string; operation: string; label: string };
-type External = { declaration: Declaration; directory: string; file: string; tools: ExternalTool[]; views: ExternalView[] };
+type ExternalView = { id: string; operation: string; label: string; module?: string; shortcut?: string; placement?: string; extensions?: string[] };
+type External = { exports: { operation: string; capability: string }[]; pack: GrowthPackage; declaration: Declaration; directory: string; file: string; tools: ExternalTool[]; views: ExternalView[] };
 
 function identifier(value: unknown, label: string): string {
   const name = string(value, label);
@@ -37,56 +41,45 @@ function evidence(files: FileEnvironment, directory: string): string {
   });
   return packageEvidence(hashFiles(directory));
 }
-function definitions(parent: string, files: FileEnvironment): External[] {
-  if (!files.existsSync(parent)) return [];
-  return files.readdirSync(parent, { withFileTypes: true }).flatMap(entry => {
-    if (!entry.isDirectory()) return [];
-    const file = join(parent, entry.name, 'growth.json');
-    if (!files.existsSync(file)) return [];
-    const directory = files.realpathSync(join(parent, entry.name));
-    const raw = record(JSON.parse(files.readFileSync(file, 'utf8')));
-    const id = identifier(raw.id, 'Growth ID');
-    if (!id.startsWith('ext.') || id !== entry.name) throw new Error('Growth ID 与启用目录不一致 ' + entry.name);
-    const identity = JSON.parse(files.readFileSync(join(directory, 'package.json'), 'utf8')) as PackageIdentity;
-    const declared = componentDeclaration(identity, raw as unknown as Declaration);
-    if (identity.name !== id || declared.isolation !== 'process' || declared.environment.length || declared.imports?.length
-      || [...declared.provides, ...declared.needs.map(need => need.trait)].some(contract => !contract.id.startsWith('ext.') || contract.interaction !== 'call')) {
-      throw new Error('扩展 Growth 必须声明扩展 Trait 和进程隔离 ' + id);
-    }
-    const code = files.realpathSync(join(directory, declared.entry));
-    if (!inside(directory, code) || !files.statSync(code).isFile()) throw new Error('Growth 入口无效 ' + id);
-    const names = new Set(declared.provides.flatMap(contract => contract.operations));
-    function operation(value: unknown) {
-      const name = identifier(value, '公开操作');
-      if (!names.has(name)) throw new Error(id + ' 引用了未声明的操作 ' + name);
-      return name;
-    }
-    const tools = (Array.isArray(raw.toolDefinitions) ? raw.toolDefinitions : []).map(item => {
-      const specification = record(item);
-      const name = id.replace(/[.-]/g, '_') + '_' + identifier(specification.name, '工具名').replace(/[.-]/g, '_');
-      if (name.length > 64) throw new Error('扩展工具名过长 ' + name);
-      const parameters = record(specification.parameters ?? { type: 'object', properties: {} });
-      return { name, operation: operation(specification.operation), description: string(specification.description, '工具说明'),
-        readOnly: specification.readOnly === true, parameters };
-    });
-    const views = (Array.isArray(raw.viewDefinitions) ? raw.viewDefinitions : []).map(item => {
-      const specification = record(item);
-      return { id: identifier(specification.id, '视图 ID'), operation: operation(specification.operation), label: string(specification.label, '视图名') };
-    });
-    if (JSON.stringify(declared.tools ?? []) !== JSON.stringify(tools.map(tool => tool.name))
-      || JSON.stringify(declared.views ?? []) !== JSON.stringify(views.map(view => view.id))) {
-      throw new Error('扩展 Growth 的工具或视图与声明不符 ' + id);
-    }
-    const actions = strings(raw.actions, 'Growth 动作').map(operation);
-    return [{
-      directory, file: code, tools, views,
-      declaration: {
-        id, entry: declared.entry, version: declared.version, provides: declared.provides, isolation: 'process', evidence: evidence(files, directory),
-        dependencies: declared.dependencies, optionalDependencies: declared.optionalDependencies,
-        needs: declared.needs, environment: [], tools: declared.tools, views: declared.views, actions,
-      },
-    }];
+function external(pack: GrowthPackage): External {
+  const { declaration: declared, id, directory = '' } = pack;
+  const raw = record(declared);
+  const names = new Set(declared.provides.flatMap(contract => contract.operations));
+  function operation(value: unknown) {
+    const name = identifier(value, '公开操作');
+    if (!names.has(name)) throw new Error(id + ' 引用了未声明的操作 ' + name);
+    return name;
+  }
+  const tools = (Array.isArray(raw.toolDefinitions) ? raw.toolDefinitions : []).map(item => {
+    const specification = record(item);
+    const name = id.replace(/[.-]/g, '_') + '_' + identifier(specification.name, '工具名').replace(/[.-]/g, '_');
+    if (name.length > 64) throw new Error('扩展工具名过长 ' + name);
+    const parameters = record(specification.parameters ?? { type: 'object', properties: {} });
+    return { name, operation: operation(specification.operation), description: string(specification.description, '工具说明'),
+      readOnly: specification.readOnly === true, parameters };
   });
+  const views = (Array.isArray(raw.viewDefinitions) ? raw.viewDefinitions : []).map(item => {
+    const specification = record(item);
+    const module = typeof specification.module === 'string' ? specification.module : undefined;
+    if (module && (pack.isolation !== 'local' || !declared.children?.some(child => child.declaration.browser?.clientOnly &&
+      child.expose?.some(trait => trait.id === 'mokrew.web.module' && trait.key === module)))) throw new Error('未开放此界面模块 ' + module);
+    const extensions = strings(specification.extensions, '文件扩展名');
+    if (extensions.some(ext => !/^\.[a-z0-9]+$/u.test(ext))) throw new Error('无效的文件扩展名');
+    return { id: identifier(specification.id, '视图 ID'), operation: operation(specification.operation), label: string(specification.label, '视图名'),
+      module, extensions, shortcut: typeof specification.shortcut === 'string' ? specification.shortcut : undefined,
+      placement: typeof specification.placement === 'string' ? specification.placement : undefined };
+  });
+  if ((declared.isolation === 'process' || raw.toolDefinitions) && JSON.stringify(declared.tools ?? []) !== JSON.stringify(tools.map(tool => tool.name))
+    || (declared.isolation === 'process' || raw.viewDefinitions) && JSON.stringify(declared.views ?? []) !== JSON.stringify(views.map(view => view.id))) {
+    throw new Error('扩展 Growth 的工具或视图与声明不符 ' + id);
+  }
+  const actions = strings(raw.actions, 'Growth 动作').map(operation);
+  const exports = strings(raw.peerExports, '对等开放操作').map(operation).map(name => {
+    if (!tools.some(tool => tool.operation === name && tool.readOnly)) throw new Error('仅可开放声明为只读的工具 ' + name);
+    const key = JSON.stringify([id, pack.evidence, name]);
+    return { operation: name, capability: 'growth.' + createHash('sha256').update(key).digest('hex') };
+  });
+  return { pack, directory, file: join(directory, declared.entry), tools, views, exports, declaration: { ...declared, actions } };
 }
 
 const worker = fileURLToPath(new URL('./extension-worker.js', import.meta.url));
@@ -98,8 +91,8 @@ class ExtensionProcess {
   private sequence = 0;
   private readonly lifetime = new AbortController();
   constructor(readonly entry: External, readonly dependencies: Map<string, Facade>, readonly files: FileEnvironment,
-    readonly processes: ProcessEnvironment, readonly environment: Pick<Environment, 'resolveProgram' | 'track'>) {}
-  private connection(): Promise<void> {
+    readonly processes: ProcessEnvironment, readonly environment: Pick<Environment, 'resolveProgram' | 'track'>, readonly version: string) {}
+  connection(): Promise<void> {
     if (this.lifetime.signal.aborted) return Promise.reject(this.lifetime.signal.reason);
     if (this.connected) return this.connected;
     const opening = this.start().catch(error => {
@@ -118,7 +111,7 @@ class ExtensionProcess {
     const env: Record<string, string | undefined> = { PATH: process.env.PATH ?? process.env.Path, SystemRoot: process.env.SystemRoot };
     const child = this.child = this.processes.spawn(program.path, ['--permission', '--allow-fs-read=' + worker, '--allow-fs-read=' + packageFile,
       '--allow-fs-read=' + entry.directory, worker, entry.file, join(entry.directory, 'growth.json'),
-      JSON.stringify([...this.dependencies.keys()])], { cwd: entry.directory, env, stdio: 'pipe' });
+      JSON.stringify([...this.dependencies.keys()]), this.version], { cwd: entry.directory, env, stdio: 'pipe' });
     const ready = Promise.withResolvers<void>();
     const expected = new Set(entry.declaration.provides.flatMap(contract => contract.operations));
     let untrack: (() => void) | undefined;
@@ -207,33 +200,80 @@ class ExtensionProcess {
 export class Extensions {
   private readonly services = new Map<string, External>();
   private readonly errors: string[] = [];
-  private withdraw?: () => void;
-  constructor(tree: Pick<Tree, 'register'>, tools: Pick<ToolKit, 'publish'>, directory: string,
+  private readonly withdraw = new Map<string, () => void>();
+  private readonly legacy = new Map<string, GrowthPackage>();
+  private busy = false;
+  private closed = false;
+
+  constructor(private readonly context: ExtensionContext, private readonly tools: Pick<ToolKit, 'publish'>,
     readonly files: FileEnvironment, readonly processes: ProcessEnvironment, readonly environment: Pick<Environment, 'resolveProgram' | 'track'>,
-    private readonly importTrait: Wiring['import']) {
-    let external: External[];
-    try { external = definitions(directory, files) }
-    catch (error) { this.errors.push(errorText(error)); return }
-    for (const entry of external) {
-      let worker: ExtensionProcess;
-      tree.register({
-        declaration: entry.declaration, start: (wiring: Wiring) => {
-          const dependencies = new Map<string, Facade>();
-          for (const need of entry.declaration.needs) {
-            const contract = need.trait as Trait<Interface>;
-            const endpoints = need.optional ? wiring.optional(contract, need.provider) : wiring.use(contract, need.provider);
-            if (endpoints) dependencies.set(contract.id + '|' + (need.provider ?? ''), endpoints);
-          }
-          worker = new ExtensionProcess(entry, dependencies, files, processes, environment);
-          return Object.fromEntries(entry.declaration.provides.flatMap(trait => trait.operations.map(name =>
-            [name, (value: unknown, signal?: AbortSignal) => worker.invoke(name, value, signal)])));
-        },
-        healthy: endpoint => Object.keys(endpoint).length > 0,
-        release: () => worker.close(),
-      });
-      this.services.set(entry.declaration.id, entry);
+    private readonly network: NetworkEnvironment, private readonly importTrait: Wiring['import']) {
+    const { catalogue } = context;
+    for (const pack of catalogue.live.values()) {
+      if (pack.isolation === 'process' || pack.source !== 'builtin' || 'toolDefinitions' in pack.declaration || 'viewDefinitions' in pack.declaration) {
+        const service = external(pack);
+        if (pack.isolation === 'process') {
+          const connect = this.registerProcess(service);
+          if (catalogue.testing(pack)) this.startup.push(async () => {
+            context.tree.startById(pack.id);
+            await connect();
+          });
+        }
+        this.publish(service);
+      }
     }
-    this.withdraw = tools.publish([...this.services.values()].flatMap(entry => entry.tools.map(value => ({
+    for (const pack of this.discoverLegacy()) {
+      try {
+        const entry = external(pack);
+        this.registerProcess(entry);
+        this.publish(entry);
+        this.legacy.set(pack.id, pack);
+      } catch (error) { this.errors.push(errorText(error)) }
+    }
+  }
+
+  private readonly startup: (() => Promise<void>)[] = [];
+  async prepare() { for (const start of this.startup.splice(0)) await start() }
+  private discoverLegacy() {
+    const parent = this.context.store.paths.extensions;
+    const found: GrowthPackage[] = [];
+    if (this.files.existsSync(parent)) for (const item of this.files.readdirSync(parent, { withFileTypes: true })) {
+      if (!item.isDirectory() || !this.files.existsSync(join(parent, item.name, 'growth.json'))) continue;
+      try {
+        const pack = inspectPackage(join(parent, item.name), 'legacy', item.name);
+        if (this.context.catalogue.live.has(pack.id)) throw new Error('Growth ID 已使用 ' + pack.id);
+        found.push(pack);
+      } catch (error) { this.errors.push(item.name + ' · ' + errorText(error)) }
+    }
+    return found;
+  }
+  private registerProcess(entry: External) {
+    let worker: ExtensionProcess | undefined;
+    this.context.tree.register({
+      declaration: entry.declaration, start: (wiring: Wiring) => {
+        const dependencies = new Map<string, Facade>();
+        for (const need of entry.declaration.needs) {
+          const contract = need.trait as Trait<Interface>;
+          const endpoints = need.optional ? wiring.optional(contract, need.provider) : wiring.use(contract, need.provider);
+          if (endpoints) dependencies.set(contract.id + '|' + (need.provider ?? ''), endpoints);
+        }
+        const state = join(this.context.catalogue.directory, 'state', entry.pack.id, entry.pack.evidence);
+        for (const need of entry.declaration.environment) {
+          const endpoint = wiring.use(need.trait);
+          dependencies.set(need.trait.id + '|', scopedEnvironment(need.trait, endpoint, entry.pack.permissions!, state, this.files));
+        }
+        const process = worker = new ExtensionProcess(entry, dependencies, this.files, this.processes, this.environment, this.context.version);
+        return Object.fromEntries(entry.declaration.provides.flatMap(trait => trait.operations.map(name =>
+          [name, (value: unknown, signal?: AbortSignal) => process.invoke(name, value, signal)])));
+      },
+      healthy: endpoint => Object.keys(endpoint).length > 0,
+      release: () => worker?.close(),
+    });
+    return () => worker!.connection();
+  }
+  private publish(entry: External) {
+    const id = entry.pack.id;
+    const withdraw = this.tools.publish(entry.tools.map(value => ({
       ...tool(value.name, value.description, {}, [], (params, context) => ({
         canRetry: value.readOnly,
         execute: async () => {
@@ -242,25 +282,173 @@ export class Extensions {
         },
       }), value.readOnly),
       parameters: value.parameters,
-    }))));
+    })));
+    this.withdraw.set(id, withdraw);
+    this.services.set(id, entry);
+  }
+  private async mount(pack: GrowthPackage) {
+    const { tree, version } = this.context;
+    const entry = external(pack);
+    const connect = pack.isolation === 'process' ? this.registerProcess(entry) : undefined;
+    if (!connect) tree.register(definition(localMaterial(pack), Object.freeze({ version })));
+    try {
+      tree.startById(pack.id);
+      await connect?.();
+      if (this.closed) throw new Error('运行端正在关闭');
+      this.publish(entry);
+    } catch (error) {
+      if (!this.closed) await tree.unmount(pack.id, 'mokrew.extensions');
+      throw error;
+    }
+  }
+  private async unmount(id: string) {
+    await this.context.tree.unmount(id, 'mokrew.extensions');
+    this.withdraw.get(id)?.();
+    this.withdraw.delete(id);
+    this.services.delete(id);
   }
   close() {
+    this.closed = true;
     this.services.clear();
-    this.withdraw?.();
-    this.withdraw = undefined;
+    for (const withdraw of this.withdraw.values()) withdraw();
+    this.withdraw.clear();
   }
   display() {
     return {
-      errors: [...this.errors],
-      entries: [...this.services.values()].map(({ declaration: { id, version, actions }, views }) => ({
-        id, version, actions, views: views.map(({ id, label }) => ({ id, label })),
+      errors: [...this.context.catalogue.errors, ...this.errors],
+      entries: [...this.services.values()].map(({ pack, declaration: { id, version, actions }, views }) => ({
+        id, version, actions, evidence: pack.evidence, views,
       })),
     };
+  }
+  peerExports() {
+    return [...this.services.values()].flatMap(entry => entry.exports.map(item => ({ ...item, growth: entry.pack.id })));
+  }
+  async readExport(capability: string, input: unknown, signal?: AbortSignal) {
+    const found = this.peerExports().find(item => item.capability === capability);
+    if (!found) throw new Error('Growth 未开放此操作或制品已经变化');
+    return this.call(this.services.get(found.growth)!, found.operation, input ?? {}, signal ?? new AbortController().signal);
+  }
+  list() {
+    const { catalogue, tree } = this.context;
+    const active = new Map(tree.instances().map(item => [item.id, item.instance]));
+    const bonds = tree.facts().filter(item => !item.revoked);
+    return {
+      revision: catalogue.revision, restart: catalogue.pending, errors: this.display().errors,
+      inbox: catalogue.inbox, peerExports: this.peerExports(),
+      packages: [...catalogue.packages.values(), ...this.legacy.values()].map(pack => {
+        const { id, declaration } = pack;
+        const owns = (key: string) => key === id || key.startsWith(id + '/');
+        const live = catalogue.live.get(id) === pack || pack.source === 'legacy';
+        return {
+          ...publicPackage(pack), live, running: live && active.has(id), instanceId: live ? active.get(id) : undefined,
+          selected: catalogue.selected(id) === pack || pack.source === 'legacy',
+          locked: catalogue.protected(id) || pack.source === 'legacy',
+          needs: declaration.needs, provides: declaration.provides, environment: declaration.environment,
+          children: declaration.children?.map(item => item.name) ?? [],
+          bonds: live ? bonds.filter(bond => owns(bond.consumer) || owns(bond.provider)).map(bond => ({
+            consumer: bond.consumer, provider: bond.provider, trait: bond.trait, operations: bond.authority.operations,
+          })) : [],
+        };
+      }),
+    };
+  }
+  async inspect(args: Record<string, unknown>, signal: AbortSignal) {
+    const pack = await this.context.catalogue.inspect(string(args.path, 'Growth 来源'), args.development === true, signal, this.network.request);
+    external(pack);
+    const { needs, provides, environment } = pack.declaration;
+    return { ...publicPackage(pack), needs, provides, environment, conflict: this.context.catalogue.selected(pack.id)?.evidence };
+  }
+  private async scan(args: Record<string, unknown>, signal: AbortSignal) {
+    this.errors.length = 0;
+    const { catalogue } = this.context;
+    this.errors.length = 0;
+    const found = this.discoverLegacy();
+    for (const [id, pack] of this.legacy) {
+      if (found.some(item => item.evidence === pack.evidence)) continue;
+      try { await this.unmount(id); this.legacy.delete(id) }
+      catch (error) { this.errors.push(errorText(error)) }
+    }
+    for (const pack of found) {
+      if (this.legacy.has(pack.id)) continue;
+      try {
+        const entry = external(pack);
+        this.registerProcess(entry);
+        this.publish(entry);
+        this.legacy.set(pack.id, pack);
+      } catch (error) { this.errors.push(errorText(error)) }
+    }
+    const dir = args.path === undefined ? catalogue.inbox : string(args.path, '扫描目录');
+    const candidates = [];
+    const sources = new Set<string>();
+    if (this.files.existsSync(dir)) for (const item of this.files.readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, item.name);
+      if (item.isDirectory() && this.files.existsSync(join(path, 'growth.json')) || item.isFile() && item.name.endsWith('.growth')) sources.add(path);
+    }
+    const developmentPaths = catalogue.developmentSources();
+    for (const path of developmentPaths) sources.add(path);
+    for (const path of sources) {
+      signal.throwIfAborted();
+      try {
+        const development = developmentPaths.has(path);
+        const inspected = await this.inspect({ path, development }, signal);
+        if (!catalogue.packages.has(inspected.evidence)) candidates.push(inspected);
+      } catch (error) { this.errors.push(path + ' · ' + errorText(error)) }
+    }
+    return { ...this.list(), candidates };
+  }
+  private async select(id: string, pack: GrowthPackage | undefined, args: Record<string, unknown>, signal: AbortSignal) {
+    const { catalogue } = this.context;
+    const selected = catalogue.selected(id);
+    if (selected && pack && selected !== pack && args.replace !== selected.evidence) throw new Error('请明确确认替换当前版本 ' + id);
+    if (this.legacy.has(id)) throw new Error('启用目录中存在同名 Growth ' + id);
+    const plan = catalogue.plan(id, pack);
+    const current = catalogue.live.get(id);
+    if (plan.restart || current === pack) return catalogue.commit(id, pack, plan);
+    if (current) await this.unmount(id);
+    let mounted = false;
+    try {
+      if (pack) { await this.mount(pack); mounted = true }
+      signal.throwIfAborted();
+      catalogue.commit(id, pack, plan);
+    } catch (error) {
+      if (!this.closed) {
+        if (mounted) await this.unmount(id);
+        if (current) await this.mount(current);
+      }
+      throw error;
+    }
+  }
+  async manage(action: string, args: Record<string, unknown>, signal: AbortSignal) {
+    if (this.busy || this.closed) throw new Error('Growth 正在装配或退出');
+    this.busy = true;
+    const { catalogue, store } = this.context;
+    try {
+      if (args.revision !== undefined && args.revision !== catalogue.revision) throw new Error('组成已经变化，请刷新后再试');
+      if (action === 'scan') return await this.scan(args, signal);
+      const evidence = string(args.evidence, 'Growth 摘要');
+      const pack = action === 'install' ? await catalogue.inspect(string(args.path, 'Growth 来源'), args.development === true,
+        signal, this.network.request, { digest: evidence, trust: args.trust === true, grant: args.grant === true }) : catalogue.packages.get(evidence);
+      if (!pack) throw new Error('找不到已核验的 Growth');
+      if (action === 'uninstall') catalogue.remove(pack);
+      else if (action === 'disable') {
+        if (catalogue.selected(pack.id) !== pack) throw new Error('该版本未启用');
+        await this.select(pack.id, undefined, args, signal);
+      } else if (action !== 'install' || args.enable !== false) {
+        external(pack);
+        await this.select(pack.id, pack, args, signal);
+      }
+      return this.list();
+    } finally {
+      this.busy = false;
+      if (!this.closed) for (const notify of store.listeners) notify();
+    }
   }
   async invoke(args: Record<string, unknown>, signal: AbortSignal) {
     const id = string(args.growth, 'Growth ID');
     const name = string(args.action, 'Growth 动作');
     const service = this.services.get(id);
+    if (args.evidence && args.evidence !== service?.pack.evidence) throw new Error('Growth 已切换版本');
     const view = service?.views.find(item => item.id === name);
     const operation = view?.operation ?? service?.declaration.actions?.find(item => item === name);
     if (!service || !operation) throw new Error('Growth 动作不可用 ' + id + '/' + name);
@@ -276,4 +464,11 @@ export class Extensions {
 
 export const extensionOperations = {
   'growth.invoke': (owner, args, signal) => owner.invoke(args, signal),
+  'growth.list': owner => owner.list(),
+  'growth.inspect': (owner, args, signal) => owner.inspect(args, signal),
+  'growth.scan': (owner, args, signal) => owner.manage('scan', args, signal),
+  'growth.install': (owner, args, signal) => owner.manage('install', args, signal),
+  'growth.enable': (owner, args, signal) => owner.manage('enable', args, signal),
+  'growth.disable': (owner, args, signal) => owner.manage('disable', args, signal),
+  'growth.uninstall': (owner, args, signal) => owner.manage('uninstall', args, signal),
 } satisfies Operations<Extensions>;

@@ -1,28 +1,18 @@
 import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
-import type { Declaration, Trait } from '@mokrew/growth';
+import type { Declaration, Trait, ProcessModule, Operations } from '@mokrew/growth/sdk';
 
-type Operations = Record<string, (input: unknown) => unknown>;
-type Extension = {
-  start(wiring: {
-    declaration: Declaration;
-    use(contract: Trait, provider?: string): Operations;
-    optional(contract: Trait, provider?: string): Operations | undefined;
-  }, context: { version: string }): Operations | Promise<Operations>;
-  healthy?(owner: Operations): boolean | Promise<boolean>;
-  release?(owner: Operations): unknown;
-};
 type Message = { id: number; operation?: string; error?: string; value?: unknown };
 const permissions = (process as typeof process & { permission?: { has(scope: string): boolean } }).permission;
 if (Number(process.versions.node.split('.')[0]) < 26 || !permissions
   || permissions.has('net') || permissions.has('fs.write') || permissions.has('child')) {
   throw new Error('Growth permission isolation unavailable');
 }
-const [file, manifest, dependencies] = process.argv.slice(2);
+const [file, manifest, dependencies, version] = process.argv.slice(2);
 const declaration = JSON.parse(readFileSync(manifest!, 'utf8')) as Declaration;
 const available = new Set(JSON.parse(dependencies!) as string[]);
-const entry = await import(pathToFileURL(file!).href) as Extension;
+const entry = await import(pathToFileURL(file!).href) as ProcessModule;
 if (typeof entry.start !== 'function') throw new Error('Growth start entry missing');
 const send = (message: object) => process.stdout.write(JSON.stringify(message) + '\n');
 const pending = new Map<number, { resolve(value: unknown): void; reject(error: unknown): void }>();
@@ -58,7 +48,7 @@ stream.on('line', line => {
 
 function optional(contract: Trait, provider?: string): Operations | undefined {
   const key = contract.id + '|' + (provider ?? '');
-  const need = declaration.needs.find(item => item.trait.id === contract.id && item.trait.version === contract.version
+  const need = [...declaration.needs, ...declaration.environment].find(item => item.trait.id === contract.id && item.trait.version === contract.version
     && item.trait.interaction === contract.interaction && item.provider === provider
     && contract.operations.every(name => item.trait.operations.includes(name)));
   if (!need || !available.has(key)) return undefined;
@@ -79,7 +69,7 @@ try {
       if (!endpoint) throw new Error('Growth did not obtain ' + contract.id);
       return endpoint;
     },
-  }, { version: declaration.version });
+  }, { version: version! });
   if (!owner || typeof owner !== 'object' || entry.healthy && !await entry.healthy(owner)) throw new Error('Growth readiness check failed');
   const implementation = owner;
   readable = new Set(declaration.provides.flatMap(contract => contract.operations).filter(key => typeof implementation[key] === 'function'));

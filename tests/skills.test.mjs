@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync
 import { tmpdir } from 'node:os';
 import { join, posix as path } from 'node:path';
 import { test } from 'node:test';
+import { Host } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
 import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
 
 test('global skill bundles open through the normal editor and constrain reads to package files', { timeout: 25_000 }, async t => {
@@ -68,16 +69,10 @@ test('global skill bundles open through the normal editor and constrain reads to
   }
 });
 
-test('the installed document skill links every format, selector and command reference through skill_read', async t => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'mokrew-document-skill-')));
-  const runtime = new RunningTree(join(root, 'state'));
-  t.after(async () => {
-    await runtime.close();
-    rmSync(root, { recursive: true, force: true });
-  });
-  const { documentContracts } = await import('../dist/tree/node_modules/@mokrew/growth.documents/dist/tools/contracts.js');
-  const skill = (await runtime.dispatch('skill.list')).find(item => item.id === 'document');
-  assert.equal(skill.scope, 'bundled');
+async function readBundledSkill(runtime, id) {
+  const skill = (await runtime.dispatch('skill.list')).find(item => item.id === id);
+  assert.equal(skill?.scope, 'bundled', id);
+  assert.ok(skill.description, id);
   const read = file => runtime.dispatch('tool.invoke', {
     name: 'skill_read', input: { id: skill.id, ...(file === 'SKILL.md' ? {} : { path: file }) },
   });
@@ -96,6 +91,19 @@ test('the installed document skill links every format, selector and command refe
   const files = readdirSync(join(skill.path, '..'), { recursive: true }).filter(file => file.endsWith('.md'));
   assert.deepEqual([...visited.keys()].sort(), files.map(file => file.replaceAll('\\', '/')).sort());
   assert.ok(Buffer.byteLength(visited.get('SKILL.md')) < 1800);
+  await assert.rejects(read('../SKILL.md'));
+  return visited;
+}
+
+test('the installed document skill links every format, selector and command reference through skill_read', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'mokrew-document-skill-')));
+  const runtime = new RunningTree(join(root, 'state'));
+  t.after(async () => {
+    await runtime.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const { documentContracts } = await import('../dist/tree/node_modules/@mokrew/growth.documents/dist/tools/contracts.js');
+  const visited = await readBundledSkill(runtime, 'document');
   for (const format of ['docx','xlsx','pptx','pdf']) {
     const guide = visited.get(format + '/guide.md');
     const examples = [...guide.matchAll(/```json\n(.*?)\n```/gsu)].map(match => JSON.parse(match[1]));
@@ -112,5 +120,52 @@ test('the installed document skill links every format, selector and command refe
     for (const scope of properties.scope.enum) assert.ok(recipes.includes(scope), format + '.' + scope);
   }
   assert.ok(![...visited.values()].some(text => text.includes('workbook.importWorksheet')));
-  await assert.rejects(read('../SKILL.md'));
+});
+
+test('the bundled growth skill supplies installable process and browser examples through skill_read', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'mokrew-growth-skill-')));
+  const original = process.env.MOKREW_DEFAULT_WORKSPACE_DIR;
+  process.env.MOKREW_DEFAULT_WORKSPACE_DIR = join(root, 'workspace');
+  t.after(() => {
+    if (original === undefined) delete process.env.MOKREW_DEFAULT_WORKSPACE_DIR;
+    else process.env.MOKREW_DEFAULT_WORKSPACE_DIR = original;
+    rmSync(root, { recursive: true, force: true });
+  });
+  const host = await Host.open(join(root, 'state'), { port: 0 });
+  const { runtime } = host;
+  try {
+    const guides = await readBundledSkill(runtime, 'growth');
+    const tool = (name, input) => runtime.dispatch('tool.invoke', { name, input });
+    await assert.rejects(tool('skill_edit', { id: 'growth', body: 'overwrite' }), /只读/u);
+    async function installExample(page, trust = false) {
+      const folder = join(root, path.basename(page, '.md'));
+      for (const [, file, source] of guides.get(page).matchAll(/^### `([\w./-]+)`\n\n```(?:js|json)\n(.*?)\n```/gmsu)) {
+        assert.ok(!file.split('/').includes('..'));
+        mkdirSync(join(folder, path.dirname(file)), { recursive: true });
+        writeFileSync(join(folder, file), source);
+      }
+      const { evidence, id } = await runtime.dispatch('growth.inspect', { path: folder });
+      const report = await runtime.dispatch('growth.install', { path: folder, evidence, trust });
+      assert.equal(report.restart, false);
+      return { id, evidence };
+    }
+    const stats = await installExample('process.md');
+    const result = await tool('text_stats_measure', { text: '墨伴\nA' });
+    assert.deepEqual(result.value, { codePoints: 4, lines: 2 });
+    const measure = text => runtime.dispatch('growth.invoke', { growth: stats.id, action: 'measure', input: { text } });
+    assert.deepEqual(await measure(''), { codePoints: 0, lines: 0 });
+    await assert.rejects(measure(123), /text/u);
+    await runtime.dispatch('growth.disable', stats);
+    assert.ok(!runtime.tools.available().some(item => item.name === 'text_stats_measure'));
+
+    const panel = await installExample('ui.md', true);
+    const increment = () => runtime.dispatch('growth.invoke', { growth: panel.id, action: 'counter' });
+    assert.equal(await increment(), 1);
+    assert.equal(await increment(), 2);
+    const script = () => fetch(new URL('/_ui/demo-counter/index.js', host.address.url),
+      { headers: { authorization: 'Bearer ' + host.token } });
+    assert.equal(await (await script()).text(), readFileSync(join(root, 'ui/dist/ui/index.js'), 'utf8'));
+    await runtime.dispatch('growth.disable', panel);
+    assert.equal((await script()).status, 404);
+  } finally { await host.close() }
 });

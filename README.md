@@ -64,6 +64,12 @@ node scripts/check-document-installation.mjs dist/tree-headless-docx-pptx-xlsx
 
 安装检查在临时工作区内核对可用工具、技能、组件与界面材料，并新建文档检查编辑、保存和重开。桌面回归使用 `MOKREW_TEST1_DIR` 指定本机样本根目录。运行 `npm test` 可构建默认组合并执行项目测试。
 
+### 安装与开发 Growth
+
+从头像进入「管理中心 → Growth 管理」，可以核对并安装 `.growth` 包、目录或 HTTPS 地址，也能直接挂载开发目录。自定义 Growth 和 Trait 可以直接使用 `calendar`、`acme.translation` 等 ID。页面会显示当前版本、来源、权限、依赖和是否需要重启。
+
+[Growth 安装与开发指南](GROWTH.md) 包含可运行的示例、工具和界面契约、模型协议、版本切换，以及从管理页独立安装 XLSX 的验收步骤。
+
 ### 本地体验包
 
 运行 `npm run package`。macOS 产物是 `release/mokrew.app`，Windows 和 Linux 产物是 `release/` 下对应平台的可运行目录。本地与正式发布共用应用包的组装逻辑，包内命令是 `mokrew` 和 `mk`。

@@ -678,7 +678,22 @@ export class Workbench {
     });
   }
 
+  private growthViews(placement?: string) {
+    return (this.state?.extensions.entries ?? []).flatMap(entry => entry.views
+      .filter(view => !placement || view.placement === placement)
+      .map(view => ({ ...view, resource: entry.id + '/' + view.id,
+        open: (file?: Tab) => this.open({ type: 'growth', resource: entry.id + '/' + view.id, name: view.label,
+          path: file?.path, workspaceId: file?.workspaceId, readOnly: file?.readOnly }) })));
+  }
+
   connect(): void {
+    window.addEventListener('keydown', event => {
+      if (event.defaultPrevented || event.isComposing || event.repeat || !(event.ctrlKey || event.metaKey)
+          || document.querySelector('dialog[open],.management') || !(event.shiftKey || event.altKey)) return;
+      const keys = ['mod', event.altKey && 'alt', event.shiftKey && 'shift', event.key.toLowerCase()].filter(Boolean).join('+');
+      const matches = this.growthViews().filter(view => view.shortcut?.toLowerCase() === keys);
+      if (matches.length === 1) { event.preventDefault(); matches[0]!.open() }
+    });
     document.documentElement.dataset.theme = this.theme;
     document.documentElement.lang = this.language;
     installTypography(this.fonts);
@@ -1236,6 +1251,11 @@ export class Workbench {
     workspaceId ??= this.ownerWorkspace(owner);
     const file = await this.inspectPath(path, workspaceId);
     if (tree !== this.state?.tree) return;
+    const viewers = this.growthViews().filter(view => view.module && view.extensions?.some(ext => file.name.toLowerCase().endsWith(ext)));
+    if (viewers.length === 1) {
+      viewers[0]!.open({ type: 'file', name: file.name, path: file.path, workspaceId, readOnly: readOnly || file.readOnly });
+      return;
+    }
     if (file.kind === 'document' && !hasDocumentEditor(file.format)) throw new Error('未安装文档编辑器 ' + file.format);
     const presentation = file.kind === 'document' && file.format === 'pptx';
     const current = () => !presentation || request === this.pptxNavigation && tree === this.state?.tree;
@@ -1845,7 +1865,8 @@ export class Workbench {
   }
   private renderActivity(): void {
     const entries = this.availableWindows();
-    const key = [this.language, ...entries.map(entry => entry.id)].join('/');
+    const key = [this.language, ...entries.map(entry => entry.id),
+      ...this.growthViews('navigation').map(view => view.resource + view.label)].join('/');
     // Keep the rail, its scroll position and the open strip intact across live session updates.
     if (this.railKey !== key) {
       this.mountActivity(entries);
@@ -1882,6 +1903,7 @@ export class Workbench {
       if (!extra && (entry.id === 'files' || entry.id === 'editor')) navigation.append(element('div', 'rail-separator'));
       (extra ? more.strip : navigation).append(control);
     }
+    for (const view of this.growthViews('navigation')) navigation.append(button(view.label, () => view.open(), 'puzzle'));
     utility.append(this.account.railButton());
     this.railMore = more.strip.childElementCount ? more : undefined;
     if (this.railMore) utility.append(more.root);
@@ -1897,7 +1919,8 @@ export class Workbench {
     const target = this.state || this.target
       ? button(label, () => this.openManagement('runtime'), undefined, 'runtime-status-button')
       : element('span', '', label);
-    status.replaceChildren(element('span', 'dot' + (offline ? ' offline' : !this.state ? ' idle' : '')), target);
+    status.replaceChildren(element('span', 'dot' + (offline ? ' offline' : !this.state ? ' idle' : '')), target,
+      ...this.growthViews('status').map(view => button(view.label, () => view.open(), 'puzzle', 'runtime-status-button')));
   }
   private splitPicker(dock: OccupiedDock, direction: Direction, anchor: Anchor): void {
     const shown = new Set(occupiedDocks(this.layout).map(item => item.window));
@@ -2398,7 +2421,7 @@ export class Workbench {
     }
     const key=tabKey(tab);
     const presentation=presentationTab(tab);
-    const extra:MenuAction[]=[];
+    const extra:MenuAction[]=this.growthViews('context').map(view => ({ label: view.label, icon: 'puzzle', run: () => view.open(tab) }));
     if (presentation) {
       const t=(zh:string,en:string)=>this.language.startsWith('zh')?zh:en;
       const pinned=this.pinnedPresentations.has(key);
@@ -2715,12 +2738,17 @@ export class Workbench {
       const owner = this.toolOwner;
       return { type: window, name: this.windowLabel(window), workspaceId: session?.workspaceId ?? owner.homeWorkspaceId, ...owner };
     }
-    if (window === 'growth' && this.content.extension) return this.content.extension;
+    if (window === 'growth' && this.content.extension) {
+      if (this.growthViews().some(view => view.resource === this.content.extension?.resource)) return this.content.extension;
+      this.content.extension = undefined;
+    }
     return { type: window, name: this.windowLabel(window) };
   }
   private mount(window: WindowKind, tab: Tab): MountedWindow {
     const home = this.sessionHome();
-    const key = window === 'session' && !tab.resource ? this.homeDraftKey(home) : tabKey(tab);
+    const key = window === 'session' && !tab.resource ? this.homeDraftKey(home)
+      : window === 'growth' ? JSON.stringify([tabKey(tab), tab.path, tab.readOnly,
+        this.state?.extensions.entries.find(entry => entry.id === tab.resource?.split('/')[0])?.evidence]) : tabKey(tab);
     const language = window === 'editor' && wordTab(tab)
       ? this.language : undefined;
     const previous = this.windows.get(window);

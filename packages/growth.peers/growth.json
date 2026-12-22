@@ -26,6 +26,7 @@
     }
   ],
   "needs": [
+    { "trait": { "id": "mokrew.growth.exports", "version": 1, "interaction": "call", "operations": ["peerExports", "readExport"] } },
     {
       "trait": {
         "id": "mokrew.sessions",

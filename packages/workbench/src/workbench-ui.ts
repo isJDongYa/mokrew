@@ -417,6 +417,8 @@ export const words = {
   resourceUnavailable: ['资源无法打开', 'Could not open resource'], eventConnectionFailed: ['事件订阅失败', 'Could not subscribe to updates'],
   terminalRequired: ['请在交互式终端运行 TUI', 'Run the TUI in an interactive terminal'],
   extensions: ['扩展', 'Extensions'],
+  growthManager: ['Growth 管理', 'Growth manager'],
+  managementGrowths: ['安装、启用和切换组件，查看依赖和权限', 'Install and switch components, inspect dependencies and access'],
   manualThinking: ['手填思考设置', 'Enter thinking settings'],
   pending: ['待执行', 'Pending'], completed: ['已完成', 'Complete'], failed: ['未完成', 'Failed'],
   uncertain: ['结果不确定', 'Uncertain result'], selectAll: ['全选', 'Select all'], paste: ['粘贴', 'Paste'], cut: ['剪切', 'Cut'],

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { Tree } from '@mokrew/growth';
 import type { Growth } from '@mokrew/growth';
@@ -16,17 +17,42 @@ import type { Sessions } from '@mokrew/growth.sessions/sessions';
 import type { ToolKit } from '@mokrew/growth.tools/toolkit';
 import type { Seed, SeedJournal } from '@mokrew/seed';
 import type { Sand, Soil } from '@mokrew/soil';
-import { Store } from '@mokrew/storage';
+import { GrowthCatalogue, localMaterial } from '@mokrew/growth/catalogue';
+import { documentExtensions } from '@mokrew/contracts/file-format';
+import { Store, atomicWrite } from '@mokrew/storage';
 import { installation, installedVersion } from './installation.js';
 
 export const appVersion = installedVersion();
 const load = createRequire(import.meta.url);
 
+class RejectedComposition extends Error {
+  constructor(cause: unknown, readonly released: Promise<void>) {
+    super(String(cause), { cause });
+  }
+}
+
 export class RunningTree {
+  /** Retry once with the last confirmed selection, after releasing the failed
+   * Tree's workers, leases and database writer. Never retry listener errors. */
+  static async open(directory: string, browserHost?: BrowserHost) {
+    let runtime: RunningTree | undefined;
+    try {
+      runtime = new RunningTree(directory, browserHost);
+      await runtime.prepare();
+      return runtime;
+    } catch (error) {
+      await runtime?.close().catch(() => undefined);
+      if (!(error instanceof RejectedComposition)) throw error;
+      await error.released;
+      return new RunningTree(directory, browserHost);
+    }
+  }
+
   readonly store: Store;
   readonly tree: Tree;
   readonly browserMaterial: (path: string) => string | undefined;
   private readonly entry: Entry & ServerEntry;
+  private readonly catalogue: GrowthCatalogue;
   private readiness?: Promise<void>;
   private completeUpgrade?: () => void;
   private closing?: Promise<void>;
@@ -36,7 +62,16 @@ export class RunningTree {
     this.browserMaterial = release.browserMaterial;
     this.store = new Store(directory, complete => { this.completeUpgrade = complete });
     let tree: Tree | undefined;
+    let trial: GrowthCatalogue | undefined;
     try {
+      const material = (part: typeof release.root): GrowthMaterial => ({
+        declaration: part.declaration, load: entry => load(part.entry(entry)), readResource: part.readResource, readScript: part.readScript,
+      });
+      const bundled = release.components.filter(part => part.kind === 'growth').map(part => ({
+        ...part, directory: join(release.directory, 'node_modules', part.package), material: material(part),
+      }));
+      const catalogue = trial = this.catalogue = new GrowthCatalogue(this.store.paths.growths, bundled, release.bootstrap, atomicWrite);
+      catalogue.projectDocuments(join(release.directory, 'node_modules/@mokrew/growth.skills/skills'));
       const { Soil: Environment } = load(release.soil.entry()) as { Soil: typeof Soil };
       const sand = release.components.filter(part => part.kind === 'sand').map((part): Sand => {
         let artifact: { open(context: Parameters<Sand['open']>[0], vault: Store['vault'], host?: BrowserHost): object;
@@ -54,26 +89,30 @@ export class RunningTree {
       const soil = new Environment(sand, release.choices.sand);
       const { Seed: Authority, SeedJournal: Journal } = load(release.seed.entry()) as { Seed: typeof Seed; SeedJournal: typeof SeedJournal };
       const issuer = receiptIssuer();
-      const seed = new Authority(this.store.read().treeId, release.evidence, issuer, new Journal(this.store.paths.seed),
-        release.version + '/' + release.evidence, release.root.declaration.id);
-      const installed = new Set(release.components.filter(part => part.kind === 'growth')
-        .flatMap(part => part.plan.map(slot => slot.position)));
+      const evidence = catalogue.modified ? release.evidence + '/' + catalogue.fingerprint : release.evidence;
+      const seed = new Authority(this.store.read().treeId, evidence, issuer, new Journal(this.store.paths.seed),
+        release.version + '/' + evidence, release.root.declaration.id);
+      const installed = new Set([...catalogue.live.values()].map(pack => pack.id));
       this.tree = tree = new Tree({ seed, issuer, soil, root: release.root.declaration.id,
         choices: release.choices.growth, installed });
-      const material = (part: typeof release.root): GrowthMaterial => ({
-        declaration: part.declaration, load: entry => load(part.entry(entry)), readResource: part.readResource, readScript: part.readScript,
-      });
       const runtime = tree;
       const context: RootContext = { version: release.version, install: () => {
-        for (const part of release.components) {
-          if (part.kind === 'growth' && part !== release.root) runtime.register(definition(material(part),
-            contextFor(release.version, part.access, runtime, this.store)));
+        for (const pack of catalogue.live.values()) {
+          if (pack.id === release.root.declaration.id || pack.isolation === 'process') continue;
+          runtime.register(definition(localMaterial(pack), contextFor(release.version, pack.access, runtime, this.store, catalogue)));
         }
       } };
       this.entry = tree.start(tree.register(definition(material(release.root), Object.freeze(context)))) as Entry & ServerEntry;
+      for (const pack of catalogue.live.values()) {
+        if (pack.source !== 'builtin' && pack.isolation === 'local') tree.startById(pack.id);
+      }
     } catch (error) {
-      if (tree) void tree.close().catch(() => {}).finally(() => this.store.close());
-      else this.store.close();
+      const released = tree ? tree.close().catch(() => undefined).finally(() => this.store.close())
+        : Promise.resolve(this.store.close());
+      if (trial?.pending) {
+        trial.reject(String(error));
+        throw new RejectedComposition(error, released);
+      }
       throw error;
     }
   }
@@ -87,12 +126,20 @@ export class RunningTree {
       if (this.closing) throw new Error('运行端正在退出');
       this.completeUpgrade?.();
       this.completeUpgrade = undefined;
+      this.catalogue.confirm();
+    }).catch(error => {
+      if (!this.catalogue.pending) throw error;
+      this.catalogue.reject(String(error));
+      throw new RejectedComposition(error, this.close());
     });
   }
   async listen(options: ServerOptions | undefined, platform: ServerPlatform) {
     await this.prepare();
     if (this.closing) throw new Error('运行端正在退出');
-    return this.entry.listen(options, platform);
+    return this.entry.listen(options, {
+      ...platform,
+      presentation: (path, body) => this.catalogue.presentation(path, body, documentExtensions),
+    });
   }
   close(): Promise<void> { return this.closing ??= this.tree.close().finally(() => this.store.close()) }
   snapshot() { return this.entry.snapshot() }

@@ -334,7 +334,7 @@
         "version": 1,
         "interaction": "mixed",
         "operations": [
-          "growth.invoke"
+          "growth.invoke", "growth.list", "growth.inspect", "growth.scan", "growth.install", "growth.enable", "growth.disable", "growth.uninstall"
         ]
       }
     },
@@ -494,7 +494,7 @@
         "version": 1,
         "interaction": "call",
         "operations": [
-          "display"
+          "display", "prepare"
         ]
       }
     },

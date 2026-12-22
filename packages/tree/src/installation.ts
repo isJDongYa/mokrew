@@ -18,6 +18,7 @@ type Release = {
   readonly browser: readonly string[];
   readonly version: string;
   readonly root: string;
+  readonly bootstrap: readonly string[];
   readonly platforms: string[];
   readonly target?: { platform: string; arch: string };
   readonly choices: { sand: Record<string, string>; growth: Record<string, string> };
@@ -60,7 +61,7 @@ export function installation(base = installDirectory) {
     || !Array.isArray(release.platforms) || !release.platforms.includes(process.platform)
     || release.target && (release.target.platform !== process.platform || release.target.arch !== process.arch)
     || Number(process.versions.node.split('.')[0]) < 24
-    || !Array.isArray(release.components) || !release.materials || !release.packages || !release.choices) {
+    || !Array.isArray(release.components) || !Array.isArray(release.bootstrap) || !release.materials || !release.packages || !release.choices) {
     throw new Error('当前环境或版本与 Tree 发行清单不符');
   }
 
@@ -129,7 +130,7 @@ export function installation(base = installDirectory) {
       || access.filter(role => role !== 'storage').length > 1
       || access.length && (kind !== 'growth' || declaration.id === release.root)) throw new Error('组件运行权限无效');
     return {
-      ...part, access, plan, moduleRoots, declaration: { ...declaration, evidence: item.evidence },
+      ...part, access, plan, moduleRoots, format: manifests.get(part.package)?.mokrew?.document?.format, declaration: { ...declaration, evidence: item.evidence },
       readScript(entry: string, file: string): Uint8Array | undefined {
         const root = moduleRoots.get(entry);
         if (!root || typeof file !== 'string' || !/^(?:[\w-]+\/)*[\w.-]+\.js$/u.test(file)) return;
@@ -215,6 +216,7 @@ export function installation(base = installDirectory) {
   }
   return {
     directory: base, version: release.version, evidence, choices: release.choices, components,
+    bootstrap: [release.root, ...release.bootstrap],
     root: roots[0]!, seed: one('seed'), soil: one('soil'),
     browserMaterial(path: string): string | undefined { return browser.has(path) && !scripts.has(path) ? verify(path) : undefined },
     launcher(name: Exclude<EntryName, 'web'>): string {

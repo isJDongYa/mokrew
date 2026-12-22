@@ -390,6 +390,34 @@ export function createPanel(app: Workbench, tab: Tab, host: HTMLElement): Panel 
         return { key: '', update };
       }
       const [growth, action] = tab.resource?.split('/') ?? [];
+      const entry = app.state?.extensions.entries.find(item => item.id === growth);
+      const view = entry?.views.find(item => item.id === action);
+      if (view?.module && entry) {
+        const lifetime = new AbortController();
+        const panel = element('div', 'panel growth-module');
+        host.append(panel);
+        let dispose: (() => void) | undefined;
+        const { signal } = lifetime;
+        app.act(async () => {
+          try {
+            const url = '/_ui/' + view.module + '/index.js?v=' + entry.evidence;
+            const client = await import(url) as import('@mokrew/growth/sdk').ViewClient;
+            signal.throwIfAborted();
+            if (typeof client.mount !== 'function') throw new Error('Growth UI 缺少 mount');
+            const cleanup = await client.mount(panel, Object.freeze({
+              signal, language: app.language, path: tab.path, workspace: tab.workspaceId, readOnly: tab.readOnly,
+              invoke: (input: unknown, operation = action) => app.api('growth.invoke',
+                { growth, action: operation, input, evidence: entry.evidence }, signal),
+            }));
+            if (typeof cleanup === 'function') {
+              if (signal.aborted) cleanup(); else dispose = cleanup;
+            }
+          } catch (error) {
+            if (!signal.aborted) panel.textContent = error instanceof Error ? error.message : String(error);
+          }
+        });
+        return { key: '', dispose() { lifetime.abort(); dispose?.() } };
+      }
       const body = element('pre', 'panel');
       const load = () => app.act(async () => {
         try {

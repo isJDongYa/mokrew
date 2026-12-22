@@ -80,7 +80,8 @@ async function bodyOf(request: Readable, limit = 150 * 1024 * 1024): Promise<unk
   }
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
-function staticFile(path: string, response: ServerResponse, material: ServerPlatform['material'], entries: ServerEntries): boolean {
+function staticFile(path: string, response: ServerResponse, platform: ServerPlatform, entries: ServerEntries): boolean {
+  const { material } = platform;
   const scriptPath = /^\/_ui\/([a-z][a-z0-9-]{0,63})\/((?:[\w-]+\/)*[\w.-]+\.js)$/u.exec(path);
   if (scriptPath) {
     const body = entries.script(scriptPath[1]!, scriptPath[2]!);
@@ -143,7 +144,8 @@ function staticFile(path: string, response: ServerResponse, material: ServerPlat
     }
   }
   if (!file || !existsSync(file) || !statSync(file).isFile()) return false;
-  const body = readFileSync(file);
+  const bytes = readFileSync(file);
+  const body = (path === '/' || path === '/panels.css') && platform.presentation ? platform.presentation(path, bytes) : bytes;
   const map = path === '/' ? body.toString('utf8').match(/<script type="importmap">([\s\S]*?)<\/script>/u)?.[1] : undefined;
   const script = map ? " script-src 'self' 'sha256-" + createHash('sha256').update(map).digest('base64') + "';" : '';
   response.writeHead(200, {
@@ -164,7 +166,7 @@ function handle(entries: ServerEntries, token: string, httpEnabled: boolean, pla
     if (!ready()) { json(res, 503, { error: '服务端未就绪或正在退出' }); return }
     const url = new URL(req.url ?? '/', 'http://localhost');
     const path = url.pathname;
-    if (httpEnabled && req.method === 'GET' && !path.startsWith('/api/') && staticFile(path, res, platform.material, entries)) return;
+    if (httpEnabled && req.method === 'GET' && !path.startsWith('/api/') && staticFile(path, res, platform, entries)) return;
     const cancellation = new AbortController();
     res.once('close', () => {
       if (!res.writableFinished) cancellation.abort(new Error('连接已断开'));

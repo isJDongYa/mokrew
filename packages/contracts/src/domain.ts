@@ -73,7 +73,8 @@ export const browser = trait<Pick<Browser, 'list' | 'externalBrowsers' | 'subscr
   'list', 'externalBrowsers', 'subscribe', 'recover');
 export const terminals = trait<Pick<Terminals, 'snapshot' | 'subscribe'>>('mokrew.terminals', 'mixed', 'snapshot', 'subscribe');
 export const peers = trait<Pick<Peers, 'display' | 'accept'>>('mokrew.peers', 'call', 'display', 'accept');
-export const extensions = trait<Pick<Extensions, 'display'>>('mokrew.extensions', 'call', 'display');
+export const growthExports = trait<Pick<Extensions, 'peerExports' | 'readExport'>>('mokrew.growth.exports', 'call', 'peerExports', 'readExport');
+export const extensions = trait<Pick<Extensions, 'display' | 'prepare'>>('mokrew.extensions', 'call', 'display', 'prepare');
 
 export const entry = trait<Entry>('mokrew.entry', 'mixed', 'dispatch', 'snapshot', 'cursor', 'subscribe', 'recover', 'asset', 'acceptPeer');
 export const client = trait<ClientEntry>('mokrew.entry', 'mixed', 'dispatch', 'cursor', 'subscribe', 'asset');

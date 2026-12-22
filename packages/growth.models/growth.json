@@ -40,6 +40,15 @@
   ],
   "needs": [
     {
+      "optional": true,
+      "trait": {
+        "id": "mokrew.model.adapter",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": ["catalog", "normalizeUrl", "catalogModels", "resolveModel", "requestBudget", "request"]
+      }
+    },
+    {
       "trait": {
         "id": "mokrew.model.providers",
         "version": 1,

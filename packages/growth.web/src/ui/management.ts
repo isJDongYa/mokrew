@@ -9,6 +9,7 @@ import { languages } from '@mokrew/workbench/workbench-ui';
 import type { Label } from '@mokrew/workbench/workbench-ui';
 import { button, element, field, icon, input, textButton } from '@mokrew/workbench/ui/elements';
 import { modelMediaEditor } from './model-media.js';
+import { createGrowthManager } from './growth-manager.js';
 import { createEnvironmentPanel } from './environment-panel.js';
 import { createLayoutSettings } from './layout-settings.js';
 import { createExternalBrowsersPanel } from './browser-connection.js';
@@ -22,7 +23,7 @@ import type { Workbench } from './web.js';
 
 export type SettingsSection = 'general' | 'browser' | 'providers';
 export type ManagementPage = 'home' | 'settings' | 'provider' | 'mcp' | 'library' | 'tools' | 'environment' | 'external-browsers'
-  | 'external-terminals' | 'computer' | 'runtime' | 'layout';
+  | 'external-terminals' | 'computer' | 'runtime' | 'layout' | 'growths';
 export type Preferences = Pick<Appearance, 'theme' | 'language'>;
 type State = NonNullable<Workbench['state']>;
 type Provider = State['providers'][number];
@@ -98,7 +99,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
     const name = next === 'provider' ? provider?.name ?? app.tr('modelProviders') : app.tr({
       home: 'management', settings: 'settings', mcp: 'mcpServer', library: 'templateLibrary', tools: 'toolCatalog', environment: 'environment',
       'external-browsers': 'externalBrowsers', 'external-terminals': 'externalTerminals', computer: 'computerUse', runtime: 'runtimeConnection',
-      layout: 'dockLayouts',
+      layout: 'dockLayouts', growths: 'growthManager',
     }[next] as Label);
     title.textContent = name;
     back.hidden = next === 'home';
@@ -122,6 +123,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
       }
       case 'library': library(); break;
       case 'tools': tools(); break;
+      case 'growths': children.push(createGrowthManager(app, body, dismiss)); break;
       case 'environment': {
         const panel = createEnvironmentPanel(app, body);
         children.push(panel);
@@ -151,6 +153,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
       { id: 'layout', title: 'dockLayouts', detail: 'managementLayouts', glyph: 'panels-top-left' },
       { id: 'settings', title: 'settings', detail: 'managementSettings', glyph: 'cog' },
       { id: 'runtime', title: 'runtimeConnection', detail: 'managementRuntime', glyph: 'server' },
+      { id: 'growths', title: 'growthManager', detail: 'managementGrowths', glyph: 'blocks' },
       { id: 'environment', title: 'environment', detail: 'managementEnvironment', glyph: 'square-terminal' },
       { id: 'external-browsers', title: 'externalBrowsers', detail: 'managementExternalBrowsers', glyph: 'external-link' },
       { id: 'external-terminals', title: 'externalTerminals', detail: 'managementExternalTerminals', glyph: 'square-terminal' },
@@ -160,6 +163,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
       { id: 'tools', title: 'toolCatalog', detail: 'managementToolCatalog', glyph: 'wrench' },
     ] as const;
     for (const module of modules) {
+      if (module.id === 'growths' && !app.state?.available.actions.includes('growth.list')) continue;
       if (module.id === 'environment' && !app.state?.available.actions.includes('environment.list')) continue;
       if (module.id === 'external-browsers' && !app.state?.available.actions.includes('browser.external.connect')) continue;
       if (module.id === 'external-terminals' && !app.state?.available.actions.includes('terminal.external.status')) continue;
@@ -184,6 +188,11 @@ export function createManagement(app: Workbench, dismiss: () => void) {
     }
   }
   function settings(): void {
+    for (const entry of app.state?.extensions.entries ?? []) for (const view of entry.views) {
+      if (view.placement === 'settings') body.append(textButton(view.label, () => {
+        dismiss(); app.open({ type: 'growth', resource: entry.id + '/' + view.id, name: view.label });
+      }, 'puzzle'));
+    }
     const nav = element('nav', 'settings-tabs');
     nav.setAttribute('aria-label', app.tr('settingsCategory'));
     nav.setAttribute('role', 'tablist');

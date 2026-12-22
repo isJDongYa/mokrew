@@ -116,7 +116,7 @@ export class Models {
     if (customModels && presetId) throw new Error('请在自定义提供商中配置模型档位');
     const protocol = data.protocol ?? defaults?.protocol ?? preset?.protocol;
     if (!catalog.protocols.some(item => item.id === protocol)) throw new Error('协议可选 ' + catalog.protocols.map(item => item.id).join(', '));
-    const url = this.adapters.normalizeUrl(string(data.url ?? defaults?.url ?? preset?.url, 'API 地址'));
+    const url = this.adapters.normalizeUrl(string(data.url ?? defaults?.url ?? preset?.url, 'API 地址'), String(protocol));
     const name = optionalString(data.name, '提供商名称') ?? defaults?.name ?? preset?.name ?? string(data.id, '提供商名称');
     if (data.key !== undefined && data.key !== null && typeof data.key !== 'string') throw new Error('API Key 必须是文本');
     const key = typeof data.key === 'string' ? data.key.trim() : undefined;

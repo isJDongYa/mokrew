@@ -13,6 +13,7 @@
   },
   "scripts": {
     "build": "node scripts/build-tree.mjs",
+    "growth": "node scripts/growth.mjs",
     "desktop": "electron .",
     "check:pptx-core": "node scripts/check-pptx-core-coverage.mjs",
     "tui": "node dist/cli.js tui",

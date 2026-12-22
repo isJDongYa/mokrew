@@ -1,6 +1,7 @@
 {
   "schema": 1,
   "root": "mokrew.root",
+  "bootstrap": ["mokrew.extensions", "mokrew.entry", "mokrew.server", "mokrew.cli", "mokrew.web", "mokrew.desktop", "mokrew.tui"],
   "platforms": [
     "darwin",
     "linux",

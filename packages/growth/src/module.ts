@@ -1,15 +1,19 @@
+import type { GrowthCatalogue } from './catalogue.js';
 import type { Store } from '@mokrew/storage';
 import type { Declaration, Trait } from '@mokrew/trait';
 import type { Growth, Tree, Wiring } from './index.js';
 
 export interface GrowthContext { readonly version: string }
-export interface StorageContext extends GrowthContext { readonly store: Store }
+export interface StorageContext extends GrowthContext { readonly store: Store; readonly skillRoots?: () => string[]; readonly projectedDocuments?: string }
 export interface EntryContext extends StorageContext {
   readonly tree: Pick<Tree, 'declarations' | 'instances'> & {
     readonly seed: Pick<Tree['seed'], 'tree' | 'incarnation' | 'identity'>;
   };
 }
-export interface ExtensionContext extends StorageContext { readonly tree: Pick<Tree, 'register'> }
+export interface ExtensionContext extends StorageContext {
+  readonly catalogue: GrowthCatalogue;
+  readonly tree: Pick<Tree, 'register' | 'unmount' | 'startById' | 'instances'> & { facts: Tree['seed']['facts'] };
+}
 export interface PeerContext extends StorageContext {
   readonly tree: Pick<Tree, 'stagePeer'> & { readonly seed: Pick<Tree['seed'], 'tree' | 'incarnation'> };
 }
@@ -17,21 +21,23 @@ export interface RootContext extends GrowthContext { install(): void }
 export interface ResourceContext extends GrowthContext { readResource(file: string): Uint8Array }
 export type Access = 'storage' | 'inspect' | 'extensions' | 'peers';
 
-export function contextFor(version: string, access: readonly Access[], tree: Tree, store: Store): GrowthContext {
+export function contextFor(version: string, access: readonly Access[], tree: Tree, store: Store, catalogue?: GrowthCatalogue): GrowthContext {
   const identity = { tree: tree.seed.tree, incarnation: tree.seed.incarnation };
   const methods = {
     ...(access.includes('inspect') && {
       declarations: tree.declarations.bind(tree), instances: tree.instances.bind(tree),
       seed: Object.freeze({ ...identity, identity: tree.seed.identity.bind(tree.seed) }),
     }),
-    ...(access.includes('extensions') && { register: tree.register.bind(tree) }),
+    ...(access.includes('extensions') && { register: tree.register.bind(tree), unmount: tree.unmount.bind(tree),
+      startById: tree.startById.bind(tree), instances: tree.instances.bind(tree), facts: tree.seed.facts.bind(tree.seed) }),
     ...(access.includes('peers') && { stagePeer: tree.stagePeer.bind(tree), seed: Object.freeze(identity) }),
   };
-  return Object.freeze({ version, ...(access.includes('storage') && { store }),
+  return Object.freeze({ version, ...(access.includes('storage') && { store, skillRoots: () => catalogue?.skillRoots() ?? [], projectedDocuments: catalogue?.projectedDocuments }),
+    ...(access.includes('extensions') && { catalogue }),
     ...(Object.keys(methods).length && { tree: Object.freeze(methods) }) });
 }
 
-interface GrowthModule {
+export interface GrowthModule {
   start(wiring: Wiring, context: GrowthContext): object;
   healthy?(instance: object): boolean;
   quiesce?(instance: object): void;

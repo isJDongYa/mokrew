@@ -43,12 +43,16 @@ export interface ProviderCatalog {
 
 export interface ModelProviders {
   catalog(): ProviderCatalog;
-  normalizeUrl(input: string): string;
+  normalizeUrl(input: string, protocol?: string): string;
   resolveModel(provider: ProviderModels, selection: ModelSelection): Model;
   catalogModels(provider: ProviderEndpoint & Pick<Provider, 'presetId'>): readonly Model[];
   requestBudget(provider: ProviderEndpoint, model: Model, thinking?: Thinking, request?: ModelBudgetRequest): ModelRequestBudget;
   request(provider: ProviderEndpoint, key: string | undefined, model: Model, options: ContextOptions): Promise<ModelReply>;
 }
+
+/** Optional keyed implementations serve one additional protocol each. */
+export const modelAdapter = trait<ModelProviders>('mokrew.model.adapter', 'mixed',
+  'catalog', 'normalizeUrl', 'catalogModels', 'resolveModel', 'requestBudget', 'request');
 
 export const modelProviders = trait<ModelProviders>('mokrew.model.providers', 'mixed',
   'catalog', 'normalizeUrl', 'catalogModels', 'resolveModel', 'requestBudget', 'request');

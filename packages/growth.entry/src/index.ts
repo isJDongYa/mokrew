@@ -95,6 +95,7 @@ export function start(wiring: Wiring, { tree, store, version }: EntryContext): E
       return () => { listeners.delete(listener) };
     },
     async recover() {
+      await owner.extensions.prepare();
       owner.documents.recover();
       owner.account.recover();
       await owner.browser.recover();

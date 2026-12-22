@@ -167,6 +167,11 @@ export class Seed {
     }
     for (const item of plan) this.positions.set(item.position, item);
   }
+  unregister(id: string): void {
+    const positions = [...this.positions.keys()].filter(key => key === id || key.startsWith(id + '/'));
+    if (id === this.rootId || positions.some(key => this.declarations.has(key))) throw new Error('Growth 尚未退出 ' + id);
+    for (const key of positions) this.positions.delete(key);
+  }
   enroll(declaration: Declaration, kind: Component['kind'], position = declaration.id): Component {
     if (this.closed || this.declarations.has(position)) throw new Error('组件已登记或 Tree 正在退出 ' + position);
     const slot = this.positions.get(position);

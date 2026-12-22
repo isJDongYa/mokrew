@@ -1,0 +1,480 @@
+import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { compatible, composition, digest, visible } from '@mokrew/trait';
+import type { Declaration } from '@mokrew/trait';
+import { componentDeclaration, componentEntries, packageEvidence } from './manifest.js';
+import type { PackageIdentity } from './manifest.js';
+import type { Access, GrowthMaterial } from './module.js';
+
+type Source = 'builtin' | 'installed' | 'development' | 'remote' | 'legacy';
+export interface PackageInfo {
+  id: string;
+  name: string;
+  publisher?: string;
+  version: string;
+  evidence: string;
+  isolation: 'process' | 'local';
+  activation: ('startup' | 'dynamic')[];
+  access: readonly Access[];
+  permissions?: Declaration['permissions'];
+  source: Source;
+  location?: string;
+  format?: string;
+}
+export interface GrowthPackage extends PackageInfo {
+  declaration: Declaration;
+  directory?: string;
+  files?: Map<string, string>;
+  material?: GrowthMaterial;
+}
+type Saved = Pick<PackageInfo, 'id' | 'version' | 'evidence' | 'source' | 'location'> & { trusted?: string };
+type Selection = Record<string, string | null>;
+interface Lock {
+  schema: 1;
+  packages: Saved[];
+  selected: Selection;
+  pending?: Selection;
+  trial?: boolean;
+  failure?: string;
+  revision: number;
+}
+type Builtin = { directory: string; material: GrowthMaterial; declaration: Declaration; access: readonly Access[]; format?: string };
+const read = (path: string) => JSON.parse(readFileSync(path, 'utf8'));
+const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+const validHash = (value: string) => /^[a-f0-9]{64}$/u.test(value);
+const load = createRequire(import.meta.url);
+const describe = (e: unknown) => e instanceof Error ? e.message : String(e);
+const maxBytes = 128 * 1024 * 1024;
+function checkName(value: string) {
+  if (!/^[a-z][a-z\d.-]{1,127}$/u.test(value) || value.endsWith('.') || ['constructor', 'prototype'].includes(value)) {
+    throw new Error('Growth ID 无效 ' + value);
+  }
+}
+function safeMember(path: string) {
+  if (!path || path.includes('\\') || path.includes(':') || path.includes('\0') || isAbsolute(path)
+    || path.split('/').some(name => !name || name === '..' || name === '.' || /[ .]$/u.test(name))) {
+    throw new Error('Growth 材料路径无效 ' + path);
+  }
+}
+function contents(directory: string) {
+  const files = new Map<string, string>();
+  let bytes = 0;
+  function walk(path: string, depth: number) {
+    if (depth > 48) throw new Error('Growth 材料层级过深');
+    for (const entry of readdirSync(path, { withFileTypes: true })) {
+      const file = join(path, entry.name);
+      const key = relative(directory, file).split(sep).join('/');
+      safeMember(key);
+      if (entry.isDirectory()) { walk(file, depth + 1); continue }
+      if (!entry.isFile()) throw new Error('Growth 材料不允许链接或特殊文件 ' + key);
+      bytes += lstatSync(file).size;
+      if (files.size >= 20000 || bytes > maxBytes) throw new Error('Growth 包超过大小限制');
+      files.set(key, hash(readFileSync(file)));
+    }
+  }
+  walk(directory, 0);
+  return files;
+}
+
+function describePackage(declaration: Declaration, source: Source, access: readonly Access[], format?: string): PackageInfo {
+  const isolation = declaration.isolation ?? 'local';
+  if (isolation !== 'local' && isolation !== 'process') throw new Error('不支持的运行环境');
+  const { id, name, publisher, version, evidence } = declaration;
+  const activation: PackageInfo['activation'] = [...(declaration.activation ?? (isolation === 'process' ? ['dynamic'] : ['startup']))];
+  if (typeof name !== 'undefined' && typeof name !== 'string' || typeof publisher !== 'undefined' && typeof publisher !== 'string') {
+    throw new Error('Growth 名称或发布者无效');
+  }
+  return { id, version, name: name || id, publisher, isolation, evidence: evidence!, activation, source, access,
+    permissions: declaration.permissions, format };
+}
+
+/** Inspect bytes only. Never import plugin code while discovering or displaying it. */
+export function inspectPackage(directory: string, source: Source = 'installed', location?: string): GrowthPackage {
+  const path = realpathSync(directory);
+  const files = contents(path);
+  if (!files.has('growth.json') || !files.has('package.json')) throw new Error('缺少 growth.json 或 package.json');
+  const meta = read(join(path, 'package.json')) as PackageIdentity;
+  const manifest = read(join(path, 'growth.json')) as Declaration;
+  const raw = { ...manifest, isolation: manifest.isolation ?? 'process' };
+  checkName(raw.id);
+  const declaration = { ...componentDeclaration(meta, raw), evidence: packageEvidence(files) };
+  if (!files.has(declaration.entry.slice(2))) throw new Error('找不到 Growth 入口 ' + declaration.entry);
+  const access = declaration.access ?? [];
+  if (!Array.isArray(access) || new Set(access).size !== access.length || access.filter(role => role !== 'storage').length > 1
+    || access.some(role => !['storage', 'inspect', 'peers', 'extensions'].includes(role))) {
+    throw new Error('Growth 上下文权限无效');
+  }
+  const format = meta.mokrew?.document?.format;
+  if (format && (!/^[a-z][a-z0-9]+$/u.test(format) || !declaration.provides.some(item => item.id === 'mokrew.document.engine.' + format))) {
+    throw new Error('文档格式与引擎不符');
+  }
+  const info = describePackage(declaration, source, access, format);
+  const executables = declaration.executables ?? [];
+  if (!Array.isArray(executables) || executables.some(file => !files.has(file))) throw new Error('辅助程序材料未锁定');
+  if (info.isolation === 'process') {
+    const permissions = declaration.permissions ?? {};
+    const { read = [], write = [], network = [], commands = [] } = permissions;
+    const operationRules = new Map<string, boolean>([
+      ['sand.file.readFileSync', !!read.length], ['sand.file.atomicWrite', !!write.length],
+      ['sand.network.request', !!network.length], ['sand.process.spawn', !!commands.length],
+    ]);
+    if (![read, write, network, commands].every(Array.isArray)
+      || [...read, ...write].some(path => path !== '$storage' && !isAbsolute(path))
+      || network.some(origin => !origin.startsWith('https://') || new URL(origin).origin !== origin)
+      || commands.some(item => !isAbsolute(item.file) || !Array.isArray(item.args) || item.args.some(value => typeof value !== 'string'))
+      || declaration.environment.some(need => need.delegate || need.provider || need.trait.operations.some(op =>
+        !operationRules.get(need.trait.id + '.' + op)) || declaration.needs.some(n => n.trait.id === need.trait.id))
+      || source === 'legacy' && declaration.environment.length) throw new Error('受限进程的环境权限缺少有效范围');
+    if (format || executables.length || access.length || declaration.imports?.length || declaration.children?.length
+      || declaration.browser || declaration.dependencies.length || declaration.optionalDependencies.length
+      || declaration.needs.some(need => need.isolation && need.isolation !== 'process' || need.delegate)
+      || [...declaration.provides, ...declaration.needs.map(need => need.trait)].some(trait => trait.interaction !== 'call')) {
+      throw new Error('受限进程仅支持声明的进程间 call 契约');
+    }
+    if (source === 'legacy' && (meta.name !== info.id || info.id !== location)) throw new Error('Growth ID 与启用目录不符');
+    declaration.needs = declaration.needs.map(need => ({ ...need, isolation: 'process' }));
+  } else {
+    if (source === 'legacy') throw new Error('同进程组件必须在 Growth 管理中核对摘要并授信');
+    if (declaration.children?.length || declaration.resources?.length) componentEntries(declaration, 'growth', [...files.keys()]);
+    if (composition(declaration).some(slot => slot.declaration.isolation && slot.declaration.isolation !== 'local')) {
+      throw new Error('同进程包不能声明未隔离的进程子项');
+    }
+  }
+  return { ...info, declaration, directory: path, files, location };
+}
+
+function checkedFile(pack: GrowthPackage, file: string) {
+  safeMember(file);
+  const path = join(pack.directory!, file);
+  if (!pack.files?.has(file) || realpathSync(path) !== path || hash(readFileSync(path)) !== pack.files.get(file)) {
+    throw new Error('Growth 材料发生变化 ' + file);
+  }
+  return path;
+}
+
+export function localMaterial(pack: GrowthPackage): GrowthMaterial {
+  const { declaration, directory } = pack;
+  if (pack.material) return pack.material;
+  if (pack.isolation !== 'local' || !directory) throw new Error('组件不能在宿主中运行');
+  const slots = composition(declaration);
+  const scripts = new Set(slots.filter(s => s.declaration.browser?.clientOnly).map(s => s.declaration.entry));
+  return {
+    declaration,
+    load(entry) {
+      if (scripts.has(entry) || !slots.some(s => s.declaration.entry === entry)
+        || packageEvidence(contents(directory)) !== pack.evidence) throw new Error('Growth 装配材料已改变 ' + pack.id);
+      return load(checkedFile(pack, entry.slice(2)));
+    },
+    readResource: file => readFileSync(checkedFile(pack, file)),
+    readScript(entry, file) {
+      if (!scripts.has(entry) || !/^(?:[\w-]+\/)*[\w.-]+\.js$/u.test(file)) return;
+      const key = entry.slice(2, -'index.js'.length) + file;
+      if (pack.files?.has(key)) return readFileSync(checkedFile(pack, key));
+    },
+  };
+}
+
+export function publicPackage(pack: GrowthPackage): PackageInfo {
+  const { declaration: _declaration, directory: _directory, files: _files, material: _material, ...info } = pack;
+  return info;
+}
+
+export class GrowthCatalogue {
+  readonly packages = new Map<string, GrowthPackage>();
+  readonly bundled = new Map<string, GrowthPackage>();
+  readonly live = new Map<string, GrowthPackage>();
+  readonly errors: string[] = [];
+  private state: Lock = { schema: 1, revision: 0, packages: [], selected: {} };
+  private readonly lock: string;
+  readonly inbox: string;
+  private readonly permanent: Set<string>;
+  constructor(readonly directory: string, builtins: Builtin[], permanent: string[],
+    private readonly write: (file: string, value: string) => void) {
+    this.lock = join(directory, 'growth-lock.json');
+    this.inbox = join(directory, 'inbox');
+    this.permanent = new Set(permanent);
+    for (const { declaration, access, format, directory, material } of builtins) {
+      const pack = declaration.isolation === 'process'
+        ? inspectPackage(directory, 'builtin')
+        : { ...describePackage(declaration, 'builtin', access, format), declaration, material };
+      if (pack.evidence !== declaration.evidence) throw new Error('随包材料不符 ' + pack.id);
+      this.bundled.set(pack.id, pack);
+      this.packages.set(pack.evidence, pack);
+    }
+    if (existsSync(this.lock)) {
+      const saved = read(this.lock) as Lock;
+      if (saved.schema !== 1 || !Array.isArray(saved.packages) || !saved.selected) throw new Error('Growth 安装记录无效');
+      this.state = saved;
+      if (saved.trial) this.reject('上次装配未完成，已恢复原有选择');
+      if (this.state.failure) this.errors.push(this.state.failure);
+      for (const item of saved.packages) {
+        try {
+          const location = this.packagePath(item);
+          const pack = inspectPackage(location, item.source, item.location);
+          if (item.id !== pack.id || item.version !== pack.version || item.evidence !== pack.evidence
+            || (pack.isolation === 'local' || pack.declaration.environment.length) && item.trusted !== pack.evidence) throw new Error('材料已改变或未授权，需重新安装');
+          this.packages.set(pack.evidence, pack);
+        } catch (error) { this.errors.push(item.id + ' · ' + describe(error)) }
+      }
+    }
+    if (this.state.pending) {
+      this.save({ ...this.state, trial: true });
+      for (const [id, key] of Object.entries(this.selection)) {
+        if (key && this.packages.get(key)?.id !== id) {
+          const failure = id + ' 的待启用材料已改变，已恢复原有选择';
+          this.reject(failure);
+          this.errors.push(failure);
+          break;
+        }
+      }
+    }
+    for (const item of this.resolve(this.selection).values()) this.live.set(item.id, item);
+  }
+  get modified() { return this.live.size !== this.bundled.size || [...this.live.values()].some(pack => pack.source !== 'builtin') }
+  private get formats() { return [...this.live.values()].filter(pack => pack.format) }
+  private get workspace() {
+    return [...this.bundled.values()].some(pack => pack.format) ? undefined :
+      this.formats.find(pack => pack.files?.has('dist/ui/workspace.js'));
+  }
+  presentation(path: string, body: Buffer, extensions: Readonly<Record<string, readonly string[]>>) {
+    if (!this.modified) return body;
+    if (path === '/panels.css') {
+      const pieces = [body];
+      if (this.workspace?.files?.has('workspace.css')) pieces.push(readFileSync(checkedFile(this.workspace, 'workspace.css')));
+      for (const pack of this.live.values()) if (pack.isolation === 'local' && pack.files?.has('panels.css')) {
+        pieces.push(readFileSync(checkedFile(pack, 'panels.css')));
+      }
+      return Buffer.concat(pieces);
+    }
+    const editors = Object.fromEntries(this.formats.filter(p => p.format && Object.hasOwn(extensions, p.format))
+      .map(p => [p.format!, extensions[p.format!]]));
+    return Buffer.from(body.toString('utf8').replace(/data-document-editors='[^']*'/u,
+      "data-document-editors='" + JSON.stringify(editors) + "'" +
+      (this.workspace ? ' data-document-workspace="' + this.workspace.format + '"' : '')));
+  }
+  private projection?: string;
+  /** Keep one document skill for mixed releases. Copy the selected guides into
+   * a derived read-only directory, leaving the installed bundles untouched. */
+  projectDocuments(bundled: string) {
+    if (!this.modified) return;
+    const formats = this.formats;
+    const original = [...this.bundled.values()].filter(item => item.format);
+    if (formats.length === original.length && formats.every(pack => pack.source === 'builtin')) return;
+    const target = join(this.directory, 'projections', this.fingerprint, 'skills');
+    const dest = join(target, 'document');
+    const guides: string[] = [];
+    const names: string[] = [];
+    let template = '';
+    for (const pack of formats) {
+      const source = join(pack.directory ? join(pack.directory, 'skills') : bundled, 'document');
+      const format = pack.format!;
+      const file = join(source, 'SKILL.md');
+      if (!existsSync(file) || !existsSync(join(source, format, 'guide.md'))) continue;
+      const content = readFileSync(file, 'utf8');
+      const line = content.split('\n').find(row => row.includes('](' + format + '/guide.md)'));
+      if (!line) continue;
+      if (!template) {
+        template = content;
+        cpSync(join(source, 'common'), join(dest, 'common'), { recursive: true });
+      }
+      guides.push(line);
+      names.push(format);
+      cpSync(join(source, format), join(dest, format), { recursive: true });
+    }
+    this.projection = target;
+    if (names.length) {
+      const body = template.replace(/(?:^- \[[^\]]+\]\(\w+\/guide\.md\).*\n)+/gmu, () => guides.join('\n') + '\n')
+        .replace(/"path":"\w+\/guide\.md"/u, '"path":"' + names[0] + '/guide.md"')
+        .replace(/(创建、读取、编辑、渲染和保存 )[\w、]+/u, (_, prefix) => prefix + names.map(name => name.toUpperCase()).join('、'));
+      this.write(join(dest, 'SKILL.md'), body);
+    }
+  }
+  get projectedDocuments() { return this.projection }
+  skillRoots() {
+    const sources = [...this.live.values()].filter(pack => pack.isolation === 'local' && pack.directory &&
+      [...pack.files!.keys()].some(file => /^skills\/[^/]+\/SKILL\.md$/u.test(file))).map(pack => join(pack.directory!, 'skills'));
+    if (this.projection) sources.push(this.projection);
+    return sources;
+  }
+  get selection() { return this.state.pending ?? this.state.selected }
+  developmentSources() {
+    return new Set(this.state.packages.flatMap(item => item.source === 'development' && item.location ? [item.location] : []));
+  }
+  testing(pack: GrowthPackage) {
+    return this.state.trial && this.state.pending?.[pack.id] === pack.evidence && this.state.selected[pack.id] !== pack.evidence;
+  }
+  get revision() { return this.state.revision }
+  get pending() { return Boolean(this.state.pending) }
+  protected(id: string) { return this.permanent.has(id) }
+  get fingerprint() {
+    return digest([...this.live.values()].map(pack => [pack.id, pack.evidence]).sort());
+  }
+  private resolve(selection: Selection) {
+    const result = new Map(this.bundled);
+    for (const [id, evidence] of Object.entries(selection)) {
+      const pack = evidence && this.packages.get(evidence);
+      if (this.protected(id)) continue;
+      if (evidence === null) result.delete(id);
+      else if (pack && pack.id === id) result.set(id, pack);
+    }
+    return result;
+  }
+  selected(id: string) {
+    const key = Object.hasOwn(this.selection, id) ? this.selection[id] : this.bundled.get(id)?.evidence;
+    return key ? this.packages.get(key) : undefined;
+  }
+  private save(state: Lock) {
+    mkdirSync(this.directory, { recursive: true, mode: 0o700 });
+    const next = { ...state, revision: state.revision + 1 };
+    this.write(this.lock, JSON.stringify(next, null, 2) + '\n');
+    this.state = next;
+  }
+  confirm() {
+    if (this.state.trial && this.state.pending) this.save({ ...this.state, selected: this.state.pending, pending: undefined, trial: false, failure: undefined });
+  }
+  reject(failure: string) {
+    if (this.state.trial) this.save({ ...this.state, trial: false, pending: undefined, failure });
+  }
+  private packagePath(item: Saved) {
+    checkName(item.id);
+    if (!validHash(item.evidence) || !/^\d+\.\d+\.\d+$/u.test(item.version)) throw new Error('安装记录无效');
+    if (item.source === 'development') return item.location!;
+    return join(this.directory, 'packages', item.id, item.version, item.evidence);
+  }
+  private stage() {
+    const staging = join(this.directory, 'staging');
+    mkdirSync(staging, { recursive: true, mode: 0o700 });
+    return mkdtempSync(join(staging, 'candidate-'));
+  }
+  async inspect(source: string, development: boolean, signal: AbortSignal, request: typeof fetch, install?: { digest: string; trust: boolean; grant: boolean }) {
+    const remote = /^https:\/\//iu.test(source);
+    const url = remote ? new URL(source) : undefined;
+    if (url && (url.username || url.password || url.search || url.hash)) throw new Error('请提供不含凭据、查询参数和片段的 HTTPS 归档地址');
+    const location = url?.href ?? realpathSync(resolve(source));
+    const archive = remote || lstatSync(location).isFile();
+    if (development && archive) throw new Error('开发目录必须是本地文件夹');
+    const staging = archive || install && !development ? this.stage() : undefined;
+    try {
+      if (archive) {
+        if (!remote && lstatSync(location).size > maxBytes * 1.4) throw new Error('Growth 文件过大');
+        const bytes = remote ? await download(location, signal, request) : readFileSync(location);
+        extract(bytes, staging!);
+      }
+      let pack = inspectPackage(archive ? staging! : location, development ? 'development' : remote ? 'remote' : 'installed', location);
+      if (!install) return pack;
+      if (pack.evidence !== install.digest || pack.isolation === 'local' && !install.trust || pack.declaration.environment.length && pack.isolation === 'process' && !install.grant) {
+        throw new Error('请核对当前 Growth 摘要并明确授权所请求的运行权限');
+      }
+      if (this.protected(pack.id)) throw new Error('引导组件必须随发行材料更新 ' + pack.id);
+      if (this.packages.has(pack.evidence)) return this.packages.get(pack.evidence)!;
+      if (staging && !archive) for (const file of pack.files!.keys()) {
+        const target = join(staging, file);
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, readFileSync(checkedFile(pack, file)), { flag: 'wx' });
+      }
+      signal.throwIfAborted();
+      const saved: Saved = { id: pack.id, version: pack.version, evidence: pack.evidence, source: pack.source,
+        location, trusted: pack.isolation === 'local' || pack.declaration.environment.length ? pack.evidence : undefined };
+      const target = this.packagePath(saved);
+      if (staging && !existsSync(target)) {
+        for (const file of pack.declaration.executables ?? []) chmodSync(join(staging, file), 0o700);
+        mkdirSync(dirname(target), { recursive: true });
+        renameSync(staging, target);
+      }
+      pack = inspectPackage(target, saved.source, location);
+      if (pack.evidence !== saved.evidence) throw new Error('Growth 安装材料已改变');
+      this.save({ ...this.state, packages: [...this.state.packages.filter(item => item.evidence !== pack.evidence), saved] });
+      this.packages.set(pack.evidence, pack);
+      return pack;
+    } finally { if (staging) rmSync(staging, { force: true, recursive: true }) }
+  }
+  remove(pack: GrowthPackage) {
+    if (pack.source === 'builtin' || this.live.get(pack.id) === pack || this.selected(pack.id) === pack
+      || this.state.selected[pack.id] === pack.evidence) throw new Error('请先停用此版本，按提示重启后再卸载');
+    this.save({ ...this.state, packages: this.state.packages.filter(item => item.evidence !== pack.evidence) });
+    this.packages.delete(pack.evidence);
+    if (pack.source === 'installed' || pack.source === 'remote') {
+      const path = this.packagePath(pack);
+      if (realpathSync(path) !== path) throw new Error('安装目录已改变');
+      rmSync(path, { recursive: true, force: true });
+    }
+  }
+  plan(id: string, candidate?: GrowthPackage) {
+    if (this.protected(id) || candidate && candidate.id !== id) throw new Error('不能替换引导组件 ' + id);
+    const selection = { ...this.selection, [id]: candidate?.evidence ?? null };
+    if (candidate === this.bundled.get(id) || !candidate && !this.bundled.has(id)) delete selection[id];
+    const desired = this.resolve(selection);
+    const slots = [...desired.values()].flatMap(pkg => composition(pkg.declaration));
+    const keys = new Set<string>();
+    for (const slot of slots) {
+      const { declaration, position } = slot;
+      for (const trait of declaration.provides) if (trait.key && visible(undefined, slot, trait)) {
+        const key = trait.id + '/' + trait.key;
+        if (keys.has(key)) throw new Error('重复的 Trait 选配键 ' + key);
+        keys.add(key);
+      }
+      for (const key of declaration.dependencies) if (!slots.some(other => other.position === key)) throw new Error(position + ' 需要 ' + key);
+      for (const need of declaration.needs) {
+        const providers = slots.filter(other => visible(slot, other, need.trait)
+          && other.declaration.provides.some(trait => compatible(need, trait, { id: other.position, isolation: other.declaration.isolation ?? 'local' }))
+          && (other.declaration.isolation !== 'process' || need.provider || need.isolation || declaration.isolation === 'process'));
+        if (!providers.length && !need.optional) throw new Error(position + ' 需要 ' + need.trait.id);
+        if (providers.length > 1 && !need.optional && providers.some(p => p.position === id)) throw new Error('多个候选同时满足 ' + need.trait.id);
+      }
+    }
+    const current = this.live.get(id);
+    const restart = [current, candidate].some(p => p && (!p.activation.includes('dynamic') || p.format
+      || p.source === 'development' && p.isolation === 'local' || p.access.length)) || slots.some(s => s.position !== id && !s.position.startsWith(id + '/')
+      && (s.declaration.isolation !== 'process' || current && candidate) && s.declaration.needs.some(need =>
+        [current, candidate].some(pkg => pkg?.declaration.provides.some(t => t.id === need.trait.id && !(t.key && need.optional)))));
+    if (restart && candidate && !candidate.activation.includes('startup') && candidate.isolation !== 'process') {
+      throw new Error('当前组合需要启动装配，请声明 startup');
+    }
+    return { restart, selection };
+  }
+  commit(id: string, pack: GrowthPackage | undefined, plan: ReturnType<GrowthCatalogue['plan']>) {
+    const selected = { ...this.state.selected };
+    if (!plan.restart) {
+      if (Object.hasOwn(plan.selection, id)) selected[id] = plan.selection[id]!;
+      else delete selected[id];
+    }
+    const pending = digest(plan.selection) === digest(selected) ? undefined : plan.selection;
+    this.save({ ...this.state, selected, pending, failure: undefined });
+    if (!plan.restart) {
+      if (pack) this.live.set(id, pack); else this.live.delete(id);
+    }
+  }
+}
+
+async function download(location: string, signal: AbortSignal, request: typeof fetch) {
+  const response = await request(location, { signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]), redirect: 'error', credentials: 'omit' });
+  if (!response.ok || !response.body) throw new Error('下载 Growth 失败 ' + response.status);
+  const chunks: Buffer[] = [];
+  let size = 0;
+  const reader = response.body.getReader();
+  while (true) {
+    const { value: chunk, done } = await reader.read();
+    if (done) break;
+    if ((size += chunk.length) > maxBytes * 1.4) { await reader.cancel(); throw new Error('Growth 下载过大') }
+    chunks.push(Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks);
+}
+function extract(bytes: Buffer, root: string) {
+  if (bytes.length > maxBytes * 1.4) throw new Error('Growth 文件过大');
+  const archive = JSON.parse(bytes.toString('utf8'));
+  if (archive.schema !== 'mokrew.growth/1' || !Array.isArray(archive.files) || archive.files.length > 20000) throw new Error('Growth 归档无效');
+  let size = 0;
+  for (const item of archive.files) {
+    if (!Array.isArray(item) || item.length !== 2 || item.some(value => typeof value !== 'string')) throw new Error('Growth 归档成员无效');
+    const [file, data] = item;
+    safeMember(file);
+    if (file.split('/').length > 49 || (size += Buffer.byteLength(data, 'base64')) > maxBytes) throw new Error('Growth 包超过大小限制');
+    const path = join(root, file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, Buffer.from(data, 'base64'), { flag: 'wx' });
+  }
+  if (packageEvidence(contents(root)) !== archive.digest) throw new Error('Growth 归档摘要不符');
+}

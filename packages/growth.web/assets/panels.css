@@ -947,3 +947,19 @@
   .query-import-item { min-height:29px }
   .query-import-foot button { min-width:54px; padding:5px 8px }
 }
+
+.management-growths { padding-block: 14px 22px }
+.management-growths [hidden] { display: none }
+.management-growths[aria-busy=true] button { pointer-events: none; opacity: .6 }
+.management-growths input { min-inline-size: 120px; flex: 1 }
+.management-growths summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; margin-block-end: 5px }
+.growth-details { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 6px 12px; margin-block: 10px; font-size: var(--ui-font-small) }
+.growth-details span, .growth-feedback { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text }
+.growth-details strong { color: var(--secondary); font-weight: 500 }
+.growth-preview:not(:empty) { padding: 14px; margin-block-end: 12px; border: 1px solid var(--focus); border-radius: 10px }
+.growth-preview h3 { margin: 0 0 6px; font-size: var(--ui-font-size); overflow-wrap: anywhere }
+.growth-feedback:not(:empty), .growth-warning { margin-block: 8px 14px; font-size: var(--ui-font-secondary) }
+.growth-preview .environment-actions { justify-content: flex-end }
+.growth-preview .primary-button { color: var(--text); background: var(--accent-fill); border: 1px solid var(--focus); padding: 6px 12px }
+.growth-rows .environment-heading { align-items: flex-start }
+.growth-rows .environment-actions { max-inline-size: 100% }

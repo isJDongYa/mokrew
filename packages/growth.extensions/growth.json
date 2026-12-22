@@ -8,15 +8,21 @@
       "version": 1,
       "interaction": "mixed",
       "operations": [
-        "growth.invoke"
+        "growth.invoke", "growth.list", "growth.inspect", "growth.scan", "growth.install", "growth.enable", "growth.disable", "growth.uninstall"
       ]
+    },
+    {
+      "id": "mokrew.growth.exports",
+      "version": 1,
+      "interaction": "call",
+      "operations": ["peerExports", "readExport"]
     },
     {
       "id": "mokrew.extensions",
       "version": 1,
       "interaction": "call",
       "operations": [
-        "display"
+        "display", "prepare"
       ]
     }
   ],
@@ -42,6 +48,7 @@
     }
   ],
   "environment": [
+    { "trait": { "id": "sand.network", "version": 1, "interaction": "stream", "operations": ["request"] } },
     {
       "trait": {
         "id": "sand.file",
@@ -78,12 +85,10 @@
   "dependencies": [],
   "optionalDependencies": [],
   "actions": [
-    "growth.invoke"
+    "growth.invoke", "growth.list", "growth.inspect", "growth.scan", "growth.install", "growth.enable", "growth.disable", "growth.uninstall"
   ],
   "imports": [
-    {
-      "namespace": "ext.",
-      "isolation": "process"
-    }
+    { "namespace": "*", "isolation": "process" },
+    { "namespace": "*", "isolation": "local" }
   ]
 }

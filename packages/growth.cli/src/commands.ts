@@ -810,6 +810,31 @@ export const commands = [
   }),
   composerCommand('reference', '<文件或目录>', '向当前草稿添加引用，相对路径以工作区为准', one, async (context, input) =>
     attachReference(context, await resolveReference(context, input.positional[0]!))),
+  ...['list', 'inspect', 'scan', 'install', 'enable', 'disable', 'uninstall', 'invoke'].map(operation => {
+    const fromPath = ['inspect', 'install', 'scan'].includes(operation);
+    const descriptions: Record<string, string> = {
+      list: '列出各版本、依赖、权限和生效状态', inspect: '检查目录、.growth 归档或 HTTPS 来源',
+      scan: '扫描目录和已挂载的开发目录', install: '安装已核对摘要的 Growth', enable: '启用指定版本',
+      disable: '停用指定版本', uninstall: '卸载已停用的版本', invoke: '调用 Growth 公开的操作或视图',
+    };
+    const usage = operation === 'list' ? '' : operation === 'scan' ? '[目录]' : fromPath ? '<来源>'
+      : operation === 'invoke' ? '<Growth ID> <动作> [JSON]' : '<制品摘要>';
+    return command('growth ' + operation, usage, descriptions[operation]!,
+      operation === 'list' ? noArgs : operation === 'scan' ? [0,1] : operation === 'invoke' ? [2,3] : one, async (context, input) => {
+        const [first, action, body] = input.positional;
+        const path = fromPath && first ? context.remote || /^https:\/\//iu.test(first) ? first : resolve(first) : undefined;
+        const data = await context.call('growth.' + operation, operation === 'invoke'
+          ? { growth: first, action, input: body && JSON.parse(body) }
+          : { path, evidence: fromPath ? value(input, 'digest') : first, replace: value(input, 'replace'),
+            development: input.flags.has('dev'), trust: input.flags.has('trust'), grant: input.flags.has('grant'), enable: !input.flags.has('inactive') });
+        return show(data, JSON.stringify(data, null, 2));
+      }, [
+        ...(operation === 'install' ? [option('digest', '经核对的制品摘要', 'SHA-256'), option('trust', '允许同进程执行和完整宿主访问'),
+          option('grant', '授予已检查的受限进程环境权限'), option('inactive', '仅安装，不启用')] : []),
+        ...(['install','inspect'].includes(operation) ? [option('dev', '挂载本地开发目录')] : []),
+        ...(['enable','install'].includes(operation) ? [option('replace', '允许替换当前选中版本', '原摘要')] : []),
+      ]);
+  }),
   command('skill list', '', '列出技能。用 mk ref sk <序号> 加入当前草稿。', noArgs, async context =>
     list(context.numbered('skills', await skillCatalog(context)), skill =>
       identified(skill) + (skill.description ? ' · ' + firstLine(skill.description) : ''), '没有可用技能')),

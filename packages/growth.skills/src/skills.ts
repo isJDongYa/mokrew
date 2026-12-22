@@ -37,12 +37,14 @@ function metadata(body: string): { name?: string; description?: string } {
 
 export class Skills {
   private readonly bundled = resolve(fileURLToPath(new URL('../skills', import.meta.url)));
-  constructor(private readonly directory: string, private readonly files: FileEnvironment, private readonly changed: () => void) {
+  constructor(private readonly directory: string, private readonly files: FileEnvironment, private readonly changed: () => void,
+    private readonly growthRoots: () => string[] = () => [], private readonly projectedDocuments?: string) {
     this.files.mkdirSync(directory, { recursive: true, mode: 0o700 });
   }
   private globalSources(): [Skill['scope'], string][] {
     return [
       ['bundled', this.bundled],
+      ...this.growthRoots().map((root): [Skill['scope'], string] => ['bundled', root]),
       ['user', this.directory],
     ];
   }
@@ -58,6 +60,7 @@ export class Skills {
         || !this.files.statSync(directory).isDirectory()) continue;
       for (const entry of this.files.readdirSync(directory, { withFileTypes: true })) {
         if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+        if (this.projectedDocuments && entry.name === 'document' && scope === 'bundled' && directory !== this.projectedDocuments) continue;
         const root = join(directory, entry.name);
         try {
           const path = this.packageFile(root, join(root, 'SKILL.md'));
@@ -180,9 +183,7 @@ export class Skills {
   }
   entries(reference: string, nested?: string): SkillEntry[] {
     const skill = named(this.skills(), reference, '技能');
-    const source = this.globalSources().find(([scope]) => scope === skill.scope)?.[1];
-    if (!source) throw new Error('找不到全局技能目录');
-    const root = join(source, skill.id);
+    const root = dirname(skill.path);
     if (nested && isAbsolute(nested)) throw new Error('技能资料路径须相对于该技能目录');
     const path = this.files.realpathSync(resolve(root, nested ?? '.'));
     if (!inside(root, path)) throw new Error('技能资料不在技能目录中');

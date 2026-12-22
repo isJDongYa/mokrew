@@ -305,6 +305,7 @@ try {
     components.push({ kind, package: name, declaration: selected, access: assembly.access[name] ?? [] });
   }
   const lock = { schema: 3, selection: assembly.selection, version: root.version, root: assembly.root, platforms: assembly.platforms, target, choices: assembly.choices,
+    bootstrap: assembly.bootstrap.filter(id => components.some(item => item.kind === 'growth' && item.declaration.id === id)),
     launchers: Object.fromEntries(Object.entries(assembly.launchers).map(([name, specifier]) => [name, entryOf(specifier)])),
     packages: {}, components, materials: {} };
   const prepared = new Map();

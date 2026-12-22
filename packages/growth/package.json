@@ -11,9 +11,17 @@
       "types": "./src/index.ts",
       "default": "./dist/index.js"
     },
+    "./catalogue": {
+      "types": "./src/catalogue.ts",
+      "default": "./dist/catalogue.js"
+    },
     "./module": {
       "types": "./src/module.ts",
       "default": "./dist/module.js"
+    },
+    "./sdk": {
+      "types": "./src/sdk.ts",
+      "default": "./dist/sdk.js"
     },
     "./manifest": {
       "types": "./src/manifest.ts",

@@ -32,7 +32,18 @@ export interface Child {
 }
 export interface Declaration {
   readonly children?: readonly Child[];
+  readonly name?: string;
+  readonly publisher?: string;
+  readonly permissions?: {
+    readonly read?: readonly string[];
+    readonly write?: readonly string[];
+    readonly network?: readonly string[];
+    readonly commands?: readonly { file: string; args: readonly string[] }[];
+  };
+  readonly activation?: readonly ('startup' | 'dynamic')[];
+  readonly access?: readonly ('storage' | 'inspect' | 'extensions' | 'peers')[];
   readonly resources?: readonly string[];
+  readonly executables?: readonly string[];
   readonly browser?: { readonly clientOnly?: true; readonly entries: readonly string[]; readonly assets: readonly string[] };
   readonly id: string;
   readonly version: string;
@@ -125,8 +136,10 @@ export function declarationCheck(declaration: Declaration): void {
   if (!/^[a-z][a-z\d.-]+$/u.test(id) || !/^\d+\.\d+\.\d+$/u.test(version) || typeof entry !== 'string' || !entry) {
     throw new Error('Growth 或 Sand 声明无效 ' + id);
   }
+  if (declaration.activation && (!Array.isArray(declaration.activation) || !declaration.activation.length
+    || declaration.activation.some(mode => !['startup', 'dynamic'].includes(mode)))) throw new Error('无效的 Growth 装配方式 ' + id);
   if (declaration.imports && (!Array.isArray(declaration.imports) || declaration.imports.some(rule =>
-    !/^[a-z][a-z\d.-]*\.$/u.test(rule.namespace) || !['local', 'process', 'peer'].includes(rule.isolation)))) {
+    (rule.namespace !== '*' && !/^[a-z][a-z\d.-]*\.$/u.test(rule.namespace)) || !['local', 'process', 'peer'].includes(rule.isolation)))) {
     throw new Error('Growth 的 Trait 导入范围无效 ' + id);
   }
   for (const group of [provides.map(trait => ({ trait, provider: undefined })), needs, environment]) {
@@ -143,7 +156,7 @@ export function declarationCheck(declaration: Declaration): void {
 }
 export function allowsImport(consumer: Declaration, need: Need, provider: Pick<Component, 'id' | 'isolation'>): boolean {
   return need.provider === provider.id && Boolean(consumer.imports?.some(rule =>
-    provider.isolation === rule.isolation && need.trait.id.startsWith(rule.namespace)));
+    provider.isolation === rule.isolation && (rule.namespace === '*' || need.trait.id.startsWith(rule.namespace))));
 }
 
 export { composition, visible, localProvider } from './composition.js';
