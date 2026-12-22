@@ -4,6 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { NtExecutable, NtExecutableResource, Resource } from 'resedit';
+import { iconPng, macIcon } from '../scripts/app-icons.mjs';
 import { createInstaller } from '../scripts/release-installers.mjs';
 import { fileAssociations } from '../scripts/file-associations.mjs';
 import { cliNames } from '../scripts/cli-registration.mjs';
@@ -34,14 +36,33 @@ test('installer rejects unsupported targets and missing sandbox before consuming
   assert.ok(existsSync(source.app));
 });
 
+test('macOS app icon includes standard and Retina renditions', { skip: process.platform !== 'darwin' }, t => {
+  const stage = mkdtempSync(join(tmpdir(), 'mokrew icons '));
+  t.after(() => rmSync(stage, { recursive: true, force: true }));
+  const icon = join(stage, 'mokrew.icns');
+  const extracted = join(stage, 'check.iconset');
+  macIcon(stage, icon);
+  execFileSync('/usr/bin/iconutil', ['-c', 'iconset', '-o', extracted, icon]);
+  for (const size of [16, 32, 128, 256, 512]) {
+    for (const scale of ['', '@2x']) assert.ok(existsSync(join(extracted, `icon_${size}x${size}${scale}.png`)));
+  }
+});
+
 test('NSIS compiles per-installation associations, update and removal with a spaced build path', {
   skip: !hasTool(process.env.MOKREW_MAKENSIS || 'makensis', '-VERSION'),
 }, t => {
   for (const formats of selections) {
     const source = sample(t, 'win32', formats);
     const installer = createInstaller(source);
-    assert.equal(readFileSync(installer, 'ascii').slice(0, 2), 'MZ');
+    const { entries } = NtExecutableResource.from(NtExecutable.from(readFileSync(installer)));
+    const [group] = Resource.IconGroupEntry.fromEntries(entries);
+    const icons = group.getIconItemsFromEntries(entries);
+    for (const size of [16, 20, 24, 32, 40, 48, 64, 128, 256]) {
+      const expected = iconPng(size);
+      assert.ok(icons.some(icon => Buffer.from(icon.bin).equals(expected)), `missing ${size}px installer icon`);
+    }
     const program = readFileSync(join(source.stage, 'installer.nsi'), 'utf8');
+    assert.match(program, /^UninstallIcon "mokrew\.ico"$/mu);
     const types = [...program.matchAll(/WriteRegStr HKCU "[^"]+SupportedTypes" "([^"]+)"/gu)].map(match => match[1]);
     assert.deepEqual(types, source.associations.windowsOpenWithExtensions);
     for (const key of ['docx', 'xlsx', 'pptx', 'pdf']) assert.equal(types.includes('.' + key), formats.includes(key));
@@ -66,6 +87,11 @@ test('Debian archive carries executable launchers, owned sandbox and only select
     read('--extract', file, root);
     const desktop = readFileSync(join(root, 'usr/share/applications/mokrew.desktop'), 'utf8');
     assert.ok(desktop.includes('Exec=/opt/mokrew/mokrew -- %F\n'));
+    assert.match(desktop, /^Icon=mokrew$/mu);
+    for (const size of [16, 24, 32, 48, 64, 128, 256, 512]) {
+      const icon = join(root, 'usr/share/icons/hicolor', `${size}x${size}`, 'apps/mokrew.png');
+      assert.ok(readFileSync(icon).equals(iconPng(size)), icon);
+    }
     assert.equal(desktop.match(/^MimeType=(.*)$/mu)?.[1], source.associations.linuxOpenWithMimes);
     assert.equal(desktop.includes('application/pdf;'), formats.includes('pdf'));
     for (const name of cliNames) {

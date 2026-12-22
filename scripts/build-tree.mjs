@@ -13,6 +13,7 @@ import { workspacePackages } from './workspace-packages.mjs';
 import { browserImportMap, browserMaterials } from './browser-materials.mjs';
 import { runtimeModules } from './runtime-modules.mjs';
 import { growthBoundary } from './growth-boundaries.mjs';
+import { iconPng } from './app-icons.mjs';
 
 const target = nativeTarget();
 const base = fileURLToPath(new URL('..', import.meta.url));
@@ -329,6 +330,9 @@ try {
       writeSelectedDeclaration(destination, part);
     }
     if (name === '@mokrew/growth.skills') await bundleDocumentSkill(destination, packageNames, new Set(assembly.components));
+    if (name === '@mokrew/growth.desktop') {
+      writeFileSync(join(destination, 'assets/mokrew.png'), iconPng(512, target.platform === 'darwin'));
+    }
     if (name === '@mokrew/growth.web') {
       const { documentExtensions } = await import('@mokrew/contracts/file-format');
       const editors = Object.fromEntries(assembly.selection.formats.map(format => {

@@ -4,7 +4,7 @@
   "entry": "./dist/index.js",
   "browser": {
     "entries": ["dist/ui/web.js"],
-    "assets": ["assets/index.html", "assets/typography.css", "assets/workbench.css", "assets/conversation.css",
+    "assets": ["assets/index.html", "assets/mokrew.svg", "assets/typography.css", "assets/workbench.css", "assets/conversation.css",
       "assets/panels.css", "assets/path-picker.css", "assets/markdown.css",
       "assets/editor-fonts/", "assets/file-icons/", "assets/preview-mermaid/"]
   },

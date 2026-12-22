@@ -1,5 +1,6 @@
 import { cliNames } from './cli-registration.mjs';
 import { validateTarget } from './native-target.mjs';
+import { linuxIcons, windowsIcon } from './app-icons.mjs';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, lstatSync, mkdirSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -31,6 +32,7 @@ export function createInstaller({ app, stage, target, version, identity, notaryP
   if (target.platform === 'win32') {
     const file = join(stage, filename + '-setup.exe');
     const script = join(stage, 'installer.nsi');
+    writeFileSync(join(stage, 'mokrew.ico'), Buffer.from(windowsIcon().generate()));
     const nsiPath = value => value.replaceAll('$', '$$');
     writeFileSync(script, windowsInstaller(nsiPath(app), nsiPath(file), version, windowsOpenWithExtensions));
     run(process.env.MOKREW_MAKENSIS || 'makensis', [script]);
@@ -49,10 +51,11 @@ export function createInstaller({ app, stage, target, version, identity, notaryP
     writeFileSync(join(bin, name), `#!/bin/sh\nexec /opt/mokrew/bin/${name} "$@"\n`, { mode: 0o755 });
   }
   const applications = join(payload, 'usr/share/applications');
+  linuxIcons(join(payload, 'usr/share/icons/hicolor'));
   mkdirSync(applications, { recursive: true });
   writeFileSync(join(applications, 'mokrew.desktop'), [
     '[Desktop Entry]', 'Type=Application', 'Name=Mokrew', 'TryExec=/opt/mokrew/mokrew', 'Exec=/opt/mokrew/mokrew -- %F',
-    'Terminal=false', 'Categories=Office;Development;', ...(linuxOpenWithMimes ? ['MimeType=' + linuxOpenWithMimes] : []), '',
+    'Icon=mokrew', 'Terminal=false', 'Categories=Office;Development;', ...(linuxOpenWithMimes ? ['MimeType=' + linuxOpenWithMimes] : []), '',
   ].join('\n'));
   mkdirSync(join(payload, 'DEBIAN'));
   writeFileSync(join(payload, 'DEBIAN/control'), [
@@ -98,6 +101,8 @@ function windowsInstaller(app, output, version, windowsOpenWithExtensions) {
   registration_done:`;
   return String.raw`Unicode True
 Name "Mokrew"
+Icon "mokrew.ico"
+UninstallIcon "mokrew.ico"
 OutFile "${output}"
 InstallDir "$LOCALAPPDATA\Programs\Mokrew"
 InstallDirRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Mokrew" "InstallLocation"
@@ -147,6 +152,7 @@ ${command('install')}
   RMDir /r "$PreviousApp"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Mokrew" "DisplayName" "Mokrew"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Mokrew" "DisplayIcon" '"$INSTDIR\app\mokrew.exe",0'
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Mokrew" "DisplayVersion" "${version}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Mokrew" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Mokrew" "UninstallString" '"$INSTDIR\Uninstall.exe"'

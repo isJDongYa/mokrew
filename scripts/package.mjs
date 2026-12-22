@@ -10,6 +10,7 @@ import { cliNames, commandFile } from './cli-registration.mjs';
 import { registerDevelopmentCommands, stageLocalLaunchers } from './local-launchers.mjs';
 import { nativeTarget } from './native-target.mjs';
 import { createInstaller } from './release-installers.mjs';
+import { macIcon, setWindowsIcon } from './app-icons.mjs';
 import { fileAssociations } from './file-associations.mjs';
 import { qpdfVersion, stageQpdf } from './stage-qpdf.mjs';
 import { copyTerminalRuntime, runtimeDependencies, verifyPlatformContents } from './package-runtime.mjs';
@@ -62,6 +63,9 @@ async function finishMacApp(app, program) {
   macInfo(info, 'CFBundleDisplayName', 'Mokrew');
   macInfo(info, 'CFBundleExecutable', 'mokrew');
   macInfo(info, 'CFBundleIdentifier', 'app.mokrew.desktop');
+  macIcon(dirname(app), join(app, 'Contents/Resources/mokrew.icns'));
+  macInfo(info, 'CFBundleIconFile', 'mokrew.icns');
+  rmSync(join(app, 'Contents/Resources/electron.icns'), { force: true });
   macInfo(info, 'CFBundleShortVersionString', version);
   macInfo(info, 'CFBundleVersion', version);
   run('/usr/bin/plutil', ['-replace', 'NSMicrophoneUsageDescription', '-string', '仅在选择录制讲解声音时使用麦克风。', info]);
@@ -111,6 +115,7 @@ async function assemble(app) {
   cpSync(source, app, { recursive: true, verbatimSymlinks: true });
   const executable = join(app, dirname(binary), windows ? 'mokrew.exe' : 'mokrew');
   renameSync(join(app, binary), executable);
+  if (windows) setWindowsIcon(executable);
   const resources = join(app, mac ? 'Contents/Resources' : 'resources');
   for (const name of ['LICENSE', 'LICENSES.chromium.html']) {
     if (existsSync(join(electron, name))) cpSync(join(electron, name), join(resources, name));

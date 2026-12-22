@@ -84,6 +84,12 @@ function showSlidePrintPanel(owner: BrowserWindow, pdf: Uint8Array, sheets: numb
 }
 
 async function launch(): Promise<void> {
+  const icon = fileURLToPath(new URL('../assets/mokrew.png', import.meta.url));
+  if (process.platform === 'darwin') {
+    if (!app.isPackaged) app.dock?.setIcon(icon);
+  } else {
+    app.on('browser-window-created', (_event, owner) => owner.setIcon(icon));
+  }
   const scope = randomUUID();
   const connection = runtime = await openInteractiveRuntime('desktop', browser, scope);
   const url = connection.url;

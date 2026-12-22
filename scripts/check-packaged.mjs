@@ -342,6 +342,12 @@ async function checkDesktop(expectedMode = 'persistent', dockCheck) {
     const runtime = JSON.parse(call('status', '--json')).runtime;
     assert.equal(runtime.mode, expectedMode);
     if (expectedMode === 'desktop') {
+      const favicon = await evaluate('document.querySelector(\'link[rel="icon"]\')?.href');
+      assert.equal(favicon, new URL('/mokrew.svg', runtime.url).href);
+      const icon = await fetch(favicon);
+      assert.equal(icon.status, 200);
+      assert.equal(icon.headers.get('content-type'), 'image/svg+xml');
+      assert.equal(await icon.text(), readFileSync(join(program, 'node_modules/@mokrew/growth.web/assets/mokrew.svg'), 'utf8'));
       const tabs = () => evaluate(`[...document.querySelectorAll('[data-file-tab=true]')].map(tab => ({
         name: tab.querySelector('.tab-name')?.textContent, active: tab.dataset.active === 'true',
       }))`);
