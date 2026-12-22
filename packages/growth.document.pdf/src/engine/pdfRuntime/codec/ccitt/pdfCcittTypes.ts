@@ -1,8 +1,7 @@
-// @ts-nocheck
 export class CcittBitReader {
     data;
     bitOffset = 0;
-    constructor(data) {
+    constructor(data: Uint8Array) {
         this.data = data;
     }
     get offset() {

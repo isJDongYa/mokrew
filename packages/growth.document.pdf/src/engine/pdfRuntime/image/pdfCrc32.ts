@@ -1,4 +1,3 @@
-// @ts-nocheck
 const CRC32_TABLE = Uint32Array.from({ length: 256 }, (_value, index) => {
     let entry = index;
     for (let bit = 0; bit < 8; bit += 1) {
@@ -6,7 +5,7 @@ const CRC32_TABLE = Uint32Array.from({ length: 256 }, (_value, index) => {
     }
     return entry >>> 0;
 });
-export function pdfCrc32(buffers) {
+export function pdfCrc32(buffers: Iterable<Iterable<number>>) {
     let crc = 0xffffffff;
     for (const buffer of buffers) {
         for (const byte of buffer) {

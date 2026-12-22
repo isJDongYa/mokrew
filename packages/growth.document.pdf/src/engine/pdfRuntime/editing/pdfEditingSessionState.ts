@@ -1,5 +1,16 @@
-// @ts-nocheck
-export function pdfEditingSessionState(session) {
+type EditingState = {
+    sessionId: string;
+    filePath: string;
+    sourceDigest: string;
+    documentAst: {revision: number};
+    cursor: number;
+    cleanCursor: number;
+    history: readonly unknown[];
+    model: {security: {encrypted: boolean}};
+    signatureCount: number;
+};
+
+export function pdfEditingSessionState(session: EditingState) {
     return Object.freeze({
         id: session.sessionId,
         filePath: session.filePath,

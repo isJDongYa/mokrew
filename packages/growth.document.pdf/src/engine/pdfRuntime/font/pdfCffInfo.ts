@@ -1,7 +1,6 @@
-// @ts-nocheck
 import { parsePdfCffCharset } from './pdfCffCharset.js';
 import { pdfCffDictOperand, parsePdfCffDictNumbers, readPdfCffIndex, } from './pdfCffData.js';
-export function parsePdfCffInfo(cff) {
+export function parsePdfCffInfo(cff: Uint8Array) {
     if (cff.length < 4) {
         return null;
     }

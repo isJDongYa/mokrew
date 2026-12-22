@@ -1,9 +1,9 @@
-// @ts-nocheck
 import { pdfNameValue, resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { formerPdfSignatureObjects } from '../document/pdfSignatureCoverage.js';
 import { isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
 
-export function countPdfSignatures(model) {
+type Model = ReturnType<typeof import('../document/pdfDocumentModel.js').parsePdfDocumentModel>;
+export function countPdfSignatures(model: Model) {
     const { objects } = model;
     let count = 0;
     for (const object of objects.values()) {

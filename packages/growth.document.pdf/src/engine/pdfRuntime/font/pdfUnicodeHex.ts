@@ -1,5 +1,4 @@
-// @ts-nocheck
-export function pdfUnicodeFromUtf16BeHex(hex) {
+export function pdfUnicodeFromUtf16BeHex(hex: string) {
     const normalized = hex.replace(/\s+/g, '');
     const bytes = Buffer.from(normalized.length % 2 === 0 ? normalized : `${normalized}0`, 'hex');
     let offset = bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff ? 2 : 0;

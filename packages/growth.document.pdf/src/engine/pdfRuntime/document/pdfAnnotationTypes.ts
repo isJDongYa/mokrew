@@ -1,4 +1,3 @@
-// @ts-nocheck
 export const PDF_MARKUP_ANNOTATION_SUBTYPES = Object.freeze([
     'Text', 'FreeText', 'Line', 'Square', 'Circle', 'Polygon', 'PolyLine',
     'Highlight', 'Underline', 'Squiggly', 'StrikeOut', 'Stamp', 'Caret', 'Ink',
@@ -12,10 +11,10 @@ export const PDF_STANDARD_ANNOTATION_SUBTYPES = Object.freeze([
 ]);
 const PDF_STANDARD_ANNOTATION_SUBTYPE_SET = new Set(PDF_STANDARD_ANNOTATION_SUBTYPES);
 
-export function isStandardPdfAnnotationSubtype(subtype) {
+export function isStandardPdfAnnotationSubtype(subtype: string) {
     return PDF_STANDARD_ANNOTATION_SUBTYPE_SET.has(subtype);
 }
 
-export function pdfAnnotationCanHavePopup(subtype) {
+export function pdfAnnotationCanHavePopup(subtype: string) {
     return PDF_MARKUP_ANNOTATION_SUBTYPE_SET.has(subtype);
 }

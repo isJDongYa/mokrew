@@ -1,5 +1,4 @@
-// @ts-nocheck
-export const applyPdfMatrixToContext = (context, matrix) => {
+export const applyPdfMatrixToContext = (context: {transform(a:number,b:number,c:number,d:number,e:number,f:number):void}, matrix: ArrayLike<number>) => {
     if (matrix.length < 6) {
         return;
     }

@@ -1,4 +1,3 @@
-// @ts-nocheck
 export const OOXML_NAMESPACE = Object.freeze({
     xml: 'http://www.w3.org/XML/1998/namespace',
     xmlns: 'http://www.w3.org/2000/xmlns/',
@@ -80,7 +79,7 @@ export const OOXML_NAMESPACE = Object.freeze({
     mokrewWordIdentifiers: 'urn:mokrew:word-identifiers:2026',
     legacyWordIdentifiers: 'https://echo.ink/ns/word-identifiers/2026',
 });
-const packageNamespaces = new Set([
+const packageNamespaces = new Set<string>([
     OOXML_NAMESPACE.contentTypes,
     OOXML_NAMESPACE.relationships,
     OOXML_NAMESPACE.coreProperties,
@@ -89,19 +88,19 @@ const packageNamespaces = new Set([
     OOXML_NAMESPACE.relationshipAttributes,
     OOXML_NAMESPACE.strictRelationshipAttributes,
 ]);
-const wordNamespaces = new Set([
+const wordNamespaces = new Set<string>([
     OOXML_NAMESPACE.wordprocessingml,
     OOXML_NAMESPACE.strictWordprocessingml,
 ]);
-const spreadsheetNamespaces = new Set([
+const spreadsheetNamespaces = new Set<string>([
     OOXML_NAMESPACE.spreadsheetml,
     OOXML_NAMESPACE.strictSpreadsheetml,
 ]);
-const presentationNamespaces = new Set([
+const presentationNamespaces = new Set<string>([
     OOXML_NAMESPACE.presentationml,
     OOXML_NAMESPACE.strictPresentationml,
 ]);
-const drawingNamespaces = new Set([
+const drawingNamespaces = new Set<string>([
     OOXML_NAMESPACE.drawingml,
     OOXML_NAMESPACE.strictDrawingml,
     OOXML_NAMESPACE.wordprocessingDrawing,
@@ -117,7 +116,7 @@ const drawingNamespaces = new Set([
     OOXML_NAMESPACE.spreadsheetDrawing,
     OOXML_NAMESPACE.lockedCanvas,
 ]);
-const presentationExtensionNamespaces = new Set([
+const presentationExtensionNamespaces = new Set<string>([
     OOXML_NAMESPACE.powerpoint2010,
     OOXML_NAMESPACE.powerpoint2012,
     OOXML_NAMESPACE.powerpoint2015,
@@ -133,7 +132,7 @@ const presentationExtensionNamespaces = new Set([
     OOXML_NAMESPACE.powerpoint2022Reactions,
     OOXML_NAMESPACE.officeExtensionList2019,
 ]);
-const wordExtensionNamespaces = new Set([
+const wordExtensionNamespaces = new Set<string>([
     OOXML_NAMESPACE.word2010,
     OOXML_NAMESPACE.word2012,
     OOXML_NAMESPACE.word2015Symex,
@@ -148,7 +147,7 @@ const wordExtensionNamespaces = new Set([
     OOXML_NAMESPACE.word2026CommentEntityInfo,
     OOXML_NAMESPACE.documentTasks,
 ]);
-export const SUPPORTED_DOCX_NAMESPACES = new Set([
+export const SUPPORTED_DOCX_NAMESPACES = new Set<string>([
     OOXML_NAMESPACE.word2010Drawing,
     OOXML_NAMESPACE.strictLockedCanvas,
     OOXML_NAMESPACE.wordprocessingGroup,
@@ -167,12 +166,12 @@ export const SUPPORTED_DOCX_NAMESPACES = new Set([
     OOXML_NAMESPACE.mokrewWordIdentifiers,
     OOXML_NAMESPACE.legacyWordIdentifiers,
 ]);
-const strictSheetDrawingNamespaces = new Set([
+const strictSheetDrawingNamespaces = new Set<string>([
     OOXML_NAMESPACE.strictChartDrawing,
     OOXML_NAMESPACE.strictDiagram,
     OOXML_NAMESPACE.strictSpreadsheetDrawing,
 ]);
-export const SUPPORTED_XLSX_NAMESPACES = new Set([
+export const SUPPORTED_XLSX_NAMESPACES = new Set<string>([
     ...strictSheetDrawingNamespaces,
     OOXML_NAMESPACE.strictLockedCanvas,
     ...packageNamespaces,
@@ -192,7 +191,7 @@ export const SUPPORTED_XLSX_NAMESPACES = new Set([
     OOXML_NAMESPACE.spreadsheetRevision2015,
     OOXML_NAMESPACE.excel2006Main,
 ]);
-export const SUPPORTED_PPTX_NAMESPACES = new Set([
+export const SUPPORTED_PPTX_NAMESPACES = new Set<string>([
     ...packageNamespaces,
     ...presentationNamespaces,
     ...drawingNamespaces,
@@ -206,7 +205,7 @@ export const SUPPORTED_PPTX_NAMESPACES = new Set([
     OOXML_NAMESPACE.xml,
     OOXML_NAMESPACE.xmlns,
 ]);
-export function classifyOoxmlName(name) {
+export function classifyOoxmlName(name: {namespaceUri:string; localName:string}) {
     const namespaceUri = name.namespaceUri;
     let family;
     let standardDefined = true;

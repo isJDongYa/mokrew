@@ -1,4 +1,3 @@
-// @ts-nocheck
 export const PDF2_CONFORMANCE_LEDGER = {
     standard: 'ISO 32000-2:2020',
     errata: 'Errata Collection 3',
@@ -226,12 +225,12 @@ export const PDF2_CONFORMANCE_LEDGER = {
         },
     ],
 };
-export function findPdf2ConformanceEntry(idOrDiagnostic) {
+export function findPdf2ConformanceEntry(idOrDiagnostic: string) {
     return PDF2_CONFORMANCE_LEDGER.entries.find((entry) => (entry.id === idOrDiagnostic
         || entry.diagnostics.includes(idOrDiagnostic)
         || entry.diagnostics.some((diagnostic) => idOrDiagnostic.startsWith(`${diagnostic}.`))));
 }
-export function pdf2ConformanceEntryForFeature(feature) {
+export function pdf2ConformanceEntryForFeature(feature: string) {
     return PDF2_CONFORMANCE_LEDGER.entries.find((entry) => (entry.featureKeys.includes(feature)
         || entry.featureKeys.some((key) => feature === key || feature.startsWith(`${key}:`))));
 }

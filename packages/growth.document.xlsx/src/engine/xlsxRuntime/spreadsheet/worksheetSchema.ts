@@ -1,4 +1,3 @@
-// @ts-nocheck
 export const XLSX_WORKSHEET_CHILD_ORDER = Object.freeze([
     'sheetPr',
     'dimension',
@@ -41,6 +40,6 @@ export const XLSX_WORKSHEET_CHILD_ORDER = Object.freeze([
     'extLst',
 ]);
 const WORKSHEET_CHILD_ORDER_INDEX = new Map(XLSX_WORKSHEET_CHILD_ORDER.map((kind, index) => [kind, index]));
-export function xlsxWorksheetChildOrder(kind) {
+export function xlsxWorksheetChildOrder(kind: string) {
     return WORKSHEET_CHILD_ORDER_INDEX.get(kind);
 }

@@ -1,19 +1,18 @@
-// @ts-nocheck
 import * as path from 'node:path';
-export function parsePositiveInteger(value) {
+export function parsePositiveInteger(value: string | null | undefined) {
     if (!value)
         return null;
     const parsed = Number.parseInt(value, 10);
     return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
 }
-export function normalizePartPath(partPath) {
+export function normalizePartPath(partPath: string) {
     const normalized = path.posix.normalize(partPath.replace(/\\/g, '/').replace(/^\/+/, ''));
     if (!normalized || normalized === '.' || normalized.startsWith('../') || normalized === '..') {
         return '';
     }
     return normalized;
 }
-export function getMimeTypeByPartPath(partPath) {
+export function getMimeTypeByPartPath(partPath: string) {
     const ext = path.extname(partPath).toLowerCase();
     if (ext === '.png')
         return 'image/png';
