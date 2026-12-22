@@ -1,3 +1,4 @@
+import type { OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { getOoxmlAttribute, childOoxmlElements, serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { deflateSync, inflateSync } from 'node:zlib';
 import { escapePdfXfdfText as escape, parsePdfXfdfRoot, xfdfChildren, xfdfNamespace } from './pdfXfdf.js';
@@ -101,7 +102,7 @@ function annotation(node: XmlElement, parentPage?: number): XfdfAnnotation {
   const type = xfdfSubtype(node.name.localName);
   if (!type) throw new TypeError('Unsupported XFDF annotation: ' + node.name.localName);
   if (type === 'Popup' && parentPage === undefined) throw new TypeError('A standalone XFDF popup needs its parent annotation');
-  const attr = (key: string) => attribute(node, key);
+  const attr = (key: string) => attribute(node as OoxmlXmlElement, key);
   const page = attr('page');
   const index = page === undefined ? (parentPage ?? 0) - 1 : finite(page, 'page index');
   if (!Number.isSafeInteger(index) || index < 0 || parentPage !== undefined && index + 1 !== parentPage) throw new RangeError('Invalid XFDF annotation page');
@@ -158,7 +159,7 @@ function annotation(node: XmlElement, parentPage?: number): XfdfAnnotation {
   if (rich) {
     const body = childOoxmlElements(rich, 'http://www.w3.org/1999/xhtml', 'body')[0];
     if (body) {
-      data.richText = serializeOoxmlXml({ children: [body] });
+      data.richText = serializeOoxmlXml({ children: [body] } as OoxmlXmlDocument);
       if (data.contents === undefined) data.contents = xmlText(body);
     }
   }
@@ -192,9 +193,9 @@ function annotation(node: XmlElement, parentPage?: number): XfdfAnnotation {
     const filename = attr('file') ?? attr('File');
     const payload = elements(node, 'data')[0];
     if (!filename || !payload) throw new TypeError('An XFDF file attachment requires an embedded payload and filename');
-    const mode = attribute(payload, 'mode');
-    const encoding = attribute(payload, 'encoding');
-    const filter = attribute(payload, 'filter');
+    const mode = attribute(payload as OoxmlXmlElement, 'mode');
+    const encoding = attribute(payload as OoxmlXmlElement, 'encoding');
+    const filter = attribute(payload as OoxmlXmlElement, 'filter');
     const source = xmlText(payload);
     if (!['raw', 'filtered'].includes(mode ?? '')) throw new TypeError('Invalid XFDF attachment stream mode');
     let bytes: Uint8Array;
@@ -204,7 +205,7 @@ function annotation(node: XmlElement, parentPage?: number): XfdfAnnotation {
       bytes = Buffer.from(hex, 'hex');
     } else if (encoding === 'ascii' && /^[\x00-\x7f]+$/u.test(source)) bytes = Buffer.from(source, 'ascii');
     else throw new TypeError('Unsupported XFDF attachment stream encoding');
-    const length = attribute(payload, 'length');
+    const length = attribute(payload as OoxmlXmlElement, 'length');
     if (length !== undefined && finite(length, 'attachment length') !== bytes.length) throw new RangeError('Incorrect XFDF attachment stream length');
     if (mode === 'raw' && filter) {
       if (filter !== 'FlateDecode') throw new RangeError('Unsupported XFDF attachment stream filter: ' + filter);

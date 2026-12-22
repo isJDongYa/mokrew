@@ -1,3 +1,4 @@
+import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { modelPerspectiveLens, pairedModelBranch } from './slideAlternatives.js';
 import type { DrawingNode } from './drawingExtensions.js';
 import { unregisteredDrawingPayloads } from './drawingExtensionPayload.js';
@@ -137,7 +138,7 @@ export function capturePptxOpaqueMarkup(document: { children: Node[] }, raw: str
           characterEnd: range.end, parent: attribute ? path : parent, position, scope,
           shapeIds: Object.freeze([...ids]), relationshipIds: Object.freeze([...links]),
           ...(creationId ? { drawingCreationId: creationId } : {}), ...binding, ...modelOwner, ...(camera ? { camera } : {}),
-          lexical, fingerprint: digest(attribute ? attribute.value ?? '' : serializeOoxmlXml({ children: [node] })),
+          lexical, fingerprint: digest(attribute ? attribute.value ?? '' : serializeOoxmlXml({ children: [node as OoxmlXmlNode] } as Parameters<typeof serializeOoxmlXml>[0])),
           boundary: alternate ? 'alternate' : identity ? 'identity' : !attribute && (ids.size > shapes.length || transitionPath?.includes(node)) ? 'wrapper' : 'preserve',
         }));
       }

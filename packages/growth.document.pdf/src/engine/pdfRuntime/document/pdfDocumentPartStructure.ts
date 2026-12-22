@@ -86,7 +86,7 @@ export function pdfDocumentPartIndex(document: PdfDocumentModel) {
       issues.add('missing-node');
       return undefined;
     }
-    const parentRef = pdfStructureRefKey(isPdfRef(node.entries.Parent) ? node.entries.Parent : undefined) ?? undefined;
+    const parentRef = pdfStructureRefKey((isPdfRef(node.entries.Parent) ? node.entries.Parent : undefined)!) ?? undefined;
     if (expectedParent && parentRef !== expectedParent) issues.add('unexpected-parent');
     const hasStart = node.entries.Start !== undefined;
     const startRef = isPdfRef(node.entries.Start) && pdfStructureRefKey(node.entries.Start);

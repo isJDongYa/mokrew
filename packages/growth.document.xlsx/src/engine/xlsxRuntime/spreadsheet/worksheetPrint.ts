@@ -1,4 +1,12 @@
-// @ts-nocheck
+import type {
+  XlsxHeaderFooterContentEdit, XlsxHeaderFooterContentField, XlsxHeaderFooterContentModel,
+  XlsxHeaderFooterEdit, XlsxHeaderFooterField, XlsxHeaderFooterFormatting, XlsxHeaderFooterModel,
+  XlsxHeaderFooterPosition, XlsxHeaderFooterSectionModel, XlsxHeaderFooterToken, XlsxPageBreakAxis,
+  XlsxPageBreakCollectionModel, XlsxPageBreakEdit, XlsxPageBreakModel, XlsxPageMarginsModel,
+  XlsxPageSetupEdit, XlsxPageSetupModel, XlsxPositiveUniversalMeasure, XlsxPrintOptionsModel,
+  XlsxWorksheetChildKind, XlsxWorksheetPrintSettingsEdit,
+} from './spreadsheetTypes.js';
+import type { OoxmlArchiveEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { isSheetPaperSize, sheetPaperDimensions } from '@mokrew/document/sheet-layout';
 import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { readXlsxXmlSpace } from './xmlSpace.js';
@@ -7,7 +15,7 @@ import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
-export function parseXlsxPrintOptions(element) {
+export function parseXlsxPrintOptions(element: OoxmlXmlElement | undefined): XlsxPrintOptionsModel | undefined {
     if (!element)
         return undefined;
     assertEmptyElement(element, 'printOptions');
@@ -19,7 +27,7 @@ export function parseXlsxPrintOptions(element) {
         gridLinesSet: booleanAttribute(element, 'gridLinesSet', true),
     });
 }
-export function parseXlsxPageMargins(element) {
+export function parseXlsxPageMargins(element: OoxmlXmlElement | undefined): XlsxPageMarginsModel | undefined {
     if (!element)
         return undefined;
     assertEmptyElement(element, 'pageMargins');
@@ -32,7 +40,12 @@ export function parseXlsxPageMargins(element) {
         footer: requiredFiniteDouble(element, 'footer'),
     });
 }
-export function parseXlsxPageSetup(entries, element, context) {
+export function parseXlsxPageSetup(entries: OoxmlArchiveEntries, element: OoxmlXmlElement | undefined, context: Readonly<{
+    chartSheet?: boolean;
+    worksheetPart: string;
+    relationshipAttributeNamespace: string;
+    documentRelationshipNamespace: string;
+  }>): XlsxPageSetupModel | undefined {
     if (!element)
         return undefined;
     assertEmptyElement(element, 'pageSetup');
@@ -40,7 +53,7 @@ export function parseXlsxPageSetup(entries, element, context) {
     const printerRelationship = resolvePrinterSettingsRelationship(entries, context, relationshipId);
     return Object.freeze({
         ...parseXlsxPaperSetup(element),
-        ...(!context.chartSheet && {
+        ...(!(context as typeof context & { chartSheet: any }).chartSheet && {
             scale: scaleAttribute(element),
             fitToWidth: unsignedAttribute(element, 'fitToWidth', 1),
             fitToHeight: unsignedAttribute(element, 'fitToHeight', 1),
@@ -60,7 +73,7 @@ export function parseXlsxPageSetup(entries, element, context) {
 }
 // The stock, orientation and page-number fields are common to SML worksheets,
 // chart sheets and DrawingML charts. Printer relationships belong to SML.
-export function parseXlsxPaperSetup(element) {
+export function parseXlsxPaperSetup(element: OoxmlXmlElement) {
     const paper = {
         paperSize: unsignedAttribute(element, 'paperSize', 1),
         ...optionalMeasureProperty('paperHeight', element),
@@ -77,19 +90,19 @@ export function parseXlsxPaperSetup(element) {
         useFirstPageNumber: booleanAttribute(element, 'useFirstPageNumber', false),
     });
 }
-export function parseXlsxHeaderFooter(element, namespaceUri) {
+export function parseXlsxHeaderFooter(element: OoxmlXmlElement | undefined, namespaceUri: string): XlsxHeaderFooterModel | undefined {
     if (!element)
         return undefined;
     const children = childOoxmlElements(element);
     let previousOrder = -1;
-    const seen = new Set();
-    const contents = {};
+    const seen = new Set<string>();
+    const contents: Partial<Record<XlsxHeaderFooterContentField, XlsxHeaderFooterContentModel>> = {};
     for (const child of children) {
-        if (child.name.namespaceUri !== namespaceUri || !HEADER_FOOTER_CONTENT_FIELDS.includes(child.name.localName)) {
+        if (child.name.namespaceUri !== namespaceUri || !HEADER_FOOTER_CONTENT_FIELDS.includes(child.name.localName as XlsxHeaderFooterContentField)) {
             throw new Error(`XLSX headerFooter contains an unsupported child: ${child.name.qualifiedName}`);
         }
         const field = child.name.localName;
-        const order = HEADER_FOOTER_CONTENT_FIELDS.indexOf(field);
+        const order = HEADER_FOOTER_CONTENT_FIELDS.indexOf(field as XlsxHeaderFooterContentField);
         if (order < previousOrder)
             throw new Error(`XLSX headerFooter child order is invalid at ${field}`);
         if (seen.has(field))
@@ -101,7 +114,7 @@ export function parseXlsxHeaderFooter(element, namespaceUri) {
         const raw = child.children.flatMap((node) => node.kind === 'text' || node.kind === 'cdata' ? [node.value] : []).join('');
         const xmlSpace = readXlsxXmlSpace(child, 'header/footer');
         const parsed = parseXlsxHeaderFooterContent(raw);
-        contents[field] = xmlSpace === undefined ? parsed : Object.freeze({ ...parsed, xmlSpace });
+        contents[field as keyof typeof contents] = xmlSpace === undefined ? parsed : Object.freeze({ ...parsed, xmlSpace });
     }
     return Object.freeze({
         differentOddEven: booleanAttribute(element, 'differentOddEven', false),
@@ -111,7 +124,7 @@ export function parseXlsxHeaderFooter(element, namespaceUri) {
         ...contents,
     });
 }
-export function parseXlsxPageBreaks(element, namespaceUri, stableSheetId, axis) {
+export function parseXlsxPageBreaks(element: OoxmlXmlElement | undefined, namespaceUri: string, stableSheetId: string, axis: XlsxPageBreakAxis): XlsxPageBreakCollectionModel | undefined {
     if (!element)
         return undefined;
     const children = childOoxmlElements(element);
@@ -130,11 +143,11 @@ export function parseXlsxPageBreaks(element, namespaceUri, stableSheetId, axis) 
     }
     return Object.freeze({ count, manualBreakCount, breaks: Object.freeze(breaks) });
 }
-export function parseXlsxHeaderFooterContent(raw) {
+export function parseXlsxHeaderFooterContent(raw: string): XlsxHeaderFooterContentModel {
     if (!raw)
         return Object.freeze({ raw, sections: Object.freeze([]) });
-    const sections = [];
-    let current;
+    const sections: XlsxHeaderFooterSectionModel[] = [];
+    let current: { position: XlsxHeaderFooterPosition; tokens: XlsxHeaderFooterToken[] } | undefined;
     let text = '';
     const flushText = () => {
         if (!text || !current)
@@ -194,7 +207,7 @@ export function parseXlsxHeaderFooterContent(raw) {
             continue;
         }
         if (/\d/u.test(code)) {
-            const match = /^\d+(?:\.\d+)?/u.exec(raw.slice(index + 1));
+            const match = /^\d+(?:\.\d+)?/u.exec(raw.slice(index + 1))!;
             const points = Number(match[0]);
             if (!Number.isFinite(points))
                 throw new Error('XLSX header/footer font size is invalid');
@@ -204,19 +217,19 @@ export function parseXlsxHeaderFooterContent(raw) {
         }
         if (code === 'K') {
             const payload = raw.slice(index + 2);
-            const rgb = /^([0-9A-Fa-f]{6})/u.exec(payload);
+            const rgb = /^([0-9A-Fa-f]{6})/u.exec(payload)!;
             const theme = /^([0-9A-Fa-f]{2})([+-][0-9A-Fa-f]{3,4})/u.exec(payload);
             if (!rgb && !theme)
                 throw new Error('XLSX header/footer color code is invalid');
             if (theme) {
                 section.tokens.push(Object.freeze({
-                    kind: 'color', color: Object.freeze({ kind: 'theme', theme: theme[1].toUpperCase(), tint: theme[2].toUpperCase() }),
+                    kind: 'color', color: Object.freeze({ kind: 'theme', theme: theme[1]!.toUpperCase(), tint: theme[2]!.toUpperCase() }),
                 }));
                 index += 2 + theme[0].length;
             }
             else {
                 section.tokens.push(Object.freeze({
-                    kind: 'color', color: Object.freeze({ kind: 'rgb', rgb: rgb[1].toUpperCase() }),
+                    kind: 'color', color: Object.freeze({ kind: 'rgb', rgb: rgb[1]!.toUpperCase() }),
                 }));
                 index += 2 + rgb[0].length;
             }
@@ -252,24 +265,28 @@ export function parseXlsxHeaderFooterContent(raw) {
         }))),
     });
 }
-export function buildXlsxPrintOptionsElement(prefix, namespaceUri, edit) {
+export function buildXlsxPrintOptionsElement(prefix: string, namespaceUri: string, edit: Readonly<Partial<XlsxPrintOptionsModel>>): OoxmlXmlElement {
     const element = ooxmlElement(ooxmlName(prefix, 'printOptions', namespaceUri));
     for (const field of PRINT_OPTION_FIELDS) {
-        const value = edit[field];
+        const value = edit[field as keyof typeof edit];
         if (value !== undefined)
             setOoxmlAttribute(element, ooxmlName('', field, ''), value ? '1' : '0');
     }
     parseXlsxPrintOptions(element);
     return element;
 }
-export function buildXlsxPageMarginsElement(prefix, namespaceUri, edit) {
+export function buildXlsxPageMarginsElement(prefix: string, namespaceUri: string, edit: XlsxPageMarginsModel): OoxmlXmlElement {
     const element = ooxmlElement(ooxmlName(prefix, 'pageMargins', namespaceUri));
     for (const field of PAGE_MARGIN_FIELDS)
-        setOoxmlAttribute(element, ooxmlName('', field, ''), String(edit[field]));
+        setOoxmlAttribute(element, ooxmlName('', field, ''), String(edit[field as keyof typeof edit]));
     parseXlsxPageMargins(element);
     return element;
 }
-export function buildXlsxPageSetupElement(entries, prefix, namespaceUri, edit, context) {
+export function buildXlsxPageSetupElement(entries: OoxmlArchiveEntries, prefix: string, namespaceUri: string, edit: XlsxPageSetupEdit, context: Readonly<{
+    worksheetPart: string;
+    relationshipAttributeNamespace: string;
+    documentRelationshipNamespace: string;
+  }>): OoxmlXmlElement {
     validatePageSetupEdit(edit);
     const element = ooxmlElement(ooxmlName(prefix, 'pageSetup', namespaceUri));
     for (const field of PAGE_SETUP_UNSIGNED_FIELDS)
@@ -293,15 +310,15 @@ export function buildXlsxPageSetupElement(entries, prefix, namespaceUri, edit, c
     parseXlsxPageSetup(entries, element, context);
     return element;
 }
-export function buildXlsxHeaderFooterElement(prefix, namespaceUri, edit) {
+export function buildXlsxHeaderFooterElement(prefix: string, namespaceUri: string, edit: XlsxHeaderFooterEdit): OoxmlXmlElement {
     const element = ooxmlElement(ooxmlName(prefix, 'headerFooter', namespaceUri));
     for (const [field, attribute] of [
         ['differentOddEven', 'differentOddEven'], ['differentFirst', 'differentFirst'],
         ['scaleWithDocument', 'scaleWithDoc'], ['alignWithMargins', 'alignWithMargins'],
     ]) {
-        const value = edit[field];
+        const value = edit[field! as keyof typeof edit];
         if (value !== undefined)
-            setOoxmlAttribute(element, ooxmlName('', attribute, ''), value ? '1' : '0');
+            setOoxmlAttribute(element, ooxmlName('', attribute!, ''), value ? '1' : '0');
     }
     for (const field of HEADER_FOOTER_CONTENT_FIELDS) {
         const value = edit[field];
@@ -314,7 +331,7 @@ export function buildXlsxHeaderFooterElement(prefix, namespaceUri, edit) {
     parseXlsxHeaderFooter(element, namespaceUri);
     return element;
 }
-export function buildXlsxPageBreaksElement(prefix, namespaceUri, axis, edits, stableId = 'worksheet:print-build') {
+export function buildXlsxPageBreaksElement(prefix: string, namespaceUri: string, axis: XlsxPageBreakAxis, edits: readonly XlsxPageBreakEdit[], stableId = 'worksheet:print-build'): OoxmlXmlElement {
     const element = ooxmlElement(ooxmlName(prefix, axis === 'row' ? 'rowBreaks' : 'colBreaks', namespaceUri), [
         { name: ooxmlName('', 'count', ''), value: String(edits.length) },
         { name: ooxmlName('', 'manualBreakCount', ''), value: String(edits.filter(({ manual }) => manual === true).length) },
@@ -329,10 +346,10 @@ export function buildXlsxPageBreaksElement(prefix, namespaceUri, axis, edits, st
     parseXlsxPageBreaks(element, namespaceUri, stableId, axis);
     return element;
 }
-export function applyXlsxWorksheetPrintSettingsEdit(entries, edit) {
+export function applyXlsxWorksheetPrintSettingsEdit(entries: Map<string, Uint8Array>, edit: XlsxWorksheetPrintSettingsEdit): readonly string[] {
     validateEdit(edit);
     const inspection = inspectXlsxPackage(entries);
-    const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }) => id === edit.sheetId);
+    const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }: { id: string }) => id === edit.sheetId);
     if (!sheet)
         throw new Error(`XLSX worksheet was not found: ${edit.sheetId}`);
     const chartSheet = sheet.kind === 'chartSheet';
@@ -343,7 +360,7 @@ export function applyXlsxWorksheetPrintSettingsEdit(entries, edit) {
         if (edit.rowBreaks !== undefined || edit.columnBreaks !== undefined || edit.printOptions !== undefined)
             throw new TypeError('XLSX chart sheets do not support worksheet breaks or print options');
         for (const name of ['scale', 'fitToWidth', 'fitToHeight', 'pageOrder', 'cellComments', 'errors']) {
-            if (edit.pageSetup?.[name] != null)
+            if (edit.pageSetup?.[name as keyof XlsxPageSetupEdit] != null)
                 throw new TypeError('XLSX chart sheet pageSetup does not support ' + name);
         }
     } else parseXlsxWorksheetModel(entries, edit.sheetId);
@@ -378,7 +395,7 @@ export function applyXlsxWorksheetPrintSettingsEdit(entries, edit) {
         return Object.freeze([]);
     return Object.freeze([sheet.partPath]);
 }
-function setPrintOptions(root, namespaceUri, edit) {
+function setPrintOptions(root: OoxmlXmlElement, namespaceUri: string, edit: Readonly<Partial<XlsxPrintOptionsModel>> | null): void {
     const existing = firstOoxmlElement(root, namespaceUri, 'printOptions');
     if (edit === null) {
         if (existing)
@@ -387,12 +404,12 @@ function setPrintOptions(root, namespaceUri, edit) {
     }
     const element = existing ?? insertWorksheetChild(root, namespaceUri, 'printOptions');
     for (const field of PRINT_OPTION_FIELDS) {
-        const value = edit[field];
+        const value = edit[field as keyof typeof edit];
         if (value !== undefined)
             setOoxmlAttribute(element, ooxmlName('', field, ''), value ? '1' : '0');
     }
 }
-function setPageMargins(root, namespaceUri, edit) {
+function setPageMargins(root: OoxmlXmlElement, namespaceUri: string, edit: XlsxPageMarginsModel | null): void {
     const existing = firstOoxmlElement(root, namespaceUri, 'pageMargins');
     if (edit === null) {
         if (existing)
@@ -401,10 +418,14 @@ function setPageMargins(root, namespaceUri, edit) {
     }
     const element = existing ?? insertWorksheetChild(root, namespaceUri, 'pageMargins');
     for (const field of PAGE_MARGIN_FIELDS) {
-        setOoxmlAttribute(element, ooxmlName('', field, ''), String(edit[field]));
+        setOoxmlAttribute(element, ooxmlName('', field, ''), String(edit[field as keyof typeof edit]));
     }
 }
-function setPageSetup(entries, root, namespaceUri, edit, context) {
+function setPageSetup(entries: OoxmlArchiveEntries, root: OoxmlXmlElement, namespaceUri: string, edit: XlsxPageSetupEdit | null, context: Readonly<{
+    worksheetPart: string;
+    relationshipAttributeNamespace: string;
+    documentRelationshipNamespace: string;
+  }>): void {
     const existing = firstOoxmlElement(root, namespaceUri, 'pageSetup');
     if (edit === null) {
         if (existing)
@@ -435,7 +456,7 @@ function setPageSetup(entries, root, namespaceUri, edit, context) {
         setOoxmlAttribute(element, ooxmlName('r', 'id', context.relationshipAttributeNamespace), edit.printerSettingsRelationshipId === null ? undefined : edit.printerSettingsRelationshipId);
     }
 }
-function setHeaderFooter(root, namespaceUri, edit) {
+function setHeaderFooter(root: OoxmlXmlElement, namespaceUri: string, edit: XlsxHeaderFooterEdit | null): void {
     const existing = firstOoxmlElement(root, namespaceUri, 'headerFooter');
     if (edit === null) {
         if (existing)
@@ -450,9 +471,9 @@ function setHeaderFooter(root, namespaceUri, edit) {
         ['alignWithMargins', 'alignWithMargins'],
     ];
     for (const [field, attribute] of booleanFields) {
-        const value = edit[field];
+        const value = edit[field! as keyof typeof edit];
         if (value !== undefined)
-            setOoxmlAttribute(element, ooxmlName('', attribute, ''), value ? '1' : '0');
+            setOoxmlAttribute(element, ooxmlName('', attribute!, ''), value ? '1' : '0');
     }
     for (const field of HEADER_FOOTER_CONTENT_FIELDS) {
         const value = edit[field];
@@ -470,7 +491,7 @@ function setHeaderFooter(root, namespaceUri, edit) {
         child.children = raw ? [{ kind: 'text', value: raw }] : [];
     }
 }
-function setPageBreaks(root, namespaceUri, axis, edits) {
+function setPageBreaks(root: OoxmlXmlElement, namespaceUri: string, axis: XlsxPageBreakAxis, edits: readonly XlsxPageBreakEdit[] | null): void {
     const kind = axis === 'row' ? 'rowBreaks' : 'colBreaks';
     const existing = firstOoxmlElement(root, namespaceUri, kind);
     if (edits === null) {
@@ -491,29 +512,29 @@ function setPageBreaks(root, namespaceUri, axis, edits) {
         { name: ooxmlName('', 'pt', ''), value: edit.pivotCreated ? '1' : '0' },
     ]));
 }
-function insertHeaderFooterChild(container, namespaceUri, field) {
+function insertHeaderFooterChild(container: OoxmlXmlElement, namespaceUri: string, field: XlsxHeaderFooterContentField): OoxmlXmlElement {
     const child = ooxmlElement(ooxmlName(container.name.prefix, field, namespaceUri));
     const order = HEADER_FOOTER_CONTENT_FIELDS.indexOf(field);
     const insertionIndex = container.children.findIndex((node) => node.kind === 'element'
         && node.name.namespaceUri === namespaceUri
-        && HEADER_FOOTER_CONTENT_FIELDS.indexOf(node.name.localName) > order);
+        && HEADER_FOOTER_CONTENT_FIELDS.indexOf(node.name.localName as XlsxHeaderFooterContentField) > order);
     container.children.splice(insertionIndex >= 0 ? insertionIndex : container.children.length, 0, child);
     return child;
 }
-function serializeXlsxHeaderFooterContent(edit) {
+function serializeXlsxHeaderFooterContent(edit: XlsxHeaderFooterContentEdit): string {
     if (!edit)
         throw new TypeError('XLSX header/footer content is required');
-    const sections = edit.sections;
+    const sections: XlsxHeaderFooterContentEdit['sections'] = edit.sections;
     if (!Array.isArray(sections))
         throw new TypeError('XLSX header/footer sections must be an array');
     return sections.map((section) => {
-        const prefix = HEADER_FOOTER_CODE_BY_POSITION[section.position];
+        const prefix = HEADER_FOOTER_CODE_BY_POSITION[section.position as keyof typeof HEADER_FOOTER_CODE_BY_POSITION];
         if (!prefix || !Array.isArray(section.tokens))
             throw new TypeError('XLSX header/footer section is invalid');
         return `&${prefix}${section.tokens.map(serializeHeaderFooterToken).join('')}`;
     }).join('');
 }
-function serializeHeaderFooterToken(token) {
+function serializeHeaderFooterToken(token: XlsxHeaderFooterToken): string {
     if (token.kind === 'text')
         return token.text.replaceAll('&', '&&');
     if (token.kind === 'field') {
@@ -560,21 +581,21 @@ function serializeHeaderFooterToken(token) {
     }
     return `&${token.code}`;
 }
-function insertWorksheetChild(root, namespaceUri, kind) {
+function insertWorksheetChild(root: OoxmlXmlElement, namespaceUri: string, kind: XlsxWorksheetChildKind): OoxmlXmlElement {
     const element = ooxmlElement(ooxmlName(root.name.prefix, kind, namespaceUri));
     const desiredOrder = xlsxWorksheetChildOrder(kind);
     const insertionIndex = root.children.findIndex((node) => node.kind === 'element'
         && node.name.namespaceUri === namespaceUri
-        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > desiredOrder);
+        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > desiredOrder!);
     root.children.splice(insertionIndex >= 0 ? insertionIndex : root.children.length, 0, element);
     return element;
 }
-function validateEdit(edit) {
+function validateEdit(edit: XlsxWorksheetPrintSettingsEdit): void {
     if (!edit.sheetId)
         throw new TypeError('XLSX worksheet sheetId must not be empty');
     if (edit.printOptions !== undefined && edit.printOptions !== null) {
         for (const field of PRINT_OPTION_FIELDS) {
-            const value = edit.printOptions[field];
+            const value = edit.printOptions[field as keyof typeof edit.printOptions];
             if (value !== undefined && typeof value !== 'boolean') {
                 throw new TypeError(`XLSX print option ${field} must be a boolean`);
             }
@@ -582,7 +603,7 @@ function validateEdit(edit) {
     }
     if (edit.pageMargins !== undefined && edit.pageMargins !== null) {
         for (const field of PAGE_MARGIN_FIELDS) {
-            const value = edit.pageMargins[field];
+            const value = edit.pageMargins[field as keyof typeof edit.pageMargins];
             if (!Number.isFinite(value))
                 throw new TypeError(`XLSX page margin ${field} must be finite`);
         }
@@ -596,7 +617,7 @@ function validateEdit(edit) {
     if (edit.columnBreaks !== undefined && edit.columnBreaks !== null)
         validatePageBreakEdits(edit.columnBreaks, 'column');
 }
-function validatePageBreakEdits(edits, axis) {
+function validatePageBreakEdits(edits: readonly XlsxPageBreakEdit[], axis: XlsxPageBreakAxis): void {
     if (!Array.isArray(edits))
         throw new TypeError(`XLSX ${axis} breaks must be an array`);
     for (const edit of edits) {
@@ -618,9 +639,9 @@ function validatePageBreakEdits(edits, axis) {
         }
     }
 }
-function validateHeaderFooterEdit(edit) {
+function validateHeaderFooterEdit(edit: XlsxHeaderFooterEdit): void {
     for (const field of ['differentOddEven', 'differentFirst', 'scaleWithDocument', 'alignWithMargins']) {
-        const value = edit[field];
+        const value = edit[field as keyof typeof edit];
         if (value !== undefined && typeof value !== 'boolean') {
             throw new TypeError(`XLSX headerFooter ${field} must be a boolean`);
         }
@@ -632,7 +653,7 @@ function validateHeaderFooterEdit(edit) {
         }
     }
 }
-function validatePageSetupEdit(edit) {
+function validatePageSetupEdit(edit: XlsxPageSetupEdit): void {
     for (const field of PAGE_SETUP_UNSIGNED_FIELDS) {
         const value = edit[field];
         if (value !== undefined && value !== null)
@@ -664,11 +685,11 @@ function validatePageSetupEdit(edit) {
         throw new TypeError('XLSX printer settings relationship id is invalid');
     }
 }
-function assertEmptyElement(element, name) {
+function assertEmptyElement(element: OoxmlXmlElement, name: string): void {
     if (childOoxmlElements(element).length > 0)
         throw new Error(`XLSX ${name} must be empty`);
 }
-function booleanAttribute(element, name, fallback) {
+function booleanAttribute(element: OoxmlXmlElement, name: string, fallback: boolean): boolean {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         return fallback;
@@ -678,7 +699,7 @@ function booleanAttribute(element, name, fallback) {
         return false;
     throw new Error(`XLSX ${name} boolean is invalid: ${raw}`);
 }
-function requiredFiniteDouble(element, name) {
+function requiredFiniteDouble(element: OoxmlXmlElement, name: string): number {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         throw new Error(`XLSX page margin ${name} is required`);
@@ -687,7 +708,11 @@ function requiredFiniteDouble(element, name) {
         throw new Error(`XLSX page margin ${name} must be a finite number: ${raw}`);
     return value;
 }
-function resolvePrinterSettingsRelationship(entries, context, relationshipId) {
+function resolvePrinterSettingsRelationship(entries: OoxmlArchiveEntries, context: Readonly<{
+    worksheetPart: string;
+    relationshipAttributeNamespace: string;
+    documentRelationshipNamespace: string;
+  }>, relationshipId: string | undefined) {
     const relationships = readXlsxPackageGraph(entries).relationshipSets
         .find(({ sourcePart }) => sourcePart === context.worksheetPart)?.relationships ?? [];
     const expectedType = `${context.documentRelationshipNamespace}/printerSettings`;
@@ -714,7 +739,7 @@ function resolvePrinterSettingsRelationship(entries, context, relationshipId) {
     }
     return relationship;
 }
-function parsePageBreak(element, stableSheetId, axis, index) {
+function parsePageBreak(element: OoxmlXmlElement, stableSheetId: string, axis: XlsxPageBreakAxis, index: number): XlsxPageBreakModel {
     assertEmptyElement(element, 'brk');
     const position = unsignedAttribute(element, 'id', 0);
     const min = unsignedAttribute(element, 'min', 0);
@@ -735,20 +760,20 @@ function parsePageBreak(element, stableSheetId, axis, index) {
         pivotCreated: booleanAttribute(element, 'pt', false),
     });
 }
-function optionalMeasureProperty(key, element) {
+function optionalMeasureProperty<Key extends 'paperHeight' | 'paperWidth'>(key: Key, element: OoxmlXmlElement): { [K in Key]?: XlsxPositiveUniversalMeasure } {
     const raw = getOoxmlAttribute(element, undefined, key);
-    return raw === undefined ? {} : { [key]: parseMeasure(raw, key) };
+    return raw === undefined ? {} : { [key]: parseMeasure(raw, key) } as Partial<Record<Key, XlsxPositiveUniversalMeasure>>;
 }
-function parseMeasure(raw, name) {
+function parseMeasure(raw: string, name: string): XlsxPositiveUniversalMeasure {
     const match = /^([0-9]+(?:\.[0-9]+)?)(mm|cm|in|pt|pc|pi)$/u.exec(raw);
     if (!match)
         throw new Error(`XLSX page setup ${name} measure is invalid: ${raw}`);
     const value = Number(match[1]);
     if (!Number.isFinite(value))
         throw new Error(`XLSX page setup ${name} measure is out of range: ${raw}`);
-    return Object.freeze({ value, unit: match[2] });
+    return Object.freeze({ value, unit: match[2] }) as XlsxPositiveUniversalMeasure;
 }
-function formatMeasure(measure) {
+function formatMeasure(measure: XlsxPositiveUniversalMeasure): string {
     if (!measure || typeof measure !== 'object' || !Number.isFinite(measure.value) || measure.value < 0) {
         throw new TypeError('XLSX positive universal measure value must be a finite non-negative number');
     }
@@ -760,7 +785,7 @@ function formatMeasure(measure) {
     }
     return `${lexical}${measure.unit}`;
 }
-function unsignedAttribute(element, name, fallback) {
+function unsignedAttribute(element: OoxmlXmlElement, name: string, fallback: number): number {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         return fallback;
@@ -770,31 +795,31 @@ function unsignedAttribute(element, name, fallback) {
     validateUnsignedInteger(value, `page setup ${name}`);
     return value;
 }
-function scaleAttribute(element) {
+function scaleAttribute(element: OoxmlXmlElement): number {
     const value = unsignedAttribute(element, 'scale', 100);
     if (value < 10 || value > 400)
         throw new Error(`XLSX page setup scale must be between 10 and 400: ${value}`);
     return value;
 }
-function enumAttribute(element, name, values, fallback) {
+function enumAttribute<Value extends string>(element: OoxmlXmlElement, name: string, values: readonly Value[], fallback: Value): Value {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         return fallback;
-    if (!values.includes(raw))
+    if (!values.includes(raw as Value))
         throw new Error(`XLSX page setup ${name} is invalid: ${raw}`);
-    return raw;
+    return raw as Value;
 }
-function validateUnsignedInteger(value, label) {
+function validateUnsignedInteger(value: number, label: string): void {
     if (!Number.isSafeInteger(value) || value < 0 || value > 0xFFFF_FFFF) {
         throw new TypeError(`XLSX ${label} must be an unsigned 32-bit integer`);
     }
 }
-function validateOptionalEnum(value, values, name) {
+function validateOptionalEnum<Value extends string>(value: Value | null | undefined, values: readonly Value[], name: string): void {
     if (value !== undefined && value !== null && !values.includes(value)) {
         throw new TypeError(`XLSX page setup ${name} is invalid: ${value}`);
     }
 }
-function setNullableAttribute(element, name, value) {
+function setNullableAttribute(element: OoxmlXmlElement, name: string, value: string | number | null | undefined): void {
     if (value !== undefined)
         setOoxmlAttribute(element, ooxmlName('', name, ''), value === null ? undefined : String(value));
 }
@@ -803,39 +828,39 @@ const PRINT_OPTION_FIELDS = Object.freeze([
 ]);
 const PAGE_MARGIN_FIELDS = Object.freeze(['left', 'right', 'top', 'bottom', 'header', 'footer']);
 const MEASURE_UNITS = Object.freeze(['mm', 'cm', 'in', 'pt', 'pc', 'pi']);
-const PAGE_ORDERS = Object.freeze(['downThenOver', 'overThenDown']);
-const PAGE_ORIENTATIONS = Object.freeze(['default', 'portrait', 'landscape']);
-const PRINTED_CELL_COMMENTS = Object.freeze(['none', 'asDisplayed', 'atEnd']);
-const PRINT_ERROR_HANDLING = Object.freeze(['displayed', 'blank', 'dash', 'NA']);
+const PAGE_ORDERS = Object.freeze(['downThenOver', 'overThenDown'] as const);
+const PAGE_ORIENTATIONS = Object.freeze(['default', 'portrait', 'landscape'] as const);
+const PRINTED_CELL_COMMENTS = Object.freeze(['none', 'asDisplayed', 'atEnd'] as const);
+const PRINT_ERROR_HANDLING = Object.freeze(['displayed', 'blank', 'dash', 'NA'] as const);
 const PAGE_SETUP_UNSIGNED_FIELDS = Object.freeze([
     'paperSize', 'scale', 'firstPageNumber', 'fitToWidth', 'fitToHeight',
     'horizontalDpi', 'verticalDpi', 'copies',
-]);
+] as const);
 const PAGE_SETUP_BOOLEAN_FIELDS = Object.freeze([
     'usePrinterDefaults', 'blackAndWhite', 'draft', 'useFirstPageNumber',
-]);
-const PAGE_SETUP_ENUM_FIELDS = Object.freeze(['pageOrder', 'orientation', 'cellComments', 'errors']);
-const PAGE_SETUP_MEASURE_FIELDS = Object.freeze(['paperHeight', 'paperWidth']);
+] as const);
+const PAGE_SETUP_ENUM_FIELDS = Object.freeze(['pageOrder', 'orientation', 'cellComments', 'errors'] as const);
+const PAGE_SETUP_MEASURE_FIELDS = Object.freeze(['paperHeight', 'paperWidth'] as const);
 const HEADER_FOOTER_CONTENT_FIELDS = Object.freeze([
     'oddHeader', 'oddFooter', 'evenHeader', 'evenFooter', 'firstHeader', 'firstFooter',
-]);
-const HEADER_FOOTER_POSITION_BY_CODE = Object.freeze({
+] as const);
+const HEADER_FOOTER_POSITION_BY_CODE: Readonly<Record<string, XlsxHeaderFooterPosition | undefined>> = Object.freeze({
     L: 'left', C: 'center', R: 'right',
 });
-const HEADER_FOOTER_CODE_BY_POSITION = Object.freeze({
+const HEADER_FOOTER_CODE_BY_POSITION: Readonly<Record<XlsxHeaderFooterPosition, string>> = Object.freeze({
     left: 'L', center: 'C', right: 'R',
 });
-const HEADER_FOOTER_FIELD_BY_CODE = Object.freeze({
+const HEADER_FOOTER_FIELD_BY_CODE: Readonly<Record<string, XlsxHeaderFooterField | undefined>> = Object.freeze({
     A: 'sheetName', D: 'date', F: 'fileName', G: 'picture', N: 'totalPages', T: 'time', Z: 'filePath',
 });
-const HEADER_FOOTER_CODE_BY_FIELD = Object.freeze({
+const HEADER_FOOTER_CODE_BY_FIELD: Readonly<Record<XlsxHeaderFooterField, string>> = Object.freeze({
     sheetName: 'A', date: 'D', fileName: 'F', picture: 'G', totalPages: 'N', time: 'T', filePath: 'Z',
 });
-const HEADER_FOOTER_FORMATTING_BY_CODE = Object.freeze({
+const HEADER_FOOTER_FORMATTING_BY_CODE: Readonly<Record<string, XlsxHeaderFooterFormatting | undefined>> = Object.freeze({
     B: 'bold', E: 'doubleUnderline', H: 'shadow', I: 'italic', O: 'outline', S: 'strikethrough',
     U: 'singleUnderline', X: 'superscript', Y: 'subscript',
 });
-const HEADER_FOOTER_CODE_BY_FORMATTING = Object.freeze({
+const HEADER_FOOTER_CODE_BY_FORMATTING: Readonly<Record<XlsxHeaderFooterFormatting, string>> = Object.freeze({
     bold: 'B', doubleUnderline: 'E', shadow: 'H', italic: 'I', outline: 'O', strikethrough: 'S',
     singleUnderline: 'U', superscript: 'X', subscript: 'Y',
 });

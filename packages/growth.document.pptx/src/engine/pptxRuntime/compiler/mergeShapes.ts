@@ -23,7 +23,7 @@ export function writePptxMergedShapeGeometry(entries: Map<string, Uint8Array>, e
     ignorePreservation: true,
     onElement(source: Syntax, effective: Syntax) { projected.set(source, effective); raw.set(effective, source) },
   });
-  const tree = projection.children.find((node: Syntax) => node.kind === 'element');
+  const tree = projection.children.find((node): node is Syntax => node.kind === 'element');
   const shapes = authored.map(shape => projected.get(shape));
   const shape = shapes[0];
   const parent = shape && findParent(tree, shape);
@@ -37,7 +37,7 @@ export function writePptxMergedShapeGeometry(entries: Map<string, Uint8Array>, e
   }
 
   const current = firstChildInNamespace(shape, 'spPr', presentationml);
-  const props = current ? raw.get(current)! : ensureShapeProperties(authored[0], context.inspection.profile);
+  const props = current ? raw.get(current)! : ensureShapeProperties(authored[0]!, context.inspection.profile);
   const transform = transformElement(edit.bounds, context.inspection.profile);
   setOoxmlAttribute(transform, ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), drawingml);
   replaceOrInsert(props, current, raw, drawingml, ['xfrm'], transform, transformSuccessors);
@@ -47,7 +47,7 @@ export function writePptxMergedShapeGeometry(entries: Map<string, Uint8Array>, e
 
 function replaceOrInsert(props: Syntax, effective: Syntax | undefined, raw: WeakMap<Syntax, Syntax>, namespace: string,
   names: readonly string[], replacement: Syntax, before: readonly string[]): void {
-  const children = effective?.children.filter((node: Syntax) => node.kind === 'element' && node.name.namespaceUri === namespace) ?? [];
+  const children = effective?.children.filter((node): node is Syntax => node.kind === 'element' && node.name.namespaceUri === namespace) ?? [];
   const selected = children.find((node: Syntax) => names.includes(node.name.localName));
   if (selected) {
     const source = raw.get(selected)!;

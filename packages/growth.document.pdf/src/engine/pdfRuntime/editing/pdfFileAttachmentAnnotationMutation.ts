@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { setPdfNormalAppearance } from './pdfSessionMutationValues.js';
 import { encodeFormValue as encodeTextValue } from './pdfTextAppearanceEditing.js';
 import { pdfAnnotationTimestampEntries } from './pdfAnnotationReviewEditing.js';
@@ -9,7 +9,7 @@ import {
     updatePdfFileAttachmentFileSpec,
 } from './pdfFileAttachmentAnnotationEditing.js';
 
-export function addPdfFileAttachmentAnnotation({ command, annotationRef, pageRef, nextRef, addObject }) {
+export function addPdfFileAttachmentAnnotation({ command, annotationRef, pageRef, nextRef, addObject }: Record<string, any>) {
     const style = pdfFileAttachmentAnnotationStyle(command);
     const appearanceRef = nextRef();
     addObject(appearanceRef, createPdfFileAttachmentAppearanceStream(style));
@@ -23,7 +23,7 @@ export function addPdfFileAttachmentAnnotation({ command, annotationRef, pageRef
     }));
 }
 
-export function updatePdfFileAttachmentAnnotation({ model, objects, command, entries, annotationRef, nextRef, addObject }) {
+export function updatePdfFileAttachmentAnnotation({ model, objects, command, entries, annotationRef, nextRef, addObject }: Record<string, any>) {
     const style = pdfFileAttachmentAnnotationStyle(command, entries);
     entries.Rect = style.rect;
     entries.Name = name(style.iconName);
@@ -40,5 +40,5 @@ export function updatePdfFileAttachmentAnnotation({ model, objects, command, ent
     addObject(annotationRef, dict(entries));
 }
 
-function name(value) { return { kind: 'name', value }; }
-function dict(entries) { return { kind: 'dict', entries }; }
+function name(value: string) { return { kind: 'name' as const, value }; }
+function dict(entries: Record<string, PdfValue>): PdfDictValue { return { kind: 'dict' as const, entries }; }

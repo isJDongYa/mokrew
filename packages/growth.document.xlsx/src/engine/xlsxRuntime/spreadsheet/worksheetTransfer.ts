@@ -1,3 +1,4 @@
+import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import { posix as path } from 'node:path';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
@@ -42,7 +43,7 @@ function text(node:Tree):string { return node.children.flatMap(item=>item.kind==
 function root(xml:ReturnType<typeof parseOoxmlXml>):Tree {
   const value=xml.children.find((element:{kind:string})=>element.kind==='element');
   if (!value) throw new Error('找不到工作表 XML 部件根元素。');
-  return value;
+  return value as Tree;
 }
 function copyBindings(element:Tree, source:Tree):void {
   for (const attr of source.attributes) if (attr.name.namespaceUri===OOXML_NAMESPACE.xmlns
@@ -180,7 +181,7 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
             }
           }
           if (key!==undefined && styles[key]===undefined) {
-            const resolved=resolveXlsxStyle(sourceStyle,theme,Number(key));
+            const resolved=resolveXlsxStyle(sourceStyle!,theme as Record<string, unknown>,Number(key));
             if(resolved.cellControl)throw new Error('工作表 '+sheet.name+' 含单元格复选框，无法完整复制其控件属性。');
             styles[key]=xlsxPortableCellStyle(resolved);
           }
@@ -193,12 +194,12 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
           visitOoxmlElements(copy,(color:Tree)=>{
             if (!['color','fgColor','bgColor'].includes(color.name.localName)) return;
             const parsed=parseXlsxStyleColor(color,'worksheet copy');
-            const resolved=parsed && resolveXlsxStyleColor(parsed,theme,(sourceStyle as {colors?:unknown})?.colors);
+            const resolved=parsed && resolveXlsxStyleColor(parsed,theme as Record<string, unknown>,(sourceStyle as {colors?:unknown})?.colors as Parameters<typeof resolveXlsxStyleColor>[2]);
             if (!resolved?.rgb) return;
             for (const attr of ['theme','tint','indexed','auto']) setOoxmlAttribute(color,rawAttr(attr),undefined);
             setOoxmlAttribute(color,rawAttr('rgb'),resolved.rgb);
           });
-          differentials[key]=serializeOoxmlXml({children:[copy]});
+          differentials[key]=serializeOoxmlXml({children:[copy as OoxmlXmlNode]} as Parameters<typeof serializeOoxmlXml>[0]);
         }
       });
       const payload=Buffer.from(serializeOoxmlXml(document));
@@ -248,7 +249,7 @@ export function importXlsxWorksheetCopy(entries:Map<string,Uint8Array>,command:D
   const viewCount=Math.max(1,parseXlsxWorkbookModel(entries).views.length);
   const preferred=typeof command.name==='string' ? command.name : transfer.name;
   if (command.state!==undefined && command.state!=='visible' && command.state!=='hidden') throw new Error('无效的工作表可见状态。');
-  const created=applyXlsxWorksheetTransferParts(entries,transfer,preferred,command.position);
+  const created=applyXlsxWorksheetTransferParts(entries,transfer,preferred,command.position as number);
   for (const name of created.parts as Set<string>) {
     if (!name.endsWith('.xml')) continue;
     const document=readXlsxPartTree(entries, name);
@@ -269,7 +270,7 @@ export function importXlsxWorksheetCopy(entries:Map<string,Uint8Array>,command:D
           const ref=getOoxmlAttribute(element,undefined,'r');
           const date=ref && transfer.calendar[ref];
           const value=children(element,transfer.namespace,'v')[0];
-          if (date && value) value.children=[{kind:'text',value:String(xlsxDateTimeToSerial(date,dateSystem))}];
+          if (date && value) value.children=[{kind:'text',value:String(xlsxDateTimeToSerial(date as typeof date & Parameters<typeof xlsxDateTimeToSerial>[0],dateSystem))}];
         }
       }
       for (const attr of element.attributes) if (/dxfId$/iu.test(attr.name.localName) && differentials.has(attr.value)) {
@@ -288,5 +289,5 @@ export function importXlsxWorksheetCopy(entries:Map<string,Uint8Array>,command:D
 function workbookDateSystem(entries:Map<string,Uint8Array>,part:string,namespace:string):DateSystem {
   const xml=readXlsxPartTree(entries, part);
   const properties=firstOoxmlElement(root(xml),namespace,'workbookPr');
-  return ['1','true'].includes(getOoxmlAttribute(properties,undefined,'date1904')) ? '1904' : '1900';
+  return ['1','true'].includes(getOoxmlAttribute(properties,undefined,'date1904')!) ? '1904' : '1900';
 }

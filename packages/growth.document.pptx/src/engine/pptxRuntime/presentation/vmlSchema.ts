@@ -1,3 +1,4 @@
+import type { OoxmlElementSource } from '@mokrew/document/opc/ooxml/index';
 import type { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import {
@@ -18,7 +19,7 @@ const ppt = 'urn:schemas-microsoft-com:office:powerpoint';
 const r = OOXML_NAMESPACE.relationshipAttributes;
 const diagramText = 'http://schemas.microsoft.com/office/2006/relationships/legacyDiagramText';
 const image = r + '/image';
-const nodes = (n: unknown) => childOoxmlElements(n,undefined,undefined) as Node[];
+const nodes = (n: unknown) => childOoxmlElements(n as OoxmlElementSource,undefined,undefined) as Node[];
 
 // Transitional VML text boxes may contain w:txbxContent. Any image
 // references on the embedded section's page borders are still owned by
@@ -68,7 +69,7 @@ export function validateVmlDrawings(entries: ReadonlyMap<string,Uint8Array>, par
     }
     const links = new Map<string,Link>();
     const source = model.relationshipSets.find(set=>set.sourcePart===part);
-    for (const rel of (source?.relationships ?? []) as Link[]) links.set(rel.id,rel);
+    for (const rel of (source?.relationships ?? []) as readonly Link[]) links.set(rel.id,rel);
     const fragments = new Map<string,Buffer>();
     function visit(parent: Node, xpath: string) {
       const siblings = new Map<string,number>();

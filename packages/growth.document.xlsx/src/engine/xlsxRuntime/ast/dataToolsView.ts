@@ -34,7 +34,7 @@ export function dataToolContext(ast, edit) {
 import {fixedWidthColumns} from './columnBreaks.js';
 import {smartSplitter} from './smartSplit.js';
 
-export function planTextToColumns(ast, edit, formulaEnvironment) {
+export function planTextToColumns(ast, edit, formulaEnvironment?) {
   const { sheet, range, cells, width } = dataToolContext(ast, edit);
   if (width !== 1) throw new Error('XLSX text-to-columns source must contain exactly one column');
   assertXlsxPasteValues(ast,sheet.id,range,formulaEnvironment);

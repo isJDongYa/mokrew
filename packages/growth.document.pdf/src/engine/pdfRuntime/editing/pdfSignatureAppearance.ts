@@ -13,7 +13,7 @@ type Ref = { kind: 'ref'; objectNumber: number; generationNumber: number };
 export function pdfSignatureAppearancePlan(document: PdfDocumentModel, command: Command) {
   const field = extractPdfAcroFormFields(document).find(item =>
     item.id === command.fieldId && item.type === 'Sig' && item.terminal && typeof item.ref === 'string');
-  if (!field || (field.flags & 1) !== 0) throw new Error('Choose a writable PDF signature field');
+  if (!field || (field.flags! & 1) !== 0) throw new Error('Choose a writable PDF signature field');
   const fieldRef = parseRefSnapshot(field.ref);
   const fieldObject = fieldRef && document.objects.get(objectKey(fieldRef.objectNumber, fieldRef.generationNumber))?.value;
   if (!isPdfDict(fieldObject) || fieldObject.entries.V != null)

@@ -1,12 +1,13 @@
-// @ts-nocheck
+import type { StableWordNodeKind } from './wordTypes.js';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE, findOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 
 // An ordinary non-BMP letter is not a symbol, even when its font is set
 // explicitly. External edits that change the text invalidate the marker.
-export function wordSupplementarySymbolMarker(node, text) {
-    if (!node || text.length !== 2 || text.codePointAt(0) <= 0xffff) return undefined;
-    const code = text.codePointAt(0).toString(16).toUpperCase();
+export function wordSupplementarySymbolMarker(node: OoxmlXmlElement | undefined, text: string) {
+    if (!node || text.length !== 2 || text.codePointAt(0)! <= 0xffff) return undefined;
+    const code = text.codePointAt(0)!.toString(16).toUpperCase();
     return node.attributes.find(({ name, value }) =>
         (name.namespaceUri === OOXML_NAMESPACE.mokrewWordIdentifiers || name.namespaceUri === OOXML_NAMESPACE.legacyWordIdentifiers) && name.localName === 'symbol' && value === code);
 }
@@ -14,18 +15,18 @@ export function wordSupplementarySymbolMarker(node, text) {
 // MS-DOCX §§2.6.2.3–4 restrict paraId and textId to positive 31-bit
 // integers. Synthetic paragraph addresses use the private structural
 // namespace, just like table and cell addresses.
-export function nativeWordIdentifier(value) {
-    return /^[0-7][\da-f]{7}$/iu.test(value) && value !== '00000000';
+export function nativeWordIdentifier(value: string | undefined) {
+    return /^[0-7][\da-f]{7}$/iu.test(value!) && value !== '00000000';
 }
 
-export function storedWordParagraphId(node) {
+export function storedWordParagraphId(node: OoxmlXmlElement) {
     const id = getOoxmlAttribute(node, OOXML_NAMESPACE.word2010, 'paraId');
     if (id !== undefined) return id;
     const structural = getOoxmlAttribute(node, OOXML_NAMESPACE.mokrewWordIdentifiers, 'id');
-    return /^[\da-f]{8}$/iu.test(structural) ? structural : undefined;
+    return /^[\da-f]{8}$/iu.test(structural!) ? structural : undefined;
 }
 
-export function syntheticWordParagraphId(index) {
+export function syntheticWordParagraphId(index: number): string {
     if (!Number.isSafeInteger(index) || index < 0 || index > 0x0fff_ffff) {
         throw new RangeError(`DOCX paragraph index is outside the stable id range: ${index}`);
     }
@@ -36,7 +37,7 @@ export function syntheticWordParagraphId(index) {
 // would disconnect existing comments, selections and undo anchors.
 export const wordIdentityDomain = 'echo-ink-word-node-id';
 
-export function syntheticWordStructuralId(partPath, kind, index) {
+export function syntheticWordStructuralId(partPath: string, kind: string | undefined, index: number) {
     if (typeof partPath !== 'string' || !partPath || typeof kind !== 'string' || !kind
         || !Number.isSafeInteger(index) || index < 0) {
         throw new TypeError('DOCX structural source identity is invalid');
@@ -45,13 +46,13 @@ export function syntheticWordStructuralId(partPath, kind, index) {
         wordIdentityDomain, partPath, kind, String(index), '0',
     ].join('\u0000')).slice(0, 32);
 }
-export function stableWordNodeId(kind, value) {
+export function stableWordNodeId(kind: StableWordNodeKind, value: string): string {
     return `word:${kind}:${value}`;
 }
 
 // A relationship names a part, not its individual placeholders. Index the
 // unprojected source so retained MC branches also keep their relationship.
-export function wordAltChunkTargets(root) {
+export function wordAltChunkTargets(root: OoxmlXmlElement) {
     const groups = new Map();
     const targets = new Map();
     for (const element of findOoxmlElements(root, root.name.namespaceUri, 'altChunk')) {
@@ -63,7 +64,7 @@ export function wordAltChunkTargets(root) {
     }
     for (const [relationshipId, elements] of groups) {
         const shared = elements.length > 1;
-        elements.forEach((element, index) => {
+        elements.forEach((element: any, index: number) => {
             const id = shared ? `word:alt-chunk-occurrence:${index + 1}:${relationshipId}` : `word:alt-chunk:${relationshipId}`;
             targets.set(element, { element, id, relationshipId, shared });
         });

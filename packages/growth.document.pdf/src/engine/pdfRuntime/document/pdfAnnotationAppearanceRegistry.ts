@@ -1,3 +1,4 @@
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfNameValue,pdfNumberArray } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfDict,isPdfRef,isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfAnnotationAppearanceValue,pdfAnnotationIsVisible,pdfAnnotationSupportsGeneratedAppearance } from './pdfAnnotationAppearanceResolver.js';
@@ -14,8 +15,8 @@ type Selected={source:'authored'|'normal-fallback';reference?:string;state?:stri
 
 export function inspectPdfAnnotationAppearances(model:PdfDocumentModel,signal?:AbortSignal) {
   const entries=[];
-  const screenLayers=createPdfOptionalContentVisibilityContext(model,{usage:'View'});
-  const printLayers=createPdfOptionalContentVisibilityContext(model,{usage:'Print'});
+  const screenLayers=createPdfOptionalContentVisibilityContext(model as typeof model & Parameters<typeof createPdfOptionalContentVisibilityContext>[0],{usage:'View'});
+  const printLayers=createPdfOptionalContentVisibilityContext(model as typeof model & Parameters<typeof createPdfOptionalContentVisibilityContext>[0],{usage:'Print'});
   for (const page of model.getPages()) {
     signal?.throwIfAborted();
     let index=0;
@@ -55,12 +56,12 @@ export function inspectPdfAnnotationAppearances(model:PdfDocumentModel,signal?:A
       })) as Partial<Record<typeof phases[number],Selected>>;
       const normal=model.resolve(pdfAnnotationAppearanceValue(model.objects,annotation,'N'));
       const appearanceLayer=isPdfStream(normal) ? normal.dict.entries.OC : undefined;
-      const view=pdfAnnotationIsVisible(annotation,'View',model.objects) && [source.OC,appearanceLayer]
-        .every(layer=>screenLayers.isOptionalContentVisible(layer,page.resources));
-      const print=pdfAnnotationIsVisible(annotation,'Print',model.objects) && [source.OC,appearanceLayer]
-        .every(layer=>printLayers.isOptionalContentVisible(layer,page.resources));
+      const view=pdfAnnotationIsVisible(annotation as Parameters<typeof pdfAnnotationIsVisible>[0],'View',model.objects) && [source.OC,appearanceLayer]
+        .every(layer=>screenLayers.isOptionalContentVisible(layer as PdfValue,page.resources));
+      const print=pdfAnnotationIsVisible(annotation as Parameters<typeof pdfAnnotationIsVisible>[0],'Print',model.objects) && [source.OC,appearanceLayer]
+        .every(layer=>printLayers.isOptionalContentVisible(layer as PdfValue,page.resources));
       const use=appearances.N ? 'authored' : isPdfStream(pdfAnnotationEmbeddedPoster(model,value,subtype)) ? 'embedded-poster'
-        : pdfAnnotationSupportsGeneratedAppearance(model,annotation) ? 'generated' : subtype==='Popup' && source.Parent ? 'interactive-popup' : 'none';
+        : pdfAnnotationSupportsGeneratedAppearance(model,annotation as Parameters<typeof pdfAnnotationSupportsGeneratedAppearance>[1]) ? 'generated' : subtype==='Popup' && source.Parent ? 'interactive-popup' : 'none';
       entries.push({id,subtype,standard:isStandardPdfAnnotationSubtype(subtype),page:page.pageNumber,ref,name,view,print,use,appearances,
         ...(state ? {state} : {}),...(visibleRect ? {rect:visibleRect} : {})});
     }

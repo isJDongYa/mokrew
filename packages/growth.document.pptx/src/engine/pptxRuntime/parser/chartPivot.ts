@@ -6,7 +6,7 @@ import type { ChartField } from '../ast/chartFields.js';
 
 type Node={name:{namespaceUri:string;localName:string}};
 type Link={id:string;type:string;resolvedTarget?:string;targetMode:string};
-type Links={sourcePart:string;relationships:Link[]};
+type Links={sourcePart:string;relationships:readonly Link[]};
 const main=OOXML_NAMESPACE.spreadsheetml;
 const rel=OOXML_NAMESPACE.relationshipAttributes;
 const excel='http://schemas.microsoft.com/office/spreadsheetml/';

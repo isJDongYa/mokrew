@@ -1,23 +1,38 @@
-// @ts-nocheck
+import type { XlsxCustomSheetViewModel } from './spreadsheetTypes.js';
+import type { OoxmlArchiveEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { readDataTypeIcons } from './viewDataIcons.js';
 import { viewCell } from './worksheetSelection.js';
 import { parseXlsxAutoFilter } from './filter.js';
 import { parseXlsxHeaderFooter, parseXlsxPageBreaks, parseXlsxPageMargins, parseXlsxPageSetup, parseXlsxPrintOptions, } from './worksheetPrint.js';
 import { parseXlsxWorksheetPane, parseXlsxWorksheetSelection, } from './worksheetModel.js';
-export function parseXlsxCustomSheetViews(entries, container, context) {
+export function parseXlsxCustomSheetViews(entries: OoxmlArchiveEntries, container: OoxmlXmlElement | undefined, context: Readonly<{ chartSheet?: boolean;
+    namespaceUri: string;
+    stableSheetId: string;
+    worksheetPart: string;
+    relationshipAttributeNamespace: string;
+    documentRelationshipNamespace: string;
+    workbookViewGuids: ReadonlySet<string>;
+  }>): readonly XlsxCustomSheetViewModel[] {
     if (!container)
         return Object.freeze([]);
     const views = childOoxmlElements(container);
-    if (!context.chartSheet && views.length === 0)
+    if (!(context as typeof context & { chartSheet: any }).chartSheet && views.length === 0)
         throw new Error('XLSX customSheetViews must contain at least one customSheetView');
     if (views.some((view) => view.name.namespaceUri !== context.namespaceUri || view.name.localName !== 'customSheetView')) {
         throw new Error('XLSX customSheetViews contains an unsupported child');
     }
-    const guids = new Set();
+    const guids = new Set<string>();
     return Object.freeze(views.map((view, index) => parseCustomSheetView(entries, view, index, context, guids)));
 }
-function parseCustomSheetView(entries, element, index, context, seenGuids) {
+function parseCustomSheetView(entries: OoxmlArchiveEntries, element: OoxmlXmlElement, index: number, context: Readonly<{ chartSheet?: boolean;
+    namespaceUri: string;
+    stableSheetId: string;
+    worksheetPart: string;
+    relationshipAttributeNamespace: string;
+    documentRelationshipNamespace: string;
+    workbookViewGuids: ReadonlySet<string>;
+  }> & Partial<{ chartSheet: any }>, seenGuids: Set<string>): XlsxCustomSheetViewModel {
     const guid = getOoxmlAttribute(element, undefined, 'guid');
     if (!guid || !/^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$/iu.test(guid)) {
         throw new Error(`XLSX custom sheet view GUID is invalid: ${guid ?? '<missing>'}`);
@@ -29,7 +44,7 @@ function parseCustomSheetView(entries, element, index, context, seenGuids) {
         throw new Error(`XLSX custom sheet view GUID has no corresponding custom workbook view: ${guid}`);
     }
     seenGuids.add(normalizedGuid);
-    const children = new Map();
+    const children = new Map<string, OoxmlXmlElement>();
     // §18.3.1.24 and §18.3.1.25 share an element name, but the chart
     // variant has neither grid state nor the worksheet page setup type.
     const order = context.chartSheet
@@ -83,7 +98,7 @@ function parseCustomSheetView(entries, element, index, context, seenGuids) {
     return Object.freeze({
         id: `${context.stableSheetId}:custom-view:${encodeURIComponent(normalizedGuid)}`,
         index, guid, scale, colorId,
-        showDataTypeIcons: readDataTypeIcons(element),
+        showDataTypeIcons: readDataTypeIcons(element as Parameters<typeof readDataTypeIcons>[0]),
         showPageBreaks: bool(element, 'showPageBreaks', false),
         showFormulas: bool(element, 'showFormulas', false),
         showGridLines: bool(element, 'showGridLines', true),
@@ -109,7 +124,7 @@ function parseCustomSheetView(entries, element, index, context, seenGuids) {
         ...(autoFilter ? { autoFilter } : {}),
     });
 }
-function bool(element, name, fallback) {
+function bool(element: OoxmlXmlElement, name: string, fallback: boolean): boolean {
     const value = getOoxmlAttribute(element, undefined, name);
     if (value === undefined)
         return fallback;
@@ -119,7 +134,7 @@ function bool(element, name, fallback) {
         return false;
     throw new Error(`XLSX custom sheet view ${name} boolean is invalid: ${value}`);
 }
-function unsigned(element, name, fallback) {
+function unsigned(element: OoxmlXmlElement, name: string, fallback: number): number {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         return fallback;
@@ -130,12 +145,12 @@ function unsigned(element, name, fallback) {
         throw new Error(`XLSX custom sheet view ${name} is out of range: ${raw}`);
     return value;
 }
-function enumValue(element, name, values, fallback) {
+function enumValue<const T extends readonly string[]>(element: OoxmlXmlElement, name: string, values: T, fallback: T[number]): T[number] {
     const value = getOoxmlAttribute(element, undefined, name) ?? fallback;
     if (!values.includes(value))
         throw new Error(`XLSX custom sheet view ${name} is invalid: ${value}`);
     return value;
 }
-function formatCell(value) {
+function formatCell(value: string): string {
     return viewCell(value);
 }

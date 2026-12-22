@@ -340,7 +340,7 @@ export function pptxSeriesForWorkbookCells(chart: ChartDrawing, values: Readonly
     if (!range?.sheet) return;
     let updated: (string | number)[] | undefined;
     for (const [index, before] of current.entries()) {
-      const address = sheetSeriesCell(range, index);
+      const address: ReturnType<typeof sheetSeriesCell> = sheetSeriesCell(range, index);
       if (!address) break;
       const key = address.sheet.toLowerCase() + '!' + address.reference;
       if (!Object.hasOwn(values, key)) continue;
@@ -393,7 +393,7 @@ export function capturePptxChartWorkbookCells(chart: ChartDrawing, series: reado
     }
     for (const [offset, value] of data.entries()) {
       if (value === previous[offset]) continue;
-      const address = sheetSeriesCell(range, offset)!.reference;
+      const address: string = sheetSeriesCell(range, offset)!.reference;
       const key = range.sheet.toLowerCase() + '!' + address;
       if (Object.hasOwn(cells, key) && cells[key] !== value) throw new Error('PPTX chart series have conflicting values at ' + address);
       if (numeric && offset < previous.length && (value === '' || previous[offset] === '')) {

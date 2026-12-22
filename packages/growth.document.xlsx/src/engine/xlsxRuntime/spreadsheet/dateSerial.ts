@@ -14,5 +14,5 @@ export function xlsxIsoDateSerial(iso:string, dateSystem:string) {
         year:instant.getUTCFullYear(),month:instant.getUTCMonth()+1,day:instant.getUTCDate(),
         hour:instant.getUTCHours(),minute:instant.getUTCMinutes(),second:instant.getUTCSeconds(),
         nanosecond:Number(fraction.slice(0,9).padEnd(9,'0')),
-    }, dateSystem);
+    }, dateSystem as Parameters<typeof xlsxDateTimeToSerial>[1]);
 }

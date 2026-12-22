@@ -1,9 +1,9 @@
-// @ts-nocheck
+import type { PdfEditParameters } from '../pdfTypes.js';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { validatePdfTextString, validateRgb } from './pdfEditingValidation.js';
 import { pdfDict as dict, pdfName as name } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
-export function validatePdfTextAnnotationCommand(command, { update = false } = {}) {
+export function validatePdfTextAnnotationCommand(command: PdfEditParameters, { update = false } = {}) {
     const geometry = ['x', 'y', 'width', 'height'];
     const hasGeometry = geometry.some((key) => command[key] !== undefined);
     if (!update || hasGeometry) {
@@ -34,10 +34,10 @@ export function validatePdfTextAnnotationCommand(command, { update = false } = {
     }
 }
 
-export function createPdfNoteAppearance(rect, color, opacity = 1, reply = false) {
+export function createPdfNoteAppearance(rect: Record<string, any>, color: any[], opacity = 1, reply = false) {
     const width = Math.abs(rect[2] - rect[0]);
     const height = Math.abs(rect[3] - rect[1]);
-    const format = value => Number(value.toFixed(6));
+    const format = (value: number) => Number(value.toFixed(6));
     const path = reply
         ? '12 27 m 12 87 l 88 87 l 88 36 l 44 36 l 24 19 l 24 36 l 12 36 l h B'
         : '13 12 m 13 88 l 65 88 l 87 67 l 87 12 l h B 65 88 m 65 67 l 87 67 l S';

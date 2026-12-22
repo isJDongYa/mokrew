@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 
 const KINDS = new Set([
@@ -9,18 +9,18 @@ const KINDS = new Set([
   'presentation.restoreLegacyCommentSnapshot',
 ]);
 
-export function editPptxAstLegacyComment(ast, command, options = {}) {
-  if (!KINDS.has(command.kind)) return undefined;
+export function editPptxAstLegacyComment(ast: PresentationSnapshot, command: PresentationEdit, options = {}) {
+  if (!KINDS.has(command.kind!)) return undefined;
   if (command.kind === 'presentation.restoreLegacyCommentSnapshot') return restoreComment(ast, command);
   if (command.kind === 'presentation.updateCommentAuthor') return updateAuthor(ast, command);
-  const slideIndex = ast.presentation.slides.findIndex(({ id }) => id === command.slideId);
+  const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = ast.presentation.slides[slideIndex];
   if (command.kind === 'presentation.addComment') return addComment(ast, command, options, slideIndex, slide);
   return editComment(ast, command, slideIndex, slide);
 }
 
-function addComment(ast, command, options, slideIndex, slide) {
+function addComment(ast: PresentationSnapshot, command: PresentationEdit, options: Record<string, any>, slideIndex: number, slide: PresentationSlide) {
   const text = nonemptyText(command.text, 'comment text');
   const x = nonnegativeInteger(command.x, 'comment x');
   const y = nonnegativeInteger(command.y, 'comment y');
@@ -28,7 +28,7 @@ function addComment(ast, command, options, slideIndex, slide) {
   const initials = nonemptyText(command.authorInitials, 'comment author initials');
   const createdAt = timestamp(command.createdAt, options.clock);
   const currentAuthors = ast.presentation.commentAuthors;
-  const existingAuthor = currentAuthors.find((author) => author.name === name && author.initials === initials);
+  const existingAuthor = currentAuthors.find((author: Record<string, any>) => author.name === name && author.initials === initials);
   const authorId = existingAuthor?.id ?? allocateAuthorId(ast);
   const index = nextCommentIndex(ast, existingAuthor, authorId);
   const nodeId = `pptx:comment:${slide.id}:${authorId}:${index}`;
@@ -39,7 +39,7 @@ function addComment(ast, command, options, slideIndex, slide) {
       meta: createdMeta(`pptx:comment-author:${authorId}`),
     });
   const authors = existingAuthor
-    ? currentAuthors.map((candidate) => candidate.id === authorId ? author : candidate)
+    ? currentAuthors.map((candidate: Record<string, any>) => candidate.id === authorId ? author : candidate)
     : [...currentAuthors, author];
   const comment = Object.freeze({
     id: index,
@@ -68,9 +68,9 @@ function addComment(ast, command, options, slideIndex, slide) {
     snapshotInverse(ast, slide, edit));
 }
 
-function editComment(ast, command, slideIndex, slide) {
+function editComment(ast: PresentationSnapshot, command: PresentationEdit, slideIndex: number, slide: PresentationSlide) {
   const commentId = nonemptyText(command.commentId, 'commentId');
-  const positions = slide.comments.flatMap(({ id, authorId }, index) =>
+  const positions = slide.comments.flatMap(({ id, authorId }: Record<string, any>, index: number) =>
     id === commentId && (command.authorId === undefined || command.authorId === authorId) ? [index] : []);
   if (positions.length !== 1) throw new Error(`PPTX comment was not found or is ambiguous: ${commentId}`);
   const position = positions[0];
@@ -79,7 +79,7 @@ function editComment(ast, command, slideIndex, slide) {
   let inverse;
   let edit = Object.freeze({ ...command, authorId: previous.authorId });
   if (command.kind === 'presentation.deleteComment') {
-    comments = slide.comments.filter((_, index) => index !== position);
+    comments = slide.comments.filter((_: unknown, index: number) => index !== position);
     inverse = snapshotInverse(ast, slide, command);
   } else {
     const touchesText = command.text !== undefined;
@@ -122,11 +122,11 @@ function editComment(ast, command, slideIndex, slide) {
   return changeResult(next, command.kind === 'presentation.deleteComment' ? 'delete' : 'replace', nodeId, inverse);
 }
 
-function updateAuthor(ast, command) {
+function updateAuthor(ast: PresentationSnapshot, command: PresentationEdit) {
   const authorId = nonemptyText(command.authorId, 'authorId');
   const name = nonemptyText(command.name, 'comment author name');
   const initials = nonemptyText(command.initials, 'comment author initials');
-  const position = ast.presentation.commentAuthors.findIndex(({ id }) => id === authorId);
+  const position = ast.presentation.commentAuthors.findIndex(({ id }: { id: string }) => id === authorId);
   if (position < 0) throw new Error(`PPTX comment author was not found: ${authorId}`);
   const previous = ast.presentation.commentAuthors[position];
   const hasUserId = command.userId !== undefined;
@@ -149,8 +149,8 @@ function updateAuthor(ast, command) {
   author.meta = dirtyMeta(previous.meta);
   const authors = [...ast.presentation.commentAuthors];
   authors[position] = Object.freeze(author);
-  const slides = ast.presentation.slides.map((slide) => {
-    const comments = slide.comments.map((comment) => comment.authorId === authorId
+  const slides = ast.presentation.slides.map((slide: Record<string, any>) => {
+    const comments = slide.comments.map((comment: Record<string, any>) => comment.authorId === authorId
       ? Object.freeze({
         ...comment,
         authorName: author.name,
@@ -160,7 +160,7 @@ function updateAuthor(ast, command) {
         meta: dirtyMeta(comment.meta),
       })
       : comment);
-    return comments.some((comment, index) => comment !== slide.comments[index])
+    return comments.some((comment: any, index: number) => comment !== slide.comments[index])
       ? Object.freeze({ ...slide, comments: Object.freeze(comments), meta: dirtyMeta(slide.meta) })
       : slide;
   });
@@ -173,8 +173,8 @@ function updateAuthor(ast, command) {
   });
 }
 
-function restoreComment(ast, command) {
-  const slideIndex = ast.presentation.slides.findIndex(({ id }) => id === command.slideId);
+function restoreComment(ast: PresentationSnapshot, command: PresentationEdit) {
+  const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   if (!Array.isArray(command.comments) || !Array.isArray(command.commentAuthors)
     || !Array.isArray(command.commentEdits)
@@ -201,7 +201,7 @@ function restoreComment(ast, command) {
   return changeResult(next, 'restore', `pptx:slide:${slide.id}`, command.redo);
 }
 
-function snapshotInverse(ast, slide, redo) {
+function snapshotInverse(ast: PresentationSnapshot, slide: PresentationSlide, redo: any) {
   return Object.freeze({
     kind: 'presentation.restoreLegacyCommentSnapshot',
     slideId: slide.id,
@@ -213,7 +213,7 @@ function snapshotInverse(ast, slide, redo) {
   });
 }
 
-function changeAst(ast, slides, authors, edit, nodeIds) {
+function changeAst(ast: PresentationSnapshot, slides: readonly any[], authors: any[], edit: Record<string, any>, nodeIds: string[]) {
   const rootMeta = dirtyMeta(ast.meta);
   return Object.freeze({
     ...ast,
@@ -229,7 +229,7 @@ function changeAst(ast, slides, authors, edit, nodeIds) {
   });
 }
 
-function changeResult(ast, kind, nodeId, inverse) {
+function changeResult(ast: PresentationSnapshot, kind: string, nodeId: string, inverse: any) {
   return Object.freeze({
     ast,
     changed: true,
@@ -239,9 +239,9 @@ function changeResult(ast, kind, nodeId, inverse) {
   });
 }
 
-function allocateAuthorId(ast) {
-  const declared = new Set(ast.presentation.commentAuthors.map(({ id }) => id));
-  const referenced = new Set(ast.presentation.slides.flatMap((slide) => slide.comments.map(({ authorId }) => authorId)));
+function allocateAuthorId(ast: PresentationSnapshot) {
+  const declared = new Set(ast.presentation.commentAuthors.map(({ id }: { id: string }) => id));
+  const referenced = new Set(ast.presentation.slides.flatMap((slide: Record<string, any>) => slide.comments.map(({ authorId }: Record<string, any>) => authorId)));
   if (declared.size === 0 && referenced.size > 0) {
     return [...referenced].sort((left, right) => Number(left) - Number(right))[0];
   }
@@ -250,16 +250,16 @@ function allocateAuthorId(ast) {
   return String(id);
 }
 
-function nextCommentIndex(ast, author, authorId) {
-  const values = [author?.lastIndex, ...ast.presentation.slides.flatMap((slide) => slide.comments
-    .filter((comment) => comment.authorId === authorId)
-    .map((comment) => comment.index ?? comment.id))]
+function nextCommentIndex(ast: PresentationSnapshot, author: Record<string, any>, authorId: any) {
+  const values = [author?.lastIndex, ...ast.presentation.slides.flatMap((slide: Record<string, any>) => slide.comments
+    .filter((comment: Record<string, any>) => comment.authorId === authorId)
+    .map((comment: Record<string, any>) => comment.index ?? comment.id))]
     .map(Number)
     .filter((value) => Number.isSafeInteger(value) && value >= 0);
   return String(Math.max(0, ...values) + 1);
 }
 
-function timestamp(value, clock) {
+function timestamp(value: any, clock?: { now(): Date } | undefined) {
   const candidate = value === undefined ? clock?.now?.() : new Date(nonemptyText(value, 'comment createdAt'));
   if (!(candidate instanceof Date) || !Number.isFinite(candidate.valueOf())) {
     throw new TypeError('PPTX comment createdAt must be a valid date-time');
@@ -267,41 +267,41 @@ function timestamp(value, clock) {
   return candidate.toISOString();
 }
 
-function sameAuthor(left, right) {
+function sameAuthor(left: Record<string, any>, right: Record<string, any>) {
   return left.name === right.name && left.initials === right.initials
     && left.userId === right.userId && left.providerId === right.providerId;
 }
 
-function nonemptyText(value, name) {
+function nonemptyText(value: string, name: string) {
   if (typeof value !== 'string' || value.length === 0) throw new TypeError(`PPTX ${name} must be non-empty text`);
   return value;
 }
 
-function string(value, name) {
+function string(value: string, name: string) {
   if (typeof value !== 'string') throw new TypeError(`PPTX ${name} must be text`);
   return value;
 }
 
-function nonnegativeInteger(value, name) {
+function nonnegativeInteger(value: number, name: string) {
   if (!Number.isSafeInteger(value) || value < 0) throw new TypeError(`PPTX ${name} must be a nonnegative integer`);
   return value;
 }
 
-function replaceSlide(slides, index, slide) {
+function replaceSlide(slides: any[], index: number, slide: PresentationSlide) {
   const output = [...slides];
   output[index] = slide;
   return Object.freeze(output);
 }
 
-function createdMeta(nodeId) {
+function createdMeta(nodeId: string) {
   return createNodeMeta({ nodeId, dirtyState: 'created', extensionSlots: [] });
 }
 
-function dirtyMeta(meta) {
+function dirtyMeta(meta: Record<string, any>) {
   if (meta?.dirtyState === 'created' || meta?.dirtyState === 'modified') return meta;
   return createNodeMeta({ ...meta, dirtyState: 'modified' });
 }
 
-function noChange(ast) {
+function noChange(ast: PresentationSnapshot) {
   return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
 }

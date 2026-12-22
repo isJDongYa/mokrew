@@ -1,7 +1,7 @@
-// @ts-nocheck
+import type { PdfFunctionContext, PdfFunctionDict, PdfFunctionStream } from '../pdfTypes.js';
 import { pdfNumberArray as numberArray, pdfNumericValue as numericValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { clampPdfFunctionOutputs, decodePdfFunctionStream, normalizeFunctionDomainOffset, readPdfSampleBits, } from './pdfFunctionHelpers.js';
-export function evaluateSampledPdfFunction(context, stream, dict, inputs) {
+export function evaluateSampledPdfFunction(context: PdfFunctionContext, stream: PdfFunctionStream, dict: PdfFunctionDict, inputs: number[]): number[] | null {
     const bitsPerSample = numericValue(dict.entries.BitsPerSample) ?? 8;
     if (![1, 2, 4, 8, 12, 16, 24, 32].includes(bitsPerSample)) {
         return null;
@@ -30,14 +30,14 @@ export function evaluateSampledPdfFunction(context, stream, dict, inputs) {
             ratio: position - Math.floor(position),
         };
     });
-    const strides = [];
+    const strides: number[] = [];
     let stride = 1;
     for (let index = 0; index < inputCount; index += 1) {
         strides.push(stride);
         stride *= size[index] ?? 1;
     }
     if (!Number.isSafeInteger(stride) || stride * outputComponents * bitsPerSample > decoded.length * 8) return null;
-    const readComponent = (indices, component) => {
+    const readComponent = (indices: number[], component: number) => {
         const sampleIndex = indices.reduce((sum, index, dimension) => sum + index * (strides[dimension] ?? 1), 0);
         const sampleOffset = (sampleIndex * outputComponents + component) * bitsPerSample;
         const raw = readPdfSampleBits(decoded, sampleOffset, bitsPerSample);
@@ -48,7 +48,7 @@ export function evaluateSampledPdfFunction(context, stream, dict, inputs) {
     const result = Array.from({ length: outputComponents }, () => 0);
     const cornerCount = 2 ** inputCount;
     for (let corner = 0; corner < cornerCount; corner += 1) {
-        const indices = [];
+        const indices: number[] = [];
         let weight = 1;
         for (let dimension = 0; dimension < inputCount; dimension += 1) {
             const useUpper = ((corner >> dimension) & 1) === 1;
@@ -58,7 +58,7 @@ export function evaluateSampledPdfFunction(context, stream, dict, inputs) {
         }
         if (weight === 0) continue;
         for (let component = 0; component < outputComponents; component += 1) {
-            result[component] += readComponent(indices, component) * weight;
+            result[component]! += readComponent(indices, component) * weight;
         }
     }
     return clampPdfFunctionOutputs(result, range);

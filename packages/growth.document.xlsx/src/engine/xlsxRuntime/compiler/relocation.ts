@@ -18,7 +18,7 @@ export function writeWorkbookRelocation(entries:Map<string,Uint8Array>,plan:read
     const upsert=group.map(({id,target,original:before})=>{
       const source=original.get(owner)?.get(id);
       if (!source || source.target!==before) throw new Error('源工作簿链接已更改，请重新另存');
-      return {id,type:source.type,target,targetMode:'External'};
+      return {id,type:source.type,target,targetMode:'External' as const};
     });
     updateOoxmlRelationships(entries,owner,{upsert});
   }

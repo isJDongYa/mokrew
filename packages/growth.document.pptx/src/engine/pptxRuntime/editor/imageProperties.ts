@@ -1,14 +1,14 @@
-// @ts-nocheck
+import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { cropDrawingFrame, localDrawingBounds, validatedDrawingCrop } from './drawingFrame.js';
 import { normalizePictureFillPlacement } from '../ast/pictureFills.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { projectPptxPictureEffectMarkup } from '../ast/pictureEffectMarkup.js';
 import { editPptxPictureEffectMarkup, pptxPictureEffectCommands } from './pictureEffects.js';
 
-export function editPptxAstImageProperties(ast, command) {
-  const effectEdit = pptxPictureEffectCommands.has(command.kind);
-  if (!effectEdit && !['presentation.setImageCrop', 'presentation.setImageFillMode'].includes(command.kind)) return undefined;
-  const slideIndex = ast.presentation.slides.findIndex(({ id }) => id === command.slideId);
+export function editPptxAstImageProperties(ast: PresentationSnapshot, command: PresentationEdit) {
+  const effectEdit = pptxPictureEffectCommands.has(command.kind!);
+  if (!effectEdit && !['presentation.setImageCrop', 'presentation.setImageFillMode'].includes(command.kind!)) return undefined;
+  const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = ast.presentation.slides[slideIndex];
   const image = findElement(slide.elements, command.shapeId);
@@ -17,7 +17,7 @@ export function editPptxAstImageProperties(ast, command) {
     if (image.type !== 'image' || !image.pictureEffectMarkup) {
       throw new TypeError(`PPTX shape is not a still image: ${command.shapeId}`);
     }
-    const markup = editPptxPictureEffectMarkup(image.pictureEffectMarkup, command);
+    const markup = editPptxPictureEffectMarkup(image.pictureEffectMarkup, command as Parameters<typeof editPptxPictureEffectMarkup>[1]);
     if (markup === image.pictureEffectMarkup) return noChange(ast);
     const projection = projectPptxPictureEffectMarkup(markup.effects.map(({ value }) => value));
     return updateImage(ast, slide, slideIndex, image, 'pictureEffectMarkup', { pictureEffectMarkup: markup, ...projection },
@@ -38,7 +38,7 @@ export function editPptxAstImageProperties(ast, command) {
     const before = {fillMode:image.fillMode,tile:image.tile};
     if (command.fillMode === image.fillMode && command.tile === undefined) return noChange(ast);
     const placement=normalizePictureFillPlacement({mode:command.fillMode,tile:{...image.tile,...command.tile}});
-    const after={fillMode:placement.mode,tile:placement.tile};
+    const after={fillMode:placement.mode,tile:(placement as typeof placement & { tile: any }).tile};
     if (JSON.stringify(before)===JSON.stringify(after)) return noChange(ast);
     return updateImage(ast,slide,slideIndex,image,'fillMode',after,
       {property:'fillMode',before,after},
@@ -56,7 +56,7 @@ export function editPptxAstImageProperties(ast, command) {
   } else if (property === 'crop' && changedValue && command.resizeFrame === true && unlockedFrame) {
     frame = cropDrawingFrame(image, previous ?? { left: 0, right: 0, top: 0, bottom: 0 }, value);
   }
-  if (frame && Object.entries(frame).every(([key, value]) => image.bounds[key] === value)) frame = undefined;
+  if (frame && Object.entries(frame).every(([key, value]) => image.bounds[key as keyof typeof image.bounds] === value)) frame = undefined;
   if (!changedValue && !frame) return noChange(ast);
   return updateImage(ast, slide, slideIndex, image, changedValue ? property : 'transform',
     { ...(changedValue ? { [property]: value } : {}), ...(frame ? { bounds: frame, transformExplicit: true } : {}) },
@@ -65,9 +65,9 @@ export function editPptxAstImageProperties(ast, command) {
       : { kind: command.kind, slideId: slide.id, shapeId: image.id, [property]: previous }, frame);
 }
 
-function updateImage(ast, slide, slideIndex, image, dirtyField, values, change, inverse, frame) {
+function updateImage(ast: PresentationSnapshot, slide: PresentationSlide, slideIndex: number, image: Record<string, any>, dirtyField: string, values: Record<string, any>, change: Record<string, any> | undefined, inverse: any, frame?: Record<string, any>) {
   const nodeId = `pptx:shape:${slide.id}:${image.id}`;
-  const apply = element => Object.freeze({ ...element, ...values, ...(element.meta ? { meta: dirtyNodeMeta(element.meta) } : {}) });
+  const apply = (element: PresentationDrawing) => Object.freeze({ ...element, ...values, ...(element.meta ? { meta: dirtyNodeMeta(element.meta) } : {}) });
   const elements = updateElement(slide.elements, image.id, apply);
   const directElements = slide.directElements && updateElement(slide.directElements, image.id, apply);
   const slides = [...ast.presentation.slides];
@@ -91,16 +91,16 @@ function updateImage(ast, slide, slideIndex, image, dirtyField, values, change, 
   });
 }
 
-function findElement(elements, shapeId) {
+function findElement(elements: readonly PresentationDrawing[], shapeId: string): PresentationDrawing | undefined {
   for (const element of elements) {
-    if (element.id === shapeId) return element;
+    if ((element as typeof element & { id: string }).id === shapeId) return element;
     const nested = findElement(element.children ?? [], shapeId);
     if (nested) return nested;
   }
   return undefined;
 }
 
-function updateElement(elements, shapeId, update) {
+function updateElement(elements: readonly PresentationDrawing[], shapeId: string, update: (element: PresentationDrawing) => PresentationDrawing): readonly PresentationDrawing[] {
   const next = elements.map((element) => {
     if (element.id === shapeId) return update(element);
     if (!element.children) return element;
@@ -110,18 +110,18 @@ function updateElement(elements, shapeId, update) {
   return next.every((element, index) => element === elements[index]) ? elements : Object.freeze(next);
 }
 
-function addDirtyFields(current, nodeId, fields) {
+function addDirtyFields(current: any, nodeId: string, fields: any[]) {
   return Object.freeze({
     ...current,
     [nodeId]: Object.freeze([...new Set([...(current[nodeId] ?? []), ...fields])]),
   });
 }
 
-function dirtyNodeMeta(meta) {
+function dirtyNodeMeta(meta: Record<string, any>) {
   if (meta.dirtyState === 'modified' || meta.dirtyState === 'created') return meta;
   return createNodeMeta({ ...meta, dirtyState: 'modified' });
 }
 
-function noChange(ast) {
+function noChange(ast: PresentationSnapshot) {
   return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
 }

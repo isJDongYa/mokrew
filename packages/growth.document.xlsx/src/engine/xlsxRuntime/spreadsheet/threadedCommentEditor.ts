@@ -1,10 +1,11 @@
-// @ts-nocheck
+import type { SpreadsheetEdit } from './spreadsheetTypes.js';
+import type { OoxmlArchiveEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import * as path from 'node:path';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { childOoxmlElements, cloneOoxmlNode, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellReference } from './cellReference.js';
@@ -18,14 +19,14 @@ import { applyXlsxDeleteCommentEdit, applyXlsxSetCommentEdit } from './commentEd
 import { xlsxThreadPlaceholderId } from './comments.js';
 import { newXlsxObjectIdentity } from './objectIdentity.js';
 
-export function applyXlsxAddThreadedCommentEdit(entries, edit) {
+export function applyXlsxAddThreadedCommentEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
     validateEdit(edit);
     const before = snapshotXlsxPartState(entries);
     const context = reviewContext(entries, edit.sheetId);
     const review = { comments: context.model.threadedComments, conversations: context.model.reviewConversations };
     const reference = formatXlsxCellReference(parseXlsxCellReference(edit.cell));
     const conversation = review.conversations.find(item => item.reference === reference);
-    const parent = edit.parentId && conversation?.messages.find(({ id }) => id.toUpperCase() === edit.parentId.toUpperCase());
+    const parent = edit.parentId && conversation?.messages.find(({ id }: { id: string }) => id.toUpperCase() === edit.parentId.toUpperCase());
     if (edit.parentId && !parent) throw new Error(`XLSX threaded comment parent was not found at ${edit.cell}: ${edit.parentId}`);
     if (parent && conversation.done) throw new Error('Reopen this worksheet thread to reply');
     if (!parent && conversation) throw new Error('A threaded comment already exists at this cell');
@@ -34,7 +35,7 @@ export function applyXlsxAddThreadedCommentEdit(entries, edit) {
     }
     const personPart = ensurePersonsPart(entries, context);
     const personDocument = readXlsxPartTree(entries, personPart);
-    const personRoot = personDocument.children.find((node) => node.kind === 'element');
+    const personRoot = personDocument.children.find((node) => node.kind === 'element')!;
     let person = childOoxmlElements(personRoot, XLSX_THREADED_COMMENTS_NAMESPACE, 'person').find((element) => (
         decodeSpreadsheetText(getOoxmlAttribute(element, undefined, 'userId') ?? '') === edit.author.userId
         && decodeSpreadsheetText(getOoxmlAttribute(element, undefined, 'providerId') ?? '') === edit.author.providerId
@@ -52,7 +53,7 @@ export function applyXlsxAddThreadedCommentEdit(entries, edit) {
     const commentDocument = readXlsxPartTree(entries, commentsPart);
     const commentRoot = commentDocument.children.find((node) => node.kind === 'element');
     const commentId = newXlsxObjectIdentity(entries);
-    const prefix = commentRoot.name.prefix;
+    const prefix = commentRoot!.name.prefix;
     const comment = ooxmlElement(ooxmlName(prefix, 'threadedComment', XLSX_THREADED_COMMENTS_NAMESPACE), [
         attribute('ref', reference), attribute('dT', new Date(xmlInstant(edit.createdAt)).toISOString()), attribute('personId', personId), attribute('id', commentId),
         ...(parent ? [attribute('parentId', parent.id)] : []), ...(edit.done === true ? [attribute('done', '1')] : []),
@@ -70,18 +71,18 @@ export function applyXlsxAddThreadedCommentEdit(entries, edit) {
 }
 
 /** Copies a worksheet thread and its replies with distinct local identities. */
-export function applyXlsxCopyThreadEdit(entries, { source, sourceNote, destinationSheetId, destinationCell }) {
+export function applyXlsxCopyThreadEdit(entries: Map<string, Uint8Array>, { source, sourceNote, destinationSheetId, destinationCell }: Record<string, any>) {
     const original = source.messages[0];
     const sourcePart = original.partPath;
     const sourceXml = readXlsxPartTree(entries, sourcePart);
-    const sourceRoot = sourceXml.children.find(node => node.kind === 'element');
+    const sourceRoot = sourceXml.children.find(node => node.kind === 'element')!;
     const context = reviewContext(entries, destinationSheetId);
     const destinationPart = ensureThreadedCommentsPart(entries, context);
     const destinationXml = readXlsxPartTree(entries, destinationPart);
     const destinationRoot = destinationXml.children.find(node => node.kind === 'element');
     const reference = formatXlsxCellReference(parseXlsxCellReference(destinationCell));
-    const ids = new Map(source.messages.map(message => [message.id.toUpperCase(), newXlsxObjectIdentity(entries)]));
-    const attributeName = name => ooxmlName('', name, '');
+    const ids = new Map(source.messages.map((message: Record<string, any>) => [message.id.toUpperCase(), newXlsxObjectIdentity(entries)]));
+    const attributeName = (name: string) => ooxmlName('', name, '');
     for (const item of childOoxmlElements(sourceRoot, XLSX_THREADED_COMMENTS_NAMESPACE, 'threadedComment')) {
         const id = ids.get(getOoxmlAttribute(item, undefined, 'id')?.toUpperCase());
         if (!id) continue;
@@ -92,9 +93,9 @@ export function applyXlsxCopyThreadEdit(entries, { source, sourceNote, destinati
             setOoxmlAttribute(copied,name,value);
         }
         const parent = getOoxmlAttribute(copied, undefined, 'parentId');
-        setOoxmlAttribute(copied, attributeName('id'), id);
+        setOoxmlAttribute(copied, attributeName('id'), id as string);
         setOoxmlAttribute(copied, attributeName('ref'), reference);
-        if (parent) setOoxmlAttribute(copied, attributeName('parentId'), ids.get(parent.toUpperCase()));
+        if (parent) setOoxmlAttribute(copied, attributeName('parentId'), ids.get(parent.toUpperCase()) as string);
         const list = childOoxmlElements(copied, XLSX_THREADED_COMMENTS_NAMESPACE, 'mentions')[0];
         if (list) for (const mention of childOoxmlElements(list, XLSX_THREADED_COMMENTS_NAMESPACE, 'mention')) {
             setOoxmlAttribute(mention, attributeName('mentionId'), newXlsxObjectIdentity(entries));
@@ -105,11 +106,11 @@ export function applyXlsxCopyThreadEdit(entries, { source, sourceNote, destinati
     const placeholder = ids.get(original.id.toUpperCase());
     const preview = sourceNote?.text?.text ?? original.author.displayName + ': ' + original.text;
     applyXlsxSetCommentEdit(entries, { sheetId: destinationSheetId, cell: reference, author: 'tc=' + placeholder,
-        text: { kind: 'plain', text: preview.slice(0,32767) } }, placeholder);
+        text: { kind: 'plain', text: preview.slice(0,32767) } }, placeholder as string);
     parseXlsxWorksheetModel(entries, destinationSheetId);
 }
 
-export function applyXlsxSetThreadedCommentTextEdit(entries,edit) {
+export function applyXlsxSetThreadedCommentTextEdit(entries: Map<string, Uint8Array>,edit: SpreadsheetEdit) {
     const before=snapshotXlsxPartState(entries);
     const context=reviewContext(entries,edit.sheetId);
     const target=context.model.threadedComments.find(m=>m.id.toUpperCase()===String(edit.commentId).toUpperCase());
@@ -119,8 +120,8 @@ export function applyXlsxSetThreadedCommentTextEdit(entries,edit) {
     if(target.text===edit.text)return Object.freeze([]);
     const document=readXlsxPartTree(entries,target.partPath);
     const root=document.children.find(node=>node.kind==='element');
-    const node=childOoxmlElements(root,XLSX_THREADED_COMMENTS_NAMESPACE,'threadedComment')
-        .find(el=>getOoxmlAttribute(el,undefined,'id')===target.id);
+    const node=childOoxmlElements(root!,XLSX_THREADED_COMMENTS_NAMESPACE,'threadedComment')
+        .find(el=>getOoxmlAttribute(el,undefined,'id')===target.id)!;
     const original=childOoxmlElements(node,XLSX_THREADED_COMMENTS_NAMESPACE,'text')[0];
     if(original)original.children=[{kind:'text',value:encodeSpreadsheetText(edit.text)}];
     else node.children.unshift(textElement(node.name.prefix,'text',edit.text));
@@ -135,7 +136,7 @@ export function applyXlsxSetThreadedCommentTextEdit(entries,edit) {
     parseXlsxWorksheetModel(entries,edit.sheetId);
     return Object.freeze(diffXlsxPartState(before,entries));
 }
-export function applyXlsxSetThreadedCommentDoneEdit(entries, edit) {
+export function applyXlsxSetThreadedCommentDoneEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
     if (typeof edit.done !== 'boolean') throw new TypeError('XLSX threaded comment status must be a boolean');
     const before = snapshotXlsxPartState(entries);
     const context = reviewContext(entries, edit.sheetId);
@@ -145,14 +146,14 @@ export function applyXlsxSetThreadedCommentDoneEdit(entries, edit) {
     if (target.done === edit.done) return Object.freeze([]);
     const document = readXlsxPartTree(entries, target.partPath);
     const root = document.children.find(node => node.kind === 'element');
-    const node = childOoxmlElements(root, XLSX_THREADED_COMMENTS_NAMESPACE, 'threadedComment')
+    const node = childOoxmlElements(root!, XLSX_THREADED_COMMENTS_NAMESPACE, 'threadedComment')
         .find(element => getOoxmlAttribute(element, undefined, 'id') === target.id);
-    setOoxmlAttribute(node, ooxmlName('', 'done', ''), edit.done ? '1' : undefined);
+    setOoxmlAttribute(node!, ooxmlName('', 'done', ''), edit.done ? '1' : undefined);
     writeXlsxPartTree(entries, target.partPath, document);
     return Object.freeze(diffXlsxPartState(before, entries));
 }
 
-export function applyXlsxDeleteThreadedCommentEdit(entries, edit) {
+export function applyXlsxDeleteThreadedCommentEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
     const before = snapshotXlsxPartState(entries);
     const context = reviewContext(entries, edit.sheetId);
     const review = { comments: context.model.threadedComments, conversations: context.model.reviewConversations };
@@ -165,7 +166,7 @@ export function applyXlsxDeleteThreadedCommentEdit(entries, edit) {
     }
     if (removeIds.size > 1 && edit.deleteReplies !== true) throw new Error('XLSX threaded comment has replies; deleteReplies=true is required');
     const document = readXlsxPartTree(entries, target.partPath);
-    const root = document.children.find((node) => node.kind === 'element');
+    const root = document.children.find((node) => node.kind === 'element')!;
     root.children = root.children.filter((node) => !(node.kind === 'element' && node.name.namespaceUri === XLSX_THREADED_COMMENTS_NAMESPACE
         && node.name.localName === 'threadedComment' && removeIds.has((getOoxmlAttribute(node, undefined, 'id') ?? '').toUpperCase())));
     if (childOoxmlElements(root, XLSX_THREADED_COMMENTS_NAMESPACE, 'threadedComment').length > 0)
@@ -186,11 +187,11 @@ export function applyXlsxDeleteThreadedCommentEdit(entries, edit) {
     return Object.freeze(diffXlsxPartState(before, entries));
 }
 
-function insertBeforeExtensions(root, node) {
-    const extension = root.children.findIndex(child => child.kind === 'element' && child.name.localName === 'extLst');
-    root.children.splice(extension < 0 ? root.children.length : extension, 0, node);
+function insertBeforeExtensions(root: OoxmlXmlElement | undefined, node: OoxmlXmlElement) {
+    const extension = root!.children.findIndex(child => child.kind === 'element' && child.name.localName === 'extLst');
+    root!.children.splice(extension < 0 ? root!.children.length : extension, 0, node);
 }
-function ensurePersonsPart(entries, context) {
+function ensurePersonsPart(entries: Map<string, Uint8Array>, context: Record<string, any>) {
     const relationship = relationshipsFor(entries, context.inspection.parts.workbook).find(({ type }) => type === XLSX_PERSON_RELATIONSHIP);
     if (relationship) return relationship.resolvedTarget;
     const partPath = uniquePart(entries, path.posix.join(path.posix.dirname(context.inspection.parts.workbook), 'persons'), 'person', '.xml');
@@ -200,7 +201,7 @@ function ensurePersonsPart(entries, context) {
         type: XLSX_PERSON_RELATIONSHIP, target: relative(context.inspection.parts.workbook, partPath), targetMode: 'Internal' }] }, xlsxPartDrafts(entries));
     return partPath;
 }
-function ensureThreadedCommentsPart(entries, context) {
+function ensureThreadedCommentsPart(entries: Map<string, Uint8Array>, context: Record<string, any>) {
     const relationship = relationshipsFor(entries, context.sheet.partPath).find(({ type }) => type === XLSX_THREADED_COMMENT_RELATIONSHIP);
     if (relationship) return relationship.resolvedTarget;
     const partPath = uniquePart(entries, path.posix.join(path.posix.dirname(context.inspection.parts.workbook), 'threadedComments'), 'threadedComment', '.xml');
@@ -210,7 +211,7 @@ function ensureThreadedCommentsPart(entries, context) {
         type: XLSX_THREADED_COMMENT_RELATIONSHIP, target: relative(context.sheet.partPath, partPath), targetMode: 'Internal' }] }, xlsxPartDrafts(entries));
     return partPath;
 }
-function compactPersons(entries, context) {
+function compactPersons(entries: Map<string, Uint8Array>, context: Record<string, any>) {
     const relationship = relationshipsFor(entries, context.inspection.parts.workbook).find(({ type }) => type === XLSX_PERSON_RELATIONSHIP);
     if (!relationship) return;
     const used = new Set();
@@ -218,7 +219,7 @@ function compactPersons(entries, context) {
         for (const link of set.relationships.filter(({ type }) => type === XLSX_THREADED_COMMENT_RELATIONSHIP)) {
             const document = readXlsxPartTree(entries, link.resolvedTarget);
             const root = document.children.find((node) => node.kind === 'element');
-            for (const comment of childOoxmlElements(root, XLSX_THREADED_COMMENTS_NAMESPACE, 'threadedComment')) {
+            for (const comment of childOoxmlElements(root!, XLSX_THREADED_COMMENTS_NAMESPACE, 'threadedComment')) {
                 used.add((getOoxmlAttribute(comment, undefined, 'personId') ?? '').toUpperCase());
                 const mentions = childOoxmlElements(comment, XLSX_THREADED_COMMENTS_NAMESPACE, 'mentions')[0];
                 if (!mentions) continue;
@@ -235,18 +236,18 @@ function compactPersons(entries, context) {
         return;
     }
     const document = readXlsxPartTree(entries, relationship.resolvedTarget);
-    const root = document.children.find((node) => node.kind === 'element');
+    const root = document.children.find((node) => node.kind === 'element')!;
     root.children = root.children.filter((node) => node.kind !== 'element' || node.name.localName !== 'person'
         || used.has((getOoxmlAttribute(node, undefined, 'id') ?? '').toUpperCase()));
     writeXlsxPartTree(entries, relationship.resolvedTarget, document);
 }
-function reviewContext(entries, sheetId) { const inspection = inspectXlsxPackage(entries); const workbook = parseXlsxWorkbookModel(entries); const sheet = workbook.sheets.find(({ id }) => id === sheetId); if (!sheet || sheet.kind !== 'worksheet') throw new Error(`XLSX editable worksheet was not found: ${sheetId}`); return { inspection, workbook, sheet, model: parseXlsxWorksheetModel(entries, sheetId) }; }
-function validateEdit(edit) { formatXlsxCellReference(parseXlsxCellReference(edit.cell)); for (const [name, value, max] of [['displayName', edit.author?.displayName, 255], ['userId', edit.author?.userId, 1024], ['providerId', edit.author?.providerId, 255], ['text', edit.text, 32767]]) { if (typeof value !== 'string' || !value || value.length > max || /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(value)) throw new TypeError(`XLSX threaded comment ${name} is invalid`); } if (!xmlDateTime(edit.createdAt)) throw new TypeError('XLSX threaded comment createdAt is invalid'); if (edit.parentId && !/^\{[0-9A-F-]{36}\}$/iu.test(edit.parentId)) throw new TypeError('XLSX threaded comment parentId is invalid'); }
-function guidFor(value) { const hex = sha256Hex(value).slice(0, 32).toUpperCase(); return `{${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-A${hex.slice(17, 20)}-${hex.slice(20)}}`; }
-function rootXml(name) { return `<${name} xmlns="${XLSX_THREADED_COMMENTS_NAMESPACE}"/>`; }
-function attribute(name, value) { return { name: ooxmlName('', name, ''), value: String(value) }; }
-function textElement(prefix, name, value) { return ooxmlElement(ooxmlName(prefix, name, XLSX_THREADED_COMMENTS_NAMESPACE), [], [{ kind: 'text', value:encodeSpreadsheetText(value) }]); }
-function relationshipsFor(entries, sourcePart) { return readXlsxPackageGraph(entries).relationshipSets.find((set) => set.sourcePart === sourcePart)?.relationships ?? []; }
-function allocateRelationshipId(relationships, prefix) { const used = new Set(relationships.map(({ id }) => id)); let i = 1; while (used.has(`${prefix}${i}`)) i += 1; return `${prefix}${i}`; }
-function uniquePart(entries, directory, prefix, extension) { let i = 1; while (entries.has(path.posix.join(directory, `${prefix}${i}${extension}`))) i += 1; return path.posix.join(directory, `${prefix}${i}${extension}`); }
-function relative(source, target) { return path.posix.relative(path.posix.dirname(source), target); }
+function reviewContext(entries: OoxmlArchiveEntries, sheetId: string) { const inspection = inspectXlsxPackage(entries); const workbook = parseXlsxWorkbookModel(entries); const sheet = workbook.sheets.find(({ id }: { id: string }) => id === sheetId); if (!sheet || sheet.kind !== 'worksheet') throw new Error(`XLSX editable worksheet was not found: ${sheetId}`); return { inspection, workbook, sheet, model: parseXlsxWorksheetModel(entries, sheetId) }; }
+function validateEdit(edit: SpreadsheetEdit): void { formatXlsxCellReference(parseXlsxCellReference(edit.cell)); for (const [name, value, max] of [['displayName', edit.author?.displayName, 255], ['userId', edit.author?.userId, 1024], ['providerId', edit.author?.providerId, 255], ['text', edit.text, 32767]]) { if (typeof value !== 'string' || !value || value.length > max || /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(value)) throw new TypeError(`XLSX threaded comment ${name} is invalid`); } if (!xmlDateTime(edit.createdAt)) throw new TypeError('XLSX threaded comment createdAt is invalid'); if (edit.parentId && !/^\{[0-9A-F-]{36}\}$/iu.test(edit.parentId)) throw new TypeError('XLSX threaded comment parentId is invalid'); }
+function guidFor(value: string) { const hex = sha256Hex(value).slice(0, 32).toUpperCase(); return `{${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-A${hex.slice(17, 20)}-${hex.slice(20)}}`; }
+function rootXml(name: string) { return `<${name} xmlns="${XLSX_THREADED_COMMENTS_NAMESPACE}"/>`; }
+function attribute(name: string, value: string | undefined) { return { name: ooxmlName('', name, ''), value: String(value) }; }
+function textElement(prefix: string, name: string, value: string): OoxmlXmlElement { return ooxmlElement(ooxmlName(prefix, name, XLSX_THREADED_COMMENTS_NAMESPACE), [], [{ kind: 'text', value:encodeSpreadsheetText(value) }]); }
+function relationshipsFor(entries: OoxmlArchiveEntries, sourcePart: string) { return readXlsxPackageGraph(entries).relationshipSets.find((set) => set.sourcePart === sourcePart)?.relationships ?? []; }
+function allocateRelationshipId(relationships: readonly any[], prefix: string): string { const used = new Set(relationships.map(({ id }) => id)); let i = 1; while (used.has(`${prefix}${i}`)) i += 1; return `${prefix}${i}`; }
+function uniquePart(entries: OoxmlArchiveEntries, directory: string, prefix: string, extension: string) { let i = 1; while (entries.has(path.posix.join(directory, `${prefix}${i}${extension}`))) i += 1; return path.posix.join(directory, `${prefix}${i}${extension}`); }
+function relative(source: string, target: string) { return path.posix.relative(path.posix.dirname(source), target); }

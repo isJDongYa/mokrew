@@ -1,3 +1,4 @@
+import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE as ns, SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -19,7 +20,7 @@ export function controlSources(root:Element){
   if(!direct&&!children(root,ns.markupCompatibility,'AlternateContent').length)return {group:undefined,records:[],wrapped:false};
   if(direct&&!children(direct,ns.markupCompatibility).length)return {group:direct,records:children(direct,uri,'control'),wrapped:false};
   const originals=new Map<Element,Element>();
-  const projected=processMarkupCompatibility({kind:'document',children:[root]},SUPPORTED_XLSX_NAMESPACES,{
+  const projected=processMarkupCompatibility({kind:'document',children:[root as OoxmlXmlNode]},SUPPORTED_XLSX_NAMESPACES,{
     onElement(source:Element,copy:Element){originals.set(copy,source)},
   });
   const group=first(childOoxmlElements(projected,uri,'worksheet')[0] as Element|undefined,uri,'controls');

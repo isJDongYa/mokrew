@@ -1,10 +1,11 @@
-// @ts-nocheck
+import type { PdfStreamFilterSnapshot, PdfStreamFilterStepSnapshot } from '../pdfTypes.js';
+import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { canonicalPdfStreamFilterName, getPdfStreamDecodeParams, getPdfStreamFilters, } from '../filters/pdfFilters.js';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfStructureRefKey } from './pdfDocumentStructureHelpers.js';
-function cryptStepSnapshot(document, index, name, cryptFilterName) {
-    const snapshot = {
+function cryptStepSnapshot(document: PdfDocumentModel, index: number, name: string, cryptFilterName: string | null): PdfStreamFilterStepSnapshot {
+    const snapshot: PdfStreamFilterStepSnapshot = {
         index,
         name,
         canonicalName: 'Crypt',
@@ -26,7 +27,7 @@ function cryptStepSnapshot(document, index, name, cryptFilterName) {
     }
     return snapshot;
 }
-function streamFilterSteps(document, value) {
+function streamFilterSteps(document: PdfDocumentModel, value: unknown): PdfStreamFilterStepSnapshot[] {
     if (!isPdfStream(value)) {
         return [];
     }
@@ -44,12 +45,12 @@ function streamFilterSteps(document, value) {
         };
     });
 }
-export function extractPdfStreamFilters(document) {
+export function extractPdfStreamFilters(document: PdfDocumentModel): PdfStreamFilterSnapshot[] {
     return Array.from(document.objects.values())
         .filter((object) => isPdfStream(object.value))
         .map((object) => ({
         ref: pdfStructureRefKey({
-            kind: 'ref',
+            kind: 'ref' as const,
             objectNumber: object.objectNumber,
             generationNumber: object.generationNumber,
         }) ?? `${object.objectNumber}:${object.generationNumber}`,

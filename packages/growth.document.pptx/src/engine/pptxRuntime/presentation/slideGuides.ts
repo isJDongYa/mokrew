@@ -1,3 +1,4 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import {
   childOoxmlElements, cloneOoxmlNode, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute,
@@ -100,8 +101,8 @@ export function readPptxSlideGuides(root: XmlElement | undefined, legacyList: Xm
     const { settings } = guideMetadata(node);
     const automatic = enabled(attr(settings, 'automaticColor'));
     const paint = automatic ? undefined : children(child(node, extendedNamespace, 'clr'), undefined, undefined)
-      .find(element => [OOXML_NAMESPACE.drawingml, OOXML_NAMESPACE.strictDrawingml].includes(element.name.namespaceUri));
-    const { color, transparency } = parsePptxColorNode(paint, theme);
+      .find(element => ([OOXML_NAMESPACE.drawingml, OOXML_NAMESPACE.strictDrawingml] as readonly string[]).includes(element.name.namespaceUri));
+    const { color, transparency } = parsePptxColorNode(paint as OoxmlXmlElement, theme);
     return Object.freeze({
       ...readCoordinates(node),
       ...(id !== undefined ? { id } : {}),

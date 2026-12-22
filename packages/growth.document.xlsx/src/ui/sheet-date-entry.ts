@@ -11,7 +11,7 @@ export function parseSheetDateEntry(source: string, order: SheetDateOrder, dateS
   const [year, month, day] = (order === 'year-month-day' ? [first, second, last]
     : order === 'month-day-year' ? [last, first, second] : [last, second, first]).map(Number);
   try {
-    const value = xlsxDateTimeToSerial({year,month,day,hour:Number(match[5]??0),minute:Number(match[6]??0),
+    const value = xlsxDateTimeToSerial({year:year!,month:month!,day:day!,hour:Number(match[5]??0),minute:Number(match[6]??0),
       second:Number(match[7]??0),nanosecond:Number((match[8]??'').padEnd(9,'0'))},dateSystem);
     const format = order === 'year-month-day' ? 'yyyy/mm/dd' : order === 'month-day-year' ? 'mm/dd/yyyy' : 'dd/mm/yyyy';
     return { value, format:match[5]?format+' hh:mm:ss':format };

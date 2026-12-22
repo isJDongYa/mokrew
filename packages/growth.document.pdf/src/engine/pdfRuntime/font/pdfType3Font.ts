@@ -1,15 +1,16 @@
-// @ts-nocheck
+import type { PdfMatrix } from '../pdfTypes.js';
+import type { PdfDictValue, PdfIndirectObject, PdfStreamValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfDictFromValue as dictFromValue, pdfDictValue as dictValue, pdfNumberArray as numberArray, pdfStreamFromValue as streamFromValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
-export function type3FontMatrixForDefinition(fontDict) {
+export function type3FontMatrixForDefinition(fontDict: PdfDictValue | null): PdfMatrix {
     const matrix = numberArray(fontDict?.entries.FontMatrix);
     return matrix && matrix.length >= 6
-        ? matrix.slice(0, 6)
+        ? matrix.slice(0, 6) as PdfMatrix
         : [0.001, 0, 0, 0.001, 0, 0];
 }
-export function type3CharProcsForDefinition(objects, fontDict) {
+export function type3CharProcsForDefinition(objects: Map<string, PdfIndirectObject>, fontDict: PdfDictValue | null): Map<string, { stream: PdfStreamValue; reference?: import("@mokrew/document/pdf/syntax/pdfValues").PdfRefValue }> {
     const charProcs = dictFromValue(dictValue(objects, fontDict, 'CharProcs'));
-    const streams = new Map();
+    const streams = new Map<string, { stream: PdfStreamValue; reference?: import("@mokrew/document/pdf/syntax/pdfValues").PdfRefValue }>();
     if (!charProcs) {
         return streams;
     }

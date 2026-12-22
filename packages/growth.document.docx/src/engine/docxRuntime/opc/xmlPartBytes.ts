@@ -1,3 +1,4 @@
+import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { docxStage } from '../diagnostics.js';
 import { decodeOoxmlXmlSource, encodeOoxmlXmlSource, ooxmlXmlEncoding, serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { docxXmlPartLocations, docxXmlPartSource, originalDocxXmlPartBytes, type DocxXmlPart } from '../ast/xmlPart.js';
@@ -70,7 +71,7 @@ function serializeChanges(part:DocxXmlPart,source:DocxXmlPart) {
   let cursor=0;
   for(const {start,end,node} of changes) {
     if(start<cursor || end<=start || text[start]!=='<' || text[end-1]!=='>')return;
-    const encoded=serializeOoxmlXml({kind:'document',children:[node]}).replaceAll('\r','&#xD;');
+    const encoded=serializeOoxmlXml({kind:'document',children:[node as OoxmlXmlNode]}).replaceAll('\r','&#xD;');
     chunks.push(text.slice(cursor,start),encoded);
     cursor=end;
   }

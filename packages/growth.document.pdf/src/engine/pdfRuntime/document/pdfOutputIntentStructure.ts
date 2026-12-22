@@ -1,12 +1,14 @@
-// @ts-nocheck
+import type { PdfDestinationOutputProfileSnapshot, PdfOutputIntentSnapshot } from '../pdfTypes.js';
+import type { PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { pdfNameValue, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfRef, isPdfStream, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfStructureRefKey, pdfStructureResolvedArray, pdfStructureResolvedDict, pdfStructureResolvedValue, pdfStructureStringValue, } from './pdfDocumentStructureHelpers.js';
-function refSnapshot(value) {
+function refSnapshot(value: PdfRefValue | null): string | undefined {
     return pdfStructureRefKey(value) ?? undefined;
 }
-function outputProfileSnapshot(document, value) {
+function outputProfileSnapshot(document: PdfDocumentModel, value: PdfValue | undefined): PdfDestinationOutputProfileSnapshot | undefined {
     const ref = isPdfRef(value) ? refSnapshot(value) : undefined;
     const profile = pdfStructureResolvedValue(document, value);
     if (!isPdfStream(profile)) {
@@ -34,10 +36,10 @@ function outputProfileSnapshot(document, value) {
         ...(alternate ? { alternate } : {}),
     };
 }
-function externalProfileSnapshot(document, value) {
+function externalProfileSnapshot(document: PdfDocumentModel, value: PdfValue | undefined) {
     const profile = pdfStructureResolvedDict(document, value);
     if (!profile) return undefined;
-    const entry = key => pdfStructureResolvedValue(document, profile.entries[key]);
+    const entry = (key: string) => pdfStructureResolvedValue(document, profile.entries[key]);
     const checksum = entry('CheckSum');
     const version = entry('ICCVersion');
     const urls = pdfStructureResolvedArray(document, profile.entries.URLs).flatMap(item => {
@@ -56,15 +58,15 @@ function externalProfileSnapshot(document, value) {
     };
 }
 
-export function extractPdfOutputIntents(document) {
-    const scopes = [{ entries: document.catalog.entries }, ...document.getPages().map(page => ({
+export function extractPdfOutputIntents(document: PdfDocumentModel): PdfOutputIntentSnapshot[] {
+    const scopes: { entries: Record<string, PdfValue>; pageNumber?: number }[] = [{ entries: document.catalog.entries }, ...document.getPages().map((page: Record<string, any>) => ({
         pageNumber: page.pageNumber, entries: page.dict.entries,
     }))];
     return scopes.flatMap(({ entries, pageNumber }) => pdfStructureResolvedArray(document, entries.OutputIntents).flatMap((value, index) => {
         const ref = isPdfRef(value) ? refSnapshot(value) : undefined;
         const intent = pdfStructureResolvedDict(document, value);
         if (!intent) return [];
-        const entry = key => pdfStructureResolvedValue(document, intent.entries[key]);
+        const entry = (key: string) => pdfStructureResolvedValue(document, intent.entries[key]);
         const type = pdfNameValue(entry('Type')) ?? undefined;
         const subtype = pdfNameValue(entry('S')) ?? undefined;
         const outputCondition = pdfStructureStringValue(entry('OutputCondition'));

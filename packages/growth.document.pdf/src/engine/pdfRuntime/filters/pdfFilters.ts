@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PdfFilterDict, PdfStreamDecodeResult } from '../pdfTypes.js';
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { brotliDecompressSync, inflateSync, constants as zlibConstants } from 'node:zlib';
 import { decodePdfAscii85, decodePdfAsciiHex, decodePdfRunLength, } from './pdfAsciiFilters.js';
 import { decodePdfCcittFaxData } from '../codec/ccitt/pdfCcitt.js';
@@ -11,11 +12,11 @@ import { isPdfDict, isPdfName, isPdfStream, } from '@mokrew/document/pdf/syntax/
 import { pdfCryptParameterName } from '../document/pdfCryptParameters.js';
 import { PDF_STREAM_DECODE_LIMITS, pdfStreamOutputLimit } from '@mokrew/document/pdf/filters/pdfStreamLimits';
 export { PDF_STREAM_DECODE_LIMITS };
-function numericFilterValue(value) {
+function numericFilterValue(value: unknown): number | null {
     return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
-export function canonicalPdfStreamFilterName(filter) {
-    const aliases = {
+export function canonicalPdfStreamFilterName(filter: string): string {
+    const aliases: Record<string, string> = {
         AHx: 'ASCIIHexDecode',
         A85: 'ASCII85Decode',
         LZW: 'LZWDecode',
@@ -26,7 +27,7 @@ export function canonicalPdfStreamFilterName(filter) {
     };
     return aliases[filter] ?? filter;
 }
-export function isPdfStreamFilterDecoded(filter) {
+export function isPdfStreamFilterDecoded(filter: string): boolean {
     return [
         'ASCIIHexDecode',
         'ASCII85Decode',
@@ -41,7 +42,7 @@ export function isPdfStreamFilterDecoded(filter) {
         'Crypt',
     ].includes(canonicalPdfStreamFilterName(filter));
 }
-export function getPdfStreamFilters(dict) {
+export function getPdfStreamFilters(dict: PdfFilterDict): string[] {
     const filter = dict.entries.Filter;
     if (isPdfName(filter)) {
         return [filter.value];
@@ -51,7 +52,7 @@ export function getPdfStreamFilters(dict) {
     }
     return [];
 }
-export function getPdfStreamDecodeParams(dict) {
+export function getPdfStreamDecodeParams(dict: PdfFilterDict): Array<PdfFilterDict | null> {
     const params = dict.entries.DecodeParms ?? dict.entries.DP;
     if (isPdfDict(params)) {
         return [params];
@@ -61,25 +62,25 @@ export function getPdfStreamDecodeParams(dict) {
     }
     return [];
 }
-function ccittFaxKValue(params) {
+function ccittFaxKValue(params: PdfFilterDict | null | undefined): number {
     const value = params?.entries.K;
     return typeof value === 'number' && Number.isFinite(value) ? Math.floor(value) : 0;
 }
-function isCcittFaxDecodeSupported(params) {
+function isCcittFaxDecodeSupported(params: PdfFilterDict | null | undefined): boolean {
     return Number.isFinite(ccittFaxKValue(params));
 }
-function isIdentityCryptFilter(dict,index) {
+function isIdentityCryptFilter(dict: PdfFilterDict,index: number): boolean {
     const raw=dict.entries.DecodeParms ?? dict.entries.DP;
     const params=Array.isArray(raw)?raw[index]:raw;
     if (index!==0) return false;
     try { return pdfCryptParameterName(params)==='Identity'; }
     catch { return false; }
 }
-function jbig2Globals(params) {
+function jbig2Globals(params: PdfFilterDict | null | undefined): Buffer | undefined {
     const globals = params?.entries.JBIG2Globals;
     return isPdfStream(globals) ? globals.data : undefined;
 }
-export function getUnsupportedPdfStreamFilters(dict) {
+export function getUnsupportedPdfStreamFilters(dict: PdfFilterDict): string[] {
     const filters = getPdfStreamFilters(dict);
     const decodeParams = getPdfStreamDecodeParams(dict);
     return filters.flatMap((filter, index) => {
@@ -96,7 +97,7 @@ export function getUnsupportedPdfStreamFilters(dict) {
         return [];
     });
 }
-export function decodePdfStreamDataWithDiagnostics(data, dict, options = {}) {
+export function decodePdfStreamDataWithDiagnostics(data: Buffer, dict: PdfFilterDict, options: Record<string, any> = {}): PdfStreamDecodeResult {
     const rawFilters = dict.entries.Filter;
     const list=Array.isArray(rawFilters) ? rawFilters : rawFilters==null ? [] : [rawFilters];
     const invalid=list.findIndex(item=>!isPdfName(item));
@@ -104,7 +105,7 @@ export function decodePdfStreamDataWithDiagnostics(data, dict, options = {}) {
     // receiving each parameter dictionary after a malformed name.
     if (invalid!==-1) throw Object.assign(new TypeError('Invalid PDF filter at index '+invalid),
         {code:'pdf-filter.invalid-name',filterIndex:invalid});
-    const diagnostics=[];
+    const diagnostics: Record<string, any>[]=[];
     const filters = getPdfStreamFilters(dict);
     const decodeParams = getPdfStreamDecodeParams(dict);
     const limits = pdfStreamDecodeLimits(options.limits);
@@ -114,12 +115,12 @@ export function decodePdfStreamDataWithDiagnostics(data, dict, options = {}) {
     const outputLimit = pdfStreamOutputLimit(data.length, limits);
     assertPdfStreamOutputBudget(data.length, outputLimit, limits);
     let decoded = data;
-    const appliedFilters = [];
-    const unsupportedFilters = [];
+    const appliedFilters: string[] = [];
+    const unsupportedFilters: string[] = [];
     for (const [index, filter] of filters.entries()) {
         const canonicalFilter = canonicalPdfStreamFilterName(filter);
         const params = decodeParams[index];
-        const report=(reason,offset)=>{
+        const report=(reason: string,offset: number)=>{
             const diagnostic={code:'pdf-filter.'+reason,filter:canonicalFilter,filterIndex:index,offset};
             if (options.strict) throw Object.assign(new Error('Invalid '+canonicalFilter+' at byte '+offset+' ('+reason+')'),diagnostic);
             diagnostics.push(diagnostic);
@@ -144,7 +145,7 @@ export function decodePdfStreamDataWithDiagnostics(data, dict, options = {}) {
         else if (canonicalFilter === 'LZWDecode') {
             const early=params?.entries.EarlyChange ?? 1;
             if (early!==0 && early!==1) report('early-change',0);
-            decoded = applyPdfPredictor(decodePdfLzw(decoded, early, outputLimit.maximum), params);
+            decoded = applyPdfPredictor(decodePdfLzw(decoded, early as number, outputLimit.maximum), params);
         }
         else if (canonicalFilter === 'DCTDecode') {
             decoded = decodePdfDctData(decoded, outputLimit.maximum, numericFilterValue(params?.entries.ColorTransform));
@@ -164,7 +165,7 @@ export function decodePdfStreamDataWithDiagnostics(data, dict, options = {}) {
         }
         else if (canonicalFilter === 'CCITTFaxDecode' && isCcittFaxDecodeSupported(params)) {
             decoded = decodePdfCcittFaxData(decoded, {
-                kind: 'dict', entries: { Height: dict.entries.Height, DecodeParms: params },
+                kind: 'dict' as const, entries: { Height: dict.entries.Height as PdfValue, DecodeParms: params as PdfValue },
             }, outputLimit.maximum);
         }
         else if (canonicalFilter !== 'Crypt' || !isIdentityCryptFilter(dict,index)) {
@@ -177,7 +178,7 @@ export function decodePdfStreamDataWithDiagnostics(data, dict, options = {}) {
     return { data: decoded, appliedFilters, unsupportedFilters, ...(diagnostics.length ? {diagnostics} : {}) };
 }
 
-function pdfStreamDecodeLimits(value = {}) {
+function pdfStreamDecodeLimits(value: Record<string, any> = {}) {
     const limits = { ...PDF_STREAM_DECODE_LIMITS, ...value };
     if (!Number.isSafeInteger(limits.maxFilterCount) || limits.maxFilterCount < 0) {
         throw new TypeError('PDF stream maxFilterCount resource budget must be a non-negative safe integer');
@@ -194,7 +195,7 @@ function pdfStreamDecodeLimits(value = {}) {
     return limits;
 }
 
-function assertPdfStreamOutputBudget(length, outputLimit, limits) {
+function assertPdfStreamOutputBudget(length: number, outputLimit: Record<string, any>, limits: Record<string, any>) {
     if (length <= outputLimit.maximum) return;
     if (outputLimit.reason === 'expansion ratio') {
         throw new RangeError(`PDF stream expansion ratio exceeds the resource budget (${length} bytes; ratio ${limits.maxExpansionRatio})`);
@@ -202,7 +203,7 @@ function assertPdfStreamOutputBudget(length, outputLimit, limits) {
     throw new RangeError(`PDF stream decoded bytes exceed the resource budget (${length} > ${limits.maxDecodedBytes})`);
 }
 
-function decodePdfCompressed(data, outputLimit, name, decompress, params) {
+function decodePdfCompressed(data: Buffer, outputLimit: Record<string, any>, name: string, decompress: (...args: any[]) => any, params?: Record<string, any>) {
     try {
         const { buffer, engine } = decompress(data, {
             info: true, maxOutputLength: outputLimit.maximum,
@@ -212,11 +213,11 @@ function decodePdfCompressed(data, outputLimit, name, decompress, params) {
         return buffer;
     }
     catch (error) {
-        if (error.code === 'ERR_BUFFER_TOO_LARGE') throw new RangeError('PDF ' + name + ' stream exceeds the resource budget', { cause: error });
+        if ((error as { code: string }).code === 'ERR_BUFFER_TOO_LARGE') throw new RangeError('PDF ' + name + ' stream exceeds the resource budget', { cause: error });
         throw error;
     }
 }
-export function decodePdfStreamData(data, dict, options = {}) {
+export function decodePdfStreamData(data: Buffer, dict: PdfFilterDict, options: Record<string, any> = {}): Buffer {
     const decoded = decodePdfStreamDataWithDiagnostics(data, dict, options);
     if (decoded.unsupportedFilters.length > 0) {
         throw new Error(`Unsupported PDF stream filters: ${decoded.unsupportedFilters.join(', ')}`);

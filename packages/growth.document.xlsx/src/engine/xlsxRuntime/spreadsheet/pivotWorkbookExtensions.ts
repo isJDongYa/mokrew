@@ -13,8 +13,8 @@ type Link={id:string;type:string;resolvedTarget:string;targetMode:string};
 type Profile={spreadsheetml:string;relationshipAttributes:string;documentRelationships:string};
 type Entries=ReadonlyMap<string,Uint8Array>;
 const kids=(node:Element|undefined,name?:string,uri=node?.name.namespaceUri):Element[]=>
-  node?childOoxmlElements(node,uri,name):[];
-const elements=(node:Element):Element[]=>childOoxmlElements(node,undefined,undefined);
+  node?childOoxmlElements(node,uri,name) as Element[]:[];
+const elements=(node:Element):Element[]=>childOoxmlElements(node,undefined,undefined) as Element[];
 const attr=(node:Element|undefined,key:string,uri=''):string|undefined=>getOoxmlAttribute(node,uri,key);
 const fail=(path:string,message:string):never=>{throw new Error('XLSX pivot extension '+path+': '+message)};
 const text=(node:Element|undefined)=>node?.children.map(v=>v.kind==='text'||v.kind==='cdata'?v.value:'').join('')??'';

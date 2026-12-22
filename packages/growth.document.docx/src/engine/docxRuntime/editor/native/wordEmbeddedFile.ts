@@ -1,3 +1,4 @@
+import type { WordEmbeddedPreview, WordFileInsertion, WordFileReplacement } from '../../wordTypes.js';
 import { posix, isAbsolute, basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createOfficeFileAttachment,readOfficeFileAttachment } from '@mokrew/document/opc/ooxml/embeddedFile';
@@ -17,11 +18,8 @@ const officeName = (name: string) => ooxmlName('o', name, OOXML_NAMESPACE.office
 type XmlName = { qualifiedName: string; prefix: string; localName: string; namespaceUri: string };
 type XmlAttribute = { name: XmlName; value: string };
 type XmlElement = { kind: 'element'; name: XmlName; attributes: XmlAttribute[]; children: XmlElement[] };
-type Context = { root: XmlElement; wordNamespace: string; partChanges: OoxmlPartDrafts };
-type Archive = Map<string, Uint8Array>;
-type Picture = { fileName: string; mimeType: string; base64: string };
-type Insertion = { fileName: string; previewImage: Picture; afterParagraphId?: string; drawAspect?: 'content'|'icon' }
-    & ({base64:string;linkPath?:undefined} | {linkPath:string;base64?:undefined});
+type Context = { wordPrefix: string; root: XmlElement; wordNamespace: string; partChanges: OoxmlPartDrafts };
+type Archive = import('@mokrew/document/opc/ooxml/index').OoxmlDraftEntries;
 const element = ooxmlElement as unknown as (name: XmlName, attrs?: XmlAttribute[], children?: XmlElement[]) => XmlElement;
 const wordNode = wordElement as unknown as (context: Context, name: string, attrs: XmlAttribute[], children: XmlElement[]) => XmlElement;
 
@@ -32,7 +30,7 @@ function validateName(fileName:string) {
     }
 }
 
-function attachmentBytes({fileName,base64}:Pick<Insertion,'fileName'|'base64'>) {
+function attachmentBytes({fileName,base64}:Pick<WordFileInsertion,'fileName'|'base64'>) {
     validateName(fileName);
     if (typeof base64 !== 'string' || base64.length > Math.ceil(20 * 1024 * 1024 / 3) * 4) {
         throw new TypeError('DOCX file attachments must be at most 20 MiB');
@@ -43,12 +41,12 @@ function attachmentBytes({fileName,base64}:Pick<Insertion,'fileName'|'base64'>) 
 }
 
 export function replaceWordFileAttachment(entries:Archive,documentPart:string,context:Context,
-    command:Pick<Insertion,'fileName'|'base64'> & {drawingId:string;previewImage?:Picture}){
-    const target=requireWordLegacyDrawing(context,command.drawingId);
+    command: WordFileReplacement){
+    const target=requireWordLegacyDrawing(context as Parameters<typeof requireWordLegacyDrawing>[0],command.drawingId);
     const object=target.object;
     const rel=object?.attributes.find((a:XmlAttribute)=>a.name.namespaceUri===base&&a.name.localName==='id');
-    const link=rel && partRelationshipById(context.partChanges,documentPart,rel.value,false);
-    const path=link?.type===base+'/oleObject' && relationshipTargetById(context.partChanges,documentPart,rel.value);
+    const link=rel && partRelationshipById(context.partChanges as Parameters<typeof partRelationshipById>[0],documentPart,rel.value,false);
+    const path=link?.type===base+'/oleObject' && relationshipTargetById(context.partChanges,documentPart,rel!.value);
     const previous=path && entries.get(path);
     if(!object||object.name.namespaceUri!==OOXML_NAMESPACE.officeVml||!rel||!previous
         ||getOoxmlAttribute(object,undefined,'Type')?.toLowerCase()!=='embed'
@@ -63,13 +61,13 @@ export function replaceWordFileAttachment(entries:Archive,documentPart:string,co
     const id=ensurePartRelationship(context.partChanges,documentPart,base+'/oleObject',posix.relative(folder,part),undefined);
     setOoxmlAttribute(object,rel.name,id);
     setOoxmlAttribute(target.shape,ooxmlName('','alt',''),command.fileName);
-    if(command.previewImage !== undefined)replaceWordOlePreview(entries,documentPart,context,target.shape,command.previewImage);
+    if(command.previewImage !== undefined)replaceWordOlePreview(entries,documentPart,context as Parameters<typeof replaceWordOlePreview>[2],target.shape,command.previewImage);
     const referenced=(node:XmlElement):boolean=>node.attributes.some(a=>a.name.namespaceUri===base&&a.value===oldId)||
         node.children.some(c=>c.kind==='element'&&referenced(c));
     if(!referenced(context.root))removeRelationshipAndUnusedPart(context.partChanges,documentPart,oldId);
 }
 
-export function insertWordFileAttachment(entries: Archive, documentPart: string, context: Context, command: Insertion): void {
+export function insertWordFileAttachment(entries: Archive, documentPart: string, context: Context, command: WordFileInsertion): void {
     if (context.wordNamespace !== OOXML_NAMESPACE.wordprocessingml) {
         throw new Error('Strict DOCX cannot store a VML file attachment');
     }
@@ -95,8 +93,8 @@ export function insertWordFileAttachment(entries: Archive, documentPart: string,
     }
 
     ensureStableAttachmentNamespaces(context);
-    const shapeIds = new Set(descendantElementsByLocalName(context.root, 'shape').map((shape: XmlElement) => getOoxmlAttribute(shape, '', 'id')));
-    const objectIds = new Set(descendantElementsByLocalName(context.root, 'OLEObject').map((object: XmlElement) => getOoxmlAttribute(object, '', 'ObjectID')));
+    const shapeIds = new Set((descendantElementsByLocalName(context.root, 'shape') as XmlElement[]).map((shape: XmlElement) => getOoxmlAttribute(shape, '', 'id')));
+    const objectIds = new Set((descendantElementsByLocalName(context.root, 'OLEObject') as XmlElement[]).map((object: XmlElement) => getOoxmlAttribute(object, '', 'ObjectID')));
     let number = 1025;
     while (shapeIds.has('_x0000_i' + number) || objectIds.has('_' + number)) number++;
     const shapeId = '_x0000_i' + number;
@@ -105,29 +103,29 @@ export function insertWordFileAttachment(entries: Archive, documentPart: string,
         attr('id', shapeId), attr('type', '#' + shapeTemplateId), attr('style', 'width:210pt;height:34pt'),
         attr('alt', fileName), { name: officeName('ole'), value: '' },
     ]);
-    replaceWordOlePreview(entries, documentPart, context, shape, command.previewImage);
+    replaceWordOlePreview(entries, documentPart, context as Parameters<typeof replaceWordOlePreview>[2], shape, command.previewImage);
     const object = element(officeName('OLEObject'), [
         attr('Type', linked ? 'Link' : 'Embed'), attr('ProgID', 'Package'), attr('ShapeID', shapeId),
         attr('DrawAspect', aspect === 'content' ? 'Content' : 'Icon'),
         ...(linked ? [attr('UpdateMode', 'OnCall')] : []),
         attr('ObjectID', '_' + number), { name: ooxmlName('r', 'id', base), value: relation },
     ]);
-    const host = wordNode(context, 'object', [wordAttribute(context, 'dxaOrig', '4200'), wordAttribute(context, 'dyaOrig', '680')],
+    const host = wordNode(context, 'object', [wordAttribute(context as Parameters<typeof wordAttribute>[0], 'dxaOrig', '4200'), wordAttribute(context as Parameters<typeof wordAttribute>[0], 'dyaOrig', '680')],
         [pictureShapeType(shapeTemplateId), shape, object]);
-    const paragraph = createParagraph(context, [], undefined, undefined) as unknown as XmlElement;
+    const paragraph = createParagraph(context as Parameters<typeof createParagraph>[0], [], undefined, undefined) as unknown as XmlElement;
     paragraph.children.push(wordNode(context, 'r', [], [host]));
-    insertBodyBlock(context, command.afterParagraphId, paragraph);
+    insertBodyBlock(context as Parameters<typeof insertBodyBlock>[0], command.afterParagraphId, paragraph);
 }
 
 export function updateWordEmbeddedFallback(entries: Archive, part: string, context: Context,
-    command: { drawingId: string; previewImage: Picture }): void {
+    command: WordEmbeddedPreview): void {
     // Viewing the current image is a read of previewResourceId. A write
     // without a picture must not normalize unrelated XML or create history.
     if (!command.previewImage) throw new TypeError('DOCX embedded object preview requires a fallback picture');
-    const target = requireWordLegacyDrawing(context, command.drawingId);
+    const target = requireWordLegacyDrawing(context as Parameters<typeof requireWordLegacyDrawing>[0], command.drawingId);
     if (target.object?.name.namespaceUri !== OOXML_NAMESPACE.officeVml)
         throw new Error('DOCX drawing is not an OLE object: ' + command.drawingId);
-    replaceWordOlePreview(entries, part, context, target.shape, command.previewImage);
+    replaceWordOlePreview(entries, part, context as Parameters<typeof replaceWordOlePreview>[2], target.shape, command.previewImage);
 }
 
 function ensureStableAttachmentNamespaces(context: Context): void {

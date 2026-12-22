@@ -1,3 +1,4 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import {
@@ -120,7 +121,7 @@ function scaleCanvas(paper: ReturnType<typeof root>, edit: PaperResize, profile:
   const { presentationml: pml, drawingml: dml } = profile;
   const tree = firstChildInNamespace(firstChildInNamespace(paper, 'cSld', pml), 'spTree', pml);
   let changed = false;
-  for (const shape of paperDrawings(tree, pml)) {
+  for (const shape of paperDrawings(tree!, pml)) {
     const local = shape.name.localName;
     const transform = local === 'graphicFrame' ? firstChildInNamespace(shape, 'xfrm', pml)
       : firstChildInNamespace(firstChildInNamespace(shape, local === 'grpSp' ? 'grpSpPr' : 'spPr', pml), 'xfrm', dml);
@@ -143,9 +144,9 @@ function scaleCanvas(paper: ReturnType<typeof root>, edit: PaperResize, profile:
 
 function paperDrawings(tree: ReturnType<typeof root>, presentationml: string): ReturnType<typeof elementChildren> {
   return elementChildren(tree, undefined).flatMap((node: XmlNode) => {
-    if (node.name.namespaceUri === OOXML_NAMESPACE.markupCompatibility) return paperDrawings(node, presentationml);
+    if (node.name.namespaceUri === OOXML_NAMESPACE.markupCompatibility) return paperDrawings(node as OoxmlXmlElement, presentationml);
     return node.name.namespaceUri === presentationml && topLevelDrawings.has(node.name.localName) ? [node] : [];
-  });
+  }) as OoxmlXmlElement[];
 }
 
 function localElement(parent: ReturnType<typeof root>, name: string) {
@@ -176,7 +177,7 @@ export function writePptxSlideFrames(entries: Map<string,Uint8Array>,
     const document = parseOoxmlXml(readArchiveText(entries,plane.partPath),plane.partPath);
     const tree = firstChildInNamespace(firstChildInNamespace(root(document),'cSld',pml),'spTree',pml);
     let changed = false;
-    for (const shape of paperDrawings(tree,pml)) {
+    for (const shape of paperDrawings(tree!,pml)) {
       const ident = directShapeIdentity(shape);
       const id = ident && getOoxmlAttribute(ident,'','id');
       const frame = id && frames.get(id);

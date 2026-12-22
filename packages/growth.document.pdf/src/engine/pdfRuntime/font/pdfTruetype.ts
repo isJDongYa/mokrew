@@ -1,8 +1,8 @@
-// @ts-nocheck
+import type { PdfGlyphContours, PdfTrueTypeFont, PdfTrueTypePathCommand } from '../pdfTypes.js';
 import { parsePdfTrueTypeCmap } from './pdfTruetypeCmap.js';
 import { parsePdfLoca, pdfSfntTableSlice, readPdfInt16, readPdfSfntTables, readPdfUInt16, readPdfUInt32, } from './pdfTruetypeReader.js';
 import { parsePdfTrueTypeGlyphContours, pdfTrueTypeContoursToPath, } from './pdfTruetypeGlyphs.js';
-export function parsePdfTrueTypeFont(data) {
+export function parsePdfTrueTypeFont(data: Buffer): PdfTrueTypeFont | null {
     if (data.toString('ascii', 0, 4) === 'ttcf') {
         const fontCount = readPdfUInt32(data, 8);
         if (typeof fontCount !== 'number') {
@@ -22,7 +22,7 @@ export function parsePdfTrueTypeFont(data) {
     }
     return parsePdfTrueTypeFontAt(data, 0);
 }
-function parsePdfTrueTypeFontAt(data, sfntOffset) {
+function parsePdfTrueTypeFontAt(data: Buffer, sfntOffset: number): PdfTrueTypeFont | null {
     const tables = readPdfSfntTables(data, sfntOffset);
     if (!tables) {
         return null;
@@ -52,23 +52,23 @@ function parsePdfTrueTypeFontAt(data, sfntOffset) {
         return null;
     }
     const mappings = cmap ? parsePdfTrueTypeCmap(cmap) : undefined;
-    const contourCache = new Map();
-    const pathCache = new Map();
+    const contourCache = new Map<number, PdfGlyphContours | null>();
+    const pathCache = new Map<number, PdfTrueTypePathCommand[] | null>();
     return {
         unitsPerEm,
-        glyphIndexForCodePoint(codePoint) {
+        glyphIndexForCodePoint(codePoint: number) {
             return mappings?.unicode.get(codePoint) ?? null;
         },
-        glyphIndexForEncodedCode(code) {
+        glyphIndexForEncodedCode(code: number) {
             if (!Number.isInteger(code) || code < 0 || code > 255) return null;
             const encoded = mappings?.encoded;
             return encoded?.get(code) ?? encoded?.get(0xf000 | code) ?? encoded?.get(0xf100 | code) ?? encoded?.get(0xf200 | code) ?? null;
         },
-        advanceWidth(glyphIndex) {
+        advanceWidth(glyphIndex: number) {
             if (!hmtx || !horizontalMetrics || glyphIndex < 0 || glyphIndex >= glyphCount) return null;
             return readPdfUInt16(hmtx, Math.min(glyphIndex, horizontalMetrics - 1) * 4) ?? null;
         },
-        glyphPath(glyphIndex) {
+        glyphPath(glyphIndex: number) {
             if (!pathCache.has(glyphIndex)) {
                 const contours = parsePdfTrueTypeGlyphContours(glyf, glyphOffsets, glyphCount, glyphIndex, 0, contourCache);
                 pathCache.set(glyphIndex, contours ? pdfTrueTypeContoursToPath(contours) : null);

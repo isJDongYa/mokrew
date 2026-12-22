@@ -123,7 +123,7 @@ export function extractPdfActionRegistry(document: PdfDocumentModel, signal?: Ab
   });
   const javaScript = get(catalog.Names)?.JavaScript;
   if (javaScript !== undefined) {
-    for (const {name,value} of collectPdfNameTree(document,javaScript).entries) {
+    for (const {name,value} of collectPdfNameTree(document,javaScript as Parameters<typeof collectPdfNameTree>[1]).entries) {
       if (!available()) break;
       add(value,{scope:'name-tree',key:'JavaScript',event:'document-open',name});
     }

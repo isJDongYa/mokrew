@@ -69,7 +69,7 @@ export function bindSpecialSheets(entries: ReadonlyMap<string, Uint8Array>, book
       viewIds.add(workbookViewId);
       const zoomScale = integer(view, 'zoomScale', 100);
       if (zoomScale < 10 || zoomScale > 400) throw new Error('Invalid ' + kind + ' zoomScale: ' + zoomScale);
-      if (!chart) return { ...parseWorksheetView(view, sheet.id, Math.max(1, book.views.length), ns), zoomScale };
+      if (!chart) return { ...parseWorksheetView(view!, sheet.id, Math.max(1, book.views.length), ns), zoomScale };
       if (children(view, ns, 'pane').length || children(view, ns, 'selection').length)
         throw new Error('Unexpected grid selection in ' + path);
       return { workbookViewId, zoomScale, tabSelected: flag(view, 'tabSelected'),
@@ -96,7 +96,7 @@ export function bindSpecialSheets(entries: ReadonlyMap<string, Uint8Array>, book
         worksheetPart: path, relationshipAttributeNamespace: rel, documentRelationshipNamespace: rel }),
       headerFooter: parseXlsxHeaderFooter(single('headerFooter'), ns),
     };
-    const links: Link[] = graph.relationshipSets.find((set: { sourcePart: string }) => set.sourcePart === path)?.relationships ?? [];
+    const links: readonly Link[] = graph.relationshipSets.find((set: { sourcePart: string }) => set.sourcePart === path)?.relationships ?? [];
     const registry = new Map(links.map(link => [link.id, link]));
     const bindings: Binding[] = [];
     function bind(node: Element, role: string, expected: string, shape?: { shapeId: number; name?: string }) {
@@ -105,7 +105,7 @@ export function bindSpecialSheets(entries: ReadonlyMap<string, Uint8Array>, book
         bindings.push({ role, ...shape, mode: 'External', target: attr(node, 'link') });
         return;
       }
-      const link = registry.get(id);
+      const link = registry.get(id!);
       if (!link || link.type !== rel + '/' + expected || (link.targetMode !== 'Internal' && role !== 'oleObject'))
         throw new Error(`Invalid ${kind} ${role} relationship: ${path}#${id ?? ''}`);
       const target = link.resolvedTarget;

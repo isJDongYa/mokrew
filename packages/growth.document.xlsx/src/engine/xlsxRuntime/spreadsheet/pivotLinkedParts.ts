@@ -17,7 +17,7 @@ export const timelineDrawingNamespace = 'http://schemas.microsoft.com/office/dra
 type PartMap = Map<string, Uint8Array>;
 type PackageModel = ReturnType<typeof parseOoxmlPackageModel>;
 type Inspect = { profile: { spreadsheetml: string; documentRelationships: string; relationshipAttributes: string };
-  parts: { workbook: string; sheets: { partPath: string }[] } };
+  parts: { workbook: string; sheets: readonly { partPath: string }[] } };
 type Element = { kind: 'element'; name: { namespaceUri: string; localName: string };
   children: { kind: string; value?: string }[] };
 type Reference = { sheetId: number; name: string };
@@ -147,7 +147,7 @@ export function xlsxTimelineCacheDeclarations(workbook: Element, spreadsheet: st
 
 export function parseXlsxPivotLinkedParts(entries: PartMap, inspect: Inspect, model: PackageModel, workbook: Element) {
   const relations: References = new Map(model.relationshipSets.map(({ sourcePart, relationships }: {
-    sourcePart: string; relationships: Relationship[];
+    sourcePart: string; relationships: readonly Relationship[];
   }) => [sourcePart, relationships]));
   const { spreadsheetml, relationshipAttributes, documentRelationships } = inspect.profile;
   const workbookPath = inspect.parts.workbook;

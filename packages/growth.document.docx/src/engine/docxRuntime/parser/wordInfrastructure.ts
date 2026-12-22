@@ -1,10 +1,14 @@
-// @ts-nocheck
+import type {
+  OfficePackage, OfficeWordDocumentSettings, OfficeWordFontDefinition, OfficeWordInfrastructureElement,
+  OfficeWordInfrastructureNode, OfficeWordMailMerge, OfficeWordWebSettings, OoxmlXmlElement,
+  Relationship,
+} from '@mokrew/document/opc/ooxml/index';
 import { wordOfficeSettings } from './wordOfficeFeatures.js';
 import { wordMergeReferenceId, wordMergeRelationshipRole, wordRecipientBinding } from '../wordRecipientRules.js';
 import { wordBoolean, wordHex } from './wordSchemaValues.js';
 import { internalDocxTarget } from '../opc/internalTarget.js';
 import { childOoxmlElements, getOoxmlAttribute, OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/index';
-const DOCUMENT_SETTING_FLAGS = new Map([
+const DOCUMENT_SETTING_FLAGS = new Map<string, string>([
     ['removePersonalInformation', 'removePersonalInformation'],
     ['removeDateAndTime', 'removeDateAndTime'],
     ['doNotDisplayPageBoundaries', 'doNotDisplayPageBoundaries'],
@@ -44,7 +48,7 @@ const DOCUMENT_SETTING_FLAGS = new Map([
     ['updateFields', 'updateFields'],
     ['evenAndOddHeaders', 'evenAndOddHeaders'],
 ]);
-const DOCUMENT_SETTING_VALUES = new Map([
+const DOCUMENT_SETTING_VALUES = new Map<string, string>([
     ['defaultTabStop', 'defaultTabStop'],
     ['bookFoldPrintingSheets', 'bookFoldPrintingSheets'],
     ['hyphenationZone', 'hyphenationZone'],
@@ -56,7 +60,7 @@ const DOCUMENT_SETTING_VALUES = new Map([
     ['stylePaneFormatFilter', 'stylePaneFormatFilter'],
     ['stylePaneSortMethod', 'stylePaneSortMethod'],
 ]);
-const WEB_SETTING_FLAGS = new Map([
+const WEB_SETTING_FLAGS = new Map<string, string>([
     ['optimizeForBrowser', 'optimizeForBrowser'],
     ['allowPNG', 'allowPng'],
     ['relyOnVML', 'relyOnVml'],
@@ -72,7 +76,7 @@ const legacyCompatibilityFlags = new Set([...sharedCompatibilityFlags, 'useFELay
     'doNotUseEastAsianBreakRules', 'useWord97LineBreakRules', 'spacingInWholePoints']);
 const sourceViews = new Set(['none', 'print', 'outline', 'masterPages', 'normal', 'web']);
 const wordCompatibilityUri = 'http://schemas.microsoft.com/office/word';
-export function wordInfrastructureAst(element) {
+export function wordInfrastructureAst(element: OoxmlXmlElement): OfficeWordInfrastructureElement {
     return {
         kind: 'element',
         name: element.name.localName,
@@ -82,7 +86,7 @@ export function wordInfrastructureAst(element) {
             namespaceUri: attribute.name.namespaceUri,
             value: attribute.value,
         })),
-        children: element.children.flatMap((child) => {
+        children: element.children.flatMap<OfficeWordInfrastructureNode>((child) => {
             if (child.kind === 'element')
                 return [wordInfrastructureAst(child)];
             if (child.kind === 'text' || child.kind === 'cdata')
@@ -91,9 +95,9 @@ export function wordInfrastructureAst(element) {
         }),
     };
 }
-export function parseWordDocumentSettings(partPath, root, relationships, pkg) {
-    const flags = {};
-    const values = {};
+export function parseWordDocumentSettings(partPath: string, root: OoxmlXmlElement, relationships: ReadonlyMap<string, Relationship>, pkg: OfficePackage): OfficeWordDocumentSettings {
+    const flags: Record<string, boolean> = {};
+    const values: Record<string, string | number> = {};
     for (const child of infrastructureChildren(root)) {
         const flag = DOCUMENT_SETTING_FLAGS.get(child.name.localName);
         if (flag)
@@ -130,12 +134,12 @@ export function parseWordDocumentSettings(partPath, root, relationships, pkg) {
         ? 'missing-zoom-percent' : 'invalid-zoom-percent', ...optional('source', zoomToken) });
     // These are references, not preview resources. In particular the XSL
     // preference applies only to an optional single-XML export.
-    const external = (element, role, report = true) => {
+    const external = (element: OoxmlXmlElement | undefined, role: string, report = true) => {
         if (!element) return;
         const namespace = strict ? OOXML_NAMESPACE.strictRelationshipAttributes : OOXML_NAMESPACE.relationshipAttributes;
         const id = getOoxmlAttribute(element, namespace, 'id');
         const reference = id && relationships.get(id);
-        const links = pkg.relationshipsBySource?.get(partPath)?.filter(item => item.id === id);
+        const links = (pkg.relationshipsBySource?.get(partPath) as { filter: (...args: any[]) => any })?.filter((item: Record<string, any>) => item.id === id);
         const code = !reference || links && links.length !== 1 ? 'missing-relationship'
             : reference.type !== namespace + '/' + role || reference.targetMode !== 'External' ? 'invalid-relationship'
             : links?.[0]?.diagnostic;
@@ -143,7 +147,7 @@ export function parseWordDocumentSettings(partPath, root, relationships, pkg) {
             if (report) diagnostics.push({ part: partPath, code, role, id });
             return;
         }
-        return { id, type: reference.type, target: reference.target, targetMode: reference.targetMode };
+        return { id, type: (reference! as { type: string }).type, target: (reference! as { target: any }).target, targetMode: (reference! as { targetMode: string }).targetMode };
     };
     const template = external(directChild(root, 'attachedTemplate'), 'attachedTemplate', false);
     const transformElement = directChild(root, 'saveThroughXslt');
@@ -169,7 +173,7 @@ export function parseWordDocumentSettings(partPath, root, relationships, pkg) {
         partPath,
         ast: wordInfrastructureAst(root),
         view: {
-            ...optional('mode', sourceViews.has(viewMode) ? viewMode : undefined),
+            ...optional('mode', sourceViews.has(viewMode!) ? viewMode : undefined),
             ...optional('zoomType', valueAttribute(zoom)),
             ...optional('zoomPercent', zoomPercentage(zoom)),
         },
@@ -215,15 +219,15 @@ export function parseWordDocumentSettings(partPath, root, relationships, pkg) {
 const passwordHintAttributes = ['cryptProviderType', 'cryptAlgorithmClass', 'cryptAlgorithmType', 'cryptProvider',
     'algIdExt', 'algIdExtSource', 'cryptProviderTypeExt', 'cryptProviderTypeExtSource', 'hash', 'salt',
     'algorithmName', 'hashValue', 'saltValue'];
-function passwordHints(protection) {
+function passwordHints(protection: OoxmlXmlElement) {
     return Object.assign(Object.fromEntries(passwordHintAttributes.flatMap(name => {
         const value = localAttribute(protection, name);
         return value === undefined ? [] : [[name, value]];
     })), ...['cryptAlgorithmSid', 'cryptSpinCount', 'spinCount'].map(name => optional(name, numberAttribute(protection, name))));
 }
 
-export function parseWordNoteNumbering(root) {
-    const numbering = {};
+export function parseWordNoteNumbering(root: OoxmlXmlElement | undefined) {
+    const numbering: Record<string, any> = {};
     for (const type of ['footnote', 'endnote']) {
         const note = directChild(root, type + 'Pr');
         if (!note) continue;
@@ -241,7 +245,7 @@ export function parseWordNoteNumbering(root) {
 }
 // Mail-merge parts belong to the source configuration. They are never rendered
 // as assets, so retain their package paths without registering preview resources.
-function parseMailMerge(root, relationships, pkg, settingsPart) {
+function parseMailMerge(root: OoxmlXmlElement, relationships: ReadonlyMap<string, Relationship>, pkg: OfficePackage, settingsPart: string): OfficeWordMailMerge {
     const dataSource = relatedPartPath(directChild(root, 'dataSource'), relationships, pkg);
     const headerSource = relatedPartPath(directChild(root, 'headerSource'), relationships, pkg);
     const odso = childOoxmlElements(root, root.name.namespaceUri, 'odso')[0];
@@ -264,9 +268,9 @@ function parseMailMerge(root, relationships, pkg, settingsPart) {
         ...(odso ? { odso: parseMailMergeOdso(odso, relationships, pkg, settingsPart) } : {}),
     };
 }
-function parseMailMergeOdso(root, relationships, pkg, settingsPart) {
+function parseMailMergeOdso(root: OoxmlXmlElement, relationships: ReadonlyMap<string, Relationship>, pkg: OfficePackage, settingsPart: string): NonNullable<OfficeWordMailMerge['odso']> {
     const source = relatedPartPath(directChild(root, 'src'), relationships, pkg);
-    const recipient = wordRecipientBinding(pkg, settingsPart, root);
+    const recipient = wordRecipientBinding(pkg as Parameters<typeof wordRecipientBinding>[0], settingsPart, root);
     return {
         ...optional('udl', childValue(root, 'udl')),
         ...optional('table', childValue(root, 'table')),
@@ -285,8 +289,8 @@ function parseMailMergeOdso(root, relationships, pkg, settingsPart) {
         })),
     };
 }
-export function parseWordWebSettings(partPath, root) {
-    const flags = {};
+export function parseWordWebSettings(partPath: string, root: OoxmlXmlElement): OfficeWordWebSettings {
+    const flags: Record<string, boolean> = {};
     for (const child of infrastructureChildren(root)) {
         if (child.name.localName==='relyOnVML' && root.name.namespaceUri===OOXML_NAMESPACE.strictWordprocessingml) continue;
         const name = WEB_SETTING_FLAGS.get(child.name.localName);
@@ -305,26 +309,26 @@ export function parseWordWebSettings(partPath, root) {
         },
     };
 }
-const fontSlots = new Map([
+const fontSlots = new Map<string, OfficeWordFontDefinition['embeddings'][number]['style']>([
     ['embedRegular', 'regular'], ['embedBold', 'bold'], ['embedItalic', 'italic'], ['embedBoldItalic', 'boldItalic'],
 ]);
 const obfuscatedFont = 'application/vnd.openxmlformats-officedocument.obfuscatedFont';
 const fontTypes = new Set([obfuscatedFont,'application/x-fontdata','application/vnd.ms-opentype',
     'application/font-sfnt','font/ttf','font/otf','font/collection']);
 
-export function parseWordFontTable(root, relationships, pkg, addResource, part, diagnostics) {
+export function parseWordFontTable(root: OoxmlXmlElement, relationships: ReadonlyMap<string, Relationship>, pkg: OfficePackage, addResource: (partPath: string) => string, part: string, diagnostics: any[]): OfficeWordFontDefinition[] {
     const ns = root.name.namespaceUri;
     const rel = ns === OOXML_NAMESPACE.strictWordprocessingml
         ? OOXML_NAMESPACE.strictRelationshipAttributes : OOXML_NAMESPACE.relationshipAttributes;
-    const attr = (node,key,uri=ns) => node?.attributes.find(({name})=>name.namespaceUri===uri && name.localName===key)?.value;
+    const attr = (node: OoxmlXmlElement | undefined,key: string,uri=ns) => node?.attributes.find(({name})=>name.namespaceUri===uri && name.localName===key)?.value;
     return childOoxmlElements(root).filter(({name})=>name.namespaceUri===ns && name.localName==='font').flatMap((font,index)=>{
         const name=attr(font,'name');
-        const issue=(code,details={})=>diagnostics.push({role:'font',part,index,name,code,...details});
+        const issue=(code: string,details={})=>diagnostics.push({role:'font',part,index,name,code,...details});
         if(!name){issue('font-name');return []}
         const children=childOoxmlElements(font).filter(node=>node.name.namespaceUri===ns);
-        const child=key=>children.find(el=>el.name.localName===key);
-        const value=key=>attr(child(key),'val');
-        const hex=(el,key,length)=>{
+        const child=(key: string)=>children.find(el=>el.name.localName===key);
+        const value=(key: string)=>attr(child(key),'val');
+        const hex=(el: OoxmlXmlElement | undefined,key: string,length: number)=>{
             const raw=attr(el,key);
             const n=wordHex(raw,length);
             if(el && n===undefined && (raw!==undefined||el.name.localName!=='charset'))
@@ -340,16 +344,16 @@ export function parseWordFontTable(root, relationships, pkg, addResource, part, 
             const style=fontSlots.get(element.name.localName);
             if(!style)return [];
             const id=attr(element,'id',rel);
-            const link=relationships.get(id);
+            const link=relationships.get(id!);
             const path=internalDocxTarget(link);
             const partPath=path && pkg.resolvePartPath?.(path) || path;
-            const contentType=pkg.partTypes?.get(partPath);
-            const fault=code=>issue(code,{style,id,target:partPath,contentType});
+            const contentType=pkg.partTypes?.get(partPath!);
+            const fault=(code: string)=>issue(code,{style,id,target:partPath,contentType});
             if(slots.has(style)){fault('duplicate-font-slot');return []}
             slots.add(style);
             if(!id || !link || link.type!==rel+'/font'){fault('font-relationship');return []}
             if(!partPath||!pkg.hasPart(partPath)){fault(link.targetMode==='External'?'external-font':'missing-font');return []}
-            if(pkg.partTypes&&!fontTypes.has(contentType)){fault('font-content-type');return []}
+            if(pkg.partTypes&&!fontTypes.has(contentType!)){fault('font-content-type');return []}
             const fontKey=attr(element,'fontKey')?.trim();
             const keyValid=/^\{[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}\}$/u.test(fontKey??'');
             if((fontKey!==undefined||contentType===obfuscatedFont)&&!keyValid){
@@ -378,60 +382,60 @@ export function parseWordFontTable(root, relationships, pkg, addResource, part, 
             }}:{}),embeddings}];
     });
 }
-function directChild(parent, localName) {
+function directChild(parent: OoxmlXmlElement | undefined, localName: string): OoxmlXmlElement | undefined {
     return parent && childOoxmlElements(parent,parent.name.namespaceUri,localName)[0];
 }
-function infrastructureChildren(parent) {
+function infrastructureChildren(parent: OoxmlXmlElement | undefined): OoxmlXmlElement[] {
     return parent ? childOoxmlElements(parent,parent.name.namespaceUri) : [];
 }
-function childValue(parent, localName) {
+function childValue(parent: OoxmlXmlElement, localName: string): string | undefined {
     return valueAttribute(directChild(parent, localName));
 }
-function childNumber(parent, localName) {
+function childNumber(parent: OoxmlXmlElement, localName: string): number | undefined {
     const value = childValue(parent, localName);
     const parsed = value === undefined ? Number.NaN : Number(value);
     return Number.isFinite(parsed) ? parsed : undefined;
 }
-function valueAttribute(element) {
+function valueAttribute(element: OoxmlXmlElement | undefined): string | undefined {
     return localAttribute(element, 'val');
 }
-function localAttribute(element, localName) {
+function localAttribute(element: OoxmlXmlElement | undefined, localName: string): string | undefined {
     return element && getOoxmlAttribute(element,element.name.namespaceUri,localName);
 }
-function zoomPercentage(element) {
+function zoomPercentage(element: OoxmlXmlElement | undefined) {
     // w:zoom is in whole percentages even when a Transitional writer omits %.
     const source = localAttribute(element, 'percent')?.trim();
     if (!source || !/^[+-]?[0-9]+(?:[.][0-9]+)?%?$/u.test(source)) return undefined;
     const value = Number(source.replace(/%$/u, ''));
     return Number.isFinite(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER ? value : undefined;
 }
-function numberAttribute(element, localName) {
+function numberAttribute(element: OoxmlXmlElement | undefined, localName: string): number | undefined {
     const value = localAttribute(element, localName);
     const parsed = value === undefined ? Number.NaN : Number(value);
     return Number.isFinite(parsed) ? parsed : undefined;
 }
-function toggle(element) {
+function toggle(element: OoxmlXmlElement | undefined): boolean {
     if (!element)
         return false;
     const value = valueAttribute(element);
     return value === undefined || wordBoolean(value, element.name.namespaceUri) === true;
 }
-function attributeToggle(element, localName, fallback = true) {
+function attributeToggle(element: OoxmlXmlElement, localName: string, fallback = true): boolean {
     const value = localAttribute(element, localName);
     return value === undefined ? fallback : wordBoolean(value, element.name.namespaceUri) ?? fallback;
 }
-function relatedPartPath(element, relationships, pkg) {
+function relatedPartPath(element: OoxmlXmlElement | undefined, relationships: ReadonlyMap<string, Relationship>, pkg: OfficePackage) {
     const id = wordMergeReferenceId(element);
     const relationship = id ? relationships.get(id) : undefined;
     const role = element?.name.localName === 'headerSource' ? 'header' : 'data';
-    if (!relationship || wordMergeRelationshipRole(relationship.type, element.name.namespaceUri) !== role) return;
+    if (!relationship || wordMergeRelationshipRole(relationship.type, element!.name.namespaceUri) !== role) return;
     const path = internalDocxTarget(relationship);
     return path && pkg.hasPart(path) ? path : undefined;
 }
-function numericOrText(value) {
+function numericOrText(value: string): string | number {
     const number = Number(value);
     return value.trim() !== '' && Number.isFinite(number) ? number : value;
 }
-function optional(key, value) {
-    return value === undefined ? {} : { [key]: value };
+function optional<K extends string, V>(key: K, value: V | undefined): Partial<Record<K, V>> {
+    return value === undefined ? {} : { [key]: value } as Partial<Record<K, V>>;
 }

@@ -12,7 +12,7 @@ const cacheNames = {
 } as const;
 
 function nodes(node: ChartNode | undefined, name?: string): ChartNode[] {
-  return node ? childOoxmlElements(node, node.name.namespaceUri, name) : [];
+  return node ? childOoxmlElements(node, node.name.namespaceUri, name) as ChartNode[] : [];
 }
 
 function child(node: ChartNode | undefined, name: string): ChartNode | undefined {
@@ -60,7 +60,7 @@ function readSource(owner: ChartNode | undefined): PptxChartSource | undefined {
 export function readPptxChartSeriesSources(series: ChartNode, chartNamespace = series.name.namespaceUri): PptxChartSeriesSources {
   const keys = { name: 'tx', categories: 'cat', values: 'val', xValues: 'xVal', yValues: 'yVal', bubbleSizes: 'bubbleSize' } as const;
   return Object.freeze(Object.fromEntries(Object.entries(keys).flatMap(([key, node]) => {
-    const source = readSource(childOoxmlElements(series, chartNamespace, node)[0]);
+    const source = readSource(childOoxmlElements(series, chartNamespace, node)[0] as ChartNode);
     return source ? [[key, source]] : [];
   })));
 }

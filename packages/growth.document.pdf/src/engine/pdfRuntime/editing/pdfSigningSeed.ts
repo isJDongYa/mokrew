@@ -178,7 +178,7 @@ export function parsePdfSigningSeed(model: PdfDocumentModel, raw: unknown): PdfS
   if (pdfVersion!=='2.0' && !pades) return unsupported('SV PDF 版本');
   const required = flags(model.resolve(seed.Ff),pdfVersion==='2.0' ? 511 : 127,'SV.Ff');
   const capability = model.resolve(seed.V);
-  if (required & fieldFlags.version && capability != null && ![1,2,...(pdfVersion==='2.0' ? [3] : [])].includes(capability))
+  if (required & fieldFlags.version && capability != null && ![1,2,...(pdfVersion==='2.0' ? [3] : [])].includes(capability as number))
     return unsupported('SV.V');
   if (required & fieldFlags.filter && seed.Filter != null && pdfNameValue(model.resolve(seed.Filter)) !== pdfSigningFilter)
     return unsupported('SV.Filter');

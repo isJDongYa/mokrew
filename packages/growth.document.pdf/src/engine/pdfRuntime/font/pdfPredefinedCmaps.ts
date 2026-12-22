@@ -1,16 +1,16 @@
-// @ts-nocheck
+import type { PdfPredefinedCMapCharacter } from '../pdfTypes.js';
 import { TextDecoder } from 'node:util';
 const GBK_DECODER = new TextDecoder('gbk', { fatal: false });
-function codeFromBytes(bytes) {
+function codeFromBytes(bytes: number[]): number {
     return bytes.reduce((value, byte) => (value << 8) | byte, 0);
 }
-function isGbkLeadByte(byte) {
+function isGbkLeadByte(byte: number): boolean {
     return byte >= 0x81 && byte <= 0xfe;
 }
-function isGbkTrailByte(byte) {
+function isGbkTrailByte(byte: number): boolean {
     return byte >= 0x40 && byte <= 0xfe && byte !== 0x7f;
 }
-function decodeGbkEucCharacter(bytes, index) {
+function decodeGbkEucCharacter(bytes: number[], index: number): PdfPredefinedCMapCharacter | null {
     const first = bytes[index];
     if (typeof first !== 'number') {
         return null;
@@ -26,7 +26,7 @@ function decodeGbkEucCharacter(bytes, index) {
         text: GBK_DECODER.decode(Uint8Array.from(codeBytes)),
     };
 }
-function decodeIdentityCharacter(bytes, index) {
+function decodeIdentityCharacter(bytes: number[], index: number): PdfPredefinedCMapCharacter | null {
     const first = bytes[index];
     const second = bytes[index + 1];
     if (typeof first !== 'number') {
@@ -41,7 +41,7 @@ function decodeIdentityCharacter(bytes, index) {
         text: String.fromCodePoint(code),
     };
 }
-export function decodePdfPredefinedCMapCharacter(cmapName, bytes, index) {
+export function decodePdfPredefinedCMapCharacter(cmapName: string | null | undefined, bytes: number[], index: number): PdfPredefinedCMapCharacter | null {
     const normalized = (cmapName ?? '').toUpperCase();
     if (normalized === 'IDENTITY-H' || normalized === 'IDENTITY-V') {
         return decodeIdentityCharacter(bytes, index);

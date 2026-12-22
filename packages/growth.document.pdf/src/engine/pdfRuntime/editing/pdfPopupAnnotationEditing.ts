@@ -1,8 +1,9 @@
-// @ts-nocheck
+import type { PdfEditParameters } from '../pdfTypes.js';
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfAnnotationCanHavePopup } from '../document/pdfAnnotationTypes.js';
 
-export function validatePdfPopupAnnotationCommand(command, { update = false } = {}) {
+export function validatePdfPopupAnnotationCommand(command: PdfEditParameters, { update = false } = {}) {
     const geometry = ['x', 'y', 'width', 'height'];
     const hasGeometry = geometry.some((key) => command[key] !== undefined);
     if (!update || hasGeometry) {
@@ -20,15 +21,15 @@ export function validatePdfPopupAnnotationCommand(command, { update = false } = 
     }
 }
 
-export function validatePdfPopupParent(entries) {
+export function validatePdfPopupParent(entries: Record<string, PdfValue>) {
     const subtype = isPdfName(entries.Subtype) ? entries.Subtype.value : undefined;
-    if (!pdfAnnotationCanHavePopup(subtype)) {
+    if (!pdfAnnotationCanHavePopup(subtype!)) {
         throw new Error(`PDF Popup parent must be a supported markup annotation, received ${subtype ?? 'unknown'}`);
     }
     if (entries.Popup !== undefined) throw new Error('PDF annotation already has a Popup');
 }
 
-export function pdfPopupRect(command, fallback) {
+export function pdfPopupRect(command: PdfEditParameters, fallback?: any[]) {
     if (command.x !== undefined) return [command.x, command.y, command.x + command.width, command.y + command.height];
     if (!Array.isArray(fallback) || fallback.length !== 4 || fallback.some((item) => !Number.isFinite(item))) {
         throw new Error('PDF Popup annotation has no editable Rect');
@@ -36,7 +37,7 @@ export function pdfPopupRect(command, fallback) {
     return [Math.min(fallback[0], fallback[2]), Math.min(fallback[1], fallback[3]), Math.max(fallback[0], fallback[2]), Math.max(fallback[1], fallback[3])];
 }
 
-export function updatePdfPopupAnnotationEntries(entries, command) {
+export function updatePdfPopupAnnotationEntries(entries: Record<string, PdfValue>, command: PdfEditParameters) {
     const updated = { ...entries };
     if (command.x !== undefined) updated.Rect = pdfPopupRect(command);
     if (command.open !== undefined) updated.Open = command.open;

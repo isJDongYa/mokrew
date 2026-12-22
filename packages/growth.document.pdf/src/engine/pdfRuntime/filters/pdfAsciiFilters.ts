@@ -1,8 +1,7 @@
-// @ts-nocheck
-function isPdfWhitespace(char) {
+function isPdfWhitespace(char: string): boolean {
     return char === '\u0000' || char === '\t' || char === '\n' || char === '\f' || char === '\r' || char === ' ';
 }
-export function decodePdfAsciiHex(data, report) {
+export function decodePdfAsciiHex(data: Buffer, report: (...args: any[]) => any): Buffer {
     let ended=false;
     let hex = '';
     for (const char of data.toString('latin1')) {
@@ -21,11 +20,11 @@ export function decodePdfAsciiHex(data, report) {
     }
     return Buffer.from(hex, 'hex');
 }
-export function decodePdfAscii85(data, maxOutputLength = Number.POSITIVE_INFINITY, report) {
+export function decodePdfAscii85(data: Buffer, maxOutputLength = Number.POSITIVE_INFINITY, report: (...args: any[]) => any): Buffer {
     let ended=false;
     if (data[0]===60 && data[1]===126) report?.('unexpected-prefix',0);
-    const bytes = [];
-    let group = [];
+    const bytes: number[] = [];
+    let group: number[] = [];
     const text = data.toString('latin1').replace(/^<~/, '');
     for (let index = 0; index < text.length; index += 1) {
         const char = text[index] ?? '';
@@ -74,9 +73,9 @@ export function decodePdfAscii85(data, maxOutputLength = Number.POSITIVE_INFINIT
     }
     return Buffer.from(bytes);
 }
-export function decodePdfRunLength(data, maxOutputLength = Number.POSITIVE_INFINITY, report) {
+export function decodePdfRunLength(data: Buffer, maxOutputLength = Number.POSITIVE_INFINITY, report: (...args: any[]) => any): Buffer {
     let ended=false;
-    const output = [];
+    const output: number[] = [];
     for (let index = 0; index < data.length; index += 1) {
         const length = data[index] ?? 128;
         if (length === 128) {
@@ -106,6 +105,6 @@ export function decodePdfRunLength(data, maxOutputLength = Number.POSITIVE_INFIN
     return Buffer.from(output);
 }
 
-function assertPdfFilterOutputLength(length, maximum) {
+function assertPdfFilterOutputLength(length: number, maximum: number) {
     if (length > maximum) throw new RangeError('PDF stream decoded bytes exceed the resource budget');
 }

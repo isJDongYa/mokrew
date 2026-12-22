@@ -1,3 +1,4 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { drawingThemeColor } from './theme.js';
 
@@ -46,7 +47,7 @@ function typeface(theme:DrawingTheme|undefined,ref:string|undefined){
 export function resolveShapeStyle(properties:Element|undefined,style:Element|undefined,theme?:DrawingTheme) {
   const missing=new Set<string>();
   const color=(parent?:Element,placeholder?:ReturnType<typeof drawingThemeColor>)=>{
-    const value=drawingThemeColor(parent,theme?.model,placeholder);
+    const value=drawingThemeColor(parent as OoxmlXmlElement,theme?.model,placeholder);
     if(value?.unresolved)missing.add(value.unresolved);
     return value;
   };

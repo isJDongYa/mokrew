@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { OoxmlXmlElement } from './types.js';
 import CFB from 'cfb';
 import { readOoxmlArchive } from '../opc/package.js';
 import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml } from './xmlAst.js';
@@ -18,14 +18,15 @@ const HMAC_KEY_BLOCK_KEY = Buffer.from([0x5f, 0xb2, 0xad, 0x01, 0x0c, 0xb9, 0xe1
 const HMAC_VALUE_BLOCK_KEY = Buffer.from([0xa0, 0x67, 0x7f, 0x02, 0xb2, 0x2c, 0x84, 0x33]);
 
 export class OfficeEncryptionError extends Error {
-    constructor(code, message, options) {
+    declare readonly code: string;
+    constructor(code: string, message: string, options: Record<string, any>) {
         super(message, options);
         this.name = 'OfficeEncryptionError';
         this.code = code;
     }
 }
 
-export function inspectOfficeCompoundContainer(input, maximumBytes = DEFAULT_MAX_ENCRYPTED_BYTES) {
+export function inspectOfficeCompoundContainer(input: Uint8Array, maximumBytes = DEFAULT_MAX_ENCRYPTED_BYTES) {
     if (!isOfficeCompoundContainer(input)) return undefined;
     if (input.byteLength > maximumBytes)
         throw encryptionError('OFFICE_ENCRYPTION_RESOURCE_LIMIT', `Office compound package size limit exceeded: ${input.byteLength} > ${maximumBytes}`);
@@ -33,7 +34,7 @@ export function inspectOfficeCompoundContainer(input, maximumBytes = DEFAULT_MAX
     const encryptionInfo = CFB.find(compound, '/EncryptionInfo')?.content;
     const encryptedPackage = CFB.find(compound, '/EncryptedPackage')?.content;
     if (encryptionInfo || encryptedPackage) {
-        if (!encryptionInfo || !encryptedPackage || encryptionInfo.byteLength < 8)
+        if (!encryptionInfo || !encryptedPackage || (encryptionInfo as typeof encryptionInfo & { byteLength: any }).byteLength < 8)
             throw encryptionError('CORRUPT_OFFICE_ENCRYPTED_PACKAGE', 'Encrypted Office package has an incomplete encryption directory');
         const info = Buffer.from(encryptionInfo);
         const major = info.readUInt16LE(0);
@@ -45,30 +46,30 @@ export function inspectOfficeCompoundContainer(input, maximumBytes = DEFAULT_MAX
     const wordDocument = CFB.find(compound, '/WordDocument')?.content;
     if (wordDocument?.[0] === 0xec && wordDocument[1] === 0xa5) return Object.freeze({ kind: 'legacy-word' });
     const presentation = CFB.find(compound, '/PowerPoint Document')?.content;
-    const currentUser = CFB.find(compound, '/Current User')?.content;
-    if (presentation?.byteLength >= 8 && currentUser?.byteLength >= 8
-        && (currentUser[2] | currentUser[3] << 8) === 0x0ff6) {
+    const currentUser = CFB.find(compound, '/Current User')?.content!;
+    if ((presentation as typeof presentation & { byteLength: any })?.byteLength >= 8 && (currentUser as typeof currentUser & { byteLength: any })?.byteLength >= 8
+        && (currentUser[2]! | currentUser[3]! << 8) === 0x0ff6) {
         return Object.freeze({ kind: 'legacy-presentation' });
     }
     const workbook = CFB.find(compound, '/Workbook')?.content ?? CFB.find(compound, '/Book')?.content;
-    return Object.freeze({ kind: 'other-compound', ...(hasLegacySpreadsheetBof(workbook) ? { legacySpreadsheet: true } : {}) });
+    return Object.freeze({ kind: 'other-compound', ...(hasLegacySpreadsheetBof(workbook as Uint8Array | undefined) ? { legacySpreadsheet: true } : {}) });
 }
 
-export function hasLegacySpreadsheetBof(input) {
+export function hasLegacySpreadsheetBof(input: Uint8Array | undefined) {
     if (!input || input.byteLength < 8) return false;
-    const record = input[0] | input[1] << 8;
+    const record = input[0]! | input[1]! << 8;
     if (![0x0009, 0x0209, 0x0409, 0x0809].includes(record)) return false;
-    const bytes = input[2] | input[3] << 8;
-    const role = input[6] | input[7] << 8;
+    const bytes = input[2]! | input[3]! << 8;
+    const role = input[6]! | input[7]! << 8;
     return bytes >= 4 && bytes + 4 <= input.byteLength && [0x0005, 0x0010, 0x0020, 0x0040].includes(role);
 }
 
-export function isOfficeCompoundContainer(input) {
+export function isOfficeCompoundContainer(input: Uint8Array) {
     return input.byteLength >= CFB_MAGIC.length
         && CFB_MAGIC.every((byte, index) => input[index] === byte);
 }
 
-export function decryptOfficeOpenXmlPackage(input, options = {}) {
+export function decryptOfficeOpenXmlPackage(input: Uint8Array, options: Record<string, any> = {}) {
     const maxEncryptedBytes = positiveLimit(options.maxEncryptedBytes, DEFAULT_MAX_ENCRYPTED_BYTES, 'maxEncryptedBytes');
     const container = inspectOfficeCompoundContainer(input, maxEncryptedBytes);
     if (container?.kind !== 'encrypted')
@@ -90,18 +91,18 @@ export function decryptOfficeOpenXmlPackage(input, options = {}) {
     return output;
 }
 
-function decryptAgilePackage(container, password, options, maxDecryptedBytes, cryptography) {
+function decryptAgilePackage(container: Record<string, any>, password: string, options: Record<string, any>, maxDecryptedBytes: number, cryptography: typeof import('node:crypto')) {
     const parameters = parseAgileEncryptionInfo(container.encryptionInfo, options, cryptography);
     const passwordHash = derivePasswordHash(password, parameters.key, cryptography);
     const passwordKey = derivePasswordKey(passwordHash, parameters.key, BLOCK_KEY, cryptography);
     assertPassword(passwordHash, parameters, cryptography);
     const packageKey = crypt(false, passwordKey, parameters.key.salt, parameters.key.encryptedKeyValue, cryptography)
-        .subarray(0, parameters.package.keyBits / 8);
+        .subarray(0, parameters.package.keyBits! / 8);
     assertDataIntegrity(container.encryptedPackage, packageKey, parameters, cryptography);
     return decryptPackage(container.encryptedPackage, packageKey, parameters.package, maxDecryptedBytes, cryptography);
 }
 
-function decryptStandardPackage(container, password, maxDecryptedBytes, cryptography) {
+function decryptStandardPackage(container: { encryptionInfo: Buffer; encryptedPackage: Buffer }, password: string, maxDecryptedBytes: number, cryptography: typeof import('node:crypto')) {
     const { encryptionInfo: info, encryptedPackage: stream } = container;
     if (info.byteLength < 12) throw encryptionError('CORRUPT_OFFICE_ENCRYPTED_PACKAGE', 'Standard Office encryption header is truncated');
     const headerSize = info.readUInt32LE(8);
@@ -120,11 +121,11 @@ function decryptStandardPackage(container, password, maxDecryptedBytes, cryptogr
     const final = hash(cryptography, 'sha1', initial, uint32(0));
     const expanded = [0x36, 0x5c].map(pad => {
         const block = Buffer.alloc(64, pad);
-        for (let index = 0; index < final.length; index++) block[index] ^= final[index];
+        for (let index = 0; index < final.length; index++) block[index]! ^= final[index]!;
         return hash(cryptography, 'sha1', block);
     });
     const key = Buffer.concat(expanded).subarray(0, keyBits / 8);
-    const decipher = bytes => {
+    const decipher = (bytes: Uint8Array) => {
         const operation = cryptography.createDecipheriv(`aes-${keyBits}-ecb`, key, null);
         operation.setAutoPadding(false);
         return Buffer.concat([operation.update(bytes), operation.final()]);
@@ -142,14 +143,14 @@ function decryptStandardPackage(container, password, maxDecryptedBytes, cryptogr
     return decipher(stream.subarray(8)).subarray(0, length);
 }
 
-export function encryptOfficeOpenXmlPackage(input, options = {}) {
+export function encryptOfficeOpenXmlPackage(input: any, options: Record<string, any> = {}) {
     const password = validatedPassword(options.password);
     const runtime = requireEncryptionRuntime(options, { entropy: true });
     const spinCount = boundedSpinCount(options.spinCount ?? 100_000, options.maxSpinCount);
     const plaintext = Buffer.from(input);
     readOoxmlArchive(plaintext, { packIri: options.packIri });
     const packageParameters = encryptionParameters(entropyBytes(runtime.entropy, 16), 0);
-    const keyParameters = encryptionParameters(entropyBytes(runtime.entropy, 16), spinCount);
+    const keyParameters = encryptionParameters(entropyBytes(runtime.entropy, 16), spinCount!);
     const packageKey = entropyBytes(runtime.entropy, 32);
     const encryptedPackage = encryptPackage(plaintext, packageKey, packageParameters, runtime.cryptography);
     const hmacKey = entropyBytes(runtime.entropy, packageParameters.hashSize);
@@ -195,7 +196,7 @@ export function encryptOfficeOpenXmlPackage(input, options = {}) {
     return Buffer.from(CFB.write(container, { type: 'buffer' }));
 }
 
-function readCompoundContainer(input) {
+function readCompoundContainer(input: Uint8Array) {
     try {
         return CFB.read(Buffer.from(input.buffer, input.byteOffset, input.byteLength), { type: 'buffer' });
     }
@@ -204,7 +205,7 @@ function readCompoundContainer(input) {
     }
 }
 
-function parseAgileEncryptionInfo(buffer, options, cryptography) {
+function parseAgileEncryptionInfo(buffer: Buffer, options: Record<string, any>, cryptography: typeof import('node:crypto')) {
     if (buffer.byteLength < AGILE_VERSION.length)
         throw encryptionError('CORRUPT_OFFICE_ENCRYPTED_PACKAGE', 'Office EncryptionInfo stream is truncated');
     if (!AGILE_VERSION.slice(0, 4).every((byte, index) => buffer[index] === byte)) {
@@ -248,7 +249,7 @@ function parseAgileEncryptionInfo(buffer, options, cryptography) {
     };
 }
 
-function parsedParameters(element, passwordKey, options, cryptography) {
+function parsedParameters(element: OoxmlXmlElement, passwordKey: boolean, options: Record<string, any>, cryptography: typeof import('node:crypto')) {
     const cipherAlgorithm = requiredAttribute(element, 'cipherAlgorithm');
     const cipherChaining = requiredAttribute(element, 'cipherChaining');
     const hashAlgorithm = requiredAttribute(element, 'hashAlgorithm').toLowerCase();
@@ -258,7 +259,7 @@ function parsedParameters(element, passwordKey, options, cryptography) {
         throw encryptionError('UNSUPPORTED_OFFICE_ENCRYPTION', `Unsupported Office hash algorithm ${hashAlgorithm}`);
     const blockSize = integerAttribute(element, 'blockSize', 16, 16);
     const keyBits = integerAttribute(element, 'keyBits', 128, 256);
-    if (![128, 192, 256].includes(keyBits))
+    if (![128, 192, 256].includes(keyBits!))
         throw encryptionError('UNSUPPORTED_OFFICE_ENCRYPTION', `Unsupported Office AES key size ${keyBits}`);
     const salt = base64Attribute(element, 'saltValue');
     const saltSize = integerAttribute(element, 'saltSize', 1, 65536);
@@ -279,7 +280,7 @@ function parsedParameters(element, passwordKey, options, cryptography) {
     };
 }
 
-function encryptionParameters(salt, spinCount) {
+function encryptionParameters(salt: Buffer<ArrayBuffer>, spinCount: number) {
     return {
         blockSize: 16,
         cipherAlgorithm: 'AES',
@@ -292,7 +293,7 @@ function encryptionParameters(salt, spinCount) {
     };
 }
 
-function assertPassword(passwordHash, parameters, cryptography) {
+function assertPassword(passwordHash: unknown, parameters: Record<string, any>, cryptography: typeof import('node:crypto')) {
     const inputKey = derivePasswordKey(passwordHash, parameters.key, VERIFIER_INPUT_BLOCK_KEY, cryptography);
     const hashKey = derivePasswordKey(passwordHash, parameters.key, VERIFIER_HASH_BLOCK_KEY, cryptography);
     const verifierInput = crypt(false, inputKey, parameters.key.salt, parameters.key.encryptedVerifierHashInput, cryptography).subarray(0, parameters.key.salt.length);
@@ -302,7 +303,7 @@ function assertPassword(passwordHash, parameters, cryptography) {
         throw encryptionError('INVALID_OFFICE_PASSWORD', 'The Office document password is incorrect');
 }
 
-function assertDataIntegrity(encryptedPackage, packageKey, parameters, cryptography) {
+function assertDataIntegrity(encryptedPackage: Uint8Array, packageKey: Buffer<ArrayBuffer>, parameters: Record<string, any>, cryptography: typeof import('node:crypto')) {
     const hmacKey = crypt(
         false,
         packageKey,
@@ -323,7 +324,7 @@ function assertDataIntegrity(encryptedPackage, packageKey, parameters, cryptogra
         throw encryptionError('OFFICE_ENCRYPTION_INTEGRITY_FAILURE', 'Encrypted Office package failed its data-integrity check');
 }
 
-function derivePasswordHash(password, parameters, cryptography) {
+function derivePasswordHash(password: string, parameters: Record<string, any>, cryptography: typeof import('node:crypto')) {
     let value = hash(cryptography, parameters.hashAlgorithm, parameters.salt, Buffer.from(password, 'utf16le'));
     const iteration = Buffer.alloc(4);
     for (let index = 0; index < parameters.spinCount; index += 1) {
@@ -333,15 +334,15 @@ function derivePasswordHash(password, parameters, cryptography) {
     return value;
 }
 
-function derivePasswordKey(passwordHash, parameters, blockKey, cryptography) {
+function derivePasswordKey(passwordHash: any, parameters: Record<string, any>, blockKey: Buffer<ArrayBuffer>, cryptography: typeof import('node:crypto')) {
     return fitKey(hash(cryptography, parameters.hashAlgorithm, passwordHash, blockKey), parameters.keyBits / 8);
 }
 
-function deriveIv(parameters, blockKey, cryptography) {
+function deriveIv(parameters: Record<string, any>, blockKey: Buffer | number, cryptography: typeof import('node:crypto')) {
     return fitKey(hash(cryptography, parameters.hashAlgorithm, parameters.salt, Buffer.isBuffer(blockKey) ? blockKey : uint32(blockKey)), parameters.blockSize);
 }
 
-function encryptPackage(input, key, parameters, cryptography) {
+function encryptPackage(input: Buffer, key: Buffer, parameters: Record<string, any>, cryptography: typeof import('node:crypto')) {
     const chunks = [];
     for (let offset = 0, index = 0; offset < input.length; offset += PACKAGE_CHUNK_SIZE, index += 1) {
         const chunk = padBlock(input.subarray(offset, Math.min(input.length, offset + PACKAGE_CHUNK_SIZE)), parameters.blockSize);
@@ -352,7 +353,7 @@ function encryptPackage(input, key, parameters, cryptography) {
     return Buffer.concat([length, ...chunks]);
 }
 
-function decryptPackage(input, key, parameters, maxDecryptedBytes, cryptography) {
+function decryptPackage(input: Buffer, key: Buffer, parameters: Record<string, any>, maxDecryptedBytes: number, cryptography: typeof import('node:crypto')) {
     if (input.length < 8)
         throw encryptionError('CORRUPT_OFFICE_ENCRYPTED_PACKAGE', 'EncryptedPackage stream is truncated');
     const length = input.readBigUInt64LE(0);
@@ -375,7 +376,7 @@ function decryptPackage(input, key, parameters, maxDecryptedBytes, cryptography)
     return Buffer.concat(chunks, outputLength);
 }
 
-function crypt(encrypt, key, iv, input, cryptography) {
+function crypt(encrypt: boolean, key: Buffer, iv: Buffer, input: Uint8Array, cryptography: typeof import('node:crypto')) {
     if (input.length % 16 !== 0)
         throw encryptionError('CORRUPT_OFFICE_ENCRYPTED_PACKAGE', 'Office AES input is not block aligned');
     try {
@@ -390,29 +391,29 @@ function crypt(encrypt, key, iv, input, cryptography) {
     }
 }
 
-function buildAgileEncryptionXml(value) {
-    const parameters = (item) => `saltSize="${item.salt.length}" blockSize="${item.blockSize}" keyBits="${item.keyBits}" hashSize="${item.hashSize}" cipherAlgorithm="AES" cipherChaining="ChainingModeCBC" hashAlgorithm="${item.hashAlgorithm.toUpperCase()}" saltValue="${item.salt.toString('base64')}"`;
+function buildAgileEncryptionXml(value: Record<string, any>) {
+    const parameters = (item: Record<string, any>) => `saltSize="${item.salt.length}" blockSize="${item.blockSize}" keyBits="${item.keyBits}" hashSize="${item.hashSize}" cipherAlgorithm="AES" cipherChaining="ChainingModeCBC" hashAlgorithm="${item.hashAlgorithm.toUpperCase()}" saltValue="${item.salt.toString('base64')}"`;
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><encryption xmlns="${ENCRYPTION_NAMESPACE}" xmlns:p="${PASSWORD_NAMESPACE}"><keyData ${parameters(value.package)}/><dataIntegrity encryptedHmacKey="${value.encryptedHmacKey.toString('base64')}" encryptedHmacValue="${value.encryptedHmacValue.toString('base64')}"/><keyEncryptors><keyEncryptor uri="${PASSWORD_NAMESPACE}"><p:encryptedKey spinCount="${value.key.spinCount}" ${parameters(value.key)} encryptedVerifierHashInput="${value.encryptedVerifierHashInput.toString('base64')}" encryptedVerifierHashValue="${value.encryptedVerifierHashValue.toString('base64')}" encryptedKeyValue="${value.encryptedKeyValue.toString('base64')}"/></keyEncryptor></keyEncryptors></encryption>`;
 }
 
-function hash(cryptography, algorithm, ...values) {
+function hash(cryptography: typeof import('node:crypto'), algorithm: string, ...values: Uint8Array[]) {
     const digest = cryptography.createHash(algorithm);
     for (const value of values)
         digest.update(value);
     return digest.digest();
 }
 
-function fitKey(value, size) {
+function fitKey(value: Buffer, size: number) {
     if (value.length === size)
         return Buffer.from(value);
     if (value.length > size)
         return value.subarray(0, size);
     const output = Buffer.alloc(size, 0x36);
-    value.copy(output);
+    (value).copy(output);
     return output;
 }
 
-function padBlock(value, blockSize) {
+function padBlock(value: Buffer, blockSize: number) {
     if (value.length % blockSize === 0)
         return Buffer.from(value);
     const output = Buffer.alloc(Math.ceil(value.length / blockSize) * blockSize);
@@ -420,13 +421,13 @@ function padBlock(value, blockSize) {
     return output;
 }
 
-function uint32(value) {
+function uint32(value: number) {
     const output = Buffer.alloc(4);
     output.writeUInt32LE(value);
     return output;
 }
 
-function requireEncryptionRuntime(options, requirements = {}) {
+function requireEncryptionRuntime(options: Record<string, any>, requirements: Record<string, any> = {}) {
     const cryptography = options.cryptography;
     const operations = [
         'createCipheriv',
@@ -452,7 +453,7 @@ function requireEncryptionRuntime(options, requirements = {}) {
     return Object.freeze({ cryptography, entropy });
 }
 
-function entropyBytes(entropy, size) {
+function entropyBytes(entropy: Record<string, any>, size: number) {
     let value;
     try {
         value = entropy.bytes(size);
@@ -469,15 +470,15 @@ function entropyBytes(entropy, size) {
     return Buffer.from(value);
 }
 
-function requiredAttribute(element, name) {
+function requiredAttribute(element: OoxmlXmlElement, name: string): string {
     const value = getOoxmlAttribute(element, undefined, name)?.trim();
     if (!value)
         throw encryptionError('CORRUPT_OFFICE_ENCRYPTED_PACKAGE', `Office EncryptionInfo attribute is missing: ${name}`);
     return value;
 }
 
-function integerAttribute(element, name, minimum, maximum) {
-    const raw = requiredAttribute(element, name);
+function integerAttribute(element: OoxmlXmlElement | undefined, name: string, minimum: number, maximum: number): number | undefined {
+    const raw = requiredAttribute(element!, name);
     if (!/^\d+$/u.test(raw))
         throw encryptionError('CORRUPT_OFFICE_ENCRYPTED_PACKAGE', `Office EncryptionInfo integer is invalid: ${name}`);
     const value = Number(raw);
@@ -486,7 +487,7 @@ function integerAttribute(element, name, minimum, maximum) {
     return value;
 }
 
-function base64Attribute(element, name) {
+function base64Attribute(element: OoxmlXmlElement, name: string) {
     const raw = requiredAttribute(element, name);
     const value = Buffer.from(raw, 'base64');
     if (value.length === 0 || value.toString('base64') !== raw)
@@ -494,7 +495,7 @@ function base64Attribute(element, name) {
     return value;
 }
 
-function validatedPassword(password) {
+function validatedPassword(password: string) {
     if (typeof password !== 'string' || password.length === 0)
         throw encryptionError('OFFICE_PASSWORD_REQUIRED', 'A password is required to open or encrypt this Office document');
     if (Array.from(password).length > 255)
@@ -502,22 +503,22 @@ function validatedPassword(password) {
     return password;
 }
 
-function boundedSpinCount(value, configuredMaximum = DEFAULT_MAX_SPIN_COUNT) {
+function boundedSpinCount(value: number | undefined, configuredMaximum = DEFAULT_MAX_SPIN_COUNT) {
     const maximum = positiveLimit(configuredMaximum, DEFAULT_MAX_SPIN_COUNT, 'maxSpinCount');
-    if (!Number.isSafeInteger(value) || value <= 0 || value > 10_000_000)
+    if (!Number.isSafeInteger(value) || value! <= 0 || value! > 10_000_000)
         throw new TypeError('Office Agile spinCount must be an integer from 1 through 10000000');
-    if (value > maximum)
+    if (value! > maximum)
         throw encryptionError('OFFICE_ENCRYPTION_RESOURCE_LIMIT', `Office Agile spinCount limit exceeded: ${value} > ${maximum}`);
     return value;
 }
 
-function positiveLimit(value, fallback, label) {
+function positiveLimit(value: number, fallback: number, label: string) {
     const candidate = value ?? fallback;
     if (!Number.isSafeInteger(candidate) || candidate <= 0)
         throw new TypeError(`Office encryption ${label} must be a positive safe integer`);
     return candidate;
 }
 
-function encryptionError(code, message, cause) {
-    return new OfficeEncryptionError(code, message, cause ? { cause } : undefined);
+function encryptionError(code: string, message: string, cause?: any) {
+    return new OfficeEncryptionError(code, message, (cause ? { cause } : undefined)!);
 }

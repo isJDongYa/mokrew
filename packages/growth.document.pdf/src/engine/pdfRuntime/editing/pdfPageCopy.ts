@@ -17,7 +17,7 @@ const keyOf = (ref:Ref) => objectKey(ref.objectNumber,ref.generationNumber);
 /** Derive a full-copy AST without making ordinary page deletion less strict. */
 export function selectPdfCopyPages(source:Ast, pageNumbers:unknown, omitUnselectedBookmarks=false) {
     const pages=source.model.getPages();
-    validatePdfPageSelection(pageNumbers,pages.length);
+    validatePdfPageSelection(pageNumbers as number[],pages.length);
     const selection=new Set(pageNumbers as number[]);
     const keep={kind:'pdf.keepPages',pageNumbers};
     if (selection.size===pages.length) return previewPdfDocumentAstCommand(source,keep);
@@ -42,7 +42,7 @@ export function selectPdfCopyPages(source:Ast, pageNumbers:unknown, omitUnselect
 
     // The field editor also checks dependencies, signatures and calculation order.
     // A field with widgets on both sides cannot be dropped as a whole.
-    const fields:Field[]=extractPdfAcroFormFields(source.model);
+    const fields:Field[]=extractPdfAcroFormFields(source.model) as Field[];
     const fieldIds:string[]=[];
     for (const field of fields) {
         if (!field.terminal || !field.widgets?.length) continue;

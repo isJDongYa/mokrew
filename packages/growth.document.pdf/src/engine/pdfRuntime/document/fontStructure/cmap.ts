@@ -1,27 +1,29 @@
-// @ts-nocheck
+import type { PdfCMapSnapshot, PdfCidSystemInfoSnapshot, PdfCidToGidMapSnapshot } from '../../pdfTypes.js';
+import type { PdfDictValue, PdfIndirectObject, PdfRefValue, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDocumentModel } from '../pdfDocumentModel.js';
 import { decodePdfEmbeddedStreamData } from '../../filters/pdfEmbeddedStreamData.js';
 import { pdfArrayValue, pdfDictFromValue, pdfDictValue, pdfNameValue, pdfNumericValue, pdfNumberArray, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { parsePdfCidCmap } from '../../font/pdfCidCmap.js';
 import { isPdfName, isPdfStream, objectKey, } from '@mokrew/document/pdf/syntax/pdfValues';
-export function resolvedValue(document, value) {
+export function resolvedValue(document: PdfDocumentModel, value: PdfValue | undefined): PdfValue | undefined {
     return resolvePdfValue(document.objects, value);
 }
-export function resolvedDict(document, value) {
+export function resolvedDict(document: PdfDocumentModel, value: PdfValue | undefined): PdfDictValue | null {
     return pdfDictFromValue(resolvedValue(document, value));
 }
-export function refKey(value) {
+export function refKey(value: PdfRefValue | null): string | null {
     return value ? objectKey(value.objectNumber, value.generationNumber).replace(' ', ':') : null;
 }
-export function fontId(resourceName, ref, pageNumber) {
+export function fontId(resourceName: string, ref: PdfRefValue | null, pageNumber: number): string {
     return ref ? `font:${refKey(ref)}:${resourceName}` : `font:page-${pageNumber}:${resourceName}`;
 }
-export function writingModeFromCMapName(name) {
+export function writingModeFromCMapName(name: string | undefined): 0 | 1 {
     return name?.endsWith('-V') ? 1 : 0;
 }
-export function decodeCMapStream(stream,objects) {
+export function decodeCMapStream(stream: PdfStreamValue,objects: Map<string, PdfIndirectObject>): string {
     return decodePdfEmbeddedStreamData(objects,stream).toString('latin1');
 }
-export function countHexSources(text) {
+export function countHexSources(text: string): { count: number; maxCodeBytes: number } {
     let count = 0;
     let maxCodeBytes = 1;
     for (const match of text.matchAll(/<([0-9A-Fa-f\s]+)>/g)) {
@@ -34,14 +36,14 @@ export function countHexSources(text) {
     }
     return { count, maxCodeBytes };
 }
-export function parseStreamCMap(stream,objects) {
-    const text = decodeCMapStream(stream,objects);
+export function parseStreamCMap(stream: PdfStreamValue,objects: unknown): PdfCMapSnapshot {
+    const text = decodeCMapStream(stream,objects as Map<string, PdfIndirectObject>);
     const name = text.match(/\/CMapName\s+\/([^\s]+)\s+def/)?.[1];
     const ordinary=typeof objects==='object' ? parsePdfCidCmap(objects,stream) : null;
     const writingMode=ordinary?.writingMode ?? (text.match(/\/WMode\s+([01])\s+def/)?.[1]==='1' ? 1 : writingModeFromCMapName(name));
     let bfCharCount = 0;
     let bfRangeCount = 0;
-    let maxCodeBytes = Math.max(1,...(ordinary?.spaces.map(range=>range.bytes) ?? []));
+    let maxCodeBytes = Math.max(1,...(ordinary?.spaces.map((range: Record<string, any>)=>range.bytes) ?? []));
     for (const block of text.matchAll(/beginbfchar([\s\S]*?)endbfchar/g)) {
         const counted = countHexSources(block[1] ?? '');
         bfCharCount += Math.floor(counted.count / 2);
@@ -56,8 +58,8 @@ export function parseStreamCMap(stream,objects) {
             maxCodeBytes = Math.max(maxCodeBytes, Math.ceil(source.length / 2));
         }
     }
-    const snapshot = {
-        kind: 'stream',
+    const snapshot: PdfCMapSnapshot = {
+        kind: 'stream' as const,
         writingMode,
         bfCharCount,
         bfRangeCount,
@@ -69,7 +71,7 @@ export function parseStreamCMap(stream,objects) {
     }
     return snapshot;
 }
-export function parseCMapValue(document, value) {
+export function parseCMapValue(document: PdfDocumentModel, value: PdfValue | undefined): PdfCMapSnapshot | undefined {
     const resolved = resolvedValue(document, value);
     const name = pdfNameValue(resolved);
     if (name) {
@@ -84,7 +86,7 @@ export function parseCMapValue(document, value) {
     }
     return undefined;
 }
-export function countCidWidths(value) {
+export function countCidWidths(value: PdfValue | undefined): number {
     const entries = pdfArrayValue(value);
     let count = 0;
     for (let index = 0; index < entries.length;) {
@@ -111,7 +113,7 @@ export function countCidWidths(value) {
     }
     return count;
 }
-export function countCidVerticalWidths(value) {
+export function countCidVerticalWidths(value: PdfValue | undefined): number {
     const entries = pdfArrayValue(value);
     let count = 0;
     for (let index = 0; index < entries.length;) {
@@ -138,16 +140,16 @@ export function countCidVerticalWidths(value) {
     }
     return count;
 }
-export function parseVerticalDefaultWidth(value) {
+export function parseVerticalDefaultWidth(value: PdfValue | undefined): [number, number] | undefined {
     const widths = pdfNumberArray(value);
     return widths && widths.length >= 2 ? [widths[0] ?? 0, widths[1] ?? 0] : undefined;
 }
-export function parseCidSystemInfo(document, descendant) {
+export function parseCidSystemInfo(document: PdfDocumentModel, descendant: PdfDictValue | null): PdfCidSystemInfoSnapshot | undefined {
     const dict = pdfDictFromValue(pdfDictValue(document.objects, descendant, 'CIDSystemInfo'));
     if (!dict) {
         return undefined;
     }
-    const snapshot = {};
+    const snapshot: PdfCidSystemInfoSnapshot = {};
     const registry = typeof dict.entries.Registry === 'string' ? dict.entries.Registry : undefined;
     const ordering = typeof dict.entries.Ordering === 'string' ? dict.entries.Ordering : undefined;
     const supplement = pdfNumericValue(dict.entries.Supplement);
@@ -162,14 +164,14 @@ export function parseCidSystemInfo(document, descendant) {
     }
     return Object.keys(snapshot).length > 0 ? snapshot : undefined;
 }
-export function parseCidToGidMap(document, descendant) {
+export function parseCidToGidMap(document: PdfDocumentModel, descendant: PdfDictValue | null): PdfCidToGidMapSnapshot | undefined {
     const value = pdfDictValue(document.objects, descendant, 'CIDToGIDMap');
     if (isPdfName(value) && value.value === 'Identity') {
         return { kind: 'identity' };
     }
     if (isPdfStream(value)) {
         const decoded = decodePdfEmbeddedStreamData(document.objects,value);
-        return { kind: 'stream', entries: Math.floor(decoded.byteLength / 2) };
+        return { kind: 'stream' as const, entries: Math.floor(decoded.byteLength / 2) };
     }
     return undefined;
 }

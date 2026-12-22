@@ -1,18 +1,18 @@
-// @ts-nocheck
+import type { PresentationEdit, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { currentPptxView } from './slideViewport.js';
 import { validatePptxViewProperties } from '../presentation/viewProperties.js';
 import { assignPptxSlideGuideIds, assertPptxSlideGuidesUnlocked } from '../presentation/slideGuides.js';
 
-export function setPptxAstViewProperties(ast, command) {
+export function setPptxAstViewProperties(ast: PresentationSnapshot, command: PresentationEdit) {
   const previous = ast.presentation.viewProperties;
   if (previous.conflictingRecommendation && command.readOnlyRecommended !== undefined
       && command.readOnlyRecommended !== previous.readOnlyRecommended) throw new Error('Ambiguous PPTX read-only recommendation');
   const validated = validatePptxViewProperties({ ...previous, ...command });
-  function updateGuides(key, extended) {
-    const byId = new Map(previous[key].filter(guide => guide.id !== undefined).map(guide => [guide.id, guide]));
-    const edited = validated[key].map(guide => {
-      const old = byId.get(guide.id);
+  function updateGuides(key: string, extended: boolean) {
+    const byId = new Map(previous[key].filter((guide: Record<string, any>) => guide.id !== undefined).map((guide: Record<string, any>) => [guide.id, guide]));
+    const edited = validated[key as keyof typeof validated].map((guide: Record<string, any>) => {
+      const old: Record<string, any> | undefined = byId.get(guide.id) as Record<string, any> | undefined;
       if (!old || guide.colorSourceId === undefined || guide.colorSourceId !== old.colorSourceId
         || guide.color === old.color && guide.transparency === old.transparency) return guide;
       const { colorSourceId: _source, ...colorChange } = guide;
@@ -21,15 +21,15 @@ export function setPptxAstViewProperties(ast, command) {
     // Retain the precision of an existing unit-bearing guide when the
     // command only changes the grid or another independent view setting.
     if (command[key] === undefined) return previous[key];
-    const next = assignPptxSlideGuideIds(edited, [...byId.keys()], extended);
+    const next = assignPptxSlideGuideIds(edited, [...byId.keys()] as number[], extended);
     assertPptxSlideGuidesUnlocked(previous[key], next);
     return next;
   }
   const guides = updateGuides('guides', previous.extendedGuides);
   const notesGuides = updateGuides('notesGuides', previous.extendedNotesGuides);
-  const value = Object.freeze({ ...previous, ...currentPptxView(previous, command), ...freezeViewProperties({ ...validated, guides, notesGuides }),
-    ...(notesGuides.some(guide => guide.id !== undefined) ? { extendedNotesGuides: true } : {}),
-    ...(guides.some(guide => guide.id !== undefined) ? { extendedGuides: true } : {}) });
+  const value = Object.freeze({ ...previous, ...currentPptxView(previous, command as Parameters<typeof currentPptxView>[1]), ...freezeViewProperties({ ...validated, guides, notesGuides }),
+    ...(notesGuides.some((guide: Record<string, any>) => guide.id !== undefined) ? { extendedNotesGuides: true } : {}),
+    ...(guides.some((guide: Record<string, any>) => guide.id !== undefined) ? { extendedGuides: true } : {}) });
   if (JSON.stringify(previous) === JSON.stringify(value)) {
     return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
   }
@@ -65,21 +65,21 @@ export function setPptxAstViewProperties(ast, command) {
   });
 }
 
-function freezeViewProperties(value) {
+function freezeViewProperties(value: Record<string, any>) {
   return Object.freeze({
     readOnlyRecommended: value.readOnlyRecommended,
     lastView: value.lastView,
     showNotesGuides: value.showNotesGuides,
-    notesGuides: Object.freeze(value.notesGuides.map(guide => Object.freeze({ ...guide }))),
+    notesGuides: Object.freeze(value.notesGuides.map((guide: any) => Object.freeze({ ...guide }))),
     showGuides: value.showGuides,
     snapToGrid: value.snapToGrid,
     snapToObjects: value.snapToObjects,
     gridSpacing: Object.freeze({ ...value.gridSpacing }),
-    guides: Object.freeze(value.guides.map((guide) => Object.freeze({ ...guide }))),
+    guides: Object.freeze(value.guides.map((guide: any) => Object.freeze({ ...guide }))),
   });
 }
 
-function dirtyNodeMeta(meta) {
+function dirtyNodeMeta(meta: Record<string, any>) {
   if (meta.dirtyState === 'modified') return meta;
   return createNodeMeta({ ...meta, dirtyState: 'modified' });
 }

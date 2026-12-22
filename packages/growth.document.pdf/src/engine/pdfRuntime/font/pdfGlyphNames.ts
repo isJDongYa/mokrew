@@ -1,6 +1,5 @@
-// @ts-nocheck
 import { pdfUnicodeFromUtf16BeHex } from './pdfUnicodeHex.js';
-const GLYPH_NAME_MAP = {
+const GLYPH_NAME_MAP: Record<string, string> = {
     space: ' ',
     comma: ',',
     period: '.',
@@ -71,13 +70,13 @@ const GLYPH_NAME_MAP = {
     theta: '\u03b8',
     pi: '\u03c0',
 };
-export function glyphNameToUnicode(name) {
+export function glyphNameToUnicode(name: string): string | null {
     const normalized = name.replace(/[\s-]+/g, '');
     if (Object.hasOwn(GLYPH_NAME_MAP, name)) {
-        return GLYPH_NAME_MAP[name];
+        return GLYPH_NAME_MAP[name]!;
     }
     if (Object.hasOwn(GLYPH_NAME_MAP, normalized)) {
-        return GLYPH_NAME_MAP[normalized];
+        return GLYPH_NAME_MAP[normalized]!;
     }
     const uniMatch = /^uni([0-9A-Fa-f]{4,})$/.exec(name);
     if (uniMatch) {
@@ -93,7 +92,7 @@ export function glyphNameToUnicode(name) {
     }
     return null;
 }
-const UNICODE_TO_GLYPH_NAMES = {
+const UNICODE_TO_GLYPH_NAMES: Record<string, string[]> = {
     '\u00a0': ['space', 'uni00A0'],
     '\u00a1': ['exclamdown', 'uni00A1'],
     '\u00a2': ['cent', 'uni00A2'],
@@ -203,7 +202,7 @@ const UNICODE_TO_GLYPH_NAMES = {
     '\u21d2': ['uni21D2'],
     '\u22ef': ['uni22EF'],
 };
-export function glyphNameCandidatesForUnicode(value) {
+export function glyphNameCandidatesForUnicode(value: string): string[] {
     const first = Array.from(value)[0] ?? '';
     if (!first) {
         return [];

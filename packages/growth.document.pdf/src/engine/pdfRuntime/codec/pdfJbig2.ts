@@ -1,10 +1,10 @@
-// @ts-nocheck
+import type { PdfJbig2DecodeOptions } from '../pdfTypes.js';
 import { decodePdfJbig2Raster } from './pdfJbig2Runtime.js';
 const JBIG2_FILE_MAGIC = Buffer.from([0x97, 0x4a, 0x42, 0x32, 0x0d, 0x0a, 0x1a, 0x0a]);
-function hasJbig2FileHeader(data) {
+function hasJbig2FileHeader(data: Buffer): boolean {
     return data.subarray(0, JBIG2_FILE_MAGIC.length).equals(JBIG2_FILE_MAGIC);
 }
-function stripJbig2FileHeader(data) {
+function stripJbig2FileHeader(data: Buffer): Buffer {
     if (!hasJbig2FileHeader(data)) {
         return data;
     }
@@ -14,13 +14,13 @@ function stripJbig2FileHeader(data) {
     }
     return data.subarray(headerLength);
 }
-function verifyJbig2SegmentBounds(data, expectedSize) {
+function verifyJbig2SegmentBounds(data: Buffer, expectedSize?: PdfJbig2DecodeOptions) {
     let cursor = 0;
     while (cursor < data.length) {
         if (cursor + 11 > data.length) throw new Error('Truncated JBIG2 segment header');
         const number = data.readUInt32BE(cursor);
-        const flags = data[cursor + 4];
-        let references = data[cursor + 5] >> 5;
+        const flags = data[cursor + 4]!;
+        let references = data[cursor + 5]! >> 5;
         if (references === 5 || references === 6) throw new Error('Invalid JBIG2 reference count');
         if (references === 7) {
             references = data.readUInt32BE(cursor + 5) & 0x1fffffff;
@@ -50,7 +50,7 @@ function verifyJbig2SegmentBounds(data, expectedSize) {
         cursor += length;
     }
 }
-export function decodePdfJbig2Data(data, options) {
+export function decodePdfJbig2Data(data: Buffer, options: PdfJbig2DecodeOptions): Buffer {
     if (!Number.isInteger(options.width) || options.width <= 0
         || !Number.isInteger(options.height) || options.height <= 0) {
         throw new Error('JBIG2Decode requires positive integer Width and Height values');
@@ -60,7 +60,7 @@ export function decodePdfJbig2Data(data, options) {
     if (!payload.length) throw new Error('JBIG2 image stream is empty');
     if (globals?.length) verifyJbig2SegmentBounds(globals);
     verifyJbig2SegmentBounds(payload, options);
-    const decoded = decodePdfJbig2Raster(payload, options.width, options.height, globals, options.environmentBonds);
+    const decoded = decodePdfJbig2Raster(payload, options.width, options.height, globals, options.environmentBonds!);
     if (decoded.length !== Math.ceil(options.width / 8) * options.height) throw new Error('JBIG2 raster size does not agree with the image size');
     return decoded;
 }

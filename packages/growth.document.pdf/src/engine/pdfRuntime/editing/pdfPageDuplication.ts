@@ -1,9 +1,11 @@
-// @ts-nocheck
+import type { PdfPageModel } from '../pdfTypes.js';
+import type { PdfDictValue, PdfIndirectObject, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { cloneTaggedPageAssociations, planPdfTaggedPageDuplication } from './pdfPageTagDuplication.js';
 import { createPdfAuthoredContentStreamAst, readPdfDocumentContentStreamAst } from '../document/pdfDocumentAst.js';
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 
-export function validateDuplicatablePdfPage(model, page) {
+export function validateDuplicatablePdfPage(model: PdfDocumentModel, page: PdfPageModel) {
     if (!page?.dict || !isPdfDict(page.dict)) {
         throw new Error('PDF page duplication requires an editable page dictionary');
     }
@@ -17,13 +19,13 @@ export function validateDuplicatablePdfPage(model, page) {
     }
 }
 
-export function clonePdfPageForDuplication({ model, sourcePage, pageRef, pageTreeRef, sourceEntries, objects, addObject, addContentStream, nextRef }) {
+export function clonePdfPageForDuplication({ model, sourcePage, pageRef, pageTreeRef, sourceEntries, objects, addObject, addContentStream, nextRef }: Record<string, any>) {
     if (!sourcePage?.dict || !isPdfDict(sourcePage.dict)) {
         throw new Error('PDF page duplication requires an editable page dictionary');
     }
-    const pendingValue = (valueRef) => objects.get(objectKey(valueRef.objectNumber, valueRef.generationNumber))?.value
+    const pendingValue = (valueRef: PdfRefValue) => objects.get(objectKey(valueRef.objectNumber, valueRef.generationNumber))?.value
         ?? model.objects.get(objectKey(valueRef.objectNumber, valueRef.generationNumber))?.value;
-    const cloneContent = (value) => {
+    const cloneContent = (value: any[]): any => {
         if (Array.isArray(value)) return value.map(cloneContent);
         const source = isPdfRef(value) ? pendingValue(value) : value;
         if (Array.isArray(source)) return source.map(cloneContent);
@@ -33,7 +35,7 @@ export function clonePdfPageForDuplication({ model, sourcePage, pageRef, pageTre
         const contentRef = nextRef();
         const ast = readPdfDocumentContentStreamAst(model, source, { ref: isPdfRef(value) ? value : undefined });
         addObject(contentRef, {
-            kind: 'stream',
+            kind: 'stream' as const,
             dict: dict({ ...source.dict.entries }),
             data: Buffer.from(source.data),
         });
@@ -64,20 +66,20 @@ export function clonePdfPageForDuplication({ model, sourcePage, pageRef, pageTre
             annotationMap.set(id, clonedRef);
             return { value, clonedRef };
         });
-        const remap = (value) => {
+        const remap = (value: PdfValue): any => {
             if (isPdfRef(value)) {
                 if (sameRef(value, sourcePage.pageRef)) return pageRef;
                 return annotationMap.get(objectKey(value.objectNumber, value.generationNumber)) ?? value;
             }
             if (Array.isArray(value)) return value.map(remap);
             if (isPdfDict(value)) {
-                return dict(Object.fromEntries(Object.entries(value.entries).map(([key, entry]) => [key, remap(entry)])));
+                return dict(Object.fromEntries(Object.entries(value.entries).map(([key, entry]): any => [key, remap(entry)])));
             }
             return value;
         };
         // Explicit self-links travel with the clone even when the action or
         // destination is indirect. Named destinations retain their document scope.
-        const destination=(value)=>{
+        const destination=(value: PdfValue | undefined)=>{
             const array=isPdfRef(value)?pendingValue(value):value;
             return Array.isArray(array) && sameRef(array[0],sourcePage.pageRef)?remap(array):value;
         };
@@ -86,7 +88,7 @@ export function clonePdfPageForDuplication({ model, sourcePage, pageRef, pageTre
             const copy={...remap(annotation.value).entries,P:pageRef};
             if (original.Dest!==undefined) copy.Dest=destination(original.Dest);
             const action=isPdfRef(original.A)?pendingValue(original.A):original.A;
-            if (isPdfDict(action) && action.entries.S?.value==='GoTo') {
+            if (isPdfDict(action) && (action.entries.S as { value?: string })?.value==='GoTo') {
                 const target=destination(action.entries.D);
                 if(target!==action.entries.D) copy.A=dict({...remap(action).entries,D:target});
             }
@@ -106,7 +108,7 @@ export function clonePdfPageForDuplication({ model, sourcePage, pageRef, pageTre
     };
 }
 
-function validateDuplicatableAnnotation(value) {
+function validateDuplicatableAnnotation(value: PdfValue | undefined) {
     if (!isPdfDict(value)) {
         throw new Error('PDF page duplication requires editable annotation dictionaries');
     }
@@ -118,13 +120,13 @@ function validateDuplicatableAnnotation(value) {
     }
 }
 
-function resolveArray(model, value) {
+function resolveArray(model: PdfDocumentModel, value: PdfValue | undefined): PdfValue[] {
     if (value === undefined) return [];
     const resolved = model.resolve(value);
     return Array.isArray(resolved) ? [...resolved] : [];
 }
 
-function resolvePendingArray(model, objects, value) {
+function resolvePendingArray(model: PdfDocumentModel, objects: Map<string, PdfIndirectObject>, value: Record<string, any>) {
     if (value === undefined) return [];
     if (Array.isArray(value)) return [...value];
     if (isPdfRef(value)) {
@@ -135,11 +137,11 @@ function resolvePendingArray(model, objects, value) {
     return [];
 }
 
-function dict(entries) {
-    return { kind: 'dict', entries };
+function dict(entries: Record<string, PdfValue>): PdfDictValue {
+    return { kind: 'dict' as const, entries };
 }
 
-function sameRef(left, right) {
+function sameRef(left: PdfRefValue, right: Record<string, any>) {
     return isPdfRef(left) && isPdfRef(right)
         && left.objectNumber === right.objectNumber
         && left.generationNumber === right.generationNumber;

@@ -17,7 +17,7 @@ export function copyPptxModernCommentPart(entries: Map<string, Uint8Array>, orig
   originalSlideId: string, copySlideId: string, creationId?: number): void {
   const document = parseOoxmlXml(readArchiveText(entries, original), original) as { children: XmlNode[] };
   rebindPptxModernCommentPart(document, originalSlideId, copySlideId, creationId);
-  writeArchiveText(entries, target, serializeOoxmlXml(document));
+  writeArchiveText(entries, target, serializeOoxmlXml(document as Parameters<typeof serializeOoxmlXml>[0]));
 }
 
 export function rebindPptxModernCommentPart(document: { children: XmlNode[] }, originalSlideId: string, copySlideId: string, creationId?: number): void {

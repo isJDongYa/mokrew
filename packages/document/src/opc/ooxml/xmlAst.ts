@@ -1,4 +1,8 @@
-// @ts-nocheck
+import type {
+  OoxmlQualifiedName, OoxmlXmlAttribute, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode,
+  OoxmlXmlParent, OoxmlXmlParseLimits, ResolvedOoxmlXmlParseLimits,
+} from './types.js';
+import type { SaxesAttributeNS } from 'saxes';
 import { activeOoxmlBudget } from '../readBudget.js';
 import { SaxesParser } from 'saxes';
 import { OOXML_NAMESPACE } from './namespaces.js';
@@ -16,7 +20,7 @@ const ncStart = 'A-Z_a-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u
 const ncName = new RegExp('^['+ncStart+']['+ncStart+'0-9.\\u00B7\\u0300-\\u036F\\u203F-\\u2040-]*$', 'u');
 export function isXmlNcName(value: string): boolean { return ncName.test(value); }
 
-const DEFAULT_XML_LIMITS = Object.freeze({
+const DEFAULT_XML_LIMITS: Readonly<ResolvedOoxmlXmlParseLimits> = Object.freeze({
     maxSourceCharacters: 256 * 1024 * 1024,
     maxDepth: 512,
     maxElements: 2_000_000,
@@ -29,7 +33,7 @@ const DEFAULT_XML_LIMITS = Object.freeze({
 });
 export { decodeOoxmlXmlSource, ooxmlXmlEncoding, encodeOoxmlXmlSource } from './xmlEncoding.js';
 
-export function parseOoxmlXml(source, fileName, limits = {}) {
+export function parseOoxmlXml(source: string, fileName?: string, limits: OoxmlXmlParseLimits = {}): OoxmlXmlDocument {
     const request = activeOoxmlBudget();
     request?.checkpoint();
     const budget = xmlBudget(limits);
@@ -37,8 +41,8 @@ export function parseOoxmlXml(source, fileName, limits = {}) {
     if (source.length > budget.maxSourceCharacters) {
         throw new Error(`OOXML XML source size limit exceeded in ${label}: ${source.length} > ${budget.maxSourceCharacters}`);
     }
-    const document = { kind: 'document', children: [] };
-    const stack = [document];
+    const document: OoxmlXmlDocument = { kind: 'document', children: [] };
+    const stack: OoxmlXmlParent[] = [document];
     let elementCount = 0;
     let attributeCount = 0;
     let totalAttributeCharacters = 0;
@@ -78,7 +82,7 @@ export function parseOoxmlXml(source, fileName, limits = {}) {
         if (totalAttributeCharacters > budget.maxTotalAttributeCharacters) {
             throw new Error(`OOXML XML total attribute size limit exceeded in ${label}: ${totalAttributeCharacters} > ${budget.maxTotalAttributeCharacters}`);
         }
-        const element = {
+        const element: OoxmlXmlElement = {
             kind: 'element',
             name: qualifiedName(tag.name, tag.prefix, tag.local, tag.uri),
             attributes: tagAttributes.map(attribute),
@@ -94,9 +98,9 @@ export function parseOoxmlXml(source, fileName, limits = {}) {
                 locateAttributes(source, start, parser.position, element, limits.attributeLocations);
             }
         }
-        current(stack).children.push(element);
+        current(stack).children.push(element as OoxmlXmlNode);
         if (!tag.isSelfClosing)
-            stack.push(element);
+            stack.push(element as OoxmlXmlParent);
     });
     parser.on('closetag', (tag) => {
         if (tag.isSelfClosing)
@@ -105,7 +109,7 @@ export function parseOoxmlXml(source, fileName, limits = {}) {
         if (!element || element.kind !== 'element' || element.name.qualifiedName !== tag.name) {
             throw new Error(`OOXML XML element stack is inconsistent at ${tag.name}`);
         }
-        if (limits.locations) limits.locations.get(element).end = parser.position;
+        if (limits.locations) limits.locations.get(element)!.end = parser.position;
     });
     parser.on('text', (value) => {
         const children = current(stack).children;
@@ -135,7 +139,7 @@ export function parseOoxmlXml(source, fileName, limits = {}) {
     if (stack.length !== 1)
         throw new Error('OOXML XML document has unclosed elements');
     return document;
-    function assertTextBudget(value, existingNodeCharacters) {
+    function assertTextBudget(value: string, existingNodeCharacters: number): void {
         if (existingNodeCharacters + value.length > budget.maxTextNodeCharacters) {
             throw new Error(`OOXML XML text node limit exceeded in ${label}: ${existingNodeCharacters + value.length} > ${budget.maxTextNodeCharacters}`);
         }
@@ -146,21 +150,21 @@ export function parseOoxmlXml(source, fileName, limits = {}) {
     }
 }
 // The opening tag is already validated by saxes. Here the lexical values and quote marks remain untouched.
-function locateAttributes(source, start, end, element, locations) {
+function locateAttributes(source: string, start: number, end: number, element: OoxmlXmlElement, locations: WeakMap<OoxmlXmlAttribute, { start: number; valueStart: number; valueEnd: number }>) {
     const offset = start + element.name.qualifiedName.length + 1;
     const tag = source.slice(offset, end);
     const byName = new Map(element.attributes.map(item => [item.name.qualifiedName, item]));
     const attributeToken = /([^ \t\r\n=<>/]+)[ \t\r\n]*=[ \t\r\n]*(["'])(.*?)\2/gsdu;
     for (const match of tag.matchAll(attributeToken)) {
-        const attribute = byName.get(match[1]);
+        const attribute = byName.get(match[1]!);
         if (!attribute) continue;
-        const [valueStart, valueEnd] = match.indices[3];
+        const [valueStart, valueEnd] = match.indices![3]!;
         locations.set(attribute, { start: offset + match.index, valueStart: offset + valueStart, valueEnd: offset + valueEnd });
     }
 }
 
-function xmlBudget(limits) {
-    const value = (name) => {
+function xmlBudget(limits: OoxmlXmlParseLimits): ResolvedOoxmlXmlParseLimits {
+    const value = (name: keyof ResolvedOoxmlXmlParseLimits) => {
         const candidate = limits[name] ?? DEFAULT_XML_LIMITS[name];
         if (!Number.isSafeInteger(candidate) || candidate <= 0) {
             throw new TypeError(`OOXML XML ${name} must be a positive safe integer`);
@@ -179,73 +183,88 @@ function xmlBudget(limits) {
         maxNameCharacters: value('maxNameCharacters'),
     };
 }
-function assertXmlNameLength(name, budget, label) {
+function assertXmlNameLength(name: string, budget: ResolvedOoxmlXmlParseLimits, label: string): void {
     if (name.length > budget.maxNameCharacters) {
         throw new Error(`OOXML XML name size limit exceeded in ${label}: ${name.length} > ${budget.maxNameCharacters}`);
     }
 }
-export function serializeOoxmlXml(document, options?: { preserveTextCarriageReturns?: boolean }) {
+export function serializeOoxmlXml(document: OoxmlXmlDocument, options?: { preserveTextCarriageReturns?: boolean }): string {
     const declaration = document.declaration
         ? `<?xml version="${escapeAttribute(document.declaration.version)}"${document.declaration.encoding ? ` encoding="${escapeAttribute(document.declaration.encoding)}"` : ''}${document.declaration.standalone ? ` standalone="${escapeAttribute(document.declaration.standalone)}"` : ''}?>`
         : '';
     const preserve = options?.preserveTextCarriageReturns === true;
     return `${declaration}${document.children.map(child => serializeNode(child, preserve)).join('')}`;
 }
-export function findOoxmlElements(parent, namespaceUri, localName) {
-    const output = [];
+// Readers also consume small projections of a parsed part. XML nodes retain
+// their runtime shape even when a projection only declares the fields it uses.
+export type OoxmlElementSource = {
+    readonly kind?: string;
+    readonly name?: unknown;
+    readonly children?: readonly unknown[];
+    readonly attributes?: readonly unknown[];
+};
+
+export function findOoxmlElements(parent: OoxmlElementSource, namespaceUri: string, localName: string): OoxmlXmlElement[] {
+    const output: OoxmlXmlElement[] = [];
     visitOoxmlElements(parent, (element) => {
         if (element.name.namespaceUri === namespaceUri && element.name.localName === localName)
             output.push(element);
     });
     return output;
 }
-export function visitOoxmlElements(parent, visitor) {
-    for (const node of parent.children) {
+export function visitOoxmlElements<T extends OoxmlElementSource = OoxmlXmlElement>(parent: OoxmlElementSource, visitor: (element: T) => void): void {
+
+    for (const node of parent.children as OoxmlXmlNode[]) {
         if (node.kind !== 'element')
             continue;
-        visitor(node);
+        visitor(node as OoxmlXmlElement & T);
         visitOoxmlElements(node, visitor);
     }
 }
-export function firstOoxmlElement(parent, namespaceUri, localName) {
-    return parent.children.find((node) => node.kind === 'element' && node.name.namespaceUri === namespaceUri && node.name.localName === localName);
+export function firstOoxmlElement(parent: OoxmlElementSource, namespaceUri: string, localName: string): OoxmlXmlElement | undefined {
+    return (parent.children as OoxmlXmlNode[]).find((node): node is OoxmlXmlElement => node.kind === 'element' && node.name.namespaceUri === namespaceUri && node.name.localName === localName);
 }
-export function childOoxmlElements(parent, namespaceUri?: string, localName?: string) {
-    return parent.children.filter((node) => node.kind === 'element'
+export function childOoxmlElements(parent: OoxmlElementSource, namespaceUri?: string, localName?: string): OoxmlXmlElement[] {
+    return (parent.children as OoxmlXmlNode[]).filter((node): node is OoxmlXmlElement => node.kind === 'element'
         && (namespaceUri === undefined || node.name.namespaceUri === namespaceUri)
         && (localName === undefined || node.name.localName === localName));
 }
-export function getOoxmlAttribute(element, namespaceUri, localName) {
-    const value = element?.attributes.find(({ name }) => name.localName === localName && (namespaceUri === undefined || name.namespaceUri === namespaceUri))?.value;
+export function getOoxmlAttribute(element: OoxmlElementSource | undefined, namespaceUri: string | undefined, localName: string): string | undefined;
+export function getOoxmlAttribute(element: OoxmlXmlElement | undefined, namespaceUri: string | undefined, localName: string): string | undefined;
+export function getOoxmlAttribute(element: OoxmlElementSource | undefined, namespaceUri: string | undefined, localName: string): string | undefined {
+    const value = (element as OoxmlXmlElement | undefined)?.attributes.find(({ name }) => name.localName === localName && (namespaceUri === undefined || name.namespaceUri === namespaceUri))?.value;
     if (value !== undefined || namespaceUri !== OOXML_NAMESPACE.mokrewWordIdentifiers) return value;
-    return element?.attributes.find(({ name }) => name.localName === localName && name.namespaceUri === OOXML_NAMESPACE.legacyWordIdentifiers)?.value;
+    return (element as OoxmlXmlElement | undefined)?.attributes.find(({ name }) => name.localName === localName && name.namespaceUri === OOXML_NAMESPACE.legacyWordIdentifiers)?.value;
 }
-export function setOoxmlAttribute(element, name, value) {
+export function setOoxmlAttribute(element: OoxmlElementSource, name: OoxmlQualifiedName, value: string | undefined): void;
+export function setOoxmlAttribute(element: OoxmlXmlElement, name: OoxmlQualifiedName, value: string | undefined): void;
+export function setOoxmlAttribute(element: OoxmlElementSource, name: OoxmlQualifiedName, value: string | undefined): void {
     // Migrate only the specific identifier being edited. Preserve unrelated
     // extensions and remove stale aliases even when clearing an identifier.
     if (name.namespaceUri === OOXML_NAMESPACE.mokrewWordIdentifiers) {
-        const old = element.attributes.findIndex(({ name: key }) => key.namespaceUri === OOXML_NAMESPACE.legacyWordIdentifiers && key.localName === name.localName);
-        if (old >= 0) element.attributes.splice(old, 1);
+        const old = (element as OoxmlXmlElement).attributes.findIndex(({ name: key }) => key.namespaceUri === OOXML_NAMESPACE.legacyWordIdentifiers && key.localName === name.localName);
+        if (old >= 0) (element as OoxmlXmlElement).attributes.splice(old, 1);
     }
-    const index = element.attributes.findIndex((attribute) => attribute.name.namespaceUri === name.namespaceUri && attribute.name.localName === name.localName);
+    const index = (element as OoxmlXmlElement).attributes.findIndex((attribute) => attribute.name.namespaceUri === name.namespaceUri && attribute.name.localName === name.localName);
     if (value === undefined) {
         if (index >= 0)
-            element.attributes.splice(index, 1);
+            (element as OoxmlXmlElement).attributes.splice(index, 1);
     }
     else if (index >= 0) {
-        element.attributes[index].value = value;
+        (element as OoxmlXmlElement).attributes[index]!.value = value;
     }
     else {
-        element.attributes.push({ name, value });
+        (element as OoxmlXmlElement).attributes.push({ name, value });
     }
 }
-export function ooxmlElement(name, attributes = [], children = []) {
+export function ooxmlElement(name: OoxmlQualifiedName, attributes: OoxmlXmlAttribute[] = [], children: OoxmlXmlNode[] = []): OoxmlXmlElement {
     return { kind: 'element', name, attributes, children };
 }
-export function ooxmlName(prefix, localName, namespaceUri) {
-    return { qualifiedName: prefix ? `${prefix}:${localName}` : localName, prefix, localName, namespaceUri };
+export function ooxmlName(prefix: string | undefined, localName: string, namespaceUri: string): OoxmlQualifiedName {
+    return { qualifiedName: prefix ? `${prefix}:${localName}` : localName, prefix: prefix!, localName, namespaceUri };
 }
-export function cloneOoxmlNode(node) {
+export function cloneOoxmlNode<T extends OoxmlElementSource | { name: { localName: string }; value: string }>(node: T): T;
+export function cloneOoxmlNode(node: OoxmlXmlNode | OoxmlXmlDocument): OoxmlXmlNode | OoxmlXmlDocument {
     if (node.kind === 'document') {
         return {
             kind: 'document',
@@ -263,16 +282,16 @@ export function cloneOoxmlNode(node) {
     }
     return { ...node };
 }
-function current(stack) {
+function current(stack: OoxmlXmlParent[]): OoxmlXmlParent {
     const value = stack.at(-1);
     if (!value)
         throw new Error('OOXML XML parser has no current parent');
     return value;
 }
-function qualifiedName(name, prefix, localName, namespaceUri) {
+function qualifiedName(name: string, prefix: string, localName: string, namespaceUri: string): OoxmlQualifiedName {
     return { qualifiedName: name, prefix, localName, namespaceUri };
 }
-function attribute(value) {
+function attribute(value: SaxesAttributeNS): OoxmlXmlAttribute {
     const namespaceUri = value.prefix === 'xmlns' || value.name === 'xmlns'
         ? OOXML_NAMESPACE.xmlns
         : value.uri;
@@ -281,7 +300,7 @@ function attribute(value) {
         value: value.value,
     };
 }
-function pushText(children, kind, value) {
+function pushText(children: OoxmlXmlNode[], kind: 'text', value: string): void {
     if (!value)
         return;
     const previous = children.at(-1);
@@ -290,7 +309,7 @@ function pushText(children, kind, value) {
     else
         children.push({ kind, value });
 }
-function serializeNode(node, preserveTextCarriageReturns) {
+function serializeNode(node: OoxmlXmlNode, preserveTextCarriageReturns: boolean): string {
     if (node.kind === 'text') {
         const text = escapeText(node.value);
         // XML readers normalize literal CR and CRLF to LF on input.
@@ -309,9 +328,9 @@ function serializeNode(node, preserveTextCarriageReturns) {
         return `<${node.name.qualifiedName}${attributes}/>`;
     return `<${node.name.qualifiedName}${attributes}>${node.children.map(child => serializeNode(child, preserveTextCarriageReturns)).join('')}</${node.name.qualifiedName}>`;
 }
-function escapeText(value) {
+function escapeText(value: string): string {
     return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 }
-function escapeAttribute(value) {
+function escapeAttribute(value: string): string {
     return escapeText(value).replaceAll('"', '&quot;').replaceAll('\r', '&#xD;').replaceAll('\n', '&#xA;').replaceAll('\t', '&#x9;');
 }

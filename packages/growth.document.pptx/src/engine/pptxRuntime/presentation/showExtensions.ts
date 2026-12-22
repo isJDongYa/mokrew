@@ -1,3 +1,4 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parsePptxUniversalTimeOffset } from '../ast/nativeTime.js';
@@ -35,8 +36,8 @@ export function readShowExtensions(show:Xml,theme:Parameters<typeof parsePptxCol
     const {mark,conflict}=locate(show,uri,node);
     if (!mark || conflict) continue;
     if (key==='laserColor') {
-      const paint=children(mark).find(e=>[OOXML_NAMESPACE.drawingml,OOXML_NAMESPACE.strictDrawingml].includes(e.name.namespaceUri));
-      const {color}=parsePptxColorNode(paint,theme);
+      const paint=children(mark).find(e=>([OOXML_NAMESPACE.drawingml,OOXML_NAMESPACE.strictDrawingml] as readonly string[]).includes(e.name.namespaceUri));
+      const {color}=parsePptxColorNode(paint as OoxmlXmlElement,theme);
       if (typeof color==='string' && /^#[0-9a-f]{6}$/iu.test(color)) values.laserColor=color.toUpperCase();
     } else {
       const value=attr(mark,field) ?? (key==='showBrowseStatus'?'true':undefined);

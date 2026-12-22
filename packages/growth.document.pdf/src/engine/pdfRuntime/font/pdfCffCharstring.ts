@@ -1,12 +1,12 @@
-// @ts-nocheck
-function subrBias(count) {
+import type { ParsedPdfCffFont, PdfCffPathCommand } from '../pdfTypes.js';
+function subrBias(count: number): number {
     if (count < 1240)
         return 107;
     if (count < 33900)
         return 1131;
     return 32768;
 }
-function readType2Number(data, offset) {
+function readType2Number(data: Buffer, offset: number): { value: number; offset: number } | null {
     const byte = data[offset] ?? 0;
     if (byte === 28 && offset + 2 < data.length) {
         return { value: data.readInt16BE(offset + 1), offset: offset + 3 };
@@ -25,13 +25,13 @@ function readType2Number(data, offset) {
     }
     return null;
 }
-export function appendPdfCffGlyphPath(parsed, glyphIndex) {
+export function appendPdfCffGlyphPath(parsed: ParsedPdfCffFont, glyphIndex: number): PdfCffPathCommand[] | null {
     const charString = parsed.charStrings[glyphIndex];
     if (!charString) {
         return null;
     }
-    const path = [];
-    const stack = [];
+    const path: PdfCffPathCommand[] = [];
+    const stack: number[] = [];
     let x = 0;
     let y = 0;
     let pathOpen = false;
@@ -44,20 +44,20 @@ export function appendPdfCffGlyphPath(parsed, glyphIndex) {
             pathOpen = false;
         }
     };
-    const moveBy = (dx, dy) => {
+    const moveBy = (dx: number, dy: number) => {
         closePath();
         x += dx;
         y += dy;
         path.push({ type: 'moveTo', x, y });
         pathOpen = true;
     };
-    const lineBy = (dx, dy) => {
+    const lineBy = (dx: number, dy: number) => {
         x += dx;
         y += dy;
         path.push({ type: 'lineTo', x, y });
         pathOpen = true;
     };
-    const curveBy = (dx1, dy1, dx2, dy2, dx3, dy3) => {
+    const curveBy = (dx1: number, dy1: number, dx2: number, dy2: number, dx3: number, dy3: number) => {
         const x1 = x + dx1;
         const y1 = y + dy1;
         const x2 = x1 + dx2;
@@ -67,13 +67,13 @@ export function appendPdfCffGlyphPath(parsed, glyphIndex) {
         path.push({ type: 'curveTo', x1, y1, x2, y2, x3: x, y3: y });
         pathOpen = true;
     };
-    const curveTo = (x1, y1, x2, y2, x3, y3) => {
+    const curveTo = (x1: number, y1: number, x2: number, y2: number, x3: number, y3: number) => {
         x = x3;
         y = y3;
         path.push({ type: 'curveTo', x1, y1, x2, y2, x3, y3 });
         pathOpen = true;
     };
-    const curveVerticalThenHorizontal = (args, index) => {
+    const curveVerticalThenHorizontal = (args: number[], index: number) => {
         const dy1 = args[index++] ?? 0;
         const dx2 = args[index++] ?? 0;
         const dy2 = args[index++] ?? 0;
@@ -82,7 +82,7 @@ export function appendPdfCffGlyphPath(parsed, glyphIndex) {
         curveBy(0, dy1, dx2, dy2, dx3, dy3);
         return index;
     };
-    const curveHorizontalThenVertical = (args, index) => {
+    const curveHorizontalThenVertical = (args: number[], index: number) => {
         const dx1 = args[index++] ?? 0;
         const dx2 = args[index++] ?? 0;
         const dy2 = args[index++] ?? 0;
@@ -91,7 +91,7 @@ export function appendPdfCffGlyphPath(parsed, glyphIndex) {
         curveBy(dx1, 0, dx2, dy2, dx3, dy3);
         return index;
     };
-    const takeArgs = (count) => {
+    const takeArgs = (count: number) => {
         const args = stack.slice(-count);
         stack.length = 0;
         return args;
@@ -101,7 +101,7 @@ export function appendPdfCffGlyphPath(parsed, glyphIndex) {
         hintCount += Math.max(0, hintOperands / 2);
         stack.length = 0;
     };
-    const run = (data, depth) => {
+    const run = (data: Buffer, depth: number) => {
         if (depth > 32) {
             return false;
         }

@@ -1,5 +1,5 @@
 import { OOXML_NAMESPACE, childOoxmlElements } from '@mokrew/document/opc/ooxml/index';
-type OoxmlElement = { name: { namespaceUri?: string; localName: string }; children: unknown[] };
+type OoxmlElement = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
 
 const mathNamespaces = new Set<string>([OOXML_NAMESPACE.math, OOXML_NAMESPACE.strictMath]);
 const wordNamespaces = new Set<string>([OOXML_NAMESPACE.wordprocessingml, OOXML_NAMESPACE.strictWordprocessingml]);

@@ -11,7 +11,7 @@ const groupNs='http://www.w3.org/2003/InkML';
 const contextNs='http://schemas.microsoft.com/ink/2010/main';
 const emma='http://www.w3.org/2003/04/emma';
 const mc=ns.markupCompatibility;
-const children=(item?:Node,namespace?:string,name?:string):Node[]=>item ? childOoxmlElements(item,namespace,name) : [];
+const children=(item?:Node,namespace?:string,name?:string):Node[]=>item ? childOoxmlElements(item,namespace,name) as Node[] : [];
 const only=(items:Node[])=>items.length===1?items[0]:undefined;
 const one=(owner:Node|undefined,namespace:string,name:string)=>only(children(owner,namespace,name));
 const attr=(node:Node|undefined,name:string,namespace=''):string|undefined=>node && getOoxmlAttribute(node,namespace,name);
@@ -36,7 +36,7 @@ function alternate(wrapper:Node,namespace:string,backup:string) {
 
 export function drawingPartSites(root:Node,chart=false) {
   const result:Site[]=[];
-  const a=[ns.strictDrawingml,ns.strictChart].includes(root.name.namespaceUri)?ns.strictDrawingml:ns.drawingml;
+  const a=([ns.strictDrawingml,ns.strictChart] as readonly string[]).includes(root.name.namespaceUri)?ns.strictDrawingml:ns.drawingml;
   const namespace=chart ? root.name.namespaceUri+'Drawing' : a;
   const drawing=chart ? cdr14 : ns.drawing2010;
   const read=(owner:Node,remove:Node,part:Node,replacement?:Node)=>{
@@ -68,7 +68,7 @@ export function drawingPartSites(root:Node,chart=false) {
         && branch.selected.name.localName==='contentPart') read(owner,wrapper,branch.selected,branch.replacement);
     }
   }
-  if (chart && root.name.localName==='userShapes' && [ns.strictChart,ns.chart].includes(root.name.namespaceUri)) {
+  if (chart && root.name.localName==='userShapes' && ([ns.strictChart,ns.chart] as readonly string[]).includes(root.name.namespaceUri)) {
     for(const anchor of children(root,namespace)) if(['relSizeAnchor','absSizeAnchor'].includes(anchor.name.localName))group(anchor,0);
   } else if(!chart && root.name.localName==='graphicData' && attr(root,'uri')===a) {
     for(const shape of children(root,a,'grpSp'))group(shape,0);

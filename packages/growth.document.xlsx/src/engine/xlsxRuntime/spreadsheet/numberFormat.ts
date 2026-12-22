@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { XlsxDateSystem } from './spreadsheetTypes.js';
 import { xlsxSerialToDateTime, xlsxSerialToDuration } from './dateSerial.js';
 
 export const XLSX_BUILTIN_NUMBER_FORMATS = Object.freeze(new Map([
@@ -11,11 +11,11 @@ export const XLSX_BUILTIN_NUMBER_FORMATS = Object.freeze(new Map([
     [45, 'mm:ss'], [46, '[h]:mm:ss'], [47, 'mmss.0'], [48, '##0.0E+0'], [49, '@'],
 ]));
 
-export function xlsxNumberFormatCode(numberFormatId, customFormats) {
+export function xlsxNumberFormatCode(numberFormatId: number, customFormats: ReadonlyMap<number, string> | undefined) {
     return customFormats?.get(numberFormatId) ?? XLSX_BUILTIN_NUMBER_FORMATS.get(numberFormatId) ?? 'General';
 }
 
-export function parseXlsxNumberFormat(formatCode) {
+export function parseXlsxNumberFormat(formatCode: string) {
     if (typeof formatCode !== 'string')
         throw new TypeError('XLSX number format code must be a string');
     if (formatCode.length > 255)
@@ -31,7 +31,7 @@ export function parseXlsxNumberFormat(formatCode) {
     });
 }
 
-export function serializeXlsxNumberFormat(format) {
+export function serializeXlsxNumberFormat(format: Record<string, any>) {
     if (!format || format.kind !== 'numberFormat' || !Array.isArray(format.sections)
         || format.sections.length === 0 || format.sections.length > 4) {
         throw new TypeError('XLSX number format AST must contain one through four sections');
@@ -39,7 +39,7 @@ export function serializeXlsxNumberFormat(format) {
     const code = format.sections.map((section, sectionIndex) => {
         if (!section || !Array.isArray(section.tokens))
             throw new TypeError(`XLSX number format section ${sectionIndex} must contain tokens`);
-        return section.tokens.map((token, tokenIndex) => {
+        return section.tokens.map((token: {raw:string}, tokenIndex: number) => {
             if (!token || typeof token.raw !== 'string')
                 throw new TypeError(`XLSX number format token ${sectionIndex}:${tokenIndex} must retain raw text`);
             return token.raw;
@@ -50,27 +50,27 @@ export function serializeXlsxNumberFormat(format) {
     return code;
 }
 
-export function formatXlsxNumber(value, formatCode = 'General', options = {}) {
+export function formatXlsxNumber(value: number, formatCode = 'General', options: Record<string, any> = {}) {
     return evaluateXlsxNumberFormat(value, formatCode, options).text;
 }
 
 // A short m following hours or preceding seconds is a minute, even when
 // quoted labels or escaped separators intervene between the fields.
-function minuteField(fields, index) {
+function minuteField(fields: any[], index: number) {
     return fields[index].width <= 2 && (fields[index - 1]?.symbol === 'h' || fields[index + 1]?.symbol === 's');
 }
 
-export function xlsxTemporalFormatKind(formatCode, sectionIndex) {
+export function xlsxTemporalFormatKind(formatCode: string | ReturnType<typeof parseXlsxNumberFormat>, sectionIndex: number) {
     const model = typeof formatCode === 'string' ? parseXlsxNumberFormat(formatCode) : formatCode;
     const tokens = model.sections[sectionIndex]?.tokens ?? [];
     if (tokens.some(token => token.kind === 'elapsedTime')) return 'elapsed';
     const fields = tokens.filter(token => token.kind === 'dateTime');
-    if (fields.some(({symbol}, index) => symbol === 'd' || symbol === 'y'
+    if (fields.some(({symbol}: {symbol?:string; kind:string}, index: number) => symbol === 'd' || symbol === 'y'
         || symbol === 'm' && !minuteField(fields, index))) return 'calendar';
     return 'time';
 }
 
-export function evaluateXlsxNumberFormat(value, formatCode = 'General', options = {}) {
+export function evaluateXlsxNumberFormat(value: unknown, formatCode: string | ReturnType<typeof parseXlsxNumberFormat> = 'General', options: Record<string, any> = {}) {
     const format = typeof formatCode === 'string' ? parseXlsxNumberFormat(formatCode) : formatCode;
     if (!format || format.kind !== 'numberFormat' || !Array.isArray(format.sections))
         throw new TypeError('XLSX number format evaluation requires a format string or AST');
@@ -99,7 +99,7 @@ export function evaluateXlsxNumberFormat(value, formatCode = 'General', options 
     return formatEvaluation(text, section?.index ?? 0, section ?? { kind: 'general' });
 }
 
-function splitNumberFormatSections(code) {
+function splitNumberFormatSections(code: string) {
     const sections = [];
     let current = '';
     let quoted = false;
@@ -140,13 +140,13 @@ function splitNumberFormatSections(code) {
     return sections;
 }
 
-function parseNumberFormatSection(source, index) {
+function parseNumberFormatSection(source: string, index: number) {
     const tokens = [];
     let condition;
     let color;
     let locale;
     for (let offset = 0; offset < source.length;) {
-        const character = source[offset];
+        const character = source[offset]!;
         if (character === '"') {
             const end = source.indexOf('"', offset + 1);
             if (end < 0)
@@ -177,17 +177,17 @@ function parseNumberFormatSection(source, index) {
             if (parsed.kind === 'condition') {
                 if (condition)
                     throw new Error(`XLSX number format section ${index + 1} contains duplicate conditions`);
-                condition = Object.freeze({ operator: parsed.operator, value: parsed.value });
+                condition = Object.freeze({ operator: (parsed as typeof parsed & { operator: any }).operator, value: (parsed as typeof parsed & { value: any }).value });
             }
             else if (parsed.kind === 'color') {
                 if (color)
                     throw new Error(`XLSX number format section ${index + 1} contains duplicate colors`);
-                color = parsed.name;
+                color = (parsed as typeof parsed & { name: string }).name;
             }
             else if (parsed.kind === 'locale') {
                 if (locale)
                     throw new Error(`XLSX number format section ${index + 1} contains duplicate locale declarations`);
-                locale = Object.freeze({ currency: parsed.currency, localeId: parsed.localeId });
+                locale = Object.freeze({ currency: (parsed as typeof parsed & { currency: any }).currency, localeId: (parsed as typeof parsed & { localeId: string }).localeId });
             }
             offset = end + 1;
             continue;
@@ -207,7 +207,7 @@ function parseNumberFormatSection(source, index) {
         }
         const dateTime = /^(?:yyyy|yyy|yy|mmmmm|mmmm|mmm|mm|m|dddd|ddd|dd|d|hh|h|ss|s)/iu.exec(remaining)?.[0];
         if (dateTime) {
-            tokens.push(token('dateTime', dateTime, { symbol: dateTime[0].toLowerCase(), width: dateTime.length }));
+            tokens.push(token('dateTime', dateTime, { symbol: dateTime[0]!.toLowerCase(), width: dateTime.length }));
             offset += dateTime.length;
             continue;
         }
@@ -228,7 +228,7 @@ function parseNumberFormatSection(source, index) {
             continue;
         }
         let end = offset + 1;
-        while (end < source.length && !'["\\_*@.%,/0#?]'.includes(source[end])
+        while (end < source.length && !'["\\_*@.%,/0#?]'.includes(source[end]!)
             && !/^(?:AM\/PM|A\/P|E[+-]?0+|yyyy|yyy|yy|mmmm|mmm|mm|m|dddd|ddd|dd|d|hh|h|ss|s)/iu.test(source.slice(end))) {
             end += 1;
         }
@@ -246,19 +246,19 @@ function parseNumberFormatSection(source, index) {
     });
 }
 
-function bracketToken(raw, content) {
+function bracketToken(raw: string, content: string) {
     const conditional = /^(<=|>=|<>|=|<|>)(-?(?:\d+(?:\.\d*)?|\.\d+)(?:E[+-]?\d+)?)$/iu.exec(content);
     if (conditional)
         return token('condition', raw, { operator: conditional[1], value: Number(conditional[2]) });
     if (/^(?:black|blue|cyan|green|magenta|red|white|yellow|color *\d+)$/iu.test(content))
         return token('color', raw, { name: content });
     if (/^[hms]+$/iu.test(content))
-        return token('elapsedTime', raw, { symbol: content[0].toLowerCase(), width: content.length });
+        return token('elapsedTime', raw, { symbol: content[0]!.toLowerCase(), width: content.length });
     if (content.startsWith('$')) {
         // [MS-XLSX] §2.5.4 uses a full culture tag in place of LCID.
         // The last component of "de-DE" also looks like a hex number.
         const tagged = /^\$(.*?)-((?:[a-z]{2,8}|[ix])(?:-[a-z0-9]{1,8})*(?:,[0-9a-f]{1,4})?)$/iu.exec(content);
-        if (tagged && !/^[0-9a-f]{3,}$/iu.test(tagged[2]))
+        if (tagged && !/^[0-9a-f]{3,}$/iu.test(tagged[2]!))
             return token('locale', raw, { currency: tagged[1], localeId: tagged[2] });
         const separator = content.lastIndexOf('-');
         if (separator < 0 && content.length > 1)
@@ -273,7 +273,7 @@ function bracketToken(raw, content) {
     return token('modifier', raw, { value: content });
 }
 
-function numberFormatSectionKind(source, tokens) {
+function numberFormatSectionKind(source: string, tokens: any[]) {
     if (/^\s*general\s*$/iu.test(source) || tokens.some(t => t.kind === 'literal' && /^general$/iu.test(t.raw)))
         return 'general';
     if (tokens.some(({ kind }) => kind === 'dateTime' || kind === 'elapsedTime' || kind === 'amPm'))
@@ -289,12 +289,12 @@ function numberFormatSectionKind(source, tokens) {
     return 'literal';
 }
 
-function token(kind, raw, extra = {}) {
+function token(kind: string, raw: string, extra: Record<string, any> = {}) {
     return Object.freeze({ kind, raw, ...extra });
 }
 
 // Use the parsed directives. A quoted "[Red]" or "[>0]" is display text.
-function selectSection(value, sections, count) {
+function selectSection(value: number, sections: any[], count: number) {
     const numeric = sections.length > count ? sections.slice(0, count) : sections;
     if (numeric.some(section => section.condition)) {
         const matched = numeric.find(({condition}) => condition && matchesCondition(value, condition));
@@ -304,7 +304,7 @@ function selectSection(value, sections, count) {
     return { section: numeric[index], absolute: index === 1 };
 }
 
-function matchesCondition(value, { operator, value: threshold }) {
+function matchesCondition(value: number, { operator, value: threshold }: Record<string, any>) {
     switch (operator) {
         case '<': return value < threshold;
         case '>': return value > threshold;
@@ -315,7 +315,7 @@ function matchesCondition(value, { operator, value: threshold }) {
     }
 }
 
-function tokenText(token) {
+function tokenText(token: Record<string, any>) {
     switch (token.kind) {
         case 'literal': return token.value;
         case 'locale': return token.currency;
@@ -324,7 +324,7 @@ function tokenText(token) {
     }
 }
 
-function formatEvaluation(text, sectionIndex, section) {
+function formatEvaluation(text: string, sectionIndex: number, section: Record<string, any>) {
     return Object.freeze({
         text,
         sectionIndex,
@@ -334,7 +334,7 @@ function formatEvaluation(text, sectionIndex, section) {
     });
 }
 
-function formatTextSection(value, tokens) {
+function formatTextSection(value: string, tokens: any[]) {
     return tokens.map(token => {
         if (token.kind === 'text') return value;
         if (token.kind === 'spacing') return ' ';
@@ -345,7 +345,7 @@ function formatTextSection(value, tokens) {
 // Separators follow the display region. The LCID stored in the format selects
 // the calendar language and currency, and is independent of this setting.
 const separatorCache = new Map();
-function numberSeparators(locale) {
+function numberSeparators(locale: any) {
     const cached = separatorCache.get(locale);
     if (cached) return cached;
     const parts = new Intl.NumberFormat(locale, { numberingSystem: 'latn', useGrouping: 'always' })
@@ -361,12 +361,12 @@ function numberSeparators(locale) {
     return separators;
 }
 
-function formatNumericSection(number, section, separators) {
+function formatNumericSection(number: number, section: Record<string, any>, separators: Record<string, any>) {
     const { tokens } = section;
-    const lastDigit = tokens.findLastIndex(token => token.kind === 'placeholder');
+    const lastDigit = tokens.findLastIndex((token: Record<string, any>) => token.kind === 'placeholder');
     let scale = 0;
     while (tokens[lastDigit + scale + 1]?.kind === 'comma') scale++;
-    const power = 2 * tokens.filter(token => token.kind === 'percent').length - 3 * scale;
+    const power = 2 * tokens.filter((token: Record<string, any>) => token.kind === 'percent').length - 3 * scale;
     const value = spreadsheetDisplayNumber(Math.abs(number) * 10 ** power);
     if (!Number.isFinite(value)) return generalNumber(number, separators);
     const sign = number < 0 ? '-' : '';
@@ -382,17 +382,17 @@ function formatNumericSection(number, section, separators) {
 
 // Round the already limited display digits in decimal. Number.toFixed can
 // round a tie such as 1.005 down, and has a hard limit on the requested width.
-function roundedDigits(value, places) {
-    const [mantissa, exponent] = value.toExponential().split('e');
+function roundedDigits(value: number, places: number) {
+    const [mantissa, exponent] = (value.toExponential().split('e')) as [string, string];
     const digits = mantissa.replace('.', '');
     const keep = Number(exponent) + 1 + places;
     if (keep < 0) return '0';
     if (keep >= digits.length) return digits.padEnd(keep, '0');
     const head = digits.slice(0, keep) || '0';
-    return digits[keep] < '5' ? head : String(BigInt(head) + 1n);
+    return digits[keep]! < '5' ? head : String(BigInt(head) + 1n);
 }
 
-function formatDecimal(value, tokens, separators) {
+function formatDecimal(value: number, tokens: any[], separators: Record<string, any>) {
     const point = tokens.findIndex(token => token.kind === 'decimal');
     const whole = point < 0 ? tokens : tokens.slice(0, point);
     const places = point < 0 ? 0 : tokens.slice(point + 1).reduce((n, t) => n + (t.kind === 'placeholder' ? t.raw.length : 0), 0);
@@ -400,11 +400,11 @@ function formatDecimal(value, tokens, separators) {
     const fraction = digits.slice(digits.length - places).replace(/0+$/u, '');
     const integer = digits.slice(0, digits.length - places).replace(/^0$/u, '');
     const lastWhole = whole.findLastIndex(t => t.kind === 'placeholder');
-    const grouped = whole.some((t, i) => t.kind === 'comma' && i < lastWhole);
+    const grouped = whole.some((t, i: number) => t.kind === 'comma' && i < lastWhole);
     const parts = tokens.map(t => t.kind === 'comma' ? '' : tokenText(t));
     let cursor = integer.length;
     let written = 0;
-    function integerDigit(placeholder) {
+    function integerDigit(placeholder?: string) {
         const digit = cursor > 0 ? integer[--cursor] : placeholder === '0' ? '0' : undefined;
         if (!digit) return placeholder === '?' ? ' ' : '';
         const gap = written - separators.first;
@@ -434,14 +434,14 @@ function formatDecimal(value, tokens, separators) {
     return parts.join('');
 }
 
-function formatScientific(value, tokens, separators) {
+function formatScientific(value: number, tokens: any[], separators: Record<string, any>) {
     const index = tokens.findIndex(t => t.kind === 'exponent');
     const exponent = tokens[index];
     const mantissa = tokens.slice(0, index);
     const point = mantissa.findIndex(t => t.kind === 'decimal');
-    const width = Math.max(1, mantissa.reduce((n, t, i) =>
+    const width = Math.max(1, mantissa.reduce((n, t, i: number) =>
         n + (t.kind === 'placeholder' && (point < 0 || i < point) ? t.raw.length : 0), 0));
-    const places = mantissa.reduce((n, t, i) =>
+    const places = mantissa.reduce((n, t, i: number) =>
         n + (t.kind === 'placeholder' && point >= 0 && i > point ? t.raw.length : 0), 0);
     const [significand, order] = value.toExponential().split('e');
     let power = Math.floor(Number(order) / width) * width;
@@ -455,7 +455,7 @@ function formatScientific(value, tokens, separators) {
         + String(Math.abs(power)).padStart(exponent.digits, '0') + tokens.slice(index + 1).map(tokenText).join('');
 }
 
-function formatFraction(value, tokens) {
+function formatFraction(value: number, tokens: any[]) {
     const slash = tokens.findIndex(t => t.kind === 'fraction');
     const numeratorToken = tokens[slash - 1];
     if (numeratorToken?.kind !== 'placeholder') return;
@@ -486,7 +486,7 @@ function formatFraction(value, tokens) {
 
 // Adjacent convergents bound the best approximation. Stop before the next
 // denominator exceeds the mask and compare the final bounded alternative.
-function closestFraction(value, maximum) {
+function closestFraction(value: number, maximum: number) {
     let a = 0, b = 1, c = 1, d = 0;
     let remainder = value;
     while (true) {
@@ -501,12 +501,12 @@ function closestFraction(value, maximum) {
     return Math.abs(value - top / bottom) < Math.abs(value - c / d) ? [top, bottom] : [c, d];
 }
 
-function formatDateTime(serial, section, dateSystem, separators) {
+function formatDateTime(serial: number, section: Record<string, any>, dateSystem: XlsxDateSystem, separators: Record<string, any>) {
     const { tokens } = section;
-    const fields = tokens.filter(t => t.kind === 'dateTime' || t.kind === 'elapsedTime');
-    const elapsed = fields.some(t => t.kind === 'elapsedTime');
-    const usesAmPm = tokens.some(t => t.kind === 'amPm');
-    const seconds = tokens.findIndex(t => t.symbol === 's');
+    const fields = tokens.filter((t: Record<string, any>) => t.kind === 'dateTime' || t.kind === 'elapsedTime');
+    const elapsed = fields.some((t: Record<string, any>) => t.kind === 'elapsedTime');
+    const usesAmPm = tokens.some((t: Record<string, any>) => t.kind === 'amPm');
+    const seconds = tokens.findIndex((t: {symbol?:string}) => t.symbol === 's');
     const decimals = seconds >= 0 && tokens[seconds + 1]?.kind === 'decimal'
         && tokens[seconds + 2]?.kind === 'placeholder' ? tokens[seconds + 2].required : 0;
     const locale = xlsxNumberFormatLocale(section.locale?.localeId);
@@ -516,7 +516,7 @@ function formatDateTime(serial, section, dateSystem, separators) {
     for (let i = 0; i < tokens.length; i++) {
         const token = tokens[i];
         if (token.kind === 'elapsedTime') {
-            const hours = BigInt(parts.days) * 24n + BigInt(parts.hour);
+            const hours = BigInt((parts as typeof parts & { days: number }).days) * 24n + BigInt(parts.hour);
             const minutes = hours * 60n + BigInt(parts.minute);
             const count = token.symbol === 'h' ? hours : token.symbol === 'm' ? minutes : minutes * 60n + BigInt(parts.second);
             output += String(count).padStart(token.width, '0');
@@ -536,7 +536,7 @@ function formatDateTime(serial, section, dateSystem, separators) {
     return output;
 }
 
-function displayedTime(serial, dateSystem, elapsed, precision) {
+function displayedTime(serial: number, dateSystem: XlsxDateSystem, elapsed: any, precision: number) {
     let value;
     if (elapsed) {
         const { days, hours, minutes, seconds, nanoseconds } = xlsxSerialToDuration(serial);
@@ -552,13 +552,13 @@ function displayedTime(serial, dateSystem, elapsed, precision) {
     const whole = value.hour * 3600 + value.minute * 60 + value.second + 1;
     if (whole === 86_400) {
         if (!elapsed) return xlsxSerialToDateTime(Math.floor(serial) + 1, dateSystem);
-        return { days: value.days + 1, hour: 0, minute: 0, second: 0, nanosecond: 0 };
+        return { days: (value as typeof value & { days: number }).days + 1, hour: 0, minute: 0, second: 0, nanosecond: 0 };
     }
     return { ...value, hour: Math.floor(whole / 3600), minute: Math.floor(whole / 60) % 60,
         second: whole % 60, nanosecond: 0 };
 }
 
-function dateTokenValue(token, parts, minutes, usesAmPm, locale) {
+function dateTokenValue(token: string, parts: Record<string, any>, minutes: boolean, usesAmPm: any, locale: string | undefined) {
     const lower = token.toLowerCase();
     if (lower.startsWith('y'))
         return lower.length <= 2 ? String(parts.year % 100).padStart(2, '0') : String(parts.year).padStart(4, '0');
@@ -582,16 +582,16 @@ function dateTokenValue(token, parts, minutes, usesAmPm, locale) {
     if (!minutes && lower.length >= 3) {
         if (locale) return localizedDateName(locale, 'month', lower.length === 3 ? 'short' : lower.length === 4 ? 'long' : 'narrow',
             new Date(Date.UTC(2000, number - 1, 1)));
-        return lower.length === 3 ? MONTHS_SHORT[number - 1] : lower.length === 4 ? MONTHS_LONG[number - 1] : MONTHS_LONG[number - 1][0];
+        return lower.length === 3 ? MONTHS_SHORT[number - 1] : lower.length === 4 ? MONTHS_LONG[number - 1] : MONTHS_LONG[number - 1]![0];
     }
     return lower.length === 2 ? String(number).padStart(2, '0') : String(number);
 }
 
-function generalNumber(value, separators) {
+function generalNumber(value: number, separators: Record<string, any>) {
     return spreadsheetDisplayNumber(value).toString().replace('.', separators.decimal);
 }
 
-function spreadsheetDisplayNumber(value) {
+function spreadsheetDisplayNumber(value: number) {
     // Match the 15 significant digits of SpreadsheetML's reference applications in the
     // visible decimal value. The parsed number and its serialized lexical stay intact.
     const rounded = Number(value.toPrecision(15));
@@ -604,7 +604,7 @@ const WEEKDAYS_SHORT = Object.freeze(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 
 const WEEKDAYS_LONG = Object.freeze(['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']);
 
 // Windows language identifiers used by authored [$-LCID] number formats.
-export function xlsxNumberFormatLocale(localeId) {
+export function xlsxNumberFormatLocale(localeId: string | undefined) {
     if (!localeId) return;
     if (/^[0-9a-f]+$/iu.test(localeId)) {
         const legacy = FORMAT_LOCALES.get(Number.parseInt(localeId, 16) & 0xffff);
@@ -612,7 +612,7 @@ export function xlsxNumberFormatLocale(localeId) {
     }
     // Preserve the optional calendar/numeral mask and private tags in the
     // format AST without passing them as unsupported Intl locale names.
-    const language = localeId.split(',')[0];
+    const language = localeId.split(',')[0]!;
     if (/^x-/iu.test(language)) return;
     try { return Intl.getCanonicalLocales(language)[0]; } catch { return undefined; }
 }
@@ -633,7 +633,7 @@ const FORMAT_LOCALES = new Map([
 ]);
 const dateNameFormatters = new Map();
 
-function localizedDateName(locale, field, width, date) {
+function localizedDateName(locale: string, field: string, width: 'short' | 'long' | 'narrow', date: Date) {
     const key = `${locale}:${field}:${width}`;
     let formatter = dateNameFormatters.get(key);
     if (!formatter) {

@@ -29,7 +29,7 @@ export function createXlsxXmlPartDraft(part: XlsxXmlPart) {
   const source = sources.get(part.tree);
   if (source) {
     const locations = new WeakMap<object, XlsxSourceSpan>();
-    copyLocations(part.tree, tree, source.locations, locations);
+    copyLocations(part.tree as XmlNode, tree, source.locations, locations);
     sources.set(tree, { bytes: source.bytes, locations });
   }
   return { tree, commit: () => changedXlsxXmlPart(part.path, tree) };
@@ -51,7 +51,7 @@ function freezeXml(value: object) {
   Object.freeze(value);
 }
 
-type XmlNode = { children?: XmlNode[] };
+type XmlNode = { kind?: string; children?: XmlNode[] };
 function copyLocations(before: XmlNode, after: XmlNode, source: WeakMap<object, XlsxSourceSpan>,
   destination: WeakMap<object, XlsxSourceSpan>) {
   const location = source.get(before);

@@ -1,3 +1,4 @@
+import type { OoxmlXmlText } from '@mokrew/document/opc/ooxml/index';
 import { rewriteFormulaHost, visitFormulaElements } from './formulaHosts.js';
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlName,
@@ -169,15 +170,15 @@ export function applyXlsxRangeMove(entries: Map<string, Uint8Array>, command: Re
       }
       if(found.size!==movedMerges.size)throw new Error('合并区域包含当前无法安全移动的分支。');
     }
-    retainXlsxRuleIdentities(root, parseXlsxWorksheetModel(entries, sheet.id, undefined));
+    retainXlsxRuleIdentities(root as Parameters<typeof retainXlsxRuleIdentities>[0], parseXlsxWorksheetModel(entries, sheet.id, undefined));
     return [{ name,root }];
   });
-  const changedRules = moveXlsxRangeRules(sheetsForRules,movement,() => newXlsxObjectIdentity(entries));
+  const changedRules = moveXlsxRangeRules(sheetsForRules as Parameters<typeof moveXlsxRangeRules>[0],movement,() => newXlsxObjectIdentity(entries));
   for (const part of [workbook.partPath,...parts.keys()]) {
     const { xml } = affected.get(part) ?? open(part);
     const sheetName = parts.get(part);
     const ruleRoot = sheetName && !affected.has(part) && firstOoxmlElement(xml,namespace,'worksheet');
-    let changed = sheetName ? (movedMerges.size>0&&part===sourceSheet.partPath) || changedRules.has(sheetName) || Boolean(ruleRoot && retargetXlsxRuleDependencies(ruleRoot,sheetName,movement)) : false;
+    let changed = sheetName ? (movedMerges.size>0&&part===sourceSheet.partPath) || changedRules.has(sheetName) || Boolean(ruleRoot && retargetXlsxRuleDependencies(ruleRoot as Parameters<typeof retargetXlsxRuleDependencies>[0],sheetName,movement)) : false;
     const previousAt = (address?: string) => {
       if (!sameSheet && sheetName === movement.destinationName && address) {
         const spot = parseXlsxCellReference(address.split(':',1)[0]!);
@@ -188,17 +189,17 @@ export function applyXlsxRangeMove(entries: Map<string, Uint8Array>, command: Re
     const rewrite = (formula: ReturnType<typeof firstOoxmlElement>, previous?: string) => {
       changed=rewriteFormulaHost(formula,text=>rewriteXlsxMovedFormulaReferences(text,movement,previous,sheetName ?? previous)) || changed;
     };
-    visitFormulaElements(xml, (element: ReturnType<typeof firstOoxmlElement>) => {
+    visitFormulaElements(xml, (element) => {
       if (sheetName && element.name.namespaceUri===XLSX_DATA_VALIDATION_X14_NAMESPACE) {
         const xm=XLSX_DATA_VALIDATION_XM_NAMESPACE;
         if (element.name.localName==='sparkline') {
-          const address = firstOoxmlElement(element,xm,'sqref')?.children.find((node:{kind:string})=>node.kind==='text')?.value;
+          const address = (firstOoxmlElement(element,xm,'sqref')?.children.find((node:{kind:string})=>node.kind==='text') as OoxmlXmlText)?.value;
           rewrite(firstOoxmlElement(element,xm,'f'),previousAt(address));
         }
         if (element.name.localName==='sparklineGroup') {
           const sparks=firstOoxmlElement(element,element.name.namespaceUri,'sparklines');
           const first=sparks && childOoxmlElements(sparks,element.name.namespaceUri,'sparkline')[0];
-          const address=first && firstOoxmlElement(first,xm,'sqref')?.children.find((node:{kind:string})=>node.kind==='text')?.value;
+          const address=first && (firstOoxmlElement(first,xm,'sqref')?.children.find((node:{kind:string})=>node.kind==='text') as OoxmlXmlText)?.value;
           rewrite(firstOoxmlElement(element,xm,'f'),previousAt(address));
         }
         return;
@@ -207,12 +208,12 @@ export function applyXlsxRangeMove(entries: Map<string, Uint8Array>, command: Re
       if (sheetName && element.name.localName === 'c') {
         rewrite(firstOoxmlElement(element,namespace,'f'),previousAt(getOoxmlAttribute(element,undefined,'r')));
       } else if (sheetName && element.name.localName==='hyperlink') {
-        rewrite(element,previousAt(getOoxmlAttribute(element,undefined,'ref')));
+        rewrite(element as NonNullable<ReturnType<typeof firstOoxmlElement>>,previousAt(getOoxmlAttribute(element,undefined,'ref')));
       } else if (!sheetName && element.name.localName === 'definedName') {
         const name = getOoxmlAttribute(element, undefined, 'name');
         if (name?.toLowerCase().startsWith('_xlnm.')) return;
         const index = getOoxmlAttribute(element, undefined, 'localSheetId');
-        rewrite(element,index===undefined ? undefined : workbook.sheets[Number(index)]?.name);
+        rewrite(element as NonNullable<ReturnType<typeof firstOoxmlElement>>,index===undefined ? undefined : workbook.sheets[Number(index)]?.name);
       }
     });
     if (changed) writeXlsxPartTree(entries, part, xml);

@@ -183,8 +183,8 @@ export function editInlineParagraph(ast: any, command: any) {
     else if (command.kind === 'word.setRunFormat') formatWordRunRange(context, draft, command, false);
     else if (command.kind === 'word.editTextSelection') writeWordTextSelectionEdit(context, command, draft);
     else {
-      if (command.kind === 'word.setParagraph') replaceEditableParagraphContent(context, draft, command.runs);
-      if (properties) patchParagraphFormat(context, draft, properties);
+      if (command.kind === 'word.setParagraph') replaceEditableParagraphContent(context as Parameters<typeof replaceEditableParagraphContent>[0], draft, command.runs);
+      if (properties) patchParagraphFormat(context as Parameters<typeof patchParagraphFormat>[0], draft, properties);
     }
     updateWordTextVersion(source,draft);
   });
@@ -195,7 +195,7 @@ export function editInlineParagraph(ast: any, command: any) {
   }
   checkedParagraphs.add(updated);
   const literal = leaf && leaf.runIndex >= 0 ? { ...leaf, previous } : undefined;
-  const projected = projectEditedInlineParagraph(updated, input, !!properties, literal);
+  const projected = projectEditedInlineParagraph(updated, input, !!properties, literal!);
   const replacement = freezeDocxTree({ ...previous, ...projected });
   let schemaFamilies = word.schemaFamilies;
   if (!leaf) {

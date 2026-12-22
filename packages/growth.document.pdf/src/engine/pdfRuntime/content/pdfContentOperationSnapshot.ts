@@ -1,24 +1,25 @@
-// @ts-nocheck
+import type { PdfContentAstNode, PdfPageOperationSnapshot } from '../pdfTypes.js';
+import type { PdfDictValue, PdfIndirectObject, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfBatesPropertyList } from '../document/pdfPaginationArtifact.js';
 import { serializePdfOperand } from './pdfOperatorHelpers.js';
 import { isPdfDict, isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
 import { resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { decodePdfTextString } from '@mokrew/document/pdf/syntax/pdfTextString';
 
-function markedProperties(property, resourceDictionary, objects) {
+function markedProperties(property: PdfValue | undefined, resourceDictionary: PdfDictValue, objects: Map<string, PdfIndirectObject>) {
     const named = isPdfName(property);
     const resources = named && resolvePdfValue(objects, resourceDictionary?.entries?.Properties);
     return named && isPdfDict(resources)
         ? resolvePdfValue(objects, resources.entries[property.value]) : property;
 }
 
-export function pdfMarkedContentLanguage(operands,resourceDictionary,objects) {
+export function pdfMarkedContentLanguage(operands: PdfValue[],resourceDictionary: PdfDictValue,objects: Map<string, PdfIndirectObject>) {
     const dictionary=markedProperties(operands[1],resourceDictionary,objects);
     const value=isPdfDict(dictionary) ? resolvePdfValue(objects,dictionary.entries.Lang) : undefined;
     return typeof value==='string' ? decodePdfTextString(value) : undefined;
 }
 
-function snapshotMarkedContent(operation, resourceDictionary, objects) {
+function snapshotMarkedContent(operation: PdfContentAstNode, resourceDictionary: any, objects: Map<string, PdfIndirectObject>) {
     if (operation.category !== 'marked-content' || !isPdfName(operation.operands[0])) return undefined;
     const [tag, property] = operation.operands;
     const named = isPdfName(property);
@@ -36,7 +37,7 @@ function snapshotMarkedContent(operation, resourceDictionary, objects) {
         } : {}),
     };
 }
-export function createPdfContentOperationSnapshot(operation, scope, resourceDictionary, objects) {
+export function createPdfContentOperationSnapshot(operation: PdfContentAstNode, scope: Record<string, any>, resourceDictionary: PdfDictValue, objects: Map<string, PdfIndirectObject>): PdfPageOperationSnapshot {
     const markedContent = snapshotMarkedContent(operation, resourceDictionary, objects);
     return {
         operator: operation.operator,

@@ -218,7 +218,7 @@ export function previewPresentationHandoff(
   for(const set of documentAst.source.relationshipSets) for(const rel of set.relationships){
     if(rel.targetMode!=='External')continue;
     let target:string;
-    try{target=decodeURIComponent(rel.target.split(/[?#]/u,1)[0])}catch{omitted.add(rel.target);continue}
+    try{target=decodeURIComponent(rel.target.split(/[?#]/u,1)[0]!)}catch{omitted.add(rel.target);continue}
     const parts=target.split('/');
     if(parts.some(p=>!p||p==='.'||p==='..'||/[:\\\x00-\x1f]/u.test(p))
       || !/\.(?:pptx|docx|xlsx|pdf|png|jpe?g|webp|gif|mp4|webm|mov|wav|mp3|m4a)$/iu.test(target)){

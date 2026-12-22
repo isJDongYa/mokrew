@@ -1,3 +1,4 @@
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import {createHash} from 'node:crypto';
 import {parsePdfDocumentAst} from '../document/pdfDocumentAst.js';
 import type {parsePdfDocumentModel} from '../document/pdfDocumentModel.js';
@@ -55,15 +56,15 @@ export function pdfReplacementImpact(model:ReturnType<typeof parsePdfDocumentMod
     const owners=new Set([pdfRefKey(old.pageRef),...remove.map(pdfRefKey)]);
     if (isPdfRef(old.dict.entries.Annots)) {
       const id=pdfRefKey(old.dict.entries.Annots);
-      if ((model.objectReferences.incoming.get(id)??[]).every((e:{fromKey:string})=>e.fromKey===pdfRefKey(old.pageRef)))owners.add(id);
+      if ((model.objectReferences.incoming.get(id)??[]).every((e)=>e.fromKey===pdfRefKey(old.pageRef)))owners.add(id);
     }
     for(const ref of remove) {
       const incoming=model.objectReferences.incoming.get(pdfRefKey(ref))??[];
-      if (incoming.some((e:{fromKey:string})=>!owners.has(e.fromKey)))throw new Error('其他对象仍引用旧批注，请保留批注或先解除引用。');
+      if (incoming.some((e)=>!owners.has(e.fromKey!)))throw new Error('其他对象仍引用旧批注，请保留批注或先解除引用。');
     }
   }
-  const fields=extractPdfAcroFormFields(model).filter((f:{widgets?:{pageNumber:number}[]})=>
-    f.widgets?.some(w=>w.pageNumber===number)).map((f:{name:string})=>f.name);
+  const fields=extractPdfAcroFormFields(model).filter((f)=>
+    f.widgets?.some(w=>w.pageNumber===number)).map((f)=>f.name);
   const retained=raw.filter(r=>!remove.includes(r));
   const blocked:string[]=[];
   if(old.dict.entries.StructParents!==undefined)blocked.push('旧页标签仍关联原始 MCID');
@@ -105,7 +106,7 @@ export function planPdfPageImport(model: ReturnType<typeof parsePdfDocumentModel
   }
   const needsForm=selected.some(page=>{
     const annots=source.resolve(page.dict.entries.Annots);
-    return Array.isArray(annots) && annots.some(r=>nameOf(source.resolve(r)?.entries?.Subtype)==='Widget');
+    return Array.isArray(annots) && annots.some(r=>nameOf((source.resolve(r) as { entries: Record<string, any> })?.entries?.Subtype)==='Widget');
   });
   const form = replacement === undefined && (needsForm || selected.length===sourcePages.length) ? prepareImportedAcroForm(model,source) : undefined;
 
@@ -169,7 +170,7 @@ export function planPdfPageImport(model: ReturnType<typeof parsePdfDocumentModel
   }
 
   for (const page of selected) {
-    const { Parent: _oldParent, ...sourceEntries } = materializePdfPageTreeLeafEntries(source,page,undefined);
+    const { Parent: _oldParent, ...sourceEntries } = materializePdfPageTreeLeafEntries(source,page as Parameters<typeof materializePdfPageTreeLeafEntries>[1],undefined);
     const cloned=copyEntries(pdfDict(sourceEntries),0);
     if (prior?.retained.length) {
       const annots=source.resolve(page.dict.entries.Annots)??[];
@@ -184,7 +185,7 @@ export function planPdfPageImport(model: ReturnType<typeof parsePdfDocumentModel
   if (replacement===undefined) kids.splice(position-1,0,...pages.values());
   for (const page of oldPages) {
     if (replacement!==undefined && oldPages[replacement-1]===page) continue;
-    records.push({ref:page.pageRef,value:pdfDict(materializePdfPageTreeLeafEntries(model,page,tree.rootRef))});
+    records.push({ref:page.pageRef,value:pdfDict(materializePdfPageTreeLeafEntries(model,page as Parameters<typeof materializePdfPageTreeLeafEntries>[1],tree.rootRef))});
   }
   for (const {ref,value} of tree.nodes.values()) {
     if (pdfRefKey(ref)===pdfRefKey(tree.rootRef)) continue;
@@ -201,7 +202,7 @@ export function planPdfPageImport(model: ReturnType<typeof parsePdfDocumentModel
     if (reachable.length){
       const current=model.resolve(catalog.Threads)??[];
       if (!Array.isArray(current))throw new Error('目标文件的文章阅读链结构无效。');
-      catalog.Threads=[...current,...reachable.map(v=>copy(v))];
+      catalog.Threads=[...current,...reachable.map(v=>copy(v))] as PdfValue[];
     }
   }
   if (form) {

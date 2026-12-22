@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PdfCanvasCommandEnvironment } from './canvasTypes.js';
+import type { PdfRenderOp } from './renderTypes.js';
 import { composePdfTransparencyGroupSurfaceWithAlpha, createPdfTransparencyGroupSurface, multiplyPdfCanvasMatrix, } from './pdfCanvasTransparencyGroups.js';
 import { clampPdfAlpha, pdfBlendModeToCanvasOperation, } from './canvasBasics.js';
 import { unsupportedRenderOpError } from './canvasGlyphs.js';
@@ -10,7 +11,7 @@ import { drawImageMaskData, drawPdfImageUnitSquare, drawRgbaImageData, } from '.
 const maskedPaintTypes = new Set([
     'fill','stroke','fillStroke','paintShading','showGlyphRun','drawImage','drawInlineImage','drawImageMask','endTransparencyGroup',
 ]);
-export async function paintPdfCanvasCommands(commands, environment) {
+export async function paintPdfCanvasCommands(commands: PdfRenderOp[], environment: PdfCanvasCommandEnvironment): Promise<void> {
     for (const command of commands) {
         if (environment.signal?.aborted)
             return;
@@ -39,7 +40,7 @@ export async function paintPdfCanvasCommands(commands, environment) {
                 else {
                     context.restore();
                 }
-                environment.restoreGraphicsSnapshot(state ?? environment.defaultGraphicsSnapshot());
+                environment.restoreGraphicsSnapshot((state ?? environment.defaultGraphicsSnapshot()));
                 await environment.setActiveSoftMask(restoredSoftMask, true);
                 break;
             }
@@ -90,14 +91,14 @@ export async function paintPdfCanvasCommands(commands, environment) {
                 }
                 break;
             case 'paintShading': {
-                const paint = () => paintPdfCanvasShading(context, command.shading, environment.browserRuntime);
-                environment.paintElement(environment.fillAlpha, paint);
+                const paint = () => paintPdfCanvasShading(context, command.shading, environment.browserRuntime!);
+                environment.paintElement!(environment.fillAlpha, paint);
                 break;
             }
             case 'setStrokeTilingPattern': {
                 environment.strokeMeshShading = null;
                 const pattern = await createPdfCanvasTilingPattern(context, command.pattern, environment.browserRuntime,
-                    environment.loadImageResource, environment.signal);
+                    environment.loadImageResource, environment.signal as Parameters<typeof createPdfCanvasTilingPattern>[4]);
                 if (pattern)
                     context.strokeStyle = pattern;
                 break;
@@ -105,7 +106,7 @@ export async function paintPdfCanvasCommands(commands, environment) {
             case 'setFillTilingPattern': {
                 environment.fillMeshShading = null;
                 const pattern = await createPdfCanvasTilingPattern(context, command.pattern, environment.browserRuntime,
-                    environment.loadImageResource, environment.signal);
+                    environment.loadImageResource, environment.signal as Parameters<typeof createPdfCanvasTilingPattern>[4]);
                 if (pattern)
                     context.fillStyle = pattern;
                 break;
@@ -119,7 +120,7 @@ export async function paintPdfCanvasCommands(commands, environment) {
                     pdfBlendModeToCanvasOperation(command.mode);
                 break;
             case 'setQuartzShadow':
-                setPdfCanvasQuartzShadow(context,command.shadow,environment.initialMatrix[0],environment.initialMatrix[3]);
+                setPdfCanvasQuartzShadow(context,command.shadow,environment.initialMatrix![0],environment.initialMatrix![3]);
                 break;
             case 'setRenderingIntent':
             case 'setSmoothnessTolerance':
@@ -142,13 +143,13 @@ export async function paintPdfCanvasCommands(commands, environment) {
                 await environment.setActiveSoftMask(command.softMask);
                 break;
             case 'beginTransparencyGroup': {
-                const surface = createPdfTransparencyGroupSurface(context, environment.page, environment.bitmapSize, environment.activeMatrix, command.group, environment.browserRuntime);
+                const surface = createPdfTransparencyGroupSurface(context, environment.page, environment.bitmapSize, environment.activeMatrix, command.group, environment.browserRuntime!);
                 surface.outerAlpha=environment.fillAlpha;
                 surface.outerStrokeAlpha=environment.strokeAlpha;
                 surface.outerAlphaIsShape=environment.alphaIsShape;
                 environment.fillAlpha=1;
                 environment.strokeAlpha=1;
-                surface.outerSoftMask=environment.suspendSoftMask();
+                surface.outerSoftMask=environment.suspendSoftMask!();
                 environment.transparencyGroups.push(surface);
                 environment.context = surface.context;
                 break;
@@ -158,11 +159,11 @@ export async function paintPdfCanvasCommands(commands, environment) {
                 if (surface) {
                     await environment.setActiveSoftMask(null);
                     environment.context = surface.parentContext;
-                    environment.resumeSoftMask(surface.outerSoftMask);
-                    environment.fillAlpha=surface.outerAlpha;
-                    environment.strokeAlpha=surface.outerStrokeAlpha;
+                    environment.resumeSoftMask!(surface.outerSoftMask);
+                    environment.fillAlpha=surface.outerAlpha!;
+                    environment.strokeAlpha=surface.outerStrokeAlpha!;
                     environment.alphaIsShape=surface.outerAlphaIsShape;
-                    composePdfTransparencyGroupSurfaceWithAlpha(surface, surface.outerAlpha);
+                    composePdfTransparencyGroupSurfaceWithAlpha(surface, surface.outerAlpha!);
                 }
                 break;
             }
@@ -170,10 +171,10 @@ export async function paintPdfCanvasCommands(commands, environment) {
                 environment.paintGlyphRun(command);
                 break;
             case 'beginText':
-                environment.beginText();
+                environment.beginText!();
                 break;
             case 'endText':
-                environment.endText();
+                environment.endText!();
                 break;
             case 'beginPath':
                 context.beginPath();
@@ -213,14 +214,14 @@ export async function paintPdfCanvasCommands(commands, environment) {
                 const image = await environment.loadImageResource(command.resourceId);
                 if (environment.signal?.aborted)
                     return;
-                environment.paintElement(environment.fillAlpha, () => drawPdfImageUnitSquare(context,image,command.interpolate));
+                environment.paintElement!(environment.fillAlpha, () => drawPdfImageUnitSquare(context,image,command.interpolate));
                 break;
             }
             case 'drawInlineImage':
-                environment.paintElement(environment.fillAlpha, () => drawRgbaImageData(context,command,undefined,environment.browserRuntime));
+                environment.paintElement!(environment.fillAlpha, () => drawRgbaImageData(context,command,undefined,environment.browserRuntime!));
                 break;
             case 'drawImageMask':
-                environment.paintElement(environment.fillAlpha, () => drawImageMaskData(context,command,undefined,environment.browserRuntime));
+                environment.paintElement!(environment.fillAlpha, () => drawImageMaskData(context,command,undefined,environment.browserRuntime!));
                 break;
             default:
                 throw unsupportedRenderOpError(command);
@@ -228,7 +229,7 @@ export async function paintPdfCanvasCommands(commands, environment) {
         if (environment.activeSoftMask && maskedPaintTypes.has(command.type)) {
             // An image's own soft mask replaces the graphics-state mask for this paint.
             const overridesSoftMask=command.type==='drawImageMask' && Boolean(command.softMask);
-            await environment.commitMaskedPaint(!overridesSoftMask);
+            await environment.commitMaskedPaint!(!overridesSoftMask);
         }
     }
     await environment.setActiveSoftMask(null);

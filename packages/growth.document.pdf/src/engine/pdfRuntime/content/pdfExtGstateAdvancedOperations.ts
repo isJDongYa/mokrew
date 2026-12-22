@@ -1,9 +1,10 @@
-// @ts-nocheck
+import type { PdfAdvancedExtGStateContext } from '../pdfTypes.js';
+import type { PdfDictValue, PdfIndirectObject } from '@mokrew/document/pdf/syntax/pdfValues';
 import { resolvePdfHalftone } from '../graphics/pdfHalftones.js';
 import { resolvePdfTransferFunction } from '../graphics/pdfTransferFunctions.js';
 import { pdfDictValue as dictValue, pdfNameValue as nameValue, resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfDict, isPdfName, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
-export function resolvePdfGraphicsStateFont(objects,extGState) {
+export function resolvePdfGraphicsStateFont(objects: Map<string, PdfIndirectObject>,extGState: PdfDictValue) {
     const font = dictValue(objects,extGState,'Font');
     if (!Array.isArray(font) || font.length < 2) {
         return;
@@ -14,10 +15,10 @@ export function resolvePdfGraphicsStateFont(objects,extGState) {
     const fontReference=isPdfRef(value) ? value : undefined;
     const dictionary=fontReference ? resolvePdfValue(objects,fontReference) : undefined;
     if (!isPdfDict(dictionary) && !isPdfName(value)) return;
-    const fontName=isPdfName(value) ? value.value : 'ExtGStateFont'+fontReference.objectNumber;
+    const fontName=isPdfName(value) ? value.value : 'ExtGStateFont'+fontReference!.objectNumber;
     return {fontReference,fontName,fontSize:size};
 }
-export function applyPdfAdvancedExtGStateParameters(context) {
+export function applyPdfAdvancedExtGStateParameters(context: PdfAdvancedExtGStateContext): void {
     const { renderOps, state, objects, extGState } = context;
     const font=resolvePdfGraphicsStateFont(objects,extGState);
     if (font) context.textOperationState.textState={...context.textOperationState.textState,...font};

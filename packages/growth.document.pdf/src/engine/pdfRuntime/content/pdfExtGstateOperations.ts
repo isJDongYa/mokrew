@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PdfExtGStateContext } from '../pdfTypes.js';
+import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfBlendModeFromValue, resolvePdfSoftMask, } from '../graphics/pdfTransparency.js';
 import { colorFromPdfPaintingSpace, resolvePdfImageColorSpace } from '../color/pdfColorspaces.js';
 import { pdfColorComponentCount } from '../color/pdfColorComponents.js';
@@ -7,10 +8,10 @@ import { applyPdfAdvancedExtGStateParameters } from './pdfExtGstateAdvancedOpera
 import { clampPdfUnitInterval } from './pdfOperatorHelpers.js';
 import { applyPdfDash, applyPdfLineCap, applyPdfLineJoin, applyPdfLineWidth, applyPdfMiterLimit, } from './pdfGraphicsStateOperations.js';
 import { createPdfColorContext } from './pdfStreamContexts.js';
-function booleanValue(value) {
+function booleanValue(value: PdfValue | undefined): boolean | undefined {
     return typeof value === 'boolean' ? value : undefined;
 }
-function appendQuartzShadow(context,graphics) {
+function appendQuartzShadow(context: PdfExtGStateContext,graphics: PdfDictValue) {
     const {objects,renderOps,state,environmentBonds}=context;
     const entry=dictValue(objects,graphics,'AAPL:ST');
     if (nameValue(entry)==='None') {
@@ -23,14 +24,14 @@ function appendQuartzShadow(context,graphics) {
     const radius=numericValue(dictValue(objects,style,'Radius'));
     const components=numberArray(dictValue(objects,style,'Color'));
     if (offset?.length!==2 || radius===null || radius<0 || !components) return;
-    const colorContext=createPdfColorContext(objects,environmentBonds,state.renderingIntent);
+    const colorContext=createPdfColorContext(objects,environmentBonds as Record<string, unknown>,state.renderingIntent);
     const space=resolvePdfImageColorSpace(colorContext,dictValue(objects,style,'ColorSpace'));
     if (!space || components.length!==pdfColorComponentCount(space)+1) return;
     const color=colorFromPdfPaintingSpace(colorContext,space,components.slice(0,-1));
     if (!color?.every(Number.isFinite)) return;
     renderOps.push({type:'setQuartzShadow',shadow:{offset,radius,color,alpha:clampPdfUnitInterval(components.at(-1))}});
 }
-export function applyPdfExtGState(context, name) {
+export function applyPdfExtGState(context: PdfExtGStateContext, name: string): void {
     const { renderOps, state, textOperationState, objects, resources, resolveSoftMaskGroupCommands, } = context;
     const extGStates = dictFromValue(dictValue(objects, resources, 'ExtGState'));
     const extGState = dictFromValue(extGStates ? dictValue(objects, extGStates, name) : undefined);

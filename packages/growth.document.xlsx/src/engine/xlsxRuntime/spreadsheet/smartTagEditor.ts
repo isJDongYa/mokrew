@@ -1,4 +1,9 @@
-// @ts-nocheck
+import type {
+  XlsxCellSmartTagEdit, XlsxCellSmartTagsEdit, XlsxSetSmartTagRegistryEdit,
+  XlsxSetWorksheetSmartTagsEdit, XlsxSmartTagRegistryEdit, XlsxSmartTagShow,
+} from './spreadsheetTypes.js';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+import type { parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { firstOoxmlElement, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellReference } from './cellReference.js';
@@ -6,17 +11,17 @@ import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
-export function applyXlsxSetSmartTagRegistryEdit(entries, edit) {
+export function applyXlsxSetSmartTagRegistryEdit(entries: Map<string, Uint8Array>, edit: XlsxSetSmartTagRegistryEdit): readonly string[] {
     const registry = normalizeRegistry(edit.registry);
     const inspection = inspectXlsxPackage(entries);
     const workbook = parseXlsxWorkbookModel(entries);
-    const usedTypeIndexes = workbook.sheets.flatMap((sheet) => sheet.kind === 'worksheet'
+    const usedTypeIndexes = workbook.sheets.flatMap((sheet: Record<string, any>) => sheet.kind === 'worksheet'
         ? parseXlsxWorksheetModel(entries, sheet.id).smartTags.flatMap(({ tags }) => tags.map(({ typeIndex }) => ({
             sheet: sheet.name,
             typeIndex,
         })))
         : []);
-    const dangling = usedTypeIndexes.find(({ typeIndex }) => typeIndex >= registry.types.length);
+    const dangling = usedTypeIndexes.find(({ typeIndex }: Record<string, any>) => typeIndex >= registry.types.length);
     if (dangling) {
         throw new Error(`XLSX smart tag type index ${dangling.typeIndex} is still referenced by worksheet ${dangling.sheet}`);
     }
@@ -52,10 +57,10 @@ export function applyXlsxSetSmartTagRegistryEdit(entries, edit) {
     parseXlsxWorkbookModel(entries);
     return Object.freeze([inspection.parts.workbook]);
 }
-export function applyXlsxSetWorksheetSmartTagsEdit(entries, edit) {
+export function applyXlsxSetWorksheetSmartTagsEdit(entries: Map<string, Uint8Array>, edit: XlsxSetWorksheetSmartTagsEdit): readonly string[] {
     const inspection = inspectXlsxPackage(entries);
     const workbook = parseXlsxWorkbookModel(entries);
-    const sheet = workbook.sheets.find(({ id }) => id === edit.sheetId);
+    const sheet = workbook.sheets.find(({ id }: { id: string }) => id === edit.sheetId);
     if (!sheet)
         throw new Error(`XLSX worksheet was not found: ${edit.sheetId}`);
     if (sheet.kind !== 'worksheet')
@@ -94,7 +99,7 @@ export function applyXlsxSetWorksheetSmartTagsEdit(entries, edit) {
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze([sheet.partPath]);
 }
-function normalizeRegistry(registry) {
+function normalizeRegistry(registry: XlsxSmartTagRegistryEdit | null): XlsxSmartTagRegistryEdit {
     if (registry === null)
         return Object.freeze({ types: Object.freeze([]) });
     if (!registry || typeof registry !== 'object' || !Array.isArray(registry.types)) {
@@ -123,13 +128,13 @@ function normalizeRegistry(registry) {
     });
     return Object.freeze({ ...(properties ? { properties } : {}), types: Object.freeze(types) });
 }
-function normalizeCellTags(cells, typeCount) {
+function normalizeCellTags(cells: readonly XlsxCellSmartTagsEdit[] | null, typeCount: number): readonly XlsxCellSmartTagsEdit[] {
     if (cells === null)
         return Object.freeze([]);
     if (!Array.isArray(cells) || cells.length === 0) {
         throw new TypeError('XLSX worksheet smart tags must be a non-empty array or null');
     }
-    const references = new Set();
+    const references = new Set<string>();
     return Object.freeze(cells.map((cell, cellIndex) => {
         if (!cell || typeof cell !== 'object')
             throw new TypeError(`XLSX cell smart tags ${cellIndex} must be an object`);
@@ -140,7 +145,7 @@ function normalizeCellTags(cells, typeCount) {
         if (!Array.isArray(cell.tags) || cell.tags.length === 0) {
             throw new TypeError(`XLSX cell smart tags ${reference} must contain a non-empty tags array`);
         }
-        const tags = cell.tags.map((tag, tagIndex) => {
+        const tags = cell.tags.map((tag: XlsxCellSmartTagEdit, tagIndex: number) => {
             if (!tag || typeof tag !== 'object')
                 throw new TypeError(`XLSX smart tag ${reference}:${tagIndex} must be an object`);
             if (!Number.isSafeInteger(tag.typeIndex) || tag.typeIndex < 0 || tag.typeIndex >= typeCount) {
@@ -153,7 +158,7 @@ function normalizeCellTags(cells, typeCount) {
                 throw new TypeError('XLSX smart tag xmlBased must be a boolean');
             }
             const keys = new Set();
-            const properties = (tag.properties ?? []).map((property, propertyIndex) => {
+            const properties = (tag.properties ?? []).map((property, propertyIndex: number) => {
                 if (!property || typeof property !== 'object') {
                     throw new TypeError(`XLSX smart tag property ${propertyIndex} must be an object`);
                 }
@@ -174,30 +179,30 @@ function normalizeCellTags(cells, typeCount) {
         return Object.freeze({ reference, tags: Object.freeze(tags) });
     }));
 }
-function validateShow(show) {
+function validateShow(show: string): asserts show is XlsxSmartTagShow {
     if (show !== 'all' && show !== 'none' && show !== 'noIndicator') {
         throw new TypeError(`XLSX smart tag show is invalid: ${show}`);
     }
 }
-function optionalText(value, label, field = 'namespaceUri') {
+function optionalText(value: string | undefined, label: string, field = 'namespaceUri'): Record<string, string> {
     if (value === undefined)
         return {};
     validateText(value, label);
     return { [field]: value };
 }
-function validateText(value, label) {
+function validateText(value: string, label: string): void {
     if (typeof value !== 'string' || /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(value)) {
         throw new TypeError(`XLSX smart tag ${label} is invalid`);
     }
 }
-function requiredRoot(document, namespaceUri, localName, partPath) {
+function requiredRoot(document: ReturnType<typeof parseOoxmlXml>, namespaceUri: string, localName: 'workbook' | 'worksheet', partPath: string): OoxmlXmlElement {
     const roots = document.children.filter((node) => node.kind === 'element');
-    if (roots.length !== 1 || roots[0].name.namespaceUri !== namespaceUri || roots[0].name.localName !== localName) {
+    if (roots.length !== 1 || roots[0]!.name.namespaceUri !== namespaceUri || roots[0]!.name.localName !== localName) {
         throw new Error(`XLSX ${localName} root is invalid: ${partPath}`);
     }
-    return roots[0];
+    return roots[0]!;
 }
-function insertWorkbookChild(root, element, desired) {
+function insertWorkbookChild(root: OoxmlXmlElement, element: OoxmlXmlElement, desired: number): void {
     const order = new Map([
         ['fileVersion', 0], ['fileSharing', 1], ['workbookPr', 2], ['workbookProtection', 3],
         ['bookViews', 4], ['sheets', 5], ['functionGroups', 6], ['externalReferences', 7],
@@ -210,10 +215,10 @@ function insertWorkbookChild(root, element, desired) {
         && (order.get(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > desired);
     root.children.splice(index < 0 ? root.children.length : index, 0, element);
 }
-function insertWorksheetChild(root, element) {
+function insertWorksheetChild(root: OoxmlXmlElement, element: OoxmlXmlElement): void {
     const desired = xlsxWorksheetChildOrder('smartTags');
     const index = root.children.findIndex((node) => node.kind === 'element'
         && node.name.namespaceUri === root.name.namespaceUri
-        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > desired);
+        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > desired!);
     root.children.splice(index < 0 ? root.children.length : index, 0, element);
 }

@@ -11,6 +11,7 @@ import { insertWordPropertyChild } from './wordDocumentEditor.part06.js';
 import { directWordChild, ensureWordChild, removeNode, wordElement, wordName } from './wordDocumentEditor.part09.js';
 
 type Context = {
+    wordPrefix: string;
     wordNamespace: string;
     partChanges: { tableSettings?: {
         officeSettings?: { differentiateMultirowTableHeaders?: boolean };
@@ -22,7 +23,7 @@ const gridEdits = new Set(['word.insertTableRow', 'word.deleteTableRow', 'word.i
     'word.mergeTableCells', 'word.splitTableCell', 'word.splitTable', 'word.reorderTableBand', 'word.reshapeTable', 'word.sortTableRows']);
 const keys = tableSelectors.map(([, key]) => key);
 const regionFlags: readonly string[] = tableSelectors.map(([flag]) => flag);
-const child = (node: Element | undefined, name: string): Element | undefined => node && directWordChild(node, name);
+const child = (node: Element | undefined, name: string): Element | undefined => (node && directWordChild(node, name)) as Element;
 const value = (node: Element | undefined, name: string) => node && getOoxmlAttribute(node,node.name.namespaceUri,name);
 const pending = (props: Element | undefined) => props && (child(props,props.name.localName+'Change')
     || child(props,'ins') || child(props,'del') || child(props,'cellIns') || child(props,'cellDel') || child(props,'cellMerge'));
@@ -48,10 +49,10 @@ function selections(context: Context, table: Element) {
     const result = new Map<Element,Selection>();
     if (!parents.length) return result;
     const style = parents.reduceRight<ReturnType<typeof mergeTableStyle> | undefined>(
-        (base,node) => mergeTableStyle(base,parseTableStyle(node)),undefined);
-    const resolved = mergeTableStyle(style,style?.conditions.get('wholeTable'));
+        (base,node) => mergeTableStyle(base!,parseTableStyle(node)),undefined);
+    const resolved = mergeTableStyle(style!,style?.conditions.get('wholeTable') as Record<string, unknown>);
     const props = child(table,'tblPr');
-    const surface = mergeTableSurface(resolved.table,parseTableSurface(props));
+    const surface = mergeTableSurface(resolved.table,parseTableSurface(props!));
     const multi = context.partChanges.tableSettings?.officeSettings?.differentiateMultirowTableHeaders;
     const controls = new Map();
     const {rows,rowGrids,columnCount,styledHeaders,look} = tableRegionGrid(table,child(table,'tblGrid'),resolved,surface,multi,controls);
@@ -102,17 +103,17 @@ function sync(context: Context, before: Map<Element,Selection>, table: Element, 
             if (!old) continue;
             if (!old.children.length && old.attributes.every(a=>a.name.namespaceUri===context.wordNamespace &&
                 (a.name.localName==='val' || regionFlags.includes(a.name.localName)))) {
-                removeNode(props,old);
+                removeNode(props!,old);
                 continue;
             }
         }
-        const node = old ?? wordElement(context,'cnfStyle');
-        if (!old) insertWordPropertyChild(context,props ?? ensureWordChild(context,member,properties,0),node);
+        const node = old ?? wordElement(context as Parameters<typeof wordElement>[0],'cnfStyle');
+        if (!old) insertWordPropertyChild(context as Parameters<typeof insertWordPropertyChild>[0],props ?? ensureWordChild(context as Parameters<typeof ensureWordChild>[0],member,properties,0),node);
         if (context.wordNamespace === OOXML_NAMESPACE.wordprocessingml && (!old || value(old,'val') !== undefined))
-            setOoxmlAttribute(node,wordName(context,'val'),mask);
+            setOoxmlAttribute(node,wordName(context as Parameters<typeof wordName>[0],'val'),mask);
         if (!old || value(old,'firstRow') !== undefined) {
             regionFlags.forEach((key,index) => {
-                if (prior?.[index] !== mask[index] || !old) setOoxmlAttribute(node,wordName(context,key),mask[index]!);
+                if (prior?.[index] !== mask[index] || !old) setOoxmlAttribute(node,wordName(context as Parameters<typeof wordName>[0],key),mask[index]!);
             });
         }
     }
@@ -127,7 +128,7 @@ export function editTableSelectors(context: Context, command: Edit) {
     if (!apply && !gridEdits.has(command.kind)
         && !(command.kind==='word.setTableRowProperties' && command.properties?.repeatHeader!==undefined)
         && !(command.kind==='word.pasteTable' && command.startCellId)) return;
-    const table = requireTable(context,command.tableId);
+    const table = requireTable(context as Parameters<typeof requireTable>[0],command.tableId);
     const before = selections(context,table);
     if (!before) return;
     return (split?: Element) => {

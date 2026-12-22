@@ -1,4 +1,8 @@
-// @ts-nocheck
+import type {
+  ParsedXlsxCellContent, XlsxCellContentModel, XlsxCellErrorCode, XlsxCellStorageType, XlsxDateSystem,
+  XlsxDynamicArrayMetadataModel, XlsxFormulaEdit, XlsxTypedCellContentEdit,
+} from './spreadsheetTypes.js';
+import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { hasOpaqueValue, refuseOpaqueValue } from './opaqueCell.js';
 import { parseXlsxNumberLiteral, serializeXlsxNumberLiteral } from '@mokrew/document/xlsx/formula-language';
 import { encodeSpreadsheetText, decodeSpreadsheetText, validateSpreadsheetText } from './spreadsheetText.js';
@@ -12,13 +16,13 @@ export const XLSX_CELL_ERROR_CODES = Object.freeze([
     '#SPILL!', '#CALC!', '#CONNECT!', '#BLOCKED!', '#UNKNOWN!', '#FIELD!', '#PYTHON!', '#BUSY!', '#TIMEOUT!',
 ]);
 const CELL_CHILD_ORDER = new Map([['f', 0], ['v', 1], ['is', 2], ['extLst', 3]]);
-export function parseXlsxCellContent(cell, namespaceUri, sharedStringCount, stableInlineStringId, cellReference, dynamicMetadata, dateSystem) {
+export function parseXlsxCellContent(cell: OoxmlXmlElement, namespaceUri: string, sharedStringCount: number, stableInlineStringId: string, cellReference: string, dynamicMetadata: XlsxDynamicArrayMetadataModel | undefined, dateSystem: string): ParsedXlsxCellContent {
     const rawType = getOoxmlAttribute(cell, undefined, 't') ?? 'n';
     if (!isStorageType(rawType))
         throw new Error(`XLSX cell type is invalid: ${rawType}`);
     const children = childOoxmlElements(cell);
     let previousOrder = -1;
-    const occurrences = new Map();
+    const occurrences = new Map<string, number>();
     for (const child of children) {
         if (child.name.namespaceUri !== namespaceUri)
             continue;
@@ -56,7 +60,7 @@ export function parseXlsxCellContent(cell, namespaceUri, sharedStringCount, stab
         return Object.freeze({
             storageType: rawType,
             content: Object.freeze({ kind: 'inlineString', value: Object.freeze({ kind: 'plain', text: decodeSpreadsheetText(lexical) }) }),
-        });
+        }) as ParsedXlsxCellContent;
     }
     if (rawType === 's' && formula)
         throw new Error('XLSX shared string cell must not contain a formula');
@@ -74,7 +78,7 @@ export function parseXlsxCellContent(cell, namespaceUri, sharedStringCount, stab
         ...(formulaModel ? { formula: formulaModel } : {}),
     });
 }
-export function validateXlsxTypedCellContent(content, formula, sharedStringCount, dateSystem, cellReference) {
+export function validateXlsxTypedCellContent(content: XlsxTypedCellContentEdit, formula: XlsxFormulaEdit | undefined, sharedStringCount: number, dateSystem: XlsxDateSystem, cellReference: string): void {
     if (!content || typeof content !== 'object')
         throw new TypeError('XLSX typed cell content must be an object');
     if (formula !== undefined)
@@ -135,11 +139,11 @@ export function validateXlsxTypedCellContent(content, formula, sharedStringCount
         xlsxDurationToSerial(content.value);
         return;
     }
-    throw new TypeError(`XLSX typed cell kind is invalid: ${content.kind}`);
+    throw new TypeError(`XLSX typed cell kind is invalid: ${(content as {kind: string}).kind}`);
 }
 // Date/time components and formatted runs are input forms. Calculators,
 // agent reads and preview must observe the scalar that reopening would read.
-export function canonicalXlsxCellContent(content, dateSystem) {
+export function canonicalXlsxCellContent(content: Record<string, any>, dateSystem: XlsxDateSystem) {
     let value;
     switch (content.kind) {
         case 'serialDateTime': value = xlsxDateTimeToSerial(content.value, dateSystem); break;
@@ -147,7 +151,7 @@ export function canonicalXlsxCellContent(content, dateSystem) {
         case 'duration': value = xlsxDurationToSerial(content.value); break;
         case 'inlineString': {
             if (content.value.kind !== 'rich') return content;
-            const text = content.value.runs.map(run => run.text).join('');
+            const text = content.value.runs.map((run: Record<string, any>) => run.text).join('');
             return Object.freeze({kind:'inlineString', value:Object.freeze({...content.value, text})});
         }
         default: return content;
@@ -158,19 +162,19 @@ export function canonicalXlsxCellContent(content, dateSystem) {
 // and number format. Keep the precise input (including offset) in a cell
 // extension only while the authoritative serial still matches.
 const DATE_NS = 'urn:mokrew:xlsx:iso-date:1';
-function dateExtension(list, ns) {
+function dateExtension(list: OoxmlXmlElement, ns: string) {
     return childOoxmlElements(list, ns, 'ext').find(ext => getOoxmlAttribute(ext, undefined, 'uri') === DATE_NS);
 }
-function originalIsoDate(cell, ns, serial, dateSystem) {
+function originalIsoDate(cell: OoxmlXmlElement, ns: string, serial: number, dateSystem: string) {
     const list = childOoxmlElements(cell, ns, 'extLst')[0];
     const ext = list && dateExtension(list, ns);
     const node = ext && childOoxmlElements(ext, DATE_NS, 'date')[0];
     const iso = node && getOoxmlAttribute(node, undefined, 'iso');
     if (!isIso8601Date(iso)) return;
-    try { if (xlsxIsoDateSerial(iso, dateSystem) === serial) return iso; }
+    try { if (xlsxIsoDateSerial(iso!, dateSystem) === serial) return iso; }
     catch { /* Stale extension from a different date system. */ }
 }
-function writeDateExtension(cell, ns, iso) {
+function writeDateExtension(cell: OoxmlXmlElement, ns: string, iso: string | undefined) {
     let list = childOoxmlElements(cell, ns, 'extLst')[0];
     if (!list && !iso) return;
     if (!list) {
@@ -186,11 +190,11 @@ function writeDateExtension(cell, ns, iso) {
         const ext = ooxmlElement(ooxmlName(cell.name.prefix,'ext',ns), [], [node]);
         setOoxmlAttribute(ext, ooxmlName('','uri',''), DATE_NS);
         list.children.push(ext);
-    } else if (previous && !list.children.length) cell.children = cell.children.filter(node => node !== list);
+    } else if (previous && !list.children.length) cell.children = (cell.children as OoxmlXmlElement[]).filter((node: OoxmlXmlElement) => node !== list);
 }
 // During a namespace conversion leave formula attributes, cache ownership,
 // unrelated extensions and the cell style intact.
-export function convertXlsxIsoCell(cell, dateSystem) {
+export function convertXlsxIsoCell(cell: OoxmlXmlElement, dateSystem: string) {
     const ns = cell.name.namespaceUri;
     if (!['c','oc','nc'].includes(cell.name.localName)) return;
     const type = getOoxmlAttribute(cell, '', 't');
@@ -219,8 +223,8 @@ export function convertXlsxIsoCell(cell, dateSystem) {
     setOoxmlAttribute(cell, ooxmlName('', 't', ''), undefined);
 }
 
-export function writeXlsxTypedCellContent(cell, namespaceUri, content, formula, dateSystem, cellReference) {
-    if (hasOpaqueValue(cell)) refuseOpaqueValue(cellReference);
+export function writeXlsxTypedCellContent(cell: OoxmlXmlElement, namespaceUri: string, content: XlsxTypedCellContentEdit, formula: XlsxFormulaEdit | undefined, dateSystem: XlsxDateSystem, cellReference: string): void {
+    if (hasOpaqueValue(cell as Parameters<typeof hasOpaqueValue>[0])) refuseOpaqueValue(cellReference);
     const serialDate = content.kind === 'date' && namespaceUri === OOXML_NAMESPACE.spreadsheetml;
     if (serialDate || cell.children.some(node => node.kind === 'element' && node.name.localName === 'extLst'))
         writeDateExtension(cell, namespaceUri, serialDate ? content.iso : undefined);
@@ -234,11 +238,11 @@ export function writeXlsxTypedCellContent(cell, namespaceUri, content, formula, 
         insertion = cell.children.length;
     cell.children = cell.children.filter((node) => !(node.kind === 'element'
         && node.name.namespaceUri === namespaceUri && removable.has(node.name.localName)));
-    const nodes = [];
+    const nodes: OoxmlXmlNode[] = [];
     if (formula !== undefined) {
         nodes.push(createXlsxCellFormulaElement(cell.name.prefix, namespaceUri, cellReference, formula));
     }
-    let storageType;
+    let storageType: XlsxCellStorageType | undefined;
     if (content.kind === 'number')
         nodes.push(textElement(cell.name.prefix, namespaceUri, 'v', serializeXlsxNumberLiteral(content.value)));
     else if (content.kind === 'sharedString') {
@@ -278,7 +282,7 @@ export function writeXlsxTypedCellContent(cell, namespaceUri, content, formula, 
     setOoxmlAttribute(cell, ooxmlName('', 't', ''), storageType);
     cell.children.splice(Math.min(insertion, cell.children.length), 0, ...nodes);
 }
-function parseLexicalContent(storageType, lexical, sharedStringCount) {
+function parseLexicalContent(storageType: XlsxCellStorageType, lexical: string, sharedStringCount: number): XlsxCellContentModel {
     if (storageType === 'n') {
         const value = parseXlsxNumberLiteral(lexical);
         if (Number.isNaN(value))
@@ -315,22 +319,22 @@ function parseLexicalContent(storageType, lexical, sharedStringCount) {
     }
     throw new Error(`XLSX inline string content must use an is element`);
 }
-function elementText(element) {
+function elementText(element: OoxmlXmlElement): string {
     if (childOoxmlElements(element).length > 0)
         throw new Error(`XLSX ${element.name.localName} must contain text only`);
     return element.children.map((node) => node.kind === 'text' || node.kind === 'cdata' ? node.value : '').join('');
 }
-function textElement(prefix, namespaceUri, localName, value) {
+function textElement(prefix: string, namespaceUri: string, localName: string, value: string): OoxmlXmlElement {
     return ooxmlElement(ooxmlName(prefix, localName, namespaceUri), [], [{ kind: 'text', value }]);
 }
-function isStorageType(value) {
+function isStorageType(value: string): value is XlsxCellStorageType {
     return value === 'n' || value === 's' || value === 'inlineStr' || value === 'b'
         || value === 'e' || value === 'str' || value === 'd';
 }
-function isErrorCode(value) {
+function isErrorCode(value: string): value is XlsxCellErrorCode {
     return XLSX_CELL_ERROR_CODES.includes(value);
 }
-function isIso8601Date(value) {
+function isIso8601Date(value: string | undefined): boolean {
     if (typeof value !== 'string') return false;
     const match = /^(\d{4,})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:Z|([+-])(\d{2}):(\d{2}))?)?$/u.exec(value);
     if (!match)
@@ -351,7 +355,7 @@ function isIso8601Date(value) {
     }
     return true;
 }
-function daysInMonth(year, month) {
+function daysInMonth(year: number, month: number): number {
     if (month === 2)
         return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28;
     return [4, 6, 9, 11].includes(month) ? 30 : 31;

@@ -1,7 +1,8 @@
-// @ts-nocheck
+import type { XlsxWorksheetCellPropertiesEdit, XlsxWorksheetTypedCellEdit } from './spreadsheetTypes.js';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { xlsxCalendarSystem } from './dateSerial.js';
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
-import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellReference, } from './cellReference.js';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
@@ -13,7 +14,7 @@ import { cleanupUnusedXlsxDynamicArrayMetadata, ensureXlsxDynamicArrayMetadata, 
 import { applyXlsxFormulaMetadataAssignment, applyXlsxMetadataCellOperation, writeXlsxPlannedMetadata, } from './metadataEditor.js';
 import { parseXlsxMetadataModel } from './metadata.js';
 import { expandXlsxSharedFollowers, addXlsxSharedFollowers } from './formulaGroupEditor.js';
-export function applyXlsxWorksheetCellPropertiesEdit(entries, edit) {
+export function applyXlsxWorksheetCellPropertiesEdit(entries: Map<string, Uint8Array>, edit: XlsxWorksheetCellPropertiesEdit): readonly string[] {
     validateCellPropertiesEdit(edit);
     if (edit.styleIndex === undefined
         && edit.cellMetadataIndex === undefined
@@ -21,7 +22,7 @@ export function applyXlsxWorksheetCellPropertiesEdit(entries, edit) {
         && edit.phonetic === undefined)
         return Object.freeze([]);
     const inspection = inspectXlsxPackage(entries);
-    const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }) => id === edit.sheetId);
+    const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }: { id: string }) => id === edit.sheetId);
     if (!sheet)
         throw new Error(`XLSX worksheet was not found: ${edit.sheetId}`);
     if (sheet.kind !== 'worksheet')
@@ -49,7 +50,7 @@ export function applyXlsxWorksheetCellPropertiesEdit(entries, edit) {
         return Object.freeze([]);
     return Object.freeze([sheet.partPath]);
 }
-export function applyXlsxWorksheetTypedCellEdit(entries, edit, nativeMetadata) {
+export function applyXlsxWorksheetTypedCellEdit(entries: Map<string, Uint8Array>, edit: XlsxWorksheetTypedCellEdit, nativeMetadata?: any): readonly string[] {
     const before = snapshotXlsxPartState(entries);
     if (!edit.sheetId)
         throw new TypeError('XLSX worksheet sheetId must not be empty');
@@ -59,7 +60,7 @@ export function applyXlsxWorksheetTypedCellEdit(entries, edit, nativeMetadata) {
     const sharedStringCount = countXlsxSharedStrings(entries, inspection.parts.sharedStrings, inspection.profile.spreadsheetml);
     const workbook = parseXlsxWorkbookModel(entries);
     validateXlsxTypedCellContent(edit.content, edit.formula, sharedStringCount, xlsxCalendarSystem(workbook), edit.cell);
-    const sheet = workbook.sheets.find(({ id }) => id === edit.sheetId);
+    const sheet = workbook.sheets.find(({ id }: { id: string }) => id === edit.sheetId);
     if (!sheet)
         throw new Error(`XLSX worksheet was not found: ${edit.sheetId}`);
     if (sheet.kind !== 'worksheet')
@@ -75,7 +76,7 @@ export function applyXlsxWorksheetTypedCellEdit(entries, edit, nativeMetadata) {
     const cell = ensureXlsxCell(row, inspection.profile.spreadsheetml, reference);
     const existingCell = existingModel.cells.find(({ reference: candidate }) => candidate === edit.cell);
     if (existingCell?.formula?.kind === 'shared') {
-        expandXlsxSharedFollowers(sheetData,inspection.profile.spreadsheetml,existingModel,new Set([edit.cell]),undefined,edit.formula?.sharedIndex);
+        expandXlsxSharedFollowers(sheetData,inspection.profile.spreadsheetml,existingModel,new Set([edit.cell]),undefined,(edit.formula as { sharedIndex: number })?.sharedIndex);
     }
     if (edit.formula?.kind === 'dynamicArray') {
         const metadata = ensureXlsxDynamicArrayMetadata(entries, inspection);
@@ -94,7 +95,7 @@ export function applyXlsxWorksheetTypedCellEdit(entries, edit, nativeMetadata) {
             && item.formulaMembership.masterCell === edit.cell).map(item => item.reference));
         for (const spillRow of childOoxmlElements(sheetData, namespace, 'row')) {
             for (const follower of childOoxmlElements(spillRow, namespace, 'c')) {
-                const reference = getOoxmlAttribute(follower, undefined, 'r');
+                const reference = getOoxmlAttribute(follower, undefined, 'r')!;
                 if (!released.has(reference)) continue;
                 writeXlsxTypedCellContent(follower, namespace, { kind:'blank' }, undefined, xlsxCalendarSystem(workbook), reference);
                 if (xlsxCellHasNoSemanticContent(follower)) spillRow.children.splice(spillRow.children.indexOf(follower),1);
@@ -127,7 +128,7 @@ export function applyXlsxWorksheetTypedCellEdit(entries, edit, nativeMetadata) {
     parseXlsxWorksheetModel(entries, edit.sheetId, undefined, {workbook});
     return Object.freeze(diffXlsxPartState(before, entries));
 }
-function validateCellPropertiesEdit(edit) {
+function validateCellPropertiesEdit(edit: XlsxWorksheetCellPropertiesEdit): void {
     if (!edit.sheetId)
         throw new TypeError('XLSX worksheet sheetId must not be empty');
     parseXlsxCellReference(edit.cell);
@@ -145,19 +146,19 @@ function validateCellPropertiesEdit(edit) {
         throw new TypeError('XLSX cell phonetic must be a boolean or null');
     }
 }
-function validateMetadataReference(value, available, name) {
+function validateMetadataReference(value: number | null | undefined, available: number, name: 'cellMetadataIndex' | 'valueMetadataIndex'): void {
     if (value === undefined || value === null)
         return;
     if (value < 1 || value > available) {
         throw new RangeError(`XLSX cell ${name} is outside the metadata table: ${value}`);
     }
 }
-function setNullableAttribute(element, name, value) {
+function setNullableAttribute(element: OoxmlXmlElement, name: string, value: number | null | undefined): void {
     if (value === undefined)
         return;
     setOoxmlAttribute(element, ooxmlName('', name, ''), value === null ? undefined : String(value));
 }
-function setNullableBoolean(element, name, value) {
+function setNullableBoolean(element: OoxmlXmlElement, name: string, value: boolean | null | undefined): void {
     if (value === undefined)
         return;
     setOoxmlAttribute(element, ooxmlName('', name, ''), value === null ? undefined : value ? '1' : '0');

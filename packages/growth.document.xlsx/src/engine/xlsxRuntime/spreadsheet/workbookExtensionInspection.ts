@@ -50,7 +50,7 @@ function capability(token:string) {
 }
 function authoredFunctions(formula: string,issue?:{name:string;dependency?:string}): string[] {
   try {
-    const tokens: readonly { type: string; value: string }[] = tokenizeXlsxFormula(formula);
+    const tokens = tokenizeXlsxFormula(formula) as readonly { type: string; value: string }[];
     const calls=tokens.filter((token,index)=>token.type==='identifier' && tokens[index+1]?.value==='(');
     const titles=calls.map(token=>token.value).filter(name=>prefixedFunction.test(name) || capability(name)
       || !issue?.dependency && name.toUpperCase()===issue?.name.toUpperCase());
@@ -85,7 +85,7 @@ export function inspectWorkbookAuthoredExtensions(entries: Entries, relationship
     if (!roots.has(part)) {
       signal?.throwIfAborted();
       const bytes = entries.get(part);
-      roots.set(part,bytes ? parseOoxmlXml(decodeOoxmlXmlSource(bytes),part).children.find(isElement) : undefined);
+      roots.set(part,(bytes ? parseOoxmlXml(decodeOoxmlXmlSource(bytes),part).children.find(isElement) : undefined) as XmlElement);
     }
     return roots.get(part);
   };

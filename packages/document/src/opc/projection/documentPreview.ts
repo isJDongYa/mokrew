@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { basename } from 'node:path';
 import { officePackageFromArchive } from '../opc/package.js';
 import { getMimeTypeByPartPath, normalizePartPath } from './pathUtils.js';
@@ -10,9 +9,9 @@ export function createOpcDocumentPreview({
   officeKind,
   parseContent,
   resourceUrlBuilder = defaultResourceUrl,
-}) {
-  const resources = {};
-  const addResource = (partPath) => {
+}: Record<string, any>) {
+  const resources: Record<string, any> = {};
+  const addResource = (partPath: string) => {
     const normalizedPartPath = normalizePartPath(partPath);
     if (!normalizedPartPath) return '';
     resources[normalizedPartPath] ??= {
@@ -39,6 +38,6 @@ export function createOpcDocumentPreview({
   };
 }
 
-function defaultResourceUrl(sourceFilePath, partPath) {
+function defaultResourceUrl(sourceFilePath: string, partPath: string): string {
   return `/api/workbench/office/resource?path=${encodeURIComponent(sourceFilePath)}&part=${encodeURIComponent(partPath)}`;
 }

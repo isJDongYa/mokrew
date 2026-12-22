@@ -193,7 +193,7 @@ export function editDocxParts(
   const entries = {
     get size() { return new Set([...resources.keys(), ...parts.keys(), ...embedded.keys()]).size; },
     has: (path: string) => parts.has(path) || resources.has(path) || embedded.has(path),
-    peekXmlTree: (path: string) => parts.get(path)?.tree,
+    peekXmlTree: (path: string | undefined) => parts.get(path!)?.tree,
     keys: () => new Set([...resources.keys(), ...parts.keys(), ...embedded.keys()]).keys(),
     get(path: string) {
       // Byte access is only for resources and retained input. Never compile
@@ -227,7 +227,7 @@ export function editDocxParts(
       return part || resource || child;
     },
     *[Symbol.iterator]() {
-      for (const path of this.keys()) yield [path, this.get(path)] as const;
+      for (const path of this.keys()) yield [path, this.get(path)!] as const;
     },
   };
   const existingPart = (path: string) => {
@@ -302,7 +302,7 @@ export function editDocxParts(
               'word.removeContentControl','word.insertRepeatingSectionItem','word.deleteRepeatingSectionItem'].includes(command.kind)
             && ast.word?.contentControls?.some(item=>item.sourcePartPath===path &&
               (item.type==='group'||item.lock==='content'||item.lock==='both'))) {
-          assertProtectedControls(source,tree);
+          assertProtectedControls(source as Parameters<typeof assertProtectedControls>[0],tree as Parameters<typeof assertProtectedControls>[1]);
         }
         reconcileWordNativeVersions(source,tree);
       }
@@ -334,7 +334,7 @@ export function editDocxParts(
   } else {
     const main = ast.mainPart;
     const draft = createDocxXmlPartDraft(main);
-    applyWordDocumentCommand(entries, command, clock, draft.tree, partChanges);
+    applyWordDocumentCommand(entries, command as Parameters<typeof applyWordDocumentCommand>[1], clock, draft.tree, partChanges as Parameters<typeof applyWordDocumentCommand>[4]);
     partChanges.write(main.path, draft.tree);
   }
   return { ...(diagnostics.length ? {diagnostics:Object.freeze(diagnostics)} : {}),

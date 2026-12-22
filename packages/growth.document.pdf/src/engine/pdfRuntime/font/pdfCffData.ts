@@ -1,5 +1,5 @@
-// @ts-nocheck
-const PDF_CFF_STANDARD_STRINGS = {
+import type { PdfCffDictEntry, PdfCffIndex } from '../pdfTypes.js';
+const PDF_CFF_STANDARD_STRINGS: Record<number, string> = {
     0: '.notdef',
     1: 'space',
     2: 'exclam',
@@ -151,14 +151,14 @@ const PDF_CFF_STANDARD_STRINGS = {
     148: 'oe',
     149: 'germandbls',
 };
-export function readPdfCffOffset(data, offset, size) {
+export function readPdfCffOffset(data: Buffer, offset: number, size: number): number {
     let value = 0;
     for (let index = 0; index < size; index += 1) {
         value = (value << 8) | (data[offset + index] ?? 0);
     }
     return value;
 }
-export function readPdfCffIndex(data, offset) {
+export function readPdfCffIndex(data: Buffer, offset: number): PdfCffIndex | null {
     if (offset + 2 > data.length) {
         return null;
     }
@@ -172,13 +172,13 @@ export function readPdfCffIndex(data, offset) {
     if (offSize < 1 || offSize > 4 || offset + ((count + 1) * offSize) > data.length) {
         return null;
     }
-    const offsets = [];
+    const offsets: number[] = [];
     for (let index = 0; index <= count; index += 1) {
         offsets.push(readPdfCffOffset(data, offset, offSize));
         offset += offSize;
     }
     const dataStart = offset;
-    const objects = [];
+    const objects: Buffer[] = [];
     for (let index = 0; index < count; index += 1) {
         const start = dataStart + (offsets[index] ?? 1) - 1;
         const end = dataStart + (offsets[index + 1] ?? 1) - 1;
@@ -189,9 +189,9 @@ export function readPdfCffIndex(data, offset) {
     }
     return { objects, endOffset: dataStart + (offsets[count] ?? 1) - 1 };
 }
-export function parsePdfCffDictNumbers(data) {
-    const entries = [];
-    const operands = [];
+export function parsePdfCffDictNumbers(data: Buffer): PdfCffDictEntry[] {
+    const entries: PdfCffDictEntry[] = [];
+    const operands: number[] = [];
     for (let offset = 0; offset < data.length;) {
         const byte = data[offset] ?? 0;
         offset += 1;
@@ -248,18 +248,18 @@ export function parsePdfCffDictNumbers(data) {
     }
     return entries;
 }
-export function pdfCffDictEntry(entries, operator) {
+export function pdfCffDictEntry(entries: PdfCffDictEntry[], operator: string): PdfCffDictEntry | null {
     return entries.find((entry) => entry.operator === operator) ?? null;
 }
-export function pdfCffDictOperand(entries, operator, fallback) {
+export function pdfCffDictOperand(entries: PdfCffDictEntry[], operator: string, fallback: number): number {
     const entry = pdfCffDictEntry(entries, operator);
     const value = entry?.operands[entry.operands.length - 1];
     return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
-export function pdfCffSidName(sid, strings) {
+export function pdfCffSidName(sid: number, strings: string[]): string {
     return PDF_CFF_STANDARD_STRINGS[sid] ?? strings[sid - 391] ?? `sid${sid}`;
 }
-export function pdfCffGlyphNameAliases(name) {
+export function pdfCffGlyphNameAliases(name: string): string[] {
     const aliases = [name];
     if (name.includes('.')) {
         aliases.push(name.split('.')[0] ?? name);

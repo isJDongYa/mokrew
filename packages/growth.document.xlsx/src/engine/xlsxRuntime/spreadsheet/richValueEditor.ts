@@ -1,8 +1,16 @@
-// @ts-nocheck
+import type {
+  SpreadsheetEdit, SupportingPropertyBagParts, WorksheetCellTarget, XlsxMetadataModel,
+  XlsxPackageInspection, XlsxRichArrayResourceEdit, XlsxRichArrayValueType, XlsxRichEditValue,
+  XlsxRichValueCatalogModel, XlsxRichValueEdit, XlsxRichValueEntryEdit, XlsxRichValueFallbackEdit,
+  XlsxRichValueResourceEdit, XlsxRichValueResourcesEdit, XlsxRichValueValueType,
+  XlsxSupportingPropertyBagArrayResourceEdit, XlsxSupportingPropertyBagResourceEdit,
+  XlsxSupportingPropertyBagValueType, XlsxWorksheetRichValueEdit,
+} from './spreadsheetTypes.js';
+import type { OoxmlRelationshipMutation, OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
 import * as path from 'node:path';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
-import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellReference } from './cellReference.js';
@@ -21,7 +29,7 @@ import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { selectedSheetData, ensureXlsxCell, ensureXlsxRow, updateXlsxWorksheetDimension, } from './worksheetGridXml.js';
 import { clearDisplayImage, writeDisplayImage } from './displayImageEditor.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
-function ensureRichPartLinks(entries, source, {data, structure, relations}) {
+function ensureRichPartLinks(entries: Map<string, Uint8Array>, source: string, {data, structure, relations}: Record<string, any>) {
     const existing = readXlsxPackageGraph(entries).relationshipSets.find(item => item.sourcePart === source)?.relationships ?? [];
     const ids = existing.map(item => item.id);
     const upsert = [];
@@ -35,14 +43,14 @@ function ensureRichPartLinks(entries, source, {data, structure, relations}) {
         ids.push(id);
         upsert.push({id, type, target:path.posix.relative(path.posix.dirname(source),part), targetMode:'Internal'});
     }
-    if (upsert.length) updateOoxmlRelationships(entries, source, {upsert}, xlsxPartDrafts(entries));
+    if (upsert.length) updateOoxmlRelationships(entries, source, {upsert: upsert as OoxmlRelationshipMutation[]}, xlsxPartDrafts(entries));
 }
-export function applyXlsxInsertCellImageEdit(entries, edit) {
+export function applyXlsxInsertCellImageEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
     const inspection = inspectXlsxPackage(entries);
     const cell = edit.cell;
     parseXlsxCellReference(cell);
     const workbook = parseXlsxWorkbookModel(entries);
-    const worksheet = workbook.sheets.find(item => item.id === edit.sheetId);
+    const worksheet = workbook.sheets.find((item: Record<string, any>) => item.id === edit.sheetId);
     if (worksheet?.kind !== 'worksheet') throw new Error('XLSX cell pictures require a worksheet');
     const alt = edit.alt ?? '';
     if (typeof alt !== 'string' || alt.length > 1_024 || /[\x00-\x08\x0B\x0C\x0E-\x1F]/u.test(alt))
@@ -53,7 +61,7 @@ export function applyXlsxInsertCellImageEdit(entries, edit) {
         const prior = parseXlsxWorksheetModel(entries,edit.sheetId,undefined,{workbook}).cells.find(item=>item.reference===cell);
         if (edit.storage==='displayImage' || (edit.storage===undefined && !prior?.metadata?.richValue)) {
             if (prior?.metadata?.richValue) applyXlsxWorksheetRichValueEdit(entries,{sheetId:edit.sheetId,cell,richValue:null});
-            return writeDisplayImage(entries,edit,inspection,workbook.sheets,prior?.displayImage);
+            return writeDisplayImage(entries,edit as Parameters<typeof writeDisplayImage>[1],inspection,workbook.sheets,prior?.displayImage);
         }
         if (edit.storage==='richValue' && prior?.displayImage?.picture && !prior.displayImage.derived)
             clearDisplayImage(entries,edit.sheetId,cell,inspection,workbook.sheets,prior.displayImage);
@@ -67,12 +75,12 @@ export function applyXlsxInsertCellImageEdit(entries, edit) {
         { key:'CalcOrigin', valueType:'integer', value:5 },
         { key:'Text', valueType:'string', value:alt },
     ] };
-    const metadata = ensureRichValueCatalog(entries, inspection, picture);
-    const data = metadata.richValues.parts.data;
-    const part = metadata.richValues.parts.relations ?? allocateXlsxPartPath(entries, path.posix.dirname(data), 'richValueRel');
+    const metadata = ensureRichValueCatalog(entries, inspection, picture as XlsxRichValueEdit);
+    const data = metadata.richValues!.parts.data;
+    const part = (metadata.richValues!.parts as { relations?: string }).relations ?? allocateXlsxPartPath(entries, path.posix.dirname(data), 'richValueRel');
     const r = OOXML_NAMESPACE.relationshipAttributes;
     let document;
-    if (metadata.richValues.parts.relations) document = readXlsxPartTree(entries, part);
+    if ((metadata.richValues!.parts as { relations?: any }).relations) document = readXlsxPartTree(entries, part);
     else {
         const xml = `<richValueRels xmlns="${RICH_RELATIONS_NAMESPACE}" xmlns:r="${r}"/>`;
         document = parseOoxmlXml(xml, part);
@@ -81,11 +89,11 @@ export function applyXlsxInsertCellImageEdit(entries, edit) {
         ensureRichPartLinks(entries, data, {relations:part});
     }
     // Some readers discover local pictures directly from the workbook. Both paths must name the same parts.
-    ensureRichPartLinks(entries, inspection.parts.workbook, {data, structure:metadata.richValues.parts.structure, relations:part});
+    ensureRichPartLinks(entries, inspection.parts.workbook, {data, structure:metadata.richValues!.parts.structure, relations:part});
     const root = rootElement(document, RICH_RELATIONS_NAMESPACE, 'richValueRels', part);
-    const media = storeWorksheetImage(entries, inspection.parts.workbook, edit);
+    const media = storeWorksheetImage(entries, inspection.parts.workbook, edit as Parameters<typeof storeWorksheetImage>[2]);
     const id = linkWorksheetImage(entries, part, media, inspection.profile);
-    picture.entries[0].value = childOoxmlElements(root, RICH_RELATIONS_NAMESPACE, 'rel').length;
+    picture.entries[0]!.value = childOoxmlElements(root, RICH_RELATIONS_NAMESPACE, 'rel').length;
     const bindings = root.attributes.filter(attr => attr.name.namespaceUri === OOXML_NAMESPACE.xmlns);
     let prefix = bindings.find(attr => attr.name.prefix === 'xmlns' && attr.value === r)?.name.localName ?? 'r';
     if (!bindings.some(attr => attr.name.prefix === 'xmlns' && attr.name.localName === prefix && attr.value === r)) {
@@ -95,26 +103,26 @@ export function applyXlsxInsertCellImageEdit(entries, edit) {
     root.children.splice(extensionInsertionIndex(root), 0,
         ooxmlElement(ooxmlName(root.name.prefix,'rel',RICH_RELATIONS_NAMESPACE), [{name:ooxmlName(prefix,'id',r),value:id}]));
     writeXlsxPartTree(entries, part, document);
-    applyXlsxWorksheetRichValueEdit(entries, {sheetId:edit.sheetId,cell,richValue:picture});
+    applyXlsxWorksheetRichValueEdit(entries, {sheetId:edit.sheetId,cell,richValue:picture as XlsxRichValueEdit});
     invalidateXlsxCalculationChain(entries);
 }
 
 /** Applies one copy-on-write rich-value edit and compacts orphaned vm/rv records on clear. */
-export function applyXlsxWorksheetRichValueEdit(entries, edit) {
+export function applyXlsxWorksheetRichValueEdit(entries: Map<string, Uint8Array>, edit: XlsxWorksheetRichValueEdit): readonly string[] {
     const before = snapshotXlsxPartState(entries);
     if (!edit.sheetId)
         throw new TypeError('XLSX rich value sheetId must not be empty');
     const cellReference = parseXlsxCellReference(edit.cell);
     const inspection = inspectXlsxPackage(entries);
     const workbook = parseXlsxWorkbookModel(entries);
-    const sheet = workbook.sheets.find(({ id }) => id === edit.sheetId);
+    const sheet = workbook.sheets.find(({ id }: { id: string }) => id === edit.sheetId);
     if (!sheet)
         throw new Error(`XLSX worksheet was not found: ${edit.sheetId}`);
     if (sheet.kind !== 'worksheet')
         throw new Error(`XLSX ${sheet.kind} does not expose rich-value cells`);
-    if (edit.richValue===null && inspection.displayImages?.partPath) {
+    if (edit.richValue===null && (inspection.displayImages as { partPath: string })?.partPath) {
         const prior = parseXlsxWorksheetModel(entries,edit.sheetId,undefined,{workbook}).cells.find(item=>item.reference===edit.cell);
-        if (!prior?.metadata?.richValue && clearDisplayImage(entries,edit.sheetId,edit.cell,inspection,workbook.sheets,prior?.displayImage))
+        if (!prior?.metadata?.richValue && clearDisplayImage(entries,edit.sheetId,edit.cell,inspection as Parameters<typeof clearDisplayImage>[3],workbook.sheets,prior?.displayImage))
             return Object.freeze(diffXlsxPartState(before,entries));
     }
     let metadata = parseXlsxMetadataModel(entries);
@@ -132,7 +140,7 @@ export function applyXlsxWorksheetRichValueEdit(entries, edit) {
     const target = worksheetCell(entries, sheet.partPath, inspection.profile.spreadsheetml, cellReference.row, edit.cell);
     const existingVm = unsignedCellAttribute(target.cell, 'vm');
     const originalRecords = xlsxMetadataBlock(metadata.valueMetadata, existingVm)?.records ?? [];
-    const retainedRecords = originalRecords.filter(({ typeIndex }) => typeIndex !== metadataType.index);
+    const retainedRecords = originalRecords.filter(({ typeIndex }: Record<string, any>) => typeIndex !== metadataType.index);
     if (edit.richValue === null) {
         if (retainedRecords.length === originalRecords.length)
             return Object.freeze([]);
@@ -158,7 +166,7 @@ export function applyXlsxWorksheetRichValueEdit(entries, edit) {
     const richRoot = rootElement(richDocument, XLSX_RICH_VALUE_NAMESPACE, 'rvData', metadata.richValues.parts.data);
     const richElements = childOoxmlElements(richRoot, XLSX_RICH_VALUE_NAMESPACE, 'rv');
     // Other sheet roots, rich values, and rich arrays can all refer to the old record.
-    const richValueIndex = richElements.length;
+    const richValueIndex: number = richElements.length;
     richRoot.children.splice(extensionInsertionIndex(richRoot), 0, createRichValueElement(richRoot, structure.index, resolvedEdit));
     setOoxmlAttribute(richRoot, ooxmlName('', 'count', ''), String(richValueIndex + 1));
     writeXlsxPartTree(entries, metadata.richValues.parts.data, richDocument);
@@ -186,10 +194,10 @@ export function applyXlsxWorksheetRichValueEdit(entries, edit) {
 }
 // MS-XLSX §2.3.6.1.3.6. Assign an error to the changed formula cache,
 // without compacting imported rich values or discarding other vm records.
-export function prepareFieldErrorCaches(entries, inspection, errors) {
+export function prepareFieldErrorCaches(entries: Map<string, Uint8Array>, inspection: XlsxPackageInspection, errors: any[]) {
     if (!errors.length) return;
     const definitions = new Map();
-    const identity = ({field,propagated}) => (propagated ? '1' : '0') + field;
+    const identity = ({field,propagated}: Record<string, any>) => (propagated ? '1' : '0') + field;
     for (const detail of errors) {
         const id = identity(detail);
         if (definitions.has(id)) continue;
@@ -199,10 +207,10 @@ export function prepareFieldErrorCaches(entries, inspection, errors) {
             ...(detail.propagated ? [{key:'propagated',valueType:'boolean',value:true}] : []),
         ]});
     }
-    let metadata;
+    let metadata: any;
     const shapes = new Map([...definitions.values()].map(edit => [edit.entries.length,edit]));
     for (const edit of shapes.values()) metadata = ensureRichValueCatalog(entries,inspection,edit);
-    const type = metadata.types.find(type => type.name === XLSX_RICH_VALUE_METADATA_NAME);
+    const type = metadata.types.find((type: any) => type.name === XLSX_RICH_VALUE_METADATA_NAME);
     if (!type) throw new Error('XLSX rich error metadata type is missing');
     const {document,root} = metadataDocument(entries,metadata);
     const future = ensureRichValueFutureMetadata(root);
@@ -214,7 +222,7 @@ export function prepareFieldErrorCaches(entries, inspection, errors) {
     const records = new Map();
     // A later edit may need a previously generated field. Reuse only an
     // exact typed binding, never an opaque extension or another error type.
-    const existing = metadata.futureMetadata.find(section=>section.name===type.name)?.blocks ?? [];
+    const existing = metadata.futureMetadata.find((section: any)=>section.name===type.name)?.blocks ?? [];
     for (const [valueIndex,block] of existing.entries()) {
         const value = metadata.richValues.values[block.richValueIndex];
         if (value?.type !== '_error' || value.fallback) continue;
@@ -222,7 +230,7 @@ export function prepareFieldErrorCaches(entries, inspection, errors) {
         if (error?.value !== 12 || field?.key !== 'field') continue;
         const key = identity({field:field.value,propagated:flag?.value===true});
         const edit = definitions.get(key);
-        if (edit && edit.entries.length===value.entries.length && edit.entries.every((entry,i)=>{
+        if (edit && edit.entries.length===value.entries.length && edit.entries.every((entry: Record<string, any>,i: number)=>{
             const prior = value.entries[i];
             return entry.key===prior.key && entry.valueType===prior.valueType && entry.value===prior.value;
         })) records.set(key,{typeIndex:type.index,valueIndex});
@@ -236,11 +244,11 @@ export function prepareFieldErrorCaches(entries, inspection, errors) {
     }
     let bound = 0;
     return {
-        bind(cell,detail) {
+        bind(cell: OoxmlXmlElement,detail: any) {
             bound++;
             const vm = unsignedCellAttribute(cell,'vm');
             const block = xlsxMetadataBlock(metadata.valueMetadata,vm);
-            if (vm !== undefined && (!block || block.records.some(record=>record.typeIndex===type.index)))
+            if (vm !== undefined && (!block || block.records.some((record: Record<string, any>)=>record.typeIndex===type.index)))
                 throw new Error('Cannot replace unrelated XLSX value metadata with a field error');
             const merged = [...(block?.records ?? []),records.get(identity(detail))];
             const next = internXlsxMetadataBlock(root,'valueMetadata',metadata.valueMetadata,merged,metadata.indexBase);
@@ -257,13 +265,13 @@ export function prepareFieldErrorCaches(entries, inspection, errors) {
         },
     };
 }
-function validateRichValueShape(edit) {
+function validateRichValueShape(edit: XlsxRichValueEdit): void {
     if (!edit.type)
         throw new TypeError('XLSX rich value type must not be empty');
     if (!Array.isArray(edit.entries) || edit.entries.length === 0) {
         throw new TypeError('XLSX rich value entries must not be empty');
     }
-    const keys = new Set();
+    const keys = new Set<string>();
     for (const entry of edit.entries) {
         richValueTypeCode(entry.valueType);
         if (!entry.key || keys.has(entry.key))
@@ -276,9 +284,9 @@ function validateRichValueShape(edit) {
     if (edit.resources)
         validateRichValueResourcesShape(edit.resources);
 }
-function validateRichValueResourcesShape(resources) {
-    const ids = new Set();
-    const register = (id, label) => {
+function validateRichValueResourcesShape(resources: XlsxRichValueResourcesEdit): void {
+    const ids = new Set<string>();
+    const register = (id: string, label: string) => {
         if (!id || ids.has(id))
             throw new TypeError(`XLSX rich resource ${label} id is empty or duplicated: ${id}`);
         ids.add(id);
@@ -305,7 +313,7 @@ function validateRichValueResourcesShape(resources) {
         if (!array.values.length)
             throw new TypeError(`XLSX supporting property bag array ${array.id} must not be empty`);
         for (const [index, value] of array.values.entries()) {
-            if (value.valueType === 'supportingPropertyBagArrayReference')
+            if ((value.valueType as string) === 'supportingPropertyBagArrayReference')
                 throw new TypeError('XLSX invalid nested supporting property bag array item');
             validateTypedSupportingValue(value.valueType, value.value, `supporting property bag array ${array.id}[${index}]`);
         }
@@ -314,7 +322,7 @@ function validateRichValueResourcesShape(resources) {
         register(bag.id, 'supporting property bag');
         if (bag.entries.length === 0)
             throw new TypeError(`XLSX supporting property bag ${bag.id} must not be empty`);
-        const keys = new Set();
+        const keys = new Set<string>();
         for (const entry of bag.entries) {
             if (!entry.key || keys.has(entry.key))
                 throw new TypeError(`XLSX supporting property bag key is empty or duplicated: ${entry.key}`);
@@ -323,15 +331,15 @@ function validateRichValueResourcesShape(resources) {
         }
     }
 }
-function validateTypedRichResourceValue(type, value, label) {
+function validateTypedRichResourceValue(type: XlsxRichArrayValueType, value: XlsxRichEditValue, label: string): void {
     if (richValueTypeCode(type) === 'spb') throw new TypeError('XLSX invalid rich array item: ' + label);
     validateTypedValue(type, value, label);
 }
-function validateTypedSupportingValue(type, value, label) {
+function validateTypedSupportingValue(type: XlsxSupportingPropertyBagValueType, value: XlsxRichEditValue, label: string): void {
     supportingPropertyBagTypeCode(type);
     validateTypedValue(type, value, label);
 }
-function validateTypedValue(type, value, label) {
+function validateTypedValue(type: string, value: XlsxRichEditValue, label: string): void {
     if (type === 'number') {
         if (typeof value !== 'number' || !Number.isFinite(value))
             throw new TypeError(`XLSX ${label} must be a finite number`);
@@ -352,7 +360,7 @@ function validateTypedValue(type, value, label) {
         validateRichResourceReference(value, label);
     }
 }
-function validateRichResourceReference(value, label) {
+function validateRichResourceReference(value: XlsxRichEditValue, label: string): void {
     if (typeof value === 'number') {
         if (!Number.isSafeInteger(value) || value < 0)
             throw new TypeError(`XLSX ${label} reference must be non-negative`);
@@ -368,7 +376,7 @@ function validateRichResourceReference(value, label) {
         throw new TypeError(`XLSX ${label} existing resource index must be non-negative`);
     }
 }
-function resolveExistingRichValueReferences(edit) {
+function resolveExistingRichValueReferences(edit: XlsxRichValueEdit): XlsxRichValueEdit {
     return {
         type: edit.type,
         ...(edit.fallback ? { fallback: edit.fallback } : {}),
@@ -382,11 +390,11 @@ function resolveExistingRichValueReferences(edit) {
         })),
     };
 }
-function materializeRichValueResources(entries, initialMetadata, edit) {
+function materializeRichValueResources(entries: Map<string, Uint8Array>, initialMetadata: XlsxMetadataModel, edit: XlsxRichValueEdit): XlsxRichValueEdit {
     const resources = edit.resources;
-    validateRichValueResourcesShape(resources);
-    const richResources = topologicalRichValueResources(resources);
-    const bagResources = topologicalSupportingPropertyBags(resources);
+    validateRichValueResourcesShape(resources!);
+    const richResources = topologicalRichValueResources(resources!);
+    const bagResources = topologicalSupportingPropertyBags(resources!);
     let metadata = initialMetadata;
     for (const resource of richResources) {
         ensureRichValueStructure(entries, metadata, {
@@ -394,49 +402,49 @@ function materializeRichValueResources(entries, initialMetadata, edit) {
             ...(resource.fallback ? { fallback: resource.fallback } : {}),
             entries: resource.entries,
         });
-        metadata = parseXlsxMetadataModel(entries);
+        metadata = parseXlsxMetadataModel(entries)!;
     }
-    let arrayPart;
-    let bagParts;
-    if ((resources.arrays?.length ?? 0) > 0) {
+    let arrayPart: string | undefined;
+    let bagParts: SupportingPropertyBagParts | undefined;
+    if ((resources!.arrays?.length ?? 0) > 0) {
         arrayPart = ensureRichArrayPart(entries, metadata);
-        metadata = parseXlsxMetadataModel(entries);
+        metadata = parseXlsxMetadataModel(entries)!;
     }
-    if ((bagResources.length + (resources.supportingPropertyBagArrays?.length ?? 0)) > 0) {
+    if ((bagResources.length + (resources!.supportingPropertyBagArrays?.length ?? 0)) > 0) {
         bagParts = ensureSupportingPropertyBagParts(entries, metadata);
-        metadata = parseXlsxMetadataModel(entries);
+        metadata = parseXlsxMetadataModel(entries)!;
     }
-    const richIndexes = new Map();
-    richResources.forEach((resource, index) => richIndexes.set(resource.id, metadata.richValues.values.length + index));
-    const arrayIndexes = new Map();
-    (resources.arrays ?? []).forEach((resource, index) => arrayIndexes.set(resource.id, metadata.richValues.arrays.length + index));
-    const bagIndexes = new Map();
-    bagResources.forEach((resource, index) => bagIndexes.set(resource.id, metadata.richValues.supportingPropertyBags.length + index));
-    const bagArrayIndexes = new Map();
-    (resources.supportingPropertyBagArrays ?? []).forEach((resource, index) => bagArrayIndexes.set(resource.id, metadata.richValues.supportingPropertyBagArrays.length + index));
+    const richIndexes = new Map<string, number>();
+    richResources.forEach((resource, index) => richIndexes.set(resource.id, metadata.richValues!.values.length + index));
+    const arrayIndexes = new Map<string, number>();
+    (resources!.arrays ?? []).forEach((resource, index) => arrayIndexes.set(resource.id, metadata.richValues!.arrays.length + index));
+    const bagIndexes = new Map<string, number>();
+    bagResources.forEach((resource, index) => bagIndexes.set(resource.id, metadata.richValues!.supportingPropertyBags.length + index));
+    const bagArrayIndexes = new Map<string, number>();
+    (resources!.supportingPropertyBagArrays ?? []).forEach((resource, index) => bagArrayIndexes.set(resource.id, metadata.richValues!.supportingPropertyBagArrays.length + index));
     if (arrayPart) {
-        appendRichArrayResources(entries, arrayPart, resources.arrays, richIndexes, arrayIndexes, metadata);
+        appendRichArrayResources(entries, arrayPart, resources!.arrays!, richIndexes, arrayIndexes, metadata);
     }
     if (bagParts) {
-        appendSupportingPropertyBagResources(entries, bagParts, metadata, bagResources, resources.supportingPropertyBagArrays ?? [], bagIndexes, bagArrayIndexes);
+        appendSupportingPropertyBagResources(entries, bagParts, metadata, bagResources, resources!.supportingPropertyBagArrays ?? [], bagIndexes, bagArrayIndexes);
     }
     appendRichValueResources(entries, metadata, richResources, richIndexes, arrayIndexes, bagIndexes);
     const refreshed = parseXlsxMetadataModel(entries);
-    return resolveRichValueDefinition(edit, richIndexes, arrayIndexes, bagIndexes, refreshed);
+    return resolveRichValueDefinition(edit, richIndexes, arrayIndexes, bagIndexes, refreshed!);
 }
-function topologicalRichValueResources(resources) {
+function topologicalRichValueResources(resources: XlsxRichValueResourcesEdit): readonly XlsxRichValueResourceEdit[] {
     const values = new Map((resources.richValues ?? []).map((value) => [value.id, value]));
     const arrays = new Map((resources.arrays ?? []).map((value) => [value.id, value]));
-    const ordered = [];
-    const state = new Map();
-    const richDependenciesInArray = (id, seen = new Set()) => {
+    const ordered: XlsxRichValueResourceEdit[] = [];
+    const state = new Map<string, 'visiting' | 'done'>();
+    const richDependenciesInArray = (id: string, seen = new Set()): any => {
         if (seen.has(id))
             return [];
         seen.add(id);
         const array = arrays.get(id);
         if (!array)
             throw new Error(`XLSX local rich array resource was not found: ${id}`);
-        return array.values.flatMap((entry) => {
+        return array.values.flatMap((entry): any => {
             if (entry.valueType === 'richValueReference')
                 return [localReferenceId(entry.value)].filter(Boolean);
             if (entry.valueType === 'richArrayReference') {
@@ -446,7 +454,7 @@ function topologicalRichValueResources(resources) {
             return [];
         });
     };
-    const visit = (id) => {
+    const visit = (id: string) => {
         const current = state.get(id);
         if (current === 'done')
             return;
@@ -476,11 +484,11 @@ function topologicalRichValueResources(resources) {
         visit(id);
     return Object.freeze(ordered);
 }
-function topologicalSupportingPropertyBags(resources) {
+function topologicalSupportingPropertyBags(resources: XlsxRichValueResourcesEdit): readonly XlsxSupportingPropertyBagResourceEdit[] {
     const bags = new Map((resources.supportingPropertyBags ?? []).map((bag) => [bag.id, bag]));
-    const ordered = [];
-    const state = new Map();
-    const visit = (id) => {
+    const ordered: XlsxSupportingPropertyBagResourceEdit[] = [];
+    const state = new Map<string, 'visiting' | 'done'>();
+    const visit = (id: string) => {
         const current = state.get(id);
         if (current === 'done')
             return;
@@ -504,24 +512,24 @@ function topologicalSupportingPropertyBags(resources) {
         visit(id);
     return Object.freeze(ordered);
 }
-function localReferenceId(value) {
+function localReferenceId(value: XlsxRichEditValue): string | undefined {
     return typeof value === 'object' && value.kind === 'local' ? value.id : undefined;
 }
-function appendRichValueResources(entries, metadata, resources, richIndexes, arrayIndexes, bagIndexes) {
+function appendRichValueResources(entries: Map<string, Uint8Array>, metadata: XlsxMetadataModel, resources: readonly XlsxRichValueResourceEdit[], richIndexes: ReadonlyMap<string, number>, arrayIndexes: ReadonlyMap<string, number>, bagIndexes: ReadonlyMap<string, number>): void {
     if (resources.length === 0)
         return;
     const catalog = metadata.richValues;
-    const document = readXlsxPartTree(entries, catalog.parts.data);
-    const root = rootElement(document, XLSX_RICH_VALUE_NAMESPACE, 'rvData', catalog.parts.data);
+    const document = readXlsxPartTree(entries, catalog!.parts.data);
+    const root = rootElement(document, XLSX_RICH_VALUE_NAMESPACE, 'rvData', catalog!.parts.data);
     for (const resource of resources) {
         const resolved = resolveRichValueDefinition(resource, richIndexes, arrayIndexes, bagIndexes, metadata);
         const structure = validateRichValueEdit(resolved, metadata);
         root.children.splice(extensionInsertionIndex(root), 0, createRichValueElement(root, structure.index, resolved));
     }
     setOoxmlAttribute(root, ooxmlName('', 'count', ''), String(childOoxmlElements(root, XLSX_RICH_VALUE_NAMESPACE, 'rv').length));
-    writeXlsxPartTree(entries, catalog.parts.data, document);
+    writeXlsxPartTree(entries, catalog!.parts.data, document);
 }
-function resolveRichValueDefinition(definition, richIndexes, arrayIndexes, bagIndexes, metadata) {
+function resolveRichValueDefinition(definition: Pick<XlsxRichValueEdit, 'type' | 'fallback' | 'entries'>, richIndexes: ReadonlyMap<string, number>, arrayIndexes: ReadonlyMap<string, number>, bagIndexes: ReadonlyMap<string, number>, metadata: XlsxMetadataModel): XlsxRichValueEdit {
     return {
         type: definition.type,
         ...(definition.fallback ? { fallback: definition.fallback } : {}),
@@ -531,19 +539,19 @@ function resolveRichValueDefinition(definition, richIndexes, arrayIndexes, bagIn
         })),
     };
 }
-function resolveRichEntryValue(entry, richIndexes, arrayIndexes, bagIndexes, metadata) {
+function resolveRichEntryValue(entry: XlsxRichValueEntryEdit, richIndexes: ReadonlyMap<string, number>, arrayIndexes: ReadonlyMap<string, number>, bagIndexes: ReadonlyMap<string, number>, metadata: XlsxMetadataModel): number | boolean | string {
     if (entry.valueType === 'richValueReference') {
-        return resolveResourceReference(entry.value, richIndexes, metadata.richValues.values.length, 'rich value');
+        return resolveResourceReference(entry.value, richIndexes, metadata.richValues!.values.length, 'rich value');
     }
     if (entry.valueType === 'richArrayReference') {
-        return resolveResourceReference(entry.value, arrayIndexes, metadata.richValues.arrays.length, 'rich array');
+        return resolveResourceReference(entry.value, arrayIndexes, metadata.richValues!.arrays.length, 'rich array');
     }
     if (entry.valueType === 'supportingPropertyBagReference') {
-        return resolveResourceReference(entry.value, bagIndexes, metadata.richValues.supportingPropertyBags.length, 'supporting property bag');
+        return resolveResourceReference(entry.value, bagIndexes, metadata.richValues!.supportingPropertyBags.length, 'supporting property bag');
     }
     return primitiveRichValue(entry.value, `rich value ${entry.key}`);
 }
-function resolveResourceReference(value, locals, existingCount, label) {
+function resolveResourceReference(value: XlsxRichEditValue, locals: ReadonlyMap<string, number>, existingCount: number, label: string): number {
     if (typeof value === 'number') {
         if (!Number.isSafeInteger(value) || value < 0 || value >= existingCount) {
             throw new RangeError(`XLSX existing ${label} index is out of range: ${value}`);
@@ -563,31 +571,31 @@ function resolveResourceReference(value, locals, existingCount, label) {
         throw new Error(`XLSX local ${label} resource was not found: ${value.id}`);
     return index;
 }
-function primitiveRichValue(value, label) {
+function primitiveRichValue(value: XlsxRichEditValue, label: string): number | boolean | string {
     if (typeof value === 'object')
         throw new TypeError(`XLSX ${label} cannot use a resource reference`);
     return value;
 }
-function ensureRichArrayPart(entries, metadata) {
+function ensureRichArrayPart(entries: Map<string, Uint8Array>, metadata: XlsxMetadataModel): string {
     const catalog = metadata.richValues;
-    if (catalog.parts.arrays)
-        return catalog.parts.arrays;
-    const directory = path.posix.dirname(catalog.parts.data);
+    if (catalog!.parts.arrays)
+        return catalog!.parts.arrays;
+    const directory = path.posix.dirname(catalog!.parts.data);
     const partPath = allocateXlsxPartPath(entries, directory, 'rich-value-arrays');
     writeXlsxTemplatePart(entries, partPath, `<arrayData xmlns="${XLSX_RICH_VALUE_SUPPORT_NAMESPACE}" count="0"/>`);
     updateOoxmlContentTypes(entries, { overrides: { [partPath]: XLSX_RICH_ARRAY_CONTENT_TYPE } }, xlsxPartDrafts(entries));
     const packageModel = readXlsxPackageGraph(entries);
     const relationships = packageModel.relationshipSets
-        .find(({ sourcePart }) => sourcePart === catalog.parts.data)?.relationships ?? [];
-    updateOoxmlRelationships(entries, catalog.parts.data, { upsert: [{
+        .find(({ sourcePart }) => sourcePart === catalog!.parts.data)?.relationships ?? [];
+    updateOoxmlRelationships(entries, catalog!.parts.data, { upsert: [{
                 id: allocateXlsxRelationshipId(relationships.map(({ id }) => id), 'rRichArrays'),
                 type: XLSX_RICH_ARRAY_RELATIONSHIP,
-                target: path.posix.relative(path.posix.dirname(catalog.parts.data), partPath),
+                target: path.posix.relative(path.posix.dirname(catalog!.parts.data), partPath),
                 targetMode: 'Internal',
             }] }, xlsxPartDrafts(entries));
     return partPath;
 }
-function appendRichArrayResources(entries, partPath, resources, richIndexes, arrayIndexes, metadata) {
+function appendRichArrayResources(entries: Map<string, Uint8Array>, partPath: string, resources: readonly XlsxRichArrayResourceEdit[], richIndexes: ReadonlyMap<string, number>, arrayIndexes: ReadonlyMap<string, number>, metadata: XlsxMetadataModel): void {
     const document = readXlsxPartTree(entries, partPath);
     const root = rootElement(document, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 'arrayData', partPath);
     for (const resource of resources) {
@@ -595,20 +603,20 @@ function appendRichArrayResources(entries, partPath, resources, richIndexes, arr
             { name: ooxmlName('', 'r', ''), value: String(resource.rows) },
             { name: ooxmlName('', 'c', ''), value: String(resource.columns) },
         ], resource.values.map((entry, index) => ooxmlElement(ooxmlName(root.name.prefix, 'v', XLSX_RICH_VALUE_SUPPORT_NAMESPACE), [{ name: ooxmlName('', 't', ''), value: richValueTypeCode(entry.valueType) }], [{ kind: 'text', value: lexicalTypedValue(entry.valueType, entry.valueType === 'richValueReference'
-                    ? resolveResourceReference(entry.value, richIndexes, metadata.richValues.values.length, `rich array ${resource.id}[${index}] rich value`)
+                    ? resolveResourceReference(entry.value, richIndexes, metadata.richValues!.values.length, `rich array ${resource.id}[${index}] rich value`)
                     : entry.valueType === 'richArrayReference'
-                        ? resolveResourceReference(entry.value, arrayIndexes, metadata.richValues.arrays.length, `rich array ${resource.id}[${index}] nested array`)
+                        ? resolveResourceReference(entry.value, arrayIndexes, metadata.richValues!.arrays.length, `rich array ${resource.id}[${index}] nested array`)
                         : primitiveRichValue(entry.value, `rich array ${resource.id}[${index}]`)) }]))));
     }
     setOoxmlAttribute(root, ooxmlName('', 'count', ''), String(childOoxmlElements(root, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 'a').length));
     writeXlsxPartTree(entries, partPath, document);
 }
-function ensureSupportingPropertyBagParts(entries, metadata) {
+function ensureSupportingPropertyBagParts(entries: Map<string, Uint8Array>, metadata: XlsxMetadataModel): SupportingPropertyBagParts {
     const catalog = metadata.richValues;
-    if (catalog.parts.supportingPropertyBags && catalog.parts.supportingPropertyBagStructures) {
-        return { data: catalog.parts.supportingPropertyBags, structures: catalog.parts.supportingPropertyBagStructures };
+    if (catalog!.parts.supportingPropertyBags && catalog!.parts.supportingPropertyBagStructures) {
+        return { data: catalog!.parts.supportingPropertyBags, structures: catalog!.parts.supportingPropertyBagStructures };
     }
-    const directory = path.posix.dirname(catalog.parts.data);
+    const directory = path.posix.dirname(catalog!.parts.data);
     const data = allocateXlsxPartPath(entries, directory, 'supporting-property-bags');
     const structures = allocateXlsxPartPath(entries, directory, 'supporting-property-bag-structures');
     writeXlsxTemplatePart(entries, data, `<supportingPropertyBags xmlns="${XLSX_RICH_VALUE_SUPPORT_NAMESPACE}"><spbArrays count="0"/><spbData count="0"/></supportingPropertyBags>`);
@@ -619,11 +627,11 @@ function ensureSupportingPropertyBagParts(entries, metadata) {
         } }, xlsxPartDrafts(entries));
     let packageModel = readXlsxPackageGraph(entries);
     const dataRelationships = packageModel.relationshipSets
-        .find(({ sourcePart }) => sourcePart === catalog.parts.data)?.relationships ?? [];
-    updateOoxmlRelationships(entries, catalog.parts.data, { upsert: [{
+        .find(({ sourcePart }) => sourcePart === catalog!.parts.data)?.relationships ?? [];
+    updateOoxmlRelationships(entries, catalog!.parts.data, { upsert: [{
                 id: allocateXlsxRelationshipId(dataRelationships.map(({ id }) => id), 'rSupportingPropertyBags'),
                 type: XLSX_SUPPORTING_PROPERTY_BAG_RELATIONSHIP,
-                target: path.posix.relative(path.posix.dirname(catalog.parts.data), data),
+                target: path.posix.relative(path.posix.dirname(catalog!.parts.data), data),
                 targetMode: 'Internal',
             }] }, xlsxPartDrafts(entries));
     packageModel = readXlsxPackageGraph(entries);
@@ -637,11 +645,11 @@ function ensureSupportingPropertyBagParts(entries, metadata) {
             }] }, xlsxPartDrafts(entries));
     return { data, structures };
 }
-function appendSupportingPropertyBagResources(entries, parts, metadata, bags, arrays, bagIndexes, bagArrayIndexes) {
+function appendSupportingPropertyBagResources(entries: Map<string, Uint8Array>, parts: SupportingPropertyBagParts, metadata: XlsxMetadataModel, bags: readonly XlsxSupportingPropertyBagResourceEdit[], arrays: readonly XlsxSupportingPropertyBagArrayResourceEdit[], bagIndexes: ReadonlyMap<string, number>, bagArrayIndexes: ReadonlyMap<string, number>): void {
     const structureDocument = readXlsxPartTree(entries, parts.structures);
     const structureRoot = rootElement(structureDocument, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 'spbStructures', parts.structures);
-    const signatures = metadata.richValues.supportingPropertyBagStructures.map((structure) => bagStructureSignature(structure.keys));
-    const structureIndexes = new Map();
+    const signatures = metadata.richValues!.supportingPropertyBagStructures.map((structure) => bagStructureSignature(structure.keys));
+    const structureIndexes = new Map<string, number>();
     for (const bag of bags) {
         const signature = bagStructureSignature(bag.entries);
         let index = signatures.indexOf(signature);
@@ -664,27 +672,27 @@ function appendSupportingPropertyBagResources(entries, parts, metadata, bags, ar
         arrayContainer = ooxmlElement(ooxmlName(dataRoot.name.prefix, 'spbArrays', XLSX_RICH_VALUE_SUPPORT_NAMESPACE), [], []);
         insertBeforeKinds(dataRoot, arrayContainer, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, new Set(['spbData']));
     }
-    const bagContainer = firstOoxmlElement(dataRoot, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 'spbData');
+    const bagContainer = firstOoxmlElement(dataRoot, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 'spbData')!;
     for (const array of arrays) {
-        arrayContainer.children.splice(extensionInsertionIndex(arrayContainer), 0, ooxmlElement(ooxmlName(arrayContainer.name.prefix, 'a', XLSX_RICH_VALUE_SUPPORT_NAMESPACE), [{ name: ooxmlName('', 'count', ''), value: String(array.values.length) }], array.values.map((entry, index) => ooxmlElement(ooxmlName(arrayContainer.name.prefix, 'v', XLSX_RICH_VALUE_SUPPORT_NAMESPACE), [{ name: ooxmlName('', 't', ''), value: supportingPropertyBagTypeCode(entry.valueType) }], [{ kind: 'text', value: lexicalTypedValue(entry.valueType, entry.valueType === 'supportingPropertyBagReference'
-                    ? resolveResourceReference(entry.value, bagIndexes, metadata.richValues.supportingPropertyBags.length, `supporting property bag array ${array.id}[${index}]`)
+        arrayContainer!.children.splice(extensionInsertionIndex(arrayContainer!), 0, ooxmlElement(ooxmlName(arrayContainer!.name.prefix, 'a', XLSX_RICH_VALUE_SUPPORT_NAMESPACE), [{ name: ooxmlName('', 'count', ''), value: String(array.values.length) }], array.values.map((entry, index) => ooxmlElement(ooxmlName(arrayContainer!.name.prefix, 'v', XLSX_RICH_VALUE_SUPPORT_NAMESPACE), [{ name: ooxmlName('', 't', ''), value: supportingPropertyBagTypeCode(entry.valueType) }], [{ kind: 'text', value: lexicalTypedValue(entry.valueType, entry.valueType === 'supportingPropertyBagReference'
+                    ? resolveResourceReference(entry.value, bagIndexes, metadata.richValues!.supportingPropertyBags.length, `supporting property bag array ${array.id}[${index}]`)
                     : primitiveRichValue(entry.value, `supporting property bag array ${array.id}[${index}]`)) }]))));
     }
     for (const bag of bags) {
         bagContainer.children.splice(extensionInsertionIndex(bagContainer), 0, ooxmlElement(ooxmlName(bagContainer.name.prefix, 'spb', XLSX_RICH_VALUE_SUPPORT_NAMESPACE), [{ name: ooxmlName('', 's', ''), value: String(structureIndexes.get(bag.id)) }], bag.entries.map((entry) => ooxmlElement(ooxmlName(bagContainer.name.prefix, 'v', XLSX_RICH_VALUE_SUPPORT_NAMESPACE), [], [{ kind: 'text', value: lexicalTypedValue(entry.valueType, entry.valueType === 'supportingPropertyBagReference'
-                    ? resolveResourceReference(entry.value, bagIndexes, metadata.richValues.supportingPropertyBags.length, `supporting property bag ${bag.id}.${entry.key}`)
+                    ? resolveResourceReference(entry.value, bagIndexes, metadata.richValues!.supportingPropertyBags.length, `supporting property bag ${bag.id}.${entry.key}`)
                     : entry.valueType === 'supportingPropertyBagArrayReference'
-                        ? resolveResourceReference(entry.value, bagArrayIndexes, metadata.richValues.supportingPropertyBagArrays.length, `supporting property bag ${bag.id}.${entry.key}`)
+                        ? resolveResourceReference(entry.value, bagArrayIndexes, metadata.richValues!.supportingPropertyBagArrays.length, `supporting property bag ${bag.id}.${entry.key}`)
                         : primitiveRichValue(entry.value, `supporting property bag ${bag.id}.${entry.key}`)) }]))));
     }
     if (arrayContainer) setOoxmlAttribute(arrayContainer, ooxmlName('', 'count', ''), String(childOoxmlElements(arrayContainer, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 'a').length));
     setOoxmlAttribute(bagContainer, ooxmlName('', 'count', ''), String(childOoxmlElements(bagContainer, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 'spb').length));
     writeXlsxPartTree(entries, parts.data, dataDocument);
 }
-function bagStructureSignature(entries) {
+function bagStructureSignature(entries: readonly { readonly name?: string; readonly key?: string; readonly valueType: string }[]): string {
     return entries.map((entry) => `${entry.name ?? entry.key}:${entry.valueType}`).join('\u0000');
 }
-function supportingPropertyBagTypeCode(type) {
+function supportingPropertyBagTypeCode(type: XlsxSupportingPropertyBagValueType): string {
     const codes = {
         number: 'd', integer: 'i', boolean: 'b', string: 's',
         supportingPropertyBagReference: 'spb', supportingPropertyBagArrayReference: 'spba',
@@ -692,19 +700,19 @@ function supportingPropertyBagTypeCode(type) {
     if (!Object.hasOwn(codes, type)) throw new TypeError('XLSX invalid supporting property bag type: ' + type);
     return codes[type];
 }
-function lexicalTypedValue(type, value) {
+function lexicalTypedValue(type: string, value: number | boolean | string): string {
     return type === 'boolean' ? value ? '1' : '0' : encodeSpreadsheetText(String(value));
 }
-function validateRichValueEdit(edit, metadata) {
+function validateRichValueEdit(edit: XlsxRichValueEdit, metadata: XlsxMetadataModel) {
     validateRichValueShape(edit);
     const structure = metadata.richValues?.structures.find((candidate) => candidate.type === edit.type
         && candidate.keys.length === edit.entries.length
-        && candidate.keys.every((key, index) => key.name === edit.entries[index].key && key.valueType === edit.entries[index].valueType));
+        && candidate.keys.every((key, index) => key.name === edit.entries[index]!.key && key.valueType === edit.entries[index]!.valueType));
     if (!structure)
         throw new Error(`XLSX rich value structure is not registered: ${edit.type}`);
     return structure;
 }
-function ensureRichValueCatalog(entries, inspection, edit) {
+function ensureRichValueCatalog(entries: Map<string, Uint8Array>, inspection: ReturnType<typeof inspectXlsxPackage>, edit: XlsxRichValueEdit): XlsxMetadataModel {
     let metadata = parseXlsxMetadataModel(entries);
     if (!metadata?.richValues) {
         createRichValueCatalog(entries, inspection, edit);
@@ -718,7 +726,7 @@ function ensureRichValueCatalog(entries, inspection, edit) {
         throw new Error('XLSX rich value catalog creation failed');
     return metadata;
 }
-function createRichValueCatalog(entries, inspection, edit) {
+function createRichValueCatalog(entries: Map<string, Uint8Array>, inspection: ReturnType<typeof inspectXlsxPackage>, edit: XlsxRichValueEdit): void {
     const metadataPart = ensureXlsxMetadataPart(entries, inspection, 'rich-values', 'rRichMetadata');
     const directory = path.posix.join(path.posix.dirname(inspection.parts.workbook), 'richData');
     const dataPart = allocateXlsxPartPath(entries, directory, 'rich-values');
@@ -734,7 +742,7 @@ function createRichValueCatalog(entries, inspection, edit) {
     ensureRichPartLinks(entries, dataPart, {structure:structurePart});
     ensureRichValueMetadataContainers(entries, metadataPart, inspection.profile.spreadsheetml);
 }
-function ensureRichValueMetadataContainers(entries, metadataPart, namespaceUri) {
+function ensureRichValueMetadataContainers(entries: Map<string, Uint8Array>, metadataPart: string, namespaceUri: string): void {
     const document = readXlsxPartTree(entries, metadataPart);
     const root = rootElement(document, namespaceUri, 'metadata', metadataPart);
     let metadataTypes = firstOoxmlElement(root, namespaceUri, 'metadataTypes');
@@ -758,7 +766,7 @@ function ensureRichValueMetadataContainers(entries, metadataPart, namespaceUri) 
     }
     writeXlsxPartTree(entries, metadataPart, document);
 }
-function richValueMetadataType(prefix, namespaceUri) {
+function richValueMetadataType(prefix: string, namespaceUri: string): OoxmlXmlElement {
     const truthy = ['copy', 'pasteAll', 'pasteValues', 'merge', 'splitFirst', 'rowColShift',
         'clearFormats', 'clearComments', 'assign', 'coerce'];
     return ooxmlElement(ooxmlName(prefix, 'metadataType', namespaceUri), [
@@ -767,20 +775,20 @@ function richValueMetadataType(prefix, namespaceUri) {
         ...truthy.map((name) => ({ name: ooxmlName('', name, ''), value: '1' })),
     ]);
 }
-function ensureRichValueStructure(entries, metadata, edit) {
+function ensureRichValueStructure(entries: Map<string, Uint8Array>, metadata: XlsxMetadataModel, edit: XlsxRichValueEdit): void {
     const matches = metadata.richValues?.structures.filter(({ type }) => type === edit.type) ?? [];
     // Local images and errors support different key sets in one workbook.
     const variants = edit.type === '_localImage' || edit.type === '_error';
     if (!variants && matches.length > 1)
         throw new Error(`XLSX rich value structure type is duplicated: ${edit.type}`);
     const exact = matches.some(item => item.keys.length === edit.entries.length
-        && item.keys.every((key, index) => key.name === edit.entries[index].key && key.valueType === edit.entries[index].valueType));
+        && item.keys.every((key, index) => key.name === edit.entries[index]!.key && key.valueType === edit.entries[index]!.valueType));
     if (exact) return;
     if (!variants && matches.length)
         throw new Error(`XLSX rich value structure conflicts with registered type: ${edit.type}`);
-    appendRichValueStructure(entries, metadata.richValues.parts.structure, edit);
+    appendRichValueStructure(entries, metadata.richValues!.parts.structure, edit);
 }
-function appendRichValueStructure(entries, partPath, edit) {
+function appendRichValueStructure(entries: Map<string, Uint8Array>, partPath: string, edit: XlsxRichValueEdit): void {
     const document = readXlsxPartTree(entries, partPath);
     const root = rootElement(document, XLSX_RICH_VALUE_NAMESPACE, 'rvStructures', partPath);
     const structures = childOoxmlElements(root, XLSX_RICH_VALUE_NAMESPACE, 's');
@@ -793,7 +801,7 @@ function appendRichValueStructure(entries, partPath, edit) {
     setOoxmlAttribute(root, ooxmlName('', 'count', ''), String(structures.length + 1));
     writeXlsxPartTree(entries, partPath, document);
 }
-function richValueTypeCode(type) {
+function richValueTypeCode(type: XlsxRichValueValueType): string {
     const codes = {
         number: 'd', integer: 'i', boolean: 'b', error: 'e', string: 's',
         richValueReference: 'r', richArrayReference: 'a', supportingPropertyBagReference: 'spb',
@@ -801,16 +809,16 @@ function richValueTypeCode(type) {
     if (!Object.hasOwn(codes, type)) throw new TypeError('XLSX invalid rich value type: ' + type);
     return codes[type];
 }
-function firstStandardElementIndex(root, namespaceUri) {
+function firstStandardElementIndex(root: OoxmlXmlElement, namespaceUri: string): number {
     const index = root.children.findIndex((node) => node.kind === 'element' && node.name.namespaceUri === namespaceUri);
     return index < 0 ? root.children.length : index;
 }
-function insertBeforeKinds(root, element, namespaceUri, kinds) {
+function insertBeforeKinds(root: OoxmlXmlElement, element: OoxmlXmlElement, namespaceUri: string, kinds: ReadonlySet<string>): void {
     const index = root.children.findIndex((node) => node.kind === 'element'
         && node.name.namespaceUri === namespaceUri && kinds.has(node.name.localName));
     root.children.splice(index < 0 ? root.children.length : index, 0, element);
 }
-function validateRichValueEntry(entry) {
+function validateRichValueEntry(entry: XlsxRichValueEntryEdit): void {
     if (entry.valueType === 'number') {
         if (typeof entry.value !== 'number' || !Number.isFinite(entry.value))
             throw new TypeError(`XLSX rich value ${entry.key} must be a finite number`);
@@ -833,7 +841,7 @@ function validateRichValueEntry(entry) {
     }
     validateRichResourceReference(entry.value, `rich value ${entry.key}`);
 }
-function validateFallback(fallback) {
+function validateFallback(fallback: XlsxRichValueFallbackEdit): void {
     if (!['string','number','boolean','error'].includes(fallback.type))
         throw new TypeError('XLSX invalid rich value fallback type: ' + fallback.type);
     if (fallback.type === 'number') {
@@ -847,8 +855,8 @@ function validateFallback(fallback) {
     else if (typeof fallback.value !== 'string')
         throw new TypeError('XLSX rich value fallback must be text');
 }
-function createRichValueElement(root, structureIndex, edit) {
-    const children = [];
+function createRichValueElement(root: OoxmlXmlElement, structureIndex: number, edit: XlsxRichValueEdit): OoxmlXmlElement {
+    const children: OoxmlXmlElement[] = [];
     if (edit.fallback) {
         children.push(ooxmlElement(ooxmlName(root.name.prefix, 'fb', XLSX_RICH_VALUE_NAMESPACE), [
             { name: ooxmlName('', 't', ''), value: fallbackCode(edit.fallback.type) },
@@ -861,20 +869,20 @@ function createRichValueElement(root, structureIndex, edit) {
         { name: ooxmlName('', 's', ''), value: String(structureIndex) },
     ], children);
 }
-function lexicalEntry(entry) {
+function lexicalEntry(entry: XlsxRichValueEntryEdit): string {
     if (entry.valueType === 'boolean')
         return entry.value ? '1' : '0';
     if (typeof entry.value === 'object')
         throw new TypeError(`XLSX unresolved rich value reference: ${entry.key}`);
     return encodeSpreadsheetText(String(entry.value));
 }
-function fallbackCode(type) {
+function fallbackCode(type: XlsxRichValueFallbackEdit['type']): string {
     return type === 'number' ? 'n' : type === 'boolean' ? 'b' : type === 'error' ? 'e' : 's';
 }
-function lexicalFallback(fallback) {
+function lexicalFallback(fallback: XlsxRichValueFallbackEdit): string {
     return fallback.type === 'boolean' ? fallback.value ? '1' : '0' : String(fallback.value);
 }
-function worksheetCell(entries, partPath, namespaceUri, rowIndex, cellReference) {
+function worksheetCell(entries: Map<string, Uint8Array>, partPath: string, namespaceUri: string, rowIndex: number, cellReference: string): WorksheetCellTarget {
     const document = readXlsxPartTree(entries, partPath);
     const root = rootElement(document, namespaceUri, 'worksheet', partPath);
     const sheetData = selectedSheetData(root, namespaceUri);
@@ -884,12 +892,12 @@ function worksheetCell(entries, partPath, namespaceUri, rowIndex, cellReference)
     const cell = ensureXlsxCell(row, namespaceUri, parseXlsxCellReference(cellReference));
     return { partPath, document, root, sheetData, cell };
 }
-function writeWorksheet(entries, target, namespaceUri) {
+function writeWorksheet(entries: Map<string, Uint8Array>, target: WorksheetCellTarget, namespaceUri: string): void {
     updateXlsxWorksheetDimension(target.root, target.sheetData, namespaceUri);
     writeXlsxPartTree(entries, target.partPath, target.document);
 }
-function valueMetadataUsage(entries, namespaceUri) {
-    const usage = new Map();
+function valueMetadataUsage(entries: Map<string, Uint8Array>, namespaceUri: string): ReadonlyMap<number, number> {
+    const usage = new Map<number, number>();
     for (const sheet of inspectXlsxPackage(entries).parts.sheets) {
         if (sheet.kind !== 'worksheet')
             continue;
@@ -902,7 +910,7 @@ function valueMetadataUsage(entries, namespaceUri) {
     }
     return usage;
 }
-function ensureRichValueFutureMetadata(root) {
+function ensureRichValueFutureMetadata(root: OoxmlXmlElement) {
     const namespaceUri = root.name.namespaceUri;
     const existing = childOoxmlElements(root, namespaceUri, 'futureMetadata').find(element =>
         getOoxmlAttribute(element, undefined, 'name') === XLSX_RICH_VALUE_METADATA_NAME);
@@ -914,8 +922,8 @@ function ensureRichValueFutureMetadata(root) {
     insertBeforeKinds(root, future, namespaceUri, new Set(['cellMetadata', 'valueMetadata', 'extLst']));
     return future;
 }
-function createRichValueBinding(root, index) {
-    const standard = local => ooxmlName(root.name.prefix, local, root.name.namespaceUri);
+function createRichValueBinding(root: OoxmlXmlElement, index: number) {
+    const standard = (local: string) => ooxmlName(root.name.prefix, local, root.name.namespaceUri);
     return ooxmlElement(standard('bk'), [], [
         ooxmlElement(standard('extLst'), [], [
             ooxmlElement(standard('ext'), [
@@ -929,23 +937,23 @@ function createRichValueBinding(root, index) {
         ]),
     ]);
 }
-export function compactXlsxValueMetadata(entries, before) {
+export function compactXlsxValueMetadata(entries: Map<string, Uint8Array>, before: XlsxMetadataModel): void {
     const usage = valueMetadataUsage(entries, rootNamespace(entries, before.partPath));
     const { document, root } = metadataDocument(entries, before);
     const valueMetadata = firstOoxmlElement(root, root.name.namespaceUri, 'valueMetadata');
     if (!valueMetadata)
         return;
     const blocks = childOoxmlElements(valueMetadata, root.name.namespaceUri, 'bk');
-    const blockMap = new Map();
+    const blockMap = new Map<number, number>();
     let nextBlock = before.indexBase;
     for (const [index, block] of blocks.entries()) {
-        const oldIndex = index + before.indexBase;
+        const oldIndex = index + before.indexBase!;
         if ((usage.get(oldIndex) ?? 0) === 0) {
             valueMetadata.children.splice(valueMetadata.children.indexOf(block), 1);
         }
         else {
-            blockMap.set(oldIndex, nextBlock);
-            nextBlock += 1;
+            blockMap.set(oldIndex, nextBlock!);
+            nextBlock! += 1;
         }
     }
     // CT_MetadataBlocks requires at least one bk when the optional container is present.
@@ -953,12 +961,12 @@ export function compactXlsxValueMetadata(entries, before) {
     else setOoxmlAttribute(valueMetadata, ooxmlName('', 'count', ''), String(blockMap.size));
     writeXlsxPartTree(entries, before.partPath, document);
     rewriteWorksheetMetadataIndexes(entries, root.name.namespaceUri, blockMap);
-    compactRichValueCatalog(entries, parseXlsxMetadataModel(entries));
+    compactRichValueCatalog(entries, parseXlsxMetadataModel(entries)!);
 }
 // Rich pictures are indexed by the position of <rel>, not by the relationship
 // ID. Renumber retained slots and preserve media referenced by any other part.
-function compactPictureRelations(entries, catalog, valueMap) {
-    const part = catalog.parts.relations;
+function compactPictureRelations(entries: Map<string, Uint8Array>, catalog: XlsxRichValueCatalogModel, valueMap: ReadonlyMap<number, number>) {
+    const part = (catalog.parts as { relations?: any }).relations;
     if (!part) return;
     const discarded = new Set(), retained = new Set();
     for (const [index, value] of catalog.values.entries()) {
@@ -984,10 +992,10 @@ function compactPictureRelations(entries, catalog, valueMap) {
     writeXlsxPartTree(entries, part, document);
     for (const id of keep) removeIds.delete(id);
     if (removeIds.size) {
-        updateOoxmlRelationships(entries, part, {removeIds:[...removeIds]}, xlsxPartDrafts(entries));
+        updateOoxmlRelationships(entries, part, {removeIds:[...removeIds] as string[]}, xlsxPartDrafts(entries));
         const graph = readXlsxPackageGraph(entries);
         const paths = new Set(catalog.values.filter(value => removeIds.has(value.localImage?.relationshipId))
-            .map(value => value.localImage.partPath));
+            .map(value => value.localImage!.partPath));
         for (const set of graph.relationshipSets) for (const rel of set.relationships)
             if (rel.targetMode === 'Internal') paths.delete(rel.resolvedTarget);
         if (paths.size) {
@@ -997,21 +1005,21 @@ function compactPictureRelations(entries, catalog, valueMap) {
     }
     return mapping;
 }
-function compactRichValueCatalog(entries, metadata) {
+function compactRichValueCatalog(entries: Map<string, Uint8Array>, metadata: XlsxMetadataModel): void {
     const catalog = metadata.richValues;
     if (!catalog)
         return;
-    const roots = new Set();
+    const roots = new Set<number>();
     for (const block of metadata.valueMetadata)
         for (const record of block.records) {
             if (record.type.name === XLSX_RICH_VALUE_METADATA_NAME)
                 roots.add(xlsxRichValueIndex(metadata, record));
         }
-    const reachableValues = new Set();
-    const reachableArrays = new Set();
-    const reachableBags = new Set();
-    const reachableBagArrays = new Set();
-    const visitValue = (index) => {
+    const reachableValues = new Set<number>();
+    const reachableArrays = new Set<number>();
+    const reachableBags = new Set<number>();
+    const reachableBagArrays = new Set<number>();
+    const visitValue = (index: number) => {
         if (reachableValues.has(index))
             return;
         const value = catalog.values[index];
@@ -1029,7 +1037,7 @@ function compactRichValueCatalog(entries, metadata) {
                 visitBag(entry.value.index);
         }
     };
-    const visitArray = (index) => {
+    const visitArray = (index: number) => {
         if (reachableArrays.has(index))
             return;
         const array = catalog.arrays[index];
@@ -1045,7 +1053,7 @@ function compactRichValueCatalog(entries, metadata) {
                 visitArray(item.value.index);
         }
     };
-    const visitBag = (index) => {
+    const visitBag = (index: number) => {
         if (reachableBags.has(index))
             return;
         const bag = catalog.supportingPropertyBags[index];
@@ -1061,7 +1069,7 @@ function compactRichValueCatalog(entries, metadata) {
                 visitBagArray(item.value.index);
         }
     };
-    const visitBagArray = (index) => {
+    const visitBagArray = (index: number) => {
         if (reachableBagArrays.has(index))
             return;
         const array = catalog.supportingPropertyBagArrays[index];
@@ -1081,30 +1089,30 @@ function compactRichValueCatalog(entries, metadata) {
     const arrayMap = indexMapping(reachableArrays, catalog.arrays.length);
     const bagMap = indexMapping(reachableBags, catalog.supportingPropertyBags.length);
     const bagArrayMap = indexMapping(reachableBagArrays, catalog.supportingPropertyBagArrays.length);
-    const liveStructures = new Set([...reachableValues].map((index) => catalog.values[index].structureIndex));
+    const liveStructures = new Set([...reachableValues].map((index) => catalog.values[index]!.structureIndex));
     const structureMap = indexMapping(liveStructures, catalog.structures.length);
     const liveBagStructures = new Set([...reachableBags]
-        .map((index) => catalog.supportingPropertyBags[index].structureIndex));
+        .map((index) => catalog.supportingPropertyBags[index]!.structureIndex));
     const bagStructureMap = indexMapping(liveBagStructures, catalog.supportingPropertyBagStructures.length);
     const richDocument = readXlsxPartTree(entries, catalog.parts.data);
     const richRoot = rootElement(richDocument, XLSX_RICH_VALUE_NAMESPACE, 'rvData', catalog.parts.data);
     removeUnmappedChildren(richRoot, childOoxmlElements(richRoot, XLSX_RICH_VALUE_NAMESPACE, 'rv'), valueMap);
     for (const [oldIndex, newIndex] of valueMap) {
-        const model = catalog.values[oldIndex];
-        const element = childOoxmlElements(richRoot, XLSX_RICH_VALUE_NAMESPACE, 'rv')[newIndex];
+        const model = catalog.values[oldIndex]!;
+        const element = childOoxmlElements(richRoot, XLSX_RICH_VALUE_NAMESPACE, 'rv')[newIndex]!;
         setOoxmlAttribute(element, ooxmlName('', 's', ''), String(requiredMappedIndex(structureMap, model.structureIndex, 'rich value structure')));
         const valueElements = childOoxmlElements(element, XLSX_RICH_VALUE_NAMESPACE, 'v');
         for (const entry of model.entries) {
             if (imageMap && entry.key.startsWith('_rvRel:') && entry.valueType === 'integer' && imageMap.has(entry.value))
-                setElementText(valueElements[entry.index], String(imageMap.get(entry.value)));
+                setElementText(valueElements[entry.index]!, String(imageMap.get(entry.value)));
             if (typeof entry.value !== 'object')
                 continue;
             if (entry.value.kind === 'richValueReference')
-                setElementText(valueElements[entry.index], String(requiredMappedIndex(valueMap, entry.value.index, 'rich value')));
+                setElementText(valueElements[entry.index]!, String(requiredMappedIndex(valueMap, entry.value.index, 'rich value')));
             else if (entry.value.kind === 'richArrayReference')
-                setElementText(valueElements[entry.index], String(requiredMappedIndex(arrayMap, entry.value.index, 'rich array')));
+                setElementText(valueElements[entry.index]!, String(requiredMappedIndex(arrayMap, entry.value.index, 'rich array')));
             else if (entry.value.kind === 'supportingPropertyBagReference')
-                setElementText(valueElements[entry.index], String(requiredMappedIndex(bagMap, entry.value.index, 'supporting property bag')));
+                setElementText(valueElements[entry.index]!, String(requiredMappedIndex(bagMap, entry.value.index, 'supporting property bag')));
         }
     }
     setOoxmlAttribute(richRoot, ooxmlName('', 'count', ''), String(valueMap.size));
@@ -1118,7 +1126,7 @@ function compactRichValueCatalog(entries, metadata) {
     if (catalog.parts.supportingPropertyBagStructures)
         compactSupportingPropertyBagStructures(entries, catalog.parts.supportingPropertyBagStructures, bagStructureMap);
 }
-function rewriteRichValueMetadataRecords(entries, metadata, indexMap) {
+function rewriteRichValueMetadataRecords(entries: Map<string, Uint8Array>, metadata: XlsxMetadataModel, indexMap: ReadonlyMap<number, number>): void {
     const { document, root } = metadataDocument(entries, metadata);
     const namespaceUri = root.name.namespaceUri;
     const valueMetadata = firstOoxmlElement(root, namespaceUri, 'valueMetadata');
@@ -1132,7 +1140,7 @@ function rewriteRichValueMetadataRecords(entries, metadata, indexMap) {
     const futureIndexMap = indexMapping(live, blocks.length);
     removeUnmappedChildren(future, blocks, futureIndexMap);
     for (const [oldIndex] of futureIndexMap) {
-        const binding = findOoxmlElements(blocks[oldIndex], XLSX_RICH_VALUE_NAMESPACE, 'rvb')[0];
+        const binding = findOoxmlElements(blocks[oldIndex]!, XLSX_RICH_VALUE_NAMESPACE, 'rvb')[0]!;
         const original = xlsxRichValueIndex(metadata, { valueIndex: oldIndex });
         setOoxmlAttribute(binding, ooxmlName('', 'i', ''), String(requiredMappedIndex(indexMap, original, 'rich value metadata')));
     }
@@ -1143,45 +1151,45 @@ function rewriteRichValueMetadataRecords(entries, metadata, indexMap) {
     }
     writeXlsxPartTree(entries, metadata.partPath, document);
 }
-function compactRichArrays(entries, partPath, arrays, arrayMap, valueMap) {
+function compactRichArrays(entries: Map<string, Uint8Array>, partPath: string, arrays: NonNullable<XlsxMetadataModel['richValues']>['arrays'], arrayMap: ReadonlyMap<number, number>, valueMap: ReadonlyMap<number, number>): void {
     const document = readXlsxPartTree(entries, partPath);
     const root = rootElement(document, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 'arrayData', partPath);
     const elements = childOoxmlElements(root, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 'a');
     removeUnmappedChildren(root, elements, arrayMap);
     for (const [oldIndex, newIndex] of arrayMap) {
-        const array = arrays[oldIndex];
-        const values = childOoxmlElements(childOoxmlElements(root, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 'a')[newIndex], XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 'v');
+        const array = arrays[oldIndex]!;
+        const values = childOoxmlElements(childOoxmlElements(root, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 'a')[newIndex]!, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 'v');
         for (const value of array.values) {
             if (typeof value.value !== 'object')
                 continue;
             if (value.value.kind === 'richValueReference')
-                setElementText(values[value.index], String(requiredMappedIndex(valueMap, value.value.index, 'rich array value')));
+                setElementText(values[value.index]!, String(requiredMappedIndex(valueMap, value.value.index, 'rich array value')));
             else if (value.value.kind === 'richArrayReference')
-                setElementText(values[value.index], String(requiredMappedIndex(arrayMap, value.value.index, 'nested rich array')));
+                setElementText(values[value.index]!, String(requiredMappedIndex(arrayMap, value.value.index, 'nested rich array')));
         }
     }
     setOoxmlAttribute(root, ooxmlName('', 'count', ''), String(arrayMap.size));
     writeXlsxPartTree(entries, partPath, document);
 }
-function compactRichValueStructures(entries, partPath, mapping) {
+function compactRichValueStructures(entries: Map<string, Uint8Array>, partPath: string, mapping: ReadonlyMap<number, number>): void {
     const document = readXlsxPartTree(entries, partPath);
     const root = rootElement(document, XLSX_RICH_VALUE_NAMESPACE, 'rvStructures', partPath);
     removeUnmappedChildren(root, childOoxmlElements(root, XLSX_RICH_VALUE_NAMESPACE, 's'), mapping);
     setOoxmlAttribute(root, ooxmlName('', 'count', ''), String(mapping.size));
     writeXlsxPartTree(entries, partPath, document);
 }
-function compactSupportingPropertyBags(entries, partPath, bags, arrays, bagMap, arrayMap, structureMap) {
+function compactSupportingPropertyBags(entries: Map<string, Uint8Array>, partPath: string, bags: NonNullable<XlsxMetadataModel['richValues']>['supportingPropertyBags'], arrays: NonNullable<XlsxMetadataModel['richValues']>['supportingPropertyBagArrays'], bagMap: ReadonlyMap<number, number>, arrayMap: ReadonlyMap<number, number>, structureMap: ReadonlyMap<number, number>): void {
     const document = readXlsxPartTree(entries, partPath);
     const root = rootElement(document, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 'supportingPropertyBags', partPath);
     const arrayContainer = firstOoxmlElement(root, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 'spbArrays');
     if (arrayContainer) {
         removeUnmappedChildren(arrayContainer, childOoxmlElements(arrayContainer, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 'a'), arrayMap);
         for (const [oldIndex, newIndex] of arrayMap) {
-            const element = childOoxmlElements(arrayContainer, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 'a')[newIndex];
+            const element = childOoxmlElements(arrayContainer, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 'a')[newIndex]!;
             const values = childOoxmlElements(element, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 'v');
-            for (const item of arrays[oldIndex].values) {
+            for (const item of arrays[oldIndex]!.values) {
                 if (typeof item.value === 'object' && item.value.kind === 'supportingPropertyBagReference') {
-                    setElementText(values[item.index], String(requiredMappedIndex(bagMap, item.value.index, 'supporting property bag array value')));
+                    setElementText(values[item.index]!, String(requiredMappedIndex(bagMap, item.value.index, 'supporting property bag array value')));
                 }
             }
         }
@@ -1191,43 +1199,43 @@ function compactSupportingPropertyBags(entries, partPath, bags, arrays, bagMap, 
     if (bagContainer) {
         removeUnmappedChildren(bagContainer, childOoxmlElements(bagContainer, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 'spb'), bagMap);
         for (const [oldIndex, newIndex] of bagMap) {
-            const model = bags[oldIndex];
-            const element = childOoxmlElements(bagContainer, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 'spb')[newIndex];
+            const model = bags[oldIndex]!;
+            const element = childOoxmlElements(bagContainer, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 'spb')[newIndex]!;
             setOoxmlAttribute(element, ooxmlName('', 's', ''), String(requiredMappedIndex(structureMap, model.structureIndex, 'supporting property bag structure')));
             const values = childOoxmlElements(element, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 'v');
             for (const item of model.entries) {
                 if (typeof item.value !== 'object')
                     continue;
                 const mapping = item.value.kind === 'supportingPropertyBagReference' ? bagMap : arrayMap;
-                setElementText(values[item.index], String(requiredMappedIndex(mapping, item.value.index, item.value.kind)));
+                setElementText(values[item.index]!, String(requiredMappedIndex(mapping, item.value.index, item.value.kind)));
             }
         }
         setOoxmlAttribute(bagContainer, ooxmlName('', 'count', ''), String(bagMap.size));
     }
     writeXlsxPartTree(entries, partPath, document);
 }
-function compactSupportingPropertyBagStructures(entries, partPath, mapping) {
+function compactSupportingPropertyBagStructures(entries: Map<string, Uint8Array>, partPath: string, mapping: ReadonlyMap<number, number>): void {
     const document = readXlsxPartTree(entries, partPath);
     const root = rootElement(document, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 'spbStructures', partPath);
     removeUnmappedChildren(root, childOoxmlElements(root, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 's'), mapping);
     setOoxmlAttribute(root, ooxmlName('', 'count', ''), String(mapping.size));
     writeXlsxPartTree(entries, partPath, document);
 }
-function indexMapping(reachable, length) {
-    const mapping = new Map();
+function indexMapping(reachable: ReadonlySet<number>, length: number): ReadonlyMap<number, number> {
+    const mapping = new Map<number, number>();
     for (let index = 0, next = 0; index < length; index += 1) {
         if (reachable.has(index))
             mapping.set(index, next++);
     }
     return mapping;
 }
-function removeUnmappedChildren(parent, elements, mapping) {
+function removeUnmappedChildren(parent: OoxmlXmlElement, elements: readonly OoxmlXmlElement[], mapping: ReadonlyMap<number, number>): void {
     for (const [index, element] of elements.entries()) {
         if (!mapping.has(index))
             parent.children.splice(parent.children.indexOf(element), 1);
     }
 }
-function rewriteWorksheetMetadataIndexes(entries, namespaceUri, mapping) {
+function rewriteWorksheetMetadataIndexes(entries: Map<string, Uint8Array>, namespaceUri: string, mapping: ReadonlyMap<number, number>): void {
     for (const sheet of inspectXlsxPackage(entries).parts.sheets) {
         if (sheet.kind !== 'worksheet')
             continue;
@@ -1249,25 +1257,25 @@ function rewriteWorksheetMetadataIndexes(entries, namespaceUri, mapping) {
             writeXlsxPartTree(entries, sheet.partPath, document);
     }
 }
-function metadataDocument(entries, metadata) {
+function metadataDocument(entries: Map<string, Uint8Array>, metadata: XlsxMetadataModel) {
     const document = readXlsxPartTree(entries, metadata.partPath);
     return { document, root: rootElement(document, rootNamespace(entries, metadata.partPath), 'metadata', metadata.partPath) };
 }
-function rootNamespace(entries, partPath) {
+function rootNamespace(entries: Map<string, Uint8Array>, partPath: string): string {
     const document = readXlsxPartTree(entries, partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root)
         throw new Error(`XLSX XML root is missing: ${partPath}`);
     return root.name.namespaceUri;
 }
-function rootElement(document, namespaceUri, localName, partPath) {
+function rootElement(document: OoxmlXmlDocument, namespaceUri: string, localName: string, partPath: string): OoxmlXmlElement {
     const roots = document.children.filter((node) => node.kind === 'element');
-    if (roots.length !== 1 || roots[0].name.namespaceUri !== namespaceUri || roots[0].name.localName !== localName) {
+    if (roots.length !== 1 || roots[0]!.name.namespaceUri !== namespaceUri || roots[0]!.name.localName !== localName) {
         throw new Error(`XLSX ${localName} root is invalid: ${partPath}`);
     }
-    return roots[0];
+    return roots[0]!;
 }
-function unsignedCellAttribute(cell, name) {
+function unsignedCellAttribute(cell: OoxmlXmlElement, name: string): number | undefined {
     const raw = getOoxmlAttribute(cell, undefined, name);
     if (raw === undefined)
         return undefined;
@@ -1278,16 +1286,16 @@ function unsignedCellAttribute(cell, name) {
         throw new Error(`XLSX cell ${name} is out of range: ${raw}`);
     return value;
 }
-function setElementText(element, value) {
+function setElementText(element: OoxmlXmlElement, value: string): void {
     element.children = [{ kind: 'text', value }];
 }
-function requiredMappedIndex(mapping, oldIndex, label) {
+function requiredMappedIndex(mapping: ReadonlyMap<number, number>, oldIndex: number, label: string): number {
     const mapped = mapping.get(oldIndex);
     if (mapped === undefined)
         throw new Error(`XLSX live ${label} reference was removed: ${oldIndex}`);
     return mapped;
 }
-function extensionInsertionIndex(root) {
+function extensionInsertionIndex(root: OoxmlXmlElement): number {
     const extension = childOoxmlElements(root, root.name.namespaceUri, 'extLst')[0];
     return extension ? root.children.indexOf(extension) : root.children.length;
 }

@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PdfCffInfo, PdfFontDefinition } from '../pdfTypes.js';
+import type { PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfNumberArray as numberArray, pdfNumericValue as numericValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { pdfCffGlyphNameAliases } from './pdfCffData.js';
 import { parsePdfCffInfo } from './pdfCffInfo.js';
@@ -6,8 +7,8 @@ import { createPdfFixed16, createPdfInt16, createPdfUint16, createPdfUint32, } f
 import { pdfGlyphWidth, } from './pdfFontDefinition.js';
 import { glyphNameToUnicode, pdfTextHexKeyFromBytes, } from './pdfTextEncoding.js';
 import { buildPdfNameTable, buildPdfOs2Table, buildPdfPostTable, buildPdfSfnt, } from './pdfOpentypeTables.js';
-function buildCffUnicodeMap(font, cffInfo) {
-    const glyphByName = new Map();
+function buildCffUnicodeMap(font: PdfFontDefinition, cffInfo: PdfCffInfo): Map<number, number> {
+    const glyphByName = new Map<string, number>();
     cffInfo.glyphNames.forEach((name, index) => {
         for (const alias of pdfCffGlyphNameAliases(name)) {
             if (!glyphByName.has(alias)) {
@@ -15,7 +16,7 @@ function buildCffUnicodeMap(font, cffInfo) {
             }
         }
     });
-    const cmap = new Map();
+    const cmap = new Map<number, number>();
     cffInfo.glyphNames.forEach((glyphName, glyphId) => {
         const unicode = glyphNameToUnicode(glyphName);
         const codePoint = unicode ? Array.from(unicode)[0]?.codePointAt(0) : undefined;
@@ -49,7 +50,7 @@ function buildCffUnicodeMap(font, cffInfo) {
     }
     return cmap;
 }
-function buildCmapTable(unicodeToGlyph) {
+function buildCmapTable(unicodeToGlyph: Map<number, number>): { table: Buffer; firstChar: number; lastChar: number } {
     const codePoints = Array.from(unicodeToGlyph.keys())
         .filter((codePoint) => codePoint > 0 && codePoint < 0xffff && (codePoint < 0xd800 || codePoint > 0xdfff))
         .sort((left, right) => left - right);
@@ -60,7 +61,7 @@ function buildCmapTable(unicodeToGlyph) {
         })), { start: 0xffff, end: 0xffff, delta: 1 }];
     const segCount = segments.length;
     const searchPower = 2 ** Math.floor(Math.log2(segCount));
-    const parts = [
+    const parts: Buffer[] = [
         createPdfUint16(4),
         createPdfUint16(16 + segCount * 8),
         createPdfUint16(0),
@@ -89,7 +90,7 @@ function buildCmapTable(unicodeToGlyph) {
         lastChar: codePoints[codePoints.length - 1] ?? 126,
     };
 }
-function cffGlyphWidths(font, cffInfo) {
+function cffGlyphWidths(font: PdfFontDefinition, cffInfo: PdfCffInfo): number[] {
     return Array.from({ length: cffInfo.glyphCount }, (_, glyphId) => {
         const sourceCode = Array.from(font.encodingGlyphNames.entries()).find(([, glyphName]) => {
             const aliases = pdfCffGlyphNameAliases(glyphName);
@@ -99,7 +100,7 @@ function cffGlyphWidths(font, cffInfo) {
         return typeof sourceCode === 'number' ? pdfGlyphWidth(font, sourceCode) : font.defaultWidth;
     });
 }
-export function buildOpenTypeFromCff(cff, font, descriptor) {
+export function buildOpenTypeFromCff(cff: Buffer, font: PdfFontDefinition, descriptor: PdfDictValue | null): Buffer {
     const cffInfo = parsePdfCffInfo(cff);
     if (!cffInfo || cffInfo.glyphCount <= 0) {
         throw new Error('无法解析内嵌 CFF 字体的字形表。');
@@ -112,7 +113,7 @@ export function buildOpenTypeFromCff(cff, font, descriptor) {
     const weight = numericValue(descriptor?.entries.FontWeight) ?? 400;
     const advanceMax = Math.max(...glyphWidths, font.defaultWidth, 1);
     const xMax = Math.max(1, Math.round(bbox[2] ?? 1000));
-    const tables = {
+    const tables: Record<string, Buffer> = {
         'CFF ': cff,
         cmap: cmap.table,
         head: Buffer.concat([

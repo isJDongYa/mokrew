@@ -1,4 +1,9 @@
-// @ts-nocheck
+import type {
+  PdfAnnotationAppearanceSnapshot, PdfAnnotationAppearanceStateSnapshot, PdfAnnotationSnapshot,
+  PdfAnnotationSnapshotContext, PdfDestinationSnapshot,
+} from '../pdfTypes.js';
+import type { PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { pdfMarkupData, pdfReviewState, usePdfBorderStyle } from './pdfAnnotationSemantics.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { describePdfDate } from '../syntax/pdfDate.js';
@@ -10,13 +15,16 @@ import { extractPdfAnnotationAppearanceCharacteristics, extractPdfAnnotationBord
 import { pdfAnnotationCanHavePopup, isStandardPdfAnnotationSubtype } from './pdfAnnotationTypes.js';
 import { extractPdfDestinationSnapshot } from './pdfDestinationStructure.js';
 import { extractPdfFileAttachmentAnnotation } from './pdfAttachmentStructure.js';
-import { pdfStructureNormalizedRect, pdfStructureRefKey, pdfStructureResolvedArray, pdfStructureResolvedDict, pdfStructureResolvedValue, pdfStructureStringValue, pdfStructureValueType, } from './pdfDocumentStructureHelpers.js';
+import {
+  pdfStructureNormalizedRect, pdfStructureRefKey, pdfStructureResolvedArray, pdfStructureResolvedDict,
+  pdfStructureResolvedValue, pdfStructureStringValue,
+} from './pdfDocumentStructureHelpers.js';
 import { pdfStructureActionSnapshot, pdfStructureAdditionalActionsSnapshot } from './pdfActionStructure.js';
 import { readPdfAnnotationMeasurement,readPdfMeasurementDefinition } from './pdfAnnotationMeasurement.js';
 import { snapshotPdfSpecialAnnotation } from './pdfSpecialAnnotationStructure.js';
 import { pdfModelExternalMarkup } from '../model3d/pdfModelViewDetails.js';
 import { pdfFixedPrintWatermark } from '../geometry/pdfAnnotationGeometry.js';
-const PDF_ANNOTATION_FLAGS = [
+const PDF_ANNOTATION_FLAGS: Array<[number, string]> = [
     [1, 'Invisible'],
     [2, 'Hidden'],
     [4, 'Print'],
@@ -28,17 +36,17 @@ const PDF_ANNOTATION_FLAGS = [
     [256, 'ToggleNoView'],
     [512, 'LockedContents'],
 ];
-function refSnapshot(value) {
+function refSnapshot(value: PdfRefValue | null): string | undefined {
     return pdfStructureRefKey(value) ?? undefined;
 }
-function annotationFlagNames(flags) {
+function annotationFlagNames(flags: number | null): string[] | undefined {
     if (typeof flags !== 'number') {
         return undefined;
     }
     const names = PDF_ANNOTATION_FLAGS.flatMap(([bit, name]) => (flags & bit) !== 0 ? [name] : []);
     return names.length > 0 ? names : undefined;
 }
-function appearanceStreamSnapshot(document, value, state) {
+function appearanceStreamSnapshot(document: PdfDocumentModel, value: PdfValue, state?: string): PdfAnnotationAppearanceStateSnapshot | null {
     const ref = isPdfRef(value) ? refSnapshot(value) : undefined;
     const resolved = pdfStructureResolvedValue(document, value);
     if (!isPdfStream(resolved)) {
@@ -53,7 +61,7 @@ function appearanceStreamSnapshot(document, value, state) {
         ...(bbox ? { bbox } : {}),
     };
 }
-function appearanceStates(document, value) {
+function appearanceStates(document: PdfDocumentModel, value: PdfValue | undefined): PdfAnnotationAppearanceStateSnapshot[] | undefined {
     if (typeof value === 'undefined') {
         return undefined;
     }
@@ -71,12 +79,12 @@ function appearanceStates(document, value) {
     });
     return states.length > 0 ? states : undefined;
 }
-function extractAppearance(document, value) {
+function extractAppearance(document: PdfDocumentModel, value: PdfValue | undefined): PdfAnnotationAppearanceSnapshot | undefined {
     const appearance = pdfStructureResolvedDict(document, value);
     if (!appearance) {
         return undefined;
     }
-    const snapshot = {};
+    const snapshot: PdfAnnotationAppearanceSnapshot = {};
     const normal = appearanceStates(document, appearance.entries.N);
     const rollover = appearanceStates(document, appearance.entries.R);
     const down = appearanceStates(document, appearance.entries.D);
@@ -91,10 +99,10 @@ function extractAppearance(document, value) {
     }
     return Object.keys(snapshot).length > 0 ? snapshot : undefined;
 }
-export function createPdfAnnotationSnapshot(document, annotationValue, context, namedDestinations) {
+export function createPdfAnnotationSnapshot(document: PdfDocumentModel, annotationValue: PdfValue, context: PdfAnnotationSnapshotContext, namedDestinations?: readonly Record<string, any>[]): PdfAnnotationSnapshot | null {
     const annotationRef = isPdfRef(annotationValue) ? annotationValue : null;
     const annotation = pdfStructureResolvedDict(document, annotationValue);
-    const get = (key) => pdfStructureResolvedValue(document, annotation?.entries[key]);
+    const get = (key: string) => pdfStructureResolvedValue(document, annotation?.entries[key]);
     const subtype = pdfNameValue(get('Subtype'));
     if (!annotation || !subtype) {
         return null;
@@ -103,7 +111,7 @@ export function createPdfAnnotationSnapshot(document, annotationValue, context, 
     const pageRef = context.pageRef ?? explicitPageRef;
     const popup = subtype === 'Popup';
     const missingRequiredEntries = missingAnnotationEntries(document, annotation.entries);
-    const annotationSnapshot = {
+    const annotationSnapshot: PdfAnnotationSnapshot = {
         ...(missingRequiredEntries.length ? { missingRequiredEntries } : {}),
         id: `annot:${pdfStructureRefKey(annotationRef) ?? context.fallbackIdIndex}`,
         ...(annotationRef ? { ref: refSnapshot(annotationRef) } : {}),
@@ -167,7 +175,7 @@ export function createPdfAnnotationSnapshot(document, annotationValue, context, 
         annotationSnapshot.invalidVertices=true;
     const endings = subtype === 'Polygon' ? undefined : get('LE');
     const lineEndings = Array.isArray(endings) ? endings.map(item => pdfNameValue(pdfStructureResolvedValue(document, item))) : undefined;
-    const resolveMeasure=value=>pdfStructureResolvedValue(document,value);
+    const resolveMeasure=(value: PdfValue)=>pdfStructureResolvedValue(document,value);
     const measurementScale=readPdfMeasurementDefinition(annotation.entries.Measure,resolveMeasure);
     const measurement = readPdfAnnotationMeasurement(get('Measure'), subtype, linePoints ?? vertices,resolveMeasure,measurementScale);
     const interiorColor = pdfNumberArray(get('IC'));
@@ -187,7 +195,7 @@ export function createPdfAnnotationSnapshot(document, annotationValue, context, 
     const appearance = popup ? undefined : extractAppearance(document, annotation.entries.AP);
     if (popup) {
         const parent = pdfStructureResolvedDict(document, annotation.entries.Parent);
-        const inherited = key => pdfStructureResolvedValue(document, parent?.entries[key]) ?? get(key);
+        const inherited = (key: string) => pdfStructureResolvedValue(document, parent?.entries[key]) ?? get(key);
         annotationSnapshot.popupPresentation = {
             contents: pdfStructureStringValue(inherited('Contents')),
             title: pdfStructureStringValue(inherited('T')),
@@ -322,11 +330,11 @@ export function createPdfAnnotationSnapshot(document, annotationValue, context, 
         annotationSnapshot.caption={position:pdfNameValue(get('CP'))??'Inline',offset:offset?.length===2?offset:[0,0]};
     }
     if (vertices) annotationSnapshot.vertices = vertices;
-    if (lineEndings?.length === 2 && lineEndings.every(Boolean)) annotationSnapshot.lineEndings = lineEndings;
+    if (lineEndings?.length === 2 && lineEndings.every(Boolean)) annotationSnapshot.lineEndings = lineEndings as string[];
     if (measurement) annotationSnapshot.measurement = measurement;
     if (interiorColor) annotationSnapshot.interiorColor = interiorColor;
     if (destination) {
-        annotationSnapshot.destination = destination;
+        annotationSnapshot.destination = destination as PdfDestinationSnapshot;
     }
     if (action) {
         annotationSnapshot.action = action;
@@ -363,11 +371,11 @@ export function createPdfAnnotationSnapshot(document, annotationValue, context, 
     }
     return annotationSnapshot;
 }
-export function extractPdfPageAnnotations(document, namedDestinations) {
-    const annotationsByPage = new Map();
+export function extractPdfPageAnnotations(document: PdfDocumentModel, namedDestinations: readonly Record<string, any>[]): Map<number, PdfAnnotationSnapshot[]> {
+    const annotationsByPage = new Map<number, PdfAnnotationSnapshot[]>();
     for (const page of document.getPages()) {
         const annotations = pdfStructureResolvedArray(document, page.dict.entries.Annots);
-        const pageAnnotations = [];
+        const pageAnnotations: PdfAnnotationSnapshot[] = [];
         for (const annotationValue of annotations) {
             const annotationSnapshot = createPdfAnnotationSnapshot(document, annotationValue, {
                 fallbackIdIndex: pageAnnotations.length + 1,

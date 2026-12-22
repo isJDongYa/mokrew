@@ -18,7 +18,7 @@ export function drawingModificationMarker(node: Element, source?: Source) {
     .flatMap((list: Element) => childOoxmlElements(list, ns, 'ext'))
     .filter((ext: Element) => getOoxmlAttribute(ext, '', 'uri')?.toUpperCase() === extensionUri);
   if (extensions.length !== 1) return;
-  const markers = childOoxmlElements(extensions[0], OOXML_NAMESPACE.powerpoint2010, 'modId');
+  const markers = childOoxmlElements(extensions[0]!, OOXML_NAMESPACE.powerpoint2010, 'modId');
   if (markers.length !== 1) return;
   const raw = getOoxmlAttribute(markers[0], '', 'val')?.trim();
   if (raw && /^(?:\+?\d+|-0+)$/u.test(raw) && Number(raw) <= 0xffffffff) {
@@ -33,5 +33,5 @@ export function readPptxDrawingModificationId(node: Element, source?: Source): n
 export function writePptxDrawingModificationId(node: Element, value: number) {
   const target = drawingModificationMarker(node);
   if (!target) throw new Error('PPTX drawing modification marker is missing or ambiguous');
-  setOoxmlAttribute(target.node, ooxmlName('', 'val', ''), String(value));
+  setOoxmlAttribute(target.node!, ooxmlName('', 'val', ''), String(value));
 }

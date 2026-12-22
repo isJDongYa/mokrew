@@ -94,7 +94,7 @@ function structuredAreas(node, current, cell, context) {
 }
 
 // Reference-valued formulas use rectangles, so entire rows and columns never allocate a cell per address.
-export function resolveXlsxReference(node, current, cell, context, names = new Set(), resolveCall) {
+export function resolveXlsxReference(node, current, cell, context, names = new Set(), resolveCall?) {
     if (node.workbook !== undefined) return '#BLOCKED!';
     if (node.kind === 'group') return resolveXlsxReference(node.expression, current, cell, context, names, resolveCall);
     if (node.kind === 'call' || node.kind === 'spill') return resolveCall?.(node, current, cell, names);

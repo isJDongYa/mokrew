@@ -20,7 +20,7 @@ export function localXmlValues(xml:string,path:string,report?:Record<string,stri
   if(!steps.length||attribute!==undefined&&!/^[A-Za-z_][\w.-]*$/u.test(attribute))return fail('unsupported-path');
   try{
     const doc=parseOoxmlXml(xml,'local formula');
-    let nodes:ElementNode[]=[documentElement(doc)];
+    let nodes:ElementNode[]=[documentElement(doc as Parameters<typeof documentElement>[0])];
     if(descendants){
       const tag=steps[0]!;
       if(!/^[A-Za-z_][\w.-]*$/u.test(tag))return fail('unsupported-path');

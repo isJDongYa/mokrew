@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PdfFontDefinition } from '../pdfTypes.js';
+import type { PdfDictValue, PdfIndirectObject, PdfRefValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { createHash } from 'node:crypto';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { pdfFontFileStreamForDescriptor } from './pdfFontDescriptors.js';
@@ -14,7 +15,7 @@ import { pdfAdobeCidUnicode, pdfPredefinedToUnicode } from './pdfAdobeCidUnicode
 import { type3CharProcsForDefinition, type3FontMatrixForDefinition, } from './pdfType3Font.js';
 export { descendantFontForFont, pdfFontDescriptorForFont, pdfFontFileStreamForDescriptor, } from './pdfFontDescriptors.js';
 export { parsePdfCidWidthArray, pdfGlyphWidth } from './pdfFontMetrics.js';
-export function createPdfFontDefinition(objects, resourceName, fontDict, fontRef = null, environmentBonds) {
+export function createPdfFontDefinition(objects: Map<string, PdfIndirectObject>, resourceName: string, fontDict: PdfDictValue | null, fontRef: PdfRefValue | null = null, environmentBonds?: Record<string, any> | undefined): PdfFontDefinition {
     const descendant = descendantFontForFont(objects, fontDict);
     const metricsDict = descendant ?? fontDict;
     const firstChar = numericValue(metricsDict?.entries.FirstChar) ?? 0;
@@ -43,14 +44,14 @@ export function createPdfFontDefinition(objects, resourceName, fontDict, fontRef
     // A damaged font program need not invalidate ToUnicode, /Widths or the
     // rest of the page. Never let a local face disguise a damaged source.
     const slot=['FontFile2','FontFile','FontFile3'].find(key=>descriptor?.entries[key]!==undefined &&
-        (key!=='FontFile' || ['MMType1','Type1'].includes(subtype)));
-    const raw=descriptor?.entries[slot];
-    const sourceRef=raw?.kind==='ref' ? [raw.objectNumber,raw.generationNumber] : undefined;
+        (key!=='FontFile' || ['MMType1','Type1'].includes(subtype!)));
+    const raw=descriptor?.entries[slot!];
+    const sourceRef=(raw as { kind?: string })?.kind==='ref' ? [(raw as { objectNumber: number }).objectNumber,(raw as { generationNumber: number }).generationNumber] : undefined;
     let unreadable=false;
-    const program=load=>{
+    const program=(load: (...args: any[]) => any | null)=>{
         try { return load(); }
         catch(error) {
-            if(error?.name==='AbortError' || error?.code?.startsWith?.('PDF_PARSE_') || error?.metric)throw error;
+            if((error as { name: string })?.name==='AbortError' || (error as { code: string })?.code?.startsWith?.('PDF_PARSE_') || (error as { metric: any })?.metric)throw error;
             unreadable=true;
             return null;
         }
@@ -69,9 +70,9 @@ export function createPdfFontDefinition(objects, resourceName, fontDict, fontRef
     const substitute = !slot && ((subtype === 'Type1' || subtype === 'TrueType') ? { descriptorFlags, base14: subtype === 'Type1' }
         : registry==='Adobe' && ordering==='Japan1' ? { ordering } : undefined);
     const systemFont = subtype !== 'Type3'
-        ? resolvePdfSystemFont(baseFont, environmentBonds, undefined, substitute)
+        ? resolvePdfSystemFont(baseFont, environmentBonds, undefined, substitute as Exclude<typeof substitute, false>)
         : null;
-    let programDigest;
+    let programDigest: any;
     const fingerprint = () => {
         if (!hasEmbeddedOutlineFont) return systemFont?.sha256;
         if (programDigest !== undefined) return programDigest;
@@ -86,7 +87,7 @@ export function createPdfFontDefinition(objects, resourceName, fontDict, fontRef
         : null;
     return {
         resourceName,
-        ...(subtype==='Type0' && fontDict.entries.MokrewShaped===1 ? {shaped:true} : {}),
+        ...(subtype==='Type0' && fontDict!.entries.MokrewShaped===1 ? {shaped:true} : {}),
         program:slot ? {slot,sourceRef,format:embeddedTrueTypeFont?'TrueType':embeddedCffFont?'CFF':type1Font?'Type1':undefined,
             ...(damaged?{issue:unreadable?'unreadable-program':'invalid-or-unsupported-program'}:{})}:undefined,
         resourceId: embeddedFont?.resourceId ?? pdfFontResourceId(resourceName, fontRef),

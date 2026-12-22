@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import {
@@ -7,17 +8,17 @@ import {
     pdfStructureStringValue,
 } from './pdfDocumentStructureHelpers.js';
 
-function documentInfoValue(value) {
+function documentInfoValue(value: PdfValue) {
     if (typeof value === 'string') return pdfStructureStringValue(value);
     if (typeof value === 'number' || typeof value === 'boolean') return value;
     return pdfNameValue(value);
 }
 
-export function extractPdfDocumentInfo(document) {
+export function extractPdfDocumentInfo(document: PdfDocumentModel) {
     const infoValue = document.trailer.entries.Info;
     const info = pdfStructureResolvedDict(document, infoValue);
     if (!info) return undefined;
-    const snapshot = {
+    const snapshot: Record<string, PdfValue | undefined> = {
         ...(isPdfRef(infoValue) ? { ref: pdfStructureRefKey(infoValue) } : {}),
     };
     for (const [key, value] of Object.entries(info.entries)) {

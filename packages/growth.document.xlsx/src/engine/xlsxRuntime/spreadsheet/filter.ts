@@ -1,4 +1,8 @@
-// @ts-nocheck
+import type {
+  XlsxAutoFilterModel, XlsxDateGroupItem, XlsxFilterCriteria, XlsxIconSetType, XlsxSortConditionModel,
+  XlsxSortStateModel,
+} from './spreadsheetTypes.js';
+import type { OoxmlXmlElement, XlsxCellRangeReference } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellRangeReference } from './cellReference.js';
 import { xmlDateTime } from './xmlDateTime.js';
@@ -7,14 +11,14 @@ import { decodeSpreadsheetText } from './spreadsheetText.js';
 import { tableHeaderSortKey } from '../compatibility/source.js';
 import { readRichFilter, richSortEntries, richSortFields } from './richFilterSort.js';
 const x14=ns.spreadsheet2010DataValidation;
-const isExtended=element=>element.name.namespaceUri===x14;
-function extendedFields(element,allowed) {
+const isExtended=(element: OoxmlXmlElement | undefined)=>element!.name.namespaceUri===x14;
+function extendedFields(element: OoxmlXmlElement,allowed: string[]) {
     if(element.attributes.some(({name})=>name.namespaceUri!==ns.xmlns &&
         (name.namespaceUri || !allowed.includes(name.localName))) ||
        element.children.some(n=>(n.kind==='text'||n.kind==='cdata') && n.value.trim()))
         throw new Error('XLSX x14 '+element.name.localName+' contains unsupported data');
 }
-function criteriaText(element) {
+function criteriaText(element: OoxmlXmlElement) {
     const raw=getOoxmlAttribute(element,'','val');
     if(!isExtended(element)||raw===undefined)return raw;
     const value=decodeSpreadsheetText(raw);
@@ -43,12 +47,12 @@ export const XLSX_CALENDAR_TYPES = Object.freeze([
 ]);
 // Excel can write absolute A1 references in filter/sort attributes.
 // Normalize only valid column and row anchors, never arbitrary '$' characters.
-function filterRange(raw) {
+function filterRange(raw: string | undefined) {
     const cell = /^\$?([a-z]+)\$?([1-9]\d*)$/iu;
-    return parseXlsxCellRangeReference(raw.trim().split(':').map(part => part.replace(cell, '$1$2')).join(':'));
+    return parseXlsxCellRangeReference(raw!.trim().split(':').map(part => part.replace(cell, '$1$2')).join(':'));
 }
 
-export function parseXlsxAutoFilter(element, namespaceUri, stableId) {
+export function parseXlsxAutoFilter(element: OoxmlXmlElement | undefined, namespaceUri: string, stableId: string): XlsxAutoFilterModel | undefined {
     if (!element)
         return undefined;
     const rawReference = getOoxmlAttribute(element, '', 'ref');
@@ -57,9 +61,9 @@ export function parseXlsxAutoFilter(element, namespaceUri, stableId) {
     const referenceWidth = range ? range.end.column-range.start.column+1 : undefined;
     const children = childOoxmlElements(element);
     let phase = 0;
-    let sortElement;
+    let sortElement: OoxmlXmlElement | undefined;
     let extensionSeen = false;
-    const columnElements = [];
+    const columnElements: OoxmlXmlElement[] = [];
     for (const child of children) {
         if (child.name.namespaceUri !== namespaceUri)
             throw new Error('XLSX autoFilter contains an unsupported namespace child');
@@ -76,7 +80,7 @@ export function parseXlsxAutoFilter(element, namespaceUri, stableId) {
         else
             throw new Error(`XLSX autoFilter child order or multiplicity is invalid: ${child.name.localName}`);
     }
-    const columnIds = new Set();
+    const columnIds = new Set<number>();
     const columns = columnElements.map((column, index) => {
         const columnId = requiredUnsigned(column, 'colId', 'filterColumn');
         if (referenceWidth !== undefined && columnId >= referenceWidth) {
@@ -90,13 +94,13 @@ export function parseXlsxAutoFilter(element, namespaceUri, stableId) {
             throw new Error(`XLSX filterColumn ${columnId} may contain only one criteria choice`);
         let criteria;
         if (criteriaElements.length === 1) {
-            const criteriaElement = criteriaElements[0];
+            const criteriaElement = criteriaElements[0]!;
             if (isExtended(criteriaElement) && ['customFilters','iconFilter'].includes(criteriaElement.name.localName)) {
                 criteria=parseCriteria(criteriaElement,x14);
             } else if (criteriaElement.name.namespaceUri !== namespaceUri)
                 throw new Error('XLSX filterColumn criteria namespace is unsupported');
             else criteria = criteriaElement.name.localName === 'extLst'
-                ? readRichFilter(criteriaElement,parseCriteria) : parseCriteria(criteriaElement, namespaceUri);
+                ? readRichFilter(criteriaElement as Parameters<typeof readRichFilter>[0],parseCriteria) : parseCriteria(criteriaElement, namespaceUri);
         }
         return Object.freeze({
             id: `${stableId}:column:${columnId}`,
@@ -115,7 +119,7 @@ export function parseXlsxAutoFilter(element, namespaceUri, stableId) {
         ...(sortState ? { sortState } : {}),
     });
 }
-export function parseXlsxSortState(element, namespaceUri, stableId, table = undefined) {
+export function parseXlsxSortState(element: OoxmlXmlElement | undefined, namespaceUri: string, stableId: string, table: Record<string, any> | undefined = undefined): XlsxSortStateModel | undefined {
     if (!element)
         return undefined;
     const rawReference = getOoxmlAttribute(element, '', 'ref');
@@ -124,7 +128,7 @@ export function parseXlsxSortState(element, namespaceUri, stableId, table = unde
     const range = filterRange(rawReference);
     const reference = range.reference;
     const children = childOoxmlElements(element);
-    const conditions = [];
+    const conditions: OoxmlXmlElement[] = [];
     let extensionSeen = false;
     for (const child of children) {
         if (child.name.namespaceUri !== namespaceUri && !(isExtended(child)&&child.name.localName==='sortCondition'))
@@ -139,7 +143,7 @@ export function parseXlsxSortState(element, namespaceUri, stableId, table = unde
     if (conditions.length > 64)
         throw new Error(`XLSX sortState has more than 64 sort conditions: ${conditions.length}`);
     const columnSort = booleanAttribute(element, 'columnSort', false, 'sortState');
-    const parseCondition = (condition,index,rich=false) => {
+    const parseCondition = (condition: OoxmlXmlElement,index: number,rich=false) => {
         if (childOoxmlElements(condition).length > 0)
             throw new Error('XLSX sortCondition must be empty');
         const rawConditionReference = getOoxmlAttribute(condition, '', 'ref');
@@ -149,8 +153,8 @@ export function parseXlsxSortState(element, namespaceUri, stableId, table = unde
         let referenceKey = key;
         if (key.start.row<range.start.row || key.end.row>range.end.row ||
             key.start.column<range.start.column || key.end.column>range.end.column) {
-            referenceKey = table && !columnSort && !rich && conditions.length === 1 &&
-                tableHeaderSortKey(table, range, key);
+            referenceKey = (table && !columnSort && !rich && conditions.length === 1 &&
+                tableHeaderSortKey(table as Parameters<typeof tableHeaderSortKey>[0], range, key)) as XlsxCellRangeReference;
             if (!referenceKey)
                 throw new Error('XLSX sortCondition '+rawConditionReference+' is outside sortState '+reference);
         }
@@ -163,7 +167,7 @@ export function parseXlsxSortState(element, namespaceUri, stableId, table = unde
             validateIconId(iconSet ?? '3Arrows', iconId, 'sortCondition');
         const differentialFormatId = optionalUnsigned(condition, 'dxfId', 'sortCondition');
         const customList = getOoxmlAttribute(condition, '', 'customList');
-        const record = {
+        const record: Record<string, any> = {
             id: `${stableId}:${rich?'rich-condition':'condition'}:${index}`,
             index,
             reference: referenceKey.reference,
@@ -189,10 +193,10 @@ export function parseXlsxSortState(element, namespaceUri, stableId, table = unde
             record.extensionNamespace=x14;
             if(sortBy==='icon')record.noIcon=iconId===undefined||iconSet===undefined||iconSet==='NoIcons';
         }
-        return rich ? richSortFields(condition,key,columnSort,record) : Object.freeze(record);
+        return (rich ? richSortFields(condition as Parameters<typeof richSortFields>[0],key,columnSort,record as Parameters<typeof richSortFields>[3]) : Object.freeze(record)) as XlsxSortConditionModel;
     };
     const parsedConditions = conditions.map((condition,index)=>parseCondition(condition,index));
-    const richConditions = extensionSeen ? richSortEntries(children.at(-1)).map(({item},index)=>parseCondition(item,index,true)) : [];
+    const richConditions = extensionSeen ? richSortEntries(children.at(-1) as Parameters<typeof richSortEntries>[0]).map(({item},index)=>parseCondition(item,index,true)) : [];
     return Object.freeze({
         id: stableId,
         reference,
@@ -204,7 +208,7 @@ export function parseXlsxSortState(element, namespaceUri, stableId, table = unde
     });
 }
 export {filterRange as parseXlsxFilterRange,parseCriteria as parseXlsxFilterCriteria};
-function parseCriteria(element, namespaceUri) {
+function parseCriteria(element: OoxmlXmlElement, namespaceUri: string): XlsxFilterCriteria | undefined {
     switch (element.name.localName) {
         case 'filters': return parseValuesCriteria(element, namespaceUri);
         case 'customFilters': return parseCustomCriteria(element, namespaceUri);
@@ -216,9 +220,9 @@ function parseCriteria(element, namespaceUri) {
         default: throw new Error(`XLSX filterColumn criteria is unsupported: ${element.name.localName}`);
     }
 }
-function parseValuesCriteria(element, namespaceUri) {
-    const values = [];
-    const dateGroups = [];
+function parseValuesCriteria(element: OoxmlXmlElement, namespaceUri: string): XlsxFilterCriteria {
+    const values: (string | undefined)[] = [];
+    const dateGroups: XlsxDateGroupItem[] = [];
     const extendedIndexes=[];
     let datePhase = false;
     for (const child of childOoxmlElements(element)) {
@@ -249,7 +253,7 @@ function parseValuesCriteria(element, namespaceUri) {
         calendarType: enumAttribute(element, 'calendarType', XLSX_CALENDAR_TYPES, 'none', 'filters'),
     });
 }
-function parseDateGroup(element) {
+function parseDateGroup(element: OoxmlXmlElement): XlsxDateGroupItem {
     assertEmpty(element, 'dateGroupItem');
     const year = requiredUnsigned(element, 'year', 'dateGroupItem');
     if (year > 65_535)
@@ -270,7 +274,7 @@ function parseDateGroup(element) {
         ...(hour !== undefined ? { hour } : {}), ...(minute !== undefined ? { minute } : {}),
         ...(second !== undefined ? { second } : {}), grouping });
 }
-function parseCustomCriteria(element, namespaceUri) {
+function parseCustomCriteria(element: OoxmlXmlElement, namespaceUri: string): XlsxFilterCriteria {
     if(isExtended(element))extendedFields(element,['and']);
     const children = childOoxmlElements(element);
     if (children.length < 1 || children.length > 2)
@@ -294,7 +298,7 @@ function parseCustomCriteria(element, namespaceUri) {
         })),
     });
 }
-function parseDynamicCriteria(element) {
+function parseDynamicCriteria(element: OoxmlXmlElement): XlsxFilterCriteria {
     assertEmpty(element, 'dynamicFilter');
     const value = optionalFiniteNumber(element, 'val', 'dynamicFilter');
     const maximumValue = optionalFiniteNumber(element, 'maxVal', 'dynamicFilter');
@@ -305,13 +309,13 @@ function parseDynamicCriteria(element) {
         ...(valueIso ? { valueIso } : {}),
         ...(maximumValueIso ? { maximumValueIso } : {}) });
 }
-function parseColorCriteria(element) {
+function parseColorCriteria(element: OoxmlXmlElement): XlsxFilterCriteria {
     assertEmpty(element, 'colorFilter');
     const differentialFormatId = optionalUnsigned(element, 'dxfId', 'colorFilter');
     return Object.freeze({ kind: 'color', ...(differentialFormatId !== undefined ? { differentialFormatId } : {}),
         cellColor: booleanAttribute(element, 'cellColor', true, 'colorFilter') });
 }
-function parseIconCriteria(element) {
+function parseIconCriteria(element: OoxmlXmlElement): XlsxFilterCriteria | undefined {
     assertEmpty(element, 'iconFilter');
     if(isExtended(element)){
         extendedFields(element,['iconSet','iconId']);
@@ -327,7 +331,7 @@ function parseIconCriteria(element) {
         validateIconId(iconSet, iconId, 'iconFilter');
     return Object.freeze({ kind: 'icon', iconSet, ...(iconId !== undefined ? { iconId } : {}) });
 }
-function parseTop10Criteria(element) {
+function parseTop10Criteria(element: OoxmlXmlElement): XlsxFilterCriteria {
     assertEmpty(element, 'top10');
     const value = requiredFiniteNumber(element, 'val', 'top10');
     const filterValue = optionalFiniteNumber(element, 'filterVal', 'top10');
@@ -335,11 +339,11 @@ function parseTop10Criteria(element) {
         percent: booleanAttribute(element, 'percent', false, 'top10'), value,
         ...(filterValue !== undefined ? { filterValue } : {}) });
 }
-function assertEmpty(element, label) {
+function assertEmpty(element: OoxmlXmlElement, label: string): void {
     if (childOoxmlElements(element).length > 0)
         throw new Error(`XLSX ${label} must be empty`);
 }
-function booleanAttribute(element, name, fallback, label) {
+function booleanAttribute(element: OoxmlXmlElement, name: string, fallback: boolean, label: string): boolean {
     const raw = getOoxmlAttribute(element, '', name);
     if (raw === undefined)
         return fallback;
@@ -349,7 +353,7 @@ function booleanAttribute(element, name, fallback, label) {
         return false;
     throw new Error(`XLSX ${label} ${name} boolean is invalid: ${raw}`);
 }
-function optionalUnsigned(element, name, label) {
+function optionalUnsigned(element: OoxmlXmlElement, name: string, label: string): number | undefined {
     const raw = getOoxmlAttribute(element, '', name);
     if (raw === undefined)
         return undefined;
@@ -360,25 +364,25 @@ function optionalUnsigned(element, name, label) {
         throw new Error(`XLSX ${label} ${name} is out of range: ${raw}`);
     return value || 0;
 }
-function requiredUnsigned(element, name, label) {
+function requiredUnsigned(element: OoxmlXmlElement, name: string, label: string): number {
     const value = optionalUnsigned(element, name, label);
     if (value === undefined)
         throw new Error(`XLSX ${label} ${name} is required`);
     return value;
 }
-function optionalComponent(element, name, minimum, maximum) {
+function optionalComponent(element: OoxmlXmlElement, name: string, minimum: number, maximum: number): number | undefined {
     const value = optionalUnsigned(element, name, 'dateGroupItem');
     if (value !== undefined && (value < minimum || value > maximum))
         throw new Error(`XLSX dateGroupItem ${name} is out of range: ${value}`);
     return value;
 }
-function requiredFiniteNumber(element, name, label) {
+function requiredFiniteNumber(element: OoxmlXmlElement, name: string, label: string): number {
     const value = optionalFiniteNumber(element, name, label);
     if (value === undefined)
         throw new Error(`XLSX ${label} ${name} is required`);
     return value;
 }
-function optionalFiniteNumber(element, name, label) {
+function optionalFiniteNumber(element: OoxmlXmlElement, name: string, label: string): number | undefined {
     const raw = getOoxmlAttribute(element, '', name);
     if (raw === undefined)
         return undefined;
@@ -387,7 +391,7 @@ function optionalFiniteNumber(element, name, label) {
         throw new Error(`XLSX ${label} ${name} must be finite: ${raw}`);
     return value;
 }
-function optionalDateTime(element, name, label) {
+function optionalDateTime(element: OoxmlXmlElement, name: string, label: string): string | undefined {
     const value = getOoxmlAttribute(element, '', name);
     if (value === undefined)
         return undefined;
@@ -396,16 +400,16 @@ function optionalDateTime(element, name, label) {
     }
     return value;
 }
-function enumAttribute(element, name, values, fallback, label) {
+function enumAttribute<const T extends readonly string[]>(element: OoxmlXmlElement, name: string, values: T, fallback: T[number], label: string): T[number] {
     return optionalEnumAttribute(element, name, values, label) ?? fallback;
 }
-function requiredEnumAttribute(element, name, values, label) {
+function requiredEnumAttribute<const T extends readonly string[]>(element: OoxmlXmlElement, name: string, values: T, label: string): T[number] {
     const value = optionalEnumAttribute(element, name, values, label);
     if (value === undefined)
         throw new Error(`XLSX ${label} ${name} is required`);
     return value;
 }
-function optionalEnumAttribute(element, name, values, label) {
+function optionalEnumAttribute<const T extends readonly string[]>(element: OoxmlXmlElement, name: string, values: T, label: string): T[number] | undefined {
     const raw = getOoxmlAttribute(element, '', name);
     if (raw === undefined)
         return undefined;
@@ -413,7 +417,7 @@ function optionalEnumAttribute(element, name, values, label) {
         throw new Error(`XLSX ${label} ${name} is invalid: ${raw}`);
     return raw;
 }
-function validateIconId(iconSet, iconId, label) {
+function validateIconId(iconSet: XlsxIconSetType, iconId: number, label: string): void {
     const count = iconSet==='NoIcons'?1:Number(iconSet[0]);
     if (!Number.isInteger(iconId) || iconId < 0 || iconId >= count)
         throw new Error(`XLSX ${label} iconId ${iconId} is outside ${iconSet}`);

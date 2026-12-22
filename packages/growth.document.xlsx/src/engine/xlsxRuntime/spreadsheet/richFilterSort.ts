@@ -71,7 +71,7 @@ function bool(item:Element,field:string) {
 }
 
 type Parsed = {kind:string;conditions?:readonly object[];dateGroups?:readonly object[]};
-type ParseCriteria = (element:Element,namespace:string)=>Parsed;
+type ParseCriteria = (element:Element,namespace:string)=>Parsed | undefined;
 const attributes:Record<string,string[]>={
   filters:[],customFilters:['and'],filter:['key','val','blank','nodata'],customFilter:['key','val','operator'],
   dateGroupItem:['key','year','month','day','hour','minute','second','dateTimeGrouping'],
@@ -89,11 +89,11 @@ export function readRichFilter(list:Element,parse:ParseCriteria) {
   if(choices.length>1 || (branch && (branch.name.namespaceUri!==ns ||
     !['filters','customFilters','dynamicFilter','top10','extLst'].includes(family))))
     throw new Error('XLSX rich filterColumn requires a single supported criteria choice');
-  const details={kind:'rich',family,extensionUri:uri.filterColumn};
+  const details={kind:'rich' as const,family,extensionUri:uri.filterColumn};
   if(!branch || family==='extLst')return Object.freeze(details);
   checkAttributes(branch,attributes[family]!);
   if(family==='dynamicFilter' || family==='top10') {
-    const {kind,...fields}=parse(branch,ns);
+    const {kind,...fields}=parse(branch,ns)!;
     return Object.freeze({...details,...fields,...keyOf(branch)});
   }
   // CT_CustomRichFilters is a repeated choice. Its extension may come before
@@ -232,7 +232,7 @@ export function richSortAnchors(tree:object) {
   if(!root || (root.name.namespaceUri!==OOXML_NAMESPACE.spreadsheetml &&
       root.name.namespaceUri!==OOXML_NAMESPACE.strictSpreadsheetml))return owned;
   const first=(parent:Element|undefined,label:string):Element|undefined=>
-    parent && childOoxmlElements(parent,root.name.namespaceUri,label)[0];
+    (parent && childOoxmlElements(parent,root.name.namespaceUri,label)[0]) as Element;
   const group=first(root,'customSheetViews');
   const views:Element[]=group ? childOoxmlElements(group,root.name.namespaceUri,'customSheetView') : [];
   for(const host of [root,...views]){

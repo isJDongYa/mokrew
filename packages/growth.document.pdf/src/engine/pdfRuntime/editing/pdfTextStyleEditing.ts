@@ -86,9 +86,9 @@ function checkInlineClearance(run:NativeRun,others:NativeRun[],before:number,aft
   const measured=decodeAndMeasurePdfText(codes,font,{...state,fontSize:size,charSpacing:spacing});
   let edge=0,advance=0;
   for (const glyph of measured.glyphs) {
-    if (spacing<state.charSpacing && glyph.width*direction>0 && glyph.advance*direction<=0)
+    if (spacing<state.charSpacing && glyph.width!*direction>0 && glyph.advance*direction<=0)
       throw new RangeError('字符间距过密，字形将停止前进或反向排列。请增大字符间距。');
-    if (glyph.text.trim()) edge=Math.max(edge,advance+direction*glyph.width);
+    if (glyph.text.trim()) edge=Math.max(edge,advance+direction*glyph.width!);
     advance+=direction*glyph.advance;
   }
   const original=direction*(after-before);
@@ -177,7 +177,7 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, environmentBon
   let hasTextClip=false;
   let measuredAdvance=0;
   let appearance:{color:number[];opacity:number}|undefined;
-  interpretPdfPage('text-style.pdf',document,page,undefined,environmentBonds,undefined,undefined,{
+  interpretPdfPage('text-style.pdf',document,page,undefined,environmentBonds as Record<string, unknown>,undefined,undefined,{
     operator(_value:unknown,ref:Ref|undefined,index:number,_resources:unknown,graphics:{fillColor:number[];fillAlpha:number},path: {pathOpen:boolean}) {
       if (ref && objectKey(ref.objectNumber,ref.generationNumber)===key && index===operation) {
         pathOpen=path.pathOpen;
@@ -259,9 +259,9 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, environmentBon
     if (!authored) throw new Error('请选择已单独应用格式的原生文字。');
     const [originalFont,size,charSpacing,wordSpacing,horizontalScale,rise,leading]=baseline;
     const fonts=pdfDictFromValue(model.resolve(page.resources.entries.Font));
-    const dictionary=pdfDictFromValue(model.resolve(fonts?.entries[originalFont.value]));
+    const dictionary=pdfDictFromValue(model.resolve(fonts?.entries[(originalFont! as { value?: string }).value!]));
     if (!dictionary) throw new Error('找不到文字块应用直接式样前的字体。');
-    const font=createPdfFontDefinition(model.objects,originalFont.value,dictionary,null,environmentBonds);
+    const font=createPdfFontDefinition(model.objects,(originalFont! as { value?: string }).value!,dictionary,null,environmentBonds as Record<string, unknown>);
     const originalText=encodePdfTextForFont(decoded.text.slice(command.start,command.end),font);
     const restored=[node('BT'),node('Tf',[originalFont,size]),node('Tc',[charSpacing]),node('Tw',[wordSpacing]),
       node('Tz',[horizontalScale]),node('Ts',[rise]),node('Tr',[0]),node('TL',[leading]),
@@ -360,7 +360,7 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, environmentBon
     name=distinctName(fonts,'MokrewTextStyle');
     const ref=pdfRef(nextObject++);
     const value=pdfDict({Type:pdfName('Font'),Subtype:pdfName('Type1'),BaseFont:pdfName(base),Encoding:pdfName('WinAnsiEncoding')});
-    font=createPdfFontDefinition(model.objects,name,value,null,environmentBonds);
+    font=createPdfFontDefinition(model.objects,name,value,null,environmentBonds as Parameters<typeof createPdfFontDefinition>[4]);
     selected=encodePdfTextForFont(decoded.text.slice(command.start,command.end),font);
     objects.push({ref,value});
     resources.Font=pdfDict({...fonts,[name]:ref});

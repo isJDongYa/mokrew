@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PdfEditParameters } from '../pdfTypes.js';
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { checkedPdfTimestamp } from '../syntax/pdfDate.js';
 import { isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
 import { validatePdfTextString } from './pdfEditingValidation.js';
@@ -17,9 +18,9 @@ const PDF_MARKUP_ANNOTATION_UPDATES = new Set([
     'pdf.setAnnotationState', 'pdf.updateAnnotationReviewMetadata',
 ]);
 
-export function validatePdfAnnotationReviewMetadataCommand(command, entries) {
+export function validatePdfAnnotationReviewMetadataCommand(command: PdfEditParameters, entries: Record<string, PdfValue>) {
     const subtype = isPdfName(entries.Subtype) ? entries.Subtype.value : undefined;
-    if (!pdfAnnotationCanHavePopup(subtype)) {
+    if (!pdfAnnotationCanHavePopup(subtype!)) {
         throw new Error(`PDF review metadata requires a markup annotation, received ${subtype ?? 'unknown'}`);
     }
     if (command.authorName === undefined && command.subject === undefined) {
@@ -29,7 +30,7 @@ export function validatePdfAnnotationReviewMetadataCommand(command, entries) {
     validateOptionalReviewText(command.subject, 'subject');
 }
 
-export function updatePdfAnnotationReviewMetadataEntries(entries, command) {
+export function updatePdfAnnotationReviewMetadataEntries(entries: Record<string, PdfValue>, command: PdfEditParameters) {
     const next = { ...entries };
     updateOptionalEntry(next, 'T', command.authorName);
     updateOptionalEntry(next, 'Subj', command.subject);
@@ -37,7 +38,7 @@ export function updatePdfAnnotationReviewMetadataEntries(entries, command) {
     return next;
 }
 
-export function withPdfAnnotationTimestamps(command, clock) {
+export function withPdfAnnotationTimestamps(command: PdfEditParameters, clock: { now(): Date } | undefined) {
     if (!PDF_MARKUP_ANNOTATION_ADDITIONS.has(command.kind)
         && !PDF_MARKUP_ANNOTATION_UPDATES.has(command.kind)) return command;
     const adding = PDF_MARKUP_ANNOTATION_ADDITIONS.has(command.kind);
@@ -47,20 +48,20 @@ export function withPdfAnnotationTimestamps(command, clock) {
     if (!source) return command;
     // Numeric UTC keeps the instant while allowing readers that require the
     // offset fields to parse it. Imported dates and replay bypass this step.
-    const numericZone = value => value.replace(/Z$/u, "+00'00'");
+    const numericZone = (value: string) => value.replace(/Z$/u, "+00'00'");
     const timestamp = numericZone(checkedPdfTimestamp(source));
     return adding ? { ...command, createdAt:numericZone(created ?? source), modifiedAt:timestamp }
         : { ...command, modifiedAt:timestamp };
 }
 
-export function pdfAnnotationTimestampEntries(command) {
+export function pdfAnnotationTimestampEntries(command: PdfEditParameters) {
     return {
         ...(command.createdAt ? { CreationDate: command.createdAt } : {}),
         ...(command.modifiedAt ? { M: command.modifiedAt } : {}),
     };
 }
 
-function validateOptionalReviewText(value, field) {
+function validateOptionalReviewText(value: string, field: string) {
     if (value === undefined || value === null) return;
     if (typeof value !== 'string' || !value.trim()) {
         throw new TypeError(`PDF review ${field} must be a non-empty string or null`);
@@ -68,16 +69,16 @@ function validateOptionalReviewText(value, field) {
     validatePdfTextString(value);
 }
 
-function updateOptionalEntry(entries, key, value) {
+function updateOptionalEntry(entries: Record<string, PdfValue>, key: string, value: string) {
     if (value === undefined) return;
     if (value === null) delete entries[key];
     else entries[key] = value.trim();
 }
 
-export function pdfDateString(value) {
+export function pdfDateString(value: any) {
     if (value === undefined || value === null) return undefined;
     const date = value instanceof Date ? value : new Date(value);
     if (!Number.isFinite(date.getTime())) throw new TypeError('PDF editing clock returned an invalid date');
-    const part = (number) => String(number).padStart(2, '0');
+    const part = (number: number) => String(number).padStart(2, '0');
     return `D:${date.getUTCFullYear()}${part(date.getUTCMonth() + 1)}${part(date.getUTCDate())}${part(date.getUTCHours())}${part(date.getUTCMinutes())}${part(date.getUTCSeconds())}Z`;
 }

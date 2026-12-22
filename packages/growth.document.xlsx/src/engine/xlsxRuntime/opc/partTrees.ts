@@ -54,7 +54,7 @@ export function inspectXlsxPartTree(entries: PartArchive, path: string): XlsxXml
 }
 
 export function readXlsxPackageGraph(entries: PartArchive & Pick<ReadonlyMap<string, Uint8Array>, 'has' | 'keys'>) {
-  return parseOoxmlPackageModel(entries, { readXmlPart: (path: string) => inspectXlsxPartTree(entries, path) });
+  return parseOoxmlPackageModel(entries as Parameters<typeof parseOoxmlPackageModel>[0], { readXmlPart: (path: string) => inspectXlsxPartTree(entries, path) });
 }
 
 // A read-only view for both parser and print projections. Keep the lazy

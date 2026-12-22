@@ -1,14 +1,14 @@
-// @ts-nocheck
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 
 const ALIGNMENTS = new Set(['left', 'center', 'right', 'top', 'middle', 'bottom']);
 const DIRECTIONS = new Set(['horizontal', 'vertical']);
 
-export function arrangeTopLevelPptxShapes({ shapes, command }) {
+export function arrangeTopLevelPptxShapes({ shapes, command }: Record<string, any>) {
   const minimum = command.kind === 'presentation.distributeShapes' ? 3 : 2;
   const ids = shapeIds(command.shapeIds, minimum);
   const selected = ids.map((id) => {
-    const shape = shapes.find((candidate) => shapeIdentity(candidate) === id);
+    const shape = shapes.find((candidate: any) => shapeIdentity(candidate) === id);
     if (!shape) throw new Error(`PPTX top-level shape was not found: ${id}`);
     return { shape, bounds: shapeBounds(shape) };
   });
@@ -20,7 +20,7 @@ export function arrangeTopLevelPptxShapes({ shapes, command }) {
   else throw new Error(`Unsupported PPTX shape arrangement command: ${command.kind}`);
 }
 
-function translateShapes(selected, deltaX, deltaY) {
+function translateShapes(selected: any[], deltaX: number, deltaY: number) {
   const x = safeInteger(deltaX, 'translation deltaX');
   const y = safeInteger(deltaY, 'translation deltaY');
   if (x === 0 && y === 0) throw new RangeError('PPTX shape translation must move at least one axis');
@@ -33,7 +33,7 @@ function translateShapes(selected, deltaX, deltaY) {
   }
 }
 
-function scaleShapes(selected, target) {
+function scaleShapes(selected: any[], target: Record<string, any>) {
   const source = selectionBounds(selected);
   const bounds = {
     x: safeInteger(target?.x, 'selection x'),
@@ -54,7 +54,7 @@ function scaleShapes(selected, target) {
   }
 }
 
-function rotateShapes(selected, deltaDegrees) {
+function rotateShapes(selected: any[], deltaDegrees: any) {
   const delta = Number(deltaDegrees);
   if (!Number.isFinite(delta)) throw new TypeError('PPTX shape rotation deltaDegrees must be finite');
   if (delta === 0 || delta % 360 === 0) throw new RangeError('PPTX shape rotation must change the selection');
@@ -80,7 +80,7 @@ function rotateShapes(selected, deltaDegrees) {
   }
 }
 
-function selectionBounds(selected) {
+function selectionBounds(selected: any[]) {
   const x = Math.min(...selected.map(({ bounds }) => bounds.x));
   const y = Math.min(...selected.map(({ bounds }) => bounds.y));
   const right = Math.max(...selected.map(({ bounds }) => bounds.x + bounds.width));
@@ -88,11 +88,11 @@ function selectionBounds(selected) {
   return { x, y, width: right - x, height: bottom - y };
 }
 
-function scaleCoordinate(value, sourceStart, sourceSize, targetStart, targetSize) {
+function scaleCoordinate(value: number, sourceStart: number, sourceSize: number, targetStart: number, targetSize: number) {
   return safeInteger(targetStart + Math.round((value - sourceStart) * targetSize / sourceSize), 'scaled coordinate');
 }
 
-function alignShapes(selected, alignment) {
+function alignShapes(selected: any[], alignment: string) {
   if (!ALIGNMENTS.has(alignment)) throw new TypeError(`PPTX shape alignment is unsupported: ${alignment}`);
   const left = Math.min(...selected.map(({ bounds }) => bounds.x));
   const right = Math.max(...selected.map(({ bounds }) => bounds.x + bounds.width));
@@ -110,11 +110,11 @@ function alignShapes(selected, alignment) {
   }
 }
 
-function distributeShapes(selected, direction) {
+function distributeShapes(selected: any[], direction: string) {
   if (!DIRECTIONS.has(direction)) throw new TypeError(`PPTX shape distribution direction is unsupported: ${direction}`);
   const horizontal = direction === 'horizontal';
-  const position = ({ bounds }) => horizontal ? bounds.x : bounds.y;
-  const size = ({ bounds }) => horizontal ? bounds.width : bounds.height;
+  const position = ({ bounds }: Record<string, any>) => horizontal ? bounds.x : bounds.y;
+  const size = ({ bounds }: Record<string, any>) => horizontal ? bounds.width : bounds.height;
   const ordered = [...selected].sort((left, right) => position(left) - position(right));
   const start = position(ordered[0]);
   const end = position(ordered.at(-1)) + size(ordered.at(-1));
@@ -127,7 +127,7 @@ function distributeShapes(selected, direction) {
   }
 }
 
-function shapeBounds(shape) {
+function shapeBounds(shape: OoxmlXmlElement) {
   const transform = firstDescendant(shape, 'xfrm');
   const offset = firstChild(transform, 'off');
   const extent = firstChild(transform, 'ext');
@@ -141,33 +141,33 @@ function shapeBounds(shape) {
   };
 }
 
-function setShapePosition(shape, x, y) {
-  const offset = firstChild(firstDescendant(shape, 'xfrm'), 'off');
+function setShapePosition(shape: OoxmlXmlElement, x: number, y: number) {
+  const offset = firstChild(firstDescendant(shape, 'xfrm'), 'off')!;
   setOoxmlAttribute(offset, ooxmlName('', 'x', ''), String(x));
   setOoxmlAttribute(offset, ooxmlName('', 'y', ''), String(y));
 }
 
-function setShapeBounds(shape, x, y, width, height) {
+function setShapeBounds(shape: OoxmlXmlElement, x: number, y: number, width: number, height: number) {
   const transform = firstDescendant(shape, 'xfrm');
-  const offset = firstChild(transform, 'off');
-  const extent = firstChild(transform, 'ext');
+  const offset = firstChild(transform, 'off')!;
+  const extent = firstChild(transform, 'ext')!;
   setOoxmlAttribute(offset, ooxmlName('', 'x', ''), String(x));
   setOoxmlAttribute(offset, ooxmlName('', 'y', ''), String(y));
   setOoxmlAttribute(extent, ooxmlName('', 'cx', ''), String(width));
   setOoxmlAttribute(extent, ooxmlName('', 'cy', ''), String(height));
 }
 
-function setShapeRotation(shape, rotation) {
+function setShapeRotation(shape: OoxmlXmlElement, rotation: number) {
   const transform = firstDescendant(shape, 'xfrm');
-  setOoxmlAttribute(transform, ooxmlName('', 'rot', ''), rotation === 0 ? undefined : String(Math.round(rotation * 60_000)));
+  setOoxmlAttribute(transform!, ooxmlName('', 'rot', ''), rotation === 0 ? undefined : String(Math.round(rotation * 60_000)));
 }
 
-function normalizedDegrees(value) {
+function normalizedDegrees(value: number) {
   const normalized = ((value % 360) + 360) % 360;
   return Math.round(normalized * 10) / 10;
 }
 
-function shapeIds(value, minimum) {
+function shapeIds(value: any[], minimum: number) {
   if (!Array.isArray(value) || value.length < minimum || new Set(value).size !== value.length
     || value.some((id) => typeof id !== 'string' || id.length === 0)) {
     throw new TypeError(`PPTX shapeIds must contain at least ${minimum} unique identities`);
@@ -175,11 +175,11 @@ function shapeIds(value, minimum) {
   return value;
 }
 
-function shapeIdentity(shape) {
+function shapeIdentity(shape: OoxmlXmlElement) {
   return attribute(firstDescendant(shape, 'cNvPr'), 'id') ?? '';
 }
 
-function firstDescendant(node, localName) {
+function firstDescendant(node: OoxmlXmlElement, localName: string): OoxmlXmlElement | undefined {
   for (const child of elementChildren(node)) {
     if (child.name.localName === localName) return child;
     const nested = firstDescendant(child, localName);
@@ -188,25 +188,25 @@ function firstDescendant(node, localName) {
   return undefined;
 }
 
-function firstChild(node, localName) {
+function firstChild(node: OoxmlXmlElement | undefined, localName: string | undefined) {
   return elementChildren(node).find(({ name }) => name.localName === localName);
 }
 
-function elementChildren(node) {
-  return node?.children?.filter(({ kind }) => kind === 'element') ?? [];
+function elementChildren(node: OoxmlXmlElement | undefined) {
+  return node?.children?.filter((child): child is OoxmlXmlElement => child.kind === 'element') ?? [];
 }
 
-function attribute(node, localName) {
+function attribute(node: OoxmlXmlElement | undefined, localName: string | undefined) {
   return node?.attributes?.find(({ name }) => name.localName === localName)?.value;
 }
 
-function safeInteger(value, name) {
+function safeInteger(value: string | number | undefined, name: string) {
   const number = Number(value);
   if (!Number.isSafeInteger(number)) throw new TypeError(`PPTX shape ${name} must be a safe integer`);
   return number;
 }
 
-function positiveInteger(value, name) {
+function positiveInteger(value: string | undefined, name: string) {
   const number = safeInteger(value, name);
   if (number <= 0) throw new TypeError(`PPTX shape ${name} must be positive`);
   return number;

@@ -310,6 +310,6 @@ export function openSheetFunctionWizard(options:Options) {
   const existing=outerCall(options.formula);
   if(options.category==='conditional'||options.category==='templates')templates(options.category==='conditional');
   else if (options.initialName) edit(options.initialName,[]);
-  else if (existing) edit(existing.name,existing.args);
+  else if (existing) edit(existing.name!,existing.args);
   else search();
 }

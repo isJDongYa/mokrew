@@ -1,5 +1,5 @@
-// @ts-nocheck
-export function classifyPdfPage(hasText, imageCount) {
+import type { PdfPageKind, PdfPageTextItemLike } from '../pdfTypes.js';
+export function classifyPdfPage(hasText: boolean, imageCount: number): PdfPageKind {
     if (hasText && imageCount > 0)
         return 'mixed';
     if (hasText)
@@ -8,15 +8,15 @@ export function classifyPdfPage(hasText, imageCount) {
         return 'image-heavy';
     return 'empty';
 }
-export function composePdfPageText(textItems, visit) {
+export function composePdfPageText(textItems: PdfPageTextItemLike[], visit?: (...args: any[]) => any): string {
     let output = '';
-    let previous = null;
+    let previous: PdfPageTextItemLike | null = null;
     for (const [index, item] of textItems.entries()) {
         if (!item.text) {
             continue;
         }
         const layout=item.layoutBreak;
-        const continuous=layout && previous?.layoutBreak?.group===layout.group && previous.layoutBreak.index+1===layout.index;
+        const continuous=layout && previous?.layoutBreak?.group===layout.group && previous!.layoutBreak.index+1===layout.index;
         if (continuous) output+=layout.before;
         else if (previous) {
             const lineThreshold = Math.max(2, Math.min(previous.height || 0, item.height || 0) * 0.6);
@@ -35,9 +35,9 @@ export function composePdfPageText(textItems, visit) {
     return visit ? output : output.trim();
 }
 
-export function searchPdfPageText(textItems, pattern, limit) {
-    const segments = [];
-    const text = composePdfPageText(textItems,(item,index,start)=>{
+export function searchPdfPageText(textItems: PdfPageTextItemLike[], pattern: RegExp, limit: number) {
+    const segments: Record<string, any>[] = [];
+    const text = composePdfPageText(textItems,(item,index: number,start)=>{
         segments.push({ index,start,end:start+item.text.length,source:item.source==='ocr' ? 'ocr' : 'native' });
     });
     const hits = [];
@@ -45,17 +45,17 @@ export function searchPdfPageText(textItems, pattern, limit) {
     for (const match of text.matchAll(pattern)) {
         if (hits.length>=limit) return { hits,truncated:true };
         const start = match.index, end = start+match[0].length;
-        while (segments[first]?.end<=start) first++;
+        while ((segments[first] as { end: number })?.end<=start) first++;
         const from = segments[first];
         if (!from || from.start>start) continue;
         let last = first;
         let ocr = from.source==='ocr', native = from.source==='native';
-        while (segments[last].end<end && last+1<segments.length) {
-            const segment=segments[++last];
+        while (segments[last]!.end<end && last+1<segments.length) {
+            const segment=segments[++last]!;
             ocr ||= segment.source==='ocr';
             native ||= segment.source==='native';
         }
-        const to=segments[last];
+        const to=segments[last]!;
         if (to.end<end || to.start>=end) continue;
         hits.push({ range:[from.index,start-from.start,to.index,end-to.start], source:ocr ? native ? 'mixed' : 'ocr' : 'native',
             excerpt:text.slice(Math.max(0,start-24),end+40).replace(/\s+/gu,' ') });

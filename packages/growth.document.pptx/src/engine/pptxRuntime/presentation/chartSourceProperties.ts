@@ -1,3 +1,4 @@
+import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
@@ -108,7 +109,7 @@ export function readPptxChartUserShapes(entries: Entries, pkg: PackageModel, par
     const coordinate = (key: string) => {
       const childNode = child(node,key);
       if (!childNode) return undefined;
-      const lexical = elementText(childNode).trim();
+      const lexical = elementText(childNode as OoxmlXmlElement).trim();
       if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/u.test(lexical)) return undefined;
       const value = Number(lexical);
       return value >= 0 && value <= 1 ? value : undefined;
@@ -216,7 +217,7 @@ export function readPptxChartExtension(root: XmlElement) {
     const dataset = data.get(dataId);
     const dimensions = (localName: string, kind: string) => nodes(dataset,localName).find(node => attribute(node,'type') === kind);
     const pointValues = (dimension: XmlElement | undefined) => nodes(child(dimension,'lvl'),'pt')
-      .sort((a,b) => Number(attribute(a,'idx')) - Number(attribute(b,'idx'))).map(point => String(elementText(point)));
+      .sort((a,b) => Number(attribute(a,'idx')) - Number(attribute(b,'idx'))).map(point => String(elementText(point as OoxmlXmlElement)));
     const category = dimensions('strDim','cat');
     const values = dimensions('numDim','val');
     const name = walkText(child(seriesNode,'tx'));
@@ -248,7 +249,7 @@ export function readPptxSlideChartExtensions(entries: Entries, relationships: re
   // An unused relationship, even to a valid chart part, is not a slide object.
   let selected: XmlElement | undefined;
   try {
-    const document = processMarkupCompatibility({ kind: 'document', children: [slide] }, chartNamespaces);
+    const document = processMarkupCompatibility({ kind: 'document', children: [slide as OoxmlXmlNode] }, chartNamespaces);
     selected = childOoxmlElements(document, slide.name.namespaceUri, 'sld')[0];
   } catch {
     // The optional choice can itself require unsupported markup.
@@ -289,7 +290,7 @@ function walkText(element: XmlElement | undefined) {
   if (!element) return '';
   const candidates: string[] = [];
   function visit(node: XmlElement) {
-    if (node.name.localName === 't' || node.name.localName === 'v') candidates.push(elementText(node));
+    if (node.name.localName === 't' || node.name.localName === 'v') candidates.push(elementText(node as OoxmlXmlElement));
     else (childOoxmlElements(node, undefined, undefined) as XmlElement[]).forEach(visit);
   }
   visit(element);

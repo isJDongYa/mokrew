@@ -148,7 +148,7 @@ export function assertWorkbookProtection(ast: ProtectionAst, entries: ReadonlyMa
           const rowStyle = sheet.rows.find(item => item.index === targetRow && item.customFormat)?.styleIndex;
           const columnStyle = sheet.columnRanges?.findLast(item => item.min <= targetColumn && item.max >= targetColumn)?.styleIndex;
           styles ??= parseXlsxStylesModel(entries);
-          locked = resolveXlsxCellFormat(styles, rowStyle ?? columnStyle ?? 0).protection?.locked !== false;
+          locked = resolveXlsxCellFormat(styles!, rowStyle ?? columnStyle ?? 0).protection?.locked !== false;
         }
         if (!sheetCellWritable(true, sheet.protectedRanges ?? [], targetRow, targetColumn, locked)) {
           throw new Error(`工作表受保护，单元格 ${ref} 已锁定。`);

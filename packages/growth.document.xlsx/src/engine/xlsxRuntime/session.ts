@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { missingArrayProblem, requireArrayFormulas } from './spreadsheet/missingArray.js';
 import { reviewWorkbook } from './compatibility/review.js';
 import { checkWorkbookSave, checkOpaqueValues } from './compiler/saveChecks.js';
@@ -81,15 +80,15 @@ const validationPreviewCommands = new Set([
   'sheet.moveCell','sheet.copyRange','sheet.moveRange','sheet.appendRecord','sheet.categorizedSubtotal','sheet.consolidateRanges','sheet.createPivotTable',
 ]);
 
-export function createXlsxDocumentSession(filePath, input, options = {}) {
+export function createXlsxDocumentSession(filePath: string, input: any, options: Record<string, any> = {}) {
   return openSession(filePath,Buffer.from(input),options);
 }
 
-export function createEmptyXlsxDocumentSession(filePath='Book1.xlsx',options={}) {
+export function createEmptyXlsxDocumentSession(filePath='Book1.xlsx',options: Record<string, any>={}) {
   return openSession(filePath,undefined,options);
 }
 
-function openSession(filePath,originalBytes,options) {
+function openSession(filePath: string,originalBytes: Uint8Array | undefined,options: Record<string, any>) {
   if (documentFormat(filePath) !== 'xlsx') throw new Error('XLSX document session requires a SpreadsheetML package extension');
   options.signal?.throwIfAborted();
   let { entries: originalEntries, physicalEntries } = originalBytes
@@ -98,13 +97,13 @@ function openSession(filePath,originalBytes,options) {
   let packageInspection = workbookPackageInspection(physicalEntries);
   let compatibilityInspection = workbookCompatibilityInspection();
   let preserveCompatibility = retainWorkbookCompatibilityLexicals(originalEntries);
-  let packageSnapshot;
+  let packageSnapshot: any;
   let sourceEntries = originalEntries;
   let documentAst = parseXlsxWorkbookAst(sourceEntries, filePath, options);
   // Keep the byte baseline of an untouched package. The application and
   // isolated readers resolve an explicit automatic load before publishing
   // the first revision. Inspection sessions can still inspect stored caches.
-  const retainedParts = new Set();
+  const retainedParts = new Set<string>();
   const load = documentAst.workbook.calculation;
   const missing = missingArrayProblem(documentAst);
   if (!missing && options.calculateOnOpen && load?.fullCalculationOnLoad && load.mode !== 'manual') {
@@ -121,9 +120,9 @@ function openSession(filePath,originalBytes,options) {
   // Only retain an opaque ID, generation and cause for a bounded number of
   // expired observations. No deleted cell value or worksheet is retained.
   const expiredHandles = new Map();
-  const switchHandles = (next, command) => {
+  const switchHandles = (next: typeof handles, command?: Record<string, any>) => {
     if (handles===next) return;
-    const kinds=command?.kind==='document.batch' ? command.commands.map(c=>c.kind) : [command?.kind];
+    const kinds=command?.kind==='document.batch' ? command.commands.map((c: Record<string, any>)=>c.kind) : [command?.kind];
     for (const [id] of handles) if (!next.has(id)) {
       const reason=!command?'history-transition':kinds.length>1?'batch-replaced':
         /\.delete/u.test(command.kind)?'deleted':
@@ -135,14 +134,14 @@ function openSession(filePath,originalBytes,options) {
     for(const id of next.keys()) expiredHandles.delete(id);
     handles=next;
   };
-  let pending, observationConflict;
-  let verified;
+  let pending: any, observationConflict: any;
+  let verified: any;
   let evaluationEpoch=0;
   // A destination or recipient change replaces the prior dialog's proposal.
   // Keep windows independent and never leave a dormant plan alive after eviction.
   const reviewWindows=new Map<string,symbol>();
   const publications=changeLog();
-  const audit = [];
+  const audit: Record<string, any>[] = [];
   const historyLimit = options.historyLimit ?? 1024;
   if (historyLimit !== Infinity && (!Number.isSafeInteger(historyLimit) || historyLimit < 1)) throw new RangeError('Invalid XLSX history limit');
   const byteLimit = options.historyByteLimit ?? 64 * 1024 * 1024;
@@ -150,23 +149,23 @@ function openSession(filePath,originalBytes,options) {
   let restoringHistory = true;
   let historyBytes = 0;
   const budget = historyBudget(options.historyBudgets);
-  const releaseHistory = item => {
+  const releaseHistory = (item: Record<string, any>) => {
     historyBytes -= item.bytes;
     budget.update(item.charge,-1);
   };
   // The budget measures the actual binary encoding of replay inputs, including
   // image buffers. AST nodes are structurally shared and not charged per snapshot.
   const discardRedo = () => {
-    while (history.length > cursor) releaseHistory(history.pop());
+    while (history.length > cursor) releaseHistory(history.pop()!);
   };
   let historyOffset = 0;
-  const record = (kind,actor,summary,approved=false) => {
+  const record = (kind: string,actor: string,summary: Record<string, any>,approved=false) => {
     audit.push(Object.freeze({kind,sessionId,generation:validationGeneration,actor,approved,
       time:new Date().toISOString(),parts:summary?.partCount ?? 0,nodes:summary?.nodeCount ?? 0}));
     if (audit.length > 1024) audit.shift();
   };
   let issuedSheetIdCeiling = xlsxWorkbookSheetIdCeiling(documentAst);
-  let history = [];
+  let history: Record<string, any>[] = [];
   let cursor = 0;
   let cleanCursor = 0;
   let validationGeneration = 0;
@@ -183,45 +182,45 @@ function openSession(filePath,originalBytes,options) {
     return createHash('sha256').update(formulaContextKey(options.formulaEnvironment)).digest('base64url');
   };
   let publication = {direction:'initial',result:{}};
-  let receipt, saveCandidate, pendingCalculation, savedParts, savedGeneration=0;
+  let receipt: any, saveCandidate: any, pendingCalculation: any, savedParts: any, savedGeneration=0;
   let saveEpoch=0;
-  const publish = (result,direction) => {
+  const publish = (result: any,direction: string) => {
     publication = {direction,result};
     publications.append(validationGeneration,direction,result);
     verified = undefined;
     pendingCalculation = saveCandidate = receipt = undefined;
   };
   const approvalKey = randomBytes(32);
-  const approvalProof = command => createHmac('sha256',approvalKey)
-    .update(String(validationGeneration)).update(':').update(validationFingerprint(command)).digest('base64url');
+  const approvalProof = (command: Record<string, any>) => createHmac('sha256',approvalKey)
+    .update(String(validationGeneration)).update(':').update(validationFingerprint(command as Parameters<typeof validationFingerprint>[0])).digest('base64url');
   let encryptedSource = options.encryptedSource === true;
   const sessionId = `xlsx:${nextDocumentGuid()}`;
   // The renderer sends a salted first digest on a transient read. Neither it
   // nor a password may be included in an edit, history or the XLSX package.
-  const protectionTicket=(sheetId,verifier)=>createHmac('sha256',approvalKey)
+  const protectionTicket=(sheetId: string,verifier: any)=>createHmac('sha256',approvalKey)
     .update(JSON.stringify(['unlock-v1',sessionId,validationGeneration,sheetId,verifier])).digest('base64url');
-  const authorizeUnlock=(ast,input)=>{
+  const authorizeUnlock=(ast: Record<string, any>,input: Record<string, any>)=>{
     if (!input.unlockTicket) return false;
     const book=input.kind==='workbook.setSecurity';
     if(!book && (input.kind!=='sheet.setProtection'||typeof input.sheetId!=='string')) return false;
     const verifier=book ? ast.workbook.security.protection.workbookVerifier : ast.worksheets.get(input.sheetId)?.protection?.verifier;
     return !!verifier && input.unlockTicket===protectionTicket(book?null:input.sheetId,verifier);
   };
-  const cellLocator=(sheetId,cell)=>createHmac('sha256',approvalKey)
+  const cellLocator=(sheetId: string,cell: string)=>createHmac('sha256',approvalKey)
     .update(JSON.stringify(['cell-v1',sessionId,validationGeneration,sheetId,cell])).digest('base64url');
   const sourceDigest = originalBytes && createHash('sha256').update(originalBytes).digest('hex');
-  const withPreview = ast => {
+  const withPreview = (ast: Record<string, any>) => {
     if (!ast.preview.deferred) return ast;
     throw Object.assign(new Error('XLSX preview was disabled for this session. Use readWorkbookPage or an AST query.'),
       {code:'XLSX_PREVIEW_DISABLED'});
   };
 
-  let recentCell;
-  let rtd;
-  let rtdConnection;
-  let rtdProjection;
-  const feedEnvironment = reader => ({ documentPath: filePath, ...options.formulaEnvironment, rtd: reader });
-  const calculateFeed = (ast, reader) => recalculateXlsxAst(ast, { references: xlsxRtdReferences(ast), providerRefresh: true },
+  let recentCell: any;
+  let rtd: any;
+  let rtdConnection: any;
+  let rtdProjection: any;
+  const feedEnvironment = (reader: any) => ({ documentPath: filePath, ...options.formulaEnvironment, rtd: reader });
+  const calculateFeed = (ast: Record<string, any>, reader: any) => recalculateXlsxAst(ast, { references: xlsxRtdReferences(ast as Parameters<typeof xlsxRtdReferences>[0]), providerRefresh: true },
     { ...options, formulaEnvironment: feedEnvironment(reader) });
   const liveWorkbook = () => {
     if (missing || !rtd || documentAst.workbook.calculation?.mode === 'manual') return documentAst;
@@ -238,7 +237,7 @@ function openSession(filePath,originalBytes,options) {
   };
   // Read through a private source AST draft. Discard it after projecting;
   // never compile the workbook as a side effect of a query.
-  const withSourceView = (project, ast = documentAst) => {
+  const withSourceView = (project: (...args: any[]) => any, ast = documentAst) => {
     let result;
     editXlsxSourceParts(ast.source.xmlParts, sourceEntries, draft => {
       bindXlsxDomainEdits(draft,ast,options);
@@ -248,15 +247,15 @@ function openSession(filePath,originalBytes,options) {
   };
   // Keep at most one derived layout. Never replace the session AST, enable
   // the interactive preview or attach the layout to undo/redo snapshots.
-  let printCache;
-  const printWorkbook = ast => {
+  let printCache: any;
+  const printWorkbook = (ast: Record<string, any>) => {
     if (!ast.preview.deferred) return ast;
     if (printCache?.source === ast) return printCache.view;
     const preview = withSourceView(draft => projectDeferredPrint(filePath, draft, ast, xlsxPreviewSource(draft)), ast);
     return {...ast,preview};
   };
   const materializedEntries = () => preserveCompatibility(materializeXlsxWorkbookAst(documentAst, sourceEntries, options));
-  const restore = (value) => {
+  const restore = (value: Record<string, any>) => {
     documentAst = value.ast;
     sourceEntries = value.sourceEntries;
     recentCell = value.recentCell;
@@ -278,10 +277,10 @@ function openSession(filePath,originalBytes,options) {
     ? documentAst : reserveXlsxWorkbookSheetIds(documentAst, issuedSheetIdCeiling);
   // Serialization, encrypted serialization and the explicit compiler all run
   // the same plan check. Only the caller responsible for writing confirms it.
-  const serializePackage = context => compileSnapshot({saveSignal:context?.signal},false,context?.purpose==='save').bytes;
+  const serializePackage = (context?: Record<string, any>) => compileSnapshot({saveSignal:context?.signal},false,context?.purpose==='save').bytes;
   // A retry of one unchanged draft may reuse its private calculation. An
   // observation or a failed compiler cannot publish that result to the AST.
-  function calculationForOutput(ast,signal) {
+  function calculationForOutput(ast: Record<string, any>,signal: AbortSignal) {
     signal?.throwIfAborted();
     const previous=pendingCalculation;
     const context=readContext();
@@ -296,18 +295,18 @@ function openSession(filePath,originalBytes,options) {
   }
   // Reuse the explicit command's binding, diagnostics and completion rules.
   // Only the output being persisted sees this candidate until acknowledgement.
-  function calculateBeforeSave(ast,signal=options.signal) {
+  function calculateBeforeSave(ast: Record<string, any>,signal=options.signal) {
     const settings=ast.workbook.calculation;
     if (settings?.mode!=='manual' || !settings.calculateOnSave ||
         settings.calculationCompleted!==false || ast.source.signatureParts.length) return;
     const calculation=createCalculationRecord();
     const {working,result}=applyXlsxTransaction({...snapshot(),ast},{kind:'workbook.recalculate'},{
       filePath,options:{...options,signal,cellLocator,traceCalculation:calculation.record},validationGeneration,
-      calculateFeed,allocateObjectIdentity:xlsxObjectIdentityAllocation().allocate,planValidation:true});
+      calculateFeed,allocateObjectIdentity:xlsxObjectIdentityAllocation().allocate,planValidation:true} as Parameters<typeof applyXlsxTransaction>[2]);
     signal?.throwIfAborted();
     return {working,result,calculation};
   }
-  function adoptSavedCalculation(candidate) {
+  function adoptSavedCalculation(candidate: any) {
     if (!candidate) return;
     const {working,result,calculation}=candidate;
     if (result.changed) {
@@ -320,7 +319,7 @@ function openSession(filePath,originalBytes,options) {
     }
     if (calculation.ran) verified=calculation.finish(validationGeneration,++evaluationEpoch);
   }
-  const checkRevision = expected => {
+  const checkRevision = (expected?: Record<string, any>) => {
     if (!documentAst) throw Object.assign(new Error('XLSX document session is closed'),{code:'XLSX_CLOSED'});
     options.signal?.throwIfAborted();
     if (expected && (expected.id !== sessionId || expected.generation !== validationGeneration ||
@@ -342,7 +341,7 @@ function openSession(filePath,originalBytes,options) {
     }
     cleanCursor = cursor;
   };
-  const acceptSaved = expected => {
+  const acceptSaved = (expected: Record<string, any>) => {
     checkRevision(expected);
     const issued=saveCandidate?.token===expected?.token ? saveCandidate : receipt;
     if (!expected || expected.receiptVersion!==1 || !issued || issued.generation !== validationGeneration ||
@@ -355,7 +354,7 @@ function openSession(filePath,originalBytes,options) {
     savedGeneration = validationGeneration;
     markClean();
   };
-  function replaceableInteraction(command) {
+  function replaceableInteraction(command: Record<string, any>) {
     const interaction = command.xlsxInteraction;
     if (interaction?.replace !== true) return;
     const previous = history[cursor - 1];
@@ -365,7 +364,7 @@ function openSession(filePath,originalBytes,options) {
     }
     return previous;
   }
-  const mutate = (command, { derived = false, savedSheetIdCeiling = 0, savedObjectSeed, replaying = false, planOnly = false, candidate, actor = 'local', approved = false, signal } = {}) => {
+  const mutate = (command: Record<string, any>, { derived = false, savedSheetIdCeiling = 0, savedObjectSeed, replaying = false, planOnly = false, candidate, actor = 'local', approved = false, signal }: { derived?: boolean; savedSheetIdCeiling?: number; savedObjectSeed?: any; replaying?: boolean; planOnly?: boolean; candidate?: any; actor?: string; approved?: boolean; signal?: AbortSignal } = {}) => {
     checkRevision();
     const operationSignal = signal && options.signal ? AbortSignal.any([signal,options.signal]) : signal ?? options.signal;
     operationSignal?.throwIfAborted();
@@ -382,7 +381,7 @@ function openSession(filePath,originalBytes,options) {
     if (!replaying && approval !== undefined && approval?.proof !== approvalProof(command)) {
       throw new Error('The spreadsheet changed before the data validation warning was accepted');
     }
-    if (replaying && approval?.command === validationFingerprint(command)) {
+    if (replaying && approval?.command === validationFingerprint(command as Parameters<typeof validationFingerprint>[0])) {
       command = { ...command,validationApproval:{...approval,generation:validationGeneration} };
     }
     const historyBefore = derived ? [...history] : undefined;
@@ -394,26 +393,26 @@ function openSession(filePath,originalBytes,options) {
     const transaction = candidate?.transaction ?? applyXlsxTransaction({
       ...before, ast: baseAst,
     }, command, { filePath, options:{...options,signal:operationSignal,cellLocator,authorizeUnlock,traceCalculation:calculation.record}, validationGeneration, calculateFeed, allocateObjectIdentity: objectIdentities.allocate,
-      replaying, planValidation:planOnly });
+      replaying, planValidation:planOnly } as Parameters<typeof applyXlsxTransaction>[2]);
     operationSignal?.throwIfAborted();
     checkRevision({id:sessionId,generation});
     const { working, result: change, validationIssues } = transaction;
     if (planOnly) {
       const token = randomBytes(24).toString('base64url');
-      if (validationIssues.some(item=>item.code==='XLSX_MERGE_CONFIRMATION')) {
+      if (validationIssues.some((item: Record<string, any>)=>item.code==='XLSX_MERGE_CONFIRMATION')) {
         for (const action of command.kind==='document.batch' ? command.commands : [command])
           if (action.kind==='sheet.mergeCells') action.discardCoveredContent=true;
       }
       pending = { token, command, generation, objectIdentities, transaction, actor, calculation };
       observationConflict=undefined;
       return Object.freeze({token,generation,revision:historyOffset+cursor,
-        status:validationIssues.some(item=>item.severity==='stop') ? 'blocked' : validationIssues.length ? 'confirmation' : change.changed ? 'ready':'unchanged',
+        status:validationIssues.some((item: Record<string, any>)=>item.severity==='stop') ? 'blocked' : validationIssues.length ? 'confirmation' : change.changed ? 'ready':'unchanged',
         summary:summarizeXlsxChange(change),
         issues:structuredClone(validationIssues.slice(0,32)),issueCount:validationIssues.length,
-        blocked:validationIssues.some(issue=>issue.severity === 'stop')});
+        blocked:validationIssues.some((issue: Record<string, any>)=>issue.severity === 'stop')});
     }
     if (candidate) {
-      const stop = validationIssues.find(issue=>issue.severity==='stop');
+      const stop = validationIssues.find((issue: Record<string, any>)=>issue.severity==='stop');
       if (stop || validationIssues.length && !approved) {
         throw Object.assign(new Error('XLSX data validation requires review'),{code:(stop ?? validationIssues[0]).code ?? 'XLSX_VALIDATION',cell:(stop ?? validationIssues[0]).cell});
       }
@@ -454,8 +453,8 @@ function openSession(filePath,originalBytes,options) {
       let stored = command;
       if (replacement) {
         stored = {...command,xlsxInteraction:{id:command.xlsxInteraction.id}};
-        if (approval) stored.validationApproval = {...approval,command:validationFingerprint(stored)};
-        releaseHistory(history[cursor - 1]);
+        if (approval) stored.validationApproval = {...approval,command:validationFingerprint(stored as Parameters<typeof validationFingerprint>[0])};
+        releaseHistory(history[cursor - 1]!);
         history[cursor - 1] = Object.freeze({ before,after:snapshot(),command:stored,result,charge,bytes:commandBytes });
       } else {
         if (cleanCursor > cursor) cleanCursor = -1;
@@ -464,9 +463,9 @@ function openSession(filePath,originalBytes,options) {
         cursor += 1;
       }
       historyBytes += commandBytes;
-      budget.update(charge,1);
+      budget.update(charge as Parameters<typeof budget.update>[0],1);
       while (history.length > historyLimit || historyBytes > byteLimit || budget.exceeded()) {
-        const expired = history.shift();
+        const expired = history.shift()!;
         releaseHistory(expired);
         for (const part of expired.result.changedParts) retainedParts.add(part);
         cursor--;
@@ -497,12 +496,12 @@ function openSession(filePath,originalBytes,options) {
         restore(before);
         validationGeneration += 1;
         publish(result,'rollback');
-        history = historyBefore;
+        history = historyBefore!;
       },
     });
   };
 
-  function bindOutput(bytes,parts,ordinary=false,calculated) {
+  function bindOutput(bytes: Uint8Array,parts: ReadonlyMap<unknown, unknown>,ordinary=false,calculated: any) {
     const outputHash=createHash('sha256').update(bytes).digest('hex');
     const token=createHmac('sha256',approvalKey).update(JSON.stringify([filePath,sessionId,saveEpoch,validationGeneration,outputHash])).digest('base64url');
     receipt={generation:validationGeneration,outputHash,token,parts,calculated};
@@ -512,17 +511,17 @@ function openSession(filePath,originalBytes,options) {
 
   function changedPaths(){
     const planned = new Set(retainedParts);
-    for (let i=0; i<cursor; i++) for (const part of history[i].result.changedParts) planned.add(part);
+    for (let i=0; i<cursor; i++) for (const part of history[i]!.result.changedParts) planned.add(part);
     return planned;
   }
   function preflightSave(rewrite=false){
     checkRevision();
     const unchanged=originalBytes && documentAst===originalAst && sourceEntries===originalEntries;
     if (rewrite || !unchanged) requireArrayFormulas(documentAst);
-    checkWorkbookSave(documentAst,unchanged?new Set():changedPaths(),rewrite);
+    checkWorkbookSave(documentAst,unchanged?new Set<string>():changedPaths(),rewrite);
   }
 
-  function compileSnapshot({mode='incremental',strict=true,relocation,inspectCompatibility=false,saveSignal}={},detached=false,ordinary=false) {
+  function compileSnapshot({mode='incremental',strict=true,relocation,inspectCompatibility=false,saveSignal}: { mode?: 'full' | 'incremental'; strict?: boolean; relocation?: any; inspectCompatibility?: boolean; saveSignal?: AbortSignal }={},detached=false,ordinary=false) {
       const signal=saveSignal && options.signal ? AbortSignal.any([options.signal,saveSignal]) : saveSignal ?? options.signal;
       signal?.throwIfAborted();
       checkRevision();
@@ -545,16 +544,16 @@ function openSession(filePath,originalBytes,options) {
       }
       if(calculated||relocation?.length)checkWorkbookSave(ast,planned);
       const compatibility=inspectCompatibility ? compatibilitySummary(ast,signal) : undefined;
-      let report;
-      const inspect = output => {
+      let report: any;
+      const inspect = (output: ReadonlyMap<string, Uint8Array>) => {
         report = xlsxCompileReport(originalEntries,output,planned,mode);
         checkOpaqueValues(originalAst, originalEntries, output, report.changed);
         if (strict && mode === 'incremental' && report.unplanned.length)
           throw Object.assign(new Error('Unexpected XLSX part changes · '+report.unplanned.join(', ')),
             {code:'XLSX_UNPLANNED_PART',parts:report.unplanned});
       };
-      const finish = bytes => {
-        const parts = new Map(report.parts.filter(p=>p.after).map(p=>[p.path,p.after]));
+      const finish = (bytes: Uint8Array) => {
+        const parts = new Map(report.parts.filter((p: Record<string, any>)=>p.after).map((p: Record<string, any>)=>[p.path,p.after]));
         const sinceSaved = savedParts ? [...new Set([...savedParts.keys(),...parts.keys()])]
           .filter(path=>parts.get(path)!==savedParts.get(path)).sort() : report.changed;
         report=Object.freeze({...report,baseline:'opened',savedGeneration,
@@ -576,7 +575,7 @@ function openSession(filePath,originalBytes,options) {
       return finish(bytes);
     }
 
-  function compressedCopy(request) {
+  function compressedCopy(request: Record<string, any>) {
     if (encryptedSource || documentAst.source.signatureParts.length)
       throw new Error('加密或签名的文件不能直接压缩导出');
     if (!/\.xlsx$/iu.test(filePath)) throw new Error('请先另存为 XLSX 文件');
@@ -589,7 +588,7 @@ function openSession(filePath,originalBytes,options) {
       if(sheet.opaqueSource)continue;
       const items=removableObjects(documentAst,{sheetId:sheet.id,ranges:['A1:XFD1048576'],floatingOnly:true});
       for(const item of items){
-        if(item.category!=='picture'||item.protected||!item.media||!['image/png','image/jpeg'].includes(item.mime))continue;
+        if(item.category!=='picture'||item.protected||!item.media||!['image/png','image/jpeg'].includes(item.mime!))continue;
         const size=sourceEntries.get(item.media)?.length;
         if(!size)continue;
         resources.set(item.media,size);
@@ -597,7 +596,7 @@ function openSession(filePath,originalBytes,options) {
       }
     }
     const details={expected,originalSize,mediaBytes:[...resources.values()].reduce((a,b)=>a+b,0),
-      filename:filePath.split(/[\\/]/u).pop().replace(/\.xlsx$/iu,'（已压缩）.xlsx')};
+      filename:filePath.split(/[\\/]/u).pop()!.replace(/\.xlsx$/iu,'（已压缩）.xlsx')};
     if(request.inspect===true)return {...details,pictures};
     let output=bytes;
     const replacements=request.replacements??[];
@@ -615,7 +614,7 @@ function openSession(filePath,originalBytes,options) {
       });
       const plan=applyXlsxTransaction(snapshot(),{kind:'document.batch',commands},{
         filePath,options:{...options,cellLocator},validationGeneration,calculateFeed,
-        allocateObjectIdentity:xlsxObjectIdentityAllocation().allocate,planValidation:true});
+        allocateObjectIdentity:xlsxObjectIdentityAllocation().allocate,planValidation:true} as Parameters<typeof applyXlsxTransaction>[2]);
       if(plan.validationIssues.length)throw new Error('压缩图片未通过校验');
       const copy=reserveXlsxWorkbookSheetIds(plan.working.ast,issuedSheetIdCeiling);
       output=compileXlsxArchive(withoutExcelRevisionPointer(copy),plan.working.sourceEntries,options,{mode:'incremental',preserveCompatibility});
@@ -627,7 +626,7 @@ function openSession(filePath,originalBytes,options) {
       ...(request.export===true&&smaller?{base64:Buffer.from(best).toString('base64')}:{})};
   }
 
-  function semanticSummary(ast,request) {
+  function semanticSummary(ast: Record<string, any>,request: Record<string, any>) {
     const sheet=ast.worksheets.get(request.sheet);
     if (!sheet || sheet.opaqueSource) throw new Error('Worksheet unavailable');
     const areas=selectionRanges(request.ranges);
@@ -638,7 +637,7 @@ function openSession(filePath,originalBytes,options) {
     const rows=[];
     let scanned=0,nextRow;
     const visible=request.visibleOnly===true;
-    const shown=c=>{
+    const shown=(c: Record<string, any>)=>{
       const layout=sheet.layout?.columns?.get(c.column);
       return !layout?.hidden && layout?.width!==0;
     };
@@ -654,7 +653,7 @@ function openSession(filePath,originalBytes,options) {
       rows.push({index:row.index,cells:(visible?cells.filter(shown):cells).map(c=>({
         column:c.column,row:c.row,occupied:!!c.missingArray||!!c.formula||!!c.content&&c.content.kind!=='blank',
         rawValue:scalarValue(c,ast.sharedStrings),formula:c.formula?.text,
-        calculationIssue:calculationStatus(ast,sheet,c,options.formulaEnvironment).calculationIssue,
+        calculationIssue:calculationStatus(ast as Parameters<typeof calculationStatus>[0],sheet,c,options.formulaEnvironment).calculationIssue,
       }))});
     }
     const manual=manualCalculationPending(ast,ast.workbook.calculation,sheet.id);
@@ -664,7 +663,7 @@ function openSession(filePath,originalBytes,options) {
     state,
     assertEditable:()=>requireArrayFormulas(documentAst),
     checkWorkbookSave:()=>preflightSave(),
-    async reviewWorkbook(request) {
+    async reviewWorkbook(request: Record<string, any>) {
       checkRevision();
       const {signal}=request;
       signal?.throwIfAborted();
@@ -675,7 +674,7 @@ function openSession(filePath,originalBytes,options) {
       const ticket=Symbol();
       if(key){
         reviewWindows.delete(key);
-        if(reviewWindows.size>=32)reviewWindows.delete(reviewWindows.keys().next().value);
+        if(reviewWindows.size>=32)reviewWindows.delete(reviewWindows.keys().next().value!);
         reviewWindows.set(key,ticket);
       }
       const valid=()=>(!key||reviewWindows.get(key)===ticket) &&
@@ -686,23 +685,23 @@ function openSession(filePath,originalBytes,options) {
       await new Promise(resolve=>setImmediate(resolve));
       signal?.throwIfAborted();
       checkRevision({id:sessionId,generation,environmentRevision:env});
-      const result=reviewWorkbook(ast,request,{generation,epoch,environmentRevision:env,providerRevision:provider,
+      const result=reviewWorkbook(ast,request as Parameters<typeof reviewWorkbook>[1],{generation,epoch,environmentRevision:env,providerRevision:provider,
         device:!!options.layoutMetrics,locale:options.formulaEnvironment?.locale,
-        changed:ast===originalAst?new Set():changedPaths()});
+        changed:ast===originalAst?new Set<string>():changedPaths()});
       signal?.throwIfAborted();
       if(!valid())throw Object.assign(new Error('工作簿或计算环境已变更。'),{code:'DOCUMENT_STALE_REVIEW'});
       return result;
     },
-    visibleWorksheetCount: () => documentAst.workbook.sheets.filter(sheet =>
+    visibleWorksheetCount: () => documentAst.workbook.sheets.filter((sheet: Record<string, any>) =>
       sheet.kind === 'worksheet' && !['hidden','veryHidden'].includes(sheet.state)).length,
     ast: () => exposeXlsxSnapshot(documentAst),
     capabilities() {
       return { ...xlsxProtocol, commands:xlsxCommands };
     },
-    observeCell(sheetId,cell) {
+    observeCell(sheetId: string,cell: string) {
       checkRevision();
       const address = Object.freeze({sheetId,cell});
-      if (!lookupCell(documentAst,address)) throw Object.assign(new Error('Missing XLSX cell'),{code:'XLSX_MISSING_CELL'});
+      if (!lookupCell(documentAst,address as Parameters<typeof lookupCell>[1])) throw Object.assign(new Error('Missing XLSX cell'),{code:'XLSX_MISSING_CELL'});
       for (const [id,prior] of handles) if (sheetId === prior.sheetId && cell === prior.cell) return id;
       if (handles.size >= 4096) throw new RangeError('XLSX observed cell limit exceeded');
       const handle = nextDocumentGuid();
@@ -714,7 +713,7 @@ function openSession(filePath,originalBytes,options) {
           pending=undefined;
         } else {
           const observed=new Map([[handle,address]]);
-          const next=plan.handleStep ? advanceHandles(observed,plan.handleStep,plan.working.ast) : observed;
+          const next=plan.handleStep ? advanceHandles(observed as Parameters<typeof advanceHandles>[0],plan.handleStep,plan.working.ast) : observed;
           plan.working={...plan.working,handles:new Map([...plan.working.handles,...next])};
         }
       }
@@ -722,23 +721,23 @@ function openSession(filePath,originalBytes,options) {
       updateHistorySnapshot();
       return handle;
     },
-    resolveCell(handle,{explain=false}={}) {
+    resolveCell(handle: Record<string, any>,{explain=false}={}) {
       checkRevision();
       const address = handles.get(handle);
       if (!address && explain) return { expired:true, ...(
         expiredHandles.get(handle) ?? {reason:'unknown-or-expired',generation:validationGeneration}) };
       return address && { ...address,generation:validationGeneration };
     },
-    prepare(command, expected, signal) {
+    prepare(command: Record<string, any>, expected?: any, signal?: AbortSignal) {
       checkRevision(expected);
       return mutate(structuredClone(command), {planOnly:true,signal});
     },
-    cancel(token) {
+    cancel(token: any) {
       if (!pending || token !== pending.token) return false;
       pending = undefined;
       return true;
     },
-    commit(token, {approved=false}={}) {
+    commit(token: any, {approved=false}={}) {
       checkRevision();
       if (token && token===observationConflict) throw Object.assign(new Error('新的跟踪单元格需要重新预演批量操作'),{
         code:'XLSX_STALE_PLAN',cause:'observation-registered',retryable:true});
@@ -755,13 +754,13 @@ function openSession(filePath,originalBytes,options) {
     auditTrail() {
       return audit.slice();
     },
-    changes({generation,offset=0,limit=32,section='nodes'}={}) {
+    changes({generation,offset=0,limit=32,section='nodes'}: { generation?: number; offset?: number; limit?: number; section?: string }={}) {
       checkRevision({id:sessionId,generation});
       if (!Number.isSafeInteger(offset) || offset<0 || !Number.isSafeInteger(limit) || limit<1 || limit>100)
         throw new RangeError('Invalid XLSX changes page');
       if (!['nodes','references','parts','imports','structural'].includes(section)) throw new RangeError('Invalid XLSX change section');
-      const key={nodes:'changedNodeIds',references:'referenceChanges',parts:'changedParts',imports:'imports',structural:'structuralChanges'}[section];
-      const items=publication.result[key] ?? [];
+      const key={nodes:'changedNodeIds',references:'referenceChanges',parts:'changedParts',imports:'imports',structural:'structuralChanges'}[section]!;
+      const items=(publication.result as Record<string, any>)[key] ?? [];
       const page=structuredClone(items.slice(offset,offset+limit));
       if(section==='references' && ['undo','rollback'].includes(publication.direction)) {
         for (const item of page) [item.before,item.after]=[item.after,item.before];
@@ -769,11 +768,11 @@ function openSession(filePath,originalBytes,options) {
       return {generation,direction:publication.direction,section,offset,total:items.length,items:page,
         ...(offset+limit<items.length && {nextOffset:offset+limit})};
     },
-    apply(command, expected, signal) {
+    apply(command: Record<string, any>, expected?: Record<string, any>, signal?: AbortSignal) {
       checkRevision(expected);
       const input = structuredClone(command);
       if (pending && input.validationApproval?.plan===pending.token &&
-          validationFingerprint(input)===validationFingerprint(pending.command) &&
+          validationFingerprint(input as Parameters<typeof validationFingerprint>[0])===validationFingerprint(pending.command) &&
           input.revisionIdentity===undefined && pending.command.revisionIdentity===undefined) {
         return mutate(input,{candidate:pending,approved:true,signal});
       }
@@ -781,7 +780,7 @@ function openSession(filePath,originalBytes,options) {
         throw Object.assign(new Error('The spreadsheet changed before the data validation warning was accepted'),{code:'XLSX_STALE_PLAN'});
       return mutate(input,{signal});
     },
-    replay(input) {
+    replay(input: any) {
       const command = structuredClone(input);
       if (command.kind !== replayWithIdentities) return mutate(command,{replaying:true});
       if (!Number.isInteger(command.ceiling) || command.ceiling < 0 || command.ceiling > maximumXlsxSheetId
@@ -791,26 +790,26 @@ function openSession(filePath,originalBytes,options) {
       }
       return mutate(command.command, { savedSheetIdCeiling: command.ceiling, savedObjectSeed: command.objectSeed,replaying:true });
     },
-    applyDerived: (command) => mutate(structuredClone(command), { derived: true }),
+    applyDerived: (command: Record<string, any>) => mutate(structuredClone(command), { derived: true }),
     undo() {
       if (cursor === 0) return false;
-      restore(history[cursor - 1].before);
+      restore(history[cursor - 1]!.before);
       cursor -= 1;
       validationGeneration += 1;
-      publish(history[cursor].result,'undo');
-      record('undo','local',summarizeXlsxChange(history[cursor].result));
+      publish(history[cursor]!.result,'undo');
+      record('undo','local',summarizeXlsxChange(history[cursor]!.result));
       return true;
     },
     redo() {
       if (cursor >= history.length) return false;
-      restore(history[cursor].after);
+      restore(history[cursor]!.after);
       cursor += 1;
       validationGeneration += 1;
-      publish(history[cursor-1].result,'redo');
-      record('redo','local',summarizeXlsxChange(history[cursor-1].result));
+      publish(history[cursor-1]!.result,'redo');
+      record('redo','local',summarizeXlsxChange(history[cursor-1]!.result));
       return true;
     },
-    compile(request={}) {
+    compile(request: Record<string, any>={}) {
       if (!request || typeof request!=='object' || Array.isArray(request) ||
           Object.keys(request).some(key=>!['mode','strict','inspectCompatibility'].includes(key)))
         throw new TypeError('Invalid XLSX compilation options');
@@ -828,7 +827,7 @@ function openSession(filePath,originalBytes,options) {
       markClean();
     },
     encrypted() { return encryptedSource; },
-    serializeForSave(password,signal) {
+    serializeForSave(password: string,signal: AbortSignal) {
       if (password !== undefined) return session.serializeEncrypted({password,purpose:'save',signal});
       if (encryptedSource) throw new Error('Encrypted workbooks require an output password');
       return serializePackage({purpose:'save',signal});
@@ -841,10 +840,10 @@ function openSession(filePath,originalBytes,options) {
     save() {
       if (encryptedSource) throw new Error('This session came from an encrypted source; use saveEncrypted to avoid silently writing plaintext');
       const output = serializePackage({purpose:'save'});
-      acceptSaved(session.outputReceipt());
+      acceptSaved(session.outputReceipt()!);
       return output;
     },
-    serializeEncrypted(encryptionOptions = {}) {
+    serializeEncrypted(encryptionOptions: Record<string, any> = {}) {
       const {purpose,signal,...encryption}=encryptionOptions;
       const previous=saveCandidate;
       const input=serializePackage({purpose,signal});
@@ -860,30 +859,30 @@ function openSession(filePath,originalBytes,options) {
       bindOutput(output,parts,purpose==='save',calculated);
       return output;
     },
-    saveEncrypted(encryptionOptions = {}) {
+    saveEncrypted(encryptionOptions: Record<string, any> = {}) {
       const output = session.serializeEncrypted({...encryptionOptions,purpose:'save'});
-      acceptSaved(session.outputReceipt());
+      acceptSaved(session.outputReceipt()!);
       encryptedSource = true;
       return output;
     },
-    saveAs(targetPath) {
+    saveAs(targetPath: string) {
       if (extname(filePath).toLowerCase() !== extname(targetPath).toLowerCase()) throw new Error(`Cannot save XLSX session as ${targetPath}`);
       return session.save();
     },
     acceptSaved,
-    preview(previewOptions = {}) {
+    preview(previewOptions: Record<string, any> = {}) {
       return projectXlsxWorkbookAst(withPreview(liveWorkbook()), filePath, previewOptions.resourceUrlBuilder);
     },
-    exportDelimited(request) {
+    exportDelimited(request: Record<string, any>) {
       checkRevision(request.expected);
       if (encryptedSource) throw new Error('Explicitly decrypt the workbook before exporting text');
       const revision=state();
-      const output=exportDelimited(documentAst,request);
+      const output=exportDelimited(documentAst,request as Parameters<typeof exportDelimited>[1]);
       request.signal?.throwIfAborted();
       checkRevision(revision);
       return {...output,revision};
     },
-    recoverRange(request) {
+    recoverRange(request: Record<string, any>) {
       checkRevision(request.expected);
       if (encryptedSource) throw new Error('Explicitly decrypt the workbook before recovery');
       const output=readXlsxRangeSharing(documentAst,{sheet:request.sheetId,range:request.range,action:'export'},createEmptyXlsxDocumentSession);
@@ -891,16 +890,16 @@ function openSession(filePath,originalBytes,options) {
         {kind:'selection-only',sheet:output.sheet,range:output.reference},
         {kind:'values-and-formats',detail:'Only values, supported formatting and column widths are copied. Formulas are not live.'},
         {kind:'excluded',detail:'Drawings, links, relationships, names, reviews, protections and unknown extensions are excluded.'},
-        ...documentAst.parseDiagnostics.map(({partPath,message})=>({kind:'unreadable',partPath,message})),
+        ...documentAst.parseDiagnostics.map(({partPath,message}: Record<string, any>)=>({kind:'unreadable',partPath,message})),
       ];
-      return {name:'Recovered-'+output.name,bytes:Buffer.from(output.base64,'base64'),
+      return {name:'Recovered-'+output.name,bytes:Buffer.from(output.base64!,'base64'),
         fidelity:'partial',losses,revision:state()};
     },
-    readWorkbookPage(request) {
+    readWorkbookPage(request: Record<string, any>) {
       checkRevision(request.expected);
       return readXlsxWorkbookAstPage(liveWorkbook(), request);
     },
-    async readWorkbookWindow(request,signal) {
+    async readWorkbookWindow(request: Record<string, any>,signal: AbortSignal) {
       const pin={id:sessionId,generation:validationGeneration,environmentRevision};
       signal?.throwIfAborted();
       checkRevision(request.expected);
@@ -917,7 +916,7 @@ function openSession(filePath,originalBytes,options) {
       checkRevision(pin);
       return page;
     },
-    readWorkbookView(request) {
+    readWorkbookView(request: Record<string, any>): any {
       checkRevision(request.expected);
       if (request.view === 'workbook-relocation') {
         preflightSave();
@@ -936,7 +935,7 @@ function openSession(filePath,originalBytes,options) {
       }
       if (request.view === 'workbook-calculation-trial') {
         const revision=validationGeneration;
-        const trial=calculateTrial(documentAst,request,request.signal);
+        const trial=calculateTrial(documentAst,request as Parameters<typeof calculateTrial>[1],request.signal);
         checkRevision({id:sessionId,generation:revision});
         return {...trial,generation:revision};
       }
@@ -946,13 +945,13 @@ function openSession(filePath,originalBytes,options) {
           expected:{id:sessionId,generation:validationGeneration}};
       }
       if (request.view === 'sheet-picture-source') {
-        const item=worksheetPicture(documentAst,request);
-        const bytes=sourceEntries.get(item.media);
+        const item=worksheetPicture(documentAst,request as Parameters<typeof worksheetPicture>[1]);
+        const bytes=sourceEntries.get(item.media!);
         if (xlsxImageIssue(bytes,item.mime)) throw new Error('图片资源不可用');
-        return {id:item.id,name:item.name,mime:item.mime,base64:Buffer.from(bytes).toString('base64')};
+        return {id:item.id,name:item.name,mime:item.mime,base64:Buffer.from(bytes!).toString('base64')};
       }
       if (request.view === 'sheet-removable-objects') {
-        return {items:removableObjects(documentAst,request),expected:{id:sessionId,generation:validationGeneration}};
+        return {items:removableObjects(documentAst,request as Parameters<typeof removableObjects>[1]),expected:{id:sessionId,generation:validationGeneration}};
       }
       if (request.view === 'sheet-organization') {
         const nextId = issuedSheetIdCeiling + 1;
@@ -970,7 +969,7 @@ function openSession(filePath,originalBytes,options) {
         const live=liveWorkbook();
         const page=live.preview.deferred ? semanticSummary(live,request) : readWorkbookView(live,request,options.layoutMetrics,
           live===documentAst ? options.formulaEnvironment ?? {documentPath:filePath} : feedEnvironment(rtd));
-        return {...page,expected:{id:sessionId,generation:validationGeneration,environmentRevision}};
+        return {...page as Record<string, unknown>,expected:{id:sessionId,generation:validationGeneration,environmentRevision}};
       }
       if (request.view === 'xlsx-agent-ast') {
         const selector=request.selector;
@@ -1000,7 +999,7 @@ function openSession(filePath,originalBytes,options) {
           const {scope,sheetId,cell,...other}=selector;
           if(Object.keys(other).length || typeof sheetId!=='string'|| typeof cell!=='string' || !sheetAddress(cell))
             throw new TypeError('Invalid calculation selector');
-          const view=readXlsxAgentView(documentAst,{scope:'cell',sheetId,cell},options.formulaEnvironment).xlsx.cell;
+          const view=(readXlsxAgentView(documentAst,{scope:'cell',sheetId,cell},options.formulaEnvironment).xlsx as { cell: any }).cell;
           const key=sheetId+'!'+view.reference;
           return {kind:'xlsx.ast-selection',xlsx:{scope,sheetId,cell:view.reference,generation:validationGeneration,
             evaluationEpoch,source:view.resultSource,issue:view.calculationIssue,
@@ -1011,10 +1010,10 @@ function openSession(filePath,originalBytes,options) {
           if(typeof locator!=='boolean') throw new TypeError('Invalid cell locator option');
           const view=readXlsxAgentView(documentAst,selection,options.formulaEnvironment);
           if(!locator)return view;
-          const condition=(sheetId,cell)=>({sheetId,cell,locator:cellLocator(sheetId,cell)});
+          const condition=(sheetId: string,cell: string)=>({sheetId,cell,locator:cellLocator(sheetId,cell)});
           const guards=selection.scope==='search'
-            ? {items:view.xlsx.items.map(hit=>({...hit,precondition:condition(hit.sheetId,hit.reference)}))}
-            : {precondition:condition(selection.sheetId,view.xlsx.cell.reference)};
+            ? {items:view.xlsx.items!.map(hit=>({...hit,precondition:condition(hit.sheetId,hit.reference)}))}
+            : {precondition:condition(selection.sheetId,(view.xlsx as { cell: Record<string, any> }).cell.reference)};
           return {...view,xlsx:{...view.xlsx,...guards,generation:validationGeneration}};
         }
         if (request.selector?.scope==='availability') {
@@ -1025,7 +1024,7 @@ function openSession(filePath,originalBytes,options) {
           const sheet=sheetId===undefined?undefined:documentAst.worksheets.get(sheetId);
           if(!entry?.agent || options.authorize&&!options.authorize(commandKind))
             return {kind:'xlsx.ast-selection',xlsx:{scope,commandKind,status:!entry?.agent?'unsupported':'forbidden',
-              ...(entry?.reason && {reason:entry.reason}),...(entry?.agent && {code:'XLSX_FORBIDDEN'})}};
+              ...((entry as typeof entry & { reason: string })?.reason && {reason:(entry as typeof entry & { reason: string }).reason}),...(entry?.agent && {code:'XLSX_FORBIDDEN'})}};
           const signature=!!documentAst.source.signatureParts.length;
           const paged=[...documentAst.worksheets.values()].filter(s=>s.pages);
           const cells=paged.reduce((n,s)=>n+s.cells.length,0);
@@ -1061,7 +1060,7 @@ function openSession(filePath,originalBytes,options) {
               ?expansionCells>limit?'limited':'may-expand':
               cellEdit && commandKind==='sheet.setCell' && parameters.value!==undefined && !parameters.formula
                 && !sheet.mergedRanges?.length && !sheet.dataValidations?.length && !sheet.pivotTables?.length &&
-                !summaryCell(sheet.cells,address)?.formulaMembership ? 'available' : 'requires-command-check';
+                !(summaryCell(sheet.cells,address) as { formulaMembership?: any })?.formulaMembership ? 'available' : 'requires-command-check';
           return {kind:'xlsx.ast-selection',xlsx:{scope,commandKind,sheetId,...(!request.savedRead && {generation:validationGeneration}),
             status,...invalid,loadMode:sheet?.pages?'paged':cells?'mixed':'full',pagedCells:cells,expansionCells,limit,
             ...(status==='limited'&&{code:'XLSX_GRID_NEEDS_FULL_LOAD',alternative:'Use a local scalar edit or reopen with a higher expansion budget.'}),
@@ -1070,7 +1069,7 @@ function openSession(filePath,originalBytes,options) {
             ...(status==='final'&&{code:'XLSX_FINAL'}),
             ...(!request.savedRead && !invalid && cellEdit && !['forbidden','protected','signed','final','unreadable'].includes(status) &&
               {precondition:{sheetId,cell:parameters.cell,locator:cellLocator(sheetId,parameters.cell)}}),
-            ...(entry?.reason&&{reason:entry.reason})}};
+            ...((entry as typeof entry & { reason: string })?.reason&&{reason:(entry as typeof entry & { reason: string }).reason})}};
         }
         if (request.selector?.scope==='changes') {
           const {scope,offset,limit,section,...other}=request.selector;
@@ -1088,7 +1087,7 @@ function openSession(filePath,originalBytes,options) {
         // Infer from the seed and blanks of the same replaceable gesture.
         const gesture=request.fillInteraction;
         const prior=gesture===undefined?undefined:replaceableInteraction({xlsxInteraction:{id:gesture,replace:true}});
-        const plan=planXlsxSmartFill(prior?.before.ast??documentAst,request,cellLocator);
+        const plan=planXlsxSmartFill(prior?.before.ast??documentAst,request,cellLocator) as ReturnType<typeof planXlsxSmartFill> & Partial<{ command: any }>;
         if(prior&&plan.command)plan.command.xlsxInteraction={id:gesture,replace:true};
         return plan;
       }
@@ -1104,7 +1103,7 @@ function openSession(filePath,originalBytes,options) {
         return { connected: Boolean(rtd) };
       }
       if (request.view === 'worksheet-attachment') {
-        const drawing = documentAst.worksheets.get(request.sheet)?.drawings.find(item=>item.id===request.drawingId && item.kind==='attachment');
+        const drawing = documentAst.worksheets.get(request.sheet)?.drawings.find((item: Record<string, any>)=>item.id===request.drawingId && item.kind==='attachment');
         const attached = drawing?.attachment;
         const bytes = attached && !attached.unavailable && !attached.external && !attached.linked && !attached.autoLoad
           && attached.partPath && sourceEntries.get(attached.partPath);
@@ -1115,11 +1114,11 @@ function openSession(filePath,originalBytes,options) {
       }
       if (request.view === 'sheet-copy-package') {
         if (encryptedSource) throw new Error('请先另存一份已解除加密的工作簿，再复制其中的工作表。');
-        return withSourceView(entries=>exportXlsxWorksheetCopy(entries,documentAst,request.sheet,request.peers));
+        return withSourceView((entries: Map<string, Uint8Array>)=>exportXlsxWorksheetCopy(entries,documentAst,request.sheet,request.peers));
       }
       if (request.view === 'shareRange') return readXlsxRangeSharing(documentAst,request,createEmptyXlsxDocumentSession);
       if (request.view === 'surveyIntake') return readXlsxSurveyIntake(documentAst,request);
-      if (request.view === 'textConnectionImport') return planTextConnectionImport(documentAst.workbook,request);
+      if (request.view === 'textConnectionImport') return planTextConnectionImport(documentAst.workbook,request as Parameters<typeof planTextConnectionImport>[1]);
       if (request.view === 'xmlMap') return withSourceView(entries=>readXlsxXmlMap(entries,documentAst,request));
       if (request.view === 'foreign-clipboard') return { content: readForeignClipboardSource(documentAst,request,options.formulaEnvironment) };
       if (request.view === 'foreign-paste') return planForeignClipboardPaste(documentAst.workbook.properties.dateSystem,request,
@@ -1160,7 +1159,7 @@ function openSession(filePath,originalBytes,options) {
         const commands = command.kind === 'document.batch' ? validateDocumentBatch(command) : [command];
         // A cell write can depend on a preceding addition, move or rename.
         // Validate the full ordered transaction on the same reserved sheet IDs.
-        const preview = commands.some(item => validationPreviewCommands.has(item.kind));
+        const preview = commands.some((item: Record<string, any>) => validationPreviewCommands.has(item.kind));
         if (preview && !command.revisionIdentity && !command.validationApproval) {
           const plan=session.prepare(command);
           return {issues:structuredClone(pending.transaction.validationIssues),approval:{
@@ -1170,7 +1169,7 @@ function openSession(filePath,originalBytes,options) {
         const issues = preview ? applyXlsxTransaction({...base,ast:reserveXlsxWorkbookSheetIds(base.ast,issuedSheetIdCeiling)},command,{
           filePath,options:{...options,cellLocator,authorizeUnlock},validationGeneration,calculateFeed,
           collectValidation:true,allocateObjectIdentity:xlsxObjectIdentityAllocation().allocate,
-        }).validationIssues : [];
+        } as Parameters<typeof applyXlsxTransaction>[2]).validationIssues : [];
         return { issues, approval: { generation: validationGeneration, command: validationFingerprint(command), proof: approvalProof(command) } };
       }
       const live = liveWorkbook();
@@ -1178,29 +1177,29 @@ function openSession(filePath,originalBytes,options) {
       if(request.view==='print')request.signal?.throwIfAborted();
       const projected=readWorkbookView(view, request, options.layoutMetrics,
         live === documentAst ? options.formulaEnvironment ?? { documentPath: filePath } : feedEnvironment(rtd),
-        displayWindow,[validationGeneration,environmentRevision,providerRevision]);
+        displayWindow,[validationGeneration,environmentRevision,providerRevision]) as Record<string, any> | undefined;
       if(request.view==='print'||request.view==='camera'){
         request.signal?.throwIfAborted();
         checkRevision(request.expected);
         if(view!==live)printCache={source:live,view};
       }
-      if(request.view==='grid' && projected.rows) {
+      if(request.view==='grid' && projected!.rows) {
         const sheet=live.worksheets.get(request.sheet);
         if(sheet) {
-          return {...projected,rows:projected.rows.map(row=>({...row,cells:row.cells.map(c=>{
+          return {...projected,rows:projected!.rows.map((row: Record<string, any>)=>({...row,cells:row.cells.map((c: Record<string, any>)=>{
             if(!c.formula) return c;
-            const source=summaryCell(sheet.cells,c);
+            const source=summaryCell(sheet.cells,c as Parameters<typeof summaryCell>[1]);
             if(!source)return c;
             const manual=live.workbook.calculation?.mode==='manual' && live.workbook.calculation.calculationCompleted===false;
-            const issues=cellFormulaRisks(source.formula?.text,projected.window?.functions);
-            return {...c,...(manual&&!c.calculationIssue&&calculationStatus(live,sheet,source,options.formulaEnvironment)),
+            const issues=cellFormulaRisks((source as typeof source & { formula: Record<string, any> }).formula?.text,projected!.window?.functions);
+            return {...c,...(manual&&!c.calculationIssue&&calculationStatus(live,sheet,source as Parameters<typeof calculationStatus>[2],options.formulaEnvironment)),
               ...(issues?.length&&{compatibility:issues})};
           })}))};
         }
       }
       return projected;
     },
-    async validateSchema(request, signal) {
+    async validateSchema(request: Record<string, any>, signal: AbortSignal) {
       const { validateOoxmlSchema } = await import('@mokrew/document/opc/ooxml/schemaValidation');
       signal?.throwIfAborted();
       const entries = materializedEntries();
@@ -1212,7 +1211,7 @@ function openSession(filePath,originalBytes,options) {
       const parts = paths.map(path => ({ path, contentType: ooxmlContentTypeForPart(contentTypes, path) }));
       return validateOoxmlSchema(entries, parts, documentAst.workbook.conformance, signal);
     },
-    inspectPackage(request, signal) {
+    inspectPackage(request: Record<string, unknown>, signal: AbortSignal) {
       if(request.view==='workbook-package'&&request.section==='thumbnail'){
         checkRevision();
         signal?.throwIfAborted();
@@ -1224,28 +1223,28 @@ function openSession(filePath,originalBytes,options) {
       return request.view === 'workbook-compatibility' ? compatibilityInspection(packageSnapshot.entries, request, signal)
         : packageInspection(packageSnapshot.entries, state().dirty, request, documentAst, signal);
     },
-    auditWorkbook(request) {
+    auditWorkbook(request: Record<string, any>) {
       return auditXlsxWorkbook(materializedEntries(), request);
     },
-    rowStatus(sheetId,row) {
+    rowStatus(sheetId: string,row: number) {
       checkRevision();
       if (!Number.isInteger(row) || row<1 || row>1048576) throw new RangeError('Invalid worksheet row');
       const sheet=documentAst.worksheets.get(sheetId);
       if (!sheet) return {state:'unsupported'};
       if (sheet.opaqueSource) {
-        const problem=documentAst.parseDiagnostics.find(item=>item.partPath===sheet.partPath);
+        const problem=documentAst.parseDiagnostics.find((item: Record<string, any>)=>item.partPath===sheet.partPath);
         return {state:problem?'failed':'unsupported',partPath:sheet.partPath,...(problem && {reason:problem.message})};
       }
       if (sheet.pages) return {state:sheet.pages.rowStatus(row)};
-      return {state:sheet.cells.some(c=>c.row===row)?'loaded':'empty'};
+      return {state:sheet.cells.some((c: Record<string, any>)=>c.row===row)?'loaded':'empty'};
     },
-    resourceStatus(partPath) {
+    resourceStatus(partPath: string) {
       checkRevision();
       const path=normalizePartPath(partPath);
       if (!path || !sourceEntries.has(path)) return {state:'missing'};
       return ooxmlResourceStatus(sourceEntries,path) ?? {state:documentAst.source.xmlParts.has(path)?'xml':'loaded'};
     },
-    readPart(partPath) {
+    readPart(partPath: string) {
       const normalized = normalizePartPath(partPath);
       if (!normalized) throw new Error(`Invalid OOXML part path: ${partPath}`);
       const bytes = ooxmlResourceStatus(sourceEntries,normalized) && !documentAst.source.xmlParts.has(normalized)
@@ -1253,7 +1252,7 @@ function openSession(filePath,originalBytes,options) {
       if (!bytes) throw new Error(`OOXML part is missing: ${partPath}`);
       return Buffer.from(bytes);
     },
-    readPreviewResource(resourceId) {
+    readPreviewResource(resourceId: string) {
       const normalized = normalizePartPath(resourceId);
       if (!normalized || normalized !== resourceId) throw new Error(`Invalid OOXML preview resource path: ${resourceId}`);
       const live=liveWorkbook();
@@ -1281,12 +1280,12 @@ function openSession(filePath,originalBytes,options) {
       publications.clear();
       audit.length = 0;
       originalAst = undefined;
-      originalEntries = undefined;
+      originalEntries = undefined!;
       originalBytes = undefined;
-      physicalEntries = undefined;
-      preserveCompatibility = undefined;
-      packageInspection = undefined;
-      compatibilityInspection = undefined;
+      physicalEntries = undefined!;
+      preserveCompatibility = undefined!;
+      packageInspection = undefined!;
+      compatibilityInspection = undefined!;
       retainedParts.clear();
       historyOffset = 0;
       historyBytes = 0;
@@ -1309,7 +1308,7 @@ function openSession(filePath,originalBytes,options) {
   return Object.freeze(session);
 }
 
-export async function createXlsxDocumentSessionWithPassword(filePath, input, options = {}) {
+export async function createXlsxDocumentSessionWithPassword(filePath: string, input: Uint8Array, options: Record<string, any> = {}) {
   const { password, maxDecryptedBytes, maxEncryptedBytes, maxSpinCount, cryptography = officeCryptography, ...rest } = options;
   const decrypted = await decryptOfficeOpenXmlPackage(input, {
     password,

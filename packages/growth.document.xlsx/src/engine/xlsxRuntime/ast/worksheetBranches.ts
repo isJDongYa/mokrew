@@ -27,7 +27,7 @@ const cache=new WeakMap<XlsxXmlPart,Selection|null>();
 // Read only worksheet-level grids from the immutable source AST. Never
 // descend into drawings, extLst or arbitrary vendor payloads looking for grids.
 function selection(part:XlsxXmlPart):Selection|null {
-  const root:Element=part.tree.children.find((n:Element)=>n.kind==='element')!;
+  const root:Element=(part.tree.children as Element[]).find((n:Element)=>n.kind==='element')!;
   if(!root || root.name.localName!=='worksheet')return null;
   const data=(e:Element)=>e.name.localName==='sheetData' && e.name.namespaceUri===root.name.namespaceUri;
   const children=elements(root);
@@ -40,7 +40,7 @@ function selection(part:XlsxXmlPart):Selection|null {
     onAlternate:(pick:Pick,node:Element)=>choices.set(node,pick),
     onElement:(source:Element,view:Element)=>{if(data(source))grids.set(view,source);},
   });
-  const view:Element=projected.children.find((n:Element)=>n.kind==='element')!;
+  const view:Element=(projected.children as Element[]).find((n:Element)=>n.kind==='element')!;
   const selectedGrid=elements(view).find(data);
   const source=selectedGrid && grids.get(selectedGrid);
   if(!source){
@@ -108,7 +108,7 @@ function origins(part:XlsxXmlPart,match:Selection,cells:ArrayLike<{reference:str
   for(let i=0;i<Math.min(limit,cells.length);i++)active.cells.push(cells[i]!.reference);
   const result=[active];
   if(match.container<0)return result;
-  const root:Element=part.tree.children.find((n:Element)=>n.kind==='element')!;
+  const root:Element=(part.tree.children as Element[]).find((n:Element)=>n.kind==='element')!;
   const wrapper=elements(root)[match.container]!;
   const namespace=root.name.namespaceUri;
   for(const [index,member] of elements(wrapper).entries()){
@@ -163,7 +163,7 @@ const wrappedCells=new WeakMap<XlsxXmlPart,WrappedCell[]>();
 function wrappedValues(part:XlsxXmlPart) {
   const prior=wrappedCells.get(part);
   if(prior)return prior;
-  const root:Element=part.tree.children.find((e:Element)=>e.kind==='element')!;
+  const root:Element=(part.tree.children as Element[]).find((e:Element)=>e.kind==='element')!;
   const ns=root.name.namespaceUri;
   const grid=activeGrid(root,ns);
   const cells:WrappedCell[]=[];
@@ -238,7 +238,7 @@ export function branchSummary(part:XlsxXmlPart|undefined) {
   try { match=locate(part) } catch { return }
   if(!match || match.container<0)return;
   const {container,branch,selected,requires,safe,unavailable,mirrors,competing,choices}=match;
-  const root:Element=part.tree.children.find((n:Element)=>n.kind==='element')!;
+  const root:Element=(part.tree.children as Element[]).find((n:Element)=>n.kind==='element')!;
   const members=elements(elements(root)[container]!);
   const differences:Difference[]=[];
   const maps=members.map((member,i)=>{
@@ -253,7 +253,7 @@ export function branchSummary(part:XlsxXmlPart|undefined) {
           rows++;
           for(const cell of resolveXlsxCells(row.element,row.index,root.name.namespaceUri)){
             if(cells.has(cell.address))complete=false;
-            cells.set(cell.address,cell.element);
+            cells.set(cell.address,cell.element as Element);
           }
         }
       }catch{complete=false}
@@ -321,13 +321,13 @@ function onlyRebasedFormulas(before:Element,peer:Element,grid:Element) {
 // active node again in the draft because structural edits can insert siblings.
 export function synchronizeGridBranch(part:XlsxXmlPart, draft:()=>XlsxXmlTree):XlsxXmlTree|undefined {
   const path=part.path;
-  const sourceRoot=part.tree.children.find((n:Element)=>n.kind==='element') as Element|undefined;
+  const sourceRoot=(part.tree.children as Element[]).find((n:Element)=>n.kind==='element');
   if(sourceRoot?.name.localName!=='worksheet'||!elements(sourceRoot).some(e=>mc(e,'AlternateContent')))return;
   let baseline;
   try{ baseline=locate(part) }catch{ return }
   if(!baseline?.mirrors?.length || baseline.competing)return;
   const tree=draft();
-  const root:Element=tree.children.find((n:Element)=>n.kind==='element')!;
+  const root:Element=(tree.children as Element[]).find((n:Element)=>n.kind==='element')!;
   const grid=activeGrid(root,root.name.namespaceUri,false)?.originalData;
   const wrapper=elements(root).find(e=>mc(e,'AlternateContent')&&elements(e).some(m=>elements(m).includes(grid)));
   const fail=()=>Object.assign(new Error('工作表分支关系已改变，无法无损同步。'),{code:'XLSX_GRID_CONFLICT',path});

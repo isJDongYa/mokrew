@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { PdfEditParameters } from '../pdfTypes.js';
 import { pdfExtensionDeclarations } from '../document/pdfDocumentHeader.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -42,13 +42,13 @@ const PDF_VIEWER_PREFERENCE_FIELDS = [
   ...PDF_VIEWER_BOOLEAN_FIELDS.map(([field]) => field), 'printPageRange', 'numCopies', 'enforce',
 ];
 
-export function pdfViewerPreferencesValues(command) {
+export function pdfViewerPreferencesValues(command: PdfEditParameters) {
   return Object.fromEntries(PDF_VIEWER_PREFERENCE_FIELDS
-    .filter((field) => command[field] !== undefined)
-    .map((field) => [field, command[field]]));
+    .filter((field) => command[field!] !== undefined)
+    .map((field) => [field, command[field!]]));
 }
 
-export function validatePdfViewerPreferencesCommand(command) {
+export function validatePdfViewerPreferencesCommand(command: PdfEditParameters) {
   if (Object.keys(pdfViewerPreferencesValues(command)).length === 0) {
     throw new TypeError('PDF viewer-preferences edit must include a supported property');
   }
@@ -62,7 +62,7 @@ export function validatePdfViewerPreferencesCommand(command) {
     throw new RangeError(`Unsupported PDF ViewerPreferences Direction: ${command.direction}`);
   }
   for (const [field, key] of PDF_VIEWER_BOOLEAN_FIELDS) {
-    if (command[field] !== undefined && typeof command[field] !== 'boolean') {
+    if (command[field!] !== undefined && typeof command[field!] !== 'boolean') {
       throw new TypeError(`PDF ViewerPreferences ${key} must be a boolean`);
     }
   }
@@ -85,7 +85,7 @@ export function validatePdfViewerPreferencesCommand(command) {
   if (command.printPageRange !== undefined) {
     if (!Array.isArray(command.printPageRange) || command.printPageRange.length === 0
       || command.printPageRange.length % 2 !== 0
-      || command.printPageRange.some((entry) => !Number.isSafeInteger(entry) || entry < 1)) {
+      || command.printPageRange.some((entry: number) => !Number.isSafeInteger(entry) || entry < 1)) {
       throw new TypeError('PDF ViewerPreferences PrintPageRange must contain positive integer pairs');
     }
     for (let index = 0; index < command.printPageRange.length; index += 2) {
@@ -98,13 +98,13 @@ export function validatePdfViewerPreferencesCommand(command) {
     throw new RangeError('PDF ViewerPreferences NumCopies must be a positive integer');
   }
   if (command.enforce !== undefined && (!Array.isArray(command.enforce)
-    || command.enforce.some((entry) => !PDF_ENFORCE_NAMES.has(entry))
+    || command.enforce.some((entry: string) => !PDF_ENFORCE_NAMES.has(entry))
     || new Set(command.enforce).size !== command.enforce.length)) {
     throw new RangeError('PDF ViewerPreferences Enforce only accepts unique standardized names');
   }
 }
 
-export function writePdfViewerPreferences({ model, pendingDict, replaceEntries }, preferences) {
+export function writePdfViewerPreferences({ model, pendingDict, replaceEntries }: Record<string, any>, preferences: Record<string, any>) {
   const catalogRef = isPdfRef(model.trailer.entries.Root) ? model.trailer.entries.Root : null;
   if (!catalogRef) throw new Error('PDF viewer-preferences editing requires an editable indirect Catalog');
   const catalog = pendingDict(catalogRef);
@@ -113,9 +113,9 @@ export function writePdfViewerPreferences({ model, pendingDict, replaceEntries }
   const pending=model.resolve(catalogEntries.Version);
   const current=Math.max(Number(effectivePdfVersion(model)),Number(pending?.value)||0);
   const extended=preferences.enforce!==undefined && pdfExtensionDeclarations(model)
-    .some(entry=>entry.prefix==='ADBE' && entry.baseVersion==='1.7' && entry.level>=3 && entry.versionMatches);
-  let required=PDF_VIEWER_PREFERENCE_FIELDS.some(field=>!['pageLayout','pageMode'].includes(field)
-    && preferences[field]!==undefined) ? 1.2 : 1;
+    .some(entry=>entry.prefix==='ADBE' && entry.baseVersion==='1.7' && (entry.level! as number)>=3 && entry.versionMatches);
+  let required=PDF_VIEWER_PREFERENCE_FIELDS.some(field=>!['pageLayout','pageMode'].includes(field!)
+    && preferences[field!]!==undefined) ? 1.2 : 1;
   if (preferences.nonFullScreenPageMode==='UseAttachments' || preferences.enforce!==undefined && !extended) required=2;
   else if (['duplex','pickTrayByPDFSize','printPageRange','numCopies'].some(k=>preferences[k]!==undefined)) required=1.7;
   else if (preferences.printScaling!==undefined || preferences.pageMode==='UseAttachments') required=1.6;
@@ -131,15 +131,15 @@ export function writePdfViewerPreferences({ model, pendingDict, replaceEntries }
     catalogEntries.PageMode = name(preferences.pageMode);
   }
   const hasViewerPreferences = PDF_VIEWER_PREFERENCE_FIELDS
-    .some((field) => !['pageLayout', 'pageMode'].includes(field) && preferences[field] !== undefined);
+    .some((field) => !['pageLayout', 'pageMode'].includes(field!) && preferences[field!] !== undefined);
   if (hasViewerPreferences) {
     const currentViewerPreferences = catalogEntries.ViewerPreferences;
-    const viewerPreferenceChanges = {};
+    const viewerPreferenceChanges: Record<string, any> = {};
     for (const [field, key] of PDF_VIEWER_NAME_FIELDS) {
-      if (preferences[field] !== undefined) viewerPreferenceChanges[key] = name(preferences[field]);
+      if (preferences[field!] !== undefined) viewerPreferenceChanges[key!] = name(preferences[field!]);
     }
     for (const [field, key] of PDF_VIEWER_BOOLEAN_FIELDS) {
-      if (preferences[field] !== undefined) viewerPreferenceChanges[key] = preferences[field];
+      if (preferences[field!] !== undefined) viewerPreferenceChanges[key!] = preferences[field!];
     }
     if (preferences.printPageRange !== undefined) viewerPreferenceChanges.PrintPageRange = [...preferences.printPageRange];
     if (preferences.numCopies !== undefined) viewerPreferenceChanges.NumCopies = preferences.numCopies;

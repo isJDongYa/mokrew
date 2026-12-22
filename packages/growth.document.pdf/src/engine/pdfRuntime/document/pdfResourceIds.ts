@@ -1,35 +1,36 @@
-// @ts-nocheck
-export function sanitizePdfResourceToken(value) {
+import type { ParsedPdfFontResourceId, ParsedPdfImageResourceId } from '../pdfTypes.js';
+import type { PdfRefValue } from '@mokrew/document/pdf/syntax/pdfValues';
+export function sanitizePdfResourceToken(value: string): string {
     return value.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'resource';
 }
-export function pdfImageResourceId(name, pageNumber, ref) {
+export function pdfImageResourceId(name: string, pageNumber: number, ref: PdfRefValue | null): string {
     const token = sanitizePdfResourceToken(name);
     return ref
         ? `pdf-image:${ref.objectNumber}:${ref.generationNumber}:${pageNumber}:${token}`
         : `pdf-image:0:0:${pageNumber}:${token}`;
 }
 export const pdfInlineImageEditName = 'InlineImage';
-export function pdfInlineImageResourceId(pageNumber, target) {
+export function pdfInlineImageResourceId(pageNumber: number, target: Record<string, any>) {
     return `pdf-inline-image:${target.streamObjectNumber}:${target.streamGenerationNumber}:${pageNumber}:${target.operatorIndex}`;
 }
-export function parsePdfInlineImageResourceId(resourceId) {
+export function parsePdfInlineImageResourceId(resourceId: string) {
     const match = /^pdf-inline-image:(\d+):(\d+):(\d+):(\d+)$/u.exec(resourceId);
     if (!match) return null;
-    const [objectNumber, generationNumber, pageNumber, operatorIndex] = match.slice(1).map(Number);
+    const [objectNumber, generationNumber, pageNumber, operatorIndex] = (match.slice(1).map(Number)) as [number, number, number, number];
     if (![objectNumber, generationNumber, pageNumber, operatorIndex].every(Number.isSafeInteger)
         || objectNumber < 1 || pageNumber < 1) return null;
     return { objectNumber, generationNumber, pageNumber, operatorIndex, name: pdfInlineImageEditName };
 }
-export function pdfFontResourceId(resourceName, ref) {
+export function pdfFontResourceId(resourceName: string, ref: PdfRefValue | null): string | null {
     if (!ref) {
         return null;
     }
     return `pdf-font:${ref.objectNumber}:${ref.generationNumber}:${sanitizePdfResourceToken(resourceName)}`;
 }
-export function pdfFontFamilyFromResourceId(resourceId) {
+export function pdfFontFamilyFromResourceId(resourceId: string): string {
     return `echo-pdf-font-${sanitizePdfResourceToken(resourceId).toLowerCase()}`;
 }
-export function parsePdfFontResourceId(resourceId) {
+export function parsePdfFontResourceId(resourceId: string): ParsedPdfFontResourceId | null {
     const match = /^pdf-font:(\d+):(\d+):/.exec(resourceId);
     if (!match) {
         return null;
@@ -39,7 +40,7 @@ export function parsePdfFontResourceId(resourceId) {
         generationNumber: Number(match[2]),
     };
 }
-export function parsePdfImageResourceId(resourceId) {
+export function parsePdfImageResourceId(resourceId: string): ParsedPdfImageResourceId | null {
     const match = /^pdf-image:(\d+):(\d+):(\d+):(.+)$/.exec(resourceId);
     if (!match) {
         return null;

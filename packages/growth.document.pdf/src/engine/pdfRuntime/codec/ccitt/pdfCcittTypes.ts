@@ -1,3 +1,5 @@
+import type { Ccitt2DMode, CcittCode } from '../../pdfTypes.js';
+
 export class CcittBitReader {
     data;
     bitOffset = 0;
@@ -24,12 +26,12 @@ export class CcittBitReader {
     }
 }
 export class CcittTrieNode {
-    zero = null;
-    one = null;
-    code = null;
+    zero: CcittTrieNode | null = null;
+    one: CcittTrieNode | null = null;
+    code: CcittCode | null = null;
 }
 export class CcittModeTrieNode {
-    zero = null;
-    one = null;
-    mode = null;
+    zero: CcittModeTrieNode | null = null;
+    one: CcittModeTrieNode | null = null;
+    mode: Ccitt2DMode | null = null;
 }

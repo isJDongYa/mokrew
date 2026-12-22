@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { OoxmlArchiveEntries, OoxmlPackageModel, OoxmlPackageRelationship, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -13,7 +13,7 @@ export const XLSX_PERSON_RELATIONSHIP = 'http://schemas.microsoft.com/office/201
 export const XLSX_THREADED_COMMENTS_CONTENT_TYPE = 'application/vnd.ms-excel.threadedcomments+xml';
 export const XLSX_PERSON_CONTENT_TYPE = 'application/vnd.ms-excel.person+xml';
 
-function reviewTarget(entries, model, relationship, type) {
+function reviewTarget(entries: OoxmlArchiveEntries, model: OoxmlPackageModel, relationship: OoxmlPackageRelationship, type: string) {
     const path = relationship.resolvedTarget;
     if (relationship.targetMode !== 'Internal' || !path || !entries.has(path)
         || ooxmlContentTypeForPart(model.contentTypes, path)?.toLowerCase() !== type) {
@@ -27,7 +27,7 @@ function reviewTarget(entries, model, relationship, type) {
     return path;
 }
 
-export function parseXlsxThreadedReview(entries, context) {
+export function parseXlsxThreadedReview(entries: OoxmlArchiveEntries, context: Record<string, any>) {
     const model = readXlsxPackageGraph(entries);
     const personRelationships = model.relationshipSets.find(({ sourcePart }) => sourcePart === context.workbookPart)?.relationships
         .filter(({ type }) => type === XLSX_PERSON_RELATIONSHIP) ?? [];
@@ -86,7 +86,7 @@ export function parseXlsxThreadedReview(entries, context) {
             done: booleanAttribute(element, 'done', false),
             text, ...(list && {mentions: Object.freeze(mentions)}),
             partPath,
-            relationshipId: commentRelationships[0].id,
+            relationshipId: commentRelationships[0]!.id,
         });
     });
     if (!comments.length) throw new Error('XLSX threaded comments part is empty');
@@ -111,7 +111,7 @@ export function parseXlsxThreadedReview(entries, context) {
         const stack = [rootComment];
         const messages = [];
         while (stack.length) {
-            const item = stack.pop();
+            const item = stack.pop()!;
             seen.add(item.id.toUpperCase());
             messages.push(item);
             const replies = children.get(item.id.toUpperCase()) ?? [];
@@ -125,7 +125,7 @@ export function parseXlsxThreadedReview(entries, context) {
     return Object.freeze({ persons: Object.freeze(persons), comments: Object.freeze(comments), conversations: Object.freeze(conversations) });
 }
 
-function parsePersons(entries, partPath) {
+function parsePersons(entries: OoxmlArchiveEntries, partPath: string) {
     const document = inspectXlsxPartTree(entries, partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== XLSX_THREADED_COMMENTS_NAMESPACE || root.name.localName !== 'personList')
@@ -147,7 +147,7 @@ function parsePersons(entries, partPath) {
     });
 }
 // MS-XLSX §5.23. Leave opaque foreign extension content untouched.
-function reviewOrder(parent,names,repeated) {
+function reviewOrder(parent: OoxmlXmlElement,names: string[],repeated?: string) {
     let prior = -1;
     for (const child of childOoxmlElements(parent,XLSX_THREADED_COMMENTS_NAMESPACE)) {
         const key = child.name.localName;
@@ -157,15 +157,15 @@ function reviewOrder(parent,names,repeated) {
         prior = index;
     }
 }
-function mentionOffset(element,name) {
+function mentionOffset(element: OoxmlXmlElement,name: string) {
     const raw = getOoxmlAttribute(element,undefined,name)?.trim();
     if (!raw || !/^\+?\d+$/u.test(raw) || Number(raw) > 0xFFFF_FFFF)
         throw new Error('XLSX invalid mention '+name);
     return Number(raw);
 }
-function requiredGuid(element, name) { const value = optionalGuid(element, name); if (!value) throw new Error(`XLSX threaded comment ${name} is required`); return value; }
-function optionalGuid(element, name) { const value = getOoxmlAttribute(element, undefined, name); if (value !== undefined && !/^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$/iu.test(value)) throw new Error(`XLSX threaded comment ${name} is not a GUID: ${value}`); return value; }
-function requiredText(element, name) { const value = getOoxmlAttribute(element, undefined, name); if (!value) throw new Error(`XLSX person ${name} is required`); return value; }
-function optionalDateTime(element, name) { const value = getOoxmlAttribute(element, undefined, name); if (value !== undefined && !xmlDateTime(value)) throw new Error(`XLSX threaded comment ${name} is invalid: ${value}`); return value; }
-function booleanAttribute(element, name, fallback) { const value = getOoxmlAttribute(element, undefined, name); if (value === undefined) return fallback; if (['1', 'true'].includes(value)) return true; if (['0', 'false'].includes(value)) return false; throw new Error(`XLSX threaded comment ${name} is invalid: ${value}`); }
-function elementText(element) { return element?.children.map((node) => node.kind === 'text' || node.kind === 'cdata' ? node.value : '').join('') ?? ''; }
+function requiredGuid(element: OoxmlXmlElement, name: string) { const value = optionalGuid(element, name); if (!value) throw new Error(`XLSX threaded comment ${name} is required`); return value; }
+function optionalGuid(element: OoxmlXmlElement, name: string) { const value = getOoxmlAttribute(element, undefined, name); if (value !== undefined && !/^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$/iu.test(value)) throw new Error(`XLSX threaded comment ${name} is not a GUID: ${value}`); return value; }
+function requiredText(element: OoxmlXmlElement, name: string) { const value = getOoxmlAttribute(element, undefined, name); if (!value) throw new Error(`XLSX person ${name} is required`); return value; }
+function optionalDateTime(element: OoxmlXmlElement, name: string): string | undefined { const value = getOoxmlAttribute(element, undefined, name); if (value !== undefined && !xmlDateTime(value)) throw new Error(`XLSX threaded comment ${name} is invalid: ${value}`); return value; }
+function booleanAttribute(element: OoxmlXmlElement, name: string, fallback: boolean): boolean { const value = getOoxmlAttribute(element, undefined, name); if (value === undefined) return fallback; if (['1', 'true'].includes(value)) return true; if (['0', 'false'].includes(value)) return false; throw new Error(`XLSX threaded comment ${name} is invalid: ${value}`); }
+function elementText(element: OoxmlXmlElement | undefined): string { return element?.children.map((node) => node.kind === 'text' || node.kind === 'cdata' ? node.value : '').join('') ?? ''; }

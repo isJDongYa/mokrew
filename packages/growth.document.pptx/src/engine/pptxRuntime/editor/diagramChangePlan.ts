@@ -46,7 +46,7 @@ export function splitSharedDiagramMarkup(ast:Snapshot, page:Slide, shape:Diagram
   const paths = Object.fromEntries(Object.entries(markup).map(([key,part])=>[key,part.partPath])) as Record<Slot,string>;
   const entries = {has:(file:string)=>occupied.has(file.toLowerCase()) || occupied.has(relationshipPart(file).toLowerCase())};
   for (const slot of copies) {
-    paths[slot] = allocatePart(entries,path.dirname(markup[slot].partPath),slot,'.xml');
+    paths[slot] = allocatePart(entries as Parameters<typeof allocatePart>[0],path.dirname(markup[slot].partPath),slot,'.xml');
     occupied.add(paths[slot].toLowerCase());
   }
   return rebasePptxCreatedDiagramMarkup(markup,paths);

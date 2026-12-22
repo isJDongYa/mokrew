@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { XlsxCustomSheetViewEdit, XlsxSetCustomSheetViewsEdit } from './spreadsheetTypes.js';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, cloneOoxmlNode, firstOoxmlElement, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -11,7 +12,7 @@ import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
 import { buildXlsxHeaderFooterElement, buildXlsxPageBreaksElement, buildXlsxPageMarginsElement, buildXlsxPageSetupElement, buildXlsxPrintOptionsElement, } from './worksheetPrint.js';
-export function applyXlsxSetCustomSheetViewsEdit(entries, edit) {
+export function applyXlsxSetCustomSheetViewsEdit(entries: Map<string, Uint8Array>, edit: XlsxSetCustomSheetViewsEdit): readonly string[] {
     if (!edit.sheetId)
         throw new TypeError('XLSX worksheet sheetId must not be empty');
     if (edit.views !== null && (!Array.isArray(edit.views) || edit.views.length === 0)) {
@@ -19,7 +20,7 @@ export function applyXlsxSetCustomSheetViewsEdit(entries, edit) {
     }
     const inspection = inspectXlsxPackage(entries);
     const workbook = parseXlsxWorkbookModel(entries);
-    const sheet = workbook.sheets.find(({ id }) => id === edit.sheetId);
+    const sheet = workbook.sheets.find(({ id }: { id: string }) => id === edit.sheetId);
     if (!sheet)
         throw new Error(`XLSX worksheet was not found: ${edit.sheetId}`);
     if (sheet.kind !== 'worksheet')
@@ -31,7 +32,7 @@ export function applyXlsxSetCustomSheetViewsEdit(entries, edit) {
         throw new Error(`XLSX worksheet root is invalid: ${sheet.partPath}`);
     }
     const existing = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'customSheetViews');
-    const extensions = new Map();
+    const extensions = new Map<string, OoxmlXmlElement>();
     if (existing) {
         for (const view of childOoxmlElements(existing, inspection.profile.spreadsheetml, 'customSheetView')) {
             const guid = view.attributes.find(({ name }) => name.namespaceUri === '' && name.localName === 'guid')?.value;
@@ -78,18 +79,25 @@ export function applyXlsxSetCustomSheetViewsEdit(entries, edit) {
         return Object.freeze([]);
     return Object.freeze([sheet.partPath]);
 }
-function inheritNamespaces(target, ancestor) {
+function inheritNamespaces(target: OoxmlXmlElement, ancestor: OoxmlXmlElement) {
     for (const {name, value} of ancestor.attributes) {
         if (name.namespaceUri === OOXML_NAMESPACE.xmlns &&
             !target.attributes.some(a => a.name.qualifiedName === name.qualifiedName))
             setOoxmlAttribute(target, name, value);
     }
 }
-function buildCustomView(entries, edit, context) {
+function buildCustomView(entries: Map<string, Uint8Array>, edit: XlsxCustomSheetViewEdit, context: Readonly<{
+    prefix: string;
+    namespaceUri: string;
+    worksheetPart: string;
+    relationshipAttributeNamespace: string;
+    documentRelationshipNamespace: string;
+    extension?: OoxmlXmlElement;
+  }>): OoxmlXmlElement {
     if (!edit || typeof edit !== 'object')
         throw new TypeError('XLSX custom sheet view must be an object');
     const element = ooxmlElement(ooxmlName(context.prefix, 'customSheetView', context.namespaceUri));
-    const values = [
+    const values: readonly [string, string | number | boolean | undefined][] = [
         ['guid', edit.guid], ['scale', edit.scale], ['colorId', edit.colorId],
         ['showPageBreaks', edit.showPageBreaks], ['showFormulas', edit.showFormulas], ['showGridLines', edit.showGridLines],
         ['showRowCol', edit.showRowColumnHeaders], ['outlineSymbols', edit.showOutlineSymbols], ['zeroValues', edit.showZeros],
@@ -104,7 +112,7 @@ function buildCustomView(entries, edit, context) {
         const pane = ooxmlElement(ooxmlName(context.prefix, 'pane', context.namespaceUri));
         for (const [name, value] of [['xSplit', edit.pane.xSplit], ['ySplit', edit.pane.ySplit],
             ['topLeftCell', edit.pane.topLeftCell === undefined ? undefined : viewCell(edit.pane.topLeftCell)], ['activePane', edit.pane.activePane], ['state', edit.pane.state]]) {
-            setValue(pane, name, value);
+            setValue(pane, name as string, value);
         }
         element.children.push(pane);
     }
@@ -134,17 +142,17 @@ function buildCustomView(entries, edit, context) {
     if (context.extension)
         element.children.push(context.extension);
     if (edit.showDataTypeIcons !== undefined)
-        setDataTypeIcons(element, edit.showDataTypeIcons);
+        setDataTypeIcons(element as Parameters<typeof setDataTypeIcons>[0], edit.showDataTypeIcons);
     return element;
 }
-function setValue(element, name, value) {
+function setValue(element: OoxmlXmlElement, name: string, value: string | number | boolean | undefined): void {
     if (value === undefined)
         return;
     setOoxmlAttribute(element, ooxmlName('', name, ''), typeof value === 'boolean' ? (value ? '1' : '0') : String(value));
 }
-function insertWorksheetElement(root, namespaceUri, element) {
+function insertWorksheetElement(root: OoxmlXmlElement, namespaceUri: string, element: OoxmlXmlElement): void {
     const order = xlsxWorksheetChildOrder(element.name.localName);
     const index = root.children.findIndex((node) => node.kind === 'element' && node.name.namespaceUri === namespaceUri
-        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order);
+        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order!);
     root.children.splice(index < 0 ? root.children.length : index, 0, element);
 }

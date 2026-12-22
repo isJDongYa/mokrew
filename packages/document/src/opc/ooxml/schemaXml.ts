@@ -1,3 +1,4 @@
+import type { OoxmlXmlDocument } from './index.js';
 import { OOXML_NAMESPACE } from './namespaces.js';
 import { processMarkupCompatibility } from './mce.js';
 import { ooxmlName, serializeOoxmlXml, setOoxmlAttribute } from './xmlAst.js';
@@ -16,7 +17,7 @@ export function prepareOoxmlSchemaXml(source: XmlDocument, supported: ReadonlySe
     throw new Error('Office XML Schema validation does not allow a document type declaration');
   }
   const scopes = new WeakMap<XmlNode, ReadonlyMap<string, string>>();
-  const projected: XmlDocument = processMarkupCompatibility(source, supported, {
+  const projected: XmlDocument = processMarkupCompatibility(source as OoxmlXmlDocument, supported, {
     ignorePreservation: true,
     validateOrder: true,
     // SpreadsheetML extLst is opaque to MCE even under an XSD profile.
@@ -45,5 +46,5 @@ export function prepareOoxmlSchemaXml(source: XmlDocument, supported: ReadonlySe
 
   restoreDeclarations(projected, new Map());
   if (projected.declaration) projected.declaration.encoding = 'UTF-8';
-  return serializeOoxmlXml(projected);
+  return serializeOoxmlXml(projected as OoxmlXmlDocument);
 }

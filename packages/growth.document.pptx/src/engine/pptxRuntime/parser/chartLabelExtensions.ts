@@ -11,7 +11,7 @@ const labelsUri = '{CE6537A1-D6FC-4F65-9D91-7224C49458BB}';
 const filtersUri = '{02D57815-91ED-43CB-92C2-25804820EDAC}';
 const autoUri = '{E218EAE0-A670-482B-9A64-EF95B99D9540}';
 const inverseUri = '{6F2FDCE9-48DA-4B69-8628-5D25D57E5C99}';
-const nodes = (node: Node | undefined, ns: string, name?: string): Node[] => node ? childOoxmlElements(node,ns,name) : [];
+const nodes = (node: Node | undefined, ns: string, name?: string): Node[] => node ? childOoxmlElements(node,ns,name) as Node[] : [];
 const child = (node: Node | undefined, ns: string, name: string) => nodes(node,ns,name)[0];
 const attr = (el: Node | undefined, key = 'val'): string | undefined => getOoxmlAttribute(el,'',key);
 const text = (el: Node | undefined) => el?.children.map(x => 'value' in x ? x.value : '').join('');

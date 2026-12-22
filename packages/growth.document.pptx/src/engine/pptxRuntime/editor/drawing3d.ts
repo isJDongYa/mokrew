@@ -1,3 +1,4 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { cloneOoxmlNode, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { isDeepStrictEqual } from 'node:util';
@@ -56,11 +57,11 @@ export function editPptxDrawing3d(shape: Shape, profile: Profile, theme: unknown
   if (scene) properties.children.push(cloneOoxmlNode(scene));
   if (format) properties.children.push(cloneOoxmlNode(format));
   patchDrawing3d(properties, profile, command);
-  const nextScene = firstChildInNamespace(properties, 'scene3d', profile.drawingml) as OoxmlElement | undefined;
-  const nextFormat = firstChildInNamespace(properties, 'sp3d', profile.drawingml) as OoxmlElement | undefined;
+  const nextScene = firstChildInNamespace(properties as OoxmlXmlElement, 'scene3d', profile.drawingml) as OoxmlElement | undefined;
+  const nextFormat = firstChildInNamespace(properties as OoxmlXmlElement, 'sp3d', profile.drawingml) as OoxmlElement | undefined;
   if (isDeepStrictEqual(scene, nextScene) && isDeepStrictEqual(format, nextFormat)) return undefined;
   return Object.freeze({
-    appearance3d: parseDrawing3d(properties, theme, styleIndex),
+    appearance3d: parseDrawing3d(properties as OoxmlXmlElement, theme as Parameters<typeof parseDrawing3d>[1], styleIndex),
     drawing3dMarkup: Object.freeze({
       ...(styleIndex ? { styleIndex } : {}),
       ...(nextScene ? { scene: freezePptxTextMarkup(nextScene) } : {}),
@@ -77,12 +78,12 @@ function patchDrawing3d(properties: OoxmlElement, profile: Profile, command: Edi
   const name = (local: string) => ooxmlName('a',local,profile.drawingml);
   const attr = (node: OoxmlElement, key: string, value: string | number | undefined) =>
     setOoxmlAttribute(node,ooxmlName('',key,''),value === undefined ? undefined : String(value));
-  const child = (parent: OoxmlElement, local: string) => firstChildInNamespace(parent,local,profile.drawingml) as OoxmlElement | undefined;
+  const child = (parent: OoxmlElement, local: string) => firstChildInNamespace(parent as OoxmlXmlElement,local,profile.drawingml) as OoxmlElement | undefined;
   function ensure(parent: OoxmlElement, local: string, following: string[]): OoxmlElement {
     const existing = child(parent,local);
     if (existing) return existing;
     const node = ooxmlElement(name(local));
-    insertBeforeNamedChildren(parent,node,following);
+    insertBeforeNamedChildren(parent as OoxmlXmlElement,node,following);
     return node;
   }
   function namespace(node: OoxmlElement) {
@@ -104,11 +105,11 @@ function patchDrawing3d(properties: OoxmlElement, profile: Profile, command: Edi
   function replaceColor(parent: OoxmlElement, local: string, value: unknown) {
     if (value === undefined) return;
     const old = child(parent,local);
-    if (old) removeNode(parent,old);
+    if (old) removeNode(parent as OoxmlXmlElement,old as Parameters<typeof removeNode>[1]);
     if (value === null) return;
     const wrapper = ensure(parent,local,formatOrder.slice(formatOrder.indexOf(local)+1));
     const ink = ooxmlElement(name('srgbClr'));
-    attr(ink,'val',validateColor(value).slice(1));
+    attr(ink,'val',validateColor(value as string).slice(1));
     wrapper.children.push(ink);
   }
 
@@ -116,7 +117,7 @@ function patchDrawing3d(properties: OoxmlElement, profile: Profile, command: Edi
   if (aspect === 'format') {
     const old = child(properties,'sp3d');
     if (settings === null) {
-      if (old) removeNode(properties,old);
+      if (old) removeNode(properties as OoxmlXmlElement,old as Parameters<typeof removeNode>[1]);
     } else {
       const format = old ?? ensure(properties,'sp3d',['extLst']);
       namespace(format);
@@ -127,7 +128,7 @@ function patchDrawing3d(properties: OoxmlElement, profile: Profile, command: Edi
       for (const [field, local] of [['bevelTop','bevelT'],['bevelBottom','bevelB']] as const) {
         const value = settings[field];
         const before = child(format,local);
-        if (value === null && before) removeNode(format,before);
+        if (value === null && before) removeNode(format as OoxmlXmlElement,before as Parameters<typeof removeNode>[1]);
         if (value && typeof value === 'object' && !Array.isArray(value)) {
           const bevel = before ?? ensure(format,local,formatOrder.slice(formatOrder.indexOf(local)+1));
           const options = value as Fields;
@@ -159,7 +160,7 @@ function patchDrawing3d(properties: OoxmlElement, profile: Profile, command: Edi
         attr(camera,'fov',undefined);
         attr(camera,'zoom',undefined);
         const rotation = child(camera,'rot');
-        if (rotation) removeNode(camera,rotation);
+        if (rotation) removeNode(camera as OoxmlXmlElement,rotation as Parameters<typeof removeNode>[1]);
       } else {
         if (settings.preset !== undefined) attr(camera,'prst',choice(settings.preset,cameras,'camera'));
         setNumber(camera,settings,'fieldOfView','fov',60000,1,179);
@@ -170,7 +171,7 @@ function patchDrawing3d(properties: OoxmlElement, profile: Profile, command: Edi
       attr(light,'rig','threePt');
       attr(light,'dir','t');
       const rotation = child(light,'rot');
-      if (rotation) removeNode(light,rotation);
+      if (rotation) removeNode(light as OoxmlXmlElement,rotation as Parameters<typeof removeNode>[1]);
     } else {
       if (settings.rig !== undefined) attr(light,'rig',choice(settings.rig,lightRigs,'light rig'));
       if (settings.direction !== undefined) attr(light,'dir',choice(settings.direction,lightDirections,'light direction'));

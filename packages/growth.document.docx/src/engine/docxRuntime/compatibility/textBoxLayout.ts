@@ -9,7 +9,7 @@ const attr = (e:Element|undefined,key:string):string|undefined => getOoxmlAttrib
 function child(parent:Element|undefined, uri:string, tag:string):Element|undefined {
     if (!parent) return;
     const items = childOoxmlElements(parent,uri,tag);
-    return items.length===1 ? items[0] : undefined;
+    return items.length===1 ? items[0] as Element : undefined;
 }
 
 // Check the exact decimal against the EMU coordinate. Never round to a
@@ -63,7 +63,7 @@ export function matchedTextBox(context:Context,shape:Element,navigation:Navigati
     const ref = attr(legacy,'type');
     if (type!==undefined && type!=='202' ||
         getOoxmlAttribute(definition??legacy,ns.officeVml,'spt')!=='202') return;
-    const definitions = ref && findOoxmlElements(context.root,ns.vml,'shapetype')
+    const definitions = ref && (findOoxmlElements(context.root,ns.vml,'shapetype'))
         .filter((t:Element)=>'#'+attr(t,'id')===ref);
     if (definitions && (definition ? definitions.length!==1 : definitions.length!==0)) return;
     const anchor = getOoxmlAttribute(definition,ns.word2010,'anchorId');

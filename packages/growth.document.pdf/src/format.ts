@@ -130,7 +130,9 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
     signal.throwIfAborted();
     const scale = Math.min(maxScale, maxDimension / Math.max(page.width, page.height));
     await renderPdfPageToCanvas({
-      canvas, page: prepared, renderResources: content.renderResources, scale, signal, rasterTile,
+      canvas: canvas as typeof canvas & HTMLCanvasElement,
+        page: prepared as typeof prepared & Parameters<typeof renderPdfPageToCanvas>[0]["page"],
+        renderResources: content.renderResources as Parameters<typeof renderPdfPageToCanvas>[0]["renderResources"], scale, signal, rasterTile,
       browserRuntime: { window: { Image, DOMMatrix, DOMException }, document: { createElement: () => createCanvas(1, 1) } },
     });
     if (whitePaper) {
@@ -403,7 +405,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           ...(native && protectedPdf && !legacyPageReorderOnly ? {pdfWritableProtected:true} : {}),
           ...(legacyPageReorderOnly ? {pdfLegacyPageReorderOnly:true} : {}),
           ...(signedPdf ? {pdfReadOnly:'signed'} : {}),
-          ...(!access.copy ? { pages: result.pages.map((page: Record<string, unknown>) => ({ ...page, textItems: [] })) } : {}),
+          ...(!access.copy ? { pages: result.pages.map(page => ({ ...page, textItems: [] })) } : {}),
         };
       }
       if (request.view === 'signatures' || request.view === 'signed-revision') {
@@ -522,7 +524,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           signal?.throwIfAborted();
           if (ast && native?.ast?.()!==ast) throw new Error('PDF 版本已变更，请重新获取缩略图。');
           return {page,source:'rendered',revision:readingTree.revision,pageId:readingTree.pages[page-1]!.meta.nodeId,
-            label:preview.pageLabels[page-1]?.label??String(page),width:canvas.width,height:canvas.height,
+            label:preview.pageLabels![page-1]?.label??String(page),width:canvas.width,height:canvas.height,
             image:canvas.toBuffer('image/png').toString('base64')};
         }
         const {readPdfAuthoredThumbnail}=await import('./engine/pdfRuntime/document/pdfCatalogResources.js');
@@ -695,7 +697,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           const preview=await document.createPreviewSnapshot(resourceUrl,{pageOffset:page-1,pageLimit:1},0);
           const paper=record(preview.pages[0],'PDF 页面');
           const {resolvePdfCanvasBitmapSize,pdfTileReplayBounds}=await import('@mokrew/document/canvas/pdfCanvasDevice');
-          const bitmap=resolvePdfCanvasBitmapSize(paper,scale);
+          const bitmap=resolvePdfCanvasBitmapSize(paper as Parameters<typeof resolvePdfCanvasBitmapSize>[0],scale);
           const geometry=displayGeometry(paper,bitmap,tile,scale,profile);
           const bounds=pdfTileReplayBounds(Array.isArray(paper.renderOps)?paper.renderOps:[],bitmap,tile);
           if(bounds.width===bitmap.width && bounds.height===bitmap.height)geometry.composition='page';
@@ -735,7 +737,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         const result=request.slideObjects===true
           ?await document.createPreviewSnapshot(resourceUrl,{pageOffset:page-1,pageLimit:1,slideObjects:true},0)
           :await snapshot({pageOffset:page-1,pageLimit:1});
-        if (!result.pages.length || result.pages[0].unreadableContent) throw new Error('无法完整读取所选 PDF 页面。');
+        if (!result.pages.length || (result.pages[0]! as { unreadableContent?: any }).unreadableContent) throw new Error('无法完整读取所选 PDF 页面。');
         if(request.slideObjects===true){
           const {slideObjects}=await import('./slide-objects.js');
           const cancel=signal??new AbortController().signal;
@@ -795,10 +797,10 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           const at=Number(edit.replacePage ?? edit.position ?? (candidate.model as PdfDocumentModel).getPages().length+1);
           const replacement=edit.replacePage===undefined?undefined:pdfReplacementImpact(candidate.model,at,edit.replacementPolicy).impact;
           const renamed=edit.replacePage===undefined && (numbers.length===count ||
-            structure.formFields.some((f:{widgets?:{pageNumber:number}[]})=>f.widgets?.some(w=>numbers.includes(w.pageNumber))))
+            structure.formFields.some(f=>f.widgets?.some(w=>numbers.includes(w.pageNumber!))))
             ? prepareImportedAcroForm(candidate.model,imported)?.renamedNames ?? [] : [];
           candidate=previewPdfDocumentAstCommand(candidate,edit);
-          const labels=new Map<number,string>(structure.pageLabels.map((label:{pageNumber:number;label:string})=>[label.pageNumber,label.label]));
+          const labels=new Map<number,string>(structure.pageLabels!.map((label:{pageNumber:number;label:string})=>[label.pageNumber,label.label]));
           const links=numbers.reduce((sum,page)=>sum+(structure.pageAnnotations.get(page) ?? []).filter((item:{subtype?:string;destination?:unknown})=>
             item.subtype==='Link' && item.destination).length,0);
           for (const [index,page] of numbers.entries()) positions.push({source:page,label:labels.get(page) ?? String(page),destination:at+index,file:item.name});
@@ -971,8 +973,8 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           },signal ?? new AbortController().signal,3200,3,true);
           const rendered=createHash('sha256').update(canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data).digest('hex');
           const entry=preview.pages[0];
-          const copy=entry.textItems.map((item:Record<string,unknown>)=>[item.text,item.source,item.x,item.y,item.width,item.height]);
-          const paths=entry.renderOps.filter((op:Record<string,unknown>)=>
+          const copy=entry!.textItems.map(item=>[item.text,item.source,item.x,item.y,item.width,item.height]);
+          const paths=entry!.renderOps.filter((op:Record<string,unknown>)=>
             /path|moveTo|lineTo|curveTo|fill|stroke|clip|rect/iu.test(String(op.type)))
             .map((op:Record<string,unknown>)=>[op.type,op.x,op.y,op.args,op.path,op.points,op.width,op.height]);
           checks.push({page,regions,remaining,rendered,glyphs:digest(glyphs),copy:digest(copy),
@@ -1137,7 +1139,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         });
         const { previewPdfDocumentAstCommand } = await import('./engine/pdfRuntime/editing/pdfDocumentSession.js');
         signal?.throwIfAborted();
-        const staged = previewPdfDocumentAstCommand(ast, batch ? { operation: 'batch', edits } : edits[0], engineOptions.environmentBonds);
+        const staged = previewPdfDocumentAstCommand(ast, (batch ? { operation: 'batch', edits } : edits[0])!, engineOptions.environmentBonds);
         const projection = pdf.createPdfPreviewDocumentSourceFromAst(source.name, staged, optionsForRead);
         const url = (filePath: string, resource: string) =>
           resourceUrl(filePath, assetPrefix(ast)+resource);
@@ -1220,7 +1222,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         const render=async(page:number)=>{
           const preview=await document.createPreviewSnapshot(resourceUrl,{pageOffset:page-1,pageLimit:1},0);
           const selected=preview.pages[0];
-          const w=Math.ceil(selected.width*scale),h=Math.ceil(selected.height*scale);
+          const w=Math.ceil(selected!.width*scale),h=Math.ceil(selected!.height*scale);
           if (w*h>48_000_000 || Math.max(w,h)>16000) throw new RangeError('页面像素过多，请降低导出分辨率。');
           const [left=0,top=0,right=0,bottom=0]=crop.map(value=>Math.round(value*scale));
           const width=w-left-right,height=h-top-bottom;
@@ -1284,7 +1286,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         }
         const scope=selected!==undefined && access?.copy!==false ? {
           page:selected,pageId:readingTree.pages[selected-1]!.meta.nodeId,revision:readingTree.revision,
-          label:document.document.structure.pageLabels[selected-1]?.label??String(selected)
+          label:document.document.structure.pageLabels![selected-1]?.label??String(selected)
         } : {};
         return { ...scope,matches: access && !access.copy ? matches.map((match: { page:number; source?:string; range?:number[] }) =>
             ({ page:match.page,source:match.source,...(search ? { range:match.range } : {}) })) : matches,
@@ -1395,7 +1397,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         if (request.region !== undefined) {
           if (!Array.isArray(request.region) || request.region.length !== 4 || !request.region.every(Number.isFinite)
             || request.region[2] <= request.region[0] || request.region[3] <= request.region[1]) throw new TypeError('Select a PDF image region');
-          const [left, lower, upperX, upperY] = transformPdfOcrBox(request.region, pdfPageUserSpaceTransform(rendered.page)) as [number, number, number, number];
+          const [left, lower, upperX, upperY] = transformPdfOcrBox(request.region, pdfPageUserSpaceTransform(rendered.page as Parameters<typeof pdfPageUserSpaceTransform>[0] & Record<string, unknown>)) as [number, number, number, number];
           const x = Math.max(0, Math.floor(left / width * canvas.width));
           const y = Math.max(0, Math.floor((height - upperY) / height * canvas.height));
           const right = Math.min(canvas.width, Math.ceil(upperX / width * canvas.width));
@@ -1426,7 +1428,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         const branch=attachOcrCandidates(ast ?? await readOnlyTree(source),page,runs,{
           inputSha256:createHash('sha256').update(input).digest('hex'),width:prepared.width,height:prepared.height,
           preprocess:prepared.preprocess,pixelTransform:prepared.pixelTransform,
-          wholePage:request.region===undefined,languages:languages as string[],region,userToPage:[...pdfPageUserSpaceTransform(rendered.page)],
+          wholePage:request.region===undefined,languages:languages as string[],region,userToPage:[...pdfPageUserSpaceTransform(rendered.page as Parameters<typeof pdfPageUserSpaceTransform>[0] & Record<string, unknown>)],
           rotation:Number(rendered.page.rotation??0),engine:'Apple Vision',version:'VNRecognizeTextRequest '+engineRevision,
           engineRevision,systemVersion,platform:'Darwin '+osRelease(),images:imagePlacements(rendered.page.images,rendered.page.renderOps),
         });
@@ -1504,7 +1506,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
       if (!plan.length || plan.length > 40) throw new RangeError('Choose up to 40 printed pages.');
       const { createPdfPreviewDocumentSource } = await import('./engine/pdfRuntime/pdfEngine.js');
       const source = createPdfPreviewDocumentSource('Word printed pages.pdf', bytes, engineOptions);
-      if (source.document.pages.length !== plan.length) throw new Error('The print page layout changed.');
+      if (source.document!.pages.length !== plan.length) throw new Error('The print page layout changed.');
       const results = [];
       for (const [pageOffset, page] of plan.entries()) {
         signal.throwIfAborted();

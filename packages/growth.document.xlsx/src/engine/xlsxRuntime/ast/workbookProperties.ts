@@ -1,9 +1,8 @@
-// @ts-nocheck
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 
 const NATIVE_WORKBOOK_PROPERTY_FIELDS = Object.freeze(['codeName', 'defaultThemeVersion']);
 
-export function applyXlsxWorkbookPropertiesMutation(ast, command) {
+export function applyXlsxWorkbookPropertiesMutation(ast: Record<string, any>, command: Record<string, any>) {
   if (command.dateSystem !== undefined || command.fileVersion !== undefined
     || command.fileRecoveryChanges !== undefined || command.functionGroups !== undefined) return undefined;
   validateCommand(command);
@@ -42,17 +41,17 @@ export function applyXlsxWorkbookPropertiesMutation(ast, command) {
   });
 }
 
-export function xlsxWorkbookPropertiesCommand(ast) {
+export function xlsxWorkbookPropertiesCommand(ast: Record<string, any>) {
   if (ast.dirtyWorkbookPropertyFields.length === 0) return undefined;
   return {
     kind: 'workbook.setProperties',
-    ...Object.fromEntries(ast.dirtyWorkbookPropertyFields.map((field) => [
+    ...Object.fromEntries(ast.dirtyWorkbookPropertyFields.map((field: any) => [
       field, ast.workbook.properties[field] ?? null,
     ])),
   };
 }
 
-function validateCommand(command) {
+function validateCommand(command: Record<string, any>) {
   if (command.codeName !== undefined && command.codeName !== null && typeof command.codeName !== 'string') {
     throw new TypeError('XLSX workbook codeName must be a string or null');
   }
@@ -63,10 +62,10 @@ function validateCommand(command) {
   }
 }
 
-function dirtyMeta(meta) {
+function dirtyMeta(meta: Record<string, any>) {
   return meta.dirtyState === 'modified' ? meta : createNodeMeta({ ...meta, dirtyState: 'modified' });
 }
 
-function noChange(ast) {
+function noChange(ast: Record<string, any>) {
   return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]), structuralChanges: Object.freeze([]) });
 }

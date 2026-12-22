@@ -1,21 +1,21 @@
-// @ts-nocheck
+import type { PdfMatrix, PdfPageGeometryInput } from '../pdfTypes.js';
 import { invertPdfMatrix,multiplyPdfMatrix } from './pdfGeometry.js';
 
-export function pdfPageBoxSize(box) {
+export function pdfPageBoxSize(box: readonly number[]): { width: number; height: number } {
     const [x1 = 0, y1 = 0, x2 = 612, y2 = 792] = box;
     return {
         width: Math.abs(x2 - x1),
         height: Math.abs(y2 - y1),
     };
 }
-export function pdfPageViewportSize(page) {
-    const size = pdfPageBoxSize(page.cropBox);
+export function pdfPageViewportSize(page: PdfPageGeometryInput): { width: number; height: number } {
+    const size = pdfPageBoxSize(page.cropBox as number[]);
     const userUnit = positiveUserUnit(page.userUnit);
     return page.rotation === 90 || page.rotation === 270
         ? { width: size.height * userUnit, height: size.width * userUnit }
         : { width: size.width * userUnit, height: size.height * userUnit };
 }
-export function pdfPageUserSpaceTransform(page) {
+export function pdfPageUserSpaceTransform(page: PdfPageGeometryInput): PdfMatrix {
     const [x1 = 0, y1 = 0, x2 = 612, y2 = 792] = page.cropBox;
     const width = Math.abs(x2 - x1);
     const height = Math.abs(y2 - y1);
@@ -27,13 +27,13 @@ export function pdfPageUserSpaceTransform(page) {
             : page.rotation === 270
                 ? [0, 1, -1, 0, height + y1, -x1]
                 : [1, 0, 0, 1, -x1, -y1];
-    return matrix.map((value) => value * userUnit);
+    return matrix.map((value) => value * userUnit) as PdfMatrix;
 }
-function positiveUserUnit(value) {
-    return Number.isFinite(value) && value > 0 ? value : 1;
+function positiveUserUnit(value: number | undefined) {
+    return Number.isFinite(value) && value! > 0 ? value! : 1;
 }
 
-export function pdfPageToUserTransform(page) {
+export function pdfPageToUserTransform(page: PdfPageGeometryInput) {
     const inverse=invertPdfMatrix(pdfPageUserSpaceTransform(page));
     if (!inverse || !inverse.every(Number.isFinite)) throw new RangeError('PDF 页面坐标不可逆');
     return inverse;
@@ -42,7 +42,7 @@ export function pdfPageToUserTransform(page) {
 // A surface spans an exact page-space rectangle. Axes are measured at the
 // outer pixel edges, with y down. Width/height include device rounding.
 // Keep the region separate from CropBox (unrotated PDF user units).
-export function pdfPageSurfaceTransforms(page,width:number,height:number,region?:readonly number[],left=0,top=0) {
+export function pdfPageSurfaceTransforms(page: PdfPageGeometryInput,width:number,height:number,region?: readonly [number, number, number, number],left=0,top=0) {
     const viewport=pdfPageViewportSize(page);
     const [x0,y0,x1,y1]=region??[0,0,viewport.width,viewport.height];
     if (![x0,y0,x1,y1,width,height,left,top].every(Number.isFinite) || !(width>0 && height>0 && x1>x0 && y1>y0))

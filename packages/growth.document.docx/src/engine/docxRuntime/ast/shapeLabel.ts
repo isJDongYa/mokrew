@@ -12,7 +12,7 @@ const namespace = (node:Element, families:ReadonlySet<string>) => families.has(n
 const children = (node?:Element, name?:string):Element[] => node ? childOoxmlElements(node,undefined,name) : [];
 const pick = (node:Element|undefined, families:ReadonlySet<string>, name:string) =>
     children(node,name).find(item=>namespace(item,families));
-const wsp = (node:Shape, name:string):Element|undefined => childOoxmlElements(node,wsh,name)[0];
+const wsp = (node:Shape, name:string):Element|undefined => childOoxmlElements(node,wsh,name)[0] as Element;
 const prop = (node:Element|undefined, key:string) => getOoxmlAttribute(node,undefined,key);
 
 // Leave linked stories, rich paragraphs and text-box shapes with the story editor.
@@ -25,7 +25,7 @@ export function wordShapeTextNode(shape:Shape) {
     const box = prop(properties,'txBox');
     if (box === undefined) {
         const preset = prop(pick(wsp(shape,'spPr'),drawing,'prstGeom'),'prst');
-        if (!hasDrawingShapePreset(preset) || isDrawingLinePreset(preset)) return;
+        if (!hasDrawingShapePreset(preset!) || isDrawingLinePreset(preset)) return;
     } else if (!['0','false'].includes(box)) return;
     const body = wsp(shape,'bodyPr');
     if (prop(body,'anchor') !== 'ctr' || (prop(body,'vert') ?? 'horz') !== 'horz' || pick(body,drawing,'prstTxWarp')) return;

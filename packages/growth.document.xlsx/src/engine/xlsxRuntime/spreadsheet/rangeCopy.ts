@@ -1,3 +1,4 @@
+import type { XlsxCellPasteKind } from './spreadsheetTypes.js';
 import { diffXlsxPartState, snapshotXlsxPartState } from '../opc/partTrees.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference } from './cellReference.js';
 import { applyAssociatedCommentTransfer, applyXlsxCopyCellEdit, conditionalFormattingTransfer, dataValidationEdit } from './cellTransferEditor.js';
@@ -34,7 +35,7 @@ const rangeText = ({start,end}:Rectangle) => {
 export function applyXlsxRangeCopy(entries: Map<string,Uint8Array>, command: Record<string,unknown>): readonly string[] {
   const transfer = xlsxRangeMoveBounds(command);
   const { sourceSheetId,destinationSheetId,source,destination,height,width,axis } = transfer;
-  const paste = command.paste ?? 'all';
+  const paste = (command.paste ?? 'all') as XlsxCellPasteKind | 'comments' | 'column-widths';
   if (!['all','values','formulas','formats','validation','column-widths','comments'].includes(String(paste))) {
     throw new Error('请选择适用于整行列的粘贴选项。');
   }

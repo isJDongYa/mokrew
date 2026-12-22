@@ -13,7 +13,7 @@ type Model = {contentTypes:ReturnType<typeof parseOoxmlPackageModel>['contentTyp
   relationshipSets:readonly {sourcePart:string;relationships:readonly Relation[]}[]};
 type Profile = { relationshipAttributes:string; documentRelationships:string };
 type Field = {key:string;valueType:string;value:unknown};
-type RecordValue = {index:number;type:string;entries:Field[]};
+type RecordValue = {index:number;type:string;entries:readonly Field[]};
 type Picture = {relationshipId:string;partPath:string;contentType:string;alt?:string};
 type Link = {relationshipId:string;target:string};
 type ImageSlot = {index:number;relationshipId:string;picture?:Picture};
@@ -26,7 +26,7 @@ export type RichWebImage = WebSlot & {
 // suffix or the order of entries in a .rels file, is the value's identifier.
 function records(root:Element,name:string) {
   let ended=false;
-  return childOoxmlElements(root, undefined, undefined).filter((element:Element)=>{
+  return (childOoxmlElements(root, undefined, undefined) as Element[]).filter((element:Element)=>{
     if(element.name.namespaceUri!==root.name.namespaceUri)return false;
     if(!ended && element.name.localName==='extLst'){ended=true;return false}
     if(ended || element.name.localName!==name)
@@ -64,7 +64,7 @@ export function richImageReader(entries:ReadonlyMap<string,Uint8Array>,model:Mod
 
   function slots(root:Element,source:string):ImageSlot[] {
     const resolve=resolveAt(source);
-    return records(root,'rel').map((element:Element,index:number)=>{
+    return (records(root,'rel')).map((element:Element,index:number)=>{
       const relation=resolve(element);
       const picture=internalImage(relation);
       return Object.freeze({index,relationshipId:relation.id,...(picture && {picture})});
@@ -72,7 +72,7 @@ export function richImageReader(entries:ReadonlyMap<string,Uint8Array>,model:Mod
   }
   function webSlots(root:Element,source:string):WebSlot[] {
     const resolve=resolveAt(source);
-    return records(root,'webImageSrd').map((element:Element,index:number)=>{
+    return (records(root,'webImageSrd')).map((element:Element,index:number)=>{
       const record:Partial<WebSlot>={index};
       const order=['address','moreImagesAddress','blip'] as const;
       let prior=-1;
@@ -81,7 +81,7 @@ export function richImageReader(entries:ReadonlyMap<string,Uint8Array>,model:Mod
         const current=order.indexOf(key);
         if(current<=prior)throw new Error('XLSX unexpected web image field '+key);
         prior=current;
-        const relation=resolve(child);
+        const relation=resolve(child as Element);
         const link=Object.freeze({relationshipId:relation.id,target:relation.target});
         if(key==='blip'){
           if(relation.type!==profile.documentRelationships+'/image')
@@ -105,7 +105,7 @@ export function richImageReader(entries:ReadonlyMap<string,Uint8Array>,model:Mod
     });
   }
 
-  function bind(value:RecordValue,local:ImageSlot[],web:WebSlot[]) {
+  function bind<T extends RecordValue>(value:T,local:ImageSlot[],web:WebSlot[]) {
     for(const entry of value.entries){
       if(entry.key.startsWith('_rvRel') && (entry.valueType!=='integer'||!local[entry.value as number]))
         throw new Error('XLSX rich value relationship index is invalid: '+entry.key);

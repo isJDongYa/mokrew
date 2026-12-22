@@ -1,5 +1,5 @@
-// @ts-nocheck
-export function createInitialPdfAdvancedGraphicsState() {
+import type { PdfAdvancedGraphicsState, PdfAdvancedGraphicsStateSnapshot } from '../pdfTypes.js';
+export function createInitialPdfAdvancedGraphicsState(): PdfAdvancedGraphicsState {
     return {
         transferFunction: { kind: 'identity' },
         blackGeneration: { kind: 'default' },
@@ -8,7 +8,7 @@ export function createInitialPdfAdvancedGraphicsState() {
         blackPointCompensation: 'Default',
     };
 }
-export function snapshotPdfAdvancedGraphicsState(state) {
+export function snapshotPdfAdvancedGraphicsState(state: PdfAdvancedGraphicsState): PdfAdvancedGraphicsStateSnapshot {
     return {
         transferFunction: state.transferFunction,
         blackGeneration: state.blackGeneration,
@@ -17,7 +17,7 @@ export function snapshotPdfAdvancedGraphicsState(state) {
         blackPointCompensation: state.blackPointCompensation,
     };
 }
-export function restorePdfAdvancedGraphicsState(state, snapshot) {
+export function restorePdfAdvancedGraphicsState(state: PdfAdvancedGraphicsState, snapshot: PdfAdvancedGraphicsStateSnapshot): void {
     state.transferFunction = snapshot.transferFunction;
     state.blackGeneration = snapshot.blackGeneration;
     state.undercolorRemoval = snapshot.undercolorRemoval;

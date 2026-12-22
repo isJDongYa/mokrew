@@ -1,9 +1,10 @@
-// @ts-nocheck
+import type { PdfEditParameters } from '../pdfTypes.js';
+import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { pdfHelveticaWinAnsiWidths } from '../font/pdfFontMetrics.js';
 import { pdfPredefinedEncodingNames } from '../font/pdfStandardEncodingTables.js';
 const helvetica=pdfHelveticaWinAnsiWidths(pdfPredefinedEncodingNames.WinAnsiEncoding);
-export function validatePdfFreeTextCommand(command, { update = false } = {}) {
+export function validatePdfFreeTextCommand(command: PdfEditParameters, { update = false } = {}) {
     const geometry = ['x', 'y', 'width', 'height'];
     const hasGeometry = geometry.some((key) => command[key] !== undefined);
     if (!update || hasGeometry) {
@@ -44,20 +45,20 @@ export function validatePdfFreeTextCommand(command, { update = false } = {}) {
     }
 }
 
-export function pdfFreeTextRect(command, fallback) {
+export function pdfFreeTextRect(command: PdfEditParameters, fallback?: any[]) {
     if (command.x !== undefined) return [command.x, command.y, command.x + command.width, command.y + command.height];
     if (!Array.isArray(fallback) || fallback.length !== 4) throw new Error('PDF FreeText annotation has no editable Rect');
     return [...fallback];
 }
 
-function calloutGeometry(box,target,elbow) {
-    const [left,bottom,right,top] = box;
-    const [x,y] = target;
+function calloutGeometry(box: number[],target: number[],elbow?: any) {
+    const [left,bottom,right,top] = (box) as [number, number, number, number];
+    const [x,y] = target as [number, number];
     if (x>=left && x<=right && y>=bottom && y<=top) throw new RangeError('请将说明框移到引线目标外。');
     const side=x<left || x>right;
     const px=side ? (x<left ? left : right) : (left+right)/2;
     const py=side ? (bottom+top)/2 : (y<bottom ? bottom : top);
-    const offset=amount=>Math.sign(amount)*Math.min(14, Math.abs(amount)*.45);
+    const offset=(amount: number)=>Math.sign(amount)*Math.min(14, Math.abs(amount)*.45);
     const [elbowX,elbowY]=elbow ?? [px+(side ? offset(x-px) : 0),py+(side ? 0 : offset(y-py))];
     if (elbow && (Math.hypot(elbowX-x,elbowY-y)<.01 || Math.hypot(elbowX-px,elbowY-py)<.01 ||
         (side ? (elbowX-px)*(x-px)<0 : (elbowY-py)*(y-py)<0))) {
@@ -65,10 +66,10 @@ function calloutGeometry(box,target,elbow) {
     }
     const rect=[Math.min(x-8,left,elbowX-1),Math.min(y-8,bottom,elbowY-1),
         Math.max(x+8,right,elbowX+1),Math.max(y+8,top,elbowY+1)];
-    return {rect,callout:[x,y,elbowX,elbowY,px,py],insets:box.map((v,i)=>Math.abs(v-rect[i]))};
+    return {rect,callout:[x,y,elbowX,elbowY,px,py],insets:box.map((v: number,i: number)=>Math.abs(v-rect[i]!))};
 }
 
-export function pdfFreeTextStyle(command, entries = {}) {
+export function pdfFreeTextStyle(command: PdfEditParameters, entries: Record<string, any> = {}) {
     const original=entries.Rect;
     const inset=entries.RD;
     const target=command.calloutTarget ?? (entries.IT?.value==='FreeTextCallout' && Array.isArray(entries.CL) && entries.CL.length>=4
@@ -89,8 +90,8 @@ export function pdfFreeTextStyle(command, entries = {}) {
     const color=command.textColor ?? command.color ?? parseDefaultAppearanceColor(entries.DA) ?? rgb(entries.C,[0,0,0]);
     const borderWidth=command.borderWidth ?? (typeof border.W==='number' && border.W>=0 ? border.W : 1);
     const borderStyle=command.borderStyle ?? (border.S?.value==='D' ? 'D' : 'S');
-    const dash=Array.isArray(border.D) && border.D.length && border.D.every(value=>typeof value==='number' && value>=0)
-        && border.D.some(value=>value>0) ? [...border.D] : [3,2];
+    const dash=Array.isArray(border.D) && border.D.length && border.D.every((value: any)=>typeof value==='number' && value>=0)
+        && border.D.some((value: number)=>value>0) ? [...border.D] : [3,2];
     return Object.freeze({
         ...geometry,box,
         text: command.text ?? (typeof entries.Contents === 'string' ? entries.Contents : ''),
@@ -103,10 +104,10 @@ export function pdfFreeTextStyle(command, entries = {}) {
     });
 }
 
-export function pdfFreeTextDefaultAppearance(style) {
+export function pdfFreeTextDefaultAppearance(style: Record<string, any>) {
     return `/Helv ${formatNumber(style.fontSize)} Tf ${style.color.map(formatNumber).join(' ')} rg`;
 }
-export function pdfFreeTextEntries(style) {
+export function pdfFreeTextEntries(style: Record<string, any>) {
     return {Rect:style.rect,
         ...(style.callout ? {IT:name('FreeTextCallout'),CL:style.callout,RD:style.insets,LE:name('OpenArrow')} : {}),
         Contents:style.text,DA:pdfFreeTextDefaultAppearance(style),C:[...style.borderColor],
@@ -114,14 +115,14 @@ export function pdfFreeTextEntries(style) {
             ...(style.borderStyle==='D' ? {D:[...style.dash]} : {})})};
 }
 
-export function createPdfFreeTextAppearanceStream(style) {
+export function createPdfFreeTextAppearanceStream(style: Record<string, any>) {
     const { program, entries } = pdfFreeTextAppearanceProgram(style);
     return pdfAuthoredContentDraft(program, entries);
 }
 
 // The screen fallback and an explicitly authored appearance use the same layout.
 // Merely viewing a missing AP must never add an indirect stream to the document.
-export function pdfFreeTextAppearanceProgram(style) {
+export function pdfFreeTextAppearanceProgram(style: Record<string, any>) {
     const box=style.box ?? style.rect;
     const width = box[2] - box[0], height = box[3] - box[1];
     const commands = ['q','/GS0 gs'];
@@ -129,8 +130,8 @@ export function pdfFreeTextAppearanceProgram(style) {
         const [x,y,u,v,a,b]=style.callout;
         const length=Math.hypot(u-x,v-y);
         const dx=(u-x)/length,dy=(v-y)/length,head=Math.min(7,length*.7);
-        const xy=(px,py)=>[px-style.rect[0],py-style.rect[1]].map(formatNumber).join(' ');
-        const wing=side=>xy(x+head*(dx+side*dy*.46),y+head*(dy-side*dx*.46));
+        const xy=(px: number,py: number)=>[px-style.rect[0],py-style.rect[1]].map(formatNumber).join(' ');
+        const wing=(side: number)=>xy(x+head*(dx+side*dy*.46),y+head*(dy-side*dx*.46));
         commands.push(style.borderColor.map(formatNumber).join(' ')+' RG',formatNumber(Math.max(1,style.borderWidth))+' w','1 J','1 j',
             xy(a,b)+' m',xy(u,v)+' l',xy(x,y)+' l','S',wing(-1)+' m',xy(x,y)+' l',wing(1)+' l','S',
             '1 0 0 1 '+xy(box[0],box[1])+' cm');
@@ -162,7 +163,7 @@ export function pdfFreeTextAppearanceProgram(style) {
     } };
 }
 
-function wrapAppearanceText(source, max, rows) {
+function wrapAppearanceText(source: string, max: number, rows: number) {
     const lines=[];
     for (const paragraph of source.replaceAll('\t','    ').split(/\r\n?|\n/u)) {
         if (!paragraph) lines.push('');
@@ -172,7 +173,7 @@ function wrapAppearanceText(source, max, rows) {
             let width=0;
             let space=-1;
             while (end<paragraph.length) {
-                const char=paragraph[end];
+                const char=paragraph[end]!;
                 width+=helvetica[char.charCodeAt(0)-32] ?? 556;
                 if (end>start && width>max) break;
                 if (char===' ') space=end;
@@ -188,25 +189,25 @@ function wrapAppearanceText(source, max, rows) {
     return lines;
 }
 
-function validateFreeText(value) {
+function validateFreeText(value: string) {
     if (typeof value !== 'string' || value.length === 0) throw new TypeError('PDF FreeText text must not be empty');
     if (!/^[\u0000-\u00ff]*$/u.test(value)) throw new Error('PDF FreeText outside Latin-1 requires an explicit embedded font');
 }
 
-function validateRgb(value, nameValue) {
+function validateRgb(value: any[], nameValue: string) {
     if (!Array.isArray(value) || value.length !== 3 || value.some((item) => !Number.isFinite(item) || item < 0 || item > 1)) {
         throw new TypeError(`PDF FreeText ${nameValue} must contain three numbers from 0 through 1`);
     }
 }
 
-function parseDefaultAppearanceFontSize(value) {
+function parseDefaultAppearanceFontSize(value: string) {
     if (typeof value !== 'string') return undefined;
     const match = /(?:^|\s)(?:\/[A-Za-z0-9#]+\s+)?([+-]?(?:\d+\.?\d*|\.\d+))\s+Tf(?:\s|$)/u.exec(value);
     const result = Number(match?.[1]);
     return Number.isFinite(result) && result > 0 ? result : undefined;
 }
 
-function parseDefaultAppearanceColor(value) {
+function parseDefaultAppearanceColor(value: string) {
     if (typeof value!=='string') return;
     const number='([+-]?(?:\\d+\\.?\\d*|\\.\\d+))';
     const color=new RegExp(`(?:^|\\s)${number}(?:\\s+${number}\\s+${number})?\\s+(rg|g)(?=\\s|$)`,'gu');
@@ -216,14 +217,14 @@ function parseDefaultAppearanceColor(value) {
     if (channels.every(channel=>Number.isFinite(channel) && channel>=0 && channel<=1)) return channels;
 }
 
-function rgb(value, fallback) {
+function rgb(value: any[], fallback: number[]) {
     return Array.isArray(value) && value.length === 3 && value.every(Number.isFinite) ? [...value] : [...fallback];
 }
 
-function escapeLiteralString(value) {
+function escapeLiteralString(value: string) {
     return value.replaceAll('\\', '\\\\').replaceAll('(', '\\(').replaceAll(')', '\\)');
 }
 
-function name(value) { return { kind: 'name', value }; }
-function dict(entries) { return { kind: 'dict', entries }; }
-function formatNumber(value) { return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(6))); }
+function name(value: string) { return { kind: 'name' as const, value }; }
+function dict(entries: Record<string, PdfValue>): PdfDictValue { return { kind: 'dict' as const, entries }; }
+function formatNumber(value: number) { return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(6))); }

@@ -1,31 +1,31 @@
-// @ts-nocheck
+import type { PresentationEdit, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { copyPptxTransitionMarkup, emptyPptxTransitionMarkup, projectPptxTransitionMarkup } from './transitionMarkup.js';
 
-export function applyPptxAstSlideTransition(ast, command) {
+export function applyPptxAstSlideTransition(ast: PresentationSnapshot, command: PresentationEdit) {
   const sourceSlideId = requiredId(command.sourceSlideId, 'sourceSlideId');
-  const sourceSlide = ast.presentation.slides.find(({ id }) => id === sourceSlideId);
+  const sourceSlide = ast.presentation.slides.find(({ id }: { id: string }) => id === sourceSlideId);
   if (!sourceSlide) throw new Error(`PPTX slide was not found: ${sourceSlideId}`);
   const targetSlideIds = targetIds(command.targetSlideIds, sourceSlideId);
-  const slidesById = new Map(ast.presentation.slides.map((slide) => [slide.id, slide]));
+  const slidesById = new Map(ast.presentation.slides.map((slide: Record<string, any>) => [slide.id, slide]));
   for (const slideId of targetSlideIds) {
     if (!slidesById.has(slideId)) throw new Error(`PPTX slide was not found: ${slideId}`);
   }
 
   const sourceMarkup = sourceSlide.transitionMarkup ?? emptyPptxTransitionMarkup(ast, sourceSlide);
   const targetSet = new Set(targetSlideIds);
-  const changes = [];
-  const inverseCommands = [];
+  const changes: Record<string, any>[] = [];
+  const inverseCommands: Record<string, any>[] = [];
   const dirtyNodeIds = new Set(ast.dirtyNodeIds);
   let dirtyFields = ast.dirtyFields;
-  const slides = ast.presentation.slides.map((slide) => {
+  const slides = ast.presentation.slides.map((slide: Record<string, any>) => {
     if (!targetSet.has(slide.id)) return slide;
     const currentMarkup = slide.transitionMarkup ?? emptyPptxTransitionMarkup(ast, slide);
     const transitionMarkup = copyPptxTransitionMarkup(sourceMarkup, currentMarkup);
     if (JSON.stringify(currentMarkup.containers) === JSON.stringify(transitionMarkup.containers)
       && JSON.stringify(currentMarkup.relationships) === JSON.stringify(transitionMarkup.relationships)
       && JSON.stringify(currentMarkup.scope) === JSON.stringify(transitionMarkup.scope)) return slide;
-    const { transition, transitionFallback } = projectPptxTransitionMarkup(transitionMarkup);
+    const { transition, transitionFallback } = projectPptxTransitionMarkup(transitionMarkup) as {transition?: any; transitionFallback?: any};
     const nodeId = `pptx:slide:${slide.id}`;
     const previous = slide.transition;
     dirtyNodeIds.add(nodeId);
@@ -72,7 +72,7 @@ export function applyPptxAstSlideTransition(ast, command) {
   });
 }
 
-function targetIds(value, sourceSlideId) {
+function targetIds(value: any[], sourceSlideId: string) {
   if (!Array.isArray(value) || value.length === 0) {
     throw new TypeError('PPTX transition targetSlideIds must be a non-empty array');
   }
@@ -86,25 +86,25 @@ function targetIds(value, sourceSlideId) {
   return ids;
 }
 
-function requiredId(value, label) {
+function requiredId(value: string, label: string) {
   if (typeof value !== 'string' || value.length === 0) {
     throw new TypeError(`PPTX ${label} must be a non-empty string`);
   }
   return value;
 }
 
-function addDirtyFields(current, nodeId, fields) {
+function addDirtyFields(current: any, nodeId: string, fields: string[]) {
   return Object.freeze({
     ...current,
     [nodeId]: Object.freeze([...new Set([...(current[nodeId] ?? []), ...fields])]),
   });
 }
 
-function dirtyNodeMeta(meta) {
+function dirtyNodeMeta(meta: Record<string, any>) {
   if (meta.dirtyState === 'modified') return meta;
   return createNodeMeta({ ...meta, dirtyState: 'modified' });
 }
 
-function noChange(ast) {
+function noChange(ast: PresentationSnapshot) {
   return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
 }

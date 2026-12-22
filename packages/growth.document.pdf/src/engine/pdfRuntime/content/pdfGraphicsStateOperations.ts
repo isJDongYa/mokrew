@@ -1,10 +1,11 @@
-// @ts-nocheck
+import type { PdfGraphicsState, PdfGraphicsStateSnapshot, PdfMatrix, PdfRenderOpSnapshot } from '../pdfTypes.js';
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { validPdfDashPattern } from './pdfContentOperands.js';
 import { multiplyPdfMatrix as multiplyMatrix, } from '../geometry/pdfGeometry.js';
 import { pdfNameValue as nameValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { createInitialPdfAdvancedGraphicsState, restorePdfAdvancedGraphicsState, snapshotPdfAdvancedGraphicsState, } from './pdfAdvancedGraphicsState.js';
 import { lastPdfNumberOperand, pdfLineCapStyle, pdfLineJoinStyle, } from './pdfOperatorHelpers.js';
-export function createInitialPdfGraphicsState(initialCtm) {
+export function createInitialPdfGraphicsState(initialCtm: PdfMatrix): PdfGraphicsState {
     return {
         ctm: [...initialCtm],
         lineWidth: 1,
@@ -33,7 +34,7 @@ export function createInitialPdfGraphicsState(initialCtm) {
         ...createInitialPdfAdvancedGraphicsState(),
     };
 }
-export function snapshotPdfGraphicsState(state) {
+export function snapshotPdfGraphicsState(state: PdfGraphicsState): PdfGraphicsStateSnapshot {
     return {
         ctm: [...state.ctm],
         lineWidth: state.lineWidth,
@@ -66,7 +67,7 @@ export function snapshotPdfGraphicsState(state) {
         ...snapshotPdfAdvancedGraphicsState(state),
     };
 }
-export function restorePdfGraphicsState(state, snapshot) {
+export function restorePdfGraphicsState(state: PdfGraphicsState, snapshot: PdfGraphicsStateSnapshot): void {
     state.ctm = [...snapshot.ctm];
     state.lineWidth = snapshot.lineWidth;
     state.lineCap = snapshot.lineCap;
@@ -97,31 +98,31 @@ export function restorePdfGraphicsState(state, snapshot) {
     state.softMask = snapshot.softMask;
     restorePdfAdvancedGraphicsState(state, snapshot);
 }
-export function applyPdfLineWidth(renderOps, state, value) {
+export function applyPdfLineWidth(renderOps: PdfRenderOpSnapshot[], state: PdfGraphicsState, value: number): void {
     if (!Number.isFinite(value) || value<0) return;
     state.lineWidth = value;
     renderOps.push({ type: 'setLineWidth', width: value });
 }
-export function applyPdfLineCap(renderOps, state, value) {
+export function applyPdfLineCap(renderOps: PdfRenderOpSnapshot[], state: PdfGraphicsState, value: number | null): void {
     const style = pdfLineCapStyle(value);
     if (style) {
         state.lineCap = style;
         renderOps.push({ type: 'setLineCap', style });
     }
 }
-export function applyPdfLineJoin(renderOps, state, value) {
+export function applyPdfLineJoin(renderOps: PdfRenderOpSnapshot[], state: PdfGraphicsState, value: number | null): void {
     const style = pdfLineJoinStyle(value);
     if (style) {
         state.lineJoin = style;
         renderOps.push({ type: 'setLineJoin', style });
     }
 }
-export function applyPdfMiterLimit(renderOps, state, value) {
+export function applyPdfMiterLimit(renderOps: PdfRenderOpSnapshot[], state: PdfGraphicsState, value: number): void {
     if (!Number.isFinite(value) || value<1) return;
     state.miterLimit = value;
     renderOps.push({ type: 'setMiterLimit', limit: value });
 }
-export function applyPdfDash(renderOps, state, dashArray, phase) {
+export function applyPdfDash(renderOps: PdfRenderOpSnapshot[], state: PdfGraphicsState, dashArray: number[], phase: number): void {
     if (!validPdfDashPattern(dashArray) || !Number.isFinite(phase)) return;
     if (phase<0) {
         // An odd number of lengths reverses the painted and unpainted
@@ -134,7 +135,7 @@ export function applyPdfDash(renderOps, state, dashArray, phase) {
     state.dashPhase = phase;
     renderOps.push({ type: 'setDash', dashArray: [...dashArray], phase });
 }
-export function applyPdfGraphicsStateStackOperator(renderOps, state, stack, initialCtm, operator) {
+export function applyPdfGraphicsStateStackOperator(renderOps: PdfRenderOpSnapshot[], state: PdfGraphicsState, stack: PdfGraphicsStateSnapshot[], initialCtm: PdfMatrix, operator: string): boolean {
     if (operator === 'q') {
         stack.push(snapshotPdfGraphicsState(state));
         renderOps.push({ type: 'save' });
@@ -148,7 +149,7 @@ export function applyPdfGraphicsStateStackOperator(renderOps, state, stack, init
     }
     return false;
 }
-export function applyPdfGraphicsStateParameterOperator(renderOps, state, operator, operands) {
+export function applyPdfGraphicsStateParameterOperator(renderOps: PdfRenderOpSnapshot[], state: PdfGraphicsState, operator: string, operands: PdfValue[]): boolean {
     if (operator === 'cm' && operands.length >= 6) {
         const values = operands.slice(-6).filter((entry) => typeof entry === 'number');
         if (values.length === 6) {
@@ -184,7 +185,7 @@ export function applyPdfGraphicsStateParameterOperator(renderOps, state, operato
         const phase = lastPdfNumberOperand(operands);
         const dash = operands.find((entry) => Array.isArray(entry));
         if (phase !== null && dash) {
-            applyPdfDash(renderOps, state, dash.filter((entry) => typeof entry === 'number' && Number.isFinite(entry)), phase);
+            applyPdfDash(renderOps, state, dash.filter((entry) => typeof entry === 'number' && Number.isFinite(entry)) as number[], phase);
         }
         return true;
     }

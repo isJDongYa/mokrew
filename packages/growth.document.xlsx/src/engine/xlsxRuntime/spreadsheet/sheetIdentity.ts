@@ -61,7 +61,7 @@ export function xlsxWorkbookSheetIdCeiling(ast: { source: XlsxPackageSource }): 
   if (!part) throw new Error('XLSX workbook part AST is missing');
   const cached = ceilings.get(part);
   if (cached !== undefined) return cached;
-  const ceiling = xlsxSheetIdCeiling(childOoxmlElements(part.tree, undefined, 'workbook')[0]);
+  const ceiling = xlsxSheetIdCeiling(childOoxmlElements(part.tree, undefined, 'workbook')[0]!);
   ceilings.set(part, ceiling);
   return ceiling;
 }
@@ -72,7 +72,7 @@ export function reserveXlsxWorkbookSheetIds<T extends { source: XlsxPackageSourc
   const workbookPart = source.workbookPart;
   const parts = new Map(source.xmlParts);
   const draft = createXlsxXmlPartDraft(parts.get(workbookPart)!);
-  retainXlsxSheetIdCeiling(childOoxmlElements(draft.tree, undefined, 'workbook')[0], ceiling);
+  retainXlsxSheetIdCeiling(childOoxmlElements(draft.tree, undefined, 'workbook')[0]!, ceiling);
   parts.set(workbookPart, draft.commit());
   const inventory = source.parts.map(part => part.path === workbookPart
     ? Object.freeze({ ...part, meta: markXlsxNodeEdited(part.meta) })

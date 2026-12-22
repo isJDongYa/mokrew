@@ -139,7 +139,7 @@ export function planPdfContentTransform(model:PdfDocumentModel,command:Transform
       if(explicit.has(v)) {
         const fit=pdfNameValue(resolve(v[1]));
         if(fit==='Fit'||fit==='FitB') return v;
-        const axes=parameters.get(fit);
+        const axes=parameters.get(fit!);
         if(!axes || v.length!==axes.length+2) throw new Error('链接目标的视图参数不完整。');
         return v.map((p,i)=>i<2 || axes[i-2]==='-' || resolve(p)===null?p:checked(p,axes[i-2]==='x'?dx:dy));
       }
@@ -159,9 +159,9 @@ export function planPdfContentTransform(model:PdfDocumentModel,command:Transform
     const incoming=model.objectReferences.incoming.get(key(page.pageRef))??[];
     const visited=new Set<string>();
     for(const {fromKey,from} of incoming) {
-      if(!from || visited.has(fromKey)) continue;
-      visited.add(fromKey);
-      const current=changes.get(fromKey)?.value??model.objects.get(fromKey)?.value;
+      if(!from || visited.has(fromKey!)) continue;
+      visited.add(fromKey!);
+      const current=changes.get(fromKey!)?.value??model.objects.get(fromKey!)?.value;
       const next=map(current);
       if(next!==current) set(from,next);
     }

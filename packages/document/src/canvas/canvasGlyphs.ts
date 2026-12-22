@@ -1,8 +1,7 @@
-// @ts-nocheck
 import { PdfCanvasRenderError } from './canvasBasics.js';
-export const unsupportedRenderOpError = (command) => (new PdfCanvasRenderError('pdf-render-canvas.unsupported-render-op', `PDF canvas device cannot execute render operation: ${String(command.type ?? 'unknown')}.`));
-export const missingGlyphResourceError = (glyphIndex) => (new PdfCanvasRenderError('pdf-render-canvas.glyph-resource-missing', `PDF canvas device cannot find glyph resource: ${glyphIndex}.`));
-export const appendPdfGlyphPathToContext = (context, path) => {
+export const unsupportedRenderOpError = (command: { type?: unknown }) => (new PdfCanvasRenderError('pdf-render-canvas.unsupported-render-op', `PDF canvas device cannot execute render operation: ${String(command.type ?? 'unknown')}.`));
+export const missingGlyphResourceError = (glyphIndex: number) => (new PdfCanvasRenderError('pdf-render-canvas.glyph-resource-missing', `PDF canvas device cannot find glyph resource: ${glyphIndex}.`));
+export const appendPdfGlyphPathToContext = (context: CanvasRenderingContext2D, path: number[]) => {
     for (let cursor = 0; cursor < path.length;) {
         const opcode = path[cursor++];
         if (opcode === 0) {

@@ -1,3 +1,4 @@
+import type { OoxmlXmlDocument } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE as ns, SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -25,7 +26,7 @@ export function isExtendedFilterNode(node:Element) {
 export function selectedFilterChild(root:Element,source:Element|undefined):Element|undefined {
   if(!source)return;
   const doc=processMarkupCompatibility({kind:'document',children:[{...root,children:[source]}]},SUPPORTED_XLSX_NAMESPACES);
-  return children(doc.children[0]!)[0];
+  return children(doc.children[0]! as Element)[0];
 }
 
 // Inspect only the host paths from MS-XLSX 2.2.4.5, .7, .10 and .12.
@@ -46,7 +47,7 @@ export function inspectFilterAlternates(partPath:string,root:Element,main:string
   const tree=focus(root,main);
   try{
     const doc={kind:'document',children:[tree]};
-    const projected=processMarkupCompatibility(doc,SUPPORTED_XLSX_NAMESPACES,{
+    const projected=processMarkupCompatibility(doc as OoxmlXmlDocument,SUPPORTED_XLSX_NAMESPACES,{
       validateOrder:true,
       onAlternate:(pick:Pick,node:Element)=>picks.set(node,pick),
       onElement:(node:Element)=>active.add(node)
@@ -107,12 +108,12 @@ export function inspectFilterAlternates(partPath:string,root:Element,main:string
       else if(node.name.localName==='sortState')parseXlsxSortState(node,main,partPath);
       else for(const c of children(node,main))parse(c);
     }
-    parse(projected.children[0]!);
+    parse(projected.children[0]! as Element);
     if(items.length){
       const legacy=new Set<string>(SUPPORTED_XLSX_NAMESPACES);
       legacy.delete(x14);
-      const fallback=processMarkupCompatibility(doc,legacy,{opaqueSpreadsheetExtensions:true,ignorePreservation:true});
-      parse(fallback.children[0]!);
+      const fallback=processMarkupCompatibility(doc as OoxmlXmlDocument,legacy,{opaqueSpreadsheetExtensions:true,ignorePreservation:true});
+      parse(fallback.children[0]! as Element);
     }
   }catch(e){problem(e instanceof Error?e.message:String(e));}
   return {items,issues};

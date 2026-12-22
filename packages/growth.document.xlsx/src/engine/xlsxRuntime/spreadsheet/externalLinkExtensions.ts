@@ -30,7 +30,7 @@ function oleItem(item:Element){
   return {kind:'ole-item',name:string(item,'name'),icon:flag(item,'icon'),advise:flag(item,'advise'),
     preferPic:flag(item,'preferPic'),rows,columns,values};
 }
-function alternate(e:Element,paths:Path[],profile:Profile){
+function alternate(e:Element,paths:readonly Path[],profile:Profile){
   if(children(e).length||text(e).trim())throw new Error('invalid alternate URL content');
   // §5.34 imports the 2006 relationship vocabulary even in a Strict package.
   const extId=attr(e,'id',ns.relationshipAttributes),familyId=attr(e,'id',profile.documentRelationships);
@@ -46,7 +46,7 @@ function alternate(e:Element,paths:Path[],profile:Profile){
 
 // Keep the alternate targets in the same relationship set as the primary
 // path. An unrelated path is still an unbound external link.
-export function readExternalLinkExtensions(entries:Archive,partPath:string,profile:Profile,paths:Path[],kind:string){
+export function readExternalLinkExtensions(entries:Archive,partPath:string,profile:Profile,paths:readonly Path[],kind:string){
   const items:SourceFeature[]=[],alternateIds=new Set<string>();
   if(kind!=='externalBook'&&kind!=='oleLink')return {items,alternateIds};
   const sml=profile.spreadsheetml,eligible=new Set<Element>(),selected=new Set<Element>();

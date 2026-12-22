@@ -866,7 +866,7 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
         events:window(recording.events,offset,limit,item=>item),
       }} : {}),
       ...(playback ? { transitionPlayback: {
-        writable: editablePptxExtensionTransition(slide.transition) || PPTX_STANDARD_TRANSITION_TYPES.includes(String(slide.transition?.type)),
+        writable: editablePptxExtensionTransition(slide.transition!) || PPTX_STANDARD_TRANSITION_TYPES.includes(String(slide.transition?.type)),
         type: playback.type, mode: playback.mode, reason: playback.reason, durationMs: pptxTransitionDuration(playback.transition),
         previousSlideId: previous?.id, matches: window<Fields, Fields>(playback.matches, offset, limit, item => item),
       } } : {}),

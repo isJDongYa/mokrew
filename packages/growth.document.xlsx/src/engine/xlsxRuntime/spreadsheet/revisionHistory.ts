@@ -1,3 +1,4 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { ooxmlContentTypeForPart, parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -94,7 +95,7 @@ function revisionCell(cell: XmlElement | undefined, namespace: string, id: strin
   if (!cell) return;
   const attr = attributes(cell);
   const inline = child(cell, namespace, 'is');
-  const inlineText = inline && parseXlsxRichString(inline, namespace, id);
+  const inlineText = inline && parseXlsxRichString(inline as OoxmlXmlElement, namespace, id);
   return Object.freeze({
     reference: attr.r, type: attr.t ?? 'n', formula: text(child(cell, namespace, 'f')),
     value: inlineText?.text ?? text(child(cell, namespace, 'v')),
@@ -148,7 +149,7 @@ function logs(root: XmlElement, namespace: string, batch: string, path: string, 
     function format(name: string) {
       const node=child(element,namespace,name);
       if (!node) return;
-      try { return freezeXlsxTree(parseDifferentialFormat(node,namespace)) }
+      try { return freezeXlsxTree(parseDifferentialFormat(node as OoxmlXmlElement,namespace)) }
       catch { issue('invalidRevisionFormat') }
     }
     const beforeFormat=kind==='rcc' && format('odxf');

@@ -26,7 +26,7 @@ export function inspectCleanScope(model:Model, values=inspectReachablePdfValues(
         const type=pdfNameValue(resolve(d.entries.Subtype));
         if(type==='Widget'||d.entries.FT!==undefined) stack.push(d);
         if((d.entries.Rect!==undefined||pdfNameValue(d.entries.Type)==='Annot') &&
-            (discussionTypes.has(type)||d.entries.IRT!==undefined)) notes.add(d);
+            (discussionTypes.has(type!)||d.entries.IRT!==undefined)) notes.add(d);
     }
     for(const d of dicts) if(pdfNameValue(resolve(d.entries.Subtype))==='Popup'&&notes.has(resolve(d.entries.Parent))) notes.add(d);
     let invalidField=form?.entries?.Fields!==undefined&&!Array.isArray(roots);
@@ -87,7 +87,7 @@ export function stripHiddenSections(ast:Parameters<typeof readPdfAstContentStrea
                     if(removing)throw new Error(unsafeLayers);
                     depth++;
                     if(pdfNameValue(operands[0])==='OC'){
-                        const ref=properties?.entries[pdfNameValue(operands[1])];
+                        const ref=properties?.entries[pdfNameValue(operands[1])!];
                         const group=model.resolve(ref);
                         if(!isPdfRef(ref)||!refs.some((entry:any)=>model.resolve(entry)===group))throw new Error(unsafeLayers);
                         if(hidden.has(group)){

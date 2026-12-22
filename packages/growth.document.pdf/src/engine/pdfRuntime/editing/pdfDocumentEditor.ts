@@ -229,7 +229,7 @@ function editorReplayInput(edit, nested = false) {
     return { ...scope, kind: 'document.batch', commands: edits.map(item => editorReplayInput(item, true)) };
 }
 
-export function editPdfDocumentAst(before, edit, { clock, replay = false, environmentBonds, validateCommand, buildMutation, preflight, validateResult }) {
+export function editPdfDocumentAst(before, edit, { clock, replay = false, environmentBonds, validateCommand, buildMutation, preflight, validateResult }: {clock?: unknown; replay?: boolean; environmentBonds?: unknown; validateCommand: Function; buildMutation: Function; preflight?: Function; validateResult?: Function}) {
     if (before.source.ending?.incompleteAt!==undefined) throw new Error('未完成的 PDF 修订只允许读取。');
     const command = edit && Object.hasOwn(edit, 'operation') ? editorReplayInput(edit) : edit;
     if (!command || typeof command.kind !== 'string') throw new TypeError('PDF edit command requires a kind');

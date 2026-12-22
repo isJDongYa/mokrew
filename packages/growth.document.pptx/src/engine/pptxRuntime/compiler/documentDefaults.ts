@@ -15,7 +15,7 @@ function writeColors(entries: Entries, colors: readonly RecentColor[]) {
   const part = openPptxPresentationPropertiesPart(entries);
   const { settings, profile } = part;
   const old = firstChildInNamespace(settings,'clrMru',profile.presentationml);
-  const list: { children: ReturnType<typeof ooxmlElement>[] } = ooxmlElement(ooxmlName(settings.name.prefix,'clrMru',profile.presentationml));
+  const list = ooxmlElement(ooxmlName(settings.name.prefix,'clrMru',profile.presentationml));
   setOoxmlAttribute(list,ooxmlName('xmlns','a',ns.xmlns),profile.drawingml);
   list.children = colors.map(color => {
     if (color.kind !== 'srgbClr' || color.transforms.length) throw new Error('Expected authored PPTX document swatch');
@@ -24,7 +24,7 @@ function writeColors(entries: Entries, colors: readonly RecentColor[]) {
     return node;
   });
   if (old) settings.children.splice(settings.children.indexOf(old),1,list);
-  else insertBeforeNamedChildren(settings,list,['extLst']);
+  else insertBeforeNamedChildren(settings,list as Parameters<typeof insertBeforeNamedChildren>[1],['extLst']);
   part.write();
 }
 

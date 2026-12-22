@@ -124,7 +124,7 @@ export function createPdfMarkedTextState(){
             }
             frame.items.splice(frame.point,runs.length,...replacements);
         },
-        observe(operator,operands,matrix,operatorIndex,nodeId){
+        observe(operator,operands,matrix,operatorIndex?,nodeId?){
             const active=stack.filter(entry=>entry.visible && entry.actualText!==undefined);
             if(!active.length) return;
             if (['l','v','c','y'].includes(operator)) for (const frame of active) frame.segments++;

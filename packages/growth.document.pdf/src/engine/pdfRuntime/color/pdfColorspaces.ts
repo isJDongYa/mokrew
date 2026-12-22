@@ -1,19 +1,19 @@
-// @ts-nocheck
+import type { PdfColorContext, PdfColorDict, PdfDeviceColorSpaceName, PdfImageColorSpace, PdfPaintingColorSpace } from '../pdfTypes.js';
 import { colorFromAlternateComponents, colorFromRawOperands, } from './pdfColorConversion.js';
 import { pdfDictFromValue as dictFromValue, pdfNumericValue as numericValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfName, isPdfStream, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfColorComponentCount } from './pdfColorComponents.js';
 import { resolvePdfCieImageColorSpace } from './pdfCieColorspaces.js';
 export { indexedColorToRgb } from './pdfColorConversion.js';
-function dictValue(context, dict, key) {
+function dictValue(context: PdfColorContext, dict: PdfColorDict | null | undefined, key: string): unknown {
     if (!dict) {
         return undefined;
     }
     return context.resolveValue(dict.entries[key]);
 }
-function colorSpaceName(value) {
+function colorSpaceName(value: unknown): string | undefined {
     if (isPdfName(value)) {
-        const aliases = {
+        const aliases: Record<string, string> = {
             RGB: 'DeviceRGB',
             G: 'DeviceGray',
             CMYK: 'DeviceCMYK',
@@ -25,7 +25,7 @@ function colorSpaceName(value) {
     }
     return undefined;
 }
-function normalizeDeviceColorSpaceName(name) {
+function normalizeDeviceColorSpaceName(name: string | undefined): PdfDeviceColorSpaceName | null {
     if (name === 'DeviceRGB' || name === 'RGB')
         return 'DeviceRGB';
     if (name === 'DeviceGray' || name === 'G')
@@ -34,7 +34,7 @@ function normalizeDeviceColorSpaceName(name) {
         return 'DeviceCMYK';
     return null;
 }
-function resolvePdfDeviceColorSpace(context, value) {
+function resolvePdfDeviceColorSpace(context: PdfColorContext, value: unknown): PdfDeviceColorSpaceName | null {
     const resolved = typeof value === 'undefined' ? undefined : context.resolveValue(value);
     if (isPdfName(resolved)) {
         return normalizeDeviceColorSpaceName(resolved.value);
@@ -48,7 +48,7 @@ function resolvePdfDeviceColorSpace(context, value) {
     }
     return null;
 }
-function lookupBytes(context, value) {
+function lookupBytes(context: PdfColorContext, value: unknown): Buffer {
     const resolved = typeof value === 'undefined' ? undefined : context.resolveValue(value);
     if (typeof resolved === 'string') {
         return Buffer.from(resolved, 'latin1');
@@ -58,17 +58,17 @@ function lookupBytes(context, value) {
     }
     return Buffer.alloc(0);
 }
-function baseColorRange(space, count) {
+function baseColorRange(space: Record<string, any>, count: number) {
     if (space.kind === 'Lab') return [0, 100, ...space.range];
     if (space.kind === 'ICCBased') return space.range;
     return Array.from({ length: count }, () => [0, 1]).flat();
 }
-export function resolvePdfImageColorSpace(context, value, depth = 0) {
+export function resolvePdfImageColorSpace(context: PdfColorContext, value: unknown, depth = 0): PdfImageColorSpace | null {
     if (depth > 16) return null;
     const resolved = typeof value === 'undefined' ? undefined : context.resolveValue(value);
     const direct = resolvePdfDeviceColorSpace(context, resolved);
     if (direct) {
-        return context.proofSpace?.alternate.kind === direct ? context.proofSpace : { kind: direct };
+        return (context.proofSpace as { alternate: Record<string, any> })?.alternate.kind === direct ? context.proofSpace! : { kind: direct };
     }
     const cie = resolvePdfCieImageColorSpace(context, resolved, (alternate) => resolvePdfImageColorSpace(context, alternate, depth + 1));
     if (cie) {
@@ -77,45 +77,45 @@ export function resolvePdfImageColorSpace(context, value, depth = 0) {
     if (Array.isArray(resolved) && isPdfName(resolved[0]) && (resolved[0].value === 'Indexed' || resolved[0].value === 'I')) {
         const baseSpace = resolvePdfImageColorSpace(context, resolved[1], depth + 1);
         const highValue = numericValue(context.resolveValue(resolved[2]));
-        if (!baseSpace || baseSpace.kind === 'Indexed' || !Number.isInteger(highValue) || highValue < 0 || highValue > 255) return null;
+        if (!baseSpace || baseSpace.kind === 'Indexed' || !Number.isInteger(highValue) || highValue! < 0 || highValue! > 255) return null;
         const baseComponents = pdfColorComponentCount(baseSpace);
         const lookup = lookupBytes(context, resolved[3]);
-        if (lookup.length < (highValue + 1) * baseComponents) return null;
+        if (lookup.length < (highValue! + 1) * baseComponents) return null;
         return {
             kind: 'Indexed',
             base: baseSpace.kind,
             baseSpace,
             baseComponents,
             baseRange: baseColorRange(baseSpace, baseComponents),
-            highValue,
+            highValue: highValue!,
             lookup,
         };
     }
     return null;
 }
-export function resolvedColorSpaceName(context, value) {
+export function resolvedColorSpaceName(context: PdfColorContext, value: unknown): string | undefined {
     const resolved = resolvePdfImageColorSpace(context, value);
     if (!resolved) {
         return colorSpaceName(value);
     }
     return resolved.kind === 'Indexed' ? `Indexed/${resolved.base}` : resolved.kind;
 }
-function colorSpaceResourceValue(context, resources, name) {
+function colorSpaceResourceValue(context: PdfColorContext, resources: PdfColorDict, name: string): unknown {
     const colorSpaces = dictFromValue(dictValue(context, resources, 'ColorSpace'));
     const device = normalizeDeviceColorSpaceName(name);
     if (device) {
-        const fallback = { kind: 'name', value: device };
+        const fallback = { kind: 'name' as const, value: device };
         const defaultValue = dictValue(context, colorSpaces, 'Default' + device.slice(6));
         const replacement = resolvePdfImageColorSpace(context, defaultValue);
         const channels = pdfColorComponentCount({kind:device});
         return replacement && !['Indexed','Lab'].includes(replacement.kind) && pdfColorComponentCount(replacement) === channels
             ? defaultValue : fallback;
     }
-    if (name === 'Pattern') return { kind: 'name', value: name };
+    if (name === 'Pattern') return { kind: 'name' as const, value: name };
     return colorSpaces ? dictValue(context, colorSpaces, name) : undefined;
 }
-export function resolvePdfPaintingColorSpace(context, resources, name) {
-    const value = colorSpaceResourceValue(context, resources, name) ?? { kind: 'name', value: name };
+export function resolvePdfPaintingColorSpace(context: PdfColorContext, resources: PdfColorDict, name: string): PdfPaintingColorSpace | null {
+    const value = colorSpaceResourceValue(context, resources, name) ?? { kind: 'name' as const, value: name };
     const resolved = context.resolveValue(value);
     if (isPdfName(resolved) && resolved.value === 'Pattern') {
         return { kind: 'Pattern', base: null };
@@ -146,18 +146,18 @@ export function resolvePdfPaintingColorSpace(context, resources, name) {
     }
     return resolvePdfImageColorSpace(context, resolved);
 }
-export function colorFromOperandsForColorSpace(context, resources, colorSpaceNameValue, operands) {
+export function colorFromOperandsForColorSpace(context: PdfColorContext, resources: PdfColorDict, colorSpaceNameValue: string, operands: unknown[]): [number, number, number] | null {
     const numbers = operands.filter((entry) => typeof entry === 'number' && Number.isFinite(entry));
     const colorSpace = resolvePdfPaintingColorSpace(context, resources, colorSpaceNameValue);
     if (!colorSpace) {
         return colorFromRawOperands(operands);
     }
-    return colorFromPdfPaintingSpace(context,colorSpace,numbers);
+    return colorFromPdfPaintingSpace(context,colorSpace,numbers as number[]);
 }
-export function pdfSpaceUsesProfile(space) {
+export function pdfSpaceUsesProfile(space: Record<string, any>): any {
     return Boolean(space && (space.transform || pdfSpaceUsesProfile(space.alternate ?? space.baseSpace)));
 }
-export function colorFromPdfPaintingSpace(context, colorSpace, numbers) {
+export function colorFromPdfPaintingSpace(context: Record<string, any>, colorSpace: Record<string, any>, numbers: number[]) {
     if (colorSpace.kind === 'Pattern') {
         return colorFromAlternateComponents(colorSpace.base, numbers, context.renderingIntent);
     }
@@ -168,9 +168,9 @@ export function colorFromPdfPaintingSpace(context, colorSpace, numbers) {
     }
     if (colorSpace.kind === 'DeviceN') {
         const tintCount = Math.max(1, colorSpace.colorantNames.length);
-        const tints = numbers.slice(-tintCount).map(tint => Math.min(1, Math.max(0, tint)));
+        const tints = numbers.slice(-tintCount).map((tint: number) => Math.min(1, Math.max(0, tint)));
         const transformed = context.evaluateFunction(colorSpace.tintTransform, tints);
         return colorFromAlternateComponents(colorSpace.alternate, transformed ?? tints, context.renderingIntent);
     }
-    return colorFromAlternateComponents(colorSpace, numbers.slice(-pdfColorComponentCount(colorSpace)), context.renderingIntent);
+    return colorFromAlternateComponents(colorSpace as PdfImageColorSpace | null, numbers.slice(-pdfColorComponentCount(colorSpace as Parameters<typeof pdfColorComponentCount>[0])), context.renderingIntent);
 }

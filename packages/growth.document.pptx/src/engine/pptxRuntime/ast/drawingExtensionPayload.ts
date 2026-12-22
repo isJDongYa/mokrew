@@ -49,7 +49,7 @@ function registered(shape: Element, host: Element, list: Element, slot: Element,
     if (target === 'grpSp' && name === 'isCanvas' && leaf) {
       const graphic = childOoxmlElements(shape, type, 'graphic')[0];
       const data = graphic && childOoxmlElements(graphic, type, 'graphicData')[0];
-      return !!data && drawingPartSites(data).some(site => site.remove === slot);
+      return !!data && drawingPartSites(data as Parameters<typeof drawingPartSites>[0]).some(site => site.remove === slot);
     }
     if (host.name.namespaceUri === type && target === 'blip') {
       if (name === 'imgProps') return pictureExtension(host, 'photo') === child;
@@ -76,8 +76,8 @@ function registered(shape: Element, host: Element, list: Element, slot: Element,
 
 export function* unregisteredDrawingPayloads<T extends Element>(shape: T, host: T, list: T): Iterable<T> {
   for (const slot of childOoxmlElements(list)) {
-    if (slot.name.localName !== 'ext') { yield slot; continue; }
+    if (slot.name.localName !== 'ext') { yield slot as T & typeof slot; continue; }
     for (const child of childOoxmlElements(slot))
-      if (!registered(shape, host, list, slot, child)) yield child;
+      if (!registered(shape, host, list, slot, child)) yield child as T & typeof child;
   }
 }

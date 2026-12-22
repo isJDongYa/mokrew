@@ -31,7 +31,7 @@ export function applyXlsxWorksheetBackground(entries: Map<string,Uint8Array>, co
   const relationships: readonly Link[] = packageModel.relationshipSets.find(set=>set.sourcePart===sheet.partPath)?.relationships ?? [];
   const previousId = previous && getOoxmlAttribute(previous,relationshipNamespace,'id');
   const resource = relationships.find(entry=>entry.id===previousId && entry.type===pack.profile.documentRelationships+'/image');
-  if (previous) root.children.splice(root.children.indexOf(previous),1);
+  if (previous) root.children.splice(root.children.indexOf(previous as XmlNode),1);
   let stillUsed = false;
   if (previousId) visitOoxmlElements(root,(item:XmlElement)=>{ if (['id','embed','link'].some(key=>getOoxmlAttribute(item,relationshipNamespace,key)===previousId)) stillUsed=true });
   const removeIds = resource && !stillUsed ? [resource.id] : [];

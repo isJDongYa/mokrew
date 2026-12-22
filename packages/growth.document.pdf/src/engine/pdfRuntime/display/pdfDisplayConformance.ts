@@ -1,8 +1,11 @@
-// @ts-nocheck
+import type {
+  Pdf2ConformanceEntry, PdfCapabilityReport, PdfConformanceInput, PdfConformancePageInput,
+  PdfDisplayConformanceAnalysis, PdfDisplayDiagnosticSnapshot, PdfDisplayDiagnosticSource,
+} from '../pdfTypes.js';
 import { findPdf2ConformanceEntry, pdf2ConformanceEntryForFeature, } from '../document/capabilities/pdf2ConformanceLedger.js';
 const PDF2_STANDARD = 'ISO 32000-2:2020';
 const PDF2_ERRATA = 'Errata Collection 3';
-function addDiagnostic(diagnostics, diagnostic) {
+function addDiagnostic(diagnostics: PdfDisplayDiagnosticSnapshot[], diagnostic: PdfDisplayDiagnosticSnapshot): void {
     const key = [
         diagnostic.code,
         diagnostic.severity,
@@ -21,7 +24,7 @@ function addDiagnostic(diagnostics, diagnostic) {
     }
     diagnostics.push(diagnostic);
 }
-function withPdf2Conformance(diagnostic, entry) {
+function withPdf2Conformance(diagnostic: PdfDisplayDiagnosticSnapshot, entry: Pdf2ConformanceEntry | undefined): PdfDisplayDiagnosticSnapshot {
     return entry
         ? {
             ...diagnostic,
@@ -30,14 +33,14 @@ function withPdf2Conformance(diagnostic, entry) {
         }
         : diagnostic;
 }
-function capabilityReportFromMetadata(metadata) {
-    const report = metadata.pdfCapabilities;
+function capabilityReportFromMetadata(metadata: Record<string, unknown>): PdfCapabilityReport | null {
+    const report = metadata.pdfCapabilities as PdfCapabilityReport | undefined;
     if (!report || !Array.isArray(report.issues)) {
         return null;
     }
     return report;
 }
-function sourceForCapabilityIssue(feature) {
+function sourceForCapabilityIssue(feature: string): PdfDisplayDiagnosticSource {
     if (feature.startsWith('stream-filter:') || feature === 'image-xobject') {
         return 'pdf-image';
     }
@@ -58,7 +61,7 @@ function sourceForCapabilityIssue(feature) {
     }
     return 'pdf-core';
 }
-function diagnosticCodeForCapabilityIssue(feature) {
+function diagnosticCodeForCapabilityIssue(feature: string): string {
     if (feature === 'image-xobject') {
         return 'pdf-image.image-xobject';
     }
@@ -80,13 +83,13 @@ function diagnosticCodeForCapabilityIssue(feature) {
     const source = sourceForCapabilityIssue(feature);
     return `${source}.${feature.replace(/:/g, '.').replace(/-/g, '.')}`;
 }
-function appendCapabilityDiagnostics(metadata, diagnostics, pageDiagnostics) {
+function appendCapabilityDiagnostics(metadata: Record<string, unknown>, diagnostics: PdfDisplayDiagnosticSnapshot[], pageDiagnostics: Map<number, PdfDisplayDiagnosticSnapshot[]>): void {
     const report = capabilityReportFromMetadata(metadata);
     if (!report) {
         return;
     }
     for (const issue of report.issues) {
-        const diagnostic = {
+        const diagnostic: PdfDisplayDiagnosticSnapshot = {
             code: diagnosticCodeForCapabilityIssue(issue.feature),
             severity: issue.status === 'unsupported' ? 'error' : 'warning',
             source: sourceForCapabilityIssue(issue.feature),
@@ -94,7 +97,7 @@ function appendCapabilityDiagnostics(metadata, diagnostics, pageDiagnostics) {
             pageNumber: issue.pageNumber,
             objectNumber: issue.objectNumber,
         };
-        const conformanceDiagnostic = withPdf2Conformance(diagnostic, pdf2ConformanceEntryForFeature(issue.feature) ?? findPdf2ConformanceEntry(diagnostic.code));
+        const conformanceDiagnostic = withPdf2Conformance(diagnostic, (pdf2ConformanceEntryForFeature(issue.feature) ?? findPdf2ConformanceEntry(diagnostic.code)) as Pdf2ConformanceEntry);
         addDiagnostic(diagnostics, conformanceDiagnostic);
         if (typeof issue.pageNumber === 'number') {
             const pageEntries = pageDiagnostics.get(issue.pageNumber) ?? [];
@@ -103,18 +106,18 @@ function appendCapabilityDiagnostics(metadata, diagnostics, pageDiagnostics) {
         }
     }
 }
-function appendPageCommandDiagnostic(diagnostics, pageDiagnostics, pageNumber, diagnostic) {
-    const pageDiagnostic = {
+function appendPageCommandDiagnostic(diagnostics: PdfDisplayDiagnosticSnapshot[], pageDiagnostics: Map<number, PdfDisplayDiagnosticSnapshot[]>, pageNumber: number, diagnostic: Omit<PdfDisplayDiagnosticSnapshot, 'pageNumber'>): void {
+    const pageDiagnostic: PdfDisplayDiagnosticSnapshot = {
         ...diagnostic,
         pageNumber,
     };
-    const conformanceDiagnostic = withPdf2Conformance(pageDiagnostic, findPdf2ConformanceEntry(pageDiagnostic.code));
+    const conformanceDiagnostic = withPdf2Conformance(pageDiagnostic, findPdf2ConformanceEntry(pageDiagnostic.code) as Pdf2ConformanceEntry);
     addDiagnostic(diagnostics, conformanceDiagnostic);
     const pageEntries = pageDiagnostics.get(pageNumber) ?? [];
     addDiagnostic(pageEntries, conformanceDiagnostic);
     pageDiagnostics.set(pageNumber, pageEntries);
 }
-function appendRenderOpsDiagnostics(pages, diagnostics, pageDiagnostics) {
+function appendRenderOpsDiagnostics(pages: PdfConformancePageInput[], diagnostics: PdfDisplayDiagnosticSnapshot[], pageDiagnostics: Map<number, PdfDisplayDiagnosticSnapshot[]>): void {
     for (const page of pages) {
         for (const diagnostic of page.diagnostics ?? []) {
             const { pageNumber: _pageNumber, ...diagnosticWithoutPage } = diagnostic;
@@ -145,8 +148,8 @@ function appendRenderOpsDiagnostics(pages, diagnostics, pageDiagnostics) {
             const substitution = typeof substitutedFont === 'object' && substitutedFont !== null && 'fontSubstitution' in substitutedFont
                 ? substitutedFont.fontSubstitution
                 : undefined;
-            const requestedName = typeof substitution?.requestedName === 'string' ? substitution.requestedName : 'unembedded font';
-            const substituteName = typeof substitution?.substituteName === 'string' ? substitution.substituteName : 'system font';
+            const requestedName = typeof (substitution as { requestedName: any })?.requestedName === 'string' ? (substitution as { requestedName: any }).requestedName : 'unembedded font';
+            const substituteName = typeof (substitution as { substituteName: any })?.substituteName === 'string' ? (substitution as { substituteName: any }).substituteName : 'system font';
             appendPageCommandDiagnostic(diagnostics, pageDiagnostics, page.pageNumber, {
                 code: 'pdf-font.system-substitution',
                 severity: 'warning',
@@ -156,9 +159,9 @@ function appendRenderOpsDiagnostics(pages, diagnostics, pageDiagnostics) {
         }
     }
 }
-export function analyzePdfDisplayConformance(snapshot) {
-    const diagnostics = [];
-    const pageDiagnostics = new Map();
+export function analyzePdfDisplayConformance(snapshot: PdfConformanceInput): PdfDisplayConformanceAnalysis {
+    const diagnostics: PdfDisplayDiagnosticSnapshot[] = [];
+    const pageDiagnostics = new Map<number, PdfDisplayDiagnosticSnapshot[]>();
     appendCapabilityDiagnostics(snapshot.metadata, diagnostics, pageDiagnostics);
     appendRenderOpsDiagnostics(snapshot.pages, diagnostics, pageDiagnostics);
     return {

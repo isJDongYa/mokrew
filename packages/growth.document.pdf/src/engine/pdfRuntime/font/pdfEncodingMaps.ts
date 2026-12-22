@@ -1,10 +1,11 @@
-// @ts-nocheck
+import type { PdfEncodingMaps } from '../pdfTypes.js';
+import type { PdfDictValue, PdfIndirectObject } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfArrayValue as arrayValue, pdfDictFromValue as dictFromValue, pdfDictValue as dictValue, pdfNameValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfName, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { glyphNameToUnicode } from './pdfGlyphNames.js';
 import { pdfPredefinedEncodingNames, pdfPredefinedGlyphUnicode } from './pdfStandardEncodingTables.js';
 
-function builtInFontEncoding(objects, fontDict) {
+function builtInFontEncoding(objects: Map<string, PdfIndirectObject>, fontDict: PdfDictValue) {
     const baseFont = pdfNameValue(dictValue(objects, fontDict, 'BaseFont'))?.replace(/^[A-Z]{6}\+/u, '');
     if (baseFont === 'Symbol') return 'SymbolSetEncoding';
     if (baseFont === 'ZapfDingbats') return 'ZapfDingbatsEncoding';
@@ -12,18 +13,18 @@ function builtInFontEncoding(objects, fontDict) {
     return subtype === 'Type1' || subtype === 'MMType1' ? 'StandardEncoding' : 'WinAnsiEncoding';
 }
 
-function textForGlyph(name) {
-    return Object.hasOwn(pdfPredefinedGlyphUnicode, name) ? pdfPredefinedGlyphUnicode[name] : glyphNameToUnicode(name);
+function textForGlyph(name: string) {
+    return Object.hasOwn(pdfPredefinedGlyphUnicode, name) ? pdfPredefinedGlyphUnicode[name as keyof typeof pdfPredefinedGlyphUnicode] : glyphNameToUnicode(name);
 }
 
-export function buildPdfEncodingMaps(objects, fontDict, type1Encoding=undefined) {
-    const encoding = new Map();
-    const glyphNames = new Map();
+export function buildPdfEncodingMaps(objects: Map<string, PdfIndirectObject>, fontDict: PdfDictValue, type1Encoding: Map<number, string> | undefined=undefined): PdfEncodingMaps {
+    const encoding = new Map<number, string>();
+    const glyphNames = new Map<number, string>();
     const encodingValue = dictValue(objects, fontDict, 'Encoding');
     const encodingDict = dictFromValue(encodingValue);
     const declared = pdfNameValue(encodingValue) ?? pdfNameValue(dictValue(objects, encodingDict, 'BaseEncoding'));
     const base = declared && Object.hasOwn(pdfPredefinedEncodingNames, declared) ? declared : builtInFontEncoding(objects, fontDict);
-    for (const [code, glyph] of pdfPredefinedEncodingNames[base].entries()) {
+    for (const [code, glyph] of pdfPredefinedEncodingNames[base as keyof typeof pdfPredefinedEncodingNames].entries()) {
         encoding.set(code, glyph ? textForGlyph(glyph) ?? '' : '');
         glyphNames.set(code, glyph || '.notdef');
     }
@@ -44,7 +45,7 @@ export function buildPdfEncodingMaps(objects, fontDict, type1Encoding=undefined)
             continue;
         }
         if (isPdfName(entry) && currentCode !== null && currentCode <= 255) {
-            encoding.set(currentCode, textForGlyph(entry.value) ?? (type1Encoding ? '\uFFFD' : encoding.get(currentCode)));
+            encoding.set(currentCode, (textForGlyph(entry.value) ?? (type1Encoding ? '\uFFFD' : encoding.get(currentCode)))!);
             glyphNames.set(currentCode, entry.value);
             currentCode += 1;
         }

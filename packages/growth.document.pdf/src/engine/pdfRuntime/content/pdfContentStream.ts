@@ -1,9 +1,10 @@
-// @ts-nocheck
+import type { PdfContentAstNode, PdfContentOperatorCategory, PdfContentStreamAst, PdfContentStreamDiagnostic } from '../pdfTypes.js';
+import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { PdfObjectParser } from '@mokrew/document/pdf/syntax/objectParser/pdfObjectParser';
 import { serializePdfNumber } from '@mokrew/document/pdf/syntax/pdfNumberSyntax';
 import { isPdfDict, isPdfKeyword, isPdfName, isPdfRef, isPdfStream, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfContentOperandError } from './pdfContentOperands.js';
-const PDF_CONTENT_OPERATOR_CATEGORIES = {
+const PDF_CONTENT_OPERATOR_CATEGORIES: Record<string, PdfContentOperatorCategory> = {
     q: 'graphics-state',
     Q: 'graphics-state',
     cm: 'graphics-state',
@@ -76,8 +77,8 @@ const PDF_CONTENT_OPERATOR_CATEGORIES = {
     BX: 'compatibility',
     EX: 'compatibility',
 };
-function normalizeInlineImageKey(key) {
-    const aliases = {
+function normalizeInlineImageKey(key: string): string {
+    const aliases: Record<string, string> = {
         BPC: 'BitsPerComponent',
         CS: 'ColorSpace',
         D: 'Decode',
@@ -90,11 +91,11 @@ function normalizeInlineImageKey(key) {
     };
     return aliases[key] ?? key;
 }
-function normalizeInlineImageName(value) {
+function normalizeInlineImageName(value: PdfValue): PdfValue {
     if (!isPdfName(value)) {
         return value;
     }
-    const aliases = {
+    const aliases: Record<string, string> = {
         AHx: 'ASCIIHexDecode',
         A85: 'ASCII85Decode',
         LZW: 'LZWDecode',
@@ -107,24 +108,24 @@ function normalizeInlineImageName(value) {
         CMYK: 'DeviceCMYK',
         I: 'Indexed',
     };
-    return { kind: 'name', value: aliases[value.value] ?? value.value };
+    return { kind: 'name' as const, value: aliases[value.value] ?? value.value };
 }
-function normalizeInlineImageDict(dict) {
+function normalizeInlineImageDict(dict: PdfDictValue): PdfDictValue {
     return {
-        kind: 'dict',
+        kind: 'dict' as const,
         entries: Object.fromEntries(Object.entries(dict.entries).map(([key, value]) => {
             const normalized = normalizeInlineImageKey(key);
             const names = normalized === 'Filter' && Array.isArray(value) ? value.map(normalizeInlineImageName)
-                : normalized === 'ColorSpace' && Array.isArray(value) ? [normalizeInlineImageName(value[0]), ...value.slice(1)]
+                : normalized === 'ColorSpace' && Array.isArray(value) ? [normalizeInlineImageName(value[0]!), ...value.slice(1)]
                     : normalizeInlineImageName(value);
             return [normalized, names];
         })),
     };
 }
-function contentOperatorCategory(operator) {
-    return Object.hasOwn(PDF_CONTENT_OPERATOR_CATEGORIES, operator) ? PDF_CONTENT_OPERATOR_CATEGORIES[operator] : 'unsupported';
+function contentOperatorCategory(operator: string): PdfContentOperatorCategory {
+    return Object.hasOwn(PDF_CONTENT_OPERATOR_CATEGORIES, operator) ? PDF_CONTENT_OPERATOR_CATEGORIES[operator]! : 'unsupported';
 }
-export function createPdfContentOperator(operator, operands, compatibilityDepth = 0) {
+export function createPdfContentOperator(operator: string, operands: any, compatibilityDepth = 0) {
     const category = contentOperatorCategory(operator);
     const supported = category !== 'unsupported';
     const operandError = pdfContentOperandError(operator, operands);
@@ -134,12 +135,12 @@ export function createPdfContentOperator(operator, operands, compatibilityDepth 
         ...(!supported && compatibilityDepth > 0 ? { ignoredInCompatibility: true } : {}),
     };
 }
-export function parsePdfContentStreamAst(data, compatibilityDepth = 0) {
+export function parsePdfContentStreamAst(data: Buffer | string, compatibilityDepth = 0): PdfContentStreamAst {
     const text = typeof data === 'string' ? data : Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString('latin1');
     const parser = new PdfObjectParser(text);
-    const nodes = [];
-    const operands = [];
-    let operandStart = null;
+    const nodes: PdfContentAstNode[] = [];
+    const operands: PdfValue[] = [];
+    let operandStart: number | null = null;
     let operandEnd = 0;
     while (!parser.eof()) {
         const tokenStart = parser.position();
@@ -152,7 +153,7 @@ export function parsePdfContentStreamAst(data, compatibilityDepth = 0) {
             const { operandError } = details;
             if (operator === 'BI') {
                 const inlineImage = parser.readInlineImage();
-                const dict = normalizeInlineImageDict(inlineImage.dict);
+                const dict = normalizeInlineImageDict(inlineImage.dict as PdfDictValue);
                 const filter = dict.entries.Filter;
                 const filters = Array.isArray(filter) ? filter : [filter];
                 const invalidFilter = filters.find(value => isPdfName(value) && value.value === 'BrotliDecode');
@@ -185,7 +186,7 @@ export function parsePdfContentStreamAst(data, compatibilityDepth = 0) {
     return { kind: 'content-stream', sourceLength: text.length, nodes, trailingOperandCount: operands.length, compatibilityDepth,
         ...(operands.length && operandStart!==null ? { trailingOperands: operands, trailingSpan: { start: operandStart, end: operandEnd } } : {}) };
 }
-function escapePdfLiteralString(value) {
+function escapePdfLiteralString(value: string): string {
     return value
         .replace(/\\/g, '\\\\')
         .replace(/\(/g, '\\(')
@@ -193,10 +194,10 @@ function escapePdfLiteralString(value) {
         .replace(/\r/g, '\\r')
         .replace(/\n/g, '\\n');
 }
-function serializePdfName(value) {
+function serializePdfName(value: string): string {
     return `/${value.replace(/[^A-Za-z0-9_.-]/g, (char) => `#${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`)}`;
 }
-function serializePdfContentValue(value) {
+function serializePdfContentValue(value: PdfValue): string {
     if (value === null)
         return 'null';
     if (typeof value === 'boolean')
@@ -223,15 +224,15 @@ function serializePdfContentValue(value) {
     }
     return '';
 }
-function serializeInlineImageDict(dict) {
+function serializeInlineImageDict(dict: PdfDictValue): string {
     return Object.entries(dict.entries)
         .map(([key, value]) => `${serializePdfName(key)} ${serializePdfContentValue(value)}`)
         .join(' ');
 }
-export function serializePdfContentStreamAst(ast) {
+export function serializePdfContentStreamAst(ast: PdfContentStreamAst): string {
     return serializePdfContentStreamAstToBuffer(ast).toString('latin1');
 }
-export function serializePdfContentAstNode(node) {
+export function serializePdfContentAstNode(node: PdfContentAstNode): Buffer {
     if (node.operator === 'BI' && node.inlineImage) {
         const dictionary = serializeInlineImageDict(node.inlineImage.dict);
         return Buffer.concat([
@@ -242,7 +243,7 @@ export function serializePdfContentAstNode(node) {
     }
     return Buffer.from([...node.operands.map(serializePdfContentValue), node.operator].join(' '), 'latin1');
 }
-export function serializePdfContentStreamAstToBuffer(ast) {
+export function serializePdfContentStreamAstToBuffer(ast: PdfContentStreamAst): Buffer {
     if (ast.nodes.length === 0) {
         return Buffer.alloc(0);
     }
@@ -251,7 +252,7 @@ export function serializePdfContentStreamAstToBuffer(ast) {
         Buffer.from('\n', 'latin1'),
     ]));
 }
-export function validatePdfContentStreamAst(ast) {
+export function validatePdfContentStreamAst(ast: {nodes: readonly PdfContentAstNode[]}): PdfContentStreamDiagnostic[] {
     return ast.nodes.flatMap((node) => {
         if (node.inlineImage && !node.inlineImage.spans.ei) return [{
             code: 'pdf-content.incomplete-inline-image',

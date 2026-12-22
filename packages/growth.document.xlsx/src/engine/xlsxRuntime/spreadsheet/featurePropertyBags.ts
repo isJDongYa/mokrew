@@ -1,3 +1,4 @@
+import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
 import { SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { childOoxmlElements, findOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -139,7 +140,7 @@ export function complementReference(row:Element){
 export function inspectFeaturePropertyBags(entries:ReadonlyMap<string,Uint8Array>,graph:Graph,inspection:Inspection,namespaces:ReadonlySet<string>){
   const links=graph.relationshipSets.flatMap(set=>set.relationships.filter(l=>l.type===relation)
     .map(link=>({owner:set.sourcePart,link})));
-  const registered=[...entries.keys()].filter(path=>ooxmlContentTypeForPart(graph.contentTypes,path)?.toLowerCase()===contentType);
+  const registered=[...entries.keys()].filter(path=>ooxmlContentTypeForPart(graph.contentTypes as OoxmlContentTypesModel,path)?.toLowerCase()===contentType);
   if(!registered.length&&!links.length&&!namespaces.has(feature))return;
   const path=links[0]?.link.resolvedTarget??registered[0]??inspection.parts.workbook;
   const result:FeatureBags={partPath:path,relationshipId:links[0]?.link.id??'',records:[],formats:[],issues:[]};

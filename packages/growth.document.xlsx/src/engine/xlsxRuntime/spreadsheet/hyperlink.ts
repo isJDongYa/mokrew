@@ -1,16 +1,17 @@
-// @ts-nocheck
+import type { XlsxHyperlinkActivation, XlsxHyperlinkParseContext, XlsxWorksheetHyperlinkModel } from './spreadsheetTypes.js';
+import type { OoxmlArchiveEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPackageGraph } from '../opc/partTrees.js';
 import { dirname, resolve } from 'node:path';
 import { localHyperlink } from './localHyperlink.js';
 import { getOoxmlAttribute, childOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
-import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import '@mokrew/document/opc/ooxml/packageModel';
 import { parseXlsxCellRangeReference } from './cellReference.js';
 const MAX_WORKSHEET_HYPERLINKS = 100_000;
 const BLOCKED_HYPERLINK_SCHEMES = new Set([
     'javascript', 'data', 'vbscript', 'shell', 'command', 'powershell', 'ms-msdt',
 ]);
 const DIRECT_HYPERLINK_SCHEMES = new Set(['http', 'https', 'mailto']);
-export function parseXlsxWorksheetHyperlinks(entries, container, context) {
+export function parseXlsxWorksheetHyperlinks(entries: OoxmlArchiveEntries, container: OoxmlXmlElement | undefined, context: XlsxHyperlinkParseContext): readonly XlsxWorksheetHyperlinkModel[] {
     if (!container)
         return Object.freeze([]);
     const elements = childOoxmlElements(container);
@@ -25,7 +26,7 @@ export function parseXlsxWorksheetHyperlinks(entries, container, context) {
     }
     const relationships = readXlsxPackageGraph(entries).relationshipSets
         .find(({ sourcePart }) => sourcePart === context.worksheetPart)?.relationships ?? [];
-    const output = [];
+    const output: XlsxWorksheetHyperlinkModel[] = [];
     for (const element of elements) {
         const rawReference = getOoxmlAttribute(element, undefined, 'ref');
         if (!rawReference)
@@ -46,7 +47,7 @@ export function parseXlsxWorksheetHyperlinks(entries, container, context) {
             if (relationship.type !== expectedType) {
                 throw new Error(`XLSX hyperlink relationship type is invalid: ${relationship.type}`);
             }
-            if (relationship.targetMode === 'Internal' && !entries.has(relationship.resolvedTarget.split('#', 1)[0]))
+            if (relationship.targetMode === 'Internal' && !entries.has(relationship.resolvedTarget.split('#', 1)[0]!))
                 throw new Error(`XLSX internal hyperlink target is missing: ${relationshipId}`);
         }
         const location = optionalAttribute(element, 'location');
@@ -55,7 +56,7 @@ export function parseXlsxWorksheetHyperlinks(entries, container, context) {
         const target = relationship?.targetMode === 'External' ? relationship.target : undefined;
         const internalPart = relationship?.targetMode === 'Internal' ? relationship.resolvedTarget : undefined;
         const policy = target === undefined
-            ? { activation: 'allowed' }
+            ? { activation: 'allowed' as const }
             : classifyXlsxHyperlinkTarget(target);
         output.push(Object.freeze({
             id: `${context.stableSheetId}:hyperlink:${range.reference}`,
@@ -74,7 +75,10 @@ export function parseXlsxWorksheetHyperlinks(entries, container, context) {
     }
     return Object.freeze(output);
 }
-export function classifyXlsxHyperlinkTarget(target) {
+export function classifyXlsxHyperlinkTarget(target: string): {
+  readonly activation: XlsxHyperlinkActivation;
+  readonly scheme?: string;
+} {
     const value = target.trim();
     const match = /^[A-Za-z][A-Za-z0-9+.-]*:/u.exec(value);
     const windowsDrive = /^[A-Za-z]:[\\/]/u.test(value);
@@ -90,7 +94,7 @@ export function classifyXlsxHyperlinkTarget(target) {
         ...(scheme ? { scheme } : {}),
     });
 }
-export function formulaXlsxHyperlink(target, sourcePath) {
+export function formulaXlsxHyperlink(target: string, sourcePath: string | undefined) {
     const destination = target.trim();
     if (!destination || /[\u0000-\u001F\u007F]/u.test(destination)) return undefined;
     if (destination.startsWith('#')) {
@@ -107,10 +111,10 @@ export function formulaXlsxHyperlink(target, sourcePath) {
     }
     return { kind: 'external', target, ...policy, ...(localPath ? { localPath } : {}) };
 }
-function optionalAttribute(element, name) {
+function optionalAttribute(element: OoxmlXmlElement, name: string): string | undefined {
     return getOoxmlAttribute(element, undefined, name);
 }
-function rangesOverlap(left, right) {
+function rangesOverlap(left: ReturnType<typeof parseXlsxCellRangeReference>, right: ReturnType<typeof parseXlsxCellRangeReference>): boolean {
     return left.start.column <= right.end.column && left.end.column >= right.start.column
         && left.start.row <= right.end.row && left.end.row >= right.start.row;
 }

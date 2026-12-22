@@ -1,24 +1,25 @@
-// @ts-nocheck
+import type { PdfUnsupportedPatternOrShadingResource } from '../pdfTypes.js';
+import type { PdfDictValue, PdfIndirectObject, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfDictFromValue, pdfDictValue, pdfNumericValue, pdfStreamFromValue, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfRef, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { resolvePdfTilingPattern } from './pdfPatterns.js';
 import { resolvePdfShading, resolvePdfShadingPattern, } from './pdfShadings.js';
-function resourceObjectNumber(value) {
+function resourceObjectNumber(value: PdfValue): PdfRefValue['objectNumber'] | undefined {
     return isPdfRef(value) ? value.objectNumber : undefined;
 }
-function unsupportedResource(kind, name, value) {
+function unsupportedResource(kind: 'Pattern' | 'Shading', name: string, value: PdfValue): PdfUnsupportedPatternOrShadingResource {
     return {
         kind,
         name,
         objectNumber: resourceObjectNumber(value),
     };
 }
-function unsupportedPdfPatternResources(objects, patterns, resources) {
+function unsupportedPdfPatternResources(objects: Map<string, PdfIndirectObject>, patterns: PdfDictValue | null, resources: PdfDictValue | null): PdfUnsupportedPatternOrShadingResource[] {
     if (!patterns) {
         return [];
     }
     const context = {
-        resolveValue(entry) {
+        resolveValue(entry: unknown) {
             return typeof entry === 'undefined' ? undefined : resolvePdfValue(objects, entry);
         },
     };
@@ -35,13 +36,13 @@ function unsupportedPdfPatternResources(objects, patterns, resources) {
         return supported ? [] : [unsupportedResource('Pattern', name, value)];
     });
 }
-function unsupportedPdfShadingResources(objects, shadings, resources) {
+function unsupportedPdfShadingResources(objects: Map<string, PdfIndirectObject>, shadings: PdfDictValue | null, resources: PdfDictValue | null): PdfUnsupportedPatternOrShadingResource[] {
     if (!shadings) {
         return [];
     }
     return Object.entries(shadings.entries).flatMap(([name, value]) => (resolvePdfShading(objects, value, resources) ? [] : [unsupportedResource('Shading', name, value)]));
 }
-export function unsupportedPdfPatternOrShadingResources(objects, resources) {
+export function unsupportedPdfPatternOrShadingResources(objects: Map<string, PdfIndirectObject>, resources: PdfDictValue | null): PdfUnsupportedPatternOrShadingResource[] {
     if (!resources) {
         return [];
     }

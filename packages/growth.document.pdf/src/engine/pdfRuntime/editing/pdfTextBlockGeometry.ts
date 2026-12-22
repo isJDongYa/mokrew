@@ -476,7 +476,7 @@ function reflowMixedText(block: Block, command: PdfTextBlockGeometryCommand, wid
 
 export function editableTextBlocks(model:Model,page:Page,revision:Revision,environmentBonds?:unknown) {
     const observed:ObservedRun[]=[];
-    interpretPdfPage('text-block.pdf',createParsedPdfDocumentFromModel(model),page,undefined,environmentBonds,
+    interpretPdfPage('text-block.pdf',createParsedPdfDocumentFromModel(model),page,undefined,environmentBonds as Record<string, unknown>,
         undefined,undefined,undefined,(run:ObservedRun)=>observed.push(run));
     return projectPdfTextBlocks(model,page,observed,revision);
 }
@@ -490,7 +490,7 @@ export function planPdfTextBlockGeometry(model: Model, command: PdfTextBlockGeom
     const sources = ownedSources(model, page).filter(source => source.key === key);
     if (!sources.length) throw new Error('此原生文字流无法安全调整。');
     const observed: ObservedRun[] = [];
-    interpretPdfPage('text-block.pdf', createParsedPdfDocumentFromModel(model), page, undefined, environmentBonds,
+    interpretPdfPage('text-block.pdf', createParsedPdfDocumentFromModel(model), page, undefined, environmentBonds as Record<string, unknown>,
         undefined, undefined, undefined, (run: ObservedRun) => {
             if (objectKey(run.stream.objectNumber, run.stream.generationNumber) === key) observed.push(run);
         });

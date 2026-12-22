@@ -1,7 +1,6 @@
-// @ts-nocheck
 import * as zlib from 'node:zlib';
 import { pdfCrc32 } from './pdfCrc32.js';
-function pngChunk(type, data) {
+function pngChunk(type: string, data: Buffer): Buffer {
     const typeBuffer = Buffer.from(type, 'ascii');
     const length = Buffer.alloc(4);
     length.writeUInt32BE(data.byteLength, 0);
@@ -9,7 +8,7 @@ function pngChunk(type, data) {
     crc.writeUInt32BE(pdfCrc32([typeBuffer, data]), 0);
     return Buffer.concat([length, typeBuffer, data, crc]);
 }
-export function encodePdfPng(width, height, colorType, data) {
+export function encodePdfPng(width: number, height: number, colorType: 0 | 2 | 6, data: Buffer): Buffer {
     const channels = colorType === 6 ? 4 : colorType === 2 ? 3 : 1;
     const rowLength = width * channels;
     const filtered = Buffer.allocUnsafe((rowLength + 1) * height);

@@ -1,27 +1,28 @@
-// @ts-nocheck
+import type { ParsedPdfDocument, PdfOptionalContentState, PdfOptionalContentVisibilityContext } from '../pdfTypes.js';
+import type { PdfDictValue, PdfIndirectObject, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfArrayValue, pdfDictFromValue, pdfDictValue, pdfNameValue, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfName, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfStructureRefKey } from '../document/pdfDocumentStructureHelpers.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
-function refStateKey(ref) {
+function refStateKey(ref: PdfRefValue): string {
     return 'ocg:' + pdfStructureRefKey(ref);
 }
-function catalogOptionalContentProperties(document) {
+function catalogOptionalContentProperties(document: ParsedPdfDocument): PdfDictValue | null {
     return pdfDictFromValue(resolvePdfValue(document.objects, document.catalog.entries.OCProperties));
 }
-function optionalContentDefaultConfig(document, ocProperties) {
+function optionalContentDefaultConfig(document: ParsedPdfDocument, ocProperties: PdfDictValue | null): PdfDictValue | null {
     return pdfDictFromValue(ocProperties ? pdfDictValue(document.objects, ocProperties, 'D') : undefined);
 }
-function collectRefs(objects, value) {
+function collectRefs(objects: Map<string, PdfIndirectObject>, value: PdfValue | undefined): PdfRefValue[] {
     const resolved = resolvePdfValue(objects, value);
     return Array.isArray(resolved) ? resolved.filter(isPdfRef) : isPdfRef(value) ? [value] : [];
 }
-function createOptionalContentState(document, { usage = 'View', visibility } = {}) {
+function createOptionalContentState(document: ParsedPdfDocument, { usage = 'View', visibility }: { usage?: string; visibility?: Record<string, boolean> } = {}): PdfOptionalContentState {
     const ocProperties = catalogOptionalContentProperties(document);
     const config = optionalContentDefaultConfig(document, ocProperties);
     const baseState = pdfNameValue(config?.entries.BaseState);
     const baseVisible = baseState !== 'OFF';
-    const groupStates = new Map();
+    const groupStates = new Map<string, boolean>();
     for (const ref of collectRefs(document.objects, ocProperties?.entries.OCGs)) {
         groupStates.set(refStateKey(ref), baseVisible);
     }
@@ -53,20 +54,20 @@ function createOptionalContentState(document, { usage = 'View', visibility } = {
     }
     return { baseVisible, groupStates };
 }
-function resolvedDict(objects, value) {
+function resolvedDict(objects: Map<string, PdfIndirectObject>, value: PdfValue | undefined): PdfDictValue | null {
     return pdfDictFromValue(resolvePdfValue(objects, value));
 }
-function propertyListValue(objects, resources, value) {
+function propertyListValue(objects: Map<string, PdfIndirectObject>, resources: PdfDictValue, value: PdfValue | undefined): PdfValue | undefined {
     if (!isPdfName(value)) {
         return value;
     }
     const properties = pdfDictFromValue(pdfDictValue(objects, resources, 'Properties'));
     return properties?.entries[value.value];
 }
-function groupVisible(state, ref) {
+function groupVisible(state: PdfOptionalContentState, ref: PdfRefValue | null): boolean {
     return ref ? state.groupStates.get(refStateKey(ref)) ?? state.baseVisible : state.baseVisible;
 }
-function visibilityExpressionValue(objects, state, resources, value, depth) {
+function visibilityExpressionValue(objects: Map<string, PdfIndirectObject>, state: PdfOptionalContentState, resources: PdfDictValue, value: PdfValue, depth: number): boolean {
     if (depth > 40) {
         return true;
     }
@@ -76,7 +77,7 @@ function visibilityExpressionValue(objects, state, resources, value, depth) {
     }
     return optionalContentVisible(objects, state, resources, value, depth + 1);
 }
-function visibilityExpression(objects, state, resources, expression, depth) {
+function visibilityExpression(objects: Map<string, PdfIndirectObject>, state: PdfOptionalContentState, resources: PdfDictValue, expression: PdfValue[], depth: number): boolean {
     const operator = isPdfName(expression[0]) ? expression[0].value : null;
     const operands = expression.slice(1);
     if (operator === 'And') {
@@ -91,7 +92,7 @@ function visibilityExpression(objects, state, resources, expression, depth) {
     }
     return true;
 }
-function ocmdVisible(objects, state, resources, ocmd, depth) {
+function ocmdVisible(objects: Map<string, PdfIndirectObject>, state: PdfOptionalContentState, resources: PdfDictValue, ocmd: PdfDictValue, depth: number): boolean {
     const expression = pdfArrayValue(resolvePdfValue(objects, ocmd.entries.VE));
     if (expression.length > 0) {
         return visibilityExpression(objects, state, resources, expression, depth + 1);
@@ -115,11 +116,11 @@ function ocmdVisible(objects, state, resources, ocmd, depth) {
     }
     return visibilities.some(Boolean);
 }
-function optionalContentVisible(objects, state, resources, value, depth = 0) {
+function optionalContentVisible(objects: Map<string, PdfIndirectObject>, state: PdfOptionalContentState | undefined, resources: PdfDictValue | undefined, value: PdfValue | undefined, depth = 0): boolean {
     if (depth > 40 || typeof value === 'undefined') {
         return true;
     }
-    const propertyValue = propertyListValue(objects, resources, value);
+    const propertyValue = propertyListValue(objects, resources!, value);
     const ref = isPdfRef(propertyValue) ? propertyValue : null;
     const dict = resolvedDict(objects, propertyValue);
     if (!dict) {
@@ -127,24 +128,24 @@ function optionalContentVisible(objects, state, resources, value, depth = 0) {
     }
     const type = pdfNameValue(dict.entries.Type);
     if (type === 'OCG') {
-        return groupVisible(state, ref);
+        return groupVisible(state!, ref);
     }
     if (type === 'OCMD') {
-        return ocmdVisible(objects, state, resources, dict, depth + 1);
+        return ocmdVisible(objects, state!, resources!, dict, depth + 1);
     }
     return optionalContentVisible(objects, state, resources, dict.entries.OC, depth + 1);
 }
-export function createPdfOptionalContentVisibilityContext(document, options, includeHidden = false) {
+export function createPdfOptionalContentVisibilityContext(document: ParsedPdfDocument, options: Record<string, any> | undefined, includeHidden = false): PdfOptionalContentVisibilityContext {
     const state = createOptionalContentState(document, options);
-    const stack = [];
-    const sources = document.inspectLayerGeometry ? [] : undefined;
+    const stack: boolean[] = [];
+    const sources: (Record<string, any> | undefined)[] | undefined = document.inspectLayerGeometry ? [] : undefined;
     const base = sources && createOptionalContentState(document,{usage:'View'});
     // Keep the actual OCG / OCMD reference and both evaluations. All-content
     // inspection must never mean turning all switches on (e.g. AllOff, Not).
-    function describe(value,resources) {
+    function describe(value: PdfValue | undefined,resources: PdfDictValue | undefined) {
         if (!sources || value===undefined) return;
-        const raw=propertyListValue(document.objects,resources,value);
-        const dict=resolvedDict(document.objects,raw);
+        const raw=propertyListValue(document.objects,resources!,value);
+        const dict=resolvedDict(document.objects,raw)!;
         const type=pdfNameValue(dict?.entries.Type);
         if (type!=='OCG' && type!=='OCMD') return;
         const id=isPdfRef(raw)?(type==='OCG'?refStateKey(raw):'ocmd:'+pdfStructureRefKey(raw)):undefined;
@@ -183,7 +184,7 @@ export function createPdfOptionalContentVisibilityContext(document, options, inc
         },
     };
 }
-export function applyPdfMarkedContentVisibility(context, operator, operands, resources) {
+export function applyPdfMarkedContentVisibility(context: PdfOptionalContentVisibilityContext, operator: string, operands: PdfValue[], resources: PdfDictValue): boolean {
     if (operator === 'BMC' || operator === 'BDC') {
         context.beginMarkedContent(operands, resources);
         return true;

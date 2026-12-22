@@ -59,7 +59,7 @@ function buildReport(entries: Entries, physical: readonly WorkbookZipEntry[], as
   const parts: WorkbookPackagePart[] = [];
   for (const [path, bytes] of entries) {
     const type = ooxmlContentTypeForPart(model.contentTypes, path) as string | undefined;
-    const declaration = path === '[Content_Types].xml' ? 'container' : model.contentTypes.overrideKeys.has(opcPartComparisonKey(path))
+    const declaration = path === '[Content_Types].xml' ? 'container' : model.contentTypes.overrideKeys!.has(opcPartComparisonKey(path))
       ? 'Override' : type ? 'Default' : 'missing';
     parts.push({ path, ...(type ? { contentType: type } : {}), bytes: bytes.length, declaration, incoming: incoming.get(path) ?? 0 });
   }

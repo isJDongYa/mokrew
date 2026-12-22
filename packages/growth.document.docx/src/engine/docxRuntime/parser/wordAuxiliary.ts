@@ -1,3 +1,4 @@
+import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { characteristicNamespace } from '../ast/propertyValues.js';
 import { posix } from 'node:path';
 import { mimeOf } from '@mokrew/contracts/mime';
@@ -82,7 +83,7 @@ export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: stri
 
   function compatible(xml: string | undefined, part: string, native?: DocxXmlPart): Document {
     const locations = native ? docxXmlPartLocations(native) : new WeakMap<Element, Span>();
-    const tree = native?.tree ?? parseOoxmlXml(xml, part, { locations });
+    const tree = native?.tree ?? parseOoxmlXml(xml!, part, { locations });
     return processMarkupCompatibility(tree, SUPPORTED_DOCX_NAMESPACES, {
       onElement(source: Element, projected: Element) {
         const span = locations?.get(source);
@@ -93,7 +94,7 @@ export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: stri
 
   const subdocuments: Reference[] = [];
   const isSubdocument = (node: Element) => wordNamespaces.has(node.name.namespaceUri) && node.name.localName === 'subDoc';
-  const documentXml = mainPart ? undefined : readArchiveText(entries, documentPart);
+  const documentXml = mainPart ? undefined : readArchiveText(entries as OoxmlArchiveEntries, documentPart);
   let hasSubdocument = documentXml !== undefined && /\bsubDoc[\s/>]/u.test(documentXml);
   if (mainPart) {
     visitOoxmlElements(mainPart.tree, (node: Element) => { hasSubdocument ||= isSubdocument(node); });
@@ -134,7 +135,7 @@ export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: stri
     && ooxmlContentTypeForPart(contentTypes, web.resolvedTarget)
       === 'application/vnd.openxmlformats-officedocument.wordprocessingml.webSettings+xml') {
     const current = entries.peekXmlTree?.(web.resolvedTarget);
-    const xml = current ? undefined : readArchiveText(entries, web.resolvedTarget);
+    const xml = current ? undefined : readArchiveText(entries as OoxmlArchiveEntries, web.resolvedTarget);
     if (current || xml && /\bframeset[\s/>]/u.test(xml)) {
       const settings = compatible(xml, web.resolvedTarget, readXmlPart?.(web.resolvedTarget)).children.find((node): node is Element =>
         node.kind === 'element' && wordNamespaces.has(node.name.namespaceUri) && node.name.localName === 'webSettings');
@@ -158,7 +159,7 @@ export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: stri
       const native = entries.peekXmlTree?.(part);
       if (native) document = native as Document;
       else {
-        const xml = readArchiveText(entries, part);
+        const xml = readArchiveText(entries as OoxmlArchiveEntries, part);
         if (!/\badditionalCharacteristics[\s/>]/u.test(xml)) continue;
         document = readXmlPart?.(part).tree as Document ?? parseOoxmlXml(xml, part);
       }

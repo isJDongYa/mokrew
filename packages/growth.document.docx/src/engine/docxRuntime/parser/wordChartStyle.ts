@@ -14,7 +14,7 @@ const child = (node: Node | undefined, name: string) => children(node).find(el =
 const main = (node: Node | undefined, name: string) => children(node).find(el => drawing.has(el.name.namespaceUri) && el.name.localName === name);
 const colors = new Set(['srgbClr','schemeClr','sysClr','prstClr','scrgbClr','hslClr']);
 
-function stylePart(pkg: Package, relationships: Relation[], role: 'chartStyle' | 'chartColorStyle') {
+function stylePart(pkg: Package, relationships: readonly Relation[], role: 'chartStyle' | 'chartColorStyle') {
   const matches = relationships.filter(item => item.type === link + role);
   const relation = matches[0], path = relation?.resolvedTarget;
   if (matches.length !== 1 || !relation || relation.targetMode === 'External' || !path || !pkg.hasPart(path)) return;
@@ -46,7 +46,7 @@ function styleRole(node: Node, palette: Palette) {
 
 // MS-ODRAWXML 2.8.3.2 orders each variation over the entire base palette.
 // Resolve just the slots needed by this chart, including points in pie plots.
-export function readWordChartStyle(pkg: Package, relationships: Relation[], palette: Palette, slots:number) {
+export function readWordChartStyle(pkg: Package, relationships: readonly Relation[], palette: Palette, slots:number) {
   const style = stylePart(pkg,relationships,'chartStyle');
   const color = stylePart(pkg,relationships,'chartColorStyle');
   const stylePartInfo = style && {

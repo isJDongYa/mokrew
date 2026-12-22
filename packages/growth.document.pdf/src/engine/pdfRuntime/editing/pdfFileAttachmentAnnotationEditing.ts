@@ -1,4 +1,6 @@
-// @ts-nocheck
+import type { PdfEditParameters } from '../pdfTypes.js';
+import type { PdfDictValue, PdfIndirectObject, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { pdfNameTreeTextKey } from './pdfNameTreeEditing.js';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -12,7 +14,7 @@ import { validatePdfTextString } from './pdfEditingValidation.js';
 
 export const PDF_FILE_ATTACHMENT_ICON_NAMES = Object.freeze(['Graph', 'PushPin', 'Paperclip', 'Tag']);
 
-export function validatePdfFileAttachmentAnnotationCommand(command, { update = false } = {}) {
+export function validatePdfFileAttachmentAnnotationCommand(command: PdfEditParameters, { update = false } = {}) {
   const geometry = ['x', 'y', 'width', 'height'];
   const hasGeometry = geometry.some((key) => command[key] !== undefined);
   if (!update || hasGeometry) {
@@ -42,7 +44,7 @@ export function validatePdfFileAttachmentAnnotationCommand(command, { update = f
   }
 }
 
-export function pdfFileAttachmentAnnotationStyle(command, entries = {}) {
+export function pdfFileAttachmentAnnotationStyle(command: PdfEditParameters, entries: Record<string, any> = {}) {
   const rect = command.x === undefined
     ? normalizedRect(entries.Rect)
     : [command.x, command.y, command.x + command.width, command.y + command.height];
@@ -53,7 +55,7 @@ export function pdfFileAttachmentAnnotationStyle(command, entries = {}) {
   return Object.freeze({ rect, iconName });
 }
 
-export function createPdfFileAttachmentFileSpec(command, { nextRef, addObject }) {
+export function createPdfFileAttachmentFileSpec(command: PdfEditParameters, { nextRef, addObject }: Record<string, any>) {
   const embeddedRef = nextRef();
   const bytes = decodePdfAttachmentBase64(command.dataBase64);
   addObject(embeddedRef, stream(bytes, {
@@ -69,10 +71,10 @@ export function createPdfFileAttachmentFileSpec(command, { nextRef, addObject })
   });
 }
 
-export function updatePdfFileAttachmentFileSpec({ model, objects, fileSpecValue, command, nextRef, addObject }) {
+export function updatePdfFileAttachmentFileSpec({ model, objects, fileSpecValue, command, nextRef, addObject }: Record<string, any>) {
   const fileSpec = pendingDict(model, objects, fileSpecValue);
   if (!fileSpec) throw new Error('PDF FileAttachment annotation has no editable file specification');
-  const entries = { ...fileSpec.entries, Type: name('Filespec') };
+  const entries: Record<string, any> = { ...fileSpec.entries, Type: name('Filespec') };
   if (command.filename !== undefined) {
     entries.F = pdfNameTreeTextKey(command.filename);
     entries.UF = entries.F;
@@ -108,7 +110,7 @@ export function updatePdfFileAttachmentFileSpec({ model, objects, fileSpecValue,
   return dict(entries);
 }
 
-export function createPdfFileAttachmentAppearanceStream(style) {
+export function createPdfFileAttachmentAppearanceStream(style: Record<string, any>) {
   const width = style.rect[2] - style.rect[0];
   const height = style.rect[3] - style.rect[1];
   const pad = Math.max(1, Math.min(width, height) * 0.16);
@@ -138,29 +140,29 @@ export function createPdfFileAttachmentAppearanceStream(style) {
   });
 }
 
-function normalizedRect(value) {
+function normalizedRect(value: any[]): number[] | null {
   if (!Array.isArray(value) || value.length !== 4 || value.some((item) => !Number.isFinite(item))) {
     throw new Error('PDF FileAttachment annotation has no editable Rect');
   }
   return [Math.min(value[0], value[2]), Math.min(value[1], value[3]), Math.max(value[0], value[2]), Math.max(value[1], value[3])];
 }
 
-function pendingValue(model, objects, value) {
+function pendingValue(model: PdfDocumentModel, objects: Map<string, PdfIndirectObject>, value: PdfValue | undefined) {
   if (!isPdfRef(value)) return value;
   const key = objectKey(value.objectNumber, value.generationNumber);
   return objects.get(key)?.value ?? model.objects.get(key)?.value;
 }
 
-function pendingDict(model, objects, value) {
+function pendingDict(model: PdfDocumentModel, objects: Map<string, PdfIndirectObject>, value: any) {
   const resolved = pendingValue(model, objects, value);
   return isPdfDict(resolved) ? resolved : null;
 }
 
-function firstEmbeddedFileKey(ef) {
+function firstEmbeddedFileKey(ef: PdfDictValue | null) {
   return ['UF', 'F', 'DOS', 'Mac', 'Unix'].find((key) => ef?.entries[key] !== undefined);
 }
 
-function n(value) { return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(6))); }
-function name(value) { return { kind: 'name', value }; }
-function dict(entries) { return { kind: 'dict', entries }; }
-function stream(data, entries) { return { kind: 'stream', dict: dict(entries), data }; }
+function n(value: number) { return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(6))); }
+function name(value: string) { return { kind: 'name' as const, value }; }
+function dict(entries: Record<string, PdfValue>): PdfDictValue { return { kind: 'dict' as const, entries }; }
+function stream(data: Buffer<ArrayBuffer>, entries: Record<string, PdfValue>) { return { kind: 'stream' as const, dict: dict(entries), data }; }

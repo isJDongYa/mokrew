@@ -1,4 +1,3 @@
-// @ts-nocheck
 import * as zlib from 'node:zlib';
 import { pdfStreamOutputLimit } from '@mokrew/document/pdf/filters/pdfStreamLimits';
 import { pdfCrc32 } from '../image/pdfCrc32.js';
@@ -19,7 +18,7 @@ export function compressPdfImageSamples(samples:Uint8Array) {
     return fast;
 }
 
-export function decodePdfImportedPng(data) {
+export function decodePdfImportedPng(data: Buffer) {
     if (data.byteLength < PNG_SIGNATURE.byteLength || !data.subarray(0, PNG_SIGNATURE.byteLength).equals(PNG_SIGNATURE)) {
         throw new TypeError('PDF imported PNG has an invalid signature');
     }
@@ -36,7 +35,7 @@ export function decodePdfImportedPng(data) {
     const width = ihdr.readUInt32BE(0);
     const height = ihdr.readUInt32BE(4);
     const bitDepth = ihdr[8];
-    const colorType = ihdr[9];
+    const colorType = ihdr[9]!;
     const channels = SUPPORTED_COLOR_CHANNELS.get(colorType);
     if (width < 1 || height < 1 || width * height > MAX_PNG_PIXELS) {
         throw new RangeError(`PDF imported PNG must be at most ${MAX_PNG_PIXELS} pixels`);
@@ -74,7 +73,7 @@ export function decodePdfImportedPng(data) {
     });
 }
 
-function readPngChunks(data) {
+function readPngChunks(data: Buffer) {
     const chunks = [];
     let offset = PNG_SIGNATURE.byteLength;
     let ended = false;
@@ -90,7 +89,7 @@ function readPngChunks(data) {
         if (pdfCrc32([typeBytes, chunkData]) !== data.readUInt32BE(offset + 8 + length)) {
             throw new TypeError(`PDF imported PNG ${type} chunk has an invalid CRC`);
         }
-        if (!['IHDR', 'PLTE', 'IDAT', 'IEND', 'tRNS'].includes(type) && (typeBytes[0] & 0x20) === 0) {
+        if (!['IHDR', 'PLTE', 'IDAT', 'IEND', 'tRNS'].includes(type) && (typeBytes[0]! & 0x20) === 0) {
             throw new TypeError(`PDF imported PNG uses unsupported critical chunk ${type}`);
         }
         chunks.push({ type, data: chunkData });
@@ -100,7 +99,7 @@ function readPngChunks(data) {
     return chunks;
 }
 
-function unfilterPngRows(filtered, width, height, channels) {
+function unfilterPngRows(filtered: any, width: number, height: number, channels: number) {
     const rowLength = width * channels;
     const output = Buffer.allocUnsafe(rowLength * height);
     for (let row = 0; row < height; row += 1) {
@@ -115,7 +114,7 @@ function unfilterPngRows(filtered, width, height, channels) {
             const upperLeft = row > 0 && column >= channels ? output[targetOffset - rowLength + column - channels] : 0;
             const predictor = filter === 1 ? left
                 : filter === 2 ? above
-                    : filter === 3 ? Math.floor((left + above) / 2)
+                    : filter === 3 ? Math.floor((left! + above!) / 2)
                         : filter === 4 ? paethPredictor(left, above, upperLeft) : 0;
             output[targetOffset + column] = (raw + predictor) & 0xff;
         }
@@ -123,7 +122,7 @@ function unfilterPngRows(filtered, width, height, channels) {
     return output;
 }
 
-function separatePngSamples(source, width, height, colorType, palette, transparency) {
+function separatePngSamples(source: Buffer<ArrayBuffer>, width: number, height: number, colorType: number, palette: any, transparency: any) {
     const pixels = width * height;
     if (colorType === 0) {
         const transparent = transparencyValue(transparency, 2, 'grayscale');
@@ -140,12 +139,12 @@ function separatePngSamples(source, width, height, colorType, palette, transpare
     for (let pixel = 0; pixel < pixels; pixel += 1) {
         const sourceOffset = pixel * (colorChannels + 1);
         source.copy(samples, pixel * colorChannels, sourceOffset, sourceOffset + colorChannels);
-        alpha[pixel] = source[sourceOffset + colorChannels];
+        alpha[pixel] = source[sourceOffset + colorChannels]!;
     }
     return { colorSpace: colorChannels === 1 ? 'DeviceGray' : 'DeviceRGB', samples, alpha };
 }
 
-function pngPalette(chunks, colorType) {
+function pngPalette(chunks: any[], colorType: number) {
     const palette = chunks.find(({ type }) => type === 'PLTE')?.data;
     if (colorType !== 3) return palette;
     if (!palette || palette.byteLength === 0 || palette.byteLength > 768 || palette.byteLength % 3 !== 0) {
@@ -154,14 +153,14 @@ function pngPalette(chunks, colorType) {
     return palette;
 }
 
-function expandIndexedPng(indexes, pixels, palette, transparency) {
+function expandIndexedPng(indexes: Uint8Array, pixels: number, palette: Buffer, transparency: Uint8Array) {
     if (transparency && transparency.byteLength > palette.byteLength / 3) {
         throw new TypeError('PDF imported indexed PNG tRNS exceeds its palette');
     }
     const samples = Buffer.allocUnsafe(pixels * 3);
     const alpha = transparency ? Buffer.allocUnsafe(pixels) : undefined;
     for (let pixel = 0; pixel < pixels; pixel += 1) {
-        const index = indexes[pixel];
+        const index = indexes[pixel]!;
         if (index * 3 + 2 >= palette.byteLength) throw new RangeError('PDF imported indexed PNG references a missing palette entry');
         palette.copy(samples, pixel * 3, index * 3, index * 3 + 3);
         if (alpha) alpha[pixel] = transparency[index] ?? 255;
@@ -169,7 +168,7 @@ function expandIndexedPng(indexes, pixels, palette, transparency) {
     return { colorSpace: 'DeviceRGB', samples, alpha };
 }
 
-function transparencyValue(value, length, label) {
+function transparencyValue(value: Buffer, length: number, label: string) {
     if (!value) return undefined;
     if (value.byteLength !== length) throw new TypeError(`PDF imported PNG ${label} tRNS has an invalid length`);
     const sample = value.readUInt16BE(0);
@@ -177,7 +176,7 @@ function transparencyValue(value, length, label) {
     return sample;
 }
 
-function transparencyRgb(value) {
+function transparencyRgb(value: Buffer) {
     if (!value) return undefined;
     if (value.byteLength !== 6) throw new TypeError('PDF imported PNG RGB tRNS has an invalid length');
     const samples = [value.readUInt16BE(0), value.readUInt16BE(2), value.readUInt16BE(4)];
@@ -185,7 +184,7 @@ function transparencyRgb(value) {
     return samples;
 }
 
-function alphaByGray(samples, transparent) {
+function alphaByGray(samples: Uint8Array, transparent: number) {
     const alpha = Buffer.allocUnsafe(samples.byteLength);
     for (let index = 0; index < samples.byteLength; index += 1) {
         alpha[index] = samples[index] === transparent ? 0 : 255;
@@ -193,7 +192,7 @@ function alphaByGray(samples, transparent) {
     return alpha;
 }
 
-function alphaByRgb(samples, transparent) {
+function alphaByRgb(samples: Uint8Array, transparent: number[]) {
     const alpha = Buffer.allocUnsafe(samples.byteLength / 3);
     for (let index = 0; index < alpha.byteLength; index += 1) {
         alpha[index] = samples[index * 3] === transparent[0]
@@ -203,11 +202,11 @@ function alphaByRgb(samples, transparent) {
     return alpha;
 }
 
-function paethPredictor(left, above, upperLeft) {
-    const prediction = left + above - upperLeft;
-    const leftDistance = Math.abs(prediction - left);
-    const aboveDistance = Math.abs(prediction - above);
-    const upperLeftDistance = Math.abs(prediction - upperLeft);
+function paethPredictor(left: number | undefined, above: number | undefined, upperLeft: number | undefined) {
+    const prediction = left! + above! - upperLeft!;
+    const leftDistance = Math.abs(prediction - left!);
+    const aboveDistance = Math.abs(prediction - above!);
+    const upperLeftDistance = Math.abs(prediction - upperLeft!);
     return leftDistance <= aboveDistance && leftDistance <= upperLeftDistance
         ? left : aboveDistance <= upperLeftDistance ? above : upperLeft;
 }

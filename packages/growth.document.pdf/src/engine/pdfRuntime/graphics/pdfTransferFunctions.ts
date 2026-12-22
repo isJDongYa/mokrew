@@ -1,28 +1,29 @@
-// @ts-nocheck
+import type { PdfFunctionStream, PdfScalarTransferFunctionSnapshot, PdfTransferFunctionSnapshot } from '../pdfTypes.js';
+import type { PdfIndirectObject, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { evaluatePdfFunctionValue, } from '../functions/pdfFunctions.js';
 import { pdfNameValue, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfRef, objectKey, } from '@mokrew/document/pdf/syntax/pdfValues';
-function sourceSnapshot(value) {
+function sourceSnapshot(value: PdfValue | undefined): string | undefined {
     return isPdfRef(value) ? objectKey(value.objectNumber, value.generationNumber).replace(' ', ':') : undefined;
 }
-function sampledPdfTransferFunction(objects, value, minimum) {
+function sampledPdfTransferFunction(objects: Map<string, PdfIndirectObject>, value: PdfValue, minimum: number): PdfScalarTransferFunctionSnapshot | null {
     const context = {
-        resolveValue(input) {
+        resolveValue(input: unknown) {
             return typeof input === 'undefined' ? undefined : resolvePdfValue(objects, input);
         },
-        decodeStream(stream) {
+        decodeStream(stream: PdfFunctionStream) {
             const pdfStream = stream;
             return decodePdfEmbeddedStreamData(objects,pdfStream);
         },
     };
-    const samples = [];
+    const samples: number[] = [];
     for (let index = 0; index < 256; index += 1) {
         const output = evaluatePdfFunctionValue(context, value, [index / 255]);
         if (!output) {
             return null;
         }
-        const sample = output[0];
+        const sample = output[0]!;
         if (!Number.isFinite(sample)) return null;
         samples.push(Math.max(minimum, Math.min(1, sample)));
     }
@@ -32,13 +33,13 @@ function sampledPdfTransferFunction(objects, value, minimum) {
         ...(sourceSnapshot(value) ? { source: sourceSnapshot(value) } : {}),
     };
 }
-function transferCurve(objects, value, resolved, options) {
+function transferCurve(objects: Map<string, PdfIndirectObject>, value: PdfValue, resolved: any, options: Record<string, any>) {
     const name = pdfNameValue(resolved);
     if (name === 'Identity') {
-        return { kind: 'identity' };
+        return { kind: 'identity' as const };
     }
     if (name === 'Default') {
-        return options.allowDefault === false ? null : { kind: 'default' };
+        return options.allowDefault === false ? null : { kind: 'default' as const };
     }
     if (resolved == null || Array.isArray(resolved)) {
         return null;
@@ -46,11 +47,11 @@ function transferCurve(objects, value, resolved, options) {
     return sampledPdfTransferFunction(objects, value, options.minimum ?? 0);
 }
 
-export function resolvePdfTransferFunction(objects, value, options = {}) {
+export function resolvePdfTransferFunction(objects: Map<string, PdfIndirectObject>, value: PdfValue | undefined, options: { allowDefault?: boolean; minimum?: number } = {}): PdfTransferFunctionSnapshot | null | undefined {
     if (value === undefined) return undefined;
     const resolved = resolvePdfValue(objects,value);
     if (!Array.isArray(resolved)) return transferCurve(objects,value,resolved,options);
     if (resolved.length!==4) return null;
     const components=resolved.map(entry=>transferCurve(objects,entry,resolvePdfValue(objects,entry),options));
-    return components.every(Boolean) ? {kind:'component',components} : null;
+    return components.every(Boolean) ? {kind:'component',components: components as PdfScalarTransferFunctionSnapshot[]} : null;
 }

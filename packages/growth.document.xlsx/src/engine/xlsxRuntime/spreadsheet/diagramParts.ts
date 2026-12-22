@@ -21,7 +21,7 @@ const roles=[
 const child=(e:Element|undefined,uri:string,key:string)=>e&&firstOoxmlElement(e,uri,key) as Element|undefined;
 const children=(e:Element|undefined,uri:string,key:string)=>e?childOoxmlElements(e,uri,key) as Element[]:[];
 const attr=(e:Element|undefined,key:string)=>getOoxmlAttribute(e,'',key) as string|undefined;
-const links=(s:Source,part:string):Link[]=>s.model.relationshipSets.find((set:{sourcePart:string})=>set.sourcePart===part)?.relationships??[];
+const links=(s:Source,part:string):readonly Link[]=>s.model.relationshipSets.find((set:{sourcePart:string})=>set.sourcePart===part)?.relationships??[];
 
 // The explicit four r:* references live on the worksheet drawing, even if
 // the producer uses nonstandard part names. Never infer a target by suffix.

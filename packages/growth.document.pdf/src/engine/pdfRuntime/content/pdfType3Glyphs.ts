@@ -1,27 +1,30 @@
-// @ts-nocheck
+import type {
+  PdfDecodedTextRun, PdfEditParameters, PdfFontDefinition, PdfMatrix, PdfPathState,
+  PdfType3GlyphContext,
+} from '../pdfTypes.js';
 import { multiplyPdfMatrix as multiplyMatrix, } from '../geometry/pdfGeometry.js';
 import { restorePdfGraphicsState, snapshotPdfGraphicsState, } from './pdfGraphicsStateOperations.js';
 import { clearPdfPathState, } from './pdfPathOperations.js';
 import { type3PdfGlyphHit } from './pdfGlyphHitGeometry.js';
 const paintingCommands = new Set(['fill', 'stroke', 'fillStroke', 'drawImage', 'drawImageMask', 'drawInlineImage', 'paintShading']);
-function paintsGlyph(command) {
+function paintsGlyph(command: PdfEditParameters) {
     return paintingCommands.has(command.type)
         || command.type === 'showGlyphRun' && command.renderingMode !== 3 && command.renderingMode !== 7;
 }
-function restorePathState(target, source) {
+function restorePathState(target: PdfPathState, source: PdfPathState): void {
     target.pathOpen = source.pathOpen;
     target.currentPathPoint = source.currentPathPoint;
     target.currentSubpathStart = source.currentSubpathStart;
     target.pendingClip = source.pendingClip;
 }
-export function appendPdfType3Glyphs(context, font, decoded, glyphHits) {
+export function appendPdfType3Glyphs(context: PdfType3GlyphContext, font: PdfFontDefinition, decoded: PdfDecodedTextRun, glyphHits: any[]) {
     if (font.subtype !== 'Type3' || font.type3CharProcs.size === 0 || decoded.glyphs.length === 0) {
         return { handled: false, painted: false };
     }
     let handled = false;
     let painted = false;
     let glyphTextMatrix = [...context.textOperationState.textMatrix];
-    const fontScaleMatrix = [
+    const fontScaleMatrix: PdfMatrix = [
         context.textOperationState.textState.fontSize * (context.textOperationState.textState.horizontalScale / 100),
         0,
         0,
@@ -34,7 +37,7 @@ export function appendPdfType3Glyphs(context, font, decoded, glyphHits) {
         if (glyphProcedure) {
             const { stream: glyphStream, reference } = glyphProcedure;
             handled = true;
-            if (context.activeType3Glyphs.has(glyphStream) || context.activeType3Glyphs.size >= 32) {
+            if (context.activeType3Glyphs!.has(glyphStream) || context.activeType3Glyphs!.size >= 32) {
                 glyphTextMatrix = multiplyMatrix(glyphTextMatrix, [1, 0, 0, 1, glyph.advance, 0]);
                 continue;
             }
@@ -59,7 +62,7 @@ export function appendPdfType3Glyphs(context, font, decoded, glyphHits) {
             }
             clearPdfPathState(context.pathState);
             context.textOperationState.inTextObject = false;
-            context.activeType3Glyphs.add(glyphStream);
+            context.activeType3Glyphs!.add(glyphStream);
             try {
                 const firstGlyphCommand = context.renderOps.length;
                 context.processContent(glyphStream, undefined, {
@@ -74,12 +77,12 @@ export function appendPdfType3Glyphs(context, font, decoded, glyphHits) {
                 if (glyphHits && paints) glyphHits[glyphIndex]=type3PdfGlyphHit(commands,glyphCtm);
             }
             finally {
-                context.activeType3Glyphs.delete(glyphStream);
+                context.activeType3Glyphs!.delete(glyphStream);
                 context.resourceStack.length = previousResourceStackLength;
                 context.graphicsStack.length = previousGraphicsStackLength;
                 restorePdfGraphicsState(context.graphicsState, previousGraphicsState);
-                context.textOperationState.textMatrix = previousTextMatrix;
-                context.textOperationState.textLineMatrix = previousTextLineMatrix;
+                context.textOperationState.textMatrix = previousTextMatrix as PdfMatrix;
+                context.textOperationState.textLineMatrix = previousTextLineMatrix as PdfMatrix;
                 context.textOperationState.textState = previousTextState;
                 context.textOperationState.inTextObject = previousInTextObject;
                 restorePathState(context.pathState, previousPathState);

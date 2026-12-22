@@ -55,8 +55,8 @@ export function extractPdfMetadata(document: PdfDocumentModel) {
 }
 
 export function extractPdfObjectMetadata(document: PdfDocumentModel) {
-    const catalogRef = pdfStructureRefKey(isPdfRef(document.trailer.entries.Root) ? document.trailer.entries.Root : undefined);
-    const pages = new Map(document.getPages().map((page: { pageRef: unknown; pageNumber: number }) => [pdfStructureRefKey(page.pageRef), page.pageNumber]));
+    const catalogRef = pdfStructureRefKey((isPdfRef(document.trailer.entries.Root) ? document.trailer.entries.Root : undefined)!);
+    const pages = new Map(document.getPages().map((page: { pageRef: unknown; pageNumber: number }) => [pdfStructureRefKey(page.pageRef as Parameters<typeof pdfStructureRefKey>[0]), page.pageNumber]));
     const cache = new Map<object, XmpSummary | undefined>();
     const output = [];
     for (const object of document.objects.values()) {

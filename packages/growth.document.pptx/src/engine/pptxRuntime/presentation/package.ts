@@ -1,4 +1,7 @@
-// @ts-nocheck
+import type { PresentationNamespaces, PresentationSlide } from '../presentationTypes.js';
+import type {
+  OoxmlArchiveEntries, OoxmlPackageModel, OoxmlPackageRelationship, OoxmlXmlDocument, OoxmlXmlElement,
+} from '@mokrew/document/opc/ooxml/index';
 import { MAIN_CONTENT_TYPES } from '../ast/packageIdentity.js';
 import { pptxOwnerRelationships } from '../ast/sourceGraph.js';
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
@@ -41,7 +44,7 @@ const STRICT_PROFILE = Object.freeze({
   documentRelationships: PPTX_STRICT_RELATIONSHIPS,
 });
 
-export function resolvePptxPresentationPart(entries, packageModel) {
+export function resolvePptxPresentationPart(entries: OoxmlArchiveEntries, packageModel: Pick<OoxmlPackageModel, 'relationshipSets' | 'contentTypes' | 'propertyParts' | 'specialParts'>) {
   return resolveOoxmlOfficeDocumentPart(entries, {
     label: 'PPTX',
     relationshipTypes: [
@@ -49,19 +52,19 @@ export function resolvePptxPresentationPart(entries, packageModel) {
       `${PPTX_STRICT_RELATIONSHIPS}/officeDocument`,
     ],
     contentTypes: Object.keys(MAIN_CONTENT_TYPES),
-  }, packageModel);
+  }, packageModel as OoxmlPackageModel);
 }
 
-export function inspectPptxPackage(entries, inspectSlide = undefined) {
+export function inspectPptxPackage(entries: OoxmlArchiveEntries, inspectSlide: ((...args: any[]) => any) | undefined = undefined) {
   return finishSteps(inspectPptxPackageSteps(entries, inspectSlide));
 }
 
 // If OPC rejects an incomplete relationship, the last XML document is
 // still available. Locate it without rereading the archive, resolving a
 // target, or including external addresses in diagnostic text.
-function* readPptxPackageModel(entries) {
-  let partPath, document;
-  const readXmlPart = path => {
+function* readPptxPackageModel(entries: OoxmlArchiveEntries) {
+  let partPath, document: ReturnType<typeof parseOoxmlXml> | undefined;
+  const readXmlPart = (path: string) => {
     partPath = path;
     document = parseOoxmlXml(readArchiveText(entries, path), path);
     return document;
@@ -69,10 +72,10 @@ function* readPptxPackageModel(entries) {
   try {
     return yield* parseOoxmlPackageModelSteps(entries, { allowUnnamedCustomProperties: true, packIri: true, readXmlPart });
   } catch (cause) {
-    if (!document || cause?.message !== 'OPC relationship is incomplete: ' + partPath) throw cause;
-    const root = document.children.find(node => node.kind === 'element'
+    if (!document || (cause as Error)?.message !== 'OPC relationship is incomplete: ' + partPath) throw cause;
+    const root = (document).children.find((node): node is OoxmlXmlElement => node.kind === 'element'
       && node.name.namespaceUri === OOXML_NAMESPACE.relationships && node.name.localName === 'Relationships');
-    for (const item of childOoxmlElements(root, OOXML_NAMESPACE.relationships, 'Relationship')) {
+    for (const item of childOoxmlElements(root!, OOXML_NAMESPACE.relationships, 'Relationship')) {
       const id = getOoxmlAttribute(item, undefined, 'Id')?.trim();
       const type = getOoxmlAttribute(item, undefined, 'Type')?.trim();
       const target = getOoxmlAttribute(item, undefined, 'Target');
@@ -81,7 +84,7 @@ function* readPptxPackageModel(entries) {
       const external = getOoxmlAttribute(item, undefined, 'TargetMode') === 'External';
       throw new PptxParseError({
         code: 'broken-relationship',
-        message: cause.message + ' (' + (external ? 'external ' : '') + field + ' missing or empty)' + pptxRelationshipHint(id),
+        message: (cause as Error).message + ' (' + (external ? 'external ' : '') + field + ' missing or empty)' + pptxRelationshipHint(id),
         location: { partPath, ...(id ? { relationshipId: id } : {}) },
       }, cause);
     }
@@ -89,7 +92,7 @@ function* readPptxPackageModel(entries) {
   }
 }
 
-export function* inspectPptxPackageSteps(entries, inspectSlide = undefined) {
+export function* inspectPptxPackageSteps(entries: OoxmlArchiveEntries, inspectSlide: ((...args: any[]) => any) | undefined = undefined) {
   const packageModel = yield* readPptxPackageModel(entries);
   yield;
   const presentationPart = resolvePptxPresentationPart(entries, packageModel);
@@ -190,20 +193,20 @@ export function* inspectPptxPackageSteps(entries, inspectSlide = undefined) {
     ...inspectedSlides.flatMap(({ layout }) => layout ? [layout] : []),
     ...masterDependencies.flatMap(({ layouts }) => layouts),
   ]);
-  const auxiliaryMasters = (declared, kind) => {
+  const auxiliaryMasters = (declared: any, kind: string) => {
     if (declared.length) return declared;
     const related = optionalRelationshipPart({
       entries, profile, relationships: presentationRelationships, sourcePart: presentationPart, kind, label: kind, rootLocalName: kind,
     });
     return related ? [related] : [];
   };
-  const inspectedNotesMasters = auxiliaryMasters(declaredNotesMasters, 'notesMaster').map((master) => inspectAuxiliaryMasterDependencies(
+  const inspectedNotesMasters = auxiliaryMasters(declaredNotesMasters, 'notesMaster').map((master: any) => inspectAuxiliaryMasterDependencies(
     entries,
     packageModel,
     master,
     profile,
   ));
-  const inspectedHandoutMasters = auxiliaryMasters(declaredHandoutMasters, 'handoutMaster').map((master) => inspectAuxiliaryMasterDependencies(
+  const inspectedHandoutMasters = auxiliaryMasters(declaredHandoutMasters, 'handoutMaster').map((master: any) => inspectAuxiliaryMasterDependencies(
     entries,
     packageModel,
     master,
@@ -212,8 +215,8 @@ export function* inspectPptxPackageSteps(entries, inspectSlide = undefined) {
   const themes = uniqueRecords([
     ...inspectedSlides.flatMap(({ theme }) => theme ? [theme] : []),
     ...masterDependencies.flatMap(({ theme }) => theme ? [theme] : []),
-    ...inspectedNotesMasters.flatMap(({ theme }) => theme ? [theme] : []),
-    ...inspectedHandoutMasters.flatMap(({ theme }) => theme ? [theme] : []),
+    ...inspectedNotesMasters.flatMap(({ theme }: Record<string, any>) => theme ? [theme] : []),
+    ...inspectedHandoutMasters.flatMap(({ theme }: Record<string, any>) => theme ? [theme] : []),
   ]);
   const knownThemes = new Set(themes.map(theme => theme.partPath));
   const detachedThemes = [];
@@ -230,7 +233,7 @@ export function* inspectPptxPackageSteps(entries, inspectSlide = undefined) {
     packageModel,
     profile,
     contentType,
-    identity: MAIN_CONTENT_TYPES[contentType],
+    identity: MAIN_CONTENT_TYPES[contentType! as keyof typeof MAIN_CONTENT_TYPES],
     retiredSlideIds: readPptxRetiredIds(rawRoot, 256, PPTX_MAX_SLIDE_ID),
     documents: Object.freeze({
       presentation: presentationDocument,
@@ -238,9 +241,9 @@ export function* inspectPptxPackageSteps(entries, inspectSlide = undefined) {
     parts: Object.freeze({
       presentation: presentationPart,
       slides: Object.freeze(inspectedSlides),
-      slideMasters: Object.freeze(discoveredMasters.map((master, index) => Object.freeze({
-        ...master, layoutPartPaths: Object.freeze(masterDependencies[index].layouts.map(({ partPath }) => partPath)),
-        layoutDeclarations: masterDependencies[index].layouts,
+      slideMasters: Object.freeze(discoveredMasters.map((master, index: number) => Object.freeze({
+        ...master, layoutPartPaths: Object.freeze(masterDependencies[index]!.layouts.map(({ partPath }) => partPath)),
+        layoutDeclarations: masterDependencies[index]!.layouts,
       }))),
       slideLayouts: Object.freeze(discoveredLayouts),
       themes: Object.freeze([...themes, ...detachedThemes]),
@@ -251,7 +254,7 @@ export function* inspectPptxPackageSteps(entries, inspectSlide = undefined) {
   });
 }
 
-function inspectAuxiliaryMasterDependencies(entries, packageModel, master, profile) {
+function inspectAuxiliaryMasterDependencies(entries: OoxmlArchiveEntries, packageModel: Pick<OoxmlPackageModel, 'relationshipSets' | 'contentTypes' | 'propertyParts' | 'specialParts'>, master: Record<string, any>, profile: PresentationNamespaces) {
   const relationships = relationshipsFor(packageModel, master.partPath);
   assertRelationshipFamily(relationships, profile, master.partPath);
   const theme = optionalRelationshipPart({
@@ -271,7 +274,7 @@ function inspectAuxiliaryMasterDependencies(entries, packageModel, master, profi
   });
 }
 
-function inspectMasterDependencies(entries, packageModel, master, profile) {
+function inspectMasterDependencies(entries: OoxmlArchiveEntries, packageModel: Pick<OoxmlPackageModel, 'relationshipSets' | 'contentTypes' | 'propertyParts' | 'specialParts'>, master: Record<string, any>, profile: PresentationNamespaces) {
   const relationships = relationshipsFor(packageModel, master.partPath);
   assertRelationshipFamily(relationships, profile, master.partPath);
   const layouts = relationships
@@ -286,7 +289,7 @@ function inspectMasterDependencies(entries, packageModel, master, profile) {
     profile.presentationml, 'sldLayoutId');
   const orderedLayouts = new Map(layouts.map(layout => [layout.relationshipId, layout]));
   const declared = declarations.flatMap(element => {
-    const relationshipId = getOoxmlAttribute(element, profile.relationshipAttributes, 'id');
+    const relationshipId = getOoxmlAttribute(element, profile.relationshipAttributes, 'id')!;
     const layout = orderedLayouts.get(relationshipId);
     if (!layout) return [];
     orderedLayouts.delete(relationshipId);
@@ -305,7 +308,7 @@ function inspectMasterDependencies(entries, packageModel, master, profile) {
   return Object.freeze({ layouts: Object.freeze([...declared, ...orderedLayouts.values()]), ...(theme ? { theme } : {}) });
 }
 
-function inspectSlideDependencies(verifiedDependencies, entries, packageModel, slide, profile) {
+function inspectSlideDependencies(verifiedDependencies: any, entries: OoxmlArchiveEntries, packageModel: Pick<OoxmlPackageModel, 'relationshipSets' | 'contentTypes' | 'propertyParts' | 'specialParts'>, slide: PresentationSlide, profile: PresentationNamespaces) {
   const relationships = relationshipsFor(packageModel, slide.partPath);
   assertRelationshipFamily(relationships, profile, slide.partPath);
   const layout = optionalRelationshipPart({
@@ -367,11 +370,11 @@ function declaredPresentationPart({
   rootLocalName,
   inspectSlide,
   packageModel,
-}) {
+}: Record<string, any>) {
   const id = getOoxmlAttribute(element, '', 'id') ?? String(index + 1);
   const relationshipId = getOoxmlAttribute(element, profile.relationshipAttributes, 'id') ?? '';
   if (!relationshipId) throw new Error(`PPTX ${label} declaration has no relationship Id`);
-  const matches = relationships.filter(({ id: candidate }) => candidate === relationshipId);
+  const matches = relationships.filter(({ id: candidate }: { id: string }) => candidate === relationshipId);
   if (matches.length !== 1) throw new PptxParseError({
     code: 'broken-relationship',
     message: `PPTX ${label} relationship is missing or duplicated: ${relationshipId}`
@@ -392,7 +395,7 @@ function declaredPresentationPart({
     ? { retiredShapeIds: readPptxRetiredIds(raw, 1, PPTX_MAX_SHAPE_ID) } : {}) });
 }
 
-function optionalSingletonParts(entries, relationships, profile, sourcePart) {
+function optionalSingletonParts(entries: OoxmlArchiveEntries, relationships: unknown, profile: PresentationNamespaces, sourcePart: string) {
   const descriptors = [
     ['presentationProperties', 'presProps', 'presentationPr', profile.presentationml],
     ['viewProperties', 'viewProps', 'viewPr', profile.presentationml],
@@ -406,9 +409,9 @@ function optionalSingletonParts(entries, relationships, profile, sourcePart) {
 }
 
 function optionalRelationshipPart({ entries, relationships, profile, sourcePart, kind, label, rootLocalName,
-  rootNamespace = profile.presentationml, verifiedDependencies }) {
+  rootNamespace = profile.presentationml, verifiedDependencies }: Record<string, any>) {
   const type = `${profile.documentRelationships}/${kind}`;
-  const matches = relationships.filter((relationship) => relationship.type === type);
+  const matches = relationships.filter((relationship: Record<string, any>) => relationship.type === type);
   if (matches.length > 1) throw new Error(`PPTX has multiple ${label} relationships`);
   if (matches.length === 0) return undefined;
   const relationship = matches[0];
@@ -421,13 +424,13 @@ function optionalRelationshipPart({ entries, relationships, profile, sourcePart,
   return Object.freeze({ relationshipId: relationship.id, partPath });
 }
 
-function profileForPresentation(root, partPath) {
+function profileForPresentation(root: OoxmlXmlElement, partPath: string) {
   if (root.name.namespaceUri === OOXML_NAMESPACE.presentationml) return TRANSITIONAL_PROFILE;
   if (root.name.namespaceUri === OOXML_NAMESPACE.strictPresentationml) return STRICT_PROFILE;
   throw new Error(`Unsupported PPTX presentation namespace in ${partPath}: ${root.name.namespaceUri || '<empty>'}`);
 }
 
-function assertRelationshipFamily(relationships, profile, sourcePart) {
+function assertRelationshipFamily(relationships: readonly OoxmlPackageRelationship[], profile: PresentationNamespaces, sourcePart: string): void {
   const governed = new Set([
     'officeDocument', 'slide', 'slideMaster', 'slideLayout', 'notesMaster', 'notesSlide',
     'handoutMaster', 'theme', 'presProps', 'viewProps', 'tableStyles', 'comments',
@@ -446,7 +449,7 @@ function assertRelationshipFamily(relationships, profile, sourcePart) {
   }
 }
 
-function requiredInternalPart(entries, relationship, label, sourcePart, detail = '') {
+function requiredInternalPart(entries: OoxmlArchiveEntries, relationship: OoxmlPackageRelationship, label: string, sourcePart: string, detail = ''): string {
   if (relationship.targetMode !== 'Internal') throw new Error(`PPTX ${label} relationship must be internal`);
   if (!entries.has(relationship.resolvedTarget)) {
     throw new PptxParseError({
@@ -458,9 +461,9 @@ function requiredInternalPart(entries, relationship, label, sourcePart, detail =
   return relationship.resolvedTarget;
 }
 
-function assertPartRoot(entries, partPath, localName, namespaceUri, document = parsePart(entries, partPath)) {
+function assertPartRoot(entries: OoxmlArchiveEntries, partPath: string, localName: string, namespaceUri: string, document = parsePart(entries, partPath)) {
   const raw = documentRoot(document, localName, partPath);
-  const semantic = hasPptxCompatibilityMarkup(document)
+  const semantic = hasPptxCompatibilityMarkup(document as Parameters<typeof hasPptxCompatibilityMarkup>[0])
     ? documentRoot(processPptxMarkup(document, partPath), localName, partPath) : raw;
   if (raw.name.namespaceUri !== namespaceUri || semantic.name.namespaceUri !== namespaceUri) {
     throw new Error(`PPTX ${localName} namespace does not match the presentation in ${partPath}`);
@@ -468,19 +471,19 @@ function assertPartRoot(entries, partPath, localName, namespaceUri, document = p
   return raw;
 }
 
-export function pptxRelationshipsFor(packageModel, sourcePart) {
+export function pptxRelationshipsFor(packageModel: Pick<OoxmlPackageModel, 'relationshipSets' | 'contentTypes' | 'propertyParts' | 'specialParts'>, sourcePart: string) {
   return relationshipsFor(packageModel, sourcePart);
 }
 
-function relationshipsFor(packageModel, sourcePart) {
+function relationshipsFor(packageModel: Pick<OoxmlPackageModel, 'relationshipSets' | 'contentTypes' | 'propertyParts' | 'specialParts'>, sourcePart: string) {
   return pptxOwnerRelationships(packageModel, sourcePart);
 }
 
-export function parsePptxPart(entries, partPath) {
+export function parsePptxPart(entries: OoxmlArchiveEntries, partPath: string) {
   return parsePart(entries, partPath);
 }
 
-function parsePart(entries, partPath) {
+function parsePart(entries: OoxmlArchiveEntries, partPath: string): OoxmlXmlDocument {
   try {
     return parseOoxmlXml(readArchiveText(entries, partPath), partPath);
   } catch (cause) {
@@ -488,17 +491,17 @@ function parsePart(entries, partPath) {
   }
 }
 
-export function pptxDocumentRoot(document, localName, partPath) {
+export function pptxDocumentRoot(document: OoxmlXmlDocument, localName: string, partPath: string) {
   return documentRoot(document, localName, partPath);
 }
 
-function documentRoot(document, localName, partPath) {
+function documentRoot(document: OoxmlXmlDocument, localName: string, partPath: string): OoxmlXmlElement {
   const root = document.children.find((node) => node.kind === 'element');
   if (!root || root.name.localName !== localName) throw new Error(`PPTX ${localName} root is missing: ${partPath}`);
   return root;
 }
 
-function uniqueRecords(records) {
+function uniqueRecords(records: any[]) {
   const seen = new Set();
   return records.filter(({ partPath }) => {
     if (seen.has(partPath)) return false;

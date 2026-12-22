@@ -1,4 +1,8 @@
-// @ts-nocheck
+import type {
+  MetadataRecord, OpenWorksheet, XlsxMergeCellsEdit, XlsxMetadataBlockModel, XlsxMetadataModel,
+  XlsxUnmergeCellsEdit,
+} from './spreadsheetTypes.js';
+import type { OoxmlXmlDocument, OoxmlXmlElement, XlsxCellRangeReference } from '@mokrew/document/opc/ooxml/index';
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, } from './cellReference.js';
@@ -11,12 +15,12 @@ import { compactXlsxCellMetadata, internXlsxMetadataBlock, writeXlsxPlannedMetad
 import { parseXlsxMetadataModel, xlsxMetadataBlock, } from './metadata.js';
 import { compactXlsxValueMetadata } from './richValueEditor.js';
 const MAX_MERGED_RANGE_CELLS = 100_000;
-export function applyXlsxMergeCellsEdit(entries, edit, nativeMetadata) {
+export function applyXlsxMergeCellsEdit(entries: Map<string, Uint8Array>, edit: XlsxMergeCellsEdit, nativeMetadata: any): readonly string[] {
     const before = snapshotXlsxPartState(entries);
     const context = resolveEditContext(entries, edit.sheetId);
     const { range, destructive } = describeXlsxMergeRange(context.model, edit.range);
     if (destructive.length > 0 && edit.discardCoveredContent !== true) {
-        throw new Error(`XLSX merged-cell range covers cell content (${destructive.map(({ reference }) => reference).join(', ')}); set discardCoveredContent to merge`);
+        throw new Error(`XLSX merged-cell range covers cell content (${destructive.map(({ reference }: Record<string, any>) => reference).join(', ')}); set discardCoveredContent to merge`);
     }
     const worksheet = openWorksheet(entries, context.sheet.partPath, context.inspection.profile.spreadsheetml);
     const sheetData = requiredSheetData(worksheet.root, context.inspection.profile.spreadsheetml, context.sheet.partPath);
@@ -63,7 +67,7 @@ export function applyXlsxMergeCellsEdit(entries, edit, nativeMetadata) {
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze(diffXlsxPartState(before, entries));
 }
-export function applyXlsxUnmergeCellsEdit(entries, edit, nativeMetadata) {
+export function applyXlsxUnmergeCellsEdit(entries: Map<string, Uint8Array>, edit: XlsxUnmergeCellsEdit, nativeMetadata: any): readonly string[] {
     const before = snapshotXlsxPartState(entries);
     const context = resolveEditContext(entries, edit.sheetId);
     const range = validateMergedRange(edit.range);
@@ -74,10 +78,10 @@ export function applyXlsxUnmergeCellsEdit(entries, edit, nativeMetadata) {
     const sheetData = requiredSheetData(worksheet.root, context.inspection.profile.spreadsheetml, context.sheet.partPath);
     if (nativeMetadata) writeXlsxPlannedMetadata(entries, sheetData, context.inspection.profile.spreadsheetml, nativeMetadata);
     else applySplitMetadata(entries, worksheet, sheetData, range, context.inspection.profile.spreadsheetml);
-    const mergeCells = firstOoxmlElement(worksheet.root, context.inspection.profile.spreadsheetml, 'mergeCells');
+    const mergeCells = firstOoxmlElement(worksheet.root, context.inspection.profile.spreadsheetml, 'mergeCells')!;
     const target = childOoxmlElements(mergeCells, context.inspection.profile.spreadsheetml, 'mergeCell')
         .find((element) => parseXlsxCellRangeReference(getOoxmlAttribute(element, undefined, 'ref') ?? '').reference === range.reference);
-    mergeCells.children.splice(mergeCells.children.indexOf(target), 1);
+    mergeCells.children.splice(mergeCells.children.indexOf(target!), 1);
     const remaining = childOoxmlElements(mergeCells, context.inspection.profile.spreadsheetml, 'mergeCell');
     if (remaining.length === 0)
         worksheet.root.children.splice(worksheet.root.children.indexOf(mergeCells), 1);
@@ -89,11 +93,11 @@ export function applyXlsxUnmergeCellsEdit(entries, edit, nativeMetadata) {
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze(diffXlsxPartState(before, entries));
 }
-function resolveEditContext(entries, sheetId) {
+function resolveEditContext(entries: Map<string, Uint8Array>, sheetId: string) {
     if (!sheetId)
         throw new TypeError('XLSX worksheet sheetId must not be empty');
     const inspection = inspectXlsxPackage(entries);
-    const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }) => id === sheetId);
+    const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }: { id: string }) => id === sheetId);
     if (!sheet)
         throw new Error(`XLSX worksheet was not found: ${sheetId}`);
     if (sheet.kind !== 'worksheet')
@@ -101,7 +105,7 @@ function resolveEditContext(entries, sheetId) {
     const model = parseXlsxWorksheetModel(entries, sheetId);
     return { inspection, sheet, model };
 }
-export function validateMergedRange(raw) {
+export function validateMergedRange(raw: string): XlsxCellRangeReference {
     const range = parseXlsxCellRangeReference(raw);
     const size = (range.end.row - range.start.row + 1) * (range.end.column - range.start.column + 1);
     if (size < 2)
@@ -111,13 +115,13 @@ export function validateMergedRange(raw) {
     }
     return range;
 }
-export function describeXlsxMergeRange(model, reference) {
+export function describeXlsxMergeRange(model: Record<string, any>, reference: string) {
     const range = validateMergedRange(reference);
-    const overlap = model.mergedRanges.find(candidate => rangesOverlap(parseXlsxCellRangeReference(candidate.reference), range));
+    const overlap = model.mergedRanges.find((candidate: Record<string, any>) => rangesOverlap(parseXlsxCellRangeReference(candidate.reference), range));
     if (overlap) throw new Error(`XLSX merged-cell range overlaps ${overlap.reference}: ${range.reference}`);
-    const table = model.tables?.find(candidate => rangesOverlap(parseXlsxCellRangeReference(candidate.range), range));
+    const table = model.tables?.find((candidate: Record<string, any>) => rangesOverlap(parseXlsxCellRangeReference(candidate.range), range));
     if (table) throw new Error(`XLSX merged-cell range overlaps table ${table.name} (${table.range}): ${range.reference}`);
-    const grouped = model.cells.find(cell => {
+    const grouped = model.cells.find((cell: Record<string, any>) => {
         const formula = cell.formula;
         const inside = cellInsideRange(cell.row, cell.column, range);
         if (cell.formulaMembership !== undefined && inside) return true;
@@ -126,11 +130,11 @@ export function describeXlsxMergeRange(model, reference) {
     if (grouped) {
         throw new Error(`XLSX merged-cell edit would corrupt a formula group at ${grouped.reference}`);
     }
-    const covered = model.cells.filter(cell => cell.reference !== range.startCell && cellInsideRange(cell.row, cell.column, range));
-    const destructive = covered.filter(cell => cell.content !== undefined || cell.formula !== undefined || cell.metadata?.richValue);
+    const covered = model.cells.filter((cell: Record<string, any>) => cell.reference !== range.startCell && cellInsideRange(cell.row, cell.column, range));
+    const destructive = covered.filter((cell: Record<string, any>) => cell.content !== undefined || cell.formula !== undefined || cell.metadata?.richValue);
     return { range, covered, destructive };
 }
-function clearCoveredCell(cell, namespaceUri) {
+function clearCoveredCell(cell: OoxmlXmlElement, namespaceUri: string): void {
     for (const child of [...childOoxmlElements(cell)]) {
         if (child.name.namespaceUri === namespaceUri && ['f', 'v', 'is'].includes(child.name.localName)) {
             cell.children.splice(cell.children.indexOf(child), 1);
@@ -140,7 +144,7 @@ function clearCoveredCell(cell, namespaceUri) {
     setOoxmlAttribute(cell, ooxmlName('', 'cm', ''), undefined);
     setOoxmlAttribute(cell, ooxmlName('', 'vm', ''), undefined);
 }
-function applyMergeMetadata(entries, worksheet, sheetData, range, namespaceUri) {
+function applyMergeMetadata(entries: Map<string, Uint8Array>, worksheet: OpenWorksheet, sheetData: OoxmlXmlElement, range: XlsxCellRangeReference, namespaceUri: string): void {
     const metadata = parseXlsxMetadataModel(entries);
     if (!metadata)
         return;
@@ -152,7 +156,7 @@ function applyMergeMetadata(entries, worksheet, sheetData, range, namespaceUri) 
     filterMetadataAttribute(topLeft, 'vm', 'valueMetadata', metadata.valueMetadata, opened.root, ({ type }) => type.behaviors.merge);
     writeXlsxPartTree(entries, metadata.partPath, opened.document);
 }
-function applySplitMetadata(entries, worksheet, sheetData, range, namespaceUri) {
+function applySplitMetadata(entries: Map<string, Uint8Array>, worksheet: OpenWorksheet, sheetData: OoxmlXmlElement, range: XlsxCellRangeReference, namespaceUri: string): void {
     const metadata = parseXlsxMetadataModel(entries);
     if (!metadata)
         return;
@@ -163,7 +167,7 @@ function applySplitMetadata(entries, worksheet, sheetData, range, namespaceUri) 
     for (const [attribute, container, blocks] of [
         ['cm', 'cellMetadata', metadata.cellMetadata],
         ['vm', 'valueMetadata', metadata.valueMetadata],
-    ]) {
+    ] as const) {
         const source = recordsForCell(topLeft, attribute, container, blocks);
         const first = source.filter(({ type }) => type.behaviors.splitFirst || type.behaviors.splitAll);
         setMetadataAttribute(topLeft, attribute, container, blocks, opened.root, first);
@@ -185,10 +189,10 @@ function applySplitMetadata(entries, worksheet, sheetData, range, namespaceUri) 
     }
     writeXlsxPartTree(entries, metadata.partPath, opened.document);
 }
-function filterMetadataAttribute(cell, attribute, container, blocks, root, predicate) {
+function filterMetadataAttribute(cell: OoxmlXmlElement, attribute: 'cm' | 'vm', container: 'cellMetadata' | 'valueMetadata', blocks: readonly XlsxMetadataBlockModel[], root: OoxmlXmlElement, predicate: (record: MetadataRecord) => boolean): void {
     setMetadataAttribute(cell, attribute, container, blocks, root, recordsForCell(cell, attribute, container, blocks).filter(predicate));
 }
-function recordsForCell(cell, attribute, container, blocks) {
+function recordsForCell(cell: OoxmlXmlElement, attribute: 'cm' | 'vm', container: 'cellMetadata' | 'valueMetadata', blocks: readonly XlsxMetadataBlockModel[]): XlsxMetadataBlockModel['records'] {
     const raw = getOoxmlAttribute(cell, undefined, attribute);
     if (raw === undefined)
         return Object.freeze([]);
@@ -197,39 +201,39 @@ function recordsForCell(cell, attribute, container, blocks) {
         throw new Error(`XLSX ${container} index is out of range: ${raw}`);
     return block.records;
 }
-function setMetadataAttribute(cell, attribute, container, blocks, root, records) {
+function setMetadataAttribute(cell: OoxmlXmlElement, attribute: 'cm' | 'vm', container: 'cellMetadata' | 'valueMetadata', blocks: readonly XlsxMetadataBlockModel[], root: OoxmlXmlElement, records: XlsxMetadataBlockModel['records']): void {
     setOoxmlAttribute(cell, ooxmlName('', attribute, ''), records.length === 0
         ? undefined
         : String(internXlsxMetadataBlock(root, container, blocks, records)));
 }
-function compactMetadata(entries) {
+function compactMetadata(entries: Map<string, Uint8Array>): void {
     compactXlsxCellMetadata(entries);
     const metadata = parseXlsxMetadataModel(entries);
     if (metadata)
         compactXlsxValueMetadata(entries, metadata);
 }
-function openWorksheet(entries, partPath, namespaceUri) {
+function openWorksheet(entries: Map<string, Uint8Array>, partPath: string, namespaceUri: string): OpenWorksheet {
     const document = readXlsxPartTree(entries, partPath);
     return { document, root: requiredRoot(document, namespaceUri, 'worksheet', partPath) };
 }
-function openMetadata(entries, metadata, namespaceUri) {
+function openMetadata(entries: Map<string, Uint8Array>, metadata: XlsxMetadataModel, namespaceUri: string): OpenWorksheet {
     const document = readXlsxPartTree(entries, metadata.partPath);
     return { document, root: requiredRoot(document, namespaceUri, 'metadata', metadata.partPath) };
 }
-function requiredRoot(document, namespaceUri, localName, partPath) {
+function requiredRoot(document: OoxmlXmlDocument, namespaceUri: string, localName: string, partPath: string): OoxmlXmlElement {
     const roots = document.children.filter((node) => node.kind === 'element');
-    if (roots.length !== 1 || roots[0].name.namespaceUri !== namespaceUri || roots[0].name.localName !== localName) {
+    if (roots.length !== 1 || roots[0]!.name.namespaceUri !== namespaceUri || roots[0]!.name.localName !== localName) {
         throw new Error(`XLSX ${localName} root is invalid: ${partPath}`);
     }
-    return roots[0];
+    return roots[0]!;
 }
-function requiredSheetData(root, namespaceUri, partPath) {
+function requiredSheetData(root: OoxmlXmlElement, namespaceUri: string, partPath: string): OoxmlXmlElement {
     const sheetData = selectedSheetData(root, namespaceUri);
     if (!sheetData)
         throw new Error(`XLSX worksheet sheetData is missing: ${partPath}`);
     return sheetData;
 }
-function ensureWorksheetChild(root, namespaceUri, localName) {
+function ensureWorksheetChild(root: OoxmlXmlElement, namespaceUri: string, localName: 'mergeCells'): OoxmlXmlElement {
     const existing = firstOoxmlElement(root, namespaceUri, localName);
     if (existing)
         return existing;
@@ -237,11 +241,11 @@ function ensureWorksheetChild(root, namespaceUri, localName) {
     const order = xlsxWorksheetChildOrder(localName);
     const insertion = root.children.findIndex((node) => node.kind === 'element'
         && node.name.namespaceUri === namespaceUri
-        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order);
+        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order!);
     root.children.splice(insertion >= 0 ? insertion : root.children.length, 0, element);
     return element;
 }
-function sortMergeCells(container, namespaceUri) {
+function sortMergeCells(container: OoxmlXmlElement, namespaceUri: string): void {
     const elements = childOoxmlElements(container, namespaceUri, 'mergeCell');
     const sorted = [...elements].sort((left, right) => {
         const a = parseXlsxCellRangeReference(getOoxmlAttribute(left, undefined, 'ref') ?? '');
@@ -255,7 +259,7 @@ function sortMergeCells(container, namespaceUri) {
         container.children.splice(container.children.indexOf(element), 1);
     container.children.push(...sorted);
 }
-function findCell(sheetData, namespaceUri, address) {
+function findCell(sheetData: OoxmlXmlElement, namespaceUri: string, address: string): OoxmlXmlElement | undefined {
     for (const { element: row, index } of resolveXlsxRows(sheetData, namespaceUri)) {
         const found = resolveXlsxCells(row, index, namespaceUri).find((cell) => cell.address === address);
         if (found)
@@ -263,18 +267,18 @@ function findCell(sheetData, namespaceUri, address) {
     }
     return undefined;
 }
-function forEachRangeCell(range, callback) {
+function forEachRangeCell(range: XlsxCellRangeReference, callback: (row: number, column: number, address: string) => void): void {
     for (let row = range.start.row; row <= range.end.row; row += 1) {
         for (let column = range.start.column; column <= range.end.column; column += 1) {
             callback(row, column, formatXlsxCellReference({ row, column }));
         }
     }
 }
-function cellInsideRange(row, column, range) {
+function cellInsideRange(row: number, column: number, range: XlsxCellRangeReference): boolean {
     return row >= range.start.row && row <= range.end.row
         && column >= range.start.column && column <= range.end.column;
 }
-function rangesOverlap(left, right) {
+function rangesOverlap(left: XlsxCellRangeReference, right: XlsxCellRangeReference): boolean {
     return left.start.column <= right.end.column && left.end.column >= right.start.column
         && left.start.row <= right.end.row && left.end.row >= right.start.row;
 }

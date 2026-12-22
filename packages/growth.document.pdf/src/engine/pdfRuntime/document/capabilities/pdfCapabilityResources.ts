@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PdfCapabilityIssue, PdfExtGStateSupportStatus, PdfPageModel, UnsupportedExtGStateResource } from '../../pdfTypes.js';
+import type { PdfDocumentModel } from '../pdfDocumentModel.js';
 import { pdfBlendModeFromValue, resolvePdfSoftMask, } from '../../graphics/pdfTransparency.js';
 import { resolvePdfHalftone } from '../../graphics/pdfHalftones.js';
 import { resolvePdfTransferFunction } from '../../graphics/pdfTransferFunctions.js';
@@ -6,13 +7,13 @@ import { unsupportedPdfPatternOrShadingResources } from '../../graphics/pdfShadi
 import { pdfDictFromValue, pdfDictValue, pdfNameValue, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfDict, isPdfName, isPdfRef, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { addUniqueCapabilityIssue } from './pdfCapabilityIssues.js';
-function numericUnitValue(value) {
+function numericUnitValue(value: unknown): boolean {
     return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1;
 }
-function booleanValueOrUndefined(value) {
+function booleanValueOrUndefined(value: unknown): boolean | undefined {
     return typeof value === 'boolean' ? value : undefined;
 }
-function extGStateSupportStatus(document, state) {
+function extGStateSupportStatus(document: PdfDocumentModel, state: unknown): PdfExtGStateSupportStatus {
     const dict = isPdfDict(state) ? state : undefined;
     if (!dict) {
         return 'unsupported';
@@ -129,7 +130,7 @@ function extGStateSupportStatus(document, state) {
         ? 'supported'
         : 'unsupported';
 }
-function unsupportedExtGStateResources(document, extGState) {
+function unsupportedExtGStateResources(document: PdfDocumentModel, extGState: unknown): UnsupportedExtGStateResource[] {
     const states = isPdfDict(extGState) ? extGState : undefined;
     if (!states) {
         return [{ name: 'ExtGState' }];
@@ -144,7 +145,7 @@ function unsupportedExtGStateResources(document, extGState) {
                 }];
     });
 }
-function analyzeFontResourceConformance(document, resources, pageNumber, issues) {
+function analyzeFontResourceConformance(document: PdfDocumentModel, resources: unknown, pageNumber: number, issues: PdfCapabilityIssue[]): void {
     const resourceDict = isPdfDict(resources) ? resources : undefined;
     const fontResources = resourceDict
         ? pdfDictFromValue(pdfDictValue(document.objects, resourceDict, 'Font'))
@@ -179,7 +180,7 @@ function analyzeFontResourceConformance(document, resources, pageNumber, issues)
         if (Array.isArray(descendants) && descendants.length > 0) {
             continue;
         }
-        const issue = {
+        const issue: PdfCapabilityIssue = {
             feature: 'font-type0-descendantfonts',
             status: 'unsupported',
             detail: 'Type0 font DescendantFonts must be a non-empty array in PDF 2.0; the native parser does not repair malformed descendant references.',
@@ -191,7 +192,7 @@ function analyzeFontResourceConformance(document, resources, pageNumber, issues)
         addUniqueCapabilityIssue(issues, issue);
     }
 }
-export function analyzePdfPageResourceCapabilities(document, page, issues) {
+export function analyzePdfPageResourceCapabilities(document: PdfDocumentModel, page: PdfPageModel, issues: PdfCapabilityIssue[]): void {
     const resources = page.resources;
     analyzeFontResourceConformance(document, resources, page.pageNumber, issues);
     const extGState = isPdfDict(resources) ? pdfDictValue(document.objects, resources, 'ExtGState') : undefined;

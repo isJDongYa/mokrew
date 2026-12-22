@@ -918,7 +918,7 @@ function cellDetails(ast:XlsxReadAst,sheet:Worksheet,point:CellAddress,cell:Cell
   const columnStyle=sheet.columnRanges?.findLast(span=>span.min<=point.column&&span.max>=point.column)?.styleIndex;
   const presentation=sheet.cellPresentations?.get(point.reference);
   const index=cell?.styleIndex??rowStyle??columnStyle??0;
-  const style=presentation?.resolvedStyle??resolveXlsxStyle(ast.textResources?.styles,ast.textResources?.theme,index);
+  const style=presentation?.resolvedStyle??resolveXlsxStyle(ast.textResources?.styles as Record<string, unknown>,ast.textResources?.theme as Parameters<typeof resolveXlsxStyle>[1],index);
   const access=cellAccess(ast,sheet,point,style?.protection?.locked!==false);
   const value=cell?scalarValue(cell,ast.sharedStrings):null;
   const matches=conditionalMatches(ast,sheet,cell??point,value);
@@ -1199,7 +1199,7 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
     const key = sheetId + '!' + address;
     if (scope === 'precedents') return {sheet:summary,address,scanned,
       ...pageArray(graph.dependencyAreas.get(key) ?? [],offset,limit,descriptor)};
-    const nodes = scope === 'impact' ? graph.affectedBy([[sheetId,address]]) : graph.dependents(sheetId,address);
+    const nodes = scope === 'impact' ? graph.affectedBy([[sheetId!,address]]) : graph.dependents(sheetId,address);
     const direct = new Set(graph.dependents(sheetId,address));
     return {sheet:summary,address,scanned,...pageArray(nodes as string[],offset,limit,id=>{
       const at = id.lastIndexOf('!');

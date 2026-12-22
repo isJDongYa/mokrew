@@ -1,11 +1,18 @@
-// @ts-nocheck
+import type {
+  ResolvedWordCustomXmlBinding, WordCustomXmlSelection, WordCustomXmlStore, WordCustomXmlStoreSummary,
+  XPathStep,
+} from '../wordTypes.js';
+import type {
+  OfficePackage, OoxmlQualifiedName, OoxmlXmlAttribute, OoxmlXmlDocument, OoxmlXmlElement,
+  OoxmlXmlParent,
+} from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml, } from '@mokrew/document/opc/ooxml/index';
 import { parseRelationships } from '@mokrew/document/opc/projection/xml';
 const storeNamespaces = new Set([
     'http://schemas.openxmlformats.org/officeDocument/2006/customXml',
     'http://purl.oclc.org/ooxml/officeDocument/customXml',
 ]);
-export function parseWordCustomXmlStores(pkg, readData = partPath => readWordCustomXmlPart(pkg, partPath)) {
+export function parseWordCustomXmlStores(pkg: OfficePackage, readData = (partPath: string) => readWordCustomXmlPart(pkg, partPath)): WordCustomXmlStore[] {
     return pkg.parts()
         .filter((partPath) => /^customXml\/(?!itemProps)[^/]+\.xml$/iu.test(partPath))
         .sort((left, right) => left.localeCompare(right, undefined, { numeric: true }))
@@ -20,8 +27,8 @@ export function parseWordCustomXmlStores(pkg, readData = partPath => readWordCus
             .find(({ type, targetMode }) => targetMode !== 'External' && /\/customXmlProps$/u.test(type))?.target;
         const propertiesDocument = propertiesPartPath && pkg.hasPart(propertiesPartPath) && readData(propertiesPartPath);
         const item = propertiesDocument && childOoxmlElements(propertiesDocument)[0];
-        const storeNamespace = item?.name.namespaceUri;
-        const properties = item?.name.localName === 'datastoreItem' && storeNamespaces.has(storeNamespace) ? item : undefined;
+        const storeNamespace = (item as typeof item & { name: Record<string, any> })?.name.namespaceUri;
+        const properties = (item as typeof item & { name: Record<string, any> })?.name.localName === 'datastoreItem' && storeNamespaces.has(storeNamespace) ? item : undefined;
         const schemaUris = properties
             ? descendants(properties, storeNamespace, 'schemaRef')
                 .flatMap((schema) => {
@@ -45,7 +52,7 @@ export function parseWordCustomXmlStores(pkg, readData = partPath => readWordCus
     });
 }
 
-function readWordCustomXmlPart(pkg, partPath) {
+function readWordCustomXmlPart(pkg: OfficePackage, partPath: string) {
     if (!pkg.hasPart(partPath)) return undefined;
     const part = pkg.readXmlPart?.(partPath);
     if (part) return part.tree;
@@ -55,7 +62,7 @@ function readWordCustomXmlPart(pkg, partPath) {
     return source ? parseOoxmlXml(source, partPath) : undefined;
 }
 
-export function summarizeWordCustomXmlStore(store, bindingPaths) {
+export function summarizeWordCustomXmlStore(store: WordCustomXmlStore, bindingPaths: any): WordCustomXmlStoreSummary {
     return {
         partPath: store.partPath,
         ...(store.propertiesPartPath ? { propertiesPartPath: store.propertiesPartPath } : {}),
@@ -66,21 +73,21 @@ export function summarizeWordCustomXmlStore(store, bindingPaths) {
         ...(store.storeItemId ? { bindingTargets: wordXmlBindingTargets(store.document, bindingPaths) } : {}),
     };
 }
-function wordXmlBindingTargets(document, bindingPaths) {
-    const targets = [];
+function wordXmlBindingTargets(document: OoxmlXmlDocument, bindingPaths: Map<object, string>) {
+    const targets: Record<string, any>[] = [];
     const prefixes = new Map();
-    const bindings = (name) => {
+    const bindings = (name: OoxmlQualifiedName) => {
         if (!name.namespaceUri) return name.localName;
         if (!prefixes.has(name.namespaceUri)) prefixes.set(name.namespaceUri, 'n' + (prefixes.size + 1));
         return prefixes.get(name.namespaceUri) + ':' + name.localName;
     };
-    const add = (xpath, value, kind, node) => {
+    const add = (xpath: string, value: string, kind: string, node: Record<string, any>) => {
         if (targets.length >= 1024 || xpath.length > 4096) return;
         bindingPaths?.set(node, xpath);
         targets.push({ xpath, value: value.slice(0, 240), kind });
     };
     let examined = 0;
-    function walk(parent, path, depth) {
+    function walk(parent: OoxmlXmlParent, path: string, depth: number) {
         if (depth > 48 || examined >= 4096 || targets.length >= 1024) return;
         const positions = new Map();
         for (const element of childOoxmlElements(parent)) {
@@ -108,7 +115,7 @@ class WordXmlPathError extends Error {}
 // Imported controls can carry paths outside the supported XPath subset.
 // Preserve the authored cache and expose the reason. Explicit edits still
 // use the strict resolver and must have a writable, unambiguous target.
-export function inspectWordCustomXmlBinding(stores, binding) {
+export function inspectWordCustomXmlBinding(stores: WordCustomXmlStore[], binding: any) {
     try {
         return { resolved: resolveWordCustomXmlBinding(stores, binding) };
     } catch (error) {
@@ -117,7 +124,7 @@ export function inspectWordCustomXmlBinding(stores, binding) {
     }
 }
 
-export function resolveWordCustomXmlBinding(stores, binding) {
+export function resolveWordCustomXmlBinding(stores: readonly WordCustomXmlStore[], binding: Readonly<{ storeItemId?: string; xpath?: string; prefixMappings?: string }>): ResolvedWordCustomXmlBinding | undefined {
     const xpath = binding.xpath?.trim();
     if (!xpath)
         return undefined;
@@ -132,15 +139,15 @@ export function resolveWordCustomXmlBinding(stores, binding) {
     }
     return undefined;
 }
-export function selectWordCustomXmlNodes(document, xpath, prefixMappings) {
+export function selectWordCustomXmlNodes(document: OoxmlXmlDocument, xpath: string, prefixMappings?: string): WordCustomXmlSelection[] {
     const expression = xpath.trim();
     if (!expression)
         throw new TypeError('DOCX custom XML binding XPath must not be empty');
     const namespaces = parsePrefixMappings(prefixMappings);
     const steps = parseLocationPath(expression);
-    let current = [document];
+    let current: Array<OoxmlXmlDocument | OoxmlXmlElement> = [document];
     for (let index = 0; index < steps.length; index += 1) {
-        const step = steps[index];
+        const step = steps[index]!;
         if (step.test.startsWith('@')) {
             if (index !== steps.length - 1)
                 throw new WordXmlPathError('DOCX custom XML attribute binding must be the final XPath step');
@@ -171,12 +178,12 @@ export function selectWordCustomXmlNodes(document, xpath, prefixMappings) {
         ? [{ kind: 'element', element: node }]
         : []);
 }
-export function wordCustomXmlSelectionValue(selection) {
+export function wordCustomXmlSelectionValue(selection: WordCustomXmlSelection): string {
     if (selection.kind === 'attribute')
         return selection.attribute.value;
     return descendantText(selection.element);
 }
-export function setWordCustomXmlSelectionValue(selection, value) {
+export function setWordCustomXmlSelectionValue(selection: WordCustomXmlSelection, value: string): void {
     if (selection.kind === 'attribute') {
         selection.attribute.value = value;
         return;
@@ -188,8 +195,8 @@ export function setWordCustomXmlSelectionValue(selection, value) {
     selection.element.children = selection.element.children.filter((node) => node.kind !== 'text' && node.kind !== 'cdata');
     selection.element.children.splice(Math.max(0, firstTextIndex), 0, { kind: 'text', value });
 }
-export function findWordCustomXmlParent(document, target) {
-    const visit = (parent) => {
+export function findWordCustomXmlParent(document: OoxmlXmlDocument, target: OoxmlXmlElement): OoxmlXmlParent | undefined {
+    const visit = (parent: OoxmlXmlParent): OoxmlXmlParent | undefined => {
         if (parent.children.includes(target))
             return parent;
         for (const child of parent.children) {
@@ -203,24 +210,24 @@ export function findWordCustomXmlParent(document, target) {
     };
     return visit(document);
 }
-function normalizedStoreItemId(value) {
+function normalizedStoreItemId(value: string | undefined): string | undefined {
     const normalized = value?.trim().replace(/[{}]/gu, '').toLowerCase();
     return normalized || undefined;
 }
-function parsePrefixMappings(value) {
-    const output = new Map();
+function parsePrefixMappings(value: string | undefined): ReadonlyMap<string, string> {
+    const output = new Map<string, string>();
     const source = value ?? '';
     const pattern = /xmlns(?::([A-Za-z_][\w.-]*))?\s*=\s*(['"])(.*?)\2/gu;
     for (const match of source.matchAll(pattern))
         output.set(match[1] ?? '', match[3] ?? '');
     return output;
 }
-function parseLocationPath(expression) {
+function parseLocationPath(expression: string): XPathStep[] {
     if (!expression.startsWith('/') && !expression.startsWith('./') && expression !== '.') {
         throw new WordXmlPathError(`Unsupported DOCX custom XML XPath (location path required): ${expression}`);
     }
     let index = expression.startsWith('.') ? 1 : 0;
-    const steps = [];
+    const steps: XPathStep[] = [];
     while (index < expression.length) {
         let descendant = false;
         if (expression[index] === '/') {
@@ -233,7 +240,7 @@ function parseLocationPath(expression) {
         const invalid = () => new WordXmlPathError('Invalid DOCX custom XML XPath step: ' + expression.slice(start));
         let quote = '';
         while (index < expression.length) {
-            const character = expression[index];
+            const character = expression[index]!;
             if (quote) {
                 if (character === quote)
                     quote = '';
@@ -263,7 +270,7 @@ function parseLocationPath(expression) {
     }
     return steps;
 }
-function matchesName(element, test, namespaces) {
+function matchesName(element: OoxmlXmlElement, test: string, namespaces: ReadonlyMap<string, string>): boolean {
     if (test === '*')
         return true;
     const separator = test.indexOf(':');
@@ -276,7 +283,7 @@ function matchesName(element, test, namespaces) {
         throw new WordXmlPathError(`DOCX custom XML XPath prefix is not mapped: ${prefix}`);
     return (localName === '*' || element.name.localName === localName) && element.name.namespaceUri === namespaceUri;
 }
-function matchingAttributes(element, test, namespaces) {
+function matchingAttributes(element: OoxmlXmlElement, test: string, namespaces: ReadonlyMap<string, string>): OoxmlXmlAttribute[] {
     if (test === '*')
         return element.attributes;
     const separator = test.indexOf(':');
@@ -289,7 +296,7 @@ function matchingAttributes(element, test, namespaces) {
         throw new WordXmlPathError(`DOCX custom XML XPath prefix is not mapped: ${prefix}`);
     return element.attributes.filter(({ name }) => name.localName === localName && name.namespaceUri === namespaceUri);
 }
-function applyPredicates(elements, predicates, namespaces) {
+function applyPredicates(elements: OoxmlXmlElement[], predicates: readonly string[], namespaces: ReadonlyMap<string, string>): OoxmlXmlElement[] {
     let output = elements;
     for (const predicate of predicates) {
         if (/^\d+$/u.test(predicate)) {
@@ -298,7 +305,7 @@ function applyPredicates(elements, predicates, namespaces) {
             continue;
         }
         if (predicate === 'last()') {
-            output = output.length > 0 ? [output.at(-1)] : [];
+            output = (output.length > 0 ? [output.at(-1)] : []) as OoxmlXmlElement[];
             continue;
         }
         const position = predicate.match(/^position\(\)\s*=\s*(\d+)$/u);
@@ -321,8 +328,8 @@ function applyPredicates(elements, predicates, namespaces) {
     }
     return output;
 }
-function descendantElements(parent) {
-    const output = [];
+function descendantElements(parent: OoxmlXmlParent): OoxmlXmlElement[] {
+    const output: OoxmlXmlElement[] = [];
     for (const child of parent.children) {
         if (child.kind !== 'element')
             continue;
@@ -330,10 +337,10 @@ function descendantElements(parent) {
     }
     return output;
 }
-function descendants(parent, namespaceUri, localName) {
+function descendants(parent: OoxmlXmlParent, namespaceUri: string, localName: string): OoxmlXmlElement[] {
     return descendantElements(parent).filter((element) => (element.name.namespaceUri === namespaceUri && element.name.localName === localName));
 }
-function descendantText(parent) {
+function descendantText(parent: OoxmlXmlElement): string {
     return parent.children.map((node) => {
         if (node.kind === 'text' || node.kind === 'cdata')
             return node.value;

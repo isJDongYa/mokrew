@@ -1,13 +1,13 @@
-// @ts-nocheck
+import type { PdfCffFont, PdfCffPathCommand } from '../pdfTypes.js';
 import { appendPdfCffGlyphPath } from './pdfCffCharstring.js';
 import { pdfCffGlyphNameAliases } from './pdfCffData.js';
 import { parsePdfCffData } from './pdfCffParser.js';
-export function parsePdfCffFont(data) {
+export function parsePdfCffFont(data: Buffer): PdfCffFont | null {
     const parsed = parsePdfCffData(data);
     if (!parsed) {
         return null;
     }
-    const glyphByName = new Map();
+    const glyphByName = new Map<string, number>();
     // Resolve exact charset entries before any suffix-stripped aliases.
     // An early alternate (for example l.alt) must not shadow a later l.
     parsed.glyphNames.forEach((name, index) => {
@@ -20,25 +20,25 @@ export function parsePdfCffFont(data) {
             }
         }
     });
-    const pathCache = new Map();
+    const pathCache = new Map<number, PdfCffPathCommand[] | null>();
     return {
         unitsPerEm: 1000,
         postScriptName: parsed.postScriptName,
         collection: parsed.collection,
-        lookupCollectionCid(cid) { return parsed.cidToGlyph.get(cid) ?? null; },
-        glyphIndexForGlyphName(glyphName) {
+        lookupCollectionCid(cid: number) { return parsed.cidToGlyph.get(cid) ?? null; },
+        glyphIndexForGlyphName(glyphName: string) {
             return pdfCffGlyphNameAliases(glyphName)
                 .map((alias) => glyphByName.get(alias))
                 .find((entry) => typeof entry === 'number') ?? null;
         },
-        glyphIndexForCid(cid) {
+        glyphIndexForCid(cid: number) {
             const glyph = parsed.cidToGlyph.get(cid);
             if (typeof glyph === 'number') {
                 return glyph;
             }
             return cid >= 0 && cid < parsed.charStrings.length ? cid : null;
         },
-        glyphPath(glyphIndex) {
+        glyphPath(glyphIndex: number) {
             if (!pathCache.has(glyphIndex)) {
                 pathCache.set(glyphIndex, appendPdfCffGlyphPath(parsed, glyphIndex));
             }

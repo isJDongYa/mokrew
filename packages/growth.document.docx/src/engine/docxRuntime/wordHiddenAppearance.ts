@@ -81,7 +81,7 @@ export function changeShapeVisibility(shape:Node|undefined,request:{property:Pro
         throw new Error('Select one standalone DOCX shape');
     for(const nv of direct(shape,shape.name.namespaceUri,'cNvSpPr')) {
         if(elements(nv).some(c=>supported(c.name.namespaceUri) && c.name.localName==='spLocks' &&
-            ['true','1'].includes(getOoxmlAttribute(c,'','noSelect'))))
+            ['true','1'].includes(getOoxmlAttribute(c,'','noSelect')!)))
             throw new Error('This DOCX shape cannot be selected');
     }
     const props=direct(shape,shape.name.namespaceUri,'spPr');

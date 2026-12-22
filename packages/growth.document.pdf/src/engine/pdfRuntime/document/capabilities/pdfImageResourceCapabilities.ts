@@ -1,28 +1,30 @@
-// @ts-nocheck
+import type { PdfCapabilityIssue, PdfImageResourceCapabilitySummary, PdfPageModel } from '../../pdfTypes.js';
+import type { PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDocumentModel } from '../pdfDocumentModel.js';
 import { createPdfImageEncodingContext } from '../../content/pdfStreamContexts.js';
 import { resolvePdfImageMask } from '../../image/pdfImages.js';
 import { resolvePdfImagePixelInfo } from '../../image/pdfImagePixelInfo.js';
 import { pdfBooleanValue, pdfDictFromValue, pdfDictValue, pdfNameValue, pdfNumberArray, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfRef, isPdfStream, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { addUniqueCapabilityIssue } from './pdfCapabilityIssues.js';
-function isImageXObject(stream) {
+function isImageXObject(stream: PdfStreamValue): boolean {
     return pdfNameValue(stream.dict.entries.Subtype) === 'Image';
 }
-function imageXObjectStream(document, value) {
+function imageXObjectStream(document: PdfDocumentModel, value: PdfValue): PdfStreamValue | null {
     const resolved = resolvePdfValue(document.objects, value);
     return isPdfStream(resolved) && isImageXObject(resolved) ? resolved : null;
 }
-function objectNumberFromValue(value) {
+function objectNumberFromValue(value: PdfValue): number | undefined {
     return isPdfRef(value) ? value.objectNumber : undefined;
 }
-function colorKeyMaskIsSupported(value) {
+function colorKeyMaskIsSupported(value: PdfValue | undefined): boolean {
     if (typeof value === 'undefined') {
         return true;
     }
     const ranges = pdfNumberArray(value);
     return Boolean(ranges && ranges.length > 0 && ranges.length % 2 === 0);
 }
-function imageMaskIsSupported(context, stream) {
+function imageMaskIsSupported(context: ReturnType<typeof createPdfImageEncodingContext>, stream: PdfStreamValue): boolean {
     try {
         return Boolean(resolvePdfImageMask(context, stream));
     }
@@ -30,7 +32,7 @@ function imageMaskIsSupported(context, stream) {
         return false;
     }
 }
-function softMaskIsSupported(context, stream) {
+function softMaskIsSupported(context: ReturnType<typeof createPdfImageEncodingContext>, stream: PdfStreamValue): boolean {
     try {
         const info = resolvePdfImagePixelInfo(context, stream);
         return info?.colorSpace.kind === 'DeviceGray';
@@ -39,7 +41,7 @@ function softMaskIsSupported(context, stream) {
         return false;
     }
 }
-function imagePixelsAreSupported(context, stream) {
+function imagePixelsAreSupported(context: ReturnType<typeof createPdfImageEncodingContext>, stream: PdfStreamValue): boolean {
     try {
         return Boolean(resolvePdfImagePixelInfo(context, stream));
     }
@@ -47,7 +49,7 @@ function imagePixelsAreSupported(context, stream) {
         return false;
     }
 }
-function maskEntriesAreSupported(document, context, stream) {
+function maskEntriesAreSupported(document: PdfDocumentModel, context: ReturnType<typeof createPdfImageEncodingContext>, stream: PdfStreamValue): boolean {
     const maskValue = stream.dict.entries.Mask;
     const resolvedMask = typeof maskValue === 'undefined'
         ? undefined
@@ -60,13 +62,13 @@ function maskEntriesAreSupported(document, context, stream) {
         || (isPdfStream(softMaskValue) && softMaskIsSupported(context, softMaskValue));
     return explicitMaskSupported && softMaskSupported;
 }
-function imageResourceIsSupported(document, context, stream) {
+function imageResourceIsSupported(document: PdfDocumentModel, context: ReturnType<typeof createPdfImageEncodingContext>, stream: PdfStreamValue): boolean {
     if (pdfBooleanValue(stream.dict.entries.ImageMask) === true) {
         return imageMaskIsSupported(context, stream);
     }
     return imagePixelsAreSupported(context, stream) && maskEntriesAreSupported(document, context, stream);
 }
-export function analyzePdfPageImageResourceCapabilities(document, page, issues) {
+export function analyzePdfPageImageResourceCapabilities(document: PdfDocumentModel, page: PdfPageModel, issues: PdfCapabilityIssue[]): PdfImageResourceCapabilitySummary {
     const xObjects = pdfDictFromValue(pdfDictValue(document.objects, page.resources, 'XObject'));
     if (!xObjects) {
         return { hasImageXObjects: false };

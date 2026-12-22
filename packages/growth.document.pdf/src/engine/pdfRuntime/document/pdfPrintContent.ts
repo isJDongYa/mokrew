@@ -59,10 +59,10 @@ function paintResources(document:PdfDocumentModel){
   const refs=new Map<object,string>();
   const streams=new Map<string,Stream>();
   for(const [key,entry] of document.objects) {
-    if (entry.value?.kind!=='stream') continue;
+    if ((entry.value as { kind?: string })?.kind!=='stream') continue;
     const id=key.replace(' ',':');
-    refs.set(entry.value,id);
-    streams.set(id,entry.value);
+    refs.set(entry.value as object,id);
+    streams.set(id,entry.value as Stream);
   }
   const resolve=(v:unknown):unknown=>document.resolve(v);
   const fields=(value:unknown):Props=>{

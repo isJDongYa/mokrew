@@ -1,3 +1,4 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readArchiveText, writeArchiveText, writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -9,7 +10,7 @@ import { inspectPptxPackage, pptxRelationshipsFor } from '../presentation/packag
 import { removeImportedLinks } from '../presentation/selectionLinks.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
 
-type Link = { id: string; type: string; targetMode: string; resolvedTarget: string };
+type Link = { id: string; type: string; target: string; targetMode: 'Internal' | 'External'; resolvedTarget: string };
 type Node = { name?: { localName: string; namespaceUri: string }; children: Node[] };
 type Page = { id: string; partPath: string; relationshipId: string };
 
@@ -71,18 +72,18 @@ export function selectedPptxSlideParts(entries: ReadonlyMap<string, Uint8Array>,
   const allowed = mainLinks.filter(rel => rel.targetMode === 'Internal' && pending.has(target(rel)));
   const relationshipIds = new Set(allowed.map(link => link.id));
   const document = parseOoxmlXml(readArchiveText(entries, main), main);
-  const presentation: Node = root(document);
+  const presentation: Node = root(document) as Node;
   const pml = profile.presentationml;
   const lists = new Set(['sldMasterIdLst', 'notesMasterIdLst', 'sldIdLst']);
   const keepNodes = new Set([...lists, 'sldSz', 'notesSz', 'defaultTextStyle']);
-  const relationOf = (node: Node): string => getOoxmlAttribute(node, profile.relationshipAttributes, 'id');
+  const relationOf = (node: Node): string => getOoxmlAttribute(node, profile.relationshipAttributes, 'id')!;
   presentation.children = presentation.children.filter(child => {
     if (child.name?.namespaceUri !== pml || !keepNodes.has(child.name.localName)) return false;
     if (!lists.has(child.name.localName)) return true;
     child.children = child.children.filter(item => item.name?.namespaceUri === pml && relationshipIds.has(relationOf(item)));
     return child.children.length > 0;
   });
-  const roster: Node = firstChildInNamespace(presentation, 'sldIdLst', pml);
+  const roster: Node = firstChildInNamespace(presentation as OoxmlXmlElement, 'sldIdLst', pml) as Node;
   const declarations = new Map(roster.children.map(node => [relationOf(node), node]));
   roster.children = selected.map(page => {
     const node = declarations.get(page.relationshipId);

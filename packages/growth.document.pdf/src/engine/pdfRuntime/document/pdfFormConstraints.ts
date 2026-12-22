@@ -15,8 +15,8 @@ const reference=(v:any)=>isPdfRef(v)?objectKey(v.objectNumber,v.generationNumber
 export function inspectPdfFormConstraints(model:PdfDocumentModel) {
     const version=Number(effectivePdfVersion(model));
     const ext=pdfExtensionDeclarations(model);
-    const adbe=version>=2 || ext.some(x=>x.versionMatches && x.baseVersion==='1.7' && x.prefix==='ADBE' && x.level>=3);
-    const pades=ext.some(x=>x.versionMatches && x.baseVersion==='1.7' && x.prefix==='ESIC' && x.level>=1);
+    const adbe=version>=2 || ext.some(x=>x.versionMatches && x.baseVersion==='1.7' && x.prefix==='ADBE' && (x.level! as number)>=3);
+    const pades=ext.some(x=>x.versionMatches && x.baseVersion==='1.7' && x.prefix==='ESIC' && (x.level! as number)>=1);
     const extendedDigests=ext.some(x=>x.versionMatches && x.revisionMatches && x.prefix==='ISO_' && x.level===32001);
     const resolve=(v:unknown)=>model.resolve(v);
     const issues:Problem[]=[];
@@ -36,7 +36,7 @@ export function inspectPdfFormConstraints(model:PdfDocumentModel) {
     for (const field of extractPdfAcroFormFields(model) as any[]) {
         if (!field.ref) continue;
         const owner=field.ref.replace(':',' ');
-        const entries=model.objects.get(owner)?.value?.entries;
+        const entries=(model.objects.get(owner)?.value as { entries: Record<string, any> })?.entries;
         if (!entries) continue;
         if (field.type==='Btn' && (field.flags&65536)) {
             for (const key of ['V','DV']) if (entries[key]!=null) {
@@ -83,14 +83,14 @@ export function inspectPdfFormConstraints(model:PdfDocumentModel) {
             lock(id,rule.entries,'Lock/');
             if (rule.entries.P!=null) {
                 if (!adbe) fail(id,'Lock/P','version');
-                else if (![1,2,3].includes(resolve(rule.entries.P))) fail(id,'Lock/P','permission');
+                else if (![1,2,3].includes(resolve(rule.entries.P) as number)) fail(id,'Lock/P','permission');
             }
         }
         const seed=resolve(entries.SV);
         if (isPdfDict(seed) && seed.entries.LockDocument!=null) {
             const id=reference(entries.SV)??owner;
             if (!adbe) fail(id,'SV/LockDocument','version');
-            else if (!['true','false','auto'].includes(name(resolve(seed.entries.LockDocument))))
+            else if (!['true','false','auto'].includes(name(resolve(seed.entries.LockDocument))!))
                 fail(id,'SV/LockDocument','mode');
         }
     }
@@ -101,12 +101,12 @@ export function inspectPdfFormConstraints(model:PdfDocumentModel) {
             const owner=key??'Signature';
             const item=resolve(ref);
             const path='Reference/'+index+'/';
-            const source=model.objectSources.get(reference(ref)??owner)?.objectSpan;
+            const source=(model.objectSources.get(reference(ref)??owner) as { objectSpan: any })?.objectSpan;
             const detail=inspectPdfSignatureReference({version,resolve,bytes:model.originalBytes,extendedDigests,source},item);
             for (const issue of detail.issues) fail(owner,path+issue.field,issue.reason);
             references.push(detail);
             if (detail.method==='FieldMDP') {
-                const parameters=resolve(item.entries.TransformParams);
+                const parameters=resolve((item as { entries: Record<string, any> }).entries.TransformParams);
                 if (!isPdfDict(parameters)) fail(owner,path+'TransformParams','type');
                 else lock(owner,parameters.entries,path+'TransformParams/');
             }

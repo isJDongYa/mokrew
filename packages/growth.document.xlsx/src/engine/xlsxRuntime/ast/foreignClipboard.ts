@@ -153,9 +153,9 @@ export function readForeignClipboardSource(ast: Workbook, request: DocumentField
     const area=sheetRange(table.range);
     if (!area || !table.style || !intersection(area,range)) return [];
     const {styles,theme}=ast.textResources!;
-    const resolved=resolveXlsxTableStyle(styles,theme,table.style.name,false);
+    const resolved=resolveXlsxTableStyle(styles as Record<string, unknown>,theme as Parameters<typeof resolveXlsxTableStyle>[1],table.style.name,false);
     if (!resolved) return [];
-    const at=tableStyleCascade(styles,table,{startRow:area.start.row,startColumn:area.start.column,
+    const at=tableStyleCascade(styles as Record<string, unknown>,table,{startRow:area.start.row,startColumn:area.start.column,
       endRow:area.end.row,endColumn:area.end.column},resolved.regions);
     return [{area,at}];
   }) : [];
@@ -165,7 +165,7 @@ export function readForeignClipboardSource(ast: Workbook, request: DocumentField
     const sourceCell=cellAt(sheet.cells,{row,column});
     const unavailable=sourceCell && pasteIssue(ast,String(request.sheet),sourceCell,environment);
     const paint=sheet.cellPresentations.get(id);
-    const defaultStyle=()=>resolveXlsxStyle(ast.textResources?.styles,ast.textResources?.theme,rowFormats.get(row)
+    const defaultStyle=()=>resolveXlsxStyle(ast.textResources?.styles as Record<string, unknown>,ast.textResources?.theme as Parameters<typeof resolveXlsxStyle>[1],rowFormats.get(row)
       ?? sheet.columnRanges.find(group=>column>=group.min && column<=group.max)?.styleIndex ?? 0);
     const native=sourceCell?.content;
     let content: Content = native ?? {kind:'blank'};
@@ -180,14 +180,14 @@ export function readForeignClipboardSource(ast: Workbook, request: DocumentField
     const style = xlsxPortableCellStyle(paint?.resolvedStyle ?? defaultStyle());
     const override = formats.findLast(({range})=>row>=range.start.row && row<=range.end.row && column>=range.start.column && column<=range.end.column);
     if (override) style.numberFormat = override.format.source;
-    const {temporal,displayValue} = xlsxCellDisplayPresentation(content,style.numberFormat,ast.workbook.properties.dateSystem);
+    const {temporal,displayValue} = xlsxCellDisplayPresentation(content,style.numberFormat as string,ast.workbook.properties.dateSystem);
     const date = temporal && 'value' in temporal && (temporal.kind==='calendar' || temporal.kind==='excel1900LeapDay')
       ? temporal.value : undefined;
     const display = typeof displayValue==='string' ? displayValue : undefined;
     cells.push({row,column,content,style,...(tableStyle?{tableStyle}:{}),...(unavailable ? {unavailable}:{}),
       ...(sourceCell?.formula?.kind==='normal' && sourceCell.formula.text ? {formula:sourceCell.formula.text} :
         sourceCell?.formula && request.includeFormulaKind===true ? {formulaKind:sourceCell.formula.kind} : {}),
-      ...(date?{date}:{}),...(display?{display}:{})});
+      ...(date?{date}:{}),...(display?{display}:{})} as TransferCell);
   }
   const validations = sheet.dataValidations?.filter(rule=>rule.ranges.some(ref=>intersection(range,parseXlsxCellRangeReference(ref))))
     .map(({id:_id,uid:_uid,index:_index,...rule})=>rule);
@@ -207,7 +207,7 @@ function foreignValidationCommands(copied:Transfer,target:Address,sheet:string,d
   const commands:DocumentFields[]=[];
   function edit(rule:ValidationRule,areas:Rectangle[],validationId?:string) {
     const {id:_id,index:_index,uid:_uid,formula1,formula2,...properties}=rule;
-    const original = parseXlsxCellRangeReference(rule.ranges[0]).start;
+    const original = parseXlsxCellRangeReference(rule.ranges[0]!).start;
     const first=areas[0]!.start;
     const translate=(formula:string)=>validationId ? translateXlsxFormulaA1References(formula,first.row-original.row,first.column-original.column)
       : translateForeignFormula(formula,first.row-original.row,first.column-original.column);
@@ -303,7 +303,7 @@ export function planForeignClipboardPaste(dateSystem: DateSystem,request: Docume
     if(values){
       let content=cell.content;
       if(cell.date&&copied.dateSystem!==dateSystem){
-        try {content={kind:'number',value:xlsxDateTimeToSerial(cell.date,dateSystem)}}
+        try {content={kind:'number',value:xlsxDateTimeToSerial(cell.date as typeof cell.date & Parameters<typeof xlsxDateTimeToSerial>[0],dateSystem)}}
         catch {
           if(!cell.display) throw new RangeError('Clipboard date is outside the target workbook calendar');
           content={kind:'inlineString',value:{kind:'plain',text:cell.display}};

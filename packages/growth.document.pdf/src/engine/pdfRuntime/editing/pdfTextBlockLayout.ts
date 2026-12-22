@@ -118,7 +118,7 @@ export function measurePdfTextBlock(font:Font,state:TextState,layout:PdfTextBloc
   let cursor=0,y=0,processed=0,firstChanged=0,stop=0;
   const widthOf=(text:string)=>{
     const codes=encodePdfTextForFont(text,font);
-    const width=decodeAndMeasurePdfText(codes,font,state).advance;
+    const width=decodeAndMeasurePdfText(codes,font,state as Parameters<typeof decodeAndMeasurePdfText>[2]).advance;
     // Tc advances the final pen too. The alignment box ends at the last glyph.
     return {codes,width:Math.max(0,width-(text && layout.spacing!==undefined ? state.charSpacing*state.horizontalScale/100 : 0))};
   };

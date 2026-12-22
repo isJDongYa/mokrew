@@ -1,11 +1,12 @@
-// @ts-nocheck
+import type { XlsxWebPublishItemModel } from './spreadsheetTypes.js';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellRangeReference } from './cellReference.js';
 export const XLSX_WEB_SOURCE_TYPES = Object.freeze([
     'sheet', 'printArea', 'autoFilter', 'range', 'chart', 'pivotTable', 'query', 'label',
 ]);
 const MAX_WEB_PUBLISH_ITEMS = 100_000;
-export function parseXlsxWebPublishItems(container, namespaceUri, stableSheetId) {
+export function parseXlsxWebPublishItems(container: OoxmlXmlElement | undefined, namespaceUri: string, stableSheetId?: string): readonly XlsxWebPublishItemModel[] {
     if (!container)
         return Object.freeze([]);
     const itemName = stableSheetId ? 'webPublishItem' : 'webPublishObject';
@@ -23,8 +24,8 @@ export function parseXlsxWebPublishItems(container, namespaceUri, stableSheetId)
     if (declaredCount !== undefined && declaredCount !== elements.length) {
         throw new Error(`XLSX web publish count ${declaredCount} does not match ${elements.length} items`);
     }
-    const ids = new Set();
-    const divIds = new Set();
+    const ids = new Set<number>();
+    const divIds = new Set<string>();
     return Object.freeze(elements.map((element, index) => {
         assertEmpty(element, itemName);
         const idNumber = requiredUnsignedAttribute(element, 'id');
@@ -65,19 +66,19 @@ export function parseXlsxWebPublishItems(container, namespaceUri, stableSheetId)
         });
     }));
 }
-function requiredTextAttribute(element, name, label) {
+function requiredTextAttribute(element: OoxmlXmlElement, name: string, label: string): string {
     const value = getOoxmlAttribute(element, undefined, name);
     if (value === undefined || value.length === 0)
         throw new Error(`XLSX ${label} is required`);
     return value;
 }
-function requiredUnsignedAttribute(element, name) {
+function requiredUnsignedAttribute(element: OoxmlXmlElement, name: string): number {
     const value = optionalUnsignedAttribute(element, name);
     if (value === undefined)
         throw new Error(`XLSX web publish ${name} is required`);
     return value;
 }
-function optionalUnsignedAttribute(element, name) {
+function optionalUnsignedAttribute(element: OoxmlXmlElement, name: string): number | undefined {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         return undefined;
@@ -89,15 +90,15 @@ function optionalUnsignedAttribute(element, name) {
     }
     return value || 0;
 }
-function enumAttribute(element, name, values) {
+function enumAttribute<const T extends string>(element: OoxmlXmlElement, name: string, values: readonly T[]): T {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         throw new Error(`XLSX web publish source type is required`);
-    if (!values.includes(raw))
+    if (!values.includes(raw as T))
         throw new Error(`XLSX web publish source type is invalid: ${raw}`);
-    return raw;
+    return raw as T;
 }
-function booleanAttribute(element, name, fallback) {
+function booleanAttribute(element: OoxmlXmlElement, name: string, fallback: boolean): boolean {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         return fallback;
@@ -107,7 +108,7 @@ function booleanAttribute(element, name, fallback) {
         return false;
     throw new Error(`XLSX web publish ${name} must be a boolean`);
 }
-function assertEmpty(element, label) {
+function assertEmpty(element: OoxmlXmlElement, label: string): void {
     if (childOoxmlElements(element).length > 0 || element.children.some((child) => (child.kind === 'text' || child.kind === 'cdata') && child.value.trim().length > 0)) {
         throw new Error(`XLSX ${label} must be empty`);
     }
@@ -115,7 +116,7 @@ function assertEmpty(element, label) {
 
 // Update existing records by numeric id. Only the selected attributes change,
 // so extension attributes, lexical ids, siblings and relationships survive.
-export function patchWebPublishRecords(container, patches, namespace, sheetId?) {
+export function patchWebPublishRecords(container: OoxmlXmlElement | undefined, patches: readonly any[] | null, namespace: string, sheetId?: string) {
     if (!container || !Array.isArray(patches) || !patches.length)
         throw new TypeError('XLSX publishing changes require existing records');
     const records = new Map(childOoxmlElements(container, namespace, sheetId ? 'webPublishItem' : 'webPublishObject')
@@ -136,8 +137,8 @@ export function patchWebPublishRecords(container, patches, namespace, sheetId?) 
                 : typeof value !== 'string' || /[\x00-\x08\x0b\x0c\x0e-\x1f]/u.test(value)))
                 throw new TypeError('Invalid XLSX publishing value: ' + key);
             const field = key === 'sourceReference' ? 'sourceRef' : key;
-            setOoxmlAttribute(element, ooxmlName('', field, ''), value === null ? undefined
-                : typeof value === 'boolean' ? (value ? '1' : '0') : value);
+            setOoxmlAttribute(element, ooxmlName('', field, ''), (value === null ? undefined
+                : typeof value === 'boolean' ? (value ? '1' : '0') : value) as string);
         }
     }
     parseXlsxWebPublishItems(container, namespace, sheetId);

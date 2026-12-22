@@ -163,7 +163,9 @@ async function paintPdfPageProjection(app: Workbench, data: Fields, scale: numbe
   const prepared = await replacePdfImageUrls(page, asset);
   signal.throwIfAborted();
   await renderPdfPageToCanvas({
-    canvas, page: prepared, renderResources: data.renderResources, scale, devicePixelRatio,
+    canvas,
+  page: prepared as typeof prepared & Parameters<typeof renderPdfPageToCanvas>[0]["page"],
+  renderResources: data.renderResources as Parameters<typeof renderPdfPageToCanvas>[0]["renderResources"], scale, devicePixelRatio,
     signal, browserRuntime: { window, document },
   });
   signal.throwIfAborted();

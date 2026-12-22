@@ -10,7 +10,7 @@ type Element = {name:{namespaceUri:string;localName:string};children:{kind:strin
 type Context = {worksheetPart:string;stableSheetId:string;spreadsheetNamespace:string;
     relationshipAttributeNamespace:string;documentRelationshipNamespace:string};
 type Drawing = {kind:string;numericId:number;name?:string;resourcePartPath?:string;
-    attachmentPartPath?:string;resourceDiagnostic?:string};
+    attachmentPartPath?:string;resourceDiagnostic?:unknown};
 type Link = {id:string;type:string;targetMode:string;resolvedTarget:string};
 type Issue = {code:string;message:string;shapeId?:number;relationshipId?:string};
 type Entries = ReadonlyMap<string,Uint8Array>;
@@ -23,7 +23,7 @@ export function bindXlsxWorksheetAttachments(entries:Entries, root:Element, cont
     const groups:Element[] = childOoxmlElements(root,ns,'oleObjects');
     if (!groups.length) return {drawings};
     const graph = readXlsxPackageGraph(entries);
-    const outbound = new Map<string,Link[]>(graph.relationshipSets.map((set:{sourcePart:string;relationships:Link[]}) =>
+    const outbound = new Map<string,readonly Link[]>(graph.relationshipSets.map((set:{sourcePart:string;relationships:readonly Link[]}) =>
         [set.sourcePart,set.relationships]));
     const links = new Map((outbound.get(worksheetPart)??[]).map(link=>[link.id,link]));
     const shapes = new Map(drawings.map(drawing=>[drawing.numericId,drawing]));
@@ -83,7 +83,7 @@ export function bindXlsxWorksheetAttachments(entries:Entries, root:Element, cont
                     const namespaceUri = ns===OOXML_NAMESPACE.strictSpreadsheetml ?
                         OOXML_NAMESPACE.strictSpreadsheetDrawing : OOXML_NAMESPACE.spreadsheetDrawing;
                     const markers = legacy.map(n=>({...n,name:{...n.name,namespaceUri}}));
-                    anchor = parseXlsxObjectAnchor({...objectPr,children:[{...host,children:markers}]});
+                    anchor = parseXlsxObjectAnchor({...objectPr,children:[{...host,children:markers} as typeof host & {kind:string;children:Element[]}]});
                     problem('XLSX_OLE_DECLARATION','对象锚点起止标记使用工作表命名空间，已按兼容布局读取。');
                 } else anchor = parseXlsxObjectAnchor(objectPr);
             }

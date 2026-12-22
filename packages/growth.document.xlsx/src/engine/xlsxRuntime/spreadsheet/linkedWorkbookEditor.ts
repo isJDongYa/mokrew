@@ -16,7 +16,7 @@ import { applyXlsxUpdateTableEdit } from './tableEditor.js';
 
 type EntryMap = Map<string, Uint8Array>;
 type Link = { id: string; type: string; targetMode: 'Internal' | 'External'; target: string; resolvedTarget: string };
-type LinkSet = { sourcePart: string; relationships: Link[] };
+type LinkSet = { sourcePart: string; relationships: readonly Link[] };
 type Name = { prefix: string; namespaceUri: string; localName: string; qualifiedName: string };
 type XmlText = { kind: 'text' | 'cdata'; value: string };
 type XmlElement = { kind: 'element'; name: Name; attributes: {name:Name;value:string}[]; children: (XmlElement | XmlText)[] };
@@ -25,7 +25,7 @@ type Cell = { reference: string; row: number; column: number; content?: {kind: s
 type Sheet = { id: string; name: string; partPath: string; cells: readonly Cell[]; opaqueSource?: boolean;
   tables?: readonly { id: string; partPath: string }[] };
 type SourceWorkbook = { worksheets: ReadonlyMap<string,Sheet>; sharedStrings: readonly {text?:string}[];
-  definedNames:readonly {name:string;formula:string;scope:{sheetId?:string}}[] };
+  definedNames:readonly {name:string;formula:string;scope:{kind?:string;sheetId?:string}}[] };
 const normalized = (name:string) => name.toLocaleLowerCase('und');
 type CurrentWorkbook = { workbook: { externalReferences: readonly { partPath: string }[] };
   worksheets: ReadonlyMap<string,Sheet> };
@@ -34,7 +34,7 @@ const maxInitialValues = 20_000;
 
 const attr = (node: XmlElement|undefined,name: string,namespace = '') =>
   getOoxmlAttribute(node,namespace,name) as string|undefined;
-const children = (node: XmlElement|undefined,namespace: string,name: string): XmlElement[] => node ? childOoxmlElements(node,namespace,name) : [];
+const children = (node: XmlElement|undefined,namespace: string,name: string): XmlElement[] => node ? childOoxmlElements(node,namespace,name) as XmlElement[] : [];
 const first = (node: XmlElement|undefined,namespace: string,name: string) => children(node,namespace,name)[0];
 const sameFile = (left: string,right: string) => resolve(left) === resolve(right);
 const make = (parent: XmlElement,localName: string): XmlElement =>
@@ -182,7 +182,7 @@ export function editLinkedWorkbook(entries: EntryMap, workbook: CurrentWorkbook,
   const book = first(root,ns,'externalBook');
   const id = attr(book,'id',profile.relationshipAttributes);
   const type = profile.documentRelationships+'/externalLinkPath';
-  const relationship = links(pkg.relationshipSets,part).find(item=>item.id===id&&(item.type===type||item.type===missingWorkbookPath)&&item.targetMode==='External');
+  const relationship = links(pkg.relationshipSets as readonly LinkSet[],part).find(item=>item.id===id&&(item.type===type||item.type===missingWorkbookPath)&&item.targetMode==='External');
   if (!book||!relationship) throw new Error('This link does not point to an external workbook');
   if (relationship.type===missingWorkbookPath && command.kind!=='workbook.replaceLinkedWorkbook')
     throw new Error('Missing link source. Select a replacement workbook first.');
@@ -195,7 +195,7 @@ export function editLinkedWorkbook(entries: EntryMap, workbook: CurrentWorkbook,
   if (command.kind==='workbook.replaceLinkedWorkbook') {
     if(selected.length!==names.size)throw new Error('Missing linked worksheet in replacement workbook');
     const target = pathToFileURL(upstream.path).href;
-    updateOoxmlRelationships(entries,part,{upsert:[{ id,type,target,targetMode:'External' }]}, xlsxPartDrafts(entries));
+    updateOoxmlRelationships(entries,part,{upsert:[{ id:id!,type,target,targetMode:'External' }]}, xlsxPartDrafts(entries));
     return;
   }
   const url = isAbsolute(relationship.target) ? pathToFileURL(relationship.target)
@@ -223,7 +223,7 @@ export function editLinkedQueryRange(entries: EntryMap, workbook: CurrentWorkboo
   const sheet = workbook.worksheets.get(sheetId);
   const pkg = readXlsxPackageGraph(entries);
   const {profile} = inspectXlsxPackage(entries,pkg);
-  const table = sheet?.tables?.find(table => links(pkg.relationshipSets,table.partPath).some(link =>
+  const table = sheet?.tables?.find(table => links(pkg.relationshipSets as readonly LinkSet[],table.partPath).some(link =>
     link.type===profile.documentRelationships+'/queryTable' && link.targetMode==='Internal' && link.resolvedTarget===part));
   if (!table) throw new Error('The query is not attached to a table on the selected worksheet');
   return applyXlsxUpdateTableEdit(entries,{sheetId,tableId:table.id,range});

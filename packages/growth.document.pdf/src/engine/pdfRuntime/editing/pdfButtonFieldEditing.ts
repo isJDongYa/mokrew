@@ -1,8 +1,8 @@
-// @ts-nocheck
+import type { PdfAnnotationSnapshot, PdfFormFieldSnapshot } from '../pdfTypes.js';
 const PDF_FIELD_FLAG_RADIO = 1 << 15;
 const PDF_FIELD_FLAG_PUSHBUTTON = 1 << 16;
 
-export function validatePdfButtonFieldValue(field, value) {
+export function validatePdfButtonFieldValue(field: PdfFormFieldSnapshot, value: string) {
     if (typeof value !== 'string' || value.length === 0) {
         throw new TypeError(`PDF button field value must be an appearance-state name: ${field.name}`);
     }
@@ -15,24 +15,24 @@ export function validatePdfButtonFieldValue(field, value) {
     }
 }
 
-export function pdfButtonWidgetAppearanceState(field, widget, value) {
+export function pdfButtonWidgetAppearanceState(field: PdfFormFieldSnapshot | undefined, widget: PdfAnnotationSnapshot, value: string) {
     if (value === 'Off') return 'Off';
     return pdfButtonWidgetOnStates(field, widget).includes(value) ? value : 'Off';
 }
 
-export function isPdfRadioField(field) {
+export function isPdfRadioField(field: Record<string, any>) {
     return ((field.flags ?? 0) & PDF_FIELD_FLAG_RADIO) !== 0;
 }
 
-export function isPdfPushbuttonField(field) {
+export function isPdfPushbuttonField(field: PdfFormFieldSnapshot) {
     return ((field.flags ?? 0) & PDF_FIELD_FLAG_PUSHBUTTON) !== 0;
 }
 
-function pdfButtonFieldOnStates(field) {
+function pdfButtonFieldOnStates(field: PdfFormFieldSnapshot) {
     return [...new Set((field.widgets ?? []).flatMap((widget) => pdfButtonWidgetOnStates(field, widget)))];
 }
 
-function pdfButtonWidgetOnStates(field, widget) {
+function pdfButtonWidgetOnStates(field: PdfFormFieldSnapshot | undefined, widget: PdfAnnotationSnapshot) {
     const declared = (widget?.appearance?.normal ?? [])
         .map(({ state }) => state)
         .filter((state) => typeof state === 'string' && state.length > 0 && state !== 'Off');
@@ -40,9 +40,9 @@ function pdfButtonWidgetOnStates(field, widget) {
     if (typeof widget?.appearanceState === 'string' && widget.appearanceState !== 'Off') {
         return [widget.appearanceState];
     }
-    if ((field.widgets?.length ?? 0) <= 1 && typeof field.value === 'string' && field.value !== 'Off') {
-        return [field.value];
+    if ((field!.widgets?.length ?? 0) <= 1 && typeof field!.value === 'string' && field!.value !== 'Off') {
+        return [field!.value];
     }
-    if (!isPdfRadioField(field)) return ['Yes'];
+    if (!isPdfRadioField(field!)) return ['Yes'];
     return [];
 }

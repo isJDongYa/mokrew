@@ -1,4 +1,9 @@
-// @ts-nocheck
+import type {
+  XlsxCommentAnchorModel, XlsxCommentAnchorPointModel, XlsxCommentPresentationModel,
+  XlsxCommentsParseContext, XlsxWorksheetCommentsModel,
+} from './spreadsheetTypes.js';
+import type { OoxmlArchiveEntries, OoxmlXmlElement, OoxmlXmlParent } from '@mokrew/document/opc/ooxml/index';
+import type { parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, findOoxmlElements, getOoxmlAttribute, visitOoxmlElements, } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -13,8 +18,8 @@ const LEGACY_EXCEL_VML_NAMESPACE = 'http://schemas.microsoft.com/office/excel/20
 const COMMENTS_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml';
 const MAX_COMMENTS_PER_SHEET = 100_000;
 
-export function findXlsxVmlNoteClients(root) {
-    const clients = [];
+export function findXlsxVmlNoteClients(root: OoxmlXmlParent) {
+    const clients: OoxmlXmlElement[] = [];
     visitOoxmlElements(root, (element) => {
         const { name } = element;
         if (name.localName === 'ClientData'
@@ -26,17 +31,17 @@ export function findXlsxVmlNoteClients(root) {
     return clients;
 }
 
-export function getXlsxVmlShapeId(shape) {
+export function getXlsxVmlShapeId(shape: OoxmlXmlElement) {
     return getOoxmlAttribute(shape, OFFICE_VML_NAMESPACE, 'spid') || getOoxmlAttribute(shape, '', 'id');
 }
 
-export function xlsxThreadPlaceholderId(author) {
+export function xlsxThreadPlaceholderId(author: string) {
     return typeof author === 'string'
         ? /^tc=(\{[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\})$/iu.exec(author)?.[1]?.toUpperCase()
         : undefined;
 }
 
-export function parseXlsxWorksheetComments(entries, context) {
+export function parseXlsxWorksheetComments(entries: OoxmlArchiveEntries, context: XlsxCommentsParseContext): XlsxWorksheetCommentsModel {
     const packageModel = readXlsxPackageGraph(entries);
     const relationshipSet = packageModel.relationshipSets.find(({ sourcePart }) => sourcePart === context.worksheetPart);
     const commentRelationships = relationshipSet?.relationships.filter(({ type }) => type === `${context.documentRelationshipNamespace}/comments`) ?? [];
@@ -67,15 +72,15 @@ export function parseXlsxWorksheetComments(entries, context) {
     const document = inspectXlsxPartTree(entries, commentsRelationship.resolvedTarget);
     const root = requiredRoot(document, context.spreadsheetNamespace, 'comments', commentsRelationship.resolvedTarget);
     const standardChildren = childOoxmlElements(root).filter(({ name }) => name.namespaceUri === context.spreadsheetNamespace);
-    if (standardChildren.length < 2 || standardChildren.length > 3 || standardChildren[0].name.localName !== 'authors'
-        || standardChildren[1].name.localName !== 'commentList'
+    if (standardChildren.length < 2 || standardChildren.length > 3 || standardChildren[0]!.name.localName !== 'authors'
+        || standardChildren[1]!.name.localName !== 'commentList'
         || standardChildren.slice(2).some(({ name }) => name.localName !== 'extLst')) {
         throw new Error('XLSX comments child order or grammar is invalid');
     }
-    const authorElements = childOoxmlElements(standardChildren[0], context.spreadsheetNamespace, 'author');
+    const authorElements = childOoxmlElements(standardChildren[0]!, context.spreadsheetNamespace, 'author');
     // Empty authors and commentList are legal together. Each actual
     // comment still needs a resolvable author index.
-    if (authorElements.length !== childOoxmlElements(standardChildren[0], context.spreadsheetNamespace).length)
+    if (authorElements.length !== childOoxmlElements(standardChildren[0]!, context.spreadsheetNamespace).length)
         throw new Error('Invalid XLSX authors child');
     const authorNames = authorElements.map(elementText);
     if (new Set(authorNames).size !== authorNames.length)
@@ -85,13 +90,13 @@ export function parseXlsxWorksheetComments(entries, context) {
         index,
         name,
     }));
-    const commentElements = childOoxmlElements(standardChildren[1], context.spreadsheetNamespace, 'comment');
-    if (commentElements.length !== childOoxmlElements(standardChildren[1], context.spreadsheetNamespace).length)
+    const commentElements = childOoxmlElements(standardChildren[1]!, context.spreadsheetNamespace, 'comment');
+    if (commentElements.length !== childOoxmlElements(standardChildren[1]!, context.spreadsheetNamespace).length)
         throw new Error('Invalid XLSX commentList child');
     if (commentElements.length > MAX_COMMENTS_PER_SHEET) {
         throw new RangeError(`XLSX worksheet comment count exceeds ${MAX_COMMENTS_PER_SHEET}`);
     }
-    const seen = new Set();
+    const seen = new Set<string>();
     const comments = commentElements.map((element) => {
         const rawReference = getOoxmlAttribute(element, undefined, 'ref');
         if (!rawReference)
@@ -123,7 +128,7 @@ export function parseXlsxWorksheetComments(entries, context) {
             reference: range.startCell,
             authorId,
             author,
-            text: parseXlsxRichString(texts[0], context.spreadsheetNamespace, `${context.stableSheetId}:comment:${range.startCell}:text`),
+            text: parseXlsxRichString(texts[0]!, context.spreadsheetNamespace, `${context.stableSheetId}:comment:${range.startCell}:text`),
             ...(guid !== undefined ? { guid } : {}),
             ...(shapeId !== undefined ? { shapeId } : {}),
             ...(properties && { properties }),
@@ -141,7 +146,7 @@ export function parseXlsxWorksheetComments(entries, context) {
         ...(legacyRelationship ? { legacyDrawingPartPath: legacyRelationship.resolvedTarget } : {}),
     });
 }
-function commentProperties(node) {
+function commentProperties(node: OoxmlXmlElement) {
     const textHAlign = getOoxmlAttribute(node, '', 'textHAlign') ?? 'left';
     const textVAlign = getOoxmlAttribute(node, '', 'textVAlign') ?? 'top';
     if (!['left','center','right','justify','distributed'].includes(textHAlign)
@@ -157,11 +162,11 @@ function commentProperties(node) {
     });
 }
 
-function parseVmlNotePresentations(entries, partPath) {
+function parseVmlNotePresentations(entries: OoxmlArchiveEntries, partPath: string): Map<string, Extract<XlsxCommentPresentationModel, { kind: 'vml-note' }>> {
     const root = xlsxLegacyDrawingRoot(entries, partPath);
-    const output = new Map();
-    const shapeIds = new Set();
-    for (const shape of findOoxmlElements(root, VML_NAMESPACE, 'shape')) {
+    const output = new Map<string, Extract<XlsxCommentPresentationModel, { kind: 'vml-note' }>>();
+    const shapeIds = new Set<string>();
+    for (const shape of findOoxmlElements(root!, VML_NAMESPACE, 'shape')) {
         const shapeId = getXlsxVmlShapeId(shape);
         if (shapeId) {
             if (shapeIds.has(shapeId))
@@ -173,7 +178,7 @@ function parseVmlNotePresentations(entries, partPath) {
             continue;
         if (clients.length !== 1)
             throw new Error(`XLSX VML Note shape has duplicate ClientData: ${shapeId}`);
-        const client = clients[0];
+        const client = clients[0]!;
         const namespace = client.name.namespaceUri;
         const row = requiredChildUnsignedInteger(client, namespace, 'Row', 1_048_575);
         const column = requiredChildUnsignedInteger(client, namespace, 'Column', 16_383);
@@ -193,58 +198,58 @@ function parseVmlNotePresentations(entries, partPath) {
     return output;
 }
 // P4 §19.4.2.42, .59, .65. Absence and an empty element have opposite meanings.
-function vmlFlag(client, name) {
-    const children = childOoxmlElements(client, client.name.namespaceUri, name);
+function vmlFlag(client: OoxmlXmlParent, name: string) {
+    const children = childOoxmlElements(client, (client as OoxmlXmlElement).name.namespaceUri, name);
     if (!children.length) return false;
-    const raw = elementText(children[0]);
-    if (children.length === 1 && !childOoxmlElements(children[0]).length) {
+    const raw = elementText(children[0]!);
+    if (children.length === 1 && !childOoxmlElements(children[0]!).length) {
         if (['', 'true', 'True', 't'].includes(raw)) return true;
         if (['false', 'False', 'f'].includes(raw)) return false;
     }
     throw new Error('Invalid XLSX VML ' + name + ': ' + raw);
 }
-export function validXlsxVmlAnchorSpan(from, to) {
+export function validXlsxVmlAnchorSpan(from: XlsxCommentAnchorPointModel, to: XlsxCommentAnchorPointModel) {
     return (to.column > from.column || (to.column === from.column && to.columnOffset > from.columnOffset))
         && (to.row > from.row || (to.row === from.row && to.rowOffset > from.rowOffset));
 }
-function parseVmlAnchor(client) {
+function parseVmlAnchor(client: OoxmlXmlElement): XlsxCommentAnchorModel {
     const anchors = childOoxmlElements(client, client.name.namespaceUri, 'Anchor');
     if (anchors.length !== 1)
         throw new Error('XLSX VML Note must contain exactly one Anchor');
-    const tokens = elementText(anchors[0]).split(',').map((token) => token.trim());
+    const tokens = elementText(anchors[0]!).split(',').map((token) => token.trim());
     if (tokens.length !== 8 || tokens.some((token) => !/^\d+$/u.test(token))) {
-        throw new Error(`XLSX VML Note Anchor is invalid: ${elementText(anchors[0])}`);
+        throw new Error(`XLSX VML Note Anchor is invalid: ${elementText(anchors[0]!)}`);
     }
     const values = tokens.map(Number);
-    const from = anchorPoint(values[0], values[1], values[2], values[3]);
-    const to = anchorPoint(values[4], values[5], values[6], values[7]);
+    const from = anchorPoint(values[0]!, values[1]!, values[2]!, values[3]!);
+    const to = anchorPoint(values[4]!, values[5]!, values[6]!, values[7]!);
     if (!validXlsxVmlAnchorSpan(from, to)) {
         throw new Error('XLSX VML Note Anchor end must follow its start');
     }
     return Object.freeze({ from, to });
 }
-function anchorPoint(column, columnOffset, row, rowOffset) {
+function anchorPoint(column: number, columnOffset: number, row: number, rowOffset: number): XlsxCommentAnchorPointModel {
     if (column > 16_383 || row > 1_048_575 || !Number.isSafeInteger(columnOffset) || !Number.isSafeInteger(rowOffset)) {
         throw new Error('XLSX VML Note Anchor coordinate is out of range');
     }
     return Object.freeze({ column, columnOffset, row, rowOffset });
 }
-function requiredChildUnsignedInteger(parent, namespaceUri, localName, maximum) {
+function requiredChildUnsignedInteger(parent: OoxmlXmlElement, namespaceUri: string, localName: string, maximum: number): number {
     const children = childOoxmlElements(parent, namespaceUri, localName);
     if (children.length !== 1)
         throw new Error(`XLSX VML Note requires one ${localName}`);
-    const raw = elementText(children[0]).trim();
+    const raw = elementText(children[0]!).trim();
     if (!/^\d+$/u.test(raw) || Number(raw) > maximum)
         throw new Error(`XLSX VML Note ${localName} is invalid: ${raw}`);
     return Number(raw);
 }
-function requiredUnsignedInteger(element, name) {
+function requiredUnsignedInteger(element: OoxmlXmlElement, name: string): number {
     const value = optionalUnsignedInteger(element, name);
     if (value === undefined)
         throw new Error(`XLSX comment ${name} is required`);
     return value;
 }
-function optionalUnsignedInteger(element, name) {
+function optionalUnsignedInteger(element: OoxmlXmlElement, name: string): number | undefined {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         return undefined;
@@ -253,14 +258,14 @@ function optionalUnsignedInteger(element, name) {
     }
     return Number(raw);
 }
-function requiredRoot(document, namespaceUri, localName, partPath) {
+function requiredRoot(document: ReturnType<typeof parseOoxmlXml>, namespaceUri: string, localName: string, partPath: string): OoxmlXmlElement {
     const roots = document.children.filter((node) => node.kind === 'element');
-    if (roots.length !== 1 || roots[0].name.namespaceUri !== namespaceUri || roots[0].name.localName !== localName) {
+    if (roots.length !== 1 || roots[0]!.name.namespaceUri !== namespaceUri || roots[0]!.name.localName !== localName) {
         throw new Error(`XLSX ${localName} root is invalid: ${partPath}`);
     }
-    return roots[0];
+    return roots[0]!;
 }
-function elementText(element) {
+function elementText(element: OoxmlXmlElement): string {
     return element.children.map((node) => {
         if (node.kind === 'text' || node.kind === 'cdata')
             return node.value;

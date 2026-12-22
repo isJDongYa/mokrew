@@ -1,16 +1,19 @@
-// @ts-nocheck
+import type {
+  PdfColorContext, PdfFunctionContext, PdfFunctionStream, PdfGradientStopSnapshot, PdfImageColorSpace,
+} from '../pdfTypes.js';
+import type { PdfDictValue, PdfIndirectObject, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { colorFromPdfPaintingSpace, resolvePdfImageColorSpace, resolvePdfPaintingColorSpace, } from '../color/pdfColorspaces.js';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { evaluatePdfShadingFunctions, pdfFunctionGradientComponentStops, } from '../functions/pdfFunctions.js';
 import { resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
-export function createPdfShadingFunctionContext(objects) {
+export function createPdfShadingFunctionContext(objects: Map<string, PdfIndirectObject>): PdfFunctionContext {
     const cache = new WeakMap();
     return {
-        resolveValue(value) {
+        resolveValue(value: unknown) {
             return typeof value === 'undefined' ? undefined : resolvePdfValue(objects, value);
         },
-        decodeStream(stream) {
+        decodeStream(stream: PdfFunctionStream) {
             let bytes = cache.get(stream);
             if (!bytes) {
                 bytes = decodePdfEmbeddedStreamData(objects,stream);
@@ -20,20 +23,20 @@ export function createPdfShadingFunctionContext(objects) {
         },
     };
 }
-export function createPdfShadingColorContext(objects, environmentBonds, renderingIntent) {
+export function createPdfShadingColorContext(objects: Map<string, PdfIndirectObject>, environmentBonds: Record<string, any> | undefined, renderingIntent: string | undefined): PdfColorContext {
     const functionContext = createPdfShadingFunctionContext(objects);
     return {
         ...functionContext,
         environmentBonds,
         proofSpace:environmentBonds?.pdfProofSpace,
         renderingIntent,
-        evaluateFunction(value, inputs) {
-            return evaluatePdfShadingFunctions(functionContext, value, inputs);
+        evaluateFunction(value: unknown, inputs: number[]) {
+            return evaluatePdfShadingFunctions(functionContext, value, inputs) as number[] | null;
         },
     };
 }
-export function pdfShadingGradientStops(objects, colorSpaceValue, functionValue, resources, domain, environmentBonds, renderingIntent) {
-    const colorSpace = resolvePdfShadingColorSpace(objects, colorSpaceValue, resources, environmentBonds, renderingIntent);
+export function pdfShadingGradientStops(objects: Map<string, PdfIndirectObject>, colorSpaceValue: PdfValue | undefined, functionValue: PdfValue, resources: PdfDictValue | null, domain: number[], environmentBonds: Record<string, any> | undefined, renderingIntent: string | undefined): PdfGradientStopSnapshot[] | null {
+    const colorSpace = resolvePdfShadingColorSpace(objects, colorSpaceValue, resources!, environmentBonds, renderingIntent);
     if (!colorSpace) {
         return null;
     }
@@ -44,9 +47,9 @@ export function pdfShadingGradientStops(objects, colorSpaceValue, functionValue,
         color: colorFromPdfPaintingSpace(context, colorSpace, stop.components),
     }));
 }
-export function resolvePdfShadingColorSpace(objects, colorSpaceValue, resources, environmentBonds, renderingIntent) {
+export function resolvePdfShadingColorSpace(objects: Map<string, PdfIndirectObject>, colorSpaceValue: PdfValue | undefined, resources: PdfDictValue, environmentBonds: Record<string, any> | undefined, renderingIntent: string | undefined): PdfImageColorSpace | null {
     const colorContext = createPdfShadingColorContext(objects, environmentBonds, renderingIntent);
     return isPdfName(colorSpaceValue)
-        ? resolvePdfPaintingColorSpace(colorContext, resources, colorSpaceValue.value)
+        ? resolvePdfPaintingColorSpace(colorContext, resources, colorSpaceValue.value) as PdfImageColorSpace | null
         : resolvePdfImageColorSpace(colorContext, colorSpaceValue);
 }

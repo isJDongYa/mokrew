@@ -1,3 +1,4 @@
+import type { OoxmlContentTypesModel, OoxmlElementSource, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { parseXlsxObjectAnchor, xlsxObjectFlag } from './objectAnchor.js';
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
@@ -35,7 +36,7 @@ export function xlsxLegacyDrawingRelationship(entries: Entries, graph: Graph, co
         if (!link || link.type !== documentRelationshipNamespace + '/vmlDrawing' ||
             link.targetMode !== 'Internal' || !entries.has(link.resolvedTarget))
             throw new Error('Invalid XLSX ' + role + ' relationship: ' + worksheetPart + '#' + id);
-        if (ooxmlContentTypeForPart(graph.contentTypes, link.resolvedTarget) !== mime)
+        if (ooxmlContentTypeForPart(graph.contentTypes as OoxmlContentTypesModel, link.resolvedTarget) !== mime)
             throw new Error('Invalid XLSX VML content type: ' + link.resolvedTarget);
         bound.add(id);
         if (role === 'legacyDrawing') drawing = link;
@@ -58,7 +59,7 @@ function validateControlBindings(entries: Entries, context: Context, links: read
         if(unbound.size)throw new Error('Unbound XLSX ctrlProp relationship: '+[...unbound].join(', '));
         return;
     }
-    const controls: Element[] = childOoxmlElements(groups[0], ns, undefined);
+    const controls: Element[] = childOoxmlElements(groups[0]!, ns, undefined);
     if (groups.length !== 1 || !controls.length || controls.some(c => c.name.localName !== 'control'))
         throw new Error('Invalid XLSX controls collection');
     const shapes = new Set<number>();
@@ -105,7 +106,7 @@ export function xlsxVmlVisibility(style:string|undefined, visible:string|undefin
 // intact. Returning projected copies here would discard edits on serialization.
 export function selectedXlsxVmlShapes(root: Element) {
     const shapes: Element[] = [];
-    processMarkupCompatibility({kind:'document', children:[root]}, supported, {
+    processMarkupCompatibility({kind:'document', children:[root as OoxmlXmlNode]}, supported, {
         ignorePreservation: true,
         onElement(source: Element) {
             if (source.name.namespaceUri === OOXML_NAMESPACE.vml && source.name.localName === 'shape')
@@ -118,7 +119,7 @@ export function selectedXlsxVmlShapes(root: Element) {
 export function xlsxLegacyDrawingRoot(entries: Entries, part: string) {
     const document = processMarkupCompatibility(inspectXlsxPartTree(entries, part), supported, {ignorePreservation: true});
     const roots = childOoxmlElements(document, undefined, undefined);
-    if (roots.length !== 1 || roots[0].name.localName !== 'xml' || roots[0].name.namespaceUri !== '')
+    if (roots.length !== 1 || roots[0]!.name.localName !== 'xml' || roots[0]!.name.namespaceUri !== '')
         throw new Error('XLSX VML drawing root is invalid: ' + part);
     return roots[0];
 }
@@ -126,10 +127,10 @@ export function xlsxLegacyDrawingRoot(entries: Entries, part: string) {
 function validateVmlImageLinks(entries: Entries, graph: Graph, part: string, office: string) {
     const root = xlsxLegacyDrawingRoot(entries, part);
     const links = new Map(graph.relationshipSets.find(set => set.sourcePart === part)?.relationships.map(link => [link.id, link]));
-    visitOoxmlElements(root, (element: Element) => {
+    visitOoxmlElements(root!, (element: Element) => {
         if (element.name.namespaceUri !== OOXML_NAMESPACE.vml) return;
-        for (const [namespace, name] of [[OOXML_NAMESPACE.officeVml, 'relid'], [office, 'id']]) {
-            const id = getOoxmlAttribute(element, namespace, name);
+        for (const [namespace, name] of [[OOXML_NAMESPACE.officeVml, 'relid'], [office, 'id']] as const) {
+            const id = getOoxmlAttribute(element as OoxmlElementSource, namespace, name);
             if (id === undefined) continue;
             const link = links.get(id);
             if (!link || link.type !== office + '/image')
@@ -157,12 +158,12 @@ export function validateXlsxLegacyDrawingParts(entries: Entries, graph: Graph, i
         }
     }
     for (const part of entries.keys()) {
-        if (ooxmlContentTypeForPart(graph.contentTypes, part) !== mime) continue;
+        if (ooxmlContentTypeForPart(graph.contentTypes as OoxmlContentTypesModel, part) !== mime) continue;
         if (!targets.has(part)) throw new Error('Unbound XLSX VML part: ' + part);
         const outgoing = graph.relationshipSets.find(set => set.sourcePart === part)?.relationships ?? [];
         for (const link of outgoing) {
             if (link.type !== office + '/image' || (link.targetMode === 'Internal' &&
-                !ooxmlContentTypeForPart(graph.contentTypes, link.resolvedTarget)?.startsWith('image/')))
+                !ooxmlContentTypeForPart(graph.contentTypes as OoxmlContentTypesModel, link.resolvedTarget)?.startsWith('image/')))
                 throw new Error('Invalid XLSX VML image relationship: ' + part + '#' + link.id);
         }
         validateVmlImageLinks(entries, graph, part, office);
@@ -173,7 +174,7 @@ export function validateXlsxLegacyDrawingParts(entries: Entries, graph: Graph, i
         const worksheetRoot = childOoxmlElements(doc, undefined, undefined)[0];
         const links = graph.relationshipSets.find(set => set.sourcePart === sheet.partPath)?.relationships ?? [];
         xlsxLegacyDrawingRelationship(entries, graph, {
-            worksheetRoot, worksheetPart: sheet.partPath, spreadsheetNamespace: profile.spreadsheetml,
+            worksheetRoot: worksheetRoot as Element, worksheetPart: sheet.partPath, spreadsheetNamespace: profile.spreadsheetml,
             relationshipAttributeNamespace: profile.relationshipAttributes, documentRelationshipNamespace: office,
         }, links);
     }

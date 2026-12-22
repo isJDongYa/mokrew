@@ -1,3 +1,4 @@
+import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
 import { Buffer } from 'node:buffer';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
@@ -44,7 +45,7 @@ function sourceReference(source: ModelSource, relationshipId: string | undefined
     || relation.targetMode === (role === 'embedded' ? 'Internal' : 'External')));
   const partPath = validRelationship && relation?.targetMode === 'Internal' ? relation.resolvedTarget : undefined;
   const bytes = partPath ? source.entries.get(partPath) : undefined;
-  const contentType = partPath ? ooxmlContentTypeForPart(source.contentTypes, partPath) as string | undefined : undefined;
+  const contentType = partPath ? ooxmlContentTypeForPart(source.contentTypes as OoxmlContentTypesModel, partPath) : undefined;
   const mimeType = kind === 'model' && bytes && contentType && modelContentTypes.has(contentType) && validGlb(bytes)
     ? modelGlbMime : kind === 'image' && bytes && contentType?.startsWith('image/') ? contentType : undefined;
   return Object.freeze({

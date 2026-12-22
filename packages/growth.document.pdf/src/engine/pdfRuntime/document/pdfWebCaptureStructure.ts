@@ -42,10 +42,10 @@ export function extractPdfWebCapture(document: Parameters<typeof pdfStructureRes
         const command = pdfStructureResolvedDict(document,value);
         const url = text(command?.entries.URL);
         if (!url) return [];
-        const posted = get(command.entries.P);
+        const posted = get(command!.entries.P);
         const post = typeof posted==='string' ? 'inline' : isPdfStream(posted) ? 'stream' : undefined;
-        const contentType = text(command.entries.CT) ?? 'application/x-www-form-urlencoded';
-        return [{url,levels:pdfNumericValue(get(command.entries.L)) ?? 1,
+        const contentType = text(command!.entries.CT) ?? 'application/x-www-form-urlencoded';
+        return [{url,levels:pdfNumericValue(get(command!.entries.L)) ?? 1,
             ...(post ? {method:'POST',contentType,payloadStorage:post} : {})}];
     });
     return {version:pdfNumericValue(get(info.entries.V)),commands,sets:[...sets.values()]};

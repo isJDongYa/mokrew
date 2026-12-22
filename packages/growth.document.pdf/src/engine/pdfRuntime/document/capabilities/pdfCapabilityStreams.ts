@@ -1,9 +1,10 @@
-// @ts-nocheck
+import type { PdfCapabilityFeature, PdfCapabilityIssue } from '../../pdfTypes.js';
+import type { PdfDocumentModel } from '../pdfDocumentModel.js';
 import { getUnsupportedPdfStreamFilters } from '../../filters/pdfFilters.js';
 import { isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { addUniqueCapabilityIssue } from './pdfCapabilityIssues.js';
-export function analyzePdfStreamFilterCapabilities(document, issues) {
-    const unsupportedFilters = new Set();
+export function analyzePdfStreamFilterCapabilities(document: PdfDocumentModel, issues: PdfCapabilityIssue[]): PdfCapabilityFeature {
+    const unsupportedFilters = new Set<string>();
     for (const object of document.objects.values()) {
         if (!isPdfStream(object.value)) {
             continue;

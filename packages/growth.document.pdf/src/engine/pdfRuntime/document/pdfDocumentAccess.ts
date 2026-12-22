@@ -42,7 +42,7 @@ export function authenticatePdfForReading(detected: PdfDocumentModel, password?:
     throw error;
   }
   if (model.security.decryption.status !== 'authenticated') {
-    if (model.security.decryption.status === 'unsupported' && model.security.decryption.reason.includes('integrity MAC'))
+    if (model.security.decryption.status === 'unsupported' && model.security.decryption.reason!.includes('integrity MAC'))
       throw new Error('此 PDF 带有无法验证的文档完整性保护。');
     throw new Error('此 PDF 的加密筛选器暂不支持。');
   }
@@ -83,9 +83,9 @@ export function summarizePdfAccess(model: PdfDocumentModel): PdfReadAccess | und
     return allowsUser(permissionBits[permission]) && (permission !== 'printHigh' || allowsUser(3));
   });
   return {
-    authenticatedAs: security.decryption.authenticatedAs,
-    method: security.decryption.method,
-    keyLengthBits: security.decryption.keyLengthBits,
+    authenticatedAs: security.decryption.authenticatedAs!,
+    method: security.decryption.method!,
+    keyLengthBits: security.decryption.keyLengthBits!,
     encryptMetadata: security.encryptMetadata ?? true, permissions,
     print: allowed(3), printHigh: allowed(3) && (revision < 3 || allowed(12)),
     copy: allowed(5), assistive: allowed(5) || revision >= 3 && allowed(10), modify: allowed(4), annotate: allowed(6), form: revision < 3 ? allowed(6) : allowed(9) || allowed(6),
@@ -124,7 +124,7 @@ export function pdfProtectionDetails(model:PdfDocumentModel, access:PdfReadAcces
   policy:ReturnType<typeof pdfActionPolicy>, signed:boolean) {
   const security=model.security;
   const revision=security.publicKeyHandler ? security.version : security.revision;
-  const method=(filter:string|undefined)=>pdfCryptMethodForFilter(security.cryptFilters,filter,revision);
+  const method=(filter:string|undefined)=>pdfCryptMethodForFilter(security.cryptFilters,filter,revision!);
   const reason=signed ? 'signed-document' : access.authenticatedAs==='user' ? 'owner-required'
     : policy.mode==='reorder-only' ? 'reorder-only' : 'read-only';
   const restricted:Record<string,string>={};

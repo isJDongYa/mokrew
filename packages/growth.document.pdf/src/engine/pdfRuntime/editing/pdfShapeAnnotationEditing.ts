@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PdfEditParameters } from '../pdfTypes.js';
+import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { isPdfDict, isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
 import { decodePdfTextString, encodePdfTextStringHex } from '@mokrew/document/pdf/syntax/pdfTextString';
@@ -9,7 +10,7 @@ import { appendPdfMeasurementCaption, pdfShapeMeasurement, validateAnnotationCal
 export const PDF_SHAPE_ANNOTATION_TYPES = Object.freeze(['Line', 'Square', 'Circle', 'Polygon', 'PolyLine']);
 const lineEndings = new Set(['None', 'Square', 'Circle', 'Diamond', 'OpenArrow', 'ClosedArrow', 'Butt', 'ROpenArrow', 'RClosedArrow', 'Slash']);
 
-export function validatePdfShapeAnnotationCommand(command, { update = false } = {}) {
+export function validatePdfShapeAnnotationCommand(command: PdfEditParameters, { update = false } = {}) {
     if (!update) validateShapeType(command.shapeType);
     if (!update || command.geometry !== undefined) validateGeometry(command.geometry, command.shapeType);
     if (command.width !== undefined && (!Number.isFinite(command.width) || command.width <= 0)) throw new RangeError('PDF shape annotation width must be positive');
@@ -22,7 +23,7 @@ export function validatePdfShapeAnnotationCommand(command, { update = false } = 
         throw new RangeError('PDF polygon cloud intensity must be from 0 through 2');
     }
     if (command.lineEndings !== undefined && (!['Line', 'PolyLine'].includes(command.shapeType) || !Array.isArray(command.lineEndings)
-        || command.lineEndings.length !== 2 || !command.lineEndings.every(ending => lineEndings.has(ending)))) {
+        || command.lineEndings.length !== 2 || !command.lineEndings.every((ending: string) => lineEndings.has(ending)))) {
         throw new RangeError('PDF line endings require two supported styles on a line or open polygon');
     }
     if (command.calibration !== undefined) validateAnnotationCalibration(command.calibration, command.shapeType);
@@ -33,7 +34,7 @@ export function validatePdfShapeAnnotationCommand(command, { update = false } = 
         && command.cloudIntensity === undefined) throw new TypeError('PDF shape annotation update must change its geometry, appearance, or text');
 }
 
-export function pdfShapeAnnotationStyle(command, entries = {}, resolve = value=>value, allowPath = false) {
+export function pdfShapeAnnotationStyle(command: PdfEditParameters, entries: Record<string, any> = {}, resolve = (value: any)=>value, allowPath = false) {
     const shapeType = command.shapeType ?? (isPdfName(entries.Subtype) ? entries.Subtype.value : undefined);
     validateShapeType(shapeType);
     const borderStyle = isPdfDict(entries.BS) ? entries.BS.entries : {};
@@ -47,9 +48,9 @@ export function pdfShapeAnnotationStyle(command, entries = {}, resolve = value=>
     if (path && (entries.Measure !== undefined || command.calibration !== undefined)) {
         throw new TypeError('Move the measured curved annotation without regenerating its calibrated appearance');
     }
-    const width = command.width ?? (Number.isFinite(borderStyle.W) && borderStyle.W > 0 ? borderStyle.W : 1);
+    const width = command.width ?? (Number.isFinite(borderStyle.W) && (borderStyle.W! as number) > 0 ? borderStyle.W : 1);
     const border = command.borderStyle ?? (isPdfName(borderStyle.S) ? borderStyle.S.value : 'S');
-    const dash = border === 'D' && Array.isArray(borderStyle.D) && borderStyle.D.length && borderStyle.D.every(i => Number.isFinite(i) && i >= 0) && borderStyle.D.some(i => i > 0)
+    const dash = border === 'D' && Array.isArray(borderStyle.D) && borderStyle.D.length && (borderStyle.D as number[]).every((i) => Number.isFinite(i) && i >= 0) && (borderStyle.D as number[]).some((i) => i > 0)
         ? [...borderStyle.D] : border === 'D' ? [4, 3] : undefined;
     const endings = command.lineEndings ?? (Array.isArray(entries.LE) && entries.LE.length === 2 && entries.LE.every(item => isPdfName(item) && lineEndings.has(item.value))
         ? entries.LE.map(item => item.value) : undefined);
@@ -57,12 +58,12 @@ export function pdfShapeAnnotationStyle(command, entries = {}, resolve = value=>
     const cloud = shapeType === 'Polygon' && !path ? command.cloudIntensity
         ?? (isPdfName(effect.S) && effect.S.value === 'C' && Number.isFinite(effect.I) ? Math.max(0,Math.min(2,effect.I)) : 0) : 0;
     const radius = cloud ? 3 + cloud * 4 : 0;
-    const pad = endings?.some(ending => ending !== 'None') ? Math.max(7, width * 4) + width / 2 : width / 2 + radius;
+    const pad = endings?.some((ending: string) => ending !== 'None') ? Math.max(7, width * 4) + width / 2 : width / 2 + radius;
     const measurement = pdfShapeMeasurement(command, entries, shapeType, geometry,resolve);
     const rect = ['Line', 'Polygon', 'PolyLine'].includes(shapeType) ? vertexRect(geometry, pad) : normalizedRect(geometry);
     if (measurement) {
-        const extra = Math.max(0, measurement.label.length * 6 + 10 - rect[2] + rect[0]) / 2;
-        rect[0] -= extra; rect[2] += extra; rect[3] += 19;
+        const extra = Math.max(0, measurement.label.length * 6 + 10 - rect![2]! + rect![0]!) / 2;
+        rect![0]! -= extra; rect![2]! += extra; rect![3]! += 19;
     }
     return Object.freeze({
         shapeType, geometry: [...geometry], path, width, border, dash, endings,
@@ -75,7 +76,7 @@ export function pdfShapeAnnotationStyle(command, entries = {}, resolve = value=>
     });
 }
 
-export function createPdfShapeAnnotationAppearanceStream(style) {
+export function createPdfShapeAnnotationAppearanceStream(style: Record<string, any>) {
     const [left, bottom, right, top] = style.rect;
     const boxWidth = right - left;
     const boxHeight = top - bottom;
@@ -96,7 +97,7 @@ export function createPdfShapeAnnotationAppearanceStream(style) {
     }
     else if (style.cloud) appendCloudOutline(commands, style, left, bottom);
     else appendVertices(commands, style.geometry, left, bottom, style.shapeType === 'Polygon', Boolean(style.fillColor));
-    if (style.endings?.some(ending => ending !== 'None')) {
+    if (style.endings?.some((ending: string) => ending !== 'None')) {
         const first = style.path ? [...style.path[0],...style.path[1].slice(0,2)] : style.geometry.slice(0, 4);
         const tail = style.path?.at(-1);
         const last = tail?.length === 2 ? [...style.path.at(-2).slice(-2), ...tail] : style.geometry.slice(-4);
@@ -109,19 +110,19 @@ export function createPdfShapeAnnotationAppearanceStream(style) {
     commands.push('Q');
     return pdfAuthoredContentDraft(commands.join('\n'), {
         Type: name('XObject'), Subtype: name('Form'), FormType: 1, BBox: [0, 0, boxWidth, boxHeight],
-        Resources: dict({ ...caption, ExtGState: dict({ GS0: dict({ Type: name('ExtGState'), CA: style.opacity, ca: style.fillOpacity ?? style.opacity }) }) }),
+        Resources: dict({ ...caption, ExtGState: dict({ GS0: dict({ Type: name('ExtGState'), CA: style.opacity, ca: style.fillOpacity ?? style.opacity }) }) } as Record<string, PdfValue>),
     });
 }
 
-export function pdfShapeBorderDictionary(style, previous) {
-    const attributes = { ...(isPdfDict(previous) ? previous.entries : {}), Type: name('Border'), W: style.width, S: name(style.border) };
+export function pdfShapeBorderDictionary(style: Record<string, any>, previous: Record<string, any>) {
+    const attributes: Record<string, any> = { ...(isPdfDict(previous) ? previous.entries : {}), Type: name('Border'), W: style.width, S: name(style.border) };
     if (style.dash) attributes.D = style.dash;
     else delete attributes.D;
     return dict(attributes);
 }
 
-export function writePdfShapeProperties(entries, style, previousBorder = entries.BS) {
-    Object.assign(entries, { Rect: style.rect, BS: pdfShapeBorderDictionary(style, previousBorder), C: style.color, CA: style.opacity });
+export function writePdfShapeProperties(entries: Record<string, PdfValue>, style: Record<string, any>, previousBorder = entries.BS) {
+    Object.assign(entries, { Rect: style.rect, BS: pdfShapeBorderDictionary(style, previousBorder as Record<string, any>), C: style.color, CA: style.opacity });
     if (style.shapeType === 'Line') entries.L = style.geometry;
     if (['Polygon', 'PolyLine'].includes(style.shapeType) && !style.path) entries.Vertices = style.geometry;
     if (style.cloud) entries.BE = dict({ S: name('C'), I: style.cloud });
@@ -143,7 +144,7 @@ export function writePdfShapeProperties(entries, style, previousBorder = entries
     return entries;
 }
 
-function paintEnding(commands, ending, x, y, dx, dy, width) {
+function paintEnding(commands: string[], ending: string, x: number, y: number, dx: number, dy: number, width: number) {
     const length = Math.hypot(dx, dy);
     if (!length || ending === 'None') return;
     const ux = dx / length;
@@ -169,7 +170,7 @@ function paintEnding(commands, ending, x, y, dx, dy, width) {
     commands.push('Q');
 }
 
-function appendEllipse(commands, width, height, strokeWidth, filled) {
+function appendEllipse(commands: string[], width: number, height: number, strokeWidth: number, filled: boolean) {
     const inset = strokeWidth / 2;
     const left = inset; const bottom = inset; const right = width - inset; const top = height - inset;
     const centerX = (left + right) / 2; const centerY = (bottom + top) / 2;
@@ -181,27 +182,27 @@ function appendEllipse(commands, width, height, strokeWidth, filled) {
         `${formatNumber(centerX - radiusX)} ${formatNumber(centerY - radiusY * k)} ${formatNumber(centerX - radiusX * k)} ${formatNumber(centerY - radiusY)} ${formatNumber(centerX)} ${formatNumber(centerY - radiusY)} c`,
         `${formatNumber(centerX + radiusX * k)} ${formatNumber(centerY - radiusY)} ${formatNumber(centerX + radiusX)} ${formatNumber(centerY - radiusY * k)} ${formatNumber(centerX + radiusX)} ${formatNumber(centerY)} c`, filled ? 'B' : 'S');
 }
-function appendVertices(commands, vertices, left, bottom, closed, filled) {
-    commands.push(`${formatNumber(vertices[0] - left)} ${formatNumber(vertices[1] - bottom)} m`);
+function appendVertices(commands: string[], vertices: number[], left: number, bottom: number, closed: boolean, filled: boolean) {
+    commands.push(`${formatNumber(vertices[0]! - left)} ${formatNumber(vertices[1]! - bottom)} m`);
     for (let index = 2; index < vertices.length; index += 2) {
-        commands.push(`${formatNumber(vertices[index] - left)} ${formatNumber(vertices[index + 1] - bottom)} l`);
+        commands.push(`${formatNumber(vertices[index]! - left)} ${formatNumber(vertices[index + 1]! - bottom)} l`);
     }
     if (closed) commands.push('h');
     commands.push(closed && filled ? 'B' : 'S');
 }
 
-function appendCloudOutline(commands, style, left, bottom) {
-    const vertices = [];
+function appendCloudOutline(commands: string[], style: Record<string, any>, left: number, bottom: number) {
+    const vertices: Record<string, any>[] = [];
     for (let index=0; index<style.geometry.length; index+=2) {
         vertices.push({x:style.geometry[index]-left,y:style.geometry[index+1]-bottom});
     }
     const signedArea = vertices.reduce((sum,point,index)=>{
-        const next=vertices[(index+1)%vertices.length];
+        const next=vertices[(index+1)%vertices.length]!;
         return sum+point.x*next.y-point.y*next.x;
     },0);
-    commands.push(`${formatNumber(vertices[0].x)} ${formatNumber(vertices[0].y)} m`);
+    commands.push(`${formatNumber(vertices[0]!.x)} ${formatNumber(vertices[0]!.y)} m`);
     for (const [index,point] of vertices.entries()) {
-        const next=vertices[(index+1)%vertices.length];
+        const next=vertices[(index+1)%vertices.length]!;
         const dx=next.x-point.x, dy=next.y-point.y;
         const length=Math.hypot(dx,dy);
         if (length<1e-6) continue;
@@ -217,8 +218,8 @@ function appendCloudOutline(commands, style, left, bottom) {
     }
     commands.push('h',style.fillColor?'B':'S');
 }
-function validateShapeType(value) { if (!PDF_SHAPE_ANNOTATION_TYPES.includes(value)) throw new RangeError(`PDF shape annotation type must be one of ${PDF_SHAPE_ANNOTATION_TYPES.join(', ')}`); }
-function validateGeometry(value, shapeType) {
+function validateShapeType(value: string) { if (!PDF_SHAPE_ANNOTATION_TYPES.includes(value)) throw new RangeError(`PDF shape annotation type must be one of ${PDF_SHAPE_ANNOTATION_TYPES.join(', ')}`); }
+function validateGeometry(value: any[], shapeType: string) {
     const vertexShape = ['Polygon', 'PolyLine'].includes(shapeType);
     const minimum = shapeType === 'Polygon' ? 6 : 4;
     if (!Array.isArray(value) || value.length % 2 !== 0 || value.length < minimum
@@ -231,14 +232,14 @@ function validateGeometry(value, shapeType) {
     if (vertexShape && distinct.size < (shapeType === 'Polygon' ? 3 : 2)) throw new RangeError(`PDF ${shapeType} annotation requires distinct vertices`);
     if (shapeType === 'Polygon' && pdfPolygonArea(value) === 0) throw new RangeError('PDF Polygon annotation vertices must enclose a non-zero area');
 }
-function vertexRect(value, pad) {
-    const xs = value.filter((_, index) => index % 2 === 0);
-    const ys = value.filter((_, index) => index % 2 === 1);
+function vertexRect(value: any[], pad: number) {
+    const xs = value.filter((_: unknown, index: number) => index % 2 === 0);
+    const ys = value.filter((_: unknown, index: number) => index % 2 === 1);
     return [Math.min(...xs) - pad, Math.min(...ys) - pad, Math.max(...xs) + pad, Math.max(...ys) + pad];
 }
-function normalizedRect(value) { return [Math.min(value[0], value[2]), Math.min(value[1], value[3]), Math.max(value[0], value[2]), Math.max(value[1], value[3])]; }
-function validateRgb(value, label) { if (!Array.isArray(value) || value.length !== 3 || value.some((item) => !Number.isFinite(item) || item < 0 || item > 1)) throw new TypeError(`PDF shape annotation ${label} must contain three numbers from 0 through 1`); }
-function rgb(value, fallback) { return Array.isArray(value) && value.length === 3 && value.every(Number.isFinite) ? [...value] : fallback ? [...fallback] : undefined; }
-function name(value) { return { kind: 'name', value }; }
-function dict(entries) { return { kind: 'dict', entries }; }
-function formatNumber(value) { return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(6))); }
+function normalizedRect(value: any[]): number[] | null { return [Math.min(value[0], value[2]), Math.min(value[1], value[3]), Math.max(value[0], value[2]), Math.max(value[1], value[3])]; }
+function validateRgb(value: any[], label: string) { if (!Array.isArray(value) || value.length !== 3 || value.some((item) => !Number.isFinite(item) || item < 0 || item > 1)) throw new TypeError(`PDF shape annotation ${label} must contain three numbers from 0 through 1`); }
+function rgb(value: any[], fallback?: number[]) { return Array.isArray(value) && value.length === 3 && value.every(Number.isFinite) ? [...value] : fallback ? [...fallback] : undefined; }
+function name(value: string) { return { kind: 'name' as const, value }; }
+function dict(entries: Record<string, PdfValue>): PdfDictValue { return { kind: 'dict' as const, entries }; }
+function formatNumber(value: number) { return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(6))); }

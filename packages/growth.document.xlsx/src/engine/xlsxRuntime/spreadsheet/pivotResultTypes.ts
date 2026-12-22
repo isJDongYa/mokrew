@@ -46,7 +46,11 @@ export function cacheItem(field: CacheField | undefined, index: number | undefin
   const value = values?.[index];
   if (typeof value === 'string' && types?.[index] === 'd') {
     const date = new Date(value.endsWith('Z') || /[+-]\d\d:\d\d$/u.test(value) ? value : value + 'Z');
-    if (!Number.isNaN(date.getTime())) return xlsxDateTimeToSerial(date, dateSystem);
+    if (!Number.isNaN(date.getTime())) return xlsxDateTimeToSerial({
+      year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate(),
+      hour: date.getUTCHours(), minute: date.getUTCMinutes(), second: date.getUTCSeconds(),
+      nanosecond: date.getUTCMilliseconds() * 1_000_000,
+    }, dateSystem);
   }
   if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return value;
 }

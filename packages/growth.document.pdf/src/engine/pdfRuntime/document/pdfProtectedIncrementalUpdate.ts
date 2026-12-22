@@ -91,7 +91,7 @@ export function createPdfProtectedIncrementalUpdate(
     || !Array.isArray(ids) || ids.length!==2 || ids.some(id=>typeof id!=='string')) return;
   const { stringFilter, streamFilter, embeddedFileFilter } = security;
   const revision = publicKey ? method === 'AESV2' ? 4 : 6 : security.revision;
-  const selected = (filter?: string) => pdfCryptMethodForFilter(security.cryptFilters, filter, revision);
+  const selected = (filter?: string) => pdfCryptMethodForFilter(security.cryptFilters, filter, revision!);
   const stringMethod = selected(stringFilter);
   const streamMethod = selected(streamFilter);
   const embeddedFileMethod = selected(embeddedFileFilter ?? streamFilter);
@@ -196,7 +196,7 @@ export function createPdfProtectedIncrementalUpdate(
     trailer() {
       return {
         Encrypt:reference,
-        ID:[{ kind:'hex-bytes', data:Buffer.from(ids[0],'latin1') },{ kind:'hex-bytes', data:cryptography.randomBytes(16) }],
+        ID:[{ kind:'hex-bytes', data:Buffer.from(ids[0] as string,'latin1') },{ kind:'hex-bytes', data:cryptography.randomBytes(16) }],
       };
     },
     seal: typeof salt === 'string' && integrityDigest ? (prefix: Buffer[], suffix: Buffer) => {

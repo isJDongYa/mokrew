@@ -1,10 +1,11 @@
-// @ts-nocheck
+import type { PdfHalftoneSnapshot } from '../pdfTypes.js';
+import type { PdfDictValue, PdfIndirectObject, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfDictFromValue, pdfNameValue, pdfNumericValue, pdfStreamFromValue, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
-function halftoneDict(objects, value) {
+function halftoneDict(objects: Map<string, PdfIndirectObject>, value: PdfValue): PdfDictValue | null {
     const resolved = resolvePdfValue(objects, value);
     return pdfStreamFromValue(resolved)?.dict ?? pdfDictFromValue(resolved);
 }
-export function resolvePdfHalftone(objects, value) {
+export function resolvePdfHalftone(objects: Map<string, PdfIndirectObject>, value: PdfValue | undefined): PdfHalftoneSnapshot | null | undefined {
     if (typeof value === 'undefined') {
         return undefined;
     }

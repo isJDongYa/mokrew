@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PdfDocumentStructureSnapshot } from '../pdfTypes.js';
+import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { extractPdfCatalogResources } from './pdfCatalogResources.js';
 import { extractPdfAcroForm, extractPdfAcroFormFields } from './pdfAcroformStructure.js';
 import { extractPdfAttachments } from './pdfAttachmentStructure.js';
@@ -22,7 +23,7 @@ import { extractPdfPageLabels } from './pdfPageLabelStructure.js';
 import { extractPdfStreamFilters } from './pdfStreamFilterStructure.js';
 import { effectivePdfViewerSettings, extractPdfViewerPreferences } from './pdfViewerPreferencesStructure.js';
 import { pdfStructureActionSnapshot, pdfStructureAdditionalActionsSnapshot } from './pdfActionStructure.js';
-export function extractPdfDocumentStructure(document) {
+export function extractPdfDocumentStructure(document: PdfDocumentModel): PdfDocumentStructureSnapshot {
     const formFields = extractPdfAcroFormFields(document);
     const pageLabels = extractPdfPageLabels(document);
     const namedDestinations = extractPdfNamedDestinations(document);

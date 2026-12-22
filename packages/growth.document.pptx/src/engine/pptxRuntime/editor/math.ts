@@ -1,3 +1,4 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { officeMathLinearSource, setOfficeMathSlot } from '@mokrew/document/opc/ooxml/office-math';
 import { childOoxmlElements, cloneOoxmlNode } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -28,6 +29,6 @@ export function editPptxMathSlot(body: Syntax, sources: WeakMap<Syntax, Syntax> 
   const next = cloneOoxmlNode(fallback);
   const text = mathFallbackTextNode(next, profile, body);
   if (!text) throw new Error('PPTX equation compatibility text shape is missing');
-  setElementText(text, after);
+  setElementText(text as OoxmlXmlElement, after);
   return next;
 }

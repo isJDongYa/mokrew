@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { updateGridShape, updateSharedStringReferences } from './gridIndex.js';
 import { planXlsxMergedMetadata } from './metadataBindings.js';
@@ -6,18 +5,18 @@ import { fallbackText, previewDataType } from '../spreadsheet/cellPresentation.j
 import { parseXlsxCellRangeReference } from '../spreadsheet/cellReference.js';
 import { describeXlsxMergeRange, validateMergedRange } from '../spreadsheet/mergedCellEditor.js';
 
-export function editXlsxAstMergedRanges(ast, command, review) {
+export function editXlsxAstMergedRanges(ast: Record<string, any>, command: Record<string, any>, review: any[]) {
   if (!['sheet.mergeCells', 'sheet.unmergeCells'].includes(command.kind)) return undefined;
   const worksheet = ast.worksheets.get(command.sheetId);
   if (!worksheet || worksheet.opaqueSource) throw new Error(`XLSX worksheet was not found: ${command.sheetId}`);
   if (command.kind === 'sheet.unmergeCells') {
     const range = validateMergedRange(command.range);
-    const existingIndex = worksheet.mergedRanges.findIndex(({ reference }) => reference === range.reference);
+    const existingIndex = worksheet.mergedRanges.findIndex(({ reference }: Record<string, any>) => reference === range.reference);
     if (existingIndex < 0) throw new Error(`XLSX merged-cell range does not exist: ${range.reference}`);
     const metadata = planXlsxMergedMetadata(ast.metadataCatalog, worksheet, range, [], true);
     return mergedRangeChange(ast, worksheet, {
       metadata,
-      ranges: Object.freeze(worksheet.mergedRanges.filter(({ reference }) => reference !== range.reference)),
+      ranges: Object.freeze(worksheet.mergedRanges.filter(({ reference }: Record<string, any>) => reference !== range.reference)),
       edit: Object.freeze({ kind: command.kind, sheetId: command.sheetId, range: range.reference }),
       changedRange: worksheet.mergedRanges[existingIndex],
       structuralKind: 'delete',
@@ -31,7 +30,7 @@ export function editXlsxAstMergedRanges(ast, command, review) {
   if (destructive.length > 0) {
     const issue = {code:'XLSX_MERGE_CONFIRMATION',severity:'warning',sheet:command.sheetId,
       range:range.reference,cell:destructive[0].reference,count:destructive.length,
-      cells:destructive.slice(0,32).map(cell=>cell.reference)};
+      cells:destructive.slice(0,32).map((cell: Record<string, any>)=>cell.reference)};
     if (review) review.push(issue);
     else if (command.discardCoveredContent !== true) throw Object.assign(
       new Error('XLSX merged-cell range covers cell content ('+issue.cells.join(', ')+'); set discardCoveredContent to merge'),issue);
@@ -60,13 +59,13 @@ export function editXlsxAstMergedRanges(ast, command, review) {
     // The compiler also removes empty, unstyled covered cells. Retire
     // those nodes in the candidate so a saved selection cannot change
     // from an explicit blank to an absent cell only on the next open.
-    removedContent: covered.filter(cell => clearedCells.has(cell) ||
+    removedContent: covered.filter((cell: Record<string, any>) => clearedCells.has(cell) ||
       cell.styleIndex===undefined && !cell.phonetic && !cell.metadata),
     inverse: mergeInverse(command.sheetId, range.reference, destructive),
   });
 }
 
-export function projectXlsxMerges(ranges) {
+export function projectXlsxMerges(ranges: any[]) {
   return ranges.map(({ reference, topLeftCell, rowCount, columnCount }) => {
     const { start } = parseXlsxCellRangeReference(reference);
     return { reference, topLeftCell, startRow: start.row, startColumn: start.column,
@@ -74,15 +73,15 @@ export function projectXlsxMerges(ranges) {
   });
 }
 
-export function mergedRangeCoveringCell(worksheet, row, column) {
-  return worksheet.mergedRanges.find(({ reference }) => {
+export function mergedRangeCoveringCell(worksheet: Record<string, any>, row: number, column: number) {
+  return worksheet.mergedRanges.find(({ reference }: Record<string, any>) => {
     const range = parseXlsxCellRangeReference(reference);
     return row >= range.start.row && row <= range.end.row
       && column >= range.start.column && column <= range.end.column;
   });
 }
 
-function mergeInverse(sheetId, range, removedContent) {
+function mergeInverse(sheetId: string, range: string, removedContent: any[]) {
   const unmerge = Object.freeze({ kind: 'sheet.unmergeCells', sheetId, range });
   if (!removedContent.length) return unmerge;
   const restore = removedContent.map(cell => Object.freeze({
@@ -92,16 +91,16 @@ function mergeInverse(sheetId, range, removedContent) {
   return Object.freeze({ kind: 'document.batch', commands: Object.freeze([unmerge, ...restore]) });
 }
 
-function clearCoveredPreview(preview, sheetId, cleared, cells, shape) {
-  const present = new Set(shape.rows.map(row=>row.index));
+function clearCoveredPreview(preview: Record<string, any>, sheetId: string, cleared: Set<string>, cells: ReadonlyMap<string, unknown>, shape: Record<string, any>) {
+  const present = new Set(shape.rows.map((row: Record<string, any>)=>row.index));
   const workbook = preview.workbook;
-  const sheets = workbook.sheets.map(sheet => {
+  const sheets = workbook.sheets.map((sheet: Record<string, any>) => {
     if (sheet.id !== sheetId) return sheet;
     return Object.freeze({ ...sheet, maxColumn:shape.maxColumn,
       maxRow:Math.max(shape.maxRow,shape.rows.at(-1)?.index ?? 0),
-      rows: Object.freeze(sheet.rows.filter(row => present.has(row.index)).map(row => {
-      if (!row.cells.some(cell => cleared.has(cell.ref))) return row;
-      return Object.freeze({ ...row, cells: Object.freeze(row.cells.filter(cell => !cleared.has(cell.ref) || cells.has(cell.ref)).map(cell => {
+      rows: Object.freeze(sheet.rows.filter((row: Record<string, any>) => present.has(row.index)).map((row: Record<string, any>) => {
+      if (!row.cells.some((cell: Record<string, any>) => cleared.has(cell.ref))) return row;
+      return Object.freeze({ ...row, cells: Object.freeze(row.cells.filter((cell: Record<string, any>) => !cleared.has(cell.ref) || cells.has(cell.ref)).map((cell: Record<string, any>) => {
         if (!cleared.has(cell.ref)) return cell;
         const { formula, formulaBarValue, rawValue, value, dataType, richText, textKind,
           cellImage, temporal, formulaDiagnostic, ...blank } = cell;
@@ -112,19 +111,19 @@ function clearCoveredPreview(preview, sheetId, cleared, cells, shape) {
   return Object.freeze({ ...preview, workbook: Object.freeze({ ...workbook, sheets: Object.freeze(sheets) }) });
 }
 
-function applyMetadataPreview(preview, worksheet, originals, changed, cleared, sharedStrings) {
+function applyMetadataPreview(preview: Record<string, any>, worksheet: Record<string, any>, originals: Map<any, any>, changed: any[], cleared: Set<string>, sharedStrings: Record<string, any>) {
   const visible = [...changed].filter(([ref, cell]) => !cleared.has(ref)
     && cell.metadata?.richValue !== originals.get(ref)?.metadata?.richValue);
   if (!visible.length) return preview;
   const workbook = preview.workbook;
-  const sheets = workbook.sheets.map(sheet => {
+  const sheets = workbook.sheets.map((sheet: Record<string, any>) => {
     if (sheet.id !== worksheet.id) return sheet;
-    const rows = new Map(sheet.rows.map(row => [row.index, row]));
+    const rows = new Map<number, Record<string, any>>(sheet.rows.map((row: Record<string, any>) => [row.index, row]));
     const rewritten = new Map();
     for (const [ref, cell] of visible) {
-      const row = rewritten.get(cell.row) ?? [...(rows.get(cell.row)?.cells ?? [])];
+      const row = rewritten.get(cell.row) ?? [...((rows.get(cell.row) as { cells: any })?.cells ?? [])];
       rewritten.set(cell.row, row);
-      const index = row.findIndex(item => item.ref === ref);
+      const index = row.findIndex((item: Record<string, any>) => item.ref === ref);
       const rich = cell.metadata?.richValue;
       if (!rich && index < 0) continue;
       const source = row[index] ?? { ref, row: cell.row, column: cell.column, value: '' };
@@ -140,24 +139,24 @@ function applyMetadataPreview(preview, worksheet, originals, changed, cleared, s
       else row[index] = next;
     }
     for (const [index, cells] of rewritten) rows.set(index, Object.freeze({ ...rows.get(index), index,
-      cells: Object.freeze(cells.sort((a,b) => a.column - b.column)) }));
-    return Object.freeze({ ...sheet, rows: Object.freeze([...rows.values()].sort((a,b) => a.index - b.index)) });
+      cells: Object.freeze(cells.sort((a: Record<string, any>,b: Record<string, any>) => a.column - b.column)) }));
+    return Object.freeze({ ...sheet, rows: Object.freeze([...rows.values()].sort((a,b) => (a as { index: number }).index - (b as { index: number }).index)) });
   });
   return Object.freeze({ ...preview, workbook: Object.freeze({ ...workbook, sheets: Object.freeze(sheets) }) });
 }
 
-function mergedRangeChange(ast, worksheet, options) {
+function mergedRangeChange(ast: Record<string, any>, worksheet: Record<string, any>, options: Record<string, any>) {
   const { metadata } = options;
   const worksheets = new Map(ast.worksheets);
   const rootMeta = dirtyMeta(ast.meta);
-  const cleared = new Set((options.removedContent ?? []).map(cell => cell.reference));
-  const originals = new Map(worksheet.cells.map(cell => [cell.reference, cell]));
+  const cleared = new Set<string>((options.removedContent ?? []).map((cell: Record<string, any>) => cell.reference));
+  const originals = new Map<string, Record<string, any> & { row: number; column: number }>(worksheet.cells.map((cell: Record<string, any>) => [cell.reference, cell]));
   const cells = new Map(originals);
   for (const [ref, next] of metadata?.cells ?? []) cells.set(ref, next);
   for (const ref of new Set([...cleared, ...(metadata?.cells.keys() ?? [])])) {
     const current = cells.get(ref);
     if (!current) continue;
-    let next = current;
+    let next: typeof current = current;
     if (cleared.has(ref)) {
       const { content, formula, formulaResultSource, storageType, ...blank } = current;
       next = Object.freeze({ ...blank, storageType: 'n' });
@@ -171,9 +170,9 @@ function mergedRangeChange(ast, worksheet, options) {
   const plans = [...changedRefs].map(ref => ({
     previous: originals.get(ref), nextSemantic: cells.get(ref), reference: originals.get(ref) ?? cells.get(ref),
   }));
-  const sharedStrings = updateSharedStringReferences(ast.sharedStrings,plans);
-  const sorted = Object.freeze([...cells.values()].sort((a,b) => a.row - b.row || a.column - b.column));
-  const shape = updateGridShape(worksheet, sorted, plans, options.ranges);
+  const sharedStrings = updateSharedStringReferences(ast.sharedStrings,plans as Parameters<typeof updateSharedStringReferences>[1]);
+  const sorted = Object.freeze([...cells.values()].sort((a,b) => (a as { row: any }).row - (b as { row: any }).row || (a as { column: any }).column - (b as { column: any }).column));
+  const shape = updateGridShape(worksheet as Parameters<typeof updateGridShape>[0], sorted, plans as Parameters<typeof updateGridShape>[2], options.ranges);
   const cellPresentations = cleared.size ? new Map(worksheet.cellPresentations) : worksheet.cellPresentations;
   for (const ref of cleared) {
     if (!cells.has(ref)) cellPresentations.delete(ref);
@@ -183,7 +182,7 @@ function mergedRangeChange(ast, worksheet, options) {
     }
   }
   worksheets.set(worksheet.id, Object.freeze({
-    ...worksheet, cells:sorted, cellPresentations, rows:shape.rows, dimension:shape.dimension,
+    ...worksheet, cells:sorted, cellPresentations, rows:shape!.rows, dimension:shape!.dimension,
     mergedRanges: options.ranges,
     meta: dirtyMeta(worksheet.meta),
   }));
@@ -196,7 +195,7 @@ function mergedRangeChange(ast, worksheet, options) {
   const changedNodeIds = Object.freeze([nodeId, ...cellChanges.map(change => change.nodeId)]);
   const edit = Object.freeze({ ...options.edit,
     ...(ast.metadataCatalog ? { metadataPlan: metadata?.write ?? { additions: [], patches: [] } } : {}) });
-  let preview = clearCoveredPreview(ast.preview, worksheet.id, cleared, cells, shape);
+  let preview: Record<string, any> = clearCoveredPreview(ast.preview, worksheet.id, cleared, cells, shape!);
   if (metadata) preview = applyMetadataPreview(preview, worksheet, originals, metadata.cells, cleared, ast.sharedStrings);
   return Object.freeze({
     ast: Object.freeze({
@@ -211,7 +210,7 @@ function mergedRangeChange(ast, worksheet, options) {
       dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, ...changedNodeIds])]),
       gridEdits: Object.freeze([...ast.gridEdits, edit]),
       formulaCacheEdits: cleared.size
-        ? Object.freeze(ast.formulaCacheEdits.filter(edit => edit.sheetId !== worksheet.id || !cleared.has(edit.reference)))
+        ? Object.freeze(ast.formulaCacheEdits.filter((edit: Record<string, any>) => edit.sheetId !== worksheet.id || !cleared.has(edit.reference)))
         : ast.formulaCacheEdits,
     }),
     changed: true,
@@ -223,14 +222,14 @@ function mergedRangeChange(ast, worksheet, options) {
     inverse: metadata ? Object.freeze({ kind: 'xlsx.internal.restore', commandKind: edit.kind }) : options.inverse,
   });
 }
-function compareRanges(left, right) {
+function compareRanges(left: Record<string, any>, right: Record<string, any>) {
   const a = parseXlsxCellRangeReference(left.reference);
   const b = parseXlsxCellRangeReference(right.reference);
   return a.start.row - b.start.row || a.start.column - b.start.column
     || a.end.row - b.end.row || a.end.column - b.end.column;
 }
 
-function dirtyMeta(meta) {
+function dirtyMeta(meta: Record<string, any>) {
   if (meta.dirtyState === 'modified') return meta;
   return createNodeMeta({ ...meta, dirtyState: 'modified' });
 }

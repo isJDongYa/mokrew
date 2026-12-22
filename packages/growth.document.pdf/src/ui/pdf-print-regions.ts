@@ -82,7 +82,9 @@ export async function preparePrintRegions(blob:Blob,prepared:Field,resources:unk
   const surface=document.createElement('canvas');
   try{
     const page={...prepared,renderOps:commands.filter((_,i)=>!runs.indexes.has(i))};
-    await renderPdfPageToCanvas({canvas:surface,page,renderResources:resources,scale,devicePixelRatio:1,signal,
+    await renderPdfPageToCanvas({canvas: surface,
+  page: page as typeof page & Parameters<typeof renderPdfPageToCanvas>[0]["page"],
+  renderResources: resources as Parameters<typeof renderPdfPageToCanvas>[0]["renderResources"],scale,devicePixelRatio:1,signal,
       browserRuntime:{window,document}});
     signal.throwIfAborted();
     const {width:w,height:h}=surface;

@@ -80,7 +80,7 @@ export function displayGeometry(page:DocumentFields,bitmap:{width:number;height:
   const {x,y,width,height}=tile;
   if(!Number.isSafeInteger(bitmap.width)||!Number.isSafeInteger(bitmap.height)
       ||x+width>bitmap.width||y+height>bitmap.height)throw new RangeError('PDF 图块超出页面');
-  const transforms=pdfPageSurfaceTransforms(page,Number(page.width)*scale,Number(page.height)*scale,undefined,-x,-y);
+  const transforms=pdfPageSurfaceTransforms(page as Parameters<typeof pdfPageSurfaceTransforms>[0] & Record<string, unknown>,Number(page.width)*scale,Number(page.height)*scale,undefined,-x,-y);
   if (profile?.missingFont && Array.isArray(page.textItems)
     && page.textItems.some(item=>item?.fontSource==='system-substitute'))
     throw new Error('当前 PDF 显示目标不允许替代字体。');

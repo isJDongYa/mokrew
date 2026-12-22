@@ -1,19 +1,20 @@
-// @ts-nocheck
+import type { PdfShadingSnapshot } from '../pdfTypes.js';
+import type { PdfDictValue, PdfIndirectObject, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfArrayValue, pdfDictFromValue, pdfDictValue, pdfNameValue, pdfNumberArray, pdfNumericValue, pdfStreamFromValue, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { colorFromPdfPaintingSpace } from '../color/pdfColorspaces.js';
 import { pdfColorComponentCount } from '../color/pdfColorComponents.js';
 import { IDENTITY_PDF_MATRIX, multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
 import { resolvePdfMeshShading } from './pdfMeshShadings.js';
 import { createPdfShadingColorContext, pdfShadingGradientStops, resolvePdfShadingColorSpace } from './pdfShadingColors.js';
-function pdfBooleanPair(value) {
+function pdfBooleanPair(value: unknown): [boolean, boolean] {
     const values = pdfArrayValue(value);
     return [
         typeof values[0] === 'boolean' ? values[0] : false,
         typeof values[1] === 'boolean' ? values[1] : false,
     ];
 }
-function functionShading(objects, dict, functionValue, resources, metadata, environmentBonds, renderingIntent) {
-    const space = resolvePdfShadingColorSpace(objects, pdfDictValue(objects, dict, 'ColorSpace'), resources, environmentBonds, renderingIntent);
+function functionShading(objects: Map<string, PdfIndirectObject>, dict: PdfDictValue, functionValue: any, resources: PdfDictValue | null, metadata: Record<string, any>, environmentBonds: Record<string, any> | undefined, renderingIntent: string | undefined) {
+    const space = resolvePdfShadingColorSpace(objects, pdfDictValue(objects, dict, 'ColorSpace'), resources!, environmentBonds, renderingIntent);
     const domain = pdfNumberArray(pdfDictValue(objects, dict, 'Domain')) ?? [0, 1, 0, 1];
     const matrix = pdfNumberArray(pdfDictValue(objects, dict, 'Matrix')) ?? [1, 0, 0, 1, 0, 0];
     if (!space || domain.length !== 4 || domain[0] >= domain[1] || domain[2] >= domain[3] || matrix.length !== 6) return null;
@@ -29,13 +30,13 @@ function functionShading(objects, dict, functionValue, resources, metadata, envi
             const rgb = colorFromPdfPaintingSpace(context, space, values);
             const position = (row * side + col) * 4;
             for (let channel = 0; channel < 3; channel++) {
-                rgba[position + channel] = Math.round(255 * Math.max(0, Math.min(1, rgb[channel])));
+                rgba[position + channel] = Math.round(255 * Math.max(0, Math.min(1, rgb[channel]!)));
             }
         }
     }
-    return { kind: 'function', matrix, domain, width: side, height: side, rgba: rgba.toString('base64'), interpolate: true, ...metadata };
+    return { kind: 'function' as const, matrix:matrix as [number,number,number,number,number,number], domain:domain as [number,number,number,number], width: side, height: side, rgba: rgba.toString('base64'), interpolate: true, ...metadata };
 }
-export function resolvePdfShading(objects, value, resources, environmentBonds, renderingIntent) {
+export function resolvePdfShading(objects: Map<string, PdfIndirectObject>, value: PdfValue | undefined, resources: PdfDictValue | null, environmentBonds?: Record<string, any> | undefined, renderingIntent?: string): PdfShadingSnapshot | null {
     const resolved = resolvePdfValue(objects, value);
     const dict = pdfStreamFromValue(resolved)?.dict ?? pdfDictFromValue(resolved);
     if (!dict) {
@@ -43,8 +44,8 @@ export function resolvePdfShading(objects, value, resources, environmentBonds, r
     }
     const shadingType = pdfNumericValue(pdfDictValue(objects, dict, 'ShadingType'));
     const bbox = pdfNumberArray(pdfDictValue(objects, dict, 'BBox'));
-    const metadata = bbox?.length === 4 ? { bbox } : {};
-    if (shadingType>=4 && shadingType<=7) {
+    const metadata = bbox?.length === 4 ? { bbox: bbox as [number, number, number, number] } : {};
+    if (shadingType!>=4 && shadingType!<=7) {
         try {
             const mesh=resolvePdfMeshShading(objects,value,resources,environmentBonds,renderingIntent);
             return mesh && {...mesh,...metadata};
@@ -66,7 +67,7 @@ export function resolvePdfShading(objects, value, resources, environmentBonds, r
     if (shadingType === 2 && coords.length >= 4) {
         return {
             kind: 'axial',
-            coords: coords.slice(0, 4),
+            coords: coords.slice(0, 4) as [number, number, number, number],
             extend,
             stops,
             ...metadata,
@@ -75,7 +76,7 @@ export function resolvePdfShading(objects, value, resources, environmentBonds, r
     if (shadingType === 3 && coords.length >= 6) {
         return {
             kind: 'radial',
-            coords: coords.slice(0, 6),
+            coords: coords.slice(0, 6) as [number, number, number, number, number, number],
             extend,
             stops,
             ...metadata,
@@ -83,7 +84,7 @@ export function resolvePdfShading(objects, value, resources, environmentBonds, r
     }
     return null;
 }
-export function resolvePdfShadingPattern(objects, value, resources, environmentBonds, renderingIntent, baseCtm = IDENTITY_PDF_MATRIX) {
+export function resolvePdfShadingPattern(objects: Map<string, PdfIndirectObject>, value: PdfValue | undefined, resources: PdfDictValue | null, environmentBonds?: Record<string, any> | undefined, renderingIntent?: string, baseCtm = IDENTITY_PDF_MATRIX): PdfShadingSnapshot | null {
     const dict = pdfDictFromValue(resolvePdfValue(objects, value));
     if (!dict || pdfNumericValue(pdfDictValue(objects, dict, 'PatternType')) !== 2) {
         return null;
@@ -94,11 +95,11 @@ export function resolvePdfShadingPattern(objects, value, resources, environmentB
     const shading = resolvePdfShading(objects, original, resources, environmentBonds, intent ?? renderingIntent);
     if (!shading) return null;
     const matrix = pdfNumberArray(pdfDictValue(objects, dict, 'Matrix'));
-    const paint = { ctm: multiplyPdfMatrix(baseCtm, matrix?.length === 6 ? matrix : IDENTITY_PDF_MATRIX) };
+    const paint: Record<string, any> = { ctm: multiplyPdfMatrix(baseCtm, matrix?.length === 6 ? matrix : IDENTITY_PDF_MATRIX) };
     const shadingDictionary=pdfStreamFromValue(original)?.dict ?? pdfDictFromValue(original);
     const background=pdfNumberArray(pdfDictValue(objects,shadingDictionary,'Background'));
     if (background) {
-        const space=resolvePdfShadingColorSpace(objects,pdfDictValue(objects,shadingDictionary,'ColorSpace'),resources,environmentBonds,intent ?? renderingIntent);
+        const space=resolvePdfShadingColorSpace(objects,pdfDictValue(objects,shadingDictionary,'ColorSpace'),resources!,environmentBonds,intent ?? renderingIntent);
         if (space && background.length===pdfColorComponentCount(space)) {
             paint.background=colorFromPdfPaintingSpace(createPdfShadingColorContext(objects,environmentBonds,intent ?? renderingIntent),space,background);
         }

@@ -1,4 +1,8 @@
-// @ts-nocheck
+import type {
+  WordAstContext, WordListDefinitionEdit, WordMathAstExpressionEdit, WordParagraphFormatEdit,
+  WordPartChanges, WordTabStopEdit, WordTextRunEdit,
+} from '../../wordTypes.js';
+import type { OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { nativeParagraphName, wordAttributePrefix } from './wordAttributeNames.js';
 import { nativeWordIdentifier } from '../../wordIdentifiers.js';
 import { extendedSymbol } from '../../wordExtendedSymbol.js';
@@ -18,14 +22,14 @@ import { ensurePartRelationship, relationshipTargetById, removePartRelationship,
   ensureIgnorableNamespace, ensureNamespace, isWord, removeNode, visit, decodeImage, sanitizeImageName,
   uniquePartPath, randomWordId, pointUpdate, positiveDimension } from './wordDocumentEditor.part09.js';
 
-function repositionWordProtectedZeroWidthRuns(context, paragraph, runs, protectedRuns) {
+function repositionWordProtectedZeroWidthRuns(context: WordAstContext, paragraph: OoxmlXmlElement, runs: readonly WordTextRunEdit[], protectedRuns: readonly WordTextRunEdit[]): void {
     if (protectedRuns.length === 0)
         return;
     paragraph.children = paragraph.children.flatMap((node) => {
         const stripped = stripWordProtectedZeroWidthRuns(context, node);
         return stripped ? [stripped] : [];
     });
-    const anchors = [];
+    const anchors: Array<{ offset: number; run: WordTextRunEdit }> = [];
     let offset = 0;
     for (const run of runs) {
         if (run.noteReference || run.storyReferenceMark || run.noteSeparatorMark || run.lastRenderedPageBreak) {
@@ -34,7 +38,7 @@ function repositionWordProtectedZeroWidthRuns(context, paragraph, runs, protecte
         else
             offset += run.text.length;
     }
-    const assembled = [];
+    const assembled: OoxmlXmlNode[] = [];
     let remaining = paragraph.children;
     let previousOffset = 0;
     for (const anchor of anchors) {
@@ -46,7 +50,7 @@ function repositionWordProtectedZeroWidthRuns(context, paragraph, runs, protecte
     paragraph.children = [...assembled, ...remaining];
 }
 
-function stripWordProtectedZeroWidthRuns(context, node) {
+function stripWordProtectedZeroWidthRuns(context: WordAstContext, node: OoxmlXmlNode): OoxmlXmlNode | undefined {
     if (node.kind !== 'element')
         return node;
     if (wordNamespaces.has(node.name.namespaceUri)
@@ -76,9 +80,9 @@ function stripWordProtectedZeroWidthRuns(context, node) {
     return node;
 }
 
-function splitWordCurrentNodesAtOffset(context, nodes, offset) {
-    const before = [];
-    const after = [];
+function splitWordCurrentNodesAtOffset(context: WordAstContext, nodes: readonly OoxmlXmlNode[], offset: number): Readonly<{ before: OoxmlXmlNode[]; after: OoxmlXmlNode[] }> {
+    const before: OoxmlXmlNode[] = [];
+    const after: OoxmlXmlNode[] = [];
     let remaining = offset;
     let boundaryReached = false;
     for (const node of nodes) {
@@ -112,13 +116,13 @@ function splitWordCurrentNodesAtOffset(context, nodes, offset) {
     return { before, after };
 }
 
-function wordCurrentTextLength(node) {
+function wordCurrentTextLength(node: OoxmlXmlNode): number {
     if (node.kind === 'element' && (isWord(node, 'del') || isWord(node, 'moveFrom')))
         return 0;
     return wordVisibleTextLength(node);
 }
 
-function commonTextAffixes(oldText, newText) {
+function commonTextAffixes(oldText: string, newText: string): Readonly<{ prefix: number; suffix: number }> {
     let prefix = 0;
     while (prefix < oldText.length && prefix < newText.length && oldText[prefix] === newText[prefix])
         prefix += 1;
@@ -134,18 +138,18 @@ function commonTextAffixes(oldText, newText) {
     return { prefix, suffix };
 }
 
-function isLowSurrogate(value) {
+function isLowSurrogate(value: number): boolean {
     return value >= 0xDC00 && value <= 0xDFFF;
 }
 
-function isHighSurrogate(value) {
+function isHighSurrogate(value: number): boolean {
     return value >= 0xD800 && value <= 0xDBFF;
 }
 
-function sliceWordTextRunEdits(runs, start, end) {
+function sliceWordTextRunEdits(runs: readonly WordTextRunEdit[], start: number, end: number): WordTextRunEdit[] {
     if (start >= end)
         return [];
-    const output = [];
+    const output: WordTextRunEdit[] = [];
     let cursor = 0;
     for (const run of runs) {
         const runStart = cursor;
@@ -160,7 +164,7 @@ function sliceWordTextRunEdits(runs, start, end) {
     return output;
 }
 
-function wordVisibleTextValue(node) {
+function wordVisibleTextValue(node: OoxmlXmlNode): string {
     if (node.kind === 'element' && (isWord(node,'pPr') || isWord(node,'rPr'))) return '';
     if (node.kind === 'text' || node.kind === 'cdata')
         return '';
@@ -193,7 +197,7 @@ function wordVisibleTextValue(node) {
     return node.children.map(wordVisibleTextValue).join('');
 }
 
-function revisionRuns(nodes) {
+function revisionRuns(nodes: readonly OoxmlXmlNode[]): OoxmlXmlElement[] {
     return nodes.flatMap((node) => {
         if (node.kind !== 'element')
             return [];
@@ -206,8 +210,8 @@ function revisionRuns(nodes) {
     });
 }
 
-function deletedWordRun(context, run) {
-    const convert = (node) => {
+function deletedWordRun(context: WordAstContext, run: OoxmlXmlElement): OoxmlXmlElement {
+    const convert = (node: OoxmlXmlNode): OoxmlXmlNode => {
         if (node.kind !== 'element')
             return { ...node };
         const localName = isWord(node, 't')
@@ -224,11 +228,11 @@ function deletedWordRun(context, run) {
             children: node.children.map(convert),
         };
     };
-    return convert(run);
+    return convert(run) as OoxmlXmlElement;
 }
 
-function usedWordRevisionIds(context) {
-    const ids = new Set();
+function usedWordRevisionIds(context: WordAstContext): Set<string> {
+    const ids = new Set<string>();
     for (const name of [
         'ins', 'del', 'moveFrom', 'moveTo',
         'moveFromRangeStart', 'moveFromRangeEnd', 'moveToRangeStart', 'moveToRangeEnd',
@@ -243,7 +247,7 @@ function usedWordRevisionIds(context) {
     return ids;
 }
 
-function wordRevisionElement(context, kind, id, author, date, children) {
+function wordRevisionElement(context: WordAstContext, kind: 'ins' | 'del', id: string, author: string, date: string, children: readonly OoxmlXmlNode[]): OoxmlXmlElement {
     return wordElement(context, kind, [
         wordAttribute(context, 'id', id),
         wordAttribute(context, 'author', author),
@@ -251,7 +255,7 @@ function wordRevisionElement(context, kind, id, author, date, children) {
     ], [...children]);
 }
 
-function validatedRevisionMetadata(metadata) {
+function validatedRevisionMetadata(metadata: Readonly<{ author?: string; date?: string }>): Readonly<{ author: string; date: string }> {
     const author = (metadata.author ?? 'mokrew').trim();
     if (!author || author.length > 255) {
         throw new TypeError('DOCX revision author must contain between 1 and 255 characters');
@@ -263,7 +267,7 @@ function validatedRevisionMetadata(metadata) {
     return { author, date };
 }
 
-function isEditableTextContainer(node) {
+function isEditableTextContainer(node: OoxmlXmlNode): boolean {
     if (node.kind !== 'element')
         return node.kind === 'text' && node.value.trim().length > 0;
     if (isMathRoot(node))
@@ -277,7 +281,7 @@ function isEditableTextContainer(node) {
     return false;
 }
 
-function containsProtectedRunContent(element) {
+function containsProtectedRunContent(element: OoxmlXmlElement): boolean {
     const protectedNames = new Set([
         'fldChar', 'instrText', 'drawing', 'object', 'pict', 'commentReference',
         'footnoteReference', 'endnoteReference', 'annotationRef', 'footnoteRef', 'endnoteRef', 'separator',
@@ -292,7 +296,7 @@ function containsProtectedRunContent(element) {
     return found;
 }
 
-function patchParagraphFormat(context, paragraph, format) {
+function patchParagraphFormat(context: WordAstContext, paragraph: OoxmlXmlElement, format: WordParagraphFormatEdit): void {
     const properties = ensureWordChild(context, paragraph, 'pPr', 0);
     const effectiveLineRule = format.lineRule === null
         ? null
@@ -307,13 +311,13 @@ function patchParagraphFormat(context, paragraph, format) {
         patchValChild(context, properties, 'outlineLvl', String(format.outlineLevel));
     }
     patchValChild(context, properties, 'jc', format.alignment === 'justify' ? 'both' : format.alignment);
-    const relative=(value,reset,signed=false)=>{
+    const relative=(value: number | undefined,reset: boolean,signed=false)=>{
         if (value===undefined) return reset?null:undefined;
         if (value===null) return null;
         if (!Number.isFinite(value)||value<(signed?-1584:0)||value>1584) throw new Error('Invalid relative paragraph measurement');
         return String(Math.round(value*100));
     };
-    const auto = (value, manual) => {
+    const auto = (value: boolean | undefined, manual: number | undefined) => {
         if (value === undefined) return manual !== undefined ? '0' : undefined;
         if (value === null) return null;
         if (typeof value !== 'boolean') throw new Error('Invalid automatic paragraph spacing');
@@ -382,7 +386,7 @@ function patchParagraphFormat(context, paragraph, format) {
         removeNode(paragraph, properties);
 }
 
-function patchTabStops(context, properties, tabStops) {
+function patchTabStops(context: WordAstContext, properties: OoxmlXmlElement, tabStops: readonly WordTabStopEdit[] | null | undefined): void {
     if (tabStops === undefined)
         return;
     removeDirectWordChild(properties, 'tabs');
@@ -412,8 +416,8 @@ function patchTabStops(context, properties, tabStops) {
     insertWordPropertyChild(context, properties, tabs);
 }
 
-function patchTrackedParagraphFormat(context, paragraph, format, metadata) {
-    const existing = paragraph.children.find((node) => node.kind === 'element' && isWord(node, 'pPr'));
+function patchTrackedParagraphFormat(context: WordAstContext, paragraph: OoxmlXmlElement, format: WordParagraphFormatEdit, metadata: Readonly<{ author?: string; date?: string }>): void {
+    const existing = paragraph.children.find((node): node is OoxmlXmlElement => node.kind === 'element' && isWord(node, 'pPr'));
     if (existing && childOoxmlElements(existing).some((node) => isWord(node, 'pPrChange'))) {
         throw new Error('DOCX paragraph contains an unresolved paragraph format revision');
     }
@@ -422,7 +426,7 @@ function patchTrackedParagraphFormat(context, paragraph, format, metadata) {
         : wordElement(context, 'pPr');
     const before = wordPropertyState(snapshot);
     patchParagraphFormat(context, paragraph, format);
-    const properties = paragraph.children.find((node) => node.kind === 'element' && isWord(node, 'pPr'));
+    const properties = paragraph.children.find((node): node is OoxmlXmlElement => node.kind === 'element' && isWord(node, 'pPr'));
     const after = wordPropertyState(properties);
     if (before === after)
         return;
@@ -436,7 +440,7 @@ function patchTrackedParagraphFormat(context, paragraph, format, metadata) {
     ], [snapshot]));
 }
 
-function wordPropertyState(properties) {
+function wordPropertyState(properties: OoxmlXmlElement | undefined): string {
     if (!properties)
         return '{"attributes":[],"children":[]}';
     return JSON.stringify({
@@ -446,14 +450,14 @@ function wordPropertyState(properties) {
     });
 }
 
-function requireListNumberingId(context, type) {
+function requireListNumberingId(context: WordAstContext, type: Exclude<WordParagraphFormatEdit['listType'], undefined | 'none'>): string {
     const id = context.listNumberingIds?.[type];
     if (!id)
         throw new Error(`DOCX ${type} numbering infrastructure is unavailable`);
     return id;
 }
 
-function requireParagraphListNumberingId(context, format) {
+function requireParagraphListNumberingId(context: WordAstContext, format: WordParagraphFormatEdit): string {
     if (format.listType === 'none' || format.listType === undefined) {
         throw new TypeError('DOCX list numbering requires a bullet or number list type');
     }
@@ -466,14 +470,14 @@ function requireParagraphListNumberingId(context, format) {
     return ensureWordCustomListDefinition(context, format.listDefinition, Math.max(0, Math.min(8, Math.trunc(format.numberingLevel ?? 0))));
 }
 
-function ensureWordListDefinitions(documentPartPath, context) {
+function ensureWordListDefinitions(documentPartPath: string, context: WordAstContext): Readonly<{ bullet: string; number: string }> {
     const wordDirectory = path.posix.dirname(documentPartPath);
     const partChanges = context.partChanges;
     const conventional = path.posix.join(wordDirectory, 'numbering.xml');
     const related = partChanges.definitionPart('numbering', conventional);
     const numberingPath = related ?? conventional;
     const numberingDocument = openWordNumberingDraft(context, numberingPath);
-    const root = numberingDocument.children.find((node) => node.kind === 'element' && node.name.localName === 'numbering');
+    const root = numberingDocument.children.find((node: OoxmlXmlElement): node is OoxmlXmlElement => node.kind === 'element' && node.name.localName === 'numbering');
     if (!root)
         throw new Error(`DOCX numbering root is missing: ${numberingPath}`);
     const usedAbstractIds = new Set(childOoxmlElements(root)
@@ -484,7 +488,7 @@ function ensureWordListDefinitions(documentPartPath, context) {
         .filter((element) => element.name.localName === 'num')
         .map((element) => getOoxmlAttribute(element, context.wordNamespace, 'numId'))
         .filter((value) => Boolean(value)));
-    const ensure = (format, preferred) => {
+    const ensure = (format: 'bullet' | 'number', preferred: number) => {
         const existing = findCompatibleNumbering(root, context.wordNamespace, format);
         if (existing)
             return existing;
@@ -510,7 +514,7 @@ function ensureWordListDefinitions(documentPartPath, context) {
     return ids;
 }
 
-function ensureWordCustomListDefinition(context, definition, levelIndex) {
+function ensureWordCustomListDefinition(context: WordAstContext, definition: WordListDefinitionEdit, levelIndex: number): string {
     validateWordListDefinition(definition);
     const wordDirectory = path.posix.dirname(context.partPath);
     const partChanges = context.partChanges;
@@ -518,7 +522,7 @@ function ensureWordCustomListDefinition(context, definition, levelIndex) {
     const related = partChanges.definitionPart('numbering', conventional);
     const numberingPath = related ?? conventional;
     const numberingDocument = openWordNumberingDraft(context, numberingPath);
-    const root = numberingDocument.children.find((node) => node.kind === 'element' && node.name.localName === 'numbering');
+    const root = numberingDocument.children.find((node: OoxmlXmlElement): node is OoxmlXmlElement => node.kind === 'element' && node.name.localName === 'numbering');
     if (!root)
         throw new Error(`DOCX numbering root is missing: ${numberingPath}`);
     const existing = definition.kind === 'picture'
@@ -536,7 +540,7 @@ function ensureWordCustomListDefinition(context, definition, levelIndex) {
         .filter((value) => Boolean(value)));
     const abstractId = nextNumericId(usedAbstractIds, 9100);
     const numId = nextNumericId(usedNumberingIds, 9100);
-    let pictureId;
+    let pictureId: string | undefined;
     if (definition.kind === 'picture') {
         pictureId = addNumberingPictureBullet(context, root, numberingPath, definition.picture);
     }
@@ -585,16 +589,16 @@ function ensureWordCustomListDefinition(context, definition, levelIndex) {
     return numId;
 }
 
-function openWordNumberingDraft({ partChanges, wordNamespace }, path) {
+function openWordNumberingDraft({ partChanges, wordNamespace }: Record<string, any>, path: string) {
     return partChanges.has(path) ? partChanges.read(path) : newWordPart(wordNamespace, 'numbering');
 }
 
-function insertWordNumberingChild(root, child, ...following) {
+function insertWordNumberingChild(root: OoxmlXmlElement, child: OoxmlXmlElement, ...following: any[]) {
     const index = root.children.findIndex(node => node.kind === 'element' && following.includes(node.name.localName));
     root.children.splice(index < 0 ? root.children.length : index, 0, child);
 }
 
-function validateWordListDefinition(definition) {
+function validateWordListDefinition(definition: WordListDefinitionEdit): void {
     if (definition.levelText !== undefined && definition.levelText.length > 256) {
         throw new TypeError('DOCX list level text exceeds 256 characters');
     }
@@ -622,7 +626,7 @@ function validateWordListDefinition(definition) {
     }
 }
 
-function findMatchingListDefinition(root, wordNamespace, definition, levelIndex) {
+function findMatchingListDefinition(root: OoxmlXmlElement, wordNamespace: string, definition: Exclude<WordListDefinitionEdit, { kind: 'picture' }>, levelIndex: number): string | undefined {
     const expectedFormat = definition.numberFormat ?? (definition.kind === 'bullet' ? 'bullet' : 'decimal');
     const expectedText = definition.levelText ?? (definition.kind === 'bullet' ? '•' : `%${levelIndex + 1}.`);
     const abstracts = new Map(childOoxmlElements(root)
@@ -652,7 +656,7 @@ function findMatchingListDefinition(root, wordNamespace, definition, levelIndex)
     return undefined;
 }
 
-function addNumberingPictureBullet(context, root, numberingPath, picture) {
+function addNumberingPictureBullet(context: WordAstContext, root: OoxmlXmlElement, numberingPath: string, picture: Extract<WordListDefinitionEdit, { kind: 'picture' }>['picture']): string {
     const bytes = decodeImage(picture.base64);
     const extension = picture.mimeType === 'image/png' ? 'png' : picture.mimeType === 'image/jpeg' ? 'jpg' : 'gif';
     const requestedName = sanitizeImageName(picture.fileName, extension);
@@ -677,7 +681,7 @@ function addNumberingPictureBullet(context, root, numberingPath, picture) {
     const height = positiveDimension(picture.height, 12);
     const cx = Math.round(width * 12_700);
     const cy = Math.round(height * 12_700);
-    const extra = strict
+    const extra: Record<string, string> = strict
         ? { wp:OOXML_NAMESPACE.strictWordprocessingDrawing, a:OOXML_NAMESPACE.strictDrawingml, pic:OOXML_NAMESPACE.strictPicture }
         : { v:OOXML_NAMESPACE.vml, o:OOXML_NAMESPACE.officeVml };
     for (const [prefix, uri] of Object.entries(extra)) ensureNamespace(root, prefix, uri);
@@ -718,8 +722,8 @@ function addNumberingPictureBullet(context, root, numberingPath, picture) {
     return id;
 }
 
-function pruneGeneratedWordListDefinitions(context) {
-    const { entries, partChanges } = context;
+function pruneGeneratedWordListDefinitions(context: WordAstContext): void {
+    const { entries: _entries, partChanges } = context;
     // The parser binds exactly one validated definition part to this owner.
     // A conventional filename may also belong to an unrelated or rejected
     // part. An ordinary text edit must neither parse nor prune that payload.
@@ -727,7 +731,7 @@ function pruneGeneratedWordListDefinitions(context) {
     if (!numberingPath || !partChanges.has(numberingPath))
         return;
     const document = openWordNumberingDraft(context, numberingPath);
-    const root = document.children.find((node) => node.kind === 'element' && node.name.localName === 'numbering');
+    const root = document.children.find((node: OoxmlXmlElement): node is OoxmlXmlElement => node.kind === 'element' && node.name.localName === 'numbering');
     if (!root)
         throw new Error(`DOCX numbering root is missing: ${numberingPath}`);
     const numbers = childOoxmlElements(root).filter(node => node.name.localName === 'num'
@@ -737,10 +741,10 @@ function pruneGeneratedWordListDefinitions(context) {
     const usedNumberingIds = referencedWordNumberingIds(context, numberingPath);
     if (!usedNumberingIds)
         return;
-    const removedAbstractIds = new Set();
+    const removedAbstractIds = new Set<string>();
     const removedNumbers = new Set(numbers.filter((number) => {
         const id = getOoxmlAttribute(number, context.wordNamespace, 'numId');
-        if (usedNumberingIds.has(id))
+        if (usedNumberingIds.has(id!))
             return false;
         const abstractId = getOoxmlAttribute(childOoxmlElements(number).find(({ name }) => name.localName === 'abstractNumId'), context.wordNamespace, 'val');
         if (abstractId)
@@ -749,14 +753,14 @@ function pruneGeneratedWordListDefinitions(context) {
     }));
     if (removedNumbers.size === 0)
         return;
-    root.children = root.children.filter((node) => !(node.kind === 'element' && removedNumbers.has(node)));
+    root.children = root.children.filter((node: OoxmlXmlElement) => !(node.kind === 'element' && removedNumbers.has(node)));
     const referencedAbstractIds = new Set(childOoxmlElements(root)
         .filter(({ name }) => name.localName === 'num')
         .flatMap((number) => {
         const id = getOoxmlAttribute(childOoxmlElements(number).find(({ name }) => name.localName === 'abstractNumId'), context.wordNamespace, 'val');
         return id ? [id] : [];
     }));
-    const removedPictureIds = new Set();
+    const removedPictureIds = new Set<string>();
     const removedAbstracts = new Set(childOoxmlElements(root).filter((abstract) => {
         if (abstract.name.localName !== 'abstractNum')
             return false;
@@ -770,13 +774,13 @@ function pruneGeneratedWordListDefinitions(context) {
         }
         return true;
     }));
-    root.children = root.children.filter((node) => !(node.kind === 'element' && removedAbstracts.has(node)));
+    root.children = root.children.filter((node: OoxmlXmlElement) => !(node.kind === 'element' && removedAbstracts.has(node)));
     const retainedPictureIds = new Set(findOoxmlElements(root, context.wordNamespace, 'lvlPicBulletId')
         .flatMap((picture) => {
         const id = getOoxmlAttribute(picture, context.wordNamespace, 'val');
         return id ? [id] : [];
     }));
-    const removedRelationshipIds = new Set();
+    const removedRelationshipIds = new Set<string>();
     const removedPictures = new Set(childOoxmlElements(root).filter((picture) => {
         if (picture.name.localName !== 'numPicBullet')
             return false;
@@ -786,8 +790,8 @@ function pruneGeneratedWordListDefinitions(context) {
         collectPictureRelationshipIds(picture, removedRelationshipIds);
         return true;
     }));
-    root.children = root.children.filter((node) => !(node.kind === 'element' && removedPictures.has(node)));
-    const retainedRelationshipIds = new Set();
+    root.children = root.children.filter((node: OoxmlXmlElement) => !(node.kind === 'element' && removedPictures.has(node)));
+    const retainedRelationshipIds = new Set<string>();
     for (const picture of childOoxmlElements(root).filter(({ name }) => name.localName === 'numPicBullet')) {
         collectPictureRelationshipIds(picture, retainedRelationshipIds);
     }
@@ -803,9 +807,9 @@ function pruneGeneratedWordListDefinitions(context) {
     }
 }
 
-function referencedWordNumberingIds(context, numberingPath) {
-    const ids = new Set();
-    const collect = (document) => {
+function referencedWordNumberingIds(context: WordAstContext, numberingPath: string): Set<string> | undefined {
+    const ids = new Set<string>();
+    const collect = (document: OoxmlXmlDocument) => {
         for (const node of document.children) {
             if (node.kind !== 'element')
                 continue;
@@ -833,13 +837,13 @@ function referencedWordNumberingIds(context, numberingPath) {
     return ids;
 }
 
-function isGeneratedListId(value) {
+function isGeneratedListId(value: string | undefined): value is string {
     if (!value || !/^\d+$/u.test(value))
         return false;
     return Number(value) >= 9_100;
 }
 
-function collectPictureRelationshipIds(picture, output) {
+function collectPictureRelationshipIds(picture: OoxmlXmlElement, output: Set<string>): void {
     visit(picture, (element) => {
         for (const attribute of element.attributes) {
             if ((attribute.name.namespaceUri === OOXML_NAMESPACE.relationshipAttributes
@@ -851,12 +855,12 @@ function collectPictureRelationshipIds(picture, output) {
     });
 }
 
-function hasInternalRelationshipTarget(partChanges, targetPartPath) {
+function hasInternalRelationshipTarget(partChanges: WordPartChanges, targetPartPath: string): boolean {
     for (const relationshipsPath of partChanges.keys()) {
         if (!relationshipsPath.endsWith('.rels'))
             continue;
         const document = partChanges.inspect(relationshipsPath);
-        const root = document.children.find((node) => node.kind === 'element' && node.name.localName === 'Relationships');
+        const root = document.children.find((node): node is OoxmlXmlElement => node.kind === 'element' && node.name.localName === 'Relationships');
         if (!root)
             continue;
         const sourceDirectory = relationshipsPath.includes('/_rels/')
@@ -878,9 +882,9 @@ function hasInternalRelationshipTarget(partChanges, targetPartPath) {
     return false;
 }
 
-function findCompatibleNumbering(root, wordNamespace, format) {
+function findCompatibleNumbering(root: OoxmlXmlElement, wordNamespace: string, format: 'bullet' | 'number'): string | undefined {
     const desired = format === 'bullet' ? 'bullet' : 'decimal';
-    const abstracts = new Map();
+    const abstracts = new Map<string, OoxmlXmlElement>();
     for (const abstract of childOoxmlElements(root).filter(({ name }) => name.localName === 'abstractNum')) {
         const id = getOoxmlAttribute(abstract, wordNamespace, 'abstractNumId');
         if (id)
@@ -910,7 +914,7 @@ type NumberingLevel = {
     font?: string;
 };
 
-function createListAbstract(context, id, format, definitions?: readonly NumberingLevel[]) {
+function createListAbstract(context: WordAstContext, id: string, format: 'bullet' | 'number', definitions?: readonly NumberingLevel[]): OoxmlXmlElement {
     const abstract = wordElement(context, 'abstractNum', [wordAttribute(context, 'abstractNumId', id)]);
     abstract.children.push(wordValElement(context, 'multiLevelType', 'hybridMultilevel'));
     const bulletCharacters = ['•', 'o', '▪'];
@@ -922,9 +926,9 @@ function createListAbstract(context, id, format, definitions?: readonly Numberin
             ...(custom && level ? [wordValElement(context,'lvlRestart',String(custom.restart))] : []),
             ...(custom?.styleId ? [wordValElement(context,'pStyle',custom.styleId)] : []),
             ...(custom ? [wordValElement(context,'suff',custom.suffix)]:[]),
-            wordValElement(context, 'lvlText', custom ? custom.pattern : format === 'bullet'
+            wordValElement(context, 'lvlText', (custom ? custom.pattern : format === 'bullet'
             ? bulletCharacters[level % bulletCharacters.length]
-            : Array.from({ length: level + 1 }, (_, index) => `%${index + 1}`).join('.') + '.'), wordValElement(context, 'lvlJc', 'left'), wordElement(context, 'pPr', [], [
+            : Array.from({ length: level + 1 }, (_, index) => `%${index + 1}`).join('.') + '.')!), wordValElement(context, 'lvlJc', 'left'), wordElement(context, 'pPr', [], [
             wordElement(context, 'tabs', [], [
                 wordElement(context, 'tab', [
                     wordAttribute(context, 'val', 'num'),
@@ -938,7 +942,7 @@ function createListAbstract(context, id, format, definitions?: readonly Numberin
         ]));
         if (custom?.font) {
             levelElement.children.push(wordElement(context,'rPr',[],[wordElement(context,'rFonts',
-                ['ascii','hAnsi','eastAsia'].map(name=>wordAttribute(context,name,custom.font)))]));
+                ['ascii','hAnsi','eastAsia'].map(name=>wordAttribute(context,name,custom.font!)))]));
         } else if (format === 'bullet' && !custom) {
             levelElement.children.push(wordElement(context, 'rPr', [], [
                 wordElement(context, 'rFonts', [
@@ -952,14 +956,14 @@ function createListAbstract(context, id, format, definitions?: readonly Numberin
     return abstract;
 }
 
-function nextNumericId(used, preferred) {
+function nextNumericId(used: ReadonlySet<string | undefined>, preferred: number): string {
     let candidate = preferred;
     while (used.has(String(candidate)))
         candidate += 1;
     return String(candidate);
 }
 
-function createParagraph(context, runs, format?: Record<string, unknown>, requestedId?: string) {
+function createParagraph(context: WordAstContext, runs: readonly WordTextRunEdit[], format?: WordParagraphFormatEdit, requestedId?: string): OoxmlXmlElement {
     const id = requestedId === undefined ? randomWordId() : validatedNewParagraphIdentifier(context, requestedId);
     if (!context.root.name.prefix) context={...context,wordPrefix:wordAttributePrefix(context)};
     const identity = nativeWordIdentifier(id) ? nativeParagraphName(context.body ?? context.root, [context.root])
@@ -973,11 +977,11 @@ function createParagraph(context, runs, format?: Record<string, unknown>, reques
     return paragraph;
 }
 
-function validatedNewParagraphIdentifier(context, value) {
+function validatedNewParagraphIdentifier(context: WordAstContext, value: string) {
     const match = /^word:para:([0-9a-f]{8})$/iu.exec(value);
     if (!match)
         throw new TypeError(`DOCX paragraph id is invalid: ${value}`);
-    const id = match[1].toUpperCase();
+    const id = match[1]!.toUpperCase();
     if (wordParagraphs(context).some((paragraph, index) => paragraphId(paragraph, index).toLowerCase() === `word:para:${id}`.toLowerCase())
         || findOoxmlElements(context.document, context.wordNamespace, 'tr').some(row =>
             getOoxmlAttribute(row, OOXML_NAMESPACE.word2010, 'paraId')?.toUpperCase() === id))
@@ -985,7 +989,7 @@ function validatedNewParagraphIdentifier(context, value) {
     return id;
 }
 
-function createEditableRunNode(context, edit) {
+function createEditableRunNode(context: WordAstContext, edit: WordTextRunEdit): OoxmlXmlElement {
     validateWordStructuredInlineElementExclusivity(edit);
     if (edit.math) {
         if (edit.href)
@@ -1017,7 +1021,7 @@ function createEditableRunNode(context, edit) {
     ], [run]);
 }
 
-function validateWordStructuredInlineElementExclusivity(edit) {
+function validateWordStructuredInlineElementExclusivity(edit: WordTextRunEdit): void {
     const structuredElements = [
         edit.math,
         edit.symbol,
@@ -1036,7 +1040,7 @@ function validateWordStructuredInlineElementExclusivity(edit) {
     }
 }
 
-function validateWordStoryReferenceMark(context, edit) {
+function validateWordStoryReferenceMark(context: WordAstContext, edit: WordTextRunEdit): void {
     const marker = edit.storyReferenceMark;
     if (!marker)
         throw new TypeError('DOCX story reference mark is missing');
@@ -1058,7 +1062,7 @@ function validateWordStoryReferenceMark(context, edit) {
     }
 }
 
-function wordStoryReferenceMarkElementName(kind) {
+function wordStoryReferenceMarkElementName(kind: NonNullable<WordTextRunEdit['storyReferenceMark']>['kind']): 'annotationRef' | 'footnoteRef' | 'endnoteRef' {
     if (kind === 'annotation')
         return 'annotationRef';
     if (kind === 'footnote')
@@ -1066,7 +1070,7 @@ function wordStoryReferenceMarkElementName(kind) {
     return 'endnoteRef';
 }
 
-function validateWordNoteSeparatorMark(context, edit) {
+function validateWordNoteSeparatorMark(context: WordAstContext, edit: WordTextRunEdit): void {
     const marker = edit.noteSeparatorMark;
     if (!marker)
         throw new TypeError('DOCX note separator mark is missing');
@@ -1082,11 +1086,11 @@ function validateWordNoteSeparatorMark(context, edit) {
     }
 }
 
-function wordNoteSeparatorMarkElementName(kind) {
+function wordNoteSeparatorMarkElementName(kind: NonNullable<WordTextRunEdit['noteSeparatorMark']>['kind']): 'separator' | 'continuationSeparator' {
     return kind === 'separator' ? 'separator' : 'continuationSeparator';
 }
 
-function createWordMathAstExpression(context, expression) {
+function createWordMathAstExpression(context: WordAstContext, expression: WordMathAstExpressionEdit): OoxmlXmlElement {
     if (expression.display !== 'inline' && expression.display !== 'block') {
         throw new TypeError('DOCX equation display must be inline or block');
     }

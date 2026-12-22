@@ -1,4 +1,8 @@
-// @ts-nocheck
+import type {
+  XlsxAutoFilterEdit, XlsxFilterCriteriaEdit, XlsxSetAutoFilterEdit, XlsxSetSortStateEdit,
+  XlsxSortStateEdit,
+} from './spreadsheetTypes.js';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference } from './cellReference.js';
@@ -9,7 +13,7 @@ import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
 import { selectedFilterChild } from './filterAlternates.js';
 import { parseXlsxAutoFilter, parseXlsxSortState, parseXlsxFilterRange } from './filter.js';
 
-export function applyXlsxAutoFilterColumnEdits(entries, sheetId, edits) {
+export function applyXlsxAutoFilterColumnEdits(entries: Map<string, Uint8Array>, sheetId: string, edits: any[]) {
     const context = openWorksheet(entries, sheetId);
     const { root, namespaceUri } = context;
     const tableFilters = new Map();
@@ -26,7 +30,7 @@ export function applyXlsxAutoFilterColumnEdits(entries, sheetId, edits) {
             if (!target) {
                 const document = readXlsxPartTree(entries,table.partPath);
                 const source = document.children.find(node=>node.kind==='element');
-                const filter = directChild(source,namespaceUri,'autoFilter');
+                const filter = directChild(source!,namespaceUri,'autoFilter');
                 if (!filter) throw new Error('The table filter is unavailable');
                 target = {document,source,filter,table};
                 tableFilters.set(table.id,target);
@@ -45,11 +49,11 @@ export function applyXlsxAutoFilterColumnEdits(entries, sheetId, edits) {
         editFilterColumn(root,filter,namespaceUri,edit,sheetId);
     }
     for (const {table,document} of tableFilters.values()) writeXlsxPartTree(entries,table.partPath,document);
-    const final = parseXlsxAutoFilter(selectedFilterChild(root,directChild(root, namespaceUri, 'autoFilter')), namespaceUri, `${sheetId}:auto-filter`);
+    const final = parseXlsxAutoFilter(selectedFilterChild(root as Parameters<typeof selectedFilterChild>[0],directChild(root, namespaceUri, 'autoFilter') as Parameters<typeof selectedFilterChild>[1]), namespaceUri, `${sheetId}:auto-filter`);
     const active = final?.columns.some(column=>column.criteria) || tables.some(table=>{
         const updated = tableFilters.get(table.id);
         const filter = updated ? parseXlsxAutoFilter(selectedFilterChild(updated.source,updated.filter),namespaceUri,`${table.id}:auto-filter`) : table.filter;
-        return filter?.columns.some(column=>column.criteria);
+        return filter?.columns.some((column: Record<string, any>)=>column.criteria);
     });
     let properties = directChild(root, namespaceUri, 'sheetPr');
     if (!properties && active) {
@@ -60,8 +64,8 @@ export function applyXlsxAutoFilterColumnEdits(entries, sheetId, edits) {
     return finishWorksheet(entries, context);
 }
 
-function editFilterColumn(root,filter,namespaceUri,edit,sheetId) {
-    const columns = childOoxmlElements(filter, namespaceUri, 'filterColumn');
+function editFilterColumn(root: OoxmlXmlElement,filter: OoxmlXmlElement | undefined,namespaceUri: string,edit: Record<string, any>,sheetId: string) {
+    const columns = childOoxmlElements(filter!, namespaceUri, 'filterColumn');
     if(edit.thresholds){
         for(const change of edit.thresholds){
             const column=columns.find(c=>Number(getOoxmlAttribute(c,'','colId'))===change.columnId);
@@ -78,52 +82,52 @@ function editFilterColumn(root,filter,namespaceUri,edit,sheetId) {
     }
     const previous = columns.find(column => Number(getOoxmlAttribute(column, '', 'colId')) === edit.columnId);
     if (previous) {
-        previous.children = edit.criteria ? [buildCriteriaElement(filter.name.prefix, namespaceUri, edit.criteria)] : [];
+        previous.children = edit.criteria ? [buildCriteriaElement(filter!.name.prefix, namespaceUri, edit.criteria)] : [];
         if (!edit.criteria && previous.attributes.every(({name,value}) => name.namespaceUri===''&&
             (name.localName==='colId'||name.localName==='hiddenButton'&&['0','false'].includes(value)
              ||name.localName==='showButton'&&['1','true'].includes(value)))) {
-            filter.children.splice(filter.children.indexOf(previous), 1);
+            filter!.children.splice(filter!.children.indexOf(previous), 1);
         }
     } else if (edit.criteria) {
-        const inserted = buildXlsxAutoFilterElement(filter.name.prefix, namespaceUri, {
+        const inserted = buildXlsxAutoFilterElement(filter!.name.prefix, namespaceUri, {
             reference: edit.reference, columns: [{ columnId: edit.columnId, criteria: edit.criteria }],
-        }).children[0];
-        const following = childOoxmlElements(filter).find(child => child.name.localName !== 'filterColumn'
+        }).children[0]!;
+        const following = childOoxmlElements(filter!).find(child => child.name.localName !== 'filterColumn'
             || Number(getOoxmlAttribute(child, '', 'colId')) > edit.columnId);
-        filter.children.splice(following ? filter.children.indexOf(following) : filter.children.length, 0, inserted);
+        filter!.children.splice(following ? filter!.children.indexOf(following) : filter!.children.length, 0, inserted);
     }
-    parseXlsxAutoFilter(selectedFilterChild(root,filter),namespaceUri,`${sheetId}:auto-filter`);
+    parseXlsxAutoFilter(selectedFilterChild(root as Parameters<typeof selectedFilterChild>[0],filter as Parameters<typeof selectedFilterChild>[1]),namespaceUri,`${sheetId}:auto-filter`);
 }
 
 // A table's filter covers the header and records. A direct table sort
 // describes the records alone. Neither range includes a totals row.
-export function tableSortBounds(table) {
+export function tableSortBounds(table: Record<string, any>) {
     const {start,end}=parseXlsxFilterRange(table.range);
     const first=start.row+table.headerRowCount;
     const last=end.row-table.totalsRowCount;
     if(first>last)throw new RangeError('请至少选择一行数据用于排序');
-    const rows=row=>parseXlsxFilterRange(formatXlsxCellReference({...start,row})+':'+formatXlsxCellReference({...end,row:last}));
+    const rows=(row: number)=>parseXlsxFilterRange(formatXlsxCellReference({...start,row})+':'+formatXlsxCellReference({...end,row:last}));
     return {first,records:rows(start.row),data:rows(first)};
 }
 
-function replaceSortState(parent,namespaceUri,existing,state) {
+function replaceSortState(parent: OoxmlXmlElement | undefined,namespaceUri: string | undefined,existing: OoxmlXmlElement | undefined,state: XlsxSortStateEdit) {
     if (existing && childOoxmlElements(existing).some(node=>node.name.namespaceUri!==namespaceUri ||
         !['sortCondition','extLst'].includes(node.name.localName)))
         throw new Error('XLSX cannot overwrite alternative sort conditions with ordinary keys');
-    const replacement=buildXlsxSortStateElement(parent.name.prefix,namespaceUri,state,
-        existing && directChild(existing,namespaceUri,'extLst'));
+    const replacement=buildXlsxSortStateElement(parent!.name.prefix,namespaceUri!,state,
+        existing && directChild(existing,namespaceUri!,'extLst'));
     // Extension prefixes can be declared on the sortState itself.
     if(existing)replacement.attributes.push(...existing.attributes.filter(a=>a.name.namespaceUri));
-    if(existing)parent.children.splice(parent.children.indexOf(existing),1,replacement);
-    else if(parent.name.localName==='worksheet')insertWorksheetElement(parent,namespaceUri,replacement);
+    if(existing)parent!.children.splice(parent!.children.indexOf(existing),1,replacement);
+    else if(parent!.name.localName==='worksheet')insertWorksheetElement(parent!,namespaceUri!,replacement);
     else {
-        const before=directChild(parent,namespaceUri,parent.name.localName==='table'?'tableColumns':'extLst');
-        parent.children.splice(before?parent.children.indexOf(before):parent.children.length,0,replacement);
+        const before=directChild(parent!,namespaceUri!,parent!.name.localName==='table'?'tableColumns':'extLst');
+        parent!.children.splice(before?parent!.children.indexOf(before):parent!.children.length,0,replacement);
     }
     return replacement;
 }
 
-export function applyXlsxTableSortState(entries,sheetId,tableId,sortState) {
+export function applyXlsxTableSortState(entries: Map<string, Uint8Array>,sheetId: string,tableId: string,sortState: XlsxSortStateEdit) {
     const {namespaceUri,model} = openWorksheet(entries,sheetId);
     const table = model.tables.find(item=>item.id===tableId);
     if(!table)throw new Error('The table sort range changed');
@@ -133,7 +137,7 @@ export function applyXlsxTableSortState(entries,sheetId,tableId,sortState) {
     if (table.sortState?.richConditions?.length || table.filter?.sortState?.richConditions?.length)
         throw new Error('XLSX cannot overwrite a rich table sort with ordinary keys');
     const document = readXlsxPartTree(entries,table.partPath);
-    const root = document.children.find(node=>node.kind==='element');
+    const root = document.children.find(node=>node.kind==='element')!;
     const filter = directChild(root,namespaceUri,'autoFilter');
     const nested = filter && directChild(filter,namespaceUri,'sortState');
     const direct = directChild(root,namespaceUri,'sortState');
@@ -145,20 +149,20 @@ export function applyXlsxTableSortState(entries,sheetId,tableId,sortState) {
     }
     if (filter && (nested || !direct)) {
         replaceSortState(filter,namespaceUri,nested,sortState);
-        parseXlsxAutoFilter(selectedFilterChild(root,filter),namespaceUri,tableId+':auto-filter');
+        parseXlsxAutoFilter(selectedFilterChild(root as Parameters<typeof selectedFilterChild>[0],filter as Parameters<typeof selectedFilterChild>[1]),namespaceUri,tableId+':auto-filter');
     }
     writeXlsxPartTree(entries,table.partPath,document);
     return [table.partPath];
 }
 
-export function applyXlsxSetAutoFilterEdit(entries, edit) {
+export function applyXlsxSetAutoFilterEdit(entries: Map<string, Uint8Array>, edit: XlsxSetAutoFilterEdit): readonly string[] {
     if (!edit.sheetId)
         throw new TypeError('XLSX worksheet sheetId must not be empty');
     const context = openWorksheet(entries, edit.sheetId);
     replaceAutoFilter(context,edit.filter,edit.sheetId);
     return finishWorksheet(entries, context);
 }
-function replaceAutoFilter(context,filter,sheetId) {
+function replaceAutoFilter(context: ReturnType<typeof openWorksheet>,filter: XlsxAutoFilterEdit | null,sheetId: string) {
     if (context.model.autoFilter?.columns.some(column=>column.criteria?.kind==='rich')
         || context.model.autoFilter?.sortState?.richConditions?.length)
         throw new Error('XLSX cannot overwrite a rich autoFilter with ordinary criteria');
@@ -176,7 +180,7 @@ function replaceAutoFilter(context,filter,sheetId) {
         insertWorksheetElement(context.root, context.namespaceUri, element);
     }
 }
-export function applyXlsxSetSortStateEdit(entries, edit) {
+export function applyXlsxSetSortStateEdit(entries: Map<string, Uint8Array>, edit: XlsxSetSortStateEdit): readonly string[] {
     if (!edit.sheetId)
         throw new TypeError('XLSX worksheet sheetId must not be empty');
     const context = openWorksheet(entries, edit.sheetId);
@@ -193,7 +197,7 @@ export function applyXlsxSetSortStateEdit(entries, edit) {
     }
     return finishWorksheet(entries, context);
 }
-export function buildXlsxAutoFilterElement(prefix, namespaceUri, edit, extension, sortExtension) {
+export function buildXlsxAutoFilterElement(prefix: string, namespaceUri: string, edit: XlsxAutoFilterEdit, extension?: OoxmlXmlElement, sortExtension?: OoxmlXmlElement): OoxmlXmlElement {
     if (typeof edit.reference!=='string' || !edit.reference.trim())
         throw new TypeError('XLSX autoFilter requires a reference');
     const element = ooxmlElement(ooxmlName(prefix, 'autoFilter', namespaceUri));
@@ -213,7 +217,7 @@ export function buildXlsxAutoFilterElement(prefix, namespaceUri, edit, extension
         element.children.push(extension);
     return element;
 }
-export function buildXlsxSortStateElement(prefix, namespaceUri, edit, extension) {
+export function buildXlsxSortStateElement(prefix: string, namespaceUri: string, edit: XlsxSortStateEdit, extension?: OoxmlXmlElement): OoxmlXmlElement {
     const element = ooxmlElement(ooxmlName(prefix, 'sortState', namespaceUri));
     setOptional(element, 'ref', edit.reference);
     setOptional(element, 'columnSort', edit.columnSort);
@@ -236,11 +240,11 @@ export function buildXlsxSortStateElement(prefix, namespaceUri, edit, extension)
 }
 // A missing old val is unknown. A new empty string or zero is an actual
 // comparison and must be serialized, even when the caller passes numeric 0.
-function criterionValue(value) {
+function criterionValue(value: string | undefined) {
     if (typeof value==='string' || Number.isFinite(value)) return String(value);
     throw new TypeError('XLSX filter requires an explicit comparison value');
 }
-function buildCriteriaElement(prefix, namespaceUri, criteria) {
+function buildCriteriaElement(prefix: string, namespaceUri: string, criteria: XlsxFilterCriteriaEdit): OoxmlXmlElement {
     switch (criteria.kind) {
         case 'values': {
             const element = ooxmlElement(ooxmlName(prefix, 'filters', namespaceUri));
@@ -279,7 +283,7 @@ function buildCriteriaElement(prefix, namespaceUri, criteria) {
             const element = ooxmlElement(ooxmlName(prefix, 'dynamicFilter', namespaceUri));
             setOptional(element, 'type', criteria.type);
             setOptional(element, 'val', criteria.value);
-            setOptional(element, 'maxVal', criteria.maximumValue);
+            setOptional(element, 'maxVal', (criteria as typeof criteria & { maximumValue: number }).maximumValue);
             setOptional(element, 'valIso', criteria.valueIso);
             setOptional(element, 'maxValIso', criteria.maximumValueIso);
             return element;
@@ -307,14 +311,14 @@ function buildCriteriaElement(prefix, namespaceUri, criteria) {
     }
     throw new TypeError('Unsupported XLSX filter condition');
 }
-function setOptional(element, name, value) {
+function setOptional(element: OoxmlXmlElement, name: string, value: string | number | boolean | undefined): void {
     if (value === undefined)
         return;
     setOoxmlAttribute(element, ooxmlName('', name, ''), typeof value === 'boolean' ? (value ? '1' : '0') : String(value));
 }
-function openWorksheet(entries, sheetId) {
+function openWorksheet(entries: Map<string, Uint8Array>, sheetId: string) {
     const inspection = inspectXlsxPackage(entries);
-    const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }) => id === sheetId);
+    const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }: { id: string }) => id === sheetId);
     if (!sheet)
         throw new Error(`XLSX worksheet was not found: ${sheetId}`);
     if (sheet.kind !== 'worksheet')
@@ -327,17 +331,17 @@ function openWorksheet(entries, sheetId) {
     }
     return { document, root, model, partPath: sheet.partPath, namespaceUri: inspection.profile.spreadsheetml };
 }
-function finishWorksheet(entries, context) {
+function finishWorksheet(entries: Map<string, Uint8Array>, context: ReturnType<typeof openWorksheet>): readonly string[] {
     if (!writeXlsxPartTree(entries, context.partPath, context.document))
         return Object.freeze([]);
-    return Object.freeze([context.partPath]);
+    return Object.freeze([context.partPath]) as string[];
 }
-function insertWorksheetElement(root, namespaceUri, element) {
+function insertWorksheetElement(root: OoxmlXmlElement, namespaceUri: string, element: OoxmlXmlElement): void {
     const order = xlsxWorksheetChildOrder(element.name.localName);
     const index = root.children.findIndex((node) => node.kind === 'element' && node.name.namespaceUri === namespaceUri
-        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order);
+        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order!);
     root.children.splice(index < 0 ? root.children.length : index, 0, element);
 }
-function directChild(parent, namespaceUri, localName) {
+function directChild(parent: OoxmlXmlElement, namespaceUri: string, localName: string): OoxmlXmlElement | undefined {
     return childOoxmlElements(parent, namespaceUri, localName)[0];
 }

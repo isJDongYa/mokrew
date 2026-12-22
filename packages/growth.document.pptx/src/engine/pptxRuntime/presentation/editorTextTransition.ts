@@ -1,4 +1,7 @@
-// @ts-nocheck
+import type { PresentationEdit, PresentationNamespaces } from '../presentationTypes.js';
+import type {
+  OoxmlPackageModel, OoxmlQualifiedName, OoxmlRelationshipMutation, OoxmlXmlDocument, OoxmlXmlElement,
+} from '@mokrew/document/opc/ooxml/index';
 import * as path from 'node:path';
 import { pptxNotesBody } from './notesBody.js';
 import { localPptxFileAction } from '../ast/drawingAction.js';
@@ -8,7 +11,7 @@ import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/pack
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
-import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
+import '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import {
   cloneOoxmlNode,
@@ -18,22 +21,34 @@ import {
   serializeOoxmlXml,
   setOoxmlAttribute,
 } from '@mokrew/document/opc/ooxml/xmlAst';
-import { inspectPptxPackage, pptxRelationshipsFor } from './package.js';
-import { groupTopLevelPptxShapes, ungroupTopLevelPptxShape } from './shapeGrouping.js';
-import { createPptxTableGraphicFrame } from './tableCreation.js';
-import { createPptxChart } from './chartCreation.js';
-import { arrangeTopLevelPptxShapes } from './shapeArrangement.js';
+import { inspectPptxPackage } from './package.js';
+import './shapeGrouping.js';
+import './tableCreation.js';
+import './chartCreation.js';
+import './shapeArrangement.js';
 import { validatePptxTransitionEffect } from './transitionValidation.js';
 import { writePptxDecorativeObject } from './decorativeObjects.js';
-import { SLIDE_CONTENT_TYPE, NOTES_CONTENT_TYPE, COMMENTS_CONTENT_TYPE, COMMENT_AUTHORS_CONTENT_TYPE, LEGACY_COMMENT_PRESENCE_EXTENSION_URI, CHART_CONTENT_TYPE, IMAGE_FORMATS, VIDEO_FORMATS, AUDIO_FORMATS, SLIDE_SIZE_TYPES, CATEGORY_VALUE_CHARTS, INSERTABLE_PRESET_SHAPES, INSERTABLE_CONNECTOR_PRESETS, BASIC_ENTRANCE_ANIMATIONS, ANIMATION_TRIGGER_NODE_TYPES, SAFE_PPTX_TEXT_ACTIONS, PPTX_RELATIVE_SHAPE_ACTIONS, SECTION_EXTENSION_URI, MEDIA_EXTENSION_URI, MEDIA_RELATIONSHIP_TYPE } from './editorConstants.js';
-import { slideEditContext, requiredSlide, requiredShape, drawingLockContext, setShapeLocks, directShapeIdentity, shapeLockEnabled, assertShapeUnlocked, explicitShapeTransform, assertShapeTransformUnlocked, selectedTopLevelShapes, assertShapeArrangementUnlocked, projectedArrangementBounds, allShapeNodes, shapeIdentity, ensureTextBody, createTextBody, replaceTextBodyParagraphs, paragraphElement, textCharacterPropertiesElement, tabStopListElement, highlightElement, runHyperlinkElement, textSpacingElement, bulletElement, textElement, ensureTransform, transformElement, ensureShapeProperties, setSolidFill, solidFillElement, setLine, removeFillChildren, replaceOrderedChildren, replaceString, distributeText, setElementText, validateParagraphs, validateBounds, allocateSlideId, allocateShapeId, allocateRelationshipId, allocateSiblingPart, allocatePart, relationshipPart, relativeTarget, deletePart, insertionPosition, existingPosition, insertElementAt, insertBeforeNamedChildren, ensureChild, findParent, removeNode, root, elementChildren, elementChildrenInNamespace, firstChildInNamespace, firstChild, allDescendants, descendants, firstDescendant, attribute, elementText, paragraphAlignment, validateColor, validatedId, nonemptyString, string, safeInteger, positiveSafeInteger, nonnegativeInteger, finite, textCoordinate32, positiveFinite, nonnegativeFinite, percentageNumber, requiredBoolean, xmlToken } from './editorXmlSupport.js';
-import { duplicateSlide, cloneOwnedSlideParts, moveSlide, deleteSlide, isExclusivelyReferencedBy, ownedShapeRelationship, relationshipReferences, relationshipAttributeValue, removeDescendantsWhere, imageBytes, videoBytes, audioBytes, startsWithBytes, containsByteSequence, addSlide, setSlideHidden, setSlideLayout } from './editorSlideLifecycle.js';
+import { NOTES_CONTENT_TYPE, IMAGE_FORMATS, PPTX_RELATIVE_SHAPE_ACTIONS } from './editorConstants.js';
+import {
+  slideEditContext, requiredSlide, requiredShape, setShapeLocks, directShapeIdentity,
+  assertShapeUnlocked, assertShapeTransformUnlocked, allShapeNodes, shapeIdentity, ensureTextBody,
+  createTextBody, replaceTextBodyParagraphs, ensureTransform, transformElement, ensureShapeProperties,
+  setLine, removeFillChildren, replaceString, distributeText, validateParagraphs, validateBounds,
+  allocateShapeId, allocateRelationshipId, allocatePart, relativeTarget, deletePart,
+  insertBeforeNamedChildren, ensureChild, findParent, removeNode, root, elementChildren,
+  firstChildInNamespace, firstChild, descendants, firstDescendant, attribute, elementText, validatedId,
+  nonemptyString, string, nonnegativeInteger, finite, requiredBoolean, xmlToken,
+} from './editorXmlSupport.js';
+import {
+  duplicateSlide, moveSlide, deleteSlide, relationshipAttributeValue, imageBytes, audioBytes, addSlide,
+  setSlideHidden, setSlideLayout,
+} from './editorSlideLifecycle.js';
 import { removeUnusedPptxResourceRelationship } from './editorShapesMedia.js';
 import { referencedPptxRelationshipIds } from './editorXmlSupport.js';
 import { replaceTextBodyCharacters } from './editorXmlSupport.js';
 import { setPaintElement, setShapePaint } from './editorXmlSupport.js';
 import { normalizeSlideBackground } from './slideBackground.js';
-export function applyPptxShapeTextEdit(entries, command, options = {}) {
+export function applyPptxShapeTextEdit(entries: Map<string, Uint8Array>, command: PresentationEdit, options: Record<string, any> = {}) {
   const context = slideEditContext(entries, command.slideId);
   const shape = requiredShape(context.slideRoot, command.shapeId);
   if (options.validateLocks !== false) assertShapeUnlocked(shape, 'noTextEdit', 'text editing');
@@ -42,10 +57,10 @@ export function applyPptxShapeTextEdit(entries, command, options = {}) {
   const relationshipPlan = preparePptxTextRelationships(context, validateParagraphs(command.paragraphs));
   replaceTextBodyParagraphs(textBody, relationshipPlan.paragraphs, context.inspection.profile);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
-  reconcilePptxTextRelationships(context, previousRelationshipIds, relationshipPlan.upsert);
+  reconcilePptxTextRelationships(context, previousRelationshipIds as Set<string>, relationshipPlan.upsert);
 }
 
-export function applyPptxShapeTextCharacters(entries, command, bound) {
+export function applyPptxShapeTextCharacters(entries: Map<string, Uint8Array>, command: PresentationEdit, bound: any) {
   const context = bound ?? slideEditContext(entries, command.slideId);
   const shape = requiredShape(context.slideRoot, command.shapeId);
   const body = firstChild(shape, 'txBody');
@@ -54,7 +69,7 @@ export function applyPptxShapeTextCharacters(entries, command, bound) {
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 
-export function applyPptxShapeActionEdit(entries, command) {
+export function applyPptxShapeActionEdit(entries: Map<string, Uint8Array>, command: PresentationEdit) {
   const context = slideEditContext(entries, command.slideId);
   const shape = requiredShape(context.slideRoot, command.shapeId);
   const identity = directShapeIdentity(shape);
@@ -77,7 +92,7 @@ export function applyPptxShapeActionEdit(entries, command) {
       if (file) actionSetting = 'ppaction://hlinkfile';
       else validateSafePptxHyperlinkTarget(target);
       const relationshipType = `${context.inspection.profile.documentRelationships}/hyperlink`;
-      let relationship = context.slide.relationships.find((candidate) => candidate.type === relationshipType
+      let relationship = context.slide.relationships.find((candidate: Record<string, any>) => candidate.type === relationshipType
         && candidate.targetMode === 'External' && candidate.target === target);
       if (!relationship) {
         relationship = { id: allocateRelationshipId(context.slide.relationships), type: relationshipType, target, targetMode: 'External' };
@@ -88,7 +103,7 @@ export function applyPptxShapeActionEdit(entries, command) {
     else if (action.kind === 'slide') {
       const targetSlide = requiredSlide(context.inspection, action.targetSlideId);
       const relationshipType = `${context.inspection.profile.documentRelationships}/slide`;
-      let relationship = context.slide.relationships.find((candidate) => candidate.type === relationshipType
+      let relationship = context.slide.relationships.find((candidate: Record<string, any>) => candidate.type === relationshipType
         && candidate.targetMode === 'Internal' && candidate.resolvedTarget === targetSlide.partPath);
       if (!relationship) {
         relationship = {
@@ -101,7 +116,7 @@ export function applyPptxShapeActionEdit(entries, command) {
       actionSetting = 'ppaction://hlinksldjump';
     }
     else if (action.kind === 'relative') {
-      const jump = PPTX_RELATIVE_SHAPE_ACTIONS[action.jump];
+      const jump = PPTX_RELATIVE_SHAPE_ACTIONS[action.jump as keyof typeof PPTX_RELATIVE_SHAPE_ACTIONS];
       if (!jump) throw new TypeError(`Unsupported PPTX relative shape action: ${action.jump}`);
       actionSetting = `ppaction://hlinkshowjump?jump=${jump}`;
     }
@@ -127,7 +142,7 @@ export function applyPptxShapeActionEdit(entries, command) {
     const sound = firstChildInNamespace(link, 'snd', profile.drawingml);
     if (sound && !action.sound) removeNode(link, sound);
     if (action.sound?.resourceId && (!sound || !referencedPptxRelationshipIds(sound).has(action.sound.relationshipId))) {
-      const cue = context.slide.relationships.find(item => item.type === profile.documentRelationships + '/audio'
+      const cue = context.slide.relationships.find((item: Record<string, any>) => item.type === profile.documentRelationships + '/audio'
         && item.id === action.sound.relationshipId && item.targetMode === 'Internal' && item.resolvedTarget === action.sound.resourceId);
       if (!cue) throw new TypeError('Missing PPTX action sound');
       const node = sound ?? ooxmlElement(ooxmlName('a','snd',profile.drawingml));
@@ -141,14 +156,14 @@ export function applyPptxShapeActionEdit(entries, command) {
     if (!previous) insertBeforeNamedChildren(identity, link, event === 'hlinkClick' ? ['hlinkHover', 'extLst'] : ['extLst']);
   }
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
-  reconcilePptxTextRelationships(context, previousRelationshipIds, upsert, ['slide']);
+  reconcilePptxTextRelationships(context, previousRelationshipIds as Set<string>, upsert, ['slide']);
 }
 
-export function preparePptxTextRelationships(context, paragraphs) {
+export function preparePptxTextRelationships(context: Record<string, any>, paragraphs: any[]) {
   const hyperlinkRelationshipType = `${context.inspection.profile.documentRelationships}/hyperlink`;
   const imageRelationshipType = `${context.inspection.profile.documentRelationships}/image`;
   const relationships = [...context.slide.relationships];
-  const upsert = [];
+  const upsert: Record<string, any>[] = [];
   const importedPictures = new Map();
   const preparedParagraphs = paragraphs.map((paragraph) => ({
     ...paragraph,
@@ -157,7 +172,7 @@ export function preparePptxTextRelationships(context, paragraphs) {
         imageRelationshipType, importedPictures, relationships, upsert,
       }),
     } : {}),
-    runs: paragraph.runs.map((source) => {
+    runs: paragraph.runs.map((source: Record<string, any>) => {
       let run = source;
       if (source.textPaint?.kind === 'image') {
         const { relationshipId } = preparePptxPictureBullet(context, source.textPaint, { imageRelationshipType, importedPictures, relationships, upsert });
@@ -197,7 +212,7 @@ export function preparePptxTextRelationships(context, paragraphs) {
   return { paragraphs: preparedParagraphs, upsert };
 }
 
-function preparePptxPictureBullet(context, bullet, plan) {
+function preparePptxPictureBullet(context: Record<string, any>, bullet: Record<string, any>, plan: Record<string, any>) {
   const hasRelationship = bullet.relationshipId !== undefined;
   const hasImageData = bullet.mimeType !== undefined || bullet.dataBase64 !== undefined;
   if (hasRelationship && hasImageData) {
@@ -205,7 +220,7 @@ function preparePptxPictureBullet(context, bullet, plan) {
   }
   if (hasRelationship) {
     const relationshipId = nonemptyString(bullet.relationshipId, 'picture bullet relationshipId');
-    const relationship = plan.relationships.find(({ id }) => id === relationshipId);
+    const relationship = plan.relationships.find(({ id }: { id: string }) => id === relationshipId);
     if (relationship?.type !== plan.imageRelationshipType || relationship.targetMode !== 'Internal'
       || !relationship.resolvedTarget || !context.entries.has(relationship.resolvedTarget)) {
       throw new Error(`PPTX picture bullet image relationship is stale or mismatched: ${relationshipId}`);
@@ -219,7 +234,7 @@ function preparePptxPictureBullet(context, bullet, plan) {
   const imported = plan.importedPictures.get(cacheKey);
   if (imported) return imported;
   const bytes = imageBytes({ mimeType, dataBase64 });
-  const extension = IMAGE_FORMATS[mimeType];
+  const extension = IMAGE_FORMATS[mimeType as keyof typeof IMAGE_FORMATS];
   const mediaDirectory = path.posix.join(path.posix.dirname(context.inspection.parts.presentation), 'media');
   const mediaPart = allocatePart(context.entries, mediaDirectory, 'image', `.${extension}`);
   context.entries.set(mediaPart, bytes);
@@ -238,7 +253,7 @@ function preparePptxPictureBullet(context, bullet, plan) {
   return prepared;
 }
 
-export function reconcilePptxTextRelationships(context, previousRelationshipIds, newRelationships, additionalTypes = []) {
+export function reconcilePptxTextRelationships(context: Record<string, any>, previousRelationshipIds: Set<string>, newRelationships: any[], additionalTypes: any[] = []) {
   const managedRelationshipTypes = new Set([
     `${context.inspection.profile.documentRelationships}/hyperlink`,
     `${context.inspection.profile.documentRelationships}/image`,
@@ -246,39 +261,39 @@ export function reconcilePptxTextRelationships(context, previousRelationshipIds,
   ]);
   const referencedIds = referencedPptxRelationshipIds(context.slideRoot);
   const removeIds = context.slide.relationships
-    .filter(({ id, type }) => previousRelationshipIds.has(id) && managedRelationshipTypes.has(type) && !referencedIds.has(id))
-    .map(({ id }) => id);
+    .filter(({ id, type }: Record<string, any>) => previousRelationshipIds.has(id) && managedRelationshipTypes.has(type) && !referencedIds.has(id))
+    .map(({ id }: { id: string }) => id);
   const upsert = newRelationships
     .filter(({ id }) => referencedIds.has(id))
     .map(({ id, type, target, targetMode }) => ({ id, type, target, targetMode }));
   updateOoxmlRelationships(context.entries, context.slide.partPath, { upsert, removeIds });
   const removedImageParts = context.slide.relationships
-    .filter(({ id, type, targetMode }) => removeIds.includes(id)
+    .filter(({ id, type, targetMode }: Record<string, any>) => removeIds.includes(id)
       && type === `${context.inspection.profile.documentRelationships}/image`
       && targetMode === 'Internal')
-    .map(({ resolvedTarget }) => resolvedTarget)
+    .map(({ resolvedTarget }: Record<string, any>) => resolvedTarget)
     .filter(Boolean)
-    .filter((partPath) => !pptxPartReferencedAfterRelationshipRemoval(
+    .filter((partPath: string) => !pptxPartReferencedAfterRelationshipRemoval(
       context.inspection.packageModel, partPath, context.slide.partPath, new Set(removeIds),
     ));
-  for (const partPath of new Set(removedImageParts)) deletePart(context.entries, partPath);
+  for (const partPath of new Set(removedImageParts)) deletePart(context.entries, partPath as string);
   if (removedImageParts.length > 0) {
     updateOoxmlContentTypes(context.entries, {
-      overrides: Object.fromEntries(removedImageParts.map((partPath) => [partPath, null])),
+      overrides: Object.fromEntries(removedImageParts.map((partPath: string) => [partPath, null])),
       cleanupOrphans: true,
       cleanupUnusedDefaults: true,
     });
   }
 }
 
-function pptxPartReferencedAfterRelationshipRemoval(packageModel, targetPart, ownerPart, removeIds) {
+function pptxPartReferencedAfterRelationshipRemoval(packageModel: OoxmlPackageModel, targetPart: string, ownerPart: any, removeIds: Set<string>) {
   return packageModel.relationshipSets.some(({ sourcePart, relationships }) => relationships.some((relationship) =>
     relationship.targetMode === 'Internal'
     && relationship.resolvedTarget === targetPart
     && !(sourcePart === ownerPart && removeIds.has(relationship.id))));
 }
 
-export function validateSafePptxHyperlinkTarget(target) {
+export function validateSafePptxHyperlinkTarget(target: string) {
   if (target.length > 2_048 || /[\u0000-\u001F\u007F]/u.test(target)) throw new TypeError('PPTX hyperlink target is invalid');
   let parsed;
   try { parsed = new URL(target); } catch { throw new TypeError('PPTX hyperlink target must be an absolute HTTP, HTTPS, or mailto URI'); }
@@ -286,7 +301,7 @@ export function validateSafePptxHyperlinkTarget(target) {
   if (['http:', 'https:'].includes(parsed.protocol) && !parsed.hostname) throw new TypeError('PPTX hyperlink HTTP target must include a host');
 }
 
-export function applyPptxShapeTransformEdit(entries, command, options = {}) {
+export function applyPptxShapeTransformEdit(entries: Map<string, Uint8Array>, command: PresentationEdit, options: Record<string, any> = {}) {
   const context = slideEditContext(entries, command.slideId);
   const shape = requiredShape(context.slideRoot, command.shapeId);
   const preset = attribute(firstChild(firstChild(shape, 'spPr'), 'prstGeom'), 'prst');
@@ -305,7 +320,7 @@ export function applyPptxShapeTransformEdit(entries, command, options = {}) {
 
 // Keep the static preview paired with its own p14:contentPart. A lone
 // Fallback drawing can have a different numeric ID from its Choice.
-function contentFallback(root, shape) {
+function contentFallback(root: OoxmlXmlElement | undefined, shape: OoxmlXmlElement) {
   const mc = OOXML_NAMESPACE.markupCompatibility;
   const choice = findParent(root, shape);
   if (choice?.name.namespaceUri !== mc || choice.name.localName !== 'Choice') return;
@@ -318,7 +333,7 @@ function contentFallback(root, shape) {
   return drawings.find(item => shapeIdentity(item) === shapeIdentity(shape));
 }
 
-function writeTransform(transform, bounds, command, profile) {
+function writeTransform(transform: OoxmlXmlElement, bounds: Record<string, any>, command: PresentationEdit, profile: PresentationNamespaces) {
   const offset = ensureChild(transform, 'off', 'a', profile.drawingml);
   const extent = ensureChild(transform, 'ext', 'a', profile.drawingml);
   setOoxmlAttribute(offset, ooxmlName('', 'x', ''), String(bounds.x));
@@ -337,7 +352,7 @@ function writeTransform(transform, bounds, command, profile) {
   }
 }
 
-export function applyPptxShapeStyleEdit(entries, command) {
+export function applyPptxShapeStyleEdit(entries: Map<string, Uint8Array>, command: PresentationEdit) {
   const context = slideEditContext(entries, command.slideId);
   const shape = requiredShape(context.slideRoot, command.shapeId);
   const shapeProperties = ensureShapeProperties(shape, context.inspection.profile);
@@ -353,10 +368,10 @@ export function applyPptxShapeStyleEdit(entries, command) {
   if (command.fill !== undefined) setShapePaint(shapeProperties, command.fill, context.inspection.profile);
   if (command.line !== undefined) setLine(shapeProperties, command.line, context.inspection.profile);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
-  if (previous) reconcilePptxTextRelationships(context, referencedPptxRelationshipIds(previous), []);
+  if (previous) reconcilePptxTextRelationships(context, referencedPptxRelationshipIds(previous) as Set<string>, []);
 }
 
-export function applyPptxShapeMetadataEdit(entries, command) {
+export function applyPptxShapeMetadataEdit(entries: Map<string, Uint8Array>, command: PresentationEdit) {
   const context = slideEditContext(entries, command.slideId);
   const shape = requiredShape(context.slideRoot, command.shapeId);
   if (command.kind === 'presentation.setShapeHidden') {
@@ -373,9 +388,9 @@ export function applyPptxShapeMetadataEdit(entries, command) {
     const identity = directShapeIdentity(shape);
     if (!identity) throw new Error(`PPTX shape has no non-visual identity: ${command.shapeId}`);
     for (const [field, name] of [['title', 'title'], ['description', 'descr']]) {
-      if (!(field in command)) continue;
-      const value = command[field];
-      setOoxmlAttribute(identity, ooxmlName('', name, ''), value === null ? undefined : string(value, field));
+      if (!(field! in command)) continue;
+      const value = command[field!];
+      setOoxmlAttribute(identity, ooxmlName('', name!, ''), value === null ? undefined : string(value, field));
     }
   } else if (command.kind === 'presentation.setShapeDecorative') {
     const identity = directShapeIdentity(shape);
@@ -385,7 +400,7 @@ export function applyPptxShapeMetadataEdit(entries, command) {
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 
-export function applyPptxShapesMetadataEdit(entries, command) {
+export function applyPptxShapesMetadataEdit(entries: Map<string, Uint8Array>, command: PresentationEdit) {
   const context = slideEditContext(entries, command.slideId);
   if (!Array.isArray(command.shapeIds) || command.shapeIds.length === 0 || new Set(command.shapeIds).size !== command.shapeIds.length) {
     throw new TypeError('PPTX shapeIds must contain unique shape identities');
@@ -400,32 +415,32 @@ export function applyPptxShapesMetadataEdit(entries, command) {
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 
-export function applyPptxNotesTextEdit(entries, command) {
+export function applyPptxNotesTextEdit(entries: Map<string, Uint8Array>, command: PresentationEdit) {
   const context = slideEditContext(entries, command.slideId);
   const paragraphs = validateParagraphs(command.paragraphs);
   const profile = context.inspection.profile;
-  const relation = context.slide.relationships.find(({ type }) => type === `${profile.documentRelationships}/notesSlide`);
+  const relation = context.slide.relationships.find(({ type }: { type: string }) => type === `${profile.documentRelationships}/notesSlide`);
   if (!relation) return createNotesSlide(entries, context, paragraphs);
   const document = parseOoxmlXml(readArchiveText(entries, relation.resolvedTarget), relation.resolvedTarget);
   const notesRoot = root(document);
   const commonSlide = firstChildInNamespace(notesRoot, 'cSld', profile.presentationml);
   const tree = firstChildInNamespace(commonSlide, 'spTree', profile.presentationml);
-  const target = pptxNotesBody(tree, profile.presentationml);
+  const target = pptxNotesBody(tree as Parameters<typeof pptxNotesBody>[0], profile.presentationml);
   if (target.issue) throw new Error('Cannot edit speaker notes: ' + target.issue + ' in ' + relation.resolvedTarget);
   if (target.textBody) {
-    replaceTextBodyParagraphs(target.textBody, paragraphs, profile, command.paragraphOrigins);
+    replaceTextBodyParagraphs(target.textBody as OoxmlXmlElement, paragraphs, profile, command.paragraphOrigins);
   } else if (target.shape) {
-    insertBeforeNamedChildren(target.shape, createTextBody(paragraphs, profile), ['extLst']);
+    insertBeforeNamedChildren(target.shape as OoxmlXmlElement, createTextBody(paragraphs, profile), ['extLst']);
   } else {
     const shape = notesPlaceholder(profile, paragraphs, allocateShapeId(notesRoot), target.index);
-    insertBeforeNamedChildren(tree, shape, ['extLst']);
+    insertBeforeNamedChildren(tree!, shape, ['extLst']);
   }
   writeArchiveText(entries, relation.resolvedTarget, serializeOoxmlXml(document));
 }
 
-function notesPlaceholder(profile, paragraphs, id, index = 0) {
+function notesPlaceholder(profile: PresentationNamespaces, paragraphs: any[], id: string | number, index = 0) {
   const p = profile.presentationml;
-  const attr = (key, value) => ({ name: ooxmlName('', key, ''), value: String(value) });
+  const attr = (key: string, value: string | number) => ({ name: ooxmlName('', key, ''), value: String(value) });
   const role = [attr('type', 'body')];
   if (index) role.push(attr('idx', index));
   return ooxmlElement(ooxmlName('p', 'sp', p), [{ name: ooxmlName('xmlns', 'p', OOXML_NAMESPACE.xmlns), value: p }], [
@@ -439,7 +454,7 @@ function notesPlaceholder(profile, paragraphs, id, index = 0) {
   ]);
 }
 
-function createNotesSlide(entries, context, paragraphs) {
+function createNotesSlide(entries: Map<string, Uint8Array>, context: Record<string, any>, paragraphs: any[]) {
   const { inspection, slide } = context;
   const profile = inspection.profile;
   const directory = path.posix.join(path.posix.dirname(inspection.parts.presentation), 'notesSlides');
@@ -470,7 +485,7 @@ function createNotesSlide(entries, context, paragraphs) {
       ]),
     ],
   };
-  writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+  writeArchiveText(entries, partPath, serializeOoxmlXml(document as OoxmlXmlDocument));
   updateOoxmlContentTypes(entries, { overrides: { [partPath]: NOTES_CONTENT_TYPE } });
   updateOoxmlRelationships(entries, slide.partPath, { upsert: [{
     id: relationshipId,
@@ -491,10 +506,10 @@ function createNotesSlide(entries, context, paragraphs) {
     target: relativeTarget(partPath, notesMaster.partPath),
     targetMode: 'Internal',
   });
-  updateOoxmlRelationships(entries, partPath, { upsert: notesRelationships });
+  updateOoxmlRelationships(entries, partPath, { upsert: notesRelationships as OoxmlRelationshipMutation[] });
 }
 
-export function applyPptxReplaceTextEdit(entries, command) {
+export function applyPptxReplaceTextEdit(entries: Map<string, Uint8Array>, command: PresentationEdit) {
   const inspection = inspectPptxPackage(entries);
   const search = nonemptyString(command.search, 'search');
   const replacement = string(command.replacement, 'replacement');
@@ -524,7 +539,7 @@ export function applyPptxReplaceTextEdit(entries, command) {
   if (replacements === 0) throw new Error(`PPTX text was not found: ${search}`);
 }
 
-export function applyPptxSlideStructureEdit(entries, command, bound) {
+export function applyPptxSlideStructureEdit(entries: Map<string, Uint8Array>, command: PresentationEdit, bound?: any) {
   if (command.kind === 'presentation.duplicateSlide') duplicateSlide(entries, command);
   else if (command.kind === 'presentation.moveSlide') moveSlide(entries, command);
   else if (command.kind === 'presentation.deleteSlide') deleteSlide(entries, command);
@@ -534,7 +549,7 @@ export function applyPptxSlideStructureEdit(entries, command, bound) {
   else throw new Error(`Unsupported PPTX slide structure command: ${command.kind}`);
 }
 
-export function applyPptxSlideBackgroundEdit(entries, command, prepareImage, designContext = undefined) {
+export function applyPptxSlideBackgroundEdit(entries: Map<string, Uint8Array>, command: PresentationEdit, prepareImage: ((...args: any[]) => any) | undefined, designContext = undefined) {
   const context = designContext ?? slideEditContext(entries, command.slideId);
   const profile = context.inspection.profile;
   const commonSlide = firstChild(context.slideRoot, 'cSld');
@@ -543,7 +558,7 @@ export function applyPptxSlideBackgroundEdit(entries, command, prepareImage, des
   const previousIds = existing ? referencedPptxRelationshipIds(existing) : new Set();
   const imageEdit = typeof prepareImage === 'function';
   const oldPicture = firstChild(firstChild(existing, 'bgPr'), 'blipFill');
-  const relationships = [];
+  const relationships: any[] = [];
   if (command.background === null) {
     if (!existing) return;
     removeNode(commonSlide, existing);
@@ -567,14 +582,14 @@ export function applyPptxSlideBackgroundEdit(entries, command, prepareImage, des
     }
   }
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
-  if (imageEdit || previousIds.size) reconcilePptxTextRelationships(context, previousIds, relationships);
+  if (imageEdit || previousIds.size) reconcilePptxTextRelationships(context, previousIds as Set<string>, relationships);
 }
 
-export function applyPptxSlideTransitionEdit(entries, command) {
+export function applyPptxSlideTransitionEdit(entries: Map<string, Uint8Array>, command: PresentationEdit) {
   const context = slideEditContext(entries, command.slideId);
   const profile = context.inspection.profile;
   const existingTransitions = pptxSlideTransitionNodes(context.slideRoot, profile.presentationml);
-  const previousSoundIds = new Set(existingTransitions.map(({ node }) =>
+  const previousSoundIds = new Set(existingTransitions.map(({ node }: Record<string, any>) =>
     relationshipAttributeValue(firstDescendant(firstChild(node, 'sndAc'), 'snd'), 'embed')));
   if (command.transition === null) {
     for (const { parent, node } of existingTransitions) removeNode(parent, node);
@@ -590,7 +605,7 @@ export function applyPptxSlideTransitionEdit(entries, command) {
   const activeEffect = pptxTransitionEffect(active);
   const activeSound = firstChildInNamespace(active, 'sndAc', profile.presentationml);
   const activeStart = firstChild(activeSound, 'stSnd');
-  const activeLoop = ['1', 'true'].includes(attribute(activeStart, 'loop'));
+  const activeLoop = ['1', 'true'].includes(attribute(activeStart, 'loop')!);
   const sameSound = relationshipAttributeValue(firstChild(activeStart, 'snd'), 'embed') === transition.sound?.relationshipId
     && Boolean(transition.stopSound) === Boolean(firstChild(activeSound, 'endSnd'))
     && Boolean(transition.sound?.loop) === activeLoop;
@@ -612,7 +627,7 @@ export function applyPptxSlideTransitionEdit(entries, command) {
   const effect = type === 'none' || preservesExtension ? undefined : ooxmlElement(ooxmlName('p', type, profile.presentationml), effectAttributes);
   if (existingTransitions.length) {
     for (const { node, fallback } of existingTransitions) {
-      node.attributes = node.attributes.filter(({ name }) =>
+      node.attributes = node.attributes.filter(({ name }: { name: OoxmlQualifiedName }) =>
         !(name.namespaceUri === '' && ['spd', 'advClick', 'advTm'].includes(name.localName))
           && !(name.namespaceUri === OOXML_NAMESPACE.powerpoint2010 && name.localName === 'dur'));
       node.attributes.push(...attributes);
@@ -624,13 +639,13 @@ export function applyPptxSlideTransitionEdit(entries, command) {
       } else if (!preservesExtension && before?.name.localName === type) {
         for (const property of ['dir', 'orient', 'thruBlk', 'spokes']) {
           const attribute = effectAttributes.find(({ name }) => name.localName === property);
-          setOoxmlAttribute(before, ooxmlName('', property, ''), attribute?.value);
+          setOoxmlAttribute(before!, ooxmlName('', property, ''), attribute?.value);
         }
       }
       if (!sameSound) {
         const existingSound = firstChildInNamespace(node, 'sndAc', profile.presentationml);
         if (existingSound) removeNode(node, existingSound);
-        if (sound.length) insertBeforeNamedChildren(node, cloneOoxmlNode(sound[0]), ['extLst']);
+        if (sound.length) insertBeforeNamedChildren(node, cloneOoxmlNode(sound[0]!), ['extLst']);
       }
     }
   } else {
@@ -644,7 +659,7 @@ export function applyPptxSlideTransitionEdit(entries, command) {
   for (const id of previousSoundIds) removeUnusedPptxResourceRelationship(context, id);
 }
 
-function pptxSlideTransitionNodes(parent, namespace, fallback = false) {
+function pptxSlideTransitionNodes(parent: OoxmlXmlElement | undefined, namespace: string, fallback = false): any[] {
   const output = [];
   for (const child of elementChildren(parent)) {
     if (child.name.namespaceUri === namespace && child.name.localName === 'transition') {
@@ -659,11 +674,11 @@ function pptxSlideTransitionNodes(parent, namespace, fallback = false) {
   return output;
 }
 
-function pptxTransitionEffect(node) {
+function pptxTransitionEffect(node: OoxmlXmlElement | undefined) {
   return elementChildren(node).find(({ name }) => !['sndAc', 'extLst'].includes(name.localName));
 }
 
-function writePptxTransitionDuration(node, duration) {
+function writePptxTransitionDuration(node: OoxmlXmlElement, duration: string) {
   const namespace = OOXML_NAMESPACE.powerpoint2010;
   const declarations = node.attributes.filter(({ name }) => name.namespaceUri === OOXML_NAMESPACE.xmlns);
   const existing = declarations.find(({ name, value }) => name.prefix === 'xmlns' && value === namespace);
@@ -679,14 +694,14 @@ function writePptxTransitionDuration(node, duration) {
   setOoxmlAttribute(node, ooxmlName(prefix, 'dur', namespace), duration);
 }
 
-export function applyPptxApplySlideTransitionEdit(entries, command) {
+export function applyPptxApplySlideTransitionEdit(entries: Map<string, Uint8Array>, command: PresentationEdit) {
   const inspection = inspectPptxPackage(entries);
   const sourceSlideId = validatedId(command.sourceSlideId, 'sourceSlideId');
   const sourceSlide = requiredSlide(inspection, sourceSlideId);
   if (!Array.isArray(command.targetSlideIds) || command.targetSlideIds.length === 0) {
     throw new TypeError('PPTX transition targetSlideIds must be a non-empty array');
   }
-  const targetSlideIds = command.targetSlideIds.map((slideId, index) =>
+  const targetSlideIds = command.targetSlideIds.map((slideId: string, index: number) =>
     validatedId(slideId, `targetSlideIds[${index}]`));
   if (new Set(targetSlideIds).size !== targetSlideIds.length) {
     throw new TypeError('PPTX transition targetSlideIds must be unique');
@@ -702,7 +717,7 @@ export function applyPptxApplySlideTransitionEdit(entries, command) {
   const sourceSound = firstDescendant(firstChild(sourceTransition, 'sndAc'), 'snd');
   const sourceSoundRelationshipId = relationshipAttributeValue(sourceSound, 'embed');
   const sourceSoundRelationship = sourceSoundRelationshipId
-    ? sourceSlide.relationships.find(({ id }) => id === sourceSoundRelationshipId)
+    ? sourceSlide.relationships.find(({ id }: { id: string }) => id === sourceSoundRelationshipId)
     : undefined;
   if (sourceSoundRelationshipId && (!sourceSoundRelationship
     || sourceSoundRelationship.targetMode !== 'Internal'
@@ -727,7 +742,7 @@ export function applyPptxApplySlideTransitionEdit(entries, command) {
     const replacement = cloneOoxmlNode(sourceTransition);
     copyPptxNamespaceDeclarations(sourceRoot, context.slideRoot);
     if (sourceSoundRelationship) {
-      let targetRelationship = context.slide.relationships.find(({ type, targetMode, resolvedTarget }) =>
+      let targetRelationship = context.slide.relationships.find(({ type, targetMode, resolvedTarget }: Record<string, any>) =>
         type === sourceSoundRelationship.type
           && targetMode === 'Internal'
           && resolvedTarget === sourceSoundRelationship.resolvedTarget);
@@ -755,14 +770,14 @@ export function applyPptxApplySlideTransitionEdit(entries, command) {
   }
 }
 
-function copyPptxNamespaceDeclarations(sourceRoot, targetRoot) {
+function copyPptxNamespaceDeclarations(sourceRoot: OoxmlXmlElement, targetRoot: OoxmlXmlElement) {
   for (const attribute of sourceRoot.attributes ?? []) {
     if (attribute.name.namespaceUri !== OOXML_NAMESPACE.xmlns) continue;
     setOoxmlAttribute(targetRoot, { ...attribute.name }, attribute.value);
   }
 }
 
-export function applyPptxTransitionSoundEdit(entries, command) {
+export function applyPptxTransitionSoundEdit(entries: Map<string, Uint8Array>, command: PresentationEdit) {
   const context = slideEditContext(entries, command.slideId);
   const profile = context.inspection.profile;
   const transitions = pptxSlideTransitionNodes(context.slideRoot, profile.presentationml);
@@ -770,7 +785,7 @@ export function applyPptxTransitionSoundEdit(entries, command) {
   if (action !== null && (!action || typeof action !== 'object' || Array.isArray(action))) {
     throw new TypeError('PPTX transition sound action must be an object or null');
   }
-  const oldSounds = transitions.map(({ node }) => firstChildInNamespace(node, 'sndAc', profile.presentationml));
+  const oldSounds = transitions.map(({ node }: Record<string, any>) => firstChildInNamespace(node, 'sndAc', profile.presentationml));
   if (action === null && !oldSounds.some(Boolean)) return;
   let replacement;
   if (action?.kind === 'start') {
@@ -803,11 +818,11 @@ export function applyPptxTransitionSoundEdit(entries, command) {
     if (replacement) insertBeforeNamedChildren(node, cloneOoxmlNode(replacement), ['extLst']);
   }
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
-  const previousIds = new Set(oldSounds.map(sound => relationshipAttributeValue(firstDescendant(sound, 'snd'), 'embed')));
+  const previousIds = new Set(oldSounds.map((sound) => relationshipAttributeValue(firstDescendant(sound, 'snd'), 'embed')));
   for (const id of previousIds) removeUnusedPptxResourceRelationship(context, id);
 }
 
-function pptxTransitionSoundAction(context, transition) {
+function pptxTransitionSoundAction(context: Record<string, any>, transition: Record<string, any>) {
   if (transition.sound !== undefined && transition.stopSound === true) {
     throw new TypeError('PPTX transition cannot start and stop a sound in the same action');
   }
@@ -817,7 +832,7 @@ function pptxTransitionSoundAction(context, transition) {
       throw new TypeError('PPTX transition sound must be an object');
     }
     const relationshipId = nonemptyString(transition.sound.relationshipId, 'transition.sound.relationshipId');
-    const relationship = context.slide.relationships.find(({ id }) => id === relationshipId);
+    const relationship = context.slide.relationships.find(({ id }: { id: string }) => id === relationshipId);
     if (!relationship || relationship.targetMode !== 'Internal'
       || relationship.type !== `${profile.documentRelationships}/audio`) {
       throw new TypeError(`PPTX transition sound relationship is missing or is not embedded audio: ${relationshipId}`);
@@ -836,7 +851,7 @@ function pptxTransitionSoundAction(context, transition) {
   return [];
 }
 
-export function pptxStartTransitionSoundElement(profile, relationshipId, loop, name) {
+export function pptxStartTransitionSoundElement(profile: PresentationNamespaces, relationshipId: string, loop: boolean, name: string) {
   return ooxmlElement(ooxmlName('p', 'sndAc', profile.presentationml), [], [
     ooxmlElement(ooxmlName('p', 'stSnd', profile.presentationml), [
       { name: ooxmlName('', 'loop', ''), value: loop ? '1' : '0' },
@@ -850,7 +865,7 @@ export function pptxStartTransitionSoundElement(profile, relationshipId, loop, n
   ]);
 }
 
-export function pptxStopTransitionSoundElement(profile) {
+export function pptxStopTransitionSoundElement(profile: PresentationNamespaces) {
   return ooxmlElement(ooxmlName('p', 'sndAc', profile.presentationml), [], [
     ooxmlElement(ooxmlName('p', 'endSnd', profile.presentationml)),
   ]);

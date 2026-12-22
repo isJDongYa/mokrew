@@ -2,7 +2,7 @@
 // worksheet cells. A method returns a copy and does not alter its receiver.
 type Value = {
   kind:string; value?:string|number|boolean; code?:string;
-  fields?:Map<string,Value>; fieldNames?:Map<string,string>; rows?:Value[][];
+  fields?:Map<string,Value>; fieldNames?:Map<string,string>; rows?:readonly (readonly Value[])[];
   linked?:boolean; iconIndex?:number; preferredFormat?:string;
 };
 type Runtime = {
@@ -11,7 +11,7 @@ type Runtime = {
   withPreferredFormat:(value:Value,format?:Value)=>Value; maximumCells:number;
 };
 
-function rows(value:Value):Value[][] {
+function rows(value:Value):readonly (readonly Value[])[] {
   return value.kind==='array' ? value.rows! : [[value]];
 }
 
@@ -130,7 +130,7 @@ export function entityMember(name:string,target:Value,args:Value[],api:Runtime):
   const input=rows(target),params=pairwise&&args[0]?rows(args[0]):undefined;
   const h=Math.max(input.length,params?.length??0),w=Math.max(input[0]!.length,params?.[0]?.length??0);
   if (h*w>api.maximumCells) return api.error('#CALC!');
-  const at=(matrix:Value[][],i:number,j:number)=>{
+  const at=(matrix:readonly (readonly Value[])[],i:number,j:number)=>{
     const line=matrix[matrix.length===1?0:i];
     return line?.[line.length===1?0:j]??api.error('#N/A');
   };

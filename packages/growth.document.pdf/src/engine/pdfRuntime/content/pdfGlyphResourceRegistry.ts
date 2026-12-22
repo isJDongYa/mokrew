@@ -1,9 +1,9 @@
-// @ts-nocheck
-function compactNumber(value) {
+import type { PdfGlyphPathCommandSnapshot, PdfGlyphResourceRegistry } from '../pdfTypes.js';
+function compactNumber(value: number): number {
     return Number.isFinite(value) ? Number(value.toFixed(4)) : 0;
 }
-function packGlyphPath(path) {
-    const packed = [];
+function packGlyphPath(path: PdfGlyphPathCommandSnapshot[]): number[] {
+    const packed: number[] = [];
     for (const command of path) {
         if (command.type === 'moveTo') {
             packed.push(0, compactNumber(command.x), compactNumber(command.y));
@@ -20,9 +20,9 @@ function packGlyphPath(path) {
     }
     return packed;
 }
-export function createPdfGlyphResourceRegistry() {
-    const glyphIndices = new Map();
-    const glyphPaths = [];
+export function createPdfGlyphResourceRegistry(): PdfGlyphResourceRegistry {
+    const glyphIndices = new Map<string, number>();
+    const glyphPaths: number[][] = [];
     return {
         get version() {
             return glyphPaths.length;

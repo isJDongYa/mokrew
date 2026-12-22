@@ -1,11 +1,11 @@
-// @ts-nocheck
+import type { PresentationDrawing, PresentationEdit, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { relativePptxShapePosition } from '../presentation/shapeOrder.js';
 
 // Keep model reads in the same depth-first order as the native drawing tree.
-export function orderPptxModels(elements, models) {
+export function orderPptxModels(elements: any[], models: any[]) {
   const positions = new Map();
-  function visit(items) {
+  function visit(items: any[]) {
     for (const shape of items) {
       positions.set(shape.id, positions.size);
       if (shape.children) visit(shape.children);
@@ -15,10 +15,10 @@ export function orderPptxModels(elements, models) {
   return Object.freeze([...models].sort((a, b) => (positions.get(a.drawingId) ?? -1) - (positions.get(b.drawingId) ?? -1)));
 }
 
-export function editPptxAstShapeTreeStructure(ast, command) {
+export function editPptxAstShapeTreeStructure(ast: PresentationSnapshot, command: PresentationEdit) {
   if (command.kind === 'presentation.setConnectorConnections') return setConnectorConnections(ast, command);
   if (command.kind !== 'presentation.reorderShape') return undefined;
-  const slideIndex = ast.presentation.slides.findIndex(({ id }) => id === command.slideId);
+  const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = ast.presentation.slides[slideIndex];
   const reordered = reorderShape(slide.elements, command);
@@ -61,8 +61,8 @@ export function editPptxAstShapeTreeStructure(ast, command) {
   });
 }
 
-function setConnectorConnections(ast, command) {
-  const slideIndex = ast.presentation.slides.findIndex(({ id }) => id === command.slideId);
+function setConnectorConnections(ast: PresentationSnapshot, command: PresentationEdit) {
+  const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = ast.presentation.slides[slideIndex];
   const connector = findElement(slide.elements, command.shapeId);
@@ -82,7 +82,7 @@ function setConnectorConnections(ast, command) {
     ...element,
     startConnection,
     endConnection,
-    meta: dirtyNodeMeta(element.meta),
+    meta: dirtyNodeMeta(element.meta!),
   }));
   const slides = [...ast.presentation.slides];
   slides[slideIndex] = Object.freeze({ ...slide, elements, meta: dirtyNodeMeta(slide.meta) });
@@ -111,7 +111,7 @@ function setConnectorConnections(ast, command) {
   });
 }
 
-function validatedConnection(elements, connectorId, value, field) {
+function validatedConnection(elements: readonly PresentationDrawing[], connectorId: unknown, value: Record<string, any>, field: string) {
   if (value === null) return undefined;
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new TypeError(`PPTX ${field} must be a connection object or null`);
@@ -127,7 +127,7 @@ function validatedConnection(elements, connectorId, value, field) {
   return Object.freeze({ shapeId: value.shapeId, index: value.index });
 }
 
-function reorderShape(elements, command) {
+function reorderShape(elements: any[], command: PresentationEdit): any {
   const current = elements.findIndex(({ id }) => id === command.shapeId);
   if (current >= 0) {
     let { position } = command;
@@ -158,9 +158,9 @@ function reorderShape(elements, command) {
   return { found: false };
 }
 
-function reflectDrawingOrder(direct, effective) {
+function reflectDrawingOrder(direct: readonly PresentationDrawing[], effective: readonly PresentationDrawing[]): readonly PresentationDrawing[] {
   const authored = new Map(direct.map(element => [element.id, element]));
-  const ordered = effective.map(element => {
+  const ordered = effective.map((element) => {
     const origin = authored.get(element.id) ?? element;
     if (!element.children) return origin;
     const children = reflectDrawingOrder(origin.children ?? [], element.children);
@@ -170,7 +170,7 @@ function reflectDrawingOrder(direct, effective) {
     ? direct : Object.freeze(ordered);
 }
 
-function findElement(elements, shapeId) {
+function findElement(elements: readonly PresentationDrawing[], shapeId: string): PresentationDrawing | undefined {
   for (const element of elements) {
     if (element.id === shapeId) return element;
     const nested = findElement(element.children ?? [], shapeId);
@@ -179,7 +179,7 @@ function findElement(elements, shapeId) {
   return undefined;
 }
 
-function updateElement(elements, shapeId, update) {
+function updateElement(elements: readonly PresentationDrawing[], shapeId: string, update: (element: PresentationDrawing) => PresentationDrawing): readonly PresentationDrawing[] {
   return Object.freeze(elements.map((element) => {
     if (element.id === shapeId) return update(element);
     if (!element.children) return element;
@@ -188,18 +188,18 @@ function updateElement(elements, shapeId, update) {
   }));
 }
 
-function addDirtyFields(current, nodeId, fields) {
+function addDirtyFields(current: any, nodeId: string, fields: string[]) {
   return Object.freeze({
     ...current,
     [nodeId]: Object.freeze([...new Set([...(current[nodeId] ?? []), ...fields])]),
   });
 }
 
-function dirtyNodeMeta(meta) {
+function dirtyNodeMeta(meta: Record<string, any>) {
   if (meta.dirtyState === 'modified') return meta;
   return createNodeMeta({ ...meta, dirtyState: 'modified' });
 }
 
-function noChange(ast) {
+function noChange(ast: PresentationSnapshot) {
   return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
 }

@@ -159,7 +159,7 @@ function versionAllows(model: any, version: number, rule: PdfFieldRule) {
     }
     const options='any' in extension ? extension.any : [extension];
     return pdfExtensionDeclarations(model).some(entry=>options.some(option=>entry.prefix===option.prefix
-        && entry.baseVersion===extension.baseVersion && option.levels.includes(entry.level)
+        && entry.baseVersion===extension.baseVersion && option.levels.includes(entry.level as number)
         && entry.versionMatches && entry.revisionMatches!==false));
 }
 
@@ -214,7 +214,7 @@ export function readPdfAstField(ast: FieldSource, rule: PdfFieldRule) {
         ? pdfSignatureMember(signature.entries,path[0]) : undefined;
     if (rule.signatureMember && !member) return problem('invalid-path');
     const conditional=rule.fileRole || rule.memberFamily || rule.applicableWhen || rule.requiredWhen || rule.excludes || rule.simpleFontWidths || rule.bounds || rule.memberLengths || rule.alternatives.some(alt=>alt.when);
-    const parent=conditional && pdfFieldContainer(owner==='trailer'? ast.model.trailer : ast.objectNodes.get(refKey(owner))?.value,path);
+    const parent=(conditional && pdfFieldContainer(owner==='trailer'? ast.model.trailer : ast.objectNodes.get(refKey(owner))?.value,path)) as Record<string, unknown>;
     if (conditional && !parent) return problem('invalid-path');
     let triggered=rule.requiredWhen && matchesPdfFieldCondition(ast.model,parent,version,rule.requiredWhen);
     const payloads=rule.fileRole==='collection'?pdfWrapperFiles(ast.model):[];
@@ -314,7 +314,7 @@ export function readPdfAstField(ast: FieldSource, rule: PdfFieldRule) {
             (upper ? value>bound : value<bound))) return problem('bounds',address);
     }
     if (rule.simpleFontWidths) {
-        const first=ast.model.resolve(parent.FirstChar),last=ast.model.resolve(parent.LastChar);
+        const first=ast.model.resolve((parent as { FirstChar: any }).FirstChar),last=ast.model.resolve((parent as { LastChar: any }).LastChar);
         if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || first<0 || last>255 ||
             first>last || !Array.isArray(value) || value.length!==last-first+1 ||
             !value.every(item=>Number.isFinite(ast.model.resolve(item)))) return problem('width-count',address);

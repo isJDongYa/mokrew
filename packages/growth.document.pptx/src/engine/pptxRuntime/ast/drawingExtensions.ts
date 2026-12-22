@@ -37,7 +37,7 @@ const rules: Record<string, Rule> = {
   scriptLink: { hosts:['cNvPr','cNvPicPr','spPr'], ns:drawing+'2021/scriptlink', attrs:[] },
 };
 const nodes = (item?: DrawingNode, ns?: string, name?: string): DrawingNode[] =>
-  item ? childOoxmlElements(item,ns,name) : [];
+  item ? childOoxmlElements(item,ns,name) as DrawingNode[] : [];
 const attr = (node: DrawingNode, name: string): string | undefined => getOoxmlAttribute(node,'',name);
 const plain = (node?: DrawingNode) => node;
 
@@ -107,7 +107,7 @@ export function readDrawingExtensions(shape: DrawingNode, source: typeof plain, 
     // The live property wins when a producer leaves stale hidden data in place.
     const recovered = shown ? active : ['hiddenFill','hiddenEffects'].includes(kind)
       ? nodes(marker,a).find(item=>names.includes(item.name.localName))
-      : { ...marker, name:ooxmlName('a',names[0],a) };
+      : { ...marker, name:ooxmlName('a',names[0]!,a) };
     if (!recovered || !visible(recovered,a)) return Object.freeze({summary:Object.freeze({...summary,visible:shown})});
     const exposed=freezePptxTextMarkup(recovered);
     const projection=project({ ...node,children:[recovered] });

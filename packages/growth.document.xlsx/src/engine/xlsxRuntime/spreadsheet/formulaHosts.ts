@@ -105,7 +105,7 @@ export function detachedFormulaParts(entries:Parameters<typeof readXlsxPackageGr
 // never by guessing a sheet from the part filename or ordinal.
 export function relatedFormulaOwners(entries:Parameters<typeof readXlsxPackageGraph>[0],sheets:ReadonlyMap<string,string>) {
   const pack=readXlsxPackageGraph(entries);
-  const sets=new Map<string,Relationship[]>(pack.relationshipSets.map((set:{sourcePart:string;relationships:Relationship[]})=>
+  const sets=new Map<string,readonly Relationship[]>(pack.relationshipSets.map((set:{sourcePart:string;relationships:readonly Relationship[]})=>
     [set.sourcePart,set.relationships.filter(entry=>entry.targetMode==='Internal')]));
   const owners=new Map<string,string|undefined>();
   const link=(part:string,owner:string)=>{

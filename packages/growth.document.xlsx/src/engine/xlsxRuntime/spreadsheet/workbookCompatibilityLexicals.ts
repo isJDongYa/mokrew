@@ -1,3 +1,4 @@
+import type { OoxmlElementSource } from '@mokrew/document/opc/ooxml/index';
 import type { WorkbookCompatibilityLexical, WorkbookPackageRelationship } from '@mokrew/contracts/spreadsheet-package';
 import { childOoxmlElements, decodeOoxmlXmlSource, findOoxmlElements, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -33,7 +34,7 @@ export type WorkbookCompatibilityAst = {
   }>;
 };
 
-const read = (node: unknown,key:string) => getOoxmlAttribute(node,'',key) as string|undefined;
+const read = (node: unknown,key:string) => getOoxmlAttribute(node as OoxmlElementSource,'',key);
 const authored = (node: unknown,keys:readonly string[]) => keys.map(key=>[key,read(node,key)] as const);
 
 export function inspectWorkbookCompatibilityLexicals(entries:Entries, relationships:readonly WorkbookPackageRelationship[],

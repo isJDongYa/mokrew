@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { identifyTracks } from './tableIdentity.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { allocatePptxTableTrackId, distributePptxTableTracks, resizedPptxTableHeight } from '../presentation/tableTracks.js';
@@ -16,18 +16,18 @@ const TABLE_STRUCTURE_KINDS = new Set([
   'presentation.distributeTableColumns',
 ]);
 
-export function editPptxAstTableStructure(ast, command, allocateTrack = allocatePptxTableTrackId) {
+export function editPptxAstTableStructure(ast: PresentationSnapshot, command: PresentationEdit, allocateTrack = allocatePptxTableTrackId) {
   if (command.kind === 'presentation.restoreTableStructureSnapshot') return restoreSnapshot(ast, command);
-  if (!TABLE_STRUCTURE_KINDS.has(command.kind)) return undefined;
+  if (!TABLE_STRUCTURE_KINDS.has(command.kind!)) return undefined;
   const context = tableContext(ast, command.slideId, command.shapeId);
   const previousTable = context.table;
   if (command.kind === 'presentation.distributeTableRows' || command.kind === 'presentation.distributeTableColumns') {
     return distributeTracks(ast, command, context);
   }
   const mergeRanges = tableMergeRanges(previousTable);
-  let rows = command.kind.endsWith('TableRow') ? identifyTracks(previousTable.rows) : [...previousTable.rows];
-  let columns = command.kind.endsWith('TableColumn') ? identifyTracks(previousTable.columns) : [...previousTable.columns];
-  let ranges = mergeRanges;
+  let rows = command.kind!.endsWith('TableRow') ? identifyTracks(previousTable.rows) : [...previousTable.rows];
+  let columns = command.kind!.endsWith('TableColumn') ? identifyTracks(previousTable.columns) : [...previousTable.columns];
+  let ranges: {top:number; left:number; height:number; width:number; origin?: any}[] = mergeRanges;
   let structuralChange;
   let mergedText;
 
@@ -54,7 +54,7 @@ export function editPptxAstTableStructure(ast, command, allocateTrack = allocate
       if (range.height > 1 && ((range.top <= source && source < end) || (range.top < gap && gap < end))) {
         throw new Error('PPTX row operation would split a vertically merged range');
       }
-      const mapped = { ...range, top: destination.get(range.top) };
+      const mapped = { ...range, top: destination.get(range.top)! };
       return copying && range.top === source ? [mapped, { ...range, top: position }] : [mapped];
     });
     const nativeTrackId = copying ? allocateTrack(rows.map(row => row.nativeId)) : rows[source].nativeId;
@@ -137,7 +137,7 @@ export function editPptxAstTableStructure(ast, command, allocateTrack = allocate
     columns.splice(index, 1);
     rows = rows.map((row) => Object.freeze({
       ...row,
-      cells: Object.freeze(row.cells.filter((_, cellIndex) => cellIndex !== index)),
+      cells: Object.freeze(row.cells.filter((_: unknown, cellIndex: number) => cellIndex !== index)),
     }));
     rows = promoteMergeOrigins(rows, ranges);
     structuralChange = { kind: 'delete', collection: 'columns', position: index };
@@ -160,7 +160,7 @@ export function editPptxAstTableStructure(ast, command, allocateTrack = allocate
     const donors = rows.slice(top, top + height).flatMap(row => row.cells.slice(left, left + width));
     const content = donors.filter(cell => {
       const body = cell.textBody?.paragraphs ?? [];
-      return body.some(paragraph => paragraph.text || paragraph.runs?.some(run => run.field || run.fieldType || run.break || run.math));
+      return body.some((paragraph: Record<string, any>) => paragraph.text || paragraph.runs?.some((run: Record<string, any>) => run.field || run.fieldType || run.break || run.math));
     });
     const paragraphs = content.flatMap(cell => cell.textBody.paragraphs).map(mergedParagraph);
     if (paragraphs.length) {
@@ -187,12 +187,12 @@ export function editPptxAstTableStructure(ast, command, allocateTrack = allocate
       throw new Error('Unmerge the PPTX table range before subdividing one cell');
     }
     const [range] = ranges.splice(rangeIndex, 1);
-    structuralChange = { kind: 'split', top: range.top, left: range.left, height: range.height, width: range.width };
+    structuralChange = { kind: 'split', top: range!.top, left: range!.left, height: range!.height, width: range!.width };
   }
 
-  const clearedCells = [];
+  const clearedCells: any[] = [];
   const table = normalizeTable(previousTable, rows, columns, ranges, clearedCells);
-  const promotions = Object.freeze(ranges.filter(range => range.promote).map(({ top, left, origin }) => Object.freeze({
+  const promotions = Object.freeze(ranges.filter(range => (range as typeof range & { promote: any }).promote).map(({ top, left, origin }) => Object.freeze({
     row: top, column: left, fromRow: origin.row, fromColumn: origin.column,
   })));
   const delta = pptxTableGridDelta(context.slide.id, table, { mergedText, promotions, clearedCells: Object.freeze(clearedCells),
@@ -205,7 +205,7 @@ export function editPptxAstTableStructure(ast, command, allocateTrack = allocate
 
 // Splitting one ordinary cell refines the native tracks. Every other cell
 // that crossed a refined track must retain its previous visual rectangle.
-function subdivideCell(ast, context, command, origin, ranges, allocateTrack) {
+function subdivideCell(ast: PresentationSnapshot, context: Record<string, any>, command: PresentationEdit, origin: any, ranges: any[], allocateTrack: (...args: any[]) => any | undefined) {
   const { table, slide } = context;
   const { rows: height = 1, columns: width = 2 } = command;
   if (![height, width].every(n => Number.isSafeInteger(n) && n >= 1 && n <= 100)
@@ -213,8 +213,8 @@ function subdivideCell(ast, context, command, origin, ranges, allocateTrack) {
   if ((table.rows.length + height - 1) * (table.columns.length + width - 1) > 1_000_000) {
     throw new RangeError('The resulting PPTX table grid is too large');
   }
-  const changes = [];
-  function refine(tracks, collection, index, count, field) {
+  const changes: Record<string, any>[] = [];
+  function refine(tracks: any[], collection: string, index: number, count: number, field: string) {
     if (count > 1) tracks = identifyTracks(tracks);
     const template = tracks[index];
     const total = positiveSafeInteger(template[field], 'table track size');
@@ -242,7 +242,7 @@ function subdivideCell(ast, context, command, origin, ranges, allocateTrack) {
     for (let n = 1; n < width; n++) cells.splice(column + n, 0, blankCell(track.cells[column]));
     return { ...track, cells };
   });
-  const span = (start, extent, axis, count) => extent + (start <= axis && axis < start + extent ? count - 1 : 0);
+  const span = (start: number, extent: number, axis: number, count: number) => extent + (start <= axis && axis < start + extent ? count - 1 : 0);
   const adjusted = ranges.map(r => ({
     ...r, top: r.top > row ? r.top + height - 1 : r.top, left: r.left > column ? r.left + width - 1 : r.left,
     height: span(r.top, r.height, row, height), width: span(r.left, r.width, column, width),
@@ -255,14 +255,14 @@ function subdivideCell(ast, context, command, origin, ranges, allocateTrack) {
     if (cell.column === column && width > 1) adjusted.push({ left: column, width, height: 1,
       top: cell.row > row ? cell.row + height - 1 : cell.row });
   }
-  const clearedCells = [];
+  const clearedCells: any[] = [];
   const revised = normalizeTable(table, rows, columns, adjusted, clearedCells);
   const delta = pptxTableGridDelta(slide.id, revised, { gridChanges: changes, mergeChanged: true, clearedCells });
   return tableChange(ast, context, revised, command, { kind: 'split', top: row, left: column, height, width },
     table, [...ast.tableEdits, delta]);
 }
 
-function distributeTracks(ast, command, context) {
+function distributeTracks(ast: PresentationSnapshot, command: PresentationEdit, context: Record<string, any>) {
   const isRow = command.kind === 'presentation.distributeTableRows';
   const collection = isRow ? 'rows' : 'columns';
   const axis = isRow ? 'row' : 'column';
@@ -271,23 +271,23 @@ function distributeTracks(ast, command, context) {
   const first = tableMemberIndex(command.startId, context.table.id, axis, members.length);
   const last = tableMemberIndex(command.endId, context.table.id, axis, members.length);
   const start = Math.min(first, last), end = Math.max(first, last);
-  const sizes = members.slice(start, end + 1).map(member => member[field]);
+  const sizes = members.slice(start, end + 1).map((member: any) => member[field]);
   const next = distributePptxTableTracks(sizes);
-  if (sizes.every((size, index) => size === next[index])) {
+  if (sizes.every((size: number, index: number) => size === next[index])) {
     return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
   }
-  const tracks = members.map((member, index) => index < start || index > end || member[field] === next[index - start]
+  const tracks = members.map((member: any, index: number) => index < start || index > end || member[field] === next[index - start]
     ? member : Object.freeze({ ...member, [field]: next[index - start] }));
   const table = Object.freeze({ ...context.table, [collection]: Object.freeze(tracks), meta: dirtyNodeMeta(context.table.meta) });
   return tableChange(ast, context, table, command, { kind: 'property', collection, property: field, before: sizes, after: next },
     context.table, [...ast.tableEdits, pptxTableGridDelta(context.slide.id, table)]);
 }
 
-export function pptxTableGridDelta(slideId, table, markup = {}) {
+export function pptxTableGridDelta(slideId: string, table: Record<string, any>, markup = {}) {
   return Object.freeze({ kind: 'writeTableGrid', slideId, shapeId: table.id, table, ...markup });
 }
 
-export function withPptxSlideTable(slide, table) {
+export function withPptxSlideTable(slide: PresentationSlide, table: PresentationDrawing) {
   return {
     ...slide,
     elements: replaceTable(slide.elements, table),
@@ -295,7 +295,7 @@ export function withPptxSlideTable(slide, table) {
   };
 }
 
-function restoreSnapshot(ast, command) {
+function restoreSnapshot(ast: PresentationSnapshot, command: PresentationEdit) {
   const context = tableContext(ast, command.slideId, command.shapeId);
   if (!command.table || command.table.type !== 'table' || command.table.id !== context.table.id
     || !Array.isArray(command.tableEdits)) {
@@ -306,7 +306,7 @@ function restoreSnapshot(ast, command) {
   }, context.table, command.tableEdits, command.inverse);
 }
 
-function tableChange(ast, context, table, command, structuralChange, previousTable, tableEdits, inverse = undefined) {
+function tableChange(ast: PresentationSnapshot, context: Record<string, any>, table: PresentationDrawing, command: PresentationEdit | undefined, structuralChange: any, previousTable: any, tableEdits: any[], inverse = undefined) {
   const slides = [...ast.presentation.slides];
   slides[context.slideIndex] = Object.freeze({
     ...withPptxSlideTable(context.slide, table), meta: dirtyNodeMeta(context.slide.meta),
@@ -336,15 +336,15 @@ function tableChange(ast, context, table, command, structuralChange, previousTab
   });
 }
 
-function normalizeTable(table, rows, columns, ranges, clearedCells) {
-  const normalizedColumns = columns.map((column, index) => ({
+function normalizeTable(table: PresentationDrawing, rows: any[], columns: any[], ranges: any[], clearedCells: any[]) {
+  const normalizedColumns = columns.map((column, index: number) => ({
     ...column, id: `${table.id}:column:${index}`, index,
   }));
-  const normalizedRows = rows.map((row, rowIndex) => ({
+  const normalizedRows = rows.map((row, rowIndex: number) => ({
     ...row,
     id: `${table.id}:row:${rowIndex}`,
     index: rowIndex,
-    cells: row.cells.map((cell, columnIndex) => resetMergeState({
+    cells: row.cells.map((cell: any, columnIndex: number) => resetMergeState({
       ...cell,
       id: `${table.id}:cell:${rowIndex}:${columnIndex}`,
       row: rowIndex,
@@ -377,22 +377,22 @@ function normalizeTable(table, rows, columns, ranges, clearedCells) {
   }
   const bounds = rows.length === table.rows.length ? table.bounds : Object.freeze({
     ...table.bounds,
-    height: resizedPptxTableHeight(table.bounds.height, table.rows.reduce((sum, row) => sum + row.height, 0),
+    height: resizedPptxTableHeight(table.bounds.height, table.rows.reduce((sum: any, row: Record<string, any>) => sum + row.height, 0),
       rows.reduce((sum, row) => sum + row.height, 0)),
   });
   return Object.freeze({
     ...table, bounds,
     rows: Object.freeze(normalizedRows.map((row) => Object.freeze({
-      ...row, cells: Object.freeze(row.cells.map((cell) => Object.freeze(cell))),
+      ...row, cells: Object.freeze(row.cells.map((cell: any) => Object.freeze(cell))),
     }))),
     columns: Object.freeze(normalizedColumns.map((column) => Object.freeze(column))),
-    meta: dirtyNodeMeta(table.meta),
+    meta: dirtyNodeMeta(table.meta!),
   });
 }
 
-function tableMergeRanges(table) {
+function tableMergeRanges(table: Record<string, any>) {
   if (table.rows.length === 0 || table.columns.length === 0
-    || table.rows.some((row) => row.cells.length !== table.columns.length)) {
+    || table.rows.some((row: Record<string, any>) => row.cells.length !== table.columns.length)) {
     throw new Error('PPTX table grid and row cell counts are inconsistent');
   }
   const ranges = [];
@@ -412,7 +412,7 @@ function tableMergeRanges(table) {
   for (const row of table.rows) if (row.cells.length !== table.columns.length) {
     throw new Error('PPTX table row does not match the grid: ' + row.id);
   }
-  const occupied = table.rows.map((row) => row.cells.map(() => false));
+  const occupied = table.rows.map((row: Record<string, any>) => row.cells.map(() => false));
   for (const range of ranges) {
     for (let row = range.top; row < range.top + range.height; row += 1) {
       for (let column = range.left; column < range.left + range.width; column += 1) {
@@ -438,7 +438,7 @@ function tableMergeRanges(table) {
   return ranges;
 }
 
-function promoteMergeOrigins(rows, ranges) {
+function promoteMergeOrigins(rows: any[], ranges: any[]) {
   const output = rows.map((row) => ({ ...row, cells: [...row.cells] }));
   for (const range of ranges.filter(({ promote }) => promote)) {
     if (!output[range.top]?.cells[range.left]) throw new Error('PPTX table promoted merge origin is outside the table');
@@ -447,15 +447,15 @@ function promoteMergeOrigins(rows, ranges) {
   return output.map((row) => Object.freeze({ ...row, cells: Object.freeze(row.cells) }));
 }
 
-function blankRow(row, nativeId) {
+function blankRow(row: Record<string, any>, nativeId: number | undefined) {
   return Object.freeze({ ...row, nativeId, cells: Object.freeze(row.cells.map(blankCell)) });
 }
 
 // Paragraph and equation IDs are local to the destination text body.
-function mergedParagraph(paragraph, index) {
+function mergedParagraph(paragraph: Record<string, any>, index: number) {
   const id = 'paragraph:' + index;
   if (paragraph.id === id) return paragraph;
-  const runs = paragraph.runs.some(run => run.math) ? Object.freeze(paragraph.runs.map(run => {
+  const runs = paragraph.runs.some((run: Record<string, any>) => run.math) ? Object.freeze(paragraph.runs.map((run: Record<string, any>) => {
     if (!run.math) return run;
     const key = id + ':math:' + run.math.ordinal;
     return Object.freeze({ ...run, id: key, math: Object.freeze({ ...run.math, id: key }) });
@@ -465,14 +465,14 @@ function mergedParagraph(paragraph, index) {
 
 const emptyProperties = Object.freeze({});
 
-export function withTableCellText(cell, paragraphs) {
+export function withTableCellText(cell: Record<string, any>, paragraphs: readonly any[]) {
   const text = paragraphs.map(paragraph => paragraph.text).join('\n');
   return Object.freeze({ ...cell, text,
     textBody: Object.freeze({ properties: emptyProperties, ...cell.textBody, text, paragraphs }),
   });
 }
 
-export function plainTableParagraphs(text) {
+export function plainTableParagraphs(text: string) {
   return Object.freeze([Object.freeze({
     id: 'paragraph:0', level: 0, alignment: 'left', text,
     runs: Object.freeze([Object.freeze({ id: 'run:0', text })]),
@@ -482,27 +482,27 @@ export function plainTableParagraphs(text) {
 
 const blankParagraphs = plainTableParagraphs('');
 
-function blankCell(cell) {
+function blankCell(cell: Record<string, any>) {
   return cell.textBody?.properties ? withTableCellText(cell, blankParagraphs) : cell;
 }
 
-function resetMergeState(cell) {
-  const output = { ...cell, rowSpan: 1, columnSpan: 1 };
+function resetMergeState(cell: Record<string, any>) {
+  const output: Record<string, any> = { ...cell, rowSpan: 1, columnSpan: 1 };
   delete output.horizontalMerge;
   delete output.verticalMerge;
   return output;
 }
 
-function cellIsMerged(cell) {
+function cellIsMerged(cell: Record<string, any>) {
   return (cell.rowSpan ?? 1) !== 1 || (cell.columnSpan ?? 1) !== 1 || continuingCell(cell);
 }
 
-function continuingCell(cell) {
+function continuingCell(cell: Record<string, any>) {
   return cell.horizontalMerge === true || cell.verticalMerge === true;
 }
 
-function tableContext(ast, slideId, shapeId) {
-  const slideIndex = ast.presentation.slides.findIndex(({ id }) => id === slideId);
+function tableContext(ast: PresentationSnapshot, slideId: string, shapeId: string) {
+  const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${slideId}`);
   const slide = ast.presentation.slides[slideIndex];
   const table = findElement(slide.elements, shapeId);
@@ -511,7 +511,7 @@ function tableContext(ast, slideId, shapeId) {
   return { slideIndex, slide, table };
 }
 
-function tableMemberIndex(value, shapeId, kind, length) {
+function tableMemberIndex(value: string, shapeId: string, kind: string, length: number) {
   const prefix = `${shapeId}:${kind}:`;
   const index = typeof value === 'string' && value.startsWith(prefix)
     ? Number(value.slice(prefix.length)) : Number.NaN;
@@ -521,7 +521,7 @@ function tableMemberIndex(value, shapeId, kind, length) {
   return index;
 }
 
-function tableCellPosition(value, table) {
+function tableCellPosition(value: string, table: Record<string, any>) {
   const prefix = `${table.id}:cell:`;
   const parts = typeof value === 'string' && value.startsWith(prefix)
     ? value.slice(prefix.length).split(':') : [];
@@ -533,19 +533,19 @@ function tableCellPosition(value, table) {
   return { row, column };
 }
 
-function insertionPosition(value) {
+function insertionPosition(value: string) {
   if (value !== 'before' && value !== 'after') {
     throw new TypeError(`PPTX table insertion position is invalid: ${value}`);
   }
   return value;
 }
 
-function positiveSafeInteger(value, name) {
+function positiveSafeInteger(value: number, name: string) {
   if (!Number.isSafeInteger(value) || value <= 0) throw new TypeError(`PPTX ${name} must be a positive safe integer`);
   return value;
 }
 
-function findElement(elements, shapeId) {
+function findElement(elements: readonly PresentationDrawing[], shapeId: string): PresentationDrawing | undefined {
   for (const element of elements) {
     if (element.id === shapeId) return element;
     const nested = findElement(element.children ?? [], shapeId);
@@ -554,8 +554,8 @@ function findElement(elements, shapeId) {
   return undefined;
 }
 
-function replaceTable(elements, table) {
-  const next = elements.map(element => {
+function replaceTable(elements: readonly PresentationDrawing[], table: PresentationDrawing): readonly PresentationDrawing[] {
+  const next = elements.map((element) => {
     if (element.id === table.id) return table;
     if (!element.children) return element;
     const children = replaceTable(element.children, table);
@@ -564,14 +564,14 @@ function replaceTable(elements, table) {
   return next.every((element, index) => element === elements[index]) ? elements : Object.freeze(next);
 }
 
-function addDirtyFields(current, nodeId, fields) {
+function addDirtyFields(current: any, nodeId: string, fields: string[]) {
   return Object.freeze({
     ...current,
     [nodeId]: Object.freeze([...new Set([...(current[nodeId] ?? []), ...fields])]),
   });
 }
 
-function dirtyNodeMeta(meta) {
+function dirtyNodeMeta(meta: Record<string, any>) {
   if (meta?.dirtyState === 'modified') return meta;
   return createNodeMeta({ ...meta, dirtyState: 'modified' });
 }

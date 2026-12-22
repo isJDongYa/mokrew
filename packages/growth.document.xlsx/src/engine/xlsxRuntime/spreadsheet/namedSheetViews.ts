@@ -156,7 +156,7 @@ export function inspectNamedSheetViews(entries:Archive,graph:Graph,profile:Profi
       claimed.add(partPath);
       for(const link of graph.relationshipSets.find(set=>set.sourcePart===partPath)?.relationships??[]){
         if(link.targetMode!=='Internal')continue;
-        const type=ooxmlContentTypeForPart(graph.contentTypes,link.resolvedTarget.split(/[?#]/u,1)[0]);
+        const type=ooxmlContentTypeForPart(graph.contentTypes,link.resolvedTarget.split(/[?#]/u,1)[0]!);
         if(type&&isMsXlsxPartType(type.toLowerCase()))throw new Error('forbidden outgoing MS-XLSX relationship');
       }
       const root=xmlRoot(entries,partPath,uri,'namedSheetViews',uri);

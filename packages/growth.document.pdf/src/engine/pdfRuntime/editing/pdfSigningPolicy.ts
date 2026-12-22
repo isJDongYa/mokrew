@@ -197,10 +197,10 @@ function signatureAppearance(previous: PdfDocumentModel, next: PdfDocumentModel,
   const native = next.objects.get(key)?.value;
   if (!isPdfStream(native) || pdfNameValue(native.dict.entries.Subtype) !== 'Form') return;
   const { BBox: box, Matrix: matrix, FormType: formType } = native.dict.entries;
-  if (!Array.isArray(box) || box.length !== 4 || !box.every(Number.isFinite) || box[2] <= box[0] || box[3] <= box[1]
+  if (!Array.isArray(box) || box.length !== 4 || !box.every(Number.isFinite) || box[2]! <= box[0]! || box[3]! <= box[1]!
     || formType !== undefined && formType !== 1
     || matrix !== undefined && (!Array.isArray(matrix) || matrix.length !== 6 || !matrix.every(Number.isFinite)
-      || matrix[0] * matrix[3] === matrix[1] * matrix[2])) return;
+      || (matrix[0]! as number) * (matrix[3]! as number) === (matrix[1]! as number) * (matrix[2]! as number))) return;
   const only = next.objectReferences.incoming.get(key);
   if (only?.length !== 1 || only[0]?.fromKey !== fieldKey || !isDeepStrictEqual(only[0]?.path, ['AP', 'N'])) return;
   return key;

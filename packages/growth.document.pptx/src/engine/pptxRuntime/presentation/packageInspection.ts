@@ -24,7 +24,7 @@ type Branches = {
   selected: number | 'fallback' | null;
 };
 type Relationship = { id: string; type: string; targetMode: string; target: string; resolvedTarget: string; diagnostic?: string };
-type SignatureReference = { part?: string; uri?: string; status: string; transforms: string[]; selectedIds?: string[]; selectedTypes?: string[] };
+type SignatureReference = { part?: string; uri?: string; status: string; transforms: (string | undefined)[]; selectedIds?: (string | undefined)[]; selectedTypes?: (string | undefined)[] };
 type SignatureCertificate = { part: string; validation: string; subject?: string; issuer?: string; fingerprint?: string };
 type Signature = {
   part?: unknown; origin?: string; status: string; signingTime?: string; timeFormat?: string; reason?: string;
@@ -143,7 +143,7 @@ export function inspectPptxSourceEntries(entries: Entries, sourceName: string, p
     if (!xmlParts.includes(path)) throw new Error('请选择当前演示文稿中的 XML 部件。');
     rows = inspectCompatibility(entries.get(path)!, path);
   } else {
-    const signatures = inspectOoxmlDigitalSignatures(entries, packageModel);
+    const signatures = inspectOoxmlDigitalSignatures(entries, packageModel as Parameters<typeof inspectOoxmlDigitalSignatures>[1]);
     rows = signatures.signatures.flatMap((signature: Signature) => [
       { key: typeof signature.part === 'string' ? signature.part : signature.origin ?? '', detail: {
         origin: signature.origin, status: signature.status,
@@ -171,5 +171,5 @@ export async function validatePptxSchema(source: Entries | Uint8Array, request: 
   const inspection = inspectPptxPackage(entries);
   const target = typeof request.part === 'string' ? request.part : undefined;
   if (target && !entries.has(target)) throw new Error('请选择当前演示文稿中的 XML 部件。');
-  return pptxSchemaReport(entries, inspection.packageModel, inspection.profile.conformance, request, signal, original);
+  return pptxSchemaReport(entries, inspection.packageModel as Parameters<typeof pptxSchemaReport>[1], inspection.profile.conformance, request, signal, original);
 }

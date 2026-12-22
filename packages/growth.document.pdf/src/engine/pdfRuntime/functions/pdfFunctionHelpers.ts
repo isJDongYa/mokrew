@@ -1,14 +1,14 @@
-// @ts-nocheck
-export function resolvePdfFunctionValue(context, value) {
+import type { PdfFunctionContext, PdfFunctionDict, PdfFunctionStream } from '../pdfTypes.js';
+export function resolvePdfFunctionValue(context: PdfFunctionContext, value: unknown): unknown {
     return typeof value === 'undefined' ? undefined : context.resolveValue(value);
 }
-export function pdfFunctionDictValue(context, dict, key) {
+export function pdfFunctionDictValue(context: PdfFunctionContext, dict: PdfFunctionDict, key: string): unknown {
     return resolvePdfFunctionValue(context, dict.entries[key]);
 }
-export function decodePdfFunctionStream(context, stream) {
+export function decodePdfFunctionStream(context: PdfFunctionContext, stream: PdfFunctionStream): Buffer {
     return context.decodeStream(stream);
 }
-export function readPdfSampleBits(data, bitOffset, bitsPerSample) {
+export function readPdfSampleBits(data: Buffer, bitOffset: number, bitsPerSample: number): number {
     let value = 0;
     for (let bit = 0; bit < bitsPerSample; bit += 1) {
         const absoluteBit = bitOffset + bit;
@@ -17,7 +17,7 @@ export function readPdfSampleBits(data, bitOffset, bitsPerSample) {
     }
     return value;
 }
-export function normalizeFunctionDomainOffset(value, domain) {
+export function normalizeFunctionDomainOffset(value: number, domain: number[]): number {
     const start = domain[0] ?? 0;
     const end = domain[1] ?? 1;
     if (end === start) {
@@ -25,9 +25,9 @@ export function normalizeFunctionDomainOffset(value, domain) {
     }
     return Math.max(0, Math.min(1, (value - start) / (end - start)));
 }
-export function clampPdfFunctionInputs(inputs, domain) {
+export function clampPdfFunctionInputs(inputs: number[], domain: number[]): number[] {
     const inputCount = Math.max(1, Math.floor(domain.length / 2));
-    const clamped = [];
+    const clamped: number[] = [];
     for (let index = 0; index < inputCount; index += 1) {
         const low = domain[index * 2] ?? 0;
         const high = domain[index * 2 + 1] ?? 1;
@@ -36,7 +36,7 @@ export function clampPdfFunctionInputs(inputs, domain) {
     }
     return clamped;
 }
-export function clampPdfFunctionOutputs(values, range) {
+export function clampPdfFunctionOutputs(values: number[], range: number[]): number[] {
     if (range.length < 2) {
         return values;
     }

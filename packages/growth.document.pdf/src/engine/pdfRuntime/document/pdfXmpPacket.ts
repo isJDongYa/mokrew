@@ -1,3 +1,4 @@
+import type { OoxmlXmlDocument } from '@mokrew/document/opc/ooxml/index';
 // PDF metadata uses namespace-aware RDF/XML regardless of the source prefixes.
 import {
   childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlName, parseOoxmlXml,
@@ -186,7 +187,7 @@ export function writePdfXmpPacket(bytes: Uint8Array | undefined, changes: PdfXmp
     if (!existing) array.children.unshift(item);
   }
   if (packet.declaration?.encoding) packet.declaration.encoding = 'UTF-8';
-  return Buffer.from(serializeOoxmlXml(packet), 'utf8');
+  return Buffer.from(serializeOoxmlXml(packet as OoxmlXmlDocument), 'utf8');
 }
 
 export function writePdfa4Identification(bytes:Uint8Array|undefined,profile:'4'|'4e'|'4f') {
@@ -207,5 +208,5 @@ export function writePdfa4Identification(bytes:Uint8Array|undefined,profile:'4'|
     item.children.push({kind:'text',value});
     descriptions[0]!.children.push(item);
   }
-  return Buffer.from(serializeOoxmlXml(packet),'utf8');
+  return Buffer.from(serializeOoxmlXml(packet as OoxmlXmlDocument),'utf8');
 }

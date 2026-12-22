@@ -22,10 +22,10 @@ export function pdfFixedPrintWatermark(rect:number[], annotation: {entries:Recor
   const horizontal=pdfNumericValue(resolve(fixed.entries.H)) ?? 0;
   const vertical=pdfNumericValue(resolve(fixed.entries.V)) ?? 0;
   const mediaPage={cropBox:media,rotation:page.rotation,userUnit:1};
-  const toMedia=pdfPageUserSpaceTransform(mediaPage) as [number,number,number,number,number,number];
+  const toMedia=pdfPageUserSpaceTransform(mediaPage as Parameters<typeof pdfPageUserSpaceTransform>[0]) as [number,number,number,number,number,number];
   const toPage=invertPdfMatrix(toMedia);
   if (!toPage) return;
-  const {width,height}=pdfPageViewportSize(mediaPage);
+  const {width,height}=pdfPageViewportSize(mediaPage as Parameters<typeof pdfPageViewportSize>[0]);
   const local=[0,0,Math.abs(rect[2]!-rect[0]!),Math.abs(rect[3]!-rect[1]!)];
   const placed=enclosingPdfRectangle(multiplyPdfMatrix([1,0,0,1,horizontal*width,vertical*height],matrix),local);
   if (!placed.every(Number.isFinite)) return;

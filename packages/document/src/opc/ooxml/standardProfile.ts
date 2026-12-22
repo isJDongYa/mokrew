@@ -1,6 +1,4 @@
-// @ts-nocheck
-
-const pptxCapability = (id, layer, title, ...standardClauses) => Object.freeze({
+const pptxCapability = (id: string, layer: string, title: string, ...standardClauses: string[]) => Object.freeze({
     id,
     layer,
     title,

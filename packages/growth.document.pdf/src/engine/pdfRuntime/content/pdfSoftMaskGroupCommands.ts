@@ -1,16 +1,17 @@
-// @ts-nocheck
+import type { PdfRenderOpSnapshot, PdfSoftMaskGroupCommandContext } from '../pdfTypes.js';
+import type { PdfStreamValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { multiplyPdfMatrix as multiplyMatrix, } from '../geometry/pdfGeometry.js';
 import { pdfDictFromValue as dictFromValue, pdfDictValue as dictValue, pdfNumberArray as numberArray, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { restorePdfGraphicsState, snapshotPdfGraphicsState, } from './pdfGraphicsStateOperations.js';
 import { clearPdfPathState, } from './pdfPathOperations.js';
-export function interpretPdfSoftMaskGroupCommands(context, stream) {
+export function interpretPdfSoftMaskGroupCommands(context: PdfSoftMaskGroupCommandContext, stream: PdfStreamValue): PdfRenderOpSnapshot[] {
     if (context.resourceStack.length > 16) {
         return [];
     }
     const previousGraphicsState = snapshotPdfGraphicsState(context.graphicsState);
     const previousPathState = { ...context.pathState };
     const previousResourceStackLength = context.resourceStack.length;
-    const commands = [];
+    const commands: PdfRenderOpSnapshot[] = [];
     try {
         context.withRenderOps(commands, () => {
             context.graphicsState.blendMode = 'Normal';

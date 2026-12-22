@@ -18,12 +18,12 @@ export function validPdfPageTabs(model:PdfDocumentModel,mode:string) {
     if (['R','C','S'].includes(mode)) return version>=1.5;
     if (!['A','W'].includes(mode)) return false;
     return version>=2 || version===1.7 && pdfExtensionDeclarations(model).some(ext=>
-        ext.prefix==='ADBE' && ext.baseVersion==='1.7' && [3,5,8].includes(ext.level) &&
+        ext.prefix==='ADBE' && ext.baseVersion==='1.7' && [3,5,8].includes(ext.level as number) &&
         ext.versionMatches && ext.revisionMatches!==false);
 }
 
 function templateEntries(model:PdfDocumentModel) {
-    const names=model.resolve(model.catalog.entries.Names)?.entries;
+    const names=(model.resolve(model.catalog.entries.Names) as { entries: Record<string, any> })?.entries;
     const entries=new Map<string,Set<string>>();
     const pages=new Set<string>();
     for (const field of ['Templates','Pages']) {
@@ -31,7 +31,7 @@ function templateEntries(model:PdfDocumentModel) {
         if (tree==null) continue;
         for (const entry of collectPdfNameTree(model,tree).entries) {
             const ref=refKey(entry.value);
-            const value=model.resolve(entry.value)?.entries;
+            const value=(model.resolve(entry.value) as { entries: Record<string, any> })?.entries;
             if (!ref || !value) continue;
             if (field==='Pages') {
                 pages.add(ref);
@@ -65,11 +65,11 @@ function pageTags(model:PdfDocumentModel,page:any,structure:any,fail:Fail) {
             if (op.operator!=='DP') active.push(ignored);
             if (ignored || op.operator==='BMC') continue;
             const propertyName=type(raw);
-            const props=propertyName!==undefined?model.resolve(properties?.entries?.[propertyName]):raw;
+            const props=propertyName!==undefined?model.resolve((properties as { entries: Record<string, any> })?.entries?.[propertyName]):raw;
             const mcid=model.resolve((props as any)?.entries?.MCID);
             if (mcid==null) continue;
-            if (!Number.isSafeInteger(mcid) || mcid<0 || ids.has(mcid)) fail('StructParents','invalid-mcid');
-            else ids.add(mcid);
+            if (!Number.isSafeInteger(mcid) || (mcid as number)<0 || ids.has(mcid as number)) fail('StructParents','invalid-mcid');
+            else ids.add(mcid as number);
         }
     }
     if (!ids.size) return;
@@ -120,7 +120,7 @@ export function inspectPdfPageFields(model:PdfDocumentModel) {
     };
     for (const [id,node] of model.objects) {
         const stream=isPdfStream(node.value);
-        const dict=stream?node.value.dict:node.value;
+        const dict=stream?(node.value! as { dict: any }).dict:node.value;
         if (!isPdfDict(dict)) continue;
         const e=dict.entries;
         const role=type(read(e.Type));
@@ -135,7 +135,7 @@ export function inspectPdfPageFields(model:PdfDocumentModel) {
         }
         if (role==='Pages' || role==='Page') {
             const rotate=read(e.Rotate);
-            if (e.Rotate!=null && (!Number.isSafeInteger(rotate) || rotate%90!==0)) fail('Rotate','angle');
+            if (e.Rotate!=null && (!Number.isSafeInteger(rotate) || (rotate as number)%90!==0)) fail('Rotate','angle');
             if (e.Resources!=null && !isPdfDict(read(e.Resources))) fail('Resources','type');
             if (e.Hid!=null && typeof read(e.Hid)!=='boolean') fail('Hid','type');
             const box=read(e.MediaBox);
@@ -151,7 +151,7 @@ export function inspectPdfPageFields(model:PdfDocumentModel) {
         if (e.B!=null) {
             const beads=read(e.B);
             if (!Array.isArray(beads)) fail('B','type');
-            else if (beads.some(v=>v!=null && (!isPdfRef(v) || refKey(read(v)?.entries?.P)!==id))) fail('B','owner');
+            else if (beads.some(v=>v!=null && (!isPdfRef(v) || refKey((read(v) as { entries: Record<string, any> })?.entries?.P)!==id))) fail('B','owner');
         }
         if (e.Annots!=null) {
             const notes=read(e.Annots);
@@ -172,7 +172,7 @@ export function inspectPdfPageFields(model:PdfDocumentModel) {
             if (templates.pages.has(id) || [...templates.entries.values()].some(parts=>parts.size &&
                 [...parts].every(ref=>refs.has(ref)))) fail('TemplateInstantiated','missing-required');
         }
-        if (e.StructParents!=null && (!Number.isSafeInteger(read(e.StructParents)) || read(e.StructParents)<0))
+        if (e.StructParents!=null && (!Number.isSafeInteger(read(e.StructParents)) || (read(e.StructParents) as number)<0))
             fail('StructParents','value');
         else if (structure || e.StructParents!=null) pageTags(model,page,structure,fail);
     }

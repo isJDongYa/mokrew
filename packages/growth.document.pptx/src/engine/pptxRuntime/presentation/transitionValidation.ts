@@ -1,4 +1,3 @@
-// @ts-nocheck
 export const PPTX_STANDARD_TRANSITION_TYPES = Object.freeze([
   'blinds', 'checker', 'circle', 'comb', 'cover', 'cut', 'diamond', 'dissolve', 'fade', 'newsflash',
   'none', 'plus', 'pull', 'push', 'random', 'randomBar', 'split', 'strips', 'wedge', 'wheel', 'wipe', 'zoom',
@@ -63,16 +62,16 @@ const EXTENSION_ATTRIBUTES = { direction: 'dir', throughBlack: 'thruBlk', preset
 export const pptx2010TransitionAttributes = Object.freeze(Object.fromEntries(Object.entries(EXTENSIONS)
   .filter(([key]) => !['prstTrans', 'morph'].includes(key))
   .map(([key, schema]) => [key, Object.freeze(Object.fromEntries(
-    Object.keys(schema).map(name => [name, EXTENSION_ATTRIBUTES[name] ?? name])))])));
+    Object.keys(schema).map(name => [name, EXTENSION_ATTRIBUTES[name as keyof typeof EXTENSION_ATTRIBUTES] ?? name])))])));
 
-export function editablePptxExtensionTransition(effect) {
+export function editablePptxExtensionTransition(effect: Record<string, any>) {
   return Object.hasOwn(EXTENSIONS, effect?.type)
     && (effect.type !== 'prstTrans' || EXTENSIONS.prstTrans.preset.has(effect.preset));
 }
 
-export function validatePptxExtensionTransition(effect) {
+export function validatePptxExtensionTransition(effect: Record<string, any>) {
   if (!effect) return;
-  const schema = Object.hasOwn(EXTENSIONS, effect.type) ? EXTENSIONS[effect.type] : {};
+  const schema = Object.hasOwn(EXTENSIONS, effect.type) ? EXTENSIONS[effect.type as keyof typeof EXTENSIONS] : {};
   for (const key of EXTENSION_FLAGS) validateBooleanProperty(effect, effect.type, schema, key);
   validateEnumProperty(effect, effect.type, schema, 'pattern');
   if (effect.preset !== undefined && effect.type !== 'prstTrans') throw new TypeError('PPTX preset requires prstTrans');
@@ -85,18 +84,18 @@ export function validatePptxExtensionTransition(effect) {
 
 // A type change is a replacement of the effect child. The slide timing and
 // sound belong to the parent transition, not to the old effect.
-export function patchPptxTransition(previous, patch) {
+export function patchPptxTransition(previous: Record<string, any>, patch: Record<string, any>) {
   const prior = patch.type === undefined || patch.type === previous?.type ? previous :
     Object.fromEntries(Object.entries(previous ?? {}).filter(([name]) =>
       ['durationMs', 'advanceAfterMs', 'advanceOnClick', 'speed', 'sound', 'stopSound'].includes(name)));
   return Object.fromEntries(Object.entries({ type: 'none', ...prior, ...patch }).filter(([, value]) => value !== null));
 }
 
-export function validatePptxTransitionEffect(transition) {
+export function validatePptxTransitionEffect(transition: Record<string, any>) {
   const type = transition?.type;
   if (typeof type !== 'string' || type.length === 0) throw new TypeError('PPTX transition.type must be a non-empty string');
   if (!STANDARD_TRANSITION_TYPES.has(type)) throw new TypeError(`PPTX transition type is unsupported: ${type}`);
-  const schema = TRANSITION_EFFECT_SCHEMAS[type];
+  const schema = TRANSITION_EFFECT_SCHEMAS[type as keyof typeof TRANSITION_EFFECT_SCHEMAS] as Record<string, any>;
   validateEnumProperty(transition, type, schema, 'direction');
   validateEnumProperty(transition, type, schema, 'orientation');
   validateBooleanProperty(transition, type, schema, 'throughBlack');
@@ -104,7 +103,7 @@ export function validatePptxTransitionEffect(transition) {
   return type;
 }
 
-function validateEnumProperty(transition, type, schema, property) {
+function validateEnumProperty(transition: Record<string, any>, type: string, schema: Record<string, any>, property: string) {
   if (transition[property] === undefined) return;
   const values = schema[property];
   if (!values) throw new TypeError(`PPTX ${type} transition does not support ${property}`);
@@ -113,7 +112,7 @@ function validateEnumProperty(transition, type, schema, property) {
   }
 }
 
-function validateBooleanProperty(transition, type, schema, property) {
+function validateBooleanProperty(transition: Record<string, any>, type: string, schema: Record<string, any>, property: string) {
   if (transition[property] === undefined) return;
   if (!schema[property]) throw new TypeError(`PPTX ${type} transition does not support ${property}`);
   if (typeof transition[property] !== 'boolean') {
@@ -121,7 +120,7 @@ function validateBooleanProperty(transition, type, schema, property) {
   }
 }
 
-function validateSpokes(transition, type, schema) {
+function validateSpokes(transition: Record<string, any>, type: string, schema: Record<string, any>) {
   if (transition.spokes === undefined) return;
   if (!schema.spokes) throw new TypeError(`PPTX ${type} transition does not support spokes`);
   if (!Number.isInteger(transition.spokes) || transition.spokes < 0 || transition.spokes > 0xFFFFFFFF) {

@@ -3,7 +3,7 @@ import { decodeSpreadsheetText } from './spreadsheetText.js';
 import type { XmlElement as Element } from './xmlMappedFields.js';
 
 const attr=(node:Element,key:string):string|undefined=>getOoxmlAttribute(node,'',key);
-const children=(node:Element,name?:string):Element[]=>childOoxmlElements(node,node.name.namespaceUri,name);
+const children=(node:Element,name?:string):Element[]=>childOoxmlElements(node,node.name.namespaceUri,name) as Element[];
 const invalid=(node:Element,key:string)=>new Error('Invalid XLSX MDX metadata '+node.name.localName+'/@'+key);
 function index(node:Element,key:string) {
   const raw=attr(node,key)?.trim()??'';

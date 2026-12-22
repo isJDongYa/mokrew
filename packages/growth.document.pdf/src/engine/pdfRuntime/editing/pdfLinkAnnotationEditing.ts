@@ -1,9 +1,10 @@
-// @ts-nocheck
+import type { PdfEditParameters } from '../pdfTypes.js';
+import type { PdfDictValue, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { validateCurrentPageNumber } from './pdfPageSequence.js';
 
 const SAFE_URI_SCHEMES = new Set(['https:', 'http:', 'mailto:']);
 
-export function validatePdfLinkAnnotationCommand(command, { pageCount, update = false, namedDestinationNames = new Set() }) {
+export function validatePdfLinkAnnotationCommand(command: PdfEditParameters, { pageCount, update = false, namedDestinationNames = new Set() }: Record<string, any>) {
     const values = [command.x, command.y, command.width, command.height];
     const hasGeometry = values.some((value) => value !== undefined);
     if (!update || hasGeometry) {
@@ -19,8 +20,8 @@ export function validatePdfLinkAnnotationCommand(command, { pageCount, update = 
     if (hasGeometry && hasQuadPoints) {
         const bounds = pdfLinkQuadPointsRect(command.quadPoints);
         const epsilon = 0.001;
-        if (bounds[0] < command.x - epsilon || bounds[1] < command.y - epsilon
-            || bounds[2] > command.x + command.width + epsilon || bounds[3] > command.y + command.height + epsilon) {
+        if (bounds[0]! < command.x - epsilon || bounds[1]! < command.y - epsilon
+            || bounds[2]! > command.x + command.width + epsilon || bounds[3]! > command.y + command.height + epsilon) {
             throw new RangeError('PDF Link QuadPoints must be contained by the annotation rectangle');
         }
     }
@@ -31,7 +32,7 @@ export function validatePdfLinkAnnotationCommand(command, { pageCount, update = 
     }
 }
 
-export function createPdfLinkAnnotationEntries(command, pageRef, pages) {
+export function createPdfLinkAnnotationEntries(command: PdfEditParameters, pageRef: PdfRefValue, pages: any[]) {
     return {
         Type: name('Annot'),
         Subtype: name('Link'),
@@ -45,7 +46,7 @@ export function createPdfLinkAnnotationEntries(command, pageRef, pages) {
     };
 }
 
-export function updatePdfLinkAnnotationEntries(source, command, pages) {
+export function updatePdfLinkAnnotationEntries(source: Record<string, any>, command: PdfEditParameters, pages: any[]) {
     const entries = { ...source };
     if (command.x !== undefined) entries.Rect = [command.x, command.y, command.x + command.width, command.y + command.height];
     if (command.quadPoints !== undefined) {
@@ -60,7 +61,7 @@ export function updatePdfLinkAnnotationEntries(source, command, pages) {
     return entries;
 }
 
-function validatePdfLinkQuadPoints(value) {
+function validatePdfLinkQuadPoints(value: any[]) {
     if (!Array.isArray(value) || value.length < 8 || value.length % 8 !== 0
         || value.some((coordinate) => !Number.isFinite(coordinate))) {
         throw new TypeError('PDF Link QuadPoints must contain one or more groups of eight finite coordinates');
@@ -75,13 +76,13 @@ function validatePdfLinkQuadPoints(value) {
     }
 }
 
-function pdfLinkQuadPointsRect(value) {
-    const xs = value.filter((_item, index) => index % 2 === 0);
-    const ys = value.filter((_item, index) => index % 2 === 1);
+function pdfLinkQuadPointsRect(value: any[]) {
+    const xs = value.filter((_item: unknown, index: number) => index % 2 === 0);
+    const ys = value.filter((_item: unknown, index: number) => index % 2 === 1);
     return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
 }
 
-function validatePdfLinkTarget(target, pageCount, namedDestinationNames) {
+function validatePdfLinkTarget(target: Record<string, any>, pageCount: number, namedDestinationNames: Set<string>) {
     if (!target || typeof target !== 'object' || Array.isArray(target)) {
         throw new TypeError('PDF Link annotation requires a target');
     }
@@ -110,7 +111,7 @@ function validatePdfLinkTarget(target, pageCount, namedDestinationNames) {
     }
 }
 
-function pdfLinkTargetEntries(target, pages) {
+function pdfLinkTargetEntries(target: Record<string, any>, pages: any[]) {
     if (target.kind === 'uri') return { A: dict({ S: name('URI'), URI: target.uri }) };
     if (target.kind === 'named') return { Dest: target.name };
     const page = pages[target.pageNumber - 1];
@@ -118,5 +119,5 @@ function pdfLinkTargetEntries(target, pages) {
     return { Dest: [page.pageRef, name('Fit')] };
 }
 
-function name(value) { return { kind: 'name', value }; }
-function dict(entries) { return { kind: 'dict', entries }; }
+function name(value: string) { return { kind: 'name' as const, value }; }
+function dict(entries: Record<string, PdfValue>): PdfDictValue { return { kind: 'dict' as const, entries }; }

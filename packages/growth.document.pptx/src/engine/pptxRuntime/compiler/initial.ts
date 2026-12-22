@@ -56,7 +56,7 @@ export function compileInitialPptx({ presentation: design }: InitialPptxAst): Ui
     overrides[part] = contentType;
   };
   const link = (owner: string, id: string, kind: string, part: string) => ({
-    id, type: documentType + kind, target: path.relative(path.dirname(owner), part), targetMode: 'Internal',
+    id, type: documentType + kind, target: path.relative(path.dirname(owner), part), targetMode: 'Internal' as const,
   });
   writeArchiveText(entries, '[Content_Types].xml', declaration + '<Types xmlns="' + namespace.contentTypes + '"/>');
   const roster = slides.map(s => '<p:sldId id="' + s.id + '" r:id="' + s.relationshipId + '"/>').join('');

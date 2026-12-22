@@ -1,21 +1,21 @@
-// @ts-nocheck
+import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { pdfTextMarkupLine } from '@mokrew/document/canvas/pdfMarkupGeometry';
 export const PDF_TEXT_MARKUP_TYPES = Object.freeze(['Highlight', 'Underline', 'StrikeOut', 'Squiggly']);
 
-export function validatePdfTextMarkupType(value) {
+export function validatePdfTextMarkupType(value: string) {
     if (!PDF_TEXT_MARKUP_TYPES.includes(value)) {
         throw new RangeError(`PDF text-markup type must be one of ${PDF_TEXT_MARKUP_TYPES.join(', ')}`);
     }
 }
 
-export function validatePdfTextMarkupOpacity(value) {
+export function validatePdfTextMarkupOpacity(value: number) {
     if (!Number.isFinite(value) || value < 0 || value > 1) {
         throw new RangeError('PDF opacity must be a number from 0 through 1');
     }
 }
 
-export function validatePdfTextMarkupQuadPoints(value) {
+export function validatePdfTextMarkupQuadPoints(value: any[]) {
     if (!Array.isArray(value) || value.length === 0 || value.length % 8 !== 0
         || value.some((item) => !Number.isFinite(item))) {
         throw new TypeError('PDF text-markup QuadPoints must contain one or more groups of eight finite coordinates');
@@ -30,7 +30,7 @@ export function validatePdfTextMarkupQuadPoints(value) {
     }
 }
 
-export function pdfTextMarkupRect(quadPoints) {
+export function pdfTextMarkupRect(quadPoints: any[]) {
     const xs = [];
     const ys = [];
     for (let index = 0; index < quadPoints.length; index += 2) {
@@ -40,9 +40,9 @@ export function pdfTextMarkupRect(quadPoints) {
     return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
 }
 
-export function createPdfTextMarkupAppearanceStream(markupType, quadPoints, color, opacity) {
+export function createPdfTextMarkupAppearanceStream(markupType: string, quadPoints: any[], color: any[], opacity: PdfValue) {
     validatePdfTextMarkupType(markupType);
-    const [left, bottom, right, top] = pdfTextMarkupRect(quadPoints);
+    const [left, bottom, right, top] = (pdfTextMarkupRect(quadPoints)) as [number, number, number, number];
     const commands = ['q', '/GS0 gs'];
     if (markupType === 'Highlight') {
         commands.push(`${color.map(formatNumber).join(' ')} rg`);
@@ -75,39 +75,39 @@ export function createPdfTextMarkupAppearanceStream(markupType, quadPoints, colo
     });
 }
 
-function appendHighlightPaths(commands, quadPoints, left, bottom) {
+function appendHighlightPaths(commands: string[], quadPoints: any[], left: number | undefined, bottom: number | undefined) {
     for (let index = 0; index < quadPoints.length; index += 8) {
         const [x1, y1, x2, y2, x3, y3, x4, y4] = quadPoints.slice(index, index + 8);
         commands.push(
-            `${formatNumber(x1 - left)} ${formatNumber(y1 - bottom)} m`,
-            `${formatNumber(x2 - left)} ${formatNumber(y2 - bottom)} l`,
-            `${formatNumber(x4 - left)} ${formatNumber(y4 - bottom)} l`,
-            `${formatNumber(x3 - left)} ${formatNumber(y3 - bottom)} l`,
+            `${formatNumber(x1 - left!)} ${formatNumber(y1 - bottom!)} m`,
+            `${formatNumber(x2 - left!)} ${formatNumber(y2 - bottom!)} l`,
+            `${formatNumber(x4 - left!)} ${formatNumber(y4 - bottom!)} l`,
+            `${formatNumber(x3 - left!)} ${formatNumber(y3 - bottom!)} l`,
             'h', 'f',
         );
     }
 }
 
-function appendLineMarkupPaths(commands, markupType, quadPoints, left, bottom) {
+function appendLineMarkupPaths(commands: string[], markupType: string, quadPoints: any[], left: number | undefined, bottom: number | undefined) {
     for (let index = 0; index < quadPoints.length; index += 8) {
-        const { points, width } = pdfTextMarkupLine(markupType, quadPoints.slice(index, index + 8));
+        const { points, width } = pdfTextMarkupLine(markupType as Parameters<typeof pdfTextMarkupLine>[0], quadPoints.slice(index, index + 8));
         commands.push(`${formatNumber(width)} w`);
         for (const [position, [x, y]] of points.entries()) {
-            commands.push(`${formatNumber(x - left)} ${formatNumber(y - bottom)} ${position===0 ? 'm' : 'l'}`);
+            commands.push(`${formatNumber(x - left!)} ${formatNumber(y - bottom!)} ${position===0 ? 'm' : 'l'}`);
         }
         commands.push('S');
     }
 }
 
-function name(value) {
-    return { kind: 'name', value };
+function name(value: string) {
+    return { kind: 'name' as const, value };
 }
 
-function dict(entries) {
-    return { kind: 'dict', entries };
+function dict(entries: Record<string, PdfValue>): PdfDictValue {
+    return { kind: 'dict' as const, entries };
 }
 
 
-function formatNumber(value) {
+function formatNumber(value: number) {
     return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(6)));
 }

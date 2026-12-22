@@ -18,7 +18,7 @@ const families = [
   },
 ] as const;
 
-const kids=(node:XmlElement):XmlElement[]=>childOoxmlElements(node,undefined,undefined);
+const kids=(node:XmlElement):XmlElement[]=>childOoxmlElements(node,undefined,undefined) as XmlElement[];
 const attr=(node:XmlElement,key:string):string|undefined=>getOoxmlAttribute(node,'',key);
 function fail(why:string):never { throw new Error('Invalid XLSX control style: '+why); }
 function content(node:XmlElement, ...keys:string[]) {
@@ -59,14 +59,14 @@ type ParseFormat=(node:XmlElement,ns:string)=>Record<string,unknown>;
 // index spaces. Never fall back to the worksheet's dxfs or the other family.
 export function readControlStyles(list:XmlElement|undefined, main:string, base:readonly BaseStyle[], parse:ParseFormat){
   if(!list)return [];
-  const ext:XmlElement[]=childOoxmlElements(list,main,'ext');
+  const ext:XmlElement[]=childOoxmlElements(list,main,'ext') as XmlElement[];
   return families.flatMap(({kind,ns,styles,dxfs,defaultKey,types})=>{
     const tag=kind+'Style';
     function payload(key:string,id:string){
       let found:XmlElement|undefined;
       for(const item of ext){
         const own=attr(item,'uri')?.toUpperCase()===id;
-        const values:XmlElement[]=childOoxmlElements(item,ns,key);
+        const values:XmlElement[]=childOoxmlElements(item,ns,key) as XmlElement[];
         if(!own && !values.length)continue;
         if(!own || found || values.length!==1 || kids(item).length!==1)fail(kind+' '+key+' extension or URI');
         found=values[0];

@@ -128,11 +128,11 @@ function validateFields(command:Record<string,unknown>) {
 }
 
 export const xlsxCommands = Object.freeze([...new Set([
-  ...XLSX_COMMAND_CATALOG.map((item:{kind:string}) => item.kind), ...additions,
+  ...XLSX_COMMAND_CATALOG.map((item) => item.kind), ...additions,
 ])].sort().map(kind => {
   const service = kind === 'workbook.copyWorksheetFrom';
   const restricted = kind === 'workbook.importWorksheet';
-  const descriptor=XLSX_COMMAND_CATALOG.find((entry:{kind:string})=>entry.kind===kind);
+  const descriptor=XLSX_COMMAND_CATALOG.find((entry)=>entry.kind===kind);
   const policy=commandReadPolicy(kind);
   return Object.freeze({kind, readPolicy:policy, ...commandProfiles(kind),
     versions:xlsxProtocol.accepts,permission:service?'read-source/write-target':restricted?'internal':'write',

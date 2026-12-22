@@ -41,7 +41,7 @@ export function planPdfPageStitch(model:PdfDocumentModel,{pageNumbers,direction,
     const perRow=direction==='grid'?columns:direction==='horizontal'?selected.length:1;
     if(!perRow||!Number.isSafeInteger(perRow)||perRow<1||perRow>selected.length
         ||direction!=='grid'&&columns!==undefined)throw new RangeError('请检查拼接列数。');
-    const sizes=selected.map(page=>pdfPageViewportSize(page));
+    const sizes=selected.map(page=>pdfPageViewportSize(page as Parameters<typeof pdfPageViewportSize>[0]));
     const widths=Array<number>(perRow).fill(0),heights=Array<number>(Math.ceil(selected.length/perRow)).fill(0);
     sizes.forEach(({width,height},i)=>{
         const col=i%perRow,row=Math.floor(i/perRow);
@@ -74,7 +74,7 @@ export function planPdfPageStitch(model:PdfDocumentModel,{pageNumbers,direction,
         const {width:w,height:h}=sizes[i]!;
         const x=sum(widths.slice(0,i%perRow));
         const y=height-h-sum(heights.slice(0,Math.floor(i/perRow)));
-        const matrix=[...pdfPageUserSpaceTransform(page)];
+        const matrix=[...pdfPageUserSpaceTransform(page as Parameters<typeof pdfPageUserSpaceTransform>[0])];
         matrix[4]!+=x;matrix[5]!+=y;
         const place={page,matrix,bounds:[x,y,x+w,y+h]};
         placed.set(key(page.pageRef),place);
@@ -114,7 +114,7 @@ export function planPdfPageStitch(model:PdfDocumentModel,{pageNumbers,direction,
                 ['StructParent','AP','Popup','IRT'].some(k=>value.entries[k]!==undefined))
                 throw new Error('拼接只能迁移独立链接，其他批注和表单请先另存扁平化副本。');
             known.add(key(ref));
-            const r=rectangle(place,model.resolve(value.entries.Rect));
+            const r=rectangle(place,model.resolve(value.entries.Rect) as number[]);
             const clipped=[Math.max(x,r[0]!),Math.max(y,r[1]!),Math.min(x+w,r[2]!),Math.min(y+h,r[3]!)];
             if(clipped[0]!>=clipped[2]!||clipped[1]!>=clipped[3]!){
                 // A cut page may contain an annotation belonging entirely to the other half.
@@ -140,7 +140,7 @@ export function planPdfPageStitch(model:PdfDocumentModel,{pageNumbers,direction,
         if(Array.isArray(v)){
             const place=indirect(v[0])?placed.get(key(v[0])):undefined;
             const kind=pdfNameValue(v[1]);
-            if(place && ['XYZ','Fit','FitB','FitR','FitV','FitBV','FitH','FitBH'].includes(kind)){
+            if(place && ['XYZ','Fit','FitB','FitR','FitV','FitBV','FitH','FitBH'].includes(kind!)){
                 if(kind==='FitR')return [first,pdfName('FitR'),...rectangle(place,v.slice(2))];
                 if(kind==='XYZ' && Number.isFinite(v[2]) && Number.isFinite(v[3]))
                     return [first,pdfName('XYZ'),...point(place,v[2],v[3]),v[4]??null];
@@ -181,7 +181,7 @@ export function planPdfPageStitch(model:PdfDocumentModel,{pageNumbers,direction,
         else if(removed.has(key(p.pageRef))){
             const {Parent:_old,...detached}=p.dict.entries;
             put(p.pageRef,pdfDict(detached));
-        }else put(p.pageRef,pdfDict(materializePdfPageTreeLeafEntries(model,p,tree.rootRef)));
+        }else put(p.pageRef,pdfDict(materializePdfPageTreeLeafEntries(model,p as Parameters<typeof materializePdfPageTreeLeafEntries>[1],tree.rootRef)));
     }
     const skip=new Set<string>();
     for(const node of tree.nodes.values()){

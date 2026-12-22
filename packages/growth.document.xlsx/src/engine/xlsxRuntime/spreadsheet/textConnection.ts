@@ -155,7 +155,7 @@ function dateValue(raw:string,type:string,dateSystem:string):Scalar {
   // Ambiguous era years require a calendar. Preserve the source text.
   if (type==='EMD' || parts[type.indexOf('Y')]?.length!==4) return raw;
   const part=(k:string)=>Number(parts[type.indexOf(k)]);
-  try { return xlsxDateTimeToSerial({year:part('Y'),month:part('M'),day:part('D')},dateSystem) }
+  try { return xlsxDateTimeToSerial({year:part('Y'),month:part('M'),day:part('D')},dateSystem as Parameters<typeof xlsxDateTimeToSerial>[1]) }
   catch { return raw }
 }
 

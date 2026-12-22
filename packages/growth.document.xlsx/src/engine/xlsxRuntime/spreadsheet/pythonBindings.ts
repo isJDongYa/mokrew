@@ -64,7 +64,7 @@ const isPython=(node:Node)=>node.kind==='call'&&node.name==='PY'&&node.namespace
 // PYTHON_* helper is not a reference to the Python script collection.
 function binding(source:string){
   let root:Node;
-  try{root=parseXlsxFormula(source)}
+  try{((root=parseXlsxFormula(source) as Node))}
   catch{if(/^\s*_xlfn\._xlws\.PY\s*\(/iu.test(source))throw new Error('malformed PY formula');return}
   if(!isPython(root)){
     visitXlsxFormula(root,(node:Node)=>{if(isPython(node))throw new Error('PY must be a solo function');return true});
@@ -104,7 +104,7 @@ function* sheetFormulas(entries:Archive,sml:string,sheets:readonly Sheet[],candi
     if(!data)continue;
     for(const row of resolveXlsxRows(data,sml)){
       for(const {element,address} of resolveXlsxCells(row.element,row.index,sml)){
-        const formula=children(element,sml,'f')[0];
+        const formula=children(element as Element,sml,'f')[0];
         if(formula&&pythonCandidate(formula))yield {sheet,address,source:text(formula)};
       }
     }

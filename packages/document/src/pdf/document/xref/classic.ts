@@ -59,7 +59,7 @@ export function parseClassicXrefSection(buffer, startOffset, source, options: Cl
             if (!isPdfDict(trailerValue)) {
                 return null;
             }
-            return { kind: 'table', source, startOffset, endOffset: parser.position(), trailer: trailerValue, entries,
+            return { kind: 'table' as const, source, startOffset, endOffset: parser.position(), trailer: trailerValue, entries,
                 ...(parser.duplicateKeys ? { duplicateKeys: parser.duplicateKeys } : {}) };
         }
         const countToken = readToken(text, cursor);

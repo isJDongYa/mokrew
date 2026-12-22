@@ -1,34 +1,35 @@
-// @ts-nocheck
+import type { PdfCryptFilterSnapshot, PdfSecuritySnapshot } from '../pdfTypes.js';
+import type { PdfDictValue, PdfIndirectObject, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfArrayValue, pdfBooleanValue, pdfDictFromValue, pdfDictValue, pdfNameValue, pdfNumericValue, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfRef, objectKey, } from '@mokrew/document/pdf/syntax/pdfValues';
-export function pdfSecurityStringToHex(value) {
+export function pdfSecurityStringToHex(value: string): string {
     return Buffer.from(value, 'latin1').toString('hex');
 }
-export function pdfSecurityHexStringValue(value) {
+export function pdfSecurityHexStringValue(value: unknown): string | undefined {
     return typeof value === 'string' ? pdfSecurityStringToHex(value) : undefined;
 }
-export function pdfSecurityNumberOrUndefined(value) {
+export function pdfSecurityNumberOrUndefined(value: unknown): number | undefined {
     return pdfNumericValue(value) ?? undefined;
 }
-export function pdfSecurityBooleanOrUndefined(value) {
+export function pdfSecurityBooleanOrUndefined(value: unknown): boolean | undefined {
     return pdfBooleanValue(value) ?? undefined;
 }
-export function pdfSecurityNameOrUndefined(value) {
+export function pdfSecurityNameOrUndefined(value: unknown): string | undefined {
     return pdfNameValue(value) ?? undefined;
 }
-export function pdfSecurityResolvedDict(objects, value) {
+export function pdfSecurityResolvedDict(objects: Map<string, PdfIndirectObject>, value: PdfValue | undefined): PdfDictValue | null {
     return pdfDictFromValue(resolvePdfValue(objects, value));
 }
-export function parsePdfFileIds(value) {
+export function parsePdfFileIds(value: PdfValue | undefined): string[] {
     return pdfArrayValue(value).flatMap((entry) => (typeof entry === 'string' ? [pdfSecurityStringToHex(entry)] : []));
 }
-export function parsePdfFileIdBuffers(value) {
+export function parsePdfFileIdBuffers(value: PdfValue | undefined): Buffer[] {
     return pdfArrayValue(value).flatMap((entry) => (typeof entry === 'string' ? [Buffer.from(entry, 'latin1')] : []));
 }
-export function pdfSecurityStringBuffer(value) {
+export function pdfSecurityStringBuffer(value: unknown): Buffer | null {
     return typeof value === 'string' ? Buffer.from(value, 'latin1') : null;
 }
-export function parsePdfCryptFilters(objects, encryptDict, publicKey = false) {
+export function parsePdfCryptFilters(objects: Map<string, PdfIndirectObject>, encryptDict: PdfDictValue, publicKey = false): PdfCryptFilterSnapshot[] {
     const cryptFilterDict = pdfDictFromValue(pdfDictValue(objects, encryptDict, 'CF'));
     if (!cryptFilterDict) {
         return [];
@@ -38,7 +39,7 @@ export function parsePdfCryptFilters(objects, encryptDict, publicKey = false) {
         if (!dict) {
             return [];
         }
-        const snapshot = { name };
+        const snapshot: PdfCryptFilterSnapshot = { name };
         const method = pdfSecurityNameOrUndefined(dict.entries.CFM);
         const length = pdfSecurityNumberOrUndefined(dict.entries.Length);
         const authEvent = pdfSecurityNameOrUndefined(dict.entries.AuthEvent);
@@ -54,8 +55,8 @@ export function parsePdfCryptFilters(objects, encryptDict, publicKey = false) {
         return [snapshot];
     });
 }
-export function parsePdfStandardSecurityEntries(encryptDict) {
-    const standardSecurity = {};
+export function parsePdfStandardSecurityEntries(encryptDict: PdfDictValue): PdfSecuritySnapshot['standardSecurity'] {
+    const standardSecurity: NonNullable<PdfSecuritySnapshot['standardSecurity']> = {};
     const owner = pdfSecurityHexStringValue(encryptDict.entries.O);
     const user = pdfSecurityHexStringValue(encryptDict.entries.U);
     const ownerEncryption = pdfSecurityHexStringValue(encryptDict.entries.OE);
@@ -78,6 +79,6 @@ export function parsePdfStandardSecurityEntries(encryptDict) {
     }
     return Object.keys(standardSecurity).length > 0 ? standardSecurity : undefined;
 }
-export function pdfSecurityEncryptObjectKey(value) {
+export function pdfSecurityEncryptObjectKey(value: PdfValue | undefined): string | undefined {
     return isPdfRef(value) ? objectKey(value.objectNumber, value.generationNumber) : undefined;
 }

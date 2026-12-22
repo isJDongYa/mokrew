@@ -1,3 +1,4 @@
+import type { PdfContentAstNode } from '../pdfTypes.js';
 import { isDeepStrictEqual } from 'node:util';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { createPdfContentOperator, parsePdfContentStreamAst, serializePdfContentAstNode, validatePdfContentStreamAst } from '../content/pdfContentStream.js';
@@ -22,8 +23,8 @@ type Operation = Readonly<{
   fragments?: readonly Fragment[];
   sourceSpan: Span;
   ignoredInCompatibility?: boolean;
-  operandError?: string;
-  inlineImage?: { spans: unknown; dict: unknown; data: Buffer };
+  operandError?: string | boolean;
+  inlineImage?: { spans?: unknown; dict: unknown; data: Buffer };
 }>;
 type IdentifiedOperation = Operation & Readonly<{ nodeId: string; meta: NodeMeta }>;
 type OperationInput = Pick<Operation, 'operator' | 'operands'>
@@ -249,7 +250,7 @@ function compatibilityView(ast: ContentAst, initialDepth: number): ContentAst {
 }
 
 function contentDiagnostics(nodes: readonly IdentifiedOperation[]) {
-  return Object.freeze(validatePdfContentStreamAst({ nodes }).map((problem: Diagnostic) => Object.freeze(problem)));
+  return Object.freeze(validatePdfContentStreamAst({ nodes: nodes as readonly (IdentifiedOperation & PdfContentAstNode)[] }).map((problem: Diagnostic) => Object.freeze(problem)));
 }
 
 // Page content arrays are a single program. Keep each physical stream AST
@@ -326,7 +327,7 @@ function continuedPageStreams(page:number,first:number,head:ContentAst,depth:num
       while(cursor<joined.nodes.length && joined.nodes[cursor]!.sourceSpan.end<=part.end) {
         const operation=joined.nodes[cursor++]!;
         const {start,end}=operation.sourceSpan;
-        let input:OperationInput=operation;
+        let input:OperationInput=operation as OperationInput;
         if ('inlineImage' in operation && operation.inlineImage) {
           const {inlineImage}=operation;
           if(start<part.start || !inlineImage.spans.ei)return new Map<number,ContentAst>();
@@ -334,7 +335,7 @@ function continuedPageStreams(page:number,first:number,head:ContentAst,depth:num
             const span=value as Span;
             return [name,{start:span.start-part.start,end:span.end-part.start}];
           }));
-          input={...operation,inlineImage:{...inlineImage,spans}};
+          (input={...operation,inlineImage:{...inlineImage,spans}}) as OperationInput;
         }
         const fragments=Object.freeze(parts.filter(piece=>piece.end>start && piece.start<end && piece.start<piece.end)
           .map(piece=>Object.freeze({streamIndex:piece.streamIndex,ref:piece.ref,sourceSpan:Object.freeze({
@@ -557,14 +558,14 @@ export function encodeEditedPdfContentStream(ast: ContentAst) {
       });
     }
     if (!origin) {
-      parts.push(newline, serializePdfContentAstNode(operation), newline);
+      parts.push(newline, serializePdfContentAstNode(operation as IdentifiedOperation & PdfContentAstNode), newline);
       priorOriginal = undefined;
       continue;
     }
     const span = origin.operation.sourceSpan;
     if (parts.length && priorOriginal?.sourceSpan.end !== origin.leadingStart) parts.push(newline);
     parts.push(source.decoded.subarray(origin.leadingStart, span.start));
-    parts.push(operation === origin.operation ? source.decoded.subarray(span.start, span.end) : serializePdfContentAstNode(operation));
+    parts.push(operation === origin.operation ? source.decoded.subarray(span.start, span.end) : serializePdfContentAstNode(operation as IdentifiedOperation & PdfContentAstNode));
     priorOriginal = origin.operation;
   }
   parts.push(source.decoded.subarray(original.nodes.at(-1)?.sourceSpan.end ?? 0));

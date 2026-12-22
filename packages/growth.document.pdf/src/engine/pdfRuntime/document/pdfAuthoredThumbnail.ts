@@ -26,6 +26,6 @@ export function readPdfThumbnail(document: PdfDocumentModel, value: unknown, env
   const entries = Object.fromEntries(keys.filter(key => Object.hasOwn(thumbnail.dict.entries,key))
     .map(key => [key,thumbnail.dict.entries[key]]));
   const image = {...thumbnail,dict:{kind:'dict',entries}};
-  const context = createPdfImageEncodingContext(document.objects,environmentBonds,resources);
-  return {width,height,bytes:encodePdfImageStreamAsPng(context,image)};
+  const context = createPdfImageEncodingContext(document.objects,environmentBonds as Record<string, unknown>,resources as Parameters<typeof createPdfImageEncodingContext>[2]);
+  return {width,height,bytes:encodePdfImageStreamAsPng(context,image as Parameters<typeof encodePdfImageStreamAsPng>[1])};
 }

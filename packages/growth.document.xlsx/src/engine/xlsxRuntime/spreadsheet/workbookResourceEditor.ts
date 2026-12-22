@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { XlsxWorkbookResourceEdit } from './spreadsheetTypes.js';
+import type { OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
@@ -16,7 +17,7 @@ import { inspectXlsxPackage } from './package.js';
 import { rewriteXlsxExternalReferenceIndexes } from './formulaReferences.js';
 import { deleteOwnedPartGraph } from './workbookEditor.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
-export function applyXlsxWorkbookResourceEdit(entries, edit) {
+export function applyXlsxWorkbookResourceEdit(entries: Map<string, Uint8Array>, edit: XlsxWorkbookResourceEdit): readonly string[] {
     if (edit.kind === 'setConnection' || edit.kind === 'removeConnection')
         return editConnection(entries, edit);
     if (edit.kind === 'setPivotCache' || edit.kind === 'removePivotCache')
@@ -29,7 +30,7 @@ export function applyXlsxWorkbookResourceEdit(entries, edit) {
 }
 // Update the two recipe copies together. The table/query association and
 // destination are checked against the source AST before the grid write.
-export function updateLocalQuerySteps(entries, {part,connectionId,nextSpec},tablePart) {
+export function updateLocalQuerySteps(entries: Map<string, Uint8Array>, {part,connectionId,nextSpec}: Record<string, any>,tablePart: string) {
     const inspection=inspectXlsxPackage(entries), ns=inspection.profile.spreadsheetml;
     const link=singleWorkbookRelationship(readXlsxPackageGraph(entries),inspection.parts.workbook,
         inspection.profile.documentRelationships+'/connections','connections');
@@ -47,29 +48,29 @@ export function updateLocalQuerySteps(entries, {part,connectionId,nextSpec},tabl
     validateLocalQueryUpdate(previous,nextSpec);
     if(previous===nextSpec)return;
     // A query-editor sort updates the preset, never a user-selected style.
-    if(tablePart&&JSON.parse(nextSpec).steps.some(step=>step.kind==='sort')){
+    if(tablePart&&JSON.parse(nextSpec).steps.some((step: Record<string, any>)=>step.kind==='sort')){
         const tree=readXlsxPartTree(entries,tablePart);
         const host=requiredRoot(tree,ns,'table',tablePart);
         const style=firstOoxmlElement(host,ns,'tableStyleInfo');
         if(getOoxmlAttribute(style,'','name')==='TableStylePreset3_Accent1'){
-            setOoxmlAttribute(style,ooxmlName('','name',''),ensureLocalQueryTableStyle(entries,'sorted'));
+            setOoxmlAttribute(style!,ooxmlName('','name',''),ensureLocalQueryTableStyle(entries,'sorted'));
             writeXlsxPartTree(entries,tablePart,tree);
         }
     }
-    for(const node of [first,second])setOoxmlAttribute(node,ooxmlName('','spec',''),nextSpec);
+    for(const node of [first,second])setOoxmlAttribute(node!,ooxmlName('','spec',''),nextSpec);
     writeXlsxPartTree(entries,link.resolvedTarget,connections);
     writeXlsxPartTree(entries,part,table);
 }
 
-function updateLocalTextConnection(root,connection,edit) {
+function updateLocalTextConnection(root: OoxmlXmlElement,connection: OoxmlXmlElement,edit: Record<string, any>) {
     const ns=connection.name.namespaceUri;
-    const attr=(key)=>getOoxmlAttribute(connection,'',key);
+    const attr=(key: string)=>getOoxmlAttribute(connection,'',key);
     const recipe=localQueryNode(connection), text=childOoxmlElements(connection,ns,'textPr');
     if(attr('type')!=='6'||!recipe||localSourceKind(getOoxmlAttribute(recipe,'','spec'))!=='text'
         ||text.length!==1||getOoxmlAttribute(text[0],'','sourceFile')!==''||
         ['dbPr','olapPr','webPr','parameters'].some(key=>firstOoxmlElement(connection,ns,key))||
         ['sourceFile','odcFile','credentials','singleSignOnId'].some(key=>attr(key)!==undefined)||
-        ['deleted','savePassword','refreshOnLoad','background','keepAlive'].some(key=>['1','true'].includes(attr(key))))
+        ['deleted','savePassword','refreshOnLoad','background','keepAlive'].some(key=>['1','true'].includes(attr(key)!)))
         throw new Error('只能编辑未绑定的本地文本连接。');
     const name=edit.name===undefined?attr('name'):edit.name;
     const spec=edit.localSpec===undefined?getOoxmlAttribute(recipe,'','spec'):edit.localSpec;
@@ -87,13 +88,13 @@ function updateLocalTextConnection(root,connection,edit) {
         setOoxmlAttribute(recipe,ooxmlName('','title',''),name);
     }
     if(edit.localSpec!==undefined){
-        const properties=localTextProperties(text[0].name.prefix,ns,spec);
-        connection.children[connection.children.indexOf(text[0])]=properties;
+        const properties=localTextProperties(text[0]!.name.prefix,ns,spec);
+        connection.children[connection.children.indexOf(text[0]!)]=properties as OoxmlXmlNode;
         setOoxmlAttribute(recipe,ooxmlName('','spec',''),spec);
     }
 }
 
-function editConnection(entries, edit) {
+function editConnection(entries: Map<string, Uint8Array>, edit: Extract<XlsxWorkbookResourceEdit, { kind: 'setConnection' | 'removeConnection' }> & Partial<{ textEncoding: any; localSpec: any; name: string; description: string }>): readonly string[] {
     validatePositiveId(edit.connectionId, 'connection id');
     const inspection = inspectXlsxPackage(entries);
     const packageModel = readXlsxPackageGraph(entries);
@@ -127,7 +128,7 @@ function editConnection(entries, edit) {
         }
         if (edit.textEncoding !== undefined) {
             const ns = inspection.profile.spreadsheetml;
-            setTextEncoding(firstOoxmlElement(connection, ns, 'textPr'), edit.textEncoding, ns === OOXML_NAMESPACE.strictSpreadsheetml);
+            setTextEncoding(firstOoxmlElement(connection, ns, 'textPr') as Parameters<typeof setTextEncoding>[0], edit.textEncoding, ns === OOXML_NAMESPACE.strictSpreadsheetml);
         }
         setBoolean(connection, 'background', edit.background);
         setBoolean(connection, 'refreshOnLoad', edit.refreshOnLoad);
@@ -138,7 +139,7 @@ function editConnection(entries, edit) {
         return Object.freeze([]);
     return Object.freeze([partPath]);
 }
-function editPivotCache(entries, edit) {
+function editPivotCache(entries: Map<string, Uint8Array>, edit: Extract<XlsxWorkbookResourceEdit, { kind: 'setPivotCache' | 'removePivotCache' }>): readonly string[] {
     validatePositiveId(edit.cacheId, 'pivot cache id');
     const context = workbookContext(entries);
     const cache = context.model.pivotCaches.find(({ cacheId }) => cacheId === edit.cacheId);
@@ -168,7 +169,7 @@ function editPivotCache(entries, edit) {
     updateOoxmlContentTypes(entries, { cleanupOrphans: true, cleanupUnusedDefaults: true }, xlsxPartDrafts(entries));
     return Object.freeze([context.partPath, cache.partPath, '[Content_Types].xml']);
 }
-function removeExternalReference(entries, { externalReferenceId, keepValues, part }) {
+function removeExternalReference(entries: Map<string, Uint8Array>, { externalReferenceId, keepValues, part }: Record<string, any>): readonly string[] {
     const context = workbookContext(entries);
     const reference = context.model.externalReferences.find(({ id }) => id === externalReferenceId);
     if (!reference)
@@ -179,7 +180,7 @@ function removeExternalReference(entries, { externalReferenceId, keepValues, par
         throw new Error('The selected external workbook has changed');
     const freeze = keepValues ? {
         namespace: context.inspection.profile.spreadsheetml,
-        worksheets: new Set(context.model.sheets.filter(s => s.kind === 'worksheet').map(s => s.partPath)),
+        worksheets: new Set(context.model.sheets.filter((s: Record<string, any>) => s.kind === 'worksheet').map((s: Record<string, any>) => s.partPath)),
     } : undefined;
     const container = firstOoxmlElement(context.root, context.inspection.profile.spreadsheetml, 'externalReferences');
     const element = childOoxmlElements(container ?? context.root, context.inspection.profile.spreadsheetml, 'externalReference').find((candidate) => getOoxmlAttribute(candidate, context.inspection.profile.relationshipAttributes, 'id') === reference.relationshipId);
@@ -193,15 +194,15 @@ function removeExternalReference(entries, { externalReferenceId, keepValues, par
     updateOoxmlRelationships(entries, context.partPath, { removeIds: [reference.relationshipId] }, xlsxPartDrafts(entries));
     deleteOwnedPartGraph(entries, context.packageModel, reference.partPath);
     updateOoxmlContentTypes(entries, { cleanupOrphans: true, cleanupUnusedDefaults: true }, xlsxPartDrafts(entries));
-    rewriteXlsxExternalReferenceIndexes(entries, externalReferenceIndex, freeze);
+    rewriteXlsxExternalReferenceIndexes(entries, externalReferenceIndex, freeze!);
     return Object.freeze([context.partPath, reference.partPath, '[Content_Types].xml']);
 }
-function setWebPublishing(entries, edit) {
+function setWebPublishing(entries: Map<string, Uint8Array>, edit: Extract<XlsxWorkbookResourceEdit, { kind: 'setWebPublishing' }> & Partial<{ objectChanges: any }>): readonly string[] {
     validateOptionalUnsigned(edit.dpi, 'web publishing dpi');
     validateOptionalUnsigned(edit.codePage, 'web publishing code page');
     validateOptionalText(edit.targetScreenSize, 'web publishing target screen size');
     validateOptionalText(edit.characterSet, 'web publishing character set');
-    validateWebScreenSize(edit.targetScreenSize);
+    validateWebScreenSize(edit.targetScreenSize!);
     const context = workbookContext(entries);
     if (edit.codePage != null && context.inspection.profile.conformance !== 'transitional')
         throw new TypeError('codePage is a Transitional XLSX web publishing attribute');
@@ -209,7 +210,7 @@ function setWebPublishing(entries, edit) {
         const namespace = context.inspection.profile.spreadsheetml;
         patchWebPublishRecords(firstOoxmlElement(context.root, namespace, 'webPublishObjects'), edit.objectChanges, namespace);
         const options = ['css', 'thicket', 'longFileNames', 'vml', 'allowPng', 'targetScreenSize', 'dpi', 'codePage', 'characterSet'];
-        if (!options.some(key => edit[key] !== undefined)) {
+        if (!options.some(key => edit[key as keyof typeof edit] !== undefined)) {
             return Object.freeze(writeXlsxPartTree(entries, context.partPath, context.document) ? [context.partPath] : []);
         }
     }
@@ -228,7 +229,7 @@ function setWebPublishing(entries, edit) {
         return Object.freeze([]);
     return Object.freeze([context.partPath]);
 }
-function editCustomView(entries, edit) {
+function editCustomView(entries: Map<string, Uint8Array>, edit: Extract<XlsxWorkbookResourceEdit, { kind: 'upsertCustomView' | 'deleteCustomView' }>): readonly string[] {
     validateGuid(edit.guid);
     const context = workbookContext(entries);
     let container = firstOoxmlElement(context.root, context.inspection.profile.spreadsheetml, 'customWorkbookViews');
@@ -265,7 +266,7 @@ function editCustomView(entries, edit) {
             setOptional(element, 'windowHeight', context.model.views[0]?.height ?? 0);
         setBoolean(element, 'includePrintSettings', edit.includePrintSettings);
     }
-    const changed = [];
+    const changed: string[] = [];
     if (writeXlsxPartTree(entries, context.partPath, context.document)) {
         changed.push(context.partPath);
     }
@@ -274,8 +275,8 @@ function editCustomView(entries, edit) {
     }
     return Object.freeze([...new Set(changed)].sort());
 }
-function removeCustomSheetViewReferences(entries, context, guid) {
-    const changed = [];
+function removeCustomSheetViewReferences(entries: Map<string, Uint8Array>, context: ReturnType<typeof workbookContext>, guid: string): string[] {
+    const changed: string[] = [];
     for (const sheet of context.model.sheets) {
         // All three sheet kinds can have a view linked by the workbook GUID.
         if (!['worksheet', 'chartSheet', 'dialogSheet'].includes(sheet.kind))
@@ -299,7 +300,7 @@ function removeCustomSheetViewReferences(entries, context, guid) {
     }
     return changed;
 }
-function workbookContext(entries) {
+function workbookContext(entries: Map<string, Uint8Array>) {
     const inspection = inspectXlsxPackage(entries);
     const model = parseXlsxWorkbookModel(entries);
     const packageModel = readXlsxPackageGraph(entries);
@@ -308,13 +309,13 @@ function workbookContext(entries) {
     const root = requiredRoot(document, inspection.profile.spreadsheetml, 'workbook', partPath);
     return { inspection, model, packageModel, partPath, document, root };
 }
-function singleWorkbookRelationship(model, workbookPart, type, label) {
+function singleWorkbookRelationship(model: ReturnType<typeof parseOoxmlPackageModel>, workbookPart: string, type: string, label: string) {
     const matches = model.relationshipSets.find(({ sourcePart }) => sourcePart === workbookPart)?.relationships.filter((relationship) => relationship.type === type) ?? [];
     if (matches.length > 1)
         throw new Error(`XLSX workbook has multiple ${label} relationships`);
     return matches[0];
 }
-function assertNoExternalInbound(model, targetPart, allowedSource, allowedRelationshipId, label) {
+function assertNoExternalInbound(model: ReturnType<typeof parseOoxmlPackageModel>, targetPart: string, allowedSource: string, allowedRelationshipId: string, label: string): void {
     const incoming = model.relationshipSets.flatMap((set) => set.relationships
         .filter((relationship) => relationship.targetMode === 'Internal'
         && relationship.resolvedTarget === targetPart
@@ -323,14 +324,14 @@ function assertNoExternalInbound(model, targetPart, allowedSource, allowedRelati
     if (incoming.length > 0)
         throw new Error(`Cannot remove XLSX ${label}; it is still referenced by ${incoming.join(', ')}`);
 }
-function requiredRoot(document, namespaceUri, localName, partPath) {
+function requiredRoot(document: OoxmlXmlDocument, namespaceUri: string, localName: string, partPath: string): OoxmlXmlElement {
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== namespaceUri || root.name.localName !== localName) {
         throw new Error(`XLSX ${localName} root is invalid: ${partPath}`);
     }
     return root;
 }
-function insertWorkbookElement(root, namespaceUri, localName, desiredOrder) {
+function insertWorkbookElement(root: OoxmlXmlElement, namespaceUri: string, localName: string, desiredOrder: number): OoxmlXmlElement {
     const order = new Map([
         ['fileVersion', 0], ['fileSharing', 1], ['workbookPr', 2], ['workbookProtection', 3], ['bookViews', 4],
         ['sheets', 5], ['functionGroups', 6], ['externalReferences', 7], ['definedNames', 8], ['calcPr', 9],
@@ -344,33 +345,33 @@ function insertWorkbookElement(root, namespaceUri, localName, desiredOrder) {
     root.children.splice(index >= 0 ? index : root.children.length, 0, element);
     return element;
 }
-function setBoolean(element, name, value) {
+function setBoolean(element: OoxmlXmlElement, name: string, value: boolean | undefined): void {
     if (value === undefined)
         return;
     if (typeof value !== 'boolean')
         throw new TypeError(`XLSX ${name} must be a boolean`);
     setOoxmlAttribute(element, ooxmlName('', name, ''), value ? '1' : '0');
 }
-function setOptional(element, name, value) {
+function setOptional(element: OoxmlXmlElement, name: string, value: string | number | null | undefined): void {
     if (value === undefined)
         return;
     setOoxmlAttribute(element, ooxmlName('', name, ''), value === null ? undefined : String(value));
 }
-function validatePositiveId(value, label) {
+function validatePositiveId(value: number, label: string): void {
     if (!Number.isSafeInteger(value) || value <= 0 || value > 0xFFFF_FFFF)
         throw new TypeError(`XLSX ${label} is invalid: ${value}`);
 }
-function validateOptionalUnsigned(value, label) {
+function validateOptionalUnsigned(value: number | null | undefined, label: string): void {
     if (value !== undefined && value !== null && (!Number.isSafeInteger(value) || value < 0 || value > 0xFFFF_FFFF)) {
         throw new TypeError(`XLSX ${label} is invalid: ${value}`);
     }
 }
-function validateOptionalText(value, label) {
+function validateOptionalText(value: string | null | undefined, label: string): void {
     if (value !== undefined && value !== null && (typeof value !== 'string' || value.length === 0)) {
         throw new TypeError(`XLSX ${label} is invalid`);
     }
 }
-function validateGuid(guid) {
+function validateGuid(guid: string): void {
     if (!/^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$/iu.test(guid)) {
         throw new TypeError(`XLSX custom workbook view GUID is invalid: ${guid}`);
     }

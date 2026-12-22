@@ -1,7 +1,7 @@
-// @ts-nocheck
+import type { ParsedPdfCffFont, PdfCffDictEntry, PdfCffPrivateData } from '../pdfTypes.js';
 import { parsePdfCffCharset } from './pdfCffCharset.js';
 import { pdfCffDictEntry, pdfCffDictOperand, parsePdfCffDictNumbers, readPdfCffIndex, } from './pdfCffData.js';
-function parsePrivateData(data, offset, size) {
+function parsePrivateData(data: Buffer, offset: number, size: number): PdfCffPrivateData {
     if (offset <= 0 || size <= 0 || offset + size > data.length) {
         return { defaultWidthX: 1000, nominalWidthX: 0, localSubrs: [] };
     }
@@ -17,14 +17,14 @@ function parsePrivateData(data, offset, size) {
         localSubrs: subrs?.objects ?? [],
     };
 }
-function parsePrivateFromDict(data, entries) {
+function parsePrivateFromDict(data: Buffer, entries: PdfCffDictEntry[]): PdfCffPrivateData {
     const privateEntry = pdfCffDictEntry(entries, '18');
     const operands = privateEntry?.operands ?? [];
     const size = operands[operands.length - 2] ?? 0;
     const offset = operands[operands.length - 1] ?? 0;
     return parsePrivateData(data, offset, size);
 }
-function parseFdSelect(data, offset, glyphCount) {
+function parseFdSelect(data: Buffer, offset: number, glyphCount: number): number[] {
     const fdSelect = Array.from({ length: glyphCount }, () => 0);
     if (offset <= 0 || offset >= data.length) {
         return fdSelect;
@@ -39,14 +39,14 @@ function parseFdSelect(data, offset, glyphCount) {
     else if (format === 3 && offset + 2 <= data.length) {
         const rangeCount = data.readUInt16BE(offset);
         offset += 2;
-        const ranges = [];
+        const ranges: Array<{ first: number; fd: number }> = [];
         for (let index = 0; index < rangeCount && offset + 3 <= data.length; index += 1) {
             ranges.push({ first: data.readUInt16BE(offset), fd: data[offset + 2] ?? 0 });
             offset += 3;
         }
         const sentinel = offset + 2 <= data.length ? data.readUInt16BE(offset) : glyphCount;
         for (let index = 0; index < ranges.length; index += 1) {
-            const range = ranges[index];
+            const range = ranges[index]!;
             const next = ranges[index + 1]?.first ?? sentinel;
             for (let glyph = range.first; glyph < next && glyph < glyphCount; glyph += 1) {
                 fdSelect[glyph] = range.fd;
@@ -55,7 +55,7 @@ function parseFdSelect(data, offset, glyphCount) {
     }
     return fdSelect;
 }
-export function parsePdfCffData(data) {
+export function parsePdfCffData(data: Buffer): ParsedPdfCffFont | null {
     if (data.length < 4) {
         return null;
     }
@@ -101,7 +101,7 @@ export function parsePdfCffData(data) {
     const fdSelect = parseFdSelect(data, pdfCffDictOperand(topDict, '12 37', 0), glyphCount);
     return {
         postScriptName: nameIndex.objects[0]?.toString('latin1'),
-        collection: ros && { registry:strings[ros[0]-391], ordering:strings[ros[1]-391], supplement:ros[2] },
+        collection: ros && { registry:strings[ros[0]!-391], ordering:strings[ros[1]!-391], supplement:ros[2] },
         glyphNames: charset.glyphNames,
         cidToGlyph: charset.cidToGlyph,
         charStrings: charStrings.objects,

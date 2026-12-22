@@ -1,8 +1,9 @@
-// @ts-nocheck
+import type { PdfBlendMode, PdfRenderOpSnapshot, PdfSoftMaskSnapshot, PdfTransparencyGroupSnapshot } from '../pdfTypes.js';
+import type { PdfDictValue, PdfIndirectObject, PdfRefValue, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream, objectKey, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfNameValue, pdfNumberArray, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { resolvePdfSoftMaskTransferFunction } from './pdfSoftMaskTransferFunctions.js';
-const PDF_BLEND_MODES = new Set([
+const PDF_BLEND_MODES = new Set<string>([
     'Normal',
     'Compatible',
     'Multiply',
@@ -21,10 +22,10 @@ const PDF_BLEND_MODES = new Set([
     'Color',
     'Luminosity',
 ]);
-export function isPdfBlendMode(value) {
+export function isPdfBlendMode(value: string): value is PdfBlendMode {
     return PDF_BLEND_MODES.has(value);
 }
-export function pdfBlendModeFromValue(value) {
+export function pdfBlendModeFromValue(value: PdfValue | undefined): PdfBlendMode | null {
     if (typeof value === 'undefined') {
         return null;
     }
@@ -40,10 +41,10 @@ export function pdfBlendModeFromValue(value) {
     }
     return null;
 }
-function refSnapshot(value) {
+function refSnapshot(value: PdfRefValue | null): string | undefined {
     return value ? objectKey(value.objectNumber, value.generationNumber).replace(' ', ':') : undefined;
 }
-function colorSpaceName(value) {
+function colorSpaceName(value: PdfValue | undefined): string | undefined {
     const name = pdfNameValue(value);
     if (name) {
         return name;
@@ -53,11 +54,11 @@ function colorSpaceName(value) {
     }
     return undefined;
 }
-function transparencyGroupDict(objects, value) {
+function transparencyGroupDict(objects: Map<string, PdfIndirectObject>, value: PdfValue | undefined): PdfDictValue | null {
     const resolved = resolvePdfValue(objects, value);
     return isPdfDict(resolved) ? resolved : null;
 }
-export function resolvePdfTransparencyGroup(objects, value, fallbackBBox, sourceRef) {
+export function resolvePdfTransparencyGroup(objects: Map<string, PdfIndirectObject>, value: PdfValue | undefined, fallbackBBox?: [number, number, number, number], sourceRef?: PdfRefValue | null): PdfTransparencyGroupSnapshot | null {
     const group = transparencyGroupDict(objects, value);
     if (!group || pdfNameValue(group.entries.S) !== 'Transparency') {
         return null;
@@ -71,7 +72,7 @@ export function resolvePdfTransparencyGroup(objects, value, fallbackBBox, source
         knockout: group.entries.K === true,
     };
 }
-function groupFromSoftMaskSource(objects, value, resolveCommands) {
+function groupFromSoftMaskSource(objects: Map<string, PdfIndirectObject>, value: PdfValue | undefined, resolveCommands?: (stream: PdfStreamValue) => PdfRenderOpSnapshot[]): PdfTransparencyGroupSnapshot | undefined {
     const sourceRef = isPdfRef(value) ? value : null;
     const resolved = resolvePdfValue(objects, value);
     const source = isPdfStream(resolved) ? resolved : null;
@@ -83,15 +84,15 @@ function groupFromSoftMaskSource(objects, value, resolveCommands) {
         ? [bbox[0] ?? 0, bbox[1] ?? 0, bbox[2] ?? 0, bbox[3] ?? 0]
         : undefined;
     const commands = resolveCommands?.(source);
-    const group = resolvePdfTransparencyGroup(objects, source.dict.entries.Group, fallbackBBox, sourceRef) ?? {
+    const group = resolvePdfTransparencyGroup(objects, source.dict.entries.Group, fallbackBBox as [number, number, number, number], sourceRef) ?? {
         ...(sourceRef ? { ref: refSnapshot(sourceRef) } : {}),
         ...(fallbackBBox ? { bbox: fallbackBBox } : {}),
         isolated: false,
         knockout: false,
     };
-    return commands ? { ...group, commands } : group;
+    return commands ? { ...group, commands } as PdfTransparencyGroupSnapshot : group as PdfTransparencyGroupSnapshot;
 }
-export function resolvePdfSoftMask(objects, value, resolveGroupCommands) {
+export function resolvePdfSoftMask(objects: Map<string, PdfIndirectObject>, value: PdfValue | undefined, resolveGroupCommands?: (stream: PdfStreamValue) => PdfRenderOpSnapshot[]): PdfSoftMaskSnapshot | null | undefined {
     if (typeof value === 'undefined') {
         return undefined;
     }
@@ -106,7 +107,7 @@ export function resolvePdfSoftMask(objects, value, resolveGroupCommands) {
     const group = groupFromSoftMaskSource(objects, softMask.entries.G, resolveGroupCommands);
     const backdropColor = pdfNumberArray(softMask.entries.BC) ?? undefined;
     const transferFunction = pdfNameValue(softMask.entries.TR) === 'Identity'
-        ? { kind: 'identity' }
+        ? { kind: 'identity' as const }
         : resolvePdfSoftMaskTransferFunction(objects, softMask.entries.TR);
     if (transferFunction === null) {
         return undefined;

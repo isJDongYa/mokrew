@@ -218,7 +218,7 @@ export function recipientKeyForPdf(model: PdfDocumentModel, identities: readonly
   if (!method) return;
   const integrity = model.security.integrity;
   const pdf20 = effectivePdfVersion(model) === '2.0';
-  const canVerifyMac = method === 'AESV3' && pdf20 && integrity?.status === 'declared' && integrity.location === 'Standalone';
+  const canVerifyMac = method === 'AESV3' && pdf20 && (integrity as typeof integrity & { status: any })?.status === 'declared' && integrity!.location === 'Standalone';
   if (integrity && !canVerifyMac) return;
   const streamFilter = pdfNameValue(settings.entries.StmF) ?? 'Identity';
   const stringFilter = pdfNameValue(settings.entries.StrF) ?? 'Identity';

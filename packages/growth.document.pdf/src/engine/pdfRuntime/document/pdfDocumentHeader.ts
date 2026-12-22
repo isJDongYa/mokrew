@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { decodePdfTextString } from '@mokrew/document/pdf/syntax/pdfTextString';
@@ -26,18 +26,18 @@ const publishedExtensions = {
 
 // Strict ISO_ field checks are opt-in. Unknown declarations are retained by
 // the general parser and never imply support for an extension.
-export function validPdfIsoDeclaration(entry,version) {
+export function validPdfIsoDeclaration(entry: Record<string, any>,version: number) {
     if (!isPdfDict(entry)) return false;
     const {Type, BaseVersion, ExtensionLevel, URL, ExtensionRevision} = entry.entries;
     if (pdfNameValue(Type)!=='DeveloperExtensions' || pdfNameValue(BaseVersion)!=='2.0' ||
         !Number.isSafeInteger(ExtensionLevel)) return false;
-    const spec=publishedExtensions['ISO_/2.0/'+ExtensionLevel];
+    const spec=publishedExtensions[('ISO_/2.0/'+ExtensionLevel) as keyof typeof publishedExtensions];
     if (!spec) return false;
     if (version<2) return URL==null && ExtensionRevision==null;
-    return URL==='https://www.iso.org/standard/'+spec.publication+'.html' &&
-        typeof ExtensionRevision==='string' && decodePdfTextString(ExtensionRevision)===spec.revision;
+    return URL==='https://www.iso.org/standard/'+(spec as typeof spec & { publication: any }).publication+'.html' &&
+        typeof ExtensionRevision==='string' && decodePdfTextString(ExtensionRevision)===(spec as typeof spec & { revision: string }).revision;
 }
-export function pdfExtensionDeclarations(document, effectiveVersion = effectivePdfVersion(document)) {
+export function pdfExtensionDeclarations(document: PdfDocumentModel, effectiveVersion = effectivePdfVersion(document)) {
     const declarations = document.catalog.entries.Extensions;
     const extensions = [];
     if (isPdfDict(declarations)) {
@@ -48,10 +48,10 @@ export function pdfExtensionDeclarations(document, effectiveVersion = effectiveP
                 const baseVersion = pdfNameValue(entry.entries.BaseVersion);
                 const level = entry.entries.ExtensionLevel;
                 if (!versionParts(baseVersion) || !Number.isSafeInteger(level)) continue;
-                const published = publishedExtensions[prefix + '/' + baseVersion + '/' + level];
+                const published = publishedExtensions[(prefix + '/' + baseVersion + '/' + level) as keyof typeof publishedExtensions];
                 const revision = decodePdfTextString(entry.entries.ExtensionRevision);
                 const versionMatches = !versionIsHigher(baseVersion, effectiveVersion);
-                const revisionMatches = published?.revision === revision || published?.revision === undefined;
+                const revisionMatches = (published as typeof published & { revision: string | undefined })?.revision === revision || (published as typeof published & { revision: number })?.revision === undefined;
                 extensions.push({
                     prefix, baseVersion, level,
                     revision,
@@ -59,14 +59,14 @@ export function pdfExtensionDeclarations(document, effectiveVersion = effectiveP
                     standard: published?.name,
                     versionMatches,
                     revisionMatches: published ? revisionMatches : undefined,
-                    support: versionMatches && revisionMatches ? published?.support ?? 'unimplemented' : 'unimplemented',
+                    support: versionMatches && revisionMatches ? (published as typeof published & { support: any })?.support ?? 'unimplemented' : 'unimplemented',
                 });
             }
         }
     }
     return extensions;
 }
-export function extractPdfSyntax(document) {
+export function extractPdfSyntax(document: PdfDocumentModel) {
     const versions = pdfVersionDeclarations(document);
     const extensions = pdfExtensionDeclarations(document, versions.effectiveVersion);
     return {
@@ -76,7 +76,7 @@ export function extractPdfSyntax(document) {
         extensions,
         ...(document.dictionaryConflicts?.length ? {dictionaryConflicts:document.dictionaryConflicts} : {}),
         crossReferenceRepairs: document.xref.repairs,
-        pageTreeRepairs: document.sourcePageTreeRepairs ?? document.getPageTree().repairs.map(repair => repair.diagnostic),
+        pageTreeRepairs: document.sourcePageTreeRepairs ?? document.getPageTree().repairs.map((repair: Record<string, any>) => repair.diagnostic),
         linearization: inspectPdfLinearization(document),
     };
 }

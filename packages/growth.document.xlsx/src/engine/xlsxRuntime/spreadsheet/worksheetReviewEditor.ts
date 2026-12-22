@@ -1,4 +1,9 @@
-// @ts-nocheck
+import type {
+  WorksheetReviewEditContext, XlsxSetCellWatchesEdit, XlsxSetIgnoredErrorsEdit,
+  XlsxSetProtectedRangesEdit, XlsxSetScenariosEdit, XlsxSetWorksheetProtectionEdit,
+  XlsxWorksheetProtectionEdit,
+} from './spreadsheetTypes.js';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { partitionReviewEdit } from './worksheetReviewExtensions.js';
@@ -11,10 +16,10 @@ import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { XLSX_WORKSHEET_PROTECTION_BOOLEAN_FIELDS, XLSX_IGNORED_ERROR_BOOLEAN_FIELDS, } from './worksheetReview.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
 import { formatXlsxCellReference, parseXlsxCellReference, parseXlsxSequenceOfReferences, } from './cellReference.js';
-export function applyXlsxSetWorksheetProtectionEdit(entries, edit) {
+export function applyXlsxSetWorksheetProtectionEdit(entries: Map<string, Uint8Array>, edit: XlsxSetWorksheetProtectionEdit): readonly string[] {
     validateEdit(edit);
     const inspection = inspectXlsxPackage(entries);
-    const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }) => id === edit.sheetId);
+    const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }: { id: string }) => id === edit.sheetId);
     if (!sheet)
         throw new Error(`XLSX worksheet was not found: ${edit.sheetId}`);
     if (sheet.kind !== 'worksheet')
@@ -33,7 +38,7 @@ export function applyXlsxSetWorksheetProtectionEdit(entries, edit) {
     else {
         const element = existing ?? insertProtection(root, inspection.profile.spreadsheetml);
         for (const field of XLSX_WORKSHEET_PROTECTION_BOOLEAN_FIELDS) {
-            const value = edit.protection[field];
+            const value = edit.protection[field as keyof typeof edit.protection];
             if (value !== undefined)
                 setOoxmlAttribute(element, ooxmlName('', field, ''), value ? '1' : '0');
         }
@@ -44,10 +49,10 @@ export function applyXlsxSetWorksheetProtectionEdit(entries, edit) {
         return Object.freeze([]);
     return Object.freeze([sheet.partPath]);
 }
-export function applyXlsxSetProtectedRangesEdit(entries, edit) {
+export function applyXlsxSetProtectedRangesEdit(entries: Map<string, Uint8Array>, edit: XlsxSetProtectedRangesEdit): readonly string[] {
     validateProtectedRangesEdit(edit);
     const inspection = inspectXlsxPackage(entries);
-    const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }) => id === edit.sheetId);
+    const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }: { id: string }) => id === edit.sheetId);
     if (!sheet)
         throw new Error(`XLSX worksheet was not found: ${edit.sheetId}`);
     if (sheet.kind !== 'worksheet')
@@ -58,7 +63,7 @@ export function applyXlsxSetProtectedRangesEdit(entries, edit) {
     if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${sheet.partPath}`);
     }
-    const ranges=partitionReviewEdit(root,'protectedRanges',edit.ranges);
+    const ranges=partitionReviewEdit(root as Parameters<typeof partitionReviewEdit>[0],'protectedRanges',edit.ranges as Parameters<typeof partitionReviewEdit>[2]);
     const existing = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'protectedRanges');
     if (existing)
         root.children.splice(root.children.indexOf(existing), 1);
@@ -67,10 +72,10 @@ export function applyXlsxSetProtectedRangesEdit(entries, edit) {
         container.children = ranges.map((range) => {
             const element = ooxmlElement(ooxmlName(container.name.prefix, 'protectedRange', inspection.profile.spreadsheetml), [
                 { name: ooxmlName('', 'sqref', ''), value: parseXlsxSequenceOfReferences(range.ranges.join(' ')).join(' ') },
-                { name: ooxmlName('', 'name', ''), value: range.name },
+                { name: ooxmlName('', 'name', ''), value: range.name! },
             ]);
             if (range.verifier)
-                setVerifier(element, range.verifier);
+                setVerifier(element, range.verifier as XlsxWorksheetProtectionEdit['verifier']);
             element.children = (range.securityDescriptors ?? []).map((descriptor) => ooxmlElement(ooxmlName(container.name.prefix, 'securityDescriptor', inspection.profile.spreadsheetml), [], descriptor ? [{ kind: 'text', value: descriptor }] : []));
             return element;
         });
@@ -79,10 +84,10 @@ export function applyXlsxSetProtectedRangesEdit(entries, edit) {
         return Object.freeze([]);
     return Object.freeze([sheet.partPath]);
 }
-export function applyXlsxSetScenariosEdit(entries, edit) {
+export function applyXlsxSetScenariosEdit(entries: Map<string, Uint8Array>, edit: XlsxSetScenariosEdit): readonly string[] {
     validateScenariosEdit(edit);
     const inspection = inspectXlsxPackage(entries);
-    const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }) => id === edit.sheetId);
+    const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }: { id: string }) => id === edit.sheetId);
     if (!sheet)
         throw new Error(`XLSX worksheet was not found: ${edit.sheetId}`);
     if (sheet.kind !== 'worksheet')
@@ -140,7 +145,7 @@ export function applyXlsxSetScenariosEdit(entries, edit) {
         return Object.freeze([]);
     return Object.freeze([sheet.partPath]);
 }
-export function applyXlsxSetCellWatchesEdit(entries, edit) {
+export function applyXlsxSetCellWatchesEdit(entries: Map<string, Uint8Array>, edit: XlsxSetCellWatchesEdit): readonly string[] {
     validateCellWatchesEdit(edit);
     const context = openWorksheetForReviewEdit(entries, edit.sheetId, 'cell watches');
     const existing = firstOoxmlElement(context.root, context.namespaceUri, 'cellWatches');
@@ -152,10 +157,10 @@ export function applyXlsxSetCellWatchesEdit(entries, edit) {
     }
     return finishWorksheetReviewEdit(entries, context);
 }
-export function applyXlsxSetIgnoredErrorsEdit(entries, edit) {
+export function applyXlsxSetIgnoredErrorsEdit(entries: Map<string, Uint8Array>, edit: XlsxSetIgnoredErrorsEdit): readonly string[] {
     validateIgnoredErrorsEdit(edit);
     const context = openWorksheetForReviewEdit(entries, edit.sheetId, 'ignored errors');
-    const errors=partitionReviewEdit(context.root,'ignoredErrors',edit.errors);
+    const errors=partitionReviewEdit(context.root as Parameters<typeof partitionReviewEdit>[0],'ignoredErrors',edit.errors as Parameters<typeof partitionReviewEdit>[2]);
     const existing = firstOoxmlElement(context.root, context.namespaceUri, 'ignoredErrors');
     const extensionList = existing
         ? childElement(existing, context.namespaceUri, 'extLst')
@@ -169,7 +174,7 @@ export function applyXlsxSetIgnoredErrorsEdit(entries, edit) {
         if (existing) container.attributes = existing.attributes;
         const previous = new Map();
         for (const rule of existing ? childOoxmlElements(existing, context.namespaceUri, 'ignoredError') : []) {
-            const ranges = parseXlsxSequenceOfReferences(getOoxmlAttribute(rule, '', 'sqref')).join(' ');
+            const ranges = parseXlsxSequenceOfReferences(getOoxmlAttribute(rule, '', 'sqref')!).join(' ');
             if (!previous.has(ranges)) previous.set(ranges, []);
             previous.get(ranges).push(rule);
         }
@@ -177,12 +182,12 @@ export function applyXlsxSetIgnoredErrorsEdit(entries, edit) {
             const ranges = parseXlsxSequenceOfReferences(error.ranges.join(' ')).join(' ');
             const source = previous.get(ranges)?.shift();
             const element = ooxmlElement(ooxmlName(container.name.prefix, 'ignoredError', context.namespaceUri),
-                source?.attributes.filter(({ name }) => name.namespaceUri) ?? []);
+                source?.attributes.filter(({ name }: Record<string, any>) => name.namespaceUri) ?? []);
             setOoxmlAttribute(element, ooxmlName('', 'sqref', ''), ranges);
             if (error.misleadingFormat !== undefined) {
                 const uri = OOXML_NAMESPACE.spreadsheetMisleadingFormat;
                 const prefix = element.attributes.find(a => a.name.namespaceUri === uri && a.name.localName === 'misleadingFormat')
-                    ?.name.prefix ?? ensureExtensionNamespace(context.root, uri, 'x19', [container, element]);
+                    ?.name.prefix ?? ensureExtensionNamespace(context.root as Parameters<typeof ensureExtensionNamespace>[0], uri, 'x19', [container, element]);
                 setOoxmlAttribute(element, ooxmlName(prefix, 'misleadingFormat', uri), error.misleadingFormat ? '1' : '0');
             }
             for (const field of XLSX_IGNORED_ERROR_BOOLEAN_FIELDS) {
@@ -197,19 +202,19 @@ export function applyXlsxSetIgnoredErrorsEdit(entries, edit) {
     }
     return finishWorksheetReviewEdit(entries, context);
 }
-function insertProtection(root, namespaceUri) {
+function insertProtection(root: OoxmlXmlElement, namespaceUri: string): OoxmlXmlElement {
     return insertWorksheetChild(root, namespaceUri, 'sheetProtection');
 }
-function insertWorksheetChild(root, namespaceUri, kind) {
+function insertWorksheetChild(root: OoxmlXmlElement, namespaceUri: string, kind: 'sheetProtection' | 'protectedRanges' | 'scenarios' | 'cellWatches' | 'ignoredErrors'): OoxmlXmlElement {
     const element = ooxmlElement(ooxmlName(root.name.prefix, kind, namespaceUri));
     const order = xlsxWorksheetChildOrder(kind);
     const index = root.children.findIndex((node) => node.kind === 'element'
         && node.name.namespaceUri === namespaceUri
-        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order);
+        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order!);
     root.children.splice(index < 0 ? root.children.length : index, 0, element);
     return element;
 }
-function setVerifier(element, verifier) {
+function setVerifier(element: OoxmlXmlElement, verifier: XlsxWorksheetProtectionEdit['verifier']): void {
     for (const name of ['algorithmName', 'hashValue', 'saltValue', 'spinCount']) {
         setOoxmlAttribute(element, ooxmlName('', name, ''), undefined);
     }
@@ -224,7 +229,7 @@ function setVerifier(element, verifier) {
     setOoxmlAttribute(element, ooxmlName('', 'saltValue', ''), verifier.salt);
     setOoxmlAttribute(element, ooxmlName('', 'spinCount', ''), String(verifier.spinCount));
 }
-function validateEdit(edit) {
+function validateEdit(edit: XlsxSetWorksheetProtectionEdit): void {
     if (!edit.sheetId)
         throw new TypeError('XLSX worksheet sheetId must not be empty');
     if (edit.protection === null)
@@ -233,7 +238,7 @@ function validateEdit(edit) {
         throw new TypeError('XLSX worksheet protection edit must be an object or null');
     }
     for (const field of XLSX_WORKSHEET_PROTECTION_BOOLEAN_FIELDS) {
-        const value = edit.protection[field];
+        const value = edit.protection[field as keyof typeof edit.protection];
         if (value !== undefined && typeof value !== 'boolean') {
             throw new TypeError(`XLSX worksheet protection ${field} must be a boolean`);
         }
@@ -245,7 +250,7 @@ function validateEdit(edit) {
         }
     }
 }
-function validateProtectedRangesEdit(edit) {
+function validateProtectedRangesEdit(edit: XlsxSetProtectedRangesEdit): void {
     if (!edit.sheetId)
         throw new TypeError('XLSX worksheet sheetId must not be empty');
     if (edit.ranges === null)
@@ -253,7 +258,7 @@ function validateProtectedRangesEdit(edit) {
     if (!Array.isArray(edit.ranges) || edit.ranges.length === 0) {
         throw new TypeError('XLSX protected ranges must be a non-empty array or null');
     }
-    const names = new Set();
+    const names = new Set<string>();
     for (const range of edit.ranges) {
         if (!range.name)
             throw new TypeError('XLSX protected range name must not be empty');
@@ -273,12 +278,12 @@ function validateProtectedRangesEdit(edit) {
         }
         if (range.securityDescriptors !== undefined
             && (!Array.isArray(range.securityDescriptors)
-                || range.securityDescriptors.some((descriptor) => typeof descriptor !== 'string'))) {
+                || range.securityDescriptors.some((descriptor: any) => typeof descriptor !== 'string'))) {
             throw new TypeError(`XLSX protected range ${range.name} security descriptors must be strings`);
         }
     }
 }
-function validateScenariosEdit(edit) {
+function validateScenariosEdit(edit: XlsxSetScenariosEdit): void {
     if (!edit.sheetId)
         throw new TypeError('XLSX worksheet sheetId must not be empty');
     if (edit.scenarios === null)
@@ -298,7 +303,7 @@ function validateScenariosEdit(edit) {
         if (summaryRanges.length)
             parseXlsxSequenceOfReferences(summaryRanges.join(' '));
     }
-    const names = new Set();
+    const names = new Set<string>();
     for (const item of items) {
         if (!item || typeof item !== 'object' || !item.name)
             throw new TypeError('XLSX scenario name must not be empty');
@@ -317,7 +322,7 @@ function validateScenariosEdit(edit) {
         if (!Array.isArray(item.inputs) || item.inputs.length === 0) {
             throw new TypeError(`XLSX scenario ${item.name} must contain at least one input cell`);
         }
-        const references = new Set();
+        const references = new Set<string>();
         for (const input of item.inputs) {
             if (!input || typeof input !== 'object')
                 throw new TypeError(`XLSX scenario ${item.name} input must be an object`);
@@ -340,17 +345,17 @@ function validateScenariosEdit(edit) {
         }
     }
 }
-function validateScenarioIndex(value, count, name) {
+function validateScenarioIndex(value: number | undefined, count: number, name: string): void {
     if (value === undefined)
         return;
     if (!Number.isInteger(value) || value < 0 || value >= count) {
         throw new TypeError(`XLSX scenarios ${name} index is out of range: ${value}`);
     }
 }
-function normalizeCellReference(value) {
+function normalizeCellReference(value: string): string {
     return formatXlsxCellReference(parseXlsxCellReference(value));
 }
-function validateCellWatchesEdit(edit) {
+function validateCellWatchesEdit(edit: XlsxSetCellWatchesEdit): void {
     if (!edit.sheetId)
         throw new TypeError('XLSX worksheet sheetId must not be empty');
     if (edit.watches === null)
@@ -358,7 +363,7 @@ function validateCellWatchesEdit(edit) {
     if (!Array.isArray(edit.watches) || edit.watches.length === 0) {
         throw new TypeError('XLSX cell watches must be a non-empty array or null');
     }
-    const references = new Set();
+    const references = new Set<string>();
     for (const watch of edit.watches) {
         if (!watch || typeof watch !== 'object' || typeof watch.reference !== 'string' || !watch.reference) {
             throw new TypeError('XLSX cell watch reference is required');
@@ -369,7 +374,7 @@ function validateCellWatchesEdit(edit) {
         references.add(reference);
     }
 }
-function validateIgnoredErrorsEdit(edit) {
+function validateIgnoredErrorsEdit(edit: XlsxSetIgnoredErrorsEdit): void {
     if (!edit.sheetId)
         throw new TypeError('XLSX worksheet sheetId must not be empty');
     if (edit.errors === null)
@@ -389,9 +394,9 @@ function validateIgnoredErrorsEdit(edit) {
         }
     }
 }
-function openWorksheetForReviewEdit(entries, sheetId, capability) {
+function openWorksheetForReviewEdit(entries: Map<string, Uint8Array>, sheetId: string, capability: string): WorksheetReviewEditContext {
     const inspection = inspectXlsxPackage(entries);
-    const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }) => id === sheetId);
+    const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }: { id: string }) => id === sheetId);
     if (!sheet)
         throw new Error(`XLSX worksheet was not found: ${sheetId}`);
     if (sheet.kind !== 'worksheet')
@@ -404,12 +409,11 @@ function openWorksheetForReviewEdit(entries, sheetId, capability) {
     }
     return { document, root, partPath: sheet.partPath, namespaceUri: inspection.profile.spreadsheetml };
 }
-function finishWorksheetReviewEdit(entries, context) {
+function finishWorksheetReviewEdit(entries: Map<string, Uint8Array>, context: WorksheetReviewEditContext): readonly string[] {
     if (!writeXlsxPartTree(entries, context.partPath, context.document))
         return Object.freeze([]);
     return Object.freeze([context.partPath]);
 }
-function childElement(parent, namespaceUri, localName) {
-    return parent.children.find((node) => node.kind === 'element'
-        && node.name.namespaceUri === namespaceUri && node.name.localName === localName);
+function childElement(parent: OoxmlXmlElement, namespaceUri: string, localName: string): OoxmlXmlElement | undefined {
+    return parent.children.find((node): node is OoxmlXmlElement => node.kind === 'element' && node.name.namespaceUri === namespaceUri && node.name.localName === localName);
 }

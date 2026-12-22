@@ -1,27 +1,28 @@
-// @ts-nocheck
+import type { PdfAnnotationAppearanceDocumentContext } from '../pdfTypes.js';
+import type { PdfDictValue, PdfIndirectObject, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfDictFromValue, pdfDictValue, pdfNameValue, pdfNumberArray, pdfNumericValue, pdfStreamFromValue, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { usePdfBorderStyle } from './pdfAnnotationSemantics.js';
 import { isStandardPdfAnnotationSubtype } from './pdfAnnotationTypes.js';
-export function pdfAnnotationIsVisible(annotation, usage = 'View', objects) {
+export function pdfAnnotationIsVisible(annotation: PdfDictValue, usage = 'View', objects: Map<string, PdfIndirectObject>): boolean {
     const flags = pdfNumericValue(objects ? pdfDictValue(objects, annotation, 'F') : annotation.entries.F) ?? 0;
     const subtype=pdfNameValue(objects ? pdfDictValue(objects,annotation,'Subtype') : annotation.entries.Subtype);
-    return (flags & 2) === 0 && ((flags & 1) === 0 || isStandardPdfAnnotationSubtype(subtype))
+    return (flags & 2) === 0 && ((flags & 1) === 0 || isStandardPdfAnnotationSubtype(subtype!))
         && (usage === 'Print' ? (flags & 4) !== 0 : (flags & 32) === 0);
 }
-export function pdfAnnotationSubtype(annotation) {
+export function pdfAnnotationSubtype(annotation: PdfDictValue): string | null {
     return pdfNameValue(annotation.entries.Subtype);
 }
-export function pdfAnnotationIsWidget(annotation) {
+export function pdfAnnotationIsWidget(annotation: PdfDictValue): boolean {
     return pdfAnnotationSubtype(annotation) === 'Widget';
 }
-export function pdfAnnotationBorderWidth(document, annotation) {
+export function pdfAnnotationBorderWidth(document: PdfAnnotationAppearanceDocumentContext, annotation: PdfDictValue): number {
     const borderStyle = pdfDictFromValue(resolvePdfValue(document.objects, annotation.entries.BS));
     const styleWidth = pdfNumericValue(pdfDictValue(document.objects, borderStyle, 'W'));
-    if (usePdfBorderStyle(document,annotation.entries)) return Math.max(0, styleWidth ?? 1);
+    if (usePdfBorderStyle(document as Parameters<typeof usePdfBorderStyle>[0],annotation.entries)) return Math.max(0, styleWidth ?? 1);
     const border = pdfDictValue(document.objects, annotation, 'Border');
     return Math.max(0, Array.isArray(border) ? pdfNumericValue(resolvePdfValue(document.objects, border[2])) ?? 1 : 1);
 }
-export function pdfAnnotationRequiresPaintedAppearance(document, annotation) {
+export function pdfAnnotationRequiresPaintedAppearance(document: PdfAnnotationAppearanceDocumentContext, annotation: PdfDictValue): boolean {
     if (!pdfAnnotationIsVisible(annotation, 'View', document.objects)) {
         return false;
     }
@@ -30,7 +31,7 @@ export function pdfAnnotationRequiresPaintedAppearance(document, annotation) {
     return subtype !== 'Link'
         || pdfAnnotationBorderWidth(document, annotation) > 0;
 }
-export function pdfAnnotationAppearanceValue(objects,annotation,phase='N') {
+export function pdfAnnotationAppearanceValue(objects: Map<string, PdfIndirectObject>,annotation: Record<string, any>,phase='N') {
     // A popup is shown by the viewer and cannot have an appearance stream of its own.
     if (pdfNameValue(pdfDictValue(objects, annotation, 'Subtype')) === 'Popup') return null;
     const appearance = pdfDictFromValue(resolvePdfValue(objects, annotation.entries.AP));
@@ -44,37 +45,37 @@ export function pdfAnnotationAppearanceValue(objects,annotation,phase='N') {
         return null;
     }
     const stateName = pdfNameValue(pdfDictValue(objects, annotation, 'AS'));
-    const matches=value=>Boolean(pdfStreamFromValue(resolvePdfValue(objects,value)));
+    const matches=(value: PdfValue | undefined)=>Boolean(pdfStreamFromValue(resolvePdfValue(objects,value)));
     if (stateName) return matches(states.entries[stateName]) ? states.entries[stateName] : null;
     if (matches(states.entries.Off)) return states.entries.Off;
     const candidates=Object.values(states.entries).filter(matches);
     if (candidates.length===1) return candidates[0];
     return null;
 }
-export function normalPdfAnnotationAppearanceValue(objects,annotation) {
+export function normalPdfAnnotationAppearanceValue(objects: Map<string, PdfIndirectObject>,annotation: Record<string, any>) {
     return pdfAnnotationAppearanceValue(objects,annotation);
 }
-export function pdfAnnotationAppearanceStream(objects,annotation,phase) {
+export function pdfAnnotationAppearanceStream(objects: Map<string, PdfIndirectObject>,annotation: PdfDictValue,phase: string) {
     return pdfStreamFromValue(resolvePdfValue(objects,pdfAnnotationAppearanceValue(objects,annotation,phase)));
 }
-export function normalPdfAnnotationAppearanceStream(objects, annotation) {
+export function normalPdfAnnotationAppearanceStream(objects: Map<string, PdfIndirectObject>, annotation: PdfDictValue): PdfStreamValue | null {
     return pdfAnnotationAppearanceStream(objects,annotation,'N');
 }
-export function pdfAnnotationHasNormalAppearance(objects, annotation) {
+export function pdfAnnotationHasNormalAppearance(objects: Map<string, PdfIndirectObject>, annotation: PdfDictValue): boolean {
     return Boolean(normalPdfAnnotationAppearanceStream(objects, annotation));
 }
-function acroFormDict(document) {
+function acroFormDict(document: PdfAnnotationAppearanceDocumentContext): PdfDictValue | null {
     return pdfDictFromValue(resolvePdfValue(document.objects, document.catalog.entries.AcroForm));
 }
-function inheritedFieldValue(document, field, key) {
+function inheritedFieldValue(document: PdfAnnotationAppearanceDocumentContext, field: PdfDictValue, key: string): PdfValue | undefined {
     const visited = new Set();
     while (field && !visited.has(field)) {
         if (typeof field.entries[key] !== 'undefined') return field.entries[key];
         visited.add(field);
-        field = pdfDictFromValue(resolvePdfValue(document.objects, field.entries.Parent));
+        field = pdfDictFromValue(resolvePdfValue(document.objects, field.entries.Parent))!;
     }
 }
-function textWidgetHasGeneratedAppearanceInputs(document, annotation) {
+function textWidgetHasGeneratedAppearanceInputs(document: PdfAnnotationAppearanceDocumentContext, annotation: PdfDictValue): boolean {
     const fieldType = pdfNameValue(inheritedFieldValue(document, annotation, 'FT'));
     if (fieldType !== 'Tx') {
         return false;
@@ -90,7 +91,7 @@ function textWidgetHasGeneratedAppearanceInputs(document, annotation) {
         || typeof value === 'number'
         || typeof value === 'boolean';
 }
-function buttonWidgetHasGeneratedAppearanceInputs(document, annotation) {
+function buttonWidgetHasGeneratedAppearanceInputs(document: PdfAnnotationAppearanceDocumentContext, annotation: PdfDictValue): boolean {
     const fieldType = pdfNameValue(inheritedFieldValue(document, annotation, 'FT'));
     if (fieldType !== 'Btn') {
         return false;
@@ -99,7 +100,7 @@ function buttonWidgetHasGeneratedAppearanceInputs(document, annotation) {
     const pushButton = (flags & 65536) !== 0;
     return !pushButton || Boolean(pdfPushButtonAppearanceIcon(document, annotation));
 }
-export function pdfPushButtonAppearanceIcon(document, annotation, phase = 'N') {
+export function pdfPushButtonAppearanceIcon(document: PdfAnnotationAppearanceDocumentContext, annotation: PdfDictValue, phase = 'N') {
     const { objects } = document;
     if (pdfNameValue(resolvePdfValue(objects, inheritedFieldValue(document, annotation, 'FT'))) !== 'Btn') return;
     const flags = pdfNumericValue(resolvePdfValue(objects, inheritedFieldValue(document, annotation, 'Ff'))) ?? 0;
@@ -108,14 +109,14 @@ export function pdfPushButtonAppearanceIcon(document, annotation, phase = 'N') {
     if (pdfNumericValue(pdfDictValue(objects, characteristics, 'TP')) !== 1) return;
     const selected = phase === 'R' ? 'RI' : phase === 'D' ? 'IX' : 'I';
     for (const key of new Set([selected, 'I'])) {
-        const value = characteristics.entries[key];
+        const value = characteristics!.entries[key];
         const stream = pdfStreamFromValue(resolvePdfValue(objects, value));
         if (stream && pdfNameValue(pdfDictValue(objects, stream.dict, 'Subtype')) === 'Form') {
             return { characteristics, value, stream };
         }
     }
 }
-export function pdfGeneratedFreeTextInputs(document, annotation) {
+export function pdfGeneratedFreeTextInputs(document: Record<string, any>, annotation: PdfDictValue) {
     if (pdfAnnotationSubtype(annotation)!=='FreeText' || annotation.entries.AP || annotation.entries.RC
         || annotation.entries.RD || annotation.entries.CL || annotation.entries.Rotate || annotation.entries.Q) return;
     const values = Object.fromEntries(['Rect','Contents','DA','BS','C','IC','CA'].map(key=>
@@ -128,7 +129,7 @@ export function pdfGeneratedFreeTextInputs(document, annotation) {
     return values;
 }
 
-export function pdfAnnotationSupportsGeneratedAppearance(document, annotation, usage = 'View') {
+export function pdfAnnotationSupportsGeneratedAppearance(document: PdfAnnotationAppearanceDocumentContext, annotation: PdfDictValue, usage = 'View'): boolean {
     if (!pdfAnnotationIsVisible(annotation, usage, document.objects)) {
         return false;
     }
@@ -142,14 +143,14 @@ export function pdfAnnotationSupportsGeneratedAppearance(document, annotation, u
     }
     return pdfAnnotationSubtype(annotation) === 'Square' || Boolean(pdfGeneratedFreeTextInputs(document,annotation));
 }
-export function pdfAcroFormDefaultAppearance(document) {
+export function pdfAcroFormDefaultAppearance(document: PdfAnnotationAppearanceDocumentContext): string | null {
     const value = acroFormDict(document)?.entries.DA;
     return typeof value === 'string' ? value : null;
 }
-export function pdfAcroFormDefaultResources(document) {
+export function pdfAcroFormDefaultResources(document: PdfAnnotationAppearanceDocumentContext): PdfDictValue | null {
     const form = acroFormDict(document);
     return pdfDictFromValue(resolvePdfValue(document.objects, form?.entries.DR));
 }
-export function inheritedPdfFormFieldValue(document, field, key) {
+export function inheritedPdfFormFieldValue(document: PdfAnnotationAppearanceDocumentContext, field: PdfDictValue, key: string): PdfValue | undefined {
     return inheritedFieldValue(document, field, key);
 }

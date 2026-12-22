@@ -22,10 +22,10 @@ function attachment(model: Graph, workbook: string, seeds: ReadonlySet<string>) 
     for (const edge of relationships) {
       if (edge.targetMode !== 'Internal') continue;
       const target = edge.resolvedTarget.split(/[?#]/u, 1)[0];
-      if (!sourcePart) roots.set(edge.id, target);
+      if (!sourcePart) roots.set(edge.id, target!);
       else {
-        connect(sourcePart, target);
-        connect(target, sourcePart);
+        connect(sourcePart, target!);
+        connect(target!, sourcePart);
       }
     }
   }

@@ -28,8 +28,8 @@ export function wrappedPptxTransition<T extends Element>(root: T): Container<T> 
   const originals = new WeakMap<Element, T>();
   const children = root.children.filter(c => c.kind === 'element'
     && (c.name.namespaceUri !== pml || c.name.localName === 'transition'));
-  const projection: { children: Element[] } = processMarkupCompatibility({ kind: 'document', children: [{ ...root, children }] },
-    SUPPORTED_PPTX_NAMESPACES, { onElement(source: T, effective: T) { originals.set(effective, source); } });
+  const projection = processMarkupCompatibility({ kind: 'document', children: [{ ...root, children } as T & import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement] },
+    SUPPORTED_PPTX_NAMESPACES, { onElement(source: T, effective: T) { originals.set(effective, source); } }) as {children: Element[]};
   const selected = projection.children[0]?.children.find((n: Element) => n.kind === 'element'
     && n.name.namespaceUri === pml && n.name.localName === 'transition');
   const node = selected && originals.get(selected);

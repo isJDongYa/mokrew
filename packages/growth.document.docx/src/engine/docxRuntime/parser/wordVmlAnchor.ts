@@ -49,14 +49,14 @@ export function readWordVmlBorders(shape:Node) {
 
 export function wordVmlWrap(shape: Node, style: ReadonlyMap<string,string>) {
   const node = childOoxmlElements(shape, ns.wordVml, 'wrap')[0];
-  const type = attr(node,'type') ?? style.get('mso-wrap-mode');
+  const type = attr(node!,'type') ?? style.get('mso-wrap-mode');
   return { node, wrap: type ? knownWraps.get(type.toLowerCase()) : undefined };
 }
 
 export function readWordVmlAnchor(shape: Node, style: ReadonlyMap<string,string>, measure: Measure) {
   const { node,wrap } = wordVmlWrap(shape,style);
-  const H = style.get('mso-position-horizontal-relative') ?? attr(node,'anchorx') ?? 'text';
-  const V = style.get('mso-position-vertical-relative') ?? attr(node,'anchory') ?? 'text';
+  const H = style.get('mso-position-horizontal-relative') ?? attr(node!,'anchorx') ?? 'text';
+  const V = style.get('mso-position-vertical-relative') ?? attr(node!,'anchory') ?? 'text';
   const axis = (direction: 'horizontal' | 'vertical', relativeFrom: string, offset: number | undefined,
     percent: number | undefined, choices: ReadonlySet<string>) => {
     const align = style.get('mso-position-' + direction)?.toLowerCase();
@@ -66,7 +66,7 @@ export function readWordVmlAnchor(shape: Node, style: ReadonlyMap<string,string>
     return { relativeFrom, offset: offset ?? 0 };
   };
   const z = int(style.get('z-index')) ?? 0;
-  const edge = attr(node,'side')?.toLowerCase();
+  const edge = attr(node!,'side')?.toLowerCase();
   const sides = edge && ['left','right','largest'].includes(edge) ? edge : 'bothSides';
   const coords = (attr(shape,'wrapcoords') ?? '').trim().split(/[\s,]+/u).map(Number);
   const dims = (attr(shape,'coordsize') ?? '21600,21600').split(/[\s,]+/u).map(Number);

@@ -1,11 +1,12 @@
-// @ts-nocheck
+import type { XlsxCellSmartTagModel, XlsxCellSmartTagsModel, XlsxSmartTagPropertiesModel, XlsxSmartTagTypeModel } from './spreadsheetTypes.js';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellReference } from './cellReference.js';
 const MAX_SMART_TAG_TYPES = 100_000;
 const MAX_CELL_SMART_TAG_COLLECTIONS = 1_000_000;
 const MAX_SMART_TAGS_PER_CELL = 10_000;
 const MAX_PROPERTIES_PER_SMART_TAG = 10_000;
-export function parseXlsxSmartTagProperties(element) {
+export function parseXlsxSmartTagProperties(element: OoxmlXmlElement | undefined): XlsxSmartTagPropertiesModel | undefined {
     if (!element)
         return undefined;
     assertNoElementOrTextChildren(element, 'smartTagPr');
@@ -14,7 +15,7 @@ export function parseXlsxSmartTagProperties(element) {
         show: enumAttribute(element, 'show', ['all', 'none', 'noIndicator'], 'all'),
     });
 }
-export function parseXlsxSmartTagTypes(container, namespaceUri) {
+export function parseXlsxSmartTagTypes(container: OoxmlXmlElement | undefined, namespaceUri: string): readonly XlsxSmartTagTypeModel[] {
     if (!container)
         return Object.freeze([]);
     const elements = childOoxmlElements(container);
@@ -40,7 +41,7 @@ export function parseXlsxSmartTagTypes(container, namespaceUri) {
         });
     }));
 }
-export function parseXlsxCellSmartTags(container, namespaceUri, stableSheetId, typeRegistry) {
+export function parseXlsxCellSmartTags(container: OoxmlXmlElement | undefined, namespaceUri: string, stableSheetId: string, typeRegistry: readonly XlsxSmartTagTypeModel[]): readonly XlsxCellSmartTagsModel[] {
     if (!container)
         return Object.freeze([]);
     const collections = childOoxmlElements(container);
@@ -53,7 +54,7 @@ export function parseXlsxCellSmartTags(container, namespaceUri, stableSheetId, t
         || element.name.localName !== 'cellSmartTags')) {
         throw new Error('XLSX smartTags contains an unsupported child; only cellSmartTags is allowed');
     }
-    const references = new Set();
+    const references = new Set<string>();
     return Object.freeze(collections.map((collection) => {
         const rawReference = getOoxmlAttribute(collection, undefined, 'r');
         if (!rawReference)
@@ -77,7 +78,7 @@ export function parseXlsxCellSmartTags(container, namespaceUri, stableSheetId, t
         return Object.freeze({ id, reference, tags: Object.freeze(tags) });
     }));
 }
-function parseCellSmartTag(element, namespaceUri, collectionId, index, typeRegistry) {
+function parseCellSmartTag(element: OoxmlXmlElement, namespaceUri: string, collectionId: string, index: number, typeRegistry: readonly XlsxSmartTagTypeModel[]): XlsxCellSmartTagModel {
     const typeIndex = requiredUnsignedAttribute(element, 'type');
     const type = typeRegistry[typeIndex];
     if (!type)
@@ -90,7 +91,7 @@ function parseCellSmartTag(element, namespaceUri, collectionId, index, typeRegis
         || property.name.localName !== 'cellSmartTagPr')) {
         throw new Error('XLSX cellSmartTag contains an unsupported child; only cellSmartTagPr is allowed');
     }
-    const keys = new Set();
+    const keys = new Set<string>();
     const parsedProperties = properties.map((property) => {
         assertNoElementOrTextChildren(property, 'cellSmartTagPr');
         const key = getOoxmlAttribute(property, undefined, 'key');
@@ -114,7 +115,7 @@ function parseCellSmartTag(element, namespaceUri, collectionId, index, typeRegis
         properties: Object.freeze(parsedProperties),
     });
 }
-function requiredUnsignedAttribute(element, name) {
+function requiredUnsignedAttribute(element: OoxmlXmlElement, name: string): number {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         throw new Error(`XLSX smart tag ${name} is required`);
@@ -126,7 +127,7 @@ function requiredUnsignedAttribute(element, name) {
     }
     return value || 0;
 }
-function booleanAttribute(element, name, defaultValue) {
+function booleanAttribute(element: OoxmlXmlElement, name: string, defaultValue: boolean): boolean {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         return defaultValue;
@@ -136,15 +137,15 @@ function booleanAttribute(element, name, defaultValue) {
         return false;
     throw new Error(`XLSX smart tag ${name} must be a boolean`);
 }
-function enumAttribute(element, name, values, defaultValue) {
+function enumAttribute<const T extends string>(element: OoxmlXmlElement, name: string, values: readonly T[], defaultValue: T): T {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         return defaultValue;
-    if (!values.includes(raw))
+    if (!values.includes(raw as T))
         throw new Error(`XLSX smart tag ${name} is invalid: ${raw}`);
-    return raw;
+    return raw as T;
 }
-function assertNoElementOrTextChildren(element, label) {
+function assertNoElementOrTextChildren(element: OoxmlXmlElement, label: string): void {
     if (childOoxmlElements(element).length > 0 || element.children.some((child) => (child.kind === 'text' || child.kind === 'cdata') && child.value.trim().length > 0)) {
         throw new Error(`XLSX ${label} must be empty`);
     }

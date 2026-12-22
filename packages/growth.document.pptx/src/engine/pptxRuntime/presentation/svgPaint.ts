@@ -130,7 +130,7 @@ export function paintPptxSvg(bytes: Uint8Array, command: SvgPaintCommand): Buffe
     const after = before ? appendDeclarations(before, styles) : styles;
     setOoxmlAttribute(target, ooxmlName('', 'style', ''), after);
   }
-  const output = Buffer.from(serializeOoxmlXml(document), 'utf8');
+  const output = Buffer.from(serializeOoxmlXml(document as Parameters<typeof serializeOoxmlXml>[0]), 'utf8');
   if (output.byteLength > 12 * 1024 * 1024) throw new RangeError('PPTX SVG picture is too large after applying paint');
   return output;
 }

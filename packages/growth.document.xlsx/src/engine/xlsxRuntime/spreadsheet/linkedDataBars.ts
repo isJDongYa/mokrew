@@ -31,7 +31,7 @@ function ensureExtension(owner:Node,uri:string) {
 }
 type Binding = {id:string;list:Node;ext:Node;container:Node;group:Node;rule:Node;bar:Node;scope:Node;root:Node};
 type Threshold = {type:string; value?:string};
-type Visual = {kind:string;gradient?:boolean;minLength?:number;maxLength?:number;showValue?:boolean;thresholds:Threshold[]};
+export type Visual = {kind:string;gradient?:boolean;minLength?:number;maxLength?:number;showValue?:boolean;thresholds:readonly Threshold[]};
 
 // MS-XLSX §2.6.27. Only a priority-less data bar is an extension of a
 // standard rule. A stand-alone x14 rule can use the same id independently.
@@ -82,7 +82,7 @@ export function effectiveDataBar(binding:Binding,visual:Visual) {
         || thresholds.length!==2 || thresholds.some(t=>!t)) return visual;
     const solid=['0','false','off'].includes(attr(bar,'gradient')??'1');
     return Object.freeze({...visual,minLength,maxLength,...(solid&&{gradient:false}),showValue:!['0','false','off'].includes(attr(bar,'showValue')??'1'),
-        thresholds:Object.freeze(thresholds)});
+        thresholds:Object.freeze(thresholds as Threshold[])});
 }
 
 function duplicateGroup(binding:Binding) {

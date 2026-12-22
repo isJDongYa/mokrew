@@ -1,3 +1,5 @@
+export type * from './types.js';
+export type * from './officeTypes.js';
 export * from './contentTypes.js';
 export * from './digitalSignatures.js';
 export * from './encryption.js';

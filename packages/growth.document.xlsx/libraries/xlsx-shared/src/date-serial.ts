@@ -1,4 +1,52 @@
-// @ts-nocheck
+export interface XlsxLocalDateTime {
+  readonly year: number;
+  readonly month: number;
+  readonly day: number;
+  readonly hour?: number;
+  readonly minute?: number;
+  readonly second?: number;
+  readonly nanosecond?: number;
+}
+
+export type XlsxDateSystem = '1900' | '1904' | 'strict1900';
+
+export type XlsxSerialDateTime =
+  | Readonly<{ readonly kind: 'calendar'; readonly year: number; readonly month: number; readonly day: number } & XlsxTimeOfDay>
+  | Readonly<{ readonly kind: 'excel1900LeapDay'; readonly year: 1900; readonly month: 2; readonly day: 29 } & XlsxTimeOfDay>
+  | Readonly<{ readonly kind: 'timeOnly' } & XlsxTimeOfDay>;
+
+export interface XlsxTimeOfDay {
+  readonly hour: number;
+  readonly minute: number;
+  readonly second: number;
+  readonly nanosecond: number;
+}
+
+export interface XlsxTimeOfDayInput {
+  readonly hour?: number;
+  readonly minute?: number;
+  readonly second?: number;
+  readonly nanosecond?: number;
+}
+
+export interface XlsxDurationInput {
+  readonly negative?: boolean;
+  readonly days?: number;
+  readonly hours?: number;
+  readonly minutes?: number;
+  readonly seconds?: number;
+  readonly nanoseconds?: number;
+}
+
+export interface XlsxDuration {
+  readonly negative: boolean;
+  readonly days: number;
+  readonly hours: number;
+  readonly minutes: number;
+  readonly seconds: number;
+  readonly nanoseconds: number;
+}
+
 const NANOSECONDS_PER_SECOND = 1_000_000_000;
 const SECONDS_PER_DAY = 86_400;
 const NANOSECONDS_PER_DAY = SECONDS_PER_DAY * NANOSECONDS_PER_SECOND;
@@ -13,10 +61,10 @@ const MARCH_1_1900 = daysFromCivil(1900, 3, 1);
  * Transitional 1900 retains the compatibility day 60. Strict 1900 uses
  * the proleptic Gregorian calendar and both 1904 variants share one epoch.
  */
-export function xlsxDateTimeToSerial(value, dateSystem) {
+export function xlsxDateTimeToSerial(value: XlsxLocalDateTime, dateSystem: XlsxDateSystem): number {
     assertDateSystem(dateSystem);
     const time = normalizeTime(value);
-    let daySerial;
+    let daySerial: number;
     if (value.year === 1900 && value.month === 2 && value.day === 29) {
         if (dateSystem !== '1900') {
             throw new RangeError('XLSX 1900-02-29 exists only in the 1900 compatibility date system');
@@ -39,7 +87,7 @@ export function xlsxDateTimeToSerial(value, dateSystem) {
     return daySerial + timeToNanoseconds(time) / NANOSECONDS_PER_DAY;
 }
 /** Converts a SpreadsheetML date-time serial without consulting the host timezone. */
-export function xlsxSerialToDateTime(serial, dateSystem) {
+export function xlsxSerialToDateTime(serial: number, dateSystem: XlsxDateSystem): XlsxSerialDateTime {
     assertDateSystem(dateSystem);
     const { day, time } = splitSerialDateTime(serial, dateSystem);
     if (dateSystem === '1900') {
@@ -57,12 +105,12 @@ export function xlsxSerialToDateTime(serial, dateSystem) {
     return Object.freeze({ kind: 'calendar', ...date, ...time });
 }
 /** Converts a timezone-free time of day to the fractional part of an XLSX numeric value. */
-export function xlsxTimeToSerial(value) {
+export function xlsxTimeToSerial(value: XlsxTimeOfDayInput): number {
     const time = normalizeTime(value);
     return timeToNanoseconds(time) / NANOSECONDS_PER_DAY;
 }
 /** Converts a signed elapsed duration to serial days. Durations are not calendar dates. */
-export function xlsxDurationToSerial(value) {
+export function xlsxDurationToSerial(value: XlsxDurationInput): number {
     if (!value || typeof value !== 'object')
         throw new TypeError('XLSX duration must be an object');
     if (value.negative !== undefined && typeof value.negative !== 'boolean') {
@@ -81,7 +129,7 @@ export function xlsxDurationToSerial(value) {
     return value.negative && serial !== 0 ? -serial : serial;
 }
 /** Decomposes signed serial days into an elapsed duration without applying a date epoch. */
-export function xlsxSerialToDuration(serial) {
+export function xlsxSerialToDuration(serial: number): XlsxDuration {
     if (!Number.isFinite(serial))
         throw new TypeError('XLSX duration serial must be finite');
     const absolute = Math.abs(serial);
@@ -103,7 +151,7 @@ export function xlsxSerialToDuration(serial) {
         nanoseconds: time.nanosecond,
     });
 }
-function splitSerialDateTime(serial, dateSystem) {
+function splitSerialDateTime(serial: number, dateSystem: XlsxDateSystem): Readonly<{ day: number; time: XlsxTimeOfDay }> {
     if (!Number.isFinite(serial))
         throw new TypeError('XLSX date-time serial must be finite');
     const maximumDay = dateSystem === '1904' ? MAX_1904_SERIAL_DAY : MAX_1900_SERIAL_DAY;
@@ -121,7 +169,7 @@ function splitSerialDateTime(serial, dateSystem) {
     }
     return Object.freeze({ day, time: Object.freeze(timeFromNanoseconds(nanoseconds)) });
 }
-function normalizeTime(value) {
+function normalizeTime(value: XlsxTimeOfDayInput): XlsxTimeOfDay {
     if (!value || typeof value !== 'object')
         throw new TypeError('XLSX time must be an object');
     return Object.freeze({
@@ -131,11 +179,11 @@ function normalizeTime(value) {
         nanosecond: boundedInteger(value.nanosecond ?? 0, 0, NANOSECONDS_PER_SECOND - 1, 'time nanosecond'),
     });
 }
-function timeToNanoseconds(value) {
+function timeToNanoseconds(value: XlsxTimeOfDay): number {
     return ((value.hour * 60 + value.minute) * 60 + value.second) * NANOSECONDS_PER_SECOND
         + value.nanosecond;
 }
-function timeFromNanoseconds(value) {
+function timeFromNanoseconds(value: number): XlsxTimeOfDay {
     const wholeSeconds = Math.floor(value / NANOSECONDS_PER_SECOND);
     return {
         hour: Math.floor(wholeSeconds / 3_600),
@@ -144,27 +192,27 @@ function timeFromNanoseconds(value) {
         nanosecond: value % NANOSECONDS_PER_SECOND,
     };
 }
-function assertCalendarDate(year, month, day) {
+function assertCalendarDate(year: number, month: number, day: number): void {
     boundedInteger(year, 1, 9_999, 'date year');
     boundedInteger(month, 1, 12, 'date month');
     const lastDay = daysInMonth(year, month);
     boundedInteger(day, 1, lastDay, 'date day');
 }
-function daysInMonth(year, month) {
+function daysInMonth(year: number, month: number): number {
     if (month === 2)
         return isGregorianLeapYear(year) ? 29 : 28;
     return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
 }
-function isGregorianLeapYear(year) {
+function isGregorianLeapYear(year: number): boolean {
     return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
 }
-function boundedInteger(value, minimum, maximum, label) {
+function boundedInteger(value: number, minimum: number, maximum: number, label: string): number {
     if (!Number.isSafeInteger(value) || value < minimum || value > maximum) {
         throw new RangeError(`XLSX ${label} is outside ${minimum}:${maximum}: ${value}`);
     }
     return value;
 }
-function nonNegativeInteger(value, label) {
+function nonNegativeInteger(value: number, label: string): number {
     if (!Number.isSafeInteger(value) || value < 0) {
         throw new RangeError(`XLSX ${label} must be a non-negative safe integer: ${value}`);
     }
@@ -172,20 +220,20 @@ function nonNegativeInteger(value, label) {
 }
 // Internal calculation key only. The workbook attribute and public AST
 // continue to report the selected '1900' or '1904' date system.
-export function xlsxCalendarSystem(workbook) {
+export function xlsxCalendarSystem(workbook: Record<string, any>) {
     return workbook.conformance === 'strict' && workbook.properties.dateSystem === '1900'
         ? 'strict1900' : workbook.properties.dateSystem;
 }
-export function xlsxMinimumSerial(system) {
+export function xlsxMinimumSerial(system: string) {
     return system === '1904' ? -695055 : system === 'strict1900' ? -693593 : 0;
 }
-function assertDateSystem(value) {
+function assertDateSystem(value: string): asserts value is XlsxDateSystem {
     if (value !== '1900' && value !== 'strict1900' && value !== '1904')
         throw new TypeError(`XLSX date system is invalid: ${value}`);
 }
 // Howard Hinnant's proleptic-Gregorian civil calendar algorithms, expressed with integer arithmetic.
 // The result is an epoch-independent day count whose zero is 1970-01-01.
-function daysFromCivil(year, month, day) {
+function daysFromCivil(year: number, month: number, day: number): number {
     const adjustedYear = year - (month <= 2 ? 1 : 0);
     const era = Math.floor(adjustedYear / 400);
     const yearOfEra = adjustedYear - era * 400;
@@ -195,7 +243,7 @@ function daysFromCivil(year, month, day) {
         - Math.floor(yearOfEra / 100) + dayOfYear;
     return era * 146_097 + dayOfEra - 719_468;
 }
-function civilFromDays(value) {
+function civilFromDays(value: number): Readonly<{ year: number; month: number; day: number }> {
     const shifted = value + 719_468;
     const era = Math.floor(shifted / 146_097);
     const dayOfEra = shifted - era * 146_097;

@@ -1,6 +1,5 @@
-// @ts-nocheck
 import { readPdfInt16, readPdfUInt16, readPdfUInt32, } from './pdfTruetypeReader.js';
-function parseCmapFormat0(subtable) {
+function parseCmapFormat0(subtable: Buffer) {
     const mapping = new Map();
     if (subtable.length < 262) return mapping;
     for (let code = 0; code < 256; code += 1) {
@@ -9,7 +8,7 @@ function parseCmapFormat0(subtable) {
     }
     return mapping;
 }
-function parseCmapFormat6(subtable) {
+function parseCmapFormat6(subtable: Buffer) {
     const mapping = new Map();
     const first = readPdfUInt16(subtable, 6);
     const count = readPdfUInt16(subtable, 8);
@@ -20,8 +19,8 @@ function parseCmapFormat6(subtable) {
     }
     return mapping;
 }
-function parseCmapFormat4(subtable) {
-    const mapping = new Map();
+function parseCmapFormat4(subtable: Buffer): Map<number, number> {
+    const mapping = new Map<number, number>();
     const segCountX2 = readPdfUInt16(subtable, 6);
     if (typeof segCountX2 !== 'number' || segCountX2 % 2 !== 0) {
         return mapping;
@@ -66,8 +65,8 @@ function parseCmapFormat4(subtable) {
     }
     return mapping;
 }
-function parseCmapFormat12(subtable) {
-    const mapping = new Map();
+function parseCmapFormat12(subtable: Buffer): Map<number, number> {
+    const mapping = new Map<number, number>();
     const groups = readPdfUInt32(subtable, 12);
     if (typeof groups !== 'number') {
         return mapping;
@@ -86,13 +85,13 @@ function parseCmapFormat12(subtable) {
     }
     return mapping;
 }
-export function parsePdfTrueTypeCmap(data) {
+export function parsePdfTrueTypeCmap(data: Buffer): { unicode: Map<number, number>; encoded: Map<number, number> } {
     const empty = new Map();
     const tableCount = readPdfUInt16(data, 2);
     if (typeof tableCount !== 'number') {
         return { unicode: empty, encoded: empty };
     }
-    const subtables = [];
+    const subtables: Array<{ platform: number; encoding: number; offset: number; length: number; format: number }> = [];
     for (let index = 0; index < tableCount; index += 1) {
         const recordOffset = 4 + (index * 8);
         const platform = readPdfUInt16(data, recordOffset);
@@ -102,12 +101,12 @@ export function parsePdfTrueTypeCmap(data) {
             continue;
         }
         const format = readPdfUInt16(data, offset);
-        if (![0, 4, 6, 12].includes(format)) continue;
+        if (![0, 4, 6, 12].includes(format!)) continue;
         const length = format === 12 ? readPdfUInt32(data, offset + 4) : readPdfUInt16(data, offset + 2);
-        if (typeof length === 'number' && length > 0 && offset + length <= data.length) subtables.push({ platform, encoding, offset, length, format });
+        if (typeof length === 'number' && length > 0 && offset + length <= data.length) subtables.push({ platform, encoding, offset, length, format:format! });
     }
     subtables.sort((left, right) => {
-        const score = (entry) => {
+        const score = (entry: typeof left) => {
             if (entry.platform === 3 && entry.encoding === 10 && entry.format === 12)
                 return 0;
             if (entry.platform === 3 && entry.encoding === 1 && entry.format === 4)
@@ -118,17 +117,17 @@ export function parsePdfTrueTypeCmap(data) {
         };
         return score(left) - score(right);
     });
-    const parse = entry => {
+    const parse = (entry: Record<string, any>) => {
         if (!entry) return empty;
         const subtable = data.subarray(entry.offset, entry.offset + entry.length);
         if (entry.format === 12) return parseCmapFormat12(subtable);
         if (entry.format === 6) return parseCmapFormat6(subtable);
         return entry.format === 0 ? parseCmapFormat0(subtable) : parseCmapFormat4(subtable);
     };
-    const isWindowsSymbol = entry => entry.platform === 3 && entry.encoding === 0;
-    const isMacRoman = entry => entry.platform === 1 && entry.encoding === 0;
+    const isWindowsSymbol = (entry: Record<string, any>) => entry.platform === 3 && entry.encoding === 0;
+    const isMacRoman = (entry: Record<string, any>) => entry.platform === 1 && entry.encoding === 0;
     const unicode = subtables.find(entry => entry.platform === 0 || entry.platform === 3 && (entry.encoding === 1 || entry.encoding === 10));
     const compatible = subtables.find(entry => entry.format === 4 || entry.format === 12);
     const encoded = subtables.find(isWindowsSymbol) ?? subtables.find(isMacRoman);
-    return { unicode: parse(unicode ?? compatible), encoded: parse(encoded) };
+    return { unicode: parse(unicode! ?? compatible), encoded: parse(encoded!) };
 }

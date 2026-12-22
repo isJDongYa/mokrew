@@ -1,9 +1,10 @@
-// @ts-nocheck
+import type { PdfRefValue, PdfStreamValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { analyzePdfDocumentCapabilities, } from './capabilities/pdfCapabilities.js';
 import { extractPdfDocumentStructure, } from './pdfDocumentStructure.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { readPdfDocumentContentStreamAst } from './pdfDocumentContentAst.js';
-export function createParsedPdfDocumentFromModel(document) {
+export function createParsedPdfDocumentFromModel(document: PdfDocumentModel) {
     if (!document || typeof document.getPages !== 'function' || !(document.objects instanceof Map)) {
         throw new TypeError('PDF document model is required');
     }
@@ -14,13 +15,13 @@ export function createParsedPdfDocumentFromModel(document) {
         objects: document.objects,
         objectSources: document.objectSources,
         objectReferences: document.objectReferences,
-        readContentStreamAst: (stream, ref, compatibilityDepth) =>
+        readContentStreamAst: (stream: PdfStreamValue, ref: PdfRefValue, compatibilityDepth: number) =>
             readPdfDocumentContentStreamAst(document, stream, { ref, compatibilityDepth }),
         catalog: document.catalog,
         capabilities: analyzePdfDocumentCapabilities(document),
         structure: extractPdfDocumentStructure(document),
         security: document.security,
-        pages: pages.map((page) => ({
+        pages: pages.map((page: Record<string, any>) => ({
             pageNumber: page.pageNumber,
             pageRef: page.pageRef,
             dict: page.dict,

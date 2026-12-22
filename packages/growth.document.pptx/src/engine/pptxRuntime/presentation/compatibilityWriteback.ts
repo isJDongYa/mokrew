@@ -1,3 +1,4 @@
+import type { OoxmlElementSource, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml, serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -9,7 +10,7 @@ const branchNames = new Set(['AlternateContent', 'Choice', 'Fallback']);
 
 const presentation=new Set<string>([OOXML_NAMESPACE.presentationml,OOXML_NAMESPACE.strictPresentationml]);
 const shapes=new Set(['sp','cxnSp','grpSp','pic','graphicFrame','spTree']);
-const children=(node:unknown):Element[]=>childOoxmlElements(node,undefined,undefined);
+const children=(node:unknown):Element[]=>childOoxmlElements(node as OoxmlElementSource,undefined,undefined);
 
 // A branch can be inside the drawing or wrap the entire drawing. In the
 // second case an empty fallback still belongs to the IDs of its sibling
@@ -38,7 +39,7 @@ function branchRegions(source: string, path: string): Region[] {
     }
     const scope=owner ? parent+'/'+owner : parent;
     if(branch) {
-      const canonical=serializeOoxmlXml({kind:'document',children:[node]});
+      const canonical=serializeOoxmlXml({kind:'document',children:[node as OoxmlXmlNode]});
       regions.push({...locations.get(node)!,key:scope+'\0'+canonical});
     }
     for(const child of children(node)) visit(child,scope);

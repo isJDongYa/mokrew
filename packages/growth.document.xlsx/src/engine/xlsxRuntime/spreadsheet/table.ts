@@ -1,7 +1,7 @@
-// @ts-nocheck
+import type { OoxmlArchiveEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxFormulaSpace } from './formula.js';
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
-import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellRangeReference } from './cellReference.js';
 import { tableAlternative } from './cacheTableExtensions.js';
@@ -9,7 +9,7 @@ import { readXlsxTableIdentity } from './objectIdentity.js';
 import { selectedFilterChild } from './filterAlternates.js';
 import { parseXlsxAutoFilter, parseXlsxSortState } from './filter.js';
 
-export function parseXlsxWorksheetTables(entries, worksheetRoot, context) {
+export function parseXlsxWorksheetTables(entries: OoxmlArchiveEntries, worksheetRoot: OoxmlXmlElement, context: Record<string, any>) {
     const containers = childOoxmlElements(worksheetRoot, context.namespaceUri, 'tableParts');
     if (containers.length > 1)
         throw new Error('Duplicate XLSX tableParts element');
@@ -40,8 +40,8 @@ export function parseXlsxWorksheetTables(entries, worksheetRoot, context) {
 
 const columnFormats = ['headerRowDxfId', 'dataDxfId', 'totalsRowDxfId'];
 const tableFormats = [...columnFormats, 'headerRowBorderDxfId', 'tableBorderDxfId', 'totalsRowBorderDxfId'];
-function differentialIds(element, fields) {
-    const result = {};
+function differentialIds(element: OoxmlXmlElement, fields: string[]) {
+    const result: Record<string, any> = {};
     for (const key of fields) {
         const id = unsigned(element, key, false);
         if (id !== undefined) result[key] = id;
@@ -49,7 +49,7 @@ function differentialIds(element, fields) {
     return result;
 }
 
-function parseTablePart(entries, partPath, context) {
+function parseTablePart(entries: OoxmlArchiveEntries, partPath: string, context: Record<string, any>) {
     const document = inspectXlsxPartTree(entries, partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== context.namespaceUri || root.name.localName !== 'table')
@@ -116,20 +116,20 @@ function parseTablePart(entries, partPath, context) {
     if (autoFilter && headerRowCount === 0)
         throw new Error(`XLSX table autoFilter requires a header row: ${name}`);
     const id = `${context.stableSheetId}:table:${readXlsxTableIdentity(root) ?? partPath}`;
-    const filter = autoFilter && parseXlsxAutoFilter(selectedFilterChild(root,autoFilter), context.namespaceUri, `${id}:auto-filter`);
-    const sortState = parseXlsxSortState(selectedFilterChild(root,firstOoxmlElement(root,context.namespaceUri,'sortState')),
+    const filter = autoFilter && parseXlsxAutoFilter(selectedFilterChild(root as Parameters<typeof selectedFilterChild>[0],autoFilter as Parameters<typeof selectedFilterChild>[1]), context.namespaceUri, `${id}:auto-filter`);
+    const sortState = parseXlsxSortState(selectedFilterChild(root as Parameters<typeof selectedFilterChild>[0],firstOoxmlElement(root,context.namespaceUri,'sortState') as Parameters<typeof selectedFilterChild>[1]),
         context.namespaceUri,id+':sort',{root,range,headerRowCount,totalsRowCount,columns});
     const filterReference = autoFilter && range.startCell + ':' + formatXlsxCellReference({
         row: range.end.row - totalsRowCount, column: range.end.column,
     });
-    if (filter?.reference && filter.reference!==parseXlsxCellRangeReference(filterReference).reference)
+    if (filter?.reference && filter.reference!==parseXlsxCellRangeReference(filterReference!).reference)
         throw new Error('XLSX table autoFilter does not match its data range: '+name);
     if (filter?.columns.some(column=>column.columnId>=width))
         throw new Error('XLSX filter column outside table range: '+name);
     return Object.freeze({
         id,
         numericId,
-        ...tableAlternative(root,partPath),
+        ...tableAlternative(root as Parameters<typeof tableAlternative>[0],partPath),
         ...differentialIds(root, tableFormats),
         ...(connectionId===undefined ? {} : {connectionId}),
         ...(sortState ? {sortState} : {}),
@@ -156,7 +156,7 @@ function parseTablePart(entries, partPath, context) {
 const TOTALS_ROW_FUNCTIONS = new Set([
     'none', 'sum', 'min', 'max', 'average', 'count', 'countNums', 'stdDev', 'var', 'custom',
 ]);
-function tableFormula(column, namespaceUri, localName) {
+function tableFormula(column: OoxmlXmlElement, namespaceUri: string, localName: string) {
     const elements = childOoxmlElements(column, namespaceUri, localName);
     if (elements.length > 1)
         throw new Error(`XLSX table column contains duplicate ${localName}`);
@@ -169,19 +169,19 @@ function tableFormula(column, namespaceUri, localName) {
         array: booleanAttribute(elements[0], 'array', false),
     });
 }
-function elementText(element) {
+function elementText(element: OoxmlXmlElement): string {
     return element.children
         .filter((node) => node.kind === 'text' || node.kind === 'cdata')
         .map((node) => node.value)
         .join('');
 }
-function required(element, name) {
+function required(element: OoxmlXmlElement, name: string) {
     const value = getOoxmlAttribute(element, undefined, name);
     if (value === undefined || !value)
         throw new Error(`XLSX table ${name} is required`);
     return value;
 }
-function unsigned(element, name, requiredValue) {
+function unsigned(element: OoxmlXmlElement, name: string, requiredValue: boolean): number | undefined {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined) {
         if (requiredValue) throw new Error(`XLSX table ${name} is required`);
@@ -191,7 +191,7 @@ function unsigned(element, name, requiredValue) {
         throw new Error(`XLSX table ${name} must be an unsigned integer: ${raw}`);
     return Number(raw) || 0;
 }
-function booleanAttribute(element, name, fallback) {
+function booleanAttribute(element: OoxmlXmlElement, name: string, fallback: boolean): boolean {
     const value = getOoxmlAttribute(element, undefined, name);
     if (value === undefined) return fallback;
     if (value === '1' || value === 'true' || value === 'on') return true;

@@ -65,7 +65,7 @@ export function tableHeaderSortKey(table: TableSort, body: Range, key: Range) {
   const states = childOoxmlElements(root,main,'sortState') as Element[];
   if (filters.length !== 1 || states.length !== 1 || !nonIgnorableFilter(filters[0]) ||
       getOoxmlAttribute(filters[0],'','ref') !== range.reference ||
-      childOoxmlElements(filters[0],main,'sortState').length ||
+      childOoxmlElements(filters[0]!,main,'sortState').length ||
       new Set(columns.map(c=>c.name.toLowerCase())).size !== columns.length) return;
   const state = states[0]!;
   const conditions = childOoxmlElements(state) as Element[];

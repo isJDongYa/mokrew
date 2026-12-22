@@ -7,7 +7,7 @@ type XmlNode = {
   kind: 'element';
   name: { localName: string; namespaceUri: string | null; prefix: string };
   attributes: { name: { localName: string; namespaceUri: string | null }; value: string }[];
-  children: (XmlNode | XmlText | { kind: 'comment' | 'processing-instruction' })[];
+  children: (XmlNode | XmlText | { kind: 'comment' | 'processing-instruction' | 'doctype' })[];
 };
 type SourceTerm = { term: MathTerm; nodes: XmlNode[] };
 const xmlSpace = ooxmlName('xml', 'space', 'http://www.w3.org/XML/1998/namespace');
@@ -15,7 +15,7 @@ const symbols = new Set([...('∫∬∭∮∯∰∑∏∐⋃⋂')]);
 const editableArguments = new Set(['num', 'den', 'e', 'sub', 'sup', 'deg', 'lim', 'fName']);
 const accents = new Set(['̂', '̃', '̇', '̈', '⃗']);
 const blockers = /[\u0000-\u001f\u007f\uFFFE\uFFFF\uD800-\uDFFF]/u;
-const elements = (node: XmlNode): XmlNode[] => childOoxmlElements(node, undefined, undefined);
+const elements = (node: XmlNode): XmlNode[] => childOoxmlElements(node, undefined, undefined) as XmlNode[];
 const isMath = (node: XmlNode, parent: XmlNode) => node.name.namespaceUri === parent.name.namespaceUri;
 const children = (node: XmlNode, name: string) => elements(node).filter(child => isMath(child, node) && child.name.localName === name);
 const child = (node: XmlNode, name: string): XmlNode | undefined => children(node, name)[0];
@@ -214,7 +214,7 @@ const slots = (term: Exclude<MathTerm, { kind: 'text' } | { kind: 'matrix' }>): 
 };
 
 function builder(root: XmlNode) {
-  const q = (name: string) => ooxmlName(root.name.prefix || 'm', name, root.name.namespaceUri);
+  const q = (name: string) => ooxmlName(root.name.prefix || 'm', name, root.name.namespaceUri!);
   const element = (name: string, nodes: XmlNode[] = [], value?: string): XmlNode => ({
     kind: 'element', name: q(name), attributes: value === undefined ? [] : [{ name: q('val'), value }], children: nodes,
   });

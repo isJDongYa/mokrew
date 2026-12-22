@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { OoxmlArchiveEntries, OoxmlXmlElement, OoxmlXmlParent } from '@mokrew/document/opc/ooxml/index';
 import { xlsxCellControlLookup } from './cellControls.js';
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
 import { readFileSync } from 'node:fs';
@@ -37,7 +37,7 @@ export const XLSX_VERTICAL_ALIGNMENT_VALUES = Object.freeze([
 ]);
 export const XLSX_GRADIENT_TYPE_VALUES = Object.freeze(['linear', 'path']);
 
-export function parseXlsxStylesModel(entries, options = {}) {
+export function parseXlsxStylesModel(entries: OoxmlArchiveEntries, options: Record<string, any> = {}) {
     const inspection = inspectXlsxPackage(entries);
     const partPath = inspection.parts.styles;
     if (!partPath)
@@ -52,7 +52,7 @@ export function parseXlsxStylesModel(entries, options = {}) {
     return parseStyleSheet(root, namespaceUri, partPath,xlsxCellControlLookup(entries,inspection.parts.workbook));
 }
 
-function parseStyleSheet(root, namespaceUri, partPath,lookupControl) {
+function parseStyleSheet(root: OoxmlXmlElement, namespaceUri: string, partPath: string,lookupControl?: (...args: any[]) => any) {
     const containers = new Map();
     let previousOrder = -1;
     for (const child of childOoxmlElements(root)) {
@@ -77,12 +77,12 @@ function parseStyleSheet(root, namespaceUri, partPath,lookupControl) {
     // §18.8.10 indexes the actual xf records, not the count attribute.
     // Some External files append valid records without updating that attribute.
     // Never pad or truncate the table, or rewrite the source during a read.
-    const diagnostics = [];
+    const diagnostics: Record<string, any>[] = [];
     const cellFormats = parseCounted(containers.get('cellXfs'), namespaceUri, 'xf', 'cellXfs', (element,ns)=>{
         const control=lookupControl?.(element);
         return {...parseFormat(element,ns),...(control?{cellControl:control}:{})};
     },
-        (declared, actual, message) => diagnostics.push(Object.freeze({
+        (declared: any, actual: any, message: string) => diagnostics.push(Object.freeze({
             code: 'XLSX_CELL_XFS_COUNT_MISMATCH', severity: 'warning', partPath,
             sourceNodeId: 'xlsx:part:' + partPath, collection: 'cellXfs', declared, actual, message,
         })));
@@ -117,10 +117,10 @@ function parseStyleSheet(root, namespaceUri, partPath,lookupControl) {
     });
 }
 
-let predefinedCells;
-let predefinedTables;
+let predefinedCells: any;
+let predefinedTables: any;
 
-function presetDocument(file) {
+function presetDocument(file: string) {
     const path = new URL(`../../../../assets/ooxml-styles/${file}`, import.meta.url);
     const document = parseOoxmlXml(readFileSync(path, 'utf8').replace(/^\uFEFF/u, ''), file);
     return document.children.find(node => node.kind === 'element');
@@ -129,7 +129,7 @@ function presetDocument(file) {
 export function xlsxPresetCellStyles() {
     if (!predefinedCells) {
         const root = presetDocument('presetCellStyles.xml');
-        predefinedCells = new Map(childOoxmlElements(root).flatMap(preset => {
+        predefinedCells = new Map(childOoxmlElements(root!).flatMap(preset => {
             const sheet = childOoxmlElements(preset).find(node => node.name.localName === 'styleSheet');
             if (!sheet) return [];
             const styles = parseStyleSheet(sheet, sheet.name.namespaceUri, preset.name.localName);
@@ -150,14 +150,14 @@ export function xlsxPresetCellStyles() {
 export function xlsxPresetTableStyles() {
     if (!predefinedTables) {
         const root = presetDocument('presetTableStyles.xml');
-        predefinedTables = new Map(childOoxmlElements(root).flatMap(preset => {
+        predefinedTables = new Map(childOoxmlElements(root!).flatMap(preset => {
             const style = parseTableStyles(firstOoxmlElement(preset, '', 'tableStyles'), '').styles[0];
             if (!style) return [];
             // The Annex G TableStyleLight14 descriptor declares ten formats and supplies nine referenced formats.
-            const differentialFormats = childOoxmlElements(firstOoxmlElement(preset, '', 'dxfs'), '', 'dxf')
+            const differentialFormats = childOoxmlElements(firstOoxmlElement(preset, '', 'dxfs')!, '', 'dxf')
                 .map((node, index) => Object.freeze({ index, ...parseDifferentialFormat(node, '') }));
             const basedAtOne = style.elements.some(item => item.dxfId === differentialFormats.length);
-            const elements = style.elements.map(item => Object.freeze({ ...item, dxfId: item.dxfId - Number(basedAtOne) }));
+            const elements = style.elements.map(item => Object.freeze({ ...item, dxfId: item.dxfId! - Number(basedAtOne) }));
             if (elements.some(item => !differentialFormats[item.dxfId])) throw new Error(`Invalid built-in table style ${style.name}`);
             const name = preset.name.localName;
             return [[name.toLocaleLowerCase('und'), Object.freeze({ ...style, name, elements: Object.freeze(elements), differentialFormats })]];
@@ -166,28 +166,28 @@ export function xlsxPresetTableStyles() {
     return predefinedTables;
 }
 
-export function availableXlsxCellStyles(styles, theme) {
+export function availableXlsxCellStyles(styles: Record<string, any>, theme: Record<string, any>) {
     const model = styles ?? defaultXlsxStylesModel();
-    const source = model.namedStyles.filter(style => style.name);
-    const names = new Set(source.map(style => style.name.toLocaleLowerCase('und')));
-    const authored = source.map(style => ({ ...style, preview: resolveStyleResources(model, theme,
+    const source = model.namedStyles.filter((style: Record<string, any>) => style.name);
+    const names = new Set(source.map((style: Record<string, any>) => style.name.toLocaleLowerCase('und')));
+    const authored = source.map((style: Record<string, any>) => ({ ...style, preview: resolveStyleResources(model, theme,
         model.cellStyleFormats[style.xfId] ?? DEFAULT_FORMAT, 0, style) }));
-    const presets = Array.from(xlsxPresetCellStyles()).filter(([name]) => !names.has(name))
+    const presets = Array.from(xlsxPresetCellStyles() as ReadonlyMap<string, Record<string, any>>).filter(([name]) => !names.has(name))
         .map(([, style]) => ({ name: style.name, hidden: false, builtinId: style.builtinId,
             preview: resolveStyleResources(style.styles, theme, style.parent, 0) }));
     return [...authored, ...presets];
 }
 
-export function resolveXlsxTableStyle(styles, theme, name, pivot, native = false) {
+export function resolveXlsxTableStyle(styles: Record<string, any>, theme: Record<string, any>, name: string, pivot: boolean, native = false) {
     const fallback = pivot ? styles.tableStyles.defaultPivotStyle : styles.tableStyles.defaultTableStyle;
     for (const candidate of new Set([name, fallback].filter(Boolean))) {
         const key = candidate.toLocaleLowerCase('und');
-        const local = styles.tableStyles.styles.find(style => style.name.toLocaleLowerCase('und') === key && (pivot ? style.pivot : style.table));
+        const local = styles.tableStyles.styles.find((style: Record<string, any>) => style.name.toLocaleLowerCase('und') === key && (pivot ? style.pivot : style.table));
         const preset = local ? undefined : xlsxPresetTableStyles().get(key);
         const definition = local ?? preset;
         if (!definition || (pivot ? !definition.pivot : !definition.table)) continue;
         const source = preset ? { ...styles, differentialFormats: preset.differentialFormats } : styles;
-        return { name: definition.name, regions: Object.fromEntries(definition.elements.map(item => [item.type, {
+        return { name: definition.name, regions: Object.fromEntries(definition.elements.map((item: Record<string, any>) => [item.type, {
             size: Math.max(1, item.size ?? 1),
             format: item.dxfId === undefined ? Object.freeze({}) : native
                 ? source.differentialFormats[item.dxfId] : resolveXlsxDifferentialFormat(source, theme, item.dxfId),
@@ -198,14 +198,14 @@ export function resolveXlsxTableStyle(styles, theme, name, pivot, native = false
 // Work with DXF components until the final projection. Table borders are the
 // perimeter of a region; horizontal/vertical describe its internal edges.
 // Native conversion needs theme references and tints, not computed CSS colors.
-export function tableStyleCascade(styles, area, range, regions) {
+export function tableStyleCascade(styles: Record<string, any>, area: Record<string, any>, range: Record<string, any>, regions: Record<string, any>) {
     const {startRow, endRow, startColumn, endColumn} = range;
     const bodyStart = startRow + area.headerRowCount;
     const bodyEnd = endRow - (area.totalsRowShown ? area.totalsRowCount : 0);
     const flags = area.style;
     const normal = resolveXlsxCellFormat(styles, 0);
     const directFormats = new Map([[0,normal]]);
-    const band = (axis, offset, remaining) => {
+    const band = (axis: string, offset: number, remaining: number) => {
         const first = regions['first'+axis+'Stripe'];
         const second = regions['second'+axis+'Stripe'];
         const n = first?.size ?? 1, m = second?.size ?? 1;
@@ -213,14 +213,14 @@ export function tableStyleCascade(styles, area, range, regions) {
         return [position < n ? first : second, position === 0 || position === n,
             remaining === 0 || position === n-1 || position === n+m-1];
     };
-    return (row, column, styleIndex) => {
+    return (row: number, column: number, styleIndex: number) => {
         const header = row < bodyStart, total = row > bodyEnd;
         const first = column === startColumn, last = column === endColumn;
         const top = row === startRow, bottom = row === endRow;
         if (!directFormats.has(styleIndex)) directFormats.set(styleIndex,resolveXlsxCellFormat(styles,styleIndex));
-        const direct = directFormats.get(styleIndex);
-        const patch = {};
-        function layer(region, leftEdge, rightEdge, topEdge, bottomEdge) {
+        const direct = directFormats.get(styleIndex)!;
+        const patch: Record<string, any> = {};
+        function layer(region: Record<string, any>, leftEdge: boolean, rightEdge: boolean, topEdge: boolean, bottomEdge: boolean) {
             const dxf = region?.format;
             if (!dxf) return;
             if (direct.fontId === normal.fontId && dxf.font) patch.font = {...patch.font,...dxf.font};
@@ -234,7 +234,7 @@ export function tableStyleCascade(styles, area, range, regions) {
             if (!direct.alignment && dxf.alignment) patch.alignment = {...patch.alignment,...dxf.alignment};
             const b = dxf.border;
             if (!b || direct.borderId !== normal.borderId) return;
-            const edge = (side, entry) => {
+            const edge = (side: string, entry: Record<string, any>) => {
                 if (entry?.style) (patch.border ??= {})[side] = entry;
             };
             edge('left', leftEdge || area.pivot ? b.start ?? b.left : b.vertical);
@@ -281,17 +281,17 @@ export function defaultXlsxStylesModel() {
     });
 }
 
-export function resolveXlsxStyle(styles, theme, styleIndex = 0) {
+export function resolveXlsxStyle(styles: Record<string, any>, theme: Record<string, any>, styleIndex = 0) {
     const model = styles ?? defaultXlsxStylesModel();
     const combined = resolveXlsxCellFormat(model, styleIndex);
     const direct = model.cellFormats[styleIndex] ?? DEFAULT_FORMAT;
     const namedStyle = direct.xfId === undefined
         ? undefined
-        : model.namedStyles.find(({ xfId }) => xfId === direct.xfId);
+        : model.namedStyles.find(({ xfId }: Record<string, any>) => xfId === direct.xfId);
     return resolveStyleResources(model, theme, combined, styleIndex, namedStyle);
 }
 
-function resolveStyleResources(model, theme, combined, styleIndex, namedStyle) {
+function resolveStyleResources(model: Record<string, any>, theme: Record<string, any>, combined: Record<string, any>, styleIndex: number, namedStyle?: any) {
     const font = model.fonts[combined.fontId] ?? DEFAULT_FONT;
     const fill = model.fills[combined.fillId] ?? DEFAULT_FILL;
     const border = model.borders[combined.borderId] ?? DEFAULT_BORDER;
@@ -311,15 +311,15 @@ function resolveStyleResources(model, theme, combined, styleIndex, namedStyle) {
     });
 }
 
-export function resolveXlsxNormalFont(styles, theme) {
-    const named = styles.namedStyles.find(({ builtinId }) => builtinId === 0)
-        ?? styles.namedStyles.find(({ name }) => name.toLowerCase() === 'normal');
+export function resolveXlsxNormalFont(styles: Record<string, any>, theme: Record<string, any>) {
+    const named = styles.namedStyles.find(({ builtinId }: Record<string, any>) => builtinId === 0)
+        ?? styles.namedStyles.find(({ name }: Record<string, any>) => name.toLowerCase() === 'normal');
     const format = named ? styles.cellStyleFormats[named.xfId] : undefined;
     if (!format) return resolveXlsxStyle(styles, theme, 0).font;
     return resolveFont(styles.fonts[format.fontId] ?? DEFAULT_FONT, theme, styles.colors);
 }
 
-export function resolveXlsxCellFormat(styles, styleIndex = 0) {
+export function resolveXlsxCellFormat(styles: Record<string, any>, styleIndex = 0) {
     const model = styles ?? defaultXlsxStylesModel();
     if (!Number.isSafeInteger(styleIndex) || styleIndex < 0 || styleIndex >= model.cellFormats.length)
         throw new RangeError(`XLSX cell style index is outside the cellXfs table: ${styleIndex}`);
@@ -328,7 +328,7 @@ export function resolveXlsxCellFormat(styles, styleIndex = 0) {
     return Object.freeze(mergeFormats(base, direct));
 }
 
-export function resolveXlsxDifferentialFormat(styles, theme, differentialFormatIndex) {
+export function resolveXlsxDifferentialFormat(styles: Record<string, any>, theme: Record<string, any>, differentialFormatIndex: number) {
     const model = styles ?? defaultXlsxStylesModel();
     if (!Number.isSafeInteger(differentialFormatIndex) || differentialFormatIndex < 0
         || differentialFormatIndex >= model.differentialFormats.length) {
@@ -346,7 +346,7 @@ export function resolveXlsxDifferentialFormat(styles, theme, differentialFormatI
     });
 }
 
-function parseNumberFormats(container, namespaceUri, extensions) {
+function parseNumberFormats(container: OoxmlXmlElement, namespaceUri: string, extensions: Map<number, any>) {
     const formats = new Map();
     for (const element of countedChildren(container, namespaceUri, 'numFmt', 'numFmts')) {
         const id = requiredUnsigned(element, 'numFmtId', 'number format id', 0xFFFF_FFFF);
@@ -356,7 +356,7 @@ function parseNumberFormats(container, namespaceUri, extensions) {
         parseXlsxNumberFormat(code);
         if (formats.has(id))
             throw new Error(`Duplicate XLSX number format id: ${id}`);
-        const extension = extendedNumberFormat(element, code);
+        const extension = extendedNumberFormat(element as Parameters<typeof extendedNumberFormat>[0], code);
         if (extension) {
             parseXlsxNumberFormat(extension.formatCode16);
             extensions.set(id, extension);
@@ -366,12 +366,12 @@ function parseNumberFormats(container, namespaceUri, extensions) {
     return Object.freeze(formats);
 }
 
-function parseCounted(container, namespaceUri, childName, label, parser, onCountMismatch) {
+function parseCounted(container: OoxmlXmlElement, namespaceUri: string, childName: string, label: string, parser: (...args: any[]) => any, onCountMismatch?: any) {
     const children = countedChildren(container, namespaceUri, childName, label, onCountMismatch);
     return Object.freeze(children.map((child, index) => Object.freeze({ index, ...parser(child, namespaceUri, index) })));
 }
 
-function countedChildren(container, namespaceUri, childName, label, onCountMismatch) {
+function countedChildren(container: OoxmlXmlElement, namespaceUri: string, childName: string, label: string, onCountMismatch?: (...args: any[]) => any) {
     if (!container)
         return [];
     const children = childOoxmlElements(container);
@@ -388,13 +388,13 @@ function countedChildren(container, namespaceUri, childName, label, onCountMisma
     return children;
 }
 
-function parseFont(element, namespaceUri, sparse) {
+function parseFont(element: OoxmlXmlElement, namespaceUri: string, sparse: boolean) {
     const values = uniqueChildren(element, namespaceUri, 'font');
     const toggles = Object.fromEntries([['bold','b'], ['italic','i'], ['strike','strike'], ['outline','outline'],
         ['shadow','shadow'], ['condense','condense'], ['extend','extend']].filter(([, child]) => sparse !== true || values.has(child))
         .map(([property, child]) => [property, booleanChild(values.get(child), true)]));
     return {
-        ...layoutBoolean(element, 'knownFonts'),
+        ...layoutBoolean(element as Parameters<typeof layoutBoolean>[0], 'knownFonts'),
         ...toggles,
         ...(values.get('u') ? { underline: enumeratedValue(valueAttribute(values.get('u')) ?? 'single', XLSX_FONT_UNDERLINE_VALUES, 'font underline') } : {}),
         ...(values.get('vertAlign') ? { verticalAlignment: enumeratedValue(requiredValue(values.get('vertAlign'), 'font vertical alignment'), XLSX_FONT_VERTICAL_ALIGNMENT_VALUES, 'font vertical alignment') } : {}),
@@ -407,13 +407,13 @@ function parseFont(element, namespaceUri, sparse) {
     };
 }
 
-function parseFill(element, namespaceUri) {
+function parseFill(element: OoxmlXmlParent, namespaceUri: string) {
     const children = childOoxmlElements(element, namespaceUri);
     // Both arms of CT_Fill's choice are optional.
     if (!children.length) return DEFAULT_FILL;
-    if (children.length !== 1 || !['patternFill', 'gradientFill'].includes(children[0].name.localName))
+    if (children.length !== 1 || !['patternFill', 'gradientFill'].includes(children[0]!.name.localName))
         throw new Error('XLSX fill must contain exactly one patternFill or gradientFill');
-    const fill = children[0];
+    const fill = children[0]!;
     if (fill.name.localName === 'patternFill') {
         const pattern = enumeratedValue(getOoxmlAttribute(fill, undefined, 'patternType') ?? 'none', XLSX_FILL_PATTERN_VALUES, 'fill pattern');
         const [foreground, background] = orderedPair(fill, namespaceUri, 'fgColor', 'bgColor');
@@ -427,9 +427,9 @@ function parseFill(element, namespaceUri) {
         throw new Error('XLSX gradient fill requires stop elements');
     const stops = childOoxmlElements(fill, namespaceUri, 'stop').map((stop) => {
         const colors = childOoxmlElements(stop, namespaceUri);
-        if (colors.length !== 1 || colors[0].name.localName !== 'color')
+        if (colors.length !== 1 || colors[0]!.name.localName !== 'color')
             throw new Error('XLSX gradient stop must contain exactly one color');
-        return Object.freeze({ position: finiteAttribute(stop, 'position', 'gradient stop position', 0, 1), color: parseColor(colors[0], 'gradient stop') });
+        return Object.freeze({ position: finiteAttribute(stop, 'position', 'gradient stop position', 0, 1), color: parseColor(colors[0]!, 'gradient stop') });
     });
     return {
         kind: 'gradient', type: enumeratedValue(getOoxmlAttribute(fill, undefined, 'type') ?? 'linear', XLSX_GRADIENT_TYPE_VALUES, 'gradient fill type'),
@@ -440,7 +440,7 @@ function parseFill(element, namespaceUri) {
     };
 }
 
-function parseBorder(element, namespaceUri) {
+function parseBorder(element: OoxmlXmlElement, namespaceUri: string) {
     const values = uniqueChildren(element, namespaceUri, 'border');
     const border = {
         diagonalUp: booleanAttribute(element, 'diagonalUp', false), diagonalDown: booleanAttribute(element, 'diagonalDown', false),
@@ -451,7 +451,7 @@ function parseBorder(element, namespaceUri) {
         if (!item)
             continue;
         const color = firstOoxmlElement(item, namespaceUri, 'color');
-        border[side] = Object.freeze({
+        (border as Record<string, unknown>)[side] = Object.freeze({
             ...(getOoxmlAttribute(item, undefined, 'style') ? { style: enumeratedValue(getOoxmlAttribute(item, undefined, 'style'), XLSX_BORDER_STYLE_VALUES, `border ${side} style`) } : {}),
             ...(color ? { color: parseColor(color, `border ${side}`) } : {}),
         });
@@ -459,7 +459,7 @@ function parseBorder(element, namespaceUri) {
     return border;
 }
 
-function parseFormat(element, namespaceUri) {
+function parseFormat(element: OoxmlXmlElement, namespaceUri: string) {
     const alignmentElements = childOoxmlElements(element, namespaceUri, 'alignment');
     const protectionElements = childOoxmlElements(element, namespaceUri, 'protection');
     let previous = -1;
@@ -483,7 +483,7 @@ function parseFormat(element, namespaceUri) {
     };
 }
 
-function parseAlignment(element) {
+function parseAlignment(element: OoxmlXmlElement) {
     if (childOoxmlElements(element).length) throw new Error('XLSX alignment must be empty');
     const horizontal = getOoxmlAttribute(element, undefined, 'horizontal') === undefined ? undefined
         : enumeratedValue(getOoxmlAttribute(element, undefined, 'horizontal'), XLSX_HORIZONTAL_ALIGNMENT_VALUES, 'alignment horizontal');
@@ -504,12 +504,12 @@ function parseAlignment(element) {
     };
 }
 
-function parseProtection(element) {
+function parseProtection(element: OoxmlXmlElement) {
     if (childOoxmlElements(element).length) throw new Error('XLSX protection must be empty');
     return { locked: booleanAttribute(element, 'locked', true), hidden: booleanAttribute(element, 'hidden', false) };
 }
 
-function parseNamedStyle(element) {
+function parseNamedStyle(element: OoxmlXmlElement) {
     // CT_CellStyle requires xfId only. An unnamed entry can still be
     // referenced and must not turn into a selectable, invented style.
     const name = getOoxmlAttribute(element, undefined, 'name') ?? '';
@@ -521,7 +521,7 @@ function parseNamedStyle(element) {
     };
 }
 
-export function parseDifferentialFormat(element, namespaceUri) {
+export function parseDifferentialFormat(element: OoxmlXmlElement, namespaceUri: string) {
     const values = uniqueChildren(element, namespaceUri, 'dxf');
     const numberFormatCode = values.get('numFmt')
         ? getOoxmlAttribute(values.get('numFmt'), '', 'formatCode')
@@ -530,7 +530,7 @@ export function parseDifferentialFormat(element, namespaceUri) {
         throw new Error('XLSX dxf number format code is required');
     if (numberFormatCode !== undefined)
         parseXlsxNumberFormat(numberFormatCode);
-    const extension = values.get('numFmt') && extendedNumberFormat(values.get('numFmt'), numberFormatCode);
+    const extension = values.get('numFmt') && extendedNumberFormat(values.get('numFmt'), numberFormatCode!);
     if (extension) parseXlsxNumberFormat(extension.formatCode16);
     return {
         ...(values.get('font') ? { font: parseFont(values.get('font'), namespaceUri, true) } : {}),
@@ -555,7 +555,7 @@ const tableRegionTypes = [
     'firstRowSubheading', 'secondRowSubheading', 'thirdRowSubheading', 'pageFieldLabels', 'pageFieldValues',
 ];
 
-function parseTableStyles(container, namespaceUri) {
+function parseTableStyles(container: OoxmlXmlElement | undefined, namespaceUri: string) {
     if (!container)
         return Object.freeze({ styles: Object.freeze([]) });
     const styles = countedChildren(container, namespaceUri, 'tableStyle', 'tableStyles').map((style) => {
@@ -577,21 +577,21 @@ function parseTableStyles(container, namespaceUri) {
     });
 }
 
-function orderedPair(parent, namespaceUri, first, second) {
-    const children = childOoxmlElements(parent, namespaceUri);
+function orderedPair(parent: OoxmlXmlElement | undefined, namespaceUri: string, first: string, second: string) {
+    const children = childOoxmlElements(parent!, namespaceUri);
     let index = 0;
-    const take = name => children[index]?.name.localName === name ? children[index++] : undefined;
+    const take = (name: string) => children[index]?.name.localName === name ? children[index++] : undefined;
     const pair = [take(first), take(second)];
     if (index !== children.length)
-        throw new Error(`XLSX ${parent.name.localName} contains a duplicate, unsupported or misplaced ${children[index].name.localName}`);
+        throw new Error(`XLSX ${parent!.name.localName} contains a duplicate, unsupported or misplaced ${children[index]!.name.localName}`);
     return pair;
 }
 
-function parseColors(container, namespaceUri) {
+function parseColors(container: OoxmlXmlElement, namespaceUri: string) {
     if (!container)
         return Object.freeze({ indexed: Object.freeze([]), mru: Object.freeze([]) });
     const [indexed, mru] = orderedPair(container, namespaceUri, 'indexedColors', 'mruColors');
-    function records(group, childName) {
+    function records(group: OoxmlXmlElement | undefined, childName: string) {
         if (!group) return [];
         const children = childOoxmlElements(group, namespaceUri);
         if (!children.length || children.some(node => node.name.localName !== childName))
@@ -608,7 +608,7 @@ function parseColors(container, namespaceUri) {
     });
 }
 
-function validateStyleResources(model, partPath, diagnostics, containers, namespaceUri) {
+function validateStyleResources(model: Record<string, any>, partPath: string, diagnostics: any[], containers: Map<string, any>, namespaceUri: string) {
     // A bad resource must not hide unrelated cells. Index the broken links
     // once, then attach the originating xf to every affected presentation.
     const base = new Map(), invalid = new Map();
@@ -621,7 +621,7 @@ function validateStyleResources(model, partPath, diagnostics, containers, namesp
         const source = formats.length && resources.some(([, records]) => !records.length)
             ? childOoxmlElements(containers.get(collection), namespaceUri, 'xf') : undefined;
         for (const format of formats) {
-            const report = attribute => {
+            const report = (attribute: string) => {
                 const value = format[attribute];
                 const issue = Object.freeze({code:'XLSX_INVALID_STYLE_REFERENCE', partPath,
                     collection, index:format.index, attribute, value,
@@ -631,7 +631,7 @@ function validateStyleResources(model, partPath, diagnostics, containers, namesp
             };
             for (const [attribute, records] of resources) {
                 if (format[attribute] === undefined || format[attribute] < records.length) continue;
-                if (!records.length && getOoxmlAttribute(source[format.index], '', attribute) === undefined) continue;
+                if (!records.length && getOoxmlAttribute(source![format.index], '', attribute) === undefined) continue;
                 report(attribute);
             }
             // IDs below 164 are reserved for built-in and locale formats.
@@ -651,8 +651,8 @@ function validateStyleResources(model, partPath, diagnostics, containers, namesp
     return invalid;
 }
 
-function mergeFormats(base, direct) {
-    const inherited = (property, applyProperty, fallback) => (
+function mergeFormats(base: Record<string, any>, direct: Record<string, any>) {
+    const inherited = (property: string, applyProperty: string, fallback?: number) => (
         direct[applyProperty] === false
             ? base[property] ?? fallback
             : direct[property] ?? base[property] ?? fallback
@@ -669,18 +669,18 @@ function mergeFormats(base, direct) {
     };
 }
 
-export function validateXlsxTextRotation(value) {
+export function validateXlsxTextRotation(value: number) {
     if (!Number.isSafeInteger(value) || value < 0 || (value > 180 && value !== 255))
         throw new RangeError(`Invalid XLSX alignment text rotation: ${value}`);
     return value;
 }
 
-export function resolveFont(font, theme, colors) {
+export function resolveFont(font: Record<string, any>, theme: Record<string, any>, colors: any[]) {
     const name = schemeTypeface(font, theme) || font.name || 'Calibri';
     return Object.freeze({ ...font, name, color: resolveColor(font.color ?? { kind: 'theme', index: 1 }, theme, colors) });
 }
 
-export function resolveDifferentialFont(font, theme, colors) {
+export function resolveDifferentialFont(font: Record<string, any>, theme: Record<string, any>, colors: any[]) {
     const resolved = { ...font };
     if (font.name || font.scheme) {
         resolved.name = schemeTypeface(font, theme) || font.name;
@@ -694,24 +694,24 @@ export function resolveDifferentialFont(font, theme, colors) {
 // Its charset selects the corresponding script in the theme's font collection.
 const eastAsianScripts = { 128: 'Jpan', 129: 'Hang', 134: 'Hans', 136: 'Hant' };
 
-function schemeTypeface(font, theme) {
+function schemeTypeface(font: Record<string, any>, theme: Record<string, any>) {
     const { scheme, charset } = font;
     if (scheme !== 'major' && scheme !== 'minor') return undefined;
     const collection = theme?.fonts?.[scheme];
-    const script = eastAsianScripts[charset];
+    const script = eastAsianScripts[charset as keyof typeof eastAsianScripts];
     if (script) return collection?.scripts?.[script] || collection?.eastAsian || font.name || collection?.latin;
     return collection?.latin;
 }
 
-function resolveFill(fill, theme, colors) {
+function resolveFill(fill: Record<string, any>, theme: Record<string, any>, colors: any[]) {
     return Object.freeze({ ...fill,
         ...(fill.foreground ? { foreground: resolveColor(fill.foreground, theme, colors) } : {}),
         ...(fill.background ? { background: resolveColor(fill.background, theme, colors) } : {}),
-        ...(fill.stops ? { stops: Object.freeze(fill.stops.map((stop) => Object.freeze({ ...stop, color: resolveColor(stop.color, theme, colors) }))) } : {}),
+        ...(fill.stops ? { stops: Object.freeze(fill.stops.map((stop: Record<string, any>) => Object.freeze({ ...stop, color: resolveColor(stop.color, theme, colors) }))) } : {}),
     });
 }
 
-function resolveBorder(border, theme, colors) {
+function resolveBorder(border: any, theme: Record<string, any>, colors: any[]) {
     const resolved = { ...border };
     for (const side of BORDER_SIDES) {
         if (border[side])
@@ -720,7 +720,7 @@ function resolveBorder(border, theme, colors) {
     return Object.freeze(resolved);
 }
 
-function resolveColor(color, theme, colors) {
+function resolveColor(color: Record<string, any>, theme: Record<string, any>, colors: Record<string, any> | undefined) {
     if (color.kind === 'rgb')
         return Object.freeze({ ...color, rgb: color.tint ? applyXlsxColorTint(color.rgb, color.tint) : color.rgb });
     if (color.kind === 'theme') {
@@ -739,7 +739,7 @@ function resolveColor(color, theme, colors) {
 
 export { parseColor as parseXlsxStyleColor, resolveColor as resolveXlsxStyleColor };
 
-function uniqueChildren(element, namespaceUri, label) {
+function uniqueChildren(element: OoxmlXmlParent, namespaceUri: string, label: string) {
     const map = new Map();
     for (const child of childOoxmlElements(element)) {
         if (child.name.namespaceUri !== namespaceUri)
@@ -751,7 +751,7 @@ function uniqueChildren(element, namespaceUri, label) {
     return map;
 }
 
-function booleanChild(element, fallback) {
+function booleanChild(element: OoxmlXmlElement, fallback: boolean) {
     if (!element)
         return false;
     const val = valueAttribute(element)?.trim();
@@ -761,7 +761,7 @@ function booleanChild(element, fallback) {
     throw new Error(`XLSX font ${element.name.localName} val must be a boolean`);
 }
 
-function booleanAttribute(element, name, fallback) {
+function booleanAttribute(element: OoxmlXmlElement, name: string, fallback: boolean): boolean {
     const value = getOoxmlAttribute(element, undefined, name);
     if (value === undefined)
         return fallback;
@@ -772,47 +772,47 @@ function booleanAttribute(element, name, fallback) {
     throw new Error(`XLSX boolean ${name} is invalid: ${value}`);
 }
 
-function optionalBooleanProperty(element, name) {
+function optionalBooleanProperty(element: OoxmlXmlElement, name: string) {
     return getOoxmlAttribute(element, undefined, name) === undefined
         ? {}
         : { [name]: booleanAttribute(element, name, false) };
 }
 
-function requiredValue(element, label) {
+function requiredValue(element: OoxmlXmlElement, label: string) {
     const value = valueAttribute(element);
     if (value === undefined)
         throw new Error(`XLSX ${label} val is required`);
     return value;
 }
 
-function valueAttribute(element) {
+function valueAttribute(element: OoxmlXmlElement | undefined): string | undefined {
     return getOoxmlAttribute(element, undefined, 'val');
 }
 
-function enumeratedValue(value, allowed, label) {
+function enumeratedValue(value: string | undefined, allowed: Record<string, any>, label: string) {
     if (!allowed.includes(value))
         throw new Error(`XLSX ${label} is invalid: ${value}`);
     return value;
 }
 
-function requiredUnsigned(element, name, label, maximum) {
+function requiredUnsigned(element: OoxmlXmlElement, name: string, label: string, maximum: number): number {
     const value = getOoxmlAttribute(element, undefined, name);
     if (value === undefined)
         throw new Error(`XLSX ${label} is required`);
     return parseUnsigned(value, label, maximum);
 }
 
-function unsignedAttribute(element, name, label, maximum, fallback) {
+function unsignedAttribute(element: OoxmlXmlElement, name: string, label: string, maximum: number, fallback?: number): number {
     const value = getOoxmlAttribute(element, undefined, name);
-    return value === undefined ? fallback : parseUnsigned(value, label, maximum);
+    return value === undefined ? fallback! : parseUnsigned(value, label, maximum);
 }
 
-function optionalUnsignedAttribute(element, name, label, maximum) {
+function optionalUnsignedAttribute(element: OoxmlXmlElement, name: string, label: string, maximum: number): number | undefined {
     const value = getOoxmlAttribute(element, undefined, name);
     return value === undefined ? undefined : parseUnsigned(value, label, maximum);
 }
 
-function parseUnsigned(value, label, maximum) {
+function parseUnsigned(value: string, label: string, maximum: number): number {
     if (!/^(?:[+]?\d+|-0+)$/u.test(value.trim()))
         throw new Error(`XLSX ${label} must be an unsigned integer: ${value}`);
     const parsed = Number(value) || 0;
@@ -821,7 +821,7 @@ function parseUnsigned(value, label, maximum) {
     return parsed;
 }
 
-function optionalSignedAttribute(element, name, label, minimum, maximum) {
+function optionalSignedAttribute(element: OoxmlXmlElement, name: string, label: string, minimum: number, maximum: number) {
     const value = getOoxmlAttribute(element, undefined, name);
     if (value === undefined)
         return undefined;
@@ -833,14 +833,14 @@ function optionalSignedAttribute(element, name, label, minimum, maximum) {
     return parsed;
 }
 
-function finiteAttribute(element, name, label, minimum, maximum) {
+function finiteAttribute(element: OoxmlXmlElement, name: string, label: string, minimum: number, maximum: number) {
     const value = optionalFiniteAttribute(element, name, label, minimum, maximum);
     if (value === undefined)
         throw new Error(`XLSX ${label} is required`);
     return value;
 }
 
-function optionalFiniteAttribute(element, name, label, minimum = -Number.MAX_VALUE, maximum = Number.MAX_VALUE) {
+function optionalFiniteAttribute(element: OoxmlXmlElement | undefined, name: string, label: string, minimum = -Number.MAX_VALUE, maximum = Number.MAX_VALUE) {
     const value = getOoxmlAttribute(element, undefined, name);
     if (value === undefined)
         return undefined;
@@ -850,7 +850,7 @@ function optionalFiniteAttribute(element, name, label, minimum = -Number.MAX_VAL
     return parsed;
 }
 
-function assertIndex(value, length, label) {
+function assertIndex(value: number, length: number, label: string) {
     if (!Number.isSafeInteger(value) || value < 0 || value >= length)
         throw new RangeError(`XLSX ${label} ${value} is outside 0:${Math.max(0, length - 1)}`);
 }

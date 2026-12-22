@@ -311,9 +311,9 @@ export function summarizeXlsxSelectionStyles(sheet: StyleSheet, request: Documen
     const paint = previewCellStyle(resolved,undefined);
     return {
       locked:resolved.protection?.locked!==false, hidden:resolved.protection?.hidden===true,
-      bold:resolved.font.bold===true, italic:resolved.font.italic===true,
-      underline:resolved.font.underline ?? 'none', fontFamily:paint.fontFamily, fontSize:paint.fontSize,
-      strike:!!resolved.font.strike,verticalAlign:paint.verticalAlign??'bottom',indent:paint.indent??0,
+      bold:(resolved.font as { bold?: boolean }).bold===true, italic:(resolved.font as { italic?: boolean }).italic===true,
+      underline:(resolved.font as { underline?: any }).underline ?? 'none', fontFamily:paint.fontFamily, fontSize:paint.fontSize,
+      strike:!!(resolved.font as { strike?: any }).strike,verticalAlign:paint.verticalAlign??'bottom',indent:paint.indent??0,
       alignment:resolved.alignment.horizontal ?? 'general', wrap:paint.whiteSpace==='pre-wrap',
       numberFormat:paint.numberFormat, namedStyle:paint.namedStyle, color:JSON.stringify(paint.fontColorSource),
       fill:JSON.stringify(['backgroundColor' in paint ? paint.backgroundColor : undefined,paint.backgroundImage,paint.fillColorSource]),

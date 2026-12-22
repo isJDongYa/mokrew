@@ -6,12 +6,12 @@ import { firstChildInNamespace } from '../presentation/editorXmlSupport.js';
 type Syntax = PictureEffectMarkup['children'][number];
 
 export function activePptxPictureBlip(slideRoot: Syntax, picture: Syntax, presentationml: string, drawingml: string) {
-  const directBlip = (shape: Syntax | undefined) => firstChildInNamespace(firstChildInNamespace(shape, 'blipFill', presentationml), 'blip', drawingml);
+  const directBlip = (shape: Syntax | undefined) => firstChildInNamespace(firstChildInNamespace(shape as Parameters<typeof firstChildInNamespace>[0], 'blipFill', presentationml), 'blip', drawingml);
   const direct = directBlip(picture);
   if (direct) return direct;
   let activePicture: Syntax | undefined;
   const rawBlips = new WeakMap<Syntax, Syntax>();
-  processMarkupCompatibility({ kind: 'document', children: [slideRoot] }, SUPPORTED_PPTX_NAMESPACES, {
+  processMarkupCompatibility({ kind: 'document', children: [slideRoot as import("@mokrew/document/opc/ooxml/index").OoxmlXmlElement] }, SUPPORTED_PPTX_NAMESPACES, {
     ignorePreservation: true,
     onElement(source: Syntax, projected: Syntax) {
       if (source === picture) activePicture = projected;

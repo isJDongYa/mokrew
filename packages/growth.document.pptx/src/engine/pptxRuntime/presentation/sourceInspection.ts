@@ -1,3 +1,4 @@
+import type { OoxmlXmlParseLimits } from '@mokrew/document/opc/ooxml/index';
 import { decodeOoxmlXmlSource, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 
 type Name = { namespaceUri: string; localName: string; qualifiedName: string };
@@ -86,7 +87,7 @@ export function inspectPresentationXmlSource(bytes: Uint8Array, part: string, se
   const source = decodeOoxmlXmlSource(bytes);
   const locations = new WeakMap<Element, Span>();
   const attributes = new WeakMap<Attribute, AttributeSpan>();
-  const parsed = parseOoxmlXml(source, part, section === 'source-elements' ? { locations } : { attributeLocations: attributes }) as { children: Child[] };
+  const parsed = parseOoxmlXml(source, part, (section === 'source-elements' ? { locations } : { attributeLocations: attributes }) as OoxmlXmlParseLimits) as { children: Child[] };
   const lines = [0];
   for (const match of source.matchAll(/\r\n|[\r\n]/gu)) lines.push(match.index + match[0].length);
   const terms = query.split(/\s+/u).filter(Boolean).map(value => {

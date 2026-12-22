@@ -1,11 +1,11 @@
-// @ts-nocheck
+import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
-import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxAdvancedDataCatalog } from './advancedData.js';
 
-export function disableXlsxExternalRefresh(entries) {
+export function disableXlsxExternalRefresh(entries: OoxmlArchiveEntries) {
     const before = snapshotXlsxPartState(entries);
     const inspection = inspectXlsxPackage(entries);
     const packageModel = readXlsxPackageGraph(entries);
@@ -14,16 +14,16 @@ export function disableXlsxExternalRefresh(entries) {
             if (relationship.targetMode !== 'Internal' || !entries.has(relationship.resolvedTarget))
                 continue;
             const kind = relationship.type.split('/').pop();
-            if (!['connections', 'pivotCacheDefinition', 'queryTable'].includes(kind))
+            if (!['connections', 'pivotCacheDefinition', 'queryTable'].includes(kind!))
                 continue;
-            disablePart(entries, relationship.resolvedTarget, inspection.profile.spreadsheetml, kind);
+            disablePart(entries as Map<string, Uint8Array>, relationship.resolvedTarget, inspection.profile.spreadsheetml, kind);
         }
     }
     parseXlsxAdvancedDataCatalog(entries, inspection);
     return Object.freeze(diffXlsxPartState(before, entries));
 }
 
-function disablePart(entries, partPath, namespaceUri, kind) {
+function disablePart(entries: Map<string, Uint8Array>, partPath: string, namespaceUri: string, kind: string | undefined) {
     const document = readXlsxPartTree(entries, partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== namespaceUri)

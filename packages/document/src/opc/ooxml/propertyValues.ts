@@ -90,7 +90,7 @@ function readValue(element: Element, namespace: string, depth = 0): Variant {
     }
     if (type === 'vector' || type === 'array') {
         const baseType = getOoxmlAttribute(element, '', 'baseType');
-        if (!(type === 'vector' ? vectorTypes : arrayTypes).has(baseType) || raw.trim()
+        if (!(type === 'vector' ? vectorTypes : arrayTypes).has(baseType!) || raw.trim()
             || nodes.some(node => node.name.localName !== baseType)) fail(type + ' baseType');
         const limits: Record<string, number> = {};
         if (type === 'array') {

@@ -1,3 +1,4 @@
+import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE, SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { decodeOoxmlXmlSource, parseOoxmlXml, serializeOoxmlXml, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -28,7 +29,7 @@ function sourceSlots(text: string, part: string): Slot[] {
     },
   });
   const slots = [...elements].map(element => ({ ...locations.get(element)!,
-    key: 'element:' + serializeOoxmlXml({ kind: 'document', children: [element] }) }));
+    key: 'element:' + serializeOoxmlXml({ kind: 'document', children: [element as OoxmlXmlNode] }) }));
   for (const [attribute, owner] of opaqueAttributes) {
     const range = attributeLocations.get(attribute);
     if (!range) continue;

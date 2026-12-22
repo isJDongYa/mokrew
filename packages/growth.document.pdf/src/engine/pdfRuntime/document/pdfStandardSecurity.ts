@@ -1,4 +1,7 @@
-// @ts-nocheck
+import type {
+  PdfCryptFilterSnapshot, PdfStandardAuthenticationResult, PdfStandardCryptMethod, PdfStandardDecryptor,
+} from '../pdfTypes.js';
+import type { PdfDictValue, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfBooleanValue, pdfNameValue, pdfNumericValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfCryptParameterName } from './pdfCryptParameters.js';
@@ -10,10 +13,10 @@ const STANDARD_SECURITY_PADDING = Buffer.from([
     0x2e, 0x2e, 0x00, 0xb6, 0xd0, 0x68, 0x3e, 0x80,
     0x2f, 0x0c, 0xa9, 0xfe, 0x64, 0x53, 0x69, 0x7a,
 ]);
-function md5(data, cryptography) {
+function md5(data: Buffer, cryptography: typeof import('node:crypto')): Buffer {
     return cryptography.createHash('md5').update(data).digest();
 }
-function rc4(key, data) {
+function rc4(key: Buffer, data: Buffer): Buffer {
     const state = Array.from({ length: 256 }, (_value, index) => index);
     let j = 0;
     for (let index = 0; index < 256; index += 1) {
@@ -32,15 +35,15 @@ function rc4(key, data) {
     }
     return output;
 }
-function paddedPassword(password) {
+function paddedPassword(password: Buffer): Buffer {
     return Buffer.concat([password, STANDARD_SECURITY_PADDING]).subarray(0, 32);
 }
-function int32Le(value) {
+function int32Le(value: number): Buffer {
     const buffer = Buffer.alloc(4);
     buffer.writeUInt32LE(value >>> 0, 0);
     return buffer;
 }
-export function pdfStandardKeyLengthBytes(encryptDict, revision, cryptFilters: readonly {method?: string}[] = []) {
+export function pdfStandardKeyLengthBytes(encryptDict: PdfDictValue, revision: number, cryptFilters: readonly {method?: string}[] = []): number {
     if (revision >= 5) {
         return 32;
     }
@@ -53,7 +56,7 @@ export function pdfStandardKeyLengthBytes(encryptDict, revision, cryptFilters: r
     const keyLengthBits = pdfNumericValue(encryptDict.entries.Length) ?? 40;
     return Math.max(5, Math.min(16, Math.floor(keyLengthBits / 8)));
 }
-function ownerPasswordKey(password, revision, keyLengthBytes, cryptography, fullDigest) {
+function ownerPasswordKey(password: Buffer, revision: number, keyLengthBytes: number, cryptography: typeof import('node:crypto'), fullDigest: boolean): Buffer {
     let digest = md5(paddedPassword(password), cryptography);
     if (revision >= 3) {
         for (let index = 0; index < 50; index += 1) {
@@ -62,22 +65,22 @@ function ownerPasswordKey(password, revision, keyLengthBytes, cryptography, full
     }
     return digest.subarray(0, keyLengthBytes);
 }
-function xorKey(key, value) {
+function xorKey(key: Buffer, value: number): Buffer {
     return Buffer.from(key.map((byte) => byte ^ value));
 }
-function decryptOwnerEntry(ownerEntry, ownerPassword, revision, keyLengthBytes, cryptography, fullDigest) {
+function decryptOwnerEntry(ownerEntry: Buffer, ownerPassword: Buffer, revision: number, keyLengthBytes: number, cryptography: typeof import('node:crypto'), fullDigest: boolean): Buffer {
     const key = ownerPasswordKey(ownerPassword, revision, keyLengthBytes, cryptography, fullDigest);
     if (revision <= 2) {
         return rc4(key, ownerEntry.subarray(0, 32));
     }
-    let data = Buffer.alloc(32);
+    let data: Buffer = Buffer.alloc(32);
     ownerEntry.copy(data, 0, 0, 32);
     for (let index = 19; index >= 0; index -= 1) {
         data = rc4(xorKey(key, index), data);
     }
     return data;
 }
-function computeStandardFileKey(password, ownerEntry, permissions, fileId, revision, keyLengthBytes, encryptMetadata, cryptography) {
+function computeStandardFileKey(password: Buffer, ownerEntry: Buffer, permissions: number, fileId: Buffer, revision: number, keyLengthBytes: number, encryptMetadata: boolean, cryptography: typeof import('node:crypto')): Buffer {
     const pieces = [paddedPassword(password), ownerEntry.subarray(0, 32), int32Le(permissions), fileId];
     if (revision >= 4 && !encryptMetadata) {
         pieces.push(Buffer.from([0xff, 0xff, 0xff, 0xff]));
@@ -90,7 +93,7 @@ function computeStandardFileKey(password, ownerEntry, permissions, fileId, revis
     }
     return digest.subarray(0, keyLengthBytes);
 }
-function computeUserEntry(fileKey, fileId, revision, cryptography) {
+function computeUserEntry(fileKey: Buffer, fileId: Buffer, revision: number, cryptography: typeof import('node:crypto')): Buffer {
     if (revision <= 2) {
         return rc4(fileKey, STANDARD_SECURITY_PADDING);
     }
@@ -100,11 +103,11 @@ function computeUserEntry(fileKey, fileId, revision, cryptography) {
     }
     return Buffer.concat([data, Buffer.alloc(16)]).subarray(0, 32);
 }
-function userEntryMatches(computed, actual, revision) {
+function userEntryMatches(computed: Buffer, actual: Buffer, revision: number): boolean {
     const byteLength = revision <= 2 ? 32 : 16;
     return computed.subarray(0, byteLength).equals(actual.subarray(0, byteLength));
 }
-export function authenticatePdfStandardSecurity(encryptDict, fileIds, password, cryptography, cryptFilters: readonly {method?: string}[] = []) {
+export function authenticatePdfStandardSecurity(encryptDict: PdfDictValue, fileIds: Buffer[], password: string, cryptography: typeof import('node:crypto'), cryptFilters: readonly {method?: string}[] = []): PdfStandardAuthenticationResult | null {
     const revision = pdfNumericValue(encryptDict.entries.R) ?? 0;
     if (revision < 2 || revision > 7 || revision === 7 && pdfNumericValue(encryptDict.entries.V) !== 6) {
         return null;
@@ -119,7 +122,7 @@ export function authenticatePdfStandardSecurity(encryptDict, fileIds, password, 
         return authenticatePdfStandardAes256Security(encryptDict, password, cryptography);
     }
     const permissions = pdfNumericValue(encryptDict.entries.P);
-    if (!Number.isInteger(permissions) || permissions < -0x80000000 || permissions > 0xffffffff) {
+    if (!Number.isInteger(permissions) || permissions! < -0x80000000 || permissions! > 0xffffffff) {
         return null;
     }
     const keyLengthBytes = pdfStandardKeyLengthBytes(encryptDict, revision, cryptFilters);
@@ -127,7 +130,7 @@ export function authenticatePdfStandardSecurity(encryptDict, fileIds, password, 
     const suppliedPassword = Buffer.from(password, 'latin1');
     let recoveredUserPassword;
     try {
-        const userFileKey = computeStandardFileKey(suppliedPassword, ownerEntry, permissions, fileId, revision, keyLengthBytes, encryptMetadata, cryptography);
+        const userFileKey = computeStandardFileKey(suppliedPassword, ownerEntry, permissions!, fileId, revision, keyLengthBytes, encryptMetadata, cryptography);
         if (userEntryMatches(computeUserEntry(userFileKey, fileId, revision, cryptography), userEntry, revision)) {
             return { fileKey: userFileKey, authenticatedAs: 'user' };
         }
@@ -136,7 +139,7 @@ export function authenticatePdfStandardSecurity(encryptDict, fileIds, password, 
         // Algorithm 3 hashes the full digest. Some legacy writers instead reuse Algorithm 2's truncated digest loop.
         for (const fullDigest of variableRc4 ? [true,false] : [false]) {
             recoveredUserPassword = decryptOwnerEntry(ownerEntry, suppliedPassword, revision, keyLengthBytes, cryptography, fullDigest);
-            const ownerFileKey = computeStandardFileKey(recoveredUserPassword, ownerEntry, permissions, fileId, revision, keyLengthBytes, encryptMetadata, cryptography);
+            const ownerFileKey = computeStandardFileKey(recoveredUserPassword, ownerEntry, permissions!, fileId, revision, keyLengthBytes, encryptMetadata, cryptography);
             recoveredUserPassword.fill(0);
             if (userEntryMatches(computeUserEntry(ownerFileKey, fileId, revision, cryptography), userEntry, revision)) {
                 return { fileKey: ownerFileKey, authenticatedAs: 'owner' };
@@ -149,7 +152,7 @@ export function authenticatePdfStandardSecurity(encryptDict, fileIds, password, 
         recoveredUserPassword?.fill(0);
     }
 }
-export function pdfCryptMethodForFilter(cryptFilters, filterName, revision) {
+export function pdfCryptMethodForFilter(cryptFilters: PdfCryptFilterSnapshot[], filterName: string | undefined, revision: number): PdfStandardCryptMethod {
     if (filterName === 'Identity') {
         return 'Identity';
     }
@@ -189,7 +192,7 @@ export function pdfCryptMethodForFilter(cryptFilters, filterName, revision) {
     }
     return 'Unsupported';
 }
-function objectCryptKey(fileKey, objectNumber, generationNumber, aes, cryptography) {
+function objectCryptKey(fileKey: Buffer, objectNumber: number, generationNumber: number, aes: boolean, cryptography: typeof import('node:crypto')): Buffer {
     const objectBytes = Buffer.from([
         objectNumber & 0xff,
         (objectNumber >> 8) & 0xff,
@@ -200,10 +203,10 @@ function objectCryptKey(fileKey, objectNumber, generationNumber, aes, cryptograp
     const salt = aes ? Buffer.from('sAlT', 'latin1') : Buffer.alloc(0);
     return md5(Buffer.concat([fileKey, objectBytes, salt]), cryptography).subarray(0, Math.min(fileKey.length + 5, 16));
 }
-export function pdfAes128ObjectKey(fileKey, objectNumber, generationNumber, cryptography) {
+export function pdfAes128ObjectKey(fileKey: Buffer, objectNumber: number, generationNumber: number, cryptography: typeof import('node:crypto')) {
     return objectCryptKey(fileKey, objectNumber, generationNumber, true, cryptography);
 }
-function decryptBytes(data, key, method, cryptography) {
+function decryptBytes(data: Buffer, key: Buffer, method: PdfStandardCryptMethod, cryptography: typeof import('node:crypto')): Buffer {
     if (method === 'Identity') {
         return data;
     }
@@ -236,38 +239,38 @@ function decryptBytes(data, key, method, cryptography) {
     }
     throw new Error('Unsupported PDF Standard security crypt method');
 }
-function isMetadataStream(value) {
+function isMetadataStream(value: PdfStreamValue): boolean {
     return pdfNameValue(value.dict.entries.Type) === 'Metadata';
 }
-function isEmbeddedFileStream(value) {
+function isEmbeddedFileStream(value: PdfStreamValue): boolean {
     return pdfNameValue(value.dict.entries.Type) === 'EmbeddedFile';
 }
-function selectPdfStreamCryptMethod(value, decryptedDict, decryptor) {
-    const sourceFilters = decryptor.resolve(value.dict.entries.Filter);
+function selectPdfStreamCryptMethod(value: PdfStreamValue, decryptedDict: PdfValue, decryptor: PdfStandardDecryptor) {
+    const sourceFilters = decryptor.resolve!(value.dict.entries.Filter);
     const filters = Array.isArray(sourceFilters) ? sourceFilters : sourceFilters === undefined ? [] : [sourceFilters];
-    const indices = filters.flatMap((filter,index) => pdfNameValue(decryptor.resolve(filter)) === 'Crypt' ? [index] : []);
+    const indices = filters.flatMap((filter,index) => pdfNameValue(decryptor.resolve!(filter)) === 'Crypt' ? [index] : []);
     if (!indices.length)
         return { method:isEmbeddedFileStream(value) ? decryptor.embeddedFileMethod : decryptor.streamMethod, dict:decryptedDict };
     if (indices.length !== 1 || indices[0] !== 0) throw new Error('A PDF Crypt filter must be first and unique');
-    const nativeParams = decryptor.resolve(value.dict.entries.DecodeParms);
+    const nativeParams = decryptor.resolve!(value.dict.entries.DecodeParms);
     const params = Array.isArray(nativeParams) ? nativeParams : nativeParams === undefined ? [] : [nativeParams];
-    const filter = pdfCryptParameterName(params[0], item=>decryptor.resolve(item));
-    const method = decryptor.methodForFilter(filter);
+    const filter = pdfCryptParameterName(params[0], item=>decryptor.resolve!(item));
+    const method = decryptor.methodForFilter!(filter);
     if (method === 'Unsupported') throw new Error('Unsupported PDF explicit crypt filter');
-    const { Filter, DecodeParms, ...entries } = decryptedDict.entries;
+    const { Filter, DecodeParms, ...entries } = (decryptedDict! as PdfDictValue).entries;
     if (filters.length > 1) entries.Filter = filters.slice(1);
     if (params.length > 1) entries.DecodeParms = params.slice(1);
-    return { method, explicit:true, dict:{kind:'dict',entries} };
+    return { method, explicit:true, dict:{kind:'dict' as const,entries} };
 }
-function objectKeyForMethod(decryptor, objectNumber, generationNumber, method) {
+function objectKeyForMethod(decryptor: PdfStandardDecryptor, objectNumber: number, generationNumber: number, method: PdfStandardCryptMethod): Buffer {
     return method === 'AESV3' || method === 'AESV4'
         ? decryptor.fileKey
-        : objectCryptKey(decryptor.fileKey, objectNumber, generationNumber, method === 'AESV2', decryptor.cryptography);
+        : objectCryptKey(decryptor.fileKey, objectNumber, generationNumber, method === 'AESV2', decryptor.cryptography!);
 }
-export function decryptPdfStandardValue(value, objectNumber, generationNumber, decryptor) {
+export function decryptPdfStandardValue(value: PdfValue, objectNumber: number, generationNumber: number, decryptor: PdfStandardDecryptor): PdfValue {
     if (typeof value === 'string') {
         const key = objectKeyForMethod(decryptor, objectNumber, generationNumber, decryptor.stringMethod);
-        return decryptBytes(Buffer.from(value, 'latin1'), key, decryptor.stringMethod, decryptor.cryptography).toString('latin1');
+        return decryptBytes(Buffer.from(value, 'latin1'), key, decryptor.stringMethod, decryptor.cryptography!).toString('latin1');
     }
     if (Array.isArray(value)) {
         return value.map((entry) => decryptPdfStandardValue(entry, objectNumber, generationNumber, decryptor));
@@ -278,14 +281,14 @@ export function decryptPdfStandardValue(value, objectNumber, generationNumber, d
         const { method, dict, explicit } = selectPdfStreamCryptMethod(value, decryptedDict, decryptor);
         const key = explicit ? decryptor.fileKey : objectKeyForMethod(decryptor, objectNumber, generationNumber, method);
         return {
-            kind: 'stream',
-            dict,
-            data: shouldDecryptStream ? decryptBytes(value.data, key, method, decryptor.cryptography) : value.data,
+            kind: 'stream' as const,
+            dict: dict as PdfDictValue,
+            data: shouldDecryptStream ? decryptBytes(value.data, key, method, decryptor.cryptography!) : value.data,
             source: value.source,
         };
     }
     if (isPdfDict(value)) {
-        const entries = {};
+        const entries: Record<string, PdfValue> = {};
         const type = pdfNameValue(value.entries.Type);
         const signatureContents = (type === 'Sig' || type === 'DocTimeStamp') && Array.isArray(value.entries.ByteRange);
         for (const [key, entry] of Object.entries(value.entries)) {
@@ -293,7 +296,7 @@ export function decryptPdfStandardValue(value, objectNumber, generationNumber, d
             entries[key] = signatureContents && key === 'Contents'
                 ? entry : decryptPdfStandardValue(entry, objectNumber, generationNumber, decryptor);
         }
-        return { kind: 'dict', entries };
+        return { kind: 'dict' as const, entries };
     }
     if (isPdfName(value) || isPdfRef(value)) {
         return value;

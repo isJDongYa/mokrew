@@ -1,20 +1,21 @@
-// @ts-nocheck
+import type { PdfFontFileStream } from '../pdfTypes.js';
+import type { PdfDictValue, PdfIndirectObject, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfDictFromValue as dictFromValue, pdfDictValue as dictValue, pdfNameValue as nameValue, pdfStreamFromValue as streamFromValue, resolvePdfValue as resolveValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
-export function descendantFontValue(objects, fontDict) {
+export function descendantFontValue(objects: Map<string, PdfIndirectObject>, fontDict: PdfDictValue | null): PdfValue | undefined {
     const descendants = dictValue(objects, fontDict, 'DescendantFonts');
     return Array.isArray(descendants) ? descendants[0] : undefined;
 }
-export function descendantFontForFont(objects, fontDict) {
+export function descendantFontForFont(objects: Map<string, PdfIndirectObject>, fontDict: PdfDictValue | null): PdfDictValue | null {
     return dictFromValue(resolveValue(objects, descendantFontValue(objects, fontDict)));
 }
-export function pdfFontDescriptorForFont(objects, fontDict) {
+export function pdfFontDescriptorForFont(objects: Map<string, PdfIndirectObject>, fontDict: PdfDictValue | null): PdfDictValue | null {
     if (!fontDict) {
         return null;
     }
     const descendant = descendantFontForFont(objects, fontDict);
     return dictFromValue(dictValue(objects, descendant ?? fontDict, 'FontDescriptor'));
 }
-export function pdfFontFileStreamForDescriptor(objects, descriptor, fontDict?: unknown) {
+export function pdfFontFileStreamForDescriptor(objects: Map<string, PdfIndirectObject>, descriptor: PdfDictValue | null, fontDict?: unknown): PdfFontFileStream | null {
     if (!descriptor) {
         return null;
     }
@@ -24,9 +25,9 @@ export function pdfFontFileStreamForDescriptor(objects, descriptor, fontDict?: u
     }
     // /FontFile belongs to a Type 1 or multiple-master font only. In
     // particular it cannot take precedence over a CID program in /FontFile3.
-    const owner=fontDict && (descendantFontForFont(objects,fontDict) ?? fontDict);
+    const owner=fontDict && (descendantFontForFont(objects,fontDict as PdfDictValue | null) ?? fontDict);
     const subtypeName=owner && nameValue(dictValue(objects,owner,'Subtype'));
-    const type1 = (!subtypeName || ['MMType1','Type1'].includes(subtypeName)) &&
+    const type1 = (!subtypeName || ['MMType1','Type1'].includes(subtypeName as string)) &&
         streamFromValue(dictValue(objects, descriptor, 'FontFile'));
     if (type1) {
         return { stream: type1, mimeType: 'application/x-font-type1', format: 'type1', sourceKind: 'FontFile' };

@@ -14,9 +14,8 @@ function only(node:Element|undefined, uri:string, local?:string) {
   if (item && !extra && item.name.namespaceUri===uri && (!local || item.name.localName===local)) return item;
 }
 
-// Restrict the editable slot to a direct, single shape. Never descend into a
-// nested choice or an opaque wrapper to find something that looks like a label.
-function simpleLabel(choice:Element) {
+// Restrict edits to a single direct shape, outside nested choices and opaque wrappers.
+function activeShape(choice:Element) {
   const drawing = elements(choice)[0];
   const w = drawing?.name.namespaceUri;
   if (w!==ns.wordprocessingml && w!==ns.strictWordprocessingml || !only(choice,w,'drawing')) return;
@@ -28,6 +27,45 @@ function simpleLabel(choice:Element) {
   const data = only(graphic,a,'graphicData');
   const shape = only(data,ns.wordprocessingShape,'wsp');
   if (extra || !shape || getOoxmlAttribute(data,'','uri')!==ns.wordprocessingShape) return;
+  return {shape,w,a};
+}
+
+function simpleLineFill(node: Element, a: string) {
+  if (node.attributes.length) return false;
+  const whitespace = (child: Element['children'][number]) =>
+    child.kind === 'text' && /^[\t\n\r ]*$/u.test(child.value);
+  if (node.name.localName === 'noFill') return node.children.every(whitespace);
+  if (node.name.localName !== 'solidFill') return false;
+  const color = only(node, a, 'srgbClr');
+  if (!color || color.attributes.length !== 1 || !color.children.every(whitespace)
+    || !node.children.every(child => child === color || whitespace(child))) return false;
+  const rgb = getOoxmlAttribute(color, '', 'val');
+  return rgb !== undefined && /^[0-9a-f]{6}$/iu.test(rgb);
+}
+
+// Skip only the width and simple fill managed by setWordShapeOutline. An
+// inherited outline and a new line containing only these fields must compare
+// equal. Keep custom effects, markers, dash patterns and other markup pinned.
+function projectOutline(shape: Element, a: string, projected: WeakMap<object, object>) {
+  const [properties, extra] = elements(shape, ns.wordprocessingShape, 'spPr');
+  if (!properties || extra) return;
+  const [line, duplicate] = elements(properties, a, 'ln');
+  if (!line || duplicate) return;
+
+  const attributes = line.attributes.filter(attr => attr.name.namespaceUri || attr.name.localName !== 'w'
+    || !/^\d+$/u.test(attr.value) || Number(attr.value) > 1584 * 12700);
+  const fills = elements(line, a).filter(node =>
+    ['noFill', 'solidFill', 'gradFill', 'pattFill'].includes(node.name.localName));
+  const fill = fills.length === 1 && fills[0] && simpleLineFill(fills[0], a) ? fills[0] : undefined;
+  const children = fill ? line.children.filter(child => child !== fill) : line.children;
+  if (attributes.length || children.length) {
+    projected.set(line, { ...line, attributes, children });
+  } else {
+    projected.set(properties, { ...properties, children: properties.children.filter(child => child !== line) });
+  }
+}
+
+function simpleLabel(shape:Element,w:string) {
   const [story,other] = elements(shape,ns.wordprocessingShape,'txbx');
   const paragraph = only(only(story,w,'txbxContent'),w,'p');
   const label = wordShapeTextNode(shape);
@@ -52,7 +90,10 @@ export function labelProjection(part:DocxXmlPart, protectedChoices:ReadonlySet<o
         const required = choices[selected]?.requires;
         const choice = elements(node,ns.markupCompatibility,'Choice')[selected];
         if (!choice || required?.length!==1 || required[0]?.namespace!==ns.wordprocessingShape) return;
-        const slot = simpleLabel(choice);
+        const active = activeShape(choice);
+        if (!active) return;
+        projectOutline(active.shape,active.a,projected);
+        const slot = simpleLabel(active.shape,active.w);
         if (!slot) return;
         const {label,paragraph} = slot;
         projected.set(label,{...label,children:[],attributes:label.attributes.filter(a=>

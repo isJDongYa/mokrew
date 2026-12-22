@@ -26,7 +26,7 @@ export function planPdfSubsetFallback(model:Pdf,dictionary:unknown,run:Run,start
   const {fontSize,charSpacing,horizontalScale}=textState;
   if (!text.length || text.length>4000 || !(fontSize>0 && horizontalScale>0) ||
     /[\p{Control}\p{Mark}\p{Format}\uD800-\uDFFF]/u.test(text)) throw new Error('不能拆分组合字符或复杂文字。请保留原字形。');
-  const file=pdfFontFileStreamForDescriptor(model.objects,pdfFontDescriptorForFont(model.objects,dictionary),dictionary);
+  const file=pdfFontFileStreamForDescriptor(model.objects,pdfFontDescriptorForFont(model.objects,dictionary as Parameters<typeof pdfFontDescriptorForFont>[1]),dictionary);
   if (!font.trueTypeFont || font.fontSource!=='embedded' || file?.sourceKind!=='FontFile2')
     throw new Error('无法核对原字体的字重、字宽和基线。请另选可独立替换的文字，已保留草稿。');
   const native=decodePdfEmbeddedStreamData(model.objects,file.stream);
@@ -51,7 +51,7 @@ export function planPdfSubsetFallback(model:Pdf,dictionary:unknown,run:Run,start
     if (!known.has(char)) {
       try {
         const codes=encode(char);
-        const result=decodeAndMeasurePdfText(codes,font,textState);
+        const result=decodeAndMeasurePdfText(codes,font,textState as Parameters<typeof decodeAndMeasurePdfText>[2]);
         if(result.text!==char || result.glyphs.length!==1) throw new Error('原字体的字符映射存在歧义。');
         known.set(char,{codes,width:result.advance});
       } catch(error) {

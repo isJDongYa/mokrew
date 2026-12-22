@@ -1,3 +1,4 @@
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import {decodePdfEmbeddedStreamData} from '../filters/pdfEmbeddedStreamData.js';
 import {isPdfDict,isPdfName,isPdfRef,isPdfStream} from '@mokrew/document/pdf/syntax/pdfValues';
 import {pdfNameValue} from '@mokrew/document/pdf/syntax/pdfValueAccessors';
@@ -45,12 +46,12 @@ export function inspectPdfPrintResource(model:PdfDocumentModel,item:PdfPrintReso
             const rawColor=resolve(e.Color);
             const color=rawColor==null?[0,0,0,1,'Black']:array(e.Color,5);
             if(color?.length!==5 || typeof color[4]!=='string' ||
-                !color.slice(0,4).every(x=>Number.isFinite(x)&&x>=0&&x<=1))fail('Color','tuple');
+                !color.slice(0,4).every(x=>Number.isFinite(x)&&(x as number)>=0&&(x as number)<=1))fail('Color','tuple');
             return {edition:key,color,origin:rawColor==null?'default':'local'};
         }
         const size=array(e.Size,2),crop=array(e.CropRect,4);
         if(resolve(e.Size)!=null){
-            if(!size || size.length!==2 || !size.every(n=>Number.isFinite(n)&&n>0))fail('Size','dimensions');
+            if(!size || size.length!==2 || !size.every(n=>Number.isFinite(n)&&(n as number)>0))fail('Size','dimensions');
             if(resolve(e.CropRect)==null)fail('CropRect','missing-required');
         }
         if(resolve(e.CropRect)!=null){
@@ -62,33 +63,33 @@ export function inspectPdfPrintResource(model:PdfDocumentModel,item:PdfPrintReso
     function screen(spec:unknown,component?:string) {
         const raw=resolve(spec);
         const e=entries(raw);
-        const type=resolve(e?.HalftoneType);
+        const type=resolve((e as Record<string, PdfValue>)?.HalftoneType);
         if(!e || (!component&&type===5))return fail(component??'HalftoneType','type');
-        if(type===1?!isPdfDict(raw):![6,10,16].includes(type)||!isPdfStream(raw)||!isPdfRef(spec))return fail(component??'HalftoneType','type');
-        const transfer=resolve(e.TransferFunction);
+        if(type===1?!isPdfDict(raw):![6,10,16].includes(type as number)||!isPdfStream(raw)||!isPdfRef(spec))return fail(component??'HalftoneType','type');
+        const transfer=resolve((e as Record<string, PdfValue>).TransferFunction);
         if(component && transfer==null)fail('TransferFunction','missing-required');
         if(transfer!=null && !(isPdfName(transfer)&&transfer.value==='Identity' ||
-            isPdfStream(transfer)&&isPdfRef(e.TransferFunction)&&[0,4].includes(resolve(transfer.dict.entries.FunctionType)) ||
-            isPdfDict(transfer)&&[2,3].includes(resolve(transfer.entries.FunctionType))))fail('TransferFunction','function');
+            isPdfStream(transfer)&&isPdfRef((e as Record<string, PdfValue>).TransferFunction)&&[0,4].includes(resolve(transfer.dict.entries.FunctionType) as number) ||
+            isPdfDict(transfer)&&[2,3].includes(resolve(transfer.entries.FunctionType) as number)))fail('TransferFunction','function');
         const basic={component,type,transfer:transfer!=null};
         if(type!==16)return basic;
         if(version<1.3)fail('HalftoneType','version');
-        const w=resolve(e.Width),h=resolve(e.Height),x=resolve(e.Width2),y=resolve(e.Height2);
+        const w=resolve((e as Record<string, PdfValue>).Width),h=resolve((e as Record<string, PdfValue>).Height),x=resolve((e as Record<string, PdfValue>).Width2),y=resolve((e as Record<string, PdfValue>).Height2);
         if(!positive(w)||!positive(h))return fail('Width','dimensions');
         if(x!=null || y!=null){
             if(!positive(x))return fail('Width2',x==null?'missing-required':'dimensions');
             if(!positive(y))return fail('Height2',y==null?'missing-required':'dimensions');
         }
         // Both threshold rectangles contain big-endian 16-bit samples.
-        const bytes=2*(w*h+(x??0)*(y??0));
-        const dl=resolve(e.DL);
+        const bytes=2*((w as number)*(h as number)+((x??0) as number)*((y??0) as number));
+        const dl=resolve((e as Record<string, PdfValue>).DL);
         if(!Number.isSafeInteger(bytes) || dl!=null && (dl!==bytes || version<1.5))fail('DL',version<1.5?'version':'dimensions');
-        if(resolve(e.F)==null){
+        if(resolve((e as Record<string, PdfValue>).F)==null){
             try {
                 if(decodePdfEmbeddedStreamData(model.objects,raw).length!==bytes)fail('Length','threshold-data');
             }catch{fail('Length','threshold-data')}
         }
-        return {...basic,bytes,declared:dl,external:resolve(e.F)!=null};
+        return {...basic,bytes,declared:dl,external:resolve((e as Record<string, PdfValue>).F)!=null};
     }
     function screens(spec:unknown){
         const raw=resolve(spec);
@@ -117,14 +118,14 @@ export function inspectPdfPrintResource(model:PdfDocumentModel,item:PdfPrintReso
         const colorants=resolve(e.Colorants),plates=resolve(e.Process);
         if(plates!=null && (!isPdfDict(plates)||version<1.6))fail('Process',version<1.6?'version':'type');
         if(colorants!=null && !isPdfDict(colorants))fail('Colorants','type');
-        const custom=array(plates?.entries?.Components,256)?.map(name);
+        const custom=array((plates as { entries: Record<string, any> })?.entries?.Components,256)?.map(name);
         const processInks=custom?.length?new Set(custom):process;
         const spots=names.filter(n=>n!=='None' && !processInks.has(n));
         if(channels){
             if(names.some(n=>processInks.has(n))&&plates==null)fail('Process','missing-required');
             if(spots.length&&colorants==null)fail('Colorants','missing-required');
             if(colorants)for(const ink of spots){
-                const separation=array(colorants.entries?.[ink],4);
+                const separation=array((colorants as { entries: Record<string, any> }).entries?.[ink!],4);
                 if(!separation || name(separation[0])!=='Separation' || name(separation[1])!==ink)fail('Colorants','separation');
             }
         }
@@ -132,27 +133,27 @@ export function inspectPdfPrintResource(model:PdfDocumentModel,item:PdfPrintReso
     }
     function mask(value:unknown){
         const e=entries(resolve(value));
-        const group=resolve(e?.G);
-        const mode=name(e?.S);
+        const group=resolve((e as Record<string, PdfValue>)?.G);
+        const mode=name((e as Record<string, PdfValue>)?.S);
         if(mode!=='Luminosity'&&mode!=='Alpha')return fail('S','value');
         if(group==null)return fail('G','missing-required');
-        if(!isPdfRef(e.G) || !isPdfStream(group) || name(group.dict.entries.Subtype)!=='Form')return fail('G','type');
+        if(!isPdfRef((e! as Record<string, PdfValue>).G) || !isPdfStream(group) || name(group.dict.entries.Subtype)!=='Form')return fail('G','type');
         const layer=resolve(group.dict.entries.Group);
         if(!isPdfDict(layer)||name(layer.entries.S)!=='Transparency')return fail('G','group');
         if(mode==='Luminosity'&&resolve(layer.entries.CS)==null)fail('G','blending-space');
-        return {mode,group:e.G,space:name(layer.entries.CS)};
+        return {mode,group:(e! as Record<string, PdfValue>).G,space:name(layer.entries.CS)};
     }
     let raw:unknown=item.owner;
     for(const part of item.path??[]){
         const e=entries(resolve(raw));
         if(!e || !Object.hasOwn(e,part)){fail(String(part),'path');break}
-        raw=e[part];
+        raw=(e as Record<string, unknown>)[part];
     }
     if(item.kind==='step' && !issues.length){
         const detail=pdfProcessingStep(model,raw);
         return {version,detail,issues:detail?.issues??[]};
     }
-    const detail=issues.length?undefined:item.kind==='opi'?proxy(entries(resolve(raw))?.OPI):
+    const detail=issues.length?undefined:item.kind==='opi'?proxy((entries(resolve(raw)) as Record<string, PdfValue>)?.OPI):
         item.kind==='screen'?screens(raw):item.kind==='inks'?inks(raw):mask(raw);
     return {version,detail,issues};
 }

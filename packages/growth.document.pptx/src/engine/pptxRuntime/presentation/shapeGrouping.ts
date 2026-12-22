@@ -1,26 +1,26 @@
-// @ts-nocheck
+import type { OoxmlQualifiedName, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 
 const SHAPE_NAMES = new Set(['sp', 'pic', 'graphicFrame', 'grpSp', 'cxnSp']);
 
-export function groupTopLevelPptxShapes({ slideRoot, shapeTree, shapes, profile, command, allocateShapeId }) {
+export function groupTopLevelPptxShapes({ slideRoot, shapeTree, shapes, profile, command, allocateShapeId }: Record<string, any>) {
     if (!Array.isArray(command.shapeIds) || command.shapeIds.length < 2) {
         throw new TypeError('PPTX grouping requires at least two shape identities');
     }
-    const requested = command.shapeIds.map((shapeId) => validatedId(shapeId, 'shapeId'));
+    const requested = command.shapeIds.map((shapeId: string) => validatedId(shapeId, 'shapeId'));
     if (new Set(requested).size !== requested.length) {
         throw new TypeError('PPTX grouping shape identities must be unique');
     }
-    const selected = shapes.filter((shape) => requested.includes(shapeIdentity(shape)));
+    const selected = shapes.filter((shape: any) => requested.includes(shapeIdentity(shape)));
     if (selected.length !== requested.length) {
         throw new Error('PPTX grouping requires every shape to be a top-level slide object');
     }
     const bounds = selected.map(shapeTransformBounds);
-    const x = Math.min(...bounds.map((value) => value.x));
-    const y = Math.min(...bounds.map((value) => value.y));
-    const right = Math.max(...bounds.map((value) => value.x + value.width));
-    const bottom = Math.max(...bounds.map((value) => value.y + value.height));
+    const x = Math.min(...bounds.map((value: Record<string, any>) => value.x));
+    const y = Math.min(...bounds.map((value: Record<string, any>) => value.y));
+    const right = Math.max(...bounds.map((value: Record<string, any>) => value.x + value.width));
+    const bottom = Math.max(...bounds.map((value: Record<string, any>) => value.y + value.height));
     const width = Math.max(1, right - x);
     const height = Math.max(1, bottom - y);
     const groupId = allocateShapeId(slideRoot);
@@ -47,21 +47,21 @@ export function groupTopLevelPptxShapes({ slideRoot, shapeTree, shapes, profile,
         ooxmlElement(ooxmlName('p', 'grpSpPr', p), [], [transform]),
         ...selected,
     ]);
-    const highestSelectedIndex = Math.max(...selected.map((shape) => shapes.indexOf(shape)));
-    const successor = shapes.slice(highestSelectedIndex + 1).find((shape) => !selected.includes(shape));
+    const highestSelectedIndex = Math.max(...selected.map((shape: any) => shapes.indexOf(shape)));
+    const successor = shapes.slice(highestSelectedIndex + 1).find((shape: any) => !selected.includes(shape));
     for (const shape of selected) removeNode(shapeTree, shape);
     if (successor) shapeTree.children.splice(shapeTree.children.indexOf(successor), 0, group);
     else {
-        const extensionIndex = shapeTree.children.findIndex((child) => isElement(child, 'extLst'));
+        const extensionIndex = shapeTree.children.findIndex((child: any) => isElement(child, 'extLst'));
         shapeTree.children.splice(extensionIndex < 0 ? shapeTree.children.length : extensionIndex, 0, group);
     }
 }
 
-export function ungroupTopLevelPptxShape({ slideRoot, shapeTree, group, removeAnimationsForShape }) {
+export function ungroupTopLevelPptxShape({ slideRoot, shapeTree, group, removeAnimationsForShape }: Record<string, any>) {
     if (!isElement(group, 'grpSp')) throw new Error(`PPTX object is not a group: ${shapeIdentity(group)}`);
     const groupId = shapeIdentity(group);
     const descendantsOfGroup = new Set(allDescendants(group));
-    const danglingConnections = allDescendants(slideRoot).filter((node) => (
+    const danglingConnections = allDescendants(slideRoot).filter((node: OoxmlXmlElement) => (
         ['stCxn', 'endCxn'].includes(node.name.localName)
             && attribute(node, 'id') === groupId
             && !descendantsOfGroup.has(node)
@@ -71,7 +71,7 @@ export function ungroupTopLevelPptxShape({ slideRoot, shapeTree, group, removeAn
     }
     const children = elementChildren(group).filter(({ name }) => SHAPE_NAMES.has(name.localName));
     if (children.length === 0) throw new Error('PPTX group does not contain any ungroupable drawing objects');
-    const declarations = group.attributes.filter(({ name }) => name.namespaceUri === OOXML_NAMESPACE.xmlns);
+    const declarations = group.attributes.filter(({ name }: { name: OoxmlQualifiedName }) => name.namespaceUri === OOXML_NAMESPACE.xmlns);
     for (const child of children) {
         applyGroupTransformToChild(group, child);
         // The group's lexical namespace scope disappears when its children become siblings.
@@ -84,7 +84,7 @@ export function ungroupTopLevelPptxShape({ slideRoot, shapeTree, group, removeAn
     removeAnimationsForShape(slideRoot, groupId);
 }
 
-function shapeTransformBounds(shape) {
+function shapeTransformBounds(shape: OoxmlXmlElement) {
     const transform = firstDescendant(shape, 'xfrm');
     const offset = firstChild(transform, 'off');
     const extent = firstChild(transform, 'ext');
@@ -99,15 +99,15 @@ function shapeTransformBounds(shape) {
     };
 }
 
-export function applyGroupTransformToChild(group, child) {
+export function applyGroupTransformToChild(group: OoxmlXmlElement, child: OoxmlXmlElement) {
     const groupTransform = firstDescendant(firstChild(group, 'grpSpPr'), 'xfrm');
-    const childTransform = firstDescendant(child, 'xfrm');
+    const childTransform = firstDescendant(child, 'xfrm')!;
     const groupOffset = firstChild(groupTransform, 'off');
     const groupExtent = firstChild(groupTransform, 'ext');
     const childOffsetOrigin = firstChild(groupTransform, 'chOff');
     const childExtentOrigin = firstChild(groupTransform, 'chExt');
-    const childOffset = firstChild(childTransform, 'off');
-    const childExtent = firstChild(childTransform, 'ext');
+    const childOffset = firstChild(childTransform, 'off')!;
+    const childExtent = firstChild(childTransform, 'ext')!;
     if (![groupTransform, childTransform, groupOffset, groupExtent, childOffsetOrigin, childExtentOrigin, childOffset, childExtent].every(Boolean)) {
         throw new Error('PPTX group and child transforms must contain off/ext/chOff/chExt for ungrouping');
     }
@@ -149,74 +149,74 @@ export function applyGroupTransformToChild(group, child) {
     if (flipVertical) setOoxmlAttribute(childTransform, ooxmlName('', 'flipV', ''), booleanAttribute(childTransform, 'flipV') ? '0' : '1');
 }
 
-function coordinateAttributes(x, y) {
+function coordinateAttributes(x: number, y: number) {
     return [
         { name: ooxmlName('', 'x', ''), value: String(x) },
         { name: ooxmlName('', 'y', ''), value: String(y) },
     ];
 }
 
-function extentAttributes(width, height) {
+function extentAttributes(width: number, height: number) {
     return [
         { name: ooxmlName('', 'cx', ''), value: String(width) },
         { name: ooxmlName('', 'cy', ''), value: String(height) },
     ];
 }
 
-function elementChildren(node) {
+function elementChildren(node: OoxmlXmlElement | undefined) {
     return node?.children?.filter((child) => child.kind === 'element') ?? [];
 }
 
-function allDescendants(node) {
+function allDescendants(node: OoxmlXmlElement | undefined): OoxmlXmlElement[] {
     return elementChildren(node).flatMap((child) => [child, ...allDescendants(child)]);
 }
 
-function firstChild(node, localName) {
-    return elementChildren(node).find((child) => child.name.localName === localName);
+function firstChild(node: OoxmlXmlElement | undefined, localName: string | undefined) {
+    return elementChildren(node).find((child: OoxmlXmlElement) => child.name.localName === localName);
 }
 
-function firstDescendant(node, localName) {
-    return allDescendants(node).find((child) => child.name.localName === localName);
+function firstDescendant(node: OoxmlXmlElement | undefined, localName: string): OoxmlXmlElement | undefined {
+    return allDescendants(node).find((child: OoxmlXmlElement) => child.name.localName === localName);
 }
 
-function attribute(node, localName) {
+function attribute(node: OoxmlXmlElement | undefined, localName: string | undefined) {
     return node?.attributes?.find((item) => item.name.localName === localName)?.value;
 }
 
-function shapeIdentity(shape) {
+function shapeIdentity(shape: OoxmlXmlElement) {
     return attribute(firstDescendant(shape, 'cNvPr'), 'id') ?? '';
 }
 
-function removeNode(parent, child) {
+function removeNode(parent: OoxmlXmlElement, child: OoxmlXmlElement) {
     const index = parent.children.indexOf(child);
     if (index >= 0) parent.children.splice(index, 1);
 }
 
-function isElement(node, localName) {
+function isElement(node: OoxmlXmlElement, localName: string) {
     return node?.kind === 'element' && node.name.localName === localName;
 }
 
-function booleanAttribute(node, name) {
-    return ['1', 'true'].includes(attribute(node, name));
+function booleanAttribute(node: OoxmlXmlElement | undefined, name: string): boolean | undefined {
+    return ['1', 'true'].includes(attribute(node, name)!);
 }
 
-function validatedId(value, name) {
+function validatedId(value: unknown, name: string) {
     const normalized = String(value ?? '').trim();
     if (!normalized) throw new TypeError(`PPTX ${name} must not be empty`);
     return normalized;
 }
 
-function nonemptyString(value, name) {
+function nonemptyString(value: string, name: string) {
     if (typeof value !== 'string' || value.trim().length === 0) throw new TypeError(`PPTX ${name} must not be empty`);
     return value.trim();
 }
 
-function safeInteger(value, name) {
+function safeInteger(value: number, name: string) {
     if (!Number.isSafeInteger(value)) throw new TypeError(`PPTX ${name} must be a safe integer`);
     return value;
 }
 
-function nonnegativeSafeInteger(value, name) {
+function nonnegativeSafeInteger(value: number, name: string) {
     const normalized = safeInteger(value, name);
     if (normalized < 0) throw new RangeError(`PPTX ${name} must be nonnegative`);
     return normalized;

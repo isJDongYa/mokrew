@@ -1,21 +1,26 @@
-// @ts-nocheck
+import type {
+  PdfAnnotationAppearanceCharacteristicsSnapshot, PdfAnnotationBorderEffectSnapshot,
+  PdfAnnotationBorderStyleSnapshot,
+} from '../pdfTypes.js';
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { pdfActiveMember } from './pdfFieldUse.js';
 import { pdfNameValue, pdfNumberArray, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfStructureRefKey, pdfStructureResolvedDict, pdfStructureResolvedValue, pdfStructureStringValue, } from './pdfDocumentStructureHelpers.js';
-function refSnapshot(value) {
+function refSnapshot(value: PdfValue | undefined): string | undefined {
     return isPdfRef(value) ? pdfStructureRefKey(value) ?? undefined : undefined;
 }
-export function extractPdfAnnotationBorderStyle(document, value) {
+export function extractPdfAnnotationBorderStyle(document: PdfDocumentModel, value: PdfValue | undefined): PdfAnnotationBorderStyleSnapshot | undefined {
     const borderStyle = pdfStructureResolvedDict(document, value);
     if (!borderStyle) {
         return undefined;
     }
-    const raw=key=>pdfStructureResolvedValue(document,borderStyle.entries[key]);
+    const raw=(key: string)=>pdfStructureResolvedValue(document,borderStyle.entries[key]);
     const width = pdfNumericValue(raw('W'));
     const style = pdfNameValue(raw('S')) ?? undefined;
     const dashPattern = pdfNumberArray(pdfActiveMember('border','D',raw)) ?? undefined;
-    const snapshot = {};
+    const snapshot: PdfAnnotationBorderStyleSnapshot = {};
     if (typeof width === 'number') {
         snapshot.width = width;
     }
@@ -27,15 +32,15 @@ export function extractPdfAnnotationBorderStyle(document, value) {
     }
     return Object.keys(snapshot).length > 0 ? snapshot : undefined;
 }
-export function extractPdfAnnotationBorderEffect(document, value) {
+export function extractPdfAnnotationBorderEffect(document: PdfDocumentModel, value: PdfValue | undefined): PdfAnnotationBorderEffectSnapshot | undefined {
     const borderEffect = pdfStructureResolvedDict(document, value);
     if (!borderEffect) {
         return undefined;
     }
-    const raw=key=>pdfStructureResolvedValue(document,borderEffect.entries[key]);
+    const raw=(key: string)=>pdfStructureResolvedValue(document,borderEffect.entries[key]);
     const style = pdfNameValue(raw('S')) ?? undefined;
     const intensity = pdfNumericValue(pdfActiveMember('effect','I',raw));
-    const snapshot = {};
+    const snapshot: PdfAnnotationBorderEffectSnapshot = {};
     if (style) {
         snapshot.style = style;
     }
@@ -44,26 +49,26 @@ export function extractPdfAnnotationBorderEffect(document, value) {
     }
     return Object.keys(snapshot).length > 0 ? snapshot : undefined;
 }
-export function extractPdfAnnotationIconFit(document, value) {
+export function extractPdfAnnotationIconFit(document: PdfDocumentModel, value: PdfValue | undefined) {
     const fit = pdfStructureResolvedDict(document, value);
     if (!fit) return undefined;
-    const resolve = key => pdfStructureResolvedValue(document, fit.entries[key]);
+    const resolve = (key: string) => pdfStructureResolvedValue(document, fit.entries[key]);
     const scaleWhen = pdfNameValue(resolve('SW'));
     const scaleType = pdfNameValue(resolve('S'));
     const alignment = pdfNumberArray(resolve('A'));
     return {
-        scaleWhen: ['A', 'B', 'S', 'N'].includes(scaleWhen) ? scaleWhen : 'A',
+        scaleWhen: ['A', 'B', 'S', 'N'].includes(scaleWhen!) ? scaleWhen : 'A',
         scaleType: scaleType === 'A' ? 'A' : 'P',
         alignment: alignment?.length === 2 ? alignment.map(value => Math.max(0, Math.min(1, value))) : [.5, .5],
         fitBounds: resolve('FB') === true,
     };
 }
-export function extractPdfAnnotationAppearanceCharacteristics(document, value) {
+export function extractPdfAnnotationAppearanceCharacteristics(document: PdfDocumentModel, value: PdfValue | undefined): PdfAnnotationAppearanceCharacteristicsSnapshot | undefined {
     const characteristics = pdfStructureResolvedDict(document, value);
     if (!characteristics) {
         return undefined;
     }
-    const snapshot = {};
+    const snapshot: PdfAnnotationAppearanceCharacteristicsSnapshot = {};
     const rotation = pdfNumericValue(characteristics.entries.R);
     const borderColor = pdfNumberArray(characteristics.entries.BC);
     const backgroundColor = pdfNumberArray(characteristics.entries.BG);

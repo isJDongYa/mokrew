@@ -53,7 +53,7 @@ function safe(node:Element, parent:string):boolean {
     });
 }
 
-const id = (p:Element):string=>getOoxmlAttribute(p,ns.word2010,'paraId')?.toUpperCase();
+const id = (p:Element):string=>getOoxmlAttribute(p,ns.word2010,'paraId')?.toUpperCase()!;
 export function pairedTextBoxStory(context:Context,shape:Element,navigation:Navigation) {
     const match = matchedTextBox(context,shape,navigation);
     if (!match) return;

@@ -127,7 +127,7 @@ function openVml(entries,ctx, create) {
 
 // Controls and file attachments use the same worksheet marker representation.
 // Keep the worksheet's EMUs and the legacy shape's pixel offsets in sync.
-export function moveXlsxBoundObject(entries, sheetId, target, model, anchor, columnDigitWidth, offsets) {
+export function moveXlsxBoundObject(entries, sheetId, target, model, anchor, columnDigitWidth, offsets?) {
     const attachment=target.kind==='attachment', id=String(target.numericId);
     const binding=attachment ? undefined : formBinding(entries,{sheetId,controlId:id});
     const ctx=binding?.ctx??contextOf(entries,sheetId);
@@ -362,7 +362,7 @@ const referenceFields=[
     ['linkedCell','fmlaLink','linkedCell'],['inputRange','fmlaRange','listFillRange'],
     ['groupLink','fmlaGroup'],['textSource','fmlaTxbx'],
 ];
-export function rebaseXlsxFormControls(entries, workbook, rewrite, current) {
+export function rebaseXlsxFormControls(entries, workbook, rewrite, current?) {
     const graph=readXlsxPackageGraph(entries);
     for (const sheet of workbook.sheets) {
         if (sheet.kind!=='worksheet' || !outgoing(graph,sheet.partPath).some(rel=>rel.type.endsWith('/ctrlProp'))) continue;

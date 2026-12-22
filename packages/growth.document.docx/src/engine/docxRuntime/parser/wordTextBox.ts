@@ -112,7 +112,7 @@ export function wordShapeInsets(body) {
     };
 }
 
-export function readWordTextBox(drawingElement, theme, readPicture, numbering, styles = undefined) {
+export function readWordTextBox(drawingElement, theme, readPicture, numbering, styles: Record<string, any> | undefined = undefined) {
     if (!drawingElement) return;
     const shapes = drawingElement.name?.namespaceUri===wsh && drawingElement.name.localName==='wsp'
         ? [drawingElement] : findOoxmlElements(drawingElement, wsh, 'wsp');

@@ -10,10 +10,10 @@ const localName = (view: XmlElement) => view.name.localName === 'customSheetView
 // descendants: opaque vendor data can contain a nested copy of a view.
 function locate(view: XmlElement) {
   const main = view.name.namespaceUri;
-  const lists: XmlElement[] = childOoxmlElements(view, main, 'extLst');
+  const lists: XmlElement[] = childOoxmlElements(view, main, 'extLst') as XmlElement[];
   if (lists.length > 1) throw new Error('Duplicate XLSX sheet view extLst');
   let declaration: XmlElement | undefined;
-  if (lists.length) for (const ext of childOoxmlElements(lists[0], main, 'ext')) {
+  if (lists.length) for (const ext of childOoxmlElements(lists[0]!, main, 'ext')) {
     for (const node of childOoxmlElements(ext, ns, undefined) as XmlElement[]) {
       if (node.name.localName !== normal && node.name.localName !== custom) continue;
       if (node.name.localName !== localName(view) || declaration || childOoxmlElements(ext, undefined, undefined).length !== 1

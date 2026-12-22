@@ -22,7 +22,7 @@ export function planXlsxFormulaFreeze(ast:Workbook,request:DocumentFields,formul
     sheet.cellPresentations?.get(cell.reference)?.resolvedStyle?.protection?.locked!==false));
   const values:{cell:string;value:number}[]=[];
   if(eligible.length) {
-    const calculated=calculateXlsxModel(ast.workbook,ast.worksheets,ast.sharedStrings,
+    const calculated=calculateXlsxModel(ast.workbook as Record<string, unknown>,ast.worksheets,ast.sharedStrings as Parameters<typeof calculateXlsxModel>[2],
       {references:eligible.map(cell=>[id,cell.reference]),preserveUnavailable:false,skipDataTables:true,formulaEnvironment});
     const unavailable=new Set(calculated.unavailable);
     for(const cell of eligible) {

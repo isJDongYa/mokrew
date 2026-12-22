@@ -65,7 +65,7 @@ export function editPptxPictureEffectMarkup(markup: PictureEffectMarkup, command
     const existing = effects.filter(({value}) => value.kind === 'grayscl' || value.kind === 'duotone');
     for (const item of existing) replacements.set(item.node, undefined);
     if (command.mapping === 'none') return existing.length ? updatePptxPictureEffectMarkup(markup, replacements) : markup;
-    const colors = command.mapping === 'grayscale' ? [] : [validateColor(command.color),'#FFFFFF'];
+    const colors = command.mapping === 'grayscale' ? [] : [validateColor(command.color!),'#FFFFFF'];
     const kind = colors.length ? 'duotone' : 'grayscl';
     const node = element(namespace, kind, {}, colors.map(color => element(namespace, 'srgbClr', {val:color.slice(1)})));
     declareNamespace(node,namespace);
@@ -90,12 +90,12 @@ export function editPptxPictureEffectMarkup(markup: PictureEffectMarkup, command
       setOoxmlAttribute(node, ooxmlName('', key, ''), value ? String(value) : undefined);
     }
     if (values.bright === previous.bright && values.contrast === previous.contrast) return markup;
-    if (existing && node.attributes.every(({ name }: { name: { namespaceUri: string } }) => name.namespaceUri === OOXML_NAMESPACE.xmlns)
-      && !node.children.some(({ kind }: { kind: string }) => kind === 'element')) {
+    if (existing && node.attributes!.every(({ name }: { name: { namespaceUri: string } }) => name.namespaceUri === OOXML_NAMESPACE.xmlns)
+      && !node.children!.some(({ kind }: { kind: string }) => kind === 'element')) {
       replacements.set(existing.node, undefined);
       return updatePptxPictureEffectMarkup(markup, replacements);
     }
-    if (!existing) declareNamespace(node, namespace);
+    if (!existing) declareNamespace(node as Parameters<typeof declareNamespace>[0], namespace);
     const effect = snapshotPptxPictureEffect(node, { kind: 'lum', brightness: values.bright, contrast: values.contrast });
     if (!existing) return updatePptxPictureEffectMarkup(markup, replacements, effect);
     replacements.set(existing.node, effect);

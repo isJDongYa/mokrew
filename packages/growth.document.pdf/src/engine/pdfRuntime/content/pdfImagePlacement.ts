@@ -1,15 +1,14 @@
-// @ts-nocheck
 const MATRIX_TOLERANCE = 1e-7;
 const NUMBER_PRECISION = 1e6;
 
-export function pdfImageOpacityResource(node) {
+export function pdfImageOpacityResource(node: Record<string, any>) {
     const name = node?.operator === 'gs' && node.operands.length === 1 ? node.operands[0] : undefined;
     return name?.kind === 'name' && /^(?:Mokrew|EchoInk)ImageAlpha\d+$/u.test(name.value) ? name.value : undefined;
 }
 
-export function decomposePdfImagePlacement(matrix) {
+export function decomposePdfImagePlacement(matrix: readonly number[]) {
     if (!Array.isArray(matrix) || matrix.length !== 6 || !matrix.every(Number.isFinite)) return undefined;
-    const [a, b, c, d, e, f] = matrix;
+    const [a, b, c, d, e, f] = (matrix) as [number, number, number, number, number, number];
     const width = Math.hypot(a, b);
     const height = Math.hypot(c, d);
     const determinant = a * d - b * c;
@@ -38,7 +37,7 @@ export function decomposePdfImagePlacement(matrix) {
     });
 }
 
-export function pdfImagePlacementMatrix({ x, y, width, height, rotation = 0, flipX = false, skewX = 0 }) {
+export function pdfImagePlacementMatrix({ x, y, width, height, rotation = 0, flipX = false, skewX = 0 }: Record<string, any>) {
     const radians = normalizePdfImageRotation(rotation) * Math.PI / 180;
     const cosine = Math.cos(radians);
     const sine = Math.sin(radians);
@@ -57,12 +56,12 @@ export function pdfImagePlacementMatrix({ x, y, width, height, rotation = 0, fli
     ];
 }
 
-export function normalizePdfImageRotation(rotation) {
+export function normalizePdfImageRotation(rotation: number) {
     const normalized = ((rotation % 360) + 360) % 360;
     return stableNumber(Math.abs(normalized - 360) < 1 / NUMBER_PRECISION ? 0 : normalized);
 }
 
-function stableNumber(value) {
+function stableNumber(value: number) {
     const rounded = Math.round(value * NUMBER_PRECISION) / NUMBER_PRECISION;
     return Object.is(rounded, -0) ? 0 : rounded;
 }

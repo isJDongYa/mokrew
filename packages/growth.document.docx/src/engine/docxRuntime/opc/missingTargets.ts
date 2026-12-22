@@ -10,7 +10,7 @@ export function findMissingDocxTargets(entries: DocxArchiveReader,
   for (const { relationshipPart, relationships } of sets) {
     for (const relationship of relationships) {
       if (relationship.targetMode !== 'Internal') continue;
-      const target: string = relationship.resolvedTarget.split(/[?#]/u, 1)[0];
+      const target: string = relationship.resolvedTarget.split(/[?#]/u, 1)[0]!;
       if (!entries.has(target)) missing.push({ part: relationshipPart, id: relationship.id, target: relationship.target });
     }
   }

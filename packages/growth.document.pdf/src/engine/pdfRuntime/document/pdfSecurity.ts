@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PdfSecurityOptions, PdfStandardDecryptor } from '../pdfTypes.js';
+import type { PdfDictValue, PdfIndirectObject, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { authenticatePdfStandardSecurity, decryptPdfStandardValue, pdfCryptMethodForFilter, pdfStandardKeyLengthBytes, } from './pdfStandardSecurity.js';
 import { parsePdfCryptFilters, parsePdfFileIdBuffers, parsePdfFileIds, parsePdfStandardSecurityEntries, pdfSecurityBooleanOrUndefined, pdfSecurityEncryptObjectKey, pdfSecurityNameOrUndefined, pdfSecurityNumberOrUndefined, pdfSecurityResolvedDict, } from './pdfSecurityValues.js';
@@ -35,7 +36,7 @@ export interface PdfSecurityContext {
 export class InvalidPdfPassword extends Error {
     constructor() { super('Invalid PDF Standard security password'); }
 }
-export function createPdfSecurityContext(objects, trailer, options = {}): PdfSecurityContext {
+export function createPdfSecurityContext(objects: Map<string, PdfIndirectObject>, trailer: PdfDictValue, options: PdfSecurityOptions = {}): PdfSecurityContext {
     const encryptValue = trailer.entries.Encrypt;
     const fileIds = parsePdfFileIds(trailer.entries.ID);
     const fileIdBuffers = parsePdfFileIdBuffers(trailer.entries.ID);
@@ -102,14 +103,14 @@ export function createPdfSecurityContext(objects, trailer, options = {}): PdfSec
     }
     if (publicKeyHandler) {
         snapshot.publicKeyHandler = publicKeyHandler;
-        snapshot.decryption.reason = 'The PDF public-key security handler requires an authorized recipient certificate and private key.';
+        (snapshot.decryption as { reason: string }).reason = 'The PDF public-key security handler requires an authorized recipient certificate and private key.';
     }
     if (cryptFilters.some(filter => filter.method === 'AESV4')) snapshot.extensionAlgorithms = ['AES-GCM'];
     const integrity = inspectPdfMacDeclaration(encryptDict, trailer);
     if (integrity) snapshot.integrity = integrity;
-    if (filter === 'Standard' && integrity) snapshot.decryption.reason = 'The PDF declares a document integrity MAC that has not been verified.';
+    if (filter === 'Standard' && integrity) (snapshot.decryption as { reason: string }).reason = 'The PDF declares a document integrity MAC that has not been verified.';
     if (filter && filter !== 'Standard' && !publicKeyHandler) {
-        snapshot.decryption.reason = `${filter} security handler decryption is not active for this parser invocation.`;
+        (snapshot.decryption as { reason: string }).reason = `${filter} security handler decryption is not active for this parser invocation.`;
     }
     const recipient = options.recipient;
     const legacyRecipient = subFilter === 'adbe.pkcs7.s4' && version === 2 && recipient?.method === 'RC4'
@@ -142,17 +143,17 @@ export function createPdfSecurityContext(objects, trailer, options = {}): PdfSec
         snapshot.keyLengthBits = recipientKeyLength * 8;
         snapshot.decryption = { status:'authenticated', authenticatedAs:recipient.permissions & 2 ? 'owner' : 'user',
             method:recipientMethod, keyLengthBits:recipientKeyLength * 8 };
-        const decryptor = { cryptography, fileKey:key, encryptMetadata:recipient.encryptMetadata,
+        const decryptor: PdfStandardDecryptor = { cryptography, fileKey:key, encryptMetadata:recipient.encryptMetadata,
             streamMethod:recipientUsesAttachmentFilter ? 'Identity' : recipientMethod,
             stringMethod:recipientUsesAttachmentFilter ? 'Identity' : recipientMethod, embeddedFileMethod:recipientMethod,
-            methodForFilter: name => !legacyRecipient && name === 'Identity' ? 'Identity'
+            methodForFilter: (name: string) => !legacyRecipient && name === 'Identity' ? 'Identity'
                 : !legacyRecipient && name === recipient.filter ? recipientMethod : 'Unsupported',
             resolve: value => resolvePdfValue(objects, value) };
         return {
             snapshot, encryptObjectKey:pdfSecurityEncryptObjectKey(encryptValue),
             close() { key.fill(0); },
             decryptValue(value, objectNumber, generationNumber) {
-                return decryptPdfStandardValue(value, objectNumber, generationNumber, decryptor);
+                return decryptPdfStandardValue(value as PdfValue, objectNumber, generationNumber, decryptor);
             },
         };
     }
@@ -176,10 +177,10 @@ export function createPdfSecurityContext(objects, trailer, options = {}): PdfSec
         const macPermissionMask = 0xfffff000;
         const requiredMacPermissions = 0xffffe000;
         const macRequired = revision >= 6 && Number.isInteger(permissions) &&
-            ((permissions & macPermissionMask) >>> 0) === requiredMacPermissions;
+            ((permissions! & macPermissionMask) >>> 0) === requiredMacPermissions;
         if (integrity || macRequired) {
             if (integrity?.status !== 'declared' || !options.originalBytes || !integrity.location) {
-                snapshot.decryption.reason = 'Required document integrity MAC is unavailable or uses an unsupported location.';
+                (snapshot.decryption as { reason: string }).reason = 'Required document integrity MAC is unavailable or uses an unsupported location.';
                 authentication.fileKey.fill(0);
                 return { snapshot, encryptObjectKey };
             }
@@ -202,7 +203,7 @@ export function createPdfSecurityContext(objects, trailer, options = {}): PdfSec
     const streamMethod = pdfCryptMethodForFilter(cryptFilters, streamFilter, revision);
     const embeddedFileMethod = pdfCryptMethodForFilter(cryptFilters, embeddedFileFilter ?? streamFilter, revision);
     if (stringMethod === 'Unsupported' || streamMethod === 'Unsupported' || embeddedFileMethod === 'Unsupported') {
-        snapshot.decryption.reason = 'The selected PDF crypt filter is not implemented by the native PDF parser.';
+        (snapshot.decryption as { reason: string }).reason = 'The selected PDF crypt filter is not implemented by the native PDF parser.';
         authentication.fileKey.fill(0);
         return { snapshot, encryptObjectKey };
     }
@@ -217,14 +218,14 @@ export function createPdfSecurityContext(objects, trailer, options = {}): PdfSec
         method: primaryMethod,
         keyLengthBits: keyLengthBytes * 8,
     };
-    const decryptor = {
+    const decryptor: PdfStandardDecryptor = {
         cryptography,
         fileKey: authentication.fileKey,
         encryptMetadata,
         stringMethod,
         streamMethod,
         embeddedFileMethod,
-        methodForFilter: name => pdfCryptMethodForFilter(cryptFilters,name,revision),
+        methodForFilter: (name: string) => pdfCryptMethodForFilter(cryptFilters,name,revision),
         resolve: value => resolvePdfValue(objects,value),
     };
     return {
@@ -232,7 +233,7 @@ export function createPdfSecurityContext(objects, trailer, options = {}): PdfSec
         encryptObjectKey,
         close() { authentication.fileKey.fill(0); },
         decryptValue(value, objectNumber, generationNumber) {
-            return decryptPdfStandardValue(value, objectNumber, generationNumber, decryptor);
+            return decryptPdfStandardValue(value as PdfValue, objectNumber, generationNumber, decryptor);
         },
     };
 }

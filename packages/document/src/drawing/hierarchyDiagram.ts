@@ -29,7 +29,7 @@ type Size = { width: number; height: number; pptxBranchLayout?: boolean };
 type Box = Size & { x: number; y: number };
 
 const element = ooxmlElement as unknown as (name: Name, attrs?: Attribute[], children?: Element[]) => Element;
-const children = (node?: Element): Element[] => node ? childOoxmlElements(node, undefined, undefined) : [];
+const children = (node?: Element): Element[] => node ? childOoxmlElements(node, undefined, undefined) as Element[] : [];
 const child = (node: Element | undefined, name: string) => children(node).find(item => item.name.localName === name);
 const attr = (node: Element | undefined, key: string): string | undefined => getOoxmlAttribute(node, '', key);
 const id = (node: Element) => attr(node, 'modelId') ?? '';

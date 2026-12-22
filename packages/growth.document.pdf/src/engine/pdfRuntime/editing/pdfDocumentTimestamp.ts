@@ -27,7 +27,7 @@ function timestampPlan(source: Uint8Array) {
   if (syntax.pageTreeRepairs.length) return;
   const pades = syntax.effectiveVersion === '1.7' && syntax.extensions.some(({ prefix, baseVersion, level, versionMatches, revisionMatches }) =>
     baseVersion === '1.7' && versionMatches && revisionMatches &&
-    (prefix === 'ESIC' && [1, 2].includes(level) || prefix === 'ADBE' && level === 8));
+    (prefix === 'ESIC' && [1, 2].includes(level as number) || prefix === 'ADBE' && level === 8));
   const permissions = model.resolve(catalog.entries.Perms);
   const usageRights = isPdfDict(permissions) ? [permissions.entries.UR, permissions.entries.UR3].filter(value => value !== undefined) : [];
   if (usageRights.length > 1 || usageRights.some(value => !isPdfRef(value))) return;
@@ -38,17 +38,17 @@ function timestampPlan(source: Uint8Array) {
   if (legacyArchive && !pades) {
     const groups = model.resolve(catalog.entries.Extensions);
     if (catalog.entries.Extensions !== undefined && (!isPdfDict(groups) || groups.entries.ESIC !== undefined)) return;
-    declaredExtension = pdfDict({ ...groups?.entries, ESIC: pdfDict({ BaseVersion: pdfName('1.7'), ExtensionLevel: 1 }) });
+    declaredExtension = pdfDict({ ...(groups as { entries: Record<string, any> })?.entries, ESIC: pdfDict({ BaseVersion: pdfName('1.7'), ExtensionLevel: 1 }) });
   }
   const formRef = catalog.entries.AcroForm;
   const form = model.resolve(formRef);
   if (formRef !== undefined && (!isPdfDict(form) || form.entries.XFA != null && !legacyArchive)) return;
-  const formEntries: Record<string, unknown> = form?.entries ?? {};
+  const formEntries: Record<string, unknown> = (form as { entries: Record<string, any> })?.entries ?? {};
   const fields = formRef === undefined ? [] : model.resolve(formEntries.Fields);
   if (!Array.isArray(fields)) return;
   const flags = formEntries.SigFlags ?? 0;
   if (typeof flags !== 'number' || !Number.isSafeInteger(flags) || flags < 0 || flags > 0x7fffffff) return;
-  const names = new Set(fields.map(field => pdfStructureStringValue(model.resolve(model.resolve(field)?.entries?.T))));
+  const names = new Set(fields.map(field => pdfStructureStringValue(model.resolve((model.resolve(field) as { entries: Record<string, any> })?.entries?.T))));
   return { model, catalogRef, formRef, formEntries, fields, flags, names, declaredExtension, usageRightsKey };
 }
 
@@ -85,7 +85,7 @@ export async function appendPdfDocumentTimestamp(source: Uint8Array, authority: 
   const form = pdfDict({ ...formEntries, Fields: [...fields, fieldRef], SigFlags: flags | 3 });
   const catalog = { ...model.catalog.entries, ...(declaredExtension ? { Extensions: declaredExtension } : {}) };
   if (isPdfRef(formRef)) objects.push({ ref: formRef, value: form });
-  else catalog.AcroForm = form;
+  else (catalog as typeof catalog & { AcroForm: any }).AcroForm = form;
   if (declaredExtension || !isPdfRef(formRef)) objects.push({ ref: catalogRef, value: pdfDict(catalog) });
   const { ID: _id, ...trailerEntries } = signingTrailerEntries(model);
   const base = createPdfDocumentAst(model, {repairPageTree:false});

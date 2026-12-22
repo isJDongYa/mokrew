@@ -1,20 +1,21 @@
-// @ts-nocheck
+import type { PdfCanvasGradientShading, PdfCanvasMatrix } from './canvasTypes.js';
+import type { PdfShading } from './renderTypes.js';
 import { decodeBase64Bytes, drawRgbaImageData } from './canvasImages.js';
 import { applyPdfMatrixToContext } from './canvasMatrix.js';
 import { multiplyPdfCanvasMatrix } from './pdfCanvasTransparencyGroups.js';
-export const pdfColorToCss = (color,alpha) => {
+export const pdfColorToCss = (color: [number, number, number],alpha?: string) => {
     const [red, green, blue] = color.map((channel) => Math.max(0, Math.min(255, Math.round(channel * 255))));
     return alpha===undefined ? `rgb(${red}, ${green}, ${blue})` : `rgba(${red}, ${green}, ${blue}, ${alpha})`;
 };
-export function setPdfCanvasQuartzShadow(context,shadow,scaleX,scaleY) {
+export function setPdfCanvasQuartzShadow(context: CanvasRenderingContext2D,shadow: Record<string, any>,scaleX: number,scaleY: number) {
     context.shadowColor=shadow ? pdfColorToCss(shadow.color,shadow.alpha) : 'transparent';
     context.shadowOffsetX=shadow ? shadow.offset[0]*scaleX : 0;
     context.shadowOffsetY=shadow ? shadow.offset[1]*scaleY : 0;
     context.shadowBlur=shadow ? Math.min(512,shadow.radius*Math.abs(scaleX)) : 0;
 }
-export const clampPdfGradientStopOffset = (offset) => (Number.isFinite(offset) ? Math.min(1, Math.max(0, offset)) : 0);
-export const isPdfCanvasGradientShading = (shading) => (shading.kind === 'axial' || shading.kind === 'radial');
-export const createPdfCanvasGradient = (context, shading) => {
+export const clampPdfGradientStopOffset = (offset: number) => (Number.isFinite(offset) ? Math.min(1, Math.max(0, offset)) : 0);
+export const isPdfCanvasGradientShading = (shading: PdfShading) => (shading.kind === 'axial' || shading.kind === 'radial');
+export const createPdfCanvasGradient = (context: CanvasRenderingContext2D, shading: PdfCanvasGradientShading) => {
     const gradient = shading.kind === 'axial'
         ? context.createLinearGradient(shading.coords[0], shading.coords[1], shading.coords[2], shading.coords[3])
         : context.createRadialGradient(shading.coords[0], shading.coords[1], Math.max(0, shading.coords[2]), shading.coords[3], shading.coords[4], Math.max(0, shading.coords[5]));
@@ -23,24 +24,24 @@ export const createPdfCanvasGradient = (context, shading) => {
     }
     return gradient;
 };
-function paintPdfMeshShading(context, shading, browserRuntime) {
+function paintPdfMeshShading(context: CanvasRenderingContext2D, shading: Extract<PdfShading, { kind: 'mesh' }>, browserRuntime: Pick<Window, 'document' | 'window'>) {
     const { a,b,c,d,e,f } = context.getTransform();
     const triangles = shading.triangles.map(({ points, colors }) => ({
         points: points.map(([x,y]) => [a*x + c*y + e, b*x + d*y + f]),
         colors,
     }));
-    const bounds = (entries, limitX, limitY) => {
+    const bounds = (entries: number[][], limitX: number, limitY: number) => {
         let minX=limitX, minY=limitY, maxX=0, maxY=0;
         for (const [x,y] of entries) {
-            minX = Math.min(minX,x);
-            minY = Math.min(minY,y);
-            maxX = Math.max(maxX,x);
-            maxY = Math.max(maxY,y);
+            minX = Math.min(minX,x!);
+            minY = Math.min(minY,y!);
+            maxX = Math.max(maxX,x!);
+            maxY = Math.max(maxY,y!);
         }
         return [Math.max(0,Math.floor(minX)),Math.max(0,Math.floor(minY)),
             Math.min(limitX,Math.ceil(maxX)),Math.min(limitY,Math.ceil(maxY))];
     };
-    const [left,top,right,bottom] = bounds(triangles.flatMap(triangle=>triangle.points),context.canvas.width,context.canvas.height);
+    const [left,top,right,bottom] = (bounds(triangles.flatMap(triangle=>triangle.points),context.canvas.width,context.canvas.height)) as [number, number, number, number];
     if (right<=left || bottom<=top) return;
     const width = right-left;
     const height = bottom-top;
@@ -48,13 +49,13 @@ function paintPdfMeshShading(context, shading, browserRuntime) {
     bitmap.width = width;
     bitmap.height = height;
     const raster = bitmap.getContext('2d');
-    const pixels = raster.createImageData(width,height);
+    const pixels = raster!.createImageData(width,height);
     for (const { points: original, colors } of triangles) {
-        const points = original.map(([x,y])=>[x-left,y-top]);
+        const points = original.map(([x,y]): [number, number] => [x!-left,y!-top]) as [[number, number], [number, number], [number, number]];
         const [[x0,y0],[x1,y1],[x2,y2]] = points;
         const denominator = (y1-y2)*(x0-x2)+(x2-x1)*(y0-y2);
         if (Math.abs(denominator) < 1e-9) continue;
-        const [fromX,fromY,toX,toY] = bounds(points,width,height);
+        const [fromX,fromY,toX,toY] = (bounds(points,width,height)) as [number, number, number, number];
         for (let y = fromY; y < toY; y++) {
             for (let x = fromX; x < toX; x++) {
                 const dx=x+.5-x2;
@@ -65,31 +66,31 @@ function paintPdfMeshShading(context, shading, browserRuntime) {
                 if (Math.min(w0,w1,w2) < -1e-9) continue;
                 const offset = (y*width+x)*4;
                 for (let channel=0;channel<3;channel++) {
-                    pixels.data[offset+channel]=255*(w0*colors[0][channel]+w1*colors[1][channel]+w2*colors[2][channel]);
+                    pixels.data[offset+channel]=255*(w0*colors[0][channel]!+w1*colors[1][channel]!+w2*colors[2][channel]!);
                 }
                 pixels.data[offset+3]=255;
             }
         }
     }
-    raster.putImageData(pixels,0,0);
+    raster!.putImageData(pixels,0,0);
     context.setTransform(1,0,0,1,0,0);
     context.drawImage(bitmap,left,top);
 }
-function canvasUserBounds(context) {
+function canvasUserBounds(context: CanvasRenderingContext2D) {
     const { a,b,c,d,e,f } = context.getTransform();
     const determinant = a*d - b*c;
     if (determinant === 0) return [];
     return [[0,0],[context.canvas.width,0],[context.canvas.width,context.canvas.height],[0,context.canvas.height]]
-        .map(([x,y]) => [(d*(x-e)-c*(y-f))/determinant, (a*(y-f)-b*(x-e))/determinant]);
+        .map(([x,y]) => [(d*(x!-e)-c*(y!-f))/determinant, (a*(y!-f)-b*(x!-e))/determinant]);
 }
-function clipAxialDomain(context, shading, points) {
+function clipAxialDomain(context: CanvasRenderingContext2D, shading: Record<string, any>, points: number[][]) {
     const [x0,y0,x1,y1] = shading.coords;
     const length = Math.hypot(x1-x0,y1-y0);
     if (length === 0) return false;
     const ux = (x1-x0)/length;
     const uy = (y1-y0)/length;
-    const longitudinal = points.map(([x,y]) => (x-x0)*ux + (y-y0)*uy);
-    const transverse = points.map(([x,y]) => (y-y0)*ux - (x-x0)*uy);
+    const longitudinal = points.map(([x,y]) => (x!-x0)*ux + (y!-y0)*uy);
+    const transverse = points.map(([x,y]) => (y!-y0)*ux - (x!-x0)*uy);
     const start = shading.extend[0] ? Math.min(...longitudinal) - 1 : 0;
     const end = shading.extend[1] ? Math.max(...longitudinal) + 1 : length;
     if (start >= end) return false;
@@ -97,13 +98,13 @@ function clipAxialDomain(context, shading, points) {
     const high = Math.max(...transverse) + 1;
     context.beginPath();
     for (const [index,[along,across]] of [[start,low],[end,low],[end,high],[start,high]].entries()) {
-        context[index===0 ? 'moveTo' : 'lineTo'](x0+along*ux-across*uy,y0+along*uy+across*ux);
+        context[index===0 ? 'moveTo' : 'lineTo'](x0+along!*ux-across!*uy,y0+along!*uy+across!*ux);
     }
     context.closePath();
     context.clip();
     return true;
 }
-function clipContainedRadialDomain(context, shading, points) {
+function clipContainedRadialDomain(context: CanvasRenderingContext2D, shading: Record<string, any>, points: number[][]) {
     const [x0,y0,r0,x1,y1,r1] = shading.coords;
     if (Math.hypot(x1-x0,y1-y0) > Math.abs(r1-r0)) return;
     const growing = r1 >= r0;
@@ -114,8 +115,8 @@ function clipContainedRadialDomain(context, shading, points) {
         context.arc(outer[0],outer[1],Math.max(0,outer[2]),0,Math.PI*2);
     }
     else {
-        context.moveTo(...points[0]);
-        for (const point of points.slice(1)) context.lineTo(...point);
+        context.moveTo(...points[0]! as [number, number]);
+        for (const point of points.slice(1)) context.lineTo(...point as [number, number]);
         context.closePath();
     }
     if (!inner[3] && inner[2] > 0) {
@@ -124,7 +125,7 @@ function clipContainedRadialDomain(context, shading, points) {
     }
     context.clip('evenodd');
 }
-export function paintPdfCanvasShading(context, shading, browserRuntime) {
+export function paintPdfCanvasShading(context: CanvasRenderingContext2D, shading: PdfShading, browserRuntime: Pick<Window, 'document' | 'window'>) {
     context.save();
     try {
         if (shading.bbox) {
@@ -138,8 +139,8 @@ export function paintPdfCanvasShading(context, shading, browserRuntime) {
             if (points.length) {
                 context.fillStyle=pdfColorToCss(shading.patternPaint.background);
                 context.beginPath();
-                context.moveTo(...points[0]);
-                for (const point of points.slice(1)) context.lineTo(...point);
+                context.moveTo(...points[0]! as [number, number]);
+                for (const point of points.slice(1)) context.lineTo(...point as [number, number]);
                 context.closePath();
                 context.fill();
             }
@@ -160,8 +161,8 @@ export function paintPdfCanvasShading(context, shading, browserRuntime) {
             if (shading.kind === 'radial') clipContainedRadialDomain(context, shading, points);
             context.fillStyle = createPdfCanvasGradient(context, shading);
             context.beginPath();
-            context.moveTo(...points[0]);
-            for (const point of points.slice(1)) context.lineTo(...point);
+            context.moveTo(...points[0]! as [number, number]);
+            for (const point of points.slice(1)) context.lineTo(...point as [number, number]);
             context.closePath();
             context.fill();
         }
@@ -170,13 +171,13 @@ export function paintPdfCanvasShading(context, shading, browserRuntime) {
         context.restore();
     }
 }
-function inverseShadingMatrix([a,b,c,d,e,f]) {
+function inverseShadingMatrix([a,b,c,d,e,f]: [number, number, number, number, number, number]) {
     const determinant=a*d-b*c;
     if (!Number.isFinite(determinant) || determinant===0) return null;
     return [d/determinant,-b/determinant,-c/determinant,a/determinant,
         (c*f-d*e)/determinant,(b*e-a*f)/determinant];
 }
-export function makePdfCanvasShadingPattern(context, shading, pageMatrix, browserRuntime, cache) {
+export function makePdfCanvasShadingPattern(context: CanvasRenderingContext2D, shading: PdfShading, pageMatrix: number[], browserRuntime: Pick<Window, 'document' | 'window'>, cache: Record<string, any>) {
     const {a,b,c,d,e,f}=context.getTransform();
     const inverseActual=inverseShadingMatrix([a,b,c,d,e,f]);
     if (!inverseActual || !browserRuntime?.document) return null;
@@ -192,19 +193,19 @@ export function makePdfCanvasShadingPattern(context, shading, pageMatrix, browse
         if (!bitmapContext) return null;
         const rasterScale=[bitmap.width/width,0,0,bitmap.height/height,0,0];
         // The pattern uses the initial user space of its content stream, independent of later path transforms.
-        const projection=multiplyPdfCanvasMatrix(pageMatrix,shading.patternPaint.ctm);
-        bitmapContext.setTransform(...multiplyPdfCanvasMatrix(rasterScale,projection));
+        const projection=multiplyPdfCanvasMatrix(pageMatrix as PdfCanvasMatrix,(shading.patternPaint as { ctm: any }).ctm);
+        bitmapContext.setTransform(...multiplyPdfCanvasMatrix(rasterScale as PdfCanvasMatrix,projection));
         paintPdfCanvasShading(bitmapContext,shading,browserRuntime);
         Object.assign(cache,{shading,width,height,bitmap});
     }
     const xScale=bitmap.width/width,yScale=bitmap.height/height;
     const pattern=context.createPattern(bitmap,'no-repeat');
     if (!pattern || typeof pattern.setTransform!=='function') return null;
-    const [pa,pb,pc,pd,pe,pf]=multiplyPdfCanvasMatrix(inverseActual,[1/xScale,0,0,1/yScale,0,0]);
+    const [pa,pb,pc,pd,pe,pf]=multiplyPdfCanvasMatrix(inverseActual as PdfCanvasMatrix,[1/xScale,0,0,1/yScale,0,0]);
     pattern.setTransform({a:pa,b:pb,c:pc,d:pd,e:pe,f:pf});
     return pattern;
 }
-export const averagePdfMeshColor = (shading) => {
+export const averagePdfMeshColor = (shading: Extract<PdfShading, { kind: 'mesh' | 'function' }>) => {
     if (shading.kind === 'function') {
         const bytes = decodeBase64Bytes(shading.rgba);
         const index = 4 * (Math.floor(shading.height/2) * shading.width + Math.floor(shading.width/2));

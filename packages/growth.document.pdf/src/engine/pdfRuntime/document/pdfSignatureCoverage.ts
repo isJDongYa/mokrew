@@ -103,7 +103,7 @@ export function formerPdfSignatureObjects(document: PdfDocumentModel): FormerObj
         if (entry.kind !== 'in-use' || !Number.isSafeInteger(entry.offset)
           || entry.offset < 0 || entry.offset >= section.startOffset) continue;
         boundaries.add(entry.offset);
-        if (document.objectSources.get(key)?.offset !== entry.offset) visited.set(entry.offset, key);
+        if ((document.objectSources.get(key) as { offset: number })?.offset !== entry.offset) visited.set(entry.offset, key);
       }
     }
   }

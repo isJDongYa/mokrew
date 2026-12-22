@@ -78,7 +78,7 @@ function legacyCurve(model: PdfDocumentModel, value: unknown, minimum: number, r
   return ink => {
     const result = evaluatePdfFunctionValue(context, value, [ink]);
     if (result?.length !== 1 || !Number.isFinite(result[0])) unsupported();
-    return Math.max(minimum, Math.min(1, result[0]));
+    return Math.max(minimum, Math.min(1, result[0]!));
   };
 }
 
@@ -103,10 +103,10 @@ export function roundProcessScreen(model: PdfDocumentModel, value: unknown): Scr
   const transfer = read('TransferFunction');
   const spot = read('SpotFunction');
   if (read('HalftoneType') !== 1 || !isPdfName(spot) || spot.value !== 'Round'
-    || !Number.isFinite(angle) || Math.abs(angle) > 360
-    || !Number.isFinite(frequency) || frequency < 1 || frequency > dpi / 4
+    || !Number.isFinite(angle) || Math.abs(angle as number) > 360
+    || !Number.isFinite(frequency) || (frequency! as number) < 1 || (frequency! as number) > dpi / 4
     || (transfer != null && !(isPdfName(transfer) && transfer.value === 'Identity'))) unsupported();
-  return { frequency, angle };
+  return { frequency: frequency as number, angle: angle as number };
 }
 
 function processScreenState(model: PdfDocumentModel, pageNumber: number, resource: string, channel: ProcessColorant): StateParameters {

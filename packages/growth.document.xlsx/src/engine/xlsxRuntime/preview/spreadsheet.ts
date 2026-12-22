@@ -1,4 +1,10 @@
-// @ts-nocheck
+import type {
+  OfficeSpreadsheetCell, OfficeSpreadsheetComment, OfficeSpreadsheetConditionalFormattingRule,
+  OfficeSpreadsheetDataValidation, OfficeSpreadsheetHyperlink, OfficeSpreadsheetMerge,
+  OfficeSpreadsheetSheet, OfficeSpreadsheetSparklineGroup, OfficeWorkbookPreview, XlsxSparklineColor,
+  XlsxWorksheetCellModel, XlsxWorksheetModel,
+} from '../spreadsheet/spreadsheetTypes.js';
+import type { OfficePackage, OoxmlArchiveEntries, Relationship, XmlNode } from '@mokrew/document/opc/ooxml/index';
 import { missingArrayIssue } from '../spreadsheet/missingArray.js';
 import { xlsxCalendarSystem } from '../spreadsheet/dateSerial.js';
 import { officePackageFromArchive, readArchiveText } from '@mokrew/document/opc/opc/package';
@@ -8,8 +14,10 @@ import { parseXlsxWorkbookModel } from '../spreadsheet/workbookModel.js';
 import { parseXlsxPageSetup, parseXlsxPageMargins, parseXlsxHeaderFooter } from '../spreadsheet/worksheetPrint.js';
 import { parseXlsxWorksheetModel,xlsxCellDisplayPresentation } from '../spreadsheet/worksheetModel.js';
 import { xlsxThreadPlaceholderId } from '../spreadsheet/comments.js';
-import { defaultXlsxStylesModel, parseXlsxStyleColor, parseXlsxStylesModel, resolveDifferentialFont, resolveFont,
-    tableStyleCascade, resolveXlsxStyle, resolveXlsxStyleColor, resolveXlsxTableStyle } from '../spreadsheet/styles.js';
+import {
+  defaultXlsxStylesModel, parseXlsxStyleColor, parseXlsxStylesModel, tableStyleCascade,
+  resolveXlsxStyle, resolveXlsxStyleColor, resolveXlsxTableStyle,
+} from '../spreadsheet/styles.js';
 import { parseXlsxThemeModel } from '../spreadsheet/theme.js';
 import { evaluateXlsxNumberFormat } from '../spreadsheet/numberFormat.js';
 import { XLSX_FORMULA_FUNCTION_CATALOG, diagnoseXlsxFormula } from '../spreadsheet/formulaLanguage.js';
@@ -23,7 +31,7 @@ import { parsePositiveInteger } from '@mokrew/document/opc/projection/pathUtils'
 import { findDescendant, getAttribute, getChild, getChildren, getRelationshipId, localName, parseRelationships, projectOoxmlXmlDocument, textContent } from '@mokrew/document/opc/projection/xml';
 // Resource registrations belong to one projection, not to the package.
 const sheetResources = new WeakMap();
-export function parseWorkbookPreview(entries, addResource = () => '', parsed = {}) {
+export function parseWorkbookPreview(entries: OoxmlArchiveEntries, addResource: (path: string, ...args: any[]) => string = () => '', parsed: Record<string, any> = {}): OfficeWorkbookPreview {
     const archive = officePackageFromArchive(entries);
     const pkg = parsed.readXmlPart ? { ...archive, readXmlPart: parsed.readXmlPart } : archive;
     const inspection = inspectXlsxPackage(entries);
@@ -40,7 +48,7 @@ export function parseWorkbookPreview(entries, addResource = () => '', parsed = {
         if (!relationship?.target) {
             return [];
         }
-        const workbookSheet = workbookModel.sheets.find(({ partPath }) => partPath === relationship.target);
+        const workbookSheet = workbookModel.sheets.find(({ partPath }: Record<string, any>) => partPath === relationship.target);
         const existing = parsed.reuse?.get(workbookSheet?.id);
         if (existing && sheetResources.has(existing)) {
             for (const path of sheetResources.get(existing)) addResource(path);
@@ -87,7 +95,7 @@ export function parseWorkbookPreview(entries, addResource = () => '', parsed = {
                 drawings,
                 kind: workbookSheet?.kind,
                 tabColor,
-                addResource(path) { paths.add(path); return addResource(path); },
+                addResource(path: string) { paths.add(path); return addResource(path); },
                 readXmlPart: parsed.readXmlPart,
                 conditionalDateSystem: xlsxCalendarSystem(workbookModel),
                 refreshDateSystem: parsed.refreshDisplay ? xlsxCalendarSystem(workbookModel) : undefined,
@@ -121,15 +129,15 @@ export function parseWorkbookPreview(entries, addResource = () => '', parsed = {
         extensions: workbookModel.extensions,
     };
 }
-function drawingSource(tree,addResource) {
-    if(tree.children)return {...tree,children:tree.children.map(child=>drawingSource(child,addResource))};
+function drawingSource(tree: Record<string, any>,addResource: (...args: any[]) => any) {
+    if(tree.children)return {...tree,children:tree.children.map((child: any)=>drawingSource(child,addResource))};
     if(!tree.image)return tree;
     const {image,...member}=tree;
     return {...member,crop:image.crop,...(image.resourceDiagnostic ? {resourceDiagnostic:image.resourceDiagnostic}
         : image.resourcePartPath?{resourceId:addResource(image.resourcePartPath)}:{})};
 }
 
-function parseWorksheet(pkg, worksheetPartPath, options) {
+function parseWorksheet(pkg: OfficePackage, worksheetPartPath: string, options: { id: string; name: string; sharedStrings: string[]; worksheetModel?: XlsxWorksheetModel; [key: string]: any }): OfficeSpreadsheetSheet {
     const worksheetDocument = parseXlsxSemanticPart(pkg, worksheetPartPath, options.readXmlPart);
     const paperImages = readSpreadsheetPaperImages(pkg, worksheetPartPath, worksheetDocument, options.addResource, options.relationshipNamespace);
     const picture = options.background;
@@ -139,13 +147,13 @@ function parseWorksheet(pkg, worksheetPartPath, options) {
     const merges = getChildren(findDescendant(worksheetDocument, 'mergeCells'), 'mergeCell')
         .map((mergeNode) => parseSpreadsheetMerge(getAttribute(mergeNode, 'ref') ?? ''))
         .filter((merge) => Boolean(merge));
-    const mergeByStartCell = new Map(merges.map((merge) => [`${merge.startRow}:${merge.startColumn}`, merge]));
+    const mergeByStartCell = new Map(merges.map((merge) => [`${merge!.startRow}:${merge!.startColumn}`, merge]));
     let maxRow = 0;
     let maxColumn = 0;
     const semanticCells = new Map(options.worksheetModel?.cells.map((cell) => [cell.reference, cell]) ?? []);
     const cellPresentations = options.worksheetModel?.cellPresentations ?? new Map();
     const semanticHyperlinks = options.worksheetModel?.hyperlinks ?? [];
-    const hyperlinks = projectWorksheetHyperlinks(semanticHyperlinks);
+    const hyperlinks: OfficeSpreadsheetHyperlink[] = projectWorksheetHyperlinks(semanticHyperlinks);
     const threadIds = new Set((options.worksheetModel?.reviewConversations ?? [])
         .map(conversation => conversation.messages[0].id.toUpperCase()));
     const threadLayouts = new Map();
@@ -156,7 +164,7 @@ function parseWorksheet(pkg, worksheetPartPath, options) {
             visible: note.presentation.kind === 'vml-note' && note.presentation.visible,
             ...(note.presentation.kind === 'vml-note' ? {anchor: note.presentation.anchor} : {}) });
     }
-    const comments = (options.worksheetModel?.comments ?? [])
+    const comments: OfficeSpreadsheetComment[] = (options.worksheetModel?.comments ?? [])
         .filter(comment => !threadIds.has(xlsxThreadPlaceholderId(comment.author.name))).map((comment) => ({
         id: comment.id,
         ref: comment.reference,
@@ -167,7 +175,7 @@ function parseWorksheet(pkg, worksheetPartPath, options) {
         visible: comment.presentation.kind === 'vml-note' && comment.presentation.visible,
         ...(comment.presentation.kind === 'vml-note' ? { anchor: comment.presentation.anchor } : {}),
     }));
-    const dataValidations = (options.worksheetModel?.dataValidations ?? [])
+    const dataValidations: OfficeSpreadsheetDataValidation[] = (options.worksheetModel?.dataValidations ?? [])
         .map((validation) => ({
         id: validation.id,
         source: validation.source,
@@ -190,7 +198,7 @@ function parseWorksheet(pkg, worksheetPartPath, options) {
         ...(validation.uid !== undefined ? { uid: validation.uid } : {}),
         ...(validation.referenceState !== undefined ? { referenceState: { ...validation.referenceState } } : {}),
     }));
-    const conditionalFormattingRules = (options.worksheetModel?.conditionalFormattingRules ?? []).map((rule) => ({
+    const conditionalFormattingRules: OfficeSpreadsheetConditionalFormattingRule[] = (options.worksheetModel?.conditionalFormattingRules ?? []).map((rule) => ({
         id: rule.id,
         formattingId: rule.formattingId,
         ranges: [...rule.ranges],
@@ -213,7 +221,7 @@ function parseWorksheet(pkg, worksheetPartPath, options) {
         ...(rule.visual !== undefined ? { visual: previewConditionalVisual(rule.visual) } : {}),
         ...(rule.differentialStyle !== undefined ? { differentialStyle: rule.differentialStyle } : {}),
     }));
-    const sparklineColor = color => {
+    const sparklineColor = (color: XlsxSparklineColor) => {
         const source = color.rgb !== undefined ? { kind: 'rgb', rgb: color.rgb }
             : color.theme !== undefined && color.theme < 12 ? { kind: 'theme', index: color.theme }
             : color.indexed !== undefined ? { kind: 'indexed', index: color.indexed } : undefined;
@@ -221,7 +229,7 @@ function parseWorksheet(pkg, worksheetPartPath, options) {
             options.textResources?.theme, options.textResources?.styles?.colors).rgb;
     };
     const semanticSparklines = options.worksheetModel?.sparklines ?? [];
-    const sparklineGroups = (options.worksheetModel?.sparklineGroups ?? []).map((group) => ({
+    const sparklineGroups: OfficeSpreadsheetSparklineGroup[] = (options.worksheetModel?.sparklineGroups ?? []).map((group) => ({
         id: group.id,
         ...(group.uid !== undefined ? { uid: group.uid } : {}),
         type: group.type,
@@ -280,18 +288,18 @@ function parseWorksheet(pkg, worksheetPartPath, options) {
         };
     });
     for (const merge of merges) {
-        maxRow = Math.max(maxRow, merge.endRow);
-        maxColumn = Math.max(maxColumn, merge.endColumn);
+        maxRow = Math.max(maxRow, merge!.endRow);
+        maxColumn = Math.max(maxColumn, merge!.endColumn);
     }
     const tables = (options.worksheetModel?.tables ?? []).map(table => ({
         id: table.id, name: table.name, displayName: table.displayName, range: table.range,
         headerRowCount: table.headerRowCount, totalsRowCount: table.totalsRowCount, totalsRowShown: table.totalsRowShown,
-        autoFilter: table.autoFilter, filter: table.filter, sortState: table.sortState, columns: table.columns.map(column => ({ ...column })),
+        autoFilter: table.autoFilter, filter: table.filter, sortState: table.sortState, columns: table.columns.map((column: any) => ({ ...column })),
         ...(table.style ? { style: { ...table.style }, styleRegions: resolveXlsxTableStyle(options.textResources.styles,
             options.textResources.theme, table.style.name, false) } : {}),
     }));
-    const pivotTables = (options.advancedData?.pivotTables ?? []).filter(({ sourcePart }) => sourcePart === worksheetPartPath)
-        .map(pivot => ({ ...pivot, ...(pivot.style ? { styleRegions: resolveXlsxTableStyle(options.textResources.styles,
+    const pivotTables = (options.advancedData?.pivotTables ?? []).filter(({ sourcePart }: Record<string, any>) => sourcePart === worksheetPartPath)
+        .map((pivot: Record<string, any>) => ({ ...pivot, ...(pivot.style ? { styleRegions: resolveXlsxTableStyle(options.textResources.styles,
             options.textResources.theme, pivot.style.name, true) } : {}) }));
     applyStructuredTableStyles(rows, tables, pivotTables, options.textResources.styles);
     // Refresh and expansion may materialize new cells with no explicit style.
@@ -396,14 +404,14 @@ function parseWorksheet(pkg, worksheetPartPath, options) {
             }
             : {}),
         rows,
-        merges,
+        merges: merges as OfficeSpreadsheetMerge[],
         hyperlinks,
         comments,
         dataValidations,
         conditionalFormattingRules,
         sparklineGroups,
         tables,
-        drawings: (options.drawings ?? []).filter(drawing => !drawing.hidden).map((drawing) => ({
+        drawings: (options.drawings ?? []).filter((drawing: Record<string, any>) => !drawing.hidden).map((drawing: Record<string, any>) => ({
             id: drawing.id, kind: drawing.kind, name: drawing.name, anchor: drawing.anchor,
             anchorSource: drawing.anchorSource,
             ...(drawing.rotation===undefined ? {} : {rotation:drawing.rotation}),
@@ -431,7 +439,7 @@ function parseWorksheet(pkg, worksheetPartPath, options) {
                 id: conversation.id, reference: conversation.reference, done: conversation.done,
                 ...(threadLayouts.has(conversation.messages[0].id.toUpperCase())
                     ? {noteLayout: threadLayouts.get(conversation.messages[0].id.toUpperCase())} : {}),
-                messages: conversation.messages.map((message) => ({
+                messages: conversation.messages.map((message: Record<string, any>) => ({
                     id: message.id, text: message.text, done: message.done,
                     ...(message.parentId ? { parentId: message.parentId } : {}),
                     ...(message.createdAt ? { createdAt: message.createdAt } : {}),
@@ -442,29 +450,29 @@ function parseWorksheet(pkg, worksheetPartPath, options) {
             protectedRanges: options.worksheetModel?.protectedRanges ?? [],
         },
         pivotTables,
-        queryTables: (options.advancedData?.queryTables ?? []).filter(({ sourcePart }) => sourcePart === worksheetPartPath),
+        queryTables: (options.advancedData?.queryTables ?? []).filter(({ sourcePart }: Record<string, any>) => sourcePart === worksheetPartPath),
     };
 }
 
-function readSpreadsheetPaperImages(pkg, worksheet, worksheetDocument, addResource, namespace) {
+function readSpreadsheetPaperImages(pkg: OfficePackage, worksheet: string, worksheetDocument: XmlNode | null, addResource: (...args: any[]) => any, namespace: string) {
     const relations = parseRelationships(pkg, worksheet);
-    const images = [];
+    const images: Record<string, any>[] = [];
     const positions = { L: 'left', C: 'center', R: 'right' };
     const section = { H: 'header', F: 'footer' };
     const variants = { O: 'odd', E: 'even', F: 'first' };
-    function append(slot, identity, partPath, originalRelations, link, width, height, consumesPictureToken) {
-        const relation = originalRelations.get(link);
+    function append(slot: string, identity: string | undefined, partPath: string, originalRelations: Map<string, Relationship>, link: string | undefined, width: number | undefined, height: number | undefined, consumesPictureToken: boolean) {
+        const relation = originalRelations.get(link!);
         if (!relation || relation.targetMode === 'External' || relation.type !== namespace+'/image' || !pkg.hasPart(relation.target)) return;
         const match = /^([LCR])([HF])([OEF])?$/u.exec(slot.toUpperCase());
         if (!match) return;
         const resourceId=addResource(relation.target);
         if (!resourceId) return;
-        images.push({ position: positions[match[1]], section: section[match[2]], variant: variants[match[3]] ?? 'odd',
+        images.push({ position: positions[match[1]! as keyof typeof positions], section: section[match[2]! as keyof typeof section], variant: variants[match[3]! as keyof typeof variants] ?? 'odd',
             identity, partPath, imagePartPath: relation.target, resourceId, width, height, consumesPictureToken });
     }
     for (const [element, legacy] of [['drawingHF', false], ['legacyDrawingHF', true]]) {
-        const reference = findDescendant(worksheetDocument, element);
-        const relation = relations.get(getRelationshipId(reference));
+        const reference = findDescendant(worksheetDocument, element as string);
+        const relation = relations.get(getRelationshipId(reference)!);
         if (!relation || relation.targetMode === 'External' || relation.type !== namespace+(legacy ? '/vmlDrawing' : '/drawing')) continue;
         const drawn = parseXlsxSemanticPart(pkg, relation.target);
         const imageRelationships = parseRelationships(pkg, relation.target);
@@ -476,22 +484,22 @@ function readSpreadsheetPaperImages(pkg, worksheet, worksheetDocument, addResour
                 const data = findDescendant(shape, 'imagedata');
                 const link = getAttribute(data, 'relid') ?? getRelationshipId(data);
                 const style = getAttribute(shape, 'style') ?? '';
-                const dimension = key => {
+                const dimension = (key: string) => {
                     const size = new RegExp(`(?:^|;)\\s*${key}:([\\d.]+)(pt|px|in|cm|mm)`, 'iu').exec(style);
-                    return size ? Number(size[1]) * ({ pt:4/3,px:1,in:96,cm:96/2.54,mm:96/25.4 })[size[2].toLowerCase()] : undefined;
+                    return size ? Number(size[1]) * ({ pt:4/3,px:1,in:96,cm:96/2.54,mm:96/25.4 })[size[2]!.toLowerCase()]! : undefined;
                 };
                 append(id, id, relation.target, imageRelationships, link, dimension('width'), dimension('height'), true);
             }
         } else {
-            const byId = new Map(eligible.map(pic => [getAttribute(findDescendant(pic, 'cNvPr'), 'id'), pic]));
+            const byId = new Map(eligible.map((pic: XmlNode) => [getAttribute(findDescendant(pic, 'cNvPr'), 'id'), pic]));
             for (const side of ['l','c','r']) for (const band of ['h','f']) for (const variant of ['o','e','f']) {
                 const slot = side + band + variant;
                 const id = getAttribute(reference, slot);
                 const pic = byId.get(id);
                 if (!pic) continue;
-                const blip = findDescendant(pic, 'blip');
-                const ext = findDescendant(findDescendant(pic, 'xfrm'), 'ext');
-                const size = key => Number(getAttribute(ext, key)) / 9_525 || undefined;
+                const blip = findDescendant(pic as XmlNode | null | undefined, 'blip');
+                const ext = findDescendant(findDescendant(pic as XmlNode | null | undefined, 'xfrm'), 'ext');
+                const size = (key: string) => Number(getAttribute(ext, key)) / 9_525 || undefined;
                 append(slot, id, relation.target, imageRelationships, getAttribute(blip, 'embed'), size('cx'), size('cy'), false);
             }
         }
@@ -499,14 +507,14 @@ function readSpreadsheetPaperImages(pkg, worksheet, worksheetDocument, addResour
     return images;
 }
 
-function drawingDescendants(root) {
+function drawingDescendants(root: XmlNode | null): XmlNode[] {
     const output = [];
     for (const child of getChildren(root)) output.push(child, ...drawingDescendants(child));
     return output;
 }
 
 // Project a bounded sample through the same table-style cascade as the grid.
-export function tableStyleSample(table, name, rows, resources) {
+export function tableStyleSample(table: Record<string, any>, name: string, rows: Map<any, any>, resources: any) {
     const range = parseSpreadsheetRange(table.range);
     const {styles,theme} = resources;
     const styleRegions = resolveXlsxTableStyle(styles,theme,name,false);
@@ -517,7 +525,7 @@ export function tableStyleSample(table, name, rows, resources) {
         const source = rows.get(index)?.cells ?? [];
         const cells = [];
         for (let column=startColumn; column<=Math.min(startColumn+3,endColumn); column++) {
-            const cell=source.find(c=>c.column===column);
+            const cell=source.find((c: Record<string, any>)=>c.column===column);
             cells.push({column,styleId:cell?.styleId,value:String(cell?.value??'').slice(0,60),
                 style:previewCellStyle(resolveXlsxStyle(styles,theme,Number(cell?.styleId??0)),undefined)});
         }
@@ -527,7 +535,7 @@ export function tableStyleSample(table, name, rows, resources) {
     return {rows:sample};
 }
 
-function applyStructuredTableStyles(rows, tables, pivots, styles) {
+function applyStructuredTableStyles(rows: any[], tables: any[], pivots: any[], styles: Record<string, any>) {
     const areas = [...tables.map(table => ({ ...table, pivot: false })), ...pivots.filter(pivot => pivot.location).map(pivot => ({
         ...pivot, pivot: true, range: pivot.location.reference, headerRowCount: pivot.location.firstDataRow,
         totalsRowCount: Number(pivot.rowGrandTotals), totalsRowShown: pivot.rowGrandTotals,
@@ -547,12 +555,12 @@ function applyStructuredTableStyles(rows, tables, pivots, styles) {
         }
     }
 }
-function parseXlsxSemanticPart(pkg, partPath, readXmlPart) {
+function parseXlsxSemanticPart(pkg: OfficePackage, partPath: string, readXmlPart?: (...args: any[]) => any): XmlNode | null {
     if (!pkg.hasPart(partPath)) return null;
-    const document = readXmlPart?.(partPath) ?? parseOoxmlXml(pkg.readText(partPath), partPath);
+    const document = readXmlPart?.(partPath) ?? parseOoxmlXml(pkg.readText(partPath)!, partPath);
     return projectOoxmlXmlDocument(processMarkupCompatibility(document, SUPPORTED_XLSX_NAMESPACES));
 }
-function parseSpreadsheetCell(cellNode, options, fallbackRow, semanticCell, cellPresentation, showDataTypeIcons) {
+function parseSpreadsheetCell(cellNode: XmlNode, options: Record<string, any>, fallbackRow: number, semanticCell: XlsxWorksheetCellModel | undefined, cellPresentation: Record<string, any>, showDataTypeIcons: boolean): OfficeSpreadsheetCell | null {
     const ref = getAttribute(cellNode, 'r') ?? '';
     const address = parseSpreadsheetCellReference(ref);
     if (!address) {
@@ -569,7 +577,7 @@ function parseSpreadsheetCell(cellNode, options, fallbackRow, semanticCell, cell
     // Deferred output projects current AST cells. Their inherited styles
     // remain valid, but cached display values can precede a pending edit.
     if (options.refreshDateSystem && semanticCell && style) {
-        cellPresentation = {resolvedStyle:style,...xlsxCellDisplayPresentation(model,style.numberFormat.code,options.refreshDateSystem)};
+        cellPresentation = {resolvedStyle:style,...xlsxCellDisplayPresentation(model!,style.numberFormat.code,options.refreshDateSystem)};
     }
     const richSource = model?.kind === 'inlineString' ? model.value
         : model?.kind === 'sharedString' ? options.sharedStrings[model.index] : undefined;
@@ -586,18 +594,18 @@ function parseSpreadsheetCell(cellNode, options, fallbackRow, semanticCell, cell
     }
     const richValue = semanticCell?.metadata?.richValue;
     const cached = richValue?.webImage?.cache;
-    const localImage = richValue?.localImage ?? (cached && {...cached,alt:richValue.webImage.alt}) ?? semanticCell?.displayImage?.picture;
+    const localImage = richValue?.localImage ?? (cached && {...cached,alt:richValue.webImage!.alt}) ?? semanticCell?.displayImage?.picture;
     const imageResource = localImage ? options.addResource(localImage.partPath) : undefined;
     // A resolved error has a semantic code and a separate legacy cache.
     // Keep the latter in rawValue without presenting it as the current error.
-    if (type === 'e' && model?.kind === 'error' && model.fallbackCode === rawValue)
+    if (type === 'e' && model?.kind === 'error' && (model as typeof model & { fallbackCode: string }).fallbackCode === rawValue)
         value = model.code;
     else if (richValue)
         value = richValue.displayText ?? fallbackText(richValue) ?? value;
     const formulaBarValue = formula ? `=${formula}` : value;
     const formulaDiagnostic = formula && !semanticCell?.displayImage?.picture ? diagnoseXlsxFormula(formula) : undefined;
     let format = cellPresentation?.numberFormatEvaluation;
-    if (!richValue && ['s', 'inlineStr', 'str'].includes(type) && style) {
+    if (!richValue && ['s', 'inlineStr', 'str'].includes(type!) && style) {
         format = evaluateXlsxNumberFormat(value, style.numberFormat.code);
         value = format.text;
     } else if (!richValue && cellPresentation?.displayValue !== undefined) value = cellPresentation.displayValue;
@@ -612,7 +620,7 @@ function parseSpreadsheetCell(cellNode, options, fallbackRow, semanticCell, cell
         ...(style?.cellControl ? {cellControl:{...style.cellControl,checked:model?.kind==='boolean'?model.value:null}} : {}),
         ...(cellPresentation?.styleDiagnostic ? { styleDiagnostic:cellPresentation.styleDiagnostic } : {}),
         ...(semanticCell?.missingArray ? {calculationIssue:missingArrayIssue(options.name,semanticCell)} : {}),
-        occupied: !!(semanticCell?.missingArray || semanticCell?.formula || formulaNode || model && model.kind !== 'blank' || getChild(cellNode, 'v') || getChild(cellNode, 'is')),
+        occupied: !!(semanticCell?.missingArray || semanticCell?.formula || formulaNode || model && (model.kind as string) !== 'blank' || getChild(cellNode, 'v') || getChild(cellNode, 'is')),
         ...(rawValue ? { rawValue } : {}),
         ...(formula ? { formula } : {}),
         ...(formulaDiagnostic && !formulaDiagnostic.valid ? { formulaDiagnostic } : {}),
@@ -628,6 +636,6 @@ function parseSpreadsheetCell(cellNode, options, fallbackRow, semanticCell, cell
             : getAttribute(cellNode, 's') ? { styleId: getAttribute(cellNode, 's') } : {}),
     };
 }
-export function xlsxTextResources(entries) {
+export function xlsxTextResources(entries: OoxmlArchiveEntries) {
     return { styles: parseXlsxStylesModel(entries) ?? defaultXlsxStylesModel(), theme: parseXlsxThemeModel(entries) };
 }

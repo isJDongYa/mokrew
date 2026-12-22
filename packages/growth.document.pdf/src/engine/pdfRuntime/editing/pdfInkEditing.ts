@@ -1,9 +1,10 @@
-// @ts-nocheck
+import type { PdfEditParameters } from '../pdfTypes.js';
+import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfAnnotationPathCommands, readPdfAnnotationPath } from '../document/pdfAnnotationPath.js';
 
-export function validatePdfInkCommand(command, { update = false } = {}) {
+export function validatePdfInkCommand(command: PdfEditParameters, { update = false } = {}) {
     if (!update || command.inkList !== undefined) validateInkList(command.inkList);
     if (command.pressure!==undefined && !validPressure(command.pressure,command.inkList)) {
         throw new TypeError('PDF ink pressure must match each native InkList point and be within 0 through 1');
@@ -24,7 +25,7 @@ export function validatePdfInkCommand(command, { update = false } = {}) {
     }
 }
 
-export function pdfInkStyle(command, entries = {}, resolve = value=>value, allowPath = false) {
+export function pdfInkStyle(command: PdfEditParameters, entries: Record<string, any> = {}, resolve = (value: any)=>value, allowPath = false) {
     const border = resolve(entries.BS);
     const borderStyle = isPdfDict(border) ? border.entries : {};
     const path = allowPath && command.inkList === undefined ? readPdfAnnotationPath(entries.Path,resolve) : undefined;
@@ -34,7 +35,7 @@ export function pdfInkStyle(command, entries = {}, resolve = value=>value, allow
     const legacy = resolve(entries.InkList);
     const inkList = path ? undefined : command.inkList ?? (Array.isArray(legacy) ? legacy.map(resolve) : legacy);
     if (!path) validateInkList(inkList);
-    const width = command.width ?? (Number.isFinite(borderStyle.W) && borderStyle.W > 0 ? borderStyle.W : 1);
+    const width = command.width ?? (Number.isFinite(borderStyle.W) && (borderStyle.W! as number) > 0 ? borderStyle.W : 1);
     const savedPressure=resolve(entries.MokrewInkPressure);
     const previous=Array.isArray(legacy) ? legacy.map(resolve) : undefined;
     const pressure=!path ? command.pressure ?? (validPressure(savedPressure,previous)
@@ -44,7 +45,7 @@ export function pdfInkStyle(command, entries = {}, resolve = value=>value, allow
     const contents = resolve(entries.Contents);
     return Object.freeze({
         path,
-        inkList: inkList?.map((stroke) => [...stroke]),
+        inkList: inkList?.map((stroke: any) => [...stroke]),
         pressure,
         width,
         color,
@@ -54,15 +55,15 @@ export function pdfInkStyle(command, entries = {}, resolve = value=>value, allow
     });
 }
 
-export function pdfInkRect(inkList, width = 1) {
+export function pdfInkRect(inkList: any[], width = 1) {
     const coordinates = inkList.flat();
-    const xs = coordinates.filter((_value, index) => index % 2 === 0);
-    const ys = coordinates.filter((_value, index) => index % 2 === 1);
+    const xs = coordinates.filter((_value: unknown, index: number) => index % 2 === 0);
+    const ys = coordinates.filter((_value: unknown, index: number) => index % 2 === 1);
     const padding = width / 2;
     return [Math.min(...xs) - padding, Math.min(...ys) - padding, Math.max(...xs) + padding, Math.max(...ys) + padding];
 }
 
-export function createPdfInkAppearanceStream(style) {
+export function createPdfInkAppearanceStream(style: Record<string, any>) {
     const [left, bottom, right, top] = style.rect;
     const commands = [
         'q', '/GS0 gs', '1 J', '1 j', `${formatNumber(style.width)} w`,
@@ -97,18 +98,18 @@ export function createPdfInkAppearanceStream(style) {
     });
 }
 
-function validPressure(value,paths) {
+function validPressure(value: any[],paths: any[] | undefined) {
     return Array.isArray(value) && Array.isArray(paths) && value.length===paths.length
         && value.every((row,index)=>Array.isArray(row) && Array.isArray(paths[index]) && row.length*2===paths[index].length
             && row.every(sample=>Number.isFinite(sample) && sample>=0 && sample<=1));
 }
 
-function interpolatePressure(oldPaths,oldPressure,paths) {
-    const segments=oldPaths.flatMap((path,stroke)=>path.slice(2).flatMap((x,at)=>at%2 ? [] : [{
-        x:path[at],y:path[at+1],dx:x-path[at],dy:path[at+3]-path[at+1],
+function interpolatePressure(oldPaths: number[][] | undefined,oldPressure: any,paths: number[][]) {
+    const segments=oldPaths!.flatMap((path,stroke)=>path.slice(2).flatMap((x: number,at: number)=>at%2 ? [] : [{
+        x:path[at]!,y:path[at+1]!,dx:x-path[at]!,dy:path[at+3]!-path[at+1]!,
         start:oldPressure[stroke][at/2],end:oldPressure[stroke][at/2+1],
     }]));
-    const sample=(x,y)=>{
+    const sample=(x: number,y: number)=>{
         let distance=Infinity,pressure=.6;
         for (const segment of segments) {
             const {dx,dy}=segment, xs=x-segment.x,ys=y-segment.y;
@@ -120,21 +121,21 @@ function interpolatePressure(oldPaths,oldPressure,paths) {
         }
         return pressure;
     };
-    return paths.map(path=>path.flatMap((x,index)=>index%2 ? [] : [sample(x,path[index+1])]));
+    return paths.map(path=>path.flatMap((x: number,index: number)=>index%2 ? [] : [sample(x,path[index+1]!)]));
 }
 
-function validateInkList(value) {
+function validateInkList(value: any[]) {
     if (!Array.isArray(value) || value.length === 0 || value.some((path) => !Array.isArray(path)
         || path.length < 4 || path.length % 2 !== 0 || path.some((coordinate) => !Number.isFinite(coordinate)))) {
         throw new TypeError('PDF InkList must contain one or more paths of at least two finite points');
     }
 }
-function validateRgb(value) {
+function validateRgb(value: any[]) {
     if (!Array.isArray(value) || value.length !== 3 || value.some((item) => !Number.isFinite(item) || item < 0 || item > 1)) {
         throw new TypeError('PDF Ink color must contain three numbers from 0 through 1');
     }
 }
-function rgb(value, fallback) { return Array.isArray(value) && value.length === 3 && value.every(Number.isFinite) ? [...value] : [...fallback]; }
-function name(value) { return { kind: 'name', value }; }
-function dict(entries) { return { kind: 'dict', entries }; }
-function formatNumber(value) { return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(6))); }
+function rgb(value: any[], fallback: number[]) { return Array.isArray(value) && value.length === 3 && value.every(Number.isFinite) ? [...value] : [...fallback]; }
+function name(value: string) { return { kind: 'name' as const, value }; }
+function dict(entries: Record<string, PdfValue>): PdfDictValue { return { kind: 'dict' as const, entries }; }
+function formatNumber(value: number) { return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(6))); }

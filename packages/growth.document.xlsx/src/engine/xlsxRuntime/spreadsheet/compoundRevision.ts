@@ -1,3 +1,4 @@
+import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { xlsxIsoDateSerial } from './dateSerial.js';
 import { validPropertyDate } from '@mokrew/document/opc/ooxml/properties';
 import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
@@ -128,7 +129,7 @@ export function appendXlsxCompoundRevision(entries:Map<string,Uint8Array>,before
   setOoxmlAttribute(header,ooxmlName('xmlns','rEcho',OOXML_NAMESPACE.xmlns),profile.relationshipAttributes);
   setOoxmlAttribute(header,ooxmlName('rEcho','id',profile.relationshipAttributes),rId);
   const extension=firstOoxmlElement(root,ns,'extLst');
-  root.children.splice(extension ? root.children.indexOf(extension) : root.children.length,0,header);
+  root.children.splice(extension ? root.children.indexOf(extension) : root.children.length,0,header as OoxmlXmlNode);
   setOoxmlAttribute(root,key('lastGuid'),getOoxmlAttribute(root,undefined,'guid'));
   setOoxmlAttribute(root,key('guid'),identity.guid);
   setOoxmlAttribute(root,key('version'),String(previous.version+1));

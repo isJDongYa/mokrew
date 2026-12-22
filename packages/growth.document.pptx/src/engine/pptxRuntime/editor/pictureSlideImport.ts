@@ -39,7 +39,7 @@ export function importPptxPictureSlides(ast: Ast, command: Command, sourceEntrie
   });
   return Object.freeze({ ast: current, changed: true, reportChangedParts: true,
     changedNodeIds: Object.freeze([...new Set(steps.flatMap(step => step.changedNodeIds))]),
-    structuralChanges: Object.freeze(steps.flatMap(step => step.structuralChanges)),
+    structuralChanges: Object.freeze(steps.flatMap(step => step.structuralChanges as readonly typeof step.structuralChanges[number][])),
     inverse: Object.freeze({ kind: 'pptx.internal.restore', commandKind: command.kind }),
   });
 }

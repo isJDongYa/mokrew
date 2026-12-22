@@ -1,3 +1,4 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
 import type { PictureFillPlacement, ShapePictureFill } from '../ast/pictureFills.js';
 import { firstChildInNamespace, removeNode } from './editorXmlSupport.js';
@@ -23,8 +24,8 @@ export function pictureFillRect(profile: NamespaceProfile, name: string, bounds?
 
 export function writePictureFillPlacement(picture: XmlNode, placement: PictureFillPlacement, profile: NamespaceProfile) {
   for (const mode of ['tile', 'stretch']) {
-    const old = firstChildInNamespace(picture, mode, profile.drawingml);
-    if (old) removeNode(picture, old);
+    const old = firstChildInNamespace(picture as OoxmlXmlElement, mode, profile.drawingml);
+    if (old) removeNode(picture as OoxmlXmlElement, old);
   }
   picture.children.push(picturePlacementElement(profile,placement.mode==='tile' ? placement.tile : undefined,
     placement.mode==='stretch' ? placement.stretchBounds : undefined));

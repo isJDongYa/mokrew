@@ -1,11 +1,11 @@
-// @ts-nocheck
+import type { PdfRenderOp, PdfTilingPattern } from './renderTypes.js';
 import { clampPdfAlpha, pdfBlendModeToCanvasOperation } from './canvasBasics.js';
 import { unsupportedRenderOpError } from './canvasGlyphs.js';
 import { drawImageMaskData, drawPdfImageUnitSquare, drawRgbaImageData } from './canvasImages.js';
 import { averagePdfMeshColor, createPdfCanvasGradient, isPdfCanvasGradientShading, paintPdfCanvasShading, pdfColorToCss, setPdfCanvasQuartzShadow } from './canvasShading.js';
 import { applyPdfMatrixToContext } from './canvasMatrix.js';
 import { appendPdfCanvasCubic } from './pdfCanvasPath.js';
-export const patternTileSize = (pattern, ctm=undefined) => {
+export const patternTileSize = (pattern: PdfTilingPattern, ctm: Record<string, any> | undefined=undefined) => {
     const [a,b,c,d]=pattern.matrix;
     const {a:u,b:v,c:w,d:z}=ctm ?? {a:1,b:0,c:0,d:1};
     const dx=Math.max(Math.abs(pattern.xStep),Math.abs(pattern.bbox[2]-pattern.bbox[0]));
@@ -14,24 +14,24 @@ export const patternTileSize = (pattern, ctm=undefined) => {
     // Rasterize a cell at the painted resolution and undo *only* the cell
     // sampling scale in pattern space. Integer bitmap rounding must not
     // change the repeat period or the default-space origin while panning.
-    const size=(step,scale)=>Math.max(1,Math.min(2048,Math.round(step*Math.max(1,Math.ceil(scale)))));
+    const size=(step: number,scale: number)=>Math.max(1,Math.min(2048,Math.round(step*Math.max(1,Math.ceil(scale)))));
     const width=size(dx,Math.hypot(a*u+b*w,a*v+b*z));
     const height=size(dy,Math.hypot(c*u+d*w,c*v+d*z));
     return {width,height,sx:width/dx,sy:height/dy};
 };
-export const applyPdfPatternMatrix = (canvasPattern, matrix, bbox, sx=1, sy=1) => {
+export const applyPdfPatternMatrix = (canvasPattern: CanvasPattern, matrix: PdfTilingPattern['matrix'], bbox: number[], sx=1, sy=1) => {
     if (typeof canvasPattern.setTransform !== 'function') return;
     const [a,b,c,d,e,f] = matrix;
-    const [x,y] = bbox;
+    const [x,y] = (bbox) as [number, number];
     canvasPattern.setTransform({a:a/sx,b:b/sx,c:c/sy,d:d/sy,e:e+a*x+c*y,f:f+b*x+d*y});
 };
-function strokeTilePath(context, graphics) {
+function strokeTilePath(context: CanvasRenderingContext2D, graphics: Record<string, any>) {
     const fillAlpha=context.globalAlpha;
     context.globalAlpha=graphics.strokeAlpha;
     context.stroke();
     context.globalAlpha=fillAlpha;
 }
-export const paintPdfTilingPatternCommand = (context, command, browserRuntime, graphics) => {
+export const paintPdfTilingPatternCommand = (context: CanvasRenderingContext2D, command: PdfRenderOp, browserRuntime: Pick<Window, 'document' | 'window'>, graphics: Record<string, any>) => {
     switch (command.type) {
         case 'save':
             graphics.saved.push({flatness:graphics.flatness,strokeAlpha:graphics.strokeAlpha});
@@ -69,12 +69,12 @@ export const paintPdfTilingPatternCommand = (context, command, browserRuntime, g
         case 'setStrokeShading':
             context.strokeStyle = isPdfCanvasGradientShading(command.shading)
                 ? createPdfCanvasGradient(context, command.shading)
-                : pdfColorToCss(averagePdfMeshColor(command.shading));
+                : pdfColorToCss(averagePdfMeshColor(command.shading) as [number, number, number]);
             break;
         case 'setFillShading':
             context.fillStyle = isPdfCanvasGradientShading(command.shading)
                 ? createPdfCanvasGradient(context, command.shading)
-                : pdfColorToCss(averagePdfMeshColor(command.shading));
+                : pdfColorToCss(averagePdfMeshColor(command.shading) as [number, number, number]);
             break;
         case 'paintShading':
             paintPdfCanvasShading(context, command.shading, browserRuntime);
@@ -155,7 +155,7 @@ export const paintPdfTilingPatternCommand = (context, command, browserRuntime, g
             throw unsupportedRenderOpError(command);
     }
 };
-export const createPdfCanvasTilingPattern = async (context, pattern, browserRuntime, loadImageResource, signal) => {
+export const createPdfCanvasTilingPattern = async (context: CanvasRenderingContext2D, pattern: PdfTilingPattern, browserRuntime: Pick<Window, 'document' | 'window'> | undefined, loadImageResource: (...args: any[]) => any, signal: AbortSignal | undefined) => {
     if (!browserRuntime?.document) {
         return null;
     }

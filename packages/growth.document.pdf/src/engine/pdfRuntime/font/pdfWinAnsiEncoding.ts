@@ -1,5 +1,4 @@
-// @ts-nocheck
-const WIN_ANSI_EXTRA = {
+const WIN_ANSI_EXTRA: Record<number, string> = {
     128: '\u20ac',
     130: '\u201a',
     131: '\u0192',
@@ -28,7 +27,7 @@ const WIN_ANSI_EXTRA = {
     158: '\u017e',
     159: '\u0178',
 };
-const WIN_ANSI_GLYPH_NAMES = {
+const WIN_ANSI_GLYPH_NAMES: Record<number, string> = {
     32: 'space',
     33: 'exclam',
     34: 'quotedbl',
@@ -196,7 +195,7 @@ const WIN_ANSI_GLYPH_NAMES = {
     254: 'thorn',
     255: 'ydieresis',
 };
-export function winAnsiGlyphName(code) {
+export function winAnsiGlyphName(code: number): string {
     if (code >= 65 && code <= 90) {
         return String.fromCharCode(code);
     }
@@ -205,7 +204,7 @@ export function winAnsiGlyphName(code) {
     }
     return WIN_ANSI_GLYPH_NAMES[code] ?? `.notdef`;
 }
-export function winAnsiCharacter(code) {
+export function winAnsiCharacter(code: number): string {
     if (code >= 32 && code <= 126) {
         return String.fromCharCode(code);
     }

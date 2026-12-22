@@ -40,7 +40,7 @@ export function setExtendedSymbol(node:Node,character:Character){
   if(fallback){
     const items=childrenOf(fallback),text=items[0];
     if(items.length!==1||!text||text.name.localName!=='t'
-      ||![ns.wordprocessingml,ns.strictWordprocessingml].includes(text.name.namespaceUri)
+      ||!([ns.wordprocessingml,ns.strictWordprocessingml] as readonly string[]).includes(text.name.namespaceUri)
       ||childrenOf(text).length || /\p{Cc}/u.test(value))
       throw new Error('Cannot safely replace a structured DOCX symbol fallback');
     text.children=[{kind:'text',value}];

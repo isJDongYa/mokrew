@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { XlsxWorksheetCustomPropertyModel, XlsxWorksheetCustomPropertyParseContext } from './spreadsheetTypes.js';
+import type { OoxmlArchiveEntries, OoxmlPackageModel, OoxmlPackageRelationship, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPackageGraph } from '../opc/partTrees.js';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { ooxmlContentTypeForPart, } from '@mokrew/document/opc/ooxml/packageModel';
@@ -10,7 +11,7 @@ const STANDARD_RELATIONSHIP_PREFIXES = Object.freeze([
     'http://schemas.openxmlformats.org/officeDocument/2006/relationships/',
     'http://purl.oclc.org/ooxml/officeDocument/relationships/',
 ]);
-export function parseXlsxWorksheetCustomProperties(entries, container, context) {
+export function parseXlsxWorksheetCustomProperties(entries: OoxmlArchiveEntries, container: OoxmlXmlElement | undefined, context: XlsxWorksheetCustomPropertyParseContext): readonly XlsxWorksheetCustomPropertyModel[] {
     if (!container)
         return Object.freeze([]);
     const elements = childOoxmlElements(container);
@@ -25,8 +26,8 @@ export function parseXlsxWorksheetCustomProperties(entries, container, context) 
     }
     const packageModel = readXlsxPackageGraph(entries);
     const relationships = packageModel.relationshipSets.find(({ sourcePart }) => sourcePart === context.worksheetPart)?.relationships ?? [];
-    const names = new Set();
-    const relationshipIds = new Set();
+    const names = new Set<string>();
+    const relationshipIds = new Set<string>();
     const output = elements.map((element, index) => {
         assertCustomPropertyElementIsEmpty(element);
         const name = getOoxmlAttribute(element, undefined, 'name');
@@ -52,7 +53,7 @@ export function parseXlsxWorksheetCustomProperties(entries, container, context) 
         const contentType = ooxmlContentTypeForPart(packageModel.contentTypes, partPath);
         if (!contentType)
             throw new Error(`XLSX custom property content type is missing: ${partPath}`);
-        const bytes = entries.get(partPath);
+        const bytes = entries.get(partPath)!;
         if (bytes.byteLength > MAX_WORKSHEET_CUSTOM_PROPERTY_BYTES) {
             throw new RangeError(`XLSX custom property ${name} exceeds ${MAX_WORKSHEET_CUSTOM_PROPERTY_BYTES} bytes`);
         }
@@ -67,13 +68,13 @@ export function parseXlsxWorksheetCustomProperties(entries, container, context) 
             sha256: sha256Hex(bytes),
             // P1 §12.3.5 permits arbitrary data. Classify by the declared
             // media type only; the application payload is never evaluated.
-            storage: /(?:\/|\+)xml$/iu.test(contentType.split(';', 1)[0].trim()) ? 'opaque-xml' : 'opaque-binary',
+            storage: /(?:\/|\+)xml$/iu.test(contentType.split(';', 1)[0]!.trim()) ? 'opaque-xml' : 'opaque-binary',
             execution: 'inert-never-execute',
         });
     });
     return Object.freeze(output);
 }
-export function decodeXlsxCustomPropertyBase64(value, label) {
+export function decodeXlsxCustomPropertyBase64(value: string, label: string): Uint8Array {
     if (typeof value !== 'string' || value.length > Math.ceil(MAX_WORKSHEET_CUSTOM_PROPERTY_BYTES / 3) * 4) {
         throw new TypeError(`XLSX custom property ${label} base64 payload is invalid or too large`);
     }
@@ -86,7 +87,7 @@ export function decodeXlsxCustomPropertyBase64(value, label) {
     }
     return new Uint8Array(bytes);
 }
-function validateCustomPropertyRelationship(entries, packageModel, relationship, context, name) {
+function validateCustomPropertyRelationship(entries: OoxmlArchiveEntries, packageModel: OoxmlPackageModel, relationship: OoxmlPackageRelationship, context: XlsxWorksheetCustomPropertyParseContext, name: string): void {
     const expectedType = `${context.documentRelationshipNamespace}/customProperty`;
     if (relationship.type !== expectedType) {
         throw new Error(`XLSX custom property relationship type is invalid for ${name}: ${relationship.type}`);
@@ -103,7 +104,7 @@ function validateCustomPropertyRelationship(entries, packageModel, relationship,
         throw new Error(`XLSX custom property part has a forbidden ECMA standard relationship: ${relationship.resolvedTarget}#${standard.id}`);
     }
 }
-function assertCustomPropertyElementIsEmpty(element) {
+function assertCustomPropertyElementIsEmpty(element: OoxmlXmlElement): void {
     if (childOoxmlElements(element).length > 0 || element.children.some((child) => (child.kind === 'text' || child.kind === 'cdata') && child.value.trim().length > 0)) {
         throw new Error('XLSX customPr must be empty; its value is stored in the related opaque part');
     }

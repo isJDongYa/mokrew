@@ -1,6 +1,6 @@
-// @ts-nocheck
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { isPdfDict, isPdfKeyword, isPdfName, isPdfRef, isPdfStream, } from '@mokrew/document/pdf/syntax/pdfValues';
-export function pdfLineCapStyle(value) {
+export function pdfLineCapStyle(value: number | null): 'butt' | 'round' | 'square' | null {
     if (value === 0)
         return 'butt';
     if (value === 1)
@@ -9,7 +9,7 @@ export function pdfLineCapStyle(value) {
         return 'square';
     return null;
 }
-export function pdfLineJoinStyle(value) {
+export function pdfLineJoinStyle(value: number | null): 'miter' | 'round' | 'bevel' | null {
     if (value === 0)
         return 'miter';
     if (value === 1)
@@ -18,7 +18,7 @@ export function pdfLineJoinStyle(value) {
         return 'bevel';
     return null;
 }
-export function serializePdfOperand(value) {
+export function serializePdfOperand(value: PdfValue): unknown {
     if (isPdfName(value))
         return `/${value.value}`;
     if (isPdfRef(value))
@@ -33,7 +33,7 @@ export function serializePdfOperand(value) {
         return { stream: true, length: value.data.byteLength };
     return value;
 }
-export function lastPdfStringOperand(values) {
+export function lastPdfStringOperand(values: PdfValue[]): string {
     for (let index = values.length - 1; index >= 0; index -= 1) {
         const value = values[index];
         if (typeof value === 'string') {
@@ -42,7 +42,7 @@ export function lastPdfStringOperand(values) {
     }
     return '';
 }
-export function lastPdfNumberOperand(values) {
+export function lastPdfNumberOperand(values: PdfValue[]): number | null {
     for (let index = values.length - 1; index >= 0; index -= 1) {
         const value = values[index];
         if (typeof value === 'number' && Number.isFinite(value)) {
@@ -51,12 +51,12 @@ export function lastPdfNumberOperand(values) {
     }
     return null;
 }
-export function lastPdfNumberOperands(values, count) {
+export function lastPdfNumberOperands<const TLength extends number>(values: PdfValue[], count: TLength): number[] | null {
     const numbers = values
         .filter((value) => typeof value === 'number' && Number.isFinite(value))
         .slice(-count);
-    return numbers.length === count ? numbers : null;
+    return numbers.length === count ? numbers as number[] : null;
 }
-export function clampPdfUnitInterval(value) {
+export function clampPdfUnitInterval(value: number): number {
     return Math.min(1, Math.max(0, value));
 }

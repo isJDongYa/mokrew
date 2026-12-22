@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { PresentationEdit, PresentationSnapshot } from './presentationTypes.js';
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { nextDocumentGuid } from '@mokrew/document/opc/opc/documentIdentifier';
@@ -60,7 +60,7 @@ const comparisonSources = new WeakMap();
 const officeCryptography = { createCipheriv, createDecipheriv, createHash, createHmac, timingSafeEqual };
 const officeEntropy = { bytes: randomBytes };
 
-function embeddedSlideObject(shapes, id) {
+function embeddedSlideObject(shapes: any[], id: string): any {
   for (const shape of shapes ?? []) {
     if (shape.id === id && shape.type === 'embedded-object') return shape.embeddedObject;
     const nested = shape.children && embeddedSlideObject(shape.children, id);
@@ -68,33 +68,33 @@ function embeddedSlideObject(shapes, id) {
   }
 }
 
-function sessionInput(filePath, input, signal) {
+function sessionInput(filePath: string, input: any, signal?: AbortSignal) {
   signal?.throwIfAborted();
   if (!/\.(?:pptx|pptm|potx|potm|ppsx|ppsm)$/iu.test(filePath)) throw new Error('PPTX document session requires a PowerPoint OOXML file');
   return Buffer.from(input);
 }
 
-export function createPptxDocumentSession(filePath, input, { signal, ...options } = {}) {
+export function createPptxDocumentSession(filePath: string, input: any, { signal, ...options }: {signal?: AbortSignal; [name: string]: any} = {}) {
   const bytes = sessionInput(filePath, input, signal);
-  return attachSession(filePath, bytes, options, parsePptxDocument(bytes, { limits: options.readLimits, signal }));
+  return attachSession(filePath, bytes, options, parsePptxDocument(bytes, { limits: (options as { readLimits: any }).readLimits, signal }));
 }
 
-export async function openPptxDocumentSession(filePath, input, { signal, ...options } = {}) {
+export async function openPptxDocumentSession(filePath: string, input: any, { signal, ...options }: {signal?: AbortSignal; [name: string]: any} = {}) {
   if (!signal) return createPptxDocumentSession(filePath, input, options);
   const bytes = sessionInput(filePath, input, signal);
-  const parsed = await openPptxDocument(bytes, { limits: options.readLimits, signal });
+  const parsed = await openPptxDocument(bytes, { limits: (options as { readLimits: any }).readLimits, signal });
   signal.throwIfAborted();
   return attachSession(filePath, bytes, options, parsed);
 }
 
-function attachSession(filePath, input, options, { ast: initialAst, entries: initialEntries, physicalEntries: sourcePhysicalEntries }) {
+function attachSession(filePath: string, input: Uint8Array, options: Record<string, any>, { ast: initialAst, entries: initialEntries, physicalEntries: sourcePhysicalEntries }: Record<string, any>) {
   // A host may withhold review text. A selector is supplied by the reader
   // and must never be able to raise the host's access level.
   const readComments = options.agentAccess?.comments !== false;
   const readHidden = options.agentAccess?.hiddenSlides !== false;
   const readNotes = options.agentAccess?.notes !== false;
   const restricted = !readComments || !readHidden || !readNotes;
-  function checkAgentScope(ast, request) {
+  function checkAgentScope(ast: PresentationSnapshot, request: Record<string, any>) {
     if (readNotes && readHidden) return;
     const selector=request.selector ?? {};
     const scope=request.view==='pptx-agent-page' ? 'page' : selector.scope ?? defaultPptxAgentScope(selector,request.page);
@@ -102,11 +102,11 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
     if(request.view==='pptx-agent-resource' || !['page','layout','region','slide','shape','text','math','table','chart',
       'playback','diagram','comments','notes'].includes(scope) || !readNotes && scope==='notes' ||
       selector.compareSaved || scope==='slide' && selector.detail) deny();
-    const {slide}=selectPptxPage(ast.presentation,selector,request.page);
+    const {slide}=selectPptxPage(ast.presentation as Parameters<typeof selectPptxPage>[0],selector,request.page);
     if(slide.hidden && !readHidden) deny();
   }
   const modificationGate = createPptxModificationGate(initialAst.modifyVerifier);
-  const assertEditable = password => {
+  const assertEditable = (password?: string) => {
     if (!initialAst) throw new Error('PPTX session is closed');
     if (initialAst.identityConflicts?.length) throw new Error(initialAst.identityConflicts[0].message);
     return modificationGate(password);
@@ -118,8 +118,8 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
   const authorFrames = createFrameProjection();
   const drawings = options.drawingClipboard ?? new PptxDrawingClipboard();
   const clipboard = options.slideClipboard ?? new PptxSlideClipboard();
-  let branchIdentityAst;
-  let history = [];
+  let branchIdentityAst: any;
+  let history: Record<string, any>[] = [];
   let cursor = 0;
   let revision = 0;
   let cleanCursor = 0;
@@ -136,7 +136,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
   const sourceDigest = sha256Hex(input);
 
   const snapshot = () => Object.freeze({ ast: documentAst, sourceEntries, revision });
-  const restore = (value) => {
+  const restore = (value: Record<string, any>) => {
     lastPreflight.delete(documentAst);
     const lineage = retainPptxNodeIdentities(branchIdentityAst ?? documentAst, value.ast);
     branchIdentityAst = lineage === value.ast ? undefined : lineage;
@@ -154,7 +154,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
     canRedo: cursor < history.length,
   });
   const materializedEntries = () => materializePptxPresentationAst(documentAst, sourceEntries);
-  let lastCompilation, lastDelivery;
+  let lastCompilation: any, lastDelivery: any;
   const serializePackage = (archiveMode = options.archiveMode ?? 'full') => {
     if (!documentAst) throw new Error('PPTX session is closed');
     if (archiveMode !== 'full' && archiveMode !== 'incremental') throw new TypeError('Unknown PPTX archive compilation mode');
@@ -169,7 +169,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       ...(archiveMode === 'incremental' && compiled.archiveMode === 'full' ? { fallback: 'no-reusable-entries' } : {}) });
     return compiled.bytes;
   };
-  const convertedCopy = targetPath => {
+  const convertedCopy = (targetPath: string) => {
     const packageIdentity = pptxCopyIdentity(targetPath,documentAst.source.format);
     if (!packageIdentity) return;
     if (encryptedSource || sourceSigned || restricted || documentAst.identityConflicts?.length)
@@ -183,14 +183,14 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
   // One successful preflight per session. Visibility toggles need no
   // allocated IDs or external inputs, so retain their frozen AST plan too.
   const lastPreflight = new WeakMap();
-  const mutate = (command, { derived = false, dryRun = false, baseRevision, parentTransactionId, requestId, signal, replayClipboard, replayTrackIds, replayModificationIds, recovering = false, checkQuality = false } = {}) => {
+  const mutate = (command: PresentationEdit, { derived = false, dryRun = false, baseRevision, parentTransactionId, requestId, signal, replayClipboard, replayTrackIds, replayModificationIds, recovering = false, checkQuality = false }: { derived?: boolean; dryRun?: boolean; baseRevision?: number; parentTransactionId?: string; requestId?: string; signal?: AbortSignal; replayClipboard?: any; replayTrackIds?: readonly number[]; replayModificationIds?: readonly number[]; recovering?: boolean; checkQuality?: boolean } = {}) => {
     if (!documentAst) throw new Error('PPTX session is closed');
     assertEditable();
-    const parent = history[cursor - 1];
+    const parent = history[cursor - 1]!;
     if (derived && (!parent || baseRevision === undefined || parentTransactionId !== parent.transactionId)) {
       throw new Error('PPTX derived edit requires the current parent transaction and base revision');
     }
-    let fingerprint;
+    let fingerprint: any;
     if (requestId !== undefined) {
       if (derived || typeof requestId !== 'string' || !requestId.trim() || requestId.length > 128 || !Number.isSafeInteger(baseRevision)) {
         throw new TypeError('PPTX retry requires a request ID and base revision');
@@ -202,7 +202,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
         return prior.receipt;
       }
     }
-    const remember = receipt => {
+    const remember = (receipt: any) => {
       if (requestId !== undefined) {
         if (receipts.size >= 128) receipts.delete(receipts.keys().next().value);
         receipts.set(requestId, { fingerprint, receipt });
@@ -228,7 +228,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
     const working = branchIdentityAst ? { ...before, ast: branchIdentityAst } : before;
     // Recovery cannot depend on a clipboard token that expired in another session.
     const captured = new Map();
-    const resolveClipboard = ({ clipboardToken, kind, dataBase64 }) => {
+    const resolveClipboard = ({ clipboardToken, kind, dataBase64 }: Record<string, any>) => {
       if (typeof clipboardToken !== 'string' || dataBase64 !== undefined) throw new TypeError('Invalid PPTX clipboard source');
       const entry = replayClipboard ? replayClipboard.get(clipboardToken)
         : kind === 'presentation.importSlides' ? clipboard.prepared(clipboardToken, sessionId)
@@ -287,7 +287,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
     revision += 1;
     digitalSignatureParts = liveSignatureParts();
     const transactionId = derived ? parent.transactionId : sessionId + '/' + revision;
-    const operations = candidate.operations.map(op => ({ ...op, transactionId, revision }));
+    const operations = candidate.operations.map((op: any) => ({ ...op, transactionId, revision }));
     if (!derived) {
       if (cleanCursor > cursor) cleanCursor = -1;
       history = history.slice(0, cursor);
@@ -317,13 +317,13 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
   };
   // Resolve only once on the current AST. Never accept an external
   // descriptor or return an array backed by a document-owned buffer.
-  const isolatedResource = resource => {
+  const isolatedResource = (resource: Record<string, any>) => {
     const source = readPptxResourceBytes(documentAst, sourceEntries, resource.id);
     if (!source) throw new Error(`OOXML preview resource was not found: ${resource.id}`);
     const font = isPptxPreviewFontMime(resource.mimeType) ? readPptxEmbeddedFont(source) : undefined;
     return Object.freeze({ bytes: Buffer.from(font?.bytes ?? source), mimeType: resource.mimeType });
   };
-  const preview = (previewOptions = {}) => {
+  const preview = (previewOptions: Record<string, any> = {}) => {
     previewOptions.signal?.throwIfAborted();
     if (!documentAst) throw new Error('PPTX session is closed');
     // A reduced session exposes only slide-bounded projections. Whole-deck
@@ -345,7 +345,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       const candidate=applyPptxTransaction(snapshot(),command,{...options,signal,dryRun:true},revision);
       const source={ast:candidate.ast,entries:candidate.sourceEntries,snapshot:sessionId+'@'+revision};
       const page=createFrameProjection()(source,candidate.ast.presentation,command,slideRenderOptions(previewOptions.target,rules))
-        .slides.find(slide=>slide.id===command.slideId);
+        .slides.find((slide: Record<string, any>)=>slide.id===command.slideId);
       signal?.throwIfAborted();
       return {revision,frame:page?.textFrames?.[command.shapeId]};
     }
@@ -356,20 +356,20 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
         throw new Error('请选择单个文本框的文字修改。');
       const before=snapshot();
       const projection=previewOptions.target===undefined ? undefined : slideRenderOptions(previewOptions.target,rules);
-      const tryEdit=edit=>applyPptxTransaction(before,edit,{...options,signal,dryRun:true},revision);
+      const tryEdit=(edit: Record<string, any>)=>applyPptxTransaction(before,edit,{...options,signal,dryRun:true},revision);
       const draft=tryEdit(command);
-      const measure=candidate=>candidateTextFit({ast:candidate.ast,entries:candidate.sourceEntries,
+      const measure=(candidate: Record<string, any>)=>candidateTextFit({ast:candidate.ast,entries:candidate.sourceEntries,
         snapshot:sessionId+'@'+revision},command,signal,projection);
       const proposed=draft.result.changed && measure(draft);
-      if (!proposed?.resize) return {revision,proposed};
+      if (!(proposed as typeof proposed & { resize: any })?.resize) return {revision,proposed};
       // Re-run from the committed snapshot, including all normal transform,
       // group, connection and lock checks. Neither candidate is published.
-      const combined={kind:'document.batch',commands:[command,proposed.resize]};
+      const combined={kind:'document.batch',commands:[command,(proposed as typeof proposed & { resize: any }).resize]};
       const verified=measure(tryEdit(combined));
       signal?.throwIfAborted();
       if (!verified || verified.temporary || verified.clipped.length || verified.overflow.x || verified.overflow.y ||
-          verified.lineCount!==proposed.lineCount || verified.lines.some((line,i)=>line.end!==proposed.lines[i]?.end) ||
-          verified.fontIds.some((digest,i)=>digest!==proposed.fontIds[i])) return {revision,proposed};
+          verified.lineCount!==(proposed as typeof proposed & { lineCount: number }).lineCount || verified.lines.some((line,i)=>line.end!==(proposed as typeof proposed & { lines: any }).lines[i]?.end) ||
+          verified.fontIds.some((digest,i)=>digest!==(proposed as typeof proposed & { fontIds: any }).fontIds[i])) return {revision,proposed};
       return {revision,proposed,verified,combined};
     }
     if (previewOptions.view === 'presentation-playback') {
@@ -398,7 +398,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       revision, ...(documentAst.presentation.viewProperties.readOnlyRecommended ? { readOnlyRecommended: true } : {}),
     });
     if (previewOptions.view === 'presentation-shape-merge') {
-      return { ...previewPptxShapeMerge(documentAst, previewOptions), revision };
+      return { ...previewPptxShapeMerge(documentAst, previewOptions as Parameters<typeof previewPptxShapeMerge>[1]), revision };
     }
     if (previewOptions.view === 'presentation-theme-preview') {
       const { themePartPath, masterPartPath, component, pageId, designPartPath } = previewOptions;
@@ -409,18 +409,18 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       previewOptions.signal?.throwIfAborted();
       const { presentation } = projectPptxPresentationAst({ ast: temporary.ast, filePath, revision });
       const page = designPartPath
-        ? [...presentation.masters, ...presentation.layouts, ...presentation.notesMasters, ...presentation.handoutMasters]
+        ? [...presentation.masters!, ...presentation.layouts!, ...presentation.notesMasters!, ...presentation.handoutMasters!]
           .find(part => part.partPath === designPartPath)
         : presentation.slides.find(slide => slide.id === pageId);
       if (!page) throw new Error('PPTX theme preview target was not found');
-      const master = page.master && presentation.masters.find(part => part.partPath === page.master.partPath);
+      const master = (page as typeof page & {master?: {partPath: string}}).master! && presentation.masters!.find(part => part.partPath === (page as typeof page & {master?: {partPath: string}}).master!.partPath);
       return { page, master, revision };
     }
     if (previewOptions.view === 'presentation-import-source') {
       const { sourceToken, resource, release } = previewOptions;
       // Keep the imported package as the baseline. Page the native AST comparison
       // against the same two snapshots, without re-importing or exposing restore commands.
-      const review = (source, token) => compareVersions(comparisonSource(false),
+      const review = (source: Record<string, any>, token: string) => compareVersions(comparisonSource(false),
         { ast: source.ast, entries: source.entries, origin: 'import', snapshot: 'import@' + token },
         { offset: previewOptions.offset, limit: 100,
           snapshot: previewOptions.snapshot, baselineSnapshot: previewOptions.baselineSnapshot },
@@ -441,25 +441,25 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
         return { mime: descriptor.mimeType, base64: Buffer.from(bytes).toString('base64') };
       }
       if (previewOptions.designFor !== undefined) {
-        const active=documentAst.presentation.slides.find(s=>s.id===previewOptions.designFor);
+        const active=documentAst.presentation.slides.find((s: Record<string, any>)=>s.id===previewOptions.designFor);
         if (!active) throw new Error('请选择要套用主题的幻灯片。');
         const transaction={ast:documentAst,sourceEntries,revision};
         const opts={ ...options,signal:previewOptions.signal,dryRun:true };
         const imported=applyPptxTransaction(transaction,{kind:'presentation.importSlides',theme:'source',
           mastersOnly:true,dataBase64:previewOptions.dataBase64},opts,revision);
         const deck=imported.ast.presentation;
-        const masters=deck.masters.filter(m=>!documentAst.presentation.masters.some(old=>old.partPath===m.partPath));
+        const masters=deck.masters.filter((m: Record<string, any>)=>!documentAst.presentation.masters.some((old: Record<string, any>)=>old.partPath===m.partPath));
         const master=masters[previewOptions.masterIndex??0];
         if(!master)throw new Error('未找到可用的来源母版。');
-        const layouts=deck.layouts.filter(l=>l.master?.partPath===master.partPath);
+        const layouts=deck.layouts.filter((l: Record<string, any>)=>l.master?.partPath===master.partPath);
         if(!layouts.length)throw new Error('该母版没有可用的版式。');
-        const targets=documentAst.presentation.slides.filter(s=>previewOptions.scope==='all' ||
+        const targets=documentAst.presentation.slides.filter((s: Record<string, any>)=>previewOptions.scope==='all' ||
           (previewOptions.scope==='master'?s.master?.partPath===active.master?.partPath:s.id===active.id));
         const changes=[];
         for(const page of targets) {
-          const old=deck.layouts.find(l=>l.partPath===page.layout?.partPath);
-          const layout=layouts.find(l=>old?.name&&l.type===old.type&&l.name===old.name)
-            ?? layouts.find(l=>l.type===old?.type) ?? layouts.find(l=>l.type==='blank') ?? layouts[0];
+          const old=deck.layouts.find((l: Record<string, any>)=>l.partPath===page.layout?.partPath);
+          const layout=layouts.find((l: Record<string, any>)=>old?.name&&l.type===old.type&&l.name===old.name)
+            ?? layouts.find((l: Record<string, any>)=>l.type===old?.type) ?? layouts.find((l: Record<string, any>)=>l.type==='blank') ?? layouts[0];
           changes.push({kind:'presentation.setSlideLayout',slideId:page.id,layoutPartPath:layout.partPath,resetColorMap:true});
           if(page.directBackground)changes.push({kind:'presentation.setSlideBackground',slideId:page.id,background:null});
           if(page.showMasterShapes===false)changes.push({kind:'presentation.setSlideMasterShapes',slideId:page.id,showMasterShapes:true});
@@ -470,7 +470,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
         slideImportPreviews.set(token,{ast:candidate.ast,entries:candidate.sourceEntries});
         if(slideImportPreviews.size>3)slideImportPreviews.delete(slideImportPreviews.keys().next().value);
         return {sourceToken:token,page:presentation.slides.find(s=>s.id===active.id),revision,changes,
-          count:targets.length,masters:masters.map(m=>({name:m.name,theme:m.theme?.name}))};
+          count:targets.length,masters:masters.map((m: Record<string, any>)=>({name:m.name,theme:m.theme?.name}))};
       }
       const input = pptxSlideImportBytes(previewOptions.dataBase64);
       const { ast, entries } = parsePptxDocument(input, { limits:options.readLimits, signal:previewOptions.signal });
@@ -481,8 +481,8 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       if (slideImportPreviews.size > 3) slideImportPreviews.delete(slideImportPreviews.keys().next().value);
       if (comparison) return { sourceToken: token, presentation, comparison, revision };
       const position = previewOptions.position ?? documentAst.presentation.slides.length;
-      const mapping = pptxLayoutMatches(ast.presentation, documentAst.presentation, position);
-      return { sourceToken: token, presentation, layoutMatches: ast.presentation.slides.map(s=>mapping.get(s.layout?.partPath)) };
+      const mapping = pptxLayoutMatches(ast.presentation as Parameters<typeof pptxLayoutMatches>[0], documentAst.presentation, position);
+      return { sourceToken: token, presentation, layoutMatches: ast.presentation.slides.map(s=>mapping.get(s.layout?.partPath as string)) };
     }
     if (previewOptions.view === 'search') {
       const query = typeof previewOptions.query === 'string' ? previewOptions.query.trim() : '';
@@ -534,7 +534,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       }
       if (previewOptions.view === 'pptx-agent-page') {
         const requested = revision;
-        const publish = image => {
+        const publish = (image: Record<string, any>) => {
           signal?.throwIfAborted();
           if (documentAst !== current.ast || revision !== requested || (selector.compareSaved && savedAst !== saved.ast)) {
             throw new Error('PPTX 快照版本已变更，请从第一页重新读取。');
@@ -549,7 +549,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
         if (previewOptions.savedSource) throw new Error('请在已打开的演示文稿上预检编辑方案。');
         const pptx = editPlan(documentAst.presentation, { ...selector, page: selector.page ?? previewOptions.page },
           (command, opts) => session.preflight(command, { ...opts, baseRevision: revision, signal }),
-          target => inspectPage(current, saved, { scope: 'layout', ...target }, undefined, signal).boxes.items[0]);
+          target => (inspectPage(current, saved, { scope: 'layout', ...target }, undefined, signal) as { boxes: Record<string, any> }).boxes.items[0]);
         return { snapshot, revision, kind: 'pptx.ast-selection', pptx };
       }
       if (selector.scope === 'delivery') {
@@ -573,7 +573,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       });
     }
     if (previewOptions.view === 'presentation-timing-structure') {
-      const slide = documentAst.presentation.slides.find(({ id }) => id === previewOptions.slideId);
+      const slide = documentAst.presentation.slides.find(({ id }: { id: string }) => id === previewOptions.slideId);
       if (!slide) throw new Error('PPTX slide was not found: ' + previewOptions.slideId);
       return { ...inspectPptxTimingAst(slide, previewOptions), revision };
     }
@@ -587,20 +587,20 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       if (!native) return capturePptxShapes(parts, documentAst, previewOptions);
       const { fragment, ...summary } = capturePptxShapes(parts, documentAst, {
         ...previewOptions, includeTiming: purpose === 'copy' ? previewOptions.includeTiming : purpose === 'animation',
-      });
+      }) as ReturnType<typeof capturePptxShapes> & { fragment?: any };
       return { ...summary, token: drawings.capture(sessionId, purpose, fragment) };
     }
     if (previewOptions.view === 'slide-clipboard') {
       const { token, slideIds, sameDocument } = previewOptions;
       if (!documentAst) throw new Error('PPTX session is closed');
       if (token !== undefined) return clipboard.read(token, sessionId, sameDocument === true, previewOptions.native === true);
-      const available = new Set(documentAst.presentation.slides.map(slide => slide.id));
+      const available = new Set(documentAst.presentation.slides.map((slide: Record<string, any>) => slide.id));
       if (!Array.isArray(slideIds) || !slideIds.length || new Set(slideIds).size !== slideIds.length
           || !slideIds.every(id => available.has(id))) throw new TypeError('请选择有效的幻灯片。');
       const ids = [...slideIds];
       const ast = documentAst;
       const entries = sourceEntries;
-      const key = clipboard.capture(sessionId, (local, native) => {
+      const key = clipboard.capture(sessionId, (local: any, native: any) => {
         if (local && ast === documentAst) return { duplicateIds: ids, revision };
         // Only the fragment, never the original package, can leave the session.
         const parts = ast === initialAst ? entries : pptxClipboardParts(ast, entries, ids);
@@ -616,7 +616,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       });
       return { token: key, count: ids.length };
     }
-    if (previewOptions.view === 'svg-paint') return previewPptxSvgPaint(documentAst, sourceEntries, previewOptions);
+    if (previewOptions.view === 'svg-paint') return previewPptxSvgPaint(documentAst, sourceEntries, previewOptions as Parameters<typeof previewPptxSvgPaint>[2]);
     if (previewOptions.view === 'presentation-save-copy' && typeof previewOptions.publish === 'function') {
       const converted = convertedCopy(previewOptions.targetPath);
       if (converted) previewOptions.publish(converted);
@@ -645,7 +645,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
         throw new Error('仅支持有完整读取权限的未签名、未加密 PPTX。');
       }
       assertEditable();
-      const compile = candidate => compilePptxArchive(candidate.ast, candidate.sourceEntries, initialEntries,
+      const compile = (candidate: Record<string, any>) => compilePptxArchive(candidate.ast, candidate.sourceEntries, initialEntries,
         options.archiveMode === 'incremental' ? { incrementalFrom: input } : {}).bytes;
       const draft = snapshot();
       const baseline = documentAst === initialAst && sourceEntries === initialEntries ? input : compile(draft);
@@ -658,7 +658,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       if (previewOptions.output === 'apply') return { revision, commands };
       if (previewOptions.output !== 'copy') throw new TypeError('Unknown compression output');
       return { revision, base64:Buffer.from(bytes).toString('base64'),
-        name:filePath.split(/[\\/]/u).pop().replace(/\.pptx$/iu,'-压缩副本.pptx') };
+        name:filePath.split(/[\\/]/u).pop()!.replace(/\.pptx$/iu,'-压缩副本.pptx') };
     }
     if (previewOptions.view === 'presentation-delivery-plan' || previewOptions.view === 'presentation-export-copy') {
       if (!/\.pptx$/iu.test(filePath) || encryptedSource || sourceSigned || restricted) {
@@ -673,7 +673,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       previewOptions.signal?.throwIfAborted();
       const compiled = compilePptxArchive(candidate.ast, candidate.sourceEntries, initialEntries);
       previewOptions.signal?.throwIfAborted();
-      return { name: filePath.split(/[\\/]/u).pop().replace(/\.pptx$/iu, '-交付副本.pptx'),
+      return { name: filePath.split(/[\\/]/u).pop()!.replace(/\.pptx$/iu, '-交付副本.pptx'),
         mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
         base64: Buffer.from(compiled.bytes).toString('base64'), revision };
     }
@@ -686,7 +686,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       const source = { ast: documentAst, entries: sourceEntries, snapshot: version };
       const { width, height } = documentAst.presentation.slideSize;
       const pixels = Math.max(1, Math.round(1920 * Math.min(1, width / height)));
-      const publish = image => {
+      const publish = (image: Record<string, any>) => {
         if (!documentAst || sessionId + '@' + revision !== version) throw new Error('打印快照已变化，请重新打开打印预览。');
         const { metadata } = image;
         if (metadata.incomplete) throw new Error('页面资源不完整，无法生成打印画面。' + metadata.limitations.slice(0, 8).join('、'));
@@ -694,17 +694,17 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
           limitations: metadata.limitations, base64: Buffer.from(image.bytes).toString('base64') };
       };
       if (previewOptions.deferred) {
-        let result;
+        let result: any;
         return session.exportPages({ snapshot: version, slideIds: [slideId], width: pixels, signal: previewOptions.signal, target: previewOptions.target },
-          page => { result = page }).then(() => publish(result));
+          (page: any) => { result = page }).then(() => publish(result));
       }
       return publish(pageCache.render(source, source, { slideId, output: 'print', width: pixels, ...slideRenderOptions(previewOptions.target, rules) }, previewOptions.signal));
     }
     if (previewOptions.view === 'presentation-export-pictures') {
-      return { ...exportPptxPictureSelection(documentAst, sourceEntries, previewOptions), revision };
+      return { ...exportPptxPictureSelection(documentAst, sourceEntries, previewOptions as Parameters<typeof exportPptxPictureSelection>[2]), revision };
     }
     if (previewOptions.view === 'presentation-attachment') {
-      const slide = documentAst.presentation.slides.find(({ id }) => id === previewOptions.slideId);
+      const slide = documentAst.presentation.slides.find(({ id }: { id: string }) => id === previewOptions.slideId);
       const embedded = embeddedSlideObject(slide?.directElements ?? slide?.elements, previewOptions.shapeId);
       const part = embedded?.kind === 'embedded' && embedded.sourcePartPath;
       const source = part && readPptxResourceBytes(documentAst, sourceEntries, part);
@@ -732,7 +732,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
     pendingOutputs.set(token,{ast:documentAst,cursor,revision});
     return token;
   };
-  const markSaved = (ast, position, version) => {
+  const markSaved = (ast: PresentationSnapshot, position: number, version: number) => {
     lastPreflight.delete(documentAst);
     savedAst = ast;
     savedRevision = version;
@@ -743,7 +743,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
     if (!documentAst) throw new Error('PPTX session is closed');
     markSaved(documentAst,cursor,revision);
   };
-  const acceptSaved = receipt => {
+  const acceptSaved = (receipt: any) => {
     if (!documentAst) throw new Error('PPTX session is closed');
     const pending=pendingOutputs.get(receipt);
     if (!pending) throw new Error('PPTX saved revision is stale');
@@ -751,12 +751,12 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
     markSaved(pending.ast,pending.cursor,pending.revision);
   };
 
-  const comparisonSource = savedSource => {
+  const comparisonSource = (savedSource: boolean) => {
     if (!documentAst) throw new Error('PPTX session is closed');
     return { ast: documentAst, entries: sourceEntries, sourceDigest, initialSlides: initialAst.presentation.slides, revision, readComments, restricted, origin: savedSource ? 'path' : 'id',
       snapshot: savedSource && revision === 0 ? 'source@' + sourceDigest : sessionId + '@' + revision };
   };
-  const compare = (selector, savedSource, other, signal) => {
+  const compare = (selector: Record<string, any>, savedSource: boolean, other: Record<string, any> | undefined, signal: AbortSignal) => {
     signal?.throwIfAborted();
     if (!readHidden || !readNotes) throw new Error('当前授权范围不包含整稿比较。');
     const live = comparisonSource(savedSource);
@@ -766,7 +766,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
     if (base?.restricted && !other?.canComparePresentation?.()) throw new Error('对照稿禁止整稿比较。');
     if (!base) throw new Error('无法读取另一份演示文稿的快照。');
     const pptx = compareVersions(live, base, selector, !other || other === session || base.sourceDigest === sourceDigest && (!revision || base.revision === 0), signal);
-    for (const item of pptx.differences.items) {
+    for (const item of pptx.differences.items as readonly Record<string, any>[]) {
       if (!item.restore) continue;
       if (savedSource) { delete item.restore; continue }
       try {
@@ -775,7 +775,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       } catch (error) {
         signal?.throwIfAborted();
         delete item.restore;
-        item.conflict = error.message;
+        item.conflict = (error as Error).message;
       }
     }
     return { kind: 'pptx.ast-selection', revision, snapshot: live.snapshot, pptx };
@@ -783,7 +783,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
   // Pin the expected source *before* an asynchronous provider runs. A
   // cached reply from another session (even at the same revision), a saved
   // path response, or a missing provenance marker cannot pass as a live read.
-  function projectionGuard(request) {
+  function projectionGuard(request: Record<string, any>) {
     if (typeof request.view !== 'string' || !request.view.startsWith('pptx-agent-')) return;
     const { snapshot, revision: requestedRevision } = comparisonSource(request.savedSource === true);
     const scope = request.selector?.scope ?? defaultPptxAgentScope(request.selector,request.page);
@@ -793,7 +793,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
     const target = page ? selectPptxPage(documentAst.presentation,request.selector ?? {},request.page) : undefined;
     const size = page ? pptxPagePixels(documentAst.presentation.slideSize,request.selector ?? {}) : undefined;
     const resourceId = request.resource;
-    return result => {
+    return (result: Record<string, any>) => {
       if (documentAst && revision !== requestedRevision) {
         throw Object.assign(new Error('PPTX 读取结果与请求的 AST 快照或范围不符，请重新读取。'),
           { code:'pptx-stale-projection' });
@@ -801,8 +801,8 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       if (!documentAst || result?.snapshot !== snapshot || result.revision !== requestedRevision ||
           ast && (result.kind !== 'pptx.ast-selection' || result.pptx?.scope !== scope) ||
           image && (result.resourceId !== resourceId || !result.mimeType?.startsWith('image/')) ||
-          page && (result.metadata?.slideId !== target.slide.id || result.metadata.page !== target.position+1 ||
-            result.metadata.width !== size.width || result.metadata.height !== size.height || result.mimeType !== 'image/png')) {
+          page && (result.metadata?.slideId !== target!.slide.id || result.metadata.page !== target!.position+1 ||
+            result.metadata.width !== size!.width || result.metadata.height !== size!.height || result.mimeType !== 'image/png')) {
         throw new Error('PPTX 读取结果与请求的 AST 快照或范围不符，请重新读取。');
       }
     };
@@ -812,13 +812,13 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
     compare,
     projectionGuard,
     canComparePresentation: () => readHidden && readNotes,
-    compatibility(request,canvas) {
+    compatibility(request: Record<string, any>,canvas: any) {
       let writable=true;
       try { assertEditable() } catch { writable=false }
       return reviewPresentation({draft:snapshot(),version:sessionId+'@'+revision,rules,canvas,restricted,hidden:readHidden,writable,
-      },request);
+      },request as Parameters<typeof reviewPresentation>[1]);
     },
-    checkSave(operation) {
+    checkSave(operation: string) {
       // An unchanged copy retains the complete source package and its edit policy.
       // No edit grant is issued. The recipient must authenticate independently.
       if (operation === 'original-copy' && documentAst === initialAst) return;
@@ -829,12 +829,12 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
     lastCompilation: () => lastCompilation,
     pageCacheStats: pageCache.stats,
     activeExports: exports.size,
-    async exportPages(request, write) {
+    async exportPages(request: Record<string, any>, write: any) {
       if (!documentAst) throw new Error('PPTX session is closed');
       const source = { ast: documentAst, entries: sourceEntries, snapshot: sessionId + '@' + revision };
       if(!readHidden && Array.isArray(request.slideIds)) for(const slideId of request.slideIds)
         checkAgentScope(documentAst,{view:'pptx-agent-page',selector:{slideId}});
-      return exports.stream(source, revision, request, write);
+      return exports.stream(source, revision, request as Parameters<typeof exports.stream>[2], write);
     },
     retainedState: () => ({ history:history.length, receipts:receipts.size, pages:pageCache.stats().count,
       parts:sourceEntries.size, inputBytes:input?.byteLength ?? 0, imports:slideImportPreviews.size }),
@@ -844,11 +844,11 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
     },
     assertEditable,
     ast: () => documentAst,
-    preflight: (command, { baseRevision = revision, signal, checkQuality } = {}) =>
+    preflight: (command: PresentationEdit, { baseRevision = revision, signal, checkQuality }: { baseRevision?: number; signal?: AbortSignal; checkQuality?: boolean } = {}) =>
       mutate(command, { dryRun: true, baseRevision, signal, checkQuality }),
-    apply: (command, { baseRevision, requestId, signal } = {}) => mutate(command, { baseRevision, requestId, signal }),
-    replay(record) {
-      if (!['pptx.internal.branch', 'pptx.internal.clipboard'].includes(record.kind)) return mutate(record, { recovering: true });
+    apply: (command: PresentationEdit, { baseRevision, requestId, signal }: { baseRevision?: number; requestId?: string; signal?: AbortSignal } = {}) => mutate(command, { baseRevision, requestId, signal }),
+    replay(record: Record<string, any>) {
+      if (!['pptx.internal.branch', 'pptx.internal.clipboard'].includes(record.kind)) return mutate(record as PresentationEdit, { recovering: true });
       const { retiredIdentities, command } = record;
       const replayClipboard = record.kind === 'pptx.internal.clipboard' ? new Map(record.snapshots) : undefined;
       const previous = branchIdentityAst;
@@ -857,12 +857,12 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
         replayModificationIds: record.modificationIds, recovering: true }); }
       catch (error) { branchIdentityAst = previous; throw error; }
     },
-    applyDerived: (command, { baseRevision, parentTransactionId, signal } = {}) =>
+    applyDerived: (command: PresentationEdit, { baseRevision, parentTransactionId, signal }: { baseRevision?: number; parentTransactionId?: string; signal?: AbortSignal } = {}) =>
       mutate(command, { derived: true, baseRevision, parentTransactionId, signal }),
     undo() {
       if (cursor === 0) return false;
       assertEditable();
-      restore(history[cursor - 1].before);
+      restore(history[cursor - 1]!.before);
       cursor -= 1;
       revision += 1;
       return true;
@@ -870,13 +870,13 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
     redo() {
       if (cursor >= history.length) return false;
       assertEditable();
-      restore(history[cursor].after);
+      restore(history[cursor]!.after);
       cursor += 1;
       revision += 1;
       return true;
     },
     encrypted() { return encryptedSource; },
-    serialize({ archiveMode } = {}) {
+    serialize({ archiveMode }: { archiveMode?: string } = {}) {
       if (encryptedSource) throw new Error('This session came from an encrypted source; use serializeEncrypted to avoid exposing plaintext');
       return serializePackage(archiveMode);
     },
@@ -886,20 +886,20 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       acceptSaved(outputReceipt());
       return output;
     },
-    serializeEncrypted(encryptionOptions = {}) {
+    serializeEncrypted(encryptionOptions: Record<string, any> = {}) {
       return encryptOfficeOpenXmlPackage(serializePackage(), {
         ...encryptionOptions, packIri: true,
         cryptography: encryptionOptions.cryptography ?? options.cryptography ?? officeCryptography,
         entropy: encryptionOptions.entropy ?? options.entropy ?? officeEntropy,
       });
     },
-    saveEncrypted(encryptionOptions = {}) {
+    saveEncrypted(encryptionOptions: Record<string, any> = {}) {
       const output = session.serializeEncrypted(encryptionOptions);
       acceptSaved(outputReceipt());
       encryptedSource = true;
       return output;
     },
-    saveAs(targetPath) {
+    saveAs(targetPath: string) {
       if (!/\.(?:pptx|pptm|potx|potm|ppsx|ppsm)$/iu.test(targetPath)) throw new Error(`Cannot save PPTX session as ${targetPath}`);
       return convertedCopy(targetPath) ?? session.save();
     },
@@ -907,7 +907,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
     acceptSaved,
     outputReceipt,
     preview,
-    inspectPackage(request, signal) {
+    inspectPackage(request: Record<string, any>, signal: AbortSignal) {
       signal?.throwIfAborted();
       if (request.section === 'change-targets' || request.section === 'legacy-comment-targets') {
         return { ...inspectPptxChangeTargets(documentAst, request, signal), revision, outputSnapshot: sessionId + '@' + revision };
@@ -920,11 +920,11 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
         : savedSigned ? 'removal-pending' : 'removed';
       return { ...report, signatureState };
     },
-    async validateSchema(request, signal) {
+    async validateSchema(request: Record<string, unknown>, signal: AbortSignal) {
       signal?.throwIfAborted();
       const snapshotRevision = revision;
       const purpose = request.purpose ?? 'working';
-      if (!['source', 'working', 'delivery'].includes(purpose)) throw new Error('未知的演示文稿验证范围。');
+      if (!['source', 'working', 'delivery'].includes(purpose as string)) throw new Error('未知的演示文稿验证范围。');
       const artifact = purpose === 'delivery' ? serializePackage(request.archiveMode) : undefined;
       const archiveMode = artifact && lastCompilation.archiveMode;
       const slides = documentAst.presentation.slides;
@@ -935,18 +935,18 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       const version = { revision: snapshotRevision, outputSnapshot: sessionId + '@' + snapshotRevision };
       if (!artifact) return { ...result, ...version, basis: purpose === 'source' ? 'opened-package' : 'compiled-parts' };
       const sha256 = sha256Hex(artifact);
-      const delivery = projectPptxDeliveryFormat(result, slides, operations, { ...version, sourceHash: sourceDigest, sha256, archiveMode });
+      const delivery = projectPptxDeliveryFormat(result as typeof result & Parameters<typeof projectPptxDeliveryFormat>[0], slides, operations!, { ...version, sourceHash: sourceDigest, sha256, archiveMode });
       if (documentAst && revision === snapshotRevision) lastDelivery = delivery;
       return { ...result, ...version, basis: 'serialized-package', sha256, delivery };
     },
-    readPart(partPath) {
+    readPart(partPath: string) {
       const normalized = normalizePartPath(partPath);
       if (!normalized) throw new Error(`Invalid OOXML part path: ${partPath}`);
       const bytes = materializedEntries().get(normalized);
       if (!bytes) throw new Error(`OOXML part is missing: ${partPath}`);
       return Buffer.from(bytes);
     },
-    readPreviewResource(resourceId) {
+    readPreviewResource(resourceId: string) {
       const resource = pptxPreviewResource(documentAst, resourceId);
       if (resource) return isolatedResource(resource);
       if (!resourceId || normalizePartPath(resourceId) !== resourceId) {
@@ -967,7 +967,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       clipboard.detach(sessionId, !!options.slideClipboard);
       lastCompilation = undefined;
       savedAst = undefined;
-      input = undefined;
+      input = undefined!;
       initialAst = undefined;
       initialEntries = undefined;
       sourcePhysicalEntries = undefined;
@@ -984,7 +984,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
   return Object.freeze(session);
 }
 
-export async function createPptxDocumentSessionWithPassword(filePath, input, options = {}) {
+export async function createPptxDocumentSessionWithPassword(filePath: string, input: Uint8Array, options: Record<string, any> = {}) {
   const { password, maxDecryptedBytes, maxEncryptedBytes, maxSpinCount, cryptography = officeCryptography, ...rest } = options;
   const decrypted = await decryptOfficeOpenXmlPackage(input, {
     password, packIri: true,

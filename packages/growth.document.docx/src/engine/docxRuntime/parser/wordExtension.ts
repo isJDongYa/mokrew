@@ -1,7 +1,7 @@
-// @ts-nocheck
+import type { OfficePackage, OfficeWordExtension, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE, childOoxmlElements, parseOoxmlXml, } from '@mokrew/document/opc/ooxml/index';
 import { wordInfrastructureAst } from './wordInfrastructure.js';
-const WORD_EXTENSION_EDITIONS = new Map([
+const WORD_EXTENSION_EDITIONS = new Map<string, OfficeWordExtension['edition']>([
     [OOXML_NAMESPACE.word2010, '2010'],
     [OOXML_NAMESPACE.word2012, '2012'],
     [OOXML_NAMESPACE.word2015Symex, '2015'],
@@ -15,8 +15,8 @@ const WORD_EXTENSION_EDITIONS = new Map([
     [OOXML_NAMESPACE.word2024SdtFormatLock, '2024'],
     [OOXML_NAMESPACE.word2026CommentEntityInfo, '2026'],
 ]);
-export function parseWordExtensions(pkg) {
-    const output = [];
+export function parseWordExtensions(pkg: OfficePackage): OfficeWordExtension[] {
+    const output: Array<OfficeWordExtension & { order: number }> = [];
     for (const partPath of pkg.parts().filter((part) => part.toLowerCase().endsWith('.xml'))) {
         let document = pkg.peekXmlTree?.(partPath);
         if (!document) {
@@ -28,7 +28,7 @@ export function parseWordExtensions(pkg) {
         const roots = document.children.filter((node) => node.kind === 'element');
         let order = 0;
         const ranges = new Map();
-        const visit = (element, parent, ancestor) => {
+        const visit = (element: OoxmlXmlElement, parent?: OoxmlXmlElement, ancestor?: string) => {
             const parentName = parent?.name.localName;
             const edition = WORD_EXTENSION_EDITIONS.get(element.name.namespaceUri);
             if (edition) {
@@ -45,9 +45,9 @@ export function parseWordExtensions(pkg) {
                     ast,
                     order: order++,
                 });
-                const entry = output.at(-1);
-                classifyConflict(entry, parent, ancestor, ranges);
-                if (entry.conflict?.kind === 'inline') ancestor = entry.id;
+                const entry = output.at(-1)!;
+                classifyConflict(entry, parent!, ancestor, ranges);
+                if ((entry as typeof entry & { conflict: Record<string, any> }).conflict?.kind === 'inline') ancestor = entry.id;
             }
             for (const child of childOoxmlElements(element))
                 visit(child, element, ancestor);
@@ -61,7 +61,7 @@ export function parseWordExtensions(pkg) {
         || left.partPath.localeCompare(right.partPath) || left.order - right.order)
         .map(({ order: _order, ...extension }) => extension);
 }
-function wordExtensionSemantic(partPath, element) {
+function wordExtensionSemantic(partPath: string, element: OoxmlXmlElement): OfficeWordExtension['semantic'] {
     const name = element.name.localName;
     if (element.name.namespaceUri === OOXML_NAMESPACE.documentTasks || /task/iu.test(name))
         return 'tasks';
@@ -90,9 +90,9 @@ const conflictContentHosts = new Set([
     'sdtContent', 'fldSimple', 'dir', 'bdo', 'conflictIns', 'conflictDel',
 ]);
 
-function classifyConflict(entry, parent, ancestor, ranges) {
-    if (entry.namespaceUri !== OOXML_NAMESPACE.word2010 || !parent) return;
-    const tag = entry.name, host = parent.name.localName;
+function classifyConflict(entry: Record<string, any> | undefined, parent: OoxmlXmlElement, ancestor: any, ranges: Map<string, any>) {
+    if (entry!.namespaceUri !== OOXML_NAMESPACE.word2010 || !parent) return;
+    const tag = entry!.name, host = parent.name.localName;
     const change = tag.match(/^conflict(Ins|Del)$/u);
     const boundary = tag.match(/^customXmlConflict(Ins|Del)Range(Start|End)$/u);
     if (!change && !boundary) return;
@@ -100,30 +100,30 @@ function classifyConflict(entry, parent, ancestor, ranges) {
     const standard = ns === OOXML_NAMESPACE.wordprocessingml || ns === OOXML_NAMESPACE.strictWordprocessingml;
     const nested = ns === OOXML_NAMESPACE.word2010 && (host === 'conflictIns' || host === 'conflictDel');
     if (!standard && !nested) return;
-    const source = name => entry.attributes.find(a => a.name === name &&
+    const source = (name: string) => entry!.attributes.find((a: any) => a.name === name &&
         (a.namespaceUri === OOXML_NAMESPACE.wordprocessingml || a.namespaceUri === OOXML_NAMESPACE.strictWordprocessingml))?.value;
     const kind = boundary ? 'customXml' : conflictPropertyHosts.has(host) ? 'property'
         : conflictContentHosts.has(host) ? 'inline' : undefined;
     if (!kind) return;
-    entry.semantic = 'revision';
+    entry!.semantic = 'revision';
     const action = (change ?? boundary)[1] === 'Ins' ? 'insert' : 'delete';
     const id = source('id'), author = source('author');
-    const conflict = entry.conflict = { kind, action, id, ...(author !== undefined ? { author } : {}),
+    const conflict = entry!.conflict = { kind, action, id, ...(author !== undefined ? { author } : {}),
         ...(ancestor ? { parent: ancestor } : {}) };
-    if (!id || !/^-?[0-9]+$/u.test(id)) conflict.problem = 'missing-or-invalid-id';
+    if (!id || !/^-?[0-9]+$/u.test(id)) (conflict as typeof conflict & { problem: any }).problem = 'missing-or-invalid-id';
     if (!boundary) return;
-    conflict.boundary = boundary[2] === 'Start' ? 'start' : 'end';
-    if (conflict.problem) return;
+    (conflict as typeof conflict & { boundary: any }).boundary = boundary[2] === 'Start' ? 'start' : 'end';
+    if ((conflict as typeof conflict & { problem: any }).problem) return;
     const key = action + ':' + id;
-    if (conflict.boundary === 'start') {
-        if (ranges.has(key)) conflict.problem = 'duplicate-start';
+    if ((conflict as typeof conflict & { boundary: any }).boundary === 'start') {
+        if (ranges.has(key)) (conflict as typeof conflict & { problem: any }).problem = 'duplicate-start';
         else ranges.set(key, entry);
     } else {
         const start = ranges.get(key);
-        if (!start) conflict.problem = 'missing-start';
+        if (!start) (conflict as typeof conflict & { problem: any }).problem = 'missing-start';
         else {
-            start.conflict.pair = entry.id;
-            conflict.pair = start.id;
+            start.conflict.pair = entry!.id;
+            (conflict as typeof conflict & { pair: any }).pair = start.id;
             ranges.delete(key);
         }
     }

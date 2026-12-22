@@ -294,15 +294,15 @@ export function reflowPdfFolios(model:RecordValue,original:RecordValue[],pages:R
     for(const [key,{sample,count,page:source}] of plans){
         if(count!==original.length)continue;
         const g=sample.decoration;
-        const [sx,sy]=transform(pdfPageUserSpaceTransform(source),sample.x,sample.y);
-        const right=pdfPageViewportSize(source).width-sx;
+        const [sx,sy]=transform(pdfPageUserSpaceTransform(source as Parameters<typeof pdfPageUserSpaceTransform>[0]),sample.x,sample.y);
+        const right=pdfPageViewportSize(source as Parameters<typeof pdfPageViewportSize>[0]).width-sx;
         for(const [index,page] of pages.entries()){
             const id=pageKey(page),text=g.prefix!+String(g.start!+index);
             const list=pending.get(id)??[];
             if(list.some(c=>c.decoration&&series(c.decoration)===key))continue;
             const existing=readPdfPageDecorations(model,page).find(p=>series(p.decoration)===key);
             if(existing?.text===text)continue;
-            const [x,y]=transform(pdfPageToUserTransform(page),pdfPageViewportSize(page).width-right,sy);
+            const [x,y]=transform(pdfPageToUserTransform(page as Parameters<typeof pdfPageToUserTransform>[0]),pdfPageViewportSize(page as Parameters<typeof pdfPageViewportSize>[0]).width-right,sy);
             const placement=existing??{...sample,x,y,fontSize:sample.fontSize!*(source.userUnit||1)/(page.userUnit||1),
                 rotationDegrees:((sample.rotationDegrees??0)-(source.rotation||0)+(page.rotation||0))%360};
             list.push({...placement,text});

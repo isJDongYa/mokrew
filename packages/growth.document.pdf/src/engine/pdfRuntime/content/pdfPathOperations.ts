@@ -1,6 +1,7 @@
-// @ts-nocheck
+import type { PdfPathState, PdfRenderOpSnapshot } from '../pdfTypes.js';
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { lastPdfNumberOperands } from './pdfOperatorHelpers.js';
-export function initialPdfPathState() {
+export function initialPdfPathState(): PdfPathState {
     return {
         pathOpen: false,
         currentPathPoint: null,
@@ -8,13 +9,13 @@ export function initialPdfPathState() {
         pendingClip: null,
     };
 }
-export function clearPdfPathState(state) {
+export function clearPdfPathState(state: PdfPathState): void {
     state.pathOpen = false;
     state.currentPathPoint = null;
     state.currentSubpathStart = null;
     state.pendingClip = null;
 }
-function finishPdfPath(renderOps, state, paint, close = false) {
+function finishPdfPath(renderOps: PdfRenderOpSnapshot[], state: PdfPathState, paint?: PdfRenderOpSnapshot, close = false) {
     if (!state.pathOpen) return;
     if (close) renderOps.push({ type: 'closePath' });
     if (paint) renderOps.push(paint);
@@ -23,28 +24,28 @@ function finishPdfPath(renderOps, state, paint, close = false) {
     if (!paint) renderOps.push({ type: 'endPath' });
     clearPdfPathState(state);
 }
-function ensurePdfPathOpen(renderOps, state) {
+function ensurePdfPathOpen(renderOps: PdfRenderOpSnapshot[], state: PdfPathState): void {
     if (!state.pathOpen) {
         renderOps.push({ type: 'beginPath' });
         state.pathOpen = true;
     }
 }
-export function applyPdfPathOperator(renderOps, state, operator, operands) {
+export function applyPdfPathOperator(renderOps: PdfRenderOpSnapshot[], state: PdfPathState, operator: string, operands: PdfValue[]): boolean {
     if (operator === 'm' && operands.length >= 2) {
         const point = lastPdfNumberOperands(operands, 2);
         if (point) {
             ensurePdfPathOpen(renderOps, state);
-            renderOps.push({ type: 'moveTo', x: point[0], y: point[1] });
-            state.currentPathPoint = [point[0], point[1]];
-            state.currentSubpathStart = [point[0], point[1]];
+            renderOps.push({ type: 'moveTo', x: point[0]!, y: point[1]! });
+            state.currentPathPoint = [point[0]!, point[1]!];
+            state.currentSubpathStart = [point[0]!, point[1]!];
         }
         return true;
     }
     if (operator === 'l' && operands.length >= 2) {
         const point = lastPdfNumberOperands(operands, 2);
         if (point && state.pathOpen) {
-            renderOps.push({ type: 'lineTo', x: point[0], y: point[1] });
-            state.currentPathPoint = [point[0], point[1]];
+            renderOps.push({ type: 'lineTo', x: point[0]!, y: point[1]! });
+            state.currentPathPoint = [point[0]!, point[1]!];
         }
         return true;
     }
@@ -54,14 +55,14 @@ export function applyPdfPathOperator(renderOps, state, operator, operands) {
             renderOps.push({
                 type: 'curveTo',
                 start: state.currentPathPoint ? [...state.currentPathPoint] : undefined,
-                x1: values[0],
-                y1: values[1],
-                x2: values[2],
-                y2: values[3],
-                x3: values[4],
-                y3: values[5],
+                x1: values[0]!,
+                y1: values[1]!,
+                x2: values[2]!,
+                y2: values[3]!,
+                x3: values[4]!,
+                y3: values[5]!,
             });
-            state.currentPathPoint = [values[4], values[5]];
+            state.currentPathPoint = [values[4]!, values[5]!];
         }
         return true;
     }
@@ -72,28 +73,28 @@ export function applyPdfPathOperator(renderOps, state, operator, operands) {
             if (operator === 'v') {
                 renderOps.push({
                     type: 'curveTo',
-                    start: [currentX,currentY],
-                    x1: currentX,
-                    y1: currentY,
-                    x2: values[0],
-                    y2: values[1],
-                    x3: values[2],
-                    y3: values[3],
+                    start: [currentX!,currentY!],
+                    x1: currentX!,
+                    y1: currentY!,
+                    x2: values[0]!,
+                    y2: values[1]!,
+                    x3: values[2]!,
+                    y3: values[3]!,
                 });
             }
             else {
                 renderOps.push({
                     type: 'curveTo',
-                    start: [currentX,currentY],
-                    x1: values[0],
-                    y1: values[1],
-                    x2: values[2],
-                    y2: values[3],
-                    x3: values[2],
-                    y3: values[3],
+                    start: [currentX!,currentY!],
+                    x1: values[0]!,
+                    y1: values[1]!,
+                    x2: values[2]!,
+                    y2: values[3]!,
+                    x3: values[2]!,
+                    y3: values[3]!,
                 });
             }
-            state.currentPathPoint = [values[2], values[3]];
+            state.currentPathPoint = [values[2]!, values[3]!];
         }
         return true;
     }
@@ -109,13 +110,13 @@ export function applyPdfPathOperator(renderOps, state, operator, operands) {
             ensurePdfPathOpen(renderOps, state);
             renderOps.push({
                 type: 'rectangle',
-                x: values[0],
-                y: values[1],
-                width: values[2],
-                height: values[3],
+                x: values[0]!,
+                y: values[1]!,
+                width: values[2]!,
+                height: values[3]!,
             });
-            state.currentPathPoint = [values[0], values[1]];
-            state.currentSubpathStart = [values[0], values[1]];
+            state.currentPathPoint = [values[0]!, values[1]!];
+            state.currentSubpathStart = [values[0]!, values[1]!];
         }
         return true;
     }

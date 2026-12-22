@@ -1,14 +1,12 @@
 import { ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
 
 type Attributes = Record<string, string | number>;
-type Name = ReturnType<typeof ooxmlName>;
-export type NativeElement = { kind: 'element'; name: Name; attributes: { name: Name; value: string }[];
-  children: Array<NativeElement | { kind:'text'; value:string }> };
+export type NativeElement = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
 
 // Keep names, attributes and text separate until the writer escapes them once.
 export function wordNodes(namespaces: Record<string, string>) {
   const resolve = (qualified: string) => {
-    const [prefix, local] = qualified.split(':');
+    const [prefix, local] = (qualified.split(':')) as [string, string];
     if (!local) return ooxmlName('', qualified, '');
     const uri = prefix === 'xmlns' ? 'http://www.w3.org/2000/xmlns/' : prefix === 'xml'
       ? 'http://www.w3.org/XML/1998/namespace' : namespaces[prefix!];

@@ -1,3 +1,4 @@
+import type { PdfIndirectObjectSource } from '../pdfTypes.js';
 import { createHash } from 'node:crypto';
 import { skipPdfTrivia } from '@mokrew/document/pdf/syntax/objectParser/pdfStreamBoundaries';
 import { isPdfDict, isPdfRef, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -66,7 +67,7 @@ export function preparePdfZeroOffsetRecovery(source:Uint8Array) {
     // No scanning for plausible "obj" tokens inside streams. Every region
     // outside a declared object must consist entirely of PDF trivia.
     const spans:Span[] = [];
-    for (const {objectSpan} of model.objectSources.values()) spans.push(objectSpan);
+    for (const {objectSpan} of model.objectSources.values() as Iterable<Extract<PdfIndirectObjectSource, {kind:'in-use'}>>) spans.push(objectSpan);
     let offset = 0;
     for (const span of spans.sort((a,b)=>a.startOffset-b.startOffset)) {
         if (skipPdfTrivia(buffer,offset)!==span.startOffset)
@@ -89,8 +90,8 @@ export function preparePdfZeroOffsetRecovery(source:Uint8Array) {
         const parent = model.objects.get(edge.fromKey)?.value;
         // Popup.Parent is optional. Do not invent an owner based on position,
         // date or nearby IDs. Required links and unrelated faults stay blocked.
-        if (!isolated.has(edge.toKey) || !isPdfDict(parent) || parent.entries.Subtype?.value!=='Popup'
-            || parent.entries.Type?.value!=='Annot' || edge.path.length!==1 || edge.path[0]!=='Parent') {
+        if (!isolated.has(edge.toKey) || !isPdfDict(parent) || (parent.entries.Subtype as { value?: string })?.value!=='Popup'
+            || (parent.entries.Type as { value?: string })?.value!=='Annot' || edge.path.length!==1 || edge.path[0]!=='Parent') {
             throw new Error('不能安全移除对缺失对象 ' + edge.toKey + ' R 的引用，未生成恢复副本。');
         }
         const {Parent,...entries} = parent.entries;

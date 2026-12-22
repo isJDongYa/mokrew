@@ -1,5 +1,4 @@
-// @ts-nocheck
-function readLzwCode(data, bitOffset, codeSize) {
+function readLzwCode(data: Buffer, bitOffset: number, codeSize: number): number | null {
     let code = 0;
     for (let bit = 0; bit < codeSize; bit += 1) {
         const absoluteBit = bitOffset + bit;
@@ -11,15 +10,15 @@ function readLzwCode(data, bitOffset, codeSize) {
     }
     return code;
 }
-export function decodePdfLzw(data, earlyChange, maxOutputLength = Number.POSITIVE_INFINITY) {
+export function decodePdfLzw(data: Buffer, earlyChange: number, maxOutputLength = Number.POSITIVE_INFINITY): Buffer {
     const clearCode = 256;
     const endOfDataCode = 257;
     const resetTable = () => Array.from({ length: 258 }, (_value, index) => (index < 256 ? Buffer.from([index]) : Buffer.alloc(0)));
     let table = resetTable();
     let codeSize = 9;
     let bitOffset = 0;
-    let previous = null;
-    const output = [];
+    let previous: Buffer | null = null;
+    const output: Buffer[] = [];
     let outputLength = 0;
     const normalizedEarlyChange = earlyChange === 0 ? 0 : 1;
     while (bitOffset + codeSize <= data.length * 8) {

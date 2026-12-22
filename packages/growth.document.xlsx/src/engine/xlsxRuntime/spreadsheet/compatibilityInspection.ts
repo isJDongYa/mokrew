@@ -93,7 +93,7 @@ function readCompatibility(bytes: Uint8Array, part: string) {
     }
   }
   try {
-    processMarkupCompatibility(ast, SUPPORTED_XLSX_NAMESPACES, {
+    processMarkupCompatibility(ast as Parameters<typeof processMarkupCompatibility>[0], SUPPORTED_XLSX_NAMESPACES, {
       validateOrder: true, validateDirectives: true,
       onPreserve(_element: Element, attribute?: Attribute) {
         if (attribute) preserved.add(attribute);

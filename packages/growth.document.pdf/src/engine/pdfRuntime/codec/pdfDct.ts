@@ -1,7 +1,6 @@
-// @ts-nocheck
 import UTIF from 'utif';
 const JPEG_FRAMES = new Set([0xc0,0xc1,0xc2,0xc3,0xc5,0xc6,0xc7,0xc9,0xca,0xcb,0xcd,0xce,0xcf]);
-function jpegFrame(data) {
+function jpegFrame(data: Buffer | Uint8Array) {
     if (!Buffer.isBuffer(data)) data = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
     if (data[0] !== 0xff || data[1] !== 0xd8) throw new Error('Invalid JPEG start marker');
     let cursor = 2;
@@ -10,34 +9,34 @@ function jpegFrame(data) {
     while (cursor < data.length) {
         if (data[cursor] !== 0xff) throw new Error('Invalid JPEG marker');
         while (data[cursor] === 0xff) cursor += 1;
-        const marker = data[cursor++];
+        const marker = data[cursor++]!;
         if (marker === 0x01 || marker >= 0xd0 && marker <= 0xd7) continue;
         if (marker === 0xd9 || cursor + 2 > data.length) break;
-        const length = data.readUInt16BE(cursor);
+        const length = (data as Buffer).readUInt16BE(cursor);
         if (length < 2 || cursor + length > data.length) throw new Error('Truncated JPEG segment');
         if (marker === 0xee && length >= 14 && data.toString('ascii', cursor + 2, cursor + 7) === 'Adobe') {
             adobeMarker = true;
         }
         if (JPEG_FRAMES.has(marker)) {
             if (length < 8) throw new Error('Invalid JPEG frame segment');
-            const rows = data.readUInt16BE(cursor + 3);
-            const columns = data.readUInt16BE(cursor + 5);
+            const rows = (data as Buffer).readUInt16BE(cursor + 3);
+            const columns = (data as Buffer).readUInt16BE(cursor + 5);
             const components = data[cursor + 7];
             if (!rows || !columns || !components || length !== 8 + components * 3) throw new Error('Invalid JPEG frame dimensions');
             frame = { samples: rows * columns * components, components };
         }
         if (marker === 0xda) {
-            if (!frame || data.lastIndexOf(Buffer.from([0xff,0xd9])) < cursor + length) break;
+            if (!frame || (data as Buffer).lastIndexOf(Buffer.from([0xff,0xd9])) < cursor + length) break;
             return { ...frame, adobeMarker };
         }
         cursor += length;
     }
     throw new Error('JPEG image is missing its frame, scan, or end marker');
 }
-export function decodePdfDctData(data, maxOutputBytes = 256 * 1024 * 1024, colorTransform) {
+export function decodePdfDctData(data: Buffer, maxOutputBytes = 256 * 1024 * 1024, colorTransform: number | null): Buffer {
     const { samples, components, adobeMarker } = jpegFrame(data);
     if (samples > maxOutputBytes) throw new RangeError('PDF JPEG raster exceeds the resource budget');
-    const decoder = new UTIF.JpegDecoder();
+    const decoder = new (UTIF as typeof UTIF & { JpegDecoder: any }).JpegDecoder();
     const defaultTransform = components === 3 ? 1 : 0;
     if (!adobeMarker && (colorTransform === 0 || colorTransform === 1) && colorTransform !== defaultTransform && [3, 4].includes(components)) {
         // Supply the authored transform to the JPEG decoder without changing the stored PDF stream.

@@ -1,3 +1,4 @@
+import type { OoxmlXmlDocument } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPackageGraph, inspectXlsxPartTree } from '../opc/partTrees.js';
 import { decodeOoxmlXmlSource, parseOoxmlXml, serializeOoxmlXml, getOoxmlAttribute, childOoxmlElements,
   ooxmlElement, ooxmlName, setOoxmlAttribute, cloneOoxmlNode } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -8,7 +9,7 @@ import { inspectXlsxPackage } from './package.js';
 
 type Entries = ReadonlyMap<string, Uint8Array>;
 type XmlName = { qualifiedName: string; prefix: string; localName: string; namespaceUri: string };
-type XmlText = {kind: 'text' | 'cdata'; value: string};
+type XmlText = Exclude<import('@mokrew/document/opc/ooxml/index').OoxmlXmlNode,{kind:'element'}>;
 export type XmlElement = {kind: 'element'; name: XmlName; attributes: {name:XmlName;value:string}[]; children: (XmlElement | XmlText)[]};
 type XmlLink = {type:string;targetMode:string;resolvedTarget:string};
 type PathPart = { name: XmlName; attribute?: true; filter?: { name: XmlName; value: string } };
@@ -29,10 +30,10 @@ const where = new RegExp('\\[\\s*@\\s*('+qNamePattern+')\\s*=\\s*([\'"])(.*?)\\2
 
 const attr = (node: XmlElement | undefined, name: string) => getOoxmlAttribute(node,'',name) as string | undefined;
 const children = (node: XmlElement | undefined, ns?: string, local?: string): XmlElement[] =>
-  node ? childOoxmlElements(node,ns,local) : [];
+  node ? childOoxmlElements(node,ns,local) as XmlElement[] : [];
 const first = (node: XmlElement | undefined, ns: string, local: string) => children(node,ns,local)[0];
 const documentRoot = (source: ReturnType<typeof parseOoxmlXml>): XmlElement | undefined =>
-  source.children.find((node: XmlElement) => node.kind === 'element');
+  (source.children as XmlElement[]).find((node: XmlElement) => node.kind === 'element');
 
 function openEditableXml(encoded: unknown) {
   if (typeof encoded !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/u.test(encoded) || encoded.length > 7_000_000)
@@ -233,7 +234,7 @@ function discover(entries:Entries,sheets:Iterable<readonly [string,{name:string;
   model:MapGraph=readXlsxPackageGraph(entries),{parts,profile}:MapInspection=inspectXlsxPackage(entries,model)):XmlMap[] {
   const ns = profile.spreadsheetml as string;
   const links = (owner: string, role: string): string[] =>
-    ((model.relationshipSets.find(set=>set.sourcePart===owner)?.relationships ?? []) as XmlLink[])
+    ((model.relationshipSets.find(set=>set.sourcePart===owner)?.relationships ?? []) as readonly XmlLink[])
       .filter(link=>link.type===profile.documentRelationships+'/'+role&&link.targetMode==='Internal'&&entries.has(link.resolvedTarget))
       .map(link=>link.resolvedTarget);
   const read = (part: string) => documentRoot(processMarkupCompatibility(
@@ -469,13 +470,13 @@ function makeExport(map: XmlMap, workbook: Workbook) {
     for (const next of children(node)) reorder(next);
   }
   reorder(root);
-  const xml = serializeOoxmlXml(doc);
+  const xml = serializeOoxmlXml(doc as OoxmlXmlDocument);
   openEditableXml(Buffer.from(xml,'utf8').toString('base64'));
   return { xml, name:map.name.replace(/[\\/:*?"<>|\u0000-\u001F]/gu,'-')+'.xml' };
 }
 
 function standaloneSchema(map: XmlMap) {
-  const schema = cloneOoxmlNode(map.schema) as XmlElement;
+  const schema = cloneOoxmlNode(map.schema!);
   const external = new Set(['include','import','redefine','override']);
   const inspect = (node: XmlElement): void => {
     if (node.name.namespaceUri===xsdNamespace && external.has(node.name.localName))

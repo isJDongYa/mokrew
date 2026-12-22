@@ -1,17 +1,23 @@
-// @ts-nocheck
+import type {
+  PdfOptionalContentConfigSnapshot, PdfOptionalContentGroupSnapshot,
+  PdfOptionalContentMembershipSnapshot, PdfOptionalContentSnapshot,
+  PdfOptionalContentVisibilityExpressionSnapshot,
+} from '../pdfTypes.js';
+import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import {pdfProcessingStep} from './pdfProcessingSteps.js';
 import { pdfArrayValue, pdfNameValue, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfDict, isPdfRef, isPdfStream, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfStructureNameArrayOrSingle, pdfStructureOcgRefIds, pdfStructureRefKey, pdfStructureResolvedArray, pdfStructureResolvedDict, pdfStructureResolvedValue, pdfStructureStringValue, } from './pdfDocumentStructureHelpers.js';
-function compactObject(value) {
+function compactObject<T extends Record<string, unknown>>(value: T): T | undefined {
     return Object.values(value).some((entry) => (Array.isArray(entry) ? entry.length > 0 : typeof entry !== 'undefined'))
         ? value
         : undefined;
 }
-function resolvedDictEntry(document, dict, key) {
+function resolvedDictEntry(document: PdfDocumentModel, dict: PdfDictValue, key: string) {
     return pdfStructureResolvedDict(document, dict.entries[key]);
 }
-function ocgRefIdsFromValue(document, value) {
+function ocgRefIdsFromValue(document: PdfDocumentModel, value: PdfValue | undefined): string[] {
     if (isPdfRef(value)) {
         return [`ocg:${pdfStructureRefKey(value)}`];
     }
@@ -21,13 +27,13 @@ function ocgRefIdsFromValue(document, value) {
     const resolved = pdfStructureResolvedValue(document, value);
     return Array.isArray(resolved) ? resolved.flatMap((entry) => ocgRefIdsFromValue(document, entry)) : [];
 }
-function textArrayOrSingle(document, value) {
+function textArrayOrSingle(document: PdfDocumentModel, value: PdfValue | undefined): string[] {
     if (typeof value === 'string') {
         return [value];
     }
     return pdfArrayValue(pdfStructureResolvedValue(document, value)).filter((entry) => typeof entry === 'string');
 }
-function extractOptionalContentUsage(document, group) {
+function extractOptionalContentUsage(document: PdfDocumentModel, group: PdfDictValue): PdfOptionalContentGroupSnapshot['usage'] {
     const usage = pdfStructureResolvedDict(document, group.entries.Usage);
     if (!usage) {
         return undefined;
@@ -74,7 +80,7 @@ function extractOptionalContentUsage(document, group) {
         }) : undefined,
     });
 }
-function extractUsageApplications(document, value) {
+function extractUsageApplications(document: PdfDocumentModel, value: PdfValue | undefined): NonNullable<NonNullable<PdfOptionalContentSnapshot['defaultConfig']>['usageApplications']> | undefined {
     const applications = pdfStructureResolvedArray(document, value).flatMap((entry) => {
         const application = pdfStructureResolvedDict(document, entry);
         if (!application) {
@@ -89,14 +95,14 @@ function extractUsageApplications(document, value) {
     });
     return applications.length > 0 ? applications : undefined;
 }
-function radioButtonGroups(document, value) {
+function radioButtonGroups(document: PdfDocumentModel, value: PdfValue | undefined): string[][] | undefined {
     const groups = pdfStructureResolvedArray(document, value).flatMap((entry) => {
         const refs = ocgRefIdsFromValue(document, entry);
         return refs.length > 0 ? [refs] : [];
     });
     return groups.length > 0 ? groups : undefined;
 }
-function optionalContentOrderElement(document, value, depth) {
+function optionalContentOrderElement(document: PdfDocumentModel, value: PdfValue | undefined, depth: number): any {
     if (depth > 40) {
         return undefined;
     }
@@ -119,14 +125,14 @@ function optionalContentOrderElement(document, value, depth) {
     });
     return { kind: 'section', ...(label ? { label } : {}), children };
 }
-function optionalContentOrder(document, value) {
+function optionalContentOrder(document: PdfDocumentModel, value: PdfValue | undefined) {
     return pdfStructureResolvedArray(document, value).flatMap((entry) => {
         const element = optionalContentOrderElement(document, entry, 0);
         return element ? [element] : [];
     });
 }
-function extractOptionalContentConfig(document, config) {
-    const snapshot = {
+function extractOptionalContentConfig(document: PdfDocumentModel, config: PdfDictValue): PdfOptionalContentConfigSnapshot {
+    const snapshot: PdfOptionalContentConfigSnapshot = {
         on: pdfStructureOcgRefIds(pdfStructureResolvedArray(document, config.entries.ON)),
         off: pdfStructureOcgRefIds(pdfStructureResolvedArray(document, config.entries.OFF)),
         order: optionalContentOrder(document, config.entries.Order),
@@ -165,7 +171,7 @@ function extractOptionalContentConfig(document, config) {
     }
     return snapshot;
 }
-function visibilityExpression(document, value) {
+function visibilityExpression(document: PdfDocumentModel, value: PdfValue | undefined): PdfOptionalContentVisibilityExpressionSnapshot | undefined {
     if (isPdfRef(value)) {
         const group = pdfStructureRefKey(value);
         return group ? { group: `ocg:${group}` } : undefined;
@@ -181,7 +187,7 @@ function visibilityExpression(document, value) {
     });
     return { operator, operands };
 }
-function extractOptionalContentMemberships(document) {
+function extractOptionalContentMemberships(document: PdfDocumentModel): PdfOptionalContentMembershipSnapshot[] {
     return Array.from(document.objects.values()).flatMap((object) => {
         const value = object.value;
         const dict = isPdfStream(value) ? value.dict : isPdfDict(value) ? value : null;
@@ -189,7 +195,7 @@ function extractOptionalContentMemberships(document) {
             return [];
         }
         const ref = `${object.objectNumber}:${object.generationNumber}`;
-        const membership = {
+        const membership: PdfOptionalContentMembershipSnapshot = {
             id: `ocmd:${ref}`,
             ref,
             groups: ocgRefIdsFromValue(document, dict.entries.OCGs),
@@ -205,7 +211,7 @@ function extractOptionalContentMemberships(document) {
         return [membership];
     });
 }
-export function extractPdfOptionalContent(document) {
+export function extractPdfOptionalContent(document: PdfDocumentModel): PdfOptionalContentSnapshot | undefined {
     const ocProperties = pdfStructureResolvedDict(document, document.catalog.entries.OCProperties);
     if (!ocProperties) {
         return undefined;
@@ -216,7 +222,7 @@ export function extractPdfOptionalContent(document) {
         if (!group) {
             return [];
         }
-        const snapshot = {
+        const snapshot: Record<string, any> = {
             id: `ocg:${pdfStructureRefKey(groupRef) ?? index + 1}`,
             intents: pdfStructureNameArrayOrSingle(group.entries.Intent),
         };
@@ -232,7 +238,7 @@ export function extractPdfOptionalContent(document) {
         }
         return [snapshot];
     });
-    const snapshot = { groups };
+    const snapshot: PdfOptionalContentSnapshot = { groups: groups as PdfOptionalContentGroupSnapshot[] };
     const config = pdfStructureResolvedDict(document, ocProperties.entries.D);
     if (config) {
         snapshot.defaultConfig = extractOptionalContentConfig(document, config);

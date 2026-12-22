@@ -186,7 +186,7 @@ function drawingProjection(root:Element,namespace:string,resolve?:ResolveInk){
   const sources=new WeakMap<Element,Element>();
   const {shapes,drawing,relations}=family(namespace);
   const supported=new Set([namespace,shapes,drawing,relations,ns.drawing2010,contentNamespace,tableNamespace,ns.math,ns.strictMath]);
-  const projected:{children:Element[]}=processMarkupCompatibility({kind:'document',children:[root]},supported,{
+  const projected=processMarkupCompatibility({kind:'document',children:[root]},supported,{
     validateOrder:true,
     onElement(source:Element,view:Element){sources.set(view,source)},
   });
@@ -195,7 +195,7 @@ function drawingProjection(root:Element,namespace:string,resolve?:ResolveInk){
     if (!original) throw new Error('Missing chart drawing source');
     return original;
   };
-  const selected=projected.children[0];
+  const selected=projected.children[0] as Element;
   if (!selected) throw new Error('Missing active chart drawing');
   return {root:selected,view:{native,resolve}};
 }

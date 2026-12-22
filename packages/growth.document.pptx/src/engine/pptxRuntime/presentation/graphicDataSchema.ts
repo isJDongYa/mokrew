@@ -1,3 +1,4 @@
+import type { OoxmlElementSource } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import {
   ooxmlSchemaProfile, readOoxmlSchemaDefinition, validateOoxmlSchema, type OoxmlSchemaFamily,
@@ -17,7 +18,7 @@ type Definition = { imports: Set<string>; globals: Set<string> };
 type Profile = ReturnType<typeof ooxmlSchemaProfile>;
 const definitions = new Map<string, Definition>();
 const xsd = 'http://www.w3.org/2001/XMLSchema';
-const children = (node: unknown) => childOoxmlElements(node, undefined, undefined) as Node[];
+const children = (node: unknown) => childOoxmlElements(node as OoxmlElementSource, undefined, undefined) as Node[];
 
 function definition(path: string) {
   const cached = definitions.get(path);
@@ -26,8 +27,8 @@ function definition(path: string) {
   const result: Definition = { imports: new Set(), globals: new Set() };
   for (const item of children(schema)) {
     if (item.name.namespaceUri !== xsd) continue;
-    if (item.name.localName === 'element') result.globals.add(getOoxmlAttribute(item, '', 'name'));
-    if (item.name.localName === 'import') result.imports.add(getOoxmlAttribute(item, '', 'namespace'));
+    if (item.name.localName === 'element') result.globals.add(getOoxmlAttribute(item, '', 'name')!);
+    if (item.name.localName === 'import') result.imports.add(getOoxmlAttribute(item, '', 'namespace')!);
   }
   definitions.set(path, result);
   return result;

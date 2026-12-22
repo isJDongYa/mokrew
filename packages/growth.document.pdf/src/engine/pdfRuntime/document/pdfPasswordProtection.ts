@@ -1,3 +1,4 @@
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import * as cryptography from 'node:crypto';
 import type { PdfAccessPermission, PdfPasswordProtectionSettings } from '@mokrew/contracts/document-engine';
 import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -76,7 +77,7 @@ function reachableCopyObjects(source: ReturnType<typeof parsePdfDocumentModel>) 
       if (objects.has(key)) continue;
       const object = source.objects.get(key);
       if (!object) throw new Error('Unresolved reachable PDF reference ' + key);
-      if (key === policyKey || isPdfStream(object.value) && ['XRef','ObjStm'].includes(pdfNameValue(object.value.dict.entries.Type)))
+      if (key === policyKey || isPdfStream(object.value) && ['XRef','ObjStm'].includes(pdfNameValue(object.value.dict.entries.Type)!))
         throw new Error('An internal PDF object cannot be carried into the protected copy');
       objects.set(key,{ ref:entry, value:object.value });
       remaining.push(object.value);
@@ -107,7 +108,7 @@ export function removePdfPassword(tree: ReturnType<typeof createPdfDocumentAst>,
   }
   let info=Info;
   if(isPdfDict(info)){
-    info=pdfRef(objects.reduce((n,o)=>Math.max(n,o.ref.objectNumber),0)+1);
+    info=pdfRef(objects.reduce((n,o)=>Math.max(n,(o.ref! as { objectNumber: number }).objectNumber),0)+1);
     objects.push({ref:info,value:Info});
   }
   const id=hex(cryptography.randomBytes(16));
@@ -140,7 +141,7 @@ export function writePdfAes256ProtectedCopy(source: ReturnType<typeof parsePdfDo
         const additional = (Array.isArray(filters) ? filters : [filters]).filter(Boolean);
         const rawParams = source.resolve(value.dict.entries.DecodeParms);
         const params = Array.isArray(rawParams) ? rawParams : additional.length ? [rawParams ?? null] : [];
-        dict.entries.Filter = [pdfName('Crypt'), ...additional];
+        dict.entries.Filter = [pdfName('Crypt'), ...additional as PdfValue[]];
         dict.entries.DecodeParms = [pdfDict({ Type: pdfName('CryptFilterDecodeParms'), Name: pdfName('Identity') }), ...params];
         return {...value,dict,data:value.data};
       }
@@ -150,7 +151,7 @@ export function writePdfAes256ProtectedCopy(source: ReturnType<typeof parsePdfDo
     return value;
   };
   const entries = [...objects.values()].map(({ref,value})=>({ref,value:protect(value)}));
-  const next = () => pdfRef(entries.reduce((last, entry) => Math.max(last, entry.ref.objectNumber), 0) + 1);
+  const next = () => pdfRef(entries.reduce((last, entry) => Math.max(last, (entry.ref! as { objectNumber: number }).objectNumber), 0) + 1);
   let info = Info;
   if (isPdfDict(Info)) { info = next(); entries.push({ref:info,value:protect(Info)}); }
   const encryption = next();

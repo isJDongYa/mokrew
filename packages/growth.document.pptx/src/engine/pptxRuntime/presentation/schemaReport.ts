@@ -133,7 +133,7 @@ function checkLayoutImages(part: string, projection: string, context: PackageMod
         if (!id) continue;
         const rel=byId.get(id);
         if (!rel || rel.type!==r+'/image' || (rel.targetMode!=='External' &&
-          !ooxmlContentTypeForPart(context.contentTypes,rel.resolvedTarget.split(/[?#]/u,1)[0])?.startsWith('image/'))) {
+          !ooxmlContentTypeForPart(context.contentTypes,rel.resolvedTarget.split(/[?#]/u,1)[0]!)?.startsWith('image/'))) {
           emit({part,relationshipId:id,xpath:here+'/@r:blip',code:'diagram-layout-image',
             detail:'Diagram layout image reference requires an image relationship owned by the layout'});
         }

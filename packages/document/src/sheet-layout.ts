@@ -7,7 +7,7 @@ export interface SheetLayout {
   baseColumnWidth?: number;
   columnDigitWidth?: number;
   rows?: { row: number; height?: number; hidden?: boolean }[];
-  columns?: { min: number; max: number; width?: number; hidden?: boolean }[];
+  columns?: readonly { min: number; max: number; width?: number; hidden?: boolean }[];
 }
 export type SheetMerge = { startRow: number; endRow: number; startColumn: number; endColumn: number;
   reference?: string; topLeftCell?: string };

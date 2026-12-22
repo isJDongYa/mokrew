@@ -1,11 +1,12 @@
-// @ts-nocheck
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { pdfDictValue, pdfIntegerValue, pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { collectPdfNumberTree } from './pdfCatalogResources.js';
 import { pdfStructureResolvedDict, pdfStructureStringValue } from './pdfDocumentStructureHelpers.js';
 
 const PAGE_LABEL_STYLES = new Set(['D', 'R', 'r', 'A', 'a']);
 
-export function extractPdfPageLabels(document) {
+export function extractPdfPageLabels(document: PdfDocumentModel) {
     const pageCount = document.getPages().length;
     const pageLabelRanges = collectPdfPageLabelRanges(document, document.catalog.entries.PageLabels)
         .filter(({ pageIndex }) => pageIndex >= 0 && pageIndex < pageCount)
@@ -16,7 +17,7 @@ export function extractPdfPageLabels(document) {
     };
 }
 
-export function collectPdfPageLabelRanges(document, rootValue) {
+export function collectPdfPageLabelRanges(document: PdfDocumentModel, rootValue: PdfValue | undefined) {
     const unique = new Map();
     for (const { key:pageIndex, value, sourceNodeRef } of collectPdfNumberTree(document,rootValue).entries) {
         const label = pdfStructureResolvedDict(document, value);
@@ -32,7 +33,7 @@ export function collectPdfPageLabelRanges(document, rootValue) {
     return [...unique.values()];
 }
 
-function resolvePdfPageLabels(ranges, pageCount) {
+function resolvePdfPageLabels(ranges: any[], pageCount: number) {
     const labels = [];
     let rangeIndex = 0;
     for (let pageIndex = 0; pageIndex < pageCount; pageIndex += 1) {
@@ -54,7 +55,7 @@ function resolvePdfPageLabels(ranges, pageCount) {
     return labels;
 }
 
-function formatPageLabelNumber(style, value) {
+function formatPageLabelNumber(style: string, value: number) {
     if (style === null) return '';
     if (style === 'D') return String(value);
     if (style === 'R' || style === 'r') {
@@ -65,12 +66,12 @@ function formatPageLabelNumber(style, value) {
     return letter.repeat(Math.ceil(value / 26));
 }
 
-function romanNumeral(value) {
+function romanNumeral(value: number) {
     const parts = [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']];
     let remaining = value;
     let output = '';
     for (const [amount, token] of parts) {
-        while (remaining >= amount) { output += token; remaining -= amount; }
+        while (remaining >= (amount! as number)) { output += token; remaining -= amount! as number; }
     }
     return output;
 }

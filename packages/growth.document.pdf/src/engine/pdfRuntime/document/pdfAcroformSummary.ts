@@ -1,15 +1,17 @@
-// @ts-nocheck
+import type { PdfAcroFormDefaultResourcesSnapshot, PdfAcroFormSnapshot, PdfFormFieldSnapshot } from '../pdfTypes.js';
+import type { PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfStructureResolvedArray, pdfStructureResolvedDict, pdfStructureStringValue } from './pdfDocumentStructureHelpers.js';
 import { fieldRefId, refSnapshot } from './pdfAcroformStructure.js';
 import { snapshotPdfLegacyXfa } from './pdfLegacyXfa.js';
-function acroFormResourceNames(document, acroForm) {
+function acroFormResourceNames(document: PdfDocumentModel, acroForm: PdfDictValue): PdfAcroFormDefaultResourcesSnapshot | undefined {
     const resources = pdfStructureResolvedDict(document, acroForm.entries.DR);
     if (!resources) {
         return undefined;
     }
-    const snapshot = {};
+    const snapshot: PdfAcroFormDefaultResourcesSnapshot = {};
     const font = pdfStructureResolvedDict(document, resources.entries.Font);
     const xObject = pdfStructureResolvedDict(document, resources.entries.XObject);
     const colorSpace = pdfStructureResolvedDict(document, resources.entries.ColorSpace);
@@ -28,7 +30,7 @@ function acroFormResourceNames(document, acroForm) {
     }
     return Object.keys(snapshot).length > 0 ? snapshot : undefined;
 }
-export function extractPdfAcroForm(document, fields) {
+export function extractPdfAcroForm(document: PdfDocumentModel, fields: PdfFormFieldSnapshot[]): PdfAcroFormSnapshot | undefined {
     const acroForm = pdfStructureResolvedDict(document, document.catalog.entries.AcroForm);
     if (!acroForm) {
         return undefined;
@@ -48,7 +50,7 @@ export function extractPdfAcroForm(document, fields) {
             ...(stored ? {value:field.value} : {}),...(action ? {action:action.type} : {})}];
     });
     const xfa = snapshotPdfLegacyXfa(document,acroForm.entries.XFA);
-    const snapshot = {
+    const snapshot: PdfAcroFormSnapshot = {
         ...(acroFormRef ? { ref: acroFormRef } : {}),
         fieldRefs: pdfStructureResolvedArray(document, acroForm.entries.Fields).flatMap((entry) => {
             const id = fieldRefId(entry);

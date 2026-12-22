@@ -1,4 +1,8 @@
-// @ts-nocheck
+import type {
+  PdfDecodedGlyph, PdfDecodedTextRun, PdfFontDefinition, PdfGlyphPathCommand, PdfMatrix,
+  PdfTextItemSnapshot, PdfTextShowingContext, PdfTextState,
+} from '../pdfTypes.js';
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { decodeAndMeasurePdfText, pdfNativeTextEditRestriction, pdfTextRenderingModePaints, } from '../font/pdfTextRun.js';
 import { multiplyPdfMatrix as multiplyMatrix } from '../geometry/pdfGeometry.js';
 import { appendPdfFontGlyphs, } from './pdfGlyphPainting.js';
@@ -6,16 +10,16 @@ import { outlinePdfGlyphHit } from './pdfGlyphHitGeometry.js';
 import { pdfGlyphBounds } from '../geometry/pdfGlyphBounds.js';
 import { lastPdfStringOperand } from './pdfOperatorHelpers.js';
 import { advancePdfTextMatrix, showNextPdfTextLine, } from './pdfTextOperations.js';
-function describeFont(font,decoded,state) {
+function describeFont(font: PdfFontDefinition,decoded: PdfDecodedTextRun,state: PdfTextState) {
     const match=font.subtype==='Type3' ? 'type3' : font.fontSource ?? 'unresolved';
     const glyphs=decoded.glyphs.map(glyph=>{
         const gid=font.type1Font ? glyph.type1Index : glyph.glyphIndex ?? glyph.cffGlyphIndex;
         const coverage=font.type1Font ? (glyph.missingGlyph ? 'missing' : 'mapped')
-            : gid>0 ? 'mapped' : gid===0 ? 'missing' : 'unknown';
-        const advance=gid>0 && font.trueTypeFont ? font.trueTypeFont.advanceWidth(gid) : null;
-        const intrinsic=advance==null ? undefined : advance*state.fontSize*state.horizontalScale/(font.trueTypeFont.unitsPerEm*100);
+            : gid!>0 ? 'mapped' : gid===0 ? 'missing' : 'unknown';
+        const advance=gid!>0 && font.trueTypeFont ? font.trueTypeFont.advanceWidth!(gid) : null;
+        const intrinsic=advance==null ? undefined : advance*state.fontSize*state.horizontalScale/(font.trueTypeFont!.unitsPerEm*100);
         return {code:glyph.sourceHex,gid,coverage,
-            documentWidth:glyph.width,...(intrinsic!==undefined?{intrinsic,delta:intrinsic-glyph.width}:{})};
+            documentWidth:glyph.width,...(intrinsic!==undefined?{intrinsic,delta:intrinsic-glyph.width!}:{})};
     });
     return {requested:font.displayName,matched:font.matchedFamily,match,sha256:font.fingerprint?.(),
         fontResource:font.resourceId,subtype:font.subtype,cidSubtype:font.cidFontSubtype,program:font.program,ascent:font.ascent,descent:font.descent,
@@ -23,7 +27,7 @@ function describeFont(font,decoded,state) {
         unresolved:glyphs.filter(g=>g.coverage==='unknown').length,glyphs};
 }
 
-function appendPdfTextItem(context, rawText, textOperandIndex = 0) {
+function appendPdfTextItem(context: PdfTextShowingContext, rawText: string, textOperandIndex = 0): void {
     if (!rawText) {
         return;
     }
@@ -47,7 +51,7 @@ function appendPdfTextItem(context, rawText, textOperandIndex = 0) {
     const reverse=!decoded.vertical && decoded.advance<0;
     const direction=reverse ? -1 : 1;
     const transform=reverse ? [-matrix[0],-matrix[1],...matrix.slice(2)] : matrix;
-    const width = decoded.vertical ? decoded.glyphs.reduce((max,g)=>Math.max(max,Math.abs(g.width)),0)*sx : Math.abs(decoded.advance)*sx;
+    const width = decoded.vertical ? decoded.glyphs.reduce((max,g)=>Math.max(max,Math.abs(g.width!)),0)*sx : Math.abs(decoded.advance)*sx;
     const height = Math.abs(decoded.vertical ? decoded.advance : textState.fontSize)*sy;
     const itemIndex = context.textItems.length;
     const paintIndex = context.renderOps.length;
@@ -92,7 +96,7 @@ function appendPdfTextItem(context, rawText, textOperandIndex = 0) {
         ...(restriction && !context.ocr ? { nativeEditRestriction:restriction } : {}),
         ...(compound ? {compoundGlyphRanges:compound} : {}),
         ...(decoded.vertical ? { writingMode:1,
-            verticalGlyphs: verticalGlyphSelection(matrix,decoded.glyphs,textState.fontSize,font.ascent,font.descent) } : {}),
+            verticalGlyphs: verticalGlyphSelection(matrix,decoded.glyphs,textState.fontSize,font.ascent!,font.descent!) } : {}),
         ...(context.glyphDetails ? {glyphPositions:pdfGlyphPositions(matrix,decoded,textState.fontSize)} : {}),
         ...(context.agentReading ? { renderingMode:paintMode, language:context.semanticTag?.language,
             style:{color:context.graphicsState.fillColor, strokeColor:context.graphicsState.strokeColor, fontSize:textState.fontSize,
@@ -107,7 +111,7 @@ function appendPdfTextItem(context, rawText, textOperandIndex = 0) {
         })) } : {}),
         ...(compound || context.textGeometry === true || context.textGeometry==='hit' || context.textGeometry==='layout' ||
             (!decoded.vertical && (reverse || matrix[0]<=0 || matrix[3]<=0 || Math.abs(matrix[1])+Math.abs(matrix[2])>.0001))
-            ? { advances: decoded.glyphs.map(glyph => [glyph.text, direction*glyph.advance, direction*glyph.width]),
+            ? { advances: decoded.glyphs.map(glyph => [glyph.text, direction*glyph.advance, direction*glyph.width!]),
                 ...(!decoded.vertical && font.markupBounds ? {markupBounds:font.markupBounds} : {}) } : {}),
         ...(context.semanticTag ? {semanticTag:context.semanticTag} : {}),
         ...context.ocr,
@@ -132,24 +136,24 @@ function appendPdfTextItem(context, rawText, textOperandIndex = 0) {
         } } : {}),
     });
     const hasVisibleGlyphs = decoded.glyphs.some((glyph) => glyph.text.trim().length > 0);
-    const outlines = [];
+    const outlines: any[] = [];
     const angled = reverse || matrix[0] <= 0 || matrix[3] <= 0 || Math.abs(matrix[1])+Math.abs(matrix[2])>.0001;
     const hitGeometry=context.textGeometry === 'hit' && !context.ocr && (font.subtype==='Type3' || angled);
-    const glyphHits = hitGeometry || context.inspectGlyphs && font.subtype==='Type3' ? [] : undefined;
+    const glyphHits: ReturnType<typeof outlinePdfGlyphHit>[] | undefined = hitGeometry || context.inspectGlyphs && font.subtype==='Type3' ? [] : undefined;
     const fillOutline = textState.renderingMode===0 || textState.renderingMode===4;
     const clip=paintMode>=4 && context.collectTextClip;
     let contributesToClip=false;
-    const traceOutline = context.traceText || context.glyphDetails || clip || glyphHits && fillOutline ? (index, path, transform, sourceKey, gid) => {
-        if (context.glyphDetails && context.textItems[itemIndex].sourceCodes)
-            Object.assign(context.textItems[itemIndex].sourceCodes[index],{outlineSource:sourceKey,gid});
+    const traceOutline = context.traceText || context.glyphDetails || clip || glyphHits && fillOutline ? (index: number, path: PdfGlyphPathCommand[], transform: PdfMatrix, sourceKey: any, gid: any) => {
+        if (context.glyphDetails && context.textItems[itemIndex]!.sourceCodes)
+            Object.assign(context.textItems[itemIndex]!.sourceCodes[index]!,{outlineSource:sourceKey,gid});
         if (context.measureInk) {
-            const glyph=context.textItems[itemIndex].glyphPositions[index];
+            const glyph=context.textItems[itemIndex]!.glyphPositions![index];
             const m=multiplyMatrix(context.graphicsState.ctm,transform);
             let left=Infinity,bottom=Infinity,right=-Infinity,top=-Infinity;
             // The control polygon bounds the complete Bézier, including any
             // overhang outside the glyph advance and outside the font em.
             for(const op of path) for(const suffix of op.type==='curveTo'?['1','2','3']:['']) {
-                const x=op['x'+suffix],y=op['y'+suffix];
+                const x=(op as Record<string, string | number>)['x'+suffix] as number,y=(op as Record<string, string | number>)['y'+suffix] as number;
                 if(!Number.isFinite(x) || !Number.isFinite(y))continue;
                 left=Math.min(left,x);right=Math.max(right,x);bottom=Math.min(bottom,y);top=Math.max(top,y);
             }
@@ -162,7 +166,7 @@ function appendPdfTextItem(context, rawText, textOperandIndex = 0) {
             const paths=outlinePdfGlyphHit(path,multiplyMatrix(context.graphicsState.ctm,transform));
             if (context.inspectGlyphs) {
                 const bounds=pdfGlyphBounds(paths);
-                if (bounds) context.textItems[itemIndex].glyphPositions[index].outlineBounds=bounds;
+                if (bounds) context.textItems[itemIndex]!.glyphPositions![index].outlineBounds=bounds;
             }
             if (glyphHits && fillOutline)glyphHits[index]=paths;
         }
@@ -171,11 +175,11 @@ function appendPdfTextItem(context, rawText, textOperandIndex = 0) {
         renderOps: context.renderOps, font, decoded, textState, textMatrix,
         addGlyphPathResource: context.addGlyphPathResource, traceOutline,
     });
-    let glyphOutlineStatus = 'missing';
+    let glyphOutlineStatus: PdfTextItemSnapshot['glyphOutlineStatus'] = 'missing';
     if (font.subtype === 'Type3') {
         const type3 = hasVisibleGlyphs ? context.appendType3Glyphs(font, decoded, glyphHits) : null;
-        if (type3?.handled) {
-            glyphOutlineStatus = type3.painted ? 'rendered' : 'not-painted';
+        if ((type3 as typeof type3 & { handled: any })?.handled) {
+            glyphOutlineStatus = type3!.painted ? 'rendered' : 'not-painted';
         }
         else if (!hasVisibleGlyphs || paintOutlines()) {
             glyphOutlineStatus = 'rendered';
@@ -194,11 +198,11 @@ function appendPdfTextItem(context, rawText, textOperandIndex = 0) {
     if (context.inspectGlyphs && font.subtype==='Type3') {
         glyphHits?.forEach((paths,index)=>{
             const bounds=pdfGlyphBounds(paths);
-            if (bounds)context.textItems[itemIndex].glyphPositions[index].outlineBounds=bounds;
+            if (bounds)context.textItems[itemIndex]!.glyphPositions![index].outlineBounds=bounds;
         });
     }
     context.textItems[itemIndex] = {
-        ...context.textItems[itemIndex],
+        ...context.textItems[itemIndex]!,
         ...(context.slideObjects && context.renderOps.length===paintIndex+1 ? {paintIndex} : {}),
         glyphOutlineStatus,
         ...(context.inspectGlyphs ? {textPaint:{fillAlpha:context.graphicsState.fillAlpha,
@@ -209,7 +213,7 @@ function appendPdfTextItem(context, rawText, textOperandIndex = 0) {
     context.traceText?.({ rawText, decoded, textMatrix, textState, font, textOperandIndex, outlines });
     advancePdfTextMatrix(context.textOperationState, decoded.advance, decoded.vertical);
 }
-function verticalGlyphSelection([a,b,c,d,x,y], glyphs, size, ascent, descent) {
+function verticalGlyphSelection([a,b,c,d,x,y]: [number, number, number, number, number, number], glyphs: PdfDecodedGlyph[], size: number, ascent: number, descent: number) {
     let position = 0;
     let offset = 0;
     const bounds = [];
@@ -229,15 +233,15 @@ function verticalGlyphSelection([a,b,c,d,x,y], glyphs, size, ascent, descent) {
     }
     return bounds;
 }
-function glyphHitSpans(glyphs, hits) {
+function glyphHitSpans(glyphs: PdfDecodedGlyph[], hits: any) {
     let offset=0;
-    return glyphs.flatMap((glyph,index)=>{
+    return glyphs.flatMap((glyph,index: number)=>{
         const start=offset;
         offset+=glyph.text.length;
         return hits[index] ? [{ start,end:offset,fills:hits[index] }] : [];
     });
 }
-export function applyPdfTextShowingOperator(context, operator, operands) {
+export function applyPdfTextShowingOperator(context: PdfTextShowingContext, operator: string, operands: PdfValue[]): boolean {
     if (operator === 'Tj') {
         appendPdfTextItem(context, lastPdfStringOperand(operands), 0);
         return true;
@@ -280,8 +284,8 @@ export function applyPdfTextShowingOperator(context, operator, operands) {
 
 // Positions are in page points. Origin is the painted glyph origin, not
 // necessarily the cursor (W2 and DW2 can offset it in both directions).
-function pdfGlyphPositions([a,b,c,d,x,y],decoded,size) {
-    const point=(u,v)=>[a*u+c*v+x,b*u+d*v+y];
+function pdfGlyphPositions([a,b,c,d,x,y]: [number, number, number, number, number, number],decoded: PdfDecodedTextRun,size: number) {
+    const point=(u: number,v: number)=>[a*u+c*v+x,b*u+d*v+y];
     let cursor=0;
     return decoded.glyphs.map(glyph=>{
         const [dx,dy]=glyph.origin??[0,0];

@@ -1,8 +1,8 @@
-// @ts-nocheck
+import type { PresentationNamespaces } from '../presentationTypes.js';
 import { ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 
-export function createPptxTableGraphicFrame(profile, table) {
+export function createPptxTableGraphicFrame(profile: PresentationNamespaces, table: Record<string, any>) {
   const { id, name, bounds, rows, columns, graphicUri, styleId } = table;
   const p = profile.presentationml;
   const a = profile.drawingml;
@@ -38,20 +38,20 @@ export function createPptxTableGraphicFrame(profile, table) {
             { name: ooxmlName('', 'firstRow', ''), value: '1' },
             { name: ooxmlName('', 'bandRow', ''), value: '1' },
           ], [ooxmlElement(ooxmlName('a', 'tableStyleId', a), [], [{ kind: 'text', value: styleId }])]),
-          ooxmlElement(ooxmlName('a', 'tblGrid', a), [], columns.map(({ width }) => (
+          ooxmlElement(ooxmlName('a', 'tblGrid', a), [], columns.map(({ width }: Record<string, any>) => (
             ooxmlElement(ooxmlName('a', 'gridCol', a), [
               { name: ooxmlName('', 'w', ''), value: String(width) },
             ])
           ))),
-          ...rows.map(({ height, cells }) => ooxmlElement(ooxmlName('a', 'tr', a), [
+          ...rows.map(({ height, cells }: Record<string, any>) => ooxmlElement(ooxmlName('a', 'tr', a), [
             { name: ooxmlName('', 'h', ''), value: String(height) },
-          ], cells.map(({ text, fill }) => tableCell(text, profile, fill)))),
+          ], cells.map(({ text, fill }: Record<string, any>) => tableCell(text, profile, fill)))),
         ]),
       ]),
     ]),
   ]);
 }
-function tableCell(value, profile, fill) {
+function tableCell(value: string, profile: PresentationNamespaces, fill: Record<string, any>) {
   const a = profile.drawingml;
   return ooxmlElement(ooxmlName('a', 'tc', a), [], [
     ooxmlElement(ooxmlName('a', 'txBody', a), [], [
@@ -70,6 +70,6 @@ function tableCell(value, profile, fill) {
   ]);
 }
 
-function textElement(value, profile) {
+function textElement(value: string, profile: PresentationNamespaces) {
   return ooxmlElement(ooxmlName('a', 't', profile.drawingml), [], [{ kind: 'text', value }]);
 }

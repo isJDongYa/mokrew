@@ -1,3 +1,4 @@
+import type { OoxmlElementSource, OoxmlQualifiedName } from '@mokrew/document/opc/ooxml/index';
 import { setOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 
 type Element = {
@@ -10,7 +11,7 @@ export function remapPptxCopiedImages(node: Element, namespace: string, links: R
   const remap = (element: Element) => {
     for (const { name, value } of [...element.attributes]) {
       const link = name.namespaceUri === namespace && links.get(value);
-      if (link) setOoxmlAttribute(element, name, link.id);
+      if (link) setOoxmlAttribute(element as OoxmlElementSource, name as OoxmlQualifiedName, link.id);
     }
   };
   remap(node);

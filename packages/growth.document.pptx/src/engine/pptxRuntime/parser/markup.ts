@@ -75,7 +75,7 @@ export function readPptxMarkupPart(entries: ReadonlyMap<string, Uint8Array>, par
       locations, ...(preserve ? { attributeLocations, attributeLocationsForElement: needsPptxAttributeLocations } : {}),
     });
     inspectRaw?.(document, raw);
-    const projected = !hasPptxCompatibilityMarkup(document) ? document : processPptxMarkup(document, partPath, {
+    const projected = !hasPptxCompatibilityMarkup(document as Parameters<typeof hasPptxCompatibilityMarkup>[0]) ? document : processPptxMarkup(document, partPath, {
       onElement(original: MarkupNode, projected: MarkupNode) {
         const selected=alternatives.get(original);
         if(selected)nativeAlternative.set(projected,selected);
@@ -116,8 +116,8 @@ export function readPptxMarkupPart(entries: ReadonlyMap<string, Uint8Array>, par
       // Keep the original node bindings local to this parse. Files without
       // opaque records require no additional element walk.
       let sites: ReturnType<typeof nativeMarkupSites> | undefined;
-      capturePptxOpaqueMarkup(document, raw, partPath, locations, attributeLocations, inactive, preserve,
-        node => (sites ??= nativeMarkupSites(document, choices)).get(node));
+      capturePptxOpaqueMarkup(document as Parameters<typeof capturePptxOpaqueMarkup>[0], raw, partPath, locations, attributeLocations, inactive, preserve,
+        node => (sites ??= nativeMarkupSites(document as Parameters<typeof nativeMarkupSites>[0], choices)).get(node));
     }
     return projected;
   } catch (cause) {

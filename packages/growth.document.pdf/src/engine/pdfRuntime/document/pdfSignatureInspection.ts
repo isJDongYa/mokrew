@@ -110,7 +110,7 @@ export async function inspectPdfSignatures(
     options.signal?.throwIfAborted();
     try {
       const source = getCovered(end);
-      if (source.objectSources.get(key)?.offset !== offset) return [];
+      if ((source.objectSources.get(key) as { offset: number })?.offset !== offset) return [];
       const found = locatePdfSignatures(source).find(item => item.key === key);
       return found ? [{ ...found, source, current: false }] : [];
     } catch { return [] }
@@ -159,7 +159,7 @@ export async function inspectPdfSignatures(
     const original = coveredDocument.objects.get(key)?.value;
     const originalSource = coveredDocument.objectSources.get(key);
     const openSource = source.objectSources.get(key);
-    if (!isPdfDict(original) || originalSource?.offset !== openSource?.offset) {
+    if (!isPdfDict(original) || (originalSource as Extract<NonNullable<typeof originalSource>, { kind: 'in-use' }>)?.offset !== (openSource as Extract<NonNullable<typeof openSource>, { kind: 'in-use' }>)?.offset) {
       rows.push({ ...signed, rangeStatus: 'invalid', integrity: 'invalid' });
       continue;
     }

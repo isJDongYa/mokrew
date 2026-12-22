@@ -1,3 +1,4 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { ooxmlName, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { isolatedChart } from '../presentation/editorChart.js';
@@ -7,7 +8,7 @@ import { scanChartExtensions } from '../presentation/chartExtensions.js';
 type Edit = { fieldId:string; action:string; formatCode?:string; slideId:string; shapeId:string };
 export function writeChartExtension(entries:Map<string,Uint8Array>, edit:Edit) {
   const {part,document,chartSpace}=isolatedChart(entries,edit);
-  const matches=scanChartExtensions(chartSpace).filter(match=>match.field.id===edit.fieldId);
+  const matches=scanChartExtensions(chartSpace as Parameters<typeof scanChartExtensions>[0]).filter(match=>match.field.id===edit.fieldId);
   if(matches.length!==1) throw new Error('Chart extension target has changed');
   const {node,parent,field,ancestors}=matches[0]!;
   if(field.name==='@formatcode2') {
@@ -16,11 +17,11 @@ export function writeChartExtension(entries:Map<string,Uint8Array>, edit:Edit) {
     if(field.name==='numFmt') setOoxmlAttribute(node,ooxmlName('','formatCode',''),edit.formatCode);
     else node.children.splice(0,node.children.length,{kind:'text',value:edit.formatCode!});
   } else {
-    removeNode(parent,node);
+    removeNode(parent as OoxmlXmlElement,node as Parameters<typeof removeNode>[1]);
     let item=parent;
     for(const ancestor of ancestors) {
-      if (!['ext','extLst'].includes(item.name.localName) || elementChildren(item,undefined).length) break;
-      removeNode(ancestor,item);
+      if (!['ext','extLst'].includes(item.name.localName) || elementChildren(item as OoxmlXmlElement,undefined).length) break;
+      removeNode(ancestor as OoxmlXmlElement,item as Parameters<typeof removeNode>[1]);
       item=ancestor;
     }
   }

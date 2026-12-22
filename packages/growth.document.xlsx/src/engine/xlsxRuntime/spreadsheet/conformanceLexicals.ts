@@ -78,7 +78,7 @@ export function convertSpreadsheetAliases(element:Element, sourceNamespace:strin
 }
 
 function isoBound(serial:number, dateSystem:string) {
-  const value = xlsxSerialToDateTime(serial,dateSystem);
+  const value = xlsxSerialToDateTime(serial,dateSystem as Parameters<typeof xlsxSerialToDateTime>[1]);
   if (value.kind!=='calendar') throw new Error('dynamicFilter bound is not an ISO calendar date: '+serial);
   const pad = (n:number)=>String(n).padStart(2,'0');
   const fraction = value.nanosecond ? '.'+String(value.nanosecond).padStart(9,'0').replace(/0+$/u,'') : '';

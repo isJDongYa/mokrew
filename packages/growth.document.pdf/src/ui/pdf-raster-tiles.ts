@@ -66,7 +66,7 @@ function boundsOnPage(paper:DOMRect, view:DOMRect, rotation:number) {
 }
 
 export function mountPdfRasterTiles(stage:HTMLElement, viewport:HTMLElement, page:Fields, resources:unknown, scale:number, ratio:number) {
-  const {width,height}=resolvePdfCanvasBitmapSize(page,scale,ratio);
+  const {width,height}=resolvePdfCanvasBitmapSize(page as Parameters<typeof resolvePdfCanvasBitmapSize>[0],scale,ratio);
   const layer=element('div','pdf-page-tiles');
   layer.setAttribute('aria-hidden','true');
   const live = new Map<string,HTMLCanvasElement>();
@@ -102,7 +102,9 @@ export function mountPdfRasterTiles(stage:HTMLElement, viewport:HTMLElement, pag
     live.set(key,canvas);
     painting=canvas;
     try {
-      await renderPdfPageToCanvas({canvas,page,renderResources:resources,scale,devicePixelRatio:ratio,rasterTile:tile,sharedImageCache:images,
+      await renderPdfPageToCanvas({canvas,
+  page: page as typeof page & Parameters<typeof renderPdfPageToCanvas>[0]["page"],
+  renderResources: resources as Parameters<typeof renderPdfPageToCanvas>[0]["renderResources"],scale,devicePixelRatio:ratio,rasterTile:tile,sharedImageCache:images,
         signal,browserRuntime:{window,document}});
       if (signal.aborted || live.get(key)!==canvas || !wanted.has(key)) return;
       const {x,y,width:w,height:h}=tile;

@@ -1,4 +1,8 @@
-// @ts-nocheck
+import type {
+  SpreadsheetEdit, XlsxDeleteSparklineGroupEdit, XlsxSetSparklineGroupEdit, XlsxSparklineColor,
+  XlsxSparklineColorRole,
+} from './spreadsheetTypes.js';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { newXlsxObjectIdentity } from './objectIdentity.js';
@@ -10,18 +14,18 @@ import { XLSX_SPARKLINE_EXTENSION_URI, XLSX_SPARKLINE_FORMULA_NAMESPACE, XLSX_SP
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
-const COLOR_ELEMENTS = Object.freeze({
+const COLOR_ELEMENTS: Readonly<Record<XlsxSparklineColorRole, string>> = Object.freeze({
     series: 'colorSeries', negative: 'colorNegative', axis: 'colorAxis', markers: 'colorMarkers',
     first: 'colorFirst', last: 'colorLast', high: 'colorHigh', low: 'colorLow',
 });
-export function applyXlsxInsertSparklineEdit(entries, edit) {
+export function applyXlsxInsertSparklineEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
     const context = resolveContext(entries, edit.sheetId);
     const input = typeof edit.source === 'string' && sheetRange(edit.source.trim().replace(/^=/u, ''));
     const destination = typeof edit.destination === 'string' && sheetRange(edit.destination.trim());
     const workbook = parseXlsxWorkbookModel(entries);
-    const source = input?.sheet ? workbook.sheets.find(item => item.name.toLowerCase() === input.sheet.toLowerCase()) : context.sheet;
-    const width = (range) => range.end.column - range.start.column + 1;
-    const height = (range) => range.end.row - range.start.row + 1;
+    const source = (input as typeof input & { sheet: any })?.sheet ? workbook.sheets.find((item: Record<string, any>) => item.name.toLowerCase() === (input as typeof input & { sheet: Record<string, any> }).sheet.toLowerCase()) : context.sheet;
+    const width = (range: Record<string, any>) => range.end.column - range.start.column + 1;
+    const height = (range: Record<string, any>) => range.end.row - range.start.row + 1;
     if (!input || !destination || source?.kind !== 'worksheet'
         || destination.sheet && destination.sheet.toLowerCase() !== context.sheet.name.toLowerCase()) {
         throw new Error('XLSX sparklines require a local source range and destinations on the selected worksheet');
@@ -32,7 +36,7 @@ export function applyXlsxInsertSparklineEdit(entries, edit) {
     const area = width(input) * height(input);
     if (area > 10_000) throw new RangeError('XLSX sparkline input exceeds 10,000 cells');
     const prefix = "'" + source.name.replaceAll("'", "''") + "'!";
-    const reference = (row,column) => sheetColumn(column) + row;
+    const reference = (row: number,column: number) => sheetColumn(column) + row;
     const sparklines = Array.from({length:height(destination) * width(destination)}, (_,index) => {
         const row = input.start.row + (byRow ? index : 0);
         const column = input.start.column + (byRow ? 0 : index);
@@ -46,24 +50,24 @@ export function applyXlsxInsertSparklineEdit(entries, edit) {
     return applyXlsxSetSparklineGroupEdit(entries, { sheetId:edit.sheetId, type:edit.type, sparklines });
 }
 
-export function applyXlsxSetSparklineTypeEdit(entries, edit) {
+export function applyXlsxSetSparklineTypeEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
     if (!['line','column','stacked'].includes(edit.type)) throw new TypeError('Invalid XLSX sparkline type');
     const { model, sheet, spreadsheetNamespace } = resolveContext(entries, edit.sheetId);
     const selected = model.sparklineGroups.find(group => group.id === edit.groupId);
     if (!selected) throw new Error('XLSX sparkline group was not found');
     if (selected.type === edit.type) return;
     const worksheet = openWorksheet(entries, sheet.partPath, spreadsheetNamespace);
-    const extensionList = firstOoxmlElement(worksheet.root, spreadsheetNamespace, 'extLst');
-    const extension = sparklineExtension(extensionList, spreadsheetNamespace);
-    const container = firstOoxmlElement(extension, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroups');
-    const target = childOoxmlElements(container, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroup')[selected.index];
+    const extensionList = firstOoxmlElement(worksheet.root!, spreadsheetNamespace, 'extLst');
+    const extension = sparklineExtension(extensionList!, spreadsheetNamespace);
+    const container = firstOoxmlElement(extension!, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroups');
+    const target = childOoxmlElements(container!, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroup')[selected.index];
     if (!target) throw new Error('XLSX sparkline group XML identity is stale');
     setDefaultedAttribute(target, 'type', edit.type, 'line');
     writeXlsxPartTree(entries, sheet.partPath, worksheet.document);
     parseXlsxWorksheetModel(entries, edit.sheetId);
 }
 
-export function applyXlsxSetSparklineGroupEdit(entries, edit) {
+export function applyXlsxSetSparklineGroupEdit(entries: Map<string, Uint8Array>, edit: XlsxSetSparklineGroupEdit): readonly string[] {
     const before = snapshotXlsxPartState(entries);
     const context = resolveContext(entries, edit.sheetId);
     validateXlsxSparklineGroup(edit);
@@ -77,34 +81,34 @@ export function applyXlsxSetSparklineGroupEdit(entries, edit) {
     if (conflict)
         throw new Error(`XLSX sparkline target cell is already used: ${conflict.targetCell}`);
     const worksheet = openWorksheet(entries, context.sheet.partPath, context.spreadsheetNamespace);
-    const container = ensureSparklineContainer(worksheet.root, context.spreadsheetNamespace);
+    const container = ensureSparklineContainer(worksheet.root!, context.spreadsheetNamespace);
     const groups = childOoxmlElements(container, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroup');
     const target = existing && groups[existing.index];
     if (existing && !target)
         throw new Error('XLSX sparkline group XML identity is stale');
     retainXlsxSparklineGroupIdentities(worksheet.root, context.model.sparklineGroups, groups);
     const uid = existing?.uid ?? newXlsxObjectIdentity(entries);
-    const replacement = createGroupElement(worksheet.root, edit, uid);
+    const replacement = createGroupElement(worksheet.root!, edit, uid);
     if (target)
         container.children.splice(container.children.indexOf(target), 1, replacement);
     else
         container.children.push(replacement);
-    ensureIgnorablePrefix(worksheet.root, ensureNamespace(worksheet.root, 'x14', XLSX_SPARKLINE_NAMESPACE));
-    ensureIgnorablePrefix(worksheet.root, ensureNamespace(worksheet.root, 'xr2', XLSX_SPARKLINE_REVISION_NAMESPACE));
+    ensureIgnorablePrefix(worksheet.root!, ensureNamespace(worksheet.root!, 'x14', XLSX_SPARKLINE_NAMESPACE));
+    ensureIgnorablePrefix(worksheet.root!, ensureNamespace(worksheet.root!, 'xr2', XLSX_SPARKLINE_REVISION_NAMESPACE));
     writeXlsxPartTree(entries, context.sheet.partPath, worksheet.document);
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze(diffXlsxPartState(before, entries));
 }
-export function applyXlsxDeleteSparklineGroupEdit(entries, edit) {
+export function applyXlsxDeleteSparklineGroupEdit(entries: Map<string, Uint8Array>, edit: XlsxDeleteSparklineGroupEdit): readonly string[] {
     const before = snapshotXlsxPartState(entries);
     const context = resolveContext(entries, edit.sheetId);
     const existing = context.model.sparklineGroups.find(({ id }) => id === edit.groupId);
     if (!existing)
         throw new Error(`XLSX sparkline group was not found: ${edit.groupId}`);
     const worksheet = openWorksheet(entries, context.sheet.partPath, context.spreadsheetNamespace);
-    const extensionList = firstOoxmlElement(worksheet.root, context.spreadsheetNamespace, 'extLst');
+    const extensionList = firstOoxmlElement(worksheet.root!, context.spreadsheetNamespace, 'extLst')!;
     const extension = sparklineExtension(extensionList, context.spreadsheetNamespace);
-    const container = childOoxmlElements(extension, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroups')[0];
+    const container = childOoxmlElements(extension!, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroups')[0]!;
     const groups = childOoxmlElements(container, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroup');
     const target = groups[existing.index];
     if (!target)
@@ -112,43 +116,43 @@ export function applyXlsxDeleteSparklineGroupEdit(entries, edit) {
     retainXlsxSparklineGroupIdentities(worksheet.root, context.model.sparklineGroups, groups);
     container.children.splice(container.children.indexOf(target), 1);
     if (groups.length === 1) {
-        extension.children.splice(extension.children.indexOf(container), 1);
-        if (childOoxmlElements(extension).length === 0)
-            extensionList.children.splice(extensionList.children.indexOf(extension), 1);
+        extension!.children.splice(extension!.children.indexOf(container), 1);
+        if (childOoxmlElements(extension!).length === 0)
+            extensionList.children.splice(extensionList.children.indexOf(extension!), 1);
         if (childOoxmlElements(extensionList).length === 0)
-            worksheet.root.children.splice(worksheet.root.children.indexOf(extensionList), 1);
+            worksheet.root!.children.splice(worksheet.root!.children.indexOf(extensionList), 1);
     }
     writeXlsxPartTree(entries, context.sheet.partPath, worksheet.document);
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze(diffXlsxPartState(before, entries));
 }
-function resolveContext(entries, sheetId) {
+function resolveContext(entries: Map<string, Uint8Array>, sheetId: string) {
     if (!sheetId)
         throw new TypeError('XLSX worksheet sheetId must not be empty');
     const inspection = inspectXlsxPackage(entries);
-    const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }) => id === sheetId);
+    const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }: { id: string }) => id === sheetId);
     if (!sheet)
         throw new Error(`XLSX worksheet was not found: ${sheetId}`);
     if (sheet.kind !== 'worksheet')
         throw new Error(`XLSX ${sheet.kind} does not expose sparklines: ${sheet.name}`);
     return { sheet, model: parseXlsxWorksheetModel(entries, sheetId), spreadsheetNamespace: inspection.profile.spreadsheetml };
 }
-function openWorksheet(entries, partPath, namespaceUri) {
+function openWorksheet(entries: Map<string, Uint8Array>, partPath: string, namespaceUri: string) {
     const document = readXlsxPartTree(entries, partPath);
     const roots = document.children.filter((node) => node.kind === 'element');
-    if (roots.length !== 1 || roots[0].name.namespaceUri !== namespaceUri || roots[0].name.localName !== 'worksheet') {
+    if (roots.length !== 1 || roots[0]!.name.namespaceUri !== namespaceUri || roots[0]!.name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${partPath}`);
     }
     return { document, root: roots[0] };
 }
-function ensureSparklineContainer(root, spreadsheetNamespace) {
+function ensureSparklineContainer(root: OoxmlXmlElement, spreadsheetNamespace: string): OoxmlXmlElement {
     let extensionList = firstOoxmlElement(root, spreadsheetNamespace, 'extLst');
     if (!extensionList) {
         extensionList = ooxmlElement(ooxmlName(root.name.prefix, 'extLst', spreadsheetNamespace));
         const order = xlsxWorksheetChildOrder('extLst');
         const insertion = root.children.findIndex((node) => node.kind === 'element'
             && node.name.namespaceUri === spreadsheetNamespace
-            && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order);
+            && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order!);
         root.children.splice(insertion >= 0 ? insertion : root.children.length, 0, extensionList);
     }
     let extension = sparklineExtension(extensionList, spreadsheetNamespace);
@@ -166,10 +170,10 @@ function ensureSparklineContainer(root, spreadsheetNamespace) {
     }
     return container;
 }
-function sparklineExtension(extensionList, spreadsheetNamespace) {
+function sparklineExtension(extensionList: OoxmlXmlElement, spreadsheetNamespace: string): OoxmlXmlElement | undefined {
     return childOoxmlElements(extensionList, spreadsheetNamespace, 'ext').find((extension) => getOoxmlAttribute(extension, undefined, 'uri')?.toUpperCase() === XLSX_SPARKLINE_EXTENSION_URI);
 }
-function createGroupElement(root, edit, uid) {
+function createGroupElement(root: OoxmlXmlElement, edit: XlsxSetSparklineGroupEdit, uid: string): OoxmlXmlElement {
     const x14Prefix = ensureNamespace(root, 'x14', XLSX_SPARKLINE_NAMESPACE);
     const xmPrefix = ensureNamespace(root, 'xm', XLSX_SPARKLINE_FORMULA_NAMESPACE);
     const revisionPrefix = ensureNamespace(root, 'xr2', XLSX_SPARKLINE_REVISION_NAMESPACE);
@@ -181,16 +185,16 @@ function createGroupElement(root, edit, uid) {
     setTrueAttribute(group, 'dateAxis', edit.dateAxis);
     setDefaultedAttribute(group, 'displayEmptyCellsAs', edit.displayEmptyCellsAs, 'zero');
     for (const name of ['markers', 'high', 'low', 'first', 'last', 'negative', 'displayXAxis', 'displayHidden']) {
-        setTrueAttribute(group, name, edit[name]);
+        setTrueAttribute(group, name, edit[name as keyof typeof edit] as boolean);
     }
     setDefaultedAttribute(group, 'minAxisType', edit.minAxisType, 'individual');
     setDefaultedAttribute(group, 'maxAxisType', edit.maxAxisType, 'individual');
     setTrueAttribute(group, 'rightToLeft', edit.rightToLeft);
     setOoxmlAttribute(group, ooxmlName(revisionPrefix, 'uid', XLSX_SPARKLINE_REVISION_NAMESPACE), uid);
     for (const role of Object.keys(COLOR_ELEMENTS)) {
-        const color = edit.colors?.[role];
+        const color = edit.colors?.[role as keyof NonNullable<typeof edit.colors>];
         if (color)
-            group.children.push(createColorElement(x14Prefix, COLOR_ELEMENTS[role], color));
+            group.children.push(createColorElement(x14Prefix, COLOR_ELEMENTS[role as keyof typeof COLOR_ELEMENTS], color));
     }
     if (edit.dateAxisFormula !== undefined && edit.dateAxisFormula !== null) {
         group.children.push(textElement(xmPrefix, 'f', XLSX_SPARKLINE_FORMULA_NAMESPACE, edit.dateAxisFormula));
@@ -204,7 +208,7 @@ function createGroupElement(root, edit, uid) {
         const target = parseXlsxCellRangeReference(item.targetCell).startCell;
         const sqref = textElement(xmPrefix, 'sqref', XLSX_SPARKLINE_FORMULA_NAMESPACE, target);
         for (const name of ['edited', 'split', 'adjusted', 'adjust']) {
-            if (item.referenceState?.[name])
+            if (item.referenceState?.[name as keyof NonNullable<typeof item.referenceState>])
                 setOoxmlAttribute(sqref, ooxmlName('', name, ''), '1');
         }
         sparkline.children.push(sqref);
@@ -213,7 +217,7 @@ function createGroupElement(root, edit, uid) {
     group.children.push(sparklines);
     return group;
 }
-function createColorElement(prefix, localName, color) {
+function createColorElement(prefix: string, localName: string, color: XlsxSparklineColor): OoxmlXmlElement {
     const element = ooxmlElement(ooxmlName(prefix, localName, XLSX_SPARKLINE_NAMESPACE));
     if (color.rgb !== undefined)
         setOoxmlAttribute(element, ooxmlName('', 'rgb', ''), color.rgb.toUpperCase());
@@ -225,37 +229,37 @@ function createColorElement(prefix, localName, color) {
         setOoxmlAttribute(element, ooxmlName('', 'tint', ''), String(color.tint));
     return element;
 }
-function textElement(prefix, localName, namespaceUri, value) {
+function textElement(prefix: string, localName: string, namespaceUri: string, value: string): OoxmlXmlElement {
     return ooxmlElement(ooxmlName(prefix, localName, namespaceUri), [], [{ kind: 'text', value }]);
 }
-export function retainXlsxSparklineGroupIdentities(root, groups, existingElements) {
+export function retainXlsxSparklineGroupIdentities(root: OoxmlXmlElement | undefined, groups: readonly any[], existingElements: OoxmlXmlElement[] | undefined) {
     if (!groups.length) return;
-    const list = firstOoxmlElement(root, root.name.namespaceUri, 'extLst');
-    const extension = sparklineExtension(list, root.name.namespaceUri);
-    const container = firstOoxmlElement(extension, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroups');
-    const elements = existingElements ?? childOoxmlElements(container, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroup');
+    const list = firstOoxmlElement(root!, root!.name.namespaceUri, 'extLst');
+    const extension = sparklineExtension(list!, root!.name.namespaceUri);
+    const container = firstOoxmlElement(extension!, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroups');
+    const elements = existingElements ?? childOoxmlElements(container!, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroup');
     for (const { index, uid } of groups) {
-        const node = elements[index];
+        const node = elements[index]!;
         if (getOoxmlAttribute(node, XLSX_SPARKLINE_REVISION_NAMESPACE, 'uid') === undefined) {
-            const prefix = ensureNamespace(root, 'xr2', XLSX_SPARKLINE_REVISION_NAMESPACE);
-            ensureIgnorablePrefix(root, prefix);
+            const prefix = ensureNamespace(root!, 'xr2', XLSX_SPARKLINE_REVISION_NAMESPACE);
+            ensureIgnorablePrefix(root!, prefix);
             setOoxmlAttribute(node, ooxmlName(prefix, 'uid', XLSX_SPARKLINE_REVISION_NAMESPACE), uid);
         }
     }
 }
-function setDefaultedAttribute(element, name, value, fallback) {
+function setDefaultedAttribute(element: OoxmlXmlElement, name: string, value: string | undefined, fallback: string): void {
     setOoxmlAttribute(element, ooxmlName('', name, ''), value === undefined || value === fallback ? undefined : value);
 }
-function setDefaultedNumber(element, name, value, fallback) {
+function setDefaultedNumber(element: OoxmlXmlElement, name: string, value: number | undefined, fallback: number): void {
     setOoxmlAttribute(element, ooxmlName('', name, ''), value === undefined || value === fallback ? undefined : String(value));
 }
-function setNullableNumber(element, name, value) {
+function setNullableNumber(element: OoxmlXmlElement, name: string, value: number | null | undefined): void {
     setOoxmlAttribute(element, ooxmlName('', name, ''), value === null || value === undefined ? undefined : String(value));
 }
-function setTrueAttribute(element, name, value) {
+function setTrueAttribute(element: OoxmlXmlElement, name: string, value: boolean | undefined): void {
     setOoxmlAttribute(element, ooxmlName('', name, ''), value ? '1' : undefined);
 }
-function ensureNamespace(root, preferred, namespaceUri) {
+function ensureNamespace(root: OoxmlXmlElement, preferred: string, namespaceUri: string): string {
     const existing = root.attributes.find(({ name, value }) => name.namespaceUri === OOXML_NAMESPACE.xmlns && value === namespaceUri);
     if (existing)
         return existing.name.localName;
@@ -267,7 +271,7 @@ function ensureNamespace(root, preferred, namespaceUri) {
     root.attributes.push({ name: ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns), value: namespaceUri });
     return prefix;
 }
-function ensureIgnorablePrefix(root, prefix) {
+function ensureIgnorablePrefix(root: OoxmlXmlElement, prefix: string): void {
     const mcPrefix = ensureNamespace(root, 'mc', OOXML_NAMESPACE.markupCompatibility);
     const raw = getOoxmlAttribute(root, OOXML_NAMESPACE.markupCompatibility, 'Ignorable') ?? '';
     const prefixes = new Set(raw.trim().split(/\s+/u).filter(Boolean));

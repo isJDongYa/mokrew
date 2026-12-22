@@ -17,6 +17,7 @@ export type PptxSourceDiagnostic = {
     readonly partPath?: string;
     readonly relationshipId?: string;
     readonly target?: string;
+    readonly element?: string;
     readonly byteStart?: number;
     readonly byteEnd?: number;
     readonly characterStart?: number;

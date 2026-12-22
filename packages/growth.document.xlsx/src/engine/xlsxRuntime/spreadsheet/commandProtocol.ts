@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { XlsxGridAxis, XlsxGridAxisMutationKind, XlsxWorkbookResourceEdit } from './spreadsheetTypes.js';
+import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { applyXlsxWorksheetEdit } from './editor.js';
 import { applyXlsxWorkbookPropertiesEdit, applyXlsxWorkbookViewEdit, applyXlsxCalculationPropertiesEdit, applyXlsxWorkbookSecurityEdit, parseXlsxWorkbookModel } from './workbookModel.js';
 import { applyXlsxWorkbookStructureEdit } from './workbookEditor.js';
@@ -51,14 +52,14 @@ import { deleteXlsxFormControl,editXlsxCheckbox } from './worksheetFormControls.
 import { formatXlsxCellReference, parseXlsxCellRangeReference } from './cellReference.js';
 
 const handlers = new Map();
-const descriptors = [];
+const descriptors: Record<string, any>[] = [];
 
-function register(kind, handler, options = {}) {
+function register(kind: string | undefined, handler: (...args: any[]) => any, options: Record<string, any> = {}) {
     if (handlers.has(kind))
         throw new Error(`Duplicate XLSX command registration: ${kind}`);
     const descriptor = Object.freeze({
         kind,
-        scope: kind.startsWith('workbook.') ? 'workbook' : 'worksheet',
+        scope: kind!.startsWith('workbook.') ? 'workbook' : 'worksheet',
         transactional: true,
         invalidatesCalculation: options.invalidatesCalculation === true,
     });
@@ -66,53 +67,53 @@ function register(kind, handler, options = {}) {
     descriptors.push(descriptor);
 }
 
-function withCalculationInvalidation(handler) {
-    return (entries, command, options) => {
+function withCalculationInvalidation(handler: (...args: any[]) => any) {
+    return (entries: Map<string, Uint8Array>, command: any, options: any) => {
         const changed = handler(entries, command, options);
         if (changed?.length > 0)
             invalidateXlsxCalculationChain(entries);
     };
 }
 
-function direct(handler) {
-    return (entries, command) => handler(entries, command);
+function direct(handler: (...args: any[]) => any | undefined) {
+    return (entries: any, command: any) => handler(entries, command);
 }
 
-register('workbook.setConnection', (entries, { kind: _kind, ...edit }) => applyXlsxWorkbookResourceEdit(entries, { ...edit, kind: 'setConnection' }));
-register('workbook.removeConnection', (entries, command) => applyXlsxWorkbookResourceEdit(entries, { kind: 'removeConnection', connectionId: command.connectionId }));
-register('workbook.setPivotCache', (entries, { kind: _kind, ...edit }) => applyXlsxWorkbookResourceEdit(entries, { ...edit, kind: 'setPivotCache' }));
-register('workbook.removePivotCache', (entries, command) => applyXlsxWorkbookResourceEdit(entries, { kind: 'removePivotCache', cacheId: command.cacheId }));
-register('workbook.removeExternalReference', (entries, command) => applyXlsxWorkbookResourceEdit(entries, { kind: 'removeExternalReference', externalReferenceId: command.externalReferenceId, keepValues: command.keepValues, part: command.part }));
-register('workbook.setWebPublishing', (entries, { kind: _kind, ...edit }) => applyXlsxWorkbookResourceEdit(entries, { ...edit, kind: 'setWebPublishing' }));
-register('workbook.upsertCustomView', (entries, { kind: _kind, ...edit }) => applyXlsxWorkbookResourceEdit(entries, { ...edit, kind: 'upsertCustomView' }));
-register('workbook.deleteCustomView', (entries, command) => applyXlsxWorkbookResourceEdit(entries, { kind: 'deleteCustomView', guid: command.guid }));
+register('workbook.setConnection', (entries: Map<string, Uint8Array>, { kind: _kind, ...edit }: Record<string, any>) => applyXlsxWorkbookResourceEdit(entries, { ...edit, kind: 'setConnection' } as XlsxWorkbookResourceEdit));
+register('workbook.removeConnection', (entries: Map<string, Uint8Array>, command: Record<string, any>) => applyXlsxWorkbookResourceEdit(entries, { kind: 'removeConnection', connectionId: command.connectionId }));
+register('workbook.setPivotCache', (entries: Map<string, Uint8Array>, { kind: _kind, ...edit }: Record<string, any>) => applyXlsxWorkbookResourceEdit(entries, { ...edit, kind: 'setPivotCache' } as XlsxWorkbookResourceEdit));
+register('workbook.removePivotCache', (entries: Map<string, Uint8Array>, command: Record<string, any>) => applyXlsxWorkbookResourceEdit(entries, { kind: 'removePivotCache', cacheId: command.cacheId }));
+register('workbook.removeExternalReference', (entries: Map<string, Uint8Array>, command: Record<string, any>) => applyXlsxWorkbookResourceEdit(entries, { kind: 'removeExternalReference', externalReferenceId: command.externalReferenceId, keepValues: command.keepValues, part: command.part }));
+register('workbook.setWebPublishing', (entries: Map<string, Uint8Array>, { kind: _kind, ...edit }: Record<string, any>) => applyXlsxWorkbookResourceEdit(entries, { ...edit, kind: 'setWebPublishing' }));
+register('workbook.upsertCustomView', (entries: Map<string, Uint8Array>, { kind: _kind, ...edit }: Record<string, any>) => applyXlsxWorkbookResourceEdit(entries, { ...edit, kind: 'upsertCustomView' } as XlsxWorkbookResourceEdit));
+register('workbook.deleteCustomView', (entries: Map<string, Uint8Array>, command: Record<string, any>) => applyXlsxWorkbookResourceEdit(entries, { kind: 'deleteCustomView', guid: command.guid }));
 register('workbook.setSecurity', direct(applyXlsxWorkbookSecurityEdit));
-register('workbook.rebuildCalculationChain', (entries) => rebuildXlsxCalculationChain(entries));
-register('workbook.deleteCalculationChain', (entries) => deleteXlsxCalculationChain(entries));
-register('workbook.recalculate', (entries, _command, options) => recalculateXlsxWorkbook(entries, options));
-register('workbook.disableExternalRefresh', (entries) => disableXlsxExternalRefresh(entries));
+register('workbook.rebuildCalculationChain', (entries: Map<string, Uint8Array>) => rebuildXlsxCalculationChain(entries));
+register('workbook.deleteCalculationChain', (entries: Map<string, Uint8Array>) => deleteXlsxCalculationChain(entries));
+register('workbook.recalculate', (entries: any, _command: unknown, options: any) => recalculateXlsxWorkbook(entries, options));
+register('workbook.disableExternalRefresh', (entries: any) => disableXlsxExternalRefresh(entries));
 register('sheet.setRangeStyle', direct(applyXlsxRangeStyleEdit));
-register('sheet.autoFitColumns', (entries, command, options) => applyXlsxAutoFitColumnsEdit(entries, command, options));
-register('sheet.autoFitRows', (entries, command, options) => applyXlsxAutoFitRowsEdit(entries, command, options));
+register('sheet.autoFitColumns', (entries: any, command: any, options: any) => applyXlsxAutoFitColumnsEdit(entries, command, options));
+register('sheet.autoFitRows', (entries: any, command: any, options: any) => applyXlsxAutoFitRowsEdit(entries, command, options));
 register('workbook.setCalculation', direct(applyXlsxCalculationPropertiesEdit));
-register('workbook.upsertDefinedName', (entries, command) => applyXlsxDefinedNameEdit(entries, {
+register('workbook.upsertDefinedName', (entries: Map<string, Uint8Array>, command: Record<string, any>) => applyXlsxDefinedNameEdit(entries, {
     kind: 'upsertDefinedName', name: command.name, formula: command.formula, comment: command.comment,
     ...(command.scopeSheetId !== undefined ? { scopeSheetId: command.scopeSheetId } : {}),
     ...(command.hidden !== undefined ? { hidden: command.hidden } : {}),
 }), { invalidatesCalculation: true });
-register('workbook.deleteDefinedName', (entries, command) => applyXlsxDefinedNameEdit(entries, {
+register('workbook.deleteDefinedName', (entries: Map<string, Uint8Array>, command: Record<string, any>) => applyXlsxDefinedNameEdit(entries, {
     kind: 'deleteDefinedName', name: command.name,
     ...(command.scopeSheetId !== undefined ? { scopeSheetId: command.scopeSheetId } : {}),
 }), { invalidatesCalculation: true });
-register('workbook.addSheet', (entries, command) => applyXlsxWorkbookStructureEdit(entries, {
+register('workbook.addSheet', (entries: Map<string, Uint8Array>, command: Record<string, any>) => applyXlsxWorkbookStructureEdit(entries, {
     kind: 'addSheet', name: command.name, ...(command.position !== undefined ? { position: command.position } : {}),
 }));
 register('workbook.createChartDashboard', direct(applyXlsxChartDashboardEdit));
-register('workbook.importDelimitedSheet', (entries, command) => {
+register('workbook.importDelimitedSheet', (entries: Map<string, Uint8Array>, command: Record<string, any>) => {
     const { values } = command;
     const width = Array.isArray(values) && Array.isArray(values[0]) ? values[0].length : 0;
     if (!width || width > 16_384 || values.length * width > 50_000
-        || values.some(row => !Array.isArray(row) || row.length !== width
+        || values.some((row: any[]) => !Array.isArray(row) || row.length !== width
             || row.some(value => value !== null && !['boolean', 'number', 'string'].includes(typeof value)))) {
         throw new Error('XLSX delimited input must be a rectangular typed grid of 1 to 50,000 cells');
     }
@@ -131,14 +132,14 @@ register('workbook.importDelimitedSheet', (entries, command) => {
         ...(localQuery!==undefined ? {position:0} : {}) });
     const cells = applyXlsxWorksheetEdit(entries, { kind: 'setRange', sheet: command.name, startCell: 'A1', values });
     if (!format && localQuery===undefined) return [...structure, ...cells];
-    const sheet = parseXlsxWorkbookModel(entries).sheets.find(sheet => sheet.name === command.name);
+    const sheet = parseXlsxWorkbookModel(entries).sheets.find((sheet: Record<string, any>) => sheet.name === command.name);
     const changed=[...structure,...cells];
     if (format) {
         const [range, ...additionalRanges] = format.ranges;
         changed.push(...applyXlsxRangeStyleEdit(entries,{ sheetId:sheet.id,range,additionalRanges,style:{numberFormat:format.numberFormat} }));
     }
     if (localQuery!==undefined) {
-        if (values[0].some(v=>typeof v!=='string'||!v.trim())) throw new Error('查询表需要有效的文本列名。');
+        if (values[0].some((v: string)=>typeof v!=='string'||!v.trim())) throw new Error('查询表需要有效的文本列名。');
         const range='A1:'+formatXlsxCellReference({row:values.length,column:width});
         // Resize only a newly created data sheet. Keep user-configured
         // dimensions when placing an imported table on an existing worksheet.
@@ -150,17 +151,17 @@ register('workbook.importDelimitedSheet', (entries, command) => {
     }
     return [...new Set(changed)];
 }, { invalidatesCalculation: true });
-register('workbook.renameSheet', (entries, command, options) => applyXlsxWorkbookStructureEdit(entries, {
+register('workbook.renameSheet', (entries: Map<string, Uint8Array>, command: Record<string, any>, options: Record<string, any>) => applyXlsxWorkbookStructureEdit(entries, {
     kind: 'renameSheet', sheetId: command.sheetId, name: command.name, workbookName: options.workbookName,
 }), { invalidatesCalculation: true });
-register('workbook.copySheet', (entries, command) => applyXlsxWorkbookStructureEdit(entries, {
+register('workbook.copySheet', (entries: Map<string, Uint8Array>, command: Record<string, any>) => applyXlsxWorkbookStructureEdit(entries, {
     kind: 'copySheet', sheetId: command.sheetId, name: command.name,
     ...(command.position !== undefined ? { position: command.position } : {}),
 }), { invalidatesCalculation: true });
-register('workbook.moveSheet', (entries, command) => applyXlsxWorkbookStructureEdit(entries, { kind: 'moveSheet', sheetId: command.sheetId, position: command.position }));
-register('workbook.setSheetState', (entries, command) => applyXlsxWorkbookStructureEdit(entries, { kind: 'setSheetState', sheetId: command.sheetId, state: command.state }));
-register('workbook.deleteSheet', (entries, command) => applyXlsxWorkbookStructureEdit(entries, { kind: 'deleteSheet', sheetId: command.sheetId }), { invalidatesCalculation: true });
-register('workbook.setProperties', (entries, command) => {
+register('workbook.moveSheet', (entries: Map<string, Uint8Array>, command: Record<string, any>) => applyXlsxWorkbookStructureEdit(entries, { kind: 'moveSheet', sheetId: command.sheetId, position: command.position }));
+register('workbook.setSheetState', (entries: Map<string, Uint8Array>, command: Record<string, any>) => applyXlsxWorkbookStructureEdit(entries, { kind: 'setSheetState', sheetId: command.sheetId, state: command.state }));
+register('workbook.deleteSheet', (entries: Map<string, Uint8Array>, command: Record<string, any>) => applyXlsxWorkbookStructureEdit(entries, { kind: 'deleteSheet', sheetId: command.sheetId }), { invalidatesCalculation: true });
+register('workbook.setProperties', (entries: Map<string, Uint8Array>, command: Record<string, any>) => {
     const changed = applyXlsxWorkbookPropertiesEdit(entries, command);
     if (changed.length > 0 && command.dateSystem !== undefined)
         invalidateXlsxCalculationChain(entries);
@@ -206,7 +207,7 @@ for (const [kind, handler] of [
     ['sheet.insertSparkline', applyXlsxInsertSparklineEdit],
     ['sheet.setSparklineType', applyXlsxSetSparklineTypeEdit],
     ['sheet.deleteSparklineGroup', applyXlsxDeleteSparklineGroupEdit],
-]) register(kind, direct(handler));
+] as const) register(kind as string, direct(handler));
 
 for (const [kind, handler] of [
     ['sheet.setTypedCell', applyXlsxWorksheetTypedCellEdit],
@@ -221,7 +222,7 @@ for (const [kind, handler] of [
     ['sheet.insertCells', applyXlsxCellAxisEdit],
     ['sheet.deleteCells', applyXlsxCellAxisEdit],
     ['sheet.mergeCells', applyXlsxMergeCellsEdit],
-]) register(kind, direct(handler), { invalidatesCalculation: true });
+] as const) register(kind as string, direct(handler), { invalidatesCalculation: true });
 
 for (const [kind, axis, mutation, startField] of [
     ['sheet.insertRows', 'row', 'insert', 'beforeRow'],
@@ -230,17 +231,17 @@ for (const [kind, axis, mutation, startField] of [
     ['sheet.deleteColumns', 'column', 'delete', 'startColumn'],
     ['sheet.moveRows', 'row', 'move', 'startRow'],
     ['sheet.moveColumns', 'column', 'move', 'startColumn'],
-]) register(kind, (entries, command) => applyXlsxGridAxisMutationEdit(entries, {
-    sheetId: command.sheetId, axis, mutation, start: command[startField], count: command.count,
+]) register(kind, (entries: Map<string, Uint8Array>, command: Record<string, any>) => applyXlsxGridAxisMutationEdit(entries, {
+    sheetId: command.sheetId, axis: axis as XlsxGridAxis, mutation: mutation as XlsxGridAxisMutationKind, start: command[startField!], count: command.count,
     ...(mutation === 'move' ? { before:command.before,overwrite:command.overwrite } : {}),
 }), { invalidatesCalculation: true });
 
-register('workbook.compactSharedStrings', (entries) => compactXlsxSharedStrings(entries, { createMissing:true }));
-register('sheet.setCell', (entries, command) => applyXlsxWorksheetEdit(entries, {
+register('workbook.compactSharedStrings', (entries: Map<string, Uint8Array>) => compactXlsxSharedStrings(entries, { createMissing:true }));
+register('sheet.setCell', (entries: Map<string, Uint8Array>, command: Record<string, any>) => applyXlsxWorksheetEdit(entries, {
     kind: 'setCell', sheet: command.sheet, cell: command.cell, value: command.value,
     ...(command.formula !== undefined ? { formula: command.formula } : {}),
 }), { invalidatesCalculation: true });
-register('sheet.setRange', (entries, command) => {
+register('sheet.setRange', (entries: Map<string, Uint8Array>, command: Record<string, any>) => {
     if (command.delimitedTarget!==undefined) {
         const {sheet:sheetId,startCell,values}=command;
         const ast=dataToolAst(entries,{sheetId,range:startCell});
@@ -264,7 +265,7 @@ register('sheet.addFormControl',direct(applyXlsxAddCheckboxEdit));
 register('sheet.setCellCheckbox',direct(setXlsxCellCheckbox),{invalidatesCalculation:true});
 register('sheet.addFormCheckbox',direct(applyXlsxAddCheckboxEdit));
 for(const kind of ['sheet.deleteFormControl','sheet.setFormControlProperties','sheet.setFormControlValue',
-    'sheet.setFormControlLink','sheet.setFormCheckboxState']) register(kind,(entries,edit,options)=>{
+    'sheet.setFormControlLink','sheet.setFormCheckboxState']) register(kind,(entries: any,edit: any,options: any)=>{
     const cell=kind==='sheet.deleteFormControl' ? deleteXlsxFormControl(entries,edit,applyXlsxDeleteDrawingEdit)
         : editXlsxCheckbox(entries,edit);
     if(!cell)return;
@@ -278,7 +279,7 @@ register('sheet.setDrawingAlternativeText', direct(applyXlsxSetDrawingAlternativ
 register('sheet.addChart', direct(applyXlsxAddChartEdit));
 register('sheet.moveChartToSheet', direct(applyXlsxMoveChartToSheetEdit));
 register('sheet.copyChart', direct(applyXlsxCopyChartEdit));
-register('sheet.createPivotChart', (entries, command, options) => applyXlsxCreatePivotChartEdit(entries, command, options.workbookName));
+register('sheet.createPivotChart', (entries: any, command: any, options: Record<string, any>) => applyXlsxCreatePivotChartEdit(entries, command, options.workbookName));
 register('sheet.updateChartSeries', direct(applyXlsxUpdateChartSeriesEdit));
 register('sheet.refreshChartCaches', direct(applyXlsxRefreshChartCachesEdit));
 register('sheet.refreshWorksheetCharts', direct(applyXlsxRefreshWorksheetChartsEdit));
@@ -300,7 +301,7 @@ register('sheet.setThreadedCommentDone', direct(applyXlsxSetThreadedCommentDoneE
 
 export const XLSX_COMMAND_CATALOG = Object.freeze(descriptors);
 
-export function applyXlsxCommand(entries, command, options = {}) {
+export function applyXlsxCommand(entries: OoxmlArchiveEntries, command: Record<string, any>, options: Record<string, any> = {}) {
     const handler = handlers.get(command.kind);
     if (!handler)
         throw new Error(`XLSX does not support edit command ${command.kind}`);

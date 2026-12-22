@@ -1,3 +1,4 @@
+import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { editThemeDrawingOptions } from '../../wordDrawingOptions.js';
 import { wordNodes } from '../../ast/wordNodes.js';
 import { posix } from 'node:path';
@@ -60,7 +61,7 @@ function replaceEffects(elements:WordThemeElement, key:EffectStyle) {
     const style=effects[i]!;
     if(firstOoxmlElement(style,ns,'effectDag'))
       throw new Error('主题含有效果图，无法安全替换阴影。请单独修改配色或字体。');
-    setOoxmlAttribute(lines[i],raw('w'),String(width));
+    setOoxmlAttribute(lines[i]!,raw('w'),String(width));
     let list=firstOoxmlElement(style,ns,'effectLst') as WordThemeElement|undefined;
     if(!list&&preset.depth){
       list=create(style,'effectLst');
@@ -126,7 +127,7 @@ export function wordThemeRequest(command: Record<string,unknown>) {
 export function writeWordTheme(changes: ThemePartChanges,
   main: string, strict: boolean, command: Record<string,unknown>): void {
   const update = wordThemeRequest(command);
-  let path = findRelatedWordPart(changes, main, /\/theme$/u);
+  let path = findRelatedWordPart(changes as Parameters<typeof findRelatedWordPart>[0], main, /\/theme$/u);
   const namespace = strict ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
   if (command.drawingOptions !== undefined || command.removeObsoleteId !== undefined) {
     if (!path || !changes.has(path)) throw new Error('The DOCX theme no longer exists');
@@ -164,8 +165,8 @@ export function writeWordTheme(changes: ThemePartChanges,
     else {
       const replacement = ooxmlElement(drawing('srgbClr')) as unknown as WordThemeElement;
       setOoxmlAttribute(replacement,raw('val'),value);
-      if (existing) child.children.splice(child.children.indexOf(existing),1,replacement);
-      else child.children.unshift(replacement);
+      if (existing) child.children.splice(child.children.indexOf(existing),1,replacement as OoxmlXmlNode);
+      else child.children.unshift(replacement as OoxmlXmlNode);
     }
   }
   for (const [name,roles] of Object.entries(update.fonts)) {

@@ -25,7 +25,7 @@ export type PdfPublicKeyHandler = {
   truncated: boolean;
 };
 
-export function inspectPdfPublicKeyHandler(objects: Map<string, unknown>, encryption: any, filter?: string, protocol?: string): PdfPublicKeyHandler | undefined {
+export function inspectPdfPublicKeyHandler(objects: Map<string, import('@mokrew/document/pdf/syntax/pdfValues').PdfIndirectObject>, encryption: any, filter?: string, protocol?: string): PdfPublicKeyHandler | undefined {
   if (!PUBLIC_KEY_FILTERS.has(filter ?? '') && (filter === 'Standard' || !PUBLIC_KEY_PROTOCOLS.has(protocol ?? ''))) return undefined;
   const candidates: [string, unknown][] = [['Encrypt', encryption.entries.Recipients]];
   const cryptFilters = pdfSecurityResolvedDict(objects,encryption.entries.CF);
@@ -82,8 +82,8 @@ export function inspectPdfMacDeclaration(encryption: any, trailer: any): PdfMacD
   } else if (location === 'Standalone') {
     result.location = location;
     const {ByteRange, MAC} = authCode.entries;
-    if (Array.isArray(ByteRange) && ByteRange.length === 4 && ByteRange.every(number=>Number.isSafeInteger(number) && number>=0)
-      && ByteRange[0] === 0 && ByteRange[1] > 0 && ByteRange[1] < ByteRange[2]) result.byteRange = ByteRange;
+    if (Array.isArray(ByteRange) && ByteRange.length === 4 && ByteRange.every(number=>Number.isSafeInteger(number) && (number! as number)>=0)
+      && ByteRange[0] === 0 && (ByteRange[1]! as number) > 0 && ByteRange[1]! < ByteRange[2]!) result.byteRange = ByteRange as number[];
     if (typeof MAC === 'string') {
       result.tokenBytes = MAC.length;
       const cms = readCms(MAC);

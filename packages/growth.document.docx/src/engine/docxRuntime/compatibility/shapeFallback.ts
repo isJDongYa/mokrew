@@ -51,7 +51,7 @@ export function pairedShapeStories(context:Context, placement:Element, shape:Ele
     const [legacy,duplicate] = children(pict,v,'shape');
     if (!name?.trim() || another || duplicate || !legacy || getOoxmlAttribute(legacy,'','id')!==name
         || children(pict).some(n=>n!==legacy && !matches(n,v,'shapetype'))) return;
-    const unique = (uri:string,tag:string,key:string) => findOoxmlElements(context.root,uri,tag)
+    const unique = (uri:string,tag:string,key:string) => (findOoxmlElements(context.root,uri,tag))
         .filter((n:Element)=>getOoxmlAttribute(n,'',key)===name).length===1;
     if (!unique(wp,'docPr','name') || !unique(v,'shape','id')) return;
     const [definition,otherType] = children(pict,v,'shapetype');
@@ -87,12 +87,12 @@ export function pairedShapeStories(context:Context, placement:Element, shape:Ele
         const version = getOoxmlAttribute(p,w14,'textId');
         if (version!==undefined && !nativeWordIdentifier(version)) return;
         const id = getOoxmlAttribute(p,w14,'paraId')?.toUpperCase();
-        if (!nativeWordIdentifier(id) || ids.has(id)) return;
-        ids.set(id,0);
+        if (!nativeWordIdentifier(id) || ids.has(id!)) return;
+        ids.set(id!,0);
     }
     for (const p of findOoxmlElements(context.root,w,'p')) {
         const id = getOoxmlAttribute(p,w14,'paraId')?.toUpperCase();
-        if (ids.has(id)) ids.set(id,ids.get(id)!+1);
+        if (ids.has(id!)) ids.set(id!,ids.get(id!)!+1);
     }
     for (const count of ids.values()) if (count!==2) return;
     return {box,legacy,definition,content,peer};
@@ -104,7 +104,7 @@ export function singleShapeParagraph({content,peer}: NonNullable<ReturnType<type
     const [owner,second] = children(content,w,'p'), [paragraph] = children(peer,w,'p');
     if (!paragraph || !owner || second) return;
     const plain = (node:Element):boolean => node.name.namespaceUri===w && !/Change$/u.test(node.name.localName) &&
-        node.attributes.every(a=>[w,w14,xml,xmlns].includes(a.name.namespaceUri)) &&
+        node.attributes.every(a=>([w,w14,xml,xmlns] as readonly string[]).includes(a.name.namespaceUri)) &&
         children(node).every(plain);
     const [target,other]: Element[] = findOoxmlElements(peer,w,'t');
     if (target && !other && plain(peer) && target.children.length===1 && target.children[0]?.kind==='text') {

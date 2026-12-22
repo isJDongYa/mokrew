@@ -151,7 +151,7 @@ export function planXlsxSmartFill(ast:Parameters<typeof formattedXlsxValue>[0],r
     const entry=sheet.rows[rowOffset(sheet.rows,row)];
     const inherited=entry?.index===row && entry.customFormat ? entry.styleIndex : undefined;
     const style=sheet.cellPresentations?.get(ref)?.resolvedStyle ??
-      resolveXlsxStyle(ast.textResources?.styles,ast.textResources?.theme,inherited??col?.styleIndex??0);
+      resolveXlsxStyle(ast.textResources?.styles as Record<string, unknown>,ast.textResources?.theme as Parameters<typeof resolveXlsxStyle>[1],inherited??col?.styleIndex??0);
     const allowed=sheetCellWritable(true,sheet.protectedRanges??[],row,column,style.protection?.locked!==false);
     if (!allowed) unavailable.set(ref,'protected');
     return allowed;

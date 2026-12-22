@@ -122,8 +122,8 @@ function hasAttachedEndpoints(shapes: readonly Shape[], selected: ReadonlySet<st
 function hasTimingTargets(timing: Parameters<typeof visitOoxmlElements>[0] | undefined, removed: ReadonlySet<string | undefined>): boolean {
   if (!timing) return false;
   let referenced = false;
-  visitOoxmlElements(timing, (node: Parameters<typeof pptxTimingTargetReference>[0]) => {
-    const ref = pptxTimingTargetReference(node, timing.name.namespaceUri);
+  visitOoxmlElements(timing, node => {
+    const ref = pptxTimingTargetReference(node as Parameters<typeof pptxTimingTargetReference>[0], (timing.name as { namespaceUri: string }).namespaceUri);
     if (ref && removed.has(ref)) referenced = true;
   });
   return referenced;

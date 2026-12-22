@@ -18,7 +18,7 @@ export function selectPresentationPages(ast: Source['ast'], entries: Source['ent
   const parts = initial ? entries : pptxClipboardParts(ast,entries,ids);
   const bytes = compilePptxSlideFragment(parts,ids);
   if (bytes.byteLength > maxPptxSlideImportBytes) throw new RangeError('所选页面及依赖超过 20 MiB，请分批导出。');
-  const groups = sections.flatMap((section: { name:string; slideIds: string[] }) => {
+  const groups = sections.flatMap((section: { name:string; slideIds: readonly string[] }) => {
     const indexes = ids.flatMap((id,index)=>section.slideIds.includes(id) ? [index] : []);
     return indexes.length ? [{ name:section.name, indexes }] : [];
   });

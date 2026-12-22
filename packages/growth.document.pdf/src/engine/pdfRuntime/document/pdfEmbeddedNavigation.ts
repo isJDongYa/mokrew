@@ -1,3 +1,4 @@
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { decodePdfStreamData } from '../filters/pdfFilters.js';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -19,7 +20,7 @@ function pageAnnotations(document:Model, pageIndex:number) {
 }
 
 function namedPage(document:Model,value:unknown) {
-    const destination=extractPdfDestinationSnapshot(document,value);
+    const destination=extractPdfDestinationSnapshot(document,value as PdfValue);
     return destination && 'pageNumber' in destination && Number.isSafeInteger(destination.pageNumber)
         ? (destination.pageNumber as number)-1 : -1;
 }

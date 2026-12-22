@@ -4,7 +4,7 @@ import { writePptxDrawingModificationId } from '../presentation/drawingModificat
 import { requiredShape, slideEditContext } from '../presentation/editorXmlSupport.js';
 
 export function writePptxDrawingRevisions(entries: Map<string, unknown>, slideId: string, ids: Map<string, number>) {
-  const context = slideEditContext(entries, slideId);
+  const context = slideEditContext(entries as Parameters<typeof slideEditContext>[0], slideId);
   for (const [shapeId, id] of ids) {
     writePptxDrawingModificationId(requiredShape(context.slideRoot, shapeId), id);
   }

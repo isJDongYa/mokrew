@@ -24,21 +24,21 @@ export function pdfMarkupData(model:PdfDocumentModel,raw:unknown) {
     const dict=model.resolve(raw);
     if (dict==null) return;
     const entries=isPdfDict(dict)?dict.entries:undefined;
-    const subtype=model.resolve(entries?.Subtype)?.value;
-    const type=model.resolve(entries?.Type)?.value;
+    const subtype=(model.resolve(entries?.Subtype) as { value?: string })?.value;
+    const type=(model.resolve(entries?.Type) as { value?: string })?.value;
     const version=Number(effectivePdfVersion(model));
     const reject=(reason:string)=>({subtype,valid:false,reason});
     if (type!=='ExData') return reject('type');
     if (version<1.7) return reject('version');
     if (subtype==='Markup3D') {
-        const target=model.resolve(entries['3DA']);
-        if (!(typeof target==='string' || isPdfDict(target) && model.resolve(target.entries.Subtype)?.value==='3D'))
+        const target=model.resolve(entries!['3DA']);
+        if (!(typeof target==='string' || isPdfDict(target) && (model.resolve(target.entries.Subtype) as { value?: string })?.value==='3D'))
             return reject('3DA');
-        if (!isPdfDict(model.resolve(entries['3DV']))) return reject('3DV');
+        if (!isPdfDict(model.resolve(entries!['3DV']))) return reject('3DV');
     } else if (subtype==='MarkupGeo' || subtype==='3DM') {
         if (version<2 && !pdfExtensionDeclarations(model).some(x=>x.prefix==='ADBE' &&
-            [3,5,8].includes(x.level) && x.versionMatches && x.revisionMatches!==false)) return reject('extension');
-        if (subtype==='3DM' && (!isPdfRef(entries.M3DREF) || !isPdfDict(model.resolve(entries.M3DREF))))
+            [3,5,8].includes(x.level as number) && x.versionMatches && x.revisionMatches!==false)) return reject('extension');
+        if (subtype==='3DM' && (!isPdfRef(entries!.M3DREF) || !isPdfDict(model.resolve(entries!.M3DREF))))
             return reject('M3DREF');
     } else return reject('subtype');
     return {subtype,valid:true};

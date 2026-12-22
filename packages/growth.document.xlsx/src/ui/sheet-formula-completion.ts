@@ -34,14 +34,14 @@ function formulaPrefix(input: HTMLTextAreaElement): Prefix | undefined {
     const words: readonly FormulaToken[] = tokenizeXlsxFormula(value.slice(0,caret));
     const token = words.at(-2);
     const before = words.at(-3);
-    if (!token || token.type !== 'identifier' && !(token.type==='reference' && /^LOG10$/iu.test(token.value)) || token.end !== caret || before && !['operator','sheet'].includes(before.type)
+    if (!token || token.type !== 'identifier' && !(token.type==='reference' && /^LOG10$/iu.test(token.value!)) || token.end !== caret || before && !['operator','sheet'].includes(before.type)
       || before?.scope?.workbook || before?.scope?.sheetEnd) return;
     // Moving the caret into D|4 or AB|$12 must keep the reference grips
     // usable. The part to the left alone looks like a function prefix.
     const address=/^[A-Z]{1,3}\$?[1-9]\d*(?![\p{L}\p{M}\p{N}_.\\?])/iu.exec(value.slice(token.start))?.[0];
     if (address && token.start+address.length>caret && !/^LOG10$/iu.test(address) && sheetAddress(address)) return;
     const suffix = /^[\p{L}\p{M}\p{N}_.\\?]*/u.exec(value.slice(caret))?.[0] ?? '';
-    return {name:fold(token.value),start:token.start,end:caret+suffix.length,caret,sheet:before?.scope?.sheet};
+    return {name:fold(token.value!),start:token.start,end:caret+suffix.length,caret,sheet:before?.scope?.sheet};
   } catch { return }
 }
 

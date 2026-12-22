@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { PdfCrossReference, PdfXrefSection, PdfXrefSectionSource } from '../pdfTypes.js';
 import { parseHybridXrefStreamSection, parseXrefSection } from './xref/parser.js';
 import { findLatestXrefMarker, parseClassicXrefSection, pdfOffsetFromValue } from '@mokrew/document/pdf/document/xref/classic';
 import { buildPdfXrefRevisions, mergePdfXrefEntries } from '@mokrew/document/pdf/document/xref/revisions';
@@ -14,7 +14,7 @@ export type { PdfXrefOptions } from './xref/parser.js';
 
 const MAX_STARTXREF_DRIFT = 64;
 
-function recoverLatestXrefTable(buffer, marker, options: PdfXrefOptions) {
+function recoverLatestXrefTable(buffer: Buffer, marker: Record<string, any>, options: PdfXrefOptions) {
     const start = Math.max(0, marker.offset - MAX_STARTXREF_DRIFT);
     const end = Math.min(marker.keywordOffset, marker.offset + MAX_STARTXREF_DRIFT + 4);
     const text = buffer.toString('latin1', start, end);
@@ -36,14 +36,14 @@ function recoverLatestXrefTable(buffer, marker, options: PdfXrefOptions) {
             candidates.push(section);
         }
         catch (error) {
-            if (error?.code==='PDF_PARSE_LIMIT' || error?.code==='PDF_PARSE_CANCELLED') throw error;
+            if ((error as { code: string })?.code==='PDF_PARSE_LIMIT' || (error as { code: string })?.code==='PDF_PARSE_CANCELLED') throw error;
             // A nearby keyword inside unrelated content is not a valid recovery candidate.
         }
     }
     return candidates.length === 1 ? candidates[0] : undefined;
 }
 
-export function parsePdfCrossReference(buffer, options: PdfXrefOptions = {}) {
+export function parsePdfCrossReference(buffer: Buffer, options: PdfXrefOptions = {}): PdfCrossReference {
     const text = buffer.toString('latin1');
     options = {...options,tableText:()=>text};
     const marker = findLatestXrefMarker(buffer,text);
@@ -52,18 +52,18 @@ export function parsePdfCrossReference(buffer, options: PdfXrefOptions = {}) {
             throw new PdfSyntaxError('PDF cross-reference section or end-of-file marker was not found', buffer.length, 'unexpected-end');
         }
         return {
-            trailer: { kind: 'dict', entries: {} },
+            trailer: { kind: 'dict' as const, entries: {} },
             sections: [],
             revisions: [],
             entries: new Map(),
             repairs: [],
         };
     }
-    const sections = [];
+    const sections: PdfXrefSection[] = [];
     const repairs = [];
-    const seenOffsets = new Set();
+    const seenOffsets = new Set<number>();
     let nextOffset = marker.offset;
-    let nextSource = { kind: 'startxref' };
+    let nextSource: PdfXrefSectionSource = { kind: 'startxref' };
     while (nextOffset !== null && !seenOffsets.has(nextOffset)) {
         if (!Number.isSafeInteger(nextOffset) || nextOffset >= buffer.length) {
             throw new PdfSyntaxError('PDF cross-reference offset exceeds available bytes', buffer.length, 'unexpected-end');
@@ -71,7 +71,7 @@ export function parsePdfCrossReference(buffer, options: PdfXrefOptions = {}) {
         options.parseBudget?.add('sections',1,'xref','offset '+nextOffset);
         let section = parseXrefSection(buffer, nextOffset, nextSource, options);
         if (!section && nextSource.kind === 'startxref') {
-            section = recoverLatestXrefTable(buffer, marker, options);
+            section = recoverLatestXrefTable(buffer, marker, options)!;
             if (section) repairs.push({
                 kind: 'startxref-offset', declaredOffset: nextOffset, recoveredOffset: section.startOffset, span: marker.offsetSpan,
             });
@@ -87,11 +87,11 @@ export function parsePdfCrossReference(buffer, options: PdfXrefOptions = {}) {
             sections.push(hybridSection);
         }
         const prev = pdfOffsetFromValue(section.trailer.entries.Prev);
-        nextOffset = prev !== null ? prev : null;
+        nextOffset = (prev !== null ? prev : null)!;
         nextSource = prev !== null ? { kind: 'previous', fromOffset: section.startOffset } : nextSource;
     }
     if (nextOffset!==null) {
-        const lastTrustedOffset = nextSource.fromOffset;
+        const lastTrustedOffset = (nextSource as typeof nextSource & { fromOffset: number }).fromOffset;
         throw Object.assign(new PdfSyntaxError('PDF cross-reference Prev cycle at offset '+nextOffset
             +' from section '+lastTrustedOffset,nextOffset),
             {failure:'prev-cycle',lastTrustedOffset,sectionCount:sections.length});
@@ -105,7 +105,7 @@ export function parsePdfCrossReference(buffer, options: PdfXrefOptions = {}) {
     const revisions = buildPdfXrefRevisions(sections,buffer);
     const entries = mergePdfXrefEntries(sections, revisions);
     return {
-        trailer: sections[0]?.trailer ?? { kind: 'dict', entries: {} },
+        trailer: sections[0]?.trailer ?? { kind: 'dict' as const, entries: {} },
         sections,
         revisions,
         entries,

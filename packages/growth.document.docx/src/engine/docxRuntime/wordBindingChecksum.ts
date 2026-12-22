@@ -1,3 +1,4 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import {findOoxmlElements, getOoxmlAttribute, setOoxmlAttribute, OOXML_NAMESPACE} from '@mokrew/document/opc/ooxml/index';
 import {originalDocxXmlPartBytes, type DocxXmlPart} from './ast/xmlPart.js';
 import {wordControlBinding} from './wordControlBinding.js';
@@ -95,7 +96,7 @@ export function refreshStoreChecksums(controls:readonly BindingControl[]|undefin
     let dirty=false;
     for(const ns of [OOXML_NAMESPACE.wordprocessingml,OOXML_NAMESPACE.strictWordprocessingml]){
       for(const pr of findOoxmlElements(tree,ns,'sdtPr') as Xml[]){
-        const node=wordControlBinding(pr);
+        const node=wordControlBinding(pr as OoxmlXmlElement);
         if(!node)continue;
         const store=getOoxmlAttribute(node,ns,'storeItemID');
         const mark=node.attributes.find((a:{name:Name})=>a.name.namespaceUri===bindingChecksumNamespace && a.name.localName==='storeItemChecksum');

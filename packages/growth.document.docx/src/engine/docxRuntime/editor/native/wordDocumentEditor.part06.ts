@@ -1,4 +1,9 @@
-// @ts-nocheck
+import type {
+  WordAstContext, WordMathAstNodeEdit, WordShadingEdit, WordTableBordersEdit, WordTableCellMarginsEdit,
+  WordTableCellPropertiesEdit, WordTablePropertiesEdit, WordTableRowPropertiesEdit, WordTableWidthEdit,
+  WordTextRunEdit,
+} from '../../wordTypes.js';
+import type { OoxmlQualifiedName, OoxmlXmlElement, OoxmlXmlNode, OoxmlXmlParent } from '@mokrew/document/opc/ooxml/index';
 import { resolveTableDesign, tablePaint } from '@mokrew/docx-shared/table-designs';
 import { extendedSymbolChoice } from '../../wordExtendedSymbol.js';
 import { patchRunProperties, validateWordRunFormat } from './runFormatting.js';
@@ -22,7 +27,7 @@ import { ensureWordChild, directWordChild, removeDirectWordChild, wordElement, w
 import { wordMeasure } from '../../parser/wordSchemaValues.js';
 import { wordCellDirection, wordTableSide, wordTableWidthLexical } from './wordTableValues.js';
 
-function importWordMathAstNode(context, node, budget, depth) {
+function importWordMathAstNode(context: WordAstContext, node: WordMathAstNodeEdit, budget: { nodes: number; text: number }, depth: number): OoxmlXmlNode {
     budget.nodes += 1;
     if (budget.nodes > 50_000 || depth > 128) {
         throw new TypeError('DOCX equation AST exceeds the structural safety limit');
@@ -54,7 +59,7 @@ function importWordMathAstNode(context, node, budget, depth) {
     return ooxmlElement(name, attributes, node.children.map((child) => importWordMathAstNode(context, child, budget, depth + 1)));
 }
 
-function importedMathQualifiedName(context, localName, namespaceUri) {
+function importedMathQualifiedName(context: WordAstContext, localName: string, namespaceUri: string): OoxmlQualifiedName {
     if (!namespaceUri)
         return ooxmlName('', localName, '');
     const prefix = namespaceUri === OOXML_NAMESPACE.math || namespaceUri === OOXML_NAMESPACE.strictMath
@@ -71,12 +76,12 @@ function importedMathQualifiedName(context, localName, namespaceUri) {
     return ooxmlName(prefix, localName, namespaceUri);
 }
 
-function existingNamespacePrefix(root, namespaceUri) {
+function existingNamespacePrefix(root: OoxmlXmlElement, namespaceUri: string): string | undefined {
     const declaration = root.attributes.find((item) => item.name.namespaceUri === OOXML_NAMESPACE.xmlns && item.value === namespaceUri);
     return declaration?.name.localName === 'xmlns' ? undefined : declaration?.name.localName;
 }
 
-function stableNamespacePrefix(namespaceUri) {
+function stableNamespacePrefix(namespaceUri: string): string {
     let hash = 2166136261;
     for (const character of namespaceUri) {
         hash ^= character.codePointAt(0) ?? 0;
@@ -85,14 +90,14 @@ function stableNamespacePrefix(namespaceUri) {
     return `ei${(hash >>> 0).toString(36)}`;
 }
 
-function validXmlLocalName(value) {
+function validXmlLocalName(value: string): boolean {
     return typeof value === 'string'
         && value.length > 0
         && value.length <= 1_024
         && /^[\p{L}_][\p{L}\p{N}_.-]*$/u.test(value);
 }
 
-function validatedWordHyperlink(value) {
+function validatedWordHyperlink(value: string): string {
     const href = value.trim();
     if (!href || href.length > 8_192)
         throw new TypeError('DOCX hyperlink must contain between 1 and 8,192 characters');
@@ -115,7 +120,7 @@ function validatedWordHyperlink(value) {
         }
         return href;
     }
-    let url;
+    let url: URL;
     try {
         url = new URL(href);
     }
@@ -128,7 +133,7 @@ function validatedWordHyperlink(value) {
     return href;
 }
 
-function createRun(context, edit) {
+function createRun(context: WordAstContext, edit: WordTextRunEdit): OoxmlXmlElement {
     if (typeof edit.text !== 'string')
         throw new TypeError('DOCX run text must be a string');
     if (edit.text.length > 5_000_000)
@@ -180,7 +185,7 @@ function createRun(context, edit) {
             wordAttribute(context, 'hAnsi', font),
             wordAttribute(context, 'eastAsia', font),
             ...(symbol ? [wordAttribute(context,'cs',font)] : []),
-            ...(symbol?.codePoint > 0xffff ? [wordAttribute(context,'hint','default')] : []),
+            ...(symbol!?.codePoint! > 0xffff ? [wordAttribute(context,'hint','default')] : []),
         ]));
     }
     if (edit.fontSize !== undefined) {
@@ -241,11 +246,11 @@ function createRun(context, edit) {
     // Paragraph edits (including splitting a run for a hyperlink) carry the
     // per-script attributes. Do not flatten them into the ASCII font or size.
     if (!symbol) {
-        const values = {};
+        const values: Record<string, any> = {};
         for (const key of ['asciiFont','eastAsiaFont','complexScriptFont','complexScriptFontSize','complexBold','complexItalic',
             'capitalization','hidden','kerning','ligatures','characterSpacing','fitWidth','scaling','position','snapToGrid','emphasis','highlightName',
             'underlineStyle','underlineColor','doubleStrike','glyphFill','glyphOutline','glyphDepth','glyphGlow','glyphShadow','glyphReflection']) {
-            if (edit[key] !== undefined) values[key] = edit[key];
+            if (edit[key as keyof typeof edit] !== undefined) values[key] = edit[key as keyof typeof edit];
         }
         if (Object.keys(values).length) {
             validateWordRunFormat(values);
@@ -290,7 +295,7 @@ function createRun(context, edit) {
     // stays Unicode text for every reader. Scope the optional identity to
     // that text node so conversions and deletions remove it automatically.
     else if (symbol) {
-        if (edit.symbol.extended===true) {
+        if ((edit.symbol! as { extended?: boolean }).extended===true) {
             if (/\p{Cc}/u.test(edit.text)) throw new TypeError('Invalid DOCX symbol fallback character');
             const fallback=wordElement(context,'t',[],[{kind:'text',value:edit.text}]);
             run.children.push(extendedSymbolChoice(symbol,fallback));
@@ -334,7 +339,7 @@ function createRun(context, edit) {
     return run;
 }
 
-function validateWordLastRenderedPageBreakEdit(edit) {
+function validateWordLastRenderedPageBreakEdit(edit: WordTextRunEdit): void {
     if (edit.lastRenderedPageBreak !== true || edit.text !== '') {
         throw new TypeError('DOCX last-rendered page break metadata must be a zero-width run');
     }
@@ -342,16 +347,16 @@ function validateWordLastRenderedPageBreakEdit(edit) {
         throw new TypeError('DOCX last-rendered page break cannot also be a hyperlink');
 }
 
-function validateWordDynamicBlockEdit(edit) {
+function validateWordDynamicBlockEdit(edit: WordTextRunEdit): void {
     if (edit.text !== '\uFFFC') {
         throw new TypeError('DOCX protected dynamic block run text must be one object replacement character');
     }
-    wordDynamicBlockElementName(edit.dynamicBlock.kind);
+    wordDynamicBlockElementName(edit.dynamicBlock!.kind);
     if (edit.href)
         throw new TypeError('DOCX protected dynamic block cannot also be a hyperlink');
 }
 
-function wordDynamicBlockElementName(kind) {
+function wordDynamicBlockElementName(kind: NonNullable<WordTextRunEdit['dynamicBlock']>['kind']) {
     const elements = {
         'day-short': 'dayShort',
         'day-long': 'dayLong',
@@ -367,70 +372,70 @@ function wordDynamicBlockElementName(kind) {
     return element;
 }
 
-function validateWordHyphenEdit(edit) {
+function validateWordHyphenEdit(edit: WordTextRunEdit): void {
     const hyphen = edit.hyphen;
-    if (hyphen.kind !== 'non-breaking' && hyphen.kind !== 'optional') {
+    if (hyphen!.kind !== 'non-breaking' && hyphen!.kind !== 'optional') {
         throw new TypeError('DOCX hyphen kind must be non-breaking or optional');
     }
-    const expected = hyphen.kind === 'optional' ? '\u00AD' : '\u2011';
+    const expected = hyphen!.kind === 'optional' ? '\u00AD' : '\u2011';
     if (edit.text !== expected) {
-        throw new TypeError(`DOCX ${hyphen.kind} hyphen run text must be ${hyphen.kind === 'optional' ? 'a soft hyphen' : 'a non-breaking hyphen'}`);
+        throw new TypeError(`DOCX ${hyphen!.kind} hyphen run text must be ${hyphen!.kind === 'optional' ? 'a soft hyphen' : 'a non-breaking hyphen'}`);
     }
     if (edit.href)
         throw new TypeError('DOCX hyphen run cannot also be a hyperlink');
 }
 
-function validateWordPositionalTabEdit(edit) {
+function validateWordPositionalTabEdit(edit: WordTextRunEdit): void {
     const tab = edit.positionalTab;
     if (edit.text !== '\t')
         throw new TypeError('DOCX positional tab run text must be one tab');
     if (edit.href)
         throw new TypeError('DOCX positional tab run cannot also be a hyperlink');
-    if (tab.alignment !== 'left' && tab.alignment !== 'center' && tab.alignment !== 'right') {
+    if (tab!.alignment !== 'left' && tab!.alignment !== 'center' && tab!.alignment !== 'right') {
         throw new TypeError('DOCX positional tab alignment must be left, center, or right');
     }
-    if (tab.relativeTo !== 'margin' && tab.relativeTo !== 'indent') {
+    if (tab!.relativeTo !== 'margin' && tab!.relativeTo !== 'indent') {
         throw new TypeError('DOCX positional tab relativeTo must be margin or indent');
     }
-    if (tab.leader !== 'none' && tab.leader !== 'dot' && tab.leader !== 'hyphen'
-        && tab.leader !== 'underscore' && tab.leader !== 'middleDot') {
+    if (tab!.leader !== 'none' && tab!.leader !== 'dot' && tab!.leader !== 'hyphen'
+        && tab!.leader !== 'underscore' && tab!.leader !== 'middleDot') {
         throw new TypeError('DOCX positional tab leader is invalid');
     }
 }
 
-function validateWordRubyEdit(edit, depth) {
+function validateWordRubyEdit(edit: WordTextRunEdit, depth: number): void {
     const ruby = edit.ruby;
     if (depth > 32)
         throw new TypeError('DOCX ruby nesting exceeds 32 levels');
     if (edit.href)
         throw new TypeError('DOCX ruby run cannot also be a hyperlink');
     const alignments = new Set(['center', 'distributeLetter', 'distributeSpace', 'left', 'right', 'rightVertical']);
-    if (!alignments.has(ruby.alignment))
+    if (!alignments.has(ruby!.alignment))
         throw new TypeError('DOCX ruby alignment is invalid');
     for (const [name, value] of [
-        ['fontSize', ruby.fontSize], ['raise', ruby.raise], ['baseFontSize', ruby.baseFontSize],
+        ['fontSize', ruby!.fontSize], ['raise', ruby!.raise], ['baseFontSize', ruby!.baseFontSize],
     ]) {
-        if (!Number.isFinite(value) || value < 0 || value > 400) {
+        if (!Number.isFinite(value) || (value! as number) < 0 || (value! as number) > 400) {
             throw new TypeError(`DOCX ruby ${name} must be between 0 and 400 points`);
         }
     }
-    if (!ruby.language.trim() || ruby.language.length > 255) {
+    if (!ruby!.language.trim() || ruby!.language.length > 255) {
         throw new TypeError('DOCX ruby language must contain between 1 and 255 characters');
     }
-    if (ruby.annotationRuns.length > 10_000 || ruby.baseRuns.length > 10_000) {
+    if (ruby!.annotationRuns.length > 10_000 || ruby!.baseRuns.length > 10_000) {
         throw new TypeError('DOCX ruby content exceeds 10,000 runs');
     }
-    const baseText = ruby.baseRuns.map((run) => run.text).join('');
+    const baseText = ruby!.baseRuns.map((run) => run.text).join('');
     if (edit.text !== baseText)
         throw new TypeError('DOCX ruby run text must match its base text');
-    for (const nested of [...ruby.annotationRuns, ...ruby.baseRuns]) {
+    for (const nested of [...ruby!.annotationRuns, ...ruby!.baseRuns]) {
         if (nested.ruby)
             validateWordRubyEdit(nested, depth + 1);
     }
 }
 
-function createWordRuby(context, ruby) {
-    const halfPointsValue = (value) => String(Math.round(value * 2));
+function createWordRuby(context: WordAstContext, ruby: NonNullable<WordTextRunEdit['ruby']>): OoxmlXmlElement {
+    const halfPointsValue = (value: number) => String(Math.round(value * 2));
     return wordElement(context, 'ruby', [], [
         wordElement(context, 'rubyPr', [], [
             wordValElement(context, 'rubyAlign', ruby.alignment),
@@ -447,22 +452,22 @@ function createWordRuby(context, ruby) {
     ]);
 }
 
-function validateWordBreakEdit(edit) {
+function validateWordBreakEdit(edit: WordTextRunEdit): void {
     const wordBreak = edit.break;
     if (edit.text !== '\n')
         throw new TypeError('DOCX break run text must be one newline');
-    if (wordBreak.kind !== 'line' && wordBreak.kind !== 'page' && wordBreak.kind !== 'column') {
+    if (wordBreak!.kind !== 'line' && wordBreak!.kind !== 'page' && wordBreak!.kind !== 'column') {
         throw new TypeError('DOCX break kind must be line, page, or column');
     }
-    if (wordBreak.source !== 'br' && wordBreak.source !== 'cr') {
+    if (wordBreak!.source !== 'br' && wordBreak!.source !== 'cr') {
         throw new TypeError('DOCX break source must be br or cr');
     }
-    if (wordBreak.clear !== undefined
-        && wordBreak.clear !== 'none' && wordBreak.clear !== 'left'
-        && wordBreak.clear !== 'right' && wordBreak.clear !== 'all') {
+    if (wordBreak!.clear !== undefined
+        && wordBreak!.clear !== 'none' && wordBreak!.clear !== 'left'
+        && wordBreak!.clear !== 'right' && wordBreak!.clear !== 'all') {
         throw new TypeError('DOCX break clear must be none, left, right, or all');
     }
-    if (wordBreak.source === 'cr' && (wordBreak.kind !== 'line' || wordBreak.clear !== undefined)) {
+    if (wordBreak!.source === 'cr' && (wordBreak!.kind !== 'line' || wordBreak!.clear !== undefined)) {
         throw new TypeError('DOCX carriage return supports only a line break without clear');
     }
 }
@@ -471,13 +476,13 @@ type TableOptions = {
     firstParagraphId?: string;
     tableSizing?: 'fixed' | 'contents' | 'window';
     columnWidth?: number;
-    design?: string;
-    contentTemplate?: string;
+    design?: Parameters<typeof resolveTableDesign>[2];
+    contentTemplate?: Parameters<typeof resolveTableDesign>[3];
     rowHeight?: number;
     indent?: number;
 };
 
-function createTable(context, rows, columns, { firstParagraphId, tableSizing, columnWidth, design, contentTemplate, rowHeight, indent }: TableOptions = {}) {
+function createTable(context: WordAstContext, rows: number, columns: number, { firstParagraphId, tableSizing, columnWidth, design, contentTemplate, rowHeight, indent }: TableOptions = {}): OoxmlXmlElement {
     if(rowHeight!==undefined&&(!Number.isFinite(rowHeight)||rowHeight<1||rowHeight>1584))
         throw new RangeError('Invalid initial Word row height');
     if(indent!==undefined&&(!Number.isFinite(indent)||indent<0||indent>1584))
@@ -543,10 +548,10 @@ function createTable(context, rows, columns, { firstParagraphId, tableSizing, co
         }
         for (let column = 0; column < columns; column += 1) {
             const tone=paint?.cell(row,column);
-            const run=tone?{text:preset.cells?.[row][column]??'',bold:tone.bold,color:tone.color}:undefined;
+            const run=tone?{text:preset!.cells?.[row]![column]??'',bold:tone.bold,color:tone.color}:undefined;
             const cell=createTableCell(context,String(gridWidth),row===0&&column===0?firstParagraphId:undefined,run);
-            if(tone) patchWordShading(context,directWordChild(cell,'tcPr'),{pattern:'clear',fill:tone.fill});
-            if (tableSizing && !fixed) patchWordTableWidth(context,directWordChild(cell,'tcPr'),'tcW',
+            if(tone) patchWordShading(context,directWordChild(cell,'tcPr')!,{pattern:'clear',fill:tone.fill});
+            if (tableSizing && !fixed) patchWordTableWidth(context,directWordChild(cell,'tcPr')!,'tcW',
                 window ? {type:'percent',value:100/columns} : {type:'auto'});
             rowElement.children.push(cell);
         }
@@ -556,24 +561,24 @@ function createTable(context, rows, columns, { firstParagraphId, tableSizing, co
 }
 
 type TableRevision = { author?: string; date: string };
-function setWordTableProperties(context, table, edit, trackChanges, metadata?: TableRevision) {
-    patchTrackedWordProperties(context, table, 'tblPr', 'tblPrChange', 0, trackChanges, metadata, 'table format', (properties) => patchWordTableProperties(context, properties, edit));
+function setWordTableProperties(context: WordAstContext, table: OoxmlXmlElement, edit: WordTablePropertiesEdit, trackChanges: boolean, metadata?: TableRevision): void {
+    patchTrackedWordProperties(context, table, 'tblPr', 'tblPrChange', 0, trackChanges, metadata!, 'table format', (properties) => patchWordTableProperties(context, properties, edit));
 }
 
-function setWordTableRowProperties(context, table, rowOrIndex, edit, trackChanges, metadata?: TableRevision) {
+function setWordTableRowProperties(context: WordAstContext, table: OoxmlXmlElement, rowOrIndex: number | OoxmlXmlElement, edit: WordTableRowPropertiesEdit, trackChanges: boolean, metadata?: TableRevision): void {
     let row = rowOrIndex;
     if (typeof rowOrIndex === 'number') {
         const rows = tableRows(table);
-        row = rows[validatedStructureIndex(rowOrIndex, rows.length, false, 'rowIndex')];
+        row = rows[validatedStructureIndex(rowOrIndex, rows.length, false, 'rowIndex')]!;
     }
-    patchTrackedWordProperties(context, row, 'trPr', 'trPrChange', 0, trackChanges, metadata, 'row format', (properties) => patchWordTableRowProperties(context, properties, edit));
+    patchTrackedWordProperties(context, row as OoxmlXmlElement, 'trPr', 'trPrChange', 0, trackChanges, metadata!, 'row format', (properties) => patchWordTableRowProperties(context, properties, edit));
 }
 
-function setWordTableCellProperties(context, cell, edit, trackChanges, metadata) {
+function setWordTableCellProperties(context: WordAstContext, cell: OoxmlXmlElement, edit: WordTableCellPropertiesEdit, trackChanges: boolean, metadata: Readonly<{ author?: string; date?: string }>): void {
     patchTrackedWordProperties(context, cell, 'tcPr', 'tcPrChange', 0, trackChanges, metadata, 'cell format', (properties) => patchWordTableCellProperties(context, properties, edit));
 }
 
-function patchTrackedWordProperties(context, owner, propertiesName, revisionName, propertiesIndex, trackChanges, metadata, description, patch) {
+function patchTrackedWordProperties(context: WordAstContext, owner: OoxmlXmlElement, propertiesName: 'tblPr' | 'trPr' | 'tcPr', revisionName: 'tblPrChange' | 'trPrChange' | 'tcPrChange', propertiesIndex: number, trackChanges: boolean, metadata: Readonly<{ author?: string; date?: string }>, description: string, patch: (properties: OoxmlXmlElement) => void): void {
     const existing = directWordChild(owner, propertiesName);
     if (trackChanges && existing && directWordChild(existing, revisionName)) {
         throw new Error(`DOCX element contains an unresolved ${description} revision`);
@@ -596,7 +601,7 @@ function patchTrackedWordProperties(context, owner, propertiesName, revisionName
     ], [snapshot]));
 }
 
-function patchWordTableLook(context, properties, look) {
+function patchWordTableLook(context: WordAstContext, properties: OoxmlXmlElement, look: Record<string, any>) {
     if (look === undefined) return;
     // A full six-flag snapshot prevents masked transitional bits from
     // re-enabling a checkbox when the file is opened in another editor.
@@ -615,18 +620,18 @@ function patchWordTableLook(context, properties, look) {
     if (!present) insertWordPropertyChild(context,properties,node);
 }
 
-function patchWordTableProperties(context, properties, edit) {
+function patchWordTableProperties(context: WordAstContext, properties: OoxmlXmlElement, edit: WordTablePropertiesEdit): void {
     patchWordTableLook(context,properties,edit.look);
     patchWordPropertyValue(context, properties, 'tblStyle', edit.styleId, 'val');
     patchWordPropertyValue(context, properties, 'tblCaption', edit.caption, 'val');
     patchWordPropertyValue(context, properties, 'tblDescription', edit.description, 'val');
     patchWordTableWidth(context, properties, 'tblW', edit.width);
     const bidi = directWordChild(properties, 'bidiVisual');
-    const rtl = bidi && !['0','false','off'].includes(getOoxmlAttribute(bidi, context.wordNamespace, 'val'));
+    const rtl = bidi && !['0','false','off'].includes(getOoxmlAttribute(bidi, context.wordNamespace, 'val')!);
     const logicalSide = rtl && context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml
         ? edit.alignment === 'left' ? 'right' : edit.alignment === 'right' ? 'left' : edit.alignment
         : edit.alignment;
-    patchWordPropertyValue(context, properties, 'jc', wordTableSide(context.wordNamespace, logicalSide), 'val');
+    patchWordPropertyValue(context, properties, 'jc', wordTableSide(context.wordNamespace, logicalSide!), 'val');
     patchWordPropertyValue(context, properties, 'tblLayout', edit.layout, 'type');
     patchWordPointMeasure(context, properties, 'tblInd', edit.indent);
     patchWordPointMeasure(context, properties, 'tblCellSpacing', edit.cellSpacing);
@@ -635,7 +640,7 @@ function patchWordTableProperties(context, properties, edit) {
     patchWordBorders(context, properties, 'tblBorders', edit.borders);
 }
 
-function patchWordTableRowProperties(context, properties, edit) {
+function patchWordTableRowProperties(context: WordAstContext, properties: OoxmlXmlElement, edit: WordTableRowPropertiesEdit): void {
     if (edit.height !== undefined || edit.heightRule !== undefined) {
         const existing = directWordChild(properties, 'trHeight');
         if (edit.height === null) {
@@ -663,20 +668,20 @@ function patchWordTableRowProperties(context, properties, edit) {
     patchWordPropertyToggle(context, properties, 'cantSplit', edit.cantSplit);
 }
 
-function patchWordTableCellProperties(context, properties, edit) {
+function patchWordTableCellProperties(context: WordAstContext, properties: OoxmlXmlElement, edit: WordTableCellPropertiesEdit): void {
     patchWordTableWidth(context, properties, 'tcW', edit.width);
     patchWordPropertyValue(context, properties, 'vAlign', edit.verticalAlign, 'val');
     if (edit.textDirection !== undefined && edit.textDirection !== null) {
         validateWordTableTextDirection(edit.textDirection);
     }
-    patchWordPropertyValue(context, properties, 'textDirection', wordCellDirection(context.wordNamespace, edit.textDirection), 'val');
+    patchWordPropertyValue(context, properties, 'textDirection', wordCellDirection(context.wordNamespace, edit.textDirection!), 'val');
     patchWordShading(context, properties, edit.shading);
     patchWordBorders(context, properties, 'tcBorders', edit.borders);
     patchWordCellMargins(context, properties, edit.margins);
     patchWordPropertyToggle(context, properties, 'tcFitText', edit.fitText);
 }
 
-function patchWordPropertyValue(context, properties, localName, value, attributeName) {
+function patchWordPropertyValue(context: WordAstContext, properties: OoxmlXmlElement, localName: string, value: string | null | undefined, attributeName: string): void {
     if (value === undefined)
         return;
     const existing = directWordChild(properties, localName);
@@ -695,7 +700,7 @@ function patchWordPropertyValue(context, properties, localName, value, attribute
         insertWordPropertyChild(context, properties, target);
 }
 
-function patchWordPropertyToggle(context, properties, localName, value) {
+function patchWordPropertyToggle(context: WordAstContext, properties: OoxmlXmlElement, localName: string, value: boolean | null | undefined): void {
     if (value === undefined)
         return;
     const existing = directWordChild(properties, localName);
@@ -710,7 +715,7 @@ function patchWordPropertyToggle(context, properties, localName, value) {
         insertWordPropertyChild(context, properties, target);
 }
 
-function patchWordTableWidth(context, properties, localName, width) {
+function patchWordTableWidth(context: WordAstContext, properties: OoxmlXmlElement, localName: 'tblW' | 'tcW', width: WordTableWidthEdit | null | undefined): void {
     if (width === undefined)
         return;
     const existing = directWordChild(properties, localName);
@@ -741,7 +746,7 @@ function patchWordTableWidth(context, properties, localName, width) {
         insertWordPropertyChild(context, properties, target);
 }
 
-function patchWordPointMeasure(context, properties, localName, value) {
+function patchWordPointMeasure(context: WordAstContext, properties: OoxmlXmlElement, localName: 'tblInd' | 'tblCellSpacing', value: number | null | undefined): void {
     if (value === undefined)
         return;
     const existing = directWordChild(properties, localName);
@@ -757,7 +762,7 @@ function patchWordPointMeasure(context, properties, localName, value) {
         insertWordPropertyChild(context, properties, target);
 }
 
-function patchWordShading(context, properties, shading) {
+function patchWordShading(context: WordAstContext, properties: OoxmlXmlElement, shading: WordShadingEdit | null | undefined): void {
     if (shading === undefined)
         return;
     const existing = directWordChild(properties, 'shd');
@@ -779,7 +784,7 @@ function patchWordShading(context, properties, shading) {
         }
         target.attributes.push(wordAttribute(context, 'themeFill', shading.themeFill));
         for(const key of ['themeFillTint','themeFillShade']) {
-            const value=shading[key];
+            const value=shading[key as keyof typeof shading];
             if(value===undefined)continue;
             if(typeof value!=='string'||!/^[a-f\d]{2}$/iu.test(value))
                 throw new TypeError('Invalid DOCX shading brightness');
@@ -790,7 +795,7 @@ function patchWordShading(context, properties, shading) {
         insertWordPropertyChild(context, properties, target);
 }
 
-function patchWordBorders(context, properties, localName, borders) {
+function patchWordBorders(context: WordAstContext, properties: OoxmlXmlElement, localName: 'tblBorders' | 'tcBorders', borders: WordTableBordersEdit | null | undefined): void {
     if (borders === undefined)
         return;
     const existing = directWordChild(properties, localName);
@@ -808,7 +813,7 @@ function patchWordBorders(context, properties, localName, borders) {
         ...(localName === 'tcBorders' ? [['diagonalDown','tl2br'],['diagonalUp','tr2bl']] : []),
     ];
     for (const [propertyName, xmlName] of entries) {
-        const border = borders[propertyName];
+        const border = borders[propertyName! as keyof typeof borders];
         if (!border)
             continue;
         const attributes = [wordAttribute(context, 'val', validatedShortToken(border.style, 'border style'))];
@@ -818,13 +823,13 @@ function patchWordBorders(context, properties, localName, borders) {
             attributes.push(wordAttribute(context, 'sz', String(Math.round(validatedPointValue(border.size, 'border size') * 8))));
         if (border.space !== undefined)
             attributes.push(wordAttribute(context, 'space', String(Math.round(validatedPointValue(border.space, 'border space')))));
-        target.children.push(wordElement(context, wordTableSide(context.wordNamespace, xmlName), attributes));
+        target.children.push(wordElement(context, wordTableSide(context.wordNamespace, xmlName!), attributes));
     }
     if (!existing)
         insertWordPropertyChild(context, properties, target);
 }
 
-export function patchWordCellBorderEdges(context, cell, edges) {
+export function patchWordCellBorderEdges(context: WordAstContext, cell: OoxmlXmlElement, edges: any) {
     if (!edges || typeof edges !== 'object' || Array.isArray(edges) || !Object.keys(edges).length
         || Object.keys(edges).some(side => !['top', 'bottom', 'left', 'right'].includes(side))) {
         throw new TypeError('Select an existing Word table cell edge');
@@ -840,14 +845,14 @@ export function patchWordCellBorderEdges(context, cell, edges) {
         const alias = side === 'left' ? 'start' : side === 'right' ? 'end' : side;
         const old = childOoxmlElements(borders).filter(node => [side, alias].some(key => isWord(node, key)));
         for (const border of old) removeNode(borders, border);
-        const attributes = [wordAttribute(context, 'val', validatedShortToken(format?.style, 'border style'))];
-        if (format.color !== undefined) attributes.push(wordAttribute(context, 'color', validatedOoxmlColor(format.color)));
-        if (format.size !== undefined) attributes.push(wordAttribute(context, 'sz', String(Math.round(validatedPointValue(format.size, 'border size') * 8))));
+        const attributes = [wordAttribute(context, 'val', validatedShortToken((format as { style: any })?.style, 'border style'))];
+        if ((format as { color: any }).color !== undefined) attributes.push(wordAttribute(context, 'color', validatedOoxmlColor((format as { color: any }).color)));
+        if ((format as { size: any }).size !== undefined) attributes.push(wordAttribute(context, 'sz', String(Math.round(validatedPointValue((format as { size: any }).size, 'border size') * 8))));
         insertWordPropertyChild(context, borders, wordElement(context, name, attributes));
     }
 }
 
-function patchWordCellMargins(context, properties, margins, name = 'tcMar') {
+function patchWordCellMargins(context: WordAstContext, properties: OoxmlXmlElement, margins: WordTableCellMarginsEdit | null | undefined, name = 'tcMar'): void {
     if (margins === undefined)
         return;
     const existing = directWordChild(properties, name);
@@ -860,7 +865,7 @@ function patchWordCellMargins(context, properties, margins, name = 'tcMar') {
     target.attributes = [];
     target.children = [];
     for (const side of ['top', 'left', 'bottom', 'right']) {
-        const value = margins[side];
+        const value = margins[side as keyof typeof margins];
         if (value === undefined)
             continue;
         target.children.push(wordElement(context, wordTableSide(context.wordNamespace, side), [
@@ -872,14 +877,14 @@ function patchWordCellMargins(context, properties, margins, name = 'tcMar') {
         insertWordPropertyChild(context, properties, target);
 }
 
-function validatedPointValue(value, description) {
+function validatedPointValue(value: number, description: string): number {
     if (!Number.isFinite(value) || value < 0 || value > 1_000_000) {
         throw new TypeError(`DOCX ${description} must be a finite non-negative number`);
     }
     return value;
 }
 
-function validatedShortToken(value, description) {
+function validatedShortToken(value: string, description: string): string {
     const normalized = value.trim();
     if (!normalized || normalized.length > 64 || /\s/u.test(normalized)) {
         throw new TypeError(`DOCX ${description} must be a non-empty token of at most 64 characters`);
@@ -887,7 +892,7 @@ function validatedShortToken(value, description) {
     return normalized;
 }
 
-function validatedOoxmlColor(value) {
+function validatedOoxmlColor(value: string): string {
     const normalized = value.trim().replace(/^#/u, '').toUpperCase();
     if (normalized !== 'AUTO' && !/^[0-9A-F]{6}$/u.test(normalized)) {
         throw new TypeError('DOCX color must be a six-digit RGB value or auto');
@@ -895,7 +900,7 @@ function validatedOoxmlColor(value) {
     return normalized === 'AUTO' ? 'auto' : normalized;
 }
 
-function validateWordTableTextDirection(value) {
+function validateWordTableTextDirection(value: string): void {
     const supported = new Set([
         'lr', 'lrTb', 'lrTbV', 'lrV', 'rl', 'rlV', 'tb', 'tbLrV', 'tbRl', 'tbRlV', 'tbV', 'btLr',
     ]);
@@ -903,8 +908,8 @@ function validateWordTableTextDirection(value) {
         throw new TypeError(`DOCX table cell text direction is unsupported: ${value}`);
 }
 
-function insertWordPropertyChild(context, properties, child) {
-    const order = {
+function insertWordPropertyChild(context: WordAstContext, properties: OoxmlXmlElement, child: OoxmlXmlElement): void {
+    const order: Readonly<Record<string, readonly string[]>> = {
         pPr: [
             'pStyle', 'keepNext', 'keepLines', 'pageBreakBefore', 'framePr', 'widowControl', 'numPr',
             'suppressLineNumbers', 'pBdr', 'shd', 'tabs', 'suppressAutoHyphens', 'kinsoku', 'wordWrap',
@@ -947,7 +952,7 @@ function insertWordPropertyChild(context, properties, child) {
 
 // Copy direct appearance only. Identity, grid structure, conditional style flags,
 // revisions, fields and the contents of the reference cell stay with its owner.
-function inheritTableCellAppearance(context, target, source) {
+function inheritTableCellAppearance(context: WordAstContext, target: OoxmlXmlElement, source: OoxmlXmlElement | undefined) {
     const base = source && directWordChild(source, 'tcPr');
     if (!base) return;
     const properties = ensureWordChild(context, target, 'tcPr', 0);
@@ -960,7 +965,7 @@ function inheritTableCellAppearance(context, target, source) {
     }
 }
 
-function insertWordTableRow(context, table, rowIndex, referenceIndex) {
+function insertWordTableRow(context: WordAstContext, table: OoxmlXmlElement, rowIndex: number, referenceIndex: number): OoxmlXmlElement {
     const rows = tableRows(table);
     const index = validatedStructureIndex(rowIndex, rows.length, true, 'rowIndex');
     const grid = ensureWordTableGrid(context, table);
@@ -1005,7 +1010,7 @@ function insertWordTableRow(context, table, rowIndex, referenceIndex) {
     return row;
 }
 
-function assignNewStructuralIdentity(element) {
+function assignNewStructuralIdentity(element: OoxmlXmlElement) {
     setOoxmlAttribute(
         element,
         ooxmlName('mkid', 'id', OOXML_NAMESPACE.mokrewWordIdentifiers),
@@ -1013,13 +1018,13 @@ function assignNewStructuralIdentity(element) {
     );
 }
 
-function deleteWordTableRow(context, table, rowIndex) {
+function deleteWordTableRow(context: WordAstContext, table: OoxmlXmlElement, rowIndex: number): void {
     const controls = new Map();
     const rows = wordTableMembers(table, 'tr', controls);
     // Only cells receiving the old master or losing a merge flag are written.
     // An unrelated control in either neighbouring row remains untouched.
     const checked = new Set();
-    const checkNeighbour = (row, cell) => {
+    const checkNeighbour = (row: number, cell: OoxmlXmlElement) => {
         if (!context.partChanges) return;
         if (!checked.has(row)) {
             for (const owner of controls.get(row) ?? []) assertWordContentControlEditable(owner);
@@ -1041,7 +1046,7 @@ function deleteWordTableRow(context, table, rowIndex) {
         column += tableCellGridSpan(cell);
         const merge = tableCellVerticalMerge(cell);
         if (merge === 'none') continue;
-        const matching = (offset, state) => {
+        const matching = (offset: number, state: string) => {
             const other = tableCellAtGridColumn(rows[index + offset], start, columns);
             return other?.start === start && other.end + 1 === column && tableCellVerticalMerge(other.cell) === state
                 ? other.cell : undefined;
@@ -1049,8 +1054,8 @@ function deleteWordTableRow(context, table, rowIndex) {
         const next = matching(1, 'continue');
         if (merge === 'restart' && next) {
             checkNeighbour(rows[index + 1], next);
-            const properties = directWordChild(next, 'tcPr');
-            const bottom = directWordChild(directWordChild(properties, 'tcBorders') ?? properties, 'bottom');
+            const properties = directWordChild(next, 'tcPr')!;
+            const bottom = directWordChild(directWordChild(properties, 'tcBorders')! ?? properties, 'bottom');
             inheritTableCellAppearance(context, next, cell);
             const borders = directWordChild(properties, 'tcBorders');
             if (bottom && borders && bottom !== directWordChild(borders, 'bottom')) {
@@ -1062,15 +1067,15 @@ function deleteWordTableRow(context, table, rowIndex) {
             // content. Do not turn that placeholder into a visible blank line
             // when promoting it. Preserve formatted runs and any other markup.
             const tail = next.children.filter(node => node !== properties);
-            const blank = tail.length === 1 && tail[0].kind === 'element' && isWord(tail[0], 'p') ? tail[0] : undefined;
-            if (blank && blank.attributes.every(({ name }) => name.namespaceUri === OOXML_NAMESPACE.word2010 && name.localName === 'paraId')
-                && blank.children.length <= 1 && blank.children.every(run => run.kind === 'element' && isWord(run, 'r')
+            const blank = tail.length === 1 && tail[0]!.kind === 'element' && isWord(tail[0]!, 'p') ? tail[0] : undefined;
+            if (blank && blank.attributes.every(({ name }: { name: OoxmlQualifiedName }) => name.namespaceUri === OOXML_NAMESPACE.word2010 && name.localName === 'paraId')
+                && blank.children.length <= 1 && (blank.children as OoxmlXmlElement[]).every((run: OoxmlXmlElement) => run.kind === 'element' && isWord(run, 'r')
                     && !run.attributes.length && !run.children.length)
                 && childOoxmlElements(cell).some(node => isWord(node, 'p'))) {
                 next.children.splice(next.children.indexOf(blank), 1);
             }
             next.children.splice(next.children.indexOf(properties) + 1, 0,
-                ...cell.children.filter(node => node.kind !== 'element' || !isWord(node, 'tcPr')));
+                ...cell.children.filter((node: OoxmlXmlElement) => node.kind !== 'element' || !isWord(node, 'tcPr')));
             transferred.add(cell);
         } else if (merge === 'continue' && !next) {
             const previous = matching(-1, 'restart');
@@ -1084,7 +1089,7 @@ function deleteWordTableRow(context, table, rowIndex) {
     removeNode(table, rows[index]);
 }
 
-function insertWordTableColumn(context, table, columnIndex, referenceIndex) {
+function insertWordTableColumn(context: WordAstContext, table: OoxmlXmlElement, columnIndex: number, referenceIndex: number): OoxmlXmlElement[] {
     const grid = ensureWordTableGrid(context, table);
     const columns = childOoxmlElements(grid).filter((element) => isWord(element, 'gridCol'));
     const index = validatedStructureIndex(columnIndex, columns.length, true, 'columnIndex');
@@ -1093,10 +1098,10 @@ function insertWordTableColumn(context, table, columnIndex, referenceIndex) {
         ? getOoxmlAttribute(reference, context.wordNamespace, 'w') ?? '2400'
         : '2400';
     const gridInsertion = index < columns.length
-        ? grid.children.indexOf(columns[index])
+        ? grid.children.indexOf(columns[index]!)
         : grid.children.length;
     grid.children.splice(gridInsertion, 0, wordElement(context, 'gridCol', [wordAttribute(context, 'w', width)]));
-    const insertedCells = [];
+    const insertedCells: OoxmlXmlElement[] = [];
     for (const row of tableRows(table)) {
         const source = referenceIndex === undefined ? undefined : tableCellAtGridColumn(row, referenceIndex, columns.length);
         const cell = insertWordTableCellAtGridColumn(context, row, index, width, columns.length);
@@ -1109,38 +1114,38 @@ function insertWordTableColumn(context, table, columnIndex, referenceIndex) {
     return insertedCells;
 }
 
-function deleteWordTableColumn(context, table, columnIndex) {
+function deleteWordTableColumn(context: WordAstContext, table: OoxmlXmlElement, columnIndex: number): void {
     const grid = ensureWordTableGrid(context, table);
     const columns = childOoxmlElements(grid).filter((element) => isWord(element, 'gridCol'));
     if (columns.length <= 1)
         throw new Error('A DOCX table must retain at least one column');
     const index = validatedStructureIndex(columnIndex, columns.length, false, 'columnIndex');
     const width = getOoxmlAttribute(columns[index], context.wordNamespace, 'w') ?? '2400';
-    grid.children.splice(grid.children.indexOf(columns[index]), 1);
+    grid.children.splice(grid.children.indexOf(columns[index]!), 1);
     for (const row of tableRows(table)) {
         deleteWordTableCellAtGridColumn(context, row, index, width, columns.length);
     }
     offsetWordTableWidth(context, table, -Number(width));
 }
 
-function offsetWordTableWidth(context, table, delta) {
+function offsetWordTableWidth(context: WordAstContext, table: OoxmlXmlElement, delta: number) {
     const properties = directWordChild(table, 'tblPr');
     const width = properties && directWordChild(properties, 'tblW');
     const points = wordMeasure(getOoxmlAttribute(width, context.wordNamespace, 'w'), 20, { signed: false });
     if (points !== undefined && Number.isFinite(delta) && getOoxmlAttribute(width, context.wordNamespace, 'type') === 'dxa') {
-        setOoxmlAttribute(width, wordName(context, 'w'), wordTableWidthLexical(context.wordNamespace, 'dxa',
+        setOoxmlAttribute(width!, wordName(context, 'w'), wordTableWidthLexical(context.wordNamespace, 'dxa',
             Math.max(0, Math.round(points * 20 + delta))));
     }
 }
 
-function nextWordStructuralRevision(context, metadata) {
+function nextWordStructuralRevision(context: WordAstContext, metadata: Readonly<{ author?: string; date?: string }>): Readonly<{ id: string; author: string; date: string }> {
     const usedIds = usedWordRevisionIds(context);
     const id = nextNumericId(usedIds, 0);
     const resolved = validatedRevisionMetadata(metadata);
     return { id, ...resolved };
 }
 
-function markWordTableRowRevision(context, row, kind, metadata) {
+function markWordTableRowRevision(context: WordAstContext, row: OoxmlXmlElement, kind: 'ins' | 'del', metadata: Readonly<{ author?: string; date?: string }>): void {
     const properties = ensureWordChild(context, row, 'trPr', 0);
     if (childOoxmlElements(properties).some((element) => isWord(element, 'ins') || isWord(element, 'del'))) {
         throw new Error('DOCX table row already contains an unresolved structure revision');
@@ -1153,7 +1158,7 @@ function markWordTableRowRevision(context, row, kind, metadata) {
     ]));
 }
 
-function markWordTableCellRevision(context, cells, kind, metadata) {
+function markWordTableCellRevision(context: WordAstContext, cells: readonly OoxmlXmlElement[], kind: 'cellIns' | 'cellDel', metadata: Readonly<{ author?: string; date?: string }>): void {
     if (cells.length === 0)
         throw new Error('DOCX table column revision has no cells');
     const revision = nextWordStructuralRevision(context, metadata);
@@ -1170,7 +1175,7 @@ function markWordTableCellRevision(context, cells, kind, metadata) {
     }
 }
 
-function markWordTableColumnDeletion(context, table, columnIndex, metadata) {
+function markWordTableColumnDeletion(context: WordAstContext, table: OoxmlXmlElement, columnIndex: number, metadata: Readonly<{ author?: string; date?: string }>): void {
     const grid = ensureWordTableGrid(context, table);
     const columns = childOoxmlElements(grid).filter((element) => isWord(element, 'gridCol'));
     if (columns.length <= 1)
@@ -1195,7 +1200,7 @@ function markWordTableColumnDeletion(context, table, columnIndex, metadata) {
 
 // Keep the authored outer edges (including nil, theme colour and Strict
 // start/end spelling). Interior seams inherit the table's inside borders.
-function tableCellEdge(cell, side) {
+function tableCellEdge(cell: OoxmlXmlParent, side: string) {
     const properties = cell && directWordChild(cell, 'tcPr');
     const borders = properties && directWordChild(properties, 'tcBorders');
     if (!borders) return;
@@ -1203,7 +1208,7 @@ function tableCellEdge(cell, side) {
     return directWordChild(borders, side) ?? directWordChild(borders, alias);
 }
 
-function replaceTableCellEdge(context, cell, side, value?: ReturnType<typeof tableCellEdge>) {
+function replaceTableCellEdge(context: WordAstContext, cell: OoxmlXmlElement, side: string, value?: ReturnType<typeof tableCellEdge>) {
     const existing = tableCellEdge(cell, side);
     if (existing === value) return;
     const properties = ensureWordChild(context, cell, 'tcPr', 0);
@@ -1218,14 +1223,14 @@ function replaceTableCellEdge(context, cell, side, value?: ReturnType<typeof tab
     if (!childOoxmlElements(borders).length) removeDirectWordChild(properties, 'tcBorders');
 }
 
-function distributeCellEdges(context, cells) {
+function distributeCellEdges(context: WordAstContext, cells: OoxmlXmlElement[]) {
     for (const [i, cell] of cells.entries()) {
         if (i > 0) replaceTableCellEdge(context, cell, 'left');
         if (i < cells.length - 1) replaceTableCellEdge(context, cell, 'right');
     }
 }
 
-function mergeWordTableCells(context, table, startRowIndex, endRowIndex, startColumnIndex, endColumnIndex) {
+function mergeWordTableCells(context: WordAstContext, table: OoxmlXmlElement, startRowIndex: number, endRowIndex: number, startColumnIndex: number, endColumnIndex: number): void {
     const rows = tableRows(table);
     const firstRow = validatedStructureIndex(startRowIndex, rows.length, false, 'startRowIndex');
     const lastRow = validatedStructureIndex(endRowIndex, rows.length, false, 'endRowIndex');
@@ -1240,11 +1245,11 @@ function mergeWordTableCells(context, table, startRowIndex, endRowIndex, startCo
         row,
         cells: tableCellsForExactGridRange(row, firstColumn, lastColumn, columnCount),
     }));
-    if (ranges[0].cells.some(cell => tableCellVerticalMerge(cell) === 'continue')) {
+    if (ranges[0]!.cells.some(cell => tableCellVerticalMerge(cell) === 'continue')) {
         throw new Error('Expand the selection to include the entire vertically merged DOCX cell');
     }
     const next = rows[lastRow + 1];
-    if (next && wordTableRowGrid(next, columnCount).cells.some(cell => tableCellVerticalMerge(cell) === 'continue')) {
+    if (next && wordTableRowGrid(next, columnCount).cells.some((cell: OoxmlXmlElement) => tableCellVerticalMerge(cell) === 'continue')) {
         for (let column = firstColumn; column <= lastColumn; column += 1) {
             const previousCell = tableCellAtGridColumn(rows[lastRow], column, columnCount);
             const nextCell = tableCellAtGridColumn(next, column, columnCount);
@@ -1254,20 +1259,20 @@ function mergeWordTableCells(context, table, startRowIndex, endRowIndex, startCo
             }
         }
     }
-    const primary = ranges[0].cells[0];
+    const primary = ranges[0]!.cells[0]!;
     const collectedContent = ranges.flatMap(({ cells }) => cells).flatMap((cell) => cell.children.filter((node) => !(node.kind === 'element' && isWord(node, 'tcPr'))));
     const span = lastColumn - firstColumn + 1;
     const widths = childOoxmlElements(grid).filter(element => isWord(element, 'gridCol'));
     const width = widths.slice(firstColumn, lastColumn + 1).reduce((sum, column) => sum + Number(getOoxmlAttribute(column, context.wordNamespace, 'w') ?? '2400'), 0);
     for (let rowOffset = 0; rowOffset < ranges.length; rowOffset += 1) {
-        const { row, cells } = ranges[rowOffset];
-        const target = cells[0];
+        const { row, cells } = ranges[rowOffset]!;
+        const target = cells[0]!;
         if (cells.length > 1) {
-            replaceTableCellEdge(context, target, 'right', tableCellEdge(cells.at(-1), 'right'));
+            replaceTableCellEdge(context, target, 'right', tableCellEdge(cells.at(-1)!, 'right'));
             // A single edge cannot hold several segment styles. Keep the
             // first explicit declaration in document order on each side.
             for (const side of ['top', 'bottom']) {
-                const source = cells.find(cell => tableCellEdge(cell, side));
+                const source = cells.find((cell) => tableCellEdge(cell, side));
                 if (source) replaceTableCellEdge(context, target, side, tableCellEdge(source, side));
             }
         }
@@ -1278,18 +1283,18 @@ function mergeWordTableCells(context, table, startRowIndex, endRowIndex, startCo
             removeNode(row, cell);
         if (rowOffset > 0) {
             target.children = [
-                ...target.children.filter((node) => node.kind === 'element' && isWord(node, 'tcPr')),
+                ...target.children.filter((node): node is OoxmlXmlElement => node.kind === 'element' && isWord(node, 'tcPr')),
                 createParagraph(context, [{ text: '' }]),
             ];
         }
     }
     primary.children = [
-        ...primary.children.filter((node) => node.kind === 'element' && isWord(node, 'tcPr')),
+        ...primary.children.filter((node): node is OoxmlXmlElement => node.kind === 'element' && isWord(node, 'tcPr')),
         ...collectedContent,
     ];
 }
 
-function splitWordTableCell(context, table, rowIndex, columnIndex, requested = {}) {
+function splitWordTableCell(context: WordAstContext, table: OoxmlXmlElement, rowIndex: number, columnIndex: number, requested: Record<string, any> = {}): void {
     const rows = tableRows(table);
     const grid = ensureWordTableGrid(context, table);
     const columns = childOoxmlElements(grid).filter((element) => isWord(element, 'gridCol'));
@@ -1332,11 +1337,11 @@ function splitWordTableCell(context, table, rowIndex, columnIndex, requested = {
     // Extend the last physical row, continuing adjacent cells across all new rows.
     if (rowCount > targets.length) {
         const last = startRow + targets.length - 1;
-        splitUnmergedWordTableCell(context, table, rows, grid, columns, last, targets.at(-1), 1 + rowCount - targets.length, 1);
+        splitUnmergedWordTableCell(context, table, rows, grid, columns, last, targets.at(-1)!, 1 + rowCount - targets.length, 1);
         const updated = tableRows(table);
         while (targets.length < rowCount) {
             const next = tableCellAtGridColumn(updated[startRow + targets.length], logicalColumn, columns.length);
-            targets.push(next);
+            targets.push(next!);
         }
     }
     const rowStarts = new Map(Array.from({length:rowCount}, (_, group) => {
@@ -1346,18 +1351,18 @@ function splitWordTableCell(context, table, rowIndex, columnIndex, requested = {
     const edges = [0];
     for (const col of columns.slice(logicalColumn, logicalColumn+span)) {
         const w = Number(getOoxmlAttribute(col, context.wordNamespace, 'w'));
-        edges.push(edges.at(-1) + (Number.isSafeInteger(w) && w > 0 ? w : 2400));
+        edges.push(edges.at(-1)! + (Number.isSafeInteger(w) && w > 0 ? w : 2400));
     }
-    const total = edges.at(-1);
+    const total = edges.at(-1)!;
     if (total < columnCount) throw new RangeError('拆分后的列宽过小。');
     const boundaries = Array.from({length:columnCount+1}, (_, i) => span % columnCount === 0
         ? edges[i*span/columnCount] : Math.round(i * total / columnCount));
     // Refine only the tracks cut by a new boundary. Cells on unaffected rows span
     // the refined tracks and retain their original physical width.
-    const refined = [...new Set([...edges, ...boundaries])].sort((a,b) => a-b);
+    const refined = [...new Set([...edges, ...boundaries])].sort((a,b) => a!-b!);
     if (refined.length !== edges.length) {
         const updated = tableRows(table);
-        const shift = pos => pos <= logicalColumn ? 0 : pos >= logicalColumn+span
+        const shift = (pos: number) => pos <= logicalColumn ? 0 : pos >= logicalColumn+span
             ? refined.length-edges.length : refined.indexOf(edges[pos-logicalColumn]) - (pos-logicalColumn);
         for (const row of updated) {
             const shape = wordTableRowGrid(row, columns.length);
@@ -1372,30 +1377,30 @@ function splitWordTableCell(context, table, rowIndex, columnIndex, requested = {
             if (shape.after && extra) changeWordRowGap(context, row, 'After', shape.after + extra, 0);
         }
         for (let i = 0; i < span; i++) {
-            const col = columns[logicalColumn+i];
+            const col = columns[logicalColumn+i]!;
             const start = refined.indexOf(edges[i]), end = refined.indexOf(edges[i+1]);
             if (end === start+1) continue;
-            setOoxmlAttribute(col, wordName(context,'w'), String(refined[start+1]-refined[start]));
+            setOoxmlAttribute(col, wordName(context,'w'), String(refined[start+1]!-refined[start]!));
             const newCols = refined.slice(start+1,end).map((w,k) => wordElement(context,'gridCol',[
-                wordAttribute(context,'w',String(refined[start+2+k]-w))]));
+                wordAttribute(context,'w',String(refined[start+2+k]!-w!))]));
             grid.children.splice(grid.children.indexOf(col)+1,0,...newCols);
         }
     }
-    const widths = boundaries.slice(1).map((v,i) => v-boundaries[i]);
+    const widths = boundaries.slice(1).map((v,i) => v!-boundaries[i]!);
     const sizes = boundaries.slice(1).map((v,i) => refined.indexOf(v)-refined.indexOf(boundaries[i]));
     for (const [index, target] of targets.entries()) {
         const groupSize = rowStarts.get(index);
         const merge = groupSize === 1 ? undefined : groupSize ? 'restart' : 'continue';
-        setTableCellGridSpan(context, target.cell, sizes[0]);
+        setTableCellGridSpan(context, target.cell, sizes[0]!);
         setTableCellVerticalMerge(context, target.cell, merge);
         setCellGridWidth(context, target.cell, widths[0]);
-        const owner = findParent(target.row, target.cell);
+        const owner = findParent(target.row, target.cell)!;
         let insertionPoint = owner.children.indexOf(target.cell) + 1;
         const fragments = [target.cell];
         for (let offset = 1; offset < columnCount; offset += 1) {
             const cell = createTableCell(context, String(widths[offset]));
             inheritTableCellAppearance(context, cell, target.cell);
-            if (sizes[offset] > 1) setTableCellGridSpan(context, cell, sizes[offset]);
+            if (sizes[offset]! > 1) setTableCellGridSpan(context, cell, sizes[offset]!);
             if (merge) setTableCellVerticalMerge(context, cell, merge);
             owner.children.splice(insertionPoint++, 0, cell);
             fragments.push(cell);
@@ -1404,9 +1409,9 @@ function splitWordTableCell(context, table, rowIndex, columnIndex, requested = {
     }
 }
 
-function splitUnmergedWordTableCell(context, table, rows, grid, columns, rowIndex, target, rowCount, columnCount, ratio) {
-    const row = rows[rowIndex];
-    const gridColumn = columns[target.start];
+function splitUnmergedWordTableCell(context: WordAstContext, table: OoxmlXmlElement, rows: OoxmlXmlElement[], grid: OoxmlXmlElement, columns: OoxmlXmlElement[], rowIndex: number, target: Record<string, any>, rowCount: number, columnCount: number, ratio?: number) {
+    const row = rows[rowIndex]!;
+    const gridColumn = columns[target.start]!;
     const originalWidth = Number(getOoxmlAttribute(gridColumn, context.wordNamespace, 'w'));
     const width = Number.isInteger(originalWidth) && originalWidth >= columnCount ? originalWidth : 2400;
     const base = Math.floor(width / columnCount);
@@ -1438,7 +1443,7 @@ function splitUnmergedWordTableCell(context, table, rows, grid, columns, rowInde
         inheritTableCellAppearance(context, cell, target.cell);
         return cell;
     });
-    const cellOwner = findParent(row, target.cell);
+    const cellOwner = findParent(row, target.cell)!;
     cellOwner.children.splice(cellOwner.children.indexOf(target.cell) + 1, 0, ...added);
     distributeCellEdges(context, [target.cell, ...added]);
     if (rowCount === 1) return;
@@ -1446,7 +1451,7 @@ function splitUnmergedWordTableCell(context, table, rows, grid, columns, rowInde
     const gridColumns = childOoxmlElements(grid).filter(column => isWord(column, 'gridCol'));
     const shape = wordTableRowGrid(row, gridColumns.length);
     let cursor = shape.before;
-    const cellSpecs = shape.cells.map(cell => {
+    const cellSpecs = shape.cells.map((cell: OoxmlXmlElement) => {
         const span = tableCellGridSpan(cell);
         const width = gridColumns.slice(cursor, cursor + span)
             .reduce((sum, column) => sum + Number(getOoxmlAttribute(column, context.wordNamespace, 'w') ?? '2400'), 0);
@@ -1458,10 +1463,10 @@ function splitUnmergedWordTableCell(context, table, rows, grid, columns, rowInde
     const properties = directWordChild(row, 'trPr');
     const rowFlags = properties && cloneOoxmlNode(properties);
     if (rowFlags) for (const name of ['ins', 'del', 'trPrChange', 'trHeight']) removeDirectWordChild(rowFlags, name);
-    const rowOwner = findParent(table, row);
+    const rowOwner = findParent(table, row)!;
     const insertAt = rowOwner.children.indexOf(row) + 1;
     for (let count = 1; count < rowCount; count += 1) {
-        const cells = cellSpecs.map(({ span, width, continues, source }) => {
+        const cells = cellSpecs.map(({ span, width, continues, source }: Record<string, any>) => {
             const cell = createTableCell(context, String(width));
             inheritTableCellAppearance(context, cell, source);
             replaceTableCellEdge(context, cell, 'top');
@@ -1477,12 +1482,12 @@ function splitUnmergedWordTableCell(context, table, rows, grid, columns, rowInde
     for (const cell of shape.cells) replaceTableCellEdge(context, cell, 'bottom');
 }
 
-function setCellGridWidth(context, cell, twips) {
+function setCellGridWidth(context: WordAstContext, cell: OoxmlXmlElement, twips: number | undefined) {
     const properties = ensureWordChild(context, cell, 'tcPr', 0);
     const previous = directWordChild(properties, 'tcW');
     if (previous) removeNode(properties, previous);
     insertWordPropertyChild(context, properties, wordElement(context, 'tcW', [
-        wordAttribute(context, 'w', wordTableWidthLexical(context.wordNamespace, 'dxa', twips)), wordAttribute(context, 'type', 'dxa'),
+        wordAttribute(context, 'w', wordTableWidthLexical(context.wordNamespace, 'dxa', twips!)), wordAttribute(context, 'type', 'dxa'),
     ]));
 }
 export { importWordMathAstNode, importedMathQualifiedName, existingNamespacePrefix, stableNamespacePrefix, validXmlLocalName, validatedWordHyperlink, createRun, validateWordLastRenderedPageBreakEdit, validateWordDynamicBlockEdit, wordDynamicBlockElementName, validateWordHyphenEdit, validateWordPositionalTabEdit, validateWordRubyEdit, createWordRuby, validateWordBreakEdit, createTable, setWordTableProperties, setWordTableRowProperties, setWordTableCellProperties, patchTrackedWordProperties, patchWordTableProperties, patchWordTableRowProperties, patchWordTableCellProperties, patchWordPropertyValue, patchWordPropertyToggle, patchWordTableWidth, patchWordPointMeasure, patchWordShading, patchWordBorders, patchWordCellMargins, validatedPointValue, validatedShortToken, validatedOoxmlColor, validateWordTableTextDirection, insertWordPropertyChild, insertWordTableRow, deleteWordTableRow, insertWordTableColumn, deleteWordTableColumn, nextWordStructuralRevision, markWordTableRowRevision, markWordTableCellRevision, markWordTableColumnDeletion, mergeWordTableCells, splitWordTableCell };

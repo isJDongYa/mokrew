@@ -78,6 +78,6 @@ export function pdfCmykLabTable(bytes:Uint8Array) {
       }
     }
     const [l=0,u=0,v=0]=out.map((x,i)=>b[i]!(x));
-    return labToRgb(d50,[l*100,u*255-128,v*255-128]) as number[];
+    return labToRgb(d50 as Parameters<typeof labToRgb>[0],[l*100,u*255-128,v*255-128]) as number[];
   };
 }

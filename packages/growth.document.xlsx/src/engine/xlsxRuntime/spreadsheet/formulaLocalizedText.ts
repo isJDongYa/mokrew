@@ -1,6 +1,6 @@
 type Scalar = {kind:'blank'} | {kind:'number';value:number} | {kind:'text';value:string}
   | {kind:'boolean';value:boolean} | {kind:'error';code:string};
-type Value = Scalar | {kind:'array';rows:Scalar[][]};
+type Value = Scalar | {kind:'array';rows:readonly (readonly Scalar[])[]};
 type Values = {
   number:(n:number)=>Scalar; error:(code:string)=>Scalar; text:(text:string)=>Scalar;
   array:(rows:Scalar[][])=>Value; numeric:(s:Scalar)=>number|undefined;

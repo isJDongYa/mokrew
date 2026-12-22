@@ -1,16 +1,16 @@
-// @ts-nocheck
+import type { PdfPatternContext, PdfPatternDict, PdfTilingPatternMetadata } from '../pdfTypes.js';
 import { pdfDictFromValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, pdfStreamFromValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
-function resolvePatternValue(context, value) {
+function resolvePatternValue(context: PdfPatternContext, value: unknown): unknown {
     return context.resolveValue(value);
 }
-function dictValue(context, dict, key) {
+function dictValue(context: PdfPatternContext, dict: PdfPatternDict, key: string): unknown {
     return resolvePatternValue(context, dict.entries[key]);
 }
-function integerInRange(value, allowedValues, fallback) {
+function integerInRange<const TValues extends readonly number[]>(value: unknown, allowedValues: TValues, fallback: TValues[number]): TValues[number] {
     const numberValue = numericValue(value);
-    return allowedValues.includes(numberValue ?? NaN) ? numberValue : fallback;
+    return allowedValues.includes(numberValue ?? NaN) ? numberValue! : fallback;
 }
-function normalizedPdfBox(value) {
+function normalizedPdfBox(value: unknown): [number, number, number, number] | null {
     const values = numberArray(value);
     if (!values || values.length < 4) {
         return null;
@@ -21,13 +21,13 @@ function normalizedPdfBox(value) {
     }
     return [x1, y1, x2, y2];
 }
-function normalizedPdfMatrix(value) {
+function normalizedPdfMatrix(value: unknown): [number, number, number, number, number, number] {
     const values = numberArray(value);
     return values && values.length >= 6
-        ? values.slice(0, 6)
+        ? values.slice(0, 6) as [number, number, number, number, number, number]
         : [1, 0, 0, 1, 0, 0];
 }
-export function resolvePdfTilingPattern(context, value) {
+export function resolvePdfTilingPattern(context: PdfPatternContext, value: unknown): PdfTilingPatternMetadata | null {
     const stream = pdfStreamFromValue(resolvePatternValue(context, value));
     if (!stream) {
         return null;

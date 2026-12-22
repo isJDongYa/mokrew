@@ -1,3 +1,4 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { findOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import type { sheetAxes } from '@mokrew/document/sheet-layout';
@@ -37,7 +38,7 @@ export function visibleVmlControls(entries:ReadonlyMap<string,Uint8Array>,part:s
   const seen=new Set<string>();
   const root=xlsxLegacyDrawingRoot(entries,part);
   for(const shape of children(root,ns.vml,'shape')) {
-    const id=getXlsxVmlShapeId(shape);
+    const id=getXlsxVmlShapeId(shape as OoxmlXmlElement);
     if(!id)continue;
     if(seen.has(id)){visible.delete(id);continue}
     seen.add(id);

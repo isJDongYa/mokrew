@@ -1,8 +1,9 @@
-// @ts-nocheck
+import type { PdfFontDefinition } from '../pdfTypes.js';
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 // Font metrics adapted into TypeScript from Mozilla PDF.js (Apache-2.0).
 // See LICENSES/third-party/datasets/pdf-tables.txt for the upstream notices.
 import { pdfArrayValue as arrayValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
-const TIMES_ROMAN_WIDTHS = {
+const TIMES_ROMAN_WIDTHS: Record<string, number> = {
     space: 250,
     exclam: 333,
     quotedbl: 408,
@@ -99,7 +100,7 @@ const TIMES_ROMAN_WIDTHS = {
     braceright: 480,
     asciitilde: 541,
 };
-const HELVETICA_WIDTHS = {
+const HELVETICA_WIDTHS: Record<string, number> = {
     space: 278,
     exclam: 278,
     quotedbl: 355,
@@ -210,7 +211,7 @@ const HELVETICA_EXTENDED_WIN_ANSI_WIDTHS = [
     556, 556, 556, 556, 556, 556, 556, 584, 611, 556, 556, 556, 556, 500, 556, 500,
 ];
 
-export function pdfHelveticaWinAnsiWidths(encodingGlyphNames) {
+export function pdfHelveticaWinAnsiWidths(encodingGlyphNames: any) {
     const printable = Array.from({length:95},(_, index)=>{
         const glyph = encodingGlyphNames[32 + index];
         if (glyph === 'quotesingle') return 191;
@@ -268,7 +269,7 @@ const HELVETICA_BOLD_WIDTHS = {
     x: 556,
     y: 556,
 };
-const STANDARD_TYPE1_WIDTHS = {
+const STANDARD_TYPE1_WIDTHS: Record<string, Record<string, number> | number> = {
     Courier: 600,
     'Courier-Bold': 600,
     'Courier-BoldOblique': 600,
@@ -279,7 +280,7 @@ const STANDARD_TYPE1_WIDTHS = {
     'Helvetica-Oblique': HELVETICA_WIDTHS,
     'Times-Roman': TIMES_ROMAN_WIDTHS,
 };
-function standardType1Width(font, code) {
+function standardType1Width(font: PdfFontDefinition, code: number): number | null {
     if (font.subtype !== 'Type1') {
         return null;
     }
@@ -294,11 +295,11 @@ function standardType1Width(font, code) {
     const width = widths[glyphName];
     return typeof width === 'number' && Number.isFinite(width) ? width : null;
 }
-function cidMetricValues(value, components) {
+function cidMetricValues(value: PdfValue | undefined, components: number) {
     const result=new Map();
     const entries=arrayValue(value);
-    const validCid=value=>Number.isInteger(value) && value>=0 && value<=65535;
-    const validMetrics=tuple=>tuple.length===components && tuple.every(item=>typeof item==='number' && Number.isFinite(item));
+    const validCid=(value: number)=>Number.isInteger(value) && value>=0 && value<=65535;
+    const validMetrics=(tuple: any[])=>tuple.length===components && tuple.every(item=>typeof item==='number' && Number.isFinite(item));
     for(let index=0;index<entries.length;){
         const first=entries[index++];
         const next=entries[index++];
@@ -319,21 +320,21 @@ function cidMetricValues(value, components) {
     }
     return result;
 }
-export function parsePdfCidWidthArray(value) {
+export function parsePdfCidWidthArray(value: PdfValue | undefined): Map<number, number> {
     return cidMetricValues(value,1);
 }
-export function parsePdfCidVerticalMetrics(value) {
+export function parsePdfCidVerticalMetrics(value: PdfValue | undefined) {
     return cidMetricValues(value,3);
 }
-export function parsePdfCidDefaultVerticalMetrics(value) {
+export function parsePdfCidDefaultVerticalMetrics(value: unknown) {
     const tuple=arrayValue(value);
     return tuple.length===2 && tuple.every(Number.isFinite) ? tuple : [880,-1000];
 }
-export function pdfGlyphVerticalMetrics(font,cid,width) {
+export function pdfGlyphVerticalMetrics(font: PdfFontDefinition,cid: any,width: number) {
     const [originY,advance] = font.verticalDefault;
-    return font.cidVerticalMetrics.get(cid) ?? [advance,width/2,originY];
+    return font.cidVerticalMetrics!.get(cid) ?? [advance,width/2,originY];
 }
-export function pdfGlyphWidth(font, code, decoded) {
+export function pdfGlyphWidth(font: PdfFontDefinition, code: number, decoded?: string): number {
     const cidWidth = font.cidWidths.get(code);
     if (typeof cidWidth === 'number' && Number.isFinite(cidWidth)) {
         return cidWidth;
@@ -343,7 +344,7 @@ export function pdfGlyphWidth(font, code, decoded) {
     // the displacement component of FontMatrix participates in advancing.
     if (font.subtype === 'Type3') {
         const scale = font.type3FontMatrix?.[0] ?? .001;
-        return (Number.isFinite(width) ? width : font.defaultWidth) * (scale * 1000);
+        return (Number.isFinite(width) ? width : font.defaultWidth)! * (scale * 1000);
     }
     if (typeof width === 'number' && Number.isFinite(width)) {
         return width;
@@ -353,13 +354,13 @@ export function pdfGlyphWidth(font, code, decoded) {
     if (font.standardOutline && font.cffFont?.advanceWidth) {
         const name = font.encodingGlyphNames.get(code);
         const index = (name && font.cffFont.glyphIndexForGlyphName(name))
-            ?? (decoded ? font.cffFont.glyphIndexForCodePoint(decoded.codePointAt(0)) : null);
+            ?? (decoded ? font.cffFont.glyphIndexForCodePoint!(decoded.codePointAt(0)) : null);
         const advance = font.cffFont.advanceWidth(index);
         if (advance !== null) return advance * 1000 / font.cffFont.unitsPerEm;
     }
     if (font.subtype === 'Type1' && font.fontSource === 'standard-font' && decoded && font.trueTypeFont) {
-        const glyph = font.trueTypeFont.glyphIndexForCodePoint(decoded.codePointAt(0));
-        const advance = glyph === null ? null : font.trueTypeFont.advanceWidth(glyph);
+        const glyph = font.trueTypeFont.glyphIndexForCodePoint(decoded.codePointAt(0)!);
+        const advance = glyph === null ? null : font.trueTypeFont.advanceWidth!(glyph);
         if (advance !== null) return advance * 1000 / font.trueTypeFont.unitsPerEm;
     }
     return font.defaultWidth;

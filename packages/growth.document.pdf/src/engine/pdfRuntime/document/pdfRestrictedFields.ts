@@ -23,9 +23,9 @@ export function restrictedPdfFields(model:PdfDocumentModel) {
         const stream=isPdfStream(node);
         const entries=stream ? node.dict.entries : isPdfDict(node) ? node.entries : undefined;
         if (!entries) continue;
-        const subtype=entries.Subtype?.value;
-        const type=entries.Type?.value;
-        const field=entries.FT?.value;
+        const subtype=(entries.Subtype as { value?: string })?.value;
+        const type=(entries.Type as { value?: string })?.value;
+        const field=(entries.FT as { value?: string })?.value;
         const check=(context:string,keys:readonly string[],path:string[]=[],invalid=false)=>{
             let dict=entries;
             for (const part of path) {
@@ -44,7 +44,7 @@ export function restrictedPdfFields(model:PdfDocumentModel) {
             }
         };
         if (field==='Btn' || field==='Sig') {
-            const radio=field==='Btn' && (model.resolve(entries.Ff)&0x18000)===0x8000;
+            const radio=field==='Btn' && ((model.resolve(entries.Ff)! as number)&0x18000)===0x8000;
             check(field,radio?['RV','DS']:['Q','RV','DS']);
         }
         if (type==='Annot' || entries.Rect!=null) {
@@ -53,7 +53,7 @@ export function restrictedPdfFields(model:PdfDocumentModel) {
             if (subtype==='PolyLine') check('PolyLine',['BE']);
             if (subtype==='Link') check('Link',['Path']);
         }
-        if (entries.S?.value==='Launch') check('Launch',['Mac','Unix']);
+        if ((entries.S as { value?: string })?.value==='Launch') check('Launch',['Mac','Unix']);
         if (type==='OCG') check('CreatorInfo',['SubType'],['Usage','CreatorInfo']);
         if (type==='Sig') check('SigQ',['V'],['Prop_Build','SigQ']);
         if (isPdfDocumentTimestamp(entries)) check('DocTimeStamp',
@@ -61,11 +61,11 @@ export function restrictedPdfFields(model:PdfDocumentModel) {
         if (subtype==='CIDFontType0' || subtype==='CIDFontType2') {
             check(subtype,subtype==='CIDFontType0'?['ToUnicode','CIDToGIDMap']:['ToUnicode']);
         }
-        if (stream && entries.Filter?.value==='CCITTFaxDecode')
+        if (stream && (entries.Filter as { value?: string })?.value==='CCITTFaxDecode')
             check('CCITTFaxDecode',['Blackls1'],['DecodeParms']);
         if (!stream && type!=='FontDescriptor') continue;
         for (const edge of model.objectReferences.incoming.get(id) ?? []) {
-            const parent=edge.fromKey && model.objects.get(edge.fromKey)?.value?.entries;
+            const parent=edge.fromKey && (model.objects.get(edge.fromKey)?.value as { entries: Record<string, any> })?.entries;
             if (!parent) continue;
             const role=edge.path[0];
             if (stream && parent.Type?.value==='FontDescriptor') {

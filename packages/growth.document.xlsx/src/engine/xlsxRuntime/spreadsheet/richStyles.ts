@@ -1,3 +1,4 @@
+import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -119,7 +120,7 @@ export function parseXlsxRichStyles(entries:ReadonlyMap<string,Uint8Array>, mode
   const partPath = link.resolvedTarget;
   if (links.length !== 1 || !bagsPart || !context.bagStructuresPart || !context.dataPart || !context.structurePart
     || link.targetMode !== 'Internal' || !partPath || !entries.has(partPath)
-    || ooxmlContentTypeForPart(model.contentTypes,partPath)?.toLowerCase() !== XLSX_RICH_STYLES_CONTENT_TYPE.toLowerCase())
+    || ooxmlContentTypeForPart(model.contentTypes as OoxmlContentTypesModel,partPath)?.toLowerCase() !== XLSX_RICH_STYLES_CONTENT_TYPE.toLowerCase())
     throw new Error('XLSX rich style relationship or content type is invalid: '+partPath);
   const tree = processMarkupCompatibility(inspectXlsxPartTree(entries, partPath), supported);
   const root = tree.children.find((child:{kind:string}) => child.kind === 'element') as Element|undefined;

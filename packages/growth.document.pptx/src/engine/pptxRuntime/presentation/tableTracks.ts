@@ -1,3 +1,4 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { randomInt } from 'node:crypto';
 import { getOoxmlAttribute, childOoxmlElements, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -20,12 +21,12 @@ export function readPptxTableTrack(node: XmlNode, kind: Track, onMarker?: (node:
     .filter((item: XmlNode) => getOoxmlAttribute(item, '', 'uri')?.toUpperCase() === uri);
   if (!extensions.length) return {};
   if (extensions.length !== 1) return { nativeIdIssue: 'duplicate-marker' };
-  const markers = childOoxmlElements(extensions[0], identityNamespace, localName);
+  const markers = childOoxmlElements(extensions[0]!, identityNamespace, localName);
   if (markers.length !== 1) return { nativeIdIssue: markers.length ? 'duplicate-marker' : 'missing-marker' };
   const raw: string | undefined = getOoxmlAttribute(markers[0], '', 'val')?.trim();
   const value = Number(raw);
   if (!raw || !/^(?:\+?\d+|-0+)$/u.test(raw) || value > 0xffffffff) return { nativeIdIssue: 'invalid-value' };
-  onMarker?.(markers[0]);
+  onMarker?.(markers[0]!);
   return { nativeId: Math.abs(value) };
 }
 
@@ -44,7 +45,7 @@ export function allocatePptxTableTrackId(existing: readonly (number | undefined)
 export function preparePptxTableTrackClone(node: XmlNode, originals: readonly XmlNode[], kind: Track, identity?: number): void {
   const drawing = node.name.namespaceUri;
   const inherited = new Set(childOoxmlElements(node, drawing, 'extLst'));
-  node.children = node.children.filter(child => !inherited.has(child));
+  node.children = node.children.filter(child => !inherited.has(child as OoxmlXmlElement));
   const known = originals.map(item => readPptxTableTrackId(item, kind));
   const value = identity ?? allocatePptxTableTrackId(known);
   if (value === undefined) return;

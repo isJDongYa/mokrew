@@ -26,10 +26,10 @@ export function withoutExcelRevisionPointer<T extends {source:XlsxPackageSource}
   const part=source.xmlParts.get(path);
   if(!part)return ast;
   const workbook=(tree:Tree)=>tree.children.find((e):e is Element=>e.kind==='element'&&e.name.localName==='workbook');
-  const root=workbook(part.tree);
+  const root=workbook(part.tree as Tree);
   if(!root||!hasPointer(root))return ast;
   const draft=createXlsxXmlPartDraft(part);
-  removePointers(workbook(draft.tree)!);
+  removePointers(workbook(draft.tree as Tree)!);
   const parts=new Map(source.xmlParts);
   parts.set(path,draft.commit());
   return {...ast,source:{...source,xmlParts:parts}};

@@ -1,4 +1,8 @@
-// @ts-nocheck
+import type {
+  XlsxActiveContentModel, XlsxExtensionCatalogModel, XlsxExtensionNamespaceDefinition,
+  XlsxExtensionPolicy, XlsxPackageInspection,
+} from './spreadsheetTypes.js';
+import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { inspectFilterAlternates, isExtendedFilterNode } from './filterAlternates.js';
 import { revisionIdentifier, xr9 } from './revisionIdentifiers.js';
 import { inspectPivotRichInfo, pivotRichNamespace } from './pivotRichInfo.js';
@@ -25,7 +29,7 @@ import { indexedGrid } from './gridSource.js';
 import { readXlsxPackageGraph, xlsxXmlPartReader } from '../opc/partTrees.js';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { decodeOoxmlXmlSource, parseOoxmlXml, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
-export const XLSX_EXTENSION_NAMESPACE_REGISTRY = Object.freeze([
+export const XLSX_EXTENSION_NAMESPACE_REGISTRY: readonly XlsxExtensionNamespaceDefinition[] = Object.freeze([
     extension('http://schemas.microsoft.com/office/excel/2006/main', 2006, 'excel-legacy-extension'),
     extension('http://schemas.microsoft.com/office/spreadsheetml/2009/9/main', 2009, 'excel-2010'),
     extension('http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac', 2009, 'additional-characteristics'),
@@ -65,7 +69,7 @@ export const XLSX_EXTENSION_NAMESPACE_REGISTRY = Object.freeze([
 // every unrelated note, chart or workbook metadata change.
 const usedNamespaces = new WeakMap();
 const pythonSources = new WeakSet();
-export function inspectXlsxExtensions(entries, inspection, sheets, advancedData, workbookRoot) {
+export function inspectXlsxExtensions(entries: OoxmlArchiveEntries, inspection: XlsxPackageInspection, sheets: any[], advancedData: Record<string, any>, workbookRoot: any): XlsxExtensionCatalogModel {
     const packageModel = readXlsxPackageGraph(entries);
     const media = inspectXlsxMedia(entries,packageModel,inspection.profile);
     const namedViews = inspectNamedSheetViews(entries,packageModel,inspection.profile,sheets);
@@ -74,24 +78,24 @@ export function inspectXlsxExtensions(entries, inspection, sheets, advancedData,
     const models = inspectModelParts(entries,packageModel);
     const customData = inspectXlsxCustomData(entries,packageModel,inspection.parts.workbook,inspection.profile);
     const xmlBindings = inspectXmlMapBindings(entries,packageModel,inspection,sheets);
-    const namespaces = new Set();
-    const revisionIdentifiers = [];
-    const branches = {items:[],issues:[]};
-    const collect = (partPath, {names, ids,filterBranches}) => {
+    const namespaces = new Set<string>();
+    const revisionIdentifiers: Record<string, any>[] = [];
+    const branches: {items: Record<string, any>[]; issues: Record<string, any>[]} = {items:[],issues:[]};
+    const collect = (partPath: string, {names, ids,filterBranches}: Record<string, any>) => {
         if(filterBranches){
             for(const kind of ['items','issues'])for(const item of filterBranches[kind])
-                branches[kind].push(Object.freeze({...item,partPath}));
+                branches[kind as keyof typeof branches].push(Object.freeze({...item,partPath}));
         }
         for (const namespace of names) namespaces.add(namespace);
         for (const item of ids) revisionIdentifiers.push(Object.freeze({...item, partPath}));
     };
     for (const partPath of [...entries.keys()].sort()) {
         if (!partPath.endsWith('.xml') || partPath === '[Content_Types].xml' ||
-            ((customData||models) && ['application/binary',dataModelType].includes(ooxmlContentTypeForPart(packageModel.contentTypes,partPath)?.toLowerCase())))
+            ((customData||models) && ['application/binary',dataModelType].includes(ooxmlContentTypeForPart(packageModel.contentTypes,partPath)?.toLowerCase()!)))
             continue;
-        const tree = entries[xlsxXmlPartReader]?.(partPath);
-        const source = tree ?? entries.get(partPath);
-        if (!tree && indexedGrid(source)) {
+        const tree = (entries as import('../opc/partTrees.js').PartArchive)[xlsxXmlPartReader]?.(partPath);
+        const source = tree ?? entries.get(partPath)!;
+        if (!tree && indexedGrid(source as Uint8Array)) {
             namespaces.add('http://schemas.openxmlformats.org/spreadsheetml/2006/main');
             continue;
         }
@@ -101,11 +105,11 @@ export function inspectXlsxExtensions(entries, inspection, sheets, advancedData,
             collect(partPath, prior);
             continue;
         }
-        const local = {names:new Set(),ids:[]};
-        const document = tree ?? parseOoxmlXml(decodeOoxmlXmlSource(source), partPath);
+        const local: Record<string, any> = {names:new Set(),ids:[]};
+        const document = tree ?? parseOoxmlXml(decodeOoxmlXmlSource(source as Uint8Array), partPath);
         visitOoxmlElements(document, (element) => {
-            if(isExtendedFilterNode(element)) local.hasFilters=true;
-            if (element.name.localName==='f' && pythonCandidate(element)) {
+            if(isExtendedFilterNode(element as Parameters<typeof isExtendedFilterNode>[0])) local.hasFilters=true;
+            if (element.name.localName==='f' && pythonCandidate(element as Parameters<typeof pythonCandidate>[0])) {
                 candidates.add(partPath);
                 pythonSources.add(source);
             }
@@ -115,21 +119,21 @@ export function inspectXlsxExtensions(entries, inspection, sheets, advancedData,
                 if (attribute.name.namespaceUri && attribute.name.namespaceUri !== 'http://www.w3.org/2000/xmlns/') {
                     local.names.add(attribute.name.namespaceUri);
                     if (attribute.name.localName === 'uid') {
-                        const id = revisionIdentifier(element, attribute.name.namespaceUri, attribute.value);
+                        const id = revisionIdentifier(element as Parameters<typeof revisionIdentifier>[0], attribute.name.namespaceUri, attribute.value);
                         if (id) local.ids.push(id);
                     }
                 }
             }
         });
         if(local.hasFilters) local.filterBranches=inspectFilterAlternates(partPath,
-            document.children.find(node=>node.kind==='element'),inspection.profile.spreadsheetml);
-        if (tree || entries[xlsxXmlPartReader]) usedNamespaces.set(source, local);
+            document.children.find(node=>node.kind==='element')!,inspection.profile.spreadsheetml);
+        if (tree || (entries as import('../opc/partTrees.js').PartArchive)[xlsxXmlPartReader]) usedNamespaces.set(source, local);
         collect(partPath, local);
     }
     const xmlStorage = inspectXlsxXmlStores(entries,packageModel,inspection.parts.workbook,inspection.profile,
         namespaces.has(contentDrawingNamespace));
     const featureBags=inspectFeaturePropertyBags(entries,packageModel,inspection,namespaces);
-    const sources = inspectSourceExtensions(entries,packageModel,inspection.profile,inspection.parts.workbook,advancedData,namespaces,workbookRoot);
+    const sources = inspectSourceExtensions(entries,packageModel,inspection.profile,inspection.parts.workbook,advancedData as Parameters<typeof inspectSourceExtensions>[4],namespaces,workbookRoot);
     const python = inspectPythonBindings(entries,packageModel,inspection.parts.workbook,inspection.profile.spreadsheetml,sheets,candidates);
     const pivotRich = inspectPivotRichInfo(entries, packageModel, inspection.profile, advancedData.pivotCacheDefinitions, namespaces);
     const knownUris = new Set(XLSX_EXTENSION_NAMESPACE_REGISTRY.map(({ namespaceUri }) => namespaceUri));
@@ -140,7 +144,7 @@ export function inspectXlsxExtensions(entries, inspection, sheets, advancedData,
         && !knownUris.has(namespaceUri))
         .sort();
     const typeParts = [];
-    const activeByPart = new Map();
+    const activeByPart = new Map<string, XlsxActiveContentModel>();
     for (const partPath of entries.keys()) {
         const contentType = ooxmlContentTypeForPart(packageModel.contentTypes, partPath);
         if (contentType?.toLowerCase() === XLSX_RICH_VALUE_TYPES_CONTENT_TYPE.toLowerCase()) typeParts.push(partPath);
@@ -158,7 +162,7 @@ export function inspectXlsxExtensions(entries, inspection, sheets, advancedData,
         }));
     }
     const richRefresh = inspectRichRefresh(entries, typeParts, inspection.profile.spreadsheetml);
-    const futureMetadataParts = new Set();
+    const futureMetadataParts = new Set<string>();
     for (const set of packageModel.relationshipSets) {
         for (const relationship of set.relationships) {
             if (relationship.targetMode === 'Internal'
@@ -191,10 +195,10 @@ export function inspectXlsxExtensions(entries, inspection, sheets, advancedData,
         futureMetadataParts: Object.freeze([...futureMetadataParts].sort()),
     });
 }
-function extension(namespaceUri, generation, feature, policy = 'catalogued-preserve') {
+function extension(namespaceUri: string, generation: number, feature: string, policy: XlsxExtensionPolicy = 'catalogued-preserve'): XlsxExtensionNamespaceDefinition {
     return Object.freeze({ namespaceUri, generation, feature, policy });
 }
-function activeContentKind(contentType, relationshipType) {
+function activeContentKind(contentType: string | undefined, relationshipType: string | undefined): XlsxActiveContentModel['kind'] | undefined {
     const content = contentType?.toLowerCase() ?? '';
     const relationship = relationshipType?.toLowerCase() ?? '';
     if (content.includes('vbaproject') || relationship.endsWith('/vbaproject'))

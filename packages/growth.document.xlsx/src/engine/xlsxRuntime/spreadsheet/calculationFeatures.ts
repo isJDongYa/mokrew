@@ -19,13 +19,13 @@ export function readCalculationFeatures(workbook: XmlElement): readonly string[]
   let features: readonly string[] | undefined;
   for (const list of childOoxmlElements(workbook, main, 'extLst')) {
     for (const ext of childOoxmlElements(list, main, 'ext')) {
-      const nodes: XmlElement[] = childOoxmlElements(ext, ns, 'calcFeatures');
+      const nodes: XmlElement[] = childOoxmlElements(ext, ns, 'calcFeatures') as XmlElement[];
       const matching = getOoxmlAttribute(ext, '', 'uri')?.toUpperCase() === extensionId;
       if (!matching && !nodes.length) continue;
       if (!matching || features || nodes.length !== 1 || childOoxmlElements(ext, undefined, undefined).length !== 1)
         throw new Error('Invalid or duplicate XLSX workbook calcFeatures extension');
       validate(nodes[0]!, []);
-      const items: XmlElement[] = childOoxmlElements(nodes[0]!, undefined, undefined);
+      const items: XmlElement[] = childOoxmlElements(nodes[0]!, undefined, undefined) as XmlElement[];
       if (!items.length) throw new Error('XLSX calcFeatures requires at least one feature');
       features = Object.freeze(items.map(item => {
         validate(item, ['name']);

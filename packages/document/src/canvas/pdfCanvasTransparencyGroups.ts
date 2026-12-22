@@ -1,5 +1,6 @@
-// @ts-nocheck
-export const initialPdfCanvasMatrix = (bitmapHeight, scale, devicePixelRatio) => [
+import type { PdfCanvasMatrix, PdfSoftMaskSurface, PdfTransparencyGroupSurface } from './canvasTypes.js';
+import type { PdfPreviewPage, PdfSoftMask, PdfTransparencyGroup } from './renderTypes.js';
+export const initialPdfCanvasMatrix = (bitmapHeight: number, scale: number, devicePixelRatio: number) => [
     scale * devicePixelRatio,
     0,
     0,
@@ -7,7 +8,7 @@ export const initialPdfCanvasMatrix = (bitmapHeight, scale, devicePixelRatio) =>
     0,
     bitmapHeight,
 ];
-export function multiplyPdfCanvasMatrix(left, right) {
+export function multiplyPdfCanvasMatrix(left: PdfCanvasMatrix, right: number[]): PdfCanvasMatrix {
     const [a1, b1, c1, d1, e1, f1] = left;
     const [a2 = 1, b2 = 0, c2 = 0, d2 = 1, e2 = 0, f2 = 0] = right;
     return [
@@ -19,7 +20,7 @@ export function multiplyPdfCanvasMatrix(left, right) {
         b1 * e2 + d1 * f2 + f1,
     ];
 }
-export function copyPdfCanvasState(source, target) {
+export function copyPdfCanvasState(source: CanvasRenderingContext2D, target: CanvasRenderingContext2D) {
     for (const property of [
         'fillStyle',
         'strokeStyle',
@@ -36,13 +37,13 @@ export function copyPdfCanvasState(source, target) {
         'textBaseline',
         'direction',
     ]) {
-        target[property] = source[property];
+        (target as Record<string, any>)[property] = source[property as keyof typeof source];
     }
     if (typeof source.getLineDash === 'function' && typeof target.setLineDash === 'function') {
         target.setLineDash(source.getLineDash());
     }
 }
-function createCanvasContext(bitmapSize, errorMessage, browserRuntime) {
+function createCanvasContext(bitmapSize: { width: number; height: number }, errorMessage: string, browserRuntime: Pick<Window, 'document' | 'window'>): { canvas: HTMLCanvasElement; context: CanvasRenderingContext2D } {
     if (!browserRuntime?.document) {
         throw new Error(errorMessage);
     }
@@ -55,13 +56,13 @@ function createCanvasContext(bitmapSize, errorMessage, browserRuntime) {
     }
     return { canvas, context };
 }
-function transparencyGroupBounds(group, page) {
+function transparencyGroupBounds(group: PdfTransparencyGroup, page: Pick<PdfPreviewPage, 'width' | 'height'>): [number, number, number, number] {
     const [x1, y1, x2, y2] = group.bbox ?? [0, 0, page.width, page.height];
     const x = Math.min(x1, x2);
     const y = Math.min(y1, y2);
     return [x, y, Math.abs(x2 - x1), Math.abs(y2 - y1)];
 }
-export function createPdfTransparencyGroupSurface(parentContext, page, bitmapSize, activeMatrix, group, browserRuntime) {
+export function createPdfTransparencyGroupSurface(parentContext: CanvasRenderingContext2D, page: Pick<PdfPreviewPage, 'width' | 'height'>, bitmapSize: { width: number; height: number }, activeMatrix: PdfCanvasMatrix, group: PdfTransparencyGroup, browserRuntime: Pick<Window, 'document' | 'window'>): PdfTransparencyGroupSurface {
     const { canvas, context } = createCanvasContext(bitmapSize, 'PDF transparency group rendering requires a 2D canvas surface.', browserRuntime);
     copyPdfCanvasState(parentContext, context);
     context.globalAlpha = 1;
@@ -77,19 +78,19 @@ export function createPdfTransparencyGroupSurface(parentContext, page, bitmapSiz
     context.clip('nonzero');
     context.beginPath();
     const devicePoints = [[x,y],[x+width,y],[x,y+height],[x+width,y+height]].map(([px,py]) => [
-        activeMatrix[0]*px+activeMatrix[2]*py+activeMatrix[4],
-        activeMatrix[1]*px+activeMatrix[3]*py+activeMatrix[5],
+        activeMatrix[0]*px!+activeMatrix[2]*py!+activeMatrix[4],
+        activeMatrix[1]*px!+activeMatrix[3]*py!+activeMatrix[5],
     ]);
-    const left=Math.max(0,Math.floor(Math.min(...devicePoints.map(point=>point[0]))));
-    const top=Math.max(0,Math.floor(Math.min(...devicePoints.map(point=>point[1]))));
-    const right=Math.min(canvas.width,Math.ceil(Math.max(...devicePoints.map(point=>point[0]))));
-    const bottom=Math.min(canvas.height,Math.ceil(Math.max(...devicePoints.map(point=>point[1]))));
-    const rasterBounds=right>left && bottom>top ? [left,top,right-left,bottom-top] : null;
+    const left=Math.max(0,Math.floor(Math.min(...devicePoints.map(point=>point[0]!))));
+    const top=Math.max(0,Math.floor(Math.min(...devicePoints.map(point=>point[1]!))));
+    const right=Math.min(canvas.width,Math.ceil(Math.max(...devicePoints.map(point=>point[0]!))));
+    const bottom=Math.min(canvas.height,Math.ceil(Math.max(...devicePoints.map(point=>point[1]!))));
+    const rasterBounds: [number, number, number, number] | null=right>left && bottom>top ? [left,top,right-left,bottom-top] : null;
     const backdrop=group.knockout && rasterBounds ? context.getImageData(...rasterBounds) : null;
     const empty=backdrop ? context.createImageData(backdrop.width,backdrop.height) : null;
     return { canvas, context, parentContext, group, rasterBounds, backdrop, empty };
 }
-export function paintPdfKnockoutObject(surface, alpha, alphaIsShape, paint) {
+export function paintPdfKnockoutObject(surface: any, alpha: number, alphaIsShape: boolean, paint: (...args: any[]) => any) {
     const {context,backdrop,rasterBounds,empty}=surface;
     if (!backdrop || !rasterBounds) return;
     const [x,y]=rasterBounds;
@@ -123,10 +124,10 @@ export function paintPdfKnockoutObject(surface, alpha, alphaIsShape, paint) {
     }
     context.putImageData(previous,x,y);
 }
-function clampCanvasAlpha(alpha) {
+function clampCanvasAlpha(alpha: number): number {
     return Number.isFinite(alpha) ? Math.max(0, Math.min(1, alpha)) : 1;
 }
-export function composePdfTransparencyGroupSurfaceWithAlpha(surface, alpha) {
+export function composePdfTransparencyGroupSurfaceWithAlpha(surface: PdfTransparencyGroupSurface, alpha: number): void {
     const previousAlpha = surface.parentContext.globalAlpha;
     surface.parentContext.save();
     surface.parentContext.setTransform(1, 0, 0, 1, 0, 0);
@@ -138,7 +139,7 @@ export function composePdfTransparencyGroupSurfaceWithAlpha(surface, alpha) {
     surface.parentContext.restore();
     surface.parentContext.globalAlpha = previousAlpha;
 }
-export function createPdfSoftMaskSurface(parentContext, bitmapSize, activeMatrix, softMask, browserRuntime) {
+export function createPdfSoftMaskSurface(parentContext: CanvasRenderingContext2D, bitmapSize: { width: number; height: number }, activeMatrix: PdfCanvasMatrix, softMask: PdfSoftMask, browserRuntime: Pick<Window, 'document' | 'window'>): PdfSoftMaskSurface {
     const contentSurface = createCanvasContext(bitmapSize, 'PDF soft-mask rendering requires a 2D content canvas surface.', browserRuntime);
     const maskSurface = createCanvasContext(bitmapSize, 'PDF soft-mask rendering requires a 2D mask canvas surface.', browserRuntime);
     copyPdfCanvasState(parentContext, contentSurface.context);
@@ -157,10 +158,10 @@ export function createPdfSoftMaskSurface(parentContext, bitmapSize, activeMatrix
         softMask,
     };
 }
-function clampUnit(value) {
+function clampUnit(value: number): number {
     return Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
 }
-function transferSoftMaskAlpha(surface, alpha) {
+function transferSoftMaskAlpha(surface: PdfSoftMaskSurface, alpha: number): number {
     const transferFunction = surface.softMask.transferFunction;
     if (transferFunction?.kind !== 'lookup') {
         return alpha;
@@ -168,7 +169,7 @@ function transferSoftMaskAlpha(surface, alpha) {
     const sampleIndex = Math.max(0, Math.min(255, Math.round(alpha)));
     return Math.round(clampUnit(transferFunction.samples[sampleIndex] ?? (alpha / 255)) * 255);
 }
-export function normalizeSoftMaskAlpha(surface) {
+export function normalizeSoftMaskAlpha(surface: PdfSoftMaskSurface): void {
     const applyLuminosity = surface.softMask.subtype === 'Luminosity';
     const applyTransfer = surface.softMask.transferFunction?.kind === 'lookup';
     if (!applyLuminosity && !applyTransfer) {
@@ -184,7 +185,7 @@ export function normalizeSoftMaskAlpha(surface) {
     for (let index = 0; index < data.length; index += 4) {
         let alpha = data[index + 3] ?? 0;
         if (applyLuminosity) {
-            const luminosity=data[index]*.3 + data[index+1]*.59 + data[index+2]*.11;
+            const luminosity=data[index]!*.3 + data[index+1]!*.59 + data[index+2]!*.11;
             alpha = Math.round(luminosity*(alpha/255)+backdropLuma*(255-alpha));
             data[index] = 255;
             data[index + 1] = 255;
@@ -194,7 +195,7 @@ export function normalizeSoftMaskAlpha(surface) {
     }
     surface.maskContext.putImageData(imageData, 0, 0);
 }
-export function composePdfSoftMaskSurface(surface,applySoftMask=true) {
+export function composePdfSoftMaskSurface(surface: PdfSoftMaskSurface,applySoftMask=true): void {
     if (applySoftMask) {
         surface.context.save();
         surface.context.setTransform(1, 0, 0, 1, 0, 0);

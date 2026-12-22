@@ -35,7 +35,7 @@ export function parsePptxDrawingAction(node: Syntax, context: ActionContext = {}
   const relative = actionSetting?.kind === 'relative';
   const kind = external ? 'external' : slide ? 'slide' : relative ? 'relative'
     : actionSetting && !['slide', 'unknown'].includes(actionSetting.kind) ? 'native' : 'unresolved';
-  const sound = childOoxmlElements(node, namespace, 'snd')[0];
+  const sound = childOoxmlElements(node!, namespace, 'snd')[0];
   return Object.freeze({
     kind,
     ...(external ? { target: relation.target } : slide ? { target: relation.resolvedTarget } : {}),

@@ -18,7 +18,7 @@ export function textBoxAlternatives(context:Context, shape:Element, id:string,
         node.name.namespaceUri===ns.markupCompatibility && node.name.localName===local;
     const alternate = findAncestor(context.root, shape, n=>inside(n,'AlternateContent'));
     if (!alternate) return;
-    const branches:Element[] = childOoxmlElements(alternate).filter((n:Element)=>inside(n,'Choice') || inside(n,'Fallback'));
+    const branches:Element[] = (childOoxmlElements(alternate)).filter((n:Element)=>inside(n,'Choice') || inside(n,'Fallback'));
     const choices = branches.filter(n=>inside(n,'Choice'));
     const fallback = branches.find(n=>inside(n,'Fallback'));
     const owner = findAncestor(alternate, shape, n=>branches.includes(n));

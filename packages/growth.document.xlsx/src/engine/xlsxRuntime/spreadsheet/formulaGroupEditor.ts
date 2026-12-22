@@ -173,7 +173,7 @@ export function expandXlsxSharedFollowers(grid,ns,sheet,targets,active,reserved)
 
 // A newly covered cell must be empty. Existing overrides inside a retained
 // group are deliberately left alone when a user edits the master expression.
-export function addXlsxSharedFollowers(grid,ns,sheet,master,edit,retained) {
+export function addXlsxSharedFollowers(grid,ns,sheet,master,edit,retained?) {
   const range=parseXlsxCellRangeReference(edit.range);
   const count=(range.end.row-range.start.row+1)*(range.end.column-range.start.column+1);
   if(count>100_000)throw new RangeError('共享公式范围最多 100000 格。');

@@ -1,3 +1,4 @@
+import type { PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { isDeepStrictEqual } from 'node:util';
 import type { parsePdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -12,7 +13,7 @@ type Ref = ReturnType<typeof pdfRef>;
 type FontObject = { ref: Ref; value: unknown };
 
 function postScriptName(data: Buffer, tables: ReturnType<typeof readPdfSfntTables>): string {
-  const names = pdfSfntTableSlice(data, tables, 'name');
+  const names = pdfSfntTableSlice(data, tables!, 'name');
   if (!names || names.length < 6) throw new Error('PDF font has no PostScript name table.');
   const count = names.readUInt16BE(2), storage = names.readUInt16BE(4);
   if (6 + count * 12 > names.length || storage < 6 + count * 12) throw new Error('PDF font name table is malformed.');
@@ -58,19 +59,19 @@ function existingParts(model: Model, name: string) {
     parts.set(part,indexed);
   };
   for (const {objectNumber,generationNumber,value} of model.objects.values()) {
-    const top=value?.kind==='dict' ? value.entries : undefined;
-    if (top?.Subtype?.value!=='Type0' || top.BaseFont?.value!==name || top.Encoding?.value!=='Identity-H'
-      || !Array.isArray(top.DescendantFonts) || top.DescendantFonts.length!==1) continue;
-    const child=top.DescendantFonts[0];
-    const cid=model.resolve(child)?.entries;
+    const top=(value as { kind?: string })?.kind==='dict' ? (value as PdfDictValue).entries : undefined;
+    if ((top?.Subtype as { value?: string })?.value!=='Type0' || (top!.BaseFont as { value?: string })?.value!==name || (top!.Encoding as { value?: string })?.value!=='Identity-H'
+      || !Array.isArray(top!.DescendantFonts) || top!.DescendantFonts.length!==1) continue;
+    const child=top!.DescendantFonts[0];
+    const cid=(model.resolve(child) as { entries: Record<string, any> })?.entries;
     if (cid?.Subtype?.value!=='CIDFontType2' || cid.BaseFont?.value!==name) continue;
-    const descriptor=model.resolve(cid.FontDescriptor)?.entries;
+    const descriptor=(model.resolve(cid.FontDescriptor) as { entries: Record<string, any> })?.entries;
     if (descriptor?.FontName?.value!==name || !isPdfRef(descriptor.FontFile2)) continue;
     remember('program',descriptor.FontFile2);
     remember('descriptor',cid.FontDescriptor);
     remember('glyphs',cid.CIDToGIDMap);
-    remember('descendant',child);
-    remember('unicode',top.ToUnicode);
+    remember('descendant',child as Parameters<typeof remember>[1]);
+    remember('unicode',top!.ToUnicode as Parameters<typeof remember>[1]);
     remember('type0',{kind:'ref',objectNumber,generationNumber});
   }
   return (part:FontPart,value:unknown)=>{
@@ -78,12 +79,12 @@ function existingParts(model: Model, name: string) {
     if (!entries) return;
     for (const ref of entries.values()) {
       const old=model.resolve(ref);
-      if (old?.kind==='stream') {
+      if ((old as { kind: string })?.kind==='stream') {
         if (part!=='program' && part!=='glyphs' && part!=='unicode') continue;
         const next=value as ReturnType<typeof pdfStream>;
-        const {Length,...dict}=old.dict.entries;
+        const {Length,...dict}=(old as { dict: any }).dict.entries;
         if (typeof Length==='number' && Length!==next.data.length) continue;
-        if (isDeepStrictEqual(dict,next.dict.entries) && old.data.equals(next.data)) return ref;
+        if (isDeepStrictEqual(dict,next.dict.entries) && (old as { data: any }).data.equals(next.data)) return ref;
       } else if (isDeepStrictEqual(old,value)) return ref;
     }
   };
@@ -137,7 +138,7 @@ export function planPdfEditableFont(base64: string, text: string, nextRef: () =>
     const cid = index + 1;
     const placed=shaped?.glyphs[index];
     const glyph = placed?.gid ?? font.glyphIndexForCodePoint(char.codePointAt(0)!);
-    const width = glyph ? font.advanceWidth(glyph) : null;
+    const width = glyph ? font.advanceWidth!(glyph) : null;
     if (!glyph || width === null) throw new Error('PDF replacement font has no glyph for U+' + char.codePointAt(0)!.toString(16).toUpperCase() + '.');
     gid.writeUInt16BE(glyph, cid * 2);
     if(!shaped)cids.set(char,cid);

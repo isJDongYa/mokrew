@@ -1,9 +1,11 @@
-// @ts-nocheck
+import type { NormalizedCustomPropertyEdit, PlannedCustomProperty, XlsxSetWorksheetCustomPropertiesEdit } from './spreadsheetTypes.js';
+import type { OoxmlPackageRelationship, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+import type { parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
 import * as path from 'node:path';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { firstOoxmlElement, ooxmlElement, ooxmlName, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { decodeXlsxCustomPropertyBase64, } from './customProperty.js';
@@ -12,10 +14,10 @@ import { deleteOwnedPartGraph } from './workbookEditor.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
-export function applyXlsxSetWorksheetCustomPropertiesEdit(entries, edit) {
+export function applyXlsxSetWorksheetCustomPropertiesEdit(entries: Map<string, Uint8Array>, edit: XlsxSetWorksheetCustomPropertiesEdit): readonly string[] {
     const before = snapshotXlsxPartState(entries);
     const inspection = inspectXlsxPackage(entries);
-    const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }) => id === edit.sheetId);
+    const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }: { id: string }) => id === edit.sheetId);
     if (!sheet)
         throw new Error(`XLSX worksheet was not found: ${edit.sheetId}`);
     if (sheet.kind !== 'worksheet') {
@@ -52,7 +54,7 @@ export function applyXlsxSetWorksheetCustomPropertiesEdit(entries, edit) {
         insertWorksheetChild(root, container);
     }
     writeXlsxPartTree(entries, sheet.partPath, document);
-    const contentTypeOverrides = {};
+    const contentTypeOverrides: Record<string, string> = {};
     for (const property of planned) {
         if (!property.bytes) continue;
         entries.set(property.partPath, new Uint8Array(property.bytes));
@@ -71,11 +73,11 @@ export function applyXlsxSetWorksheetCustomPropertiesEdit(entries, edit) {
             id: property.relationshipId,
             type: `${inspection.profile.documentRelationships}/customProperty`,
             target: relativeRelationshipTarget(sheet.partPath, property.partPath),
-            targetMode: 'Internal',
+            targetMode: 'Internal' as const,
         })).filter((mutation) => {
             const existing = byId.get(mutation.id);
             return !existing || existing.type !== mutation.type || existing.targetMode !== mutation.targetMode
-                || existing.resolvedTarget !== planned.find(({ relationshipId }) => relationshipId === mutation.id).partPath;
+                || existing.resolvedTarget !== planned.find(({ relationshipId }) => relationshipId === mutation.id)!.partPath;
         }),
         removeIds,
     }, xlsxPartDrafts(entries));
@@ -93,7 +95,7 @@ export function applyXlsxSetWorksheetCustomPropertiesEdit(entries, edit) {
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze(diffXlsxPartState(before, entries));
 }
-function normalizeEdit(edit, existing) {
+function normalizeEdit(edit: XlsxSetWorksheetCustomPropertiesEdit, existing: readonly any[]): readonly NormalizedCustomPropertyEdit[] {
     if (typeof edit.sheetId !== 'string' || !edit.sheetId.trim()) {
         throw new TypeError('XLSX worksheet custom property sheetId must not be empty');
     }
@@ -104,7 +106,7 @@ function normalizeEdit(edit, existing) {
     if (!Array.isArray(edit.properties) || edit.properties.length === 0) {
         throw new TypeError('XLSX worksheet custom properties must be a non-empty array or null');
     }
-    const names = new Set();
+    const names = new Set<string>();
     const previous = new Map(existing.map(property => [property.name, property]));
     const updates = edit.properties.map((property, index) => {
         if (!property || typeof property !== 'object') {
@@ -128,15 +130,15 @@ function normalizeEdit(edit, existing) {
     });
     if (edit.patch !== true) return updates;
     const byName = new Map(updates.map(property => [property.name, property]));
-    return existing.map(({name}) => byName.get(name) ?? {name, unchanged: true});
+    return existing.map(({name}) => byName.get(name) ?? {name, unchanged: true as const});
 }
-function planProperties(entries, edits, existing, relationships, worksheetPart, incoming) {
+function planProperties(entries: ReadonlyMap<string, Uint8Array>, edits: readonly NormalizedCustomPropertyEdit[], existing: ReturnType<typeof parseXlsxWorksheetModel>['customProperties'], relationships: readonly OoxmlPackageRelationship[], worksheetPart: string, incoming: Map<string, any>): readonly PlannedCustomProperty[] {
     const existingByName = new Map(existing.map((property) => [property.name, property]));
     const usedRelationshipIds = new Set(relationships.map(({ id }) => id));
     const usedPartPaths = new Set(entries.keys());
     return Object.freeze(edits.map((edit) => {
         const previous = existingByName.get(edit.name);
-        if (edit.unchanged) return previous;
+        if (edit.unchanged) return previous!;
         if (previous && previous.contentType === edit.contentType
             && sameBytes(entries.get(previous.partPath), edit.bytes)) {
             return Object.freeze({ ...edit, relationshipId: previous.relationshipId, partPath: previous.partPath });
@@ -151,7 +153,7 @@ function planProperties(entries, edits, existing, relationships, worksheetPart, 
         return Object.freeze({ ...edit, relationshipId, partPath });
     }));
 }
-function validatedContentType(contentType) {
+function validatedContentType(contentType: string): string {
     if (typeof contentType !== 'string')
         throw new TypeError('XLSX custom property content type is invalid');
     const value = contentType.trim();
@@ -160,13 +162,13 @@ function validatedContentType(contentType) {
     }
     return value;
 }
-function allocateRelationshipId(used) {
+function allocateRelationshipId(used: ReadonlySet<string>): string {
     let index = 1;
     while (used.has(`rIdCustomProperty${index}`))
         index += 1;
     return `rIdCustomProperty${index}`;
 }
-function allocatePartPath(used, worksheetPart) {
+function allocatePartPath(used: ReadonlySet<string>, worksheetPart: string): string {
     const packageDirectory = path.posix.dirname(path.posix.dirname(worksheetPart));
     let index = 1;
     let candidate = path.posix.join(packageDirectory, 'customProperties', `customProperty${index}.bin`);
@@ -176,27 +178,27 @@ function allocatePartPath(used, worksheetPart) {
     }
     return candidate;
 }
-function relativeRelationshipTarget(sourcePart, targetPart) {
+function relativeRelationshipTarget(sourcePart: string, targetPart: string): string {
     const target = path.posix.relative(path.posix.dirname(sourcePart), targetPart);
     if (!target || target.startsWith('/'))
         throw new Error(`Cannot relate XLSX custom property ${sourcePart} to ${targetPart}`);
     return target;
 }
-function requiredWorksheetRoot(document, namespaceUri, partPath) {
+function requiredWorksheetRoot(document: ReturnType<typeof parseOoxmlXml>, namespaceUri: string, partPath: string): OoxmlXmlElement {
     const roots = document.children.filter((node) => node.kind === 'element');
-    if (roots.length !== 1 || roots[0].name.namespaceUri !== namespaceUri || roots[0].name.localName !== 'worksheet') {
+    if (roots.length !== 1 || roots[0]!.name.namespaceUri !== namespaceUri || roots[0]!.name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${partPath}`);
     }
-    return roots[0];
+    return roots[0]!;
 }
-function insertWorksheetChild(root, element) {
+function insertWorksheetChild(root: OoxmlXmlElement, element: OoxmlXmlElement): void {
     const desired = xlsxWorksheetChildOrder('customProperties');
     const index = root.children.findIndex((node) => node.kind === 'element'
         && node.name.namespaceUri === root.name.namespaceUri
-        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > desired);
+        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > desired!);
     root.children.splice(index < 0 ? root.children.length : index, 0, element);
 }
-function ensureNamespace(root, preferred, namespaceUri) {
+function ensureNamespace(root: OoxmlXmlElement, preferred: string, namespaceUri: string): string {
     const existing = root.attributes.find(({ name, value }) => name.namespaceUri === OOXML_NAMESPACE.xmlns
         && value === namespaceUri);
     if (existing)
@@ -209,11 +211,11 @@ function ensureNamespace(root, preferred, namespaceUri) {
     root.attributes.push({ name: ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns), value: namespaceUri });
     return prefix;
 }
-function splitTargetSuffix(target) {
+function splitTargetSuffix(target: string): string {
     const index = target.search(/[?#]/u);
     return index < 0 ? target : target.slice(0, index);
 }
-function removeEmptyRelationshipPart(entries, sourcePart) {
+function removeEmptyRelationshipPart(entries: Map<string, Uint8Array>, sourcePart: string): void {
     const relationshipPart = path.posix.join(path.posix.dirname(sourcePart), '_rels', `${path.posix.basename(sourcePart)}.rels`);
     if (!entries.has(relationshipPart))
         return;
@@ -221,7 +223,7 @@ function removeEmptyRelationshipPart(entries, sourcePart) {
     if (relationships.length === 0)
         entries.delete(relationshipPart);
 }
-function sameBytes(left, right) {
+function sameBytes(left: Uint8Array | undefined, right: Uint8Array | undefined): boolean {
     if (left === right)
         return true;
     if (!left || !right || left.byteLength !== right.byteLength)

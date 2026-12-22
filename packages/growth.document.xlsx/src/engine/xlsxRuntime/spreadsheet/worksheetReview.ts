@@ -1,4 +1,8 @@
-// @ts-nocheck
+import type {
+  XlsxCellWatchModel, XlsxIgnoredErrorModel, XlsxPasswordVerifier, XlsxProtectedRangeModel,
+  XlsxScenarioCollectionModel, XlsxWorksheetProtectionModel,
+} from './spreadsheetTypes.js';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { layoutBoolean } from './layoutAttributes.js';
 import { validateXlsxPasswordVerifier, } from './workbookModel.js';
@@ -6,8 +10,8 @@ import { formatXlsxCellReference, parseXlsxCellReference, parseXlsxSequenceOfRef
 export const XLSX_IGNORED_ERROR_BOOLEAN_FIELDS = Object.freeze([
     'evalError', 'twoDigitTextYear', 'numberStoredAsText', 'formula', 'formulaRange',
     'unlockedFormula', 'emptyCellReference', 'listDataValidation', 'calculatedColumn',
-]);
-export function parseXlsxWorksheetProtection(element) {
+] as const);
+export function parseXlsxWorksheetProtection(element: OoxmlXmlElement | undefined): XlsxWorksheetProtectionModel | undefined {
     if (!element)
         return undefined;
     if (childOoxmlElements(element).length > 0)
@@ -33,7 +37,7 @@ export function parseXlsxWorksheetProtection(element) {
         selectUnlockedCells: booleanAttribute(element, 'selectUnlockedCells', false),
     });
 }
-export function parseXlsxProtectedRanges(container, namespaceUri, stableSheetId) {
+export function parseXlsxProtectedRanges(container: OoxmlXmlElement | undefined, namespaceUri: string, stableSheetId: string): readonly XlsxProtectedRangeModel[] {
     if (!container)
         return Object.freeze([]);
     const elements = childOoxmlElements(container);
@@ -42,7 +46,7 @@ export function parseXlsxProtectedRanges(container, namespaceUri, stableSheetId)
     if (elements.some((element) => element.name.namespaceUri !== namespaceUri || element.name.localName !== 'protectedRange')) {
         throw new Error('XLSX protectedRanges contains an unsupported child; only protectedRange is allowed');
     }
-    const names = new Set();
+    const names = new Set<string>();
     return Object.freeze(elements.map((element, index) => {
         const name = getOoxmlAttribute(element, undefined, 'name');
         if (name === undefined || !name)
@@ -70,7 +74,7 @@ export function parseXlsxProtectedRanges(container, namespaceUri, stableSheetId)
         });
     }));
 }
-export function parseXlsxScenarios(container, namespaceUri, stableSheetId) {
+export function parseXlsxScenarios(container: OoxmlXmlElement | undefined, namespaceUri: string, stableSheetId: string): XlsxScenarioCollectionModel | undefined {
     if (!container)
         return undefined;
     const elements = childOoxmlElements(container);
@@ -86,7 +90,7 @@ export function parseXlsxScenarios(container, namespaceUri, stableSheetId) {
     if (show !== undefined && show >= elements.length)
         throw new Error(`XLSX scenarios show index is out of range: ${show}`);
     const rawSummary = getOoxmlAttribute(container, undefined, 'sqref');
-    const names = new Set();
+    const names = new Set<string>();
     const items = elements.map((element, index) => {
         const name = getOoxmlAttribute(element, undefined, 'name');
         if (!name)
@@ -150,7 +154,7 @@ export function parseXlsxScenarios(container, namespaceUri, stableSheetId) {
         items: Object.freeze(items),
     });
 }
-export function parseXlsxCellWatches(container, namespaceUri, stableSheetId) {
+export function parseXlsxCellWatches(container: OoxmlXmlElement | undefined, namespaceUri: string, stableSheetId: string): readonly XlsxCellWatchModel[] {
     if (!container)
         return Object.freeze([]);
     const elements = childOoxmlElements(container);
@@ -159,7 +163,7 @@ export function parseXlsxCellWatches(container, namespaceUri, stableSheetId) {
     if (elements.some((element) => element.name.namespaceUri !== namespaceUri || element.name.localName !== 'cellWatch')) {
         throw new Error('XLSX cellWatches contains an unsupported child; only cellWatch is allowed');
     }
-    const references = new Set();
+    const references = new Set<string>();
     return Object.freeze(elements.map((element, index) => {
         if (childOoxmlElements(element).length > 0)
             throw new Error('XLSX cellWatch must be empty');
@@ -173,7 +177,7 @@ export function parseXlsxCellWatches(container, namespaceUri, stableSheetId) {
         return Object.freeze({ id: `${stableSheetId}:cell-watch:${index}`, index, reference });
     }));
 }
-export function parseXlsxIgnoredErrors(container, namespaceUri, stableSheetId) {
+export function parseXlsxIgnoredErrors(container: OoxmlXmlElement | undefined, namespaceUri: string, stableSheetId: string): readonly XlsxIgnoredErrorModel[] {
     if (!container)
         return Object.freeze([]);
     const children = childOoxmlElements(container);
@@ -197,12 +201,12 @@ export function parseXlsxIgnoredErrors(container, namespaceUri, stableSheetId) {
             throw new Error('XLSX ignoredError sqref is required');
         return Object.freeze({
             id: `${stableSheetId}:ignored-error:${index}`,
-            ...layoutBoolean(element, 'misleadingFormat'),
+            ...layoutBoolean(element as Parameters<typeof layoutBoolean>[0], 'misleadingFormat'),
             index,
             ranges: Object.freeze(parseXlsxSequenceOfReferences(rawRanges)),
             ...Object.fromEntries(XLSX_IGNORED_ERROR_BOOLEAN_FIELDS.map((field) => [
                 field, booleanAttribute(element, field, false, 'ignoredError'),
-            ])),
+            ])) as Pick<XlsxIgnoredErrorModel, typeof XLSX_IGNORED_ERROR_BOOLEAN_FIELDS[number]>,
         });
     }));
 }
@@ -211,7 +215,7 @@ export const XLSX_WORKSHEET_PROTECTION_BOOLEAN_FIELDS = Object.freeze([
     'insertColumns', 'insertRows', 'insertHyperlinks', 'deleteColumns', 'deleteRows',
     'selectLockedCells', 'sort', 'autoFilter', 'pivotTables', 'selectUnlockedCells',
 ]);
-function protectionVerifier(element, label) {
+function protectionVerifier(element: OoxmlXmlElement, label: string) {
     // External XML whitespace is collapsed before checking the two bytes.
     const legacy = getOoxmlAttribute(element, undefined, 'password');
     const modern = parseXlsxModernPasswordVerifier(element, label);
@@ -220,7 +224,7 @@ function protectionVerifier(element, label) {
     if (!/^[\t\n\r ]*[0-9A-F]{4}[\t\n\r ]*$/iu.test(legacy)) throw new Error(`XLSX ${label} legacy password verifier is invalid`);
     return Object.freeze({ kind: 'legacy', hash: legacy.trim().toUpperCase() });
 }
-export function parseXlsxModernPasswordVerifier(element, label) {
+export function parseXlsxModernPasswordVerifier(element: OoxmlXmlElement, label: string): XlsxPasswordVerifier | undefined {
     const algorithm = getOoxmlAttribute(element, undefined, 'algorithmName');
     const hash = getOoxmlAttribute(element, undefined, 'hashValue');
     const salt = getOoxmlAttribute(element, undefined, 'saltValue');
@@ -230,7 +234,7 @@ export function parseXlsxModernPasswordVerifier(element, label) {
         return undefined;
     if (present !== 4)
         throw new Error(`XLSX ${label} modern password verifier is incomplete`);
-    if (!/^\d+$/u.test(spinRaw))
+    if (!/^\d+$/u.test(spinRaw!))
         throw new Error(`XLSX ${label} spinCount is invalid: ${spinRaw}`);
     const verifier = Object.freeze({
         kind: 'modern',
@@ -240,12 +244,12 @@ export function parseXlsxModernPasswordVerifier(element, label) {
         spinCount: Number(spinRaw),
     });
     validateXlsxPasswordVerifier(verifier, `${label} password verifier`);
-    return verifier;
+    return verifier as XlsxPasswordVerifier;
 }
-function elementText(element) {
+function elementText(element: OoxmlXmlElement): string {
     return element.children.flatMap((node) => node.kind === 'text' || node.kind === 'cdata' ? [node.value] : []).join('');
 }
-function booleanAttribute(element, name, fallback, label = 'sheetProtection') {
+function booleanAttribute(element: OoxmlXmlElement, name: string, fallback: boolean, label = 'sheetProtection'): boolean {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         return fallback;
@@ -255,7 +259,7 @@ function booleanAttribute(element, name, fallback, label = 'sheetProtection') {
         return false;
     throw new Error(`XLSX ${label} ${name} boolean is invalid: ${raw}`);
 }
-function optionalUnsignedAttribute(element, name) {
+function optionalUnsignedAttribute(element: OoxmlXmlElement, name: string): number | undefined {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         return undefined;

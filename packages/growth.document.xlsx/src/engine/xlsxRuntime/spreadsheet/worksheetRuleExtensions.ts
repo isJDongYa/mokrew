@@ -128,7 +128,7 @@ export function ruleExtensionDetails(root:Element,payload:Element,uri:string|und
   return {references,formulas,...(rules.length?{rules}:{})};
 }
 
-export function rewriteRuleExtensionScopes(root:Element,sequence:(value:string)=>string[]){
+export function rewriteRuleExtensionScopes(root:Element,sequence:(value:string)=>readonly string[]){
   const ns=root.name.namespaceUri;
   for(const ext of children(children(root,ns,'extLst')[0],ns,'ext')){
     const payload=children(ext)[0];

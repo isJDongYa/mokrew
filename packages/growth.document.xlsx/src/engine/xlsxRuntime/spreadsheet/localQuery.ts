@@ -1,3 +1,4 @@
+import type { OoxmlElementSource } from '@mokrew/document/opc/ooxml/index';
 import {isDeepStrictEqual} from 'node:util';
 import {childOoxmlElements,firstOoxmlElement,getOoxmlAttribute,ooxmlElement,ooxmlName} from '@mokrew/document/opc/ooxml/xmlAst';
 
@@ -104,9 +105,9 @@ export function localQueryNode(node:{name:{namespaceUri:string}}) {
   const ns=node.name.namespaceUri;
   const list=firstOoxmlElement(node,ns,'extLst');
   if(!list)return;
-  const owned=childOoxmlElements(list,ns,'ext').filter((e:unknown)=>getOoxmlAttribute(e,'','uri')===localQueryNamespace);
+  const owned=childOoxmlElements(list,ns,'ext').filter((e:unknown)=>getOoxmlAttribute(e as OoxmlElementSource,'','uri')===localQueryNamespace);
   if(owned.length!==1)return;
-  const recipes=childOoxmlElements(owned[0],localQueryNamespace,'source');
+  const recipes=childOoxmlElements(owned[0]!,localQueryNamespace,'source');
   return recipes.length===1 ? recipes[0] : undefined;
 }
 

@@ -1,4 +1,6 @@
-// @ts-nocheck
+import type { PdfFormFieldOptionSnapshot, PdfFormFieldSnapshot, PdfFormInheritedAttributes } from '../pdfTypes.js';
+import type { PdfDictValue, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { decodePdfStreamData } from '../filters/pdfFilters.js';
 import { pdfIntegerValue, pdfNameValue, pdfNumberArray, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -6,7 +8,7 @@ import { createPdfAnnotationSnapshot } from './pdfAnnotationStructure.js';
 import { pdfStructureResolvedArray, pdfStructureResolvedDict, pdfStructureResolvedValue, pdfStructureRefKey, pdfStructureSnapshotValue, pdfStructureStringValue, } from './pdfDocumentStructureHelpers.js';
 import { pdfStructureAdditionalActionsSnapshot } from './pdfActionStructure.js';
 import { pdfStandardDateFormat, pdfStandardNumberRule, describePdfCalculations } from './pdfStandardFormRules.js';
-const PDF_FORM_FIELD_FLAGS = {
+const PDF_FORM_FIELD_FLAGS: Record<string, Array<[number, string]>> = {
     common: [
         [1, 'ReadOnly'],
         [2, 'Required'],
@@ -36,36 +38,36 @@ const PDF_FORM_FIELD_FLAGS = {
         [67108864, 'CommitOnSelChange'],
     ],
 };
-export function refSnapshot(value) {
+export function refSnapshot(value: PdfRefValue | null): string | undefined {
     return pdfStructureRefKey(value) ?? undefined;
 }
-function fieldFlagNames(flags, type) {
+function fieldFlagNames(flags: number | undefined, type: string | undefined): string[] | undefined {
     if (typeof flags !== 'number') {
         return undefined;
     }
-    const names = [...PDF_FORM_FIELD_FLAGS.common, ...(type ? PDF_FORM_FIELD_FLAGS[type] ?? [] : [])]
+    const names = [...PDF_FORM_FIELD_FLAGS.common!, ...(type ? PDF_FORM_FIELD_FLAGS[type] ?? [] : [])]
         .flatMap(([bit, name]) => (flags & bit) !== 0 ? [name] : []);
     return names.length > 0 ? names : undefined;
 }
-function isWidgetAnnotation(dict) {
+function isWidgetAnnotation(dict: PdfDictValue): boolean {
     return pdfNameValue(dict.entries.Subtype) === 'Widget';
 }
-function isWidgetOnly(dict) {
+function isWidgetOnly(dict: PdfDictValue) {
     return isWidgetAnnotation(dict) && dict.entries.T === undefined;
 }
-export function fieldRefId(value) {
+export function fieldRefId(value: PdfValue): string | null {
     return isPdfRef(value) ? `field:${pdfStructureRefKey(value)}` : null;
 }
-function childFieldValues(document, kids) {
+function childFieldValues(document: PdfDocumentModel, kids: PdfValue[]): PdfValue[] {
     return kids.filter((kid) => {
         const dict = pdfStructureResolvedDict(document, kid);
         return Boolean(dict && !isWidgetOnly(dict));
     });
 }
-function fieldOptions(document, value) {
+function fieldOptions(document: PdfDocumentModel, value: PdfValue | undefined): PdfFormFieldOptionSnapshot[] | undefined {
     const options = pdfStructureResolvedArray(document, value).flatMap((option) => {
         const resolved = pdfStructureResolvedValue(document, option);
-        const string = value => pdfStructureStringValue(pdfStructureResolvedValue(document, value));
+        const string = (value: PdfValue | undefined) => pdfStructureStringValue(pdfStructureResolvedValue(document, value));
         const exportValue = Array.isArray(resolved) ? string(resolved[0]) : string(resolved);
         const displayValue = Array.isArray(resolved) ? string(resolved[1]) : undefined;
         if (exportValue !== undefined) return [{ exportValue, ...(displayValue !== undefined ? { displayValue } : {}) }];
@@ -73,7 +75,7 @@ function fieldOptions(document, value) {
     });
     return options.length > 0 ? options : undefined;
 }
-function widgetPages(document) {
+function widgetPages(document: PdfDocumentModel) {
     const pages = new Map();
     const annotations = new Map();
     for (const page of document.getPages()) {
@@ -87,7 +89,7 @@ function widgetPages(document) {
     }
     return { pages, annotations };
 }
-function fieldWidgets(document, fieldValue, field, kids, { pages, annotations }) {
+function fieldWidgets(document: PdfDocumentModel, fieldValue: PdfValue, field: PdfDictValue, kids: PdfValue[], { pages, annotations }: Record<string, any>): PdfFormFieldSnapshot['widgets'] {
     const widgetValues = [
         ...(isWidgetAnnotation(field) ? [fieldValue] : []),
         ...kids.filter((kid) => {
@@ -108,7 +110,7 @@ function fieldWidgets(document, fieldValue, field, kids, { pages, annotations })
     });
     return widgets.length > 0 ? widgets : undefined;
 }
-function fieldValue(document, input, type, entry = false) {
+function fieldValue(document: PdfDocumentModel, input: PdfValue | undefined, type: string, entry = false): any {
     const value = pdfStructureResolvedValue(document, input);
     if (isPdfStream(value) && type === 'Tx') {
         try { return pdfStructureStringValue(decodePdfStreamData(value.data, value.dict).toString('latin1')); }
@@ -118,7 +120,7 @@ function fieldValue(document, input, type, entry = false) {
     if (Array.isArray(value)) return entry ? undefined : value.map(item => fieldValue(document, item, type, true)).filter(item => item !== undefined);
     return pdfStructureSnapshotValue(value);
 }
-function signatureLock(document, field) {
+function signatureLock(document: PdfDocumentModel, field: PdfDictValue) {
     const lock = pdfStructureResolvedDict(document, field.entries.Lock);
     if (!lock) return undefined;
     const action = pdfNameValue(lock.entries.Action);
@@ -131,7 +133,7 @@ function signatureLock(document, field) {
     return { action, fieldNames, ...(permissions === null ? {} : { permissions }),
         signed: Boolean(signature?.entries.Contents !== undefined && pdfStructureResolvedArray(document, signature.entries.ByteRange).length >= 4) };
 }
-function extractFormFields(document, values, output, inherited, pageContexts, visited = new Set(), depth = 0) {
+function extractFormFields(document: PdfDocumentModel, values: PdfValue[], output: PdfFormFieldSnapshot[], inherited: PdfFormInheritedAttributes, pageContexts: ReturnType<typeof widgetPages>, visited = new Set(), depth = 0): void {
     if (depth > 40) {
         return;
     }
@@ -148,7 +150,7 @@ function extractFormFields(document, values, output, inherited, pageContexts, vi
         if (!field) {
             continue;
         }
-        const entry = key => pdfStructureResolvedValue(document, field.entries[key]);
+        const entry = (key: string) => pdfStructureResolvedValue(document, field.entries[key]);
         const partialName = pdfStructureStringValue(entry('T'));
         const name = partialName
             ? [inherited.name, partialName].filter(Boolean).join('.')
@@ -157,10 +159,10 @@ function extractFormFields(document, values, output, inherited, pageContexts, vi
         const flags = pdfIntegerValue(entry('Ff')) ?? inherited.flags;
         // Pushbuttons invoke an action. Preserve stray V and DV in the AST but do not
         // expose them as form answers or reset targets, even through inheritance.
-        const push = type==='Btn' && Boolean(flags & 65536);
-        const ownValue = push ? undefined : fieldValue(document, field.entries.V, type);
+        const push = type==='Btn' && Boolean(flags! & 65536);
+        const ownValue = push ? undefined : fieldValue(document, field.entries.V, type!);
         const valueSnapshot = push ? undefined : typeof ownValue !== 'undefined' ? ownValue : inherited.value;
-        const ownDefaultValue = push ? undefined : fieldValue(document, field.entries.DV, type);
+        const ownDefaultValue = push ? undefined : fieldValue(document, field.entries.DV, type!);
         const defaultValue = push ? undefined : typeof ownDefaultValue !== 'undefined' ? ownDefaultValue : inherited.defaultValue;
         const signatureValue=field.entries.V ?? inherited.signatureValue;
         const signatureDefault=field.entries.DV ?? inherited.signatureDefault;
@@ -176,11 +178,11 @@ function extractFormFields(document, values, output, inherited, pageContexts, vi
         // takes precedence over an inconsistent I, even for a single selection.
         const selectedIndexes = type === 'Ch' && authoredIndexes && options
             && (authoredIndexes.length === values.length || !authoredIndexes.length && valueSnapshot === undefined)
-            && authoredIndexes.every((index, i) => Number.isInteger(index) && index >= 0 && index < options.length
+            && authoredIndexes.every((index: number, i: number) => Number.isInteger(index) && index >= 0 && index < options.length
                 && (i === 0 || index > authoredIndexes[i-1]) && options[index].exportValue === values[i])
             ? authoredIndexes : undefined;
         const firstVisible = pdfIntegerValue(entry('TI')) ?? inherited.topIndex;
-        const topIndex = type === 'Ch' && firstVisible >= 0 && firstVisible < options?.length ? firstVisible : undefined;
+        const topIndex = type === 'Ch' && firstVisible! >= 0 && firstVisible! < options?.length ? firstVisible : undefined;
         const defaultAppearance = pdfStructureStringValue(entry('DA')) ?? inherited.defaultAppearance;
         const quadding = variableText ? pdfNumericValue(entry('Q')) ?? inherited.quadding : undefined;
         const alternateName = pdfStructureStringValue(entry('TU'));
@@ -193,7 +195,7 @@ function extractFormFields(document, values, output, inherited, pageContexts, vi
             return childRef ? [childRef] : [];
         });
         const widgets = fieldWidgets(document, value, field, kids, pageContexts);
-        const fieldSnapshot = {
+        const fieldSnapshot: PdfFormFieldSnapshot = {
             id: `field:${key ?? output.length + 1}`,
             ...(key ? { ref: key } : {}),
             ...(inherited.parentRef ? { parentRef: inherited.parentRef } : {}),
@@ -248,8 +250,8 @@ function extractFormFields(document, values, output, inherited, pageContexts, vi
             fieldSnapshot.defaultAppearance = defaultAppearance;
             const face=defaultAppearance.match(/\/([^\s/()[\]<>%]+)\s+([\d.]+)\s+Tf\b/u);
             const acroForm=pdfStructureResolvedDict(document,document.catalog.entries.AcroForm);
-            const fonts=face && pdfStructureResolvedDict(document,pdfStructureResolvedDict(document,acroForm.entries.DR)?.entries.Font);
-            const name=face && pdfNameValue(pdfStructureResolvedDict(document,fonts?.entries[face[1]])?.entries.BaseFont);
+            const fonts=face && pdfStructureResolvedDict(document,pdfStructureResolvedDict(document,acroForm!.entries.DR)?.entries.Font);
+            const name=face && pdfNameValue(pdfStructureResolvedDict(document,fonts?.entries[face[1]!])?.entries.BaseFont);
             if (name) fieldSnapshot.appearanceFont=name;
         }
         if (typeof quadding === 'number') {
@@ -260,7 +262,7 @@ function extractFormFields(document, values, output, inherited, pageContexts, vi
         }
         if (additionalActions) {
             fieldSnapshot.additionalActions = additionalActions;
-            if (type === 'Tx' && !(flags & (4096 | 8192 | 1048576 | 33554432))) {
+            if (type === 'Tx' && !(flags! & (4096 | 8192 | 1048576 | 33554432))) {
                 const dateFormat = pdfStandardDateFormat(additionalActions);
                 if (dateFormat) fieldSnapshot.dateFormat = dateFormat;
                 const numeric=pdfStandardNumberRule(additionalActions);
@@ -276,7 +278,7 @@ function extractFormFields(document, values, output, inherited, pageContexts, vi
             if (isPdfRef(signatureDefault) && pdfStructureResolvedDict(document,signatureDefault))
                 fieldSnapshot.defaultSignatureRef=refSnapshot(signatureDefault);
             const signed=signature?.entries.Contents!==undefined && pdfStructureResolvedArray(document,signature.entries.ByteRange).length>=4;
-            fieldSnapshot.signatureStatus=signed ? 'signed' : signature || (flags&1) ? 'restricted' : 'unsigned';
+            fieldSnapshot.signatureStatus=signed ? 'signed' : signature || (flags!&1) ? 'restricted' : 'unsigned';
             const lock = signatureLock(document, field);
             if (lock) fieldSnapshot.signatureLock = lock;
         }
@@ -300,17 +302,17 @@ function extractFormFields(document, values, output, inherited, pageContexts, vi
         }, pageContexts, visited, depth + 1);
     }
 }
-export function extractPdfAcroFormFields(document) {
+export function extractPdfAcroFormFields(document: PdfDocumentModel): PdfFormFieldSnapshot[] {
     const acroForm = pdfStructureResolvedDict(document, document.catalog.entries.AcroForm);
     if (!acroForm) {
         return [];
     }
-    const fields = [];
+    const fields: PdfFormFieldSnapshot[] = [];
     extractFormFields(document, pdfStructureResolvedArray(document, acroForm.entries.Fields), fields, {
         defaultAppearance: pdfStructureStringValue(pdfStructureResolvedValue(document, acroForm.entries.DA)),
         quadding: pdfNumericValue(acroForm.entries.Q) ?? undefined,
     }, widgetPages(document));
-    describePdfCalculations(fields,pdfStructureResolvedArray(document,acroForm.entries.CO).flatMap(entry=>fieldRefId(entry)??[]));
+    describePdfCalculations(fields as Parameters<typeof describePdfCalculations>[0],pdfStructureResolvedArray(document,acroForm.entries.CO).flatMap(entry=>fieldRefId(entry)??[]));
     return fields;
 }
 export { extractPdfAcroForm } from './pdfAcroformSummary.js';

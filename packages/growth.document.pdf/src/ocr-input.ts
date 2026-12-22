@@ -52,7 +52,7 @@ function enhance(canvas:Surface,config:ReturnType<typeof options>,signal:AbortSi
 export function prepareOcrInput(crop:Surface,createCanvas:Drawing['createCanvas'],page:Record<string,unknown>,
   region:Box,value:unknown,signal:AbortSignal){
   const config=options(value);
-  const mapping=pdfPageSurfaceTransforms(page,crop.width,crop.height,region);
+  const mapping=pdfPageSurfaceTransforms(page as Parameters<typeof pdfPageSurfaceTransforms>[0] & Record<string, unknown>,crop.width,crop.height,region);
   let canvas=crop;
   const degrees=config.turn+config.deskew;
   if(degrees) {

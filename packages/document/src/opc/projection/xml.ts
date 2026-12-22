@@ -1,10 +1,11 @@
-// @ts-nocheck
+import type { OfficePackage, Relationship, XmlNode } from '../ooxml/officeTypes.js';
+import type { OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode } from '../ooxml/types.js';
 import * as path from 'node:path';
 import { parseOoxmlXml, } from '../ooxml/index.js';
-export function parseXmlDocument(xml) {
+export function parseXmlDocument(xml: string): XmlNode {
     return projectOoxmlXmlDocument(parseOoxmlXml(xml));
 }
-export function projectOoxmlXmlDocument(document) {
+export function projectOoxmlXmlDocument(document: OoxmlXmlDocument): XmlNode {
     return {
         name: '#document',
         attributes: {},
@@ -14,7 +15,7 @@ export function projectOoxmlXmlDocument(document) {
         text: directXmlText(document.children),
     };
 }
-function projectXmlElement(element) {
+function projectXmlElement(element: OoxmlXmlElement): XmlNode {
     return {
         name: element.name.qualifiedName,
         attributes: Object.fromEntries(element.attributes.map((attribute) => [
@@ -27,14 +28,14 @@ function projectXmlElement(element) {
         text: directXmlText(element.children),
     };
 }
-function directXmlText(nodes) {
+function directXmlText(nodes: readonly OoxmlXmlNode[]): string {
     return nodes.map((node) => node.kind === 'text' || node.kind === 'cdata' ? node.value : '').join('');
 }
-export function localName(name) {
+export function localName(name: string): string {
     const separatorIndex = name.lastIndexOf(':');
     return separatorIndex >= 0 ? name.slice(separatorIndex + 1) : name;
 }
-export function getAttribute(node, name) {
+export function getAttribute(node: XmlNode | null | undefined, name: string): string | undefined {
     if (!node) {
         return undefined;
     }
@@ -44,10 +45,10 @@ export function getAttribute(node, name) {
     const match = Object.entries(node.attributes).find(([key]) => localName(key) === name);
     return match?.[1];
 }
-export function getRelationshipId(node) {
+export function getRelationshipId(node: XmlNode | null | undefined): string | undefined {
     return node?.attributes['r:id'] ?? getAttribute(node, 'id');
 }
-export function getChildren(node, childName) {
+export function getChildren(node: XmlNode | null | undefined, childName?: string): XmlNode[] {
     if (!node) {
         return [];
     }
@@ -55,10 +56,10 @@ export function getChildren(node, childName) {
         ? node.children.filter((child) => localName(child.name) === childName)
         : node.children;
 }
-export function getChild(node, childName) {
+export function getChild(node: XmlNode | null | undefined, childName: string): XmlNode | null {
     return getChildren(node, childName)[0] ?? null;
 }
-export function findDescendant(node, descendantName) {
+export function findDescendant(node: XmlNode | null | undefined, descendantName: string): XmlNode | null {
     if (!node) {
         return null;
     }
@@ -73,11 +74,11 @@ export function findDescendant(node, descendantName) {
     }
     return null;
 }
-export function findDescendants(node, descendantName) {
+export function findDescendants(node: XmlNode | null | undefined, descendantName: string): XmlNode[] {
     if (!node) {
         return [];
     }
-    const matches = [];
+    const matches: XmlNode[] = [];
     for (const child of node.children) {
         if (localName(child.name) === descendantName) {
             matches.push(child);
@@ -86,29 +87,29 @@ export function findDescendants(node, descendantName) {
     }
     return matches;
 }
-export function textContent(node) {
+export function textContent(node: XmlNode | null | undefined): string {
     if (!node) {
         return '';
     }
     return `${node.text}${node.children.map((child) => textContent(child)).join('')}`;
 }
-export function parseXmlPart(pkg, partPath) {
+export function parseXmlPart(pkg: OfficePackage<OoxmlXmlDocument | { tree: OoxmlXmlDocument }>, partPath: string): XmlNode | null {
     const tree = pkg.peekXmlTree?.(partPath);
     if (tree) return projectOoxmlXmlDocument(tree);
     if (pkg.readXmlPart && pkg.hasPart(partPath)) {
         const tree = pkg.readXmlPart(partPath);
-        if (tree) return projectOoxmlXmlDocument(tree);
+        if (tree) return projectOoxmlXmlDocument(tree as OoxmlXmlDocument);
     }
     const xml = pkg.readText(partPath);
     return xml ? parseXmlDocument(xml) : null;
 }
-export function parseRelationships(pkg, sourcePartPath) {
+export function parseRelationships(pkg: OfficePackage, sourcePartPath: string): Map<string, Relationship> {
     const normalizedSourcePartPath = normalizePartPath(sourcePartPath);
     const relsPath = normalizedSourcePartPath
         ? normalizePartPath(path.posix.join(path.posix.dirname(normalizedSourcePartPath), '_rels', `${path.posix.basename(normalizedSourcePartPath)}.rels`))
         : '_rels/.rels';
     const relsDocument = parseXmlPart(pkg, relsPath);
-    const relationships = new Map();
+    const relationships = new Map<string, Relationship>();
     if (!relsDocument) {
         return relationships;
     }
@@ -129,14 +130,14 @@ export function parseRelationships(pkg, sourcePartPath) {
     }
     return relationships;
 }
-export function resolveOfficeDocumentPart(pkg, fallbackPartPath) {
+export function resolveOfficeDocumentPart(pkg: OfficePackage, fallbackPartPath: string): string {
     const rootRelationships = parseRelationships(pkg, '');
     const officeDocumentRelationship = Array.from(rootRelationships.values()).find((relationship) => relationship.type.endsWith('/officeDocument'));
     return officeDocumentRelationship?.target && pkg.hasPart(officeDocumentRelationship.target)
         ? officeDocumentRelationship.target
         : fallbackPartPath;
 }
-export function resolveRelationshipTarget(sourcePartPath, target) {
+export function resolveRelationshipTarget(sourcePartPath: string, target: string): string {
     const normalizedTarget = target.replace(/\\/g, '/');
     if (/^[a-z]+:/i.test(normalizedTarget)) {
         return normalizedTarget;
@@ -147,7 +148,7 @@ export function resolveRelationshipTarget(sourcePartPath, target) {
     const baseDirectory = sourcePartPath ? path.posix.dirname(sourcePartPath) : '';
     return normalizePartPath(path.posix.join(baseDirectory, normalizedTarget));
 }
-export function normalizePartPath(partPath) {
+export function normalizePartPath(partPath: string): string {
     const normalized = path.posix.normalize(partPath.replace(/\\/g, '/').replace(/^\/+/, ''));
     if (!normalized || normalized === '.' || normalized.startsWith('../') || normalized === '..') {
         return '';

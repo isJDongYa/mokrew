@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { XlsxDefinedNameEdit } from './spreadsheetTypes.js';
+import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { relatedFormulaOwners, rewriteFormulaHost, visitFormulaElements } from './formulaHosts.js';
@@ -6,13 +7,13 @@ import { parseXlsxFormula, rewriteXlsxFormulaNames } from './formulaLanguage.js'
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel, validateXlsxDefinedName } from './workbookModel.js';
-export function applyXlsxDefinedNameEdit(entries, edit) {
+export function applyXlsxDefinedNameEdit(entries: Map<string, Uint8Array>, edit: XlsxDefinedNameEdit): readonly string[] {
     validateXlsxDefinedName(edit.name);
     const inspection = inspectXlsxPackage(entries);
     const model = parseXlsxWorkbookModel(entries);
     const localSheetId = edit.scopeSheetId === undefined
         ? undefined
-        : model.sheets.find(({ id }) => id === edit.scopeSheetId)?.position;
+        : model.sheets.find(({ id }: { id: string }) => id === edit.scopeSheetId)?.position;
     if (edit.scopeSheetId !== undefined && localSheetId === undefined) {
         throw new Error(`XLSX defined name scope sheet was not found: ${edit.scopeSheetId}`);
     }
@@ -34,17 +35,17 @@ export function applyXlsxDefinedNameEdit(entries, edit) {
             throw new Error('不能使用保留名称');
         const previous = getOoxmlAttribute(existing, undefined, 'name');
         if (previous === edit.newName) return Object.freeze([]);
-        const target = model.definedNames.find(n => n.scope.sheetId === edit.scopeSheetId && n.name === previous);
-        if (model.definedNames.some(n => n !== target && n.scope.sheetId === edit.scopeSheetId && fold(n.name) === fold(edit.newName)))
+        const target = model.definedNames.find(n => (n.scope as { sheetId: string | undefined }).sheetId === edit.scopeSheetId && n.name === previous);
+        if (model.definedNames.some(n => n !== target && (n.scope as { sheetId: string | undefined }).sheetId === edit.scopeSheetId && fold(n.name) === fold(edit.newName)))
             throw new Error(`目标作用域中已有名称：${edit.newName}`);
         setOoxmlAttribute(existing, ooxmlName('', 'name', ''), edit.newName);
         writeXlsxPartTree(entries, partPath, document);
-        return renameConsumers(entries, model, target, edit.newName, partPath);
+        return renameConsumers(entries, model, target!, edit.newName, partPath);
     }
     if (edit.kind === 'moveDefinedNameScope') {
         if (!container || !existing) throw new Error(`找不到名称：${edit.name}`);
         const destinationId = edit.destinationScopeSheetId === undefined
-            ? undefined : model.sheets.find(({ id }) => id === edit.destinationScopeSheetId)?.position;
+            ? undefined : model.sheets.find(({ id }: { id: string }) => id === edit.destinationScopeSheetId)?.position;
         if (edit.destinationScopeSheetId !== undefined && destinationId === undefined) throw new Error('找不到名称的新作用域');
         if (destinationId === localSheetId) return Object.freeze([]);
         const duplicate = childOoxmlElements(container, inspection.profile.spreadsheetml, 'definedName').some(element =>
@@ -77,9 +78,9 @@ export function applyXlsxDefinedNameEdit(entries, edit) {
         if (edit.hidden !== undefined) {
             setOoxmlAttribute(element, ooxmlName('', 'hidden', ''), edit.hidden ? '1' : undefined);
         }
-        if (edit.comment!==undefined) {
-            if (typeof edit.comment!=='string' || edit.comment.length>255) throw new TypeError('Invalid defined name comment');
-            setOoxmlAttribute(element,ooxmlName('', 'comment', ''),edit.comment||undefined);
+        if ((edit as typeof edit & { comment: any }).comment!==undefined) {
+            if (typeof (edit as typeof edit & { comment: any }).comment!=='string' || (edit as typeof edit & { comment: any[] }).comment.length>255) throw new TypeError('Invalid defined name comment');
+            setOoxmlAttribute(element,ooxmlName('', 'comment', ''),(edit as typeof edit & { comment: any }).comment||undefined);
         }
         if (/^\s|\s$/u.test(edit.formula) && !existing)
             setOoxmlAttribute(element, ooxmlName('xml', 'space', OOXML_NAMESPACE.xml), 'preserve');
@@ -89,7 +90,7 @@ export function applyXlsxDefinedNameEdit(entries, edit) {
         return Object.freeze([]);
     return Object.freeze([partPath]);
 }
-function parsedLocalSheetId(element) {
+function parsedLocalSheetId(element: OoxmlXmlElement): number | undefined {
     const raw = getOoxmlAttribute(element, undefined, 'localSheetId');
     if (raw === undefined)
         return undefined;
@@ -97,7 +98,7 @@ function parsedLocalSheetId(element) {
         throw new Error(`XLSX defined name localSheetId is invalid: ${raw}`);
     return Number(raw);
 }
-function ensureDefinedNames(root, namespaceUri) {
+function ensureDefinedNames(root: OoxmlXmlElement, namespaceUri: string): OoxmlXmlElement {
     const element = ooxmlElement(ooxmlName(root.name.prefix, 'definedNames', namespaceUri));
     const order = new Map([
         ['fileVersion', -5],
@@ -118,12 +119,12 @@ function ensureDefinedNames(root, namespaceUri) {
     const desired = order.get('definedNames');
     const index = root.children.findIndex((node) => node.kind === 'element'
         && node.name.namespaceUri === namespaceUri
-        && (order.get(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > desired);
+        && (order.get(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > desired!);
     root.children.splice(index >= 0 ? index : root.children.length, 0, element);
     return element;
 }
-function replaceElementText(element, value) {
-    const output = [];
+function replaceElementText(element: OoxmlXmlElement, value: string): void {
+    const output: OoxmlXmlNode[] = [];
     let inserted = false;
     for (const node of element.children) {
         if (node.kind === 'text' || node.kind === 'cdata') {
@@ -140,15 +141,15 @@ function replaceElementText(element, value) {
     element.children = output;
 }
 
-const fold = value => value.toLocaleLowerCase('und');
-function renameConsumers(entries, model, target, newName, workbookPart) {
-    const owners = new Map(model.sheets.map(sheet => [sheet.partPath, sheet.id]));
-    for (const [part, owner] of relatedFormulaOwners(entries, owners)) owners.set(part,owner);
+const fold = (value: string) => value.toLocaleLowerCase('und');
+function renameConsumers(entries: Map<string, Uint8Array>, model: Record<string, any>, target: {name: string; formula: string; scope: {kind?:string; sheetId?:string}}, newName: string, workbookPart: string) {
+    const owners = new Map<string, string | undefined>(model.sheets.map((sheet: Record<string, any>) => [sheet.partPath, sheet.id]));
+    for (const [part, owner] of relatedFormulaOwners(entries, owners as Map<string, string>)) owners.set(part,owner);
     owners.set(workbookPart,undefined);
     const updated = new Set([workbookPart]);
-    const byName = new Map(model.sheets.map(sheet => [fold(sheet.name),sheet.id]));
+    const byName = new Map(model.sheets.map((sheet: Record<string, any>) => [fold(sheet.name),sheet.id]));
     const old = fold(target.name);
-    const localScopes = name => new Set(model.definedNames.filter(n=>fold(n.name)===name && n.scope.sheetId).map(n=>n.scope.sheetId));
+    const localScopes = (name: string) => new Set(model.definedNames.filter((n: Record<string, any>)=>fold(n.name)===name && n.scope.sheetId).map((n: Record<string, any>)=>n.scope.sheetId));
     const locals = localScopes(old), shadows = localScopes(fold(newName));
     let callable = false;
     try {
@@ -157,20 +158,20 @@ function renameConsumers(entries, model, target, newName, workbookPart) {
         callable = expression.kind === 'call' && expression.name === 'LAMBDA';
     } catch { /* An unsupported definition can still be referenced by name. */ }
     for (const [part,owner] of owners) {
-        if (!entries.has(part) || !part.endsWith('.xml')) continue;
+        if (!entries.has(part) || !(part as { endsWith: any }).endsWith('.xml')) continue;
         const document = readXlsxPartTree(entries, part);
         let changed = false;
         visitFormulaElements(document, element => {
             const { localName, namespaceUri } = element.name;
-            if (localName === 'table' && [OOXML_NAMESPACE.spreadsheetml,OOXML_NAMESPACE.strictSpreadsheetml].includes(namespaceUri)) {
+            if (localName === 'table' && ([OOXML_NAMESPACE.spreadsheetml,OOXML_NAMESPACE.strictSpreadsheetml] as readonly string[]).includes(namespaceUri)) {
                 if (['displayName','name'].some(key => fold(getOoxmlAttribute(element,undefined,key) ?? '') === fold(newName)))
                     throw new Error('名称与表格名称冲突');
             }
             const home = localName === 'definedName' && part === workbookPart
-                ? model.sheets[parsedLocalSheetId(element)]?.id : owner;
+                ? model.sheets[parsedLocalSheetId(element as OoxmlXmlElement)!]?.id : owner;
             changed = rewriteFormulaHost(element, text => {
                 if (!fold(text).includes(old)) return text;
-                return rewriteXlsxFormulaNames(text, (name, qualifier, call) => {
+                return rewriteXlsxFormulaNames(text, (name: string, qualifier, call) => {
                     if (fold(name) !== old || call && !callable) return;
                     const scope = qualifier === undefined ? home : byName.get(fold(qualifier));
                     if (qualifier !== undefined && !scope) return;

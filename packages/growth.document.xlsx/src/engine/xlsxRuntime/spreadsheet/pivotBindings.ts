@@ -1,3 +1,4 @@
+import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
 import { isDeepStrictEqual } from 'node:util';
 import {validatePivotContent} from './pivotContentModel.js';
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
@@ -68,7 +69,7 @@ export function validateXlsxPivotBindings(entries:Entries, graph:Graph, inspecti
     const sheets=parts.sheets.filter(sheet=>sheet.kind==='worksheet');
     const byPath=new Map<string,string>();
     for (const path of entries.keys()) {
-        const role=content.get(ooxmlContentTypeForPart(graph.contentTypes,path)??'');
+        const role=content.get(ooxmlContentTypeForPart(graph.contentTypes as OoxmlContentTypesModel,path)??'');
         if (role) byPath.set(path,role);
     }
     const privateReports=new Set(tables.filter(t=>t.sourcePart===parts.workbook).map(t=>t.partPath));

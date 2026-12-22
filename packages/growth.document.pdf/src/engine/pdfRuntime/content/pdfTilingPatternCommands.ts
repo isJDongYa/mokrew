@@ -1,4 +1,8 @@
-// @ts-nocheck
+import type {
+  PdfColorOperatorContext, PdfExtGStateContext, PdfGraphicsStateSnapshot, PdfMatrix,
+  PdfRenderOpSnapshot, PdfTilingPatternCommandContext, PdfTilingPatternSnapshot,
+} from '../pdfTypes.js';
+import type { PdfDictValue, PdfIndirectObject, PdfRefValue, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { colorFromOperandsForColorSpace } from '../color/pdfColorspaces.js';
 import { invertPdfMatrix, isIdentityPdfMatrix, multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
 import { resolvePdfTilingPattern } from '../graphics/pdfPatterns.js';
@@ -12,7 +16,7 @@ import { createPdfColorContext } from './pdfStreamContexts.js';
 import { applyPdfMarkedContentVisibility, } from './pdfOptionalContentVisibility.js';
 import { appendPdfInlineImage, applyPdfXObjectOperator, } from './pdfXobjectOperations.js';
 import { initialPdfTextOperationState } from './pdfTextOperations.js';
-function lastPdfNameOperand(operands) {
+function lastPdfNameOperand(operands: PdfValue[]): string | null {
     for (let index = operands.length - 1; index >= 0; index -= 1) {
         const operand = operands[index];
         if (isPdfName(operand)) {
@@ -21,17 +25,17 @@ function lastPdfNameOperand(operands) {
     }
     return null;
 }
-function resolvePatternValue(objects, value) {
+function resolvePatternValue(objects: Map<string, PdfIndirectObject>, value: unknown): unknown {
     return typeof value === 'undefined' ? undefined : resolveValue(objects, value);
 }
-function uncoloredPatternBaseColor(context, activeColorSpace, operands) {
+function uncoloredPatternBaseColor(context: PdfTilingPatternCommandContext, activeColorSpace: string, operands: PdfValue[]): [number, number, number] | null {
     return colorFromOperandsForColorSpace(createPdfColorContext(context.objects,context.environmentBonds,context.renderingIntent), context.resources, activeColorSpace, operands);
 }
-function interpretPdfTilingPatternCommands(context, patternResources, stream, reference, baseColor, patternScope) {
-    const renderOps = [];
-    const graphicsStack = [];
-    const resourceStack = [patternResources];
-    const identityCtm = [1, 0, 0, 1, 0, 0];
+function interpretPdfTilingPatternCommands(context: PdfTilingPatternCommandContext, patternResources: PdfDictValue, stream: PdfStreamValue, reference: PdfRefValue | undefined, baseColor: [number, number, number] | null, patternScope: any): PdfRenderOpSnapshot[] {
+    const renderOps: PdfRenderOpSnapshot[] = [];
+    const graphicsStack: PdfGraphicsStateSnapshot[] = [];
+    const resourceStack: PdfDictValue[] = [patternResources];
+    const identityCtm: PdfMatrix = [1, 0, 0, 1, 0, 0];
     const graphicsState = createInitialPdfGraphicsState(identityCtm);
     const textOperationState = initialPdfTextOperationState();
     const pathState = initialPdfPathState();
@@ -42,10 +46,10 @@ function interpretPdfTilingPatternCommands(context, patternResources, stream, re
     }
     const currentResources = () => resourceStack[resourceStack.length - 1] ?? patternResources;
     let resourceScope = [patternScope];
-    const processContent = (content, _source, nestedScope, contentRef) => {
+    const processContent = (content: PdfStreamValue, _source: unknown, nestedScope: Record<string, any> | undefined, contentRef: any) => {
         const previousScope = resourceScope;
         if (nestedScope) resourceScope = [...resourceScope, nestedScope];
-        const contentAst = context.readContentAst(content, contentRef);
+        const contentAst = context.readContentAst!(content, contentRef);
         context.observeContent?.(contentAst);
         for (const operation of contentAst.nodes) {
             context.observeOperation?.(operation, currentResources(), resourceScope);
@@ -79,9 +83,9 @@ function interpretPdfTilingPatternCommands(context, patternResources, stream, re
                 const name=lastPdfNameOperand(operation.operands);
                 const before=graphicsState.renderingIntent;
                 if (name) applyPdfExtGState({renderOps,state:graphicsState,textOperationState,objects:context.objects,environmentBonds:context.environmentBonds,
-                    resources:currentResources()},name);
+                    resources:currentResources()} as PdfExtGStateContext,name);
                 if (graphicsState.renderingIntent!==before) refreshPdfManagedColors({renderOps,state:graphicsState,
-                    objects:context.objects,environmentBonds:context.environmentBonds});
+                    objects:context.objects,environmentBonds:context.environmentBonds} as PdfColorOperatorContext);
                 continue;
             }
             if (applyPdfGraphicsStateStackOperator(renderOps, graphicsState, graphicsStack, identityCtm, operation.operator)) {
@@ -122,9 +126,9 @@ function interpretPdfTilingPatternCommands(context, patternResources, stream, re
     processContent(stream, undefined, undefined, reference);
     return renderOps.filter((command) => !(command.type === 'transform'
         && command.matrix.length >= 6
-        && isIdentityPdfMatrix(command.matrix.slice(0, 6))));
+        && isIdentityPdfMatrix(command.matrix.slice(0, 6) as PdfMatrix)));
 }
-export function appendPdfTilingPatternCommand(context, activeColorSpace, isStroke, operands) {
+export function appendPdfTilingPatternCommand(context: PdfTilingPatternCommandContext, activeColorSpace: string, isStroke: boolean, operands: PdfValue[]): boolean {
     const patternName = lastPdfNameOperand(operands);
     if (!patternName) {
         return false;
@@ -132,7 +136,7 @@ export function appendPdfTilingPatternCommand(context, activeColorSpace, isStrok
     const patterns = dictFromValue(dictValue(context.objects, context.resources, 'Pattern'));
     const patternValue = patterns?.entries[patternName];
     const metadata = resolvePdfTilingPattern({
-        resolveValue(value) {
+        resolveValue(value: unknown) {
             return resolvePatternValue(context.objects, value);
         },
     }, patternValue);
@@ -156,7 +160,7 @@ export function appendPdfTilingPatternCommand(context, activeColorSpace, isStrok
     const placement = currentCtmInverse && context.patternBaseCtm
         ? multiplyPdfMatrix(currentCtmInverse, multiplyPdfMatrix(context.patternBaseCtm, metadata.matrix))
         : metadata.matrix;
-    const pattern = {
+    const pattern: PdfTilingPatternSnapshot = {
         patternType: 1,
         paintType: metadata.paintType,
         tilingType: metadata.tilingType,

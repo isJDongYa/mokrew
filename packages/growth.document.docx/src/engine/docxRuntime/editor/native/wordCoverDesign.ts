@@ -35,7 +35,7 @@ export function buildCover(context:Context,design:Design,area:Area,occupied:Set<
   const unit=Math.min(sx,sy);
   const emu=(pt:number)=>Math.round(pt*12700);
   const paragraph=(runs:unknown[],properties:Record<string,unknown>)=>
-    createParagraph(context,runs,properties,undefined) as NativeElement;
+    createParagraph(context,runs as Parameters<typeof createParagraph>[1],properties,undefined);
   const anchor=paragraph([],{spaceBefore:0,spaceAfter:0,lineRule:'exact',lineSpacing:8});
   const add=(name:string,position:Area,object:NativeElement,background=false)=>{
     const frame=wordDrawingFrame(node,{placement:'floating',horizontalOffset:position.left,verticalOffset:position.top},

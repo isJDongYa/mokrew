@@ -17,7 +17,7 @@ function elements(ns: string, prefix = '') {
     attributes: Object.entries(attributes).map(([key, value]) => {
       const [part, local] = key.split(':');
       const namespace = part === 'xmlns' ? 'http://www.w3.org/2000/xmlns/' : local ? ns : '';
-      return { name: ooxmlName(local ? part : '', local ?? part, namespace), value };
+      return { name: ooxmlName((local ? part : '')!, (local ?? part)!, namespace), value };
     }),
   });
 }

@@ -13,5 +13,5 @@ export function standalone(node: Node, parents: Node[]) {
     if (attr.name.namespaceUri === ns.xmlns) declarations.set(attr.name.qualifiedName, attr);
   }
   const attributes = [...declarations.values(), ...node.attributes.filter(a => a.name.namespaceUri !== ns.xmlns)];
-  return Buffer.from(serializeOoxmlXml({ children: [{ ...node, attributes }] }));
+  return Buffer.from(serializeOoxmlXml({ children: [{ ...node, attributes }] } as import('@mokrew/document/opc/ooxml/index').OoxmlXmlDocument));
 }

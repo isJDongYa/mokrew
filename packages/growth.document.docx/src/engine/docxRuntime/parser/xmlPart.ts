@@ -1,3 +1,4 @@
+import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { docxStage } from '../diagnostics.js';
 import { decodeOoxmlXmlSource, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
@@ -17,7 +18,7 @@ export function readDocxXmlPart(path: string, entries: DocxArchiveReader): DocxX
 export function readDocxXmlPart(path: string, entries: DocxArchiveReader, maxSourceCharacters: number | undefined): DocxXmlPart | undefined;
 export function readDocxXmlPart(path: string, entries: DocxArchiveReader, maxSourceCharacters?: number) {
   const bytes = entries.get(path);
-  const source = bytes === undefined ? readArchiveText(entries, path) : decodeOoxmlXmlSource(bytes);
+  const source = bytes === undefined ? readArchiveText(entries as OoxmlArchiveEntries, path) : decodeOoxmlXmlSource(bytes);
   if (maxSourceCharacters !== undefined && (!source || source.length > maxSourceCharacters)) return undefined;
   const locations = new WeakMap<object, { start: number; end: number }>();
   docxStage('read-xml', path);

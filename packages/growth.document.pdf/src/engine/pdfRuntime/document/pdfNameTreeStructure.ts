@@ -1,8 +1,9 @@
-// @ts-nocheck
+import type { PdfNameTreeEntrySnapshot, PdfNameTreeSnapshot } from '../pdfTypes.js';
+import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { collectPdfNameTree, pdfStructureRefSnapshot, pdfStructureResolvedDict, pdfStructureResolvedValue, pdfStructureValueType, } from './pdfDocumentStructureHelpers.js';
 import { pdfStructureActionSnapshot } from './pdfActionStructure.js';
-export function extractPdfNameTrees(document, namedDestinations) {
+export function extractPdfNameTrees(document: PdfDocumentModel, namedDestinations: readonly Record<string, any>[]): PdfNameTreeSnapshot[] {
     const names = pdfStructureResolvedDict(document, document.catalog.entries.Names);
     if (!names) {
         return [];
@@ -19,7 +20,7 @@ export function extractPdfNameTrees(document, namedDestinations) {
                 entries: traversal.entries.map((entry) => {
                     const rawRef = isPdfRef(entry.value) ? entry.value : null;
                     const resolved = pdfStructureResolvedValue(document, entry.value);
-                    const snapshot = {
+                    const snapshot: PdfNameTreeEntrySnapshot = {
                         key: entry.name,
                         valueType: pdfStructureValueType(resolved),
                         ...(entry.sourceNodeRef ? { sourceNodeRef: entry.sourceNodeRef } : {}),

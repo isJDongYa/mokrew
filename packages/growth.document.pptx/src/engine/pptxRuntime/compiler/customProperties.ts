@@ -7,7 +7,7 @@ type Snapshot = {
   readonly dirtyFields: Readonly<Record<string, readonly string[]>>;
   readonly presentation: { readonly package: { readonly properties: { readonly custom: readonly PptxCustomProperty[] } } };
 };
-type PropertyWrite = { type: string; value: PptxCustomProperty['value']; propertyId: number };
+type PropertyWrite = import('@mokrew/document/opc/ooxml/index').OoxmlCustomPropertyMutation;
 
 type ValueElement = {
   kind: 'element';
@@ -37,7 +37,7 @@ export function writePptxCustomProperties(entries: Map<string, Uint8Array>, ast:
   for (const { name, valueType, value, propertyId, typedValue } of active) {
     if (!dirtyNames.has(name)) continue;
     if (typedValue) typed.set(name,typedValue);
-    replacements.set(name,{type:valueType,value:typedValue ? typedValue.text ?? '' : value,propertyId});
+    replacements.set(name,{type:valueType as PropertyWrite["type"],value:typedValue ? typedValue.text ?? '' : value,propertyId});
   }
   updateOoxmlPackageProperties(entries, { custom: replacements }, {
     allowUnnamedCustomProperties:true,

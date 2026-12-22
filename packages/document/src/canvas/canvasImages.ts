@@ -1,6 +1,6 @@
-// @ts-nocheck
+import type { PdfRenderOp } from './renderTypes.js';
 import { clampPdfAlpha, PdfCanvasRenderError } from './canvasBasics.js';
-export const decodeBase64Bytes = (value) => {
+export const decodeBase64Bytes = (value: string) => {
     const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
     const clean = String(value).replace(/\s/gu, '').replace(/=+$/u, '');
     const bytes = new Uint8Array(Math.floor(clean.length * 6 / 8));
@@ -20,7 +20,7 @@ export const decodeBase64Bytes = (value) => {
     }
     return output === bytes.length ? bytes : bytes.subarray(0, output);
 };
-export const createPdfImageDataCanvas = (width, height, rgba, browserRuntime) => {
+export const createPdfImageDataCanvas = (width: number, height: number, rgba: Uint8Array | Uint8ClampedArray, browserRuntime: Pick<Window, 'document' | 'window'>) => {
     if (!browserRuntime?.document) {
         throw new PdfCanvasRenderError('pdf-render-canvas.image-surface-unavailable', 'PDF image rendering requires a document canvas surface.');
     }
@@ -36,7 +36,7 @@ export const createPdfImageDataCanvas = (width, height, rgba, browserRuntime) =>
     imageContext.putImageData(imageData, 0, 0);
     return imageCanvas;
 };
-export const drawPdfImageUnitSquare = (context, image, interpolate, alpha) => {
+export const drawPdfImageUnitSquare = (context: CanvasRenderingContext2D, image: CanvasImageSource, interpolate: boolean, alpha?: number) => {
     const previousSmoothing = context.imageSmoothingEnabled;
     const previousAlpha = context.globalAlpha;
     context.save();
@@ -52,7 +52,7 @@ export const drawPdfImageUnitSquare = (context, image, interpolate, alpha) => {
         context.globalAlpha = previousAlpha;
     }
 };
-export const loadPdfImageResource = (imageUrl, signal, browserRuntime) => {
+export const loadPdfImageResource = (imageUrl: string, signal: AbortSignal, browserRuntime: Pick<Window, 'document' | 'window'>) => {
     const ImageConstructor = browserRuntime?.window?.Image;
     const DomException = browserRuntime?.window?.DOMException ?? Error;
     if (!ImageConstructor) {
@@ -80,7 +80,12 @@ export const loadPdfImageResource = (imageUrl, signal, browserRuntime) => {
         image.src = imageUrl;
     });
 };
-export const drawRgbaImageData = (context, image, alpha, browserRuntime) => {
+export const drawRgbaImageData = (context: CanvasRenderingContext2D, image: {
+    width: number;
+    height: number;
+    interpolate: boolean;
+    rgba: string;
+  }, alpha: number | undefined, browserRuntime: Pick<Window, 'document' | 'window'>) => {
     if (image.width <= 0 || image.height <= 0) {
         return;
     }
@@ -93,7 +98,7 @@ export const drawRgbaImageData = (context, image, alpha, browserRuntime) => {
     }
     drawPdfImageUnitSquare(context, createPdfImageDataCanvas(image.width, image.height, bytes, browserRuntime), image.interpolate, alpha);
 };
-export const drawImageMaskData = (context, command, alpha, browserRuntime) => {
+export const drawImageMaskData = (context: CanvasRenderingContext2D, command: Extract<PdfRenderOp, { type: 'drawImageMask' }>, alpha: number | undefined, browserRuntime: Pick<Window, 'document' | 'window'>) => {
     if (command.width <= 0 || command.height <= 0) {
         return;
     }
@@ -107,9 +112,9 @@ export const drawImageMaskData = (context, command, alpha, browserRuntime) => {
         const byte = bytes[row * rowBytes + Math.floor(column / 8)] ?? 0;
         const bit = (byte >> (7 - (column % 8))) & 1;
         const outputOffset = pixelIndex * 4;
-        rgba[outputOffset] = red;
-        rgba[outputOffset + 1] = green;
-        rgba[outputOffset + 2] = blue;
+        rgba[outputOffset] = red!;
+        rgba[outputOffset + 1] = green!;
+        rgba[outputOffset + 2] = blue!;
         rgba[outputOffset + 3] = bit === command.opaqueBit ? 255 : 0;
     }
     const stencil=createPdfImageDataCanvas(command.width,command.height,rgba,browserRuntime);
@@ -120,7 +125,7 @@ export const drawImageMaskData = (context, command, alpha, browserRuntime) => {
     }
     const source=decodeBase64Bytes(mask.alpha);
     const grayRgba=new Uint8ClampedArray(mask.width*mask.height*4);
-    for (let pixel=0;pixel<source.length;pixel++) grayRgba[pixel*4+3]=source[pixel];
+    for (let pixel=0;pixel<source.length;pixel++) grayRgba[pixel*4+3]=source[pixel]!;
     const softMask=createPdfImageDataCanvas(mask.width,mask.height,grayRgba,browserRuntime);
     const matrix=context.getTransform();
     const width=Math.min(16_384,Math.max(command.width,mask.width,Math.ceil(Math.hypot(matrix.a,matrix.b))));

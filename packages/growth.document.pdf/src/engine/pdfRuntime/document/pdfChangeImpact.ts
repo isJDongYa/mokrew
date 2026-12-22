@@ -89,7 +89,7 @@ function splitLinks(ast:Ast,page:number,crop:readonly number[]) {
   if(!Array.isArray(list))return [];
   return list.flatMap((ref,index)=>{
     const link=model.resolve(ref);
-    if(!isPdfDict(link)||link.entries.Subtype?.value!=='Link')return [];
+    if(!isPdfDict(link)||(link.entries.Subtype as { value?: string })?.value!=='Link')return [];
     const rect=model.resolve(link.entries.Rect);
     if(!Array.isArray(rect)||rect.length!==4||!rect.every(Number.isFinite))return [];
     const visible=[Math.max(crop[0]!,Math.min(rect[0],rect[2])),Math.max(crop[1]!,Math.min(rect[1],rect[3])),

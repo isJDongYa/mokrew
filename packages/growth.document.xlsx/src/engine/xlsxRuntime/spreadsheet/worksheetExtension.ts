@@ -1,11 +1,12 @@
-// @ts-nocheck
+import type { KnownWorksheetExtension, XlsxWorksheetExtensionModel } from './spreadsheetTypes.js';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { worksheetWebBindings,webBindingUri,x15Namespace } from './worksheetWebExtensions.js';
 import { ids as x14ReviewUris } from './worksheetReviewExtensions.js';
 import { ruleExtensionDetails } from './worksheetRuleExtensions.js';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 export const XLSX_WORKSHEET_EXTENSION_X14_NAMESPACE = 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/main';
 export const XLSX_WORKSHEET_EXTENSION_X15_NAMESPACE = x15Namespace;
-const KNOWN_WORKSHEET_EXTENSIONS = Object.freeze([
+const KNOWN_WORKSHEET_EXTENSIONS: readonly KnownWorksheetExtension[] = Object.freeze([
     known('{78C0D931-6437-407D-A8EE-F0AAD7539E65}', 'conditionalFormattings', 2010, XLSX_WORKSHEET_EXTENSION_X14_NAMESPACE, 'semantic-edit'),
     known('{CCE6A557-97BC-4B89-ADB6-D9C93CAAB3DF}', 'dataValidations', 2010, XLSX_WORKSHEET_EXTENSION_X14_NAMESPACE, 'semantic-edit'),
     known('{05C60535-1F16-4FD2-B633-F4F36F0B64E0}', 'sparklineGroups', 2010, XLSX_WORKSHEET_EXTENSION_X14_NAMESPACE, 'semantic-edit'),
@@ -18,7 +19,7 @@ const KNOWN_WORKSHEET_EXTENSIONS = Object.freeze([
 const KNOWN_BY_URI = new Map(KNOWN_WORKSHEET_EXTENSIONS.map((definition) => [
     definition.uri.toUpperCase(), definition,
 ]));
-export function parseXlsxWorksheetExtensions(worksheetRoot, spreadsheetNamespace, stableSheetId, context) {
+export function parseXlsxWorksheetExtensions(worksheetRoot: OoxmlXmlElement, spreadsheetNamespace: string, stableSheetId: string, context: Record<string, any>): readonly XlsxWorksheetExtensionModel[] {
     const extensionList = firstOoxmlElement(worksheetRoot, spreadsheetNamespace, 'extLst');
     if (!extensionList)
         return Object.freeze([]);
@@ -26,7 +27,7 @@ export function parseXlsxWorksheetExtensions(worksheetRoot, spreadsheetNamespace
     if (extensionElements.some((element) => element.name.namespaceUri !== spreadsheetNamespace || element.name.localName !== 'ext')) {
         throw new Error('XLSX worksheet extLst contains an unsupported child');
     }
-    const knownUris = new Set();
+    const knownUris = new Set<string>();
     const identities = new Set();
     return Object.freeze(extensionElements.map((element, index) => {
         // CT_Extension.uri is an optional xsd:token. Different unknown
@@ -46,18 +47,18 @@ export function parseXlsxWorksheetExtensions(worksheetRoot, spreadsheetNamespace
         if (payloads.length !== 1) {
             throw new Error(`XLSX worksheet extension ${uri ?? index} requires exactly one payload child`);
         }
-        const payload = payloads[0];
+        const payload = payloads[0]!;
         if (knownDefinition && (payload.name.namespaceUri !== knownDefinition.namespaceUri
             || payload.name.localName !== knownDefinition.localName)) {
             throw new Error(`XLSX worksheet extension ${knownDefinition.uri} payload must be ${knownDefinition.localName} in namespace ${knownDefinition.namespaceUri}`);
         }
         const review=payload.name.namespaceUri===XLSX_WORKSHEET_EXTENSION_X14_NAMESPACE && Object.hasOwn(x14ReviewUris,payload.name.localName);
-        if(review && uri?.toUpperCase()!==x14ReviewUris[payload.name.localName])
+        if(review && uri?.toUpperCase()!==x14ReviewUris[payload.name.localName as keyof typeof x14ReviewUris])
             throw new Error('XLSX worksheet extension URI does not match '+payload.name.localName);
         const details=review ? {recordCount:childOoxmlElements(payload).filter(child=>child.name.localName!=='extLst').length}
             : payload.name.namespaceUri===x15Namespace && payload.name.localName==='webExtensions'
-            ? worksheetWebBindings(payload,uri,context)
-            : ruleExtensionDetails(worksheetRoot,payload,uri,!knownDefinition);
+            ? worksheetWebBindings(payload as Parameters<typeof worksheetWebBindings>[0],uri,context as Parameters<typeof worksheetWebBindings>[2])
+            : ruleExtensionDetails(worksheetRoot as Parameters<typeof ruleExtensionDetails>[0],payload as Parameters<typeof ruleExtensionDetails>[1],uri,!knownDefinition);
         return Object.freeze({
             id,
             index,
@@ -73,6 +74,6 @@ export function parseXlsxWorksheetExtensions(worksheetRoot, spreadsheetNamespace
         });
     }));
 }
-function known(uri, kind, generation, namespaceUri, policy) {
+function known(uri: string, kind: KnownWorksheetExtension['kind'], generation: number, namespaceUri: string, policy: KnownWorksheetExtension['policy']): KnownWorksheetExtension {
     return Object.freeze({ uri, kind, generation, namespaceUri, localName: kind, policy });
 }

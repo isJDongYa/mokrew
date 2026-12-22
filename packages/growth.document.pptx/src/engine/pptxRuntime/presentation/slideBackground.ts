@@ -37,7 +37,7 @@ function record(value: unknown): Record<string, unknown> {
 
 function color(value: Record<string, unknown>): Paint {
   return {
-    color: validateColor(value.color),
+    color: validateColor(value.color as string),
     ...(value.transparency === undefined ? {} : { transparency: portion(value.transparency) }),
   };
 }

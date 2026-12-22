@@ -59,7 +59,7 @@ function writeGuides(raw: WeakMap<Syntax, Syntax>, container: Syntax, namespace:
   for (const guide of geometry.adjustments) {
     const index = existing.findIndex((element: Syntax) => getOoxmlAttribute(element, '', 'name') === guide.name);
     const [matched] = index >= 0 ? existing.splice(index, 1) : [];
-    if (matched) setOoxmlAttribute(raw.get(matched), attribute('fmla'), guide.formula);
+    if (matched) setOoxmlAttribute(raw.get(matched)!, attribute('fmla'), guide.formula);
     else {
       const added = ooxmlElement(name('gd'));
       setOoxmlAttribute(added, attribute('name'), guide.name);
@@ -89,7 +89,7 @@ function writePoints(raw: WeakMap<Syntax, Syntax>, container: Syntax, namespace:
         if (!point) throw new Error('PPTX geometry point no longer matches the authored path');
         for (const axis of ['x', 'y'] as const) {
           const authored = getOoxmlAttribute(point, '', axis);
-          if (value[axis] !== (authored ?? '')) setOoxmlAttribute(raw.get(point), attribute(axis), value[axis]);
+          if (value[axis] !== (authored ?? '')) setOoxmlAttribute(raw.get(point)!, attribute(axis), value[axis]);
         }
       }
     }
@@ -129,5 +129,5 @@ function writePathStructure(raw: WeakMap<Syntax, Syntax>, owner: Syntax, namespa
     return command;
   });
   authored.children.splice(at, 0, ...replacement);
-  authored.children = authored.children.filter((child: Syntax) => !removed.has(child));
+  authored.children = authored.children.filter(child => !removed.has(child as Syntax));
 }

@@ -1,8 +1,11 @@
-// @ts-nocheck
+import type {
+  PdfDecodedGlyph, PdfFontDefinition, PdfGlyphPaintingParams, PdfGlyphPathCommand, PdfMatrix,
+  PdfOutlineGlyphPaintingParams, PdfOutlineGlyphSource, PdfRenderOpSnapshot,
+} from '../pdfTypes.js';
 import { pdfTextRenderingModeCanUseGlyphPaths, } from '../font/pdfTextRun.js';
 import { glyphNameCandidatesForUnicode, } from '../font/pdfTextEncoding.js';
 import { multiplyPdfMatrix as multiplyMatrix, } from '../geometry/pdfGeometry.js';
-function glyphRequiresVisibleOutline(text) {
+function glyphRequiresVisibleOutline(text: string): boolean {
     if (text.trim().length === 0) {
         return false;
     }
@@ -11,7 +14,7 @@ function glyphRequiresVisibleOutline(text) {
         return codePoint >= 32 && !(codePoint >= 0x7f && codePoint <= 0x9f);
     });
 }
-function appendPdfOutlineGlyphs({ renderOps, font, decoded, textState, textMatrix, outline, addGlyphPathResource, traceOutline }) {
+function appendPdfOutlineGlyphs({ renderOps, font, decoded, textState, textMatrix, outline, addGlyphPathResource, traceOutline }: PdfOutlineGlyphPaintingParams): boolean {
     const paints = textState.renderingMode !== 3 && pdfTextRenderingModeCanUseGlyphPaths(textState.renderingMode);
     if (decoded.glyphs.length === 0 || (!paints && !traceOutline)) {
         return false;
@@ -21,13 +24,13 @@ function appendPdfOutlineGlyphs({ renderOps, font, decoded, textState, textMatri
     let mappedGlyph = false;
     let requiredGlyphs = 0;
     let glyphTextMatrix = [...textMatrix];
-    const glyphRun = {
+    const glyphRun: Extract<PdfRenderOpSnapshot, { type: 'showGlyphRun' }> = {
         type: 'showGlyphRun',
-        renderingMode: textState.renderingMode,
+        renderingMode: textState.renderingMode as 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7,
         glyphs: [],
-        ...(font.standardOutline ? {standardEm:font.cffFont.unitsPerEm} : {}),
+        ...(font.standardOutline ? {standardEm:font.cffFont!.unitsPerEm} : {}),
     };
-    const fontScaleMatrix = [
+    const fontScaleMatrix: PdfMatrix = [
         textState.fontSize * (textState.horizontalScale / 100),
         0,
         0,
@@ -53,7 +56,7 @@ function appendPdfOutlineGlyphs({ renderOps, font, decoded, textState, textMatri
         }
         if (glyphOutline && path && path.length > 0) {
             renderedGlyph = true;
-            const fontMatrix = [
+            const fontMatrix: PdfMatrix = [
                 1 / glyphOutline.source.unitsPerEm,
                 0,
                 0,
@@ -84,7 +87,7 @@ function appendPdfOutlineGlyphs({ renderOps, font, decoded, textState, textMatri
     }
     return paints && !missingGlyph && (renderedGlyph || mappedGlyph || requiredGlyphs === 0);
 }
-function firstPathBackedOutline(candidates) {
+function firstPathBackedOutline(candidates: Array<{ source: PdfOutlineGlyphSource | null; sourceKey: string; glyphIndex: number | null }>): { path: PdfGlyphPathCommand[]; source: PdfOutlineGlyphSource; sourceKey: string; glyphIndex: number } | null {
     for (const candidate of candidates) {
         const source = candidate.source;
         const glyphIndex = candidate.glyphIndex;
@@ -98,14 +101,14 @@ function firstPathBackedOutline(candidates) {
     }
     return null;
 }
-function fallbackTrueTypeGlyphIndex(font, glyph) {
+function fallbackTrueTypeGlyphIndex(font: PdfFontDefinition, glyph: PdfDecodedGlyph): number | null {
     const fallback = font.fallbackTrueTypeFont;
     const codePoint = Array.from(glyph.text)[0]?.codePointAt(0);
     return fallback && typeof codePoint === 'number'
         ? fallback.glyphIndexForCodePoint(codePoint)
         : null;
 }
-function fallbackCffGlyphIndex(font, glyph) {
+function fallbackCffGlyphIndex(font: PdfFontDefinition, glyph: PdfDecodedGlyph): number | null {
     const fallback = font.fallbackCffFont;
     if (!fallback) {
         return null;
@@ -118,14 +121,14 @@ function fallbackCffGlyphIndex(font, glyph) {
     }
     return null;
 }
-export function appendPdfFontGlyphs(params) {
+export function appendPdfFontGlyphs(params: PdfGlyphPaintingParams): boolean {
     const substituted = params.font.fontSource === 'system-substitute';
     return appendPdfOutlineGlyphs({
         ...params,
         outline: (glyph) => firstPathBackedOutline([
             { source: params.font.trueTypeFont, sourceKey: substituted ? 'fallback-truetype' : 'embedded-truetype', glyphIndex: glyph.glyphIndex },
             { source: params.font.cffFont, sourceKey: substituted ? 'fallback-cff' : 'embedded-cff', glyphIndex: glyph.cffGlyphIndex },
-            { source: params.font.type1Font, sourceKey: 'embedded-type1', glyphIndex: params.font.type1Font?.glyphIndexForGlyphName(glyph.glyphName) },
+            { source: params.font.type1Font as PdfOutlineGlyphSource, sourceKey: 'embedded-type1', glyphIndex: params.font.type1Font?.glyphIndexForGlyphName(glyph.glyphName) },
             { source: params.font.fallbackTrueTypeFont, sourceKey: 'fallback-truetype', glyphIndex: fallbackTrueTypeGlyphIndex(params.font, glyph) },
             { source: params.font.fallbackCffFont, sourceKey: 'fallback-cff', glyphIndex: fallbackCffGlyphIndex(params.font, glyph) },
         ]),

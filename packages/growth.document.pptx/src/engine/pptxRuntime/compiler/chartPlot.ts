@@ -8,7 +8,7 @@ type Profile = { chart: string; drawingml: string; relationshipAttributes: strin
 type Name = ReturnType<typeof ooxmlName>;
 type Attribute = { name: Name; value: string };
 type Node = { kind: 'element'; name: Name; attributes: Attribute[]; children: Children };
-type Children = (Node | { kind: 'text'; value: string })[];
+type Children = (Node | Exclude<import('@mokrew/document/opc/ooxml/index').OoxmlXmlNode, {kind: 'element'}>)[];
 const ooxmlElement = (name: Name, attributes: Attribute[] = [], children: Children = []): Node =>
   ({ kind: 'element', name, attributes, children });
 

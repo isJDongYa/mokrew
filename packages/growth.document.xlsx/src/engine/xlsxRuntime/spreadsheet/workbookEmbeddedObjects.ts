@@ -1,3 +1,4 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import type { WorkbookEmbeddedImage, WorkbookEmbeddedObject, WorkbookPackageRelationship } from '@mokrew/contracts/spreadsheet-package';
 import { xlsxVmlVisibility } from './legacyDrawingValidation.js';
 import { contentDrawingNamespace } from './drawingContent.js';
@@ -73,7 +74,7 @@ export function inspectWorkbookEmbeddedObjects(entries: Entries, relationships: 
     signal?.throwIfAborted();
     const bytes = entries.get(path);
     const parsed = bytes ? parseOoxmlXml(decodeOoxmlXmlSource(bytes), path).children.find(xmlElement) : undefined;
-    roots.set(path, parsed);
+    roots.set(path, parsed as XmlElement);
     return parsed;
   };
   const internal = (relation?: Relationship) => relation?.mode === 'Internal' && entries.has(relation.resolved) ? relation.resolved : undefined;
@@ -96,13 +97,13 @@ export function inspectWorkbookEmbeddedObjects(entries: Entries, relationships: 
     const part = internal(rel);
     const document = part ? root(part) : undefined;
     if (!part || !document) return;
-    for (const shape of descendants(document)) {
+    for (const shape of descendants(document as XmlElement)) {
       if (!named(shape, VML_NAMESPACE, 'shape')) continue;
       const client = child(shape, 'ClientData', EXCEL_VML_NAMESPACE) ?? child(shape, 'ClientData', OOXML_NAMESPACE.excel2006Main);
       if (!client) continue;
       const objectType = attribute(client, 'ObjectType');
       if (!objectType) continue;
-      const shapeId: string | undefined = getXlsxVmlShapeId(shape);
+      const shapeId: string | undefined = getXlsxVmlShapeId(shape as OoxmlXmlElement);
       const serialId = shapeId?.replace(/^_x0000_s/u, '');
       const style = attribute(shape, 'style');
       const value = (name: string) => {
@@ -135,9 +136,9 @@ export function inspectWorkbookEmbeddedObjects(entries: Entries, relationships: 
     const part = internal(relationship);
     const drawing = part ? root(part) : undefined;
     if (!part || !drawing) return;
-    for (const anchor of drawing.children.filter(xmlElement)) {
+    for (const anchor of (drawing as typeof drawing & { children: any[] }).children.filter(xmlElement)) {
       const imageRelationships = relationshipsOf(anchor, part).filter(item => type(item, 'image'));
-      const xdr = drawing.name.namespaceUri;
+      const xdr = (drawing as typeof drawing & { name: Record<string, any> }).name.namespaceUri;
       const picture = child(anchor, 'pic', xdr);
       const nonVisual = picture && child(picture, 'nvPicPr', xdr);
       const info = nonVisual && child(nonVisual, 'cNvPr', xdr);
@@ -171,7 +172,7 @@ export function inspectWorkbookEmbeddedObjects(entries: Entries, relationships: 
           const target = internal(asset);
           if (!target || !type(asset, 'customXml')) continue;
           const partRoot = root(target);
-          if (!partRoot || !named(partRoot, inkNamespace, 'ink')) continue;
+          if (!partRoot || !named(partRoot as XmlElement, inkNamespace, 'ink')) continue;
           const image = fallback(imageRelationships);
           const fallbackLink = imageRelationships.find(item => item.resolved === image);
           rows.push({ id: asset.id, kind: 'ink', part: target, sheet,
@@ -189,7 +190,7 @@ export function inspectWorkbookEmbeddedObjects(entries: Entries, relationships: 
     if (!worksheet) continue;
     const known = new Map<string, WorkbookEmbeddedObject>();
     const deferred: (() => void)[] = [];
-    for (const e of descendants(worksheet)) {
+    for (const e of descendants(worksheet as XmlElement)) {
       if (e.name.namespaceUri !== profile.spreadsheetml || !activeContentTags.has(e.name.localName)) continue;
       const relation = byId(part, attribute(e, 'id', profile.relationshipAttributes));
       if (e.name.localName === 'drawing') {
@@ -213,10 +214,10 @@ export function inspectWorkbookEmbeddedObjects(entries: Entries, relationships: 
         fallback: fallback(shapeRelationships), relationships: shapeRelationships };
       if (source && control && type(relation, 'control')) {
         const controlRoot = root(source);
-        if (controlRoot && named(controlRoot, activeXNamespace, 'ocx')) {
-          record.classId = attribute(controlRoot, 'classid', activeXNamespace);
-          record.persistence = attribute(controlRoot, 'persistence', activeXNamespace);
-          const binaries = relationshipsOf(controlRoot, source).filter(item => item.type === activeXRelationship);
+        if (controlRoot && named(controlRoot as XmlElement, activeXNamespace, 'ocx')) {
+          record.classId = attribute(controlRoot as XmlElement, 'classid', activeXNamespace);
+          record.persistence = attribute(controlRoot as XmlElement, 'persistence', activeXNamespace);
+          const binaries = relationshipsOf(controlRoot as XmlElement, source).filter(item => item.type === activeXRelationship);
           record.relationships.push(...binaries);
           const binary = internal(binaries[0]);
           if (binary) record.binaryBytes = entries.get(binary)!.length;

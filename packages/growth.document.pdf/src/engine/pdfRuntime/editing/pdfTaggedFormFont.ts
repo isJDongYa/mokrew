@@ -40,14 +40,14 @@ function unicodeMap(codes:string[]) {
 
 function writeFace(model:PdfDocumentModel,bonds:Bonds|undefined,next:()=>Ref,add:(ref:Ref,value:unknown)=>void) {
   const {face,bytes}=packagedFace(bonds);
-  const font=name(face.postScriptName);
+  const font=name(face.postScriptName!);
   const encoding=name('WinAnsiEncoding');
   const {unicode}=buildPdfEncodingMaps(new Map(),dict({Encoding:encoding}));
   const codes:string[]=[],widths:number[]=[];
   for (let c=32;c<=255;c++) {
     const char=unicode.get(c);
-    const gid=char && face.glyphIndexForCodePoint(char.codePointAt(0));
-    const advance=gid && face.advanceWidth(gid);
+    const gid=char && face.glyphIndexForCodePoint!(char.codePointAt(0));
+    const advance=gid && face.advanceWidth!(gid);
     widths.push(advance || 0);
     if (advance) codes.push('<'+c.toString(16)+'> <'+Buffer.from(char,'utf16le').swap16().toString('hex')+'>');
   }
@@ -55,8 +55,8 @@ function writeFace(model:PdfDocumentModel,bonds:Bonds|undefined,next:()=>Ref,add
   const program=stream(packed,{Filter:name('FlateDecode'),Subtype:name('OpenType')});
   let resource:Ref|undefined;
   for (const {value,objectNumber,generationNumber} of model.objects.values()) {
-    if (value?.kind!=='stream' || value.data.length!==packed.length || !value.data.equals(packed)) continue;
-    const {Length,...fields}=value.dict.entries;
+    if ((value as { kind?: string })?.kind!=='stream' || (value as typeof value & { data: any[] }).data.length!==packed.length || !(value as typeof value & { data: Record<string, any> }).data.equals(packed)) continue;
+    const {Length,...fields}=(value as typeof value & { dict: Record<string, any> }).dict.entries;
     if (isDeepStrictEqual(fields,program.dict.entries)) {
       resource={kind:'ref',objectNumber,generationNumber};
       break;
@@ -82,7 +82,7 @@ export function taggedFormAppearances(model:PdfDocumentModel,bonds:Bonds|undefin
     required??=extractPdfMetadata(model).declarations.some(d=>d.family==='PDF/UA');
     if (!required) return;
     const font=model.resolve(plan.fontResource);
-    if (!font || pdfFontFileStreamForDescriptor(model.objects,pdfFontDescriptorForFont(model.objects,font),font)) return;
+    if (!font || pdfFontFileStreamForDescriptor(model.objects,pdfFontDescriptorForFont(model.objects,font as Parameters<typeof pdfFontDescriptorForFont>[1]),font)) return;
     const {reference,widths,unicode}=fallback??=writeFace(model,bonds,next,add);
     const lines=plan.multiline ? plan.text.split(/\r\n?|\n/u) : [plan.text.replace(/\r\n?|\n/gu,' ')];
     plan.advances=lines.map(line=>[...line].reduce((sum,char)=>{

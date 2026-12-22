@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PdfCapabilityIssue, PdfCapabilityReport } from '../../pdfTypes.js';
+import type { PdfDocumentModel } from '../pdfDocumentModel.js';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { addUniqueCapabilityIssue, featureFromCapabilityIssues, } from './pdfCapabilityIssues.js';
@@ -6,8 +7,8 @@ import { analyzePdfAnnotationRenderingCapabilities, PDF_ANNOTATION_APPEARANCE_GE
 import { analyzePdfPageResourceCapabilities } from './pdfCapabilityResources.js';
 import { analyzePdfPageImageResourceCapabilities } from './pdfImageResourceCapabilities.js';
 import { analyzePdfStreamFilterCapabilities } from './pdfCapabilityStreams.js';
-export function analyzePdfDocumentCapabilities(document) {
-    const issues = [];
+export function analyzePdfDocumentCapabilities(document: PdfDocumentModel): PdfCapabilityReport {
+    const issues: PdfCapabilityIssue[] = [];
     const pages = document.getPages();
     const hasCompressedEntries = Array.from(document.xref.entries.values()).some((entry) => entry.kind === 'compressed');
     const hasObjectStreams = Array.from(document.objects.values()).some((object) => (isPdfStream(object.value) && pdfNameValue(object.value.dict.entries.Type) === 'ObjStm'));
@@ -27,7 +28,7 @@ export function analyzePdfDocumentCapabilities(document) {
         analyzePdfPageResourceCapabilities(document, page, issues);
         hasImageXObjects ||= analyzePdfPageImageResourceCapabilities(document, page, issues).hasImageXObjects;
     }
-    const features = {
+    const features: PdfCapabilityReport['features'] = {
         documentModel: {
             status: 'supported',
             detail: 'Header, trailer, indirect objects, page tree, and incremental-update object writing use the shared PDF value model.',

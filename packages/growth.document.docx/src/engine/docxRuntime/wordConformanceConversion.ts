@@ -1,3 +1,4 @@
+import type { OoxmlXmlDocument } from '@mokrew/document/opc/ooxml/index';
 import type { WordConformance, WordConversion, WordConversionIssue } from '@mokrew/contracts/word-conformance';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, parseOoxmlXml, serializeOoxmlXml, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -170,7 +171,7 @@ export function convertWordConformance(entries: ReadonlyMap<string, Uint8Array>,
       for (const detail of blockers) add('legacy-markup', path, detail);
       if (change.namespaces || change.relationships || change.onOff) {
         if (xml.declaration) xml.declaration.encoding = 'UTF-8';
-        writeArchiveText(output, path, serializeOoxmlXml(xml));
+        writeArchiveText(output, path, serializeOoxmlXml(xml as OoxmlXmlDocument));
         report.changes.push(change);
       }
     } catch (error) { add('invalid-part', path, error instanceof Error ? error.message : String(error)); }

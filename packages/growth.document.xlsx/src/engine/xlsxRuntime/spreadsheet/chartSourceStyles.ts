@@ -54,7 +54,7 @@ export function readChartStyleChoice(space:Element) {
 }
 
 export function readXlsxChartStyles(entries: Map<string, Uint8Array>, model: Package, path: string) {
-  const relationships: Relationship[] = model.relationshipSets.find(({ sourcePart }: { sourcePart: string }) => sourcePart === path)?.relationships ?? [];
+  const relationships: readonly Relationship[] = model.relationshipSets.find(({ sourcePart }: { sourcePart: string }) => sourcePart === path)?.relationships ?? [];
   const diagnostics:string[]=[];
   function resolve(kind: keyof typeof typeByRelation, tag: string) {
     const matches=relationships.filter(rel=>relationPrefixes.some(prefix=>rel.type===prefix+kind));

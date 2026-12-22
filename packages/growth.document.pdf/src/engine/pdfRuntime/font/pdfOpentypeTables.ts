@@ -1,15 +1,14 @@
-// @ts-nocheck
 import { sanitizePdfResourceToken } from '../document/pdfResourceIds.js';
 import { createPdfFixed16, createPdfInt16, createPdfUint16, createPdfUint32, padPdfTable4, pdfTableChecksum, } from './pdfFontBinary.js';
-export function buildPdfNameTable(displayName) {
-    const names = [
+export function buildPdfNameTable(displayName: string): Buffer {
+    const names: [number, string][] = [
         [1, displayName],
         [2, 'Regular'],
         [4, displayName],
         [6, sanitizePdfResourceToken(displayName)],
     ];
-    const strings = [];
-    const records = [];
+    const strings: Buffer[] = [];
+    const records: Buffer[] = [];
     let offset = 0;
     for (const [nameId, value] of names) {
         const encoded = Buffer.from(value, 'utf16le').swap16();
@@ -32,7 +31,7 @@ export function buildPdfNameTable(displayName) {
         ...strings,
     ]);
 }
-export function buildPdfOs2Table(firstChar, lastChar, glyphWidths, bbox, weight) {
+export function buildPdfOs2Table(firstChar: number, lastChar: number, glyphWidths: number[], bbox: number[], weight: number): Buffer {
     const avgWidth = glyphWidths.length > 0
         ? Math.round(glyphWidths.reduce((sum, width) => sum + width, 0) / glyphWidths.length)
         : 500;
@@ -65,7 +64,7 @@ export function buildPdfOs2Table(firstChar, lastChar, glyphWidths, bbox, weight)
         createPdfUint16(0),
     ]);
 }
-export function buildPdfPostTable() {
+export function buildPdfPostTable(): Buffer {
     return Buffer.concat([
         createPdfUint32(0x00030000),
         createPdfUint32(0),
@@ -78,7 +77,7 @@ export function buildPdfPostTable() {
         createPdfUint32(0),
     ]);
 }
-export function buildPdfSfnt(tables) {
+export function buildPdfSfnt(tables: Record<string, Buffer>): Buffer {
     const tags = Object.keys(tables).sort();
     const numTables = tags.length;
     const searchPower = 2 ** Math.floor(Math.log2(numTables));
@@ -90,8 +89,8 @@ export function buildPdfSfnt(tables) {
         createPdfUint16(numTables * 16 - searchPower * 16),
     ]);
     let offset = 12 + numTables * 16;
-    const records = [];
-    const tableBuffers = [];
+    const records: Buffer[] = [];
+    const tableBuffers: Buffer[] = [];
     let headTableOffset = -1;
     for (const tag of tags) {
         const table = tables[tag] ?? Buffer.alloc(0);

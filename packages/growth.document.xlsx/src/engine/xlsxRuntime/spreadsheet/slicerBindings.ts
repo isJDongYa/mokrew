@@ -1,3 +1,4 @@
+import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
 import { controlIdentifiers } from './revisionIdentifiers.js';
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
@@ -132,7 +133,7 @@ export function validateXlsxSlicerBindings(entries:ReadonlyMap<string,Uint8Array
   const worksheets=parts.sheets.filter(s=>s.kind==='worksheet');
   const registered=new Map<string,string>();
   for (const path of entries.keys()) {
-    const kind=mime.get(ooxmlContentTypeForPart(graph.contentTypes,path)?.toLowerCase()??'');
+    const kind=mime.get(ooxmlContentTypeForPart(graph.contentTypes as OoxmlContentTypesModel,path)?.toLowerCase()??'');
     if(kind) registered.set(path,kind);
   }
   const root=(path:string) => (inspectXlsxPartTree(entries,path).children.find((n:{kind:string})=>n.kind==='element') as Element|undefined) ?? invalid(path,'empty part');

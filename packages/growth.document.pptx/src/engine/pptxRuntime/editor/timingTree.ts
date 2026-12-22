@@ -11,7 +11,7 @@ import {
   nonnegativeInteger, removeNode, validatedId,
 } from '../presentation/editorXmlSupport.js';
 
-export function applyPptxTimingTreeEdit(context, command, previous) {
+export function applyPptxTimingTreeEdit(context, command, previous?) {
   if (command.kind === 'presentation.removeAnimation') {
     removeAnimationById(context.slideRoot, validatedId(command.animationId, 'animationId'));
   } else if (command.kind === 'presentation.updateAnimation') {

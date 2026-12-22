@@ -1,10 +1,15 @@
-// @ts-nocheck
+import type { PdfFontDefinition, PdfFontSnapshot, PdfPageFontResolver, PdfTextOperationState } from '../pdfTypes.js';
+import type { PdfDictValue, PdfIndirectObject } from '@mokrew/document/pdf/syntax/pdfValues';
 import { createPdfFontDefinition, } from '../font/pdfFontDefinition.js';
 import { pdfDictFromValue as dictFromValue, pdfDictValue as dictValue, resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfRef, } from '@mokrew/document/pdf/syntax/pdfValues';
-export function createPdfPageFontResolver(input) {
-    const embeddedFonts = new Map();
-    const fontDefinitions = new Map();
+export function createPdfPageFontResolver(input: {
+  objects: Map<string, PdfIndirectObject>;
+  resourceStack: PdfDictValue[];
+  textOperationState: PdfTextOperationState;
+  currentResources(): PdfDictValue; environmentBonds?: any }): PdfPageFontResolver {
+    const embeddedFonts = new Map<string, PdfFontSnapshot>();
+    const fontDefinitions = new Map<string, PdfFontDefinition>();
     const directFonts = new WeakMap();
     return {
         currentFont() {
@@ -18,7 +23,7 @@ export function createPdfPageFontResolver(input) {
             if (!fontRef && fontDict && !directFonts.has(fontDict)) directFonts.set(fontDict,fontDefinitions.size);
             const cacheKey = fontRef
                 ? `${fontRef.objectNumber}:${fontRef.generationNumber}:${fontName}`
-                : `direct:${directFonts.get(fontDict)}:${fontName}`;
+                : `direct:${directFonts.get(fontDict!)}:${fontName}`;
             const cached = fontDefinitions.get(cacheKey);
             if (cached) {
                 return cached;

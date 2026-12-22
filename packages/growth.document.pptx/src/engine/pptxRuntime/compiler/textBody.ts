@@ -12,7 +12,7 @@ import {
 } from '../presentation/editorXmlSupport.js';
 
 /** Write the specific authored text subtree and preserve the rest of the source slide. */
-export function writePptxTextBody(entries, slideId, shapeId, syntax, pictures, mathFallback, links, wrapMathShape = false, bound = undefined) {
+export function writePptxTextBody(entries, slideId, shapeId, syntax, pictures, mathFallback, links, wrapMathShape = false, bound: {entries: ReadonlyMap<string, Uint8Array>; [key: string]: any} | undefined = undefined) {
   const context = bound ?? slideEditContext(entries, slideId);
   const shape = requiredShape(context.slideRoot, shapeId);
   const namespace = bound ? bound.slideRoot.name.namespaceUri : context.inspection.profile.presentationml;

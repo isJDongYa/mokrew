@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { OfficePackage, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode, OoxmlXmlParent, Relationship } from '@mokrew/document/opc/ooxml/index';
 import { resolveWordThemeColor } from '@mokrew/docx-shared/theme-tone';
 import { readWordBookmarks } from './wordBookmarks.js';
 import { checkStoreChecksums } from '../wordBindingChecksum.js';
@@ -24,18 +24,30 @@ import { wordMathRoots } from '../wordMathStructure.js';
 import { wordHardBreaks } from '../wordHardBreaks.js';
 import { collectWordMoveRanges, completeWordMovePairs } from '../wordMoveRanges.js';
 import { effectiveWordStyleParent, wordStyleInheritanceCycles } from '../styleInheritance.js';
-import { OOXML_NAMESPACE, SUPPORTED_DOCX_NAMESPACES, childOoxmlElements, classifyOoxmlName, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml, processMarkupCompatibility, } from '@mokrew/document/opc/ooxml/index';
+import { OOXML_NAMESPACE, childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/index';
 import { parseWordAltChunkSource } from './wordAltChunk.js';
 import { parseWordDocumentSettings, parseWordFontTable, parseWordNoteNumbering, parseWordWebSettings, wordInfrastructureAst, } from './wordInfrastructure.js';
 import { readWordPeople } from './wordPeople.js';
 import { parseWordExtensions } from './wordExtension.js';
 import { parseRelationships, resolveOfficeDocumentPart, } from '@mokrew/document/opc/projection/xml';
-import { parseWordChartContent, parseWordDiagramContent, } from './wordDrawing.js';
-import { stableWordNodeId, syntheticWordParagraphId, wordAltChunkTargets } from '../wordIdentifiers.js';
-import { parseWordCustomXmlStores, resolveWordCustomXmlBinding, summarizeWordCustomXmlStore, wordCustomXmlSelectionValue, } from './customXmlBinding.js';
-import { parseInlineNodes, parseOfficeMathElement, parseRun, wordDynamicBlockKind, parseWordPositionalTab, parseWordRuby, parseRunImages, parseWordInkContent, parseInkElement, parseInkTraceSamples, inkTracePoints, xmlId, finiteNumber, parseTable, parseTableSurface, parseTableRowSurface, parseTableCellSurface, parseTableLook, tableConditionalStyles } from './word.part02.js';
-import { parseTableWidth, tableMeasurePoints, parseTableBorders, parseShading, parseCellMargins, twipPoints, ooxmlColor, onOffElement, parseWordBody, mergeInheritedStoryReferences, parseStoryReferences, editableWordStoryPrefix, editableWordStoryText, parseComments, parseCommentTasks, parseCommentTaskEvent, TASK_EVENT_TYPE_BY_ELEMENT, resolveUndoneTaskEventIds, parseTaskUser, taskUserKey, taskCommentDurableId, normalizeCommentDurableId, signedDecimalCommentIdToHex, boundedInteger, parseNotes, parseNoteSpecialStories, registerNoteReferences, noteBodyText, registerContentControl, contentControlType, directChildByLocalName, onOffAnyAttribute, registerBookmarks, registerCommentRanges, registerFields, walkComplexFieldNodes, classifyFieldInstruction, onOffAttribute, parseParagraphProperties, parseTabStops, mergeParagraphFormats, mergeTabStops } from './word.part03.js';
-import { parseRunProperties, runCapitalization, parseEastAsianLayout, parseThemeFonts, parseThemeFontCollection, resolveThemeTypeface, parsePageLayout, nextListMarker, parsePart, rootElement, relatedPart, directWordChild, directWordChildren, descendantsByLocalName, lastWordDescendant, allElements, isWord, wordAttribute, relationshipAttribute, numberAttribute, elementText, visibleText, descendantTextByLocalName, blockText, paragraphIdentifier, revisionKind, mergeInline, wordDrawingWrap, drawingPositionOffset, drawingRotation, elementAttribute, vmlDrawableNames, isVmlDrawable, directVmlChildren, topLevelVmlDrawables, parseVmlDrawingSurface, vmlCoordinatePair, vmlCoordinatePairs, vmlCurve, vmlBoolean, vmlCoordinateSpace, vmlLayoutLength, parseVmlWrap, vmlOpacity, integerStyleValue, vmlHorizontalRelative, vmlVerticalRelative, vmlVerticalTextAlignment, vmlTextDirection, vmlTextInsets, parseVmlStyle, vmlPlacement, vmlStyleLength, vmlLengthPoints, numericStyleValue, vmlColor, symbolText, wordSymbol, onOffValue, onOffProperty, underlineProperty, pointProperty, points, halfPoints, emuPoints, roundPoint, hexColor, highlightColor, isStyleType, optional } from './word.part04.js';
+import './wordDrawing.js';
+import { wordAltChunkTargets } from '../wordIdentifiers.js';
+import { parseWordCustomXmlStores, summarizeWordCustomXmlStore } from './customXmlBinding.js';
+import {
+  parseInlineNodes, parseOfficeMathElement, parseTable, parseTableSurface, parseTableRowSurface,
+  parseTableCellSurface,
+} from './word.part02.js';
+import {
+  parseWordBody, parseComments, parseCommentTasks, parseNotes, parseNoteSpecialStories,
+  registerNoteReferences, registerContentControl, registerBookmarks, registerCommentRanges,
+  registerFields, parseParagraphProperties, mergeParagraphFormats,
+} from './word.part03.js';
+import {
+  parseRunProperties, parseThemeFonts, parsePageLayout, nextListMarker, parsePart, rootElement,
+  relatedPart, directWordChild, directWordChildren, descendantsByLocalName, lastWordDescendant, isWord,
+  wordAttribute, relationshipAttribute, numberAttribute, elementText, paragraphIdentifier, revisionKind,
+  parseVmlStyle, vmlStyleLength, points, emuPoints, isStyleType, optional,
+} from './word.part04.js';
 
 const DEFAULT_PAGE_LAYOUT = {
     width: 595.3,
@@ -49,7 +61,7 @@ const DEFAULT_PAGE_LAYOUT = {
     sectionStart: 'nextPage',
 };
 
-const wordNamespaces = new Set([
+const wordNamespaces = new Set<string>([
     OOXML_NAMESPACE.wordprocessingml,
     OOXML_NAMESPACE.strictWordprocessingml,
 ]);
@@ -59,18 +71,18 @@ const INKML_NAMESPACE = 'http://www.w3.org/2003/InkML';
 import { readWordDatabaseInstruction, scanWordDatabaseFields } from '../wordDatabaseFields.js';
 
 const wordRelationshipBases = [OOXML_NAMESPACE.relationshipAttributes, OOXML_NAMESPACE.strictRelationshipAttributes];
-const isWordRelationship = (type, role) => wordRelationshipBases.some(base => type === base + '/' + role);
+const isWordRelationship = (type: string, role: string) => wordRelationshipBases.some(base => type === base + '/' + role);
 
 // Inspect the MC-selected tree. Retained vendor nodes are not Word blocks,
 // and paragraph section breaks never count as the body's last section.
-function wordMainBody(document, part, pkg, diagnostics) {
-    const fail = (code, reason) => {
+function wordMainBody(document: OoxmlXmlDocument, part: string, pkg: OfficePackage, diagnostics: any[]) {
+    const fail = (code: string, reason: string) => {
         throw Object.assign(new Error('DOCX ' + reason + ': ' + part), { code, part });
     };
     const roots = childOoxmlElements(document);
-    if (roots.length !== 1 || roots[0].name.localName !== 'document')
+    if (roots.length !== 1 || roots[0]!.name.localName !== 'document')
         fail('docx-invalid-main-root', 'XML root is missing or ambiguous for document');
-    const root = roots[0];
+    const root = roots[0]!;
     if (!isWord(root, 'document'))
         fail('docx-invalid-main-root', 'main document has an invalid namespace');
     const bodies = directWordChildren(root, 'body');
@@ -82,17 +94,17 @@ function wordMainBody(document, part, pkg, diagnostics) {
     const declared = wordAttribute(root, 'conformance');
     if (declared !== undefined && declared !== documentFamily)
         diagnostics.push({ code: 'conformance-mismatch', part, declared, documentFamily });
-    const relationship = pkg.relationshipsBySource?.get('')?.find(item => isWordRelationship(item.type, 'officeDocument'));
+    const relationship = pkg.relationshipsBySource?.get('')?.find((item) => isWordRelationship(item.type, 'officeDocument'));
     if (relationship && relationship.type !== wordRelationshipBases[Number(strict)] + '/officeDocument')
         diagnostics.push({ code: 'officeDocument-family-mismatch', part, id: relationship.id, type: relationship.type, documentFamily });
-    const checkFamily = node => {
+    const checkFamily = (node: OoxmlXmlElement) => {
         if (node.name.namespaceUri !== root.name.namespaceUri)
             diagnostics.push({ code: 'word-family-mismatch', part, name: node.name.localName,
                 namespace: node.name.namespaceUri, documentFamily });
     };
-    checkFamily(body);
+    checkFamily(body!);
     let final = false;
-    for (const node of body.children) {
+    for (const node of body!.children) {
         if (node.kind !== 'element' || !wordNamespaces.has(node.name.namespaceUri)) continue;
         if (final)
             fail('docx-invalid-final-section', isWord(node, 'sectPr') ? 'multiple final sectPr elements' : 'body content follows the final sectPr');
@@ -104,11 +116,11 @@ function wordMainBody(document, part, pkg, diagnostics) {
     return { root, body, documentFamily };
 }
 
-function wordDefinitionReader(pkg, owner, links, families, diagnostics, ownerNamespace) {
-    const diagnose = (role, code, link, detail = {}) => diagnostics.push({
+function wordDefinitionReader(pkg: OfficePackage, owner: string, links: Relationship[], families: Record<string, any>, diagnostics: any[], ownerNamespace?: string) {
+    const diagnose = (role: string, code: string, link: Relationship | undefined, detail: Record<string, any> = {}) => diagnostics.push({
         part: owner, role, code, id: link?.id, target: link?.target, ...detail,
     });
-    return (role, rootName = role) => {
+    return (role: string, rootName = role) => {
         const matches = links.filter(link => isWordRelationship(link.type, role));
         if (!matches.length) return {};
         if (matches.length !== 1) {
@@ -129,12 +141,12 @@ function wordDefinitionReader(pkg, owner, links, families, diagnostics, ownerNam
         }
         const document = parsePart(pkg, path, families);
         const elements = childOoxmlElements(document);
-        if (elements.length !== 1 || !isWord(elements[0], rootName)) {
+        if (elements.length !== 1 || !isWord(elements[0]!, rootName)) {
             diagnose(role, 'definition-root', link, { expected: rootName });
             return {};
         }
-        if (role === 'webSettings' && webSettingsNamespace(ownerNamespace, link.type) !== elements[0].name.namespaceUri) {
-            diagnose(role, 'definition-family', link, { expected: ownerNamespace, namespace: elements[0].name.namespaceUri });
+        if (role === 'webSettings' && webSettingsNamespace(ownerNamespace!, link!.type) !== elements[0]!.name.namespaceUri) {
+            diagnose(role, 'definition-family', link, { expected: ownerNamespace, namespace: elements[0]!.name.namespaceUri });
             return {};
         }
         return { path, document, root:elements[0], link };
@@ -144,7 +156,7 @@ function wordDefinitionReader(pkg, owner, links, families, diagnostics, ownerNam
 // Malformed settings must never turn a previously restricted document
 // into an editable one. Retain the source, but stop if ownership is
 // ambiguous for a settings part that declares restrictions.
-function checkUnboundSettings(pkg, relationships) {
+function checkUnboundSettings(pkg: OfficePackage, relationships: ReadonlyMap<string, Relationship>) {
     const candidates = new Set(['word/settings.xml']);
     for (const link of relationships.values()) {
         const path = internalDocxTarget(link);
@@ -152,7 +164,7 @@ function checkUnboundSettings(pkg, relationships) {
     }
     for (const path of candidates) {
         if (!pkg.hasPart(path)) continue;
-        const tree = pkg.readXmlPart?.(path)?.tree ?? parseOoxmlXml(pkg.readText(path), path);
+        const tree = pkg.readXmlPart?.(path)?.tree ?? parseOoxmlXml(pkg.readText(path)!, path);
         const root = childOoxmlElements(tree)[0];
         if (root && childOoxmlElements(root).some(node => ['documentProtection', 'writeProtection'].includes(node.name.localName)))
             throw Object.assign(new Error('DOCX cannot determine the owner of protected settings: ' + path),
@@ -162,33 +174,33 @@ function checkUnboundSettings(pkg, relationships) {
 
 // Resolve singleton roles per owner. The glossary is allowed its own
 // definitions with IDs that collide with definitions in the main document.
-function wordDefinitions(pkg, owner, relationships, families, themeFonts, addResource, diagnostics) {
+function wordDefinitions(pkg: OfficePackage, owner: string, relationships: ReadonlyMap<string, Relationship>, families: Record<string, any>, themeFonts: Record<string, any>, addResource: (...args: any[]) => any, diagnostics: any[]) {
     const links = [...relationships.values()];
     const resolve = wordDefinitionReader(pkg, owner, links, families, diagnostics);
     const styles = resolve('styles');
     const numbers = resolve('numbering');
     const table = resolve('fontTable','fonts');
     const fontData = table.path ? {
-        fontTable: { owner, partPath:table.path, relationshipId:table.link.id, relationshipType:table.link.type },
-        fontTableAst: wordInfrastructureAst(table.root),
-        fonts: parseWordFontTable(table.root, parseRelationships(pkg, table.path), pkg, addResource, table.path, diagnostics),
+        fontTable: { owner, partPath:table.path, relationshipId:table.link!.id, relationshipType:table.link!.type },
+        fontTableAst: wordInfrastructureAst(table.root!),
+        fonts: parseWordFontTable(table.root!, parseRelationships(pkg, table.path), pkg, addResource, table.path, diagnostics),
     } : undefined;
     const styleModel = parseStyles(styles.document, themeFonts, styles.path);
     const numberLinks = numbers.path ? parseRelationships(pkg, numbers.path) : new Map();
     const numbering = parseNumbering(numbers.document, numberLinks, addResource, themeFonts, numbers.path, pkg, diagnostics, styleModel.styles);
     const companions = links.filter(link => link.type === 'http://schemas.microsoft.com/office/2007/relationships/stylesWithEffects')
         .map(link => ({ id: link.id, type: link.type, owner, partPath: internalDocxTarget(link),
-            contentType: pkg.partTypes?.get(internalDocxTarget(link)), external: link.targetMode === 'External' }));
+            contentType: pkg.partTypes?.get(internalDocxTarget(link)!), external: link.targetMode === 'External' }));
     return { styleModel, numbering, companions, fontData };
 }
 
 // A document and its building-block library are separate owners. In particular,
 // the same comment or note ID may legitimately occur once in each collection.
-function parseOwnedWordStories(pkg, owner, relationships, context, diagnostics) {
-    const story = (role, elementName) => {
+function parseOwnedWordStories(pkg: OfficePackage, owner: string, relationships: ReadonlyMap<string, Relationship>, context: Record<string, any>, diagnostics: any[]) {
+    const story = (role: string, elementName: string) => {
         const candidates = [...relationships.values()].filter(link => isWordRelationship(link.type, role));
         if (!candidates.length) return;
-        const issue = (code, detail = {}) => diagnostics.push({ code, role, part: owner, ...detail });
+        const issue = (code: string, detail: Record<string, any> = {}) => diagnostics.push({ code, role, part: owner, ...detail });
         if (candidates.length !== 1) {
             issue('ambiguous-story', { ids: candidates.map(link => link.id) });
             return;
@@ -196,17 +208,17 @@ function parseOwnedWordStories(pkg, owner, relationships, context, diagnostics) 
         const [link] = candidates;
         const part = internalDocxTarget(link);
         if (!part || !pkg.hasPart(part)) {
-            issue(part ? 'missing-story' : 'external-story', { id: link.id, target: link.target });
+            issue(part ? 'missing-story' : 'external-story', { id: link!.id, target: link!.target });
             return;
         }
         const contentType = pkg.partTypes?.get(part);
         if (pkg.partTypes && contentType !== 'application/vnd.openxmlformats-officedocument.wordprocessingml.' + role + '+xml') {
-            issue('story-content-type', { id: link.id, target: part, contentType });
+            issue('story-content-type', { id: link!.id, target: part, contentType });
             return;
         }
         const root = childOoxmlElements(parsePart(pkg, part, context.schemaFamilies))[0];
         if (!root || !isWord(root, role)) {
-            issue('story-root', { id: link.id, target: part });
+            issue('story-root', { id: link!.id, target: part });
             return;
         }
         const ids = new Set(), duplicates = new Set();
@@ -224,40 +236,40 @@ function parseOwnedWordStories(pkg, owner, relationships, context, diagnostics) 
         });
         return { part, items, links: parseRelationships(pkg, part) };
     };
-    const comments = parseComments(pkg, relationships, context, story('comments', 'comment'));
+    const comments = parseComments(pkg, relationships, context, story('comments', 'comment')!);
     const feet = story('footnotes', 'footnote'), ends = story('endnotes', 'endnote');
-    const footnotes = parseNotes(feet, context, 'footnote');
-    const endnotes = parseNotes(ends, context, 'endnote');
+    const footnotes = parseNotes(feet!, context, 'footnote');
+    const endnotes = parseNotes(ends!, context, 'endnote');
     const noteSpecialStories = [
-        ...parseNoteSpecialStories(feet, context, 'footnote'),
-        ...parseNoteSpecialStories(ends, context, 'endnote'),
+        ...parseNoteSpecialStories(feet!, context, 'footnote'),
+        ...parseNoteSpecialStories(ends!, context, 'endnote'),
     ];
-    const commentIds = new Set(comments.map(item => item.id));
+    const commentIds = new Set(comments.map((item: Record<string, any>) => item.id));
     for (const [id, range] of context.commentRanges) {
         if (!commentIds.has(id)) diagnostics.push({ code: 'missing-comment', part: owner, id });
         else if (!range.reference) diagnostics.push({ code: 'missing-comment-reference', part: owner, id });
     }
-    const notes = new Set([...footnotes.map(n => 'footnote:' + n.id), ...endnotes.map(n => 'endnote:' + n.id)]);
+    const notes = new Set([...footnotes.map((n: Record<string, any>) => 'footnote:' + n.id), ...endnotes.map((n: Record<string, any>) => 'endnote:' + n.id)]);
     for (const [key, paragraphId] of context.noteReferences) {
         if (!notes.has(key)) diagnostics.push({ code: 'missing-note', part: owner, key, paragraphId });
     }
     return { comments, footnotes, endnotes, noteSpecialStories };
 }
 
-export function parseWordContent(pkg, addResource, documentPart = resolveOfficeDocumentPart(pkg, 'word/document.xml')) {
+export function parseWordContent(pkg: OfficePackage<import('../ast/xmlPart.js').DocxXmlPart>, addResource: (...args: any[]) => any, documentPart = resolveOfficeDocumentPart(pkg, 'word/document.xml')) {
     const namespaceAudit = wordNamespaceAudit();
     pkg = { ...pkg, namespaceAudit };
     const schemaFamilies = {};
-    const alternateContent = [];
+    const alternateContent: Record<string, any>[] = [];
     const unrecognizedMarkup = new Map();
     const sourceNodes = new WeakMap();
     const document = parsePart(pkg, documentPart, schemaFamilies, {
         sourceNodes,
-        onAlternate: choice => alternateContent.push(choice),
-        onUnknown: (kind, name) => unrecognizedMarkup.set(`${kind}:${name.namespaceUri}:${name.localName}`,
+        onAlternate: (choice: any) => alternateContent.push(choice),
+        onUnknown: (kind: string, name: Record<string, any>) => unrecognizedMarkup.set(`${kind}:${name.namespaceUri}:${name.localName}`,
             { kind, namespace: name.namespaceUri, localName: name.localName }),
     });
-    const diagnostics = [];
+    const diagnostics: any[] = [];
     const { root, body, documentFamily } = wordMainBody(document, documentPart, pkg, diagnostics);
     const relationships = parseRelationships(pkg, documentPart);
     const readDefinition = wordDefinitionReader(pkg, documentPart, [...relationships.values()], schemaFamilies, diagnostics, root.name.namespaceUri);
@@ -274,7 +286,7 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
     const documentSettings = settingsPart && settingsRoot
         ? parseWordDocumentSettings(settingsPart, settingsRoot, parseRelationships(pkg, settingsPart), pkg)
         : undefined;
-    const mailMergeSource = parseWordMailMergeSource(pkg, settingsRoot, settingsPart, documentSettings?.mailMerge);
+    const mailMergeSource = parseWordMailMergeSource(pkg as Parameters<typeof parseWordMailMergeSource>[0], settingsRoot, settingsPart, documentSettings?.mailMerge);
     const { path: webSettingsPart, root: webSettingsRoot } = readDefinition('webSettings');
     const webSettings = webSettingsPart && webSettingsRoot
         ? parseWordWebSettings(webSettingsPart, webSettingsRoot)
@@ -284,7 +296,7 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
     // same node as a mapping-pane path using different prefixes or predicates.
     const bindingPaths = new WeakMap();
     const customXmlParts = customXmlStores.map(store => summarizeWordCustomXmlStore(store, bindingPaths));
-    const bibliography = parseWordBibliography(pkg, documentPart);
+    const bibliography = parseWordBibliography(pkg as Parameters<typeof parseWordBibliography>[0], documentPart);
     const trackChanges = wordToggleEnabled(directWordChild(settingsRoot, 'trackRevisions'))
         || (documentSettings?.documentProtection?.enforcement === true && documentSettings.documentProtection.edit === 'trackedChanges');
     const evenAndOddHeaders = wordToggleEnabled(directWordChild(settingsRoot, 'evenAndOddHeaders'));
@@ -304,7 +316,7 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
         tableStyleOverride: documentSettings?.officeSettings?.overrideTableStyleFontSizeAndJustification === true,
         multirowHeaderStyle: documentSettings?.officeSettings?.differentiateMultirowTableHeaders === true,
         sourceNodes,
-        altChunkId(element) {
+        altChunkId(element: OoxmlXmlElement) {
             const source = sourceNodes.get(element)?.source;
             if (!source) return undefined;
             altChunkTargets ??= wordAltChunkTargets(sourceNodes.get(root).source);
@@ -317,7 +329,7 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
         fieldIndex: 0,
         fieldScans: new WeakMap(),
         fieldSourceIds: new WeakMap(),
-        fieldSpans: [],
+        fieldSpans: [] as Record<string, any>[],
         fieldDiagnostics: [],
         mathIndex: 0,
         drawingIndex: 0,
@@ -327,7 +339,7 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
         styles: styleModel.styles,
         defaultParagraphStyle: styleModel.defaultParagraphStyle,
         defaultParagraph: styleModel.defaultParagraph,
-        defaultRun: styleModel.defaultRun,
+        defaultRun: styleModel.defaultRun as Record<string, any>,
         themeFonts,
         numbering: numbering.levelsByInstance,
         restartAfterSection: numbering.restartAfterSection,
@@ -339,9 +351,9 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
         emptyFieldBoundaries: new WeakMap(),
         contentControlIds: new Map(),
         customXmlStores, bindingPaths,
-        bookmarks: [],
+        bookmarks: [] as ReturnType<typeof readWordBookmarks>,
         wordPermissions: new Map(),
-        fields: [],
+        fields: [] as Record<string, any>[],
         outline: [],
         partDiagnostics: diagnostics,
         commentRanges: new Map(),
@@ -350,20 +362,20 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
     };
     const background = directWordChild(root, 'background');
     const backgroundFill = background && descendantsByLocalName(background, 'fill')
-        .find(node => node.name.namespaceUri === OOXML_NAMESPACE.vml);
+        .find((node: OoxmlXmlElement) => node.name.namespaceUri === OOXML_NAMESPACE.vml);
     const gradientEnd = getOoxmlAttribute(backgroundFill,undefined,'type') === 'gradient'
         ? getOoxmlAttribute(backgroundFill,undefined,'color2')?.replace(/^#/u,'') : undefined;
     const gradientAngle = Number(getOoxmlAttribute(backgroundFill,undefined,'angle') ?? 0);
     const backgroundLink = wordVmlImage(backgroundFill, relationships, context, documentPart, 'background');
     const backgroundImage = backgroundLink ? addResource(backgroundLink.path) : undefined;
-    prepareWordFieldScans(body.children, context.fieldScans);
+    prepareWordFieldScans(body!.children, context.fieldScans);
     const parsedBody = parseWordBody(body, relationships, context);
     const blocks = parsedBody.blocks;
-    context.bookmarks = readWordBookmarks(body, context.nativeParagraphIds, context.paragraphBookmarks, blocks);
-    const owners=contentsOwners(body);
-    const ownerInfo=owner=>({
+    context.bookmarks = readWordBookmarks(body!, context.nativeParagraphIds, (context as typeof context & { paragraphBookmarks: any }).paragraphBookmarks, blocks);
+    const owners=contentsOwners(body!);
+    const ownerInfo=(owner: Record<string, any>)=>({
         page:owner.page,
-        ownerParagraphIds:owner.paragraphs.map(p=>context.nativeParagraphIds.get(p)).filter(Boolean),
+        ownerParagraphIds:owner.paragraphs.map((p: any)=>context.nativeParagraphIds.get(p)).filter(Boolean),
     });
     const manualContents=owners.filter(o=>o.manual).flatMap(owner=>{
         const paragraphIds=owner.rows.map(p=>context.nativeParagraphIds.get(p)).filter(Boolean);
@@ -372,27 +384,27 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
         return [{...ownerInfo(owner),manual:true,id:'word:manual-contents:'+start,startParagraphId:start,
             paragraphIds,locked:owner.locked}];
     });
-    const contentsTables = collectWordContentsGroups(body).flatMap(group => {
+    const contentsTables = collectWordContentsGroups(body!).flatMap(group => {
         const start = context.nativeParagraphIds.get(group.start);
         const paragraphs = group.paragraphs.map(node => context.nativeParagraphIds.get(node)).filter(Boolean);
         if (!start || paragraphs.length !== group.paragraphs.length) return [];
-        const props = group.start.children.find(node=>node.name?.localName==='pPr');
-        const tab = props?.children.find(node=>node.name?.localName==='tabs')?.children.find(node=>node.name?.localName==='tab');
-        const leader = tab?.attributes.find(a=>a.name?.localName==='leader')?.value;
+        const props = group.start.children.find(node=>(node as typeof node & { name: Record<string, any> }).name?.localName==='pPr');
+        const tab = (props as typeof props & { children: any[] })?.children.find((node: OoxmlXmlElement)=>node.name?.localName==='tabs')?.children.find((node: OoxmlXmlElement)=>node.name?.localName==='tab');
+        const leader = tab?.attributes.find((a: Record<string, any>)=>a.name?.localName==='leader')?.value;
         // A TOC containing only a cached placeholder has no tab stop yet. Once
         // real page fields exist, the absence of a tab preserves inline labels.
         const hasLabels = descendantsByLocalName(group.start, 'fldSimple')
-            .some(field => /^PAGEREF\s/iu.test(wordAttribute(field, 'instr') ?? ''));
-        const alignRight = tab?.attributes.some(a=>a.name?.localName==='val' && a.value==='right') ?? !hasLabels;
+            .some((field) => /^PAGEREF\s/iu.test(wordAttribute(field, 'instr') ?? ''));
+        const alignRight = tab?.attributes.some((a: Record<string, any>)=>a.name?.localName==='val' && a.value==='right') ?? !hasLabels;
         const owner=owners.find(o=>!o.manual&&o.content===group.parent&&o.rows[0]===group.start);
         return [{ ...(owner?ownerInfo(owner):{}),leader, alignRight, id: 'word:contents:' + start, startParagraphId: start, paragraphIds: paragraphs,
             instruction: group.instruction, locked: group.locked || !!owner?.locked, headingOptions: wordHeadingContentsOptions(group.instruction) }];
     });
-    const legacyNumberingRevisions = [];
-    const revisions = parseRevisionSummaries(body, sourceNodes, legacyNumberingRevisions);
+    const legacyNumberingRevisions: any[] = [];
+    const revisions = parseRevisionSummaries(body!, sourceNodes, legacyNumberingRevisions);
     const sections = parsedBody.sections;
     const { comments, footnotes, endnotes, noteSpecialStories } = parseOwnedWordStories(pkg, documentPart, relationships, context, diagnostics);
-    const people = readWordPeople(pkg, relationships);
+    const people = readWordPeople(pkg as Parameters<typeof readWordPeople>[0], relationships);
     const tasks = parseCommentTasks(pkg, relationships, comments, context);
     const { entries: glossary, definitions: glossaryDefinitions } = parseWordGlossary(pkg, relationships, context, diagnostics);
     const styles = [...styleModel.styles.values()].map(({ summary }) => summary);
@@ -408,7 +420,7 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
     const autoTextFields = context.fields.filter(field => field.sourcePartPath === documentPart && field.interactive?.kind === 'autoTextList');
     if (autoTextFields.length) {
         const paragraphStyles = new Map();
-        const readParagraphStyles = items => {
+        const readParagraphStyles = (items: any[]) => {
             for (const item of items) {
                 if (item.type === 'paragraph') paragraphStyles.set(item.id, item.styleId);
                 else if (item.type === 'table') for (const row of item.rows) {
@@ -423,7 +435,7 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
                 .map(({ id, name, category }) => ({ id, name, ...optional('category',category) }));
         }
     }
-    const databaseFields = scanWordDatabaseFields(body).map((group, ordinal) => {
+    const databaseFields = scanWordDatabaseFields(body!).map((group, ordinal) => {
         const declaration = readWordDatabaseInstruction(group.instruction);
         return { id: 'word:database:' + ordinal, cache:readFieldStamp(group.flag), ordinal, instruction: group.instruction, locked: group.locked,
             ...(declaration ? { name: declaration.name, source: declaration.source } : {}) };
@@ -432,20 +444,20 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
         field.endParagraphId = context.nativeParagraphIds.get(end);
         if (field.preserveReason==='field-cross-paragraph' && /^INDEX(?:\s|$)/iu.test(field.instruction)
             && !field.hiddenByParent && !field.locked && !trackChanges && !documentSettings?.documentProtection?.enforcement) {
-            const cache=readWordIndexCache(body,start,field.instruction);
+            const cache=readWordIndexCache(body!,start,field.instruction);
             if (cache?.end===end) {
-                const rows=cache.rows.map(row=>row.map(elementText));
+                const rows=cache!.rows.map(row=>(row).map(elementText));
                 if ('\n'+rows.map(row=>row.join('')).join('\n')+'\n'===field.result) {
                     field.indexRows=rows;
                     delete field.preserveReason;
                 }
             }
         }
-        field.boundaries.forEach((boundary,index) => { boundary.paragraphId = context.nativeParagraphIds.get(paragraphs[index]); });
+        field.boundaries.forEach((boundary: Record<string, any>,index: number) => { boundary.paragraphId = context.nativeParagraphIds.get(paragraphs[index]); });
     }
-    attachControlLinks(pkg,documentPart,context.contentControls);
-    checkStoreChecksums(context.contentControls,pkg.readXmlPart);
-    const namespaceInfo = namespaceAudit.finish(documentFamily, pkg.relationshipsBySource, diagnostics);
+    attachControlLinks(pkg as Parameters<typeof attachControlLinks>[0],documentPart,context.contentControls);
+    checkStoreChecksums(context.contentControls,pkg.readXmlPart as Parameters<typeof checkStoreChecksums>[1]);
+    const namespaceInfo = namespaceAudit.finish(documentFamily as Parameters<typeof namespaceAudit.finish>[0], pkg.relationshipsBySource!, diagnostics);
     return {
         trackChanges,
         documentPart,
@@ -463,18 +475,18 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
         defaultTabStop,
         defaultLanguage: { language: context.defaultRun.language, eastAsia: context.defaultRun.eastAsiaLanguage, bidi: context.defaultRun.bidiLanguage },
         themeFonts: Object.fromEntries(['major','minor'].map(name => {
-            const font = themeFonts[name];
-            return [name, { ...font, scripts: Object.fromEntries(font.scripts) }];
+            const font = themeFonts[name as keyof typeof themeFonts];
+            return [name, { ...font, scripts: Object.fromEntries((font as typeof font & { scripts: any }).scripts) }];
         })),
         themePalette,
         ...(characterSpacingControl ? { characterSpacingControl } : {}),
         revisions,
         ...(legacyNumberingRevisions.length ? { legacyNumberingRevisions } : {}),
-        pageLayout: sections.at(-1)?.pageLayout ?? parsePageLayout(lastWordDescendant(body, 'sectPr'), relationships, context),
+        pageLayout: sections.at(-1)?.pageLayout ?? parsePageLayout(lastWordDescendant(body, 'sectPr')!, relationships, context),
         blocks,
         styles,
-        ...(styleModel.styleSheet ? { styleSheet: styleModel.styleSheet } : {}),
-        ...(styleModel.latentStyles ? { latentStyles: styleModel.latentStyles } : {}),
+        ...((styleModel as typeof styleModel & { styleSheet: any }).styleSheet ? { styleSheet: (styleModel as typeof styleModel & { styleSheet: any }).styleSheet } : {}),
+        ...((styleModel as typeof styleModel & { latentStyles: any }).latentStyles ? { latentStyles: (styleModel as typeof styleModel & { latentStyles: any }).latentStyles } : {}),
         ...(numbering.summary ? { numbering: numbering.summary } : {}),
         sections,
         comments,
@@ -510,7 +522,7 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
     };
 }
 
-function parseWordGlossary(pkg, documentRelationships, context, diagnostics = []) {
+function parseWordGlossary(pkg: OfficePackage, documentRelationships: Map<string, Relationship>, context: Record<string, any>, diagnostics: any[] = []) {
     const readDefinition = wordDefinitionReader(pkg, context.documentPart, [...documentRelationships.values()],
         context.schemaFamilies, diagnostics);
     const { path: partPath, root } = readDefinition('glossaryDocument');
@@ -520,24 +532,24 @@ function parseWordGlossary(pkg, documentRelationships, context, diagnostics = []
         code:'multiple-glossary-parts',targets:libraries.map(([path])=>path)});
     if (!partPath) return { entries: [] };
     const relationships = parseRelationships(pkg, partPath);
-    const owned = wordDefinitionReader(pkg,partPath,[...relationships.values()],context.schemaFamilies,diagnostics,root.name.namespaceUri);
+    const owned = wordDefinitionReader(pkg,partPath,[...relationships.values()],context.schemaFamilies,diagnostics,root!.name.namespaceUri);
     const settings = owned('settings');
     const web = owned('webSettings');
     const { styleModel, numbering, companions, fontData } = wordDefinitions(pkg, partPath, relationships, context.schemaFamilies,
         context.themeFonts, context.addResource, diagnostics);
-    const definitions = styleModel.styleSheet || numbering.summary || companions.length || fontData || settings.path || web.path ? {
+    const definitions = (styleModel as typeof styleModel & { styleSheet: any }).styleSheet || numbering.summary || companions.length || fontData || settings.path || web.path ? {
         partPath,
         ...fontData,
-        ...(settings.path ? { settings: parseWordDocumentSettings(settings.path, settings.root,
+        ...(settings.path ? { settings: parseWordDocumentSettings(settings.path, settings.root!,
             parseRelationships(pkg,settings.path),pkg) } : {}),
-        ...(web.path ? { webSettings: parseWordWebSettings(web.path,web.root) } : {}),
-        ...(styleModel.styleSheet ? { styleSheet: styleModel.styleSheet } : {}),
+        ...(web.path ? { webSettings: parseWordWebSettings(web.path,web.root!) } : {}),
+        ...((styleModel as typeof styleModel & { styleSheet: any }).styleSheet ? { styleSheet: (styleModel as typeof styleModel & { styleSheet: any }).styleSheet } : {}),
         ...(numbering.summary ? { numbering: numbering.summary } : {}),
         ...(companions.length ? { styleCompanions: companions } : {}),
     } : undefined;
     const local = { ...context, listCounters: new Map(), storyOwner: partPath,
         commentRanges: new Map(), noteReferences: new Map(),
-        ...(styleModel.styleSheet ? {
+        ...((styleModel as typeof styleModel & { styleSheet: any }).styleSheet ? {
             styles: styleModel.styles, defaultParagraphStyle: styleModel.defaultParagraphStyle,
             defaultParagraph: styleModel.defaultParagraph, defaultRun: styleModel.defaultRun,
         } : {}),
@@ -545,7 +557,7 @@ function parseWordGlossary(pkg, documentRelationships, context, diagnostics = []
     };
     const parts = directWordChild(root, 'docParts');
     const guids = new Map();
-    const entries = directWordChildren(parts, 'docPart').map((part, index) => {
+    const entries = directWordChildren(parts, 'docPart').map((part: OoxmlXmlParent, index: number) => {
         const properties = directWordChild(part, 'docPartPr');
         const category = directWordChild(properties, 'category');
         const body = directWordChild(part, 'docPartBody');
@@ -556,9 +568,9 @@ function parseWordGlossary(pkg, documentRelationships, context, diagnostics = []
                 guid, firstIndex:guids.get(key), index});
             else guids.set(key,index);
         }
-        const flag = (element,name) => {
+        const flag = (element: string,name: string) => {
             const raw = wordAttribute(directWordChild(properties,element),name);
-            return raw===undefined ? undefined : wordBoolean(raw,root.name.namespaceUri);
+            return raw===undefined ? undefined : wordBoolean(raw,root!.name.namespaceUri);
         };
         return {
             id: `word:glossary:${index}`,
@@ -589,11 +601,11 @@ function parseWordGlossary(pkg, documentRelationships, context, diagnostics = []
     return { entries, definitions: populated ? { partPath, ...definitions, ...stories } : definitions };
 }
 
-function parseRevisionSummaries(body, sourceNodes, legacyNumberingRevisions) {
-    const output = [];
+function parseRevisionSummaries(body: OoxmlXmlElement, sourceNodes: WeakMap<object, any>, legacyNumberingRevisions: any[]) {
+    const output: Record<string, any>[] = [];
     const movePairs = parseWordMovePairMetadata(body);
     let paragraphIndex = 0;
-    const visitRevisionNodes = (parent, currentParagraphId, previousParent) => {
+    const visitRevisionNodes = (parent: OoxmlXmlElement, currentParagraphId?: any, previousParent?: OoxmlXmlElement) => {
         for (const child of parent.children) {
             if (child.kind !== 'element')
                 continue;
@@ -611,7 +623,7 @@ function parseRevisionSummaries(body, sourceNodes, legacyNumberingRevisions) {
                     ...optional('paragraphId', paragraphId),
                 });
             }
-            const type = revisionSummaryType(child, parent, previousParent);
+            const type = revisionSummaryType(child, parent, previousParent!);
             const id = type ? wordAttribute(child, 'id') : undefined;
             if (type && id) {
                 const text = revisionSummaryText(child);
@@ -637,7 +649,7 @@ function parseRevisionSummaries(body, sourceNodes, legacyNumberingRevisions) {
     return deduplicateWordStructuralRevisionSummaries(collapseWordMoveRevisionSummaries(output));
 }
 
-function deduplicateWordStructuralRevisionSummaries(revisions) {
+function deduplicateWordStructuralRevisionSummaries(revisions: any[]) {
     const structural = new Set(['row-insert', 'row-delete', 'cell-insert', 'cell-delete']);
     const seen = new Set();
     return revisions.filter((revision) => {
@@ -651,7 +663,7 @@ function deduplicateWordStructuralRevisionSummaries(revisions) {
     });
 }
 
-function collapseWordMoveRevisionSummaries(revisions) {
+function collapseWordMoveRevisionSummaries(revisions: any[]) {
     const output = [];
     const handledMoves = new Set();
     for (const revision of revisions) {
@@ -675,7 +687,7 @@ function collapseWordMoveRevisionSummaries(revisions) {
     return output;
 }
 
-function collapseWordMoveRevisionSide(revisions, type) {
+function collapseWordMoveRevisionSide(revisions: any[], type: string) {
     const members = revisions.filter((revision) => revision.type === type);
     if (members.length === 0)
         return undefined;
@@ -696,7 +708,7 @@ function collapseWordMoveRevisionSide(revisions, type) {
     };
 }
 
-function parseWordMovePairMetadata(body) {
+function parseWordMovePairMetadata(body: unknown) {
     const output = new Map();
     for (const group of completeWordMovePairs(collectWordMoveRanges(body))) {
         for (const range of group) {
@@ -706,7 +718,7 @@ function parseWordMovePairMetadata(body) {
     return output;
 }
 
-function revisionSummaryType(element, parent, previousParent) {
+function revisionSummaryType(element: OoxmlXmlElement, parent: OoxmlXmlElement, previousParent: OoxmlXmlElement) {
     if (!wordNamespaces.has(element.name.namespaceUri))
         return undefined;
     if (previousParent && isWord(previousParent, 'pPr') && isWord(parent, 'rPr')) {
@@ -737,13 +749,13 @@ function revisionSummaryType(element, parent, previousParent) {
         tcPrChange: 'cell-format',
         sectPrChange: 'section-format',
     };
-    return types[element.name.localName];
+    return types[element.name.localName as keyof typeof types];
 }
 
-function wordRevisionMarkers(properties, previousParent) {
+function wordRevisionMarkers(properties: OoxmlXmlElement | undefined, previousParent?: OoxmlXmlElement) {
     return (properties?.children ?? []).flatMap(marker => {
         if (marker.kind !== 'element') return [];
-        const type = revisionSummaryType(marker, properties, previousParent);
+        const type = revisionSummaryType(marker, properties!, previousParent!);
         const id = type && wordAttribute(marker, 'id');
         return id ? [{ id, type,
             ...optional('author', wordAttribute(marker, 'author')),
@@ -752,12 +764,12 @@ function wordRevisionMarkers(properties, previousParent) {
     });
 }
 
-function revisionSummaryText(element) {
+function revisionSummaryText(element: OoxmlXmlElement) {
     if (element.name.localName.endsWith('Change'))
         return '';
     // Nested revisions interleave inserted and deleted runs in markup order.
-    const text = [];
-    const visit = parent => {
+    const text: string[] = [];
+    const visit = (parent: OoxmlXmlElement) => {
         for (const child of parent.children) {
             if (child.kind !== 'element') continue;
             if (child.name.localName === 't' || child.name.localName === 'delText') text.push(elementText(child));
@@ -768,14 +780,14 @@ function revisionSummaryText(element) {
     return text.join('');
 }
 
-function wordToggleEnabled(element) {
+function wordToggleEnabled(element: OoxmlXmlElement | undefined) {
     if (!element)
         return false;
     const value = wordAttribute(element, 'val');
     return value === undefined || wordBoolean(value, element.name.namespaceUri) === true;
 }
 
-function parseStyles(document, themeFonts, partPath) {
+function parseStyles(document: OoxmlXmlDocument | undefined, themeFonts: Record<string, any>, partPath: string | undefined) {
     if (!document)
         return {
             styles: new Map(),
@@ -847,7 +859,7 @@ function parseStyles(document, themeFonts, partPath) {
     }
     const inheritanceCycles = wordStyleInheritanceCycles(graph);
     const cyclic = new Set(inheritanceCycles.flat());
-    const parent = id => cyclic.has(id) ? undefined : effectiveWordStyleParent(graph, id);
+    const parent = (id: string) => cyclic.has(id) ? undefined : effectiveWordStyleParent(graph, id);
     const resolved = new Map();
     for (const id of raw.keys()) {
         const unresolved = [];
@@ -908,10 +920,10 @@ function parseStyles(document, themeFonts, partPath) {
     };
 }
 
-function parseStylePropertySet(source, documentDefaults = false) {
+function parseStylePropertySet(source: OoxmlXmlElement | undefined, documentDefaults = false): Record<string, any> | undefined {
     if (!source)
         return {};
-    const property = (name) => documentDefaults
+    const property = (name: string) => documentDefaults
         ? directWordChild(directWordChild(source, `${name}Default`), name)
         : directWordChild(source, name);
     const direct = {
@@ -933,12 +945,12 @@ function parseStylePropertySet(source, documentDefaults = false) {
     return conditions.length > 0 ? { ...direct, conditions } : direct;
 }
 
-function optionalStyleProperty(key, element) {
+function optionalStyleProperty(key: string, element: OoxmlXmlElement | undefined) {
     return element ? { [key]: wordInfrastructureAst(element) } : {};
 }
 
-function mergeStylePropertySets(...sets) {
-    const merged = {};
+function mergeStylePropertySets(...sets: (Record<string, any> | undefined)[]) {
+    const merged: Record<string, any> = {};
     const keys = ['paragraph', 'run', 'table', 'row', 'cell'];
     const conditions = new Map();
     for (const set of sets) {
@@ -963,10 +975,10 @@ function mergeStylePropertySets(...sets) {
     return merged;
 }
 
-function mergeStylePropertyElements(inherited, own) {
+function mergeStylePropertyElements(inherited: Record<string, any>, own: Record<string, any>) {
     if (!inherited || inherited.namespaceUri !== own.namespaceUri || inherited.name !== own.name)
         return own;
-    const attributes = new Map(inherited.attributes.map((attribute) => [
+    const attributes = new Map(inherited.attributes.map((attribute: any) => [
         `${attribute.namespaceUri}\u0000${attribute.name}`,
         attribute,
     ]));
@@ -1002,17 +1014,17 @@ function mergeStylePropertyElements(inherited, own) {
     };
 }
 
-function stylePropertyElementIdentity(element) {
+function stylePropertyElementIdentity(element: Record<string, any>) {
     const discriminator = element.name === 'tab'
-        ? element.attributes.find(({ name }) => name === 'pos')?.value
+        ? element.attributes.find(({ name }: Record<string, any>) => name === 'pos')?.value
         : element.name === 'tblStylePr'
-            ? element.attributes.find(({ name }) => name === 'type')?.value
+            ? element.attributes.find(({ name }: Record<string, any>) => name === 'type')?.value
             : undefined;
     return `${element.namespaceUri}\u0000${element.name}\u0000${discriminator ?? ''}`;
 }
 
-function resolveLinkedStyle(styles, id, expectedType) {
-    const selected = styles.get(id);
+function resolveLinkedStyle(styles: Map<string, any>, id: string | undefined, expectedType: string) {
+    const selected = styles.get(id!);
     if (!selected)
         return undefined;
     if (selected.summary.type === expectedType)
@@ -1022,7 +1034,7 @@ function resolveLinkedStyle(styles, id, expectedType) {
     return linked?.summary.type === expectedType ? linked : undefined;
 }
 
-function parseLatentStyles(element) {
+function parseLatentStyles(element: OoxmlXmlElement | undefined) {
     if (!element)
         return undefined;
     return {
@@ -1034,7 +1046,7 @@ function parseLatentStyles(element) {
             ...optionalOnOffAttribute(element, 'defUnhideWhenUsed', 'unhideWhenUsed'),
             ...optionalOnOffAttribute(element, 'defQFormat', 'quickFormat'),
         },
-        exceptions: directWordChildren(element, 'lsdException').flatMap((exception) => {
+        exceptions: directWordChildren(element, 'lsdException').flatMap((exception: OoxmlXmlElement) => {
             const name = wordAttribute(exception, 'name');
             if (!name)
                 return [];
@@ -1050,33 +1062,33 @@ function parseLatentStyles(element) {
     };
 }
 
-function latentStyleSummary(latent) {
+function latentStyleSummary(latent: any) {
     const { name: _name, ...properties } = latent;
     return properties;
 }
 
-function optionalOnOffAttribute(element, attributeName, key) {
+function optionalOnOffAttribute(element: OoxmlXmlElement | undefined, attributeName: string, key: string) {
     return optional(key, wordBoolean(wordAttribute(element, attributeName), element?.name.namespaceUri));
 }
 
-function wordBooleanValue(value) {
+function wordBooleanValue(value: string | undefined) {
     return value !== undefined && !['0', 'false', 'off'].includes(value.toLowerCase());
 }
 
-function styleToggleSummary(style, elementName, key) {
+function styleToggleSummary(style: OoxmlXmlParent, elementName: string, key: string) {
     const element = directWordChild(style, elementName);
     return element ? { [key]: wordToggleEnabled(element) } : {};
 }
 
-function optionalNumberSummary(key, value) {
+function optionalNumberSummary(key: string, value: number | undefined) {
     return value === undefined ? {} : { [key]: value };
 }
 
 // A structural edit needs the table region definitions and header extent
 // only. Do not resolve theme fonts or text formatting in that projection.
-function parseTableStyle(style, themeFonts?) {
-    const level = (node, conditions = new Map()) => {
-        const table = parseTableSurface(directWordChild(node, 'tblPr'));
+function parseTableStyle(style: OoxmlXmlElement, themeFonts?: unknown) {
+    const level = (node: OoxmlXmlParent, conditions = new Map()) => {
+        const table = parseTableSurface(directWordChild(node, 'tblPr')!);
         const row = parseTableRowSurface(directWordChild(node, 'trPr'));
         if (!themeFonts) return { table, row, conditions };
         return {
@@ -1095,10 +1107,10 @@ function parseTableStyle(style, themeFonts?) {
     return level(style, conditions);
 }
 
-function mergeTableStyle(base, own) {
+function mergeTableStyle(base: Record<string, any>, own: Record<string, any>) {
     const conditions = new Map(base?.conditions ?? []);
     for (const [type, condition] of own?.conditions ?? []) {
-        conditions.set(type, mergeTableStyle(conditions.get(type), condition));
+        conditions.set(type, mergeTableStyle(conditions.get(type) as Record<string, unknown>, condition));
     }
     return {
         paragraph: mergeParagraphFormats(base?.paragraph, own?.paragraph),
@@ -1110,7 +1122,7 @@ function mergeTableStyle(base, own) {
     };
 }
 
-function mergeTableSurface(base, own) {
+function mergeTableSurface(base: Record<string, any>, own: Record<string, any>) {
     return {
         ...(base ?? {}),
         ...(own ?? {}),
@@ -1119,7 +1131,7 @@ function mergeTableSurface(base, own) {
     };
 }
 
-function mergeTableCellSurface(base, own) {
+function mergeTableCellSurface(base: Record<string, any>, own: Record<string, any>) {
     return {
         ...(base ?? {}),
         ...(own ?? {}),
@@ -1128,7 +1140,7 @@ function mergeTableCellSurface(base, own) {
     };
 }
 
-function parseNumbering(document, relationships, addResource, themeFonts, partPath, pkg, diagnostics, styles) {
+function parseNumbering(document: OoxmlXmlDocument | undefined, relationships: ReadonlyMap<string, Relationship>, addResource: (...args: any[]) => any, themeFonts: unknown, partPath: string | undefined, pkg: OfficePackage, diagnostics: any[], styles: Record<string, any>) {
     const levelsByInstance = new Map();
     if (!document)
         return { levelsByInstance };
@@ -1152,7 +1164,7 @@ function parseNumbering(document, relationships, addResource, themeFonts, partPa
         if (!id || !resourceId)
             continue;
         const extent = descendantsByLocalName(picture, 'extent')
-            .find((element) => getOoxmlAttribute(element, undefined, 'cx'));
+            .find((element: OoxmlXmlElement) => getOoxmlAttribute(element, undefined, 'cx'));
         const shape = descendantsByLocalName(picture, 'shape')[0];
         const shapeStyle = parseVmlStyle(getOoxmlAttribute(shape, undefined, 'style'));
         const width = emuPoints(getOoxmlAttribute(extent, undefined, 'cx'))
@@ -1168,7 +1180,7 @@ function parseNumbering(document, relationships, addResource, themeFonts, partPa
         });
     }
     const abstracts = new Map();
-    const duplicateAbstracts = new Set();
+    const duplicateAbstracts = new Set<string>();
     for (const abstract of directWordChildren(root, 'abstractNum')) {
         const id = wordAttribute(abstract, 'abstractNumId');
         if (!id)
@@ -1182,7 +1194,7 @@ function parseNumbering(document, relationships, addResource, themeFonts, partPa
         for (const level of directWordChildren(abstract, 'lvl')) {
             const index = numberingLevelIndex(level);
             if (index === undefined) continue;
-            levels.set(index, parseNumberingLevel(level, index, pictures, themeFonts));
+            levels.set(index, parseNumberingLevel(level, index, pictures, themeFonts as Record<string, unknown>));
         }
         const restart = getOoxmlAttribute(abstract, OOXML_NAMESPACE.word2012, 'restartNumberingAfterBreak');
         abstracts.set(id, { id, levels,
@@ -1194,7 +1206,7 @@ function parseNumbering(document, relationships, addResource, themeFonts, partPa
         });
     }
     const instances = [];
-    const identify = numberingIdentityIndex(partPath, diagnostics);
+    const identify = numberingIdentityIndex(partPath!, diagnostics);
     for (const num of directWordChildren(root, 'num')) {
         const id = wordAttribute(num, 'numId');
         const abstractId = wordAttribute(directWordChild(num, 'abstractNumId'), 'val');
@@ -1210,7 +1222,7 @@ function parseNumbering(document, relationships, addResource, themeFonts, partPa
             const index = numberingLevelIndex(override);
             if (index === undefined) continue;
             const ownLevel = directWordChild(override, 'lvl');
-            const level = ownLevel && parseNumberingLevel(ownLevel, index, pictures, themeFonts);
+            const level = ownLevel && parseNumberingLevel(ownLevel, index, pictures, themeFonts as Record<string, unknown>);
             const startOverride = numberAttribute(directWordChild(override, 'startOverride'), 'val');
             overrides.push({ index, ...optional('startOverride', startOverride), ...(level ? { level } : {}) });
         }
@@ -1218,7 +1230,7 @@ function parseNumbering(document, relationships, addResource, themeFonts, partPa
         identify(durable, id, abstract && instance);
         instances.push(instance);
     }
-    resolveNumberingInstances(instances, abstracts, duplicateAbstracts, styles, levelsByInstance, partPath, diagnostics);
+    resolveNumberingInstances(instances, abstracts, duplicateAbstracts, styles as Parameters<typeof resolveNumberingInstances>[3], levelsByInstance, partPath, diagnostics);
     const restartAfterSection = new Set(instances.filter(item =>
         abstracts.get(item.abstractId)?.restartNumberingAfterBreak === true).map(item => item.id));
     return { levelsByInstance, restartAfterSection, summary: { partPath, pictures: [...pictures.values()], instances,
@@ -1229,7 +1241,7 @@ function parseNumbering(document, relationships, addResource, themeFonts, partPa
 // numStyleLink refers to a numbering style, whose pPr/numPr selects an
 // instance. Definitions may occur in either order. Resolve after indexing
 // both collections, without importing counter state from the linked list.
-function resolveNumberingInstances(instances, abstracts, duplicateAbstracts, styles, resolved, part, diagnostics) {
+function resolveNumberingInstances(instances: any[], abstracts: Map<string, any>, duplicateAbstracts: Set<string>, styles: Map<string, any>, resolved: Map<string, any>, part: string | undefined, diagnostics: any[]) {
     const byId = new Map();
     for (const instance of instances) {
         if (byId.has(instance.id)) {
@@ -1286,12 +1298,12 @@ function resolveNumberingInstances(instances, abstracts, duplicateAbstracts, sty
     }
 }
 
-function numberingLevelIndex(node) {
+function numberingLevelIndex(node: OoxmlXmlElement) {
     const level = numberAttribute(node, 'ilvl');
-    return Number.isInteger(level) && level >= 0 && level <= 8 ? level : undefined;
+    return Number.isInteger(level) && level! >= 0 && level! <= 8 ? level : undefined;
 }
 
-function parseNumberingLevel(level, index, pictures, themeFonts) {
+function parseNumberingLevel(level: OoxmlXmlElement, index: number, pictures: Map<string, any>, themeFonts: Record<string, any>) {
     const restart = numberAttribute(directWordChild(level, 'lvlRestart'), 'val');
     const numberFormat = directWordChild(level, 'numFmt');
     const pictureId = wordAttribute(directWordChild(level, 'lvlPicBulletId'), 'val');
@@ -1313,8 +1325,8 @@ function parseNumberingLevel(level, index, pictures, themeFonts) {
         ...optional('legacy', legacy),
         levelText: wordBooleanValue(wordAttribute(label, 'null')) ? '' : wordAttribute(label, 'val') ?? '',
         start: numberAttribute(directWordChild(level, 'start'), 'val') ?? 0,
-        ...(restart === 0 || Number.isInteger(restart) && restart >= 1 && restart <= index
-            ? { restartAfterLevel: restart === 0 ? null : restart - 1 } : {}),
+        ...(restart === 0 || Number.isInteger(restart) && restart! >= 1 && restart! <= index
+            ? { restartAfterLevel: restart === 0 ? null : restart! - 1 } : {}),
         suffix: wordAttribute(directWordChild(level, 'suff'), 'val') ?? 'tab',
         ...optional('alignment', wordAttribute(directWordChild(level, 'lvlJc'), 'val')),
         ...optional('paragraphStyleId', wordAttribute(directWordChild(level, 'pStyle'), 'val')),
@@ -1325,7 +1337,7 @@ function parseNumberingLevel(level, index, pictures, themeFonts) {
     };
 }
 
-function parseWordBlocks(nodes, relationships, context, tableTextStyle, sourcePartPath = context.documentPart, location = {}) {
+function parseWordBlocks(nodes: OoxmlXmlNode[], relationships: ReadonlyMap<string, Relationship>, context: Record<string, any>, tableTextStyle?: Record<string, any>, sourcePartPath = context.documentPart, location: Record<string, any> = {}): any[] {
     if (nodes.length>1) prepareWordFieldScans(nodes,context.fieldScans);
     const blocks = [];
     for (const node of nodes) {
@@ -1347,7 +1359,7 @@ function parseWordBlocks(nodes, relationships, context, tableTextStyle, sourcePa
                 if (control.type === 'repeating-section') {
                     const items = directWordChildren(content, 'sdt');
                     for (let itemIndex = 0; itemIndex < items.length; itemIndex += 1) {
-                        blocks.push(...parseWordBlocks([items[itemIndex]], relationships, context, tableTextStyle, sourcePartPath, {
+                        blocks.push(...parseWordBlocks([items[itemIndex]!], relationships, context, tableTextStyle, sourcePartPath, {
                             ...location,
                             parentContentControlId: control.contentControlId,
                             repeatingSectionParentId: control.contentControlId,
@@ -1378,11 +1390,11 @@ function parseWordBlocks(nodes, relationships, context, tableTextStyle, sourcePa
     return blocks;
 }
 
-function parseAltChunk(element, relationships, context) {
-    const relationshipId = relationshipAttribute(element, 'id');
+function parseAltChunk(element: OoxmlXmlParent, relationships: ReadonlyMap<string, Relationship>, context: Record<string, any>) {
+    const relationshipId = relationshipAttribute(element as OoxmlXmlElement, 'id');
     const relationship = relationshipId ? relationships.get(relationshipId) : undefined;
     const target = internalDocxTarget(relationship);
-    const issue = (code,extra={}) => context.partDiagnostics?.push({code,part:context.storyOwner ?? context.documentPart,
+    const issue = (code: string,extra: Record<string, any>={}) => context.partDiagnostics?.push({code,part:context.storyOwner ?? context.documentPart,
         role:'aFChunk',id:relationshipId,target:relationship?.target,...extra});
     if (!relationship || !isWordRelationship(relationship.type, 'aFChunk') || !target || !context.pkg.hasPart(target)) {
         issue(!relationship ? 'missing-import-relationship' : !isWordRelationship(relationship.type, 'aFChunk')
@@ -1392,7 +1404,7 @@ function parseAltChunk(element, relationships, context) {
     const source = parseWordAltChunkSource(context.pkg, target);
     if (source.recovery) issue('damaged-import', {detail:source.recovery.detail});
     else if (source.sourceKind==='binary') issue('unsupported-import-type', {contentType:source.contentType});
-    const paragraph = runs => ({ type: 'paragraph', text: runs.map(run => run.text).join(''), runs });
+    const paragraph = (runs: readonly any[]) => ({ type: 'paragraph', text: runs.map(run => run.text).join(''), runs });
     const blocks = source.materialized.map(block => {
         if (block.type === 'table') return { type: 'table', rows: block.rows.map(row => ({
             cells: row.map(runs => ({ blocks: [paragraph(runs)] })),
@@ -1422,24 +1434,24 @@ function parseAltChunk(element, relationships, context) {
 // context here would also retain counters, the original package and every previous draft.
 const inlineIds = new WeakMap();
 const inlineInputs = new WeakMap();
-function bindParagraphInputs(runs, entry) {
+function bindParagraphInputs(runs: any[], entry: Record<string, any>) {
     inlineInputs.set(runs, entry);
     bindWordFormatSources(runs, entry.input);
 }
 
-export function inlineParagraphId(source) { return inlineIds.get(source); }
-export function inlineParagraphInput(source, paragraph) {
+export function inlineParagraphId(source: any) { return inlineIds.get(source); }
+export function inlineParagraphInput(source: any, paragraph: Record<string, any>) {
     const entry = inlineInputs.get(paragraph.runs);
     if (!entry?.source || entry.source !== source || entry.input.id !== paragraph.id) return;
     return entry.input;
 }
 
-export function projectEditedInlineParagraph(source, input, propertiesChanged = false, literal) {
+export function projectEditedInlineParagraph(source: OoxmlXmlElement, input: Record<string, any>, propertiesChanged = false, literal: Record<string, any>) {
     // Reuse unchanged runs only when native and projected run boundaries
     // matched one-for-one. Read the text from the new immutable AST leaf.
     if (literal && !propertiesChanged) {
         const [runIndex, textIndex, childIndex] = literal.path;
-        const value = source.children[runIndex].children[textIndex].children[childIndex].value;
+        const value = ((source.children[runIndex]! as OoxmlXmlElement).children[textIndex] as { children: any[] }).children[childIndex].value;
         const { previous, runIndex: index, offset, limit } = literal;
         const runs = [...previous.runs];
         runs[index] = { ...runs[index], text: value };
@@ -1455,7 +1467,7 @@ export function projectEditedInlineParagraph(source, input, propertiesChanged = 
     }, { documentPart, styles, themeFonts, hiddenFieldText: new WeakSet(), fieldResultNodes: new WeakMap() });
     inlineIds.set(source, input.id);
     bindParagraphInputs(inline.runs, { source, input });
-    const result = { runs: inline.runs, text: inline.runs.map(run => run.text).join(''),
+    const result = { runs: inline.runs, text: inline.runs.map((run: Record<string, any>) => run.text).join(''),
         ...optional('textId', getOoxmlAttribute(source, OOXML_NAMESPACE.word2010, 'textId')) };
     if (!propertiesChanged) return result;
     const directParagraphFormat = parseParagraphProperties(directWordChild(source, 'pPr'));
@@ -1463,11 +1475,11 @@ export function projectEditedInlineParagraph(source, input, propertiesChanged = 
         paragraphFormat: themedParagraph(themeFonts, ...input.formatSources, directParagraphFormat) };
 }
 
-function themedParagraph(themeFonts, ...sources) {
+function themedParagraph(themeFonts: Record<string, any>, ...sources: any[]) {
     return themedWordSurface(themeFonts?.themePalette, mergeParagraphFormats(...sources));
 }
 
-function parseParagraph(paragraph, relationships, context, tableTextStyle, sourcePartPath = context.documentPart, location = {}) {
+function parseParagraph(paragraph: OoxmlXmlElement, relationships: unknown, context: Record<string, any>, tableTextStyle: Record<string, any> | undefined, sourcePartPath = context.documentPart, location: Record<string, any> = {}) {
     const index = context.paragraphIndex++;
     const anchor = context.sourceNodes.get(paragraph);
     const id = paragraphIdentifier(paragraph, anchor?.index ?? index);
@@ -1541,7 +1553,7 @@ function parseParagraph(paragraph, relationships, context, tableTextStyle, sourc
         ?? style?.summary.outlineLevel;
     const heading = outlineLevel >= 0 && outlineLevel < 9 || /^Heading[1-9]$/iu.test(styleId ?? '');
     const listMarker = numberingId ? nextListMarker(context, numberingId, numberingLevel ?? 0, heading) : undefined;
-    const text = inline.runs.map((run) => run.text).join('');
+    const text = inline.runs.map((run: Record<string, any>) => run.text).join('');
     const block = {
         type: 'paragraph',
         id,

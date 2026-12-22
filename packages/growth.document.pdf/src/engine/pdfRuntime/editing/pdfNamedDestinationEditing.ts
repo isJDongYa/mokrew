@@ -1,4 +1,6 @@
-// @ts-nocheck
+import type { PdfEditParameters } from '../pdfTypes.js';
+import type { PdfIndirectObject, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { decodePdfTextString } from '@mokrew/document/pdf/syntax/pdfTextString';
 import { editPdfNameTree, pdfNameTreeTextKey } from './pdfNameTreeEditing.js';
 import { collectPdfNamedDestinationContexts } from '../document/pdfDestinationStructure.js';
@@ -12,14 +14,14 @@ const FIT_PARAMETER_COUNTS = new Map([
     ['XYZ', 3], ['FitR', 4],
 ]);
 
-function validateDestinationName(value, field = 'name') {
+function validateDestinationName(value: string, field = 'name') {
     if (typeof value !== 'string' || value.trim() !== value || value.length === 0 || value.length > 1_024) {
         throw new TypeError(`PDF named destination ${field} must be a non-empty string of at most 1024 characters`);
     }
     validatePdfTextString(value);
 }
 
-function normalizedDestinationView(command, current) {
+function normalizedDestinationView(command: PdfEditParameters, current?: Record<string, any>) {
     const fit = command.fit ?? current?.fit ?? 'Fit';
     if (!FIT_PARAMETER_COUNTS.has(fit)) throw new TypeError(`PDF named destination fit is unsupported: ${fit}`);
     const parameters = command.parameters ?? (command.fit === undefined ? current?.parameters : undefined) ?? [];
@@ -44,18 +46,18 @@ function normalizedDestinationView(command, current) {
 
 // Resolve only the scalar at the use site. Another entry may share this string
 // without referring to a local destination (for example a remote GoToR action).
-function localDestinationKeys(entries, target, resolve) {
+function localDestinationKeys(entries: Record<string, PdfValue>, target: string, resolve: (...args: any[]) => any) {
     const keys = ['Dest', 'OpenAction'];
     const subtype = resolve(entries.S);
     if (isPdfName(subtype) && subtype.value === 'GoTo') keys.push('D');
     return keys.filter(key => valueMatchesName(resolve(entries[key]), target));
 }
 
-function valueMatchesName(value, target) {
+function valueMatchesName(value: Record<string, any>, target: string) {
     return typeof value === 'string' ? decodePdfTextString(value) === target : isPdfName(value) && value.value === target;
 }
 
-function valueReferencesName(resolve, value, target, path, references, visited) {
+function valueReferencesName(resolve: (...args: any[]) => any, value: PdfValue, target: string, path: string, references: any[], visited: Set<object>) {
     if (!value || typeof value !== 'object' || isPdfRef(value) || visited.has(value)) return;
     visited.add(value);
     if (Array.isArray(value)) {
@@ -70,16 +72,16 @@ function valueReferencesName(resolve, value, target, path, references, visited) 
     }
 }
 
-export function collectPdfNamedDestinationReferences(model, target) {
-    const references = [];
-    const resolve = value => isPdfRef(value) ? model.objects.get(objectKey(value.objectNumber, value.generationNumber))?.value : value;
+export function collectPdfNamedDestinationReferences(model: PdfDocumentModel, target: string) {
+    const references: any[] = [];
+    const resolve = (value: Record<string, any>) => isPdfRef(value) ? model.objects.get(objectKey(value.objectNumber, value.generationNumber))?.value : value;
     for (const [key, object] of model.objects) {
         valueReferencesName(resolve, object.value, target, `${key}`, references, new Set());
     }
     return references;
 }
 
-export function validatePdfNamedDestinationCommand(model, command) {
+export function validatePdfNamedDestinationCommand(model: PdfDocumentModel, command: PdfEditParameters) {
     const destinations = collectPdfNamedDestinationContexts(model);
     if (command.kind === 'pdf.addNamedDestination') {
         validateDestinationName(command.name);
@@ -116,28 +118,28 @@ export function validatePdfNamedDestinationCommand(model, command) {
     normalizedDestinationView(command, current);
 }
 
-function pendingValue(model, objects, value) {
+function pendingValue(model: PdfDocumentModel, objects: Map<string, PdfIndirectObject>, value: PdfValue | undefined) {
     if (!isPdfRef(value)) return value;
     const key = objectKey(value.objectNumber, value.generationNumber);
     return objects.get(key)?.value ?? model.objects.get(key)?.value;
 }
 
-function pendingDict(model, objects, value) {
+function pendingDict(model: PdfDocumentModel, objects: Map<string, PdfIndirectObject>, value: PdfValue | undefined) {
     const resolved = pendingValue(model, objects, value);
     return isPdfDict(resolved) ? resolved : null;
 }
 
-function destinationArray(entry, pages, name) {
+function destinationArray(entry: Record<string, any>, pages: any[], name: string | undefined) {
     const page = pages[entry.pageNumber - 1];
     if (!page?.pageRef) throw new Error(`PDF named destination page is not an editable indirect object: ${name}`);
-    return [page.pageRef, { kind: 'name', value: entry.fit }, ...entry.parameters];
+    return [page.pageRef, { kind: 'name' as const, value: entry.fit }, ...entry.parameters];
 }
 
-function rewriteValue(resolve, value, from, to, visited = new Map()) {
+function rewriteValue(resolve: (...args: any[]) => any, value: PdfValue, from: string, to: PdfValue, visited = new Map()) {
     if (!value || typeof value !== 'object' || isPdfRef(value)) return { value, changed: false };
     if (visited.has(value)) return visited.get(value);
     if (Array.isArray(value)) {
-        const output = [];
+        const output: PdfValue[] = [];
         const result = { value: output, changed: false };
         visited.set(value, result);
         for (const entry of value) {
@@ -164,34 +166,34 @@ function rewriteValue(resolve, value, from, to, visited = new Map()) {
     }
     result.changed = changed;
     if (changed) {
-        const nextDict = { kind: 'dict', entries };
+        const nextDict = { kind: 'dict' as const, entries };
         result.value = isPdfStream(value) ? { ...value, dict: nextDict } : nextDict;
     }
     return result;
 }
 
-function rewriteReferences({ model, objects, addObject }, from, to) {
+function rewriteReferences({ model, objects, addObject }: Record<string, any>, from: string, to: string) {
     const sources = new Map(model.objects);
     for (const [key, object] of objects) sources.set(key, { objectNumber: object.ref.objectNumber, generationNumber: object.ref.generationNumber, value: object.value });
-    const resolve = value => pendingValue(model, objects, value);
+    const resolve = (value: PdfValue) => pendingValue(model, objects, value);
     for (const object of sources.values()) {
-        const rewritten = rewriteValue(resolve, object.value, from, to);
+        const rewritten = rewriteValue(resolve, (object as { value: any }).value, from, to as PdfValue);
         if (rewritten.changed) {
-            addObject({ kind: 'ref', objectNumber: object.objectNumber, generationNumber: object.generationNumber }, rewritten.value);
+            addObject({ kind: 'ref' as const, objectNumber: (object as { objectNumber: any }).objectNumber, generationNumber: (object as { generationNumber: any }).generationNumber }, rewritten.value);
         }
     }
 }
 
-export function writePdfNamedDestinations({ model, commands, pages, catalogRef, objects, addObject, replaceEntries, nextRef, dict }) {
-    const edits = commands.filter(({ kind }) => [
+export function writePdfNamedDestinations({ model, commands, pages, catalogRef, objects, addObject, replaceEntries, nextRef, dict }: Record<string, any>) {
+    const edits = commands.filter(({ kind }: { kind: string }) => [
         'pdf.addNamedDestination', 'pdf.updateNamedDestination', 'pdf.deleteNamedDestination',
     ].includes(kind));
     if (edits.length === 0) return;
     if (!catalogRef) throw new Error('PDF named destination editing requires an editable indirect Catalog');
 
     const contexts = collectPdfNamedDestinationContexts(model);
-    const entries = contexts.map((context) => ({ ...context }));
-    const renames = [];
+    const entries: { name?:string; source:string; [key:string]:any }[] = contexts.map((context) => ({ ...context }));
+    const renames: [string, string][] = [];
     for (const command of edits) {
         if (command.kind === 'pdf.addNamedDestination') {
             const view = normalizedDestinationView(command);
@@ -204,18 +206,18 @@ export function writePdfNamedDestinations({ model, commands, pages, catalogRef, 
             entries.splice(index, 1);
             continue;
         }
-        const current = entries[index];
+        const current = entries[index]!;
         const view = normalizedDestinationView(command, current);
         const nextName = command.name ?? current.name;
         entries[index] = {
             ...current,
             name: nextName,
-            rawName: nextName === current.name ? current.rawName : pdfNameTreeTextKey(nextName),
-            pageNumber: command.pageNumber ?? current.pageNumber,
+            rawName: nextName === current.name ? (current as typeof current & { rawName: string }).rawName : pdfNameTreeTextKey(nextName),
+            pageNumber: command.pageNumber ?? (current as typeof current & { pageNumber: number }).pageNumber,
             ...view,
             edited: true,
         };
-        if (nextName !== current.name) renames.push([current.name, entries[index].rawName]);
+        if (nextName !== current.name) renames.push([current.name!, entries[index].rawName]);
     }
     for (const [from, to] of renames) rewriteReferences({ model, objects, addObject }, from, to);
 
@@ -225,11 +227,11 @@ export function writePdfNamedDestinations({ model, commands, pages, catalogRef, 
 
     const legacyValue = catalogEntries.Dests;
     const legacy = { ...(pendingDict(model, objects, legacyValue)?.entries ?? {}) };
-    for (const context of contexts.filter(({ source }) => source === 'catalog-dests')) delete legacy[context.name];
+    for (const context of contexts.filter(({ source }) => source === 'catalog-dests')) delete legacy[context.name!];
     for (const entry of entries.filter(({ source }) => source === 'catalog-dests')) {
-        legacy[entry.name] = entry.edited
+        legacy[entry.name!] = ((entry as typeof entry & { edited: boolean }).edited
             ? destinationArray(entry, pages, entry.name)
-            : entry.entryValue;
+            : entry.entryValue) as PdfValue;
     }
     if (Object.keys(legacy).length === 0) delete catalogEntries.Dests;
     else if (isPdfRef(legacyValue)) {
@@ -244,10 +246,10 @@ export function writePdfNamedDestinations({ model, commands, pages, catalogRef, 
     const nameTreeEntries = entries.filter(({ source }) => source === 'name-tree');
     if (nameTreeEntries.length === 0) delete names.Dests;
     else {
-        const dests = editPdfNameTree({resolve:value=>pendingValue(model,objects,value),replaceEntries,nextRef},
+        const dests = editPdfNameTree({resolve:value=>pendingValue(model,objects,value as PdfValue),replaceEntries,nextRef},
             destsValue,nameTreeEntries.map(entry=>({
-                name:entry.rawName ?? pdfNameTreeTextKey(entry.name),
-                value:entry.edited || !entry.entryValue ? destinationArray(entry,pages,entry.name) : entry.entryValue,
+                name:(entry as typeof entry & { rawName: string }).rawName ?? pdfNameTreeTextKey(entry.name!),
+                value:(entry as typeof entry & { edited: boolean }).edited || !entry.entryValue ? destinationArray(entry,pages,entry.name) : entry.entryValue,
             })));
         if (isPdfRef(destsValue)) {
             replaceEntries(destsValue, dests);

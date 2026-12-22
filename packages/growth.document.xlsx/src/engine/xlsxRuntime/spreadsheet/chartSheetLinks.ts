@@ -1,9 +1,21 @@
+import type { OoxmlXmlElement, OoxmlXmlText } from '@mokrew/document/opc/ooxml/index';
 import {rewritePivotInput} from './pivotDynamicSource.js';
 import {rewriteXlsxFormulaSheetReference} from './formulaReferences.js';
 import {OOXML_NAMESPACE} from '@mokrew/document/opc/ooxml/namespaces';
 import {firstOoxmlElement, childOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute} from '@mokrew/document/opc/ooxml/xmlAst';
 import {readXlsxPartTree, writeXlsxPartTree} from '../opc/partTrees.js';
-import type {XlsxPivotMetadata} from '../ast/pivotMetadataView.js';
+import type { PivotDynamicSource } from './pivotDynamicSource.js';
+import type { XlsxPivotChartLink } from './pivotLinkedParts.js';
+
+type PivotSheetLinks = {
+  pivotTables?: readonly { sourcePart: string; name: string }[];
+  pivotCacheDefinitions?: readonly {
+    partPath: string;
+    source: { kind: string; relationshipId?: string; sheetName?: string };
+    dynamicSource?: PivotDynamicSource;
+  }[];
+  pivotLinks?: { charts: readonly XlsxPivotChartLink[] };
+};
 
 type Element = ReturnType<typeof firstOoxmlElement>;
 type Entries = Parameters<typeof writeXlsxPartTree>[0];
@@ -13,7 +25,7 @@ const child=(node:Element,name:string)=>node && firstOoxmlElement(node,node.name
 
 // Neither c:pivotSource/c:name nor worksheetSource/@sheet is an A1 formula.
 // Bind each to its actual local report or source before rewriting it.
-export function renamePivotSheetLinks(entries:Entries,catalog:XlsxPivotMetadata|undefined,
+export function renamePivotSheetLinks(entries:Entries,catalog:PivotSheetLinks|undefined,
   sheet:{partPath:string;name:string},next:string,workbookName?:string) {
   for(const cache of catalog?.pivotCacheDefinitions??[]){
     const {source}=cache;
@@ -22,7 +34,7 @@ export function renamePivotSheetLinks(entries:Entries,catalog:XlsxPivotMetadata|
     if(source.kind!=='worksheet'||source.relationshipId!==undefined||!same(source.sheetName,sheet.name))continue;
     const doc=readXlsxPartTree(entries,cache.partPath);
     const root=doc.children.find((node:{kind:string})=>node.kind==='element');
-    const from=child(child(root,'cacheSource'),'worksheetSource');
+    const from=child(child(root as OoxmlXmlElement,'cacheSource'),'worksheetSource');
     if(!from||!same(attr(from,'sheet'),sheet.name))continue;
     setOoxmlAttribute(from,ooxmlName('','sheet',''),next);
     writeXlsxPartTree(entries,cache.partPath,doc);
@@ -32,14 +44,14 @@ export function renamePivotSheetLinks(entries:Entries,catalog:XlsxPivotMetadata|
     if(!catalog?.pivotTables?.some(table=>table.sourcePart===sheet.partPath&&same(table.name,link.name)))continue;
     const doc=readXlsxPartTree(entries,link.chartPart);
     const root=doc.children.find((n:{kind:string})=>n.kind==='element');
-    const node=child(child(root,'pivotSource'),'name');
+    const node=child(child(root as OoxmlXmlElement,'pivotSource'),'name');
     const text=node?.children.filter((n:{kind:string})=>n.kind==='text'||n.kind==='cdata');
     if(!text?.length)continue;
     const split=link.source.lastIndexOf('!');
     const owner=(link.book?'['+link.book+']':'')+next;
     const prefix=link.source.startsWith("'")?"'"+owner.replaceAll("'","''")+"'":owner;
-    text[0].value=prefix+link.source.slice(split);
-    for(const item of text.slice(1))item.value='';
+    (text[0]! as OoxmlXmlText).value=prefix+link.source.slice(split);
+    for(const item of text.slice(1))(item as OoxmlXmlText).value='';
     writeXlsxPartTree(entries,link.chartPart,doc);
   }
 }
@@ -66,12 +78,12 @@ export function renameDashboardCaption(root:Element,oldName:string,newName:strin
   const cell=row&&childOoxmlElements(row,ns,'c').find((c:Element)=>attr(c,'r')==='B3');
   if(!cell||attr(cell,'t')!=='inlineStr'||child(cell,'f'))return false;
   const label=child(child(cell,'is'),'t')?.children;
-  if(label?.length!==1||label[0].kind!=='text')return false;
-  const description=attr(link,'display')??label[0].value;
-  if(label[0].value!==description||!description.startsWith(location+':')||
+  if(label?.length!==1||label[0]!.kind!=='text')return false;
+  const description=attr(link,'display')??label[0]!.value;
+  if(label[0]!.value!==description||!description.startsWith(location+':')||
     !/^\$[A-Z]+\$\d+:\$[A-Z]+\$\d+$/u.test(description.slice(source.length)))return false;
   const updated="'"+newName.replaceAll("'","''")+"'!"+description.slice(source.length);
   setOoxmlAttribute(link,ooxmlName('','display',''),updated);
-  label[0].value=updated;
+  label[0]!.value=updated;
   return true;
 }

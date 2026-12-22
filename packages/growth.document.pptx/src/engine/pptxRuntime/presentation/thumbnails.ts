@@ -1,3 +1,4 @@
+import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 
 const thumbnailTypes = new Set([
@@ -37,7 +38,7 @@ export function pptxThumbnails(entries: ReadonlyMap<string, Uint8Array>, model: 
       if (seen) problems.push('thumbnail-duplicate');
       seen = true;
       const partPath = link.targetMode === 'Internal' ? link.resolvedTarget.replace(/[?#].*$/u,'') : undefined;
-      const contentType = partPath ? ooxmlContentTypeForPart(model.contentTypes,partPath) as string | undefined : undefined;
+      const contentType = partPath ? ooxmlContentTypeForPart(model.contentTypes as OoxmlContentTypesModel,partPath) : undefined;
       const data = partPath ? entries.get(partPath) : undefined;
       if (!partPath) problems.push('thumbnail-external');
       else if (!data) problems.push('missing-target');

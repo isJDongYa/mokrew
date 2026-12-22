@@ -93,7 +93,7 @@ export function vectorProgram(command: VectorShape): Operation[] {
 }
 
 function streamMarker(value: unknown, key: string): string | undefined {
-    return isPdfStream(value) ? pdfNameValue(privateValue((value as Stream).dict.entries, key)) : undefined;
+    return isPdfStream(value) ? pdfNameValue(privateValue((value as Stream).dict.entries, key))! : undefined;
 }
 
 export function isolateVectorPaint(contents: unknown[], resolveValue: (value: unknown) => unknown,
@@ -164,7 +164,7 @@ function selectedVectorPath(model: PdfDocument, { pageNumber, target }: VectorSe
     const paint = nodes[last];
     if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || first < 0 || last <= first
         || !begin || !paint || !['m', 're'].includes(begin.operator) || pathOperators.has(nodes[first - 1]?.operator ?? '')
-        || !geometry.every((node: { operator: string; operandError?: string }) => pathOperators.has(node.operator) && !node.operandError)
+        || !geometry.every((node) => pathOperators.has(node.operator) && !node.operandError)
         || !geometry.length || !clip&&!paintOperators.has(paint.operator) || paint.operandError || begin.sourceSpan.start !== start || paint.sourceSpan.end !== end) {
         throw new RangeError('PDF vector path is stale or does not identify one contiguous painting operation');
     }
@@ -177,10 +177,10 @@ function requirePageOwnedVector(model: PdfDocument, path: ReturnType<typeof sele
     const owners = new Set([pageKey]);
     if (isPdfRef(raw) && Array.isArray(model.resolve(raw))) {
         const arrayKey = objectKey(raw.objectNumber, raw.generationNumber);
-        if ((model.objectReferences.incoming.get(arrayKey) ?? []).every((owner: {fromKey: string}) => owner.fromKey === pageKey)) owners.add(arrayKey);
+        if ((model.objectReferences.incoming.get(arrayKey) ?? []).every((owner) => owner.fromKey === pageKey)) owners.add(arrayKey);
     }
     const incoming = model.objectReferences.incoming.get(objectKey(reference.objectNumber, reference.generationNumber)) ?? [];
-    if (incoming.some((owner: {fromKey: string}) => !owners.has(owner.fromKey))) {
+    if (incoming.some((owner) => !owners.has(owner.fromKey!))) {
         throw new Error('PDF vector edits require a page-owned stream');
     }
 }
@@ -375,7 +375,7 @@ export function planPdfVectorGroup(model:PdfDocument,command:{kind:string;pageNu
     if (command.kind==='pdf.groupVectorShapes') {
         if (affected.length) throw new Error('请先取消已有组合。');
         groups.push(members);
-    } else if (affected.length!==1 || affected[0].length!==members.length || !affected[0].every(included)) {
+    } else if (affected.length!==1 || affected[0]!.length!==members.length || !affected[0]!.every(included)) {
         throw new Error('请选择完整的图形组合。');
     }
     const entries={...page.dict.entries};

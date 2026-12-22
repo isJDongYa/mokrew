@@ -1,3 +1,4 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { sheetAxes,sheetColumn,sheetRange } from '@mokrew/document/sheet-layout';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements,findOoxmlElements,firstOoxmlElement,getOoxmlAttribute,visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -30,7 +31,7 @@ export function worksheetPackageAttachment(sheetPart:string,sheetTree:Node,drawi
   const root=firstOoxmlElement(sheetTree,ns,'worksheet');
   if(!root||childOoxmlElements(root,ns,'oleObjects').length!==1||childOoxmlElements(root,ns,'drawing').length!==1)return;
   const container=firstOoxmlElement(root,ns,'oleObjects'),object=objects[0]!;
-  if(!childOoxmlElements(container,ns,'oleObject').includes(object)||
+  if(!childOoxmlElements(container!,ns,'oleObject').includes(object as OoxmlXmlElement)||
     getOoxmlAttribute(object,'','progId')!=='Package'||getOoxmlAttribute(object,'','link')!==undefined||
     !['0','false',undefined].includes(getOoxmlAttribute(object,'','autoLoad')))return;
   const props=firstOoxmlElement(object,ns,'objectPr');
@@ -65,7 +66,7 @@ export function worksheetPackageAttachment(sheetPart:string,sheetTree:Node,drawi
     if(!drawing)return;
     const ids=findOoxmlElements(drawing,xdr,'cNvPr').filter((el:Node)=>Number(getOoxmlAttribute(el,'','id'))===numericId);
     if(ids.length!==1)return;
-    const anchor=childOoxmlElements(drawing,xdr,undefined).find((el:Node)=>findOoxmlElements(el,xdr,'cNvPr').includes(ids[0]));
+    const anchor=childOoxmlElements(drawing,xdr,undefined).find((el:Node)=>findOoxmlElements(el,xdr,'cNvPr').includes(ids[0]!));
     if(!anchor||!['oneCellAnchor','twoCellAnchor','absoluteAnchor'].includes(anchor.name.localName)||
       findOoxmlElements(anchor,xdr,'cNvPr').length!==1||!firstOoxmlElement(anchor,xdr,'pic'))return;
     if(refs(anchor).length!==1)return;

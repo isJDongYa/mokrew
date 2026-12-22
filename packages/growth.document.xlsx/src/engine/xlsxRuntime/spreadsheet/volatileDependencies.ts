@@ -17,7 +17,7 @@ type Topic = {
 };
 export type VolatileDependencies = {partPath:string;relationshipId:string;topics:readonly Topic[]};
 
-const children=(node:Element,name:string):Element[]=>childOoxmlElements(node,node.name.namespaceUri,name);
+const children=(node:Element,name:string):Element[]=>childOoxmlElements(node,node.name.namespaceUri,name) as Element[];
 const attr=(node:Element,name:string):string|undefined=>getOoxmlAttribute(node,'',name);
 const text=(node:Element)=>decodeSpreadsheetText(node.children.map(c=>c.kind==='element'?'':c.value).join(''));
 

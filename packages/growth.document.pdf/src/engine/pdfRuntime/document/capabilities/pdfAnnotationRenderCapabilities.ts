@@ -1,12 +1,17 @@
-// @ts-nocheck
+import type {
+  PageAnnotationAppearanceAnalysis, PdfAnnotationRenderingCapabilitySummary, PdfCapabilityIssue,
+  PdfPageModel,
+} from '../../pdfTypes.js';
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDocumentModel } from '../pdfDocumentModel.js';
 import { pdfAnnotationHasNormalAppearance, pdfAnnotationIsVisible, pdfAnnotationIsWidget, pdfAnnotationRequiresPaintedAppearance, pdfAnnotationSupportsGeneratedAppearance, } from '../pdfAnnotationAppearanceResolver.js';
 import { pdfArrayValue, pdfDictFromValue, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { addUniqueCapabilityIssue } from './pdfCapabilityIssues.js';
 export const PDF_ANNOTATION_APPEARANCE_GENERATION_DETAIL = 'Visible annotations without normal appearance streams require native appearance generation before strict rendering is complete.';
 export const PDF_FORM_WIDGET_APPEARANCE_GENERATION_DETAIL = 'Visible form widgets without normal appearance streams require native appearance generation before strict rendering is complete.';
 export const PDF_FORM_NEED_APPEARANCES_DETAIL = 'AcroForm NeedAppearances requires native field appearance generation before strict rendering is complete.';
-function analyzePageAnnotationAppearances(document, pageAnnotations) {
-    const analysis = {
+function analyzePageAnnotationAppearances(document: PdfDocumentModel, pageAnnotations: PdfValue | undefined): PageAnnotationAppearanceAnalysis {
+    const analysis: PageAnnotationAppearanceAnalysis = {
         hasPageAnnotations: false,
         hasFormWidgets: false,
         missingAnnotationAppearance: false,
@@ -35,9 +40,9 @@ function analyzePageAnnotationAppearances(document, pageAnnotations) {
     }
     return analysis;
 }
-export function analyzePdfAnnotationRenderingCapabilities(document, pages, issues) {
+export function analyzePdfAnnotationRenderingCapabilities(document: PdfDocumentModel, pages: PdfPageModel[], issues: PdfCapabilityIssue[]): PdfAnnotationRenderingCapabilitySummary {
     const acroForm = pdfDictFromValue(resolvePdfValue(document.objects, document.catalog.entries.AcroForm));
-    const summary = {
+    const summary: PdfAnnotationRenderingCapabilitySummary = {
         hasPageAnnotations: false,
         hasFormWidgets: false,
     };

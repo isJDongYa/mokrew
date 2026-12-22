@@ -1,3 +1,4 @@
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { parsePdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { collectPdfNumberTree } from '../document/pdfCatalogResources.js';
 import { collectPdfNameTree } from '../document/pdfDocumentStructureHelpers.js';
@@ -36,7 +37,7 @@ function parentPairs(model:Model,root:Entries) {
 }
 function idPairs(model:Model,root:Entries) {
     const list=new Map<string,unknown>();
-    for(const entry of collectPdfNameTree(model,root.IDTree,true).entries){
+    for(const entry of collectPdfNameTree(model,root.IDTree as PdfValue,true).entries){
         if(list.has(entry.name))throw new Error('结构标签 ID 重复。');
         list.set(entry.name,entry.value);
     }
@@ -51,7 +52,7 @@ export function isTagPageEdge(model:Model,edge:{fromKey:string;path:(string|numb
     const node=model.objects.get(edge.fromKey)?.value;
     if(!isPdfDict(node)||edge.path.at(-1)!=='Pg')return false;
     const role=pdfNameValue(node.entries.Type);
-    return ['StructElem','MCR','OBJR'].includes(role) && (edge.path.length===1||edge.path[0]==='K');
+    return ['StructElem','MCR','OBJR'].includes(role!) && (edge.path.length===1||edge.path[0]==='K');
 }
 
 export function projectPageStructure(model:Model,removed:Page[]) {
@@ -62,10 +63,10 @@ export function projectPageStructure(model:Model,removed:Page[]) {
     const missing=new Set<number>();
     for(const page of removed){
         const id=model.resolve(page.dict.entries.StructParents);
-        if (Number.isSafeInteger(id))missing.add(id);
+        if (Number.isSafeInteger(id))missing.add(id as number);
         for(const annot of kids(model,page.dict.entries.Annots)){
-            const parent=model.resolve(model.resolve(annot)?.entries?.StructParent);
-            if (Number.isSafeInteger(parent))missing.add(parent);
+            const parent=model.resolve((model.resolve(annot) as { entries: Record<string, any> })?.entries?.StructParent);
+            if (Number.isSafeInteger(parent))missing.add(parent as number);
         }
     }
     const parents=parentPairs(model,root),ids=idPairs(model,root);
@@ -78,7 +79,7 @@ export function projectPageStructure(model:Model,removed:Page[]) {
         const node=dict(model,raw).entries;
         const page=node.Pg??owner;
         const detached=isPdfRef(page)&&excluded.has(key(page));
-        if(['MCR','OBJR'].includes(pdfNameValue(node.Type)))return !detached;
+        if(['MCR','OBJR'].includes(pdfNameValue(node.Type)!))return !detached;
         const id=key(raw);
         if(visited.has(id))throw new Error('结构标签包含循环或重复节点。');
         visited.add(id);
@@ -127,7 +128,7 @@ export function importPageStructures(model:Model,source:Model,position:number,pa
     const parents=parentPairs(model,original),ids=idPairs(model,original);
     const keyMap=new Map<number,number>();
     const ordinal=model.resolve(original.ParentTreeNextKey);
-    let cursor=Number.isSafeInteger(ordinal)&&ordinal>=0?ordinal:0;
+    let cursor=Number.isSafeInteger(ordinal)&&(ordinal as number)>=0?ordinal as number:0;
     for(const n of parents.keys())cursor=Math.max(cursor,n+1);
     for(const n of incoming.parents.keys()){
         if(!Number.isSafeInteger(cursor+1))throw new Error('结构父树已超出支持范围。');
@@ -144,18 +145,18 @@ export function importPageStructures(model:Model,source:Model,position:number,pa
     function rewrite(entries:Entries){
         const out={...entries};
         for(const name of ['StructParents','StructParent'])if(out[name]!==undefined){
-            const updated=keyMap.get(source.resolve(out[name]));
+            const updated=keyMap.get(source.resolve(out[name]) as number);
             if(updated===undefined)throw new Error('结构标签缺少父树映射。');
             out[name]=updated;
         }
         if (pdfNameValue(source.resolve(out.Type))==='StructElem' && out.ID!==undefined){
-            const mapped=aliases.get(source.resolve(out.ID));
+            const mapped=aliases.get(source.resolve(out.ID) as string);
             if(mapped===undefined)throw new Error('结构标签 ID 不在来源 ID 树中。');
             out.ID=mapped;
         }
         if (pdfNameValue(source.resolve(out.O))==='Table' && out.Headers!==undefined){
             out.Headers=kids(source,out.Headers).map(v=>{
-                const alias=aliases.get(source.resolve(v));
+                const alias=aliases.get(source.resolve(v) as string);
                 if(!alias)throw new Error('表头标签不在所选页面范围内。');
                 return alias;
             });

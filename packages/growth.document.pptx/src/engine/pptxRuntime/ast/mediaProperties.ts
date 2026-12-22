@@ -1,11 +1,12 @@
-// @ts-nocheck
+import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
+import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { pptxMediaDuration } from './mediaDuration.js';
 import { readPptxResourceBytes } from './resourceBytes.js';
 import { pptxMediaPlaybackDefaults } from './mediaPlayback.js';
 
-export function editPptxAstMediaProperties(ast, command, sourceEntries) {
-  if (!['presentation.setMediaTrim', 'presentation.setMediaBookmarks', 'presentation.setMediaPlayback'].includes(command.kind)) return undefined;
+export function editPptxAstMediaProperties(ast: PresentationSnapshot, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries) {
+  if (!['presentation.setMediaTrim', 'presentation.setMediaBookmarks', 'presentation.setMediaPlayback'].includes(command.kind!)) return undefined;
   const target = mediaContext(ast, command.slideId, command.shapeId);
   const property = command.kind === 'presentation.setMediaTrim'
     ? 'mediaTrim'
@@ -16,7 +17,7 @@ export function editPptxAstMediaProperties(ast, command, sourceEntries) {
       ? validatedBookmarks(command.bookmarks, target.slide, target.media.id)
       : validatedPlayback(command, target.media);
   const previous = target.media[property];
-  const changes = {};
+  const changes: Record<string, any> = {};
   if (JSON.stringify(previous) !== JSON.stringify(value)) changes[property] = value;
   // Shape metadata and timing are independent in imported files. An unrelated
   // playback edit must leave even a conflicting pair of source values intact.
@@ -41,7 +42,7 @@ export function editPptxAstMediaProperties(ast, command, sourceEntries) {
     }
     const cut = (value?.startMs ?? 0) + (value?.endMs ?? 0);
     if (fade || cut && target.media.resourceId) {
-      const input=target.media.resourceId && readPptxResourceBytes(ast,sourceEntries,target.media.resourceId);
+      const input=target.media.resourceId && readPptxResourceBytes(ast as Parameters<typeof readPptxResourceBytes>[0],sourceEntries,target.media.resourceId);
       const duration=input && pptxMediaDuration(input);
       if (duration===undefined) throw new RangeError('PPTX trim requires a verifiable embedded media duration');
       if (cut >= duration) throw new RangeError('PPTX trim must leave a positive duration inside the embedded media');
@@ -59,7 +60,7 @@ export function editPptxAstMediaProperties(ast, command, sourceEntries) {
   if (!fields.length) return noChange(ast);
   const elements = updateElement(target.slide.elements, target.media.id, (element) => Object.freeze({
     ...element, ...changes,
-    meta: dirtyNodeMeta(element.meta),
+    meta: dirtyNodeMeta(element.meta!),
   }));
   const slides = [...ast.presentation.slides];
   slides[target.slideIndex] = Object.freeze({ ...target.slide, elements });
@@ -90,8 +91,8 @@ export function editPptxAstMediaProperties(ast, command, sourceEntries) {
   });
 }
 
-function mediaContext(ast, slideId, shapeId) {
-  const slideIndex = ast.presentation.slides.findIndex(({ id }) => id === slideId);
+function mediaContext(ast: PresentationSnapshot, slideId: string, shapeId: string) {
+  const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${slideId}`);
   const slide = ast.presentation.slides[slideIndex];
   const media = findElement(slide.elements, shapeId);
@@ -102,7 +103,7 @@ function mediaContext(ast, slideId, shapeId) {
   return { slideIndex, slide, media, nodeId: `pptx:shape:${slide.id}:${media.id}` };
 }
 
-function validatedTrim(value) {
+function validatedTrim(value: Record<string, any>) {
   if (value === null) return undefined;
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new TypeError('PPTX media trim must be an object or null');
@@ -115,7 +116,7 @@ function validatedTrim(value) {
   return Object.freeze({ startMs: value.startMs, endMs: value.endMs });
 }
 
-function validatedBookmarks(value, slide, mediaShapeId) {
+function validatedBookmarks(value: any[], slide: PresentationSlide, mediaShapeId: unknown) {
   if (!Array.isArray(value)) throw new TypeError('PPTX media bookmarks must be an array');
   if (value.length > 1_000) throw new RangeError('PPTX media cannot have more than 1,000 bookmarks');
   const bookmarks = Object.freeze(value.map((bookmark, index) => {
@@ -138,16 +139,16 @@ function validatedBookmarks(value, slide, mediaShapeId) {
   }
   const retained = new Set(bookmarks.map(({ name }) => name));
   const referenced = (slide.animations ?? [])
-    .filter(({ mediaBookmarkTrigger }) => mediaBookmarkTrigger?.mediaShapeId === mediaShapeId)
-    .map(({ mediaBookmarkTrigger }) => mediaBookmarkTrigger.bookmarkName);
-  const missing = referenced.find((name) => !retained.has(name));
+    .filter(({ mediaBookmarkTrigger }: Record<string, any>) => mediaBookmarkTrigger?.mediaShapeId === mediaShapeId)
+    .map(({ mediaBookmarkTrigger }: Record<string, any>) => mediaBookmarkTrigger.bookmarkName);
+  const missing = referenced.find((name: string) => !retained.has(name));
   if (missing !== undefined) {
     throw new Error(`PPTX media bookmark is still referenced by an animation: ${missing}`);
   }
   return bookmarks;
 }
 
-function validatedPlayback(command, media) {
+function validatedPlayback(command: PresentationEdit, media: Record<string, any>) {
   if (command.playback === null) return undefined;
   const input = command.playback && typeof command.playback === 'object' && !Array.isArray(command.playback)
     ? command.playback
@@ -193,7 +194,7 @@ function validatedPlayback(command, media) {
   return Object.freeze(value);
 }
 
-function findElement(elements, shapeId) {
+function findElement(elements: readonly PresentationDrawing[], shapeId: string): PresentationDrawing | undefined {
   for (const element of elements) {
     if (element.id === shapeId) return element;
     const nested = findElement(element.children ?? [], shapeId);
@@ -202,7 +203,7 @@ function findElement(elements, shapeId) {
   return undefined;
 }
 
-function updateElement(elements, shapeId, update) {
+function updateElement(elements: readonly PresentationDrawing[], shapeId: string, update: (element: PresentationDrawing) => PresentationDrawing): readonly PresentationDrawing[] {
   return Object.freeze(elements.map((element) => {
     if (element.id === shapeId) return update(element);
     if (!element.children) return element;
@@ -211,18 +212,18 @@ function updateElement(elements, shapeId, update) {
   }));
 }
 
-function addDirtyFields(current, nodeId, fields) {
+function addDirtyFields(current: any, nodeId: string, fields: string[]) {
   return Object.freeze({
     ...current,
     [nodeId]: Object.freeze([...new Set([...(current[nodeId] ?? []), ...fields])]),
   });
 }
 
-function dirtyNodeMeta(meta) {
+function dirtyNodeMeta(meta: Record<string, any>) {
   if (meta.dirtyState === 'modified') return meta;
   return createNodeMeta({ ...meta, dirtyState: 'modified' });
 }
 
-function noChange(ast) {
+function noChange(ast: PresentationSnapshot) {
   return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
 }

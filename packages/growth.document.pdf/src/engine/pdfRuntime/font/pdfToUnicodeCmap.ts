@@ -5,7 +5,7 @@ import { resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfName, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfUnicodeFromUtf16BeHex } from './pdfUnicodeHex.js';
 import { pdfCmapCodeSpaces, pdfCmapSourceHex } from './pdfCidCmap.js';
-export function parsePdfToUnicodeCMap(stream, objects?: ReadonlyMap<string, unknown>, resolveNamed = undefined) {
+export function parsePdfToUnicodeCMap(stream, objects?: ReadonlyMap<string, unknown>, resolveNamed: ((name: string) => unknown) | undefined = undefined) {
     return parseToUnicode(stream,objects,resolveNamed,new Set());
 }
 function parseToUnicode(stream,objects,resolveNamed,active) {

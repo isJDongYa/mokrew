@@ -1,3 +1,4 @@
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { pdfDictValue, pdfNameValue, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -29,7 +30,7 @@ export function readPdfLegacyPresentationHidden(document: Pick<PdfDocumentModel,
   const direct=pdfDictValue(document.objects,page,'Hid');
   if (typeof direct==='boolean') return direct;
   for (let index=ancestors.length-1;index>=0;index--) {
-    const ancestor=pdfStructureResolvedDict(document,ancestors[index]);
+    const ancestor=pdfStructureResolvedDict(document as PdfDocumentModel,ancestors[index]);
     const hidden=pdfDictValue(document.objects,ancestor,'Hid');
     if (typeof hidden==='boolean') return hidden;
   }
@@ -100,7 +101,7 @@ function actionReferences(document: PdfDocumentModel, authored: unknown, destina
       for (let index = resolved.length - 1; index >= 0; index--) pending.push({ value: resolved[index] });
       continue;
     }
-    const dictionary: Dictionary | undefined = pdfStructureResolvedDict(document, value);
+    const dictionary: Dictionary | undefined = pdfStructureResolvedDict(document, value) as Dictionary;
     const type = pdfNameValue(pdfDictValue(document.objects, dictionary, 'S'));
     const ref = isPdfRef(value) ? pdfStructureRefSnapshot(value) : undefined;
     if (type || ref) {
@@ -111,7 +112,7 @@ function actionReferences(document: PdfDocumentModel, authored: unknown, destina
         const transition = pdfStructureResolvedDict(document, dictionary?.entries.Trans);
         if (transition) action.transition = extractTransition(document, transition);
       } else if (type === 'GoTo') {
-        const target = extractPdfDestinationSnapshot(document, dictionary?.entries.D, destinations, dictionary?.entries.SD);
+        const target = extractPdfDestinationSnapshot(document, dictionary?.entries.D as PdfValue, destinations, dictionary?.entries.SD);
         if (target && 'pageNumber' in target && target.pageNumber) action.page = target.pageNumber;
       }
       actions.push(action);

@@ -116,7 +116,7 @@ function nativeIndex(part:DocxXmlPart) {
     }
     for (const child of node.children ?? []) visit(child,tag,text);
   }
-  visit(part.tree);
+  visit(part.tree as Tree);
   if (Object.isFrozen(part)) byPart.set(part,index);
   return index;
 }

@@ -1,3 +1,4 @@
+import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -49,7 +50,7 @@ function unique<Key, Value>(items: Map<Key, Value>, key: Key, value: Value) {
   items.set(key, value);
 }
 
-export function parseXlsxLocalCubeDefinitions(entries: Map<string, Uint8Array>, model: PackageLinks, workbookPath: string,
+export function parseXlsxLocalCubeDefinitions(entries: ReadonlyMap<string, Uint8Array>, model: PackageLinks, workbookPath: string,
     connections: readonly WorkbookConnection[]): LocalCubeDefinition[] {
   const links = model.relationshipSets.find(({sourcePart}) => sourcePart === workbookPath)?.relationships ?? [];
   const definitions = new Map<string, LocalCubeDefinition[]>();
@@ -62,7 +63,7 @@ export function parseXlsxLocalCubeDefinitions(entries: Map<string, Uint8Array>, 
     const partPath = link.resolvedTarget;
     const bytes = entries.get(partPath);
     if (link.targetMode !== 'Internal' || !bytes || bytes.length > 512 * 1024
-        || ooxmlContentTypeForPart(model.contentTypes, partPath) !== profile.contentType) continue;
+        || ooxmlContentTypeForPart(model.contentTypes as OoxmlContentTypesModel, partPath) !== profile.contentType) continue;
     try {
       const xml = parseOoxmlXml(readArchiveText(entries, partPath), partPath, {maxDepth: 8, maxElements: 4096});
       if (xml.children.some((item: {kind: string}) => item.kind === 'doctype')) continue;

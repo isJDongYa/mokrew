@@ -1,3 +1,4 @@
+import type { OoxmlElementSource, OoxmlXmlDocument } from '@mokrew/document/opc/ooxml/index';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE as ns, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { validateOoxmlSchema, type OoxmlSchemaFamily } from '@mokrew/document/opc/ooxml/schemaValidation';
@@ -15,7 +16,7 @@ type MathHost = {
   settings?: { brkBin?: string; brkBinSub?: string };
   justification?: { declared?: string; effective: string };
 };
-const nodes = (parent: unknown) => childOoxmlElements(parent, undefined, undefined) as Element[];
+const nodes = (parent: unknown) => childOoxmlElements(parent as OoxmlElementSource, undefined, undefined) as Element[];
 const is = (n: Element | undefined, uri: string, type: string) => n?.name?.namespaceUri === uri && n.name.localName === type;
 const propsUri = '{4599F94E-CEE6-441E-89CC-EB005ECD8F06}';
 const prohibited = new Set(['cGp', 'cGpRule', 'cSp', 'mcJc', 'rSp', 'rSpRule']);
@@ -28,9 +29,9 @@ export function mathSchemaChecks(family: OoxmlSchemaFamily, iso2026?: Uint8Array
   const report = { inspected: 0, invalidContent: 0, unprotected: 0, samples: [] as MathHost[] };
   function check(part: string, source: unknown, emit: (issue: {part: string; detail: string; xpath: string}) => void) {
     const [root] = nodes(source);
-    if (!root || root.name.namespaceUri !== p || !findOoxmlElements(source, ns.drawing2010, 'm').length) return;
+    if (!root || root.name.namespaceUri !== p || !findOoxmlElements(source as OoxmlElementSource, ns.drawing2010, 'm').length) return;
     const active = new WeakSet<Element>(), choices = new WeakMap<Element,Element>();
-    processMarkupCompatibility(source, SUPPORTED_PPTX_NAMESPACES, {
+    processMarkupCompatibility(source as OoxmlXmlDocument, SUPPORTED_PPTX_NAMESPACES, {
       ignorePreservation: true, validateOrder: true,
       onElement(original: Element) { active.add(original); },
       onAlternate(branches: Branch, alternate: Element) {

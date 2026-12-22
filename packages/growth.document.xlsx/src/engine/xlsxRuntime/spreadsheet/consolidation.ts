@@ -1,3 +1,4 @@
+import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
@@ -13,7 +14,7 @@ type Node = Element & {kind:string};
 
 const attr=(node:Element,key:string):string|undefined=>getOoxmlAttribute(node,'',key);
 const flag=(value?:string)=>value==='true'||value==='1';
-const assign=(node:Element,key:string,value:string|undefined)=>setOoxmlAttribute(node,ooxmlName('',key,''),value);
+const assign=(node:Element | ReturnType<typeof ooxmlElement>,key:string,value:string|undefined)=>setOoxmlAttribute(node,ooxmlName('',key,''),value);
 const relationship=(node:Element):string|undefined=>getOoxmlAttribute(node,ns.relationshipAttributes,'id')
   ?? getOoxmlAttribute(node,ns.strictRelationshipAttributes,'id');
 
@@ -23,21 +24,21 @@ export function readConsolidation(root:Element):DataConsolidation|undefined {
   if (!item) return;
   const xmlSpace=readXlsxXmlSpace(item,'dataConsolidate');
   const list=firstOoxmlElement(item,main,'dataRefs');
-  const refs=list ? childOoxmlElements(list,main,'dataRef').map((entry:Element)=>{
+  const refs=list ? (childOoxmlElements(list,main,'dataRef') as Element[]).map((entry:Element)=>{
     const sheet=attr(entry,'sheet'),ref=attr(entry,'ref'),name=attr(entry,'name'),relationshipId=relationship(entry);
     return Object.freeze({...(sheet!==undefined && {sheet}),...(ref!==undefined && {ref}),
       ...(name!==undefined && {name}),...(relationshipId!==undefined && {relationshipId})});
   }) : [];
-  return Object.freeze({function:attr(item,'function')??'sum',topLabels:flag(attr(item,'topLabels')),
+  return Object.freeze({function:attr(item as Element,'function')??'sum',topLabels:flag(attr(item as Element,'topLabels')),
     ...(xmlSpace!==undefined && {xmlSpace}),
-    startLabels:flag(attr(item,'startLabels')??attr(item,'leftLabels')),link:flag(attr(item,'link')),refs:Object.freeze(refs)});
+    startLabels:flag(attr(item as Element,'startLabels')??attr(item as Element,'leftLabels')),link:flag(attr(item as Element,'link')),refs:Object.freeze(refs)});
 }
 
 // One worksheet stores its last consolidation settings. Cell formulas in
 // earlier reports are independent and continue to link to their own sources.
 export function writeConsolidation(root:Element,settings:DataConsolidation) {
   const main=root.name.namespaceUri;
-  const element=(name:string):Node=>ooxmlElement(ooxmlName(root.name.prefix,name,main));
+  const element=(name:string)=>ooxmlElement(ooxmlName(root.name.prefix,name,main));
   let item=firstOoxmlElement(root,main,'dataConsolidate');
   if (!item) {
     item=element('dataConsolidate');
@@ -45,14 +46,14 @@ export function writeConsolidation(root:Element,settings:DataConsolidation) {
     if (order===undefined) throw new Error('Missing worksheet schema order for dataConsolidate');
     const next=root.children.findIndex(child=>child.kind==='element' && child.name.namespaceUri===main
       && (xlsxWorksheetChildOrder(child.name.localName)??Number.MAX_SAFE_INTEGER)>order);
-    root.children.splice(next<0?root.children.length:next,0,item);
+    root.children.splice(next<0?root.children.length:next,0,item as Node);
   }
-  assign(item,'function',settings.function);
+  assign(item as Element,'function',settings.function);
   if (settings.xmlSpace!==undefined) setOoxmlAttribute(item,ooxmlName('xml','space',ns.xml),settings.xmlSpace);
-  assign(item,'topLabels',settings.topLabels?'1':'0');
-  assign(item,'link',settings.link?'1':'0');
-  assign(item,'leftLabels',main===ns.spreadsheetml?(settings.startLabels?'1':'0'):undefined);
-  assign(item,'startLabels',main===ns.strictSpreadsheetml?(settings.startLabels?'1':'0'):undefined);
+  assign(item as Element,'topLabels',settings.topLabels?'1':'0');
+  assign(item as Element,'link',settings.link?'1':'0');
+  assign(item as Element,'leftLabels',main===ns.spreadsheetml?(settings.startLabels?'1':'0'):undefined);
+  assign(item as Element,'startLabels',main===ns.strictSpreadsheetml?(settings.startLabels?'1':'0'):undefined);
   const list=element('dataRefs');
   assign(list,'count',String(settings.refs.length));
   for (const {sheet,ref} of settings.refs) {
@@ -63,8 +64,8 @@ export function writeConsolidation(root:Element,settings:DataConsolidation) {
     list.children.push(entry);
   }
   const previous=firstOoxmlElement(item,main,'dataRefs');
-  if (previous) item.children[item.children.indexOf(previous)]=list;
-  else item.children.push(list);
+  if (previous) item.children[item.children.indexOf(previous)]=list as OoxmlXmlNode;
+  else item.children.push(list as OoxmlXmlNode);
 }
 
 export function rewriteConsolidationSources(node:Element,from:string,to:string|null|((ref:string)=>string|undefined)) {

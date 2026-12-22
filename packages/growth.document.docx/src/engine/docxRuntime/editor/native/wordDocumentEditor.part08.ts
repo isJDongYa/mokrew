@@ -1,4 +1,12 @@
-// @ts-nocheck
+import type {
+  WordAstContext, WordDocumentEditCommand, WordInkBrushEdit, WordInkTarget, WordInkTraceEdit,
+  WordLegacyDrawingTarget, WordPartChanges,
+} from '../../wordTypes.js';
+import type {
+  OoxmlDraftEntries, OoxmlEntrySource, OoxmlXmlAttribute, OoxmlXmlDocument, OoxmlXmlElement,
+  OoxmlXmlNode, OoxmlXmlParent,
+} from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlPartDrafts } from '@mokrew/document/opc/ooxml/xmlAst';
 import { removeInkRecognition } from '../../wordInkRecognition.js';
 import { activeWordElements } from './wordDocumentEditor.part04.js';
 import { checkDrawingLocks } from './wordShapeGrouping.js';
@@ -24,7 +32,7 @@ import { safePartExtension, sanitizePartFileName, requireWordDrawing, resizeChar
   descendantElementsByLocalName, decodeImage, sanitizeImageName, uniquePartPath, relationshipPartPath, pointsToEmu,
   positiveDimension } from './wordDocumentEditor.part09.js';
 
-function patchChartExSeriesName(series, name, prefix, namespaceUri) {
+function patchChartExSeriesName(series: OoxmlXmlElement, name: string, prefix: string, namespaceUri: string): void {
     validateDrawingText(name, 'chart series name');
     let text = directDrawingChild(series, 'tx');
     if (!text) {
@@ -42,7 +50,7 @@ function patchChartExSeriesName(series, name, prefix, namespaceUri) {
         ])];
 }
 
-function ensureChartExSeriesData(chartData, series, prefix, namespaceUri) {
+function ensureChartExSeriesData(chartData: OoxmlXmlElement, series: OoxmlXmlElement, prefix: string, namespaceUri: string): OoxmlXmlElement {
     let dataIdElement = directDrawingChild(series, 'dataId');
     let dataId = getOoxmlAttribute(dataIdElement, undefined, 'val');
     const dataParts = childOoxmlElements(chartData).filter(({ name }) => name.localName === 'data');
@@ -62,7 +70,7 @@ function ensureChartExSeriesData(chartData, series, prefix, namespaceUri) {
     return data;
 }
 
-function patchChartExDimension(data, localName, dimensionType, values, numeric, prefix, namespaceUri) {
+function patchChartExDimension(data: OoxmlXmlElement, localName: 'numDim' | 'strDim', dimensionType: 'cat' | 'size' | 'val' | 'x' | 'y', values: readonly number[] | readonly string[], numeric: boolean, prefix: string, namespaceUri: string): void {
     if (values.length < 1 || values.length > 1_000_000) {
         throw new TypeError(`ChartEx ${dimensionType} must contain between 1 and 1,000,000 values`);
     }
@@ -99,7 +107,7 @@ function patchChartExDimension(data, localName, dimensionType, values, numeric, 
     }
 }
 
-function replaceChartExLevelPoints(level, values, prefix, namespaceUri) {
+function replaceChartExLevelPoints(level: OoxmlXmlElement, values: readonly number[] | readonly string[], prefix: string, namespaceUri: string): void {
     level.children = level.children.filter((node) => node.kind !== 'element' || node.name.localName !== 'pt');
     setOoxmlAttribute(level, ooxmlName('', 'ptCount', ''), String(values.length));
     const insertionIndex = level.children.findIndex((node) => node.kind === 'element' && node.name.localName === 'extLst');
@@ -108,12 +116,12 @@ function replaceChartExLevelPoints(level, values, prefix, namespaceUri) {
     ], [textNode(String(value))])));
 }
 
-function insertBeforeDrawingChildren(parent, child, beforeNames) {
+function insertBeforeDrawingChildren(parent: OoxmlXmlElement, child: OoxmlXmlElement, beforeNames: ReadonlySet<string>): void {
     const index = parent.children.findIndex((node) => node.kind === 'element' && beforeNames.has(node.name.localName));
     parent.children.splice(index < 0 ? parent.children.length : index, 0, child);
 }
 
-function resolveWordDiagramPart(partChanges, source, id, kind) {
+function resolveWordDiagramPart(partChanges: WordPartChanges, source: string, id: string | undefined, kind: string) {
     if (!id) return undefined;
     const relation = partRelationshipById(partChanges, source, id, false);
     if (!relation?.type.endsWith('/' + kind)) return undefined;
@@ -121,7 +129,7 @@ function resolveWordDiagramPart(partChanges, source, id, kind) {
     return createOoxmlPartLookup(partChanges)(target);
 }
 
-export function writeLocalWordDiagram(partPath,context,command){
+export function writeLocalWordDiagram(partPath: string,context: WordAstContext,command: WordDocumentEditCommand){
     const changes=context.partChanges;
     const strict=context.wordNamespace===OOXML_NAMESPACE.strictWordprocessingml;
     const a=strict?OOXML_NAMESPACE.strictDrawingml:OOXML_NAMESPACE.drawingml;
@@ -132,26 +140,26 @@ export function writeLocalWordDiagram(partPath,context,command){
     if(command.kind==='word.editLocalDiagram'){
         const existing=openWordDiagram(partPath,context,command.drawingId);
         const cache=openWordDiagramCache(changes,partPath,existing.dataPartPath,existing.root);
-        const local=part=>/(?:^|\/)diagrams\/mokrew-/u.test(part);
+        const local=(part: string)=>/(?:^|\/)diagrams\/mokrew-/u.test(part);
         if(!cache||!local(existing.dataPartPath)||!local(cache.drawingPart))
             throw new Error('不能替换外部图示的布局');
         const id=getOoxmlAttribute(descendantElementsByLocalName(existing.root,'dataModelExt')[0],undefined,'relId');
-        const parts=localDiagramParts(command.layout,command.items,id,a,existing.size.width,existing.size.height);
+        const parts=localDiagramParts(command.layout,command.items,id!,a,existing.size.width,existing.size.height);
         changes.write(existing.dataPartPath,{kind:'document',children:[parts.data]});
         changes.write(cache.drawingPart,{kind:'document',children:[parts.drawing]});
         return;
     }
     const cx=pointsToEmu(384),cy=pointsToEmu(command.layout==='mind'?204:94);
-    const ids={},paths={};
+    const ids: Record<string, any>={},paths: Record<string, any>={};
     for(const [key,slot,name] of [['data','dm','Data'],['layout','lo','Layout'],['quickStyle','qs','QuickStyle'],['colors','cs','Colors'],['drawing','drawing','Drawing']]){
         const directory=path.posix.join(path.posix.dirname(partPath),'diagrams');
         const target=uniquePartPath(changes,directory,'mokrew-'+key+'1.xml');
-        paths[key]=target;
+        paths[key!]=target;
         const rel=(key==='drawing'?'http://schemas.microsoft.com/office/2007/relationships':r)+'/diagram'+name;
         const mime=key==='drawing'?'application/vnd.ms-office.drawingml.diagramDrawing+xml':
             'application/vnd.openxmlformats-officedocument.drawingml.diagram'+(key==='quickStyle'?'Style':name)+'+xml';
         ensureContentTypeOverride(changes,'/'+target,mime);
-        ids[slot]=ensurePartRelationship(changes,partPath,rel,path.posix.relative(path.posix.dirname(partPath),target),undefined);
+        ids[slot!]=ensurePartRelationship(changes,partPath,rel,path.posix.relative(path.posix.dirname(partPath),target),undefined);
     }
     const parts=localDiagramParts(command.layout,command.items,ids.drawing,a,cx,cy);
     for(const [key,part] of Object.entries(parts))changes.write(paths[key],{kind:'document',children:[part]});
@@ -165,7 +173,7 @@ export function writeLocalWordDiagram(partPath,context,command){
     insertBodyBlock(context,command.afterParagraphId,paragraph);
 }
 
-function openWordDiagram(documentPartPath, context, drawingId, readOnly = false) {
+function openWordDiagram(documentPartPath: string, context: WordAstContext, drawingId: string, readOnly = false) {
     const { partChanges } = context;
     const drawing = requireWordDrawing(context, drawingId, 'relIds');
     const reference = descendantElementsByLocalName(drawing, 'relIds')[0];
@@ -180,14 +188,14 @@ function openWordDiagram(documentPartPath, context, drawingId, readOnly = false)
     return { document, root, dataPartPath, size };
 }
 
-function updateWordDiagram(documentPartPath, context, command) {
+function updateWordDiagram(documentPartPath: string, context: WordAstContext, command: Extract<WordDocumentEditCommand, { kind: 'word.updateDiagram' }>): void {
     if (command.definition !== undefined) {
         const source=diagramSources.find(item=>item.part===command.definition?.part);
         if (!source || Object.keys(command).some(k=>!['kind','drawingId','definition'].includes(k))) {
             throw new Error('Edit one DOCX diagram definition at a time');
         }
         const drawing=requireWordDrawing(context,command.drawingId,'relIds');
-        const reference=descendantElementsByLocalName(drawing,'relIds')[0];
+        const reference=descendantElementsByLocalName(drawing,'relIds')[0]!;
         const changes=context.partChanges;
         const info=diagramReference(drawing,reference,id=>
             partRelationshipById(changes,documentPartPath,id,false)?.type);
@@ -196,7 +204,7 @@ function updateWordDiagram(documentPartPath, context, command) {
         const path=resolveWordDiagramPart(changes,documentPartPath,rel,source.relation);
         if (!path) throw new Error('Missing diagram part');
         const doc=changes.read(path);
-        editDiagramDefinition(doc.children.find(node=>node.kind==='element'),source,reference.name.namespaceUri,
+        editDiagramDefinition(doc.children.find(node=>node.kind==='element') as Parameters<typeof editDiagramDefinition>[0],source,reference.name.namespaceUri,
             command.definition.options);
         changes.write(path,doc);
         return;
@@ -210,10 +218,10 @@ function updateWordDiagram(documentPartPath, context, command) {
     writeWordDiagramCache(context.partChanges, documentPartPath, dataPartPath, root);
 }
 
-function editWordDiagramLabels(root, edits) {
+function editWordDiagramLabels(root: OoxmlXmlElement, edits: any[]) {
     const points = new Map();
     const list = directDrawingChild(root, 'ptLst');
-    for (const point of childOoxmlElements(list, root.name.namespaceUri, 'pt')) {
+    for (const point of childOoxmlElements(list!, root.name.namespaceUri, 'pt')) {
         const id = getOoxmlAttribute(point, undefined, 'modelId');
         if (!id) continue;
         if (points.has(id)) throw new Error('DOCX diagram model id is not unique');
@@ -256,14 +264,14 @@ function editWordDiagramLabels(root, edits) {
     }
 }
 
-export function refreshWordDiagramDrawing(documentPartPath, context, command) {
+export function refreshWordDiagramDrawing(documentPartPath: string, context: WordAstContext, command: WordDocumentEditCommand) {
     const { root, dataPartPath } = openWordDiagram(documentPartPath, context, command.drawingId, true);
     if (!writeWordDiagramCache(context.partChanges, documentPartPath, dataPartPath, root)) {
         throw new Error('A compatible native SmartArt drawing was not found');
     }
 }
 
-export function editWordDiagramTree(documentPartPath, context, command) {
+export function editWordDiagramTree(documentPartPath: string, context: WordAstContext, command: WordDocumentEditCommand) {
     const { document, root, dataPartPath, size } = openWordDiagram(documentPartPath, context, command.drawingId);
     const cache = openWordDiagramCache(context.partChanges, documentPartPath, dataPartPath, root);
     if (!cache) throw new Error('A compatible native SmartArt drawing was not found');
@@ -271,23 +279,23 @@ export function editWordDiagramTree(documentPartPath, context, command) {
         if (command.nodeId === undefined && command.position === undefined) {
             appendWordProcessNode(root, cache.drawing, command.text, undefined, nextDocumentGuid);
         } else {
-            if (!['child','before','after'].includes(command.position) || typeof command.nodeId !== 'string'
+            if (!['child','before','after'].includes(command.position!) || typeof command.nodeId !== 'string'
                 || typeof command.text !== 'string' || !command.text.trim()) throw new TypeError('Invalid SmartArt node insertion');
-            const id = insertDiagramHierarchyNode(root, cache.drawing, size, command, nextDocumentGuid);
+            const id = insertDiagramHierarchyNode(root, cache.drawing, size, command as Parameters<typeof insertDiagramHierarchyNode>[3], nextDocumentGuid);
             // Use the same native run and cache writer as a subsequent edit.
             editWordDiagramLabels(root, [{id, text:command.text}]);
-            if (!refreshWordDiagramLabels(root, cache.drawing)) throw new Error('Cannot label this SmartArt node');
+            if (!refreshWordDiagramLabels(root, cache.drawing as OoxmlXmlElement)) throw new Error('Cannot label this SmartArt node');
         }
     } else if (command.kind === 'word.deleteDiagramNode') {
         deleteDiagramHierarchyNode(root, cache.drawing, size, command.nodeId);
     } else {
-        changeWordDiagramHierarchy(root, cache.drawing, size, command);
+        changeWordDiagramHierarchy(root, cache.drawing, size, command as Parameters<typeof changeWordDiagramHierarchy>[3]);
     }
     context.partChanges.write(dataPartPath, document);
     context.partChanges.write(cache.drawingPart, cache.document);
 }
 
-function openWordDiagramCache(partChanges, documentPartPath, dataPartPath, root) {
+function openWordDiagramCache(partChanges: WordPartChanges, documentPartPath: string, dataPartPath: string, root: OoxmlXmlElement) {
     const diagramNamespace = 'http://schemas.microsoft.com/office/drawing/2008/diagram';
     const extension = descendantElementsByLocalName(root, 'dataModelExt').find(node => node.name.namespaceUri === diagramNamespace);
     const id = getOoxmlAttribute(extension, undefined, 'relId');
@@ -300,28 +308,28 @@ function openWordDiagramCache(partChanges, documentPartPath, dataPartPath, root)
     return drawing ? { drawing, document, drawingPart } : undefined;
 }
 
-function writeWordDiagramCache(partChanges, documentPartPath, dataPartPath, root) {
+function writeWordDiagramCache(partChanges: WordPartChanges, documentPartPath: string, dataPartPath: string, root: OoxmlXmlElement) {
     const cache = openWordDiagramCache(partChanges, documentPartPath, dataPartPath, root);
     if (!cache) return false;
-    if (!refreshWordDiagramLabels(root, cache.drawing)) return false;
+    if (!refreshWordDiagramLabels(root, cache.drawing as OoxmlXmlElement)) return false;
     partChanges.write(cache.drawingPart, cache.document);
     return true;
 }
 
-function refreshWordDiagramLabels(root, drawing) {
-    const visible = new Map(childOoxmlElements(directDrawingChild(root, 'ptLst')).flatMap(point => {
+function refreshWordDiagramLabels(root: OoxmlXmlElement, drawing: OoxmlXmlElement) {
+    const visible = new Map(childOoxmlElements(directDrawingChild(root, 'ptLst')!).flatMap(point => {
         const type = getOoxmlAttribute(point, undefined, 'type');
         if (type && !['node', 'norm', 'asst'].includes(type)) return [];
         const id = getOoxmlAttribute(point, undefined, 'modelId');
         const label = directDrawingChild(point, 't');
-        const lines = childOoxmlElements(label).filter(node => node.name.localName === 'p').map(paragraph =>
+        const lines = childOoxmlElements(label!).filter(node => node.name.localName === 'p').map(paragraph =>
             descendantElementsByLocalName(paragraph, 't').map(textContentInEngine).join(''));
         return id && lines.length ? [[id, lines]] : [];
     }));
     const targets = new Map();
-    for (const relation of childOoxmlElements(directDrawingChild(root, 'cxnLst'))) {
+    for (const relation of childOoxmlElements(directDrawingChild(root, 'cxnLst')!)) {
         if (getOoxmlAttribute(relation, undefined, 'type') !== 'presOf') continue;
-        const source = visible.get(getOoxmlAttribute(relation, undefined, 'srcId'));
+        const source = visible.get(getOoxmlAttribute(relation, undefined, 'srcId')!);
         const dest = getOoxmlAttribute(relation, undefined, 'destId');
         const order = Number(getOoxmlAttribute(relation, undefined, 'destOrd'));
         if (!source || !dest || !Number.isSafeInteger(order) || order < 0) continue;
@@ -333,7 +341,7 @@ function refreshWordDiagramLabels(root, drawing) {
     for (const shape of descendantElementsByLocalName(drawing, 'sp')) {
         const values = targets.get(getOoxmlAttribute(shape, undefined, 'modelId'));
         if (!values) continue;
-        const lines = values.sort((left, right) => left.order - right.order).flatMap(item => item.source);
+        const lines = values.sort((left: Record<string, any>, right: Record<string, any>) => left.order - right.order).flatMap((item: Record<string, any>) => item.source);
         const body = directDrawingChild(shape, 'txBody');
         if (!body || !refreshDiagramLabel(body, lines)) continue;
         refreshed = true;
@@ -344,21 +352,21 @@ function refreshWordDiagramLabels(root, drawing) {
 // The diagram's presentation text is a cache. Change its text, not the
 // semantic point list or layout. Keep per-run formatting and reuse the last
 // paragraph's style when the refreshed label needs additional paragraphs.
-function refreshDiagramLabel(body, lines) {
+function refreshDiagramLabel(body: OoxmlXmlElement, lines: any) {
     const paragraphs = childOoxmlElements(body).filter(node => node.name.localName === 'p');
     if (!paragraphs.length || !lines.length) return false;
-    const runs = paragraph => childOoxmlElements(paragraph).filter(node => node.name.localName === 'r');
-    const textNodes = paragraph => runs(paragraph).map(run => directDrawingChild(run, 't')).filter(Boolean);
+    const runs = (paragraph: OoxmlXmlElement | undefined) => childOoxmlElements(paragraph!).filter(node => node.name.localName === 'r');
+    const textNodes = (paragraph: OoxmlXmlElement) => runs(paragraph).map(run => directDrawingChild(run, 't')).filter(Boolean);
     if (paragraphs.some(p => childOoxmlElements(p).some(item => item.name.localName === 'fld'))) return false;
-    const last = paragraphs.at(-1);
-    const name = local => ooxmlName(last.name.prefix, local, last.name.namespaceUri);
+    const last = paragraphs.at(-1)!;
+    const name = (local: string) => ooxmlName(last.name.prefix, local, last.name.namespaceUri);
     for (const [i, line] of lines.entries()) {
         let paragraph = paragraphs[i];
         if (!paragraph) {
             const props = directDrawingChild(last, 'pPr');
             paragraph = ooxmlElement(name('p'), [], props ? [structuredClone(props)] : []);
             const previous = paragraphs.at(-1);
-            body.children.splice(body.children.indexOf(previous) + 1, 0, paragraph);
+            body.children.splice(body.children.indexOf(previous!) + 1, 0, paragraph);
             paragraphs.push(paragraph);
         }
         const nodes = textNodes(paragraph);
@@ -370,12 +378,12 @@ function refreshDiagramLabel(body, lines) {
             paragraph.children.splice(end ? paragraph.children.indexOf(end) : paragraph.children.length, 0, run);
             continue;
         }
-        if (nodes.map(textContentInEngine).join('') === line) continue;
+        if ((nodes as OoxmlXmlParent[]).map(textContentInEngine).join('') === line) continue;
         const chars = Array.from(line);
         let at = 0;
         for (const [index, node] of nodes.entries()) {
-            const end = index === nodes.length - 1 ? chars.length : at + Array.from(textContentInEngine(node)).length;
-            setElementText(node, chars.slice(at, end).join(''));
+            const end = index === nodes.length - 1 ? chars.length : at + Array.from(textContentInEngine(node!)).length;
+            setElementText(node!, chars.slice(at, end).join(''));
             at = end;
         }
     }
@@ -387,7 +395,7 @@ const WORDPROCESSING_INK_URI = 'http://schemas.microsoft.com/office/word/2010/wo
 
 const INKML_NAMESPACE = 'http://www.w3.org/2003/InkML';
 
-function insertWordInk(entries, documentPartPath, context, command) {
+function insertWordInk(entries: OoxmlDraftEntries, documentPartPath: string, context: WordAstContext, command: Extract<WordDocumentEditCommand, { kind: 'word.insertInk' }>): void {
     validateWordInkEdit(command.brush, command.traces);
     const width = positiveDimension(command.width, 180);
     const height = positiveDimension(command.height, 72);
@@ -466,8 +474,8 @@ function insertWordInk(entries, documentPartPath, context, command) {
     ]);
     if (command.placement==='floating') {
         const {node}=wordNodes({wp:wordDrawingNamespace});
-        drawing.children[0]=wordDrawingFrame(node,command,cx,cy,drawing.children[0].children.slice(1));
-        const anchor=requireParagraph(context,command.afterParagraphId);
+        drawing.children[0]=wordDrawingFrame(node,command,cx,cy,(drawing.children[0]! as OoxmlXmlElement).children.slice(1) as Parameters<typeof wordDrawingFrame>[4]);
+        const anchor=requireParagraph(context,command.afterParagraphId!);
         anchor.children.push(wordElement(context,'r',[],[drawing]));
     } else {
         const paragraph = createParagraph(context, []);
@@ -476,7 +484,7 @@ function insertWordInk(entries, documentPartPath, context, command) {
     }
 }
 
-function updateWordInk(entries, documentPartPath, context, command) {
+function updateWordInk(entries: OoxmlDraftEntries, documentPartPath: string, context: WordAstContext, command: Extract<WordDocumentEditCommand, { kind: 'word.updateInk' }>): void {
     const single = command.traceId !== undefined;
     const removing = command.removeRecognition !== undefined;
     if (removing) {
@@ -494,7 +502,7 @@ function updateWordInk(entries, documentPartPath, context, command) {
     const target = requireWordInkTarget(entries, documentPartPath, context, command.drawingId);
     const partChanges = context.partChanges;
     const document = partChanges.read(target.partPath);
-    const root = document.children.find((node) => node.kind === 'element' && node.name.namespaceUri === INKML_NAMESPACE && node.name.localName === 'ink');
+    const root = document.children.find((node): node is OoxmlXmlElement => node.kind === 'element' && node.name.namespaceUri === INKML_NAMESPACE && node.name.localName === 'ink');
     if (!root)
         throw new Error(`DOCX InkML root is invalid: ${target.partPath}`);
     if (removing) {
@@ -503,9 +511,9 @@ function updateWordInk(entries, documentPartPath, context, command) {
         const {relationshipAttributes,strictRelationshipAttributes,word2010,wordprocessingDrawing,strictWordprocessingDrawing} = OOXML_NAMESPACE;
         if (!drawing || !activeWordElements(context).has(drawing) || !isWord(drawing,'drawing') ||
             ![word2010,wordprocessingDrawing,strictWordprocessingDrawing,context.wordNamespace].includes(target.contentPart.name.namespaceUri) ||
-            ![relationshipAttributes+'/customXml',strictRelationshipAttributes+'/customXml'].includes(rel?.type) ||
-            ['true','1'].includes(getOoxmlAttribute(target.placement,'','locked')) ||
-            descendantElementsByLocalName(target.contentPart,'cpLocks').some(n=>['true','1'].includes(getOoxmlAttribute(n,'','noSelect'))))
+            ![relationshipAttributes+'/customXml',strictRelationshipAttributes+'/customXml'].includes(rel?.type!) ||
+            ['true','1'].includes(getOoxmlAttribute(target.placement,'','locked')!) ||
+            descendantElementsByLocalName(target.contentPart,'cpLocks').some(n=>['true','1'].includes(getOoxmlAttribute(n,'','noSelect')!)))
             throw new Error('当前墨迹不可编辑');
         checkDrawingLocks(target.placement,['noSelect']);
         removeInkRecognition(root,command.removeRecognition);
@@ -537,7 +545,7 @@ function updateWordInk(entries, documentPartPath, context, command) {
         const targets = descendantElementsByLocalName(root,'trace').filter(n=>n.name.namespaceUri===INKML_NAMESPACE
             && getOoxmlAttribute(n,OOXML_NAMESPACE.xml,'id')===command.traceId);
         if (targets.length!==1) throw new Error('DOCX ink trace is missing or ambiguous');
-        targets[0].children=[textNode(inkTraceText(traces[0],channels))];
+        targets[0]!.children=[textNode(inkTraceText(traces[0]!,channels))];
     } else {
         patchInkMlBrush(root, command.brush);
         patchInkMlTraces(root, command.traces, channels);
@@ -545,13 +553,13 @@ function updateWordInk(entries, documentPartPath, context, command) {
     partChanges.write(target.partPath, document);
 }
 
-function deleteWordInkDrawing(entries, documentPartPath, context, drawingId) {
+function deleteWordInkDrawing(entries: OoxmlDraftEntries, documentPartPath: string, context: WordAstContext, drawingId: string): boolean {
     const targets = findWordInkTargets(entries, documentPartPath, context, drawingId);
     if (targets.length === 0)
         return false;
     if (targets.length > 1)
         throw new Error(`DOCX ink drawingId is not unique: ${drawingId}`);
-    const target = targets[0];
+    const target = targets[0]!;
     const drawing = closestAncestorByLocalName(context.root, target.contentPart, 'drawing') ?? target.contentPart;
     const parent = findParent(context.root, drawing);
     if (!parent)
@@ -567,14 +575,14 @@ function deleteWordInkDrawing(entries, documentPartPath, context, drawingId) {
     return true;
 }
 
-export function deleteWordDrawingPlacement(documentPartPath, context, drawingId) {
+export function deleteWordDrawingPlacement(documentPartPath: string, context: WordAstContext, drawingId: string) {
     const matches = descendantElementsByLocalName(context.root, 'docPr')
         .filter(properties => getOoxmlAttribute(properties, undefined, 'id') === drawingId)
         .map(properties => findParent(context.root, properties))
         .filter(node => node && ['inline', 'anchor'].includes(node.name.localName));
     if (!matches.length) return false;
     if (matches.length !== 1) throw new Error(`DOCX drawingId is not unique: ${drawingId}`);
-    const placement = matches[0];
+    const placement = matches[0]!;
     const drawing = findParent(context.root, placement);
     if (!drawing || !isWord(drawing, 'drawing')) throw new Error(`DOCX drawing parent does not exist: ${drawingId}`);
     const relations = new Set();
@@ -596,11 +604,11 @@ export function deleteWordDrawingPlacement(documentPartPath, context, drawingId)
             }
         }
     }
-    removeUnusedWordDrawingRelationships(documentPartPath, context, relations);
+    removeUnusedWordDrawingRelationships(documentPartPath, context, relations as Set<string>);
     return true;
 }
 
-function requireWordInkTarget(entries, documentPartPath, context, drawingId) {
+function requireWordInkTarget(entries: OoxmlEntrySource, documentPartPath: string, context: WordAstContext, drawingId: string): WordInkTarget {
     if (!drawingId || drawingId.length > 512)
         throw new TypeError('DOCX ink drawingId is invalid');
     const targets = findWordInkTargets(entries, documentPartPath, context, drawingId);
@@ -608,10 +616,10 @@ function requireWordInkTarget(entries, documentPartPath, context, drawingId) {
         throw new Error(targets.length === 0
             ? `DOCX ink drawing was not found: ${drawingId}`
             : `DOCX ink drawingId is not unique: ${drawingId}`);
-    return targets[0];
+    return targets[0]!;
 }
 
-function findWordInkTargets(entries, documentPartPath, context, drawingId) {
+function findWordInkTargets(entries: OoxmlEntrySource, documentPartPath: string, context: WordAstContext, drawingId: string): WordInkTarget[] {
     const partChanges = context.partChanges;
     return descendantElementsByLocalName(context.root, 'contentPart').flatMap((contentPart) => {
         const relationshipId = getRelationshipId(contentPart);
@@ -638,7 +646,7 @@ function findWordInkTargets(entries, documentPartPath, context, drawingId) {
     });
 }
 
-function validateInkBrush(brush) {
+function validateInkBrush(brush: WordInkBrushEdit) {
     validatedDrawingColor(brush.color, 'ink color');
     if (!Number.isFinite(brush.width) || brush.width <= 0 || brush.width > 1_000
         || !Number.isFinite(brush.height) || brush.height <= 0 || brush.height > 1_000) {
@@ -648,13 +656,13 @@ function validateInkBrush(brush) {
         throw new TypeError('DOCX ink brush tip is invalid');
 }
 
-function validateWordInkEdit(brush, traces) {
+function validateWordInkEdit(brush: WordInkBrushEdit, traces: readonly WordInkTraceEdit[]): void {
     validateInkBrush(brush);
     validateInkTraces(traces);
     for (const trace of traces) if (trace.brush !== undefined) validateInkBrush(trace.brush);
 }
 
-function validateInkTraces(traces) {
+function validateInkTraces(traces: unknown) {
     if (!Array.isArray(traces) || traces.length < 1 || traces.length > 100_000) {
         throw new TypeError('DOCX ink must contain between 1 and 100000 traces');
     }
@@ -673,7 +681,7 @@ function validateInkTraces(traces) {
             if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || point.pressure < 0 || point.pressure > 1)
                 throw new TypeError('Invalid DOCX ink coordinates or pressure');
             for (const [name, value] of Object.entries(point)) {
-                if (value !== undefined && (!Number.isFinite(value) || Math.abs(value) > 1_000_000_000)) {
+                if (value !== undefined && (!Number.isFinite(value) || Math.abs(value as number) > 1_000_000_000)) {
                     throw new TypeError(`DOCX ink point ${name} is invalid`);
                 }
             }
@@ -683,22 +691,22 @@ function validateInkTraces(traces) {
         throw new TypeError('DOCX ink point count exceeds 1000000');
 }
 
-function createInkMlPart(brush, traces, channels) {
-    const ink = (name, attributes = [], children = []) => ooxmlElement(ooxmlName('', name, INKML_NAMESPACE), attributes, children);
-    const id = value => attribute(ooxmlName('xml', 'id', OOXML_NAMESPACE.xml), value);
+function createInkMlPart(brush: WordInkBrushEdit, traces: readonly WordInkTraceEdit[], channels: readonly string[]): OoxmlXmlDocument {
+    const ink = (name: string, attributes: OoxmlXmlAttribute[] = [], children: OoxmlXmlNode[] = []) => ooxmlElement(ooxmlName('', name, INKML_NAMESPACE), attributes, children);
+    const id = (value: string) => attribute(ooxmlName('xml', 'id', OOXML_NAMESPACE.xml), value);
     // Keep each pen selection with the strokes drawn under it. All xml:id
     // values share one namespace, including explicit user trace identifiers.
     const taken = new Set(traces.map((trace,index)=>trace.id ?? 'trace'+(index+1)));
-    const freeId = name => {
+    const freeId = (name: string) => {
         let suffix=1;
         while (taken.has(name+suffix)) suffix++;
         taken.add(name+suffix);
         return name+suffix;
     };
     const formatId=freeId('format'),contextId=freeId('ctx');
-    const ids=new Map(),brushes=[];
+    const ids=new Map(),brushes: OoxmlXmlElement[]=[];
     let nextBrush=1;
-    const brushId = pen => {
+    const brushId = (pen: WordInkBrushEdit) => {
         const fields=inkBrushProperties(pen);
         const key=JSON.stringify(fields);
         if (ids.has(key)) return ids.get(key);
@@ -734,7 +742,7 @@ function createInkMlPart(brush, traces, channels) {
     };
 }
 
-function patchInkMlBrush(root, brush) {
+function patchInkMlBrush(root: OoxmlXmlElement, brush: WordInkBrushEdit): void {
     let brushElement = descendantElementsByLocalName(root, 'brush')
         .find((element) => element.name.namespaceUri === INKML_NAMESPACE);
     if (!brushElement) {
@@ -761,7 +769,7 @@ function patchInkMlBrush(root, brush) {
     }
 }
 
-function patchInkMlTraces(root, traces, channels) {
+function patchInkMlTraces(root: OoxmlXmlElement, traces: readonly WordInkTraceEdit[], channels: readonly string[]): void {
     const existing = descendantElementsByLocalName(root, 'trace')
         .filter((element) => element.name.namespaceUri === INKML_NAMESPACE);
     traces.forEach((trace, index) => {
@@ -786,7 +794,7 @@ function patchInkMlTraces(root, traces, channels) {
     }
 }
 
-function inkBrushProperties(brush) {
+function inkBrushProperties(brush: WordInkBrushEdit): Array<{ name: string; value: string; units?: string }> {
     return [
         { name: 'color', value: validatedDrawingColor(brush.color, 'ink color') },
         { name: 'width', value: formatInkNumber(brush.width), units: 'pt' },
@@ -795,7 +803,7 @@ function inkBrushProperties(brush) {
     ];
 }
 
-function inkTraceFormatChannels(root) {
+function inkTraceFormatChannels(root: OoxmlXmlElement): string[] {
     const format = descendantElementsByLocalName(root, 'traceFormat')
         .find((element) => element.name.namespaceUri === INKML_NAMESPACE);
     return format ? childOoxmlElements(format, INKML_NAMESPACE, 'channel')
@@ -803,13 +811,13 @@ function inkTraceFormatChannels(root) {
         .filter(Boolean) : [];
 }
 
-function inkChannelsForTraces(traces) {
+function inkChannelsForTraces(traces: readonly WordInkTraceEdit[]): string[] {
     const points = traces.flatMap(({ points }) => points);
     return ['X', 'Y', ...(points.some(({ pressure }) => pressure !== undefined) ? ['F'] : []),
         ...(points.some(({ time }) => time !== undefined) ? ['T'] : [])];
 }
 
-function inkTraceText(trace, channels) {
+function inkTraceText(trace: WordInkTraceEdit, channels: readonly string[]): string {
     return trace.points.map((point, index) => channels.map((channel) => {
         if (channel === 'X')
             return formatInkNumber(point.x);
@@ -823,18 +831,18 @@ function inkTraceText(trace, channels) {
     }).join(' ')).join(', ');
 }
 
-function formatInkNumber(value) {
+function formatInkNumber(value: number): string {
     return String(Math.round(value * 1_000_000) / 1_000_000);
 }
 
-function validatedOptionalDrawingText(value, label) {
+function validatedOptionalDrawingText(value: string | undefined, label: string): string | undefined {
     if (value === undefined)
         return undefined;
     validateDrawingText(value, label);
     return value;
 }
 
-function updateWordLegacyDrawing(entries, documentPartPath, context, command) {
+function updateWordLegacyDrawing(entries: OoxmlDraftEntries, documentPartPath: string, context: WordAstContext, command: Extract<WordDocumentEditCommand, { kind: 'word.updateDrawing' }>): void {
     const target = requireWordLegacyDrawing(context, command.drawingId);
     const shape = target.shape;
     const parentCoordinateSpace = vmlParentGroupCoordinateSpace(context.root, shape);
@@ -906,12 +914,12 @@ function updateWordLegacyDrawing(entries, documentPartPath, context, command) {
     }
 }
 
-function deleteWordLegacyDrawing(documentPartPath, context, drawingId) {
+function deleteWordLegacyDrawing(documentPartPath: string, context: WordAstContext, drawingId: string): void {
     const target = requireWordLegacyDrawing(context, drawingId);
     const container = target.object
         ? closestAncestor(context.root, target.object, 'object') ?? target.shape
         : target.shape;
-    const relationshipIds = new Set();
+    const relationshipIds = new Set<string>();
     for (const element of [container, ...(container === target.shape ? [] : [target.shape])]) {
         for (const descendant of [element, ...descendantElementsByLocalName(element, 'imagedata'),
             ...descendantElementsByLocalName(element, 'OLEObject')]) {
@@ -929,7 +937,7 @@ function deleteWordLegacyDrawing(documentPartPath, context, drawingId) {
     removeUnusedWordDrawingRelationships(documentPartPath, context, relationshipIds);
 }
 
-function removeUnusedWordDrawingRelationships(documentPartPath, context, candidates) {
+function removeUnusedWordDrawingRelationships(documentPartPath: string, context: WordAstContext, candidates: Set<string>) {
     if (!candidates.size) return;
     visit(context.root, node => {
         for (const { name, value } of node.attributes) {
@@ -941,7 +949,7 @@ function removeUnusedWordDrawingRelationships(documentPartPath, context, candida
     for (const id of candidates) removeRelationshipAndUnusedPart(context.partChanges, documentPartPath, id);
 }
 
-function requireWordLegacyDrawing(context, drawingId) {
+function requireWordLegacyDrawing(context: WordAstContext, drawingId: string): WordLegacyDrawingTarget {
     if (!drawingId || drawingId.length > 254)
         throw new TypeError('DOCX legacy drawingId is invalid');
     const shapes = descendantElementsByLocalName(context.root, 'shape')
@@ -956,11 +964,16 @@ function requireWordLegacyDrawing(context, drawingId) {
     }
     const object = descendantElementsByLocalName(context.root, 'OLEObject').find((element) => (getOoxmlAttribute(element, undefined, 'ShapeID')
         ?? getOoxmlAttribute(element, undefined, 'shapeId')) === drawingId);
-    return { shape: shapes[0], ...(object ? { object } : {}) };
+    return { shape: shapes[0]!, ...(object ? { object } : {}) };
 }
 
-function patchVmlShapeStyle(shape, command, coordinateSpace) {
-    const patch = new Map();
+function patchVmlShapeStyle(shape: OoxmlXmlElement, command: Extract<WordDocumentEditCommand, { kind: 'word.updateDrawing' }>, coordinateSpace?: Readonly<{
+    width: number;
+    height: number;
+    coordinateWidth: number;
+    coordinateHeight: number;
+  }>): void {
+    const patch = new Map<string, string | undefined>();
     if (command.width !== undefined)
         patch.set('width', coordinateSpace
             ? String(roundVmlCoordinate(validatedDrawingLength(command.width, 'width') / coordinateSpace.width * coordinateSpace.coordinateWidth))
@@ -1004,7 +1017,7 @@ function patchVmlShapeStyle(shape, command, coordinateSpace) {
     patchVmlStyleAttribute(shape, patch);
 }
 
-function vmlParentGroupCoordinateSpace(root, shape) {
+function vmlParentGroupCoordinateSpace(root: OoxmlXmlElement, shape: OoxmlXmlElement): Readonly<{ width: number; height: number; coordinateWidth: number; coordinateHeight: number }> | undefined {
     let parent = findParent(root, shape);
     while (parent && !(parent.name.namespaceUri === OOXML_NAMESPACE.vml && parent.name.localName === 'group')) {
         parent = findParent(root, parent);
@@ -1012,7 +1025,7 @@ function vmlParentGroupCoordinateSpace(root, shape) {
     return parent ? vmlGroupCoordinateSpace(root, parent) : undefined;
 }
 
-function vmlGroupCoordinateSpace(root, group) {
+function vmlGroupCoordinateSpace(root: OoxmlXmlElement, group: OoxmlXmlElement): Readonly<{ width: number; height: number; coordinateWidth: number; coordinateHeight: number }> | undefined {
     const parentSpace = vmlParentGroupCoordinateSpace(root, group);
     const style = parseVmlStyleDeclarations(getOoxmlAttribute(group, undefined, 'style'));
     const width = engineVmlLayoutLength(style.get('width'), 'horizontal', parentSpace);
@@ -1021,13 +1034,13 @@ function vmlGroupCoordinateSpace(root, group) {
         return undefined;
     const coordinates = (getOoxmlAttribute(group, undefined, 'coordsize') ?? '21600,21600')
         .split(/[\s,]+/u).filter(Boolean).map(Number);
-    const coordinateWidth = Number.isFinite(coordinates[0]) && coordinates[0] > 0 ? coordinates[0] : 21600;
-    const coordinateHeight = Number.isFinite(coordinates[1]) && coordinates[1] > 0 ? coordinates[1] : 21600;
+    const coordinateWidth = Number.isFinite(coordinates[0]) && coordinates[0]! > 0 ? coordinates[0]! : 21600;
+    const coordinateHeight = Number.isFinite(coordinates[1]) && coordinates[1]! > 0 ? coordinates[1]! : 21600;
     return { width, height, coordinateWidth, coordinateHeight };
 }
 
-function parseVmlStyleDeclarations(value) {
-    const output = new Map();
+function parseVmlStyleDeclarations(value: string | undefined): ReadonlyMap<string, string> {
+    const output = new Map<string, string>();
     for (const declaration of value?.split(';') ?? []) {
         const separator = declaration.indexOf(':');
         if (separator < 1)
@@ -1040,7 +1053,7 @@ function parseVmlStyleDeclarations(value) {
     return output;
 }
 
-function engineVmlLayoutLength(value, axis, coordinateSpace) {
+function engineVmlLayoutLength(value: string | undefined, axis: 'horizontal' | 'vertical', coordinateSpace?: Readonly<{ width: number; height: number; coordinateWidth: number; coordinateHeight: number }>): number | undefined {
     const normalized = value?.trim();
     if (coordinateSpace && /^-?(?:\d+(?:\.\d*)?|\.\d+)$/u.test(normalized ?? '')) {
         const coordinate = Number(normalized);
@@ -1050,24 +1063,24 @@ function engineVmlLayoutLength(value, axis, coordinateSpace) {
     const match = normalized?.match(/^(-?(?:\d+(?:\.\d*)?|\.\d+))(emu|px|pt|pc|in|cm|mm)?$/iu);
     if (!match)
         return undefined;
-    const factors = {
+    const factors: Readonly<Record<string, number>> = {
         pt: 1, pc: 12, in: 72, cm: 72 / 2.54, mm: 72 / 25.4, px: 72 / 96, emu: 1 / 12_700,
     };
     return Number(match[1]) * (factors[match[2]?.toLowerCase() ?? 'pt'] ?? 1);
 }
 
-function roundVmlCoordinate(value) {
+function roundVmlCoordinate(value: number): number {
     return Math.round(value * 1000) / 1000;
 }
 
-function patchVmlTextBoxProperties(textBox, command) {
+function patchVmlTextBoxProperties(textBox: OoxmlXmlElement, command: Extract<WordDocumentEditCommand, { kind: 'word.updateDrawing' }>): void {
     if (command.textInsets) {
         const { left, top, right, bottom } = command.textInsets;
         setOoxmlAttribute(textBox, ooxmlName('', 'inset', ''), [left, top, right, bottom]
             .map((value, index) => `${validatedDrawingLength(value, `textInsets[${index}]`)}pt`).join(','));
     }
     if (command.textDirection !== undefined) {
-        const patch = new Map();
+        const patch = new Map<string, string | undefined>();
         patch.set('layout-flow', command.textDirection === 'horizontal' ? 'horizontal'
             : command.textDirection === 'stacked' ? 'vertical-ideographic' : 'vertical');
         patch.set('mso-layout-flow-alt', command.textDirection === 'vertical-270' ? 'bottom-to-top' : undefined);
@@ -1075,25 +1088,25 @@ function patchVmlTextBoxProperties(textBox, command) {
     }
 }
 
-function patchVmlTextBoxText(context, textBox, text) {
+function patchVmlTextBoxText(context: WordAstContext, textBox: OoxmlXmlElement, text: string): void {
     // v:textbox admits a local foreign payload as well as w:txbxContent.
     // Only a single Word story is a text editing target.
     const children = childOoxmlElements(textBox);
     const [content] = children;
-    if (children.length !== 1 || content.name.namespaceUri !== context.wordNamespace || content.name.localName !== 'txbxContent')
+    if (children.length !== 1 || content!.name.namespaceUri !== context.wordNamespace || content!.name.localName !== 'txbxContent')
         throw new Error('DOCX VML text box requires one w:txbxContent story');
-    const textNodes = descendantElementsByLocalName(content, 't')
+    const textNodes = descendantElementsByLocalName(content!, 't')
         .filter((element) => element.name.namespaceUri === context.wordNamespace);
     if (textNodes.length > 0) {
-        setElementText(textNodes[0], text);
+        setElementText(textNodes[0]!, text);
         for (const node of textNodes.slice(1))
             setElementText(node, '');
         return;
     }
-    content.children.push(createParagraph(context, [{ text }]));
+    content!.children.push(createParagraph(context, [{ text }]));
 }
 
-function patchVmlWrap(context, shape, wrap) {
+function patchVmlWrap(context: WordAstContext, shape: OoxmlXmlElement, wrap: 'none' | 'square' | 'tight' | 'through' | 'top-bottom'): void {
     let element = descendantElementsByLocalName(shape, 'wrap')
         .find((candidate) => candidate.name.namespaceUri === OOXML_NAMESPACE.wordVml);
     if (!element) {
@@ -1105,8 +1118,8 @@ function patchVmlWrap(context, shape, wrap) {
     setOoxmlAttribute(element, ooxmlName('', 'type', ''), value);
 }
 
-function patchVmlStyleAttribute(element, patch) {
-    const entries = [];
+function patchVmlStyleAttribute(element: OoxmlXmlElement, patch: ReadonlyMap<string, string | undefined>): void {
+    const entries: Array<[string, string]> = [];
     for (const declaration of (getOoxmlAttribute(element, undefined, 'style') ?? '').split(';')) {
         const separator = declaration.indexOf(':');
         if (separator < 1)
@@ -1132,7 +1145,7 @@ function patchVmlStyleAttribute(element, patch) {
     setOoxmlAttribute(element, ooxmlName('', 'style', ''), entries.map(([name, value]) => `${name}:${value}`).join(';'));
 }
 
-function replaceWordOlePart(entries, documentPartPath, object, file, partChanges) {
+function replaceWordOlePart(entries: OoxmlDraftEntries, documentPartPath: string, object: OoxmlXmlElement, file: NonNullable<Extract<WordDocumentEditCommand, { kind: 'word.updateDrawing' }>['objectFile']>, partChanges: WordPartChanges): void {
     const relationshipId = getRelationshipId(object);
     if (!relationshipId)
         throw new Error('DOCX OLE relationship is missing');
@@ -1146,7 +1159,7 @@ function replaceWordOlePart(entries, documentPartPath, object, file, partChanges
     removePartIfUnreferenced(partChanges, oldPartPath);
 }
 
-function replaceWordOleLinkTarget(partChanges, documentPartPath, object, value) {
+function replaceWordOleLinkTarget(partChanges: WordPartChanges, documentPartPath: string, object: OoxmlXmlElement, value: string): void {
     const linkTarget = value.trim();
     if (!linkTarget || linkTarget.length > 8_192 || /[\u0000-\u001F\u007F]/u.test(linkTarget)) {
         throw new TypeError('DOCX OLE linkTarget is invalid');
@@ -1158,7 +1171,7 @@ function replaceWordOleLinkTarget(partChanges, documentPartPath, object, value) 
     removePartIfUnreferenced(partChanges, oldPartPath);
 }
 
-function replaceWordOlePreview(entries, documentPartPath, context, shape, picture) {
+function replaceWordOlePreview(entries: OoxmlDraftEntries, documentPartPath: string, context: WordAstContext, shape: OoxmlXmlElement, picture: NonNullable<Extract<WordDocumentEditCommand, { kind: 'word.updateDrawing' }>['previewImage']>): void {
     const type = picture?.mimeType;
     const extension = type === 'image/png' ? 'png' : type === 'image/jpeg' ? 'jpg' : type === 'image/gif' ? 'gif' : undefined;
     if (!extension) throw new TypeError('DOCX fallback picture must be PNG, JPEG or GIF');
@@ -1189,11 +1202,11 @@ function replaceWordOlePreview(entries, documentPartPath, context, shape, pictur
     if (oldId) removeUnusedWordDrawingRelationships(documentPartPath, context, new Set([oldId]));
 }
 
-function replacePartRelationshipTarget(partChanges, sourcePartPath, relationshipId, target, external = false) {
+function replacePartRelationshipTarget(partChanges: WordPartChanges, sourcePartPath: string, relationshipId: string, target: string, external = false): string | undefined {
     const oldPartPath = relationshipTargetById(partChanges, sourcePartPath, relationshipId);
     const relationshipsPath = relationshipPartPath(sourcePartPath);
     const document = partChanges.read(relationshipsPath);
-    const relationship = descendantElementsByLocalName(document.children.find((node) => node.kind === 'element'), 'Relationship').find((element) => getOoxmlAttribute(element, undefined, 'Id') === relationshipId);
+    const relationship = descendantElementsByLocalName(document.children.find((node) => node.kind === 'element')!, 'Relationship').find((element) => getOoxmlAttribute(element, undefined, 'Id') === relationshipId);
     if (!relationship)
         throw new Error(`DOCX relationship does not exist: ${relationshipId}`);
     setOoxmlAttribute(relationship, ooxmlName('', 'Target', ''), target);
@@ -1204,10 +1217,10 @@ function replacePartRelationshipTarget(partChanges, sourcePartPath, relationship
 
 // Only follow the chart's active, internal workbook edge. An archive can also
 // contain unknown vendor attachments, unused relationships and original orphans.
-function ownedChartWorkbook(partChanges, target) {
+function ownedChartWorkbook(partChanges: WordPartChanges, target: string) {
     const root = partChanges.peek(target)?.children.find(node => node.kind === 'element');
     if (root?.name.localName !== 'chartSpace'
-        || ![OOXML_NAMESPACE.chart, OOXML_NAMESPACE.strictChart].includes(root.name.namespaceUri)) return;
+        || !([OOXML_NAMESPACE.chart, OOXML_NAMESPACE.strictChart] as readonly string[]).includes(root.name.namespaceUri)) return;
     const data = childOoxmlElements(root, root.name.namespaceUri, 'externalData')[0];
     const id = data && getRelationshipId(data);
     const link = id && partRelationshipById(partChanges, target, id, false);
@@ -1217,15 +1230,15 @@ function ownedChartWorkbook(partChanges, target) {
     if (/\.xlsx$/iu.test(resolved)) return createOoxmlPartLookup(partChanges)(resolved);
 }
 
-function removeRelationshipAndUnusedPart(partChanges, sourcePartPath, relationshipId) {
+function removeRelationshipAndUnusedPart(partChanges: OoxmlPartDrafts, sourcePartPath: string, relationshipId: string): void {
     const target = relationshipTargetById(partChanges, sourcePartPath, relationshipId);
-    const workbook = target && ownedChartWorkbook(partChanges, target);
-    removePartRelationship(partChanges, sourcePartPath, relationshipId);
-    removePartIfUnreferenced(partChanges, target);
-    if (workbook && !partChanges.has(target)) removePartIfUnreferenced(partChanges, workbook);
+    const workbook = target && ownedChartWorkbook(partChanges as WordPartChanges, target);
+    removePartRelationship(partChanges as WordPartChanges, sourcePartPath, relationshipId);
+    removePartIfUnreferenced(partChanges as WordPartChanges, target);
+    if (workbook && !partChanges.has(target)) removePartIfUnreferenced(partChanges as WordPartChanges, workbook);
 }
 
-function removePartIfUnreferenced(partChanges, partPath) {
+function removePartIfUnreferenced(partChanges: WordPartChanges, partPath: string | undefined): void {
     const candidate = partPath?.split(/[?#]/u, 1)[0];
     if (!candidate) return;
     const lookup = createOoxmlPartLookup(partChanges);
@@ -1240,7 +1253,7 @@ function removePartIfUnreferenced(partChanges, partPath) {
     removeContentTypeOverride(partChanges, '/' + (target ?? candidate));
 }
 
-function archivePartIsReferenced(partChanges, partPath) {
+function archivePartIsReferenced(partChanges: WordPartChanges, partPath: string): boolean {
     const lookup = createOoxmlPartLookup(new Set([partPath]));
     for (const relationshipsPath of partChanges.keys()) {
         if (!/\.rels$/iu.test(relationshipsPath))
@@ -1264,19 +1277,19 @@ function archivePartIsReferenced(partChanges, partPath) {
     return false;
 }
 
-function sourcePartPathFromRelationships(relationshipsPath) {
+function sourcePartPathFromRelationships(relationshipsPath: string): string {
     if (relationshipsPath.toLowerCase() === '_rels/.rels')
         return '';
     return path.posix.join(path.posix.dirname(path.posix.dirname(relationshipsPath)), path.posix.basename(relationshipsPath).replace(/\.rels$/iu, ''));
 }
 
-function getRelationshipId(element) {
+function getRelationshipId(element: OoxmlXmlElement): string | undefined {
     return getOoxmlAttribute(element, OOXML_NAMESPACE.relationshipAttributes, 'id')
         ?? getOoxmlAttribute(element, OOXML_NAMESPACE.strictRelationshipAttributes, 'id');
 }
 
-function closestAncestor(root, element, localName) {
-    let current = element;
+function closestAncestor(root: OoxmlXmlElement, element: OoxmlXmlElement, localName: string): OoxmlXmlElement | undefined {
+    let current: OoxmlXmlElement | undefined = element;
     while (current) {
         if (current.name.namespaceUri === root.name.namespaceUri && current.name.localName === localName)
             return current;
@@ -1285,8 +1298,8 @@ function closestAncestor(root, element, localName) {
     return undefined;
 }
 
-function closestAncestorByLocalName(root, element, localName) {
-    let current = element;
+function closestAncestorByLocalName(root: OoxmlXmlElement, element: OoxmlXmlElement, localName: string): OoxmlXmlElement | undefined {
+    let current: OoxmlXmlElement | undefined = element;
     while (current) {
         if (current.name.localName === localName)
             return current;
@@ -1295,8 +1308,8 @@ function closestAncestorByLocalName(root, element, localName) {
     return undefined;
 }
 
-function pruneEmptyLegacyContainers(root, start) {
-    let current = start;
+function pruneEmptyLegacyContainers(root: OoxmlXmlElement, start: OoxmlXmlElement): void {
+    let current: OoxmlXmlElement | undefined = start;
     while (current && ['object', 'pict', 'r', 'p'].includes(current.name.localName)) {
         const parent = findParent(root, current);
         if (!parent || current.children.some((node) => node.kind === 'element'
@@ -1307,28 +1320,28 @@ function pruneEmptyLegacyContainers(root, start) {
     }
 }
 
-function validatedDrawingLength(value, name) {
+function validatedDrawingLength(value: number, name: string): number {
     if (!Number.isFinite(value) || value < 0 || value > 169_093) {
         throw new TypeError(`DOCX drawing ${name} must be between 0 and 169093 points`);
     }
     return Math.round(value * 1000) / 1000;
 }
 
-function validatedDrawingOffset(value, name) {
+function validatedDrawingOffset(value: number, name: string): number {
     if (!Number.isFinite(value) || value < -169_093 || value > 169_093) {
         throw new TypeError(`DOCX drawing ${name} must be between -169093 and 169093 points`);
     }
     return Math.round(value * 1000) / 1000;
 }
 
-function validatedDrawingRotation(value) {
+function validatedDrawingRotation(value: number): number {
     if (!Number.isFinite(value) || value < -360_000 || value > 360_000) {
         throw new TypeError('DOCX drawing rotation is invalid');
     }
     return Math.round(value * 1000) / 1000;
 }
 
-function validatedDrawingColor(value, name) {
+function validatedDrawingColor(value: string, name: string): string {
     const normalized = value.trim();
     if (!/^#[0-9A-F]{6}$/iu.test(normalized) && !/^[A-Za-z][A-Za-z0-9_-]{0,63}$/u.test(normalized)) {
         throw new TypeError(`DOCX drawing ${name} is invalid`);
@@ -1336,7 +1349,7 @@ function validatedDrawingColor(value, name) {
     return normalized.startsWith('#') ? normalized.toUpperCase() : normalized;
 }
 
-function validatedMimeType(value) {
+function validatedMimeType(value: string): string {
     const normalized = value.trim().toLowerCase();
     if (!/^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/u.test(normalized)) {
         throw new TypeError('DOCX embedded object MIME type is invalid');
@@ -1344,7 +1357,7 @@ function validatedMimeType(value) {
     return normalized;
 }
 
-function decodeBinaryPart(base64, label) {
+function decodeBinaryPart(base64: string, label: string): Uint8Array {
     if (!base64 || base64.length > 350_000_000)
         throw new TypeError(`DOCX ${label} payload is empty or too large`);
     const buffer = Buffer.from(base64, 'base64');

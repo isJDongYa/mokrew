@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { PdfEditParameters } from '../pdfTypes.js';
 import { isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { decodePdfTextString, encodePdfTextStringHex } from '@mokrew/document/pdf/syntax/pdfTextString';
 import { pdfDict as dict, pdfName, pdfStream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
@@ -8,16 +8,16 @@ import { editablePdfXmpProperties, PDF_XMP_MAX_BYTES, writePdfXmpPacket } from '
 
 const infoKeys = { Title:'title', Author:'author', Subject:'description', Keywords:'keywords' };
 
-export function pdfInfoXmpChanges(command) {
+export function pdfInfoXmpChanges(command: PdfEditParameters) {
   if (!command.syncXmp) return undefined;
-  const result = {};
+  const result: Record<string, any> = {};
   for (const [key, property] of Object.entries(infoKeys)) {
     if (Object.hasOwn(command.values, key)) result[property] = command.values[key];
   }
   return Object.keys(result).length ? result : undefined;
 }
 
-export function validatePdfMetadataCommand(command, validateTextString) {
+export function validatePdfMetadataCommand(command: PdfEditParameters, validateTextString: (...args: any[]) => any) {
   if (!command.values || typeof command.values !== 'object' || Object.keys(command.values).length === 0) {
     throw new TypeError('PDF metadata edit must include at least one value');
   }
@@ -31,7 +31,7 @@ export function validatePdfMetadataCommand(command, validateTextString) {
   if (xmp) validatePdfCatalogMetadataCommand({xmp});
 }
 
-export function writePdfMetadata({ model, addObject, nextRef }, metadata) {
+export function writePdfMetadata({ model, addObject, nextRef }: Record<string, any>, metadata: Record<string, any>) {
   const existingInfoRef = isPdfRef(model.trailer.entries.Info)
     ? model.trailer.entries.Info
     : null;
@@ -51,14 +51,14 @@ export function writePdfMetadata({ model, addObject, nextRef }, metadata) {
   return infoRef;
 }
 
-export function validatePdfCatalogMetadataCommand(command) {
+export function validatePdfCatalogMetadataCommand(command: PdfEditParameters) {
   if (command.xmp === undefined && command.language === undefined) throw new TypeError('PDF Catalog metadata edit requires a value');
   if (command.xmp !== undefined) {
     if (!command.xmp || typeof command.xmp !== 'object' || Array.isArray(command.xmp) || !Object.keys(command.xmp).length) {
       throw new TypeError('PDF XMP edit requires a property');
     }
     for (const [key, value] of Object.entries(command.xmp)) {
-      if (!editablePdfXmpProperties.includes(key) || (value !== null && (typeof value !== 'string'
+      if (!(editablePdfXmpProperties as readonly string[]).includes(key) || (value !== null && (typeof value !== 'string'
         || value.length > 16384 || /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uD800-\uDFFF\uFFFE\uFFFF]/u.test(value)))) {
         throw new TypeError('Invalid PDF XMP property: ' + key);
       }
@@ -71,7 +71,7 @@ export function validatePdfCatalogMetadataCommand(command) {
   }
 }
 
-export function writePdfCatalogMetadata({ model, pendingDict, replaceEntries, addObject, nextRef }, { xmp, language }) {
+export function writePdfCatalogMetadata({ model, pendingDict, replaceEntries, addObject, nextRef }: Record<string, any>, { xmp, language }: Record<string, any>) {
   const root = model.trailer.entries.Root;
   const catalog = isPdfRef(root) && pendingDict(root);
   if (!catalog) throw new Error('PDF Catalog metadata requires an editable indirect Catalog');

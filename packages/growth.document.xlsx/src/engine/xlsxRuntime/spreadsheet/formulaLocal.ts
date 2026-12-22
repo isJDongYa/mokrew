@@ -292,7 +292,7 @@ function groupTable(pivot:boolean,args:(Value|undefined)[],api:Runtime):Value {
 
   // Keep the source row numbers. Recomputing a subtotal from the underlying
   // records (not a sum of displayed children) matters for AVERAGE and lambdas.
-  type Group={label:Scalar[];members:number[];parent?:Group;index?:Set<number>};
+  type Group={label:readonly Scalar[];members:number[];parent?:Group;index?:Set<number>};
   const active:number[]=[];
   for (let i=headers%2;i<rows.length;i++) {
     const flag=filters[i]?.[0];
@@ -310,7 +310,7 @@ function groupTable(pivot:boolean,args:(Value|undefined)[],api:Runtime):Value {
     if (!result) columns.set(column,result=pick(members,column));
     return result;
   };
-  const axis=(data:Matrix,width:number,depth:number,orders:number[])=>{
+  const axis=(data:readonly (readonly Scalar[])[],width:number,depth:number,orders:number[])=>{
     const root:Group={label:Array.from({length:width},(_,i)=>text(i?'':'总计')),members:active};
     if (!width) return [root];
     const flat:Group[]=[];
@@ -373,7 +373,7 @@ function groupTable(pivot:boolean,args:(Value|undefined)[],api:Runtime):Value {
     return left.members.filter(i=>index.has(i));
   };
   const output:Matrix=[];
-  const titles=(data:Matrix,caption:string)=>headers===3 ? data[0]! : data[0]!.map((_,i)=>text(caption+' '+(i+1)));
+  const titles=(data:readonly (readonly Scalar[])[],caption:string)=>headers===3 ? data[0]! : data[0]!.map((_,i)=>text(caption+' '+(i+1)));
   const blanks=()=>Array.from({length:rw},()=>text(''));
   if (pivot) {
     if (headers>1) output.push([...blanks(),...colGroups.flatMap((_,i)=>values[0]!.map((_,j)=>!i && !j ? titles(columns,'列字段')[0]! : text('')))]);

@@ -1,3 +1,4 @@
+import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
 import {parseXlsxFormula} from '@mokrew/document/xlsx/formula-language';
 import {OOXML_NAMESPACE as ns} from '@mokrew/document/opc/ooxml/namespaces';
 import {ooxmlContentTypeForPart} from '@mokrew/document/opc/ooxml/packageModel';
@@ -20,7 +21,7 @@ type Catalog={partPath?:string;byName:ReadonlyMap<string,Picture|Problem>};
 export type DisplayImageBinding={imageId?:string;mode?:number;derived?:boolean;picture?:Picture;issue?:Problem};
 
 const nodes=(parent:Tree|undefined,uri:string,name:string):XmlElement[]=>
-  parent ? childOoxmlElements(parent,uri,name) : [];
+  parent ? childOoxmlElements(parent,uri,name) as XmlElement[] : [];
 function one(parent:Tree|undefined,uri:string,name:string){
   const children=nodes(parent,uri,name);
   return children.length===1 ? children[0] : undefined;
@@ -41,7 +42,7 @@ export function readDisplayImages(entries:Pick<ReadonlyMap<string,Uint8Array>,'h
   const owner=owners[0]!;
   const path=owner.resolvedTarget;
   if(owners.length!==1||owner.targetMode!=='Internal'||!path||!entries.has(path)
-    ||ooxmlContentTypeForPart(graph.contentTypes,path)!==cellImageMime)return {byName};
+    ||ooxmlContentTypeForPart(graph.contentTypes as OoxmlContentTypesModel,path)!==cellImageMime)return {byName};
   const root=one(read(path),cellImageNamespace,'cellImages');
   if(!root)return {byName};
   const links=graph.relationshipSets.find(group=>group.sourcePart===path)?.relationships??[];
@@ -51,16 +52,16 @@ export function readDisplayImages(entries:Pick<ReadonlyMap<string,Uint8Array>,'h
     if(!name)continue;
     if(byName.has(name)){byName.set(name,'ambiguous-id');continue;}
     const relationshipId=getOoxmlAttribute(blip,profile.relationshipAttributes,'embed');
-    const rel=images.get(relationshipId);
+    const rel=images.get(relationshipId!);
     const partPath=rel?.resolvedTarget;
-    const contentType=partPath&&ooxmlContentTypeForPart(graph.contentTypes,partPath);
+    const contentType=partPath&&ooxmlContentTypeForPart(graph.contentTypes as OoxmlContentTypesModel,partPath);
     if(!partPath||!entries.has(partPath)||rel?.type!==profile.documentRelationships+'/image'
       ||rel.targetMode!=='Internal'||!contentType||!/^image\/(?:png|jpeg|gif|bmp|webp)$/iu.test(contentType)){
       byName.set(name,'media');
       continue;
     }
     const alt=getOoxmlAttribute(info,'','descr')??'';
-    byName.set(name,Object.freeze({imageId:name,catalogPart:path,partPath,contentType,relationshipId,alt}));
+    byName.set(name,Object.freeze({imageId:name,catalogPart:path,partPath,contentType,relationshipId:relationshipId!,alt}));
   }
   return Object.freeze({partPath:path,byName});
 }

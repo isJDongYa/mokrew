@@ -5,9 +5,9 @@ import { internalDocxTarget } from '../opc/internalTarget.js';
 import { wordChartReferenceIssue, chartExNamespace as cx } from '../wordChartDrawing.js';
 
 type Source = Parameters<typeof parseRelationships>[0];
-const elements=(node?:Node)=>node?.children.filter((item):item is Node=>item.kind==='element')??[];
-const children=(node:Node|undefined,name:string)=>elements(node).filter(n=>n.name.namespaceUri===cx && n.name.localName===name);
-const child=(node:Node|undefined,name:string)=>{
+const elements=(node?:Pick<Node,'children'>)=>node?.children.filter((item):item is Node=>item.kind==='element')??[];
+const children=(node:Pick<Node,'children'>|undefined,name:string)=>elements(node).filter(n=>n.name.namespaceUri===cx && n.name.localName===name);
+const child=(node:Pick<Node,'children'>|undefined,name:string)=>{
     const all=children(node,name);
     return all.length===1 ? all[0] : undefined;
 };
@@ -18,7 +18,7 @@ export function chartExRoot(pkg:Source, target:string|undefined) {
     if (!target || !pkg.hasPart(target)
         || pkg.partTypes && pkg.partTypes.get(target)!=='application/vnd.ms-office.chartex+xml') return;
     try {
-        const xml=pkg.readXmlPart?.(target)?.tree??parseOoxmlXml(pkg.readText(target),target);
+        const xml=pkg.readXmlPart?.(target)?.tree??parseOoxmlXml(pkg.readText(target)!,target);
         const root=child(xml,'chartSpace');
         if (root && child(root,'chartData') && child(root,'chart')) return root;
     } catch {
@@ -78,7 +78,7 @@ export function chartExChoiceSupport(pkg:Source, partPath:string) {
                 if (name!=='chart' || !placement) return false;
                 const rel=placement.name.namespaceUri===OOXML_NAMESPACE.strictWordprocessingDrawing
                     ? OOXML_NAMESPACE.strictRelationshipAttributes:OOXML_NAMESPACE.relationshipAttributes;
-                const relation=relations?.get(getOoxmlAttribute(node,rel,'id'));
+                const relation=relations?.get(getOoxmlAttribute(node,rel,'id')!);
                 if (!relation || wordChartReferenceIssue(placement,node,relation.type)) return false;
                 const root=chartExRoot(pkg,internalDocxTarget(relation));
                 if (!root || !chartExCanDraw(root)) return false;

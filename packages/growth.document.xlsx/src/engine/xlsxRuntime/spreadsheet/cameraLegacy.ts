@@ -1,3 +1,4 @@
+import type { OoxmlElementSource } from '@mokrew/document/opc/ooxml/index';
 import {posix} from 'node:path';
 import {sheetAxes,sheetDrawingBox,type SheetLayout} from '@mokrew/document/sheet-layout';
 import {OOXML_NAMESPACE as ns} from '@mokrew/document/opc/ooxml/namespaces';
@@ -15,7 +16,7 @@ type Links={sourcePart:string;relationships:readonly Edge[]};
 type Marker={column?:number;row?:number;columnOffset?:number;rowOffset?:number};
 type Model={layout:Omit<SheetLayout,'rows'> & {rows:Map<number,NonNullable<SheetLayout['rows']>[number]>};columnRanges:SheetLayout['columns']};
 const excel='urn:schemas-microsoft-com:office:excel';
-const children=(node:unknown,uri?:string,name?:string)=>childOoxmlElements(node,uri,name) as Node[];
+const children=(node:unknown,uri?:string,name?:string)=>childOoxmlElements(node as OoxmlElementSource,uri,name) as Node[];
 const attr=(node:Node,name:string,uri='')=>getOoxmlAttribute(node,uri,name) as string|undefined;
 const assign=(node:Node,name:string,value:string)=>setOoxmlAttribute(node,ooxmlName('',name,''),value);
 function invalid():never{throw new Error('照相机的图形、兼容对象或图片关系不唯一，无法安全更改。')}
@@ -31,7 +32,7 @@ function text(node:Node){
 // spaces. Only cameraTool/@spid binds the two, within one owning sheet.
 export function cameraPair(entries:Entries,part:string,root:Node,id:number){
     const xdr=root.name.namespaceUri;
-    const owner=one(children(root).filter(node=>findOoxmlElements(node,xdr,'cNvPr')
+    const owner=one(children(root).filter(node=>(findOoxmlElements(node,xdr,'cNvPr') as Node[])
         .some((n:Node)=>Number(attr(n,'id'))===id)));
     const selected=cameraChoice(root,owner,true);
     if(!selected || xdr!==ns.spreadsheetDrawing)invalid();

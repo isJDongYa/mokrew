@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { PdfGlyphContours, PdfGlyphPoint, PdfTrueTypePathCommand } from '../pdfTypes.js';
 import { readPdfFixed2Dot14, readPdfInt16, readPdfUInt16, } from './pdfTruetypeReader.js';
 const ARG_1_AND_2_ARE_WORDS = 0x0001;
 const ARGS_ARE_XY_VALUES = 0x0002;
@@ -7,14 +7,14 @@ const MORE_COMPONENTS = 0x0020;
 const WE_HAVE_AN_X_AND_Y_SCALE = 0x0040;
 const WE_HAVE_A_TWO_BY_TWO = 0x0080;
 const WE_HAVE_INSTRUCTIONS = 0x0100;
-function midpoint(left, right) {
+function midpoint(left: PdfGlyphPoint, right: PdfGlyphPoint): PdfGlyphPoint {
     return {
         x: (left.x + right.x) / 2,
         y: (left.y + right.y) / 2,
         onCurve: true,
     };
 }
-function appendQuadratic(commands, start, control, end) {
+function appendQuadratic(commands: PdfTrueTypePathCommand[], start: PdfGlyphPoint, control: PdfGlyphPoint, end: PdfGlyphPoint): void {
     commands.push({
         type: 'curveTo',
         x1: start.x + ((2 / 3) * (control.x - start.x)),
@@ -25,14 +25,14 @@ function appendQuadratic(commands, start, control, end) {
         y3: end.y,
     });
 }
-function contourToPath(contour) {
+function contourToPath(contour: PdfGlyphPoint[]): PdfTrueTypePathCommand[] {
     if (contour.length === 0) {
         return [];
     }
-    const commands = [];
-    const first = contour[0];
-    const last = contour[contour.length - 1];
-    let start;
+    const commands: PdfTrueTypePathCommand[] = [];
+    const first = contour[0]!;
+    const last = contour[contour.length - 1]!;
+    let start: PdfGlyphPoint;
     let index = 0;
     if (first.onCurve) {
         start = first;
@@ -50,7 +50,7 @@ function contourToPath(contour) {
     let current = start;
     let processed = 0;
     while (processed < contour.length) {
-        const point = contour[index % contour.length];
+        const point = contour[index % contour.length]!;
         if (point.onCurve) {
             commands.push({ type: 'lineTo', x: point.x, y: point.y });
             current = point;
@@ -58,7 +58,7 @@ function contourToPath(contour) {
             processed += 1;
             continue;
         }
-        const next = contour[(index + 1) % contour.length];
+        const next = contour[(index + 1) % contour.length]!;
         const end = next.onCurve ? next : midpoint(point, next);
         appendQuadratic(commands, current, point, end);
         current = end;
@@ -68,10 +68,10 @@ function contourToPath(contour) {
     commands.push({ type: 'closePath' });
     return commands;
 }
-export function pdfTrueTypeContoursToPath(contours) {
+export function pdfTrueTypeContoursToPath(contours: PdfGlyphContours): PdfTrueTypePathCommand[] {
     return contours.flatMap(contourToPath);
 }
-function transformContours(contours, matrix) {
+function transformContours(contours: PdfGlyphContours, matrix: [number, number, number, number, number, number]): PdfGlyphContours {
     const [a, b, c, d, e, f] = matrix;
     return contours.map((contour) => contour.map((point) => ({
         x: (a * point.x) + (c * point.y) + e,
@@ -79,8 +79,8 @@ function transformContours(contours, matrix) {
         onCurve: point.onCurve,
     })));
 }
-function parseSimpleGlyph(data, offset, contourCount) {
-    const endPoints = [];
+function parseSimpleGlyph(data: Buffer, offset: number, contourCount: number): PdfGlyphContours | null {
+    const endPoints: number[] = [];
     let cursor = offset + 10;
     for (let index = 0; index < contourCount; index += 1) {
         const endPoint = readPdfUInt16(data, cursor);
@@ -94,7 +94,7 @@ function parseSimpleGlyph(data, offset, contourCount) {
     if (typeof instructionLength !== 'number')
         return null;
     cursor += 2 + instructionLength;
-    const flags = [];
+    const flags: number[] = [];
     while (flags.length < pointCount && cursor < data.length) {
         const flag = data[cursor] ?? 0;
         cursor += 1;
@@ -110,7 +110,7 @@ function parseSimpleGlyph(data, offset, contourCount) {
     if (flags.length !== pointCount) {
         return null;
     }
-    const xs = [];
+    const xs: number[] = [];
     let x = 0;
     for (const flag of flags) {
         if ((flag & 0x02) !== 0) {
@@ -127,7 +127,7 @@ function parseSimpleGlyph(data, offset, contourCount) {
         }
         xs.push(x);
     }
-    const ys = [];
+    const ys: number[] = [];
     let y = 0;
     for (const flag of flags) {
         if ((flag & 0x04) !== 0) {
@@ -156,9 +156,9 @@ function parseSimpleGlyph(data, offset, contourCount) {
         return contour;
     });
 }
-function parseCompositeGlyph(data, offset, readGlyphContours, depth) {
+function parseCompositeGlyph(data: Buffer, offset: number, readGlyphContours: (glyphIndex: number, depth: number) => PdfGlyphContours | null, depth: number): PdfGlyphContours | null {
     let cursor = offset + 10;
-    let contours = [];
+    let contours: PdfGlyphContours = [];
     let flags = MORE_COMPONENTS;
     while ((flags & MORE_COMPONENTS) !== 0) {
         const componentFlags = readPdfUInt16(data, cursor);
@@ -187,7 +187,7 @@ function parseCompositeGlyph(data, offset, readGlyphContours, depth) {
         if ((flags & ARGS_ARE_XY_VALUES) === 0) {
             return null;
         }
-        let matrix = [1, 0, 0, 1, arg1, arg2];
+        let matrix: [number, number, number, number, number, number] = [1, 0, 0, 1, arg1, arg2];
         if ((flags & WE_HAVE_A_SCALE) !== 0) {
             const scale = readPdfFixed2Dot14(data, cursor);
             if (typeof scale !== 'number')
@@ -225,7 +225,7 @@ function parseCompositeGlyph(data, offset, readGlyphContours, depth) {
     }
     return contours;
 }
-export function parsePdfTrueTypeGlyphContours(glyf, glyphOffsets, glyphCount, glyphIndex, depth, contourCache) {
+export function parsePdfTrueTypeGlyphContours(glyf: Buffer, glyphOffsets: number[], glyphCount: number, glyphIndex: number, depth: number, contourCache: Map<number, PdfGlyphContours | null>): PdfGlyphContours | null {
     if (depth > 8 || glyphIndex < 0 || glyphIndex >= glyphCount) {
         return null;
     }

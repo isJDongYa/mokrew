@@ -53,7 +53,7 @@ function extent(shape:Shape) {
 function projection(ast:Ast,number:number,environmentBonds:unknown) {
   const page=ast.model.getPages()[number-1];
   const doc={...createParsedPdfDocumentFromModel(ast.model),inspectLayerGeometry:true,agentReading:true,glyphDetails:true,measureInk:true};
-  const result=interpretPdfPage('clearance.pdf',doc,page,undefined,environmentBonds,undefined,'hit',undefined);
+  const result=interpretPdfPage('clearance.pdf',doc,page,undefined,environmentBonds as Record<string, unknown>,undefined,'hit',undefined);
   if (!('textItems' in result) || result.unreadableContent)throw new Error('无法核对页面内容与可用空间。');
   const items=result.textItems as Item[];
   for (const item of items) {

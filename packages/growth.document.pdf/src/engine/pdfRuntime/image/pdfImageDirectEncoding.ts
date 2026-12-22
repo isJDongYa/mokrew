@@ -1,12 +1,13 @@
-// @ts-nocheck
+import type { PdfImageEncodingContext, PdfResolvedImagePixels } from '../pdfTypes.js';
+import type { PdfStreamValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { resolvePdfImagePixels } from './pdfImagePixelInfo.js';
 import { pdfImageDecodeArray } from './pdfImageSamples.js';
 import { encodePdfPng } from './pdfPng.js';
-function arraysEqual(left, right) {
+function arraysEqual(left: readonly number[], right: readonly number[]): boolean {
     return left.length === right.length
         && left.every((value, index) => value === right[index]);
 }
-export function encodeOpaqueEightBitPdfImage(context, stream, resolved) {
+export function encodeOpaqueEightBitPdfImage(context: PdfImageEncodingContext, stream: PdfStreamValue, resolved: PdfResolvedImagePixels): Buffer | null {
     if (stream.dict.entries.Mask !== undefined
         || stream.dict.entries.SMask !== undefined) {
         return null;

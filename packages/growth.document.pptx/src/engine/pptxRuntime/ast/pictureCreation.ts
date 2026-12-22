@@ -54,7 +54,7 @@ export function createPptxPictureMarkup(profile, shape, blip) {
   ]);
 }
 
-export function writePptxPictureSourceMarkup(blip, profile, embeddedId, vectorId, existingSvg) {
+export function writePptxPictureSourceMarkup(blip, profile, embeddedId, vectorId, existingSvg?) {
   setOoxmlAttribute(blip, ooxmlName('xmlns', 'r', OOXML_NAMESPACE.xmlns), profile.relationshipAttributes);
   setOoxmlAttribute(blip, ooxmlName('r', 'embed', profile.relationshipAttributes), embeddedId);
   if (!existingSvg) setOoxmlAttribute(blip, ooxmlName('r', 'link', profile.relationshipAttributes), undefined);

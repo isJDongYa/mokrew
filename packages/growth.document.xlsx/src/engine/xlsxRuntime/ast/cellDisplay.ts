@@ -31,6 +31,6 @@ export function formattedXlsxValue(ast: XlsxReadAst, sheet: Worksheet, cell: Cel
       const result=evaluateXlsxNumberFormat(xlsxIsoDateSerial(cell.content.iso,dateSystem),code,{dateSystem});
       return result.kind==='dateTime'?String(result.text):String(value);
     }
-    return evaluateXlsxNumberFormat(value,code,{dateSystem:xlsxCalendarSystem(ast.workbook)}).text as string;
+    return evaluateXlsxNumberFormat(value as number,code,{dateSystem:xlsxCalendarSystem(ast.workbook)}).text;
   } catch { return String(value); }
 }

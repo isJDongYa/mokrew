@@ -1,8 +1,8 @@
-// @ts-nocheck
+import type { WordDocumentEditCommand, WordSessionSnapshot } from '../wordTypes.js';
 import { nextDocumentParagraphId } from './native/wordIdentifiers.js';
 import { findParagraphLocation } from '../ast/documentTree.js';
 
-export function prepareDocxParagraphLifecycleEdit(ast, command) {
+export function prepareDocxParagraphLifecycleEdit(ast: WordSessionSnapshot, command: WordDocumentEditCommand) {
   // The native editor preserves the insertion order when body content follows the final section properties.
   const lastSection = ast.word.sections.at(-1);
   if (lastSection && lastSection.endBlockIndex < ast.word.blocks.length) return undefined;
@@ -11,7 +11,7 @@ export function prepareDocxParagraphLifecycleEdit(ast, command) {
   return undefined;
 }
 
-function insertParagraph(ast, command) {
+function insertParagraph(ast: WordSessionSnapshot, command: WordDocumentEditCommand) {
   if (command.position!==undefined && (!['before','after'].includes(command.position) || !command.afterParagraphId)) {
     throw new TypeError('DOCX paragraph position requires a paragraph anchor and before or after');
   }
@@ -33,14 +33,14 @@ function insertParagraph(ast, command) {
   }, `docx:${id}`, 'insert', { kind: 'word.deleteParagraph', paragraphId: id });
 }
 
-function deleteParagraph(ast, command) {
+function deleteParagraph(ast: WordSessionSnapshot, command: WordDocumentEditCommand) {
   const location = findParagraphLocation(ast.word.blocks, command.paragraphId);
   if (!location) throw new Error(`DOCX paragraph was not found: ${command.paragraphId}`);
   if (paragraphCount(ast.word.blocks) <= 1) throw new Error('A DOCX document must retain at least one paragraph');
   if (!isSimpleParagraph(location.paragraph)) return undefined;
   // A paragraph ending a section must be restored from the original AST.
   if (location.container === ast.word.blocks
-    && ast.word.sections.slice(0, -1).some(section => section.endBlockIndex === location.index + 1)) return undefined;
+    && ast.word.sections.slice(0, -1).some((section: Record<string, any>) => section.endBlockIndex === location.index + 1)) return undefined;
   const previous = location.container[location.index - 1];
   if (previous && previous.type !== 'paragraph') return undefined;
   if (!previous && location.container !== ast.word.blocks) return undefined;
@@ -56,7 +56,7 @@ function deleteParagraph(ast, command) {
   return describeEdit(ast, { ...command, paragraphId: paragraph.id }, paragraph.meta.nodeId, 'remove', inverse);
 }
 
-function describeEdit(ast, writeCommand, nodeId, kind, inverse) {
+function describeEdit(ast: WordSessionSnapshot, writeCommand: any, nodeId: string, kind: string, inverse: any) {
   return Object.freeze({
     ast,
     changed: true,
@@ -67,7 +67,7 @@ function describeEdit(ast, writeCommand, nodeId, kind, inverse) {
   });
 }
 
-function isSimpleParagraph(paragraph) {
+function isSimpleParagraph(paragraph: Record<string, any>) {
   if (paragraph.runs.length !== 1) return false;
   const run = paragraph.runs[0];
   return !run.revision && !run.math && !run.noteReference && !run.storyReferenceMark
@@ -76,7 +76,7 @@ function isSimpleParagraph(paragraph) {
     && Object.keys(run.directFormat ?? {}).length === 0;
 }
 
-function paragraphCount(blocks) {
+function paragraphCount(blocks: any[]) {
   let count = 0;
   for (const block of blocks) {
     if (block.type === 'paragraph') count += 1;
@@ -87,15 +87,15 @@ function paragraphCount(blocks) {
   return count;
 }
 
-function validatedNewParagraphId(blocks, value) {
+function validatedNewParagraphId(blocks: unknown, value: string) {
   const match = /^word:para:([0-9a-f]{8})$/iu.exec(value);
   if (!match) throw new TypeError(`DOCX paragraph id is invalid: ${value}`);
-  const normalized = match[1].toUpperCase();
-  if (paragraphIds(blocks).has(normalized)) throw new Error(`DOCX paragraph id already exists: ${value}`);
+  const normalized = match[1]!.toUpperCase();
+  if (paragraphIds(blocks as unknown[]).has(normalized)) throw new Error(`DOCX paragraph id already exists: ${value}`);
   return `word:para:${normalized}`;
 }
 
-function paragraphIds(blocks, result = new Set()) {
+function paragraphIds(blocks: any[], result = new Set()) {
   for (const block of blocks) {
     if (block.type === 'paragraph') result.add(block.id.slice('word:para:'.length).toUpperCase());
     else if (block.type === 'table') {

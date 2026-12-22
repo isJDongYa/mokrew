@@ -38,7 +38,7 @@ export function importCustomXml(pkg: Package, donor: Package, conformance: keyof
       const uri = customXmlNamespaces[conformance].schemaLibrary;
       const document = part.syntax ?? parseOoxmlXml(readArchiveText(source,item.partPath),item.partPath);
       const [root] = childOoxmlElements(document,uri,'schemaLibrary');
-      const nodes = childOoxmlElements(root,uri,'schema') as {name:{prefix:string};attributes:{name:{prefix:string;localName:string;namespaceUri:string}}[]}[];
+      const nodes = childOoxmlElements(root!,uri,'schema') as {name:{prefix:string};attributes:{name:{prefix:string;localName:string;namespaceUri:string}}[]}[];
       moved.library = item.library.map((schema,i) => {
         const row = { ...schema };
         for (const name of ['manifestLocation','schemaLocation'] as const) {

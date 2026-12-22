@@ -1,3 +1,4 @@
+import type { OoxmlElementSource } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { extendedType, extendedVectorBase, isExtendedNamespace } from '../ast/extendedProperties.js';
 import { pptxVariantNamespaces } from '../ast/customPropertyValue.js';
@@ -62,7 +63,7 @@ type PropertyParts = {custom?: string; extended?: string};
 export function checkPptxPropertyHost(part: string, source: unknown, parts: PropertyParts, strict: boolean,
   emit: (issue:Issue)=>void) {
   if (part!==parts.custom && part!==parts.extended) return;
-  const [root] = childOoxmlElements(source,undefined,undefined) as Element[];
+  const [root] = childOoxmlElements(source as OoxmlElementSource,undefined,undefined) as Element[];
   const kind = part===parts.custom ? 'custom' : 'extended';
   const expected = strict ? 'http://purl.oclc.org/ooxml/officeDocument/'+kind+'Properties'
     : 'http://schemas.openxmlformats.org/officeDocument/2006/'+kind+'-properties';

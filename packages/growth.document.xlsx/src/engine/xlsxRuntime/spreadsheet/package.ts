@@ -1,4 +1,8 @@
-// @ts-nocheck
+import type { XlsxPackageInspection, XlsxSheetKind } from './spreadsheetTypes.js';
+import type {
+  OoxmlArchiveEntries, OoxmlPackageModel, OoxmlPackageRelationship, OoxmlXmlDocument, OoxmlXmlElement,
+  XlsxNamespaceProfile,
+} from '@mokrew/document/opc/ooxml/index';
 import { readDisplayImages } from '../compatibility/displayImages.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
@@ -25,22 +29,22 @@ const workbookIdentities = Object.freeze({
     'application/vnd.ms-excel.template.macroEnabled.main+xml': 'xltm',
     'application/vnd.ms-excel.sheet.binary.macroEnabled.main': 'xlsb',
 });
-const TRANSITIONAL_PROFILE = Object.freeze({
+const TRANSITIONAL_PROFILE: XlsxNamespaceProfile = Object.freeze({
     conformance: 'transitional',
     spreadsheetml: OOXML_NAMESPACE.spreadsheetml,
     relationshipAttributes: TRANSITIONAL_DOCUMENT_RELATIONSHIPS,
     documentRelationships: TRANSITIONAL_DOCUMENT_RELATIONSHIPS,
     drawingml: OOXML_NAMESPACE.drawingml,
 });
-const STRICT_PROFILE = Object.freeze({
+const STRICT_PROFILE: XlsxNamespaceProfile = Object.freeze({
     conformance: 'strict',
     spreadsheetml: OOXML_NAMESPACE.strictSpreadsheetml,
     relationshipAttributes: STRICT_DOCUMENT_RELATIONSHIPS,
     documentRelationships: STRICT_DOCUMENT_RELATIONSHIPS,
     drawingml: OOXML_NAMESPACE.strictDrawingml,
 });
-export function resolveXlsxWorkbookPart(entries, packageModel) {
-    const model = packageModel ?? parseOoxmlPackageModel(entries, { readXmlPart: path => inspectXlsxPartTree(entries, path) });
+export function resolveXlsxWorkbookPart(entries: OoxmlArchiveEntries, packageModel?: OoxmlPackageModel): string {
+    const model = packageModel ?? parseOoxmlPackageModel(entries, { readXmlPart: (path: string) => inspectXlsxPartTree(entries, path) });
     const part = resolveOoxmlOfficeDocumentPart(entries, {
         label: 'XLSX',
         relationshipTypes: [
@@ -49,12 +53,12 @@ export function resolveXlsxWorkbookPart(entries, packageModel) {
         ],
         contentTypes: Object.keys(workbookIdentities),
     }, model);
-    if (workbookIdentities[ooxmlContentTypeForPart(model.contentTypes, part)] === 'xlsb') {
+    if (workbookIdentities[ooxmlContentTypeForPart(model.contentTypes, part)! as keyof typeof workbookIdentities] === 'xlsb') {
         throw new Error(`此包的工作簿主部件 ${part} 使用 XLSB 二进制格式，请在 Excel 中另存为 XLSX。`);
     }
     return part;
 }
-export function inspectXlsxPackage(entries, packageModel?: ReturnType<typeof parseOoxmlPackageModel>, readPart = path => inspectXlsxPartTree(entries, path)) {
+export function inspectXlsxPackage(entries: OoxmlArchiveEntries, packageModel?: ReturnType<typeof parseOoxmlPackageModel>, readPart = (path: string) => inspectXlsxPartTree(entries, path)): XlsxPackageInspection {
     packageModel ??= parseOoxmlPackageModel(entries, { readXmlPart: readPart });
     const workbookPart = resolveXlsxWorkbookPart(entries, packageModel);
     for (const set of packageModel.relationshipSets) {
@@ -66,7 +70,7 @@ export function inspectXlsxPackage(entries, packageModel?: ReturnType<typeof par
         }
     }
     const contentType = ooxmlContentTypeForPart(packageModel.contentTypes, workbookPart);
-    const identity = workbookIdentities[contentType];
+    const identity = workbookIdentities[contentType! as keyof typeof workbookIdentities];
     const workbookDocument = readPart(workbookPart);
     const rawWorkbookRoot = documentRoot(workbookDocument, 'workbook', workbookPart);
     const profile = profileForWorkbook(rawWorkbookRoot, workbookPart);
@@ -91,7 +95,7 @@ export function inspectXlsxPackage(entries, packageModel?: ReturnType<typeof par
         const matches = relationships.filter((candidate) => candidate.id === relationshipId);
         if (matches.length !== 1)
             throw new Error(`XLSX sheet relationship is missing or duplicated: ${name}`);
-        const relationship = matches[0];
+        const relationship = matches[0]!;
         const kind = sheetKindForRelationship(relationship.type, profile, name);
         const partPath = requiredInternalPart(entries, relationship, `${kind} ${name}`);
         const grid = kind === 'worksheet' && indexedWorksheet(entries, partPath);
@@ -109,7 +113,7 @@ export function inspectXlsxPackage(entries, packageModel?: ReturnType<typeof par
     const calcChain = optionalRelatedPart(entries, readPart, relationships, profile, 'calcChain', 'calcChain', profile.spreadsheetml);
     const metadata = optionalRelatedPart(entries, readPart, relationships, profile, 'sheetMetadata', 'metadata', profile.spreadsheetml);
     return Object.freeze({
-        profile, identity, contentType, documentProperties: packageModel.properties,
+        profile, identity: identity as XlsxPackageInspection['identity'], contentType: contentType!, documentProperties: packageModel.properties,
         displayImages: readDisplayImages(entries,packageModel,relationships,profile,readPart),
         parts: Object.freeze({
             workbook: workbookPart,
@@ -122,14 +126,14 @@ export function inspectXlsxPackage(entries, packageModel?: ReturnType<typeof par
         }),
     });
 }
-function profileForWorkbook(root, workbookPart) {
+function profileForWorkbook(root: OoxmlXmlElement, workbookPart: string): XlsxNamespaceProfile {
     if (root.name.namespaceUri === OOXML_NAMESPACE.spreadsheetml)
         return TRANSITIONAL_PROFILE;
     if (root.name.namespaceUri === OOXML_NAMESPACE.strictSpreadsheetml)
         return STRICT_PROFILE;
     throw new Error(`Unsupported XLSX workbook namespace in ${workbookPart}: ${root.name.namespaceUri || '<empty>'}`);
 }
-function assertRelationshipFamily(relationships, profile) {
+function assertRelationshipFamily(relationships: readonly OoxmlPackageRelationship[], profile: XlsxNamespaceProfile): void {
     const governedKinds = new Set(['worksheet', 'chartsheet', 'dialogsheet', 'sharedStrings', 'styles', 'theme', 'calcChain', 'sheetMetadata']);
     for (const relationship of relationships) {
         const kind = relationship.type.slice(relationship.type.lastIndexOf('/') + 1);
@@ -143,7 +147,7 @@ function assertRelationshipFamily(relationships, profile) {
         }
     }
 }
-function sheetKindForRelationship(relationshipType, profile, sheetName) {
+function sheetKindForRelationship(relationshipType: string, profile: XlsxNamespaceProfile, sheetName: string): XlsxSheetKind {
     if (relationshipType === `${profile.documentRelationships}/worksheet`)
         return 'worksheet';
     if (relationshipType === `${profile.documentRelationships}/chartsheet`)
@@ -155,7 +159,7 @@ function sheetKindForRelationship(relationshipType, profile, sheetName) {
         return 'macroSheet';
     throw new Error(`Unsupported XLSX sheet relationship type for ${sheetName}: ${relationshipType}`);
 }
-function assertSheetPartRoot(readPart, partPath, kind, profile) {
+function assertSheetPartRoot(readPart: (...args: any[]) => any, partPath: string, kind: XlsxSheetKind, profile: XlsxNamespaceProfile): void {
     if (kind === 'worksheet')
         return assertPartRootNamespace(readPart, partPath, 'worksheet', profile.spreadsheetml);
     if (kind === 'chartSheet')
@@ -167,7 +171,7 @@ function assertSheetPartRoot(readPart, partPath, kind, profile) {
         throw new Error(`XLSX dialogsheet namespace or root does not match the workbook in ${partPath}`);
     }
 }
-function optionalRelatedPart(entries, readPart, relationships, profile, kind, rootLocalName, rootNamespace) {
+function optionalRelatedPart(entries: OoxmlArchiveEntries, readPart: (...args: any[]) => any, relationships: readonly OoxmlPackageRelationship[], profile: XlsxNamespaceProfile, kind: 'sharedStrings' | 'styles' | 'theme' | 'calcChain' | 'sheetMetadata', rootLocalName: string, rootNamespace: string): string | undefined {
     const matches = relationships.filter(({ type }) => type === `${profile.documentRelationships}/${kind}`);
     if (matches.length > 1)
         throw new Error(`XLSX workbook has multiple ${kind} relationships`);
@@ -178,7 +182,7 @@ function optionalRelatedPart(entries, readPart, relationships, profile, kind, ro
     assertPartRootNamespace(readPart, partPath, rootLocalName, rootNamespace);
     return partPath;
 }
-function requiredInternalPart(entries, relationship, label) {
+function requiredInternalPart(entries: OoxmlArchiveEntries, relationship: OoxmlPackageRelationship, label: string): string {
     if (relationship.targetMode !== 'Internal')
         throw new Error(`XLSX ${label} relationship must be internal`);
     if (!entries.has(relationship.resolvedTarget)) {
@@ -186,7 +190,7 @@ function requiredInternalPart(entries, relationship, label) {
     }
     return relationship.resolvedTarget;
 }
-function assertPartRootNamespace(readPart, partPath, localName, namespaceUri) {
+function assertPartRootNamespace(readPart: (...args: any[]) => any, partPath: string, localName: string, namespaceUri: string): void {
     const document = readPart(partPath);
     const root = documentRoot(document, localName, partPath);
     const semanticRoot = documentRoot(processMarkupCompatibility(document, SUPPORTED_XLSX_NAMESPACES), localName, partPath);
@@ -194,7 +198,7 @@ function assertPartRootNamespace(readPart, partPath, localName, namespaceUri) {
         throw new Error(`XLSX ${localName} namespace does not match the workbook in ${partPath}`);
     }
 }
-function documentRoot(document, localName, partPath) {
+function documentRoot(document: OoxmlXmlDocument, localName: string, partPath: string): OoxmlXmlElement {
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.localName !== localName) {
         throw new Error(`XLSX ${localName} root is missing: ${partPath}`);

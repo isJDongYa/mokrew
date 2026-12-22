@@ -1,4 +1,7 @@
-// @ts-nocheck
+import type { PresentationDrawing, PresentationEdit, PresentationSlide } from '../presentationTypes.js';
+import type {
+  OoxmlArchiveEntries, OoxmlPackageModel, OoxmlPackageRelationship, OoxmlXmlDocument, OoxmlXmlElement,
+} from '@mokrew/document/opc/ooxml/index';
 import * as path from 'node:path';
 
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
@@ -65,14 +68,14 @@ const ELEMENT_MONIKER_BY_TYPE = Object.freeze({
 const COORDINATE_MIN = -27_273_042_329_600;
 const COORDINATE_MAX = 27_273_042_316_900;
 
-export function parsePptxModernCommentAuthors(entries, packageModel, presentationPart) {
+export function parsePptxModernCommentAuthors(entries: OoxmlArchiveEntries, packageModel: Pick<OoxmlPackageModel, 'relationshipSets' | 'contentTypes' | 'propertyParts' | 'specialParts'>, presentationPart: string) {
   const relationships = pptxRelationshipsFor(packageModel, presentationPart)
     .filter(({ type }) => type === PPTX_MODERN_AUTHORS_RELATIONSHIP);
   if (relationships.length > 1) throw new Error('PPTX has multiple modern comment author relationships');
   if (relationships.length === 0) return new Map();
-  const relationship = relationships[0];
+  const relationship = relationships[0]!;
   const partPath = requiredInternalPart(entries, relationship, 'modern comment author');
-  assertContentType(packageModel, partPath, PPTX_MODERN_AUTHORS_CONTENT_TYPE, 'modern comment author');
+  assertContentType(packageModel as OoxmlPackageModel, partPath, PPTX_MODERN_AUTHORS_CONTENT_TYPE, 'modern comment author');
   if (pptxRelationshipsFor(packageModel, partPath).length > 0) {
     throw new Error('PPTX modern comment author part must not have relationships');
   }
@@ -93,27 +96,27 @@ export function parsePptxModernCommentAuthors(entries, packageModel, presentatio
   return authors;
 }
 
-export function parsePptxModernCommentsForSlide(entries, packageModel, slideRecord, authors, elements = [], incomingMarkup, rawSlideRoot) {
-  const target = modernCommentPartForSlide(entries, packageModel, slideRecord, { required: false, incomingMarkup, rawSlideRoot });
+export function parsePptxModernCommentsForSlide(entries: OoxmlArchiveEntries, packageModel: unknown, slideRecord: unknown, authors: unknown, elements: readonly PresentationDrawing[] = [], incomingMarkup: unknown, rawSlideRoot: any) {
+  const target = modernCommentPartForSlide(entries, packageModel as Parameters<typeof modernCommentPartForSlide>[1], slideRecord as Parameters<typeof modernCommentPartForSlide>[2], { required: false, incomingMarkup, rawSlideRoot });
   if (!target) return Object.freeze([]);
-  const seenIds = new Set();
+  const seenIds = new Set<string>();
   return Object.freeze(elementChildrenInNamespace(target.root, 'cm', PPTX_MODERN_COMMENTS_NAMESPACE)
-    .map((comment) => parseModernComment(comment, authors, target.partPath, seenIds, slideRecord, elements)));
+    .map((comment) => parseModernComment(comment, authors as Parameters<typeof parseModernComment>[1], target.partPath, seenIds, slideRecord, elements)));
 }
 
 /** Writes the accepted semantic change while retaining unrelated native markup in touched parts. */
-export function writePptxModernCommentChange(entries, change) {
+export function writePptxModernCommentChange(entries: Map<string, Uint8Array>, change: Record<string, any>) {
   const context = modernEditContext(entries, change.slideId);
   if (change.kind === 'insertThread') {
     ensureModernAuthor(entries, context, change.author);
     const target = ensureModernCommentPart(entries, context);
-    target.root.children.push(createModernComment(change.node));
+    target.root!.children.push(createModernComment(change.node));
     writeArchiveText(entries, target.partPath, serializeOoxmlXml(target.document));
     return;
   }
 
   const target = modernCommentPartForSlide(entries, context.inspection.packageModel, context.slide, { required: true });
-  const comment = elementChildrenInNamespace(target.root, 'cm', PPTX_MODERN_COMMENTS_NAMESPACE)
+  const comment = elementChildrenInNamespace(target!.root, 'cm', PPTX_MODERN_COMMENTS_NAMESPACE)
     .find((element) => attribute(element, 'id')?.toUpperCase() === change.commentId);
   if (!comment) throw new Error(`PPTX modern comment was not found: ${change.commentId}`);
   const node = change.replyId === undefined ? comment : modernReply(comment, change.replyId);
@@ -128,7 +131,7 @@ export function writePptxModernCommentChange(entries, change) {
   } else if (change.kind === 'update') {
     writeModernCommentFields(node, change.fields);
   } else if (change.kind === 'delete') {
-    if (change.replyId === undefined) removeNode(target.root, comment);
+    if (change.replyId === undefined) removeNode(target!.root, comment);
     else {
       const replyList = firstChildInNamespace(comment, 'replyLst', PPTX_MODERN_COMMENTS_NAMESPACE);
       removeNode(replyList, node);
@@ -142,15 +145,15 @@ export function writePptxModernCommentChange(entries, change) {
   } else {
     throw new Error(`Unsupported PPTX modern comment change: ${change.kind}`);
   }
-  writeArchiveText(entries, target.partPath, serializeOoxmlXml(target.document));
+  writeArchiveText(entries, target!.partPath, serializeOoxmlXml(target!.document));
   if (change.kind === 'delete'
-    && elementChildrenInNamespace(target.root, 'cm', PPTX_MODERN_COMMENTS_NAMESPACE).length === 0) {
-    removeModernCommentPart(entries, context, target);
+    && elementChildrenInNamespace(target!.root, 'cm', PPTX_MODERN_COMMENTS_NAMESPACE).length === 0) {
+    removeModernCommentPart(entries, context, target!);
   }
   if (change.kind === 'delete' || change.kind === 'deleteReaction') pruneUnusedModernAuthors(entries);
 }
 
-export function normalizePptxModernCommentAuthor(command) {
+export function normalizePptxModernCommentAuthor(command: PresentationEdit) {
   return compact({
     name: nonemptyString(command.authorName, 'modern comment author name'),
     initials: command.authorInitials === undefined ? undefined : string(command.authorInitials, 'modern comment author initials'),
@@ -159,9 +162,9 @@ export function normalizePptxModernCommentAuthor(command) {
   });
 }
 
-export function normalizePptxModernCommentContent(command, clock, reply = false) {
+export function normalizePptxModernCommentContent(command: PresentationEdit, clock: unknown, reply = false) {
   return {
-    createdAt: commentTimestamp(command.createdAt, clock),
+    createdAt: commentTimestamp(command.createdAt, clock as Parameters<typeof commentTimestamp>[1]),
     ...(command.text === undefined ? {} : {
       text: nonemptyString(command.text, reply ? 'modern comment reply text' : 'modern comment text'),
     }),
@@ -169,22 +172,22 @@ export function normalizePptxModernCommentContent(command, clock, reply = false)
   };
 }
 
-export function normalizePptxModernCommentThread(command, slide) {
+export function normalizePptxModernCommentThread(command: PresentationEdit, slide: PresentationSlide) {
   return compact({
     position: optionalPosition(command),
     anchor: normalizedAnchorCommand(command.anchor, slide, slide.elements),
   });
 }
 
-export function assertPptxModernCommentReplyFields(command) {
+export function assertPptxModernCommentReplyFields(command: PresentationEdit) {
   if (ROOT_COMMENT_FIELDS.some((field) => command[field] !== undefined)) {
     if (command.anchor !== undefined) throw new TypeError('PPTX modern comment reply cannot contain an anchor');
     throw new TypeError('PPTX modern comment reply cannot contain position or task properties');
   }
 }
 
-export function normalizePptxModernCommentUpdate(command, slide, authors) {
-  const fields = {};
+export function normalizePptxModernCommentUpdate(command: PresentationEdit, slide: PresentationSlide, authors: any[]) {
+  const fields: Record<string, any> = {};
   if (command.text !== undefined) fields.text = command.text === null ? undefined : string(command.text, 'modern comment text');
   if (command.status !== undefined) {
     const status = string(command.status, 'modern comment status');
@@ -232,7 +235,7 @@ export function normalizePptxModernCommentUpdate(command, slide, authors) {
 export { commentTimestamp as pptxModernCommentTimestamp, standardGuid as pptxModernCommentId,
   reactionType as pptxModernCommentReactionType };
 
-function parseModernComment(comment, authors, partPath, seenIds, slideRecord, elements) {
+function parseModernComment(comment: OoxmlXmlElement, authors: Map<string, any>, partPath: string, seenIds: Set<string>, slideRecord: unknown, elements: readonly PresentationDrawing[]) {
   const base = parseModernCommentProperties(comment, authors, seenIds, 'modern comment');
   const anchor = parseModernCommentAnchors(elementChildren(comment).filter(isModernCommentAnchor), slideRecord, elements);
   const position = firstChildInNamespace(comment, 'pos', PPTX_MODERN_COMMENTS_NAMESPACE);
@@ -260,7 +263,7 @@ function parseModernComment(comment, authors, partPath, seenIds, slideRecord, el
   }));
 }
 
-function parseModernCommentProperties(node, authors, seenIds, label) {
+function parseModernCommentProperties(node: OoxmlXmlElement, authors: Map<string, any>, seenIds: Set<string>, label: string) {
   const id = standardGuid(attribute(node, 'id'), `${label} id`);
   if (seenIds.has(id)) throw new Error(`PPTX repeats ${label} id: ${id}`);
   seenIds.add(id);
@@ -285,7 +288,7 @@ function parseModernCommentProperties(node, authors, seenIds, label) {
   }));
 }
 
-function parseModernCommentReactions(node, authors, label) {
+function parseModernCommentReactions(node: OoxmlXmlElement, authors: Map<string, any>, label: string) {
   const result = [];
   for (const reactions of modernReactionRoots(node)) {
     for (const reaction of elementChildrenInNamespace(reactions, 'rxn', PPTX_MODERN_REACTIONS_NAMESPACE)) {
@@ -309,7 +312,7 @@ function parseModernCommentReactions(node, authors, label) {
   return Object.freeze(result);
 }
 
-function addModernCommentReaction(node, value) {
+function addModernCommentReaction(node: OoxmlXmlElement, value: Record<string, any>) {
   const duplicate = modernReactionRoots(node).some((reactions) => (
     elementChildrenInNamespace(reactions, 'rxn', PPTX_MODERN_REACTIONS_NAMESPACE).some((reaction) => (
       attribute(reaction, 'type') === value.type
@@ -330,7 +333,7 @@ function addModernCommentReaction(node, value) {
     reaction = ooxmlElement(ooxmlName('p223', 'rxn', PPTX_MODERN_REACTIONS_NAMESPACE), [
       { name: ooxmlName('', 'type', ''), value: value.type },
     ]);
-    roots[0].children.push(reaction);
+    roots[0]!.children.push(reaction);
   }
   reaction.children.push(ooxmlElement(ooxmlName('p223', 'instance', PPTX_MODERN_REACTIONS_NAMESPACE), [
     { name: ooxmlName('', 'time', ''), value: value.createdAt },
@@ -338,7 +341,7 @@ function addModernCommentReaction(node, value) {
   ]));
 }
 
-function createModernReactionRoot(node) {
+function createModernReactionRoot(node: OoxmlXmlElement) {
   let extensionList = firstChildInNamespace(node, 'extLst', PPTX_MODERN_COMMENTS_NAMESPACE);
   if (!extensionList) {
     extensionList = ooxmlElement(ooxmlName('p188', 'extLst', PPTX_MODERN_COMMENTS_NAMESPACE));
@@ -356,7 +359,7 @@ function createModernReactionRoot(node) {
   return reactions;
 }
 
-function deleteModernCommentReaction(node, type, authorId) {
+function deleteModernCommentReaction(node: OoxmlXmlElement, type: string, authorId: string) {
   let removed = false;
   const extensionList = firstChildInNamespace(node, 'extLst', PPTX_MODERN_COMMENTS_NAMESPACE);
   for (const extension of modernReactionExtensions(node)) {
@@ -385,11 +388,11 @@ function deleteModernCommentReaction(node, type, authorId) {
 // Task records are metadata of the local thread. An anchor is descriptive,
 // never an instruction to resolve another file or a provider account.
 const taskNamespace='http://schemas.microsoft.com/office/powerpoint/2022/08/main';
-function modernTaskHistory(comment) {
+function modernTaskHistory(comment: any) {
   const tasks=modernReactionExtensions(comment).flatMap(ext=>elementChildrenInNamespace(ext,'taskDetails',taskNamespace));
   if(!tasks.length) return undefined;
-  const parts=(node,key)=>elementChildrenInNamespace(node,key,taskNamespace);
-  const first=(node,key)=>parts(node,key)[0];
+  const parts=(node: OoxmlXmlElement,key: string)=>elementChildrenInNamespace(node,key,taskNamespace);
+  const first=(node: OoxmlXmlElement | undefined,key: string)=>parts(node!,key)[0];
   const events=tasks.flatMap(task=>parts(task,'history').flatMap(history=>parts(history,'event')));
   const kinds=['asgn','add','title','date','pcntCmplt','unasgnAll','undo','unknown'];
   return Object.freeze(events.map(event=>{
@@ -400,20 +403,20 @@ function modernTaskHistory(comment) {
       id:attribute(event,'id'),time:attribute(event,'time'),authorId:attribute(first(event,'atrbtn'),'authorId'),
       commentId:anchor,
       kind,assigneeId:kind==='asgn'?attribute(action,'authorId'):undefined,
-      value:['title','pcntCmplt'].includes(kind)?attribute(action,'val'):undefined,
+      value:['title','pcntCmplt'].includes(kind!)?attribute(action,'val'):undefined,
       startDate:kind==='date'?attribute(action,'stDt'):undefined,dueDate:kind==='date'?attribute(action,'endDt'):undefined,
       undoEventId:kind==='undo'?attribute(action,'id'):undefined,
     }));
   }));
 }
 
-function modernReactionRoots(node) {
+function modernReactionRoots(node: OoxmlXmlElement) {
   return modernReactionExtensions(node).flatMap((extension) => (
     elementChildrenInNamespace(extension, 'reactions', PPTX_MODERN_REACTIONS_NAMESPACE)
   ));
 }
 
-function modernReactionExtensions(node) {
+function modernReactionExtensions(node: OoxmlXmlElement) {
   const extensionList = firstChildInNamespace(node, 'extLst', PPTX_MODERN_COMMENTS_NAMESPACE);
   return elementChildren(extensionList, 'ext').filter(({ name }) => (
     name.namespaceUri === OOXML_NAMESPACE.presentationml
@@ -421,14 +424,14 @@ function modernReactionExtensions(node) {
   ));
 }
 
-function modernEditContext(entries, slideId) {
+function modernEditContext(entries: OoxmlArchiveEntries, slideId: string) {
   const inspection = inspectPptxPackage(entries);
-  const slide = inspection.parts.slides.find(({ id }) => id === String(slideId));
+  const slide = inspection.parts.slides.find(({ id }: { id: string }) => id === String(slideId));
   if (!slide) throw new Error(`PPTX slide was not found: ${slideId}`);
   return { entries, inspection, slide };
 }
 
-function modernCommentExtensions(slideRoot) {
+function modernCommentExtensions(slideRoot: OoxmlXmlElement) {
   return elementChildren(slideRoot, 'extLst').flatMap((list) => elementChildren(list, 'ext'))
     .filter((element) => attribute(element, 'uri') === PPTX_MODERN_COMMENT_EXTENSION_URI);
 }
@@ -436,12 +439,12 @@ function modernCommentExtensions(slideRoot) {
 // After a missing slide reference, locate the same fault on later slides.
 // Only inspect sources with a unique modern relationship. Never follow a
 // target or allow a secondary fault to replace the original rejection.
-export function* locateMissingCommentReferences(cause, slides, index, selectedSlideIds, readRoot) {
+export function* locateMissingCommentReferences(cause: Record<string, any>, slides: any[], index: number, selectedSlideIds: Set<string>, readRoot: (...args: any[]) => any) {
   const missing = [...cause.diagnostic.missingCommentReferences];
   for (let i = index + 1; i < slides.length && missing.length < 128; i++) {
     const { id, partPath, relationships } = slides[i];
     if (selectedSlideIds && !selectedSlideIds.has(id)) continue;
-    const modern = relationships.filter(item => item.type === PPTX_MODERN_COMMENTS_RELATIONSHIP);
+    const modern = relationships.filter((item: Record<string, any>) => item.type === PPTX_MODERN_COMMENTS_RELATIONSHIP);
     if (modern.length !== 1) continue;
     yield;
     try {
@@ -463,7 +466,7 @@ export function* locateMissingCommentReferences(cause, slides, index, selectedSl
   }, cause);
 }
 
-function modernCommentPartForSlide(entries, packageModel, slideRecord, { required, incomingMarkup, rawSlideRoot }) {
+function modernCommentPartForSlide(entries: OoxmlArchiveEntries, packageModel: Pick<OoxmlPackageModel, 'relationshipSets' | 'contentTypes' | 'propertyParts' | 'specialParts'>, slideRecord: Record<string, any>, { required, incomingMarkup, rawSlideRoot }: Record<string, any>) {
   // The reader already has the unprojected slide, including all MCE branches.
   // Writers continue to obtain a private mutable document.
   const slideDocument = rawSlideRoot ? undefined : parseOoxmlXml(readArchiveText(entries, slideRecord.partPath), slideRecord.partPath);
@@ -482,7 +485,7 @@ function modernCommentPartForSlide(entries, packageModel, slideRecord, { require
     // A producer can drop the slide extension yet leave the native thread
     // relationship in place. Never guess its attachment or silently delete it.
     const remaining = relationships.length === 1 ? relationships[0] : undefined;
-    const id = commentRelations.length === 1 ? relationshipAttribute(commentRelations[0], 'id') : remaining?.id;
+    const id = commentRelations.length === 1 ? relationshipAttribute(commentRelations[0]!, 'id') : remaining?.id;
     throw new PptxParseError({
       code: 'broken-relationship',
       ...(remaining && !commentRelations.length ? {
@@ -497,7 +500,7 @@ function modernCommentPartForSlide(entries, packageModel, slideRecord, { require
       },
     });
   }
-  const relationshipId = relationshipAttribute(commentRelations[0], 'id');
+  const relationshipId = relationshipAttribute(commentRelations[0]!, 'id');
   const relationship = relationships.find(({ id }) => id === relationshipId);
   if (!relationship) throw new PptxParseError({
     code: 'broken-relationship',
@@ -505,14 +508,14 @@ function modernCommentPartForSlide(entries, packageModel, slideRecord, { require
     location: { partPath: slideRecord.partPath, ...(relationshipId ? { relationshipId } : {}) },
   });
   const partPath = requiredInternalPart(entries, relationship, 'modern comment');
-  assertContentType(packageModel, partPath, PPTX_MODERN_COMMENTS_CONTENT_TYPE, 'modern comment');
+  assertContentType(packageModel as OoxmlPackageModel, partPath, PPTX_MODERN_COMMENTS_CONTENT_TYPE, 'modern comment');
   const document = incomingMarkup?.get(partPath) ?? parseOoxmlXml(readArchiveText(entries, partPath), partPath);
   const partRoot = root(document);
   assertRoot(partRoot, 'cmLst', partPath);
   return { relationship, extension: extension[0], partPath, document, root: partRoot, slideDocument, slideRoot };
 }
 
-function ensureModernAuthor(entries, context, { id, name, initials, userId, providerId }) {
+function ensureModernAuthor(entries: Map<string, Uint8Array>, context: Record<string, any>, { id, name, initials, userId, providerId }: Record<string, any>) {
   const target = ensureModernAuthorPart(entries, context);
   const existing = elementChildrenInNamespace(target.root, 'author', PPTX_MODERN_COMMENTS_NAMESPACE)
     .find((author) => attribute(author, 'id')?.toUpperCase() === id);
@@ -525,16 +528,16 @@ function ensureModernAuthor(entries, context, { id, name, initials, userId, prov
     { name: ooxmlName('', 'providerId', ''), value: providerId },
   ];
   const element = ooxmlElement(ooxmlName('p188', 'author', PPTX_MODERN_COMMENTS_NAMESPACE), attributes);
-  target.root.children.push(element);
-  writeArchiveText(entries, target.partPath, serializeOoxmlXml(target.document));
+  target.root!.children.push(element);
+  writeArchiveText(entries, target.partPath, serializeOoxmlXml(target.document as OoxmlXmlDocument));
 }
 
-function ensureModernAuthorPart(entries, context) {
+function ensureModernAuthorPart(entries: Map<string, Uint8Array>, context: Record<string, any>) {
   const relationships = pptxRelationshipsFor(context.inspection.packageModel, context.inspection.parts.presentation)
     .filter(({ type }) => type === PPTX_MODERN_AUTHORS_RELATIONSHIP);
   if (relationships.length > 1) throw new Error('PPTX has multiple modern comment author relationships');
   if (relationships.length === 1) {
-    const partPath = requiredInternalPart(entries, relationships[0], 'modern comment author');
+    const partPath = requiredInternalPart(entries, relationships[0]!, 'modern comment author');
     assertContentType(context.inspection.packageModel, partPath, PPTX_MODERN_AUTHORS_CONTENT_TYPE, 'modern comment author');
     const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
     const partRoot = root(document);
@@ -543,7 +546,7 @@ function ensureModernAuthorPart(entries, context) {
   }
   const partPath = allocatePptxModernCommentPath(entries, context.inspection.parts.presentation, 'authors');
   const document = modernDocument('authorLst');
-  writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+  writeArchiveText(entries, partPath, serializeOoxmlXml(document as OoxmlXmlDocument));
   updateOoxmlContentTypes(entries, { overrides: { [partPath]: PPTX_MODERN_AUTHORS_CONTENT_TYPE } });
   updateOoxmlRelationships(entries, context.inspection.parts.presentation, { upsert: [{
     id: allocateRelationshipId(pptxRelationshipsFor(context.inspection.packageModel, context.inspection.parts.presentation)),
@@ -551,15 +554,15 @@ function ensureModernAuthorPart(entries, context) {
     target: relativeTarget(context.inspection.parts.presentation, partPath),
     targetMode: 'Internal',
   }] });
-  return { partPath, document, root: root(document) };
+  return { partPath, document, root: root(document as OoxmlXmlDocument) };
 }
 
-function ensureModernCommentPart(entries, context) {
+function ensureModernCommentPart(entries: Map<string, Uint8Array>, context: Record<string, any>) {
   const existing = modernCommentPartForSlide(entries, context.inspection.packageModel, context.slide, { required: false });
   if (existing) return existing;
   const partPath = allocatePptxModernCommentPath(entries, context.inspection.parts.presentation, 'comments');
   const document = modernDocument('cmLst');
-  writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+  writeArchiveText(entries, partPath, serializeOoxmlXml(document as OoxmlXmlDocument));
   updateOoxmlContentTypes(entries, { overrides: { [partPath]: PPTX_MODERN_COMMENTS_CONTENT_TYPE } });
   const relationshipId = allocateRelationshipId(context.slide.relationships);
   updateOoxmlRelationships(entries, context.slide.partPath, { upsert: [{
@@ -569,7 +572,7 @@ function ensureModernCommentPart(entries, context) {
     targetMode: 'Internal',
   }] });
   const slideDocument = parseOoxmlXml(readArchiveText(entries, context.slide.partPath), context.slide.partPath);
-  const slideRoot = root(slideDocument);
+  const slideRoot = root(slideDocument)!;
   let extensionList = firstChild(slideRoot, 'extLst');
   if (!extensionList) {
     extensionList = ooxmlElement(ooxmlName(slideRoot.name.prefix, 'extLst', slideRoot.name.namespaceUri));
@@ -585,10 +588,10 @@ function ensureModernCommentPart(entries, context) {
     ]),
   ]));
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(slideDocument));
-  return { partPath, document, root: root(document) };
+  return { partPath, document, root: root(document as OoxmlXmlDocument) };
 }
 
-function createModernComment(value) {
+function createModernComment(value: Record<string, any>) {
   const children = [
     ...modernCommentAnchorElements(value.anchor),
     ...(value.position ? [ooxmlElement(ooxmlName('p188', 'pos', PPTX_MODERN_COMMENTS_NAMESPACE), [
@@ -600,13 +603,13 @@ function createModernComment(value) {
   return ooxmlElement(ooxmlName('p188', 'cm', PPTX_MODERN_COMMENTS_NAMESPACE), modernCommentAttributes(value), children);
 }
 
-function createModernReply(value) {
+function createModernReply(value: Record<string, any>) {
   return ooxmlElement(ooxmlName('p188', 'reply', PPTX_MODERN_COMMENTS_NAMESPACE), modernCommentAttributes(value),
     value.text === undefined ? [] : [modernTextBody(value.text)]);
 
 }
 
-function modernCommentAttributes(value) {
+function modernCommentAttributes(value: Record<string, any>) {
   return [
     { name: ooxmlName('', 'id', ''), value: value.id },
     { name: ooxmlName('', 'authorId', ''), value: value.authorId },
@@ -615,7 +618,7 @@ function modernCommentAttributes(value) {
   ];
 }
 
-function modernTextBody(text) {
+function modernTextBody(text: string) {
   // The p188 extension imports the Transitional DrawingML schema for its own text body.
   const drawingml = OOXML_NAMESPACE.drawingml;
   return ooxmlElement(ooxmlName('p188', 'txBody', PPTX_MODERN_COMMENTS_NAMESPACE), [], [
@@ -629,7 +632,7 @@ function modernTextBody(text) {
   ]);
 }
 
-function writeModernCommentFields(node, fields) {
+function writeModernCommentFields(node: OoxmlXmlElement, fields: Record<string, any>) {
   if (Object.hasOwn(fields, 'text')) {
     const existing = firstChildInNamespace(node, 'txBody', PPTX_MODERN_COMMENTS_NAMESPACE);
     if (fields.text === undefined) {
@@ -644,7 +647,7 @@ function writeModernCommentFields(node, fields) {
     ['status', 'status'], ['createdAt', 'created'], ['title', 'title'],
     ['startDate', 'startDate'], ['dueDate', 'dueDate'],
   ]) {
-    if (Object.hasOwn(fields, field)) setOoxmlAttribute(node, ooxmlName('', attributeName, ''), fields[field] || undefined);
+    if (Object.hasOwn(fields, field!)) setOoxmlAttribute(node, ooxmlName('', attributeName!, ''), fields[field!] || undefined);
   }
   if (Object.hasOwn(fields, 'assignedAuthorIds')) {
     setOoxmlAttribute(node, ooxmlName('', 'assignedTo', ''), fields.assignedAuthorIds.join(' ') || undefined);
@@ -657,7 +660,7 @@ function writeModernCommentFields(node, fields) {
     const anchors = elementChildren(node).filter(isModernCommentAnchor);
     const replacement = modernCommentAnchorElements(fields.anchor);
     if (anchors.length > 0) {
-      const index = node.children.indexOf(anchors[0]);
+      const index = node.children.indexOf(anchors[0]!);
       for (const anchor of anchors) removeNode(node, anchor);
       node.children.splice(index, 0, ...replacement);
     } else {
@@ -677,14 +680,14 @@ function writeModernCommentFields(node, fields) {
   }
 }
 
-function modernReply(comment, replyId) {
+function modernReply(comment: OoxmlXmlElement, replyId: string) {
   const reply = descendantsInNamespace(comment, 'reply', PPTX_MODERN_COMMENTS_NAMESPACE)
     .find((element) => attribute(element, 'id')?.toUpperCase() === replyId);
   if (!reply) throw new Error(`PPTX modern comment reply was not found: ${replyId}`);
   return reply;
 }
 
-function removeModernCommentPart(entries, context, target) {
+function removeModernCommentPart(entries: Map<string, Uint8Array>, context: Record<string, any>, target: Record<string, any>) {
   updateOoxmlRelationships(entries, context.slide.partPath, { removeIds: [target.relationship.id] });
   const slideDocument = target.slideDocument;
   const slideRoot = target.slideRoot;
@@ -696,7 +699,7 @@ function removeModernCommentPart(entries, context, target) {
   updateOoxmlContentTypes(entries, { overrides: { [target.partPath]: null }, cleanupOrphans: true, cleanupUnusedDefaults: true });
 }
 
-function pruneUnusedModernAuthors(entries) {
+function pruneUnusedModernAuthors(entries: Map<string, Uint8Array>) {
   const inspection = inspectPptxPackage(entries);
   const referencedAuthorIds = new Set();
   for (const slide of inspection.parts.slides) {
@@ -713,7 +716,7 @@ function pruneUnusedModernAuthors(entries) {
       }
       for (const comment of descendantsInNamespace(partRoot, 'cm', PPTX_MODERN_COMMENTS_NAMESPACE)) {
         for (const event of modernTaskHistory(comment)??[]) {
-          for(const id of [event.authorId,event.assigneeId]) if(id) referencedAuthorIds.add(id.toUpperCase());
+          for(const id of [event.authorId,event.assigneeId]) if(id) referencedAuthorIds.add((id as { toUpperCase(...args: any[]): any }).toUpperCase());
         }
         for (const authorId of modernAuthorIdLexicalList(attribute(comment, 'assignedTo'))) {
           referencedAuthorIds.add(standardGuid(authorId, 'modern comment assigned author id'));
@@ -732,7 +735,7 @@ function pruneUnusedModernAuthors(entries) {
     if (referencedAuthorIds.size > 0) throw new Error('PPTX modern comments have no author part');
     return;
   }
-  const relationship = authorRelationships[0];
+  const relationship = authorRelationships[0]!;
   const partPath = requiredInternalPart(entries, relationship, 'modern comment author');
   const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
   const partRoot = root(document);
@@ -740,7 +743,7 @@ function pruneUnusedModernAuthors(entries) {
   const authors = elementChildrenInNamespace(partRoot, 'author', PPTX_MODERN_COMMENTS_NAMESPACE);
   const knownAuthorIds = new Set(authors.map((author) => standardGuid(attribute(author, 'id'), 'modern comment author id')));
   for (const authorId of referencedAuthorIds) {
-    if (!knownAuthorIds.has(authorId)) throw new Error(`PPTX modern comment references an unknown author: ${authorId}`);
+    if (!knownAuthorIds.has(authorId as string)) throw new Error(`PPTX modern comment references an unknown author: ${authorId}`);
   }
   if (knownAuthorIds.size && referencedAuthorIds.size===knownAuthorIds.size) return;
   for (const author of authors) {
@@ -757,7 +760,7 @@ function pruneUnusedModernAuthors(entries) {
   updateOoxmlContentTypes(entries, { overrides: { [partPath]: null }, cleanupOrphans: true, cleanupUnusedDefaults: true });
 }
 
-function modernDocument(localName) {
+function modernDocument(localName: string) {
   return {
     kind: 'document',
     declaration: { version: '1.0', encoding: 'UTF-8', standalone: 'yes' },
@@ -768,24 +771,24 @@ function modernDocument(localName) {
   };
 }
 
-function requiredRoot(entries, partPath, localName) {
+function requiredRoot(entries: OoxmlArchiveEntries, partPath: string, localName: string) {
   const partRoot = root(parseOoxmlXml(readArchiveText(entries, partPath), partPath));
   assertRoot(partRoot, localName, partPath);
   return partRoot;
 }
 
-function assertRoot(partRoot, localName, partPath) {
+function assertRoot(partRoot: OoxmlXmlElement | undefined, localName: string, partPath: string) {
   if (partRoot?.name.localName !== localName || partRoot.name.namespaceUri !== PPTX_MODERN_COMMENTS_NAMESPACE) {
     throw new Error(`PPTX modern ${localName} root is invalid: ${partPath}`);
   }
 }
 
-function assertContentType(packageModel, partPath, expected, label) {
+function assertContentType(packageModel: OoxmlPackageModel, partPath: string, expected: string, label: string) {
   const actual = ooxmlContentTypeForPart(packageModel.contentTypes, partPath);
   if (actual !== expected) throw new Error(`PPTX ${label} content type is invalid: ${actual ?? '<missing>'}`);
 }
 
-function requiredInternalPart(entries, relationship, label) {
+function requiredInternalPart(entries: OoxmlArchiveEntries, relationship: OoxmlPackageRelationship, label: string): string {
   if (relationship.targetMode !== 'Internal') throw new Error(`PPTX ${label} relationship must be internal`);
   if (!relationship.resolvedTarget || !entries.has(relationship.resolvedTarget)) {
     throw new Error(`PPTX ${label} relationship target is missing: ${relationship.resolvedTarget ?? '<missing>'}`);
@@ -793,7 +796,7 @@ function requiredInternalPart(entries, relationship, label) {
   return relationship.resolvedTarget;
 }
 
-export function allocatePptxModernCommentPath(entries, presentation, kind) {
+export function allocatePptxModernCommentPath(entries: OoxmlArchiveEntries, presentation: string, kind: string) {
   const directory = path.posix.join(path.posix.dirname(presentation), kind);
   if (kind === 'authors') {
     const preferred = path.posix.join(directory, 'authors.xml');
@@ -807,7 +810,7 @@ export function allocatePptxModernCommentPath(entries, presentation, kind) {
   throw new RangeError(`PPTX ${stem} part space is exhausted`);
 }
 
-function allocateRelationshipId(relationships) {
+function allocateRelationshipId(relationships: readonly any[]) {
   const ids = new Set(relationships.map(({ id }) => id));
   for (let index = 1; index <= Number.MAX_SAFE_INTEGER; index += 1) {
     const candidate = `rId${index}`;
@@ -816,11 +819,11 @@ function allocateRelationshipId(relationships) {
   throw new RangeError('PPTX relationship id space is exhausted');
 }
 
-function relativeTarget(sourcePart, targetPart) {
+function relativeTarget(sourcePart: string, targetPart: string): string {
   return path.posix.relative(path.posix.dirname(sourcePart), targetPart);
 }
 
-function optionalPosition(command) {
+function optionalPosition(command: PresentationEdit) {
   if (command.x === undefined && command.y === undefined) return undefined;
   if (command.x === undefined || command.y === undefined) throw new TypeError('PPTX modern comment position requires both x and y');
   return Object.freeze({
@@ -829,35 +832,35 @@ function optionalPosition(command) {
   });
 }
 
-function commentTimestamp(value, clock) {
+function commentTimestamp(value: number, clock?: { now(): Date } | undefined) {
   const candidate = value === undefined ? clock?.now?.() : new Date(nonemptyString(value, 'modern comment createdAt'));
   if (!(candidate instanceof Date) || !Number.isFinite(candidate.valueOf())) throw new TypeError('PPTX modern comment createdAt must be a valid date-time');
   return candidate.toISOString();
 }
 
-function validDateTime(value, label) {
+function validDateTime(value: string | undefined, label: string) {
   const text = nonemptyString(value, label);
   if (!Number.isFinite(new Date(text).valueOf())) throw new Error(`PPTX ${label} is invalid: ${text}`);
   return text;
 }
 
-function optionalValidDateTime(value, label) {
+function optionalValidDateTime(value: string | undefined, label: string) {
   return value === undefined ? undefined : validDateTime(value, label);
 }
 
-function normalizedDateTime(value, label) {
+function normalizedDateTime(value: unknown, label: string) {
   const text = nonemptyString(value, label);
   const date = new Date(text);
   if (!Number.isFinite(date.valueOf())) throw new TypeError(`PPTX ${label} must be a valid date-time`);
   return date.toISOString();
 }
 
-function modernAuthorIdLexicalList(value) {
+function modernAuthorIdLexicalList(value: string | undefined) {
   const text = value?.trim() ?? '';
   return text ? text.split(/\s+/u) : [];
 }
 
-function modernAuthorIdList(value, authors) {
+function modernAuthorIdList(value: string | undefined, authors: Pick<ReadonlySet<string>, 'has'>) {
   return modernAuthorIdLexicalList(value).map((item) => {
     const authorId = standardGuid(item, 'modern comment assigned author id');
     if (!authors.has(authorId)) throw new Error(`PPTX modern comment task references an unknown author: ${authorId}`);
@@ -865,7 +868,7 @@ function modernAuthorIdList(value, authors) {
   });
 }
 
-function positiveFixedPercentage(value, label) {
+function positiveFixedPercentage(value: string, label: string) {
   const text = nonemptyString(value, label).trim();
   if (!/^(?:(?:100)|(?:[0-9][0-9]?))(?:\.[0-9][0-9]?)?%$/u.test(text)) {
     throw new Error(`PPTX ${label} is not an ST_PositiveFixedPercentage: ${value}`);
@@ -873,37 +876,37 @@ function positiveFixedPercentage(value, label) {
   return Number(text.slice(0, -1));
 }
 
-function standardGuid(value, label) {
+function standardGuid(value: string | undefined, label: string) {
   const id = nonemptyString(value, label).toUpperCase();
   if (!GUID.test(id)) throw new Error(`PPTX ${label} is not an ST_Guid: ${value}`);
   return id;
 }
 
-function reactionType(value, label = 'modern comment reactionType', ErrorType = TypeError) {
+function reactionType(value: string | undefined, label = 'modern comment reactionType', ErrorType = TypeError) {
   if (typeof value !== 'string') throw new ErrorType(`PPTX ${label} must be a string`);
   if (!value.trim()) throw new ErrorType(`PPTX ${label} must not be empty`);
   return value;
 }
 
-function isModernCommentAnchor(node) {
-  return ANCHOR_NAMESPACE_BY_LOCAL_NAME[node?.name?.localName] === node?.name?.namespaceUri;
+function isModernCommentAnchor(node: OoxmlXmlElement) {
+  return ANCHOR_NAMESPACE_BY_LOCAL_NAME[node?.name?.localName as keyof typeof ANCHOR_NAMESPACE_BY_LOCAL_NAME] === node?.name?.namespaceUri;
 }
 
-function parseModernCommentAnchors(nodes, slideRecord, elements) {
+function parseModernCommentAnchors(nodes: OoxmlXmlElement[], slideRecord: unknown, elements: readonly PresentationDrawing[]) {
   if (nodes.length === 0) return Object.freeze({ kind: 'omitted' });
-  if (nodes.length === 1) return parseModernCommentAnchor(nodes[0], slideRecord, elements);
-  const localName = nodes[0].name.localName;
-  if (!['deMkLst', 'txMkLst'].includes(localName) || nodes.some(node => node.name.localName !== localName)) {
+  if (nodes.length === 1) return parseModernCommentAnchor(nodes[0]!, slideRecord as Record<string, unknown>, elements);
+  const localName = nodes[0]!.name.localName;
+  if (!['deMkLst', 'txMkLst'].includes(localName) || nodes.some((node: OoxmlXmlElement) => node.name.localName !== localName)) {
     throw new Error('PPTX modern comment anchor has more than one kind of moniker list');
   }
   // The p188 choice allows repeated lists in the drawing or text branch. Their order is significant.
   return Object.freeze({
     kind: 'multiple',
-    targets: Object.freeze(nodes.map(node => parseModernCommentAnchor(node, slideRecord, elements))),
+    targets: Object.freeze(nodes.map(node => parseModernCommentAnchor(node, slideRecord as Record<string, unknown>, elements))),
   });
 }
 
-function parseModernCommentAnchor(node, slideRecord, elements) {
+function parseModernCommentAnchor(node: OoxmlXmlElement, slideRecord: Record<string, any>, elements: readonly PresentationDrawing[]) {
   if (node.name.localName === 'unknownAnchor') {
     if (elementChildren(node).length > 0) throw new Error('PPTX modern comment unknown anchor must be empty');
     return Object.freeze({ kind: 'unknown' });
@@ -912,8 +915,8 @@ function parseModernCommentAnchor(node, slideRecord, elements) {
   const slide = parseSlideMonikerSequence(node, slideRecord, node.name.localName === 'sldMkLst' ? 2 : 3);
   if (node.name.localName === 'sldMkLst') return Object.freeze({ kind: 'slide', ...slide });
 
-  const moniker = elementChildren(node)[2];
-  const objectType = DRAWING_MONIKER_TYPES[moniker.name.localName];
+  const moniker = elementChildren(node)[2]!;
+  const objectType = DRAWING_MONIKER_TYPES[moniker.name.localName as keyof typeof DRAWING_MONIKER_TYPES];
   if (moniker.name.namespaceUri !== OOXML_NAMESPACE.drawing2013Command || !objectType) {
     throw new Error('PPTX modern comment drawing anchor has an invalid moniker sequence');
   }
@@ -921,7 +924,7 @@ function parseModernCommentAnchor(node, slideRecord, elements) {
   const matches = allSlideElements(elements).filter(({ id }) => String(id) === shapeId);
   if (matches.length === 0) throw new Error(`PPTX modern comment drawing anchor was not found: ${shapeId}`);
   if (matches.length > 1) throw new Error(`PPTX modern comment drawing anchor is ambiguous: ${shapeId}`);
-  const expectedMoniker = ELEMENT_MONIKER_BY_TYPE[matches[0].type];
+  const expectedMoniker = ELEMENT_MONIKER_BY_TYPE[matches[0]!.type as keyof typeof ELEMENT_MONIKER_BY_TYPE];
   if (expectedMoniker !== moniker.name.localName) {
     throw new Error(`PPTX modern comment drawing anchor type does not match shape ${shapeId}`);
   }
@@ -935,9 +938,9 @@ function parseModernCommentAnchor(node, slideRecord, elements) {
   }));
 }
 
-function parseTextCommentAnchor(node, slideRecord, elements) {
+function parseTextCommentAnchor(node: OoxmlXmlElement, slideRecord: Record<string, any>, elements: readonly PresentationDrawing[]) {
   const slide = parseSlideMonikerSequence(node, slideRecord, 3);
-  const moniker = elementChildren(node)[2];
+  const moniker = elementChildren(node)[2]!;
   if (moniker.name.namespaceUri !== OOXML_NAMESPACE.drawing2013Command) {
     throw new Error('PPTX modern comment text anchor has an invalid moniker namespace');
   }
@@ -980,8 +983,8 @@ function parseTextCommentAnchor(node, slideRecord, elements) {
   if (matches.length > 1) {
     throw new Error(`PPTX modern comment text anchor context hash is ambiguous: ${contextHash}`);
   }
-  const shapeId = String(matches[0].id);
-  const text = officeArtPlainText(matches[0]);
+  const shapeId = String(matches[0]!.id);
+  const text = officeArtPlainText(matches[0]!);
   assertTextAnchorRange(start, length, text.length);
   return Object.freeze({
     kind: 'text',
@@ -994,13 +997,13 @@ function parseTextCommentAnchor(node, slideRecord, elements) {
   });
 }
 
-function parseSlideMonikerSequence(node, slideRecord, expectedLength) {
+function parseSlideMonikerSequence(node: OoxmlXmlElement, slideRecord: Record<string, any>, expectedLength: number) {
   const monikers = elementChildren(node);
   if (monikers.length !== expectedLength
-    || monikers[0].name.localName !== 'docMk'
-    || monikers[0].name.namespaceUri !== OOXML_NAMESPACE.powerpoint2013Command
-    || monikers[1].name.localName !== 'sldMk'
-    || monikers[1].name.namespaceUri !== OOXML_NAMESPACE.powerpoint2013Command) {
+    || monikers[0]!.name.localName !== 'docMk'
+    || monikers[0]!.name.namespaceUri !== OOXML_NAMESPACE.powerpoint2013Command
+    || monikers[1]!.name.localName !== 'sldMk'
+    || monikers[1]!.name.namespaceUri !== OOXML_NAMESPACE.powerpoint2013Command) {
     throw new Error('PPTX modern comment anchor has an invalid moniker sequence');
   }
   const slideId = drawingElementId(attribute(monikers[1], 'sldId'), 'modern comment anchor slide id');
@@ -1014,7 +1017,7 @@ function parseSlideMonikerSequence(node, slideRecord, expectedLength) {
   });
 }
 
-function normalizedAnchorCommand(value, slideRecord, elements) {
+function normalizedAnchorCommand(value: Record<string, any>, slideRecord: Record<string, any>, elements: readonly PresentationDrawing[]): any {
   if (value === undefined) return Object.freeze({ kind: 'unknown' });
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new TypeError('PPTX modern comment anchor must be an object');
@@ -1073,23 +1076,23 @@ function normalizedAnchorCommand(value, slideRecord, elements) {
   const matches = allSlideElements(elements).filter(({ id }) => String(id) === shapeId);
   if (matches.length === 0) throw new Error(`PPTX modern comment drawing anchor was not found: ${shapeId}`);
   if (matches.length > 1) throw new Error(`PPTX modern comment drawing anchor is ambiguous: ${shapeId}`);
-  const moniker = ELEMENT_MONIKER_BY_TYPE[matches[0].type];
+  const moniker = ELEMENT_MONIKER_BY_TYPE[matches[0]!.type as keyof typeof ELEMENT_MONIKER_BY_TYPE];
   if (!moniker) throw new TypeError(`PPTX shape ${shapeId} cannot be used as a modern comment drawing anchor`);
   return Object.freeze({
     kind,
     slideId: String(slideRecord.id),
     shapeId,
-    objectType: DRAWING_MONIKER_TYPES[moniker],
+    objectType: DRAWING_MONIKER_TYPES[moniker as keyof typeof DRAWING_MONIKER_TYPES],
   });
 }
 
-function modernCommentAnchorElements(anchor) {
+function modernCommentAnchorElements(anchor: Record<string, any>) {
   if (anchor.kind === 'omitted') return [];
   if (anchor.kind === 'multiple') return anchor.targets.map(modernCommentAnchorElement);
   return [modernCommentAnchorElement(anchor)];
 }
 
-function modernCommentAnchorElement(anchor) {
+function modernCommentAnchorElement(anchor: Record<string, any>) {
   if (anchor.kind === 'unknown') {
     return ooxmlElement(ooxmlName('p188', 'unknownAnchor', PPTX_MODERN_COMMENTS_NAMESPACE));
   }
@@ -1113,7 +1116,7 @@ function modernCommentAnchorElement(anchor) {
   ], [...slideMonikers, commentDrawingMoniker(anchor)]);
 }
 
-function commentDrawingMoniker(anchor) {
+function commentDrawingMoniker(anchor: Record<string, any>) {
   if (anchor.kind === 'text' && !anchor.wholeShape) {
     const context = anchor.contextHash === undefined ? [] : [
       ooxmlElement(ooxmlName('ac', 'context', OOXML_NAMESPACE.drawing2013Command), [
@@ -1139,19 +1142,19 @@ function commentDrawingMoniker(anchor) {
   ]);
 }
 
-function allSlideElements(elements) {
+function allSlideElements(elements?: readonly PresentationDrawing[]): PresentationDrawing[] {
   return (elements ?? []).flatMap((element) => [element, ...allSlideElements(element.children)]);
 }
 
-function uniqueTextAnchorElement(elements, shapeId, ErrorType = Error) {
+function uniqueTextAnchorElement(elements: readonly PresentationDrawing[], shapeId: string, ErrorType = Error) {
   const matches = allSlideElements(elements).filter(({ id }) => String(id) === shapeId);
   if (matches.length === 0) throw new ErrorType(`PPTX modern comment text anchor shape was not found: ${shapeId}`);
   if (matches.length > 1) throw new ErrorType(`PPTX modern comment text anchor shape is ambiguous: ${shapeId}`);
-  if (!matches[0].textBody) throw new ErrorType(`PPTX modern comment text anchor shape ${shapeId} has no text body`);
-  return matches[0];
+  if (!matches[0]!.textBody) throw new ErrorType(`PPTX modern comment text anchor shape ${shapeId} has no text body`);
+  return matches[0]!;
 }
 
-function textAnchorMatches(elements, contextLength, contextHash) {
+function textAnchorMatches(elements: readonly PresentationDrawing[], contextLength: number, contextHash: number) {
   return allSlideElements(elements).filter((element) => {
     if (!element.textBody) return false;
     const text = officeArtPlainText(element);
@@ -1159,15 +1162,15 @@ function textAnchorMatches(elements, contextLength, contextHash) {
   });
 }
 
-function officeArtPlainText(element) {
+function officeArtPlainText(element: Record<string, any>) {
   const paragraphs = element?.textBody?.paragraphs ?? [];
   if (paragraphs.length === 0) return '';
-  return `${paragraphs.map(({ runs = [], text = '' }) => runs.length > 0
+  return `${paragraphs.map(({ runs = [], text = '' }: {runs?: {break?: boolean; text?: string}[]; text?: string}) => runs.length > 0
     ? runs.map((run) => run.break ? '\v' : run.text ?? '').join('')
     : text).join('\r')}\r`;
 }
 
-function officeArtTextHash(value) {
+function officeArtTextHash(value: string) {
   let hash = 0;
   for (let index = 0; index < value.length; index += 1) {
     hash = (Math.imul(hash, 33) + value.charCodeAt(index)) >>> 0;
@@ -1175,7 +1178,7 @@ function officeArtTextHash(value) {
   return hash;
 }
 
-function textRangeInteger(value, label) {
+function textRangeInteger(value: string | undefined, label: string) {
   const text = nonemptyString(value, label);
   if (!/^(?:0|[1-9]\d*)$/u.test(text) || Number(text) > 2_147_483_647) {
     throw new Error(`PPTX ${label} must be a non-negative 32-bit integer`);
@@ -1183,20 +1186,20 @@ function textRangeInteger(value, label) {
   return Number(text);
 }
 
-function textRangeCommandInteger(value, label) {
+function textRangeCommandInteger(value: number, label: string) {
   if (!Number.isSafeInteger(value) || value < 0 || value > 2_147_483_647) {
     throw new TypeError(`PPTX ${label} must be a non-negative 32-bit integer`);
   }
   return value;
 }
 
-function assertTextAnchorRange(start, length, textLength, ErrorType = Error) {
+function assertTextAnchorRange(start: number, length: number, textLength: number, ErrorType = Error) {
   if (start > textLength || length > textLength - start) {
     throw new ErrorType(`PPTX modern comment text anchor range ${start}:${length} exceeds text length ${textLength}`);
   }
 }
 
-function drawingElementId(value, label, ErrorType = Error) {
+function drawingElementId(value: string | undefined, label: string, ErrorType = Error) {
   const text = nonemptyString(value, label);
   if (!/^\d+$/u.test(text) || Number(text) > UINT32_MAX) {
     throw new ErrorType(`PPTX ${label} is not an ST_DrawingElementId`);
@@ -1204,7 +1207,7 @@ function drawingElementId(value, label, ErrorType = Error) {
   return text;
 }
 
-function unsignedInteger(value, label) {
+function unsignedInteger(value: string | undefined, label: string): number {
   const text = nonemptyString(value, label);
   if (!/^\d+$/u.test(text) || Number(text) > UINT32_MAX) {
     throw new Error(`PPTX ${label} is not an unsigned integer`);
@@ -1212,11 +1215,11 @@ function unsignedInteger(value, label) {
   return Number(text);
 }
 
-function requiredTextAttribute(node, name, label) {
+function requiredTextAttribute(node: OoxmlXmlElement, name: string, label: string): string {
   return nonemptyString(attribute(node, name), label);
 }
 
-function parsedCoordinate(value, label) {
+function parsedCoordinate(value: unknown, label: string) {
   const text = nonemptyString(value, label).trim();
   if (/^[+-]?\d+$/u.test(text)) return coordinate(Number(text), label, Error);
   const number = parsePptxUniversalMeasure(text);
@@ -1224,7 +1227,7 @@ function parsedCoordinate(value, label) {
   return number;
 }
 
-function coordinate(value, label, ErrorType = TypeError) {
+function coordinate(value: number, label: string, ErrorType = TypeError) {
   if (!Number.isSafeInteger(value)) throw new ErrorType(`PPTX ${label} must be a safe integer coordinate`);
   if (value < COORDINATE_MIN || value > COORDINATE_MAX) {
     throw new ErrorType(`PPTX ${label} is outside the ST_Coordinate range`);
@@ -1232,63 +1235,63 @@ function coordinate(value, label, ErrorType = TypeError) {
   return value;
 }
 
-function nonemptyString(value, label) {
+function nonemptyString(value: unknown, label: string) {
   const result = string(value, label);
   if (!result) throw new TypeError(`PPTX ${label} must not be empty`);
   return result;
 }
 
-function string(value, label) {
+function string(value: unknown, label: string) {
   if (typeof value !== 'string') throw new TypeError(`PPTX ${label} must be a string`);
   return value;
 }
 
-function insertBeforeNamedChildren(parent, child, names) {
+function insertBeforeNamedChildren(parent: OoxmlXmlElement, child: OoxmlXmlElement, names: string[]) {
   const index = parent.children.findIndex((candidate) => candidate.kind === 'element' && names.includes(candidate.name.localName));
   parent.children.splice(index < 0 ? parent.children.length : index, 0, child);
 }
 
-function removeNode(parent, target) {
-  const index = parent?.children?.indexOf(target) ?? -1;
-  if (index >= 0) parent.children.splice(index, 1);
+function removeNode(parent: OoxmlXmlElement | undefined, target: OoxmlXmlElement | undefined) {
+  const index = parent?.children?.indexOf(target!) ?? -1;
+  if (index >= 0) parent!.children.splice(index, 1);
 }
 
-function root(document) {
-  return document.children.find(({ kind }) => kind === 'element');
+function root(document: OoxmlXmlDocument | undefined) {
+  return document!.children.find((node): node is OoxmlXmlElement => node.kind === 'element');
 }
 
-function elementChildren(node, localName) {
-  const children = node?.children?.filter(({ kind }) => kind === 'element') ?? [];
+function elementChildren(node: OoxmlXmlElement | undefined, localName?: string) {
+  const children = node?.children?.filter((child): child is OoxmlXmlElement => child.kind === 'element') ?? [];
   return localName ? children.filter(({ name }) => name.localName === localName) : children;
 }
 
-function elementChildrenInNamespace(node, localName, namespaceUri) {
+function elementChildrenInNamespace(node: OoxmlXmlElement | undefined, localName: string, namespaceUri: string) {
   return elementChildren(node, localName).filter(({ name }) => name.namespaceUri === namespaceUri);
 }
 
-function firstChild(node, localName) {
+function firstChild(node: OoxmlXmlElement | undefined, localName: string | undefined) {
   return elementChildren(node, localName)[0];
 }
 
-function firstChildInNamespace(node, localName, namespaceUri) {
+function firstChildInNamespace(node: OoxmlXmlElement | undefined, localName: string, namespaceUri: string) {
   return elementChildrenInNamespace(node, localName, namespaceUri)[0];
 }
 
-function descendantsInNamespace(node, localName, namespaceUri) {
-  return elementChildren(node).flatMap((child) => [
+function descendantsInNamespace(node: OoxmlXmlElement | undefined, localName: string, namespaceUri: string): OoxmlXmlElement[] {
+  return elementChildren(node).flatMap((child: OoxmlXmlElement) => [
     ...(child.name.localName === localName && child.name.namespaceUri === namespaceUri ? [child] : []),
     ...descendantsInNamespace(child, localName, namespaceUri),
   ]);
 }
 
-function attribute(node, localName) {
+function attribute(node: OoxmlXmlElement | undefined, localName: string | undefined) {
   return node?.attributes.find(({ name }) => name.localName === localName && !name.namespaceUri.includes('/relationships'))?.value;
 }
 
-function relationshipAttribute(node, localName) {
+function relationshipAttribute(node: OoxmlXmlElement, localName: string) {
   return node?.attributes.find(({ name }) => name.localName === localName && name.namespaceUri.includes('/relationships'))?.value;
 }
 
-function compact(value) {
+function compact(value: any) {
   return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined));
 }

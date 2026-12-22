@@ -1,8 +1,8 @@
-// @ts-nocheck
+import type { PdfCffCharset } from '../pdfTypes.js';
 import { pdfCffSidName } from './pdfCffData.js';
-export function parsePdfCffCharset(data, offset, glyphCount, strings, cidKeyed = false) {
+export function parsePdfCffCharset(data: Buffer, offset: number, glyphCount: number, strings: string[], cidKeyed = false): PdfCffCharset {
     const glyphNames = ['.notdef'];
-    const cidToGlyph = new Map();
+    const cidToGlyph = new Map<number, number>();
     cidToGlyph.set(0, 0);
     if (glyphCount <= 1) {
         return { glyphNames, cidToGlyph };
@@ -19,7 +19,7 @@ export function parsePdfCffCharset(data, offset, glyphCount, strings, cidKeyed =
     }
     const format = data[offset] ?? 0;
     offset += 1;
-    const appendGlyph = (value) => {
+    const appendGlyph = (value: number) => {
         const glyphId = glyphNames.length;
         if (cidKeyed) {
             glyphNames.push(`cid${value}`);

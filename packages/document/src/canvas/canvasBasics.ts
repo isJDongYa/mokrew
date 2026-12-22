@@ -1,15 +1,15 @@
-// @ts-nocheck
+import type { PdfPreviewPage } from './renderTypes.js';
 export class PdfCanvasRenderError extends Error {
-    code;
-    constructor(code, message) {
+    code: string;
+    constructor(code: string, message: string) {
         super(message);
         this.name = 'PdfCanvasRenderError';
         this.code = code;
     }
 }
 export const MIN_RENDER_WIDTH = 1;
-export const clampPdfAlpha = (alpha) => (Number.isFinite(alpha) ? Math.min(1, Math.max(0, alpha)) : 1);
-export const pdfBlendModeToCanvasOperation = (mode) => {
+export const clampPdfAlpha = (alpha: number) => (Number.isFinite(alpha) ? Math.min(1, Math.max(0, alpha)) : 1);
+export const pdfBlendModeToCanvasOperation = (mode: string) => {
     switch (mode) {
         case 'Multiply':
             return 'multiply';
@@ -47,11 +47,11 @@ export const pdfBlendModeToCanvasOperation = (mode) => {
             return 'source-over';
     }
 };
-export const resolvePdfCanvasBitmapSize = (page, scale, devicePixelRatio = 1) => {
+export const resolvePdfCanvasBitmapSize = (page: Pick<PdfPreviewPage, 'width' | 'height'>, scale: number, devicePixelRatio = 1) => {
     const pixelScale = Math.max(Number.isFinite(scale) ? scale : 1, 0.01)
         * Math.max(Number.isFinite(devicePixelRatio) ? devicePixelRatio : 1, 1);
     // Keep the last partially covered row and column. Round-off at exact
     // integers (for example, from a transformed CropBox) adds no extra pixel.
-    const cover = n => Math.max(MIN_RENDER_WIDTH, Math.ceil(n - 4 * Number.EPSILON * Math.abs(n)));
+    const cover = (n: number) => Math.max(MIN_RENDER_WIDTH, Math.ceil(n - 4 * Number.EPSILON * Math.abs(n)));
     return { width:cover(page.width * pixelScale), height:cover(page.height * pixelScale) };
 };

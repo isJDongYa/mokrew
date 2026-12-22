@@ -4,7 +4,7 @@ import { bookmarkContains, bookmarkLocations, type Bookmark } from '../ast/bookm
 type Node = Parameters<typeof childOoxmlElements>[0];
 type Blocks = Parameters<typeof bookmarkLocations>[0];
 type Boundary = {marker:Node; inTable?:boolean; paragraphId?:string; offset?:number; at:number};
-const attr = (node:Node,key:string):string|undefined => getOoxmlAttribute(node,node.name.namespaceUri,key);
+const attr = (node:Node,key:string):string|undefined => getOoxmlAttribute(node,(node.name as { namespaceUri: string }).namespaceUri,key);
 
 /** Read in XML order. In particular a row can carry both range markers
  * outside the paragraphs and even outside its cells (§17.13.6.2). */
@@ -12,10 +12,10 @@ export function readWordBookmarks(body:Node, ids:WeakMap<Node,string>,
     offsets:WeakMap<Node,Map<Node,number>>|undefined, blocks:Blocks):Bookmark[] {
   const boundaries:Boundary[] = [];
   const paragraphs:string[] = [];
-  const ns = body.name.namespaceUri;
+  const ns = (body.name as { namespaceUri: string }).namespaceUri;
   function visit(node:Node,inTable=false) {
-    if (node.name.namespaceUri === ns) {
-      const name = node.name.localName;
+    if ((node.name as { namespaceUri: string }).namespaceUri === ns) {
+      const name = (node.name as { localName: any }).localName;
       if (name === 'tbl') inTable=true;
       if (name === 'p') {
         const paragraphId = ids.get(node);
@@ -40,7 +40,7 @@ export function readWordBookmarks(body:Node, ids:WeakMap<Node,string>,
   for (const item of boundaries) {
     const id = attr(item.marker,'id');
     if (!id) continue;
-    if (item.marker.name.localName === 'bookmarkStart') {
+    if ((item.marker.name as { localName: any }).localName === 'bookmarkStart') {
       const name = attr(item.marker,'name');
       const startParagraphId = item.paragraphId ?? paragraphs[item.at] ?? paragraphs.at(-1);
       if (!name || !startParagraphId) continue;

@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { hasChainPayload, refuseChainRewrite } from './chainPayload.js';
 import { inspectXlsxPartTree, readXlsxPackageGraph, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
 import * as path from 'node:path';
@@ -9,7 +9,7 @@ import { inspectXlsxPackage } from './package.js';
 import { planXlsxCalculationChain } from './formulaCalculation.js';
 import { applyXlsxCalculationPropertiesEdit } from './workbookModel.js';
 const CALC_CHAIN_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.calcChain+xml';
-export function invalidateXlsxCalculationChain(entries, keepOrder = false) {
+export function invalidateXlsxCalculationChain(entries: Map<string, Uint8Array>, keepOrder = false): readonly string[] {
     const changed = new Set(keepOrder ? [] : deleteCalculationChainPart(entries));
     for (const partPath of applyXlsxCalculationPropertiesEdit(entries, {
         fullCalculationOnLoad: true,
@@ -20,10 +20,10 @@ export function invalidateXlsxCalculationChain(entries, keepOrder = false) {
         changed.add(partPath);
     return Object.freeze([...changed].sort());
 }
-export function deleteXlsxCalculationChain(entries) {
+export function deleteXlsxCalculationChain(entries: Map<string, Uint8Array>): readonly string[] {
     return invalidateXlsxCalculationChain(entries);
 }
-export function rebuildXlsxCalculationChain(entries) {
+export function rebuildXlsxCalculationChain(entries: Map<string, Uint8Array>): readonly string[] {
     const inspection = inspectXlsxPackage(entries);
     const packageModel = readXlsxPackageGraph(entries);
     const formulas = planXlsxCalculationChain(entries);
@@ -44,7 +44,7 @@ export function rebuildXlsxCalculationChain(entries) {
         .find(({ sourcePart }) => sourcePart === inspection.parts.workbook)?.relationships
         .find(({ type }) => type === `${inspection.profile.documentRelationships}/calcChain`);
     const relationshipId = previousRelationship?.id ?? allocateRelationshipId(packageModel, inspection.parts.workbook);
-    const body = formulas.map(({ sheetId, cell, array }, index) => `<c r="${cell}"${index === 0 || formulas[index - 1].sheetId !== sheetId ? ` i="${sheetId}"` : ''}${array ? ' a="1"' : ''}/>`).join('');
+    const body = formulas.map(({ sheetId, cell, array }, index) => `<c r="${cell}"${index === 0 || formulas[index - 1]!.sheetId !== sheetId ? ` i="${sheetId}"` : ''}${array ? ' a="1"' : ''}/>`).join('');
     writeXlsxTemplatePart(entries, partPath, `<calcChain xmlns="${inspection.profile.spreadsheetml}">${body}</calcChain>`);
     updateOoxmlContentTypes(entries, { overrides: { [partPath]: CALC_CHAIN_CONTENT_TYPE } }, xlsxPartDrafts(entries));
     updateOoxmlRelationships(entries, inspection.parts.workbook, {
@@ -65,7 +65,7 @@ export function rebuildXlsxCalculationChain(entries) {
         changed.add(part);
     return Object.freeze([...changed].sort());
 }
-function deleteCalculationChainPart(entries) {
+function deleteCalculationChainPart(entries: Map<string, Uint8Array>): readonly string[] {
     const inspection = inspectXlsxPackage(entries);
     const packageModel = readXlsxPackageGraph(entries);
     const relationships = packageModel.relationshipSets
@@ -74,8 +74,8 @@ function deleteCalculationChainPart(entries) {
     if (relationships.length > 1)
         throw new Error('XLSX workbook has multiple calculation chain relationships');
     const path = inspection.parts.calcChain;
-    if (path && hasChainPayload(inspectXlsxPartTree(entries,path))) refuseChainRewrite(path);
-    const changed = new Set();
+    if (path && hasChainPayload(inspectXlsxPartTree(entries,path) as Parameters<typeof hasChainPayload>[0])) refuseChainRewrite(path);
+    const changed = new Set<string>();
     const relationship = relationships[0];
     if (relationship) {
         const receipt = updateOoxmlRelationships(entries, inspection.parts.workbook, { removeIds: [relationship.id] }, xlsxPartDrafts(entries));
@@ -94,7 +94,7 @@ function deleteCalculationChainPart(entries) {
     }
     return Object.freeze([...changed].sort());
 }
-function allocateCalculationChainPath(entries, workbookPart) {
+function allocateCalculationChainPath(entries: Map<string, Uint8Array>, workbookPart: string): string {
     const base = path.posix.join(path.posix.dirname(workbookPart), 'calcChain.xml');
     if (!entries.has(base))
         return base;
@@ -103,7 +103,7 @@ function allocateCalculationChainPath(entries, workbookPart) {
         suffix += 1;
     return path.posix.join(path.posix.dirname(workbookPart), `calcChain-${suffix}.xml`);
 }
-function allocateRelationshipId(packageModel, workbookPart) {
+function allocateRelationshipId(packageModel: ReturnType<typeof parseOoxmlPackageModel>, workbookPart: string): string {
     const used = new Set(packageModel.relationshipSets
         .find(({ sourcePart }) => sourcePart === workbookPart)?.relationships.map(({ id }) => id) ?? []);
     let suffix = 1;

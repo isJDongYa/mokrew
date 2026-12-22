@@ -1,4 +1,8 @@
-// @ts-nocheck
+import type {
+  OoxmlDraftEntries, OoxmlEntrySource, OoxmlPackageRelationship, OoxmlPackageRelationshipSet,
+  OoxmlRelationshipGraphInspection, OoxmlRelationshipGraphIssue, OoxmlRelationshipMutation,
+  OoxmlRelationshipUpdate, OoxmlRelationshipUpdateReceipt, OoxmlXmlDocument, OoxmlXmlElement,
+} from './types.js';
 import * as path from 'node:path';
 import { createOoxmlPartLookup, readArchiveText, writeArchiveText } from '../opc/package.js';
 import { normalizePartPath } from '../projection/pathUtils.js';
@@ -48,8 +52,8 @@ export function retainedOoxmlReferences(sets: readonly ReferenceSet[] | ((source
     return { bindings, targets: Object.freeze([...targets]) };
 }
 
-export function inspectOoxmlRelationshipGraph(entries, model = parseOoxmlPackageModel(entries)) {
-    const issues = [];
+export function inspectOoxmlRelationshipGraph(entries: OoxmlEntrySource, model = parseOoxmlPackageModel(entries)): OoxmlRelationshipGraphInspection {
+    const issues: OoxmlRelationshipGraphIssue[] = [];
     for (const relationshipSet of model.relationshipSets) {
         if (relationshipSet.sourcePart && !entries.has(relationshipSet.sourcePart)) {
             issues.push(Object.freeze({
@@ -79,12 +83,12 @@ export function inspectOoxmlRelationshipGraph(entries, model = parseOoxmlPackage
         issues: Object.freeze(issues.sort(compareRelationshipIssues)),
     });
 }
-export function updateOoxmlRelationships(entries, sourcePart, update, xmlParts?: OoxmlPartDrafts) {
+export function updateOoxmlRelationships(entries: OoxmlDraftEntries, sourcePart: string, update: OoxmlRelationshipUpdate, xmlParts?: OoxmlPartDrafts): OoxmlRelationshipUpdateReceipt {
     const current = xmlParts ?? entries;
-    const normalizedSourcePart = normalizedRelationshipSource(current, sourcePart);
+    const normalizedSourcePart = normalizedRelationshipSource(current as OoxmlEntrySource, sourcePart);
     const syntax = update.relationshipIdSyntax;
-    const mutations = (update.upsert ?? []).map((mutation) => normalizeMutation(normalizedSourcePart, mutation, syntax));
-    const removeIds = (update.removeIds ?? []).map(id => validatedRelationshipId(id, syntax));
+    const mutations = (update.upsert ?? []).map((mutation) => normalizeMutation(normalizedSourcePart, mutation, syntax!));
+    const removeIds = (update.removeIds ?? []).map(id => validatedRelationshipId(id, syntax!));
     assertUniqueMutationIds(mutations, removeIds);
     const relationshipPart = relationshipPartForSource(normalizedSourcePart);
     const hadRelationshipPart = current.has(relationshipPart);
@@ -95,9 +99,9 @@ export function updateOoxmlRelationships(entries, sourcePart, update, xmlParts?:
             : '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>', relationshipPart);
     const root = relationshipRoot(document, relationshipPart);
     const relationships = indexRelationshipElements(root, relationshipPart);
-    const added = new Set();
-    const updated = new Set();
-    const removed = new Set();
+    const added = new Set<string>();
+    const updated = new Set<string>();
+    const removed = new Set<string>();
     for (const id of removeIds) {
         const existing = relationships.get(id);
         if (!existing)
@@ -135,7 +139,7 @@ export function updateOoxmlRelationships(entries, sourcePart, update, xmlParts?:
         }
     }
     const changed = added.size > 0 || updated.size > 0 || removed.size > 0;
-    const changedParts = new Set();
+    const changedParts = new Set<string>();
     if (changed || (!hadRelationshipPart && relationships.size > 0)) {
         if (xmlParts) xmlParts.write(relationshipPart, document);
         else writeArchiveText(entries, relationshipPart, serializeOoxmlXml(document));
@@ -154,7 +158,7 @@ export function updateOoxmlRelationships(entries, sourcePart, update, xmlParts?:
         changedParts: Object.freeze([...changedParts].sort()),
     });
 }
-function normalizedRelationshipSource(entries, sourcePart) {
+function normalizedRelationshipSource(entries: OoxmlEntrySource, sourcePart: string): string {
     if (!sourcePart)
         return '';
     const normalized = normalizePartPath(sourcePart);
@@ -163,7 +167,7 @@ function normalizedRelationshipSource(entries, sourcePart) {
     }
     return normalized;
 }
-function normalizeMutation(sourcePart, mutation, syntax) {
+function normalizeMutation(sourcePart: string, mutation: OoxmlRelationshipMutation, syntax: string): OoxmlRelationshipMutation {
     const id = validatedRelationshipId(mutation.id, syntax);
     const type = mutation.type.trim();
     if (!/^[A-Za-z][A-Za-z0-9+.-]*:[^\s]+$/u.test(type)) {
@@ -188,15 +192,15 @@ function normalizeMutation(sourcePart, mutation, syntax) {
 }
 // Existing relationship IDs may be non-ASCII. Opt in when preserving
 // imported XML IDs, leaving the usual generated-ID contract unchanged.
-function validatedRelationshipId(id, syntax) {
+function validatedRelationshipId(id: string, syntax: string): string {
     const value = id.trim();
     if (syntax === 'ncname' ? !isXmlNcName(value) : !/^[A-Za-z_][A-Za-z0-9_.-]*$/u.test(value)) {
         throw new TypeError(`OPC relationship Id is invalid: ${id}`);
     }
     return value;
 }
-function assertUniqueMutationIds(mutations, removeIds) {
-    const ids = new Set();
+function assertUniqueMutationIds(mutations: readonly OoxmlRelationshipMutation[], removeIds: readonly string[]): void {
+    const ids = new Set<string>();
     for (const { id } of mutations) {
         if (ids.has(id))
             throw new TypeError(`Duplicate OPC relationship mutation Id: ${id}`);
@@ -207,20 +211,20 @@ function assertUniqueMutationIds(mutations, removeIds) {
             throw new TypeError(`OPC relationship Id cannot be updated and removed together: ${id}`);
     }
 }
-export function relationshipPartForSource(sourcePart: string) {
+export function relationshipPartForSource(sourcePart: string): string {
     if (!sourcePart)
         return '_rels/.rels';
     return path.posix.join(path.posix.dirname(sourcePart), '_rels', `${path.posix.basename(sourcePart)}.rels`);
 }
-function relationshipRoot(document, partPath) {
+function relationshipRoot(document: OoxmlXmlDocument, partPath: string): OoxmlXmlElement {
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== OOXML_NAMESPACE.relationships || root.name.localName !== 'Relationships') {
         throw new Error(`OPC relationships root is missing or uses the wrong namespace: ${partPath}`);
     }
     return root;
 }
-function indexRelationshipElements(root, partPath) {
-    const output = new Map();
+function indexRelationshipElements(root: OoxmlXmlElement, partPath: string): Map<string, OoxmlXmlElement> {
+    const output = new Map<string, OoxmlXmlElement>();
     for (const element of childOoxmlElements(root, OOXML_NAMESPACE.relationships, 'Relationship')) {
         const id = getOoxmlAttribute(element, undefined, 'Id') ?? '';
         if (!id || output.has(id))
@@ -229,7 +233,7 @@ function indexRelationshipElements(root, partPath) {
     }
     return output;
 }
-function relationshipElement(root, mutation) {
+function relationshipElement(root: OoxmlXmlElement, mutation: OoxmlRelationshipMutation): OoxmlXmlElement {
     return ooxmlElement(ooxmlName(root.name.prefix, 'Relationship', OOXML_NAMESPACE.relationships), [
         { name: ooxmlName('', 'Id', ''), value: mutation.id },
         { name: ooxmlName('', 'Type', ''), value: mutation.type },
@@ -239,8 +243,8 @@ function relationshipElement(root, mutation) {
             : []),
     ]);
 }
-function updateRelationshipElement(element, mutation) {
-    const desired = new Map([
+function updateRelationshipElement(element: OoxmlXmlElement, mutation: OoxmlRelationshipMutation): boolean {
+    const desired = new Map<string, string | undefined>([
         ['Type', mutation.type],
         ['Target', mutation.target],
         ['TargetMode', mutation.targetMode === 'External' ? 'External' : undefined],
@@ -254,17 +258,17 @@ function updateRelationshipElement(element, mutation) {
     }
     return changed;
 }
-function removeElement(root, element) {
+function removeElement(root: OoxmlXmlElement, element: OoxmlXmlElement): void {
     const index = root.children.indexOf(element);
     if (index >= 0)
         root.children.splice(index, 1);
 }
-function relationshipPartPath(resolvedTarget) {
+function relationshipPartPath(resolvedTarget: string): string {
     const suffixIndex = resolvedTarget.search(/[?#]/u);
     return suffixIndex >= 0 ? resolvedTarget.slice(0, suffixIndex) : resolvedTarget;
 }
-function relationshipCycles(sets, entries) {
-    const adjacency = new Map();
+function relationshipCycles(sets: readonly OoxmlPackageRelationshipSet[], entries: OoxmlEntrySource): OoxmlRelationshipGraphIssue[] {
+    const adjacency = new Map<string, { relationship: OoxmlPackageRelationship; target: string }[]>();
     for (const set of sets) {
         if (set.sourcePart && !entries.has(set.sourcePart))
             continue;
@@ -275,11 +279,11 @@ function relationshipCycles(sets, entries) {
             .filter(({ target }) => entries.has(target));
         adjacency.set(set.sourcePart, edges);
     }
-    const state = new Map();
-    const stack = [];
-    const issues = [];
-    const cycleKeys = new Set();
-    const visit = (node) => {
+    const state = new Map<string, 'visiting' | 'visited'>();
+    const stack: string[] = [];
+    const issues: OoxmlRelationshipGraphIssue[] = [];
+    const cycleKeys = new Set<string>();
+    const visit = (node: string) => {
         state.set(node, 'visiting');
         stack.push(node);
         for (const edge of adjacency.get(node) ?? []) {
@@ -310,11 +314,11 @@ function relationshipCycles(sets, entries) {
             visit(node);
     return issues;
 }
-function canonicalCycleKey(cycle) {
+function canonicalCycleKey(cycle: readonly string[]): string {
     const nodes = cycle.slice(0, -1);
     return [...nodes].sort().join('\u0000');
 }
-function compareRelationshipIssues(left, right) {
+function compareRelationshipIssues(left: OoxmlRelationshipGraphIssue, right: OoxmlRelationshipGraphIssue): number {
     return left.kind.localeCompare(right.kind)
         || left.sourcePart.localeCompare(right.sourcePart)
         || left.relationshipId.localeCompare(right.relationshipId)

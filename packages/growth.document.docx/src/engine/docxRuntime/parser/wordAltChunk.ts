@@ -1,9 +1,16 @@
-// @ts-nocheck
+import type {
+  HtmlNode, InlineFormat, ParsedWordAltChunkSource, WordAltChunkMaterializedBlock,
+  WordAltChunkMaterializedRun, WordAltChunkSourceKind,
+} from '../wordTypes.js';
+import type {
+  OfficeAltChunkSourceElement, OfficeAltChunkSourceNode, OfficePackage, OoxmlXmlDocument,
+  OoxmlXmlElement,
+} from '@mokrew/document/opc/ooxml/index';
 import { parseRelationships } from '@mokrew/document/opc/projection/xml';
 import iconv from 'iconv-lite';
 import { parse as parseHtml } from 'parse5';
 import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, parseOoxmlXml, } from '@mokrew/document/opc/ooxml/index';
-export function parseWordAltChunkSource(pkg, partPath) {
+export function parseWordAltChunkSource(pkg: OfficePackage, partPath: string): ParsedWordAltChunkSource {
     const contentType = officeContentTypeForPart(pkg, partPath) ?? 'application/octet-stream';
     const sourceKind = altChunkSourceKind(contentType);
     if (sourceKind === 'wordprocessingml' && (pkg.peekXmlTree || pkg.readXmlPart)) {
@@ -15,7 +22,7 @@ export function parseWordAltChunkSource(pkg, partPath) {
         } catch (error) {
             const bytes = pkg.readBuffer(partPath);
             if (!bytes) throw error;
-            return retainedWordChunk(bytes, contentType, sourceKind, error);
+            return retainedWordChunk(bytes, contentType, sourceKind, error as Record<string, unknown>);
         }
     }
     const buffer = pkg.readBuffer(partPath);
@@ -44,7 +51,7 @@ export function parseWordAltChunkSource(pkg, partPath) {
         try {
             return parseWordprocessingMlAltChunk(parseOoxmlXml(source, 'altChunk'), contentType, pkg, partPath);
         } catch (error) {
-            return retainedWordChunk(buffer, contentType, sourceKind, error);
+            return retainedWordChunk(buffer, contentType, sourceKind, error as Record<string, unknown>);
         }
     }
     const paragraphs = source.replace(/\r\n?/gu, '\n').split('\n').map((text) => ({
@@ -60,11 +67,11 @@ export function parseWordAltChunkSource(pkg, partPath) {
         },
         text: source.replace(/\r\n?/gu, '\n'),
         materializable: true,
-        materialized: paragraphs,
+        materialized: paragraphs as WordAltChunkMaterializedBlock[],
     };
 }
-function altChunkSourceKind(contentType) {
-    const normalized = contentType.split(';', 1)[0].trim().toLowerCase();
+function altChunkSourceKind(contentType: string): WordAltChunkSourceKind {
+    const normalized = contentType.split(';', 1)[0]!.trim().toLowerCase();
     if (normalized === 'text/html')
         return 'html';
     if (normalized === 'application/xhtml+xml')
@@ -83,15 +90,15 @@ function altChunkSourceKind(contentType) {
         return 'wordprocessingml';
     return 'binary';
 }
-function decodeAltChunkText(buffer, contentType) {
+function decodeAltChunkText(buffer: Buffer, contentType: string): string {
     const charset = /charset\s*=\s*["']?([^;"'\s]+)/iu.exec(contentType)?.[1] ?? 'utf-8';
     return iconv.decode(buffer, iconv.encodingExists(charset) ? charset : 'utf-8').replace(/^\uFEFF/u, '');
 }
-function officeContentTypeForPart(pkg, partPath) {
+function officeContentTypeForPart(pkg: OfficePackage, partPath: string): string | undefined {
     const types = '[Content_Types].xml';
     if (!pkg.hasPart(types)) return undefined;
-    const document = pkg.peekXmlTree?.(types) ?? pkg.readXmlPart?.(types)?.tree ?? parseOoxmlXml(pkg.readText(types), types);
-    const root = document.children.find((node) => node.kind === 'element');
+    const document = pkg.peekXmlTree?.(types) ?? pkg.readXmlPart?.(types)?.tree ?? parseOoxmlXml(pkg.readText(types)!, types);
+    const root = (document.children as OoxmlXmlElement[]).find((node: OoxmlXmlElement) => node.kind === 'element');
     if (!root)
         return undefined;
     const normalized = `/${partPath.replace(/^\/+|\\/gu, '')}`;
@@ -103,7 +110,7 @@ function officeContentTypeForPart(pkg, partPath) {
         && getOoxmlAttribute(element, undefined, 'Extension')?.toLowerCase() === extension);
     return getOoxmlAttribute(fallback, undefined, 'ContentType');
 }
-function parseHtmlAltChunk(source, contentType, sourceKind = 'html') {
+function parseHtmlAltChunk(source: string, contentType: string, sourceKind: 'html' | 'xhtml' = 'html'): ParsedWordAltChunkSource {
     const document = parseHtml(source);
     const sourceAst = htmlSourceElement(document);
     const body = findHtmlElement(document, 'body') ?? document;
@@ -117,17 +124,17 @@ function parseHtmlAltChunk(source, contentType, sourceKind = 'html') {
         materialized,
     };
 }
-function htmlSourceElement(node) {
+function htmlSourceElement(node: HtmlNode): OfficeAltChunkSourceElement {
     return {
         kind: 'element',
         name: node.tagName ?? node.nodeName,
         ...(node.namespaceURI ? { namespaceUri: node.namespaceURI } : {}),
         attributes: Object.fromEntries((node.attrs ?? []).map(({ name, value }) => [name, value])),
-        children: (node.childNodes ?? []).flatMap((child) => {
+        children: (node.childNodes ?? []).flatMap<OfficeAltChunkSourceNode>((child) => {
             if (child.nodeName === '#text')
                 return child.value ? [{ kind: 'text', text: child.value }] : [];
             if (child.nodeName.startsWith('#')) {
-                return (child.childNodes ?? []).flatMap((grandchild) => grandchild.nodeName === '#text'
+                return (child.childNodes ?? []).flatMap<OfficeAltChunkSourceNode>((grandchild) => grandchild.nodeName === '#text'
                     ? grandchild.value ? [{ kind: 'text', text: grandchild.value }] : []
                     : [htmlSourceElement(grandchild)]);
             }
@@ -135,7 +142,7 @@ function htmlSourceElement(node) {
         }),
     };
 }
-function findHtmlElement(node, name) {
+function findHtmlElement(node: HtmlNode, name: string): HtmlNode | undefined {
     if (node.tagName?.toLowerCase() === name)
         return node;
     for (const child of node.childNodes ?? []) {
@@ -145,8 +152,8 @@ function findHtmlElement(node, name) {
     }
     return undefined;
 }
-function materializeHtmlChildren(nodes) {
-    const output = [];
+function materializeHtmlChildren(nodes: readonly HtmlNode[]): WordAltChunkMaterializedBlock[] {
+    const output: WordAltChunkMaterializedBlock[] = [];
     for (const node of nodes) {
         const name = node.tagName?.toLowerCase();
         if (!name)
@@ -177,8 +184,8 @@ function materializeHtmlChildren(nodes) {
     }
     return output;
 }
-function htmlInlineRuns(nodes, format = {}) {
-    const output = [];
+function htmlInlineRuns(nodes: readonly HtmlNode[], format: InlineFormat = {}): WordAltChunkMaterializedRun[] {
+    const output: WordAltChunkMaterializedRun[] = [];
     for (const node of nodes) {
         if (node.nodeName === '#text') {
             if (node.value)
@@ -193,7 +200,7 @@ function htmlInlineRuns(nodes, format = {}) {
             continue;
         }
         const style = htmlAttribute(node, 'style')?.toLowerCase() ?? '';
-        const next = {
+        const next: InlineFormat = {
             ...format,
             ...(['b', 'strong'].includes(name) || /font-weight\s*:\s*(?:bold|[6-9]00)/u.test(style) ? { bold: true } : {}),
             ...(['i', 'em', 'cite'].includes(name) || /font-style\s*:\s*italic/u.test(style) ? { italic: true } : {}),
@@ -214,7 +221,7 @@ function htmlInlineRuns(nodes, format = {}) {
     trimMaterializedRuns(output);
     return output;
 }
-function pushMaterializedRun(output, text, format) {
+function pushMaterializedRun(output: WordAltChunkMaterializedRun[], text: string, format: InlineFormat): void {
     if (!text)
         return;
     const previous = output.at(-1);
@@ -225,29 +232,29 @@ function pushMaterializedRun(output, text, format) {
         output.push({ text, ...format });
     }
 }
-function sameInlineFormat(left, right) {
+function sameInlineFormat(left: InlineFormat, right: InlineFormat): boolean {
     return left.bold === right.bold && left.italic === right.italic && left.underline === right.underline
         && left.strike === right.strike && left.href === right.href;
 }
-function trimMaterializedRuns(runs) {
+function trimMaterializedRuns(runs: WordAltChunkMaterializedRun[]): void {
     if (runs.length === 0)
         return;
-    runs[0] = { ...runs[0], text: runs[0].text.replace(/^\s+/u, '') };
-    runs[runs.length - 1] = { ...runs.at(-1), text: runs.at(-1).text.replace(/\s+$/u, '') };
+    runs[0] = { ...runs[0], text: runs[0]!.text.replace(/^\s+/u, '') };
+    runs[runs.length - 1] = { ...runs.at(-1), text: runs.at(-1)!.text.replace(/\s+$/u, '') };
     for (let index = runs.length - 1; index >= 0; index -= 1)
-        if (!runs[index].text)
+        if (!runs[index]!.text)
             runs.splice(index, 1);
 }
-function htmlAttribute(node, name) {
+function htmlAttribute(node: HtmlNode, name: string): string | undefined {
     return node.attrs?.find((attribute) => attribute.name.toLowerCase() === name)?.value;
 }
-function htmlDescendants(node, name) {
+function htmlDescendants(node: HtmlNode, name: string): HtmlNode[] {
     return (node.childNodes ?? []).flatMap((child) => [
         ...(child.tagName?.toLowerCase() === name ? [child] : []),
         ...htmlDescendants(child, name),
     ]);
 }
-function parseMhtAltChunk(source, contentType) {
+function parseMhtAltChunk(source: string, contentType: string): ParsedWordAltChunkSource {
     const boundary = /boundary\s*=\s*(?:"([^"]+)"|([^;\r\n]+))/iu.exec(source)?.slice(1).find(Boolean)?.trim();
     const parts = boundary ? source.split(`--${boundary}`).slice(1) : [source];
     for (const part of parts) {
@@ -276,7 +283,7 @@ function parseMhtAltChunk(source, contentType) {
     }
     return { contentType, sourceKind: 'mht', sourceAst: { kind: 'element', name: 'mht', attributes: {}, children: [] }, text: '', materializable: false, materialized: [] };
 }
-function parseWordAltChunkPlain(source, contentType, sourceKind) {
+function parseWordAltChunkPlain(source: string, contentType: string, sourceKind: 'text' | 'mht'): ParsedWordAltChunkSource {
     const text = source.replace(/\r\n?/gu, '\n');
     return {
         contentType, sourceKind,
@@ -286,30 +293,30 @@ function parseWordAltChunkPlain(source, contentType, sourceKind) {
         materialized: text.split('\n').map((line) => ({ type: 'paragraph', runs: [{ text: line }] })),
     };
 }
-function decodeQuotedPrintable(source) {
+function decodeQuotedPrintable(source: string): string {
     const unfolded = source.replace(/=\r?\n/gu, '');
-    const bytes = [];
+    const bytes: number[] = [];
     for (let index = 0; index < unfolded.length; index += 1) {
         if (unfolded[index] === '=' && /^[0-9A-F]{2}$/iu.test(unfolded.slice(index + 1, index + 3))) {
             bytes.push(Number.parseInt(unfolded.slice(index + 1, index + 3), 16));
             index += 2;
         }
         else {
-            bytes.push(...Buffer.from(unfolded[index], 'utf8'));
+            bytes.push(...Buffer.from(unfolded[index]!, 'utf8'));
         }
     }
     return Buffer.from(bytes).toString('utf8');
 }
-function parseRtfAltChunk(source, contentType) {
-    const paragraphs = [{ type: 'paragraph', runs: [] }];
-    const stack = [];
-    let format = {};
-    const append = (text) => {
+function parseRtfAltChunk(source: string, contentType: string): ParsedWordAltChunkSource {
+    const paragraphs: Array<{ type: 'paragraph'; runs: WordAltChunkMaterializedRun[] }> = [{ type: 'paragraph', runs: [] }];
+    const stack: Array<InlineFormat & { skip?: boolean }> = [];
+    let format: InlineFormat & { skip?: boolean } = {};
+    const append = (text: string) => {
         if (!format.skip)
-            pushMaterializedRun(paragraphs.at(-1).runs, text, format);
+            pushMaterializedRun(paragraphs.at(-1)!.runs, text, format);
     };
     const control = /\\([a-zA-Z]+)(-?\d+)? ?|\\'([0-9a-fA-F]{2})|\\([^a-zA-Z'])|([{}])|([^\\{}]+)/gu;
-    let match;
+    let match: RegExpExecArray | null;
     while ((match = control.exec(source))) {
         if (match[5] === '{')
             stack.push({ ...format });
@@ -356,7 +363,7 @@ function parseRtfAltChunk(source, contentType) {
         text, materializable: true, materialized,
     };
 }
-function retainedWordChunk(buffer, contentType, sourceKind, error) {
+function retainedWordChunk(buffer: Buffer, contentType: string, sourceKind: WordAltChunkSourceKind, error: Record<string, any>): ParsedWordAltChunkSource {
     return {
     contentType,
     sourceKind,
@@ -367,7 +374,7 @@ function retainedWordChunk(buffer, contentType, sourceKind, error) {
     recovery: { state: 'source-retained', detail: error instanceof Error ? error.message : String(error) },
 };
 }
-function parseWordprocessingMlAltChunk(document, contentType, pkg, partPath) {
+function parseWordprocessingMlAltChunk(document: OoxmlXmlDocument, contentType: string, pkg: OfficePackage, partPath: string): ParsedWordAltChunkSource {
     const root = document.children.find((node) => node.kind === 'element');
     if (!root)
         throw new Error('DOCX WordprocessingML altChunk root is missing');
@@ -375,20 +382,20 @@ function parseWordprocessingMlAltChunk(document, contentType, pkg, partPath) {
     if (!body) throw new Error('DOCX WordprocessingML altChunk body is missing');
     const links = parseRelationships(pkg, partPath);
     let materializable = true;
-    function href(id) {
+    function href(id: string) {
         const link = links.get(id);
         if (!link || ![OOXML_NAMESPACE.relationshipAttributes,OOXML_NAMESPACE.strictRelationshipAttributes]
             .some(base => link.type === base + '/hyperlink')) throw new Error('DOCX altChunk hyperlink is unresolved: '+id);
         // The part is the base URI. An internal package target cannot be
         // flattened into an external link when replacing the chunk.
         if (link.targetMode !== 'External') {
-            const path = link.target.split(/[?#]/u,1)[0];
+            const path = link.target.split(/[?#]/u,1)[0]!;
             if (!pkg.hasPart(path)) throw new Error('DOCX altChunk hyperlink target is missing: '+id);
             materializable = false;
         }
         return link.target;
     }
-    const materialized = childOoxmlElements(body).flatMap((element) => {
+    const materialized = childOoxmlElements(body).flatMap<Record<string, any>>((element) => {
         if (isWordElement(element, 'p'))
             return [{ type: 'paragraph', runs: wordMlRuns(element, href) }];
         if (isWordElement(element, 'tbl')) {
@@ -400,15 +407,15 @@ function parseWordprocessingMlAltChunk(document, contentType, pkg, partPath) {
     const sourceAst = wordMlSourceElement(root);
     return {
         contentType, sourceKind: 'wordprocessingml', sourceAst,
-        text: materialized.map((block) => block.type === 'paragraph'
-            ? block.runs.map(({ text }) => text).join('')
-            : block.rows.flatMap((row) => row.map((cell) => cell.map(({ text }) => text).join(''))).join('\t')).join('\n'),
-        materializable, materialized,
+        text: materialized.map((block) => (block as { type: string }).type === 'paragraph'
+            ? (block as { runs: any[] }).runs.map(({ text }: Record<string, any>) => text).join('')
+            : (block as { rows: any }).rows.flatMap((row: any[]) => row.map((cell: any[]) => cell.map(({ text }: Record<string, any>) => text).join(''))).join('\t')).join('\n'),
+        materializable, materialized: materialized as WordAltChunkMaterializedBlock[],
     };
 }
-function wordMlRuns(parent, href) {
-    const output = [];
-    const visit = (element, format) => {
+function wordMlRuns(parent: OoxmlXmlElement, href: (...args: any[]) => any): WordAltChunkMaterializedRun[] {
+    const output: WordAltChunkMaterializedRun[] = [];
+    const visit = (element: OoxmlXmlElement, format: InlineFormat) => {
         if (isWordElement(element, 'hyperlink')) {
             const anchor = getOoxmlAttribute(element, element.name.namespaceUri, 'anchor');
             const id = getOoxmlAttribute(element, OOXML_NAMESPACE.relationshipAttributes, 'id')
@@ -443,11 +450,11 @@ function wordMlRuns(parent, href) {
     visit(parent, {});
     return output;
 }
-function wordMlSourceElement(element) {
+function wordMlSourceElement(element: OoxmlXmlElement): OfficeAltChunkSourceElement {
     return {
         kind: 'element', name: element.name.localName, namespaceUri: element.name.namespaceUri,
         attributes: Object.fromEntries(element.attributes.map((attribute) => [attribute.name.qualifiedName, attribute.value])),
-        children: element.children.flatMap((child) => {
+        children: element.children.flatMap<OfficeAltChunkSourceNode>((child) => {
             if (child.kind === 'element')
                 return [wordMlSourceElement(child)];
             if (child.kind === 'text' || child.kind === 'cdata')
@@ -456,7 +463,7 @@ function wordMlSourceElement(element) {
         }),
     };
 }
-function findWordDescendant(element, name) {
+function findWordDescendant(element: OoxmlXmlElement, name: string): OoxmlXmlElement | undefined {
     if (isWordElement(element, name))
         return element;
     for (const child of childOoxmlElements(element)) {
@@ -466,21 +473,21 @@ function findWordDescendant(element, name) {
     }
     return undefined;
 }
-function isWordElement(element, name) {
+function isWordElement(element: OoxmlXmlElement, name: string): boolean {
     return (element.name.namespaceUri === OOXML_NAMESPACE.wordprocessingml
         || element.name.namespaceUri === OOXML_NAMESPACE.strictWordprocessingml)
         && element.name.localName === name;
 }
-function wordToggle(element) {
+function wordToggle(element: OoxmlXmlElement | undefined): boolean {
     const value = element && getOoxmlAttribute(element, element.name.namespaceUri, 'val')?.toLowerCase();
     return value === undefined || !['0', 'false', 'off'].includes(value);
 }
-function xmlElementText(element) {
+function xmlElementText(element: OoxmlXmlElement): string {
     return element.children.map((node) => node.kind === 'text' || node.kind === 'cdata'
         ? node.value
         : node.kind === 'element' ? xmlElementText(node) : '').join('');
 }
-function altChunkAstText(node) {
+function altChunkAstText(node: OfficeAltChunkSourceNode): string {
     if (node.kind === 'text')
         return node.text;
     const own = node.children.map(altChunkAstText).join('');
@@ -488,6 +495,6 @@ function altChunkAstText(node) {
         ? `${own}\n`
         : own;
 }
-function normalizeAltChunkText(value) {
+function normalizeAltChunkText(value: string): string {
     return value.replace(/[\t ]+/gu, ' ').replace(/ *\n */gu, '\n').replace(/\n{3,}/gu, '\n\n').trim();
 }

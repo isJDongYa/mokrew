@@ -283,7 +283,7 @@ function scanResources(model:PdfDocumentModel,signal?:AbortSignal): Usage {
     const key=references.get(scope.resources);
     if (key) {
       for (const edge of model.objectReferences.incoming.get(key) ?? []) {
-        if (!scope.owners.has(edge.fromKey) || edge.path.at(-1)!=='Resources') blocked=true;
+        if (!scope.owners.has(edge.fromKey!) || edge.path.at(-1)!=='Resources') blocked=true;
       }
     }
     if (blocked) { skipped++; continue }

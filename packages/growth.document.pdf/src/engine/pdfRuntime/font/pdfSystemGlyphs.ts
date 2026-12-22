@@ -13,16 +13,16 @@ export function pdfSystemGlyphs(lines: string[], environment: Parameters<typeof 
   if (characters.size > 4096) throw new RangeError('Too many different characters in the editable PDF text');
   for (const char of characters) {
     if (/^\s$/u.test(char)) { glyphs[char] = { width: 278, path: [] }; continue }
-    const codePoint = char.codePointAt(0);
+    const codePoint = char.codePointAt(0)!;
     let selected: Glyph | undefined;
     for (const family of new Set([preferred,'SimSun','Helvetica'])) {
       resolvePdfSystemFont(family, environment, ({ trueTypeFont }) => {
         const id = trueTypeFont?.glyphIndexForCodePoint(codePoint);
         if (!id) return false;
-        const outline: FontPath[] | undefined = trueTypeFont.glyphPath(id);
-        const width = trueTypeFont.advanceWidth(id);
+        const outline: FontPath[] | null = trueTypeFont!.glyphPath(id);
+        const width = trueTypeFont!.advanceWidth!(id);
         if (!outline?.length || width === null) return false;
-        const scale = 1000 / trueTypeFont.unitsPerEm;
+        const scale = 1000 / trueTypeFont!.unitsPerEm;
         const point = (number: number) => Math.round(number * scale * 1000) / 1000;
         const path = outline.map((step): OutlineSegment => {
           if (step.type === 'moveTo' || step.type === 'lineTo') return [step.type === 'moveTo' ? 'm' : 'l', point(step.x), point(step.y)];

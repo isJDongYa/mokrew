@@ -99,7 +99,7 @@ function diagramPartElement(part, slot, parsed) {
   return element;
 }
 
-export function projectPptxDiagramMarkup(markup, parseDrawing, readColor, parsed) {
+export function projectPptxDiagramMarkup(markup, parseDrawing, readColor, parsed?) {
   const parts = Object.fromEntries(Object.entries(markup).map(([slot, part]) => [slot, {
     ...part, element: diagramPartElement(part, slot, parsed),
   }]));

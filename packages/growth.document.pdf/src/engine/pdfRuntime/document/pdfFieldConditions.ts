@@ -23,7 +23,7 @@ export function pdfFieldContainer(value:any,path:readonly (string|number)[]) {
     for (const part of path.slice(0,-1)) {
         const members=Array.isArray(value)?value:isPdfStream(value)?value.dict.entries:isPdfDict(value)?value.entries:undefined;
         if (!members || !Object.hasOwn(members,part)) return;
-        value=members[part];
+        value=(members as Record<string, unknown>)[part];
     }
     return Array.isArray(value)?value:isPdfStream(value)?value.dict.entries:isPdfDict(value)?value.entries:undefined;
 }

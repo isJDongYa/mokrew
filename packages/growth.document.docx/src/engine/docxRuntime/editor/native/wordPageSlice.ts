@@ -12,12 +12,12 @@ type Context = ReturnType<typeof parseWordAst>;
 const elements = (node:Element):Element[] => node.children.filter((item):item is Element=>item.kind==='element');
 const within = (node:Element,kind:string):Element[] => findOoxmlElements(node,node.name.namespaceUri,kind);
 const is = (node:Element['children'][number],kind:string) => node.kind==='element' && isWord(node,kind);
-const child = (node:Element,kind:string):Element|undefined => directWordChild(node,kind);
+const child = (node:Element,kind:string):Element|undefined => directWordChild(node,kind) as Element;
 const attr = (node:Element,key:string):string|undefined => getOoxmlAttribute(node,node.name.namespaceUri,key);
 
 // Operate on the private document draft. The two boundaries point into the
 // unmodified source story, including paragraphs nested in table cells.
-type DraftContext=Context & {partChanges:{read:(path:string)=>{children:Element[]};write:(path:string,tree:unknown)=>void}};
+type DraftContext = Context & { partChanges: import('../../wordTypes.js').WordPartChanges };
 export function sliceWordPages(context:DraftContext, range:WordPageSlice) {
   const body:Element=context.body;
   const blocks=elements(body).filter(node=>!isWord(node,'sectPr'));

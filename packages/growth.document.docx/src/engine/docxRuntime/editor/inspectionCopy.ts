@@ -4,9 +4,8 @@ import { scanWordParagraphFields, wordFieldText, wordFieldValue } from '../wordF
 import { createDocxXmlPartDraft, changedDocxXmlPart, type DocxXmlPart } from '../ast/xmlPart.js';
 import { DocxPartStore } from '../opc/partStore.js';
 
-type Name={localName:string;namespaceUri:string};
-type Element={kind:'element';name:Name;attributes:{name:Name;value:string}[];children:Node[]};
-type Node=Element|{kind:'text'|'cdata'|'comment'|'processing-instruction';value?:string};
+type Element = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
+type Node = import('@mokrew/document/opc/ooxml/index').OoxmlXmlNode;
 type Link={id:string;type:string;targetMode:string;resolvedTarget?:string};
 type RecordPart={sourcePart?:string;relationshipPart:string;relationships:readonly Link[]};
 type Author={author?:string;initials?:string;presence?:unknown};
@@ -140,7 +139,7 @@ function cleanStory(tree:DocxXmlPart['tree'],links:Set<string>){
     }
     parent.children=children;
   };
-  if(remove.size||unwrap.size||links.size)clean(tree);
+  if(remove.size||unwrap.size||links.size)clean(tree as Parameters<typeof clean>[0]);
   return !!(remove.size||unwrap.size);
 }
 
@@ -184,7 +183,7 @@ export function cleanInspectionParts(source:Source,input:ReadonlyMap<string,Uint
       else if(!/\/(?:comments(?:Extended|Extensible|Ids)?|people|documenttasks|core-properties|extended-properties|custom-properties|thumbnail)$/iu.test(r.type))throw incomplete();
       removeIds.push(r.id);
     }
-    if(removeIds.length)updateOoxmlRelationships(entries,set.sourcePart,{removeIds},drafts);
+    if(removeIds.length)updateOoxmlRelationships(entries,set.sourcePart!,{removeIds},drafts);
   }
   for(const path of drop){
     parts.delete(path);

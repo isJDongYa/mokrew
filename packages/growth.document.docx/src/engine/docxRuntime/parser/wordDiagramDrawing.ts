@@ -5,9 +5,9 @@ import { readDiagramHierarchy as readWordDiagramHierarchy } from '@mokrew/docume
 
 const diagramDrawing = 'http://schemas.microsoft.com/office/drawing/2008/diagram';
 type XmlElement = { kind: 'element'; name: { localName: string; namespaceUri: string }; children: XmlNode[] };
-type XmlNode = XmlElement | { kind: 'text'; value: string };
+type XmlNode = XmlElement | Exclude<import('@mokrew/document/opc/ooxml/index').OoxmlXmlNode, {kind: 'element'}>;
 const local = (node?: XmlElement) => node?.name.localName;
-const children = (parent?: XmlElement): XmlElement[] => parent ? childOoxmlElements(parent, undefined, undefined) : [];
+const children = (parent?: XmlElement): XmlElement[] => parent ? childOoxmlElements(parent, undefined, undefined) as XmlElement[] : [];
 const child = (node: XmlElement | undefined, name: string, namespace?: string) => children(node).find(item =>
   local(item) === name && (!namespace || item.name.namespaceUri === namespace));
 const attr = (node: XmlElement | undefined, name: string): string | undefined => getOoxmlAttribute(node, undefined, name);
@@ -38,7 +38,7 @@ export function readWordDrawingPartRoot(pkg: Package, partPath: string): XmlElem
     return pkg.readXmlPart(partPath).tree.children.find((node): node is XmlElement => node.kind === 'element');
   }
   const xml = pkg.readText(partPath);
-  return xml ? parseOoxmlXml(xml, partPath).children.find((node: XmlNode) => node.kind === 'element') : undefined;
+  return xml ? (parseOoxmlXml(xml, partPath).children as XmlNode[]).find((node: XmlNode) => node.kind === 'element') as XmlElement : undefined;
 }
 
 function internalPart(item: Relation | undefined, kind: string, pkg: Package) {
@@ -57,7 +57,7 @@ export function readWordDiagramCache(pkg: Package, dataPart: string, dataModel: 
   const storyCache = internalPart(storyRelationships.get(cacheId), 'diagramDrawing', pkg);
   const partPath = storyCache ?? internalPart(pkg.relationshipsBySource
     ? pkg.relationshipsBySource.get(dataPart)?.find(item => item.id === cacheId)
-    : parseRelationships(pkg, dataPart).get(cacheId), 'diagramDrawing', pkg);
+    : parseRelationships(pkg as Parameters<typeof parseRelationships>[0], dataPart).get(cacheId), 'diagramDrawing', pkg);
   if (!partPath) return undefined;
   try {
     const root = readWordDrawingPartRoot(pkg, partPath);

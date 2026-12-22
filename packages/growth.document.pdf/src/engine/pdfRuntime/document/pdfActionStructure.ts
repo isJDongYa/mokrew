@@ -1,3 +1,4 @@
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { pdfIntegerValue, pdfNameValue, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -150,7 +151,7 @@ function describeAction(document: PdfDocumentModel, action: Dictionary, destinat
   const newWindow = typeof get('NewWindow') === 'boolean' ? get('NewWindow') : undefined;
   switch (type) {
     case 'GoTo':
-      return { type, ...optional('destination', extractPdfDestinationSnapshot(document, entries.D, destinations, entries.SD)),
+      return { type, ...optional('destination', extractPdfDestinationSnapshot(document, entries.D as PdfValue, destinations, entries.SD)),
         ...optional('structureRef', reference(entries.SD)) };
     case 'GoToR':
     case 'GoToE':

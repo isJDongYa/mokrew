@@ -15,7 +15,7 @@ const errorFlags:readonly string[]=XLSX_IGNORED_ERROR_BOOLEAN_FIELDS;
 const make=(prefix:string,key:string,uri:string)=>ooxmlElement(ooxmlName(prefix,key,uri)) as Element;
 const plain=(key:string)=>ooxmlName('',key,'');
 const attr=(item:Element,key:string):string|undefined=>getOoxmlAttribute(item,'',key);
-const nodes=(item:Element|undefined,uri?:string,key?:string):Element[]=>item?childOoxmlElements(item,uri,key):[];
+const nodes=(item:Element|undefined,uri?:string,key?:string):Element[]=>item?childOoxmlElements(item,uri,key) as Element[]:[];
 const text=(item:Element)=>item.children.flatMap(node=>node.kind==='text'||node.kind==='cdata'?[node.value]:[]).join('').trim();
 const remove=(parent:Element,item:Element)=>parent.children.splice(parent.children.indexOf(item),1);
 const invalid=(message:string):never=>{throw new Error('XLSX x14 '+message)};
@@ -233,7 +233,7 @@ export function partitionReviewEdit(root:Element,kind:Kind,input:RecordEdit[]|nu
   return ordinary.length?ordinary:null;
 }
 
-function migrateIgnored(root:Element,item:Element,ref:Element,ranges:string[]) {
+function migrateIgnored(root:Element,item:Element,ref:Element,ranges:readonly string[]) {
   // The baseline has no place to store CT_Sqref edit history. Refuse any
   // lossy conversion instead of silently dropping it when a list shrinks.
   if(ref.attributes.some(({name,value})=>name.namespaceUri!==ns.xmlns &&
@@ -262,7 +262,7 @@ function migrateIgnored(root:Element,item:Element,ref:Element,ranges:string[]) {
 
 // A rule may cross from x14 into the base vocabulary as its reference
 // count shrinks. Rebase native records first, never the newly moved copy.
-export function rebaseReviewScopes(root:Element,rebase:(refs:string[])=>string[]) {
+export function rebaseReviewScopes(root:Element,rebase:(refs:string[])=>readonly string[]) {
   const main=root.name.namespaceUri;
   for(const kind of ['protectedRanges','ignoredErrors'] as const){
     const tag=kind==='protectedRanges'?'protectedRange':'ignoredError';

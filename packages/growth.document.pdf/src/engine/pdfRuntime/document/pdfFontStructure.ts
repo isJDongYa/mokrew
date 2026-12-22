@@ -1,17 +1,19 @@
-// @ts-nocheck
+import type { PdfCidSetSnapshot, PdfEmbeddedFontSnapshot, PdfFontStructureSnapshot, PdfResolvedFontDict } from '../pdfTypes.js';
+import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { pdfDictFromValue, pdfDictValue, pdfNameValue, pdfNumberArray, pdfNumericValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfRef, isPdfStream, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { countCidVerticalWidths, countCidWidths, fontId, parseCidSystemInfo, parseCidToGidMap, parseCMapValue, parseVerticalDefaultWidth, refKey, resolvedDict, resolvedValue } from './fontStructure/cmap.js';
-function fontDescriptor(document, font, descendant) {
+function fontDescriptor(document: PdfDocumentModel, font: PdfDictValue, descendant: PdfDictValue | null): PdfResolvedFontDict | null {
     const owner = descendant ?? font;
     const rawDescriptor = owner.entries.FontDescriptor;
     const dict = pdfDictFromValue(pdfDictValue(document.objects, owner, 'FontDescriptor'));
     return dict ? { dict, ref: isPdfRef(rawDescriptor) ? rawDescriptor : null } : null;
 }
-function fontDescriptorMetrics(document, dict) {
+function fontDescriptorMetrics(document: PdfDocumentModel, dict: PdfDictValue | undefined | null) {
     if (!dict) return undefined;
-    const metrics={};
+    const metrics: Record<string, any>={};
     for(const key of ['Flags','Ascent','Descent','Leading','CapHeight','XHeight','ItalicAngle','StemV','StemH','MissingWidth','AvgWidth','MaxWidth']){
         const value=pdfNumericValue(pdfDictValue(document.objects,dict,key));
         if(value!==null) metrics[key]=value;
@@ -20,7 +22,7 @@ function fontDescriptorMetrics(document, dict) {
     if(box?.length===4) metrics.FontBBox=box;
     return Object.keys(metrics).length>0 ? metrics : undefined;
 }
-function cidDescriptorDetails(document, descriptor) {
+function cidDescriptorDetails(document: PdfDocumentModel, descriptor: PdfDictValue | undefined) {
     if (!descriptor) return undefined;
     const language=pdfNameValue(pdfDictValue(document.objects,descriptor,'Lang'));
     const style=pdfDictFromValue(pdfDictValue(document.objects,descriptor,'Style'));
@@ -40,7 +42,7 @@ function cidDescriptorDetails(document, descriptor) {
         ...(hasGlyphClasses ? {glyphClassMetrics} : {}),
     };
 }
-function simpleFontEncoding(document, font) {
+function simpleFontEncoding(document: PdfDocumentModel, font: PdfDictValue) {
     const dict=pdfDictFromValue(pdfDictValue(document.objects,font,'Encoding'));
     if (!dict) return undefined;
     const base=pdfNameValue(pdfDictValue(document.objects,dict,'BaseEncoding'));
@@ -56,7 +58,7 @@ function simpleFontEncoding(document, font) {
     }
     return { ...(base ? {base} : {}), ...(glyphs.length ? {differences:glyphs} : {}) };
 }
-function parseEmbeddedFont(document, descriptor) {
+function parseEmbeddedFont(document: PdfDocumentModel, descriptor: PdfDictValue | null): PdfEmbeddedFontSnapshot | undefined {
     if (!descriptor) {
         return undefined;
     }
@@ -65,8 +67,8 @@ function parseEmbeddedFont(document, descriptor) {
         if (!isPdfStream(stream)) {
             continue;
         }
-        const snapshot = {
-            kind,
+        const snapshot: PdfEmbeddedFontSnapshot = {
+            kind: kind as 'FontFile' | 'FontFile2' | 'FontFile3',
             byteLength: decodePdfEmbeddedStreamData(document.objects,stream).byteLength,
         };
         const subtype = pdfNameValue(stream.dict.entries.Subtype);
@@ -77,7 +79,7 @@ function parseEmbeddedFont(document, descriptor) {
     }
     return undefined;
 }
-function parseCidSet(document, descriptor) {
+function parseCidSet(document: PdfDocumentModel, descriptor: PdfDictValue | null): PdfCidSetSnapshot | undefined {
     if (!descriptor) {
         return undefined;
     }
@@ -86,7 +88,7 @@ function parseCidSet(document, descriptor) {
     if (!isPdfStream(stream)) {
         return undefined;
     }
-    const snapshot = {
+    const snapshot: PdfCidSetSnapshot = {
         byteLength: decodePdfEmbeddedStreamData(document.objects,stream).byteLength,
     };
     const ref = refKey(isPdfRef(rawCidSet) ? rawCidSet : null);
@@ -95,7 +97,7 @@ function parseCidSet(document, descriptor) {
     }
     return snapshot;
 }
-function firstDescendantFont(document, font) {
+function firstDescendantFont(document: PdfDocumentModel, font: PdfDictValue): PdfResolvedFontDict | null {
     const descendants = pdfDictValue(document.objects, font, 'DescendantFonts');
     if (!Array.isArray(descendants)) {
         return null;
@@ -104,7 +106,7 @@ function firstDescendantFont(document, font) {
     const dict = resolvedDict(document, first);
     return dict ? { dict, ref: isPdfRef(first) ? first : null } : null;
 }
-function parseFontResource(document, pageNumber, resourceName, value) {
+function parseFontResource(document: PdfDocumentModel, pageNumber: number, resourceName: string, value: PdfValue): PdfFontStructureSnapshot | null {
     const fontRef = isPdfRef(value) ? value : null;
     const font = resolvedDict(document, value);
     if (!font) {
@@ -125,7 +127,7 @@ function parseFontResource(document, pageNumber, resourceName, value) {
     const widthCount = countCidWidths(pdfDictValue(document.objects, metrics, 'W'));
     const verticalDefaultWidth = parseVerticalDefaultWidth(pdfDictValue(document.objects, metrics, 'DW2'));
     const verticalWidthCount = countCidVerticalWidths(pdfDictValue(document.objects, metrics, 'W2'));
-    const snapshot = {
+    const snapshot: PdfFontStructureSnapshot = {
         id: fontId(resourceName, fontRef, pageNumber),
         resourceName,
         writingMode: encodingCMap?.writingMode ?? 0,
@@ -202,9 +204,9 @@ function parseFontResource(document, pageNumber, resourceName, value) {
     }
     return snapshot;
 }
-export function extractPdfFontStructures(document) {
-    const fonts = [];
-    const seen = new Set();
+export function extractPdfFontStructures(document: PdfDocumentModel): PdfFontStructureSnapshot[] {
+    const fonts: PdfFontStructureSnapshot[] = [];
+    const seen = new Set<string>();
     for (const page of document.getPages()) {
         const resources = page.resources;
         const fontResources = pdfDictFromValue(pdfDictValue(document.objects, resources, 'Font'));

@@ -1,4 +1,8 @@
-// @ts-nocheck
+import type {
+  XlsxConnectionModel, XlsxCustomWorkbookViewModel, XlsxExternalReferenceModel, XlsxPackageInspection,
+  XlsxPivotCacheModel, XlsxWebPublishingModel, XlsxWorkbookResourceCatalog,
+} from './spreadsheetTypes.js';
+import type { OoxmlArchiveEntries, OoxmlPackageRelationship, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { localQueryTitle, readLocalQuery } from './localQuery.js';
 import { readTextSettings } from './textConnection.js';
 import { parseVolatileDependencies } from './volatileDependencies.js';
@@ -11,7 +15,7 @@ import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { parseXlsxLocalCubeDefinitions } from './localCubeModel.js';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
-export function parseXlsxWorkbookResourceCatalog(entries, inspection, workbookRoot, sheets) {
+export function parseXlsxWorkbookResourceCatalog(entries: OoxmlArchiveEntries, inspection: XlsxPackageInspection, workbookRoot: OoxmlXmlElement, sheets: any[]): XlsxWorkbookResourceCatalog {
     const packageModel = readXlsxPackageGraph(entries);
     const relationships = packageModel.relationshipSets
         .find(({ sourcePart }) => sourcePart === inspection.parts.workbook)?.relationships ?? [];
@@ -20,9 +24,9 @@ export function parseXlsxWorkbookResourceCatalog(entries, inspection, workbookRo
     const connections = parseConnections(entries, inspection, relationships);
     const volatileLinks = relationships.filter(link=>link.type===inspection.profile.documentRelationships+'/volatileDependencies');
     if (volatileLinks.length>1) throw new Error('XLSX workbook has multiple volatileDependencies parts');
-    const volatilePath = volatileLinks.length && requiredInternalTarget(entries,volatileLinks[0],'volatileDependencies');
+    const volatilePath = volatileLinks.length && requiredInternalTarget(entries,volatileLinks[0]!,'volatileDependencies');
     const volatileDependencies = volatilePath && parseVolatileDependencies(
-        semanticPartRoot(entries,volatilePath,inspection,'volTypes'),volatilePath,volatileLinks[0].id,sheets);
+        semanticPartRoot(entries,volatilePath,inspection,'volTypes') as Parameters<typeof parseVolatileDependencies>[0],volatilePath,volatileLinks[0]!.id,sheets);
     const pivotCachesElement = firstOoxmlElement(workbookRoot, inspection.profile.spreadsheetml, 'pivotCaches');
     const pivotCaches = childOoxmlElements(pivotCachesElement ?? workbookRoot, inspection.profile.spreadsheetml, 'pivotCache').map((element) => parsePivotCache(entries, inspection, relationships, element));
     const webPublishObjects = parseXlsxWebPublishItems(
@@ -49,7 +53,7 @@ export function parseXlsxWorkbookResourceCatalog(entries, inspection, workbookRo
         customWorkbookViews: Object.freeze(customWorkbookViews),
     });
 }
-function parseExternalReference(entries, inspection, packageModel, relationships, element, index) {
+function parseExternalReference(entries: OoxmlArchiveEntries, inspection: XlsxPackageInspection, packageModel: ReturnType<typeof parseOoxmlPackageModel>, relationships: readonly OoxmlPackageRelationship[], element: OoxmlXmlElement, index: number): XlsxExternalReferenceModel {
     const relationshipId = requiredRelationshipId(element, inspection, 'external reference');
     const relationship = requiredRelationship(relationships, relationshipId, `${inspection.profile.documentRelationships}/externalLink`, 'external reference');
     const partPath = requiredInternalTarget(entries, relationship, 'external reference');
@@ -57,7 +61,7 @@ function parseExternalReference(entries, inspection, packageModel, relationships
     const ns = inspection.profile.spreadsheetml;
     const links = childOoxmlElements(root, ns).filter(item => ['externalBook','ddeLink','oleLink'].includes(item.name.localName));
     if (links.length > 1) throw new Error(`XLSX conflicting external sources: ${partPath}`);
-    const source = links[0];
+    const source = links[0]!;
     const kind = source?.name.localName ?? 'unknown';
     const externalBook = kind === 'externalBook' ? source : undefined;
     const sheetNamesElement = firstOoxmlElement(externalBook ?? root, ns, 'sheetNames');
@@ -67,7 +71,7 @@ function parseExternalReference(entries, inspection, packageModel, relationships
     const externalRelationships = packageModel.relationshipSets.find(({ sourcePart }) => sourcePart === partPath)?.relationships ?? [];
     const pathType = inspection.profile.documentRelationships + '/externalLinkPath';
     const externalPaths = externalRelationships.filter(({ type }) => type === pathType || type === missingWorkbookPath);
-    let externalPath;
+    let externalPath: any;
     if (externalBook || kind === 'oleLink') {
         const id = requiredRelationshipId(source, inspection, kind);
         const missing = externalBook && externalPaths.some(path => path.id === id && path.type === missingWorkbookPath);
@@ -80,7 +84,7 @@ function parseExternalReference(entries, inspection, packageModel, relationships
         throw new Error(`XLSX unbound external link path: ${partPath}`);
     if (kind === 'ddeLink') {
         const items = firstOoxmlElement(source, ns, 'ddeItems');
-        for (const item of childOoxmlElements(items ?? source, ns, 'ddeItem')) {
+        for (const item of childOoxmlElements(items! ?? source, ns, 'ddeItem')) {
             const values = firstOoxmlElement(item, ns, 'values');
             if (!values) continue;
             const rows = optionalUnsignedInteger(values, 'rows') ?? 1;
@@ -105,8 +109,8 @@ function parseExternalReference(entries, inspection, packageModel, relationships
     });
 }
 // P1 §18.14. The row number alone cannot recover a missing column in a sparse cache.
-function externalBookCache(book, ns, names, part) {
-    const scopedSheet = (item) => {
+function externalBookCache(book: OoxmlXmlElement, ns: string, names: string[], part: string) {
+    const scopedSheet = (item: OoxmlXmlElement) => {
         const id = requiredUnsignedInteger(item, 'sheetId');
         if (id >= names.length) throw new Error(`XLSX unresolved external sheetId ${id}: ${part}`);
         return id;
@@ -145,15 +149,15 @@ function externalBookCache(book, ns, names, part) {
     }
     return Object.freeze({ definedNames: Object.freeze(definedNames), values, unresolvedCells });
 }
-function parseConnections(entries, inspection, relationships) {
+function parseConnections(entries: OoxmlArchiveEntries, inspection: XlsxPackageInspection, relationships: readonly OoxmlPackageRelationship[]): XlsxConnectionModel[] {
     const matches = relationships.filter(({ type }) => type === `${inspection.profile.documentRelationships}/connections`);
     if (matches.length > 1)
         throw new Error('XLSX workbook has multiple connections parts');
     if (matches.length === 0)
         return [];
-    const partPath = requiredInternalTarget(entries, matches[0], 'connections');
+    const partPath = requiredInternalTarget(entries, matches[0]!, 'connections');
     const root = semanticPartRoot(entries, partPath, inspection, 'connections');
-    const ids = new Set();
+    const ids = new Set<number>();
     return childOoxmlElements(root, inspection.profile.spreadsheetml, 'connection').map((element) => {
         const connectionId = requiredUnsignedInteger(element, 'id');
         if (ids.has(connectionId))
@@ -185,7 +189,7 @@ function parseConnections(entries, inspection, relationships) {
             refreshOnLoad: parseBoolean(element, 'refreshOnLoad', false),
             saveData: parseBoolean(element, 'saveData', false),
             keepAlive: parseBoolean(element, 'keepAlive', false),
-            ...(text && {textImport:readTextSettings(text)}),
+            ...(text && {textImport:readTextSettings(text as Parameters<typeof readTextSettings>[0])}),
             ...(encodings.length > 1 ? { conflictingTextEncodings: Object.freeze(encodings) } : {}),
             ...(database ? {
                 source: Object.freeze({
@@ -199,7 +203,7 @@ function parseConnections(entries, inspection, relationships) {
         });
     });
 }
-function parsePivotCache(entries, inspection, relationships, element) {
+function parsePivotCache(entries: OoxmlArchiveEntries, inspection: XlsxPackageInspection, relationships: readonly OoxmlPackageRelationship[], element: OoxmlXmlElement): XlsxPivotCacheModel {
     const cacheId = requiredUnsignedInteger(element, 'cacheId');
     const relationshipId = requiredRelationshipId(element, inspection, `pivot cache ${cacheId}`);
     const relationship = requiredRelationship(relationships, relationshipId, `${inspection.profile.documentRelationships}/pivotCacheDefinition`, `pivot cache ${cacheId}`);
@@ -234,12 +238,12 @@ function parsePivotCache(entries, inspection, relationships, element) {
         policy: 'preserve-cache-no-auto-refresh',
     });
 }
-export function validateWebScreenSize(value) {
+export function validateWebScreenSize(value: string | undefined) {
     if (value != null && !['544x376', '640x480', '720x512', '800x600', '1024x768',
         '1152x882', '1152x900', '1280x1024', '1600x1200', '1800x1440', '1920x1200'].includes(value))
         throw new TypeError('Invalid XLSX web publishing target screen size');
 }
-function parseWebPublishing(element) {
+function parseWebPublishing(element: OoxmlXmlElement): XlsxWebPublishingModel {
     const targetScreenSize = getOoxmlAttribute(element, undefined, 'targetScreenSize');
     validateWebScreenSize(targetScreenSize);
     const dpi = optionalUnsignedInteger(element, 'dpi');
@@ -258,25 +262,25 @@ function parseWebPublishing(element) {
     });
 }
 // Enumerations shared between the current workbook and saved windows (§18.2).
-export function workbookViewOption(element, name) {
+export function workbookViewOption(element: OoxmlXmlElement | undefined, name: string) {
     const values = {
         showComments: ['commIndicator', 'commNone', 'commIndAndComment'],
         showObjects: ['all', 'placeholders', 'none'],
         updateLinks: ['userSet', 'never', 'always'],
-    }[name];
+    }[name]!;
     const value = getOoxmlAttribute(element, undefined, name) ?? values[0];
-    if (!values.includes(value)) throw new Error(`Invalid XLSX ${element.name.localName} ${name}: ${value}`);
+    if (!values.includes(value!)) throw new Error(`Invalid XLSX ${element!.name.localName} ${name}: ${value}`);
     return value;
 }
 
-function windowPosition(element, name) {
+function windowPosition(element: OoxmlXmlElement, name: string) {
     const raw = getOoxmlAttribute(element, undefined, name)?.trim() ?? '0';
     if (!/^[+-]?\d+$/u.test(raw) || Number(raw) < -2147483648 || Number(raw) > 2147483647)
         throw new Error(`Invalid XLSX customWorkbookView ${name}: ${raw}`);
     return Number(raw);
 }
 
-function parseCustomWorkbookView(element, sheets) {
+function parseCustomWorkbookView(element: OoxmlXmlElement, sheets: any[]): XlsxCustomWorkbookViewModel {
     const name = getOoxmlAttribute(element, undefined, 'name') ?? '';
     const guid = getOoxmlAttribute(element, undefined, 'guid') ?? '';
     if (!name || !/^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$/iu.test(guid)) {
@@ -307,7 +311,7 @@ function parseCustomWorkbookView(element, sheets) {
             .map(key => [key, parseBoolean(element, key, true)])),
     });
 }
-function semanticPartRoot(entries, partPath, inspection, localName) {
+function semanticPartRoot(entries: OoxmlArchiveEntries, partPath: string, inspection: XlsxPackageInspection, localName: string): OoxmlXmlElement {
     const document = processMarkupCompatibility(inspectXlsxPartTree(entries, partPath), SUPPORTED_XLSX_NAMESPACES);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== localName) {
@@ -315,31 +319,31 @@ function semanticPartRoot(entries, partPath, inspection, localName) {
     }
     return root;
 }
-function requiredRelationshipId(element, inspection, label) {
+function requiredRelationshipId(element: OoxmlXmlElement, inspection: XlsxPackageInspection, label: string): string {
     const id = getOoxmlAttribute(element, inspection.profile.relationshipAttributes, 'id') ?? '';
     if (!id)
         throw new Error(`XLSX ${label} relationship id is missing`);
     return id;
 }
-function requiredRelationship(relationships, id, type, label) {
+function requiredRelationship(relationships: readonly OoxmlPackageRelationship[], id: string, type: string, label: string): OoxmlPackageRelationship {
     const matches = relationships.filter((relationship) => relationship.id === id && relationship.type === type);
     if (matches.length !== 1)
         throw new Error(`XLSX ${label} relationship is missing, duplicated, or has the wrong type: ${id}`);
-    return matches[0];
+    return matches[0]!;
 }
-function requiredInternalTarget(entries, relationship, label) {
+function requiredInternalTarget(entries: OoxmlArchiveEntries, relationship: OoxmlPackageRelationship, label: string): string {
     if (relationship.targetMode !== 'Internal' || !entries.has(relationship.resolvedTarget)) {
         throw new Error(`XLSX ${label} relationship target must be an existing internal part`);
     }
     return relationship.resolvedTarget;
 }
-function requiredUnsignedInteger(element, name) {
+function requiredUnsignedInteger(element: OoxmlXmlElement, name: string): number {
     const value = optionalUnsignedInteger(element, name);
     if (value === undefined)
         throw new Error(`XLSX ${name} is required`);
     return value;
 }
-function optionalUnsignedInteger(element, name) {
+function optionalUnsignedInteger(element: OoxmlXmlElement | undefined, name: string): number | undefined {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         return undefined;
@@ -350,7 +354,7 @@ function optionalUnsignedInteger(element, name) {
         throw new Error(`XLSX ${name} is out of range: ${raw}`);
     return value;
 }
-function parseBoolean(element, name, fallback) {
+function parseBoolean(element: OoxmlXmlElement, name: string, fallback: boolean): boolean {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         return fallback;

@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PdfRawXrefEntry, PdfXrefSection, PdfXrefSectionSource } from '../../pdfTypes.js';
+import type { PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { canonicalPdfStreamFilterName, decodePdfStreamData } from '../../filters/pdfFilters.js';
 import { pdfStreamStorageDictionary } from '../../filters/pdfEmbeddedStreamData.js';
 import { parsePdfIndirectObjectAt } from '@mokrew/document/pdf/syntax/objectParser/pdfIndirectObjectParser';
@@ -31,8 +32,8 @@ const externalRowLimit = 1_000_000;
 const externalXrefFilters = new Set(['ASCIIHexDecode', 'ASCII85Decode', 'FlateDecode', 'LZWDecode', 'RunLengthDecode']);
 const predictorKeys = new Set(['Predictor', 'Colors', 'BitsPerComponent', 'Columns']);
 
-function decodeExternalXref(buffer, dictionary, indexArray, entryWidth, options, offset) {
-    if (!/^1\.[5-7]$/u.test(parsePdfDocumentHeader(buffer).version)) {
+function decodeExternalXref(buffer: Buffer, dictionary: PdfDictValue, indexArray: any[], entryWidth: number, options: Record<string, any>, offset: number) {
+    if (!/^1\.[5-7]$/u.test(parsePdfDocumentHeader(buffer).version!)) {
         throw new PdfSyntaxError('External cross-reference streams require a PDF 1.5 to 1.7 header', offset);
     }
     const { F: file, FFilter: filters, FDecodeParms: params } = dictionary.entries;
@@ -50,7 +51,7 @@ function decodeExternalXref(buffer, dictionary, indexArray, entryWidth, options,
     }
     const filterNames = (Array.isArray(filters) ? filters : filters == null ? [] : [filters]).map(pdfNameValue);
     const canonicalFilters = filterNames.map(name => name && canonicalPdfStreamFilterName(name));
-    if (canonicalFilters.some(name => !externalXrefFilters.has(name))) {
+    if (canonicalFilters.some(name => !externalXrefFilters.has(name!))) {
         throw new PdfSyntaxError('PDF external cross-reference stream requires direct lossless file filters', offset);
     }
     const parameterList = Array.isArray(params) ? params : params == null ? [] : [params];
@@ -65,7 +66,7 @@ function decodeExternalXref(buffer, dictionary, indexArray, entryWidth, options,
     })) {
         throw new PdfSyntaxError('PDF cross-reference file filter parameters must be direct and match their filters', offset);
     }
-    const rowCount = indexArray.reduce((total, value, index) => index % 2 ? total + value : total, 0);
+    const rowCount = indexArray.reduce((total, value, index: number) => index % 2 ? total + value : total, 0);
     const expectedBytes = rowCount * entryWidth;
     if (rowCount > externalRowLimit || expectedBytes > pdfExternalXrefFileLimit) {
         throw new PdfSyntaxError('PDF external cross-reference stream exceeds the row budget', offset);
@@ -77,7 +78,7 @@ function decodeExternalXref(buffer, dictionary, indexArray, entryWidth, options,
         throw new PdfSyntaxError('PDF cross-reference companion exceeds the input budget or is invalid', offset);
     }
     // The decoder may need room for predictor bytes before the final row count is checked.
-    const read = remaining => decodePdfStreamData(Buffer.from(input),pdfStreamStorageDictionary(dictionary),{
+    const read = (remaining: number) => decodePdfStreamData(Buffer.from(input),pdfStreamStorageDictionary(dictionary),{
         limits:{maxDecodedBytes:Math.min(pdfExternalXrefFileLimit,remaining)},
     });
     const data = options.parseBudget ? options.parseBudget.decode('external-xref','offset '+offset,read)
@@ -87,19 +88,19 @@ function decodeExternalXref(buffer, dictionary, indexArray, entryWidth, options,
     }
     return { data, fileName };
 }
-export function readXrefStreamField(data, offset, width, fallback) {
+export function readXrefStreamField(data: Buffer, offset: number, width: number, fallback: number): number {
     if (width === 0) {
         return fallback;
     }
     let value = 0;
     if (offset + width > data.length) throw new RangeError('PDF xref field exceeds the decoded stream');
     for (let index = 0; index < width; index += 1) {
-        value = value * 256 + data[offset + index];
+        value = value * 256 + data[offset + index]!;
         if (!Number.isSafeInteger(value)) throw new RangeError('PDF xref field exceeds the representable integer range');
     }
     return value;
 }
-export function parseXrefStreamSection(buffer, startOffset, source, options: PdfXrefOptions = {}) {
+export function parseXrefStreamSection(buffer: Buffer, startOffset: number, source: PdfXrefSectionSource, options: PdfXrefOptions = {}): PdfXrefSection | null {
     const object = parsePdfIndirectObjectAt(buffer, startOffset);
     if (!object || !isPdfStream(object.value)) {
         return null;
@@ -109,7 +110,7 @@ export function parseXrefStreamSection(buffer, startOffset, source, options: Pdf
     }
     const size = numericValue(object.value.dict.entries.Size);
     const widths = numberArray(object.value.dict.entries.W);
-    if (!Number.isSafeInteger(size) || size <= 0 || !widths || widths.length !== 3
+    if (!Number.isSafeInteger(size) || size! <= 0 || !widths || widths.length !== 3
         || widths.some(width => !Number.isSafeInteger(width) || width < 0)) {
         throw new PdfSyntaxError('PDF xref stream has invalid Size or W values', startOffset);
     }
@@ -133,19 +134,19 @@ export function parseXrefStreamSection(buffer, startOffset, source, options: Pdf
         options.parseBudget.decode('xref-stream','offset '+startOffset,remaining =>
             decodePdfStreamData(data,dict,{limits:{maxDecodedBytes:Math.min(256*1024*1024,remaining)}}))
         : decodePdfStreamData(data,dict);
-    const entries = new Map();
+    const entries = new Map<string, PdfRawXrefEntry>();
     let dataOffset = 0;
     let previousEnd = 0;
     for (let indexOffset = 0; indexOffset < indexArray.length; indexOffset += 2) {
         const startObjectNumber = indexArray[indexOffset] ?? 0;
         const count = indexArray[indexOffset + 1] ?? 0;
         const end = startObjectNumber + count;
-        if (startObjectNumber < previousEnd || end > size) {
+        if (startObjectNumber < previousEnd || end > size!) {
             throw new PdfSyntaxError('PDF xref stream Index overlaps or exceeds Size', startOffset);
         }
         previousEnd = end;
         if (count > Math.floor((decoded.length - dataOffset) / entryWidth)) {
-            throw new PdfSyntaxError('PDF xref stream has fewer entries than declared', object.value.source.dataSpan.endOffset, 'unexpected-end');
+            throw new PdfSyntaxError('PDF xref stream has fewer entries than declared', object.value.source!.dataSpan.endOffset, 'unexpected-end');
         }
         options.parseBudget?.add('xrefEntries',count,'xref-stream','offset '+startOffset);
         for (let entryIndex = 0; entryIndex < count; entryIndex += 1) {
@@ -187,13 +188,13 @@ export function parseXrefStreamSection(buffer, startOffset, source, options: Pdf
             dataOffset += entryWidth;
         }
     }
-    return { kind: 'stream', source, startOffset, trailer: dict, entries,
+    return { kind: 'stream' as const, source, startOffset, trailer: dict, entries,
         ...(object.duplicateKeys ? {duplicateKeys:object.duplicateKeys} : {}), ...(external ? { externalFile: external.fileName } : {}) };
 }
-export function parseXrefSection(buffer, startOffset, source, options: PdfXrefOptions = {}) {
+export function parseXrefSection(buffer: Buffer, startOffset: number, source: PdfXrefSectionSource, options: PdfXrefOptions = {}): PdfXrefSection | null {
     return parseClassicXrefSection(buffer, startOffset, source, options) ?? parseXrefStreamSection(buffer, startOffset, source, options);
 }
-export function parseHybridXrefStreamSection(buffer, tableSection, seenOffsets, options: PdfXrefOptions = {}) {
+export function parseHybridXrefStreamSection(buffer: Buffer, tableSection: PdfXrefSection, seenOffsets: Set<number>, options: PdfXrefOptions = {}): PdfXrefSection | null {
     if (tableSection.kind !== 'table') {
         return null;
     }

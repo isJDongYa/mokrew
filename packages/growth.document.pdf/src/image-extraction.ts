@@ -76,7 +76,7 @@ export async function extractPdfImage(ast:Tree, filename:string, options:Options
       (background!=='white'&&background!=='transparent')) throw new Error('PDF 图像输出参数无效');
   const scale=dpi/72;
   const preview=await reader.createPreviewSnapshot(resourceUrl,{pageOffset:page-1,pageLimit:1});
-  const sheet=preview.pages[0];
+  const sheet=preview.pages[0]!;
   const {width,height}=sheet;
   const area=rect ?? [0,0,width,height];
   if (!Array.isArray(area)||area.length!==4||!area.every(Number.isFinite)||area[0]>=area[2]||area[1]>=area[3] ||
@@ -95,7 +95,9 @@ export async function extractPdfImage(ast:Tree, filename:string, options:Options
     const image=await reader.readImageResourceBuffer(id);
     return 'data:'+image.mimeType+';base64,'+image.buffer.toString('base64');
   });
-  await renderPdfPageToCanvas({canvas,page:prepared,renderResources:preview.renderResources,scale,signal,rasterTile:tile,
+  await renderPdfPageToCanvas({canvas: canvas as typeof canvas & HTMLCanvasElement,
+  page: prepared as typeof prepared & Parameters<typeof renderPdfPageToCanvas>[0]["page"],
+  renderResources: preview.renderResources as Parameters<typeof renderPdfPageToCanvas>[0]["renderResources"],scale,signal,rasterTile:tile,
     browserRuntime:{window:{Image,DOMMatrix,DOMException},document:{createElement:()=>createCanvas(1,1)}}});
   signal.throwIfAborted();
   if (background==='white') {

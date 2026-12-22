@@ -342,7 +342,7 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
     return { ...row, cells };
   });
   const rows = pages ? displayRows : displayRows.filter(row => row.cells.length).slice().sort((a, b) => a.index - b.index);
-  if(!pages) for (const [row, height] of projectImplicitXlsxRowHeights(model, rows, ast.columnDigitWidth, metrics)) {
+  if(!pages) for (const [row, height] of projectImplicitXlsxRowHeights(model!, rows, ast.columnDigitWidth, metrics)) {
     rowEntries.set(row, { ...rowEntries.get(row), row, height });
   }
   layout.rows = [...rowEntries.values()];
@@ -573,7 +573,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     const anchor = typeof request.anchor === 'string' ? sheetAddress(request.anchor) : undefined;
     if (!anchor || !ast.worksheets.has(sheet)) return { cells: [] };
     const ref = sheetColumn(anchor.column) + anchor.row;
-    const result = calculateXlsxModel(ast.workbook, ast.worksheets, ast.sharedStrings,
+    const result = calculateXlsxModel(ast.workbook, ast.worksheets, ast.sharedStrings!,
       { references: [[sheet, ref]], skipDataTables: true, preserveUnavailable: true, formulaEnvironment });
     const key=sheet+'!'+ref;
     const spill=result.spillSources.get(key);
@@ -624,10 +624,10 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
       dateSystem: ast.workbook.properties.dateSystem,
       identity: ast.workbook.identity, revisionHistory: xlsxRevisionSummary(ast.workbook.revisionHistory), views: ast.workbook.views, documentProperties: ast.workbook.documentProperties,
       protection: ast.workbook.security?.protection,
-      customWorkbookViews: ast.workbook.customWorkbookViews, namedStyles: availableXlsxCellStyles(ast.textResources?.styles,theme)
+      customWorkbookViews: ast.workbook.customWorkbookViews, namedStyles: availableXlsxCellStyles(ast.textResources?.styles!,theme!)
         .map(({preview,...style}: {preview:object;[key:string]:unknown})=>({...style,preview:previewCellStyle(preview,undefined)})),
       theme: { name: theme?.colorSchemeName,fonts:theme?.fonts,fontScheme:theme?.fontSchemeName,effect:theme?.formatScheme.name, colors: theme && Object.fromEntries(Object.entries(theme.colors)
-        .map(([role, color]) => [role, '#' + color.rgb.slice(-6)])), palette:xlsxThemePalette(theme) } } };
+        .map(([role, color]) => [role, '#' + color.rgb.slice(-6)])), palette:xlsxThemePalette(theme!) } } };
   }
   if (request.view === 'camera') {
     const destination = ast.workbook.sheets.find(sheet => sheet.id===request.sheet);
@@ -743,14 +743,14 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
       const plain=model && 'pages' in model && model.pages instanceof XlsxRowPages;
       const small=model && model.rows.length<=16384 && model.cells.length<=16384;
       const styles=!formats?{}:plain?{mixedStyles:[]}:small?
-        {mixedStyles:summarizeXlsxSelectionStyles(model,request,resources.styles,resources.theme,sheetNumberFormatRanges(ast,view.outline.id))}
+        {mixedStyles:summarizeXlsxSelectionStyles(model,request,resources.styles,resources.theme!,sheetNumberFormatRanges(ast,view.outline.id))}
         :{styleStatus:'deferred'};
       return {...totals,...styles,scanned,nextRow};
     }
     const summary = summarizeXlsxSelection(view.rows,request,manual,request.visibleOnly===true?view.axes:undefined);
     const resources = ast.textResources;
     return request.formats===true && model && resources
-      ? {...summary,mixedStyles:summarizeXlsxSelectionStyles(model,request,resources.styles,resources.theme,
+      ? {...summary,mixedStyles:summarizeXlsxSelectionStyles(model,request,resources.styles,resources.theme!,
         sheetNumberFormatRanges(ast,view.outline.id))} : summary;
   }
   if (request.view === 'selection-locate') return locateXlsxSelection(view.rows,view.axes,request);
@@ -761,7 +761,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     const model = ast.worksheets.get(view.outline.id);
     if (!model || model.opaqueSource) throw new Error('XLSX worksheet is unavailable');
     if (view.outline.protection?.sheet === true) throw new Error('工作表受保护，无法合并单元格。');
-    const {range,destructive:covered}=describeXlsxMergeRange(model,request.range);
+    const {range,destructive:covered}=describeXlsxMergeRange(model,request.range as string);
     if(request.variant==='join'||request.variant==='equal'){
       const vertical=range.start.row!==range.end.row;
       const cells=model.cells.filter(cell=>cell.row>=range.start.row&&cell.row<=range.end.row&&

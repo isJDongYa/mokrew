@@ -1,7 +1,8 @@
-// @ts-nocheck
+import type { PdfDocumentObjectIndexSnapshot, PdfObjectReferenceSnapshot, PdfObjectSourceSnapshot } from '../pdfTypes.js';
+import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { pdfStructureRefKey } from './pdfDocumentStructureHelpers.js';
 import { inspectPdfReferenceCycles } from '@mokrew/document/pdf/document/pdfObjectGraph';
-function sourceSnapshot(ref, source) {
+function sourceSnapshot(ref: string, source: PdfDocumentModel['objectSources'] extends Map<string, infer T> ? T : never): PdfObjectSourceSnapshot {
     const base = {
         ref,
         kind: source.kind,
@@ -29,7 +30,7 @@ function sourceSnapshot(ref, source) {
         span: source.objectSpan,
     };
 }
-function referenceSnapshot(reference) {
+function referenceSnapshot(reference: PdfDocumentModel['objectReferences']['edges'][number]): PdfObjectReferenceSnapshot {
     return {
         source: reference.source,
         fromRef: reference.from ? pdfStructureRefKey(reference.from) ?? undefined : undefined,
@@ -38,7 +39,7 @@ function referenceSnapshot(reference) {
         resolved: reference.resolved,
     };
 }
-export function extractPdfObjectIndex(document) {
+export function extractPdfObjectIndex(document: PdfDocumentModel): PdfDocumentObjectIndexSnapshot {
     const sources = Array.from(document.objectSources.entries())
         .map(([ref, source]) => sourceSnapshot(ref.replace(' ', ':'), source))
         .sort((a, b) => a.objectNumber - b.objectNumber || a.generationNumber - b.generationNumber);

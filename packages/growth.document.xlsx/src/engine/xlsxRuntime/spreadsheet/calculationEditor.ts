@@ -1,18 +1,11 @@
-// @ts-nocheck
+import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { serializeXlsxNumberLiteral } from '@mokrew/document/xlsx/formula-language';
 import { ensureXlsxDynamicArrayMetadata, writeXlsxDynamicArrayUris } from './formulaMetadata.js';
 import { prepareFieldErrorCaches } from './richValueEditor.js';
 import { encodeSpreadsheetText } from './spreadsheetText.js';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
-import {
-    firstOoxmlElement, getOoxmlAttribute,
-    ooxmlElement,
-    ooxmlName,
-    parseOoxmlXml,
-    serializeOoxmlXml,
-    setOoxmlAttribute,
-} from '@mokrew/document/opc/ooxml/xmlAst';
+import { firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellReference } from './cellReference.js';
 import { activeGrid, usesAlternateGrid, ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, resolveXlsxRows, updateXlsxWorksheetDimension, xlsxCellHasNoSemanticContent } from './worksheetGridXml.js';
 import { calculateXlsxWorkbook, requiresSpillRecalculation } from './formulaCalculation.js';
@@ -25,7 +18,7 @@ import { applyXlsxCalculationPropertiesEdit, parseXlsxWorkbookModel } from './wo
  * elements, style/metadata attributes, and unrelated worksheet markup remain
  * untouched, so the mutation is safe for shared and array formula groups.
  */
-export function recalculateXlsxWorkbook(entries, options = {}) {
+export function recalculateXlsxWorkbook(entries: Map<string, Uint8Array>, options = {}) {
     const inspection = inspectXlsxPackage(entries);
     const workbook = parseXlsxWorkbookModel(entries);
     const calculation = calculateXlsxWorkbook(entries, { ...options, preserveUnavailable: true });
@@ -43,7 +36,7 @@ export function recalculateXlsxWorkbook(entries, options = {}) {
             throw new Error(`XLSX worksheet root is invalid: ${sheet.partPath}`);
         const active = usesAlternateGrid(root) ? activeGrid(root, inspection.profile.spreadsheetml, false) : undefined;
         const sheetData = active?.data ?? firstOoxmlElement(root, inspection.profile.spreadsheetml, 'sheetData');
-        for (const row of resolveXlsxRows(sheetData, inspection.profile.spreadsheetml)) {
+        for (const row of resolveXlsxRows(sheetData!, inspection.profile.spreadsheetml)) {
           for (const {element:cell, address:reference} of resolveXlsxCells(row.element, row.index, inspection.profile.spreadsheetml)) {
             if (!firstOoxmlElement(cell, inspection.profile.spreadsheetml, 'f'))
                 continue;
@@ -51,7 +44,7 @@ export function recalculateXlsxWorkbook(entries, options = {}) {
             if (targets.has(key) && !unavailable.has(key)) {
                 const result = calculation.value(sheet.id, reference);
                 omittedSpill ||= requiresSpillRecalculation(result);
-                writeFormulaCache(cell, inspection.profile.spreadsheetml, result, false, active);
+                writeFormulaCache(cell, inspection.profile.spreadsheetml, result, false, active!);
             }
           }
         }
@@ -79,11 +72,11 @@ export function recalculateXlsxWorkbook(entries, options = {}) {
 // A cell and each of its f/v/is children can live in different MCE scopes.
 // Resolve each semantic node independently, never search an inactive branch
 // by tag name or write a second v beside an already selected value.
-function sourceChild(view, namespace, key, active) {
+function sourceChild(view: OoxmlXmlElement, namespace: string, key: string, active: Record<string, any>) {
     const child = firstOoxmlElement(view, namespace, key);
     return child && active ? active.original(child) : child;
 }
-function physicalParent(node, target) {
+function physicalParent(node: OoxmlXmlElement, target: OoxmlXmlNode): any {
     if (node.children.includes(target)) return node;
     for (const child of node.children) {
         if (child.kind !== 'element') continue;
@@ -91,7 +84,7 @@ function physicalParent(node, target) {
         if (parent) return parent;
     }
 }
-function writeFormulaCache(view, namespaceUri, result, arrayFollower = false, active) {
+function writeFormulaCache(view: OoxmlXmlElement, namespaceUri: string, result: any, arrayFollower = false, active: Record<string, any>) {
     const cell = active ? active.original(view) : view;
     const existingValue = sourceChild(view, namespaceUri, 'v', active);
     const existingInline = arrayFollower && sourceChild(view, namespaceUri, 'is', active);
@@ -102,7 +95,7 @@ function writeFormulaCache(view, namespaceUri, result, arrayFollower = false, ac
         parent.children.splice(parent.children.indexOf(existingInline), 1);
     }
     if (existingValue) {
-        if (existingValue.children.some(child => child.kind === 'element'))
+        if (existingValue.children.some((child: OoxmlXmlElement) => child.kind === 'element'))
             throw new Error('Cannot overwrite structured XLSX formula cache content');
         if (cache.value === undefined) {
             const parent = physicalParent(cell, existingValue);
@@ -110,7 +103,7 @@ function writeFormulaCache(view, namespaceUri, result, arrayFollower = false, ac
             return;
         }
         // Keep local namespace declarations, processing instructions and comments.
-        const nodes = existingValue.children.filter(node => node.kind !== 'text' && node.kind !== 'cdata');
+        const nodes = existingValue.children.filter((node: Record<string, any>) => node.kind !== 'text' && node.kind !== 'cdata');
         nodes.unshift({ kind: 'text', value: cache.value });
         existingValue.children = nodes;
         return;
@@ -129,7 +122,7 @@ function writeFormulaCache(view, namespaceUri, result, arrayFollower = false, ac
     owner.children.splice(formula ? owner.children.indexOf(formula) + 1 : 0, 0, valueElement);
 }
 
-export function writeXlsxFormulaCaches(entries, workbook, edits) {
+export function writeXlsxFormulaCaches(entries: Map<string, Uint8Array>, workbook: ReturnType<typeof parseXlsxWorkbookModel>, edits: any[]) {
     if (!edits.length) return;
     const inspection = inspectXlsxPackage(entries);
     const namespace = inspection.profile.spreadsheetml;
@@ -137,32 +130,32 @@ export function writeXlsxFormulaCaches(entries, workbook, edits) {
         ? ensureXlsxDynamicArrayMetadata(entries, inspection) : undefined;
     let omittedSpill = false;
     const errors = prepareFieldErrorCaches(entries,inspection,edits.map(edit=>edit.fieldError).filter(Boolean));
-    function writeResult(view,update,active) {
-        if (update.fieldError) errors.bind(active ? active.original(view) : view,update.fieldError);
+    function writeResult(view: OoxmlXmlElement,update: Record<string, any>,active?: Record<string, any>) {
+        if (update.fieldError) errors!.bind(active ? active.original(view) : view,update.fieldError);
         const result = update.fieldError ? {kind:'error',code:'#VALUE!'} : update.result;
-        writeFormulaCache(view,namespace,result,update.arrayFollower,active);
+        writeFormulaCache(view,namespace,result,update.arrayFollower,active!);
     }
     writeXlsxDynamicArrayUris(entries, namespace, edits.filter(edit => edit.dynamicUriEdit).map(edit => edit.dynamicUriEdit));
     for (const [sheetId, updates] of Map.groupBy(edits, edit => edit.sheetId)) {
-        const sheet = workbook.sheets.find(sheet => sheet.id === sheetId);
+        const sheet = workbook.sheets.find((sheet: Record<string, any>) => sheet.id === sheetId);
         if (!sheet) continue;
         const document = readXlsxPartTree(entries, sheet.partPath);
         const root = document.children.find(node => node.kind === 'element');
         const active = usesAlternateGrid(root) ? activeGrid(root, namespace, false) : undefined;
-        const sheetData = active?.originalData ?? firstOoxmlElement(root, namespace, 'sheetData');
+        const sheetData = active?.originalData ?? firstOoxmlElement(root!, namespace, 'sheetData');
         const results = new Map(updates.map(edit => [edit.reference, edit]));
         let removed=false;
         for (const row of resolveXlsxRows(active?.data ?? sheetData, namespace)) {
             const rowCells=resolveXlsxCells(row.element, row.index, namespace);
             for (const [index,{element:view, address:reference}] of rowCells.entries()) {
-                const cell = active?.original(view) ?? view;
+                const cell = active?.original!(view) ?? view;
                 const update = results.get(reference);
                 if (!update) continue;
-                const formula = sourceChild(view, namespace, 'f', active);
+                const formula = sourceChild(view, namespace, 'f', active!);
                 if (update.restoreDynamic && formula) {
                     if (getOoxmlAttribute(cell, undefined, 'cm') !== undefined)
                         throw new Error('Cannot replace existing cell metadata on a recovered dynamic array');
-                    setOoxmlAttribute(cell, ooxmlName('', 'cm', ''), String(restored.cellMetadataIndex));
+                    setOoxmlAttribute(cell, ooxmlName('', 'cm', ''), String(restored!.cellMetadataIndex));
                     if (update.metadataOnly) {
                         results.delete(reference);
                         continue;
@@ -173,12 +166,12 @@ export function writeXlsxFormulaCaches(entries, workbook, edits) {
                     omittedSpill ||= requiresSpillRecalculation(update.result);
                     writeResult(view,update,active);
                     if (update.retireFollower && !formula && xlsxCellHasNoSemanticContent(cell)) {
-                        const parent = active ? physicalParent(active.original(row.element),cell) : row.element;
+                        const parent = active ? physicalParent(active.original!(row.element),cell) : row.element;
                         const next = rowCells[index+1];
                         // Positionless cells derive their column from the preceding
                         // physical cell. Pin that address before dropping its neighbor.
                         if (next && getOoxmlAttribute(next.element, undefined, 'r')===undefined)
-                            setOoxmlAttribute(active?.original(next.element) ?? next.element, ooxmlName('', 'r', ''), next.address);
+                            setOoxmlAttribute(active?.original!(next.element) ?? next.element, ooxmlName('', 'r', ''), next.address);
                         parent.children.splice(parent.children.indexOf(cell),1);
                         removed=true;
                     }
@@ -203,7 +196,7 @@ export function writeXlsxFormulaCaches(entries, workbook, edits) {
     });
 }
 
-function cacheEncoding(result) {
+function cacheEncoding(result: Record<string, any>) {
     if (result.kind === 'number')
         return { value: serializeXlsxNumberLiteral(result.value) };
     if (result.kind === 'boolean')

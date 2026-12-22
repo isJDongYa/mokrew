@@ -1,3 +1,4 @@
+import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
 import { connectionOnlyMap, nonIgnorableFilter } from '../compatibility/source.js';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
@@ -29,7 +30,7 @@ const roots = new Map([
 const officeRole = /^(?:http:\/\/purl\.oclc\.org\/ooxml\/officeDocument|http:\/\/schemas\.openxmlformats\.org\/officeDocument\/2006)\/relationships\/(.+)$/u;
 const attr = (node: Element | undefined, name: string): string | undefined => getOoxmlAttribute(node,'',name);
 const children = (node: Element | undefined, name: string): Element[] =>
-  node ? childOoxmlElements(node,node.name.namespaceUri,name) : [];
+  node ? childOoxmlElements(node,node.name.namespaceUri,name) as Element[] : [];
 const child = (node: Element | undefined, name: string) => children(node,name)[0];
 
 function unique<T>(seen: Set<T>, key: T, label: string, path: string) {
@@ -64,7 +65,7 @@ function bindings(entries: Entries, graph: Graph, {profile,parts}: Inspection): 
         unique(owned,path,'data source target',sourcePart);
         if (role!=='externalLink' && role!=='table') unique(seen,role,'relationship',sourcePart);
         const expected = role==='xmlMaps' ? 'application/xml' : mime+role+'+xml';
-        if (ooxmlContentTypeForPart(graph.contentTypes,path)!==expected)
+        if (ooxmlContentTypeForPart(graph.contentTypes as OoxmlContentTypesModel,path)!==expected)
           throw new Error('XLSX '+role+' content type must be '+expected+': '+path);
       }
       const tree = processMarkupCompatibility(inspectXlsxPartTree(entries,path),SUPPORTED_XLSX_NAMESPACES);
@@ -233,7 +234,7 @@ export function validateXlsxDataSources(entries: Entries, graph: Graph, inspecti
   const parts = bindings(entries,graph,inspection);
   const paths = new Set(parts.map(part=>part.path));
   for (const path of entries.keys()) {
-    if (path!=='[Content_Types].xml') checkDataSourceOwnership(ooxmlContentTypeForPart(graph.contentTypes,path),path,paths);
+    if (path!=='[Content_Types].xml') checkDataSourceOwnership(ooxmlContentTypeForPart(graph.contentTypes as OoxmlContentTypesModel,path)!,path,paths);
   }
   if (!parts.length) return;
   const external = new Set(workbook.externalReferences.map(item=>item.relationshipId));
@@ -288,7 +289,7 @@ export function validateXlsxDataSources(entries: Entries, graph: Graph, inspecti
     }
     if (roots.has(role) || role==='table') {
       input.set(path,part);
-      validate.push({path,contentType:ooxmlContentTypeForPart(graph.contentTypes,path)});
+      validate.push({path,contentType:ooxmlContentTypeForPart(graph.contentTypes as OoxmlContentTypesModel,path)});
     }
   }
   if (!validate.length) return;

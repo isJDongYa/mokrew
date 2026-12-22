@@ -1,4 +1,9 @@
-// @ts-nocheck
+import type {
+  XlsxSparklineAxisType, XlsxSparklineColor, XlsxSparklineColorRole, XlsxSparklineEmptyCells,
+  XlsxSparklineGroupModel, XlsxSparklineModel, XlsxSparklineReferenceState, XlsxSparklineType,
+  XlsxWorksheetSparklinesModel,
+} from './spreadsheetTypes.js';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { sheetRange } from '@mokrew/document/sheet-layout';
 import { parseXlsxFormula } from '@mokrew/document/xlsx/formula-language';
 import { importedXlsxObjectIdentity } from './objectIdentity.js';
@@ -8,14 +13,14 @@ import { XLSX_DATA_VALIDATION_X14_NAMESPACE as XLSX_SPARKLINE_NAMESPACE, XLSX_DA
 export { XLSX_SPARKLINE_NAMESPACE, XLSX_SPARKLINE_FORMULA_NAMESPACE };
 export const XLSX_SPARKLINE_REVISION_NAMESPACE = 'http://schemas.microsoft.com/office/spreadsheetml/2015/revision2';
 export const XLSX_SPARKLINE_EXTENSION_URI = '{05C60535-1F16-4FD2-B633-F4F36F0B64E0}';
-const TYPES = ['line', 'column', 'stacked'];
-const EMPTY_CELL_MODES = ['span', 'gap', 'zero'];
-const AXIS_TYPES = ['individual', 'group', 'custom'];
-const COLOR_ELEMENTS = Object.freeze({
+const TYPES: readonly XlsxSparklineType[] = ['line', 'column', 'stacked'];
+const EMPTY_CELL_MODES: readonly XlsxSparklineEmptyCells[] = ['span', 'gap', 'zero'];
+const AXIS_TYPES: readonly XlsxSparklineAxisType[] = ['individual', 'group', 'custom'];
+const COLOR_ELEMENTS: Readonly<Record<string, XlsxSparklineColorRole>> = Object.freeze({
     colorSeries: 'series', colorNegative: 'negative', colorAxis: 'axis', colorMarkers: 'markers',
     colorFirst: 'first', colorLast: 'last', colorHigh: 'high', colorLow: 'low',
 });
-export function parseXlsxWorksheetSparklines(root, stableSheetId, spreadsheetNamespace) {
+export function parseXlsxWorksheetSparklines(root: OoxmlXmlElement, stableSheetId: string, spreadsheetNamespace: string): XlsxWorksheetSparklinesModel {
     const extensionList = firstOoxmlElement(root, spreadsheetNamespace, 'extLst');
     const extensions = extensionList
         ? childOoxmlElements(extensionList, spreadsheetNamespace, 'ext').filter((extension) => getOoxmlAttribute(extension, undefined, 'uri')?.toUpperCase() === XLSX_SPARKLINE_EXTENSION_URI)
@@ -28,14 +33,14 @@ export function parseXlsxWorksheetSparklines(root, stableSheetId, spreadsheetNam
     if (containers.length !== 1 || childOoxmlElements(extensions[0]).length !== 1) {
         throw new Error('XLSX sparkline extension requires exactly one x14:sparklineGroups child');
     }
-    const groupElements = childOoxmlElements(containers[0], XLSX_SPARKLINE_NAMESPACE, 'sparklineGroup');
-    if (groupElements.length < 1 || childOoxmlElements(containers[0]).length !== groupElements.length) {
+    const groupElements = childOoxmlElements(containers[0]!, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroup');
+    if (groupElements.length < 1 || childOoxmlElements(containers[0]!).length !== groupElements.length) {
         throw new Error('XLSX sparklineGroups requires one or more sparklineGroup children');
     }
-    const groups = [];
-    const sparklines = [];
-    const targets = new Set();
-    const uids = new Set();
+    const groups: XlsxSparklineGroupModel[] = [];
+    const sparklines: XlsxSparklineModel[] = [];
+    const targets = new Set<string>();
+    const uids = new Set<string>();
     let uidCount = 0;
     for (const [groupIndex, element] of groupElements.entries()) {
         const uid = getOoxmlAttribute(element, XLSX_SPARKLINE_REVISION_NAMESPACE, 'uid');
@@ -57,7 +62,7 @@ export function parseXlsxWorksheetSparklines(root, stableSheetId, spreadsheetNam
         const manualMax = optionalFiniteNumberAttribute(element, 'manualMax');
         const lineWeight = optionalFiniteNumberAttribute(element, 'lineWeight') ?? 0.75;
         validateAxes({ minAxisType, maxAxisType, manualMin, manualMax, lineWeight });
-        const colors = {};
+        const colors: Partial<Record<XlsxSparklineColorRole, XlsxSparklineColor>> = {};
         for (const [localName, role] of Object.entries(COLOR_ELEMENTS)) {
             const candidates = childOoxmlElements(element, XLSX_SPARKLINE_NAMESPACE, localName);
             if (candidates.length > 1)
@@ -74,11 +79,11 @@ export function parseXlsxWorksheetSparklines(root, stableSheetId, spreadsheetNam
         const sparklineContainers = childOoxmlElements(element, XLSX_SPARKLINE_NAMESPACE, 'sparklines');
         if (sparklineContainers.length !== 1)
             throw new Error('XLSX sparkline group requires exactly one sparklines child');
-        const sparklineElements = childOoxmlElements(sparklineContainers[0], XLSX_SPARKLINE_NAMESPACE, 'sparkline');
-        if (sparklineElements.length < 1 || childOoxmlElements(sparklineContainers[0]).length !== sparklineElements.length) {
+        const sparklineElements = childOoxmlElements(sparklineContainers[0]!, XLSX_SPARKLINE_NAMESPACE, 'sparkline');
+        if (sparklineElements.length < 1 || childOoxmlElements(sparklineContainers[0]!).length !== sparklineElements.length) {
             throw new Error('XLSX sparklines requires one or more sparkline children');
         }
-        const sparklineIds = [];
+        const sparklineIds: string[] = [];
         for (const [index, sparklineElement] of sparklineElements.entries()) {
             const formulas = childOoxmlElements(sparklineElement, XLSX_SPARKLINE_FORMULA_NAMESPACE, 'f');
             const sqrefs = childOoxmlElements(sparklineElement, XLSX_SPARKLINE_FORMULA_NAMESPACE, 'sqref');
@@ -88,11 +93,11 @@ export function parseXlsxWorksheetSparklines(root, stableSheetId, spreadsheetNam
             const dataFormula = formulas[0] ? elementText(formulas[0]) : undefined;
             if (dataFormula !== undefined)
                 validateFormula(dataFormula, 'data');
-            const targetCell = parseSingleCellTarget(elementText(sqrefs[0]));
+            const targetCell = parseSingleCellTarget(elementText(sqrefs[0]!));
             if (targets.has(targetCell))
                 throw new Error(`Duplicate XLSX sparkline target cell: ${targetCell}`);
             targets.add(targetCell);
-            const referenceState = parseReferenceState(sqrefs[0]);
+            const referenceState = parseReferenceState(sqrefs[0]!);
             const id = `${groupId}:sparkline:${index}`;
             sparklineIds.push(id);
             sparklines.push(Object.freeze({
@@ -135,7 +140,7 @@ export function parseXlsxWorksheetSparklines(root, stableSheetId, spreadsheetNam
 }
 // Only validate newly authored formulas here. Imported formulas, including
 // previously broken links, must survive unrelated workbook edits.
-function validateVector(value, label) {
+function validateVector(value: string, label: string) {
     validateFormula(value, label);
     const area = sheetRange(value);
     if (area) {
@@ -147,7 +152,32 @@ function validateVector(value, label) {
     if (expression.kind !== 'name')
         throw new Error(`XLSX sparkline ${label} requires a single row, column or defined name`);
 }
-export function validateXlsxSparklineGroup(value) {
+export function validateXlsxSparklineGroup(value: {
+  readonly type?: XlsxSparklineType;
+  readonly manualMax?: number | null;
+  readonly manualMin?: number | null;
+  readonly lineWeight?: number;
+  readonly dateAxis?: boolean;
+  readonly dateAxisFormula?: string | null;
+  readonly displayEmptyCellsAs?: XlsxSparklineEmptyCells;
+  readonly markers?: boolean;
+  readonly high?: boolean;
+  readonly low?: boolean;
+  readonly first?: boolean;
+  readonly last?: boolean;
+  readonly negative?: boolean;
+  readonly displayXAxis?: boolean;
+  readonly displayHidden?: boolean;
+  readonly minAxisType?: XlsxSparklineAxisType;
+  readonly maxAxisType?: XlsxSparklineAxisType;
+  readonly rightToLeft?: boolean;
+  readonly colors?: Readonly<Partial<Record<XlsxSparklineColorRole, XlsxSparklineColor>>>;
+  readonly sparklines: readonly {
+    readonly dataFormula?: string | null;
+    readonly targetCell: string;
+    readonly referenceState?: Partial<XlsxSparklineReferenceState>;
+  }[];
+}): void {
     if (value.type !== undefined && !TYPES.includes(value.type))
         throw new TypeError(`XLSX sparkline type is invalid: ${value.type}`);
     if (value.displayEmptyCellsAs !== undefined && !EMPTY_CELL_MODES.includes(value.displayEmptyCellsAs)) {
@@ -164,7 +194,7 @@ export function validateXlsxSparklineGroup(value) {
         lineWeight: value.lineWeight ?? 0.75,
     });
     for (const field of ['dateAxis', 'markers', 'high', 'low', 'first', 'last', 'negative', 'displayXAxis', 'displayHidden', 'rightToLeft']) {
-        if (value[field] !== undefined && typeof value[field] !== 'boolean')
+        if (value[field as keyof typeof value] !== undefined && typeof value[field as keyof typeof value] !== 'boolean')
             throw new TypeError(`XLSX sparkline ${field} must be boolean`);
     }
     if (value.dateAxisFormula !== undefined && value.dateAxisFormula !== null)
@@ -174,7 +204,7 @@ export function validateXlsxSparklineGroup(value) {
             validateColor(color);
     if (!Array.isArray(value.sparklines) || value.sparklines.length < 1)
         throw new Error('XLSX sparkline group requires one or more sparklines');
-    const targets = new Set();
+    const targets = new Set<string>();
     for (const sparkline of value.sparklines) {
         if (sparkline.dataFormula !== undefined && sparkline.dataFormula !== null)
             validateVector(sparkline.dataFormula, 'data');
@@ -186,7 +216,13 @@ export function validateXlsxSparklineGroup(value) {
             validateReferenceState(sparkline.referenceState);
     }
 }
-function validateAxes(value) {
+function validateAxes(value: {
+  readonly minAxisType: XlsxSparklineAxisType;
+  readonly maxAxisType: XlsxSparklineAxisType;
+  readonly manualMin?: number;
+  readonly manualMax?: number;
+  readonly lineWeight: number;
+}): void {
     if (!Number.isFinite(value.lineWeight) || value.lineWeight < 0 || value.lineWeight > 1584) {
         throw new RangeError('XLSX sparkline line weight must be from 0 through 1584 points');
     }
@@ -200,10 +236,10 @@ function validateAxes(value) {
         throw new Error('XLSX sparkline manual minimum must not exceed manual maximum');
     }
 }
-function parseColor(element) {
+function parseColor(element: OoxmlXmlElement): XlsxSparklineColor {
     if (getOoxmlAttribute(element, undefined, 'auto') !== undefined)
         throw new Error('XLSX sparkline colors must not use auto');
-    const color = {
+    const color: XlsxSparklineColor = {
         ...(getOoxmlAttribute(element, undefined, 'rgb') !== undefined ? { rgb: getOoxmlAttribute(element, undefined, 'rgb') } : {}),
         ...(optionalUnsignedIntegerAttribute(element, 'theme') !== undefined ? { theme: optionalUnsignedIntegerAttribute(element, 'theme') } : {}),
         ...(optionalUnsignedIntegerAttribute(element, 'indexed') !== undefined ? { indexed: optionalUnsignedIntegerAttribute(element, 'indexed') } : {}),
@@ -212,11 +248,11 @@ function parseColor(element) {
     validateColor(color);
     return Object.freeze(color);
 }
-function validateColor(color) {
+function validateColor(color: XlsxSparklineColor): void {
     if (color.rgb !== undefined && !/^[0-9A-F]{8}$/iu.test(color.rgb))
         throw new Error(`XLSX sparkline RGB color is invalid: ${color.rgb}`);
     for (const name of ['theme', 'indexed']) {
-        if (color[name] !== undefined && (!Number.isSafeInteger(color[name]) || color[name] < 0 || color[name] > 4_294_967_295)) {
+        if (color[name as keyof typeof color] !== undefined && (!Number.isSafeInteger(color[name as keyof typeof color]) || (color[name as keyof typeof color] as number) < 0 || (color[name as keyof typeof color] as number) > 4_294_967_295)) {
             throw new RangeError(`XLSX sparkline ${name} color is invalid`);
         }
     }
@@ -227,16 +263,16 @@ function validateColor(color) {
         throw new Error('XLSX sparkline color must use only one RGB, theme, or indexed source');
     }
 }
-function parseSingleCellTarget(raw) {
+function parseSingleCellTarget(raw: string): string {
     const references = parseXlsxSequenceOfReferences(raw);
     if (references.length !== 1)
         throw new Error('XLSX sparkline target sqref must contain exactly one cell');
-    const range = parseXlsxCellRangeReference(references[0]);
+    const range = parseXlsxCellRangeReference(references[0]!);
     if (range.startCell !== range.endCell)
         throw new Error('XLSX sparkline target sqref must be a single cell');
     return range.startCell;
 }
-function parseReferenceState(element) {
+function parseReferenceState(element: OoxmlXmlElement): XlsxSparklineReferenceState {
     const state = Object.freeze({
         edited: booleanAttribute(element, 'edited', false), split: booleanAttribute(element, 'split', false),
         adjusted: booleanAttribute(element, 'adjusted', false), adjust: booleanAttribute(element, 'adjust', false),
@@ -244,26 +280,26 @@ function parseReferenceState(element) {
     validateReferenceState(state);
     return state;
 }
-function validateReferenceState(value) {
+function validateReferenceState(value: Partial<XlsxSparklineReferenceState>): void {
     for (const field of ['edited', 'split', 'adjusted', 'adjust']) {
-        if (value[field] !== undefined && typeof value[field] !== 'boolean')
+        if (value[field as keyof typeof value] !== undefined && typeof value[field as keyof typeof value] !== 'boolean')
             throw new TypeError(`XLSX sparkline reference ${field} must be boolean`);
     }
     if (value.adjusted === true && value.adjust !== true)
         throw new Error('XLSX sparkline adjusted target requires adjust=true');
 }
-function validateFormula(value, label) {
+function validateFormula(value: string, label: string): void {
     if (typeof value !== 'string' || !value.length || value.startsWith('=') || /[\u0000-\u001F\u007F]/u.test(value)) {
         throw new TypeError(`XLSX sparkline ${label} formula is invalid`);
     }
 }
-function enumAttribute(element, name, values, fallback) {
+function enumAttribute<Value extends string>(element: OoxmlXmlElement, name: string, values: readonly Value[], fallback: Value): Value {
     const raw = getOoxmlAttribute(element, undefined, name) ?? fallback;
-    if (!values.includes(raw))
+    if (!values.includes(raw as Value))
         throw new Error(`XLSX sparkline ${name} is invalid: ${raw}`);
-    return raw;
+    return raw as Value;
 }
-function booleanAttribute(element, name, fallback) {
+function booleanAttribute(element: OoxmlXmlElement, name: string, fallback: boolean): boolean {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         return fallback;
@@ -273,7 +309,7 @@ function booleanAttribute(element, name, fallback) {
         return false;
     throw new Error(`XLSX sparkline ${name} boolean is invalid: ${raw}`);
 }
-function optionalFiniteNumberAttribute(element, name) {
+function optionalFiniteNumberAttribute(element: OoxmlXmlElement, name: string): number | undefined {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         return undefined;
@@ -282,7 +318,7 @@ function optionalFiniteNumberAttribute(element, name) {
         throw new Error(`XLSX sparkline ${name} must be finite`);
     return value;
 }
-function optionalUnsignedIntegerAttribute(element, name) {
+function optionalUnsignedIntegerAttribute(element: OoxmlXmlElement, name: string): number | undefined {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         return undefined;
@@ -291,10 +327,10 @@ function optionalUnsignedIntegerAttribute(element, name) {
     }
     return Number(raw);
 }
-function isGuid(value) {
+function isGuid(value: string): boolean {
     return /^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$/iu.test(value);
 }
-function elementText(element) {
+function elementText(element: OoxmlXmlElement): string {
     return element.children.map((node) => {
         if (node.kind === 'text' || node.kind === 'cdata')
             return node.value;

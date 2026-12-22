@@ -1,8 +1,8 @@
-// @ts-nocheck
-function numericFilterValue(value) {
+import type { PdfPredictorDict } from '../pdfTypes.js';
+function numericFilterValue(value: unknown): number | null {
     return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
-function applyTiffPredictor(data, colors, bits, columns, rowLength) {
+function applyTiffPredictor(data: Buffer, colors: number, bits: number, columns: number, rowLength: number) {
     if (![1,2,4,8,16].includes(bits) || data.length%rowLength!==0) throw new RangeError('Invalid PDF TIFF predictor layout');
     const output=Buffer.from(data);
     const mask=2**bits-1;
@@ -14,20 +14,20 @@ function applyTiffPredictor(data, colors, bits, columns, rowLength) {
             const channel=sample%colors;
             const at=row+Math.floor(sample*bits/8);
             if (bits===16) {
-                const value=(output.readUInt16BE(at)+previous[channel])&mask;
+                const value=(output.readUInt16BE(at)+previous[channel]!)&mask;
                 output.writeUInt16BE(value,at);
                 previous[channel]=value;
             } else {
                 const shift=8-bits-(sample*bits)%8;
-                const value=((output[at]>>shift&mask)+previous[channel])&mask;
-                output[at]=(output[at]&~(mask<<shift))|(value<<shift);
+                const value=((output[at]!>>shift&mask)+previous[channel]!)&mask;
+                output[at]=(output[at]!&~(mask<<shift))|(value<<shift);
                 previous[channel]=value;
             }
         }
     }
     return output;
 }
-export function applyPdfPredictor(data, params) {
+export function applyPdfPredictor(data: Buffer, params: PdfPredictorDict | null | undefined): Buffer {
     const predictor = numericFilterValue(params?.entries.Predictor) ?? 1;
     if (predictor === 1) {
         return data;

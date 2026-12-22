@@ -1,3 +1,4 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { localQueryTitle, readLocalQuery } from './localQuery.js';
 import type { WorkbookDataSourceRecord, WorkbookPackagePart, WorkbookPackageRelationship } from '@mokrew/contracts/spreadsheet-package';
 import { childOoxmlElements, decodeOoxmlXmlSource, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -109,7 +110,7 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
           if (item.kind !== 'call' || item.name !== 'SUBTOTAL' || !item.arguments?.length) return;
           const [method,...input] = item.arguments;
           rows.push({ kind:'subtotal',part,title:'SUBTOTAL',sheet:sheet.name,reference:destination,
-            dataType:serializeXlsxFormula(method),detail:input.map(argument => serializeXlsxFormula(argument)) });
+            dataType:serializeXlsxFormula(method as Record<string, unknown>),detail:input.map(argument => serializeXlsxFormula(argument as Record<string, unknown>)) });
         });
       };
       for (const row of kids(child(contents,'sheetData'),'row')) {
@@ -126,7 +127,7 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
         });
         rows.push({ kind:'consolidation',part,title:attr(consolidation,'function') ?? 'sum',sheet:sheet.name,detail });
       }
-      const scenarios = parseXlsxScenarios(child(contents,'scenarios'),ns,part) as {
+      const scenarios = parseXlsxScenarios(child(contents,'scenarios') as OoxmlXmlElement,ns,part) as {
         summaryRanges: readonly string[]; items: readonly { name: string; inputs: readonly { reference: string; value: string; deleted: boolean; undone: boolean }[] }[];
       } | undefined;
       for (const scenario of scenarios?.items ?? []) {

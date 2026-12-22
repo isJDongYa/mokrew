@@ -38,7 +38,7 @@ export function wordMergeRelationshipRole(type: string, wordNamespace: string) {
 }
 
 export function readWordMergeRelationship(pkg: WordMergePartReader, settingsPart: string, id: string) {
-  if (!pkg.relationshipsBySource) return parseRelationships(pkg, settingsPart).get(id) as Relationship | undefined;
+  if (!pkg.relationshipsBySource) return parseRelationships(pkg as Parameters<typeof parseRelationships>[0], settingsPart).get(id) as Relationship | undefined;
   const matches = pkg.relationshipsBySource.get(settingsPart)?.filter(item => item.id === id);
   if (matches?.length !== 1) return;
   const relation = matches[0];

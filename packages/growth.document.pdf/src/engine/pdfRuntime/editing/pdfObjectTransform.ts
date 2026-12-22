@@ -102,7 +102,7 @@ export function planPdfObjectTransforms(ast:Ast,request:Request,environmentBonds
             const transform=index!==undefined && readPdfAstOperation(ast,target.nodeId)?.contentAst.nodes[index];
             if (index===undefined || !transform || transform.operator!=='cm') throw new Error('图片实例没有独立的放置矩阵。');
             const delta=localObjectMatrix(ast.model,ast.pages[pageNumber-1]!,target,index,matrix);
-            const placement=decomposePdfImagePlacement(multiplyPdfMatrix(delta,transform.operands));
+            const placement=decomposePdfImagePlacement(multiplyPdfMatrix(delta,transform.operands as number[]));
             if(!placement) throw new Error('图片变换后的几何无效。');
             return {kind:'pdf.setImagePlacement',pageNumber,target,imageName,flipX:false,rotation:0,skewX:0,...placement};
         }

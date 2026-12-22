@@ -37,7 +37,7 @@ type WordThemePalette = {
 
 export function wordThemeRoot(document: unknown): WordThemeElement | undefined {
   const root = (document as WordThemeDocument | undefined)?.children?.find(node => node.kind === 'element' && node.name?.localName === 'theme'
-    && [OOXML_NAMESPACE.drawingml,OOXML_NAMESPACE.strictDrawingml].includes(node.name.namespaceUri));
+    && ([OOXML_NAMESPACE.drawingml,OOXML_NAMESPACE.strictDrawingml] as readonly string[]).includes(node.name.namespaceUri));
   return root as WordThemeElement | undefined;
 }
 
@@ -64,18 +64,18 @@ function themeFamily(root: WordThemeElement) {
   const lists = childOoxmlElements(root,ns,'extLst');
   if (lists.length!==1) return;
   const matches: WordThemeElement[] = [];
-  for (const ext of childOoxmlElements(lists[0],ns,'ext')) {
+  for (const ext of childOoxmlElements(lists[0]!,ns,'ext')) {
     const children = childOoxmlElements(ext,undefined,undefined);
     const uri = getOoxmlAttribute(ext,'','uri')?.trim();
     // Office-authored themes also use a GUID for this same extension slot.
     if (children.length!==1 || uri!==themeNamespace && uri?.toUpperCase()!=='{05A4C25C-085E-4340-85A3-A5531E510DB2}') continue;
     const node = children[0];
-    if (node.name.namespaceUri===themeNamespace && node.name.localName==='themeFamily') matches.push(node);
+    if (node!.name.namespaceUri===themeNamespace && node!.name.localName==='themeFamily') matches.push(node!);
   }
   if (matches.length!==1) return;
   const family = matches[0]!;
   const children = childOoxmlElements(family,undefined,undefined);
-  if (children.length>1 || children.length && (children[0].name.namespaceUri!==themeNamespace || children[0].name.localName!=='extLst')) return;
+  if (children.length>1 || children.length && (children[0]!.name.namespaceUri!==themeNamespace || children[0]!.name.localName!=='extLst')) return;
   const name = getOoxmlAttribute(family,'','name');
   const id = themeGuid(family,'','id'), variantId = themeGuid(family,'','vid');
   if (typeof name==='string' && id && variantId) return {name,id,variantId};
@@ -100,12 +100,12 @@ export function parseWordThemePalette(document: unknown, mapping: WordThemeEleme
   const palette = { ...wordDefaultPalette };
   const root = wordThemeRoot(document);
   const ns = root?.name.namespaceUri;
-  const elements = root && firstOoxmlElement(root,ns,'themeElements');
-  const colors = elements && firstOoxmlElement(elements,ns,'clrScheme');
-  const fonts = elements && firstOoxmlElement(elements,ns,'fontScheme');
-  const format = elements && firstOoxmlElement(elements,ns,'fmtScheme');
+  const elements = root && firstOoxmlElement(root,ns!,'themeElements');
+  const colors = elements && firstOoxmlElement(elements,ns!,'clrScheme');
+  const fonts = elements && firstOoxmlElement(elements,ns!,'fontScheme');
+  const format = elements && firstOoxmlElement(elements,ns!,'fmtScheme');
   for (const name of wordThemeSlots) {
-    const element = colors && firstOoxmlElement(colors,ns,name);
+    const element = colors && firstOoxmlElement(colors,ns!,name);
     const paint = element && childOoxmlElements(element,ns,undefined)[0];
     const value = getOoxmlAttribute(paint,undefined,paint?.name.localName === 'sysClr' ? 'lastClr' : 'val');
     palette[name] = hex(value) ?? palette[name];
@@ -121,7 +121,7 @@ export function parseWordThemePalette(document: unknown, mapping: WordThemeEleme
     ...(family ? {family} : {}),
     ...(obsoleteId ? {obsoleteId} : {}),
     ...(root ? { drawingOptions:themeDrawingOptions(root) } : {}),
-    ...(format ? { formats:readThemeFormats(format,drawingPalette) } : {}),
+    ...(format ? { formats:readThemeFormats(format as Parameters<typeof readThemeFormats>[0],drawingPalette) } : {}),
     palette, authored: Boolean(colors), colorName: getOoxmlAttribute(colors,undefined,'name'), fontName: getOoxmlAttribute(fonts,undefined,'name'),
     mappings,
   };

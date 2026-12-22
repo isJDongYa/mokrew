@@ -1,4 +1,9 @@
-// @ts-nocheck
+import type {
+  FormulaValueCategory, XlsxCellContentModel, XlsxFormulaMetadataAssignmentEdit, XlsxMetadataBehaviors,
+  XlsxMetadataBlockModel, XlsxMetadataCellOperation, XlsxMetadataModel, XlsxMetadataPasteOperation,
+  XlsxMetadataTypeModel, XlsxTypedCellContentEdit,
+} from './spreadsheetTypes.js';
+import type { OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, xlsxXmlPartReader } from '../opc/partTrees.js';
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -23,7 +28,7 @@ const METADATA_PASTE_BEHAVIOR = Object.freeze({
     numberFormats: 'pasteNumberFormats',
 });
 
-export function preserveXlsxMetadataIndexDialect(entries, originalBase) {
+export function preserveXlsxMetadataIndexDialect(entries: Map<string, Uint8Array>, originalBase: any) {
     if (originalBase !== 0) return;
     const { profile, parts } = inspectXlsxPackage(entries);
     if (!parts.metadata || profile.conformance === 'strict'
@@ -31,7 +36,7 @@ export function preserveXlsxMetadataIndexDialect(entries, originalBase) {
     // Once the last index zero is removed, a Transitional file is read as one-based.
     for (const sheet of parts.sheets) {
         if (sheet.kind !== 'worksheet') continue;
-        if (!entries[xlsxXmlPartReader]?.(sheet.partPath) && !/\b[cv]m\s*=/u.test(readArchiveText(entries, sheet.partPath))) continue;
+        if (!(entries as import('../opc/partTrees.js').PartArchive)[xlsxXmlPartReader]?.(sheet.partPath) && !/\b[cv]m\s*=/u.test(readArchiveText(entries, sheet.partPath))) continue;
         const document = readXlsxPartTree(entries, sheet.partPath);
         const root = requiredRoot(document, profile.spreadsheetml, 'worksheet', sheet.partPath);
         const data = selectedSheetData(root, profile.spreadsheetml);
@@ -52,7 +57,7 @@ export function preserveXlsxMetadataIndexDialect(entries, originalBase) {
 }
 
 /** Propagates fAssign value metadata for a direct-reference formula and enforces fCanCoerce. */
-export function applyXlsxFormulaMetadataAssignment(entries, edit) {
+export function applyXlsxFormulaMetadataAssignment(entries: Map<string, Uint8Array>, edit: XlsxFormulaMetadataAssignmentEdit): readonly string[] {
     if (edit.formula.kind !== 'normal')
         return Object.freeze([]);
     const reference = parseXlsxDirectFormulaReference(edit.formula.text);
@@ -64,12 +69,12 @@ export function applyXlsxFormulaMetadataAssignment(entries, edit) {
         return Object.freeze([]);
     const inspection = inspectXlsxPackage(entries);
     const workbook = parseXlsxWorkbookModel(entries);
-    const destinationSheet = workbook.sheets.find(({ id }) => id === edit.sheetId);
+    const destinationSheet = workbook.sheets.find(({ id }: { id: string }) => id === edit.sheetId);
     if (!destinationSheet || destinationSheet.kind !== 'worksheet')
         return Object.freeze([]);
     const sourceSheet = reference.sheetName === undefined
         ? destinationSheet
-        : workbook.sheets.find(({ name }) => name.toLocaleLowerCase('und') === reference.sheetName.toLocaleLowerCase('und'));
+        : workbook.sheets.find(({ name }: Record<string, any>) => name.toLocaleLowerCase('und') === reference.sheetName!.toLocaleLowerCase('und'));
     if (!sourceSheet || sourceSheet.kind !== 'worksheet')
         return Object.freeze([]);
     if (sourceSheet.id === destinationSheet.id && reference.cell === edit.cell)
@@ -81,12 +86,12 @@ export function applyXlsxFormulaMetadataAssignment(entries, edit) {
     const sourceBlock = xlsxMetadataBlock(metadata.valueMetadata, sourceCell.valueMetadataIndex);
     if (!sourceBlock)
         throw new Error(`XLSX valueMetadata index is out of range: ${sourceCell.valueMetadataIndex}`);
-    const assigned = sourceBlock.records.filter(({ type }) => type.behaviors.assign);
+    const assigned = sourceBlock.records.filter(({ type }: { type: XlsxMetadataTypeModel }) => type.behaviors.assign);
     if (assigned.length === 0)
         return Object.freeze([]);
     const coerced = contentCategory(sourceCell.content) !== editContentCategory(edit.content);
-    const records = assigned.filter(({ type }) => !coerced || type.behaviors.coerce);
-    const coercionError = coerced && assigned.some(({ type }) => !type.behaviors.coerce);
+    const records = assigned.filter(({ type }: { type: XlsxMetadataTypeModel }) => !coerced || type.behaviors.coerce);
+    const coercionError = coerced && assigned.some(({ type }: { type: XlsxMetadataTypeModel }) => !type.behaviors.coerce);
     const metadataDocument = readXlsxPartTree(entries, metadata.partPath);
     const metadataRoot = requiredRoot(metadataDocument, inspection.profile.spreadsheetml, 'metadata', metadata.partPath);
     const worksheetDocument = readXlsxPartTree(entries, destinationSheet.partPath);
@@ -104,9 +109,9 @@ export function applyXlsxFormulaMetadataAssignment(entries, edit) {
     if (destinationRaw !== undefined && !destinationRecords) {
         throw new Error(`XLSX valueMetadata index is out of range: ${destinationRaw}`);
     }
-    const incomingTypes = new Set(records.map(({ typeIndex }) => typeIndex));
+    const incomingTypes = new Set(records.map(({ typeIndex }: Record<string, any>) => typeIndex));
     const merged = [
-        ...(destinationRecords ?? []).filter(({ typeIndex }) => !incomingTypes.has(typeIndex)),
+        ...(destinationRecords ?? []).filter(({ typeIndex }: Record<string, any>) => !incomingTypes.has(typeIndex)),
         ...records,
     ];
     setOoxmlAttribute(cell, ooxmlName('', 'vm', ''), merged.length === 0 ? undefined : String(internXlsxMetadataBlock(metadataRoot, 'valueMetadata', metadata.valueMetadata, merged)));
@@ -121,7 +126,7 @@ export function applyXlsxFormulaMetadataAssignment(entries, edit) {
         compactXlsxValueMetadata(entries, updated);
     return Object.freeze(diffXlsxPartState(before, entries));
 }
-function contentCategory(content) {
+function contentCategory(content: XlsxCellContentModel | undefined): FormulaValueCategory {
     if (!content)
         return 'blank';
     if (content.kind === 'number' || content.kind === 'date')
@@ -132,7 +137,7 @@ function contentCategory(content) {
         return 'error';
     return 'string';
 }
-function editContentCategory(content) {
+function editContentCategory(content: XlsxTypedCellContentEdit): FormulaValueCategory {
     if (content.kind === 'blank')
         return 'blank';
     if (content.kind === 'number' || content.kind === 'date' || content.kind === 'serialDateTime'
@@ -145,7 +150,7 @@ function editContentCategory(content) {
     return 'string';
 }
 /** Applies ISO metadataType survival flags after a content edit, then compacts orphaned blocks. */
-export function applyXlsxMetadataCellOperation(entries, worksheetPart, cells, operation, attributes = ['cm', 'vm']) {
+export function applyXlsxMetadataCellOperation(entries: Map<string, Uint8Array>, worksheetPart: string, cells: readonly string[], operation: XlsxMetadataCellOperation, attributes: readonly ('cm' | 'vm')[] = ['cm', 'vm']): readonly string[] {
     if (cells.length === 0)
         return Object.freeze([]);
     const before = snapshotXlsxPartState(entries);
@@ -192,7 +197,7 @@ export function applyXlsxMetadataCellOperation(entries, worksheetPart, cells, op
     }
     return Object.freeze(diffXlsxPartState(before, entries));
 }
-function filterCellMetadataAttribute(cell, attributeName, blocks, metadataRoot, containerName, operation) {
+function filterCellMetadataAttribute(cell: OoxmlXmlElement, attributeName: 'cm' | 'vm', blocks: readonly XlsxMetadataBlockModel[], metadataRoot: OoxmlXmlElement, containerName: 'cellMetadata' | 'valueMetadata', operation: XlsxMetadataCellOperation): boolean {
     const raw = getOoxmlAttribute(cell, undefined, attributeName);
     if (raw === undefined)
         return false;
@@ -200,7 +205,7 @@ function filterCellMetadataAttribute(cell, attributeName, blocks, metadataRoot, 
     const block = xlsxMetadataBlock(blocks, oldIndex);
     if (!block)
         throw new Error(`XLSX ${containerName} index is out of range: ${raw}`);
-    const retained = block.records.filter(({ type }) => metadataSurvives(type.behaviors, operation));
+    const retained = block.records.filter(({ type }: { type: XlsxMetadataTypeModel }) => metadataSurvives(type.behaviors, operation));
     if (retained.length === block.records.length)
         return false;
     if (retained.length === 0) {
@@ -211,7 +216,7 @@ function filterCellMetadataAttribute(cell, attributeName, blocks, metadataRoot, 
     setOoxmlAttribute(cell, ooxmlName('', attributeName, ''), String(index));
     return true;
 }
-function metadataSurvives(behaviors, operation) {
+function metadataSurvives(behaviors: XlsxMetadataBehaviors, operation: XlsxMetadataCellOperation): boolean {
     return behaviors[operation];
 }
 /**
@@ -219,14 +224,14 @@ function metadataSurvives(behaviors, operation) {
  * whose paste flag is false remains attached to the destination; copied records
  * whose copy and matching paste flags are true replace records of the same type.
  */
-export function copyXlsxCellMetadataAttributes(source, destinationBefore, destinationAfter, metadata, metadataRoot, operation) {
-    const behavior = METADATA_PASTE_BEHAVIOR[operation];
+export function copyXlsxCellMetadataAttributes(source: OoxmlXmlElement | undefined, destinationBefore: OoxmlXmlElement | undefined, destinationAfter: OoxmlXmlElement, metadata: XlsxMetadataModel, metadataRoot: OoxmlXmlElement, operation: XlsxMetadataPasteOperation): boolean {
+    const behavior = METADATA_PASTE_BEHAVIOR[operation as keyof typeof METADATA_PASTE_BEHAVIOR];
     let changed = false;
     changed = copyMetadataAttribute(source, destinationBefore, destinationAfter, 'cm', 'cellMetadata', metadata.cellMetadata, metadataRoot, behavior) || changed;
     changed = copyMetadataAttribute(source, destinationBefore, destinationAfter, 'vm', 'valueMetadata', metadata.valueMetadata, metadataRoot, behavior) || changed;
     return changed;
 }
-function copyMetadataAttribute(source, destinationBefore, destinationAfter, attributeName, containerName, blocks, metadataRoot, behavior) {
+function copyMetadataAttribute(source: OoxmlXmlElement | undefined, destinationBefore: OoxmlXmlElement | undefined, destinationAfter: OoxmlXmlElement, attributeName: 'cm' | 'vm', containerName: 'cellMetadata' | 'valueMetadata', blocks: readonly XlsxMetadataBlockModel[], metadataRoot: OoxmlXmlElement, behavior: keyof XlsxMetadataBehaviors): boolean {
     const sourceRecords = metadataRecords(source, attributeName, containerName, blocks)
         .filter(({ type }) => type.behaviors.copy && type.behaviors[behavior]);
     const destinationRecords = metadataRecords(destinationBefore, attributeName, containerName, blocks)
@@ -245,7 +250,7 @@ function copyMetadataAttribute(source, destinationBefore, destinationAfter, attr
     setOoxmlAttribute(destinationAfter, ooxmlName('', attributeName, ''), newValue);
     return true;
 }
-function metadataRecords(cell, attributeName, containerName, blocks) {
+function metadataRecords(cell: OoxmlXmlElement | undefined, attributeName: 'cm' | 'vm', containerName: 'cellMetadata' | 'valueMetadata', blocks: readonly XlsxMetadataBlockModel[]): XlsxMetadataBlockModel['records'] {
     if (!cell)
         return Object.freeze([]);
     const raw = getOoxmlAttribute(cell, undefined, attributeName);
@@ -256,7 +261,7 @@ function metadataRecords(cell, attributeName, containerName, blocks) {
         throw new Error(`XLSX ${containerName} index is out of range: ${raw}`);
     return block.records;
 }
-export function internXlsxMetadataBlock(root, containerName, originalBlocks, records, indexBase = originalBlocks[0]?.blockIndex ?? 1) {
+export function internXlsxMetadataBlock(root: OoxmlXmlElement, containerName: 'cellMetadata' | 'valueMetadata', originalBlocks: readonly XlsxMetadataBlockModel[], records: XlsxMetadataBlockModel['records'], indexBase = originalBlocks[0]?.blockIndex ?? 1): number {
     const existing = originalBlocks.find((block) => sameRecords(block.records, records));
     if (existing)
         return existing.blockIndex;
@@ -270,8 +275,8 @@ export function internXlsxMetadataBlock(root, containerName, originalBlocks, rec
     const blocks = childOoxmlElements(container, root.name.namespaceUri, 'bk');
     const duplicate = blocks.findIndex((candidate) => {
         const candidates = childOoxmlElements(candidate, root.name.namespaceUri, 'rc');
-        return candidates.length === records.length && candidates.every((record, index) => getOoxmlAttribute(record, undefined, 't') === String(records[index].typeIndex)
-            && getOoxmlAttribute(record, undefined, 'v') === String(records[index].valueIndex));
+        return candidates.length === records.length && candidates.every((record, index) => getOoxmlAttribute(record, undefined, 't') === String(records[index]!.typeIndex)
+            && getOoxmlAttribute(record, undefined, 'v') === String(records[index]!.valueIndex));
     });
     if (duplicate >= 0)
         return duplicate + indexBase;
@@ -283,15 +288,15 @@ export function internXlsxMetadataBlock(root, containerName, originalBlocks, rec
     return blocks.length + indexBase;
 }
 /** Writes the block numbers and cell bindings already chosen by the workbook AST. */
-export function writeXlsxCacheBindings(entries, {partPath,metadataPlan}) {
+export function writeXlsxCacheBindings(entries: Map<string, Uint8Array>, {partPath,metadataPlan}: Record<string, any>) {
     const document=readXlsxPartTree(entries,partPath);
     const root=document.children.find(node=>node.kind==='element');
-    const ns=root.name.namespaceUri;
+    const ns=root!.name.namespaceUri;
     const sheetData=selectedSheetData(root, ns);
     writeXlsxPlannedMetadata(entries,sheetData,ns,metadataPlan);
     writeXlsxPartTree(entries,partPath,document);
 }
-export function writeXlsxPlannedMetadata(entries, sheetData, namespaceUri, plan) {
+export function writeXlsxPlannedMetadata(entries: Map<string, Uint8Array>, sheetData: OoxmlXmlElement, namespaceUri: string, plan: Record<string, any>) {
     if (plan.additions.length) {
         const document = readXlsxPartTree(entries, plan.partPath);
         const root = requiredRoot(document, namespaceUri, 'metadata', plan.partPath);
@@ -318,10 +323,10 @@ export function writeXlsxPlannedMetadata(entries, sheetData, namespaceUri, plan)
     }
 }
 
-function sameRecords(left, right) {
-    return left.length === right.length && left.every((record, index) => record.typeIndex === right[index].typeIndex && record.valueIndex === right[index].valueIndex);
+function sameRecords(left: XlsxMetadataBlockModel['records'], right: XlsxMetadataBlockModel['records']): boolean {
+    return left.length === right.length && left.every((record, index) => record.typeIndex === right[index]!.typeIndex && record.valueIndex === right[index]!.valueIndex);
 }
-export function compactXlsxCellMetadata(entries) {
+export function compactXlsxCellMetadata(entries: Map<string, Uint8Array>): void {
     const metadata = parseXlsxMetadataModel(entries);
     if (!metadata || metadata.cellMetadata.length === 0)
         return;
@@ -333,14 +338,14 @@ export function compactXlsxCellMetadata(entries) {
     if (!container)
         return;
     const blocks = childOoxmlElements(container, root.name.namespaceUri, 'bk');
-    const mapping = new Map();
+    const mapping = new Map<number, number>();
     let next = metadata.indexBase;
     for (const [index, block] of blocks.entries()) {
-        const previous = index + metadata.indexBase;
+        const previous = index + metadata.indexBase!;
         if (!usage.has(previous))
             container.children.splice(container.children.indexOf(block), 1);
         else
-            mapping.set(previous, next++);
+            mapping.set(previous, next!++);
     }
     // CT_MetadataBlocks requires at least one bk when the optional container is present.
     if (!mapping.size && childOoxmlElements(container).length===0) root.children.splice(root.children.indexOf(container),1);
@@ -348,8 +353,8 @@ export function compactXlsxCellMetadata(entries) {
     writeXlsxPartTree(entries, metadata.partPath, document);
     rewriteWorksheetMetadataIndexes(entries, 'cm', mapping, inspection.profile.spreadsheetml);
 }
-function metadataIndexUsage(entries, attributeName, namespaceUri) {
-    const usage = new Set();
+function metadataIndexUsage(entries: Map<string, Uint8Array>, attributeName: 'cm' | 'vm', namespaceUri: string): ReadonlySet<number> {
+    const usage = new Set<number>();
     for (const sheet of inspectXlsxPackage(entries).parts.sheets) {
         if (sheet.kind !== 'worksheet')
             continue;
@@ -368,7 +373,7 @@ function metadataIndexUsage(entries, attributeName, namespaceUri) {
     }
     return usage;
 }
-function rewriteWorksheetMetadataIndexes(entries, attributeName, mapping, namespaceUri) {
+function rewriteWorksheetMetadataIndexes(entries: Map<string, Uint8Array>, attributeName: 'cm' | 'vm', mapping: ReadonlyMap<number, number>, namespaceUri: string): void {
     for (const sheet of inspectXlsxPackage(entries).parts.sheets) {
         if (sheet.kind !== 'worksheet')
             continue;
@@ -396,10 +401,10 @@ function rewriteWorksheetMetadataIndexes(entries, attributeName, mapping, namesp
             writeXlsxPartTree(entries, sheet.partPath, document);
     }
 }
-function requiredRoot(document, namespaceUri, localName, partPath) {
+function requiredRoot(document: OoxmlXmlDocument, namespaceUri: string, localName: string, partPath: string): OoxmlXmlElement {
     const roots = document.children.filter((node) => node.kind === 'element');
-    if (roots.length !== 1 || roots[0].name.namespaceUri !== namespaceUri || roots[0].name.localName !== localName) {
+    if (roots.length !== 1 || roots[0]!.name.namespaceUri !== namespaceUri || roots[0]!.name.localName !== localName) {
         throw new Error(`XLSX ${localName} root is invalid: ${partPath}`);
     }
-    return roots[0];
+    return roots[0]!;
 }

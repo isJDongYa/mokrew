@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { PresentationEdit, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { pptxAspectRatioMatches } from '../presentation/aspectRatio.js';
 
@@ -14,30 +14,30 @@ export function isPptxShapeArrangement(kind: string): boolean {
   return KINDS.has(kind);
 }
 
-export function arrangePptxAstShapes(ast, command) {
-  if (!isPptxShapeArrangement(command.kind)) return undefined;
-  const slideIndex = ast.presentation.slides.findIndex(({ id }) => id === command.slideId);
+export function arrangePptxAstShapes(ast: PresentationSnapshot, command: PresentationEdit) {
+  if (!isPptxShapeArrangement(command.kind!)) return undefined;
+  const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = ast.presentation.slides[slideIndex];
   const alignToSlide = command.kind === 'presentation.alignShapes' && command.relativeTo === 'slide';
   const minimum = alignToSlide ? 1 : command.kind === 'presentation.distributeShapes' ? 3 : 2;
   const ids = validatedIds(command.shapeIds, minimum);
   const selected = ids.map((id) => {
-    const shape = slide.elements.find((candidate) => candidate.id === id);
+    const shape = slide.elements.find((candidate: Record<string, any>) => candidate.id === id);
     if (!shape) throw new Error(`PPTX top-level shape was not found: ${id}`);
     return shape;
   });
   const transforms = calculateTransforms(selected, command, ast.presentation.slideSize);
   const changed = selected.filter((shape) => JSON.stringify(shapeTransform(shape)) !== JSON.stringify(transforms.get(shape.id)));
   if (changed.length === 0) return noChange(ast);
-  for (const shape of changed) assertTransformUnlocked(shape, transforms.get(shape.id));
+  for (const shape of changed) assertTransformUnlocked(shape, transforms.get(shape.id)!);
 
   const changedIds = new Set(changed.map(({ id }) => id));
-  const elements = Object.freeze(slide.elements.map((shape) => changedIds.has(shape.id)
+  const elements = Object.freeze(slide.elements.map((shape: Record<string, any>) => changedIds.has(shape.id)
     ? Object.freeze({ ...shape, ...transforms.get(shape.id), transformExplicit: true, meta: dirtyNodeMeta(shape.meta) })
     : shape));
   const slides = [...ast.presentation.slides];
-  const directElements = slide.directElements && Object.freeze(slide.directElements.map(shape =>
+  const directElements = slide.directElements && Object.freeze(slide.directElements.map((shape: Record<string, any>) =>
     changedIds.has(shape.id) ? Object.freeze({ ...shape, ...transforms.get(shape.id), transformExplicit: true,
       ...(shape.meta && { meta: dirtyNodeMeta(shape.meta) }) }) : shape));
   slides[slideIndex] = Object.freeze({ ...slide, elements, directElements, meta: dirtyNodeMeta(slide.meta) });
@@ -73,7 +73,7 @@ export function arrangePptxAstShapes(ast, command) {
   });
 }
 
-function calculateTransforms(shapes, command, slideSize) {
+function calculateTransforms(shapes: any[], command: PresentationEdit, slideSize: {width: number; height: number}) {
   const output = new Map(shapes.map((shape) => [shape.id, shapeTransform(shape)]));
   if (command.kind === 'presentation.translateShapes') {
     const deltaX = safeInteger(command.deltaX, 'translation deltaX');
@@ -96,7 +96,7 @@ function calculateTransforms(shapes, command, slideSize) {
   return distributeTransforms(shapes, command.direction);
 }
 
-function alignTransforms(shapes, alignment, reference) {
+function alignTransforms(shapes: any[], alignment: string, reference: any) {
   if (!['left', 'center', 'right', 'top', 'middle', 'bottom'].includes(alignment)) {
     throw new TypeError(`PPTX shape alignment is unsupported: ${alignment}`);
   }
@@ -115,14 +115,14 @@ function alignTransforms(shapes, alignment, reference) {
   }));
 }
 
-function distributeTransforms(shapes, direction) {
+function distributeTransforms(shapes: any[], direction: string) {
   if (!['horizontal', 'vertical'].includes(direction)) {
     throw new TypeError(`PPTX shape distribution direction is unsupported: ${direction}`);
   }
   const horizontal = direction === 'horizontal';
   const visuals = new Map(shapes.map(shape => [shape.id, projectedBounds(shape)]));
-  const startValue = (shape) => visuals.get(shape.id)[horizontal ? 'x' : 'y'];
-  const sizeValue = (shape) => visuals.get(shape.id)[horizontal ? 'width' : 'height'];
+  const startValue = (shape: Record<string, any>) => visuals.get(shape.id)[horizontal ? 'x' : 'y'];
+  const sizeValue = (shape: Record<string, any>) => visuals.get(shape.id)[horizontal ? 'width' : 'height'];
   const ordered = [...shapes].sort((left, right) => startValue(left) - startValue(right));
   const start = startValue(ordered[0]);
   const end = startValue(ordered.at(-1)) + sizeValue(ordered.at(-1));
@@ -138,7 +138,7 @@ function distributeTransforms(shapes, direction) {
   return output;
 }
 
-function scaleTransforms(shapes, target) {
+function scaleTransforms(shapes: any[], target: any) {
   const source = selectionBounds(shapes);
   const bounds = validatedBounds(target);
   if (JSON.stringify(source) === JSON.stringify(bounds)) throw new RangeError('PPTX shape scale must change the selection bounds');
@@ -153,7 +153,7 @@ function scaleTransforms(shapes, target) {
   }));
 }
 
-function rotateTransforms(shapes, value) {
+function rotateTransforms(shapes: any[], value: any) {
   const delta = Number(value);
   if (!Number.isFinite(delta)) throw new TypeError('PPTX shape rotation deltaDegrees must be finite');
   if (delta === 0 || delta % 360 === 0) throw new RangeError('PPTX shape rotation must change the selection');
@@ -174,11 +174,11 @@ function rotateTransforms(shapes, value) {
   }));
 }
 
-function selectionBounds(shapes) {
+function selectionBounds(shapes: any[]) {
   return unionBounds(shapes.map(shape => shape.bounds));
 }
 
-function unionBounds(bounds) {
+function unionBounds(bounds: any[]) {
   const x = Math.min(...bounds.map(shape => shape.x));
   const y = Math.min(...bounds.map(shape => shape.y));
   const right = Math.max(...bounds.map(shape => shape.x + shape.width));
@@ -186,7 +186,7 @@ function unionBounds(bounds) {
   return { x, y, width: right - x, height: bottom - y };
 }
 
-function projectedBounds(shape) {
+function projectedBounds(shape: Record<string, any>) {
   const { x, y, width, height } = shape.bounds;
   if (!shape.rotation) return shape.bounds;
   const radians = shape.rotation / 180 * Math.PI;
@@ -197,7 +197,7 @@ function projectedBounds(shape) {
   return { x: x + (width - projectedWidth) / 2, y: y + (height - projectedHeight) / 2, width: projectedWidth, height: projectedHeight };
 }
 
-function transform(shape, patch) {
+function transform(shape: Record<string, any>, patch: Record<string, any>) {
   const bounds = Object.freeze({ ...shape.bounds, ...patch });
   return Object.freeze({
     bounds: Object.freeze({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }),
@@ -207,7 +207,7 @@ function transform(shape, patch) {
   });
 }
 
-function shapeTransform(shape) {
+function shapeTransform(shape: Record<string, any>) {
   return Object.freeze({
     bounds: shape.bounds,
     rotation: shape.rotation,
@@ -216,7 +216,7 @@ function shapeTransform(shape) {
   });
 }
 
-function assertTransformUnlocked(shape, next) {
+function assertTransformUnlocked(shape: Record<string, any>, next: Record<string, any>) {
   const previous = shapeTransform(shape);
   const moved = next.bounds.x !== previous.bounds.x || next.bounds.y !== previous.bounds.y;
   const resized = next.bounds.width !== previous.bounds.width || next.bounds.height !== previous.bounds.height;
@@ -235,7 +235,7 @@ function assertTransformUnlocked(shape, next) {
   }
 }
 
-function validatedIds(value, minimum) {
+function validatedIds(value: any[], minimum: number) {
   if (!Array.isArray(value) || value.length < minimum || new Set(value).size !== value.length
     || value.some((id) => typeof id !== 'string' || id.length === 0)) {
     throw new TypeError(`PPTX shapeIds must contain at least ${minimum} unique identities`);
@@ -243,7 +243,7 @@ function validatedIds(value, minimum) {
   return value;
 }
 
-function validatedBounds(value) {
+function validatedBounds(value: Record<string, any>) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('PPTX selection bounds must be an object');
   const bounds = {
     x: safeInteger(value.x, 'selection x'), y: safeInteger(value.y, 'selection y'),
@@ -253,33 +253,33 @@ function validatedBounds(value) {
   return bounds;
 }
 
-function scaleCoordinate(value, sourceStart, sourceSize, targetStart, targetSize) {
+function scaleCoordinate(value: number, sourceStart: number, sourceSize: number, targetStart: number, targetSize: number) {
   return safeInteger(targetStart + Math.round((value - sourceStart) * targetSize / sourceSize), 'scaled coordinate');
 }
 
-function normalizedDegrees(value) {
+function normalizedDegrees(value: number) {
   const normalized = ((value % 360) + 360) % 360;
   return Math.round(normalized * 10) / 10;
 }
 
-function safeInteger(value, label) {
+function safeInteger(value: number, label: string) {
   const number = Number(value);
   if (!Number.isSafeInteger(number)) throw new TypeError(`PPTX shape ${label} must be a safe integer`);
   return number;
 }
 
-function addDirtyFields(current, nodeId, fields) {
+function addDirtyFields(current: any, nodeId: string, fields: string[]) {
   return Object.freeze({
     ...current,
     [nodeId]: Object.freeze([...new Set([...(current[nodeId] ?? []), ...fields])]),
   });
 }
 
-function dirtyNodeMeta(meta) {
+function dirtyNodeMeta(meta: Record<string, any>) {
   if (meta.dirtyState === 'modified') return meta;
   return createNodeMeta({ ...meta, dirtyState: 'modified' });
 }
 
-function noChange(ast) {
+function noChange(ast: PresentationSnapshot) {
   return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
 }

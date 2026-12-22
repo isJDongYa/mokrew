@@ -1,9 +1,9 @@
-// @ts-nocheck
+import type { PresentationEdit, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { plainTableParagraphs, withPptxSlideTable, withTableCellText } from './tableStructure.js';
 
-export function pastePptxAstTableRange(ast, command) {
-  const slideIndex = ast.presentation.slides.findIndex(({ id }) => id === command.slideId);
+export function pastePptxAstTableRange(ast: PresentationSnapshot, command: PresentationEdit) {
+  const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = ast.presentation.slides[slideIndex];
   const table = findElement(slide.elements, command.shapeId);
@@ -11,7 +11,7 @@ export function pastePptxAstTableRange(ast, command) {
   const values = validateValues(command.values);
   const start = tableCellPosition(command.startCellId, table.id, table.rows);
   if (start.row + values.length > table.rows.length
-    || start.column + values[0].length > table.columns.length) {
+    || start.column + values[0]!.length > table.columns.length) {
     throw new RangeError('PPTX pasted table range is outside the table');
   }
   const targets = [];
@@ -25,9 +25,9 @@ export function pastePptxAstTableRange(ast, command) {
   }
   if (targets.every(({ cell, value }) => cell.text === value)) return noChange(ast);
   const targetById = new Map(targets.map((target) => [target.cell.id, target]));
-  const rows = Object.freeze(table.rows.map((row) => Object.freeze({
+  const rows = Object.freeze(table.rows.map((row: Record<string, any>) => Object.freeze({
     ...row,
-    cells: Object.freeze(row.cells.map((cell) => {
+    cells: Object.freeze(row.cells.map((cell: Record<string, any>) => {
       const target = targetById.get(cell.id);
       if (!target) return cell;
       const paragraphs = plainTextParagraphs(cell.textBody?.paragraphs ?? [], target.value);
@@ -69,11 +69,11 @@ export function pastePptxAstTableRange(ast, command) {
   });
 }
 
-function validateValues(value) {
+function validateValues(value: any[]) {
   if (!Array.isArray(value) || value.length === 0 || value.length > 1_000) {
     throw new TypeError('PPTX pasted table values must be a non-empty matrix with at most 1000 rows');
   }
-  let width;
+  let width: any;
   let characters = 0;
   return value.map((row, rowIndex) => {
     if (!Array.isArray(row) || row.length === 0 || row.length > 1_000) {
@@ -90,7 +90,7 @@ function validateValues(value) {
   });
 }
 
-function tableCellPosition(value, shapeId, rows) {
+function tableCellPosition(value: string, shapeId: string, rows: any[]) {
   const prefix = `${shapeId}:cell:`;
   const parts = typeof value === 'string' && value.startsWith(prefix)
     ? value.slice(prefix.length).split(':')
@@ -103,23 +103,23 @@ function tableCellPosition(value, shapeId, rows) {
   return { row, column };
 }
 
-function isMergedCell(cell) {
+function isMergedCell(cell: Record<string, any>) {
   return cell.rowSpan !== 1 || cell.columnSpan !== 1
     || cell.horizontalMerge === true || cell.verticalMerge === true;
 }
 
-function plainTextParagraphs(paragraphs, value) {
-  const runCount = paragraphs.reduce((count, paragraph) => count + paragraph.runs.length, 0);
+function plainTextParagraphs(paragraphs: any[], value: string) {
+  const runCount = paragraphs.reduce((count: number, paragraph) => count + paragraph.runs.length, 0);
   if (runCount === 0) {
     const fresh = plainTableParagraphs(value);
     if (!paragraphs.length) return fresh;
-    const first = Object.freeze({ ...paragraphs[0], text: value, runs: fresh[0].runs });
+    const first = Object.freeze({ ...paragraphs[0], text: value, runs: fresh[0]!.runs });
     return Object.freeze([first, ...paragraphs.slice(1)]);
   }
   let runIndex = 0;
   let offset = 0;
   return Object.freeze(paragraphs.map((paragraph) => {
-    const runs = Object.freeze(paragraph.runs.map((run) => {
+    const runs = Object.freeze(paragraph.runs.map((run: Record<string, any>) => {
       const take = runIndex === runCount - 1
         ? value.length - offset
         : Math.min(run.text.length, value.length - offset);
@@ -128,16 +128,16 @@ function plainTextParagraphs(paragraphs, value) {
       runIndex += 1;
       return Object.freeze({ ...run, text });
     }));
-    return Object.freeze({ ...paragraph, runs, text: runs.map(({ text }) => text).join('') });
+    return Object.freeze({ ...paragraph, runs, text: runs.map(({ text }: Record<string, any>) => text).join('') });
   }));
 }
 
-function paragraphsOwnRelationships(paragraphs) {
+function paragraphsOwnRelationships(paragraphs: any[]) {
   return paragraphs.some((paragraph) => paragraph?.bullet?.kind === 'picture'
-    || paragraph?.runs?.some((run) => run?.hyperlink !== undefined));
+    || paragraph?.runs?.some((run: Record<string, any>) => run?.hyperlink !== undefined));
 }
 
-function findElement(elements, shapeId) {
+function findElement(elements: any[], shapeId: string): any {
   for (const element of elements) {
     if (element.id === shapeId) return element;
     const nested = findElement(element.children ?? [], shapeId);
@@ -146,18 +146,18 @@ function findElement(elements, shapeId) {
   return undefined;
 }
 
-function addDirtyFields(current, nodeId, fields) {
+function addDirtyFields(current: any, nodeId: string, fields: string[]) {
   return Object.freeze({
     ...current,
     [nodeId]: Object.freeze([...new Set([...(current[nodeId] ?? []), ...fields])]),
   });
 }
 
-function dirtyNodeMeta(meta) {
+function dirtyNodeMeta(meta: Record<string, any>) {
   if (meta?.dirtyState === 'modified') return meta;
   return createNodeMeta({ ...meta, dirtyState: 'modified' });
 }
 
-function noChange(ast) {
+function noChange(ast: PresentationSnapshot) {
   return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
 }

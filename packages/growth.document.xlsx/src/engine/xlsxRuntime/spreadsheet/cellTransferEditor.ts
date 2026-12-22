@@ -1,7 +1,14 @@
-// @ts-nocheck
+import type {
+  WorksheetXmlContext, XlsxCellPasteKind, XlsxCellTransfer, XlsxCommentAnchorEdit,
+  XlsxConditionalFormattingRuleModel, XlsxCopyCellEdit, XlsxDataValidationModel, XlsxMoveCellEdit,
+  XlsxRichStringEdit, XlsxRichStringModel, XlsxSetDataValidationEdit, XlsxSetSparklineGroupEdit,
+  XlsxSparklineGroupModel, XlsxSparklineModel, XlsxWorkbookSheetModel, XlsxWorksheetCellModel,
+  XlsxWorksheetCommentModel, XlsxWorksheetHyperlinkModel,
+} from './spreadsheetTypes.js';
+import type { OoxmlArchiveEntries, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode, XlsxCellReference } from '@mokrew/document/opc/ooxml/index';
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { childOoxmlElements, cloneOoxmlNode, firstOoxmlElement, getOoxmlAttribute, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, cloneOoxmlNode, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference, } from './cellReference.js';
 import { translateXlsxFormulaA1References } from './formulaReferences.js';
 import { compactXlsxCellMetadata, copyXlsxCellMetadataAttributes, } from './metadataEditor.js';
@@ -18,14 +25,14 @@ import { applyXlsxDeleteDataValidationEdit, applyXlsxSetDataValidationEdit, } fr
 import { applyXlsxDeleteConditionalFormattingRuleEdit, applyXlsxSetConditionalFormattingRuleEdit, } from './conditionalFormattingEditor.js';
 import { applyXlsxDeleteSparklineGroupEdit, applyXlsxSetSparklineGroupEdit, } from './sparklineEditor.js';
 /** Copies one cell with explicit paste semantics and metadataType propagation. */
-export function applyXlsxCopyCellEdit(entries, edit, options = {}) {
+export function applyXlsxCopyCellEdit(entries: Map<string, Uint8Array>, edit: XlsxCopyCellEdit, options: Record<string, any> = {}): readonly string[] {
     return applyXlsxCellTransfer(entries, { ...edit, kind: 'copy' }, options);
 }
 /** Moves one complete cell; metadata follows the cell and is removed at source. */
-export function applyXlsxMoveCellEdit(entries, edit, options = {}) {
+export function applyXlsxMoveCellEdit(entries: Map<string, Uint8Array>, edit: XlsxMoveCellEdit, options: Record<string, any> = {}): readonly string[] {
     return applyXlsxCellTransfer(entries, { ...edit, kind: 'move' }, options);
 }
-function applyXlsxCellTransfer(entries, edit, options = {}) {
+function applyXlsxCellTransfer(entries: Map<string, Uint8Array>, edit: XlsxCellTransfer, options: Record<string, any> = {}): readonly string[] {
     const before = snapshotXlsxPartState(entries);
     validateTransfer(edit);
     if (edit.sourceSheetId === edit.destinationSheetId && edit.sourceCell === edit.destinationCell) {
@@ -48,7 +55,7 @@ function applyXlsxCellTransfer(entries, edit, options = {}) {
     assertFormulaGroupSafety(edit, sourceCellModel, destinationCellModel);
     if (edit.kind === 'move')
         assertMetadataAdjustmentSafety(entries, sourceCellModel, edit.sourceCell);
-    const contexts = new Map();
+    const contexts = new Map<string, WorksheetXmlContext>();
     const sourceContext = worksheetContext(entries, sourceSheet, inspection.profile.spreadsheetml);
     contexts.set(sourceSheet.partPath, sourceContext);
     const destinationContext = sourceSheet.partPath === destinationSheet.partPath
@@ -109,9 +116,9 @@ function applyXlsxCellTransfer(entries, edit, options = {}) {
         parseXlsxWorksheetModel(entries, destinationSheet.id);
     return Object.freeze(diffXlsxPartState(before, entries));
 }
-function retainTransferredNamespaces(source, reference, destination, destinationRow, destinationCell) {
+function retainTransferredNamespaces(source: WorksheetXmlContext, reference: XlsxCellReference, destination: WorksheetXmlContext, destinationRow: OoxmlXmlElement, destinationCell: OoxmlXmlElement) {
     const row = resolveXlsxRows(source.sheetData, source.root.name.namespaceUri).find(item => item.index === reference.row)?.element;
-    const partBindings = ancestors => new Map(ancestors.flatMap(owner => owner?.attributes
+    const partBindings = (ancestors: any[]) => new Map(ancestors.flatMap((owner: OoxmlXmlElement) => owner?.attributes
         .filter(attribute => attribute.name.namespaceUri === OOXML_NAMESPACE.xmlns && attribute.name.prefix === 'xmlns')
         .map(attribute => [attribute.name.localName, attribute.value]) ?? []));
     const sourceBindings = partBindings([source.root,source.sheetData,row]);
@@ -121,7 +128,7 @@ function retainTransferredNamespaces(source, reference, destination, destination
         setOoxmlAttribute(destinationCell,ooxmlName('xmlns',prefix,OOXML_NAMESPACE.xmlns),namespace);
     }
 }
-export function applyAssociatedCommentTransfer(entries, edit, sourceModel, destinationModel) {
+export function applyAssociatedCommentTransfer(entries: Map<string, Uint8Array>, edit: XlsxCellTransfer, sourceModel: ReturnType<typeof parseXlsxWorksheetModel>, destinationModel: ReturnType<typeof parseXlsxWorksheetModel>): void {
     if (edit.kind === 'copy' && edit.paste !== 'all')
         return;
     const source = sourceModel.comments.find(({ reference }) => reference === edit.sourceCell);
@@ -163,7 +170,7 @@ export function applyAssociatedCommentTransfer(entries, edit, sourceModel, desti
         } : {}),
     });
 }
-function richStringModelToEdit(model) {
+function richStringModelToEdit(model: XlsxRichStringModel): XlsxRichStringEdit {
     const common = {
         ...(model.phoneticRuns.length > 0 ? {
             phoneticRuns: model.phoneticRuns.map(({ start, end, text, preserveSpace }) => ({
@@ -184,10 +191,10 @@ function richStringModelToEdit(model) {
             ...common,
         };
 }
-function translateCommentAnchor(comment, columnDelta, rowDelta) {
+function translateCommentAnchor(comment: XlsxWorksheetCommentModel, columnDelta: number, rowDelta: number): XlsxCommentAnchorEdit {
     if (comment.presentation.kind !== 'vml-note')
         throw new Error('XLSX comment has no translatable VML anchor');
-    const translate = (point) => {
+    const translate = (point: typeof comment.presentation.anchor.from) => {
         const column = point.column + columnDelta;
         const row = point.row + rowDelta;
         if (column < 0 || column > 16_383 || row < 0 || row > 1_048_575) {
@@ -202,7 +209,7 @@ function translateCommentAnchor(comment, columnDelta, rowDelta) {
         sizeWithCells: comment.presentation.sizeWithCells,
     };
 }
-function applyAssociatedHyperlinkTransfer(entries, edit, sourceModel, destinationModel) {
+function applyAssociatedHyperlinkTransfer(entries: Map<string, Uint8Array>, edit: XlsxCellTransfer, sourceModel: ReturnType<typeof parseXlsxWorksheetModel>, destinationModel: ReturnType<typeof parseXlsxWorksheetModel>): void {
     if (edit.kind === 'copy' && edit.paste !== 'all')
         return;
     const sourceReference = parseXlsxCellReference(edit.sourceCell);
@@ -244,14 +251,14 @@ function applyAssociatedHyperlinkTransfer(entries, edit, sourceModel, destinatio
         ...(source.display !== undefined ? { display: source.display } : {}),
     });
 }
-function hyperlinkAt(hyperlinks, reference) {
+function hyperlinkAt(hyperlinks: readonly XlsxWorksheetHyperlinkModel[], reference: XlsxCellReference): XlsxWorksheetHyperlinkModel | undefined {
     return hyperlinks.find((hyperlink) => {
         const range = parseXlsxCellRangeReference(hyperlink.reference);
         return reference.row >= range.start.row && reference.row <= range.end.row
             && reference.column >= range.start.column && reference.column <= range.end.column;
     });
 }
-function applyAssociatedDataValidationTransfer(entries, edit, sourceModel, destinationModel) {
+function applyAssociatedDataValidationTransfer(entries: Map<string, Uint8Array>, edit: XlsxCellTransfer, sourceModel: ReturnType<typeof parseXlsxWorksheetModel>, destinationModel: ReturnType<typeof parseXlsxWorksheetModel>): void {
     if (edit.kind === 'copy' && edit.paste !== 'all' && edit.paste !== 'validation')
         return;
     const sourceReference = parseXlsxCellReference(edit.sourceCell);
@@ -311,12 +318,12 @@ function applyAssociatedDataValidationTransfer(entries, edit, sourceModel, desti
         }
     }
 }
-export function dataValidationEdit(model, sheetId, ranges, validationId = model.id) {
-    const anchor = parseXlsxCellRangeReference(model.ranges[0]).start;
-    const destination = parseXlsxCellRangeReference(ranges[0]).start;
+export function dataValidationEdit(model: XlsxDataValidationModel, sheetId: string, ranges: readonly string[], validationId: string | null = model.id): XlsxSetDataValidationEdit {
+    const anchor = parseXlsxCellRangeReference(model.ranges[0]!).start;
+    const destination = parseXlsxCellRangeReference(ranges[0]!).start;
     const rowDelta = destination.row - anchor.row;
     const columnDelta = destination.column - anchor.column;
-    const translate = (formula) => formula === undefined
+    const translate = (formula: string | undefined) => formula === undefined
         ? undefined
         : translateXlsxFormulaA1References(formula, rowDelta, columnDelta);
     return {
@@ -342,7 +349,7 @@ export function dataValidationEdit(model, sheetId, ranges, validationId = model.
         ...(model.referenceState !== undefined ? { referenceState: model.referenceState } : {}),
     };
 }
-function findCurrentDataValidation(entries, sheetId, original, cell) {
+function findCurrentDataValidation(entries: OoxmlArchiveEntries, sheetId: string, original: XlsxDataValidationModel, cell: string): XlsxDataValidationModel | undefined {
     const model = parseXlsxWorksheetModel(entries, sheetId);
     const direct = model.dataValidations.find(({ id }) => id === original.id);
     if (direct && xlsxRangesContainCell(direct.ranges, parseXlsxCellReference(cell)))
@@ -353,7 +360,7 @@ function findCurrentDataValidation(entries, sheetId, original, cell) {
         && candidate.formula2 === original.formula2
         && xlsxRangesContainCell(candidate.ranges, parseXlsxCellReference(cell)));
 }
-function applyAssociatedConditionalFormattingTransfer(entries, edit, sourceModel, _destinationModel) {
+function applyAssociatedConditionalFormattingTransfer(entries: Map<string, Uint8Array>, edit: XlsxCellTransfer, sourceModel: ReturnType<typeof parseXlsxWorksheetModel>, _destinationModel: ReturnType<typeof parseXlsxWorksheetModel>): void {
     if (edit.kind === 'copy' && edit.paste !== 'all')
         return;
     const sourceReference = parseXlsxCellReference(edit.sourceCell);
@@ -403,18 +410,18 @@ function applyAssociatedConditionalFormattingTransfer(entries, edit, sourceModel
         }
     }
 }
-function createTranslatedConditionalFormattingRule(entries, source, sourceSheetId, sheetId, destinationCell) {
+function createTranslatedConditionalFormattingRule(entries: Map<string, Uint8Array>, source: XlsxConditionalFormattingRuleModel, sourceSheetId: string, sheetId: string, destinationCell: string): void {
     const model = parseXlsxWorksheetModel(entries, sheetId);
     const priority = model.conditionalFormattingRules.reduce((maximum, rule) => Math.max(maximum, rule.priority), 0) + 1;
     applyXlsxSetConditionalFormattingRuleEdit(entries, conditionalFormattingTransfer(source, sheetId, [destinationCell], null, priority),
         undefined, undefined, {sheetId: sourceSheetId, rule: source});
 }
-export function conditionalFormattingTransfer(model, sheetId, ranges, ruleId = model.id, priority = model.priority) {
+export function conditionalFormattingTransfer(model: XlsxConditionalFormattingRuleModel, sheetId: string, ranges: readonly any[], ruleId: string | null = model.id, priority = model.priority) {
     if (!model.type)
         throw new Error(`XLSX conditional formatting rule has no transferable type: ${model.id}`);
     // Relative formulas belong to the first sqref, not to the chosen source
     // cell. The anchor can change on both a clipped copy and a split move.
-    const anchor = parseXlsxCellRangeReference(model.ranges[0]).start;
+    const anchor = parseXlsxCellRangeReference(model.ranges[0]!).start;
     const destination = parseXlsxCellRangeReference(ranges[0]).start;
     const rowDelta = destination.row - anchor.row;
     const columnDelta = destination.column - anchor.column;
@@ -436,14 +443,14 @@ export function conditionalFormattingTransfer(model, sheetId, ranges, ruleId = m
         ...(model.rank !== undefined ? { rank: model.rank } : {}),
         ...(model.stdDev !== undefined ? { stdDev: model.stdDev } : {}),
         equalAverage: model.equalAverage,
-        formulas: model.formulas.map((formula) => translateXlsxFormulaA1References(formula, rowDelta, columnDelta)),
-        ...(model.visual ? { visual: { ...model.visual, thresholds: model.visual.thresholds.map(threshold =>
+        formulas: model.formulas.map((formula: string) => translateXlsxFormulaA1References(formula, rowDelta, columnDelta)),
+        ...(model.visual ? { visual: { ...model.visual, thresholds: model.visual.thresholds.map((threshold) =>
             threshold.type === 'formula' && typeof threshold.value === 'string'
                 ? { ...threshold, value: translateXlsxFormulaA1References(threshold.value, rowDelta, columnDelta) }
                 : threshold) } } : {}),
     };
 }
-function applyAssociatedSparklineTransfer(entries, edit, sourceModel, destinationModel) {
+function applyAssociatedSparklineTransfer(entries: Map<string, Uint8Array>, edit: XlsxCellTransfer, sourceModel: ReturnType<typeof parseXlsxWorksheetModel>, destinationModel: ReturnType<typeof parseXlsxWorksheetModel>): void {
     if (edit.kind === 'copy' && edit.paste !== 'all')
         return;
     const sourceSparkline = sourceModel.sparklines.find(({ targetCell }) => targetCell === edit.sourceCell);
@@ -461,7 +468,7 @@ function applyAssociatedSparklineTransfer(entries, edit, sourceModel, destinatio
     if (!currentSourceSparkline)
         return;
     const currentSourceGroup = currentSourceModel.sparklineGroups
-        .find(({ id }) => id === currentSourceSparkline.groupId);
+        .find(({ id }) => id === currentSourceSparkline.groupId)!;
     const sourceGroupItems = sparklineItems(currentSourceModel, currentSourceGroup);
     const sourceReference = parseXlsxCellReference(edit.sourceCell);
     const destinationReference = parseXlsxCellReference(edit.destinationCell);
@@ -512,12 +519,12 @@ function applyAssociatedSparklineTransfer(entries, edit, sourceModel, destinatio
         removeSparkline(entries, edit.sourceSheetId, edit.sourceCell);
     applyXlsxSetSparklineGroupEdit(entries, sparklineGroupEdit(currentSourceGroup, edit.destinationSheetId, [transferred], null, edit.kind === 'copy' ? rowDelta : 0, edit.kind === 'copy' ? columnDelta : 0));
 }
-function removeSparkline(entries, sheetId, targetCell) {
+function removeSparkline(entries: Map<string, Uint8Array>, sheetId: string, targetCell: string): void {
     const model = parseXlsxWorksheetModel(entries, sheetId);
     const sparkline = model.sparklines.find((candidate) => candidate.targetCell === targetCell);
     if (!sparkline)
         return;
-    const group = model.sparklineGroups.find(({ id }) => id === sparkline.groupId);
+    const group = model.sparklineGroups.find(({ id }) => id === sparkline.groupId)!;
     const remaining = sparklineItems(model, group).filter((item) => item.targetCell !== targetCell);
     if (remaining.length === 0) {
         applyXlsxDeleteSparklineGroupEdit(entries, { sheetId, groupId: group.id });
@@ -526,14 +533,18 @@ function removeSparkline(entries, sheetId, targetCell) {
         applyXlsxSetSparklineGroupEdit(entries, sparklineGroupEdit(group, sheetId, remaining));
     }
 }
-function sparklineItems(model, group) {
+function sparklineItems(model: ReturnType<typeof parseXlsxWorksheetModel>, group: XlsxSparklineGroupModel): Array<{
+  dataFormula?: string;
+  targetCell: string;
+  referenceState: XlsxSparklineModel['referenceState'];
+}> {
     return model.sparklines.filter(({ groupId }) => groupId === group.id).map((sparkline) => ({
         ...(sparkline.dataFormula !== undefined ? { dataFormula: sparkline.dataFormula } : {}),
         targetCell: sparkline.targetCell,
         referenceState: sparkline.referenceState,
     }));
 }
-function sparklineGroupEdit(group, sheetId, sparklines, groupId = group.id, dateFormulaRowDelta = 0, dateFormulaColumnDelta = 0) {
+function sparklineGroupEdit(group: XlsxSparklineGroupModel, sheetId: string, sparklines: XlsxSetSparklineGroupEdit['sparklines'], groupId: string | null = group.id, dateFormulaRowDelta = 0, dateFormulaColumnDelta = 0): XlsxSetSparklineGroupEdit {
     return {
         sheetId,
         ...(groupId !== null ? { groupId } : {}),
@@ -561,15 +572,15 @@ function sparklineGroupEdit(group, sheetId, sparklines, groupId = group.id, date
         sparklines,
     };
 }
-function xlsxRangesContainCell(ranges, cell) {
+function xlsxRangesContainCell(ranges: readonly string[], cell: XlsxCellReference): boolean {
     return ranges.some((value) => {
         const range = parseXlsxCellRangeReference(value);
         return cell.column >= range.start.column && cell.column <= range.end.column
             && cell.row >= range.start.row && cell.row <= range.end.row;
     });
 }
-function subtractCellFromXlsxRanges(ranges, cell) {
-    const output = [];
+function subtractCellFromXlsxRanges(ranges: readonly string[], cell: XlsxCellReference): readonly string[] {
+    const output: string[] = [];
     for (const value of ranges) {
         const range = parseXlsxCellRangeReference(value);
         if (cell.column < range.start.column || cell.column > range.end.column
@@ -592,12 +603,12 @@ function subtractCellFromXlsxRanges(ranges, cell) {
     }
     return Object.freeze([...new Set(output)]);
 }
-function formatRectangularXlsxRange(startColumn, startRow, endColumn, endRow) {
+function formatRectangularXlsxRange(startColumn: number, startRow: number, endColumn: number, endRow: number): string {
     const start = formatXlsxCellReference({ column: startColumn, row: startRow });
     const end = formatXlsxCellReference({ column: endColumn, row: endRow });
     return start === end ? start : `${start}:${end}`;
 }
-function validateTransfer(edit) {
+function validateTransfer(edit: XlsxCellTransfer): void {
     if (!edit.sourceSheetId || !edit.destinationSheetId) {
         throw new TypeError('XLSX source and destination sheetId must not be empty');
     }
@@ -608,7 +619,7 @@ function validateTransfer(edit) {
         throw new TypeError(`XLSX cell paste kind is invalid: ${edit.paste}`);
     }
 }
-function editableWorksheet(sheets, sheetId, role) {
+function editableWorksheet(sheets: readonly XlsxWorkbookSheetModel[], sheetId: string, role: 'source' | 'destination'): XlsxWorkbookSheetModel {
     const sheet = sheets.find(({ id }) => id === sheetId);
     if (!sheet)
         throw new Error(`XLSX ${role} worksheet was not found: ${sheetId}`);
@@ -617,7 +628,7 @@ function editableWorksheet(sheets, sheetId, role) {
     }
     return sheet;
 }
-function assertFormulaGroupSafety(edit, source, destination) {
+function assertFormulaGroupSafety(edit: XlsxCellTransfer, source: XlsxWorksheetCellModel | undefined, destination: XlsxWorksheetCellModel | undefined): void {
     const changesContent = edit.kind === 'move' || edit.paste !== 'formats';
     if (changesContent && formulaGroup(destination)) {
         throw new Error(`XLSX destination ${edit.destinationCell} belongs to a formula group and requires a range transfer`);
@@ -627,10 +638,10 @@ function assertFormulaGroupSafety(edit, source, destination) {
         throw new Error(`XLSX source ${edit.sourceCell} belongs to a shared formula or formula group and requires a range transfer`);
     }
 }
-function formulaGroup(cell) {
+function formulaGroup(cell: XlsxWorksheetCellModel | undefined): boolean {
     return Boolean(cell?.formulaMembership || (cell?.formula && cell.formula.kind !== 'normal'));
 }
-function assertMetadataAdjustmentSafety(entries, cell, address) {
+function assertMetadataAdjustmentSafety(entries: Map<string, Uint8Array>, cell: XlsxWorksheetCellModel | undefined, address: string): void {
     if (!cell)
         return;
     const metadata = parseXlsxMetadataModel(entries);
@@ -647,7 +658,7 @@ function assertMetadataAdjustmentSafety(entries, cell, address) {
         throw new Error(`XLSX ${address} metadata requires a location-adjustment handler before move: ${[...new Set(requiringAdjustment)].join(', ')}`);
     }
 }
-function worksheetContext(entries, sheet, namespaceUri) {
+function worksheetContext(entries: Map<string, Uint8Array>, sheet: XlsxWorkbookSheetModel, namespaceUri: string): WorksheetXmlContext {
     const document = readXlsxPartTree(entries, sheet.partPath);
     const root = requiredRoot(document, namespaceUri, 'worksheet', sheet.partPath);
     const sheetData = selectedSheetData(root, namespaceUri);
@@ -655,19 +666,19 @@ function worksheetContext(entries, sheet, namespaceUri) {
         throw new Error(`XLSX worksheet has no sheetData: ${sheet.partPath}`);
     return { sheet, document, root, sheetData };
 }
-function findCell(context, reference) {
+function findCell(context: WorksheetXmlContext, reference: XlsxCellReference): OoxmlXmlElement | undefined {
     const row = resolveXlsxRows(context.sheetData, context.root.name.namespaceUri)
         .find(({ index }) => index === reference.row);
     return row && resolveXlsxCells(row.element, row.index, context.root.name.namespaceUri)
         .find(({ reference: candidate }) => candidate.column === reference.column)?.element;
 }
-function replaceEntireCell(destination, source, destinationAddress) {
+function replaceEntireCell(destination: OoxmlXmlElement, source: OoxmlXmlElement | undefined, destinationAddress: string): void {
     const clone = source ? cloneOoxmlNode(source) : undefined;
     destination.attributes = clone?.attributes ?? [];
     destination.children = clone?.children ?? [];
     setOoxmlAttribute(destination, ooxmlName('', 'r', ''), destinationAddress);
 }
-function applyCopiedPayload(destination, source, paste, sourceReference, destinationReference, namespaceUri) {
+function applyCopiedPayload(destination: OoxmlXmlElement, source: OoxmlXmlElement | undefined, paste: XlsxCellPasteKind, sourceReference: XlsxCellReference, destinationReference: XlsxCellReference, namespaceUri: string): void {
     if (paste === 'all') {
         replaceEntireCell(destination, source, formatXlsxCellReference(destinationReference));
         translateNormalFormula(destination, destinationReference.row - sourceReference.row, destinationReference.column - sourceReference.column, namespaceUri);
@@ -691,19 +702,19 @@ function applyCopiedPayload(destination, source, paste, sourceReference, destina
         translateNormalFormula(destination, destinationReference.row - sourceReference.row, destinationReference.column - sourceReference.column, namespaceUri);
     }
 }
-function isCellPayloadNode(node, namespaceUri) {
+function isCellPayloadNode(node: OoxmlXmlNode, namespaceUri: string): boolean {
     return node.kind === 'element' && node.name.namespaceUri === namespaceUri
         && (node.name.localName === 'f' || node.name.localName === 'v' || node.name.localName === 'is');
 }
-function isCopiedPayloadNode(node, namespaceUri, includeFormula) {
+function isCopiedPayloadNode(node: OoxmlXmlNode, namespaceUri: string, includeFormula: boolean): boolean {
     return node.kind === 'element' && node.name.namespaceUri === namespaceUri
         && (node.name.localName === 'v' || node.name.localName === 'is'
             || (includeFormula && node.name.localName === 'f'));
 }
-function copyAttribute(source, destination, name) {
+function copyAttribute(source: OoxmlXmlElement | undefined, destination: OoxmlXmlElement, name: 's' | 'ph' | 't'): void {
     setOoxmlAttribute(destination, ooxmlName('', name, ''), source ? getOoxmlAttribute(source, undefined, name) : undefined);
 }
-function translateNormalFormula(cell, rowDelta, columnDelta, namespaceUri) {
+function translateNormalFormula(cell: OoxmlXmlElement, rowDelta: number, columnDelta: number, namespaceUri: string): void {
     const formula = childOoxmlElements(cell, namespaceUri, 'f')[0];
     if (!formula)
         return;
@@ -713,7 +724,7 @@ function translateNormalFormula(cell, rowDelta, columnDelta, namespaceUri) {
         }
     }
 }
-function removeCellElement(context, cell, namespaceUri) {
+function removeCellElement(context: WorksheetXmlContext, cell: OoxmlXmlElement | undefined, namespaceUri: string): void {
     if (!cell)
         return;
     for (const { element: row } of resolveXlsxRows(context.sheetData, namespaceUri)) {
@@ -724,7 +735,7 @@ function removeCellElement(context, cell, namespaceUri) {
         return;
     }
 }
-function pruneEmptyCellsAndRows(sheetData, namespaceUri) {
+function pruneEmptyCellsAndRows(sheetData: OoxmlXmlElement, namespaceUri: string): void {
     for (const { element: row, index } of resolveXlsxRows(sheetData, namespaceUri)) {
         for (const { element: cell } of resolveXlsxCells(row, index, namespaceUri)) {
             if (xlsxCellHasNoSemanticContent(cell))
@@ -734,10 +745,10 @@ function pruneEmptyCellsAndRows(sheetData, namespaceUri) {
             sheetData.children.splice(sheetData.children.indexOf(row), 1);
     }
 }
-function requiredRoot(document, namespaceUri, localName, partPath) {
+function requiredRoot(document: OoxmlXmlDocument, namespaceUri: string, localName: string, partPath: string): OoxmlXmlElement {
     const roots = document.children.filter((node) => node.kind === 'element');
-    if (roots.length !== 1 || roots[0].name.namespaceUri !== namespaceUri || roots[0].name.localName !== localName) {
+    if (roots.length !== 1 || roots[0]!.name.namespaceUri !== namespaceUri || roots[0]!.name.localName !== localName) {
         throw new Error(`XLSX ${localName} root is invalid: ${partPath}`);
     }
-    return roots[0];
+    return roots[0]!;
 }

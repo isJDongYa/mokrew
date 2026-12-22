@@ -1,3 +1,4 @@
+import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE as ns, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -28,7 +29,7 @@ export function pptxChartStyleChoice(root: Xml): Choice | undefined {
   const carrier = carriers[0]!;
   const selections: Selection[] = [];
   try {
-    processMarkupCompatibility({ children: [{ ...root, children: [carrier] }] }, supported, {
+    processMarkupCompatibility({ children: [{ ...root, children: [carrier as OoxmlXmlNode] } as OoxmlXmlNode] } as import('@mokrew/document/opc/ooxml/index').OoxmlXmlDocument, supported, {
       validateOrder: true, onAlternate: (choice: Selection, element: Xml) => {
         if (element === carrier) selections.push(choice);
       },

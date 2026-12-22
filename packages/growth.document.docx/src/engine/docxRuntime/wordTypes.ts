@@ -1,0 +1,1131 @@
+import type {
+  OfficeAltChunkSourceElement, OoxmlDraftEntries, OoxmlPackageModel, OoxmlXmlAttribute,
+  OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlParent,
+} from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlPartDrafts } from '@mokrew/document/opc/ooxml/xmlAst';
+type WordExtensionKind =
+  | 'word.moveMath' | 'word.editNoteRange'
+  | 'document.batch' | 'document.removeDigitalSignatures'
+  | 'word.anonymizeReviewers' | 'word.answerFieldPrompt' | 'word.appendPages'
+  | 'word.applyBibliographyStyle' | 'word.applyComparisonEdits' | 'word.applyFieldEdits'
+  | 'word.applyListEdits' | 'word.changeDiagramLevel' | 'word.convertEndnoteToFootnote'
+  | 'word.convertFootnoteToEndnote' | 'word.createStyle' | 'word.deleteBookmark'
+  | 'word.deleteDiagramNode' | 'word.deleteHardBreak' | 'word.deleteLastTableBand'
+  | 'word.deleteSection' | 'word.deleteStyle' | 'word.deleteTable'
+  | 'word.editList' | 'word.editLocalDiagram' | 'word.editMathSlot'
+  | 'word.editNoteRange' | 'word.editPageStory' | 'word.editTextSelection'
+  | 'word.extractPages' | 'word.fillLegacyFormField' | 'word.flattenMailMergeFields'
+  | 'word.groupShapes' | 'word.insertBibliography' | 'word.insertBookmark'
+  | 'word.insertCanvas' | 'word.insertCaption' | 'word.insertCaptionReference'
+  | 'word.insertChart' | 'word.insertCitation' | 'word.insertContentControl'
+  | 'word.insertCoverPage' | 'word.insertDiagram' | 'word.insertDiagramNode'
+  | 'word.insertDocumentContent' | 'word.insertFileAttachment' | 'word.insertHardBreak'
+  | 'word.insertHeadingContents' | 'word.insertIndex' | 'word.insertShape'
+  | 'word.insertTextBox' | 'word.insertWordArt' | 'word.joinParagraphs'
+  | 'word.markIndexEntry' | 'word.moveChapter' | 'word.moveImageAnchor'
+  | 'word.moveMath' | 'word.pasteTable' | 'word.patchTableCellBorders'
+  | 'word.refreshDatabaseField' | 'word.refreshDiagramDrawing' | 'word.refreshFields'
+  | 'word.refreshLinkedField' | 'word.refreshReferencedContents' | 'word.removeContentControl'
+  | 'word.renameBookmark' | 'word.reorderTableBand' | 'word.replaceFileAttachment'
+  | 'word.replaceFoundRanges' | 'word.replaceImage' | 'word.replaceTextAsRevision'
+  | 'word.resolveRevisions' | 'word.selectAutoTextFieldEntry' | 'word.setBibliographyStyle'
+  | 'word.setContentControlBinding' | 'word.setCustomProperty' | 'word.setDocumentProtection'
+  | 'word.setDocumentTheme' | 'word.setEditableRange' | 'word.setEmbeddedObjectPreview'
+  | 'word.setGreetingFallback' | 'word.setHyperlinkTarget' | 'word.setMailMergeMappings'
+  | 'word.setMailMergeRecipientIncluded' | 'word.setMailMergeSource' | 'word.setMathFont'
+  | 'word.setPageBackground' | 'word.setParagraphColumnBreak' | 'word.setPhoneticGuide'
+  | 'word.setRunFormat' | 'word.setSectionLineNumbers' | 'word.setSectionPageBorders'
+  | 'word.setSectionWatermark' | 'word.setTableBorderEdge' | 'word.shiftImageLayer'
+  | 'word.splitAtSelection' | 'word.toggleMathNumber' | 'word.transformText'
+  | 'word.updateBibliographySource' | 'word.updateComment' | 'word.updateContentControlOptions'
+  | 'word.updateHeadingContents' | 'word.writeCaption' | 'word.writeCaptionReference'
+  | 'word.writeDatabaseCache' | 'word.writeHeadingContents' | 'word.writeLinkedFieldCache'
+  | 'word.writeMailMergeRecipientRules' | 'word.writeMathLinear';
+
+type WordAttachmentImage = {
+  fileName: string;
+  mimeType: 'image/png' | 'image/jpeg' | 'image/gif';
+  base64: string;
+};
+
+export type WordFileInsertion = {
+  fileName: string;
+  previewImage: WordAttachmentImage;
+  afterParagraphId?: string;
+  drawAspect?: 'content' | 'icon';
+} & ({ base64: string; linkPath?: undefined } | { linkPath: string; base64?: undefined });
+
+export type WordFileReplacement = Pick<WordFileInsertion, 'fileName' | 'base64'> & {
+  drawingId: string;
+  previewImage?: WordAttachmentImage;
+};
+
+export type WordEmbeddedPreview = { drawingId: string; previewImage: WordAttachmentImage };
+
+// Commands implemented by the individual editors carry editor-specific fields.
+type WordEditorInputs = {
+  'word.insertFileAttachment': WordFileInsertion;
+  'word.replaceFileAttachment': WordFileReplacement;
+  'word.setEmbeddedObjectPreview': WordEmbeddedPreview;
+  'word.insertDiagramNode': {nodeId?: string; position?: 'child' | 'before' | 'after'; text: string};
+  'word.changeDiagramLevel': {nodeId: string; direction: 'promote' | 'demote'};
+};
+
+type WordExtensionCommand = {
+  [K in WordExtensionKind]: { readonly kind: K; readonly [field: string]: any } & (K extends keyof WordEditorInputs ? WordEditorInputs[K] : {})
+}[WordExtensionKind];
+
+export type WordDocumentEditCommand = (WordExtensionCommand | WordCoreCommand) & {
+  readonly [field: string]: any;
+  readonly revisionDate?: string;
+  readonly revisionAuthor?: string;
+};
+
+type WordCoreCommand =
+  | Readonly<{
+      readonly kind: 'word.setParagraph';
+      readonly paragraphId: string;
+      readonly runs: readonly WordTextRunEdit[];
+      readonly paragraphFormat?: WordParagraphFormatEdit;
+      readonly revisionAuthor?: string;
+      readonly revisionDate?: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.setParagraphFormat';
+      readonly paragraphId: string;
+      readonly paragraphFormat: WordParagraphFormatEdit;
+      readonly revisionAuthor?: string;
+      readonly revisionDate?: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.setParagraphs';
+      readonly revisionAuthor?: string;
+      readonly revisionDate?: string;
+      readonly paragraphs: readonly Readonly<{
+        readonly paragraphId: string;
+        readonly runs: readonly WordTextRunEdit[];
+        readonly paragraphFormat?: WordParagraphFormatEdit;
+      }>[];
+    }>
+  | Readonly<{
+      readonly kind: 'word.pasteParagraphs';
+      readonly paragraphId: string;
+      readonly removeParagraphIds?: readonly string[];
+      readonly beforeRuns: readonly WordTextRunEdit[];
+      readonly paragraphs: readonly Readonly<{
+        readonly runs: readonly WordTextRunEdit[];
+        readonly paragraphFormat?: WordParagraphFormatEdit;
+      }>[];
+      readonly afterRuns: readonly WordTextRunEdit[];
+      readonly revisionAuthor?: string;
+      readonly revisionDate?: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.insertParagraph';
+      readonly afterParagraphId?: string;
+      readonly text: string;
+      readonly styleId?: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.deleteParagraph';
+      readonly paragraphId: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.moveText';
+      readonly startParagraphId: string;
+      readonly startOffset: number;
+      readonly endParagraphId: string;
+      readonly endOffset: number;
+      readonly targetParagraphId: string;
+      readonly targetOffset: number;
+      readonly revisionAuthor?: string;
+      readonly revisionDate?: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.moveParagraphs';
+      readonly paragraphIds: readonly string[];
+      readonly targetParagraphId: string;
+      readonly position: 'before' | 'after';
+      readonly revisionAuthor?: string;
+      readonly revisionDate?: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.insertTable';
+      readonly afterParagraphId?: string;
+      readonly rows: number;
+      readonly columns: number;
+    }>
+  | Readonly<{
+      readonly kind: 'word.setTableProperties';
+      readonly tableId: string;
+      readonly properties: WordTablePropertiesEdit;
+      readonly revisionAuthor?: string;
+      readonly revisionDate?: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.setTableRowProperties';
+      readonly tableId: string;
+      readonly rowId: string;
+      readonly properties: WordTableRowPropertiesEdit;
+      readonly revisionAuthor?: string;
+      readonly revisionDate?: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.setTableCellProperties';
+      readonly tableId: string;
+      readonly cellId: string;
+      readonly properties: WordTableCellPropertiesEdit;
+      readonly revisionAuthor?: string;
+      readonly revisionDate?: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.insertTableRow';
+      readonly tableId: string;
+      readonly referenceRowId: string;
+      readonly position: 'before' | 'after';
+      readonly revisionAuthor?: string;
+      readonly revisionDate?: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.deleteTableRow';
+      readonly tableId: string;
+      readonly rowId: string;
+      readonly revisionAuthor?: string;
+      readonly revisionDate?: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.insertTableColumn';
+      readonly tableId: string;
+      readonly referenceCellId: string;
+      readonly gridOffset: number;
+      readonly revisionAuthor?: string;
+      readonly revisionDate?: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.deleteTableColumn';
+      readonly tableId: string;
+      readonly cellId: string;
+      readonly revisionAuthor?: string;
+      readonly revisionDate?: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.mergeTableCells';
+      readonly tableId: string;
+      readonly startCellId: string;
+      readonly endCellId: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.splitTableCell';
+      readonly tableId: string;
+      readonly cellId: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.insertPageBreak';
+      readonly afterParagraphId?: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.insertSectionBreak';
+      readonly afterParagraphId: string;
+      readonly sectionStart: 'nextPage' | 'continuous' | 'evenPage' | 'oddPage';
+    }>
+  | Readonly<{
+      readonly kind: 'word.deleteSectionBreak';
+      readonly sectionId: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.setHeaderFooter';
+      readonly sectionId: string;
+      readonly story: 'header' | 'footer';
+      readonly type: 'default' | 'first' | 'even';
+      readonly text: string;
+      readonly pageNumber?: 'page' | 'pageOfPages';
+      readonly alignment?: 'left' | 'center' | 'right';
+    }>
+  | Readonly<{
+      readonly kind: 'word.deleteHeaderFooter';
+      readonly sectionId: string;
+      readonly story: 'header' | 'footer';
+      readonly type: 'default' | 'first' | 'even';
+    }>
+  | Readonly<{
+      readonly kind: 'word.insertNote';
+      readonly noteType: 'footnote' | 'endnote';
+      readonly paragraphId: string;
+      readonly offset: number;
+      readonly text: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.updateNote';
+      readonly noteType: 'footnote' | 'endnote';
+      readonly noteId: string;
+      readonly text: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.updateNoteSpecialStory';
+      readonly noteType: 'footnote' | 'endnote';
+      readonly storyKind: 'separator' | 'continuation-separator' | 'continuation-notice';
+      readonly text: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.deleteNote';
+      readonly noteType: 'footnote' | 'endnote';
+      readonly noteId: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.splitParagraph';
+      readonly paragraphId: string;
+      readonly beforeRuns: readonly WordTextRunEdit[];
+      readonly afterRuns: readonly WordTextRunEdit[];
+      readonly paragraphFormat?: WordParagraphFormatEdit;
+    }>
+  | Readonly<{
+      readonly kind: 'word.mergeParagraph';
+      readonly firstParagraphId: string;
+      readonly secondParagraphId: string;
+      readonly runs: readonly WordTextRunEdit[];
+    }>
+  | Readonly<{
+      readonly kind: 'word.insertImage';
+      readonly afterParagraphId?: string;
+      readonly base64: string;
+      readonly mimeType: 'image/png' | 'image/jpeg' | 'image/gif';
+      readonly fileName?: string;
+      readonly alt?: string;
+      readonly width?: number;
+      readonly height?: number;
+    }>
+  | Readonly<{
+      readonly kind: 'word.setImageProperties';
+      readonly drawingId: string;
+      readonly alt?: string;
+      readonly width?: number;
+      readonly height?: number;
+      readonly placement?: 'inline' | 'floating';
+      readonly wrap?: 'none' | 'square' | 'tight' | 'through' | 'top-bottom';
+      readonly horizontalOffset?: number;
+      readonly verticalOffset?: number;
+      readonly rotation?: number;
+    }>
+  | Readonly<{
+      readonly kind: 'word.insertInk';
+      readonly afterParagraphId?: string;
+      readonly name?: string;
+      readonly alt?: string;
+      readonly width?: number;
+      readonly height?: number;
+      readonly brush: WordInkBrushEdit;
+      readonly traces: readonly WordInkTraceEdit[];
+    }>
+  | Readonly<{
+      readonly kind: 'word.updateInk';
+      readonly drawingId: string;
+      readonly brush: WordInkBrushEdit;
+      readonly traces: readonly WordInkTraceEdit[];
+    }>
+  | Readonly<{
+      readonly kind: 'word.updateChart';
+      readonly drawingId: string;
+      readonly title?: string;
+      readonly legend?: Readonly<{
+        readonly position?: 'bottom' | 'left' | 'right' | 'top' | 'top-right';
+        readonly overlay?: boolean;
+      }>;
+      readonly plotVisibleOnly?: boolean;
+      readonly displayBlanksAs?: 'gap' | 'span' | 'zero';
+      readonly series?: readonly WordChartSeriesEdit[];
+    }>
+  | Readonly<{
+      readonly kind: 'word.updateDiagram';
+      readonly drawingId: string;
+      readonly nodes: readonly Readonly<{
+        readonly id: string;
+        readonly text: string;
+      }>[];
+    }>
+  | Readonly<{
+      readonly kind: 'word.updateDrawing';
+      readonly drawingId: string;
+      readonly name?: string;
+      readonly text?: string;
+      readonly width?: number;
+      readonly height?: number;
+      readonly placement?: 'inline' | 'floating';
+      readonly wrap?: 'none' | 'square' | 'tight' | 'through' | 'top-bottom';
+      readonly horizontalOffset?: number;
+      readonly verticalOffset?: number;
+      readonly rotation?: number;
+      readonly zIndex?: number;
+      readonly fillColor?: string;
+      readonly strokeColor?: string;
+      readonly strokeWidth?: number;
+      readonly flipHorizontal?: boolean;
+      readonly flipVertical?: boolean;
+      readonly verticalTextAlignment?: 'bottom' | 'middle' | 'top';
+      readonly textDirection?: 'horizontal' | 'vertical' | 'vertical-270' | 'stacked';
+      readonly textInsets?: Readonly<{
+        readonly left: number;
+        readonly top: number;
+        readonly right: number;
+        readonly bottom: number;
+      }>;
+      readonly programId?: string;
+      readonly objectType?: 'embed' | 'link';
+      readonly linkTarget?: string;
+      readonly drawAspect?: 'content' | 'icon';
+      readonly objectFile?: Readonly<{
+        readonly base64: string;
+        readonly mimeType: string;
+        readonly fileName: string;
+      }>;
+      readonly previewImage?: Readonly<{
+        readonly base64: string;
+        readonly mimeType: 'image/png' | 'image/jpeg' | 'image/gif';
+        readonly fileName: string;
+      }>;
+    }>
+  | Readonly<{
+      readonly kind: 'word.deleteDrawing';
+      readonly drawingId: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.materializeAltChunk';
+      readonly altChunkId: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.deleteAltChunk';
+      readonly altChunkId: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.updateContentControl';
+      readonly contentControlId: string;
+      readonly value?: string;
+      readonly checked?: boolean;
+    }>
+  | Readonly<{
+      readonly kind: 'word.insertRepeatingSectionItem';
+      readonly contentControlId: string;
+      readonly itemIndex: number;
+      readonly position: 'before' | 'after';
+    }>
+  | Readonly<{
+      readonly kind: 'word.deleteRepeatingSectionItem';
+      readonly contentControlId: string;
+      readonly itemIndex: number;
+    }>
+  | Readonly<{
+      readonly kind: 'word.insertField';
+      readonly paragraphId: string;
+      readonly offset: number;
+      readonly representation: 'simple' | 'complex';
+      readonly instruction: string;
+      readonly result: string;
+      readonly locked?: boolean;
+      readonly dirty?: boolean;
+    }>
+  | Readonly<{
+      readonly kind: 'word.updateField';
+      readonly fieldId: string;
+      readonly instruction?: string;
+      readonly result?: string;
+      readonly locked?: boolean;
+      readonly dirty?: boolean;
+    }>
+  | Readonly<{
+      readonly kind: 'word.deleteField';
+      readonly fieldId: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.insertSymbol';
+      readonly paragraphId: string;
+      readonly offset: number;
+      readonly codePoint: number;
+      readonly fontFamily?: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.updateSymbol';
+      readonly paragraphId: string;
+      readonly offset: number;
+      readonly codePoint: number;
+      readonly fontFamily?: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.deleteSymbol';
+      readonly paragraphId: string;
+      readonly offset: number;
+    }>
+  | Readonly<{
+      readonly kind: 'word.insertMath';
+      readonly paragraphId: string;
+      readonly offset: number;
+      readonly expression: WordMathExpressionEdit;
+    }>
+  | Readonly<{
+      readonly kind: 'word.updateMath';
+      readonly mathId: string;
+      readonly expression: WordMathExpressionEdit;
+    }>
+  | Readonly<{
+      readonly kind: 'word.deleteMath';
+      readonly mathId: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.resolveRevision';
+      readonly revisionId: string;
+      readonly resolution: 'accept' | 'reject';
+    }>
+  | Readonly<{
+      readonly kind: 'word.setTrackChanges';
+      readonly enabled: boolean;
+    }>
+  | Readonly<{
+      readonly kind: 'word.addComment';
+      readonly startParagraphId: string;
+      readonly startOffset: number;
+      readonly endParagraphId: string;
+      readonly endOffset: number;
+      readonly text: string;
+      readonly author: string;
+      readonly initials?: string;
+      readonly date?: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.deleteComment';
+      readonly commentId: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.replyComment';
+      readonly commentId: string;
+      readonly text: string;
+      readonly author: string;
+      readonly initials?: string;
+      readonly date?: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.setCommentResolved';
+      readonly commentId: string;
+      readonly resolved: boolean;
+    }>
+  | Readonly<{
+      readonly kind: 'word.createCommentTask';
+      readonly commentId: string;
+      readonly title?: string;
+      readonly assignees?: readonly WordCommentTaskUserEdit[];
+      readonly startDate?: string;
+      readonly dueDate?: string;
+      readonly priority?: number;
+      readonly actor: WordCommentTaskUserEdit;
+      readonly time?: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.updateCommentTask';
+      readonly taskId: string;
+      readonly title?: string;
+      readonly assignees?: readonly WordCommentTaskUserEdit[];
+      readonly startDate?: string | null;
+      readonly dueDate?: string | null;
+      readonly percentComplete?: number;
+      readonly priority?: number;
+      readonly deleted?: boolean;
+      readonly actor: WordCommentTaskUserEdit;
+      readonly time?: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.undoCommentTaskEvent';
+      readonly taskId: string;
+      readonly eventId: string;
+      readonly actor: WordCommentTaskUserEdit;
+      readonly time?: string;
+    }>
+  | Readonly<{
+      readonly kind: 'word.replaceText';
+      readonly search: string;
+      readonly replacement: string;
+      readonly all?: boolean;
+      readonly matchCase?: boolean;
+      readonly wholeWord?: boolean;
+    }>
+  | Readonly<{
+      readonly kind: 'word.setLastRenderedPageBreaks';
+      readonly breaks: readonly Readonly<{
+        readonly paragraphId: string;
+        readonly offset: number;
+      }>[];
+    }>
+  | Readonly<{
+      readonly kind: 'word.setSectionLayout';
+      readonly sectionId?: string;
+      readonly orientation?: 'portrait' | 'landscape';
+      readonly pageWidth?: number;
+      readonly pageHeight?: number;
+      readonly margins?: Readonly<{
+        readonly top?: number;
+        readonly right?: number;
+        readonly bottom?: number;
+        readonly left?: number;
+      }>;
+      readonly gutter?: number;
+      readonly headerDistance?: number;
+      readonly footerDistance?: number;
+      readonly columns?: Readonly<{
+        readonly count: number;
+        readonly spacing: number;
+        readonly separator: boolean;
+      }>;
+      readonly sectionStart?: 'nextPage' | 'continuous' | 'evenPage' | 'oddPage';
+    }>;
+
+export interface WordTextRunEdit {
+  readonly text: string;
+  readonly lastRenderedPageBreak?: true;
+  readonly dynamicBlock?: Readonly<{
+    readonly kind: 'day-short' | 'day-long' | 'month-short' | 'month-long'
+      | 'year-short' | 'year-long' | 'page-number';
+  }>;
+  readonly hyphen?: Readonly<{ readonly kind: 'non-breaking' | 'optional' }>;
+  readonly positionalTab?: Readonly<{
+    readonly alignment: 'left' | 'center' | 'right';
+    readonly relativeTo: 'margin' | 'indent';
+    readonly leader: 'none' | 'dot' | 'hyphen' | 'underscore' | 'middleDot';
+  }>;
+  readonly ruby?: Readonly<{
+    readonly alignment: 'center' | 'distributeLetter' | 'distributeSpace' | 'left' | 'right' | 'rightVertical';
+    readonly fontSize: number;
+    readonly raise: number;
+    readonly baseFontSize: number;
+    readonly language: string;
+    readonly dirty?: boolean;
+    readonly annotationRuns: readonly WordTextRunEdit[];
+    readonly baseRuns: readonly WordTextRunEdit[];
+  }>;
+  readonly noteReference?: Readonly<{
+    readonly noteType: 'footnote' | 'endnote';
+    readonly noteId: string;
+  }>;
+  readonly storyReferenceMark?: Readonly<{
+    readonly kind: 'annotation' | 'footnote' | 'endnote';
+  }>;
+  readonly noteSeparatorMark?: Readonly<{
+    readonly kind: 'separator' | 'continuation-separator';
+  }>;
+  readonly break?: Readonly<{
+    readonly kind: 'line' | 'page' | 'column';
+    readonly source: 'br' | 'cr';
+    readonly clear?: 'none' | 'left' | 'right' | 'all';
+  }>;
+  readonly symbol?: Readonly<{
+    readonly codePoint: number;
+    readonly fontFamily?: string;
+  }>;
+  readonly styleId?: string;
+  readonly math?: WordMathAstExpressionEdit;
+  readonly href?: string;
+  readonly bold?: boolean;
+  readonly italic?: boolean;
+  readonly underline?: boolean;
+  readonly strike?: boolean;
+  readonly fontFamily?: string;
+  readonly fontSize?: number;
+  readonly rightToLeft?: boolean;
+  readonly complexScript?: boolean;
+  readonly eastAsianLayout?: Readonly<{
+    readonly id?: number;
+    readonly combine?: boolean;
+    readonly combineBrackets?: 'none' | 'round' | 'square' | 'angle' | 'curly';
+    readonly vertical?: boolean;
+    readonly verticalCompress?: boolean;
+  }>;
+  readonly color?: string;
+  readonly highlight?: string;
+  readonly verticalAlign?: 'superscript' | 'subscript';
+  linkTip?: string;
+  linkHistory?: boolean;
+  highAnsiFont?: string;
+  asciiFont?: string;
+}
+
+export interface WordMathAstExpressionEdit {
+  readonly display: 'inline' | 'block';
+  readonly ast: WordMathAstElementEdit;
+}
+
+export interface WordMathAstElementEdit {
+  readonly kind: 'element';
+  readonly name: string;
+  readonly namespaceUri: string;
+  readonly attributes: readonly Readonly<{
+    readonly name: string;
+    readonly namespaceUri: string;
+    readonly value: string;
+  }>[];
+  readonly children: readonly WordMathAstNodeEdit[];
+}
+
+export type WordMathAstNodeEdit = WordMathAstElementEdit | WordMathAstTextEdit;
+
+export interface WordMathAstTextEdit {
+  readonly kind: 'text';
+  readonly text: string;
+}
+
+export interface WordParagraphFormatEdit {
+  readonly styleId?: string | null;
+  readonly alignment?: 'left' | 'center' | 'right' | 'justify' | null;
+  readonly lineSpacing?: number | null;
+  readonly lineRule?: 'auto' | 'exact' | 'atLeast' | null;
+  readonly spaceBefore?: number | null;
+  readonly spaceAfter?: number | null;
+  readonly leftIndent?: number | null;
+  readonly rightIndent?: number | null;
+  readonly firstLineIndent?: number | null;
+  readonly hangingIndent?: number | null;
+  readonly keepWithNext?: boolean | null;
+  readonly keepLines?: boolean | null;
+  readonly widowControl?: boolean | null;
+  readonly pageBreakBefore?: boolean | null;
+  readonly bidi?: boolean | null;
+  readonly textDirection?: 'lr' | 'lrTb' | 'lrTbV' | 'lrV' | 'rl' | 'rlV' | 'tb' | 'tbLrV' | 'tbRl' | 'tbRlV' | 'tbV' | 'btLr' | null;
+  readonly kinsoku?: boolean | null;
+  readonly wordWrap?: boolean | null;
+  readonly overflowPunctuation?: boolean | null;
+  readonly topLinePunctuation?: boolean | null;
+  readonly autoSpaceEastAsianLatin?: boolean | null;
+  readonly autoSpaceEastAsianNumber?: boolean | null;
+  readonly snapToGrid?: boolean | null;
+  readonly adjustRightIndent?: boolean | null;
+  readonly tabStops?: readonly WordTabStopEdit[] | null;
+  readonly listType?: 'none' | 'bullet' | 'number';
+  readonly numberingLevel?: number;
+  readonly listDefinition?: WordListDefinitionEdit;
+  outlineLevel?: number;
+  contextualSpacing?: boolean;
+  spaceBeforeAuto?: boolean;
+  spaceBeforeLines?: number;
+  spaceAfterAuto?: boolean;
+  spaceAfterLines?: number;
+  startIndent?: number;
+  endIndent?: number;
+  leftChars?: number;
+  rightChars?: number;
+  startChars?: number;
+  endChars?: number;
+  firstLineChars?: number;
+  hangingChars?: number;
+  textAlignment?: string;
+  suppressLineNumbers?: boolean;
+  suppressAutoHyphens?: boolean;
+  borders?: any;
+  shading?: WordShadingEdit;
+}
+
+export interface WordTabStopEdit {
+  readonly position: number;
+  readonly alignment: 'left' | 'center' | 'right' | 'decimal' | 'bar' | 'clear' | 'start' | 'end' | 'num';
+  readonly leader?: 'none' | 'dot' | 'hyphen' | 'underscore' | 'heavy' | 'middleDot';
+}
+
+export type WordListDefinitionEdit =
+  | Readonly<{
+      readonly kind: 'bullet' | 'number';
+      readonly numberFormat?: string;
+      readonly customNumberFormat?: string;
+      readonly levelText?: string;
+      readonly start?: number;
+      readonly restartAfterLevel?: number | null;
+    }>
+  | Readonly<{
+      readonly kind: 'picture';
+      readonly levelText?: string;
+      readonly picture: Readonly<{
+        readonly base64: string;
+        readonly mimeType: 'image/png' | 'image/jpeg' | 'image/gif';
+        readonly fileName?: string;
+        readonly width?: number;
+        readonly height?: number;
+      }>;
+    }>;
+
+export interface WordTablePropertiesEdit {
+  readonly styleId?: string | null;
+  readonly width?: WordTableWidthEdit | null;
+  readonly alignment?: 'left' | 'center' | 'right' | null;
+  readonly layout?: 'autofit' | 'fixed' | null;
+  readonly indent?: number | null;
+  readonly cellSpacing?: number | null;
+  readonly shading?: WordShadingEdit | null;
+  readonly borders?: WordTableBordersEdit | null;
+  look?: any;
+  caption?: string;
+  description?: string;
+  cellMargins?: WordTableCellMarginsEdit;
+}
+
+export interface WordTableWidthEdit {
+  readonly type: 'auto' | 'points' | 'percent';
+  readonly value?: number;
+}
+
+export interface WordShadingEdit {
+  readonly pattern?: string;
+  readonly color?: string;
+  readonly fill?: string;
+  themeFill?: string;
+}
+
+export interface WordTableBordersEdit {
+  readonly top?: WordTableBorderEdit;
+  readonly right?: WordTableBorderEdit;
+  readonly bottom?: WordTableBorderEdit;
+  readonly left?: WordTableBorderEdit;
+  readonly insideHorizontal?: WordTableBorderEdit;
+  readonly insideVertical?: WordTableBorderEdit;
+}
+
+export interface WordTableBorderEdit {
+  readonly style: string;
+  readonly color?: string;
+  readonly size?: number;
+  readonly space?: number;
+}
+
+export interface WordTableRowPropertiesEdit {
+  readonly height?: number | null;
+  readonly heightRule?: 'auto' | 'at-least' | 'exact' | null;
+  readonly repeatHeader?: boolean | null;
+  readonly cantSplit?: boolean | null;
+}
+
+export interface WordTableCellPropertiesEdit {
+  readonly width?: WordTableWidthEdit | null;
+  readonly verticalAlign?: 'top' | 'center' | 'bottom' | null;
+  readonly textDirection?: string | null;
+  readonly shading?: WordShadingEdit | null;
+  readonly borders?: WordTableBordersEdit | null;
+  readonly margins?: WordTableCellMarginsEdit | null;
+  fitText?: boolean;
+}
+
+export interface WordTableCellMarginsEdit {
+  readonly top?: number;
+  readonly right?: number;
+  readonly bottom?: number;
+  readonly left?: number;
+}
+
+export interface WordInkBrushEdit {
+  readonly color: string;
+  readonly width: number;
+  readonly height: number;
+  readonly tip: 'ellipse' | 'rectangle';
+}
+
+export interface WordInkTraceEdit {
+  readonly id?: string;
+  readonly contextRef?: string;
+  readonly brushRef?: string;
+  readonly points: readonly WordInkPointEdit[];
+  brush?: WordInkBrushEdit;
+}
+
+export interface WordInkPointEdit {
+  readonly x: number;
+  readonly y: number;
+  readonly pressure?: number;
+  readonly time?: number;
+}
+
+export interface WordChartSeriesEdit {
+  readonly plotIndex: number;
+  readonly seriesIndex: number;
+  readonly name?: string;
+  readonly categories?: readonly string[];
+  readonly values?: readonly number[];
+  readonly xValues?: readonly number[];
+  readonly yValues?: readonly number[];
+  readonly bubbleSizes?: readonly number[];
+}
+
+export type WordMathExpressionEdit =
+  | Readonly<{ kind: 'fence'; open: string; close: string; items: readonly WordMathExpressionEdit[] }>
+  | Readonly<{ kind: 'sequence'; items: readonly WordMathExpressionEdit[] }>
+  | Readonly<{ kind: 'unicodeMath'; text: string }>
+  | Readonly<{ readonly kind: 'text'; readonly text: string }>
+  | Readonly<{ readonly kind: 'fraction'; readonly numerator: string; readonly denominator: string }>
+  | Readonly<{ readonly kind: 'radical'; readonly radicand: string; readonly degree?: string }>
+  | Readonly<{ readonly kind: 'superscript'; readonly base: string; readonly superscript: string }>
+  | Readonly<{ readonly kind: 'subscript'; readonly base: string; readonly subscript: string }>
+  | Readonly<{ readonly kind: 'matrix'; readonly rows: readonly (readonly string[])[] }>
+  | Readonly<{
+      readonly kind: 'nary';
+      readonly operator: 'sum' | 'product' | 'integral';
+      readonly operand: string;
+      readonly lower?: string;
+      readonly upper?: string;
+    }>
+  | Readonly<{
+      readonly kind: 'delimiter';
+      readonly expression: string;
+      readonly open: '(' | '[' | '{' | '|' | '‖';
+      readonly close: ')' | ']' | '}' | '|' | '‖';
+    }>
+  | Readonly<{
+      readonly kind: 'accent';
+      readonly base: string;
+      readonly accent: 'hat' | 'bar' | 'tilde' | 'dot' | 'doubleDot' | 'vector';
+    }>
+  | Readonly<{ readonly kind: 'function'; readonly name: string; readonly argument: string }>
+  | Readonly<{
+      readonly kind: 'limit';
+      readonly position: 'lower' | 'upper';
+      readonly expression: string;
+      readonly limit: string;
+    }>
+  | Readonly<{
+      readonly kind: 'group';
+      readonly position: 'top' | 'bottom';
+      readonly character: 'brace' | 'parenthesis';
+      readonly expression: string;
+    }>
+  | Readonly<{
+      readonly kind: 'subsup';
+      readonly base: string;
+      readonly subscript: string;
+      readonly superscript: string;
+    }>
+  | Readonly<{
+      readonly kind: 'presubsup';
+      readonly base: string;
+      readonly preSubscript: string;
+      readonly preSuperscript: string;
+    }>
+  | Readonly<{
+      readonly kind: 'phantom';
+      readonly expression: string;
+      readonly show: boolean;
+      readonly transparent: boolean;
+      readonly zeroWidth: boolean;
+      readonly zeroAscent: boolean;
+      readonly zeroDescent: boolean;
+    }>
+  | Readonly<{ readonly kind: 'equationArray'; readonly rows: readonly string[] }>
+  | Readonly<{ readonly kind: 'box'; readonly style: 'plain' | 'bordered'; readonly expression: string }>;
+
+export interface WordCommentTaskUserEdit {
+  readonly userId: string;
+  readonly userName: string;
+  readonly userProvider: string;
+}
+
+export interface WordPartChanges extends OoxmlPartDrafts {
+  readonly documentPart: string;
+  readonly numberingPart?: string;
+  readonly stylePart?: string;
+  readonly sourcePackage: OoxmlPackageModel;
+  readonly importCache: Map<string, string>;
+  inspect(path: string): OoxmlXmlDocument;
+  peek(path: string): OoxmlXmlDocument | undefined;
+  delete(path: string): boolean;
+  fork(source: string, target: string): void;
+  definitionPart(role: 'numbering' | 'styles', conventional: string): string;
+  boundControlIds(): string[];
+  createWorkbook: (...args: any[]) => any;
+  workbook: (...args: any[]) => any;
+}
+
+export interface WordAstContext {
+  partChanges: WordPartChanges;
+  removedComments?: Map<string, OoxmlXmlElement[]>;
+  removedBookmarks?: Map<string, OoxmlXmlElement[]>;
+  readonly entries: OoxmlDraftEntries;
+  readonly partPath: string;
+  readonly document: OoxmlXmlDocument;
+  readonly root: OoxmlXmlElement;
+  readonly body: OoxmlXmlElement;
+  readonly wordNamespace: string;
+  readonly wordPrefix: string;
+  listNumberingIds?: Readonly<{ bullet: string; number: string }>;
+}
+
+export type WordAltChunkMaterializedBlock = WordAltChunkMaterializedParagraph | WordAltChunkMaterializedTable;
+
+export interface WordAltChunkMaterializedParagraph {
+  readonly type: 'paragraph';
+  readonly runs: readonly WordAltChunkMaterializedRun[];
+  readonly styleId?: string;
+  readonly listType?: 'bullet' | 'number';
+}
+
+export interface WordAltChunkMaterializedRun {
+  readonly text: string;
+  readonly bold?: boolean;
+  readonly italic?: boolean;
+  readonly underline?: boolean;
+  readonly strike?: boolean;
+  readonly href?: string;
+}
+
+export interface WordAltChunkMaterializedTable {
+  readonly type: 'table';
+  readonly rows: readonly (readonly (readonly WordAltChunkMaterializedRun[])[])[];
+}
+
+export interface WordAltChunkTarget {
+  readonly element: OoxmlXmlElement;
+  readonly parent: OoxmlXmlParent;
+  readonly relationshipId: string;
+  readonly partPath: string;
+  shared?: boolean;
+}
+
+export interface OpenWordContentControl {
+  readonly document: OoxmlXmlDocument;
+  readonly root: OoxmlXmlElement;
+  readonly sdt: OoxmlXmlElement;
+  readonly write: () => void;
+  partPath?: string;
+  changed?: boolean;
+}
+
+export interface CommentsExtendedPart {
+  readonly partPath: string;
+  readonly document: OoxmlXmlDocument;
+  readonly root: OoxmlXmlElement;
+}
+
+export interface CommentsIdsPart {
+  readonly partPath: string;
+  readonly document: OoxmlXmlDocument;
+  readonly root: OoxmlXmlElement;
+}
+
+export interface DocumentTasksPart {
+  readonly partPath: string;
+  readonly document: OoxmlXmlDocument;
+  readonly root: OoxmlXmlElement;
+}
+
+export type WordFieldTarget =
+  | Readonly<{
+      kind: 'simple';
+      paragraph: OoxmlXmlElement;
+      field: OoxmlXmlElement;
+    }>
+  | Readonly<{
+      kind: 'complex';
+      paragraph: OoxmlXmlElement;
+      begin: OoxmlXmlElement;
+      end: OoxmlXmlElement;
+      separate?: OoxmlXmlElement;
+      instructionTexts: readonly OoxmlXmlElement[];
+      resultTexts: readonly OoxmlXmlElement[];
+    }>;
+
+export interface WordMoveRange {
+  readonly kind: 'moveFrom' | 'moveTo';
+  readonly name: string;
+  readonly rangeId: string;
+  readonly parent: OoxmlXmlParent;
+  readonly start: OoxmlXmlElement;
+  readonly end: OoxmlXmlElement;
+  readonly revisionIds: readonly string[];
+  endParent?: OoxmlXmlParent;
+  members?: any[];
+}
+
+export interface WordSettingsPart {
+  readonly partPath: string;
+  readonly document: OoxmlXmlDocument;
+  readonly root: OoxmlXmlElement;
+}
+
+export interface WordNotesPart {
+  readonly partPath: string;
+  readonly document: OoxmlXmlDocument;
+  readonly root: OoxmlXmlElement;
+}
+
+export interface WordInkTarget {
+  readonly contentPart: OoxmlXmlElement;
+  readonly placement: OoxmlXmlElement;
+  readonly relationshipId: string;
+  readonly partPath: string;
+}
+
+export interface WordLegacyDrawingTarget {
+  readonly shape: OoxmlXmlElement;
+  readonly object?: OoxmlXmlElement;
+}
+
+export type StableStructureKind = 'table' | 'row' | 'cell';
+
+export interface WordCustomXmlStore {
+  readonly partPath: string;
+  readonly propertiesPartPath?: string;
+  readonly storeItemId?: string;
+  readonly schemaUris: readonly string[];
+  readonly rootName: string;
+  readonly rootNamespaceUri: string;
+  readonly document: OoxmlXmlDocument;
+}
+
+export interface WordCustomXmlStoreSummary {
+  readonly partPath: string;
+  readonly propertiesPartPath?: string;
+  readonly storeItemId?: string;
+  readonly schemaUris: readonly string[];
+  readonly rootName: string;
+  readonly rootNamespaceUri: string;
+}
+
+export interface ResolvedWordCustomXmlBinding {
+  readonly store: WordCustomXmlStore;
+  readonly selections: readonly WordCustomXmlSelection[];
+}
+
+export type WordCustomXmlSelection =
+  | Readonly<{ kind: 'element'; element: OoxmlXmlElement }>
+  | Readonly<{ kind: 'attribute'; element: OoxmlXmlElement; attribute: OoxmlXmlAttribute }>;
+
+export interface XPathStep {
+  readonly descendant: boolean;
+  readonly test: string;
+  readonly predicates: readonly string[];
+}
+
+export interface ParsedWordAltChunkSource {
+  readonly contentType: string;
+  readonly sourceKind: WordAltChunkSourceKind;
+  readonly sourceAst: OfficeAltChunkSourceElement;
+  readonly text: string;
+  readonly materializable: boolean;
+  readonly materialized: readonly WordAltChunkMaterializedBlock[];
+  recovery?: Record<string, any>;
+}
+
+export type WordAltChunkSourceKind = 'html' | 'xhtml' | 'text' | 'rtf' | 'wordprocessingml' | 'mht' | 'binary';
+
+export interface HtmlNode {
+  readonly nodeName: string;
+  readonly tagName?: string;
+  readonly namespaceURI?: string;
+  readonly attrs?: readonly Readonly<{ name: string; value: string; namespace?: string }> [];
+  readonly childNodes?: readonly HtmlNode[];
+  readonly value?: string;
+}
+
+export interface InlineFormat {
+  readonly bold?: boolean;
+  readonly italic?: boolean;
+  readonly underline?: boolean;
+  readonly strike?: boolean;
+  readonly href?: string;
+}
+
+export type StableWordNodeKind = 'table' | 'row' | 'cell';
+
+export interface WordSessionSnapshot {
+  source: any;
+  xmlParts: any[];
+  word: Record<string, any> & { fields: any[]; bookmarks: any[]; blocks: any[]; sections: any[] };
+  container: Record<string, any> & { documentPart: string; properties: any; relationshipSets: any[] };
+  [property: string]: any;
+}

@@ -1,3 +1,4 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { unregisteredDrawingPayloads } from '../ast/drawingExtensionPayload.js';
 import { modelSites } from './model3d.js';
 import { OOXML_NAMESPACE as ns, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
@@ -16,7 +17,7 @@ const presentation = new Set([ns.presentationml, ns.strictPresentationml]);
 const drawing = new Set([ns.drawingml, ns.strictDrawingml]);
 const supported: ReadonlySet<string> = SUPPORTED_PPTX_NAMESPACES;
 const mc = ns.markupCompatibility;
-const elements = (node: Node): Node[] => childOoxmlElements(node);
+const elements = (node: Node): Node[] => childOoxmlElements(node) as Node[];
 
 // The editor and compiler must agree about which original nodes the native
 // writers own. Resolve the exact XML nodes while the reader still has them.
@@ -30,7 +31,7 @@ export function nativeMarkupSites(document: { children: Node[] }, choices: WeakM
   function native(node: Node, extra?: (node: Node) => boolean, extensions?: ReadonlySet<object>): boolean {
     function check(current: Node, shape: Node, parent?: Node): boolean {
       if (!supported.has(current.name.namespaceUri) && !extra?.(current)) return false;
-      if (presentation.has(current.name.namespaceUri) && ['sp', 'pic', 'graphicFrame', 'grpSp', 'cxnSp'].includes(current.name.localName))
+      if ((presentation as ReadonlySet<string>).has(current.name.namespaceUri) && ['sp', 'pic', 'graphicFrame', 'grpSp', 'cxnSp'].includes(current.name.localName))
         shape = current;
       if (parent && current.name.localName === 'extLst') {
         for (const child of unregisteredDrawingPayloads(shape, parent, current))
@@ -43,7 +44,7 @@ export function nativeMarkupSites(document: { children: Node[] }, choices: WeakM
   }
   const p = root.name.namespaceUri;
   const a = p === ns.presentationml ? ns.drawingml : ns.strictDrawingml;
-  const transitions = new WeakSet<Node>(presentation.has(p) && root.name.localName === 'sld'
+  const transitions = new WeakSet<Node>((presentation as ReadonlySet<string>).has(p) && root.name.localName === 'sld'
     ? pptxTransitionSlots(root, p).map(({ parent }: { parent: Node }) => parent) : []);
   const picturePairs = new WeakSet<Node>();
   function content(source: Node, chart = false) {
@@ -62,15 +63,15 @@ export function nativeMarkupSites(document: { children: Node[] }, choices: WeakM
   if (p === ns.chart || p === ns.strictChart) content(root, true);
   visitOoxmlElements(document, (node: Node) => {
     const { namespaceUri: uri, localName: kind } = node.name;
-    if (presentation.has(uri)) {
+    if ((presentation as ReadonlySet<string>).has(uri)) {
       if (kind === 'cNvPr') own(drawingMarker(node, uri === ns.presentationml ? ns.drawingml : ns.strictDrawingml));
       if (!['sp', 'graphicFrame', 'pic', 'cxnSp', 'grpSp'].includes(kind)) return;
       if (kind === 'pic') {
         const fill = childOoxmlElements(node, p, 'blipFill')[0];
-        if (fill) for (const child of elements(fill)) {
+        if (fill) for (const child of elements(fill as Node)) {
           if (child.name.namespaceUri === mc) picturePairs.add(child);
           if (child.name.namespaceUri === a && child.name.localName === 'blip')
-            for (const pair of childOoxmlElements(child, mc, 'AlternateContent')) picturePairs.add(pair);
+            for (const pair of childOoxmlElements(child, mc, 'AlternateContent')) picturePairs.add(pair as Node);
         }
       }
       for (const { rule, marker, kind } of extensionSites(node)) {
@@ -84,9 +85,9 @@ export function nativeMarkupSites(document: { children: Node[] }, choices: WeakM
           });
         }
       }
-    } else if (drawing.has(uri) && (kind === 'tr' || kind === 'gridCol')) {
+    } else if ((drawing as ReadonlySet<string>).has(uri) && (kind === 'tr' || kind === 'gridCol')) {
       readPptxTableTrack(node, kind === 'tr' ? 'row' : 'column', own);
-    } else if (drawing.has(uri) && kind === 'graphicData') {
+    } else if ((drawing as ReadonlySet<string>).has(uri) && kind === 'graphicData') {
       content(node);
     } else if (uri === mc && kind === 'AlternateContent') {
       const info = choices.get(node);
@@ -107,10 +108,10 @@ export function nativeMarkupSites(document: { children: Node[] }, choices: WeakM
       if (!selected || !preview || elements(choice).length !== 1 || elements(fallback).length !== 1) return;
       if (info.selected === 'fallback') {
         const pair = pairedModelBranch(node);
-        const previewShapeId = preview.name.namespaceUri === p && shapeIdentity(preview);
+        const previewShapeId = preview.name.namespaceUri === p && shapeIdentity(preview as OoxmlXmlElement);
         if (previewShapeId) result.set(choice, { previewShapeId });
         if (pair && required.length === 1 && required[0] === pair.model.name.namespaceUri) {
-          const marker = drawingMarker(directShapeIdentity(pair.frame), a);
+          const marker = drawingMarker(directShapeIdentity(pair.frame as OoxmlXmlElement), a);
           const { seen, complete, animation: { poster, clip } } = modelSites(pair.model, a);
           const extensions = new Set<object>();
           for (const payload of [marker, poster, clip]) if (payload) extensions.add(payload);
@@ -136,7 +137,7 @@ export function nativeMarkupSites(document: { children: Node[] }, choices: WeakM
         && native(fallback)) {
         own(fallback);
       } else if (info.selected === 0 && required.length === 1 && selected.name.namespaceUri === p
-        && preview.name.namespaceUri === p && shapeIdentity(selected) && shapeIdentity(selected) === shapeIdentity(preview)
+        && preview.name.namespaceUri === p && shapeIdentity(selected as OoxmlXmlElement) && shapeIdentity(selected as OoxmlXmlElement) === shapeIdentity(preview as OoxmlXmlElement)
         && native(fallback)) {
         if (required[0] === ns.powerpoint2010 && selected.name.localName === 'contentPart'
           && ['pic', 'sp'].includes(preview.name.localName)) own(fallback);
@@ -144,7 +145,7 @@ export function nativeMarkupSites(document: { children: Node[] }, choices: WeakM
           // The drawing writer retires the complete paired shape, including
           // multi-equation drawings that do not have a single editable slot.
           const body = childOoxmlElements(selected, p, 'txBody')[0];
-          if (body && childOoxmlElements(body, a, 'p').some((paragraph: Node) =>
+          if (body && (childOoxmlElements(body, a, 'p') as Node[]).some((paragraph: Node) =>
             childOoxmlElements(paragraph).some(pptxOfficeMathRoot))) own(fallback);
         }
       }

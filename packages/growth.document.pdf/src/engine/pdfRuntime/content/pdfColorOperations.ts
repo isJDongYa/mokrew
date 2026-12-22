@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PdfColorContext, PdfColorOperatorContext, PdfPaintingColorSpace } from '../pdfTypes.js';
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { resolvePdfShadingPattern } from '../graphics/pdfShadings.js';
 import { colorFromOperandsForColorSpace, colorFromPdfPaintingSpace, pdfSpaceUsesProfile, resolvePdfPaintingColorSpace } from '../color/pdfColorspaces.js';
 import { pdfColorComponentCount } from '../color/pdfColorComponents.js';
@@ -10,32 +11,32 @@ const deviceColorOperators = {
     RG: 'DeviceRGB', rg: 'DeviceRGB',
     K: 'DeviceCMYK', k: 'DeviceCMYK',
 };
-function setPdfColor(context, isStroke, color, managedColor, ink) {
+function setPdfColor(context: PdfColorOperatorContext, isStroke: boolean, color: any, managedColor?: any, ink?: any) {
     context.state[isStroke ? 'strokeColor' : 'fillColor'] = color;
     context.state[isStroke ? 'strokeManagedColor' : 'fillManagedColor'] = managedColor;
     context.renderOps.push({ type: isStroke ? 'setStrokeColor' : 'setFillColor', color, ...(ink?{ink}:{}) });
 }
-function colorContextOf(context) {
+function colorContextOf(context: PdfColorOperatorContext) {
     return createPdfColorContext(context.objects, context.environmentBonds, context.state.renderingIntent);
 }
-function applyResolvedColor(context, colorContext, isStroke, space, components) {
-    const color = colorFromPdfPaintingSpace(colorContext, space, components);
+function applyResolvedColor(context: PdfColorOperatorContext, colorContext: PdfColorContext, isStroke: boolean, space: Record<string, any>, components: PdfValue[]) {
+    const color = colorFromPdfPaintingSpace(colorContext, space, components as number[]);
     const managed = pdfSpaceUsesProfile(space) ? { space, components } : undefined;
     const ink=context.environmentBonds?.pdfInkProof?.(space,components,colorContext);
     setPdfColor(context, isStroke, color, managed, ink);
 }
-export function refreshPdfManagedColors(context) {
+export function refreshPdfManagedColors(context: PdfColorOperatorContext) {
     const colorContext=colorContextOf(context);
     for (const [isStroke, managed] of [[true,context.state.strokeManagedColor],[false,context.state.fillManagedColor]]) {
         if (managed) applyResolvedColor(context,colorContext,isStroke,managed.space,managed.components);
     }
 }
-function initialComponents(space) {
+function initialComponents(space: PdfPaintingColorSpace) {
     if (space.kind === 'DeviceCMYK' || space.kind === 'ICCBased' && space.components === 4) return [0, 0, 0, 1];
     const tint = space.kind === 'Separation' || space.kind === 'DeviceN';
     return Array.from({ length: pdfColorComponentCount(space) }, () => tint ? 1 : 0);
 }
-function lastPdfNameOperand(operands) {
+function lastPdfNameOperand(operands: PdfValue[]): string | null {
     for (let index = operands.length - 1; index >= 0; index -= 1) {
         const operand = operands[index];
         if (isPdfName(operand)) {
@@ -44,7 +45,7 @@ function lastPdfNameOperand(operands) {
     }
     return null;
 }
-function appendPdfShadingPatternCommand(context, isStroke, operands) {
+function appendPdfShadingPatternCommand(context: PdfColorOperatorContext, isStroke: boolean, operands: PdfValue[]): void {
     const patternName = lastPdfNameOperand(operands);
     if (!patternName) {
         return;
@@ -58,10 +59,10 @@ function appendPdfShadingPatternCommand(context, isStroke, operands) {
     }
     context.renderOps.push({ type: isStroke ? 'setStrokeShading' : 'setFillShading', shading });
 }
-export function applyPdfColorOperator(context, operator, operands) {
-    const deviceSpace = deviceColorOperators[operator];
+export function applyPdfColorOperator(context: PdfColorOperatorContext, operator: string, operands: PdfValue[]): boolean {
+    const deviceSpace = deviceColorOperators[operator as keyof typeof deviceColorOperators];
     if (deviceSpace || operator === 'CS' || operator === 'cs') {
-        const spaceName = deviceSpace ?? operands[0]?.value;
+        const spaceName = deviceSpace ?? (operands[0] as { value?: string })?.value;
         if (typeof spaceName === 'string') {
             const isStroke = operator.toUpperCase() === operator;
             const colorContext = colorContextOf(context);

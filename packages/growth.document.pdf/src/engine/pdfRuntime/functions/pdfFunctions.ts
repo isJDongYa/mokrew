@@ -1,15 +1,15 @@
-// @ts-nocheck
+import type { PdfFunctionComponentStop, PdfFunctionContext, PdfFunctionDict } from '../pdfTypes.js';
 import { pdfArrayValue as arrayValue, pdfDictFromValue as dictFromValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, pdfStreamFromValue as streamFromValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { evaluateCalculatorPdfFunction } from './pdfCalculatorFunction.js';
 import { clampPdfFunctionInputs, clampPdfFunctionOutputs, normalizeFunctionDomainOffset, pdfFunctionDictValue, resolvePdfFunctionValue, } from './pdfFunctionHelpers.js';
 import { evaluateSampledPdfFunction } from './pdfSampledFunction.js';
-function evaluateExponentialPdfFunction(dict, input) {
+function evaluateExponentialPdfFunction(dict: PdfFunctionDict, input: number): number[] {
     const c0 = numberArray(dict.entries.C0) ?? [0];
     const c1 = numberArray(dict.entries.C1) ?? [1];
     const exponent = numericValue(dict.entries.N) ?? 1;
     const interpolation = Math.pow(input, exponent);
     const componentCount = Math.max(c0.length, c1.length, 1);
-    const values = [];
+    const values: number[] = [];
     for (let index = 0; index < componentCount; index += 1) {
         const start = c0[index] ?? 0;
         const end = c1[index] ?? 1;
@@ -17,7 +17,7 @@ function evaluateExponentialPdfFunction(dict, input) {
     }
     return values;
 }
-function evaluateStitchedPdfFunction(context, dict, input, domain, depth) {
+function evaluateStitchedPdfFunction(context: PdfFunctionContext, dict: PdfFunctionDict, input: number, domain: number[], depth: number): number[] | null {
     const functions = arrayValue(pdfFunctionDictValue(context, dict, 'Functions'));
     const bounds = numberArray(dict.entries.Bounds) ?? [];
     const encode = numberArray(dict.entries.Encode) ?? [];
@@ -34,7 +34,7 @@ function evaluateStitchedPdfFunction(context, dict, input, domain, depth) {
     const encodedInput = encodeStart + localOffset * (encodeEnd - encodeStart);
     return evaluatePdfFunctionValue(context, functions[functionIndex], [encodedInput], depth + 1);
 }
-export function evaluatePdfFunctionValue(context, value, inputs, depth = 0) {
+export function evaluatePdfFunctionValue(context: PdfFunctionContext, value: unknown, inputs: number[], depth = 0): number[] | null {
     if (depth >= 32) return null;
     const resolved = resolvePdfFunctionValue(context, value);
     const stream = streamFromValue(resolved);
@@ -60,24 +60,24 @@ export function evaluatePdfFunctionValue(context, value, inputs, depth = 0) {
     }
     return null;
 }
-function pdfFunctionDictionary(context, value) {
+function pdfFunctionDictionary(context: PdfFunctionContext, value: any) {
     const resolved = resolvePdfFunctionValue(context, value);
     return streamFromValue(resolved)?.dict ?? dictFromValue(resolved);
 }
-export function evaluatePdfShadingFunctions(context, value, inputs) {
+export function evaluatePdfShadingFunctions(context: PdfFunctionContext, value: any, inputs: number[]) {
     const resolved = resolvePdfFunctionValue(context, value);
     if (!Array.isArray(resolved)) return evaluatePdfFunctionValue(context, resolved, inputs);
     const channels = resolved.map(component => evaluatePdfFunctionValue(context, component, inputs)?.[0]);
     return channels.length && channels.every(Number.isFinite) ? channels : null;
 }
-export function pdfFunctionGradientComponentStops(context, value, domain = [0, 1]) {
+export function pdfFunctionGradientComponentStops(context: PdfFunctionContext, value: unknown, domain = [0, 1]): PdfFunctionComponentStop[] {
     const resolved = resolvePdfFunctionValue(context, value);
     const functions = Array.isArray(resolved) ? resolved : [resolved];
-    const [first,last] = domain;
+    const [first,last] = (domain) as [number, number];
     if (!Number.isFinite(last-first)) return [];
     if (first===last) {
         const components=evaluatePdfShadingFunctions(context,resolved,[first]);
-        return components ? [{offset:0,components},{offset:1,components}] : [];
+        return components ? [{offset:0,components: components as number[]},{offset:1,components: components as number[]}] : [];
     }
     // The axis maps its two geometric endpoints to t0 and t1 in that order.
     // Sample in the function's own order so both sides of a stitch survive.
@@ -89,25 +89,25 @@ export function pdfFunctionGradientComponentStops(context, value, domain = [0, 1
         if (!dict) return [];
         if (numericValue(dict.entries.FunctionType) === 3) {
             for (const bound of numberArray(dict.entries.Bounds) ?? []) {
-                if (bound > start && bound < end) breakpoints.add(bound);
+                if (bound > start! && bound < end!) breakpoints.add(bound);
             }
         }
     }
     const output = [];
-    const sorted = [...breakpoints].sort((a,b)=>a-b);
+    const sorted = [...breakpoints].sort((a,b)=>a!-b!);
     for (let segment = 0; segment < sorted.length - 1; segment += 1) {
-        const left = sorted[segment];
-        const right = sorted[segment+1];
-        const steps = Math.max(1, Math.ceil(64 * ((right - left) / (end - start))));
+        const left = sorted[segment]!;
+        const right = sorted[segment+1]!;
+        const steps = Math.max(1, Math.ceil(64 * ((right - left) / (end! - start!))));
         for (let sample = 0; sample <= steps; sample++) {
             const location = sample===steps ? right : left + (right - left) * (sample / steps);
             const beforeDiscontinuity = sample === steps && segment + 1 < sorted.length - 1;
             const lookup = beforeDiscontinuity ? right - (right - left) * 1e-9 : location;
             const components = evaluatePdfShadingFunctions(context, resolved, [lookup]);
             if (!components) return [];
-            const offset=normalizeFunctionDomainOffset(location,[start,end]);
+            const offset=normalizeFunctionDomainOffset(location,[start!,end!]);
             output.push({ offset:reversed?1-offset:offset, components });
         }
     }
-    return reversed ? output.reverse() : output;
+    return (reversed ? output.reverse() : output) as PdfFunctionComponentStop[];
 }

@@ -1,6 +1,7 @@
-// @ts-nocheck
+import type { Ccitt2DMode, CcittCode } from '../../pdfTypes.js';
+import type { CcittBitReader } from './pdfCcittTypes.js';
 import { CcittModeTrieNode, CcittTrieNode, } from './pdfCcittTypes.js';
-function addCode(root, code) {
+function addCode(root: CcittTrieNode, code: CcittCode): void {
     let node = root;
     for (const bit of code.bits) {
         if (bit === '0') {
@@ -14,14 +15,14 @@ function addCode(root, code) {
     }
     node.code = code;
 }
-function buildTrie(codes) {
+function buildTrie(codes: CcittCode[]): CcittTrieNode {
     const root = new CcittTrieNode();
     for (const code of codes) {
         addCode(root, code);
     }
     return root;
 }
-function addMode(root, bits, mode) {
+function addMode(root: CcittModeTrieNode, bits: string, mode: Ccitt2DMode): void {
     let node = root;
     for (const bit of bits) {
         if (bit === '0') {
@@ -35,7 +36,7 @@ function addMode(root, bits, mode) {
     }
     node.mode = mode;
 }
-function buildModeTrie() {
+function buildModeTrie(): CcittModeTrieNode {
     const root = new CcittModeTrieNode();
     addMode(root, '0001', { kind: 'pass' });
     addMode(root, '001', { kind: 'horizontal' });
@@ -48,7 +49,7 @@ function buildModeTrie() {
     addMode(root, '0000010', { kind: 'vertical', offset: -3 });
     return root;
 }
-function code(bits, runLength, terminating) {
+function code(bits: string, runLength: number, terminating: boolean): CcittCode {
     return { bits, runLength, terminating };
 }
 const twoDimensionalModeTrie = buildModeTrie();
@@ -119,8 +120,8 @@ const blackCcittTrie = buildTrie([
     code('0000001011011', 1600, false), code('0000001100100', 1664, false), code('0000001100101', 1728, false),
     ...additionalMakeupCodes,
 ]);
-function readCode(reader, root) {
-    let node = root;
+function readCode(reader: CcittBitReader, root: CcittTrieNode): CcittCode {
+    let node: CcittTrieNode | null = root;
     while (node) {
         const bit = reader.readBit();
         if (bit === null) {
@@ -133,8 +134,8 @@ function readCode(reader, root) {
     }
     throw new Error('Invalid CCITT Fax Huffman code');
 }
-export function readCcitt2DMode(reader) {
-    let node = twoDimensionalModeTrie;
+export function readCcitt2DMode(reader: CcittBitReader): Ccitt2DMode {
+    let node: CcittModeTrieNode | null = twoDimensionalModeTrie;
     while (node) {
         const bit = reader.readBit();
         if (bit === null) {
@@ -147,7 +148,7 @@ export function readCcitt2DMode(reader) {
     }
     throw new Error('Invalid CCITT Fax 2-D mode code');
 }
-export function readCcittRunLength(reader, black) {
+export function readCcittRunLength(reader: CcittBitReader, black: boolean): number {
     const trie = black ? blackCcittTrie : whiteCcittTrie;
     let runLength = 0;
     for (;;) {

@@ -1,8 +1,8 @@
-// @ts-nocheck
+import type { PdfDocumentSnapshot, PdfPreviewSnapshot, PdfPreviewTextItemSnapshot, PdfRenderResourcesSnapshot } from '../pdfTypes.js';
 import { analyzePdfDisplayConformance } from './pdfDisplayConformance.js';
 import { mergePdfPreviewTextItems } from './pdfPreviewTextLayer.js';
 import { applyPdfPreviewRgbTransfer } from './pdfPreviewRgbTransfer.js';
-export function createPdfPreviewSnapshotFromDocumentSnapshot(snapshot, filePath, imageUrlBuilder, renderResources, options = {}) {
+export function createPdfPreviewSnapshotFromDocumentSnapshot(snapshot: PdfDocumentSnapshot, filePath: string, imageUrlBuilder: (filePath: string, resourceId: string) => string, renderResources: PdfRenderResourcesSnapshot, options: Record<string, any> = {}): PdfPreviewSnapshot {
     const conformance = analyzePdfDisplayConformance(snapshot);
     const legacyRgbPreview = /^1\.[2-7]$/u.test(snapshot.version)
         && !options.environmentBonds?.pdfProofSpace && options.layers?.usage !== 'Print';
@@ -59,7 +59,7 @@ export function createPdfPreviewSnapshotFromDocumentSnapshot(snapshot, filePath,
             annotations: page.annotations,
             ...(page.astSelection ? { astSelection: page.astSelection } : {}),
             ...(page.measurements ? {measurements:page.measurements} : {}),
-            textItems: options.slideObjects ? page.textItems : mergePdfPreviewTextItems(page.textItems),
+            textItems: options.slideObjects ? page.textItems : mergePdfPreviewTextItems(page.textItems as PdfPreviewTextItemSnapshot[]),
             ...(page.textBlocks ? {textBlocks:page.textBlocks} : {}),
             readingOrder: page.readingOrder,
             images: page.images
@@ -100,7 +100,7 @@ export function createPdfPreviewSnapshotFromDocumentSnapshot(snapshot, filePath,
             })),
             colorTarget:page.colorTarget,
             diagnostics: conformance.pageDiagnostics.get(page.pageNumber) ?? [],
-            renderOps: legacyRgbPreview ? applyPdfPreviewRgbTransfer(page.renderOps) : page.renderOps,
+            renderOps: legacyRgbPreview ? applyPdfPreviewRgbTransfer(page.renderOps) as typeof page.renderOps : page.renderOps,
             ...(page.pathHits ? {pathHits:page.pathHits} : {}),
             ...(page.formHits ? {formHits:page.formHits} : {}),
             markedContent: page.markedContent,

@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { missingArrayProblem } from '../spreadsheet/missingArray.js';
 import { calculationStatus } from '../ast/agentView.js';
 import { authorizedPreviewCell,formulaRestricted } from '../ast/protectionView.js';
@@ -9,24 +8,24 @@ import { projectXlsxNumberFormatRows } from '../ast/numberFormatView.js';
 import { projectXlsxConditionalRows } from '../ast/conditionalView.js';
 import { projectXlsxMerges } from '../ast/mergedRanges.js';
 
-export function projectXlsxWorkbookAst(ast, filePath, resourceUrlBuilder = defaultResourceUrl) {
+export function projectXlsxWorkbookAst(ast: Record<string, any>, filePath: string, resourceUrlBuilder = defaultResourceUrl) {
   assertXlsxWorkbookAst(ast);
   const missing = missingArrayProblem(ast);
   const workbook = Object.freeze({
     ...ast.preview.workbook,
     namedStyles: ast.textResources?.styles.namedStyles,
-    sheets: Object.freeze(ast.workbook.sheets.map((sheet) => {
-      const previewSheet = ast.preview.workbook.sheets.find(({ id }) => id === sheet.id);
+    sheets: Object.freeze(ast.workbook.sheets.map((sheet: Record<string, any>) => {
+      const previewSheet = ast.preview.workbook.sheets.find(({ id }: { id: string }) => id === sheet.id);
       if (!previewSheet) return sheet;
       const worksheet = ast.worksheets.get(sheet.id);
       if (!worksheet) return freezeXlsxTree({
         ...previewSheet, name: sheet.name, position: sheet.position, state: sheet.state,
       });
-      const rowLayouts = new Map((worksheet.opaqueSource ? previewSheet.layout?.rows ?? [] : []).map((row) => [row.row, row]));
+      const rowLayouts = new Map((worksheet.opaqueSource ? previewSheet.layout?.rows ?? [] : []).map((row: Record<string, any>) => [row.row, row]));
       for (const row of worksheet.rows) rowLayouts.set(row.index, projectWorksheetRowLayout(row, worksheet.format));
       const showDataTypeIcons = worksheet.views?.[0]?.showDataTypeIcons ?? previewSheet.showDataTypeIcons ?? true;
       const merges = worksheet.mergedRanges ? projectXlsxMerges(worksheet.mergedRanges) : previewSheet.merges ?? [];
-      const mergeByStart = new Map(merges.map(merge => [merge.startRow + ':' + merge.startColumn, merge]));
+      const mergeByStart = new Map(merges.map((merge: Record<string, any>) => [merge.startRow + ':' + merge.startColumn, merge]));
       return freezeXlsxTree({
         ...previewSheet,
         name: sheet.name,
@@ -49,7 +48,7 @@ export function projectXlsxWorkbookAst(ast, filePath, resourceUrlBuilder = defau
           defaultColumnWidth: worksheet.format?.defaultColumnWidth,
           baseColumnWidth: worksheet.format?.baseColumnWidth ?? 8,
           columnDigitWidth: ast.columnDigitWidth,
-          rows: Object.freeze([...rowLayouts.values()].sort((left, right) => left.row - right.row)),
+          rows: Object.freeze([...rowLayouts.values()].sort((left, right) => (left as { row: any }).row - (right as { row: any }).row)),
           columns: worksheet.columnRanges,
         },
       });
@@ -63,12 +62,12 @@ export function projectXlsxWorkbookAst(ast, filePath, resourceUrlBuilder = defau
     title: filePath.split(/[\\/]/u).at(-1) ?? filePath,
     resources: Object.fromEntries(Object.entries(ast.preview.resources).map(([resourceId, resource]) => [
       resourceId,
-      { ...resource, url: resourceUrlBuilder(filePath, resource.path) },
+      { ...resource as Record<string, any>, url: resourceUrlBuilder(filePath, (resource as { path: any }).path) },
     ])),
   };
 }
 
-export function readXlsxWorkbookAstPage(ast, request) {
+export function readXlsxWorkbookAstPage(ast: Record<string, any>, request: Record<string, any>) {
   assertXlsxWorkbookAst(ast);
   const rowStart = boundedPositiveInteger(request.rowStart, 'rowStart', 1_048_576);
   const columnStart = boundedPositiveInteger(request.columnStart, 'columnStart', 16_384);
@@ -83,7 +82,7 @@ export function readXlsxWorkbookAstPage(ast, request) {
     error.name = 'AbortError';
     throw error;
   }
-  const sheet = ast.workbook.sheets.find(({ id }) => id === request.sheetId);
+  const sheet = ast.workbook.sheets.find(({ id }: { id: string }) => id === request.sheetId);
   const worksheet = ast.worksheets.get(request.sheetId);
   if (!sheet || !worksheet) throw new Error(`XLSX worksheet was not found: ${request.sheetId}`);
   const rowEnd = Math.min(1_048_576, rowStart + rowCount - 1);
@@ -104,7 +103,7 @@ export function readXlsxWorkbookAstPage(ast, request) {
   for (const item of selected) {
     const cells = byRow.get(item.row) ?? [];
     const issue = missing && !formulaRestricted(worksheet,item.reference)
-      ? calculationStatus(ast,worksheet,item).calculationIssue : undefined;
+      ? calculationStatus(ast as Parameters<typeof calculationStatus>[0],worksheet,item).calculationIssue : undefined;
     cells.push(Object.freeze({
       reference: item.reference,
       row: item.row,
@@ -120,7 +119,7 @@ export function readXlsxWorkbookAstPage(ast, request) {
     sheet: Object.freeze({ id: sheet.id, sheetId: sheet.sheetId, name: sheet.name, partPath: sheet.partPath }),
     window: Object.freeze({ rowStart, rowCount, columnStart, columnCount }),
     rows: Object.freeze([...byRow.entries()].sort(([left], [right]) => left - right).map(([index, cells]) => Object.freeze({
-      index, cells: Object.freeze(cells.sort((left, right) => left.column - right.column)),
+      index, cells: Object.freeze(cells.sort((left: Record<string, any>, right: Record<string, any>) => left.column - right.column)),
     }))),
     totalMaterializedCells: worksheet.cells.length,
     returnedCells: selected.length,
@@ -128,7 +127,7 @@ export function readXlsxWorkbookAstPage(ast, request) {
   });
 }
 
-function projectWorksheetRowLayout(row, format) {
+function projectWorksheetRowLayout(row: Record<string, any>, format: Record<string, any>) {
   return {
     row: row.index,
     height: row.height ?? format?.defaultRowHeight ?? 15,
@@ -139,10 +138,10 @@ function projectWorksheetRowLayout(row, format) {
   };
 }
 
-function projectPreviewRows(rows, showDataTypeIcons, mergeByStart,worksheet) {
+function projectPreviewRows(rows: any[], showDataTypeIcons: boolean, mergeByStart: Map<any, any>,worksheet: Record<string, any>) {
   return rows.map(row => ({
     ...row,
-    cells: row.cells.map(cell => {
+    cells: row.cells.map((cell: Record<string, any>) => {
       const { rowSpan, colSpan, ...base } = cell;
       const merge = mergeByStart.get(cell.row + ':' + cell.column);
       if (merge) {
@@ -152,12 +151,12 @@ function projectPreviewRows(rows, showDataTypeIcons, mergeByStart,worksheet) {
       if (cell.dataType?.icon) {
         base.dataType = { ...cell.dataType, icon: { ...cell.dataType.icon, visible: showDataTypeIcons } };
       }
-      return authorizedPreviewCell(worksheet,base);
+      return authorizedPreviewCell(worksheet,base as Parameters<typeof authorizedPreviewCell>[1]);
     }),
   }));
 }
 
-function cellValue(cell, sharedStrings) {
+function cellValue(cell: Record<string, any>, sharedStrings: Record<string, any>) {
   const content = cell.content;
   if (content?.kind === 'date') return content.iso;
   if (content?.kind === 'error') return content.code;
@@ -167,14 +166,14 @@ function cellValue(cell, sharedStrings) {
   return cell.value ?? '';
 }
 
-function boundedPositiveInteger(value, field, maximum) {
+function boundedPositiveInteger(value: number, field: string, maximum: number) {
   if (!Number.isSafeInteger(value) || value < 1 || value > maximum) {
     throw new RangeError(`XLSX page ${field} must be between 1 and ${maximum}`);
   }
   return value;
 }
 
-function defaultResourceUrl(sourceFilePath, partPath) {
+function defaultResourceUrl(sourceFilePath: string, partPath: string): string {
   const normalized = normalizePartPath(partPath) ?? partPath;
   return `/api/workbench/office/resource?path=${encodeURIComponent(sourceFilePath)}&part=${encodeURIComponent(normalized)}`;
 }

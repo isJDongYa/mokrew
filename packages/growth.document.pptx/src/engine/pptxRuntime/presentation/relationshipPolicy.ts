@@ -1,3 +1,4 @@
+import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, decodeOoxmlXmlSource, parseOoxmlXml, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -63,7 +64,7 @@ export function inspectPptxRelationshipRules(entries:ReadonlyMap<string,Uint8Arr
   const read=(path:string) => {
     if (!parts.has(path)) {
       signal?.throwIfAborted();
-      const mime=path && ooxmlContentTypeForPart(model.contentTypes,path) as string || '';
+      const mime=path && ooxmlContentTypeForPart(model.contentTypes as OoxmlContentTypesModel,path) as string || '';
       parts.set(path,extract(path,entries.get(path),mime));
     }
     return parts.get(path)!;

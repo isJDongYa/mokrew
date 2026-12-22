@@ -2,7 +2,7 @@ import { OOXML_NAMESPACE, getOoxmlAttribute, ooxmlName } from '@mokrew/document/
 
 type Name = ReturnType<typeof ooxmlName>;
 export type WordWatermarkXmlElement = { kind: 'element'; name: Name; attributes: { name: Name; value: string }[]; children: Markup[] };
-type Markup = WordWatermarkXmlElement | { kind: 'text' | 'comment' | 'cdata'; value: string };
+type Markup = WordWatermarkXmlElement | { kind: 'text' | 'comment' | 'cdata'; value: string } | { kind: 'doctype' | 'processing-instruction'; value?: string };
 export type WordWatermarkNode = { host: WordWatermarkXmlElement; owner: WordWatermarkXmlElement; model: WordWatermarkXmlElement;
   variant: 'drawing' | 'vml'; relationshipId?: string };
 type Axis = { relative: string; align?: string; offset?: number };
@@ -27,14 +27,14 @@ function descend(node: WordWatermarkXmlElement, name: string, namespaces?: Reado
     child.name.localName === name && (!namespaces || namespaces.has(child.name.namespaceUri)) ? [child] : descend(child,name,namespaces));
 }
 function relationId(node: WordWatermarkXmlElement | undefined): string | undefined {
-  return node?.attributes.find(item => relationNS.has(item.name.namespaceUri) && ['embed','id'].includes(item.name.localName))?.value;
+  return node?.attributes.find(item => (relationNS as ReadonlySet<string>).has(item.name.namespaceUri) && ['embed','id'].includes(item.name.localName))?.value;
 }
 
 export function wordWatermarkNodes(root: WordWatermarkXmlElement): WordWatermarkNode[] {
   const found: WordWatermarkNode[] = [];
   const visit = (owner: WordWatermarkXmlElement) => {
     for (const host of children(owner)) {
-      if (wordNS.has(host.name.namespaceUri) && host.name.localName === 'drawing') {
+      if ((wordNS as ReadonlySet<string>).has(host.name.namespaceUri) && host.name.localName === 'drawing') {
         const anchor = descend(host,'anchor',drawingNS)[0];
         const info = anchor && descend(anchor,'docPr',drawingNS)[0];
         if (anchor && standardId.test(attribute(info,'name') ?? '')) {
@@ -42,7 +42,7 @@ export function wordWatermarkNodes(root: WordWatermarkXmlElement): WordWatermark
           continue;
         }
       }
-      if (wordNS.has(host.name.namespaceUri) && host.name.localName==='pict') {
+      if ((wordNS as ReadonlySet<string>).has(host.name.namespaceUri) && host.name.localName==='pict') {
         const shape = descend(host,'shape',new Set([OOXML_NAMESPACE.vml])).find(node =>
           standardId.test(attribute(node,'id') ?? '') || standardId.test(attribute(node,'title') ?? ''));
         if (shape) {
@@ -157,9 +157,9 @@ export function removeWordWatermarkNodes(root: WordWatermarkXmlElement,nodes: re
       if (!changed(child)) return true;
       pruned=true;
       const body=children(child);
-      if (wordNS.has(child.name.namespaceUri)) {
-        if (child.name.localName==='r' && body.every(item=>wordNS.has(item.name.namespaceUri)&&item.name.localName==='rPr')) return false;
-        if (child.name.localName==='p' && body.every(item=>wordNS.has(item.name.namespaceUri)&&item.name.localName==='pPr')) return false;
+      if ((wordNS as ReadonlySet<string>).has(child.name.namespaceUri)) {
+        if (child.name.localName==='r' && body.every(item=>(wordNS as ReadonlySet<string>).has(item.name.namespaceUri)&&item.name.localName==='rPr')) return false;
+        if (child.name.localName==='p' && body.every(item=>(wordNS as ReadonlySet<string>).has(item.name.namespaceUri)&&item.name.localName==='pPr')) return false;
       }
       if (child.name.namespaceUri===OOXML_NAMESPACE.markupCompatibility
         && ['AlternateContent','Choice','Fallback'].includes(child.name.localName) && !body.length) return false;

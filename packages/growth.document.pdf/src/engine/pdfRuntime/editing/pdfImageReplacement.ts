@@ -1,4 +1,6 @@
-// @ts-nocheck
+import type { PdfEditParameters, PdfPageModel } from '../pdfTypes.js';
+import type { PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { parsePdfImageResourceId, sanitizePdfResourceToken } from '../document/pdfResourceIds.js';
 import { createPdfAuthoredContentStreamAst } from '../document/pdfDocumentAst.js';
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -20,7 +22,7 @@ const JPEG_SOF_MARKERS = new Set([
     0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf,
 ]);
 
-function decodeStrictBase64(value) {
+function decodeStrictBase64(value: string) {
     if (typeof value !== 'string' || value.length === 0) {
         throw new TypeError('PDF replacement image dataBase64 must not be empty');
     }
@@ -35,11 +37,11 @@ function decodeStrictBase64(value) {
     return data;
 }
 
-export function jpegDimensions(data) {
+export function jpegDimensions(data: Buffer) {
     if (data.byteLength < 4 || data[0] !== 0xff || data[1] !== 0xd8) {
         throw new TypeError('PDF replacement image must contain a JPEG file');
     }
-    const readFrame = (markerOffset) => {
+    const readFrame = (markerOffset: number) => {
         const segmentLengthOffset = markerOffset + 2;
         if (segmentLengthOffset + 8 > data.byteLength) return null;
         const segmentLength = data.readUInt16BE(segmentLengthOffset);
@@ -47,7 +49,7 @@ export function jpegDimensions(data) {
         const precision = data[segmentLengthOffset + 2];
         const height = data.readUInt16BE(segmentLengthOffset + 3);
         const width = data.readUInt16BE(segmentLengthOffset + 5);
-        const components = data[segmentLengthOffset + 7];
+        const components = data[segmentLengthOffset + 7]!;
         if (precision !== 8 || width < 1 || height < 1 || ![1, 3, 4].includes(components)) {
             throw new TypeError('PDF replacement JPEG must use 8-bit Gray, RGB, or CMYK samples');
         }
@@ -60,7 +62,7 @@ export function jpegDimensions(data) {
     while (offset < data.byteLength) {
         while (offset < data.byteLength && data[offset] === 0xff) offset += 1;
         if (offset >= data.byteLength) break;
-        const marker = data[offset++];
+        const marker = data[offset++]!;
         if (marker === 0xd9 || marker === 0xda) break;
         if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
         if (offset + 2 > data.byteLength) break;
@@ -78,7 +80,7 @@ export function jpegDimensions(data) {
     // SOF dimensions while requiring a valid JPEG envelope.
     if (data[data.byteLength - 2] === 0xff && data[data.byteLength - 1] === 0xd9) {
         for (let index = 2; index + 10 < data.byteLength; index += 1) {
-            if (data[index] !== 0xff || !JPEG_SOF_MARKERS.has(data[index + 1])) continue;
+            if (data[index] !== 0xff || !JPEG_SOF_MARKERS.has(data[index + 1]!)) continue;
             const frame = readFrame(index);
             if (frame) return frame;
         }
@@ -86,12 +88,12 @@ export function jpegDimensions(data) {
     throw new TypeError('PDF replacement image does not contain a supported JPEG frame');
 }
 
-function resolvedDictionary(model, value) {
+function resolvedDictionary(model: PdfDocumentModel, value: PdfValue) {
     const resolved = model.resolve(value);
     return isPdfDict(resolved) ? resolved : null;
 }
 
-export function pdfImageReplacementContext(model, page, command) {
+export function pdfImageReplacementContext(model: PdfDocumentModel, page: PdfPageModel, command: PdfEditParameters) {
     const parsed = parsePdfImageResourceId(command.resourceId);
     if (!parsed || parsed.objectNumber < 1) throw new TypeError('PDF image replacement requires an indirect image resource ID');
     if (parsed.pageNumber !== command.pageNumber) throw new Error('PDF image resource belongs to a different page');
@@ -99,10 +101,10 @@ export function pdfImageReplacementContext(model, page, command) {
         || parsed.name !== sanitizePdfResourceToken(command.imageName)) {
         throw new Error('PDF image resource name does not match the requested image');
     }
-    const xObjects = resolvedDictionary(model, page.resources?.entries?.XObject);
+    const xObjects = resolvedDictionary(model, page.resources?.entries?.XObject!);
     if (!xObjects) throw new Error('PDF page does not have editable top-level image resources');
     const imageRef = xObjects.entries[command.imageName];
-    const expectedRef = { kind: 'ref', objectNumber: parsed.objectNumber, generationNumber: parsed.generationNumber };
+    const expectedRef = { kind: 'ref' as const, objectNumber: parsed.objectNumber, generationNumber: parsed.generationNumber };
     if (!samePdfRef(imageRef, expectedRef)) throw new Error('PDF image resource does not match the current page resource mapping');
     const currentImage = model.resolve(imageRef);
     if (!isPdfStream(currentImage) || !isPdfName(currentImage.dict.entries.Subtype) || currentImage.dict.entries.Subtype.value !== 'Image') {
@@ -112,18 +114,18 @@ export function pdfImageReplacementContext(model, page, command) {
     return { parsed, xObjects, imageRef, ...image };
 }
 
-export function pdfImportedImage(command) {
+export function pdfImportedImage(command: PdfEditParameters) {
     const data = decodeStrictBase64(command.dataBase64);
     return readPdfImportedImage(data, command.mimeType);
 }
 
-export function readPdfImportedImage(data, mimeType) {
+export function readPdfImportedImage(data: Buffer, mimeType: string) {
     if (mimeType === 'image/jpeg') return { kind: 'jpeg', data, ...jpegDimensions(data) };
     if (mimeType === 'image/png') return { kind: 'png', data, ...decodePdfImportedPng(data) };
     throw new TypeError('PDF image insertion and replacement require image/jpeg or image/png MIME type');
 }
 
-export function pdfAddedImagePlan(command) {
+export function pdfAddedImagePlan(command: PdfEditParameters) {
     const intrinsic = pdfImportedImage(command);
     const x = finiteCoordinate(command.x, 'x');
     const y = finiteCoordinate(command.y, 'y');
@@ -139,7 +141,7 @@ export function pdfAddedImagePlan(command) {
     return Object.freeze({ x, y, width, height, rotation, intrinsic });
 }
 
-function pdfAddedImageOperations(command, imageName) {
+function pdfAddedImageOperations(command: PdfEditParameters, imageName: string) {
     const position = pdfAddedImagePlan(command);
     return [
         { operator: 'q', operands: [] },
@@ -149,7 +151,7 @@ function pdfAddedImageOperations(command, imageName) {
     ];
 }
 
-export function applyPdfPageImageCommand({ command, page, nextRef, addObject, resolveDictionary, model, pendingValue }) {
+export function applyPdfPageImageCommand({ command, page, nextRef, addObject, resolveDictionary, model, pendingValue }: Record<string, any>) {
     const currentXObjects = resolveDictionary(page.resources?.entries?.XObject);
     let imageName = command.imageName;
     if (command.kind === 'pdf.replaceImage') {
@@ -178,11 +180,11 @@ export function applyPdfPageImageCommand({ command, page, nextRef, addObject, re
 // A replacement changes image samples, not the geometry of the old mask.
 // Color keys must be evaluated against the original samples. Copying a key
 // into a different color space can expose pixels which were previously hidden.
-function retainedMask(source,model,image){
+function retainedMask(source: PdfStreamValue,model: PdfDocumentModel | undefined,image: Record<string, any>){
     if(!isPdfStream(source))return {};
     const e=source.dict.entries;
-    if(e.ImageMask===true || model.resolve(e.SMaskInData)>0)throw new Error('无法安全替换模板或内嵌预乘蒙版图片。');
-    const soft=model.resolve(e.SMask),hard=model.resolve(e.Mask);
+    if(e.ImageMask===true || (model!.resolve(e.SMaskInData)! as number)>0)throw new Error('无法安全替换模板或内嵌预乘蒙版图片。');
+    const soft=model!.resolve(e.SMask),hard=model!.resolve(e.Mask);
     if(!soft && !hard){
         if(e.Mask || e.SMask)throw new Error('图片蒙版引用不可用。');
         return {};
@@ -195,10 +197,10 @@ function retainedMask(source,model,image){
     if(alpha?.every(value=>value===255))alpha=undefined;
     if(!alpha && isPdfStream(soft) && !soft.dict.entries.Matte)return {SMask:e.SMask};
     if(!alpha && !soft && isPdfStream(hard))return {Mask:e.Mask};
-    const context=createPdfImageEncodingContext(model.objects,undefined,undefined);
+    const context=createPdfImageEncodingContext(model!.objects,undefined,undefined);
     let opacity;
     if(!soft && Array.isArray(hard)){
-        const mask=context.resolveValues(e.Mask),dimensions=pdfImageDimensions(context,source);
+        const mask=context.resolveValues!(e.Mask),dimensions=pdfImageDimensions(context,source);
         const space=resolvePdfImageColorSpace(context.colorContext,e.ColorSpace);
         const n=space && pdfColorComponentCount(space);
         if(!dimensions || !n || mask.length!==2*n || !mask.every(Number.isSafeInteger))
@@ -209,17 +211,17 @@ function retainedMask(source,model,image){
             throw new Error('颜色键蒙版超出处理范围。');
         const raw=context.decodeStream(source);
         if(raw.length!==size)throw new Error('颜色键蒙版缺少原图样本。');
-        opacity=(x,y)=>pdfImageSamplesAreColorKeyed(readPdfImageRawSamples(raw,width,n,bitsPerComponent,
+        opacity=(x: number,y: number)=>pdfImageSamplesAreColorKeyed(readPdfImageRawSamples(raw,width,n,bitsPerComponent,
             Math.floor(x*width/image.width),Math.floor(y*height/image.height)),mask)?0:1;
-    } else opacity=pdfImageAlphaMask(context,source,image.width,image.height)?.opacityAt;
+    } else opacity=(pdfImageAlphaMask(context,source,image.width,image.height) as { opacityAt?: any })?.opacityAt;
     if(!opacity)throw new Error('无法合成原图和新图的透明度。');
     const combined=alpha??Buffer.alloc(pixels,255);
-    for(let i=0;i<pixels;i++)combined[i]=Math.round(combined[i]*opacity(i%image.width,Math.floor(i/image.width)));
+    for(let i=0;i<pixels;i++)combined[i]=Math.round(combined[i]!*opacity(i%image.width,Math.floor(i/image.width)));
     return {alpha:compressPdfImageSamples(combined)};
 }
 
-export function addPdfImageObjects(image, nextRef, addObject, source?:unknown,model?:import('../document/pdfDocumentModel.js').PdfDocumentModel) {
-    const {alpha:combined,...mask}=retainedMask(source,model,image);
+export function addPdfImageObjects(image: Record<string, any>, nextRef: (...args: any[]) => any, addObject: (...args: any[]) => any, source?:unknown,model?:import('../document/pdfDocumentModel.js').PdfDocumentModel) {
+    const {alpha:combined,...mask}=retainedMask(source as PdfStreamValue,model,image);
     const alpha=combined??(mask.SMask||mask.Mask?undefined:image.alpha);
     const softMaskRef = alpha ? nextRef() : undefined;
     if (softMaskRef) {
@@ -243,30 +245,30 @@ export function addPdfImageObjects(image, nextRef, addObject, source?:unknown,mo
     return imageRef;
 }
 
-export function appendPdfPageImageContent({ model, entries, additions, nextRef, addObject, addContentStream }) {
+export function appendPdfPageImageContent({ model, entries, additions, nextRef, addObject, addContentStream }: Record<string, any>) {
     if (additions.length === 0) return;
     const contentRef = nextRef();
     addObject(contentRef, pdfStream(Buffer.alloc(0)));
     addContentStream(contentRef, createPdfAuthoredContentStreamAst(model, contentRef,
-        additions.flatMap(({ command, imageName }) => pdfAddedImageOperations(command, imageName))));
+        additions.flatMap(({ command, imageName }: Record<string, any>) => pdfAddedImageOperations(command, imageName))));
     entries.Contents = appendPdfPageContent(model, entries.Contents, contentRef);
 }
 
-function finiteCoordinate(value, property) {
+function finiteCoordinate(value: number, property: string) {
     if (!Number.isFinite(value) || Math.abs(value) > 10_000_000) {
         throw new TypeError(`PDF inserted image ${property} must be finite and within page-coordinate limits`);
     }
     return value;
 }
 
-function positiveDimension(value, property) {
-    if (!Number.isFinite(value) || value <= 0 || value > 10_000_000) {
+function positiveDimension(value: number | undefined, property: string): number {
+    if (!Number.isFinite(value) || value! <= 0 || value! > 10_000_000) {
         throw new RangeError(`PDF inserted image ${property} must be positive and at most 10000000`);
     }
-    return value;
+    return value!;
 }
 
-function allocatePdfImageResourceName(entries) {
+function allocatePdfImageResourceName(entries: Record<string, PdfValue>) {
     let index = 1;
     while (Object.hasOwn(entries, `MokrewImage${index}`)) index += 1;
     return `MokrewImage${index}`;

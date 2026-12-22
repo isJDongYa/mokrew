@@ -1,10 +1,10 @@
-// @ts-nocheck
-function sameOptionalNumber(left, right) {
+import type { PdfPreviewTextItemSnapshot } from '../pdfTypes.js';
+function sameOptionalNumber(left: number | undefined, right: number | undefined): boolean {
     return left === right || (typeof left === 'number'
         && typeof right === 'number'
         && Math.abs(left - right) <= 0.01);
 }
-function canMergeTextItems(left, right) {
+function canMergeTextItems(left: PdfPreviewTextItemSnapshot, right: PdfPreviewTextItemSnapshot): boolean {
     if (left.semanticTag || right.semanticTag || left.actualText !== undefined || right.actualText !== undefined
         || left.compoundGlyphRanges || right.compoundGlyphRanges
         || left.sourceCodes || right.sourceCodes || left.editTarget || right.editTarget
@@ -27,8 +27,8 @@ function canMergeTextItems(left, right) {
  * Coalesces fine-grained PDF text extraction runs into a much smaller selection
  * layer. Canvas glyph painting remains authoritative for visible output.
  */
-export function mergePdfPreviewTextItems(items) {
-    const merged = [];
+export function mergePdfPreviewTextItems(items: PdfPreviewTextItemSnapshot[]): PdfPreviewTextItemSnapshot[] {
+    const merged: PdfPreviewTextItemSnapshot[] = [];
     for (const item of items) {
         const previous = merged[merged.length - 1];
         if (!previous || !canMergeTextItems(previous, item)) {

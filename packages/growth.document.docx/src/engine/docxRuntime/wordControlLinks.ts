@@ -13,7 +13,7 @@ type Package = {
 };
 const extension='http://schemas.microsoft.com/office/webextensions/webextension/2010/11';
 const relation='http://schemas.microsoft.com/office/2011/relationships/';
-const children=(node:Xml,ns:string,name:string):Node[]=>childOoxmlElements(node,ns,name);
+const children=(node:Xml,ns:string,name:string):Node[]=>childOoxmlElements(node,ns,name) as Node[];
 const attr=(node:Node,key:string):string|undefined=>getOoxmlAttribute(node,'',key);
 
 export function controlWebExtension(properties:Node){
@@ -57,7 +57,7 @@ export function attachControlLinks(pkg:Package,main:string,controls:Control[]) {
     const source=tree ? undefined : pkg.readText(partPath);
     const data=tree??(source ? parseOoxmlXml(source,partPath) : undefined);
     if(!data)continue;
-    for(const list of bindingList(data))for(const entry of children(list,extension,'binding')){
+    for(const list of bindingList(data as Xml))for(const entry of children(list,extension,'binding')){
       const owner=attr(entry,'appref');
       if(!owner)continue;
       const matches=refs.get(owner)??[];

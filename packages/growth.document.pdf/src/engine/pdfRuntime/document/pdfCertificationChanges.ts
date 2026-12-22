@@ -100,7 +100,7 @@ function annotationScope(document: PdfDocumentModel, pages: Page[], step: () => 
       if (witness.roots.has(key)) throw new Error('PDF annotation has more than one owner');
       witness.roots.add(key);
       const source = document.objects.get(key);
-      roots.push({ kind: 'ref', objectNumber: source.objectNumber, generationNumber: source.generationNumber });
+      roots.push({ kind: 'ref', objectNumber: source!.objectNumber, generationNumber: source!.generationNumber });
     }
   }
   witness.objects = reachable(document, roots, step, true);
@@ -208,7 +208,7 @@ function timestampOnlyChange(before: PdfDocumentModel, after: PdfDocumentModel, 
   const oldForm = before.resolve(oldFormRef);
   const currentForm = after.resolve(currentFormRef);
   if (!isPdfDict(currentForm) || oldFormRef !== undefined && !isPdfDict(oldForm)) return false;
-  const { Fields: oldFields, SigFlags: oldFlags = 0, ...oldFormOther } = oldForm?.entries ?? {};
+  const { Fields: oldFields, SigFlags: oldFlags = 0, ...oldFormOther } = (oldForm as { entries: Record<string, any> })?.entries ?? {};
   const { Fields: currentFields, SigFlags: currentFlags, ...currentFormOther } = currentForm.entries;
   if (!Number.isSafeInteger(oldFlags) || currentFlags !== (oldFlags | 3) || !isDeepStrictEqual(oldFormOther, currentFormOther)) return false;
   const previous = oldFormRef === undefined ? [] : before.resolve(oldFields);

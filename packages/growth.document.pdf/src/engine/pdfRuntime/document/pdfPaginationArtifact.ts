@@ -24,7 +24,7 @@ export function pdfBatesPropertyList(properties:unknown,objects:PdfDocumentModel
 }
 export function pdfBatesDeclared(model:PdfDocumentModel) {
     return effectivePdfVersion(model)==='1.7' && pdfExtensionDeclarations(model).some(e=>
-        e.prefix==='ADBE' && e.baseVersion==='1.7' && [3,5,8].includes(e.level) && e.versionMatches);
+        e.prefix==='ADBE' && e.baseVersion==='1.7' && [3,5,8].includes(e.level as number) && e.versionMatches);
 }
 
 type Op={nodeId?:string;operator:string;operands:readonly unknown[]};

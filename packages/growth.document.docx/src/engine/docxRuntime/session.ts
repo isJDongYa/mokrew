@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { WordDocumentEditCommand, WordSessionSnapshot } from './wordTypes.js';
+import type { OoxmlEntrySource, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { assertTextMarkup } from './ast/textPreservation.js';
 import { readOfficeFileAttachment } from '@mokrew/document/opc/ooxml/embeddedFile';
 import { createBlankDocxAst } from '../../blank.js';
@@ -45,7 +46,7 @@ import { assertWordReadOnlyRangeEdit } from './wordPermissionRanges.js';
 const officeCryptography = { createCipheriv, createDecipheriv, createHash, createHmac, timingSafeEqual };
 const officeEntropy = { bytes: randomBytes };
 
-export function createDocxDocumentSession(filePath, input, options = {}) {
+export function createDocxDocumentSession(filePath: string, input: Uint8Array, options: Record<string, any> = {}) {
   if (documentFormat(filePath) !== 'docx') throw new Error('Word document session requires a Word document extension');
   const {signal, ...settings} = options;
   signal?.throwIfAborted();
@@ -55,25 +56,25 @@ export function createDocxDocumentSession(filePath, input, options = {}) {
   try { ast = parseDocxDocumentAst(entries, filePath, { signal }) }
   catch (error) {
     signal?.throwIfAborted();
-    throw openFailure(error, 'parse');
+    throw openFailure(error as Error, 'parse');
   }
   signal?.throwIfAborted();
   return sessionFromAst(filePath, ast, entries, compressed, bytes, settings);
 }
 
-function openFailure(error, stage) {
+function openFailure(error: Error, stage: string) {
   const detail = String(error?.message ?? error);
   const code = /limit exceeded/u.test(detail) ? 'docx-resource-limit'
     : stage === 'archive' ? 'docx-invalid-archive' : 'docx-invalid-document';
   // Preserve a more specific OPC failure (including its byte offset). Clients
   // can use the broader category to decide whether recovery is appropriate.
-  if (error instanceof Error && typeof error.code === 'string') {
+  if (error instanceof Error && typeof (error as typeof error & { code: string }).code === 'string') {
     return Object.assign(error,{category:code,stage});
   }
   return Object.assign(new Error(detail,{cause:error}), {code,category:code,stage});
 }
 
-function readSource(input, {signal, archiveLimits} = {}) {
+function readSource(input: Uint8Array, {signal, archiveLimits}: { signal?: AbortSignal; archiveLimits?: Record<string, number> } = {}) {
   docxStage('parse-input');
   signal?.throwIfAborted();
   const compressed = new Map();
@@ -81,17 +82,17 @@ function readSource(input, {signal, archiveLimits} = {}) {
     // The ZIP reader can return views of its input for compressed payloads.
     // Pin a private buffer after checking the budget, before parsing entries.
     const bytes = copyOoxmlArchiveInput(input, archiveLimits);
-    const entries = readDocxArchive(bytes, archiveLimits, signal, (part, record) => compressed.set(part, record));
+    const entries = readDocxArchive(bytes, archiveLimits, signal, (part: any, record: any) => compressed.set(part, record));
     return { entries, compressed, bytes };
   } catch (error) {
     signal?.throwIfAborted();
-    throw openFailure(error,'archive');
+    throw openFailure(error as Error,'archive');
   }
 }
 
 // Start an unsaved document without manufacturing a backing ZIP. Templates
 // retain all their parts and relationships. Only the main content type changes.
-export function createDocxDraftSession(filePath = 'Untitled.docx', template?: Uint8Array, options = {}) {
+export function createDocxDraftSession(filePath = 'Untitled.docx', template?: Uint8Array, options: Record<string, any> = {}) {
   if (extname(filePath).toLowerCase() !== '.docx') throw new Error('A new DOCX draft needs a .docx destination');
   if (template === undefined) return sessionFromAst(filePath, createBlankDocxAst(), new Map(), new Map(), undefined, options);
   const { entries, compressed } = readSource(template, options);
@@ -102,23 +103,23 @@ export function createDocxDraftSession(filePath = 'Untitled.docx', template?: Ui
   return sessionFromAst(filePath, ast, entries, compressed, undefined, options);
 }
 
-function wordContainerAst(input,entries,filePath,identity:'document'|'template'){
-  const part = input.xmlParts.find(part => part.path === '[Content_Types].xml');
+function wordContainerAst(input: Record<string, any>,entries: OoxmlEntrySource,filePath: string,identity:'document'|'template'){
+  const part = input.xmlParts.find((part: Record<string, any>) => part.path === '[Content_Types].xml');
   const draft = createDocxXmlPartDraft(part);
   const root = draft.tree.children.find(node => node.kind === 'element');
   const path = '/' + input.mainPart.path;
-  const item = root.children.find(node => node.kind === 'element' && node.name.localName === 'Override'
+  const item = root!.children.find(node => node.kind === 'element' && node.name.localName === 'Override'
     && node.attributes.some(attr => attr.name.localName === 'PartName' && attr.value === path));
-  const type = item?.attributes.find(attr => attr.name.localName === 'ContentType');
+  const type = (item as OoxmlXmlElement)?.attributes.find((attr) => attr.name.localName === 'ContentType');
   if (!type || type.value !== input.container.contentType) throw new Error('Cannot locate Word main part declaration');
   type.value = 'application/vnd.openxmlformats-officedocument.wordprocessingml.'+identity+'.main+xml';
-  const parts = input.xmlParts.map(value => value === part ? draft.commit() : value);
-  const ast = parseDocxDocumentAst(entries, filePath, { xmlParts: parts, source: input });
+  const parts = input.xmlParts.map((value: any) => value === part ? draft.commit() : value);
+  const ast = parseDocxDocumentAst(entries, filePath, { xmlParts: parts, source: input as import('./ast/documentAst.js').DocxSourceState });
   if (ast.container.identity !== identity) throw new Error('Invalid Word package content type');
   return ast;
 }
 
-function sessionFromAst(filePath, documentAst, sourceEntries, compressed, originalBytes, options) {
+function sessionFromAst(filePath: string, documentAst: Record<string, any>, sourceEntries: Map<string, Uint8Array>, compressed: Map<string, import('@mokrew/document/opc/opc/package').OoxmlCompressedPart>, originalBytes: Buffer<ArrayBuffer> | undefined, options: Record<string, any>) {
   let originals = { entries: sourceEntries, compressed };
   let originalAst = documentAst;
   const reviewProjections = new WeakMap();
@@ -128,22 +129,22 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
   const layoutRequests=new Map<string,AbortController>();
   const layoutCounts={started:0,projected:0,published:0,cancelled:0};
   const yieldLayout=()=>new Promise<void>(resolve=>setImmediate(resolve));
-  function activeSignal(signal) {
+  function activeSignal(signal: AbortSignal | undefined) {
     requireOpen();
     return signal ? AbortSignal.any([lifetime.signal,signal]) : lifetime.signal;
   }
   const sourceAttributes = inspectWordSourceAttributes();
-  let history = [];
+  let history: Record<string, any>[] = [];
   let cursor = 0;
   // The host keeps the recovery journal, while only this suffix owns
   // additional live snapshots. A branched redo tail is not an eviction.
   let discarded = 0;
-  const discardPrefix = count => {
+  const discardPrefix = (count: number) => {
     history.splice(0,count);
     cursor -= count;
     discarded += count;
   };
-  const budget = (value,name) => {
+  const budget = (value: number,name: string) => {
     if (value === undefined) return Infinity;
     if (!Number.isSafeInteger(value) || value < 0) throw new RangeError('Invalid DOCX ' + name);
     return value;
@@ -153,7 +154,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
   function historyUsage(trim = false) {
     const pinned = new Set();
     const retained = new Set();
-    const blobs = (entries,add) => {
+    const blobs = (entries: OoxmlEntrySource,add: (...args: any[]) => any) => {
       for (const [name,bytes] of entries) if (/^(?:.*\/)?(?:media|fonts|embeddings)\//iu.test(name)) add(bytes);
     };
     blobs(originals?.entries ?? [],bytes=>pinned.add(bytes));
@@ -161,15 +162,15 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     let retainedBytes = 0;
     // A snapshot shared with the current or original package costs no
     // additional media. Count the remaining buffers only once per identity.
-    const include = bytes => {
+    const include = (bytes: Uint8Array) => {
       if (!pinned.has(bytes) && !retained.has(bytes)) {
         retained.add(bytes);
         retainedBytes += bytes.byteLength;
       }
     };
     for (let i=history.length-1;i>=0;i--) {
-      blobs(history[i].after.sourceEntries,include);
-      blobs(history[i].before.sourceEntries,include);
+      blobs(history[i]!.after.sourceEntries,include);
+      blobs(history[i]!.before.sourceEntries,include);
       if (trim && (retainedBytes>maxResourceBytes || history.length-i>maxEntries)) {
         discardPrefix(i+1);
         break;
@@ -189,20 +190,20 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
   const outputs = new WeakMap();
   const receipts = new WeakSet();
   const datedOutputs = new WeakMap();
-  let confirmedTime;
+  let confirmedTime: any;
 
   let outputSequence = 0;
   let confirmedSequence = 0;
-  let typing;
+  let typing: any;
   // Joining adjacent insertions is a property of the live editing sequence.
   // Never infer it solely from an author's name in a previously opened file.
-  let trackedInsertion;
+  let trackedInsertion: any;
   const retries = new Map();
   function requireOpen() {
     if (!documentAst) throw Object.assign(new Error('DOCX session is closed'), { code:'docx-closed' });
   }
-  function publish(ast) {
-    retireDocxLayouts(ast);
+  function publish(ast: WordSessionSnapshot) {
+    retireDocxLayouts(ast as Parameters<typeof retireDocxLayouts>[0]);
     for (const projection of reviewProjections.get(ast)?.values()??[]) retireDocxLayouts(projection);
     if (!stateIds.has(ast)) stateIds.set(ast, nextStateId++);
     revision++;
@@ -224,7 +225,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     requireOpen();
     return compileDocxPackageEntries(documentAst.xmlParts, sourceEntries, 'incremental', documentAst.embeddedWorkbooks);
   };
-  const restore = (value) => {
+  const restore = (value: Record<string, any>) => {
     documentAst = value.ast;
     sourceEntries = value.sourceEntries;
   };
@@ -236,25 +237,25 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       canUndo: cursor > 0, canRedo: cursor < history.length,
     });
   };
-  const applyOne = (working, command, adjacentId) => {
+  const applyOne = (working: Record<string, any>, command: WordDocumentEditCommand, adjacentId?: any) => {
     const { container, xmlParts } = working.ast;
-    const repair = container.contentTypes?.diagnostics?.some(d => d.code === 'duplicate-default')
+    const repair = container.contentTypes?.diagnostics?.some((d: Record<string, any>) => d.code === 'duplicate-default')
       && !container.signatureInspection.signatures.length && !container.specialParts.signatures.length
       && consolidateDocxDefaults(xmlParts);
     const input = repair ? { ...working, ast: parseDocxDocumentAst(working.sourceEntries, filePath,
       { xmlParts: repair.parts, source: working.ast }) } : working;
     const next = editDraft(input, command, adjacentId);
     if (next.ast === input.ast) return repair ? { ...working, result: next.result } : next;
-    assertTextMarkup(next.ast, next.ast.container, next.sourceEntries);
+    assertTextMarkup(next.ast, next.ast.container, next.sourceEntries!);
     if (!repair || next.result.changedParts.includes(repair.path)) return next;
     const changedParts = Object.freeze([...next.result.changedParts, repair.path].sort());
     return { ...next, result: Object.freeze({ ...next.result, changedParts }) };
   };
-  const editDraft = (working, command, adjacentId) => {
+  const editDraft = (working: Record<string, any>, command: WordDocumentEditCommand, adjacentId: any) => {
     if (command.kind === 'word.pasteParagraphs' && command.fragment !== undefined) {
       const { paragraphId, startOffset, endOffset, target, expectedText, fragment, styleMode = 'source' } = command;
       const { word } = working.ast;
-      const host = word.blocks.find(p => p.id === paragraphId && p.type === 'paragraph');
+      const host = word.blocks.find((p: Record<string, any>) => p.id === paragraphId && p.type === 'paragraph');
       if (!host || !Number.isInteger(startOffset) || !Number.isInteger(endOffset)
           || startOffset < 0 || endOffset < startOffset || endOffset > host.text.length
           || command.paragraphs !== undefined || !['source', 'destination'].includes(styleMode)) {
@@ -265,19 +266,19 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       const selection = { paragraphId, startOffset, endOffset, target, expectedText };
       checkTextTarget(word, { kind: 'word.editTextSelection', ...selection });
       const commands = planWordFragment(fragment, styleMode, selection, word.styleSheet?.styles ?? [],
-        endOffset < host.text.length, word.bookmarks.map(mark => mark.name),
+        endOffset < host.text.length, word.bookmarks.map((mark: Record<string, any>) => mark.name),
         nextDocumentParagraphId, Boolean(host.numberingId));
       // Run only the typed edits produced by the planner. Keep the draft private
       // until every imported reference has been validated against its new owner.
       const batch = { kind: 'document.batch', commands };
       const steps = [];
-      for (const child of validateDocumentBatch(batch)) {
+      for (const child of validateDocumentBatch(batch as WordDocumentEditCommand)) {
         const prior = working.ast.word;
         assertWordReadOnlyRangeEdit(prior, child);
         working = applyOne(working, child);
         steps.push({ ...working.result, positionChanges: textPositionChanges(prior, working.ast.word, child) });
       }
-      return { ...working, result: mergeChangeResults(batch, steps) };
+      return { ...working, result: mergeChangeResults(batch as WordDocumentEditCommand, steps) };
     }
     checkTextTarget(working.ast.word, command);
     const wordCommand = command.kind.startsWith('word.');
@@ -311,10 +312,10 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       changed: true, ast };
     return { ast, sourceEntries: edit.entries, result: Object.freeze(result) };
   };
-  const execute = (command, signal?) => {
+  const execute = (command: WordDocumentEditCommand, signal?: AbortSignal) => {
     requireOpen();
     const commands = command.kind === 'document.batch' ? validateDocumentBatch(command) : [command];
-    let working = { ast: documentAst, sourceEntries };
+    let working: Record<string, any> = { ast: documentAst, sourceEntries };
     const results = [];
     for (const [index, input] of commands.entries()) {
       signal?.throwIfAborted();
@@ -328,7 +329,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
         const before = working.ast;
         // A final mark is reversible. Require the editor or Agent to remove
         // it explicitly before changing content, including inside a batch.
-        const final=before.container.properties?.custom?.find(property=>
+        const final=before.container.properties?.custom?.find((property: Record<string, any>)=>
           property.name?.toLowerCase()==='_markasfinal' && ['true','1'].includes(String(property.value).toLowerCase()));
         if (final && nested.kind!=='document.removeDigitalSignatures' &&
             !(nested.kind==='word.setCustomProperty' && nested.name===final.name && nested.remove===true))
@@ -351,7 +352,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       } catch (error) {
         docxStage('command-rejected');
         if (command.kind !== 'document.batch') throw error;
-        throw Object.assign(new Error('DOCX batch command ' + (index + 1) + ' (' + nested.kind + '): ' + error.message,
+        throw Object.assign(new Error('DOCX batch command ' + (index + 1) + ' (' + nested.kind + '): ' + (error as Error).message,
           { cause: error }), { commandIndex: index, commandKind: nested.kind,
             target: Object.freeze(Object.fromEntries(['paragraphId','tableId','rowId','cellId','drawingId','sectionId',
               'contentControlId','fieldId','noteId','commentId','startOffset','endOffset']
@@ -362,7 +363,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     }
     signal?.throwIfAborted();
     const result = mergeChangeResults(command, results);
-    const bindings = result.changed && compileBindingChanges(documentAst, working.ast, result.changedParts);
+    const bindings = result.changed && compileBindingChanges(documentAst as Parameters<typeof compileBindingChanges>[0], working.ast, result.changedParts);
     if (!bindings) return { working, result };
     signal?.throwIfAborted();
     const draft = working.ast;
@@ -371,16 +372,16 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     const changedParts = Object.freeze([...new Set([...result.changedParts, ...bindings.owners])].sort());
     return { working: { ast, sourceEntries: working.sourceEntries }, result: Object.freeze({ ...result, changedParts }) };
   };
-  const checkWritable = command => {
+  const checkWritable = (command: WordDocumentEditCommand) => {
     requireOpen();
     if (command.kind !== 'document.removeDigitalSignatures' && documentAst.container.signatureInspection.signatures.length) {
       throw Object.assign(new Error('This OOXML package is digitally signed and is read-only until its signatures are explicitly removed'),
         { code:'docx-signed' });
     }
   };
-  const conflict = expectedRevision => Object.assign(new Error('DOCX revision conflict'),
+  const conflict = (expectedRevision: number) => Object.assign(new Error('DOCX revision conflict'),
     { code:'docx-revision-conflict', expectedRevision, revision, action:'refresh' });
-  const mutate = (command, { derived = false, signal, prepared, typingGroup, mergeTyping, wordParagraphUpdate, typingCount } = {}) => {
+  const mutate = (command: WordDocumentEditCommand, { derived = false, signal, prepared, typingGroup, mergeTyping, wordParagraphUpdate, typingCount }: { derived?: boolean; signal?: AbortSignal; prepared?: any; typingGroup?: any; mergeTyping?: boolean; wordParagraphUpdate?: boolean; typingCount?: number } = {}) => {
     checkWritable(command);
     const before = snapshot();
     const historyBefore = derived ? [...history] : undefined;
@@ -396,12 +397,12 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     const next = !derived && !prepared ? typingRun(command,typingGroup,baseRevision+1,outputSequence,typingCount) : undefined;
     const merge = mergeTyping !== false && cursor > 0 && cursor === history.length && stateIds.get(documentAst) !== savedStateId
       && joinsTyping(typing,next,command.startOffset);
-    if (merge) next.count+=typing.count;
+    if (merge) next!.count+=typing.count;
     typing=next;
     trackedInsertion = undefined;
     if (!derived && command.kind === 'word.setParagraph' && documentAst.word.trackChanges) {
-      const prior = new Map(documentAst.word.revisions.map(item => [item.id, item.text]));
-      const changes = working.ast.word.revisions.filter(item => item.paragraphId === command.paragraphId
+      const prior = new Map(documentAst.word.revisions.map((item: Record<string, any>) => [item.id, item.text]));
+      const changes = working.ast.word.revisions.filter((item: Record<string, any>) => item.paragraphId === command.paragraphId
         && (!prior.has(item.id) || prior.get(item.id) !== item.text));
       if (changes.length === 1 && changes[0].type === 'insert') {
         trackedInsertion = { id: changes[0].id, paragraphId: command.paragraphId, revision: baseRevision + 1 };
@@ -409,13 +410,13 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     }
     documentAst = working.ast;
     sourceEntries = working.sourceEntries;
-    publish(documentAst);
+    publish(documentAst as WordSessionSnapshot);
     const receipt = Object.freeze({ ...result, revision, baseRevision, stateId: stateIds.get(documentAst),
       ...(paragraphUpdate ? {paragraphUpdate} : {}),
       ...(next ? {typingGroup:next.id,historyMerged:merge} : {}) });
     if (!derived) {
       if (merge) {
-        history[cursor-1] = Object.freeze({before:history[cursor-1].before, after:snapshot()});
+        history[cursor-1] = Object.freeze({before:history[cursor-1]!.before, after:snapshot()});
         if (maxResourceBytes !== Infinity) historyUsage(true);
         return receipt;
       }
@@ -434,34 +435,34 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       if (revision !== receipt.revision || !documentAst) throw new Error('DOCX derived rollback is stale');
       active = false;
       restore(before);
-      history = historyBefore;
-      publish(documentAst);
+      history = historyBefore!;
+      publish(documentAst as WordSessionSnapshot);
     } });
   };
   // A field's cache belongs to the compiled revision. Do not advance the
   // session clock for previews, cancelled writes or out-of-order receipts.
-  function stageSave(input, stamp?, refresh=true) {
+  function stageSave(input: any, stamp?: any, refresh=true) {
     const {ast} = input;
-    const targets = (ast.word.fields??[]).filter(f => f.sourcePartPath===ast.container.documentPart
+    const targets = (ast.word.fields??[]).filter((f: Record<string, any>) => f.sourcePartPath===ast.container.documentPart
       && /^\s*SAVEDATE(?:\s|\\|$)/iu.test(f.instruction??''));
     if (!targets.length || ast.container.signatureInspection?.signatures?.length ||
-        ast.container.coreDiagnostics?.some(issue => issue.name==='modified' || issue.code==='invalid-core-root')) return;
+        ast.container.coreDiagnostics?.some((issue: Record<string, any>) => issue.name==='modified' || issue.code==='invalid-core-root')) return;
     const time=stamp ?? (options.clock?.now() ?? new Date()).toISOString();
     if (!refresh && ast.container.properties?.core?.modified===time) return;
-    let working=applyOne(input,saveTimeProperty(time));
+    let working: Record<string, any> = applyOne(input,saveTimeProperty(time) as WordDocumentEditCommand);
     if (refresh && !ast.word.settings?.documentProtection?.enforcement && !ast.word.trackChanges) {
-      const fieldIds=targets.filter(f=>!f.locked && !f.hiddenByParent && !f.nestedFieldIds?.length).map(f=>f.id);
+      const fieldIds=targets.filter((f: Record<string, any>)=>!f.locked && !f.hiddenByParent && !f.nestedFieldIds?.length).map((f: Record<string, any>)=>f.id);
       if (fieldIds.length) working=applyOne(working,{kind:'word.refreshFields',fieldIds});
     }
     return {time,ast:working.ast,sourceEntries:working.sourceEntries};
   }
-  function restoreHistory(value) {
+  function restoreHistory(value: Record<string, any>) {
     const stateId=stateIds.get(value.ast);
     const dated=confirmedTime && stageSave(value,confirmedTime,stateId===savedStateId);
-    if (dated) stateIds.set(dated.ast,stateId);
+    if (dated) stateIds.set(dated.ast,stateId!);
     restore(dated??value);
   }
-  const serializePackage = (encrypt?, forSave=false) => {
+  const serializePackage = (encrypt?: (...args: any[]) => any, forSave=false) => {
     const input=snapshot();
     // A compiler listener or an encryption provider can re-enter the editor.
     // Bind the acknowledgement to the *input* and order requests by start,
@@ -470,7 +471,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     const sequence = ++outputSequence;
     const staged=forSave && stageSave(input);
     const {ast,sourceEntries:resources}=staged || input;
-    if (originalBytes && ast === originalAst) resources.validate?.();
+    if (originalBytes && ast === originalAst) (resources).validate?.();
     const plain = originalBytes && ast === originalAst ? Buffer.from(originalBytes)
       : compileDocxArchive(ast, resources, 'incremental', originals);
     const output = encrypt ? encrypt(plain) : plain;
@@ -484,34 +485,34 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
   const restoreCleanCursor = () => {
     requireOpen();
     typing = undefined;
-    savedStateId = stateIds.get(documentAst);
+    savedStateId = stateIds.get(documentAst)!;
   };
-  const acceptSaved = token => {
+  const acceptSaved = (token: Uint8Array) => {
     requireOpen();
     if (!receipts.delete(token)) throw new Error('Unknown DOCX output');
-    if (token.sequence <= confirmedSequence) return;
-    confirmedSequence = token.sequence;
+    if ((token as typeof token & { sequence: number }).sequence <= confirmedSequence) return;
+    confirmedSequence = (token as typeof token & { sequence: any }).sequence;
     sourceByteLength = token.byteLength;
     const staged=datedOutputs.get(token);
     if (staged) {
       confirmedTime=staged.time;
       const stateId=stateIds.get(documentAst);
-      const applied=token.stateId===stateId ? staged : stageSave(snapshot(),confirmedTime,false);
+      const applied=(token as typeof token & { stateId: number | undefined }).stateId===stateId ? staged : stageSave(snapshot(),confirmedTime,false);
       if (applied) {
         // A preview prepared against the previous metadata cannot be
         // confirmed without reverting the newly committed save time.
         plans=new WeakMap();
-        retireDocxLayouts(documentAst);
-        stateIds.set(applied.ast,stateId);
+        retireDocxLayouts(documentAst as Parameters<typeof retireDocxLayouts>[0]);
+        stateIds.set(applied.ast,stateId!);
         restore(applied);
       }
       datedOutputs.delete(token);
     }
     typing = undefined;
-    savedStateId = token.stateId;
+    savedStateId = (token as typeof token & { stateId: number }).stateId;
   };
 
-  const submit = (command, context = {}, derived = false, prepared = undefined) => {
+  const submit = (command: WordDocumentEditCommand, context: Record<string, any> = {}, derived = false, prepared = undefined) => {
     requireOpen();
     const { expectedRevision, sessionId: owner, requestId, signal } = context;
     signal?.throwIfAborted();
@@ -529,7 +530,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     if (expectedRevision !== undefined && expectedRevision !== revision) {
       throw conflict(expectedRevision);
     }
-    const result = mutate(resolveDocxReferences(command,snapshotKey()), { signal, derived, prepared,
+    const result = mutate(resolveDocxReferences(command,snapshotKey()) as WordDocumentEditCommand, { signal, derived, prepared,
       typingGroup:context.typingGroup, mergeTyping:context.mergeTyping, wordParagraphUpdate:context.wordParagraphUpdate, typingCount:context.typingCount });
     const receipt = Object.freeze({ ...result, sessionId, ...(requestId ? { requestId } : {}) });
     if (requestId !== undefined) {
@@ -541,7 +542,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
 
   // Keep staged resources private. A plan is valid only for the exact
   // committed version that produced it, even if undo returns the same nodes.
-  const plan = (command, context = {}) => {
+  const plan = (command: WordDocumentEditCommand, context: Record<string, any> = {}) => {
     const {signal, sessionId: owner, expectedRevision = revision, requestId} = context;
     checkWritable(command);
     signal?.throwIfAborted();
@@ -552,9 +553,9 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     const key = {};
     const contents = (operation?.kind === 'document.batch' && Array.isArray(operation.commands) ? operation.commands : [operation]).some(item =>
       ['word.refreshFields', 'word.insertHeadingContents', 'word.updateHeadingContents', 'word.refreshReferencedContents'].includes(item?.kind));
-    const pagination = contents ? docxPaginationVersion(documentAst,context.viewId) : undefined;
-    plans.set(key,{...execute(operation,signal),operation});
-    let confirmed;
+    const pagination = contents ? docxPaginationVersion(documentAst as Parameters<typeof docxPaginationVersion>[0],context.viewId) : undefined;
+    plans.set(key,{...execute(operation as WordDocumentEditCommand,signal),operation});
+    let confirmed: any;
     const current = () => {
       requireOpen();
       const draft=plans.get(key);
@@ -564,7 +565,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
         plans.delete(key);
         throw conflict(expectedRevision);
       }
-      if (contents && docxPaginationVersion(documentAst,context.viewId) !== pagination) {
+      if (contents && docxPaginationVersion(documentAst as Parameters<typeof docxPaginationVersion>[0],context.viewId) !== pagination) {
         plans.delete(key);
         throw Object.assign(new Error('目录预览的分页结果已过期，请重新分页后更新。'), {code:'docx-layout-stale',retryable:true});
       }
@@ -589,13 +590,13 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     state,
     editAttachedDocx(drawingId:string) {
       requireOpen();
-      const object=documentAst.word.blocks.find(block=>block.drawingKind==='embedded-object'&&block.drawingId===drawingId);
+      const object=documentAst.word.blocks.find((block: Record<string, any>)=>block.drawingKind==='embedded-object'&&block.drawingId===drawingId);
       const file=object?.attachmentName && sourceEntries.get(object.partPath);
       const payload=file&&readOfficeFileAttachment(file);
       if(!payload||!/[.]docx$/iu.test(payload.name)||payload.name!==object.attachmentName)
         throw new Error('Select an embedded DOCX file attachment');
       const expectedRevision=revision;
-      let child=createDocxDocumentSession(payload.name,Buffer.from(payload.bytes),{clock:options.clock,archiveLimits:options.archiveLimits});
+      let child: ReturnType<typeof createDocxDocumentSession> | undefined=createDocxDocumentSession(payload.name,Buffer.from(payload.bytes),{clock:options.clock,archiveLimits:options.archiveLimits});
       const cancel=()=>{
         childEditors.delete(cancel);
         child?.close();
@@ -608,8 +609,8 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
         return child;
       };
       return Object.freeze({
-        read:selector=>current().read(selector),
-        apply:command=>current().apply(command),
+        read:(selector: Record<string, any>)=>current().read(selector),
+        apply:(command: WordDocumentEditCommand)=>current().apply(command),
         undo:()=>current().undo(),redo:()=>current().redo(),cancel,
         confirm:()=>{
           const editor=current();
@@ -625,20 +626,20 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
         },
       });
     },
-    plan(command,context?) {
+    plan(command: WordDocumentEditCommand,context?: Record<string, any>) {
       try {return plan(command,context)} catch(error) {docxFailure(error)}
     },
     historyUsage: () => historyUsage(),
     historyInfo: () => ({undo:cursor,redo:history.length-cursor,discarded}),
-    replay(command) {
+    replay(command: WordDocumentEditCommand) {
       // Journal records already include merged typing as a single command.
       try {return submit(command,{mergeTyping:false})} catch(error) {docxFailure(error)}
     },
-    read(selector?,signal?) {
+    read(selector?: Record<string, any>,signal?: AbortSignal) {
       signal=activeSignal(signal);
       const key = snapshotKey();
       try {
-        const result=selector===undefined ? readDocxAgentOverview(documentAst,key,signal)
+        const result=selector===undefined ? readDocxAgentOverview(documentAst as Parameters<typeof readDocxAgentOverview>[0],key,signal)
           : readDocxAgentView(session.reviewAst(selector?.reviewMode),selector,key,signal);
         requireOpen();
         return result;
@@ -660,26 +661,26 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       receipts.add(original);
       return original;
     },
-    apply(command,context?) {
+    apply(command: WordDocumentEditCommand,context?: Record<string, any>) {
       try {return submit(command,context)} catch(error) {docxFailure(error)}
     },
-    applyDerived(command,context?) {
+    applyDerived(command: WordDocumentEditCommand,context?: Record<string, any>) {
       try {return submit(command,context,true)} catch(error) {docxFailure(error)}
     },
     undo() {
       requireOpen();
       if (!cursor) return false;
-      restoreHistory(history[cursor - 1].before);
+      restoreHistory(history[cursor - 1]!.before);
       cursor -= 1;
-      publish(documentAst);
+      publish(documentAst as WordSessionSnapshot);
       return true;
     },
     redo() {
       requireOpen();
       if (cursor >= history.length) return false;
-      restoreHistory(history[cursor].after);
+      restoreHistory(history[cursor]!.after);
       cursor += 1;
-      publish(documentAst);
+      publish(documentAst as WordSessionSnapshot);
       return true;
     },
     serialize() {
@@ -694,34 +695,34 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       acceptSaved(session.outputReceipt(output));
       return output;
     },
-    serializeForSave(password?,signal?) {
+    serializeForSave(password?: string,signal?: AbortSignal) {
       requireOpen();
       signal?.throwIfAborted();
       if (password!==undefined) return session.serializeEncrypted({password},true);
       if (encryptedSource) throw new Error('Cannot save an encrypted source without its password');
       return serializePackage(undefined,true);
     },
-    serializeEncrypted(encryptionOptions = {}, forSave=false) {
+    serializeEncrypted(encryptionOptions: Record<string, any> = {}, forSave=false) {
       return serializePackage(plain => encryptOfficeOpenXmlPackage(plain, {
         ...encryptionOptions,
         cryptography: encryptionOptions.cryptography ?? options.cryptography ?? officeCryptography,
         entropy: encryptionOptions.entropy ?? options.entropy ?? officeEntropy,
       }),forSave);
     },
-    saveEncrypted(encryptionOptions = {}) {
+    saveEncrypted(encryptionOptions: Record<string, any> = {}) {
       const output = session.serializeEncrypted(encryptionOptions);
       acceptSaved(session.outputReceipt(output));
       encryptedSource = true;
       return output;
     },
-    saveAs(targetPath) {
+    saveAs(targetPath: string) {
       requireOpen();
       if (documentAst.preview.wordPackage.expectedExtension !== extname(targetPath).toLowerCase()) throw new Error(`Cannot save Word session as ${targetPath}`);
       return session.save();
     },
     restoreCleanCursor,
     acceptSaved,
-    async convertConformance(target, publish, password, signal) {
+    async convertConformance(target: any, publish: (...args: any[]) => any, password: string, signal: AbortSignal) {
       signal=activeSignal(signal);
       const { convertWordConformance } = await import('./wordConformanceConversion.js');
       signal?.throwIfAborted();
@@ -749,37 +750,37 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       requireOpen();
       return result;
     },
-    inspectSourceAttributes(request, signal) {
+    inspectSourceAttributes(request: Record<string, any>, signal: AbortSignal) {
       signal?.throwIfAborted();
       requireOpen();
       const mainPart = documentAst.container.documentPart;
-      const parts = wordSourceParts(documentAst.source.parts.map(({ path, contentType }) => ({ path, contentType })), mainPart);
+      const parts = wordSourceParts(documentAst.source.parts.map(({ path, contentType }: Record<string, any>) => ({ path, contentType })), mainPart);
       const working = state().dirty;
       if (request.part === undefined) return { kind: 'parts', parts, mainPart, working };
       const chosen = parts.find(part => part.path === request.part);
       if (!chosen) throw new Error('请选择当前 Word 文档中的 XML 部件');
-      const xml = documentAst.xmlParts.find(part => part.path === chosen.path) ?? readDocxXmlPart(chosen.path, sourceEntries);
+      const xml = documentAst.xmlParts.find((part: Record<string, any>) => part.path === chosen.path) ?? readDocxXmlPart(chosen.path, sourceEntries);
       return sourceAttributes(xml, sessionId + '/' + revision, chosen, working, request, signal);
     },
     inspectionScope() {
       requireOpen();
-      return inspectionScope(documentAst);
+      return inspectionScope(documentAst as Parameters<typeof inspectionScope>[0]);
     },
-    publishInspectionCopy(mode,publish,signal) {
+    publishInspectionCopy(mode: string,publish: (...args: any[]) => any,signal: AbortSignal) {
       const active=activeSignal(signal);
       active.throwIfAborted();
       const source=documentAst,{container,word}=source;
       const clean=mode==='clean';
       if(typeof publish!=='function'||(!clean&&mode!=='reviewers'))throw new Error('请选择另存的检查范围。');
-      const final=container.properties?.custom?.some(item=>item.name?.toLowerCase()==='_markasfinal' &&
+      const final=container.properties?.custom?.some((item: Record<string, any>)=>item.name?.toLowerCase()==='_markasfinal' &&
         ['true','1'].includes(String(item.value).toLowerCase()));
       if(encryptedSource||final||container.identity!=='document'||container.signatureInspection.signatures.length||
-          word.settings?.documentProtection?.enforcement||word.contentControls?.some(c=>c.lock&&c.lock!=='unlocked')||
-          container.parts.some(p=>/vbaProject|vbaData|activeX\//iu.test(p.path)||/vbaProject/iu.test(p.contentType)))
+          word.settings?.documentProtection?.enforcement||word.contentControls?.some((c: Record<string, any>)=>c.lock&&c.lock!=='unlocked')||
+          container.parts.some((p: Record<string, any>)=>/vbaProject|vbaData|activeX\//iu.test(p.path)||/vbaProject/iu.test(p.contentType)))
         throw new Error('请选择未加密、未签名、未受保护且不含宏的 DOCX 文档。');
       // Run the native revision/identity edits without committing a plan or
       // moving the live undo cursor. The copy sees unsaved source edits.
-      const ids=word.revisions.filter(r=>r.type!=='move-to'||!r.pairedRevisionId).map(r=>r.id);
+      const ids=word.revisions.filter((r: Record<string, any>)=>r.type!=='move-to'||!r.pairedRevisionId).map((r: Record<string, any>)=>r.id);
       const candidate=clean
         ? (ids.length?execute({kind:'word.resolveRevisions',scope:{ids},resolution:'accept'},active).working:snapshot())
         : execute({kind:'word.anonymizeReviewers',confirm:true},active).working;
@@ -792,13 +793,13 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       active.throwIfAborted();
       const bytes=compileDocxArchive(ast,entries);
       const cold=createDocxDocumentSession(filePath,bytes,{signal:active,archiveLimits:options.archiveLimits});
-      try{checkInspectionCopy(source,cold.ast(),clean)}
+      try{checkInspectionCopy(source as Parameters<typeof checkInspectionCopy>[0],cold.ast() as Parameters<typeof checkInspectionCopy>[1],clean)}
       finally{cold.close()}
       active.throwIfAborted();
       if(source!==documentAst)throw new Error('文档已更改，请重新检查。');
       publish(bytes);
     },
-    compressCopy({pictures,whole,discard,publish},signal) {
+    compressCopy({pictures,whole,discard,publish}: Record<string, any>,signal: AbortSignal) {
       requireOpen();
       signal?.throwIfAborted();
       const {container,word}=documentAst;
@@ -822,53 +823,53 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       signal?.throwIfAborted();
       // Repack the whole package only on request. Picture-only mode retains
       // original compressed payloads for every unchanged part.
-      const bytes=compileDocxArchive(candidate.ast,candidate.sourceEntries,'incremental',whole?undefined:originals,whole?9:6);
+      const bytes=compileDocxArchive(candidate.ast,candidate.sourceEntries,'incremental',(whole?undefined:originals) as Parameters<typeof compileDocxArchive>[3],whole?9:6);
       signal?.throwIfAborted();
       if(typeof publish==='function')publish(bytes);
       return {sourceSize:sourceByteLength,size:bytes.byteLength};
     },
-    publishWordContainer(target,publish,signal) {
+    publishWordContainer(target: string,publish: (...args: any[]) => any,signal: AbortSignal) {
       requireOpen();
       signal?.throwIfAborted();
       const {container}=documentAst;
       const identity=target==='.dotx'?'template':target==='.docx'?'document':undefined;
       if(!identity||container.identity!==(identity==='template'?'document':'template')||
           encryptedSource||container.signatureInspection.signatures.length||
-          container.parts.some(p=>/vbaProject|vbaData/iu.test(p.path)||/vbaProject/iu.test(p.contentType)))
+          container.parts.some((p: Record<string, any>)=>/vbaProject|vbaData/iu.test(p.path)||/vbaProject/iu.test(p.contentType)))
         throw new Error('仅支持无宏、未签名、未加密的 DOCX 与 DOTX 之间另存副本。');
       const ast=wordContainerAst(documentAst,sourceEntries,filePath.replace(/\.[^.]+$/u,target),identity);
       signal?.throwIfAborted();
-      publish(compileDocxArchive(ast,sourceEntries,'incremental',originals));
+      publish(compileDocxArchive(ast,sourceEntries,'incremental',originals as Parameters<typeof compileDocxArchive>[3]));
     },
-    composePages({range,additional,publish}, signal) {
+    composePages({range,additional,publish}: Record<string, any>, signal: AbortSignal) {
       requireOpen();
       if (encryptedSource || documentAst.container.identity!=='document' ||
           documentAst.container.signatureInspection.signatures.length ||
           documentAst.word.settings?.documentProtection?.enforcement ||
           documentAst.word.revisions?.length || documentAst.word.trackChanges ||
-          documentAst.word.mailMergeSource || documentAst.container.parts.some(p=>/vbaProject|activeX\//iu.test(p.path)))
+          documentAst.word.mailMergeSource || documentAst.container.parts.some((p: Record<string, any>)=>/vbaProject|activeX\//iu.test(p.path)))
         throw new Error('请使用无保护、无待处理修订、宏、旧式控件和收件人源的 DOCX 副本。');
       // Selection, import, and compilation all run against private AST drafts.
       // No edit, undo cursor, or layout information is published to the input.
       let ast=documentAst,entries=sourceEntries;
-      const apply=plan=>{
+      const apply=(plan: any)=>{
         signal?.throwIfAborted();
-        const next=editDocxParts(ast,entries,bindDerivedPlan(ast,plan),options.clock);
-        ast=parseDocxDocumentAst(next.entries, filePath, { xmlParts: next.xmlParts, source: ast, embeddedWorkbooks: next.embeddedWorkbooks });
+        const next=editDocxParts(ast as Parameters<typeof editDocxParts>[0],entries,bindDerivedPlan(ast,plan) as {kind: string},options.clock);
+        ast=parseDocxDocumentAst(next.entries, filePath, { xmlParts: next.xmlParts, source: ast as import('./ast/documentAst.js').DocxSourceState, embeddedWorkbooks: next.embeddedWorkbooks });
         entries=next.entries;
       };
       if(range?.first || range?.stopBefore)apply({kind:'word.extractPages',range});
       for(const {bytes,name} of additional)apply({kind:'word.appendPages',base64:bytes.toString('base64'),
         sourceName:name,destination:filePath});
       signal?.throwIfAborted();
-      publish(compileDocxArchive(ast,entries));
+      publish(compileDocxArchive(ast as Parameters<typeof compileDocxArchive>[0],entries));
     },
-    exportMailMerge(request, resourceUrlBuilder, signal) {
+    exportMailMerge(request: Record<string, any>, resourceUrlBuilder: (...args: any[]) => string, signal: AbortSignal) {
       requireOpen();
       if (encryptedSource) throw new Error('Export from an explicitly decrypted DOCX copy before merging recipients');
       return exportWordMailMerge(documentAst, sourceEntries, filePath, request, options.clock, activeSignal(signal), resourceUrlBuilder);
     },
-    previewMailMerge(request = {}, resourceUrlBuilder) {
+    previewMailMerge(request: Record<string, any> = {}, resourceUrlBuilder: (...args: any[]) => string) {
       requireOpen();
       return projectWordMailMergeRecord(documentAst, sourceEntries, filePath, request, options.clock, resourceUrlBuilder);
     },
@@ -878,10 +879,10 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     closeLayoutView(viewId='') {
       for(const id of [viewId,viewId+'/print'])layoutRequests.get(id)?.abort();
     },
-    async scheduleWordFieldLayout(command, resourceUrlBuilder, signal,viewId='') {
+    async scheduleWordFieldLayout(command: WordDocumentEditCommand, resourceUrlBuilder: (...args: any[]) => string, signal: AbortSignal,viewId='') {
       if(typeof viewId!=='string'||viewId.length>512)throw new Error('Word 视图标识无效');
-      if (closedDocxView(documentAst,viewId) ||
-          viewId.endsWith('/print') && closedDocxView(documentAst,viewId.slice(0,-6)))
+      if (closedDocxView(documentAst as Parameters<typeof closedDocxView>[0],viewId) ||
+          viewId.endsWith('/print') && closedDocxView(documentAst as Parameters<typeof closedDocxView>[0],viewId.slice(0,-6)))
         throw Object.assign(new Error('Word 视图已关闭'),{code:'docx-view-closed'});
       const caller=activeSignal(signal);
       caller.throwIfAborted();
@@ -911,7 +912,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
         if(layoutRequests.get(viewId)===next)layoutRequests.delete(viewId);
       }
     },
-    previewWordFieldLayout(command, resourceUrlBuilder, signal) {
+    previewWordFieldLayout(command: WordDocumentEditCommand, resourceUrlBuilder: (...args: any[]) => string, signal: AbortSignal) {
       requireOpen();
       // The dialog can place a TOC between the two halves of a paragraph.
       // Keep arbitrary edit batches out of this read-only pagination view.
@@ -931,12 +932,12 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       }
       finally { preview.discard() }
     },
-    previewReferencedWord(request) {
+    previewReferencedWord(request: Record<string, any>) {
       requireOpen();
       const source = readWordReferencedDocument(documentAst, request, filePath);
       return projectDocxDocumentAst(source, request.sourceName, () => '');
     },
-    reviewAst(reviewMode) {
+    reviewAst(reviewMode: string) {
       requireOpen();
       if (reviewMode !== 'final' && reviewMode !== 'original' || !documentAst.word.revisions.length) return documentAst;
       let previews = reviewProjections.get(documentAst);
@@ -947,13 +948,13 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
         const draft = createDocxXmlPartDraft(source);
         projectWordReviewNodes(sourceEntries, source.path, draft.tree, documentAst.word.revisions,
           reviewMode === 'final' ? 'accept' : 'reject');
-        const parts = documentAst.xmlParts.map(part => part === source ? draft.commit() : part);
-        projection = parseDocxDocumentAst(sourceEntries, filePath, { xmlParts: parts, source: documentAst });
+        const parts = documentAst.xmlParts.map((part: any) => part === source ? draft.commit() : part);
+        projection = parseDocxDocumentAst(sourceEntries, filePath, { xmlParts: parts, source: documentAst as import('./ast/documentAst.js').DocxSourceState });
         previews.set(reviewMode, projection);
       }
       return projection;
     },
-    preview(previewOptions = {}) {
+    preview(previewOptions: Record<string, any> = {}) {
       const { reviewMode, resourceUrlBuilder } = previewOptions;
       const projection = session.reviewAst(reviewMode);
       const projected = projectDocxDocumentAst(projection, filePath, resourceUrlBuilder);
@@ -964,18 +965,18 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       return { ...result, word: { ...result.word, revisions: documentAst.word.revisions,
         ...(reviewMode === 'original' ? { reviewAnchors: originalReviewAnchors(documentAst.word, projection.word) } : {}) } };
     },
-    readPart(partPath) {
+    readPart(partPath: string) {
       const normalized = normalizePartPath(partPath);
       if (!normalized) throw new Error(`Invalid OOXML part path: ${partPath}`);
       requireOpen();
-      const child = documentAst.embeddedWorkbooks.find(item => item.path === normalized);
+      const child = documentAst.embeddedWorkbooks.find((item: Record<string, any>) => item.path === normalized);
       if (child) return Buffer.from(compileDocxWorkbook(child, sourceEntries));
-      const entries = docxArchiveView(sourceEntries, new Map(documentAst.xmlParts.map(part => [part.path, part])));
+      const entries = docxArchiveView(sourceEntries, new Map(documentAst.xmlParts.map((part: Record<string, any>) => [part.path, part])));
       const bytes = entries.get(createOoxmlPartLookup(entries)(normalized));
       if (!bytes) throw new Error(`OOXML part is missing: ${partPath}`);
       return Buffer.from(bytes);
     },
-    readPreviewResource(resourceId, nodeRef?) {
+    readPreviewResource(resourceId: string, nodeRef?: any) {
       requireOpen();
       try {
         checkDocxReference(nodeRef,snapshotKey(),'resources',resourceId);
@@ -1003,18 +1004,18 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     close() {
       if (!documentAst) return;
       for(const cancel of childEditors)cancel();
-      documentAst=undefined;
+      documentAst=undefined!;
       plans=new WeakMap();
       lifetime.abort(Object.assign(new Error('DOCX session is closed'),{code:'docx-closed'}));
       importCache.clear();
-      originalBytes = undefined; originalAst = undefined; originals = undefined; compressed.clear();
+      originalBytes = undefined; originalAst = undefined!; originals = undefined!; compressed.clear();
       sourceEntries = new Map(); history = []; cursor = 0; retries.clear(); typing=undefined;
     },
   };
   return Object.freeze(session);
 }
 
-export async function createDocxDocumentSessionWithPassword(filePath, input, options = {}) {
+export async function createDocxDocumentSessionWithPassword(filePath: string, input: Uint8Array, options: Record<string, any> = {}) {
   const { password, maxDecryptedBytes, maxEncryptedBytes, maxSpinCount, cryptography = officeCryptography, ...rest } = options;
   rest.signal?.throwIfAborted();
   const decrypted = await decryptOfficeOpenXmlPackage(input, {
@@ -1026,7 +1027,7 @@ export async function createDocxDocumentSessionWithPassword(filePath, input, opt
   return createDocxDocumentSession(filePath, decrypted, { ...rest, cryptography, encryptedSource: true, encryptedDigest:sha256Hex(input), sourceByteLength: input.length });
 }
 
-export function inspectDocxContainer(input) {
+export function inspectDocxContainer(input: Uint8Array) {
   const compound = inspectOfficeCompoundContainer(input);
   if (!compound) return Object.freeze({ kind: 'ooxml' });
   return Object.freeze({ kind: compound.kind, ...(compound.kind === 'encrypted' ? { method: compound.method, version: compound.version } : {}) });
@@ -1034,16 +1035,16 @@ export function inspectDocxContainer(input) {
 
 // Original view omits inserted paragraphs and rows. Anchor their markup
 // to a surviving neighbour in source order without modifying either AST.
-function originalReviewAnchors(source, original) {
+function originalReviewAnchors(source: OoxmlXmlNode, original: any) {
   const present = new Set();
-  const collect = node => {
+  const collect = (node: Record<string, any>) => {
     if (node.type === 'paragraph') present.add(node.id);
     for (const child of node.blocks ?? node.rows ?? node.cells ?? []) collect(child);
   };
   collect(original);
-  const paragraphs = [];
+  const paragraphs: Record<string, any>[] = [];
   const start = new Map();
-  const visit = node => {
+  const visit = (node: Record<string, any>) => {
     const index = paragraphs.length;
     if (node.type === 'paragraph') {
       paragraphs.push(node.id);
@@ -1062,7 +1063,7 @@ function originalReviewAnchors(source, original) {
   const first = near.findIndex(Boolean);
   if (first > 0) near.fill(near[first], 0, first);
   const anchors = [];
-  for (const change of source.revisions) {
+  for (const change of (source as typeof source & { revisions: any }).revisions) {
     const pos = start.get(change.paragraphId) ?? start.get(change.id);
     const paragraphId = pos !== undefined && near[pos];
     if (paragraphId) anchors.push({ id: change.id, paragraphId });
@@ -1070,7 +1071,7 @@ function originalReviewAnchors(source, original) {
   return anchors;
 }
 
-function validateDocumentBatch(command) {
+function validateDocumentBatch(command: WordDocumentEditCommand) {
   if (!Array.isArray(command.commands)) throw new TypeError('Document batch commands must be an array');
   if (!command.commands.length) throw new RangeError('Document batch commands must not be empty');
   if (command.commands.length > 1_000) throw new RangeError('Document batch cannot contain more than 1,000 commands');
@@ -1084,7 +1085,7 @@ function validateDocumentBatch(command) {
   return command.commands;
 }
 
-function partChangeResult(command, changedParts) {
+function partChangeResult(command: WordDocumentEditCommand, changedParts: any) {
   return Object.freeze({
     changed: changedParts.length > 0, changedParts: Object.freeze(changedParts),
     changedNodeIds: Object.freeze([]), structuralChanges: Object.freeze([]),
@@ -1092,7 +1093,7 @@ function partChangeResult(command, changedParts) {
   });
 }
 
-function mergeChangeResults(command, results) {
+function mergeChangeResults(command: WordDocumentEditCommand, results: any[]) {
   // A single text edit has no batch envelope or duplicate part/node IDs.
   // Keep the same public receipt without allocating four flattened arrays.
   const only = results[0];
@@ -1105,7 +1106,7 @@ function mergeChangeResults(command, results) {
   const diagnostics = results.some(r => r.diagnostics?.length)
     ? { diagnostics: Object.freeze(results.flatMap(r => r.diagnostics ?? [])) } : {};
   if (!changed.length) return Object.freeze({ changed: false, changedParts: Object.freeze([]), ...diagnostics });
-  const unique = (values) => Object.freeze([...new Set(values)]);
+  const unique = (values: Iterable<unknown>) => Object.freeze([...new Set(values)]);
   return Object.freeze({
     changed: true,
     ...diagnostics,

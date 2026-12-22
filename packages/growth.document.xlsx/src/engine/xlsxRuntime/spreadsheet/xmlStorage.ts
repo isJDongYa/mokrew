@@ -66,7 +66,7 @@ function drawingContentIds(entries:Entries,part:string,profile:Profile,links:rea
       }
     }
   };
-  if(root)visit(root);
+  if(root)visit(root as XmlElement);
   return result;
 }
 
@@ -106,7 +106,7 @@ export function inspectXlsxXmlStores(entries:Entries,model:Model,workbook:string
     const document=inspectXlsxPartTree(entries,path);
     const element=childOoxmlElements(document,undefined,undefined)[0];
     if(!element)issue(path,r,'Missing XML root');
-    return element;
+    return element as XmlElement;
   };
   for(const {sourcePart,relationships} of model.relationshipSets)for(const link of relationships){
     if(!isStore(link))continue;
@@ -222,7 +222,7 @@ export function validateXlsxXmlStores(entries:Entries,stores:XmlStores|undefined
       // property part must remain unchanged in full and incremental exports.
       tree=structuredClone(tree);
       const ns=trans+'/customXml';
-      const item:XmlElement|undefined=firstOoxmlElement(tree,ns,'datastoreItem');
+      const item:XmlElement|undefined=firstOoxmlElement(tree,ns,'datastoreItem') as XmlElement;
       const id=item?.attributes.find(a=>a.name.namespaceUri===ns && a.name.localName==='itemID');
       if(id)id.value=id.value.toUpperCase();
     }

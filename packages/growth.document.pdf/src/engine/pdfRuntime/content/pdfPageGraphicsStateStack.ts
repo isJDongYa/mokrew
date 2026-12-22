@@ -1,6 +1,6 @@
-// @ts-nocheck
+import type { PdfPageGraphicsStateStackContext } from '../pdfTypes.js';
 import { restorePdfGraphicsState, snapshotPdfGraphicsState, } from './pdfGraphicsStateOperations.js';
-export function applyPdfPageGraphicsStateStackOperator(context, operator) {
+export function applyPdfPageGraphicsStateStackOperator(context: PdfPageGraphicsStateStackContext, operator: string): boolean {
     if (operator === 'q') {
         context.graphicsStack.push({
             graphicsState: snapshotPdfGraphicsState(context.graphicsState),
@@ -20,7 +20,7 @@ export function applyPdfPageGraphicsStateStackOperator(context, operator) {
             context.textOperationState.textState = { ...previous.textState };
             if (previous.textMatrix) {
                 context.textOperationState.textMatrix = previous.textMatrix;
-                context.textOperationState.textLineMatrix = previous.textLineMatrix;
+                context.textOperationState.textLineMatrix = previous.textLineMatrix!;
             }
         }
         if (previous) context.renderOps.push({ type: 'restore' });

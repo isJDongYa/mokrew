@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PdfImageEncodingContext, PdfImageResourceSnapshot, PdfPathState, PdfXObjectContext } from '../pdfTypes.js';
+import type { PdfDictValue, PdfRefValue, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { multiplyPdfMatrix as multiplyMatrix, } from '../geometry/pdfGeometry.js';
 import { resolvePdfShading } from '../graphics/pdfShadings.js';
 import { resolvePdfTransparencyGroup } from '../graphics/pdfTransparency.js';
@@ -9,13 +10,13 @@ import { restorePdfGraphicsState, snapshotPdfGraphicsState, } from './pdfGraphic
 import { createPdfImageMaskCommand, createPdfImageCommand, createPdfImageResourceSnapshot, createPdfInlineImageCommand, } from './pdfImageCommands.js';
 import { clearPdfPathState, } from './pdfPathOperations.js';
 import { createPdfImageEncodingContext } from './pdfStreamContexts.js';
-function restorePathState(target, source) {
+function restorePathState(target: PdfPathState, source: PdfPathState): void {
     target.pathOpen = source.pathOpen;
     target.currentPathPoint = source.currentPathPoint;
     target.currentSubpathStart = source.currentSubpathStart;
     target.pendingClip = source.pendingClip;
 }
-function appendPdfImageMask(context, stream, encoding) {
+function appendPdfImageMask(context: PdfXObjectContext, stream: PdfStreamValue, encoding: PdfImageEncodingContext): boolean {
     const command = createPdfImageMaskCommand(stream,context.graphicsState.fillColor,encoding,{external:true});
     if (!command) {
         return false;
@@ -23,15 +24,15 @@ function appendPdfImageMask(context, stream, encoding) {
     context.renderOps.push(command);
     return true;
 }
-function imageOccurrenceId(pageNumber, target) {
+function imageOccurrenceId(pageNumber: number, target: Record<string, any>) {
     const anchor = target.nodeId ?? [target.streamObjectNumber,target.streamGenerationNumber,target.transformOperatorIndex].join(':');
     return `pdf-image-occurrence:${pageNumber}:${anchor}`;
 }
-function appendPdfImage(context,name,stream,ref,{alternate=false}={}) {
+function appendPdfImage(context: PdfXObjectContext,name: string,stream: PdfStreamValue,ref: PdfRefValue | null,{alternate=false}={}): PdfImageResourceSnapshot {
     const edit = alternate ? undefined : context.currentImageEditContext?.(name);
     const nested = !alternate && !edit ? context.nestedImage?.(ref,name) : undefined;
     const occurrenceId = nested ? ['pdf-image-occurrence',context.pageNumber,nested.formPath.calls[0].streamIndex,
-        ...nested.formPath.calls.map(call=>call.nodeId),nested.formPath.leaf.nodeId].join('/')
+        ...nested.formPath.calls.map((call: Record<string, any>)=>call.nodeId),nested.formPath.leaf.nodeId].join('/')
         : edit ? imageOccurrenceId(context.pageNumber, edit.target)
         : `pdf-image-occurrence:${context.pageNumber}:render:${context.images.size}`;
     const image = createPdfImageResourceSnapshot({
@@ -50,7 +51,7 @@ function appendPdfImage(context,name,stream,ref,{alternate=false}={}) {
     });
     if (nested) Object.assign(image,nested);
     if (!alternate && ref && context.astSelection && Number.isInteger(context.streamIndex)) {
-        const path = nested?.formPath.calls.map(edge=>edge.nodeId) ?? [];
+        const path = nested?.formPath.calls.map((edge: Record<string, any>)=>edge.nodeId) ?? [];
         image.definition = {objectNumber:ref.objectNumber,generationNumber:ref.generationNumber};
         image.instanceKey = [context.pageNumber,context.streamIndex,...path,context.astSelection.nodeId].join('/');
     }
@@ -63,10 +64,10 @@ function appendPdfImage(context,name,stream,ref,{alternate=false}={}) {
     if (context.images.has(occurrenceId) && image.instanceKey) image.occurrenceId = image.instanceKey;
     const layerSources=context.optionalContent?.sources?.(stream.dict.entries.OC,context.currentResources());
     if (layerSources) image.layerSources=layerSources;
-    context.images.set(image.occurrenceId, image);
+    context.images.set(image.occurrenceId!, image);
     return image;
 }
-function appendPdfForm(context, stream, name, ref) {
+function appendPdfForm(context: PdfXObjectContext, stream: PdfStreamValue, name: string, ref: PdfRefValue): void {
     if (context.resourceStack.length > 16) {
         const at = ref ? ref.objectNumber+' '+ref.generationNumber+' R' : '/'+name;
         throw Object.assign(new RangeError('PDF Form depth limit at '+at),
@@ -99,7 +100,7 @@ function appendPdfForm(context, stream, name, ref) {
         }, { type: 'clip', rule: 'nonzero' }, { type: 'endPath' });
         clearPdfPathState(context.pathState);
     }
-    const transparencyGroup = resolvePdfTransparencyGroup(context.objects, stream.dict.entries.Group, formBBox);
+    const transparencyGroup = resolvePdfTransparencyGroup(context.objects, stream.dict.entries.Group, formBBox as [number, number, number, number]);
     if (transparencyGroup) {
         context.renderOps.push({ type: 'beginTransparencyGroup', group: transparencyGroup });
         context.graphicsState.blendMode = 'Normal';
@@ -123,16 +124,16 @@ function appendPdfForm(context, stream, name, ref) {
     restorePathState(context.pathState, previousPathState);
     context.renderOps.push({ type: 'restore' });
 }
-function selectPdfImage(context,base,baseRef) {
+function selectPdfImage(context: PdfXObjectContext,base: PdfStreamValue,baseRef: PdfRefValue | null) {
     const { optionalContent, objects } = context;
     const resources=context.currentResources();
     const baseOC=base.dict.entries.OC;
-    const shown=oc=>optionalContent.isOptionalContentVisible(oc,resources);
+    const shown=(oc: PdfValue)=>optionalContent.isOptionalContentVisible(oc,resources);
     const normal={stream:base,ref:baseRef,alternate:false};
-    const candidates=optionalContent.version>=1.3
+    const candidates=optionalContent.version!>=1.3
         ? arrayValue(resolveValue(objects,base.dict.entries.Alternates)) : [];
-    if (!candidates.length) return shown(baseOC) ? normal : undefined;
-    const corrected=optionalContent.version>=2;
+    if (!candidates.length) return shown(baseOC!) ? normal : undefined;
+    const corrected=optionalContent.version!>=2;
     if (baseOC!==undefined) {
         if (shown(baseOC)) return normal;
         if (corrected) return undefined;
@@ -140,11 +141,11 @@ function selectPdfImage(context,base,baseRef) {
 
     // ISO 32000-2 Table 89 and the approved clause 8.9.5.4 errata
     // select the print default before alternate OC when the base has no OC.
-    const findAlternate=select=>{
+    const findAlternate=(select: (...args: any[]) => any)=>{
         for (const raw of candidates) {
             const dict=dictFromValue(resolveValue(objects,raw));
             const ref=dict?.entries.Image;
-            if (!isPdfRef(ref) || !select(dict.entries)) continue;
+            if (!isPdfRef(ref) || !select(dict!.entries)) continue;
             const stream=streamFromValue(resolveValue(objects,ref));
             if (stream && nameValue(resolveValue(objects,stream.dict.entries.Subtype))==='Image') {
                 return {stream,ref,alternate:true};
@@ -156,7 +157,7 @@ function selectPdfImage(context,base,baseRef) {
         const print=findAlternate(entries=>resolveValue(objects,entries.DefaultForPrinting)===true);
         if (print) return print;
     }
-    if (corrected || baseOC!==undefined && optionalContent.version>=1.5) {
+    if (corrected || baseOC!==undefined && optionalContent.version!>=1.5) {
         const visible=findAlternate(entries=>entries.OC!==undefined && shown(entries.OC));
         if (visible) return visible;
     }
@@ -165,7 +166,7 @@ function selectPdfImage(context,base,baseRef) {
     return baseOC===undefined ? normal : undefined;
 }
 
-function appendPdfXObject(context, name) {
+function appendPdfXObject(context: PdfXObjectContext, name: string): void {
     const xObjects = dictFromValue(dictValue(context.objects, context.currentResources(), 'XObject'));
     if (!xObjects) {
         return;
@@ -196,13 +197,13 @@ function appendPdfXObject(context, name) {
         const bbox=numberArray(entries.BBox);
         if (nameValue(entries.Subtype2)==='PS' && isPdfRef(entries.PS)
             && bbox?.length===4 && bbox.every(value=>value===0)) return;
-        if (entries.OC===undefined) return appendPdfForm(context, stream, name, xObjectRef);
-        context.optionalContent.beginMarkedContent([undefined,entries.OC],context.currentResources());
-        try { appendPdfForm(context, stream, name, xObjectRef); }
+        if (entries.OC===undefined) return appendPdfForm(context, stream, name, xObjectRef!);
+        context.optionalContent.beginMarkedContent([undefined,entries.OC] as PdfValue[],context.currentResources());
+        try { appendPdfForm(context, stream, name, xObjectRef!); }
         finally { context.optionalContent.endMarkedContent(); }
     }
 }
-function appendPdfDirectShading(context, name) {
+function appendPdfDirectShading(context: PdfXObjectContext, name: string): boolean {
     const shadings = dictFromValue(dictValue(context.objects, context.currentResources(), 'Shading'));
     const shadingValue = shadings?.entries[name];
     const shading = resolvePdfShading(context.objects, shadingValue, context.currentResources(), context.environmentBonds, context.graphicsState.renderingIntent);
@@ -212,7 +213,7 @@ function appendPdfDirectShading(context, name) {
     context.renderOps.push({ type: 'paintShading', shading });
     return true;
 }
-export function appendPdfInlineImage(context, dict, data) {
+export function appendPdfInlineImage(context: PdfXObjectContext, dict: PdfDictValue, data: Buffer): void {
     const command = createPdfInlineImageCommand(context, dict, data);
     context.renderOps.push(command);
     if (command.type !== 'drawInlineImage') return;
@@ -245,7 +246,7 @@ export function appendPdfInlineImage(context, dict, data) {
         readImage: { pdfFilePath: context.filePath, resourceId },
     });
 }
-export function applyPdfXObjectOperator(context, operator, operands) {
+export function applyPdfXObjectOperator(context: PdfXObjectContext, operator: string, operands: PdfValue[]): boolean {
     if (operator === 'Do') {
         const name = operands[operands.length - 1];
         if (isPdfName(name)) {

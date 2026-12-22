@@ -1,3 +1,4 @@
+import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
 import { controlIdentifiers } from './revisionIdentifiers.js';
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
@@ -65,7 +66,7 @@ export function validateXlsxTimelineBindings(entries:ReadonlyMap<string,Uint8Arr
   const root=xml(workbook);
   const registered=new Map<string,string>();
   for(const path of entries.keys()){
-    const kind=types.get(ooxmlContentTypeForPart(graph.contentTypes,path)?.toLowerCase()??'');
+    const kind=types.get(ooxmlContentTypeForPart(graph.contentTypes as OoxmlContentTypesModel,path)?.toLowerCase()??'');
     if(kind)registered.set(path,kind);
   }
   const rels=new Map(graph.relationshipSets.map(set=>[set.sourcePart,set.relationships]));

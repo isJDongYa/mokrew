@@ -711,3 +711,67 @@ test('DOCX comparison distinguishes tables, fields, text boxes, comments and not
   assert.deepEqual(changes.map(c=>c.areas?.[0]).sort(),['boxes','comments','fields','notes','notes','stories','tables']);
   for(const change of changes)assert.equal(edits.has(change.id),change.areas[0]==='tables');
 });
+
+test('a mixed Word shape keeps its unknown geometry and text fallback when changing its outline', async t => {
+  const { createBlankDocx } = await installed('growth.document.docx/dist/blank.js');
+  const file = 'outline.docx', main = 'word/document.xml';
+  const session = bytes => {
+    const s = open(file, Buffer.from(bytes));
+    t.after(() => s.close());
+    return s;
+  };
+  const shape = session(createBlankDocx());
+  shape.apply({ kind:'word.insertShape', geometry:'rightArrow', width:150, height:90 });
+  const outline = { kind:'word.setImageProperties', drawingId:'1', shapeOutline:{ width:3, color:'#247135' } };
+  shape.apply({ ...outline, shapeOutline:{ width:2, color:'#123456' } });
+  const parts = unzipSync(shape.save());
+  const fallback = '<mc:Fallback><w:t>Original caption</w:t></mc:Fallback>';
+  const original = strFromU8(parts[main]).replace('prst="rightArrow"', 'prst="unknownArrow"')
+    .replace(/<w:drawing\b[\s\S]*?<\/w:drawing>/u, drawing =>
+      '<mc:AlternateContent><mc:Choice Requires="wsh">' + drawing + '</mc:Choice>' + fallback + '</mc:AlternateContent>');
+  const archive = xml => zipSync({ ...parts, [main]:strToU8(xml) });
+  const input = archive(original);
+  const s = session(input);
+  s.apply(outline);
+  const saved = s.save();
+  assert.equal(strFromU8(unzipSync(saved)[main]), original.replace('w="25400"', 'w="38100"').replace('123456', '247135'));
+  assert.ok(s.undo());
+  assert.deepEqual(Buffer.from(s.save()), Buffer.from(input));
+  assert.ok(s.redo());
+  const reopened = session(saved);
+  const item = reopened.read({scope:'drawings',id:'1'}).word.item;
+  assert.equal(item.geometry, 'unknownArrow');
+  assert.equal(item.stroke, '#247135');
+
+  const indented = original.replace('<a:srgbClr val="123456"/>', '\n  <a:srgbClr val="123456"/>\n');
+  const colorOnly = session(archive(indented));
+  colorOnly.apply({ ...outline, shapeOutline:{ color:'#123abc' } });
+  assert.equal(strFromU8(unzipSync(colorOnly.save())[main]), original.replace('123456','123ABC'));
+
+  // A preset may inherit its outline, or carry only native line-style properties.
+  const outlineTag = /<a:ln\b[\s\S]*?<\/a:ln>/u;
+  for (const initialLine of ['', '<a:ln><a:noFill/></a:ln>', '<a:ln cap="rnd"><a:prstDash val="dash"/></a:ln>']) {
+    const xml = original.replace(outlineTag, initialLine);
+    const candidate = session(archive(xml));
+    candidate.apply(outline);
+    const output = candidate.save();
+    const updated = strFromU8(unzipSync(output)[main]);
+    assert.equal(updated.replace(outlineTag, initialLine), xml);
+    if (initialLine.includes('prstDash')) {
+      assert.match(updated, /<a:ln\b[^>]*cap="rnd"/u);
+      assert.ok(updated.includes('<a:prstDash val="dash"/>'));
+    }
+    assert.equal(session(output).read({scope:'drawings',id:'1'}).word.item.stroke, '#247135');
+  }
+
+  // Replacing an opaque color transform would lose data. Reject it atomically.
+  const opaque = archive(original.replace('<a:srgbClr val="123456"/>',
+    '<a:srgbClr val="123456"><a:shade val="75000"/></a:srgbClr>'));
+  const locked = session(opaque);
+  assert.throws(() => locked.apply(outline), {code:'docx-text-extension-loss'});
+  assert.deepEqual(Buffer.from(locked.save()), Buffer.from(opaque));
+  assert.equal(locked.undo(), false);
+  locked.apply({ ...outline, shapeOutline:{ width:4 } });
+  assert.equal(strFromU8(unzipSync(locked.save())[main]),
+    strFromU8(unzipSync(opaque)[main]).replace('w="25400"', 'w="50800"'));
+});

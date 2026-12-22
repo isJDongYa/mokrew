@@ -5,16 +5,16 @@ import type { DrawingNode } from '../ast/drawingExtensions.js';
 // not match the notes master. Footers and independent text are not notes.
 export function pptxNotesBody(tree: DrawingNode | undefined, p: string) {
   if (!tree) return { issue: 'missing-notes-tree' };
-  const select = (node: DrawingNode, name: string): DrawingNode[] => childOoxmlElements(node, p, name);
+  const select = (node: DrawingNode, name: string): DrawingNode[] => childOoxmlElements(node, p, name) as DrawingNode[];
   const labels: DrawingNode[] = [];
   const indexes = new Set<number>();
   function scan(node: DrawingNode) {
     for (const child of childOoxmlElements(node)) {
       if (child.name.namespaceUri === p && child.name.localName === 'ph') {
         indexes.add(Number(getOoxmlAttribute(child, '', 'idx') ?? 0));
-        if (getOoxmlAttribute(child, '', 'type') === 'body') labels.push(child);
+        if (getOoxmlAttribute(child, '', 'type') === 'body') labels.push(child as DrawingNode);
       }
-      scan(child);
+      scan(child as DrawingNode);
     }
   }
   scan(tree);

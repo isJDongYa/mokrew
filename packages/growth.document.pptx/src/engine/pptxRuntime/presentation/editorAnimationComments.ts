@@ -1,34 +1,33 @@
-// @ts-nocheck
+import type { PresentationEdit, PresentationNamespaces } from '../presentationTypes.js';
+import type { OoxmlArchiveEntries, OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import * as path from 'node:path';
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
-import {
-  cloneOoxmlNode,
-  ooxmlElement,
-  ooxmlName,
-  parseOoxmlXml,
-  serializeOoxmlXml,
-  setOoxmlAttribute,
-} from '@mokrew/document/opc/ooxml/xmlAst';
+import { ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectPptxPackage, pptxRelationshipsFor } from './package.js';
-import { groupTopLevelPptxShapes, ungroupTopLevelPptxShape } from './shapeGrouping.js';
-import { createPptxTableGraphicFrame } from './tableCreation.js';
-import { createPptxChart } from './chartCreation.js';
-import { arrangeTopLevelPptxShapes } from './shapeArrangement.js';
-import { validatePptxTransitionEffect } from './transitionValidation.js';
-import { SLIDE_CONTENT_TYPE, NOTES_CONTENT_TYPE, COMMENTS_CONTENT_TYPE, COMMENT_AUTHORS_CONTENT_TYPE, LEGACY_COMMENT_PRESENCE_EXTENSION_URI, CHART_CONTENT_TYPE, IMAGE_FORMATS, VIDEO_FORMATS, AUDIO_FORMATS, SLIDE_SIZE_TYPES, CATEGORY_VALUE_CHARTS, INSERTABLE_PRESET_SHAPES, INSERTABLE_CONNECTOR_PRESETS, BASIC_ENTRANCE_ANIMATIONS, ANIMATION_TRIGGER_NODE_TYPES, SAFE_PPTX_TEXT_ACTIONS, PPTX_RELATIVE_SHAPE_ACTIONS, SECTION_EXTENSION_URI, MEDIA_EXTENSION_URI, MEDIA_RELATIONSHIP_TYPE } from './editorConstants.js';
-import { slideEditContext, requiredSlide, requiredShape, drawingLockContext, setShapeLocks, directShapeIdentity, shapeLockEnabled, assertShapeUnlocked, explicitShapeTransform, assertShapeTransformUnlocked, selectedTopLevelShapes, assertShapeArrangementUnlocked, projectedArrangementBounds, allShapeNodes, shapeIdentity, placeholderType, ensureTextBody, createTextBody, replaceTextBodyParagraphs, paragraphElement, textCharacterPropertiesElement, tabStopListElement, highlightElement, runHyperlinkElement, textSpacingElement, bulletElement, textElement, ensureTransform, transformElement, ensureShapeProperties, setSolidFill, solidFillElement, setLine, removeFillChildren, replaceOrderedChildren, replaceString, distributeText, setElementText, validateParagraphs, validateBounds, allocateSlideId, allocateShapeId, allocateRelationshipId, allocateSiblingPart, allocatePart, relationshipPart, relativeTarget, deletePart, insertionPosition, existingPosition, insertElementAt, insertBeforeNamedChildren, ensureChild, findParent, removeNode, root, elementChildren, elementChildrenInNamespace, firstChildInNamespace, firstChild, allDescendants, descendants, firstDescendant, attribute, elementText, paragraphAlignment, validateColor, validatedId, nonemptyString, string, safeInteger, positiveSafeInteger, nonnegativeInteger, finite, textCoordinate32, positiveFinite, nonnegativeFinite, percentageNumber, requiredBoolean, xmlToken } from './editorXmlSupport.js';
+import './shapeGrouping.js';
+import './tableCreation.js';
+import './chartCreation.js';
+import './shapeArrangement.js';
+import './transitionValidation.js';
+import { COMMENTS_CONTENT_TYPE, COMMENT_AUTHORS_CONTENT_TYPE, LEGACY_COMMENT_PRESENCE_EXTENSION_URI } from './editorConstants.js';
+import {
+  slideEditContext, requiredShape, setElementText, allocateRelationshipId, allocatePart, relativeTarget,
+  findParent, removeNode, root, elementChildren, elementChildrenInNamespace, firstChildInNamespace,
+  firstChild, descendants, firstDescendant, attribute, validatedId, nonemptyString, string,
+  nonnegativeInteger,
+} from './editorXmlSupport.js';
 import { relationshipReferences } from './editorSlideLifecycle.js';
 import { powerpoint2010Media } from './editorXmlSupport.js';
 import { applyPptxTimingTreeEdit, removeAnimationsForShape } from '../editor/timingTree.js';
-export function applyPptxAnimationEdit(entries, command) {
-  const context = slideEditContext(entries, command.slideId);
-  context.requireShape = id => requiredShape(context.slideRoot, id);
-  context.hasTextShape = id => !!firstChild(context.requireShape(id), 'txBody');
-  context.requireMediaBookmark = (shapeId, name) => {
+export function applyPptxAnimationEdit(entries: Map<string, Uint8Array>, command: PresentationEdit) {
+  const context = slideEditContext(entries, command.slideId) as ReturnType<typeof slideEditContext> & Partial<{ requireShape: any; hasTextShape: (id: string) => boolean; requireMediaBookmark: any }>;
+  context.requireShape = (id: string) => requiredShape(context.slideRoot, id);
+  context.hasTextShape = (id: string) => !!firstChild(context.requireShape(id), 'txBody');
+  context.requireMediaBookmark = (shapeId: string, name: string) => {
     const picture = context.requireShape(shapeId);
     mediaShapeKind(context, picture);
     const media = powerpoint2010Media(picture);
@@ -40,25 +39,25 @@ export function applyPptxAnimationEdit(entries, command) {
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 
-function mediaShapeKind(context, picture) {
+function mediaShapeKind(context: Record<string, any>, picture: OoxmlXmlElement) {
   if (picture.name.localName !== 'pic') throw new TypeError('PPTX media playback target must be a picture shape');
   const mediaElement = ['audioFile', 'wavAudioFile', 'videoFile', 'quickTimeFile', 'media']
     .map((localName) => firstDescendant(picture, localName))
     .find(Boolean);
   const relationshipId = relationshipReferences(mediaElement)[0];
-  const relationship = context.slide.relationships.find(({ id }) => id === relationshipId);
+  const relationship = context.slide.relationships.find(({ id }: { id: string }) => id === relationshipId);
   const relationshipKind = relationship?.type.slice(relationship.type.lastIndexOf('/') + 1);
-  if (['audioFile', 'wavAudioFile'].includes(mediaElement?.name.localName) || relationshipKind === 'audio') return 'audio';
+  if (['audioFile', 'wavAudioFile'].includes(mediaElement?.name.localName!) || relationshipKind === 'audio') return 'audio';
   if (relationship?.resolvedTarget && ooxmlContentTypeForPart(context.inspection.packageModel.contentTypes, relationship.resolvedTarget)
     ?.startsWith('audio/')) return 'audio';
   if (mediaElement || ['media', 'video'].includes(relationshipKind)) return 'video';
   throw new TypeError('PPTX media playback target is not audio or video');
 }
 
-export function applyPptxCommentEdit(entries, command) {
+export function applyPptxCommentEdit(entries: Map<string, Uint8Array>, command: PresentationEdit) {
   const context = slideEditContext(entries, command.slideId);
   const commentId = validatedId(command.commentId, 'commentId');
-  for (const relationship of context.slide.relationships.filter(({ type }) => type === `${context.inspection.profile.documentRelationships}/comments`)) {
+  for (const relationship of context.slide.relationships.filter(({ type }: { type: string }) => type === `${context.inspection.profile.documentRelationships}/comments`)) {
     if (relationship.targetMode !== 'Internal' || !entries.has(relationship.resolvedTarget)) continue;
     const document = parseOoxmlXml(readArchiveText(entries, relationship.resolvedTarget), relationship.resolvedTarget);
     const documentRoot = root(document);
@@ -83,7 +82,7 @@ export function applyPptxCommentEdit(entries, command) {
         if (textElements.length === 0) {
           comment.children.push(ooxmlElement(ooxmlName(comment.name.prefix, 'text', comment.name.namespaceUri), [], [{ kind: 'text', value: text }]));
         } else {
-          setElementText(textElements[0], text);
+          setElementText(textElements[0]!, text);
           for (const extra of textElements.slice(1)) setElementText(extra, '');
         }
       }
@@ -101,7 +100,7 @@ export function applyPptxCommentEdit(entries, command) {
   throw new Error(`PPTX comment was not found: ${commentId}`);
 }
 
-export function applyPptxAddCommentEdit(entries, command, options = {}) {
+export function applyPptxAddCommentEdit(entries: Map<string, Uint8Array>, command: PresentationEdit, options: Record<string, any> = {}) {
   const context = options.authorOnly ? { inspection: inspectPptxPackage(entries) } : slideEditContext(entries, command.slideId);
   const text = nonemptyString(command.text, 'comment text');
   const x = nonnegativeInteger(command.x, 'comment x');
@@ -117,7 +116,7 @@ export function applyPptxAddCommentEdit(entries, command, options = {}) {
   const index = options.nativeIdentity?.index ?? nextCommentIndex(author.element, comments, author.id);
   const lastIndex = Number(attribute(author.element, 'lastIdx')) || 0;
   setOoxmlAttribute(author.element, ooxmlName('', 'lastIdx', ''), String(Math.max(lastIndex, Number(index))));
-  writeArchiveText(entries, authors.partPath, serializeOoxmlXml(authors.document));
+  writeArchiveText(entries, authors.partPath, serializeOoxmlXml(authors.document as OoxmlXmlDocument));
   if (options.authorOnly) return;
   const target = ensureSlideCommentsPart(entries, context);
   target.root.children.push(createCommentElement(context.inspection.profile, {
@@ -128,10 +127,10 @@ export function applyPptxAddCommentEdit(entries, command, options = {}) {
     x,
     y,
   }));
-  writeArchiveText(entries, target.partPath, serializeOoxmlXml(target.document));
+  writeArchiveText(entries, target.partPath, serializeOoxmlXml(target.document as OoxmlXmlDocument));
 }
 
-export function applyPptxCommentAuthorEdit(entries, command) {
+export function applyPptxCommentAuthorEdit(entries: Map<string, Uint8Array>, command: PresentationEdit) {
   const inspection = inspectPptxPackage(entries);
   const part = inspection.parts.commentAuthors;
   if (!part?.partPath || !entries.has(part.partPath)) {
@@ -147,11 +146,11 @@ export function applyPptxCommentAuthorEdit(entries, command) {
   if (!author) throw new Error(`PPTX comment author was not found: ${authorId}`);
   setOoxmlAttribute(author, ooxmlName('', 'name', ''), name);
   setOoxmlAttribute(author, ooxmlName('', 'initials', ''), initials);
-  if (presence !== undefined) updateLegacyCommentAuthorPresence(author, presence);
+  if (presence !== undefined) updateLegacyCommentAuthorPresence(author, presence!);
   writeArchiveText(entries, part.partPath, serializeOoxmlXml(document));
 }
 
-function legacyCommentAuthorPresenceCommand(command) {
+function legacyCommentAuthorPresenceCommand(command: PresentationEdit) {
   const hasUserId = command.userId !== undefined;
   const hasProviderId = command.providerId !== undefined;
   if (hasUserId !== hasProviderId) {
@@ -170,7 +169,7 @@ function legacyCommentAuthorPresenceCommand(command) {
   });
 }
 
-function updateLegacyCommentAuthorPresence(author, presence) {
+function updateLegacyCommentAuthorPresence(author: OoxmlXmlElement, presence: Record<string, any>) {
   const namespaceUri = author.name.namespaceUri;
   let extensionList = firstChildInNamespace(author, 'extLst', namespaceUri);
   let extensions = elementChildrenInNamespace(extensionList, 'ext', namespaceUri)
@@ -207,18 +206,18 @@ function updateLegacyCommentAuthorPresence(author, presence) {
   setOoxmlAttribute(node, ooxmlName('', 'providerId', ''), presence.providerId);
 }
 
-function pptxCommentDocuments(entries, inspection) {
-  const partPaths = new Set(inspection.parts.slides.flatMap(({ relationships }) => relationships
-    .filter(({ type, targetMode, resolvedTarget }) => type === `${inspection.profile.documentRelationships}/comments`
+function pptxCommentDocuments(entries: OoxmlArchiveEntries, inspection: Record<string, any>) {
+  const partPaths = new Set(inspection.parts.slides.flatMap(({ relationships }: Record<string, any>) => relationships
+    .filter(({ type, targetMode, resolvedTarget }: Record<string, any>) => type === `${inspection.profile.documentRelationships}/comments`
       && targetMode === 'Internal' && entries.has(resolvedTarget))
-    .map(({ resolvedTarget }) => resolvedTarget)));
+    .map(({ resolvedTarget }: Record<string, any>) => resolvedTarget)));
   return [...partPaths].map((partPath) => {
-    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const document = parseOoxmlXml(readArchiveText(entries, partPath as string), partPath as string);
     return { partPath, document, root: root(document) };
   });
 }
 
-function ensureCommentAuthorsPart(entries, context) {
+function ensureCommentAuthorsPart(entries: Map<string, Uint8Array>, context: Record<string, any>) {
   const existing = context.inspection.parts.commentAuthors;
   if (existing) {
     const document = parseOoxmlXml(readArchiveText(entries, existing.partPath), existing.partPath);
@@ -229,7 +228,7 @@ function ensureCommentAuthorsPart(entries, context) {
   const preferredPart = path.posix.join(directory, 'commentAuthors.xml');
   const partPath = entries.has(preferredPart) ? allocatePart(entries, directory, 'commentAuthors', '.xml') : preferredPart;
   const document = presentationDocument(profile, 'cmAuthorLst');
-  writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+  writeArchiveText(entries, partPath, serializeOoxmlXml(document as OoxmlXmlDocument));
   updateOoxmlContentTypes(entries, { overrides: { [partPath]: COMMENT_AUTHORS_CONTENT_TYPE } });
   const presentationRelationships = pptxRelationshipsFor(
     context.inspection.packageModel,
@@ -241,10 +240,10 @@ function ensureCommentAuthorsPart(entries, context) {
     target: relativeTarget(context.inspection.parts.presentation, partPath),
     targetMode: 'Internal',
   }] });
-  return { partPath, document, root: root(document) };
+  return { partPath, document, root: root(document as OoxmlXmlDocument) };
 }
 
-function selectCommentAuthor(authorRoot, commentDocuments, identity) {
+function selectCommentAuthor(authorRoot: OoxmlXmlElement | undefined, commentDocuments: any[], identity: Record<string, any>) {
   const authorElements = elementChildren(authorRoot, 'cmAuthor');
   const matching = authorElements.find((element) => identity.id !== undefined
     ? attribute(element, 'id') === identity.id
@@ -254,20 +253,20 @@ function selectCommentAuthor(authorRoot, commentDocuments, identity) {
   const referencedIds = new Set(commentDocuments.flatMap(({ root: commentRoot }) => descendants(commentRoot, 'cm')
     .map((comment) => attribute(comment, 'authorId')).filter(Boolean)));
   const id = identity.id ?? (authorElements.length === 0 && referencedIds.size > 0
-    ? [...referencedIds].sort(compareNumericText)[0]
-    : allocateNumericTextIdentity(new Set([...declaredIds, ...referencedIds])));
-  const element = ooxmlElement(ooxmlName(authorRoot.name.prefix, 'cmAuthor', authorRoot.name.namespaceUri), [
+    ? ([...referencedIds] as string[]).sort(compareNumericText)[0]
+    : allocateNumericTextIdentity(new Set([...declaredIds, ...referencedIds] as string[])));
+  const element = ooxmlElement(ooxmlName(authorRoot!.name.prefix, 'cmAuthor', authorRoot!.name.namespaceUri), [
     { name: ooxmlName('', 'id', ''), value: id },
     { name: ooxmlName('', 'name', ''), value: identity.name },
     { name: ooxmlName('', 'initials', ''), value: identity.initials },
     { name: ooxmlName('', 'lastIdx', ''), value: '0' },
     { name: ooxmlName('', 'clrIdx', ''), value: String(Number(id) % 10) },
   ]);
-  authorRoot.children.push(element);
+  authorRoot!.children.push(element);
   return { id, element };
 }
 
-function nextCommentIndex(author, commentDocuments, authorId) {
+function nextCommentIndex(author: OoxmlXmlElement, commentDocuments: any[], authorId: string) {
   const values = [attribute(author, 'lastIdx'), ...commentDocuments.flatMap(({ root: commentRoot }) => descendants(commentRoot, 'cm')
     .filter((comment) => attribute(comment, 'authorId') === authorId)
     .map((comment) => attribute(comment, 'idx')))]
@@ -276,8 +275,8 @@ function nextCommentIndex(author, commentDocuments, authorId) {
   return String(Math.max(0, ...values) + 1);
 }
 
-function ensureSlideCommentsPart(entries, context) {
-  const relationships = context.slide.relationships.filter(({ type }) => type === `${context.inspection.profile.documentRelationships}/comments`);
+function ensureSlideCommentsPart(entries: Map<string, Uint8Array>, context: Record<string, any>) {
+  const relationships = context.slide.relationships.filter(({ type }: { type: string }) => type === `${context.inspection.profile.documentRelationships}/comments`);
   if (relationships.length > 1) throw new Error(`PPTX slide has multiple comment relationships: ${context.slide.partPath}`);
   if (relationships.length === 1) {
     const relationship = relationships[0];
@@ -291,7 +290,7 @@ function ensureSlideCommentsPart(entries, context) {
   const directory = path.posix.join(path.posix.dirname(context.inspection.parts.presentation), 'comments');
   const partPath = allocatePart(entries, directory, 'comments', '.xml');
   const document = presentationDocument(profile, 'cmLst');
-  writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+  writeArchiveText(entries, partPath, serializeOoxmlXml(document as OoxmlXmlDocument));
   updateOoxmlContentTypes(entries, { overrides: { [partPath]: COMMENTS_CONTENT_TYPE } });
   updateOoxmlRelationships(entries, context.slide.partPath, { upsert: [{
     id: allocateRelationshipId(context.slide.relationships),
@@ -299,10 +298,10 @@ function ensureSlideCommentsPart(entries, context) {
     target: relativeTarget(context.slide.partPath, partPath),
     targetMode: 'Internal',
   }] });
-  return { partPath, document, root: root(document) };
+  return { partPath, document, root: root(document as OoxmlXmlDocument) };
 }
 
-function presentationDocument(profile, localName) {
+function presentationDocument(profile: PresentationNamespaces, localName: string) {
   const xmlns = 'http://www.w3.org/2000/xmlns/';
   return {
     kind: 'document',
@@ -313,7 +312,7 @@ function presentationDocument(profile, localName) {
   };
 }
 
-function createCommentElement(profile, comment) {
+function createCommentElement(profile: PresentationNamespaces, comment: Record<string, any>) {
   return ooxmlElement(ooxmlName('p', 'cm', profile.presentationml), [
     { name: ooxmlName('', 'authorId', ''), value: comment.authorId },
     { name: ooxmlName('', 'dt', ''), value: comment.createdAt },
@@ -327,19 +326,19 @@ function createCommentElement(profile, comment) {
   ]);
 }
 
-function commentTimestamp(value, clock) {
+function commentTimestamp(value: string, clock?: { now(): Date } | undefined) {
   const candidate = value === undefined ? clock?.now?.() : new Date(nonemptyString(value, 'comment createdAt'));
   if (!(candidate instanceof Date) || !Number.isFinite(candidate.valueOf())) throw new TypeError('PPTX comment createdAt must be a valid date-time');
   return candidate.toISOString();
 }
 
-function allocateNumericTextIdentity(ids) {
+function allocateNumericTextIdentity(ids: Set<string>) {
   let candidate = 0;
   while (ids.has(String(candidate))) candidate += 1;
   return String(candidate);
 }
 
-function compareNumericText(left, right) {
+function compareNumericText(left: string, right: string) {
   const numeric = Number(left) - Number(right);
   return Number.isFinite(numeric) && numeric !== 0 ? numeric : left.localeCompare(right);
 }

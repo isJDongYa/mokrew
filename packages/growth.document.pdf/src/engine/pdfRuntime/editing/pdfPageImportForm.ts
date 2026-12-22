@@ -18,7 +18,7 @@ const resolveDict = (model: PdfDocumentModel, value: unknown): Dictionary | unde
 const resolveList = (model: PdfDocumentModel, value: unknown): unknown[] => {
   const entry = model.resolve(value);
   if (value !== undefined && !Array.isArray(entry)) throw new Error('PDF 表单列表结构无效。');
-  return entry ?? [];
+  return (entry ?? []) as unknown[];
 };
 const under = (field: string, parent: string) => field === parent || field.startsWith(parent + '.');
 
@@ -144,7 +144,7 @@ export function prepareImportedAcroForm(destination: PdfDocumentModel, source: P
       const exclude = typeof flags === 'number' && Boolean(flags & 1);
       if (entries.Fields === undefined || exclude) {
         const exceptions = scopes.flatMap(value => {
-          const ref = pdfStructureRefKey(value);
+          const ref = pdfStructureRefKey(value as Parameters<typeof pdfStructureRefKey>[0]);
           const label = ref ? fieldNamesByRef.get(ref) : pdfStructureStringValue(source.resolve(value));
           return label ? [label] : [];
         });
@@ -177,7 +177,7 @@ export function prepareImportedAcroForm(destination: PdfDocumentModel, source: P
       if (source.resolve(imported.entries.NeedAppearances) === true) entries.NeedAppearances = true;
       const sourceFlags = source.resolve(imported.entries.SigFlags);
       const targetFlags = destination.resolve(target?.entries.SigFlags);
-      if (Number.isInteger(sourceFlags)) entries.SigFlags = (Number.isInteger(targetFlags) ? targetFlags : 0) | sourceFlags;
+      if (Number.isInteger(sourceFlags)) entries.SigFlags = (Number.isInteger(targetFlags) ? targetFlags as number : 0) | (sourceFlags as number);
       return pdfDict(entries);
     },
   };

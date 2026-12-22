@@ -1,3 +1,4 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { rewriteFormulaHost, visitFormulaElements } from './formulaHosts.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, cloneOoxmlNode, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName,
@@ -65,7 +66,7 @@ function rangeText(ranges: readonly Rectangle[]): string {
 function rangesOf(element: Element): Rectangle[] {
   const extended = element.name.namespaceUri === x14;
   const reference = extended ? firstOoxmlElement(element, xm, 'sqref') : undefined;
-  const raw = reference ? nodeText(reference) : attr(element,'sqref');
+  const raw = reference ? nodeText(reference as Element) : attr(element,'sqref');
   return raw?.trim().split(/\s+/u).filter(Boolean).map(parseXlsxCellRangeReference) ?? [];
 }
 function setRanges(element: Element, ranges: readonly Rectangle[]): void {
@@ -98,7 +99,7 @@ function locations(root: Element): RuleLocation[] {
   ] as const) {
     const { list,extension } = sheetExt(root,uri);
     const parent = extension && firstOoxmlElement(extension,x14,containerName);
-    if (list && extension && parent) add(type,parent,nodeName,[root,list,extension,parent]);
+    if (list && extension && parent) add(type,parent as Element,nodeName,[root,list,extension,parent as Element]);
   }
   return result;
 }
@@ -142,7 +143,7 @@ function targetParent(root: Element, location: RuleLocation): Element {
     list.children.push(extension);
   }
   const current = firstOoxmlElement(extension,x14,location.parent.name.localName);
-  if (current) return current;
+  if (current) return current as Element;
   const value = cloneOoxmlNode(location.parent);
   value.children = [];
   retainBindings(value,location.ancestors);
@@ -171,11 +172,11 @@ function conditionalUsesFormula(group: Element): boolean {
   return present;
 }
 export function retainXlsxRuleIdentities(root: Element, model: { conditionalFormattingRules: readonly unknown[];
-  dataValidations: readonly unknown[]; sparklineGroups: readonly unknown[] }): void {
+  dataValidations: readonly {index: number; uid?: string; source: string}[]; sparklineGroups: readonly unknown[] }): void {
   const namespace = root.name.namespaceUri;
-  retainXlsxConditionalRuleIdentities(root, namespace, model.conditionalFormattingRules);
-  retainXlsxValidationIdentities(root, namespace, model.dataValidations);
-  retainXlsxSparklineGroupIdentities(root, model.sparklineGroups, undefined);
+  retainXlsxConditionalRuleIdentities(root as OoxmlXmlElement, namespace, model.conditionalFormattingRules);
+  retainXlsxValidationIdentities(root as OoxmlXmlElement, namespace, model.dataValidations);
+  retainXlsxSparklineGroupIdentities(root as OoxmlXmlElement, model.sparklineGroups, undefined);
 }
 function adjustCloneIds(group: Element, generated: Map<string,string>, allocateIdentity: () => string): void {
   const newId = (old: string) => {
@@ -227,7 +228,7 @@ function cleanRuleContainers(root: Element, moved: Set<Element>): void {
     const { list,extension } = sheetExt(root,uri);
     const container = extension && firstOoxmlElement(extension,x14,name);
     if (!list || !extension || !container) continue;
-    updateContainer(extension,container,child,count);
+    updateContainer(extension,container as Element,child,count);
     if (!childOoxmlElements(extension,undefined,undefined).length) list.children.splice(list.children.indexOf(extension),1);
     if (!childOoxmlElements(list,undefined,undefined).length) root.children.splice(root.children.indexOf(list),1);
   }
@@ -268,7 +269,7 @@ export function moveXlsxRangeRules(sheets: readonly XmlContents[], move: XlsxRan
         if (sheet !== target) retainBindings(copy, location.ancestors);
         if (isValidation(type)) {
           const uid = getOoxmlAttribute(copy, XLSX_DATA_VALIDATION_REVISION_NAMESPACE, 'uid');
-          if (uid) writeValidationUid(target.root, copy, uid);
+          if (uid) writeValidationUid(target.root as OoxmlXmlElement, copy as OoxmlXmlElement, uid);
         }
         setRanges(copy,shifted);
         rewriteFormulas(copy,move,sheet.name,target.name,anchor,transfer[0]!.start);

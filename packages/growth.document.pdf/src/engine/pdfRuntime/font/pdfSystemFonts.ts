@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { PdfCffFont, PdfSystemFontCandidate, PdfSystemFontMatch, PdfSystemFontSource, PdfTrueTypeFont } from '../pdfTypes.js';
 import { createHash } from 'node:crypto';
 import { win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,14 +7,14 @@ import { parsePdfCffFont, } from './pdfCff.js';
 import { parsePdfTrueTypeCmap } from './pdfTruetypeCmap.js';
 import { pdfSfntTableSlice, readPdfSfntTables } from './pdfTruetypeReader.js';
 const SYSTEM_FONT_CACHES = new WeakMap();
-function normalizeFontName(value) {
+function normalizeFontName(value: string | null | undefined): string {
     return (value ?? '')
         .replace(/^[A-Z]{6}\+/, '')
         .replace(/[^A-Za-z0-9]+/g, '')
         .toLowerCase();
 }
-function parseEnvFontMappings(environment = {}) {
-    const mappings = new Map();
+function parseEnvFontMappings(environment: Record<string, any> = {}): Map<string, { path: string; source: PdfSystemFontSource }> {
+    const mappings = new Map<string, { path: string; source: PdfSystemFontSource }>();
     const raw = environment.ECHO_PDF_SYSTEM_FONT_PATHS;
     if (!raw) {
         return mappings;
@@ -25,7 +25,7 @@ function parseEnvFontMappings(environment = {}) {
             continue;
         }
         let rawName = entry.slice(0, separator).trim();
-        let source = 'system-substitute';
+        let source: PdfSystemFontSource = 'system-substitute';
         if (rawName.startsWith('exact:')) {
             rawName = rawName.slice('exact:'.length);
             source = 'system-font';
@@ -45,9 +45,9 @@ function parseEnvFontMappings(environment = {}) {
     }
     return mappings;
 }
-const fontFace = (name, style) => name + (style === 'Regular' ? '' : ' ' + style.replace('BoldItalic', 'Bold Italic'));
-const windowsFont = file => win32.join(process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows', 'Fonts', file);
-function latinPaths(name, style) {
+const fontFace = (name: string, style: string) => name + (style === 'Regular' ? '' : ' ' + style.replace('BoldItalic', 'Bold Italic'));
+const windowsFont = (file: string) => win32.join(process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows', 'Fonts', file);
+function latinPaths(name: string, style: string) {
     if (process.platform === 'darwin') {
         const file = '/System/Library/Fonts/Supplemental/' + fontFace(name, style) + '.ttf';
         if (name === 'Times New Roman') return [file, '/System/Library/Fonts/Times.ttc'];
@@ -58,7 +58,7 @@ function latinPaths(name, style) {
     } else if (process.platform === 'win32') {
         const base = { Arial: 'arial', 'Times New Roman': 'times', 'Courier New': 'cour' };
         const variant = { Regular: '', Bold: 'bd', Italic: 'i', BoldItalic: 'bi' };
-        return [windowsFont(base[name] + variant[style] + '.ttf')];
+        return [windowsFont(base[name as keyof typeof base] + variant[style as keyof typeof variant] + '.ttf')];
     } else {
         const family = { Arial: 'Sans', 'Times New Roman': 'Serif', 'Courier New': 'Mono' }[name];
         const substitute = family === 'Mono' ? 'SansMono' : family;
@@ -112,7 +112,7 @@ const base14Faces = new Map([
     ['Times-Roman', 'termes-regular'], ['Times-Bold', 'termes-bold'],
     ['Times-Italic', 'termes-italic'], ['Times-BoldItalic', 'termes-bolditalic'],
 ]);
-const PLATFORM_FONT_CANDIDATES = {
+const PLATFORM_FONT_CANDIDATES: Record<string, Array<{ name: string; source: PdfSystemFontSource; paths: string[] }>> = {
     timesnewromanpsmt: [{
             name: 'Times New Roman',
             source: 'system-font',
@@ -188,9 +188,9 @@ const PLATFORM_FONT_CANDIDATES = {
             paths: CJK_SERIF_PATHS,
         }],
 };
-export function listPdfSystemFontCandidates(fontName, environment = {}, base14 = false) {
+export function listPdfSystemFontCandidates(fontName: string, environment: Record<string, any> = {}, base14 = false): PdfSystemFontCandidate[] {
     const normalized = normalizeFontName(fontName);
-    const entries = [];
+    const entries: PdfSystemFontCandidate[] = [];
     const envMappings = parseEnvFontMappings(environment);
     const explicit = envMappings.get(normalized);
     if (explicit) {
@@ -202,9 +202,9 @@ export function listPdfSystemFontCandidates(fontName, environment = {}, base14 =
         entries.push({ name:fontName, path, source:'standard-font', packaged:true });
     }
     if (Object.hasOwn(STANDARD_LATIN, normalized)) {
-        const [family, style] = STANDARD_LATIN[normalized];
-        const name = fontFace(family, style);
-        for (const path of latinPaths(family, style)) entries.push({ name, path, source: 'standard-font' });
+        const [family, style] = STANDARD_LATIN[normalized as keyof typeof STANDARD_LATIN];
+        const name = fontFace(family!, style!);
+        for (const path of latinPaths(family!, style!)) entries.push({ name, path, source: 'standard-font' });
     }
     for (const candidate of PLATFORM_FONT_CANDIDATES[normalized] ?? []) {
         for (const candidatePath of candidate.paths) {
@@ -213,7 +213,7 @@ export function listPdfSystemFontCandidates(fontName, environment = {}, base14 =
     }
     return entries;
 }
-function genericPdfSystemFontCandidates(fontName, descriptorFlags) {
+function genericPdfSystemFontCandidates(fontName: string, descriptorFlags: number) {
     const name = normalizeFontName(fontName);
     const fixed = Boolean(descriptorFlags & 1) || /mono|courier|typewriter/.test(name);
     const serif = Boolean(descriptorFlags & 2) || (!name.includes('sans') && /serif|roman/.test(name));
@@ -223,10 +223,10 @@ function genericPdfSystemFontCandidates(fontName, descriptorFlags) {
     const regular = family === 'times' && !bold && !italic ? 'roman' : '';
     const style = (bold ? 'bold' : '') + (italic ? (family === 'times' ? 'italic' : 'oblique') : '');
     return listPdfSystemFontCandidates(family + regular + style).map(candidate=>({
-        ...candidate, source:'system-substitute',
+        ...candidate, source:'system-substitute' as const,
     }));
 }
-function cffFontFromOpenType(data, preferred) {
+function cffFontFromOpenType(data: Buffer, preferred: string) {
     if (data.length < 12) return null;
     const collection = data.toString('ascii',0,4)==='ttcf';
     const count = collection ? data.readUInt32BE(8) : 1;
@@ -243,9 +243,9 @@ function cffFontFromOpenType(data, preferred) {
         const unicode = cmap && parsePdfTrueTypeCmap(cmap).unicode;
         const hhea=pdfSfntTableSlice(data,tables,'hhea');
         const hmtx=pdfSfntTableSlice(data,tables,'hmtx');
-        const count=hhea?.length>=36 ? hhea.readUInt16BE(34) : 0;
-        const face = {...font,glyphIndexForCodePoint:code=>unicode?.get(code) ?? null,
-            advanceWidth(index) {
+        const count=hhea!?.length!>=36 ? hhea!.readUInt16BE(34) : 0;
+        const face = {...font,glyphIndexForCodePoint:(code: number)=>unicode?.get(code) ?? null,
+            advanceWidth(index: number) {
                 if (!Number.isInteger(index) || index<0 || !count || !hmtx || count*4>hmtx.length) return null;
                 return hmtx.readUInt16BE(Math.min(index,count-1)*4);
             },
@@ -255,7 +255,7 @@ function cffFontFromOpenType(data, preferred) {
     }
     return fallback ?? null;
 }
-function loadSystemOutlineFont(fontPath, filesystem, fontName) {
+function loadSystemOutlineFont(fontPath: string, filesystem: Record<string, any>, fontName: string): { trueTypeFont: PdfTrueTypeFont | null; cffFont: PdfCffFont | null; sha256: string } | null {
     if (!filesystem || (typeof filesystem !== 'object' && typeof filesystem !== 'function')) {
         return null;
     }
@@ -269,7 +269,7 @@ function loadSystemOutlineFont(fontPath, filesystem, fontName) {
     if (cache.has(key)) {
         return cache.get(key) ?? null;
     }
-    let font = null;
+    let font: ReturnType<typeof loadSystemOutlineFont> = null;
     try {
         if (filesystem?.existsSync(fontPath)) {
             const data = filesystem.readFileSync(fontPath);
@@ -293,17 +293,17 @@ function loadSystemOutlineFont(fontPath, filesystem, fontName) {
 export function packagedPdfStandardFace(fontName:string, filesystem:unknown) {
     const candidate=listPdfSystemFontCandidates(fontName,{},true).find(item=>item.packaged);
     if (!candidate) return null;
-    const face=loadSystemOutlineFont(candidate.path,filesystem,fontName);
-    return face?.cffFont ? {path:candidate.path,sha256:face.sha256,cffFont:face.cffFont} : null;
+    const face=loadSystemOutlineFont(candidate.path,filesystem as Record<string, unknown>,fontName);
+    return face?.cffFont ? {path:candidate.path,sha256:(face as typeof face & { sha256: any }).sha256,cffFont:face.cffFont} : null;
 }
 
-export function resolvePdfSystemFont(fontName, environmentBonds, accepts = (_font) => true, substitute = undefined) {
+export function resolvePdfSystemFont(fontName: string, environmentBonds: Record<string, any> | undefined, accepts = (_font: NonNullable<ReturnType<typeof loadSystemOutlineFont>>) => true, substitute: Record<string, any> | undefined = undefined): PdfSystemFontMatch | null {
     const environment = environmentBonds?.requireById('mokrew.trait.environment.process')?.environment([
         'ECHO_PDF_SYSTEM_FONT_PATHS',
     ]) ?? {};
     const candidates = listPdfSystemFontCandidates(fontName, environment, substitute?.base14);
     if (substitute?.ordering==='Japan1') {
-        candidates.push(...JAPAN_SERIF_PATHS.map(path=>({name:'Japanese serif',path,source:'system-substitute'})));
+        candidates.push(...JAPAN_SERIF_PATHS.map(path=>({name:'Japanese serif',path,source:'system-substitute' as const})));
     }
     if (substitute && !(substitute.descriptorFlags & 4)) {
         candidates.push(...genericPdfSystemFontCandidates(fontName,substitute.descriptorFlags));
@@ -313,11 +313,11 @@ export function resolvePdfSystemFont(fontName, environmentBonds, accepts = (_fon
         if (font && (!candidate.packaged || font.cffFont?.postScriptName) && accepts(font)) {
             return {
                 requestedName: fontName,
-                substituteName: candidate.packaged ? font.cffFont.postScriptName : candidate.name,
+                substituteName: (candidate.packaged ? font.cffFont!.postScriptName : candidate.name)!,
                 packaged: candidate.packaged,
                 source: candidate.source,
                 path: candidate.path,
-                sha256: font.sha256,
+                sha256: (font as typeof font & { sha256: any }).sha256,
                 trueTypeFont: font.trueTypeFont,
                 cffFont: font.cffFont,
             };

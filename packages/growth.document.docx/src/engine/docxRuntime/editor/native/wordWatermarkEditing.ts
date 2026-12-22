@@ -96,13 +96,13 @@ function textShape(context: StoryContext, option: Extract<Options,{type:'text'}>
 
 function pictureShape(entries: Map<string,Uint8Array>,path: string,context: StoryContext,
   option: Extract<Options,{type:'picture'}>): void {
-  const paragraph = addWordImage(entries,path,context,{...option,alt:'Picture watermark'}) as WordWatermarkXmlElement;
+  const paragraph = addWordImage(entries,path,context as Parameters<typeof addWordImage>[2],{...option,alt:'Picture watermark'} as Parameters<typeof addWordImage>[3]) as WordWatermarkXmlElement;
   context.root.children.push(paragraph);
   const info=within(paragraph,'docPr')[0]!;
   setOoxmlAttribute(info,raw('name'),'MokrewWatermarkPicture');
-  patchWordImageProperties(entries,path,context,{
-    drawingId:getOoxmlAttribute(info,'','id'), placement:'floating',wrap:'none',behindText:true,
-  });
+  patchWordImageProperties(entries,path,context as Parameters<typeof patchWordImageProperties>[2],{
+    drawingId:getOoxmlAttribute(info,'','id')!, placement:'floating',wrap:'none',behindText:true,
+  } as Parameters<typeof patchWordImageProperties>[3]);
   const anchor=within(paragraph,'anchor')[0]!;
   for (const name of ['positionH','positionV']) {
     const position=within(anchor,name)[0]!;

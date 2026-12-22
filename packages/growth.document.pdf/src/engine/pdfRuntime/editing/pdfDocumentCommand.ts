@@ -1,13 +1,13 @@
-// @ts-nocheck
+import type { PdfEditParameters } from '../pdfTypes.js';
 import { withPdfAnnotationTimestamps } from './pdfAnnotationReviewEditing.js';
 import { withPdfAttachmentTimestamp } from './pdfAttachmentEditing.js';
 
-export function preparePdfDocumentOperation(command, clock) {
+export function preparePdfDocumentOperation(command: PdfEditParameters, clock: { now(): Date } | undefined) {
     return withPdfAttachmentTimestamp(withPdfAnnotationTimestamps(command, clock), clock);
 }
 
-export function preparePdfDocumentCommand(command, { clock, model, validate, advanceModel }) {
-    const complete = command => preparePdfDocumentOperation(command, clock);
+export function preparePdfDocumentCommand(command: PdfEditParameters, { clock, model, validate, advanceModel }: Record<string, any>) {
+    const complete = (command: PdfEditParameters) => preparePdfDocumentOperation(command, clock);
     if (command?.kind !== 'document.batch') {
         const normalized = complete(command);
         validate(model, normalized);
@@ -32,7 +32,7 @@ export function preparePdfDocumentCommand(command, { clock, model, validate, adv
     return { kind: 'document.batch', commands };
 }
 
-export function freezePdfDocumentCommand(command) {
+export function freezePdfDocumentCommand(command: PdfEditParameters) {
     if (command.kind === 'document.batch') {
         return Object.freeze({
             kind: command.kind,
@@ -49,7 +49,7 @@ export function freezePdfDocumentCommand(command) {
         return Object.freeze({ ...command, order:Object.freeze([...command.order]) });
     }
     if (command.kind === 'pdf.setDocumentPartRanges') {
-        return Object.freeze({ ...command, ranges: Object.freeze(command.ranges.map(range => Object.freeze({ ...range }))) });
+        return Object.freeze({ ...command, ranges: Object.freeze(command.ranges.map((range: any) => Object.freeze({ ...range }))) });
     }
     if (command.kind === 'pdf.setCatalogMetadata') {
         return Object.freeze({ ...command, ...(command.xmp ? { xmp: Object.freeze({ ...command.xmp }) } : {}) });
@@ -64,15 +64,15 @@ export function freezePdfDocumentCommand(command) {
         return Object.freeze({ ...command, endpoints: Object.freeze([...command.endpoints]) });
     }
     if (command.kind === 'pdf.setAttachmentCollectionValues' || command.kind === 'pdf.setCollectionFolderValues') {
-        return Object.freeze({ ...command, values: Object.freeze(command.values.map(value => Object.freeze({ ...value }))) });
+        return Object.freeze({ ...command, values: Object.freeze(command.values.map((value: any) => Object.freeze({ ...value }))) });
     }
     if (['pdf.writeOcrTextLayer', 'pdf.writeOcrEditableBlocks', 'pdf.editOcrBlock'].includes(command.kind)) {
-        const pages = command.pages?.map(page => Object.freeze({ ...page, ...(page.region ? { region: Object.freeze([...page.region]) } : {}),
-            runs: Object.freeze(page.runs.map(run => Object.freeze({ ...run, rect: Object.freeze([...run.rect]),
+        const pages = command.pages?.map((page: Record<string, any>) => Object.freeze({ ...page, ...(page.region ? { region: Object.freeze([...page.region]) } : {}),
+            runs: Object.freeze(page.runs.map((run: Record<string, any>) => Object.freeze({ ...run, rect: Object.freeze([...run.rect]),
                 ...(run.background ? { background: Object.freeze([...run.background]) } : {}),
                 ...(run.color ? { color: Object.freeze([...run.color]) } : {}) }))) }));
         const glyphs = command.glyphs && Object.fromEntries(Object.entries(command.glyphs).map(([char, glyph]) =>
-            [char, Object.freeze({ width: glyph.width, path: Object.freeze(glyph.path.map(segment => Object.freeze([...segment]))) })]));
+            [char, Object.freeze({ width: (glyph as { width: number }).width, path: Object.freeze((glyph as { path: any }).path.map((segment: any) => Object.freeze([...segment]))) })]));
         return Object.freeze({ ...command, ...(pages ? { pages: Object.freeze(pages) } : {}), ...(glyphs ? { glyphs: Object.freeze(glyphs) } : {}) });
     }
     if (command.kind === 'pdf.resetForm') {
@@ -105,7 +105,7 @@ export function freezePdfDocumentCommand(command) {
         ...(command.calibration ? { calibration: Object.freeze({ ...command.calibration }) } : {}),
         ...(command.kind === 'pdf.replaceTextWithFont' ? { replacement: Object.freeze({ ...command.replacement }) } : {}),
         ...(command.kind === 'pdf.reflowTextBlock' ? { layout: Object.freeze({ ...command.layout,
-            ...(Array.isArray(command.layout?.paragraphs)?{paragraphs:Object.freeze(command.layout.paragraphs.map(entry=>
+            ...(Array.isArray(command.layout?.paragraphs)?{paragraphs:Object.freeze(command.layout.paragraphs.map((entry: any)=>
                 entry && typeof entry==='object' && !Array.isArray(entry)?Object.freeze({...entry}):entry))}:{}) }) } : {}),
         ...(command.kind === 'pdf.setTextStyle' ? { style: Object.freeze({ ...command.style, ...(Array.isArray(command.style.color)
             ? { color: Object.freeze([...command.style.color]) } : {}) }) } : {}),

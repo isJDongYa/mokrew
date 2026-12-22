@@ -9,7 +9,7 @@ export function cellFormulaBar(source:string, kind?:string):string {
     const starts=new WeakMap<object,number>();
     try {
       const {expression,tokens}=inspectXlsxFormula(source,starts);
-      const {ranges,intersectResult}=scalarFormulaContext(expression);
+      const {ranges,intersectResult}=scalarFormulaContext(expression as Parameters<typeof scalarFormulaContext>[0]);
       if (ranges) for (const operand of [...ranges].reverse()) {
         const offset=starts.get(operand);
         if (offset!==undefined) source=source.slice(0,offset)+'@'+source.slice(offset);

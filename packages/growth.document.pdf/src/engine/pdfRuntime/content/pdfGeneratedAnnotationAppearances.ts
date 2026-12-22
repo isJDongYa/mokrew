@@ -1,10 +1,11 @@
-// @ts-nocheck
+import type { ParsedPdfDocument, PdfAnnotationAppearanceCommandContext, PdfRenderOpSnapshot } from '../pdfTypes.js';
+import type { PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { decodePdfTextString } from '@mokrew/document/pdf/syntax/pdfTextString';
 import { parsePdfContentStreamAst } from './pdfContentStream.js';
 import { inheritedPdfFormFieldValue, pdfAcroFormDefaultAppearance, pdfAcroFormDefaultResources, pdfAnnotationBorderWidth, pdfAnnotationIsWidget, pdfAnnotationSubtype, pdfAnnotationSupportsGeneratedAppearance, } from '../document/pdfAnnotationAppearanceResolver.js';
 import { pdfDictFromValue, pdfNameValue, pdfNumericValue, resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { normalizedRect, rgbColor } from './pdfAnnotationAppearanceCommands.js';
-function appendRectAppearance(renderOps, rect, fillColor, strokeColor, borderWidth) {
+function appendRectAppearance(renderOps: PdfRenderOpSnapshot[], rect: { x: number; y: number; width: number; height: number }, fillColor: [number, number, number] | null, strokeColor: [number, number, number] | null, borderWidth: number): void {
     renderOps.push({ type: 'save' });
     if (borderWidth > 0) {
         renderOps.push({ type: 'setLineWidth', width: borderWidth });
@@ -30,7 +31,7 @@ function appendRectAppearance(renderOps, rect, fillColor, strokeColor, borderWid
     }
     renderOps.push({ type: 'restore' });
 }
-function pdfLiteralString(value) {
+function pdfLiteralString(value: string): string {
     return `(${value
         .replace(/\\/g, '\\\\')
         .replace(/\(/g, '\\(')
@@ -38,7 +39,7 @@ function pdfLiteralString(value) {
         .replace(/\r/g, '\\r')
         .replace(/\n/g, '\\n')})`;
 }
-function fieldValueText(document, annotation) {
+function fieldValueText(document: ParsedPdfDocument, annotation: PdfDictValue): string {
     const value = resolvePdfValue(document.objects, inheritedPdfFormFieldValue(document, annotation, 'V'))
         ?? resolvePdfValue(document.objects, inheritedPdfFormFieldValue(document, annotation, 'DV'));
     if (typeof value === 'string') {
@@ -50,19 +51,19 @@ function fieldValueText(document, annotation) {
     const name = pdfNameValue(value);
     return name ?? '';
 }
-function inheritedFieldName(document, annotation, key) {
+function inheritedFieldName(document: ParsedPdfDocument, annotation: PdfDictValue, key: string): string | null {
     return pdfNameValue(resolvePdfValue(document.objects, inheritedPdfFormFieldValue(document, annotation, key)));
 }
-function inheritedFieldNumber(document, annotation, key) {
+function inheritedFieldNumber(document: ParsedPdfDocument, annotation: PdfDictValue, key: string): number | null {
     return pdfNumericValue(resolvePdfValue(document.objects, inheritedPdfFormFieldValue(document, annotation, key)));
 }
-function fieldDefaultAppearance(document, annotation) {
+function fieldDefaultAppearance(document: ParsedPdfDocument, annotation: PdfDictValue): string {
     const fieldAppearance = inheritedPdfFormFieldValue(document, annotation, 'DA');
     return typeof fieldAppearance === 'string'
         ? fieldAppearance
         : pdfAcroFormDefaultAppearance(document) ?? '/Helv 12 Tf 0 g';
 }
-function fontSizeFromDefaultAppearance(defaultAppearance) {
+function fontSizeFromDefaultAppearance(defaultAppearance: string): number {
     const ast = parsePdfContentStreamAst(defaultAppearance);
     for (const node of ast.nodes) {
         if (node.operator !== 'Tf' || node.operands.length < 2) {
@@ -75,15 +76,15 @@ function fontSizeFromDefaultAppearance(defaultAppearance) {
     }
     return 12;
 }
-function appendGeneratedTextWidgetAppearance(context, annotation, rect) {
+function appendGeneratedTextWidgetAppearance(context: PdfAnnotationAppearanceCommandContext, annotation: PdfDictValue, rect: { x: number; y: number; width: number; height: number }): void {
     const backgroundColor = rgbColor(pdfDictFromValue(resolvePdfValue(context.document.objects, annotation.entries.MK))?.entries.BG);
     const borderColor = rgbColor(pdfDictFromValue(resolvePdfValue(context.document.objects, annotation.entries.MK))?.entries.BC)
         ?? rgbColor(annotation.entries.C);
     appendRectAppearance(context.renderOps, rect, backgroundColor, borderColor, pdfAnnotationBorderWidth(context.document, annotation));
     const raw = fieldValueText(context.document, annotation);
     const password = inheritedFieldName(context.document, annotation, 'FT')==='Tx'
-        && Boolean(inheritedFieldNumber(context.document, annotation, 'Ff') & 8192);
-    const text = password ? '*'.repeat(Array.from(decodePdfTextString(raw)).length) : raw;
+        && Boolean(inheritedFieldNumber(context.document, annotation, 'Ff')! & 8192);
+    const text = password ? '*'.repeat(Array.from(decodePdfTextString(raw)!).length) : raw;
     if (!text) {
         return;
     }
@@ -109,13 +110,13 @@ function appendGeneratedTextWidgetAppearance(context, annotation, rect) {
         context.resourceStack.pop();
     }
 }
-function checkboxIsChecked(document, annotation) {
+function checkboxIsChecked(document: ParsedPdfDocument, annotation: PdfDictValue): boolean {
     const state = pdfNameValue(annotation.entries.AS)
         ?? inheritedFieldName(document, annotation, 'V')
         ?? inheritedFieldName(document, annotation, 'DV');
     return Boolean(state && state !== 'Off');
 }
-function appendGeneratedCheckboxWidgetAppearance(context, annotation, rect) {
+function appendGeneratedCheckboxWidgetAppearance(context: PdfAnnotationAppearanceCommandContext, annotation: PdfDictValue, rect: { x: number; y: number; width: number; height: number }): void {
     const characteristics = pdfDictFromValue(resolvePdfValue(context.document.objects, annotation.entries.MK));
     const backgroundColor = rgbColor(characteristics?.entries.BG) ?? [1, 1, 1];
     const borderColor = rgbColor(characteristics?.entries.BC) ?? rgbColor(annotation.entries.C) ?? [0, 0, 0];
@@ -127,7 +128,7 @@ function appendGeneratedCheckboxWidgetAppearance(context, annotation, rect) {
     const inset = Math.max(2, Math.min(rect.width, rect.height) * 0.2);
     context.renderOps.push({ type: 'save' }, { type: 'setLineWidth', width: Math.max(1, borderWidth) }, { type: 'setStrokeColor', color: borderColor }, { type: 'beginPath' }, { type: 'moveTo', x: rect.x + inset, y: rect.y + rect.height * 0.5 }, { type: 'lineTo', x: rect.x + rect.width * 0.4, y: rect.y + inset }, { type: 'lineTo', x: rect.x + rect.width - inset, y: rect.y + rect.height - inset }, { type: 'stroke' }, { type: 'restore' });
 }
-function appendEllipsePath(renderOps, centerX, centerY, radiusX, radiusY) {
+function appendEllipsePath(renderOps: PdfRenderOpSnapshot[], centerX: number, centerY: number, radiusX: number, radiusY: number): void {
     const kappa = 0.5522847498307936;
     renderOps.push({ type: 'moveTo', x: centerX + radiusX, y: centerY }, {
         type: 'curveTo',
@@ -163,7 +164,7 @@ function appendEllipsePath(renderOps, centerX, centerY, radiusX, radiusY) {
         y3: centerY,
     }, { type: 'closePath' });
 }
-function appendGeneratedRadioWidgetAppearance(context, annotation, rect) {
+function appendGeneratedRadioWidgetAppearance(context: PdfAnnotationAppearanceCommandContext, annotation: PdfDictValue, rect: { x: number; y: number; width: number; height: number }): void {
     const characteristics = pdfDictFromValue(resolvePdfValue(context.document.objects, annotation.entries.MK));
     const backgroundColor = rgbColor(characteristics?.entries.BG) ?? [1, 1, 1];
     const borderColor = rgbColor(characteristics?.entries.BC) ?? rgbColor(annotation.entries.C) ?? [0, 0, 0];
@@ -182,7 +183,7 @@ function appendGeneratedRadioWidgetAppearance(context, annotation, rect) {
     }
     context.renderOps.push({ type: 'restore' });
 }
-export function appendGeneratedAnnotationAppearance(context, annotation, rectValues) {
+export function appendGeneratedAnnotationAppearance(context: PdfAnnotationAppearanceCommandContext, annotation: PdfDictValue, rectValues: number[]): boolean {
     if (!pdfAnnotationSupportsGeneratedAppearance(context.document, annotation, context.usage)) {
         return false;
     }

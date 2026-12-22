@@ -18,7 +18,7 @@ export function controlFormattingPermission(properties: Node) {
     if (!properties) return;
     const namespace = properties.name.namespaceUri;
     const lock = officeChild(properties,namespace,'lock');
-    if (!['contentLocked','sdtContentLocked'].includes(val(lock,namespace))) return;
+    if (!['contentLocked','sdtContentLocked'].includes(val(lock,namespace)!)) return;
     return wordBoolean(getOoxmlAttribute(lock,formatLock,'formattingAllowed'),namespace);
 }
 
@@ -42,11 +42,11 @@ export function wordControlFeatures(properties: Node, checkbox: Node) {
         if (state) return defined({ code: val(state, w14), font: getOoxmlAttribute(state, w14, 'font') });
     };
     return defined({
-        appearance: ['boundingBox', 'tags', 'hidden'].includes(appearance) ? appearance : undefined,
+        appearance: ['boundingBox', 'tags', 'hidden'].includes(appearance!) ? appearance : undefined,
         controlColor: val(officeChild(properties, w15, 'color'), properties.name.namespaceUri),
         checkedState: symbol('checkedState'),
         uncheckedState: symbol('uncheckedState'),
-        webExtension: controlWebExtension(properties),
+        webExtension: controlWebExtension(properties as Parameters<typeof controlWebExtension>[0]),
         formattingAllowed: controlFormattingPermission(properties),
         entityPicker: officeChild(properties, w14, 'entityPicker') ? true : undefined,
     });
@@ -74,7 +74,7 @@ export function wordOpenType(node: Node) {
 // MS-DOCX 2.5.1.2 uses the WordprocessingML CT_OnOff attribute on a w15 element.
 export function chartTrackingRefBased(root: Node) {
     const field = officeChild(root, w15, 'chartTrackingRefBased');
-    return field && enabled(val(field, root.name.namespaceUri));
+    return field && enabled(val(field, root!.name.namespaceUri));
 }
 
 type Compatibility = { uri: string; name: string; value: string };

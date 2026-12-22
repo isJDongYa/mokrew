@@ -51,8 +51,8 @@ function attachmentMarkup(attachment: PptxAttachmentInsertion, profile: {
   const presentation = (local: string, attributes?: XmlAttribute[], children?: XmlElement[]) => element(ooxmlName('p', local, p), attributes, children);
   const drawing = (local: string, attributes?: XmlAttribute[], children?: XmlElement[]) => element(ooxmlName('a', local, a), attributes, children);
   const transform = (prefix: 'a' | 'p', namespace: string) => {
-    const { name, attributes, children } = transformElement(bounds, profile, prefix, namespace);
-    return element(name, attributes, children);
+    const { name, attributes, children } = transformElement(bounds, profile as Parameters<typeof transformElement>[1], prefix, namespace);
+    return element(name, attributes, children as XmlElement[]);
   };
   const plain = (local: string, value: string) => ({ name: ooxmlName('', local, ''), value });
   const relationship = (local: string, value: string) => ({ name: ooxmlName('r', local, r), value });

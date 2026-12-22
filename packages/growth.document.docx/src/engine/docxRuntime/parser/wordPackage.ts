@@ -1,3 +1,4 @@
+import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { projectCoreProperties } from '../opc/coreProperties.js';
 import { readDocxPackageModel } from '../opc/xmlPolicy.js';
 import { inspectOoxmlDigitalSignatures } from '@mokrew/document/opc/ooxml/digitalSignatures';
@@ -21,7 +22,7 @@ export function readWordPackage(entries: DocxArchiveReader, readXmlPart?: (path:
   const corePath = (model.propertyParts as {core?:string}).core;
   const metadata = corePath && readXmlPart ? projectCoreProperties(readXmlPart(corePath)) : undefined;
   return { documentPart, identity, contentType, parts, missingTargets, invalidExternalUris,
-    signatureInspection: inspectOoxmlDigitalSignatures(entries, model),
+    signatureInspection: inspectOoxmlDigitalSignatures(entries as OoxmlArchiveEntries, model),
     auxiliary: readWordAuxiliary(entries, documentPart, model, readXmlPart?.(documentPart), readXmlPart), ...model,
     ...(metadata ? {properties:{...model.properties,core:metadata.core},coreDiagnostics:metadata.issues} : {}) };
 }

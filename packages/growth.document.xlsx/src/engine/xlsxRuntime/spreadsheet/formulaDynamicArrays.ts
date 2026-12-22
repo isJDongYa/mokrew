@@ -1,10 +1,10 @@
 export type Scalar = { kind: 'blank' } | { kind:'error'; code:string } | { kind:'number'; value:number }
   | { kind:'boolean'; value:boolean } | { kind:'text'; value:string };
-export type Value = Scalar | { kind:'array'; rows:Scalar[][] };
+export type Value = Scalar | { kind:'array'; rows:readonly (readonly Scalar[])[] };
 type Values = {
   number: (value:number) => Scalar;
   error: (code:string) => Scalar;
-  array: (rows:Scalar[][]) => Value;
+  array: (rows:readonly (readonly Scalar[])[]) => Value;
   numeric: (value:Scalar) => number | undefined;
   boolean: (value:Scalar) => boolean;
   maximumCells: number;
@@ -15,7 +15,7 @@ const arities: Record<string, readonly [number,number]> = { TEXTSPLIT:[2,6], FIL
   TOCOL:[1,3], TOROW:[1,3], WRAPROWS:[2,3], WRAPCOLS:[2,3], EXPAND:[2,4] };
 export const dynamicXlsxFunctions = new Set(Object.keys(arities));
 
-export function valueRows(value: Value): Scalar[][] {
+export function valueRows(value: Value): readonly (readonly Scalar[])[] {
   return value.kind === 'array' ? value.rows : [[value]];
 }
 
@@ -49,7 +49,7 @@ export function evaluateXlsxDynamicArray(name:string, args:Value[], api:Values):
     const r=Math.trunc(arg(1,0) ?? NaN), c=Math.trunc(arg(2,0) ?? NaN);
     if(!Number.isFinite(r)||!Number.isFinite(c)) return api.error('#VALUE!');
     if(Math.abs(r)>=rows || Math.abs(c)>=cols) return api.error('#CALC!');
-    const trim=<T>(items:T[],n:number)=>n<0 ? items.slice(0,n) : items.slice(n);
+    const trim=<T>(items:readonly T[],n:number)=>n<0 ? items.slice(0,n) : items.slice(n);
     return api.array(trim(values,r).map(row=>trim(row,c)));
   }
   if (name === 'TAKE') {
@@ -57,7 +57,7 @@ export function evaluateXlsxDynamicArray(name:string, args:Value[], api:Values):
     const c = Math.trunc(arg(2,cols) ?? NaN);
     if (!Number.isFinite(r) || !Number.isFinite(c)) return api.error('#VALUE!');
     if (!r || !c) return api.error('#CALC!');
-    const take = <T>(list:T[],n:number) => n < 0 ? list.slice(n) : list.slice(0,n);
+    const take = <T>(list:readonly T[],n:number) => n < 0 ? list.slice(n) : list.slice(0,n);
     return api.array(take(values,r).map(row=>take(row,c)));
   }
   if (name === 'CHOOSECOLS' || name==='CHOOSEROWS') {
@@ -152,7 +152,7 @@ export function evaluateXlsxDynamicArray(name:string, args:Value[], api:Values):
   if (byArgument?.kind === 'error') return byArgument;
   const byColumn = byArgument && api.boolean(byArgument);
   const entries = byColumn ? transpose(values) : values;
-  const finish = (data:Scalar[][]) => api.array(byColumn ? transpose(data) : data);
+  const finish = (data:readonly (readonly Scalar[])[]) => api.array(byColumn ? transpose(data) : data);
   if (name === 'SORT') {
     const id = arg(1,1);
     const order = arg(2,1);
@@ -162,7 +162,7 @@ export function evaluateXlsxDynamicArray(name:string, args:Value[], api:Values):
   const uniqueArgument = optional(2);
   if (uniqueArgument?.kind === 'error') return uniqueArgument;
   const onlyOnce = uniqueArgument && api.boolean(uniqueArgument);
-  const key = (cells:Scalar[]) => JSON.stringify(cells.map(item => item.kind === 'text'
+  const key = (cells:readonly Scalar[]) => JSON.stringify(cells.map(item => item.kind === 'text'
     ? ['text',item.value.toLocaleLowerCase('und')] : item.kind === 'error' ? ['error',item.code]
       : item.kind === 'blank' ? [item.kind] : [item.kind,item.value]));
   const groups = Map.groupBy(entries,key);
@@ -179,7 +179,7 @@ function booleanMask(value:Scalar, api:Values) {
   return api.boolean(value);
 }
 
-function transpose(values:Scalar[][]): Scalar[][] {
+function transpose(values:readonly (readonly Scalar[])[]): Scalar[][] {
   return values[0]!.map((_cell,index) => values.map(row => row[index]!));
 }
 

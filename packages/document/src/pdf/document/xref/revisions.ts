@@ -36,7 +36,7 @@ function linearizedBase(buffer,sections) {
     const footer=/[\r\n]startxref\s+(\d+)\s+%%EOF[\0\t\n\f\r ]*$/u.exec(end);
     if (footer && Number(footer[1])===front.startOffset)return front;
 }
-export function buildPdfXrefRevisions(sections,buffer=undefined) {
+export function buildPdfXrefRevisions(sections,buffer: Buffer | undefined = undefined) {
     const linearized=linearizedBase(buffer,sections);
     const revisions = [];
     let sectionIndex = 0;

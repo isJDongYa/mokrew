@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { SpreadsheetEdit, XlsxFilterCriteria, XlsxWorksheetCellModel } from './spreadsheetTypes.js';
+import type { OoxmlArchiveEntries, XlsxCellRangeReference, XlsxCellReference } from '@mokrew/document/opc/ooxml/index';
 import { parseXlsxCellRangeReference, formatXlsxCellReference } from './cellReference.js';
 import { xlsxCalendarSystem, xlsxIsoDateSerial } from './dateSerial.js';
 import { XLSX_ICON_SET_TYPES } from './filter.js';
@@ -25,7 +26,7 @@ import { applyXlsxSetAutoFilterEdit, applyXlsxSetSortStateEdit, applyXlsxTableSo
 
 const MAX_DATA_TOOL_CELLS = 1_000_000;
 
-export function applyXlsxSortRangeEdit(entries, edit) {
+export function applyXlsxSortRangeEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
     const context = dataContext(entries, edit, true);
     const { model, sharedStrings, sheet } = context;
     if (edit.hasHeader !== undefined && typeof edit.hasHeader !== 'boolean' ||
@@ -58,8 +59,8 @@ export function applyXlsxSortRangeEdit(entries, edit) {
     }
     const collator = new Intl.Collator(edit.sortMethod === 'stroke' ? 'zh-CN-u-co-stroke' : 'zh-CN-u-co-pinyin',
         {numeric:true,sensitivity:edit.caseSensitive?'variant':'base',caseFirst:'lower'});
-    const listKey = value => edit.caseSensitive ? String(value) : String(value).toLocaleLowerCase('und');
-    const keys = Array.isArray(edit.keys) && edit.keys.map(key=>({...key}));
+    const listKey = (value: string) => edit.caseSensitive ? String(value) : String(value).toLocaleLowerCase('und');
+    const keys = Array.isArray(edit.keys) && edit.keys.map((key: Record<string, any>)=>({...key}));
     if (!Array.isArray(keys) || !keys.length || keys.length > 64)
         throw new TypeError('请输入 1 到 64 个排序条件');
     const width = range.end.column - range.start.column + 1;
@@ -78,8 +79,8 @@ export function applyXlsxSortRangeEdit(entries, edit) {
         if (key.customList!==undefined) {
             if (typeof key.customList!=='string' || /[\u0000-\u001f\ufffe\uffff]/u.test(key.customList))
                 throw new TypeError('请提供逗号分隔的自定义序列。');
-            const items=key.customList.split(',').map(v=>listKey(v.trim()));
-            key.ranks=new Map(items.map((value,index)=>[value,index]));
+            const items=key.customList.split(',').map((v: string)=>listKey(v.trim()));
+            key.ranks=new Map(items.map((value,index: number)=>[value,index]));
             if (key.ranks.has('') || key.ranks.size!==items.length)
                 throw new TypeError('自定义序列不能包含空项或重复项。');
         } else if (by==='icon') {
@@ -102,7 +103,7 @@ export function applyXlsxSortRangeEdit(entries, edit) {
         columns.add(key.column);
     }
     if (first > range.end.row) throw new Error('请至少选择一行数据用于排序');
-    const intersects = reference => {
+    const intersects = (reference: string) => {
         const bound = typeof reference === 'string' ? parseXlsxCellRangeReference(reference) : reference;
         return bound.start.row <= range.end.row && bound.end.row >= first
             && bound.start.column <= range.end.column && bound.end.column >= range.start.column;
@@ -119,14 +120,14 @@ export function applyXlsxSortRangeEdit(entries, edit) {
     const system=xlsxCalendarSystem(context.workbook);
     const conditional=keys.some(k=>k.sortBy && k.sortBy!=='value')&&model.conditionalFormattingRules.length;
     const colorContext=conditional?{workbook:context.workbook,sharedStrings,worksheets:new Map(
-        context.workbook.sheets.filter(s=>s.kind==='worksheet').map(s=>[s.id,s.id===sheet.id?model:parseXlsxWorksheetModel(entries,s.id)]))}:undefined;
-    const icon=keys.some(k=>k.sortBy==='icon')?filterIconReader(model,system,colorContext):undefined;
+        context.workbook.sheets.filter((s: Record<string, any>)=>s.kind==='worksheet').map((s: Record<string, any>)=>[s.id,s.id===sheet.id?model:parseXlsxWorksheetModel(entries,s.id)]))}:undefined;
+    const icon=keys.some(k=>k.sortBy==='icon')?filterIconReader(model as Parameters<typeof filterIconReader>[0],system,colorContext):undefined;
     const order = rows.filter(row => !hidden.has(row)).map(row => ({
         row, values: keys.map(key => {
             const reference = formatXlsxCellReference({ row, column: range.start.column + key.column - 1 });
             if(key.sortBy==='icon') {
                 const cell=index.get(reference);
-                const mark=cell?icon(cell):null;
+                const mark=cell?icon!(cell):null;
                 if(mark===undefined)throw new Error('排序列有尚未计算的图标，请先重新计算。');
                 return mark===key.iconSet+':'+key.iconId?0:1;
             }
@@ -137,7 +138,7 @@ export function applyXlsxSortRangeEdit(entries, edit) {
             const content = index.get(reference)?.content;
             if (content?.kind === 'error') return sortError;
             if (content?.kind === 'date') return xlsxIsoDateSerial(content.iso, system);
-            return scalarValue(content, sharedStrings, true);
+            return scalarValue(content!, sharedStrings, true);
         }),
     }));
     order.sort((left, right) => {
@@ -159,12 +160,12 @@ export function applyXlsxSortRangeEdit(entries, edit) {
         return left.row - right.row;
     });
     let cursor = 0;
-    const retained = rows.map(row => hidden.has(row) ? row : order[cursor++].row);
+    const retained = rows.map(row => hidden.has(row) ? row : order[cursor++]!.row);
     const reordered = retained.some((row,index) => row !== rows[index]);
     if (reordered) {
         const destination = new Map(retained.map((source,index)=>[source,first+index]));
-        const relocate = point => point.column >= range.start.column && point.column <= range.end.column && destination.has(point.row)
-            ? {...point,row:destination.get(point.row)} : point;
+        const relocate = (point: XlsxCellReference) => point.column >= range.start.column && point.column <= range.end.column && destination.has(point.row)
+            ? {...point,row:destination.get(point.row)!} : point;
         const links = new Map();
         for (const link of model.hyperlinks ?? []) {
             if (!intersects(link.reference)) continue;
@@ -205,7 +206,7 @@ export function applyXlsxSortRangeEdit(entries, edit) {
     return Object.freeze([...changed].sort());
 }
 
-export function applyXlsxFilterRangeEdit(entries, edit) {
+export function applyXlsxFilterRangeEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
     const context = dataContext(entries, edit);
     const width = context.range.end.column - context.range.start.column + 1;
     if (!Number.isSafeInteger(edit.column) || edit.column < 1 || edit.column > width)
@@ -227,14 +228,14 @@ export function applyXlsxFilterRangeEdit(entries, edit) {
         filter: {
             reference: context.range.reference,
             columns: [{ columnId: edit.column - 1, criteria: {
-                kind: 'values', values: edit.acceptedValues.map(String), dateGroups: [], blank: edit.acceptedValues.some((value) => value === null || value === ''),
-            } }],
+                kind: 'values', values: edit.acceptedValues.map(String), dateGroups: [], blank: edit.acceptedValues.some((value: string) => value === null || value === ''),
+            } as XlsxFilterCriteria }],
         },
     })) changed.add(partPath);
     return Object.freeze([...changed].sort());
 }
 
-export function dataToolAst(entries, edit) {
+export function dataToolAst(entries: OoxmlArchiveEntries, edit: SpreadsheetEdit) {
     const { workbook, sheet, model, sharedStrings } = dataContext(entries, edit, true);
     const worksheets = new Map([[sheet.id,model]]);
     if (model.cells.some(cell => cell.formula) || model.conditionalFormattingRules.some(rule => rule.differentialStyle?.numberFormat)) {
@@ -244,29 +245,29 @@ export function dataToolAst(entries, edit) {
     return { workbook, worksheets, sharedStrings };
 }
 
-export function applyXlsxRemoveDuplicatesEdit(entries, edit) {
+export function applyXlsxRemoveDuplicatesEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
     const ast=dataToolAst(entries,edit);
     const sheet=ast.worksheets.get(edit.sheetId);
     const plan = planRowCompaction(ast, edit);
     if (!plan) return Object.freeze([]);
     const edits=compactTableRules(ast,plan.edit);
     compactXlsxNativeRows(entries, plan.edit);
-    const changed=new Set([sheet.partPath]);
+    const changed=new Set([sheet!.partPath]);
     if(plan.edit.tablePart)changed.add(plan.edit.tablePart);
     for(const rule of edits){
-        const apply=rule.kind==='sheet.deleteConditionalFormattingRule'?applyXlsxDeleteConditionalFormattingRuleEdit:
-            rule.kind==='sheet.deleteDataValidation'?applyXlsxDeleteDataValidationEdit:
-            rule.ruleId?applyXlsxSetConditionalFormattingRuleEdit:applyXlsxSetDataValidationEdit;
-        for(const path of apply(entries,rule))changed.add(path);
+        const apply=(rule as { kind: string }).kind==='sheet.deleteConditionalFormattingRule'?applyXlsxDeleteConditionalFormattingRuleEdit:
+            (rule as { kind: string }).kind==='sheet.deleteDataValidation'?applyXlsxDeleteDataValidationEdit:
+            (rule as { ruleId: any }).ruleId?applyXlsxSetConditionalFormattingRuleEdit:applyXlsxSetDataValidationEdit;
+        for(const path of (apply as (entries: Map<string, Uint8Array>, edit: typeof rule) => readonly string[])(entries,rule))changed.add(path);
     }
-    if (plan.active.some(cell => cell.content?.kind === 'sharedString' && !plan.targetOf.has(cell.row))) {
+    if (plan.active.some((cell: Record<string, any>) => cell.content?.kind === 'sharedString' && !plan.targetOf.has(cell.row))) {
         synchronizeSharedStringCounts(entries);
-        changed.add(inspectXlsxPackage(entries).parts.sharedStrings);
+        changed.add(inspectXlsxPackage(entries).parts.sharedStrings!);
     }
     return Object.freeze([...changed].sort());
 }
 
-export function applyXlsxTextToColumnsEdit(entries, edit) {
+export function applyXlsxTextToColumnsEdit(entries: OoxmlArchiveEntries, edit: Record<string, any>) {
     const plan=planTextToColumns(dataToolAst(entries,edit),edit);
     checkDelimitedTarget(plan,edit,'split');
     const {sheet,dateRanges,textRanges}=plan;
@@ -275,19 +276,19 @@ export function applyXlsxTextToColumnsEdit(entries, edit) {
     const changed=new Set([sheet.partPath]);
     if(strings)changed.add(strings);
     for(const [ranges,numberFormat] of [[dateRanges,'yyyy-mm-dd'],[textRanges,'@']]){
-        if(!ranges.length)continue;
-        const [range,...additionalRanges]=ranges;
+        if(!ranges!.length)continue;
+        const [range,...additionalRanges]=ranges!;
         for(const part of applyXlsxRangeStyleEdit(entries,{sheetId:sheet.id,range,additionalRanges,style:{numberFormat}}))
             changed.add(part);
     }
     return Object.freeze([...changed].sort());
 }
 
-function dataContext(entries, edit, allowFormulas = false) {
+function dataContext(entries: OoxmlArchiveEntries, edit: SpreadsheetEdit, allowFormulas = false) {
     if (!edit.sheetId)
         throw new TypeError('XLSX data tool sheetId must not be empty');
     const workbook = parseXlsxWorkbookModel(entries);
-    const sheet = workbook.sheets.find(({ id }) => id === edit.sheetId);
+    const sheet = workbook.sheets.find(({ id }: { id: string }) => id === edit.sheetId);
     if (!sheet || sheet.kind !== 'worksheet')
         throw new Error(`XLSX editable worksheet was not found: ${edit.sheetId}`);
     const range = parseXlsxCellRangeReference(edit.range);
@@ -303,19 +304,19 @@ function dataContext(entries, edit, allowFormulas = false) {
     }
     return { workbook, sheet, range, height, model, sharedStrings };
 }
-function scalarMatrix(context) {
-    const byReference = new Map(context.model.cells.map((cell) => [cell.reference, cell]));
+function scalarMatrix(context: Record<string, any>) {
+    const byReference = new Map(context.model.cells.map((cell: Record<string, any>) => [cell.reference, cell]));
     const rows = [];
     for (let row = context.range.start.row; row <= context.range.end.row; row += 1) {
         const values = [];
         for (let column = context.range.start.column; column <= context.range.end.column; column += 1) {
-            values.push(scalarValue(byReference.get(formatXlsxCellReference({ row, column }))?.content, context.sharedStrings));
+            values.push(scalarValue((byReference.get(formatXlsxCellReference({ row, column })) as { content: any })?.content, context.sharedStrings));
         }
         rows.push(values);
     }
     return rows;
 }
-function scalarValue(content, sharedStrings, typed = false) {
+function scalarValue(content: Record<string, any>, sharedStrings: Record<string, any>, typed = false) {
     if (!content) return null;
     if (content.kind === 'number' || content.kind === 'boolean') return content.value;
     if (content.kind === 'error') return content.code;
@@ -338,18 +339,18 @@ function scalarValue(content, sharedStrings, typed = false) {
     }
     return null;
 }
-function inside(range, cell) {
+function inside(range: XlsxCellRangeReference, cell: XlsxWorksheetCellModel) {
     return cell.row >= range.start.row && cell.row <= range.end.row
         && cell.column >= range.start.column && cell.column <= range.end.column;
 }
 // Match SORT's type order. All errors tie, distinct from literal strings such as "#N/A".
 const sortError = Symbol('error');
-function sortRank(value) {
+function sortRank(value: any) {
     if (typeof value === 'number') return 0;
     if (typeof value === 'string') return 1;
     return value === sortError ? 3 : 2;
 }
-function compareValues(left, right, collator) {
+function compareValues(left: string | number, right: string | number, collator: Record<string, any>) {
     if (left === right) return 0;
     if (left === null || left === undefined) return 1;
     if (right === null || right === undefined) return -1;
@@ -357,6 +358,6 @@ function compareValues(left, right, collator) {
     if (rank) return rank;
     return typeof left === 'string' ? collator.compare(left, right) : Number(left) - Number(right);
 }
-function normalizedKey(value) {
+function normalizedKey(value: string | number | boolean | null | undefined) {
     return typeof value === 'string' ? value.toLocaleLowerCase('und') : JSON.stringify(value);
 }

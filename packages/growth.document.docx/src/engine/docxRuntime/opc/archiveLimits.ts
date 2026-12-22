@@ -6,7 +6,7 @@ import { DocxPartStore } from './partStore.js';
 type Limits = Partial<Record<keyof ReturnType<typeof archiveBudget> | 'maxNestedDepth' | 'maxParts', number>>;
 
 export function docxArchiveBudget(limits: Limits = {}) {
-  const common = archiveBudget(limits);
+  const common = archiveBudget(limits as Parameters<typeof archiveBudget>[0]);
   const maxNestedDepth = limits.maxNestedDepth ?? 8;
   const maxParts = limits.maxParts ?? common.maxEntries;
   if (!Number.isSafeInteger(maxNestedDepth) || maxNestedDepth < 0) {

@@ -1,11 +1,11 @@
-// @ts-nocheck
+import type { XlsxPackageInspection } from './spreadsheetTypes.js';
 import { readXlsxPackageGraph, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
 import * as path from 'node:path';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
-import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 export const XLSX_SHEET_METADATA_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheetMetadata+xml';
-export function ensureXlsxMetadataPart(entries, inspection, baseName, relationshipBase) {
+export function ensureXlsxMetadataPart(entries: Map<string, Uint8Array>, inspection: XlsxPackageInspection, baseName: string, relationshipBase: string): string {
     if (inspection.parts.metadata)
         return inspection.parts.metadata;
     const directory = path.posix.dirname(inspection.parts.workbook);
@@ -25,7 +25,7 @@ export function ensureXlsxMetadataPart(entries, inspection, baseName, relationsh
     }, xlsxPartDrafts(entries));
     return partPath;
 }
-export function allocateXlsxPartPath(entries, directory, baseName) {
+export function allocateXlsxPartPath(entries: { has(name: string): boolean }, directory: string, baseName: string): string {
     let partPath = path.posix.join(directory, `${baseName}.xml`);
     for (let suffix = 1; entries.has(partPath); suffix += 1) {
         if (suffix > 999_999)
@@ -35,12 +35,12 @@ export function allocateXlsxPartPath(entries, directory, baseName) {
     return partPath;
 }
 // The same allocator is used when materializing a newly authored error cache.
-export function xlsxErrorCacheParts(ast) {
+export function xlsxErrorCacheParts(ast: Record<string, any>) {
     const prior = ast.metadataCatalog;
     const workbook = ast.source.workbookPart;
     const base = path.posix.dirname(workbook);
-    const entries = new Set(ast.source.parts.map(part => part.path));
-    const rels = part => path.posix.join(path.posix.dirname(part), '_rels', path.posix.basename(part)+'.rels');
+    const entries = new Set(ast.source.parts.map((part: Record<string, any>) => part.path));
+    const rels = (part: string) => path.posix.join(path.posix.dirname(part), '_rels', path.posix.basename(part)+'.rels');
     const metadata = prior?.partPath ?? allocateXlsxPartPath(entries,path.posix.join(base,'metadata'),'rich-values');
     const catalog = prior?.richValues?.parts;
     if (catalog) return [metadata,catalog.data,catalog.structure];
@@ -49,7 +49,7 @@ export function xlsxErrorCacheParts(ast) {
     return [metadata,data,allocateXlsxPartPath(entries,directory,'rich-value-structures'),
         '[Content_Types].xml',rels(metadata),rels(data),rels(workbook)];
 }
-export function allocateXlsxRelationshipId(existingIds, base) {
+export function allocateXlsxRelationshipId(existingIds: readonly string[], base: string): string {
     const existing = new Set(existingIds);
     if (!existing.has(base))
         return base;

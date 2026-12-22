@@ -1,8 +1,9 @@
-// @ts-nocheck
+import type { PdfMatrix, PdfTextOperationState } from '../pdfTypes.js';
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { IDENTITY_PDF_MATRIX as IDENTITY_MATRIX, multiplyPdfMatrix as multiplyMatrix, } from '../geometry/pdfGeometry.js';
 import { isPdfName, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { lastPdfNumberOperand } from './pdfOperatorHelpers.js';
-export function initialPdfTextOperationState() {
+export function initialPdfTextOperationState(): PdfTextOperationState {
     return {
         textState: {
             fontName: '',
@@ -19,14 +20,14 @@ export function initialPdfTextOperationState() {
         inTextObject: false,
     };
 }
-export function advancePdfTextMatrix(state, advance, vertical = false) {
+export function advancePdfTextMatrix(state: PdfTextOperationState, advance: number, vertical = false): void {
     state.textMatrix = multiplyMatrix(state.textMatrix, [1, 0, 0, 1, vertical ? 0 : advance, vertical ? advance : 0]);
 }
-export function showNextPdfTextLine(state) {
+export function showNextPdfTextLine(state: PdfTextOperationState): void {
     state.textLineMatrix = multiplyMatrix(state.textLineMatrix, [1, 0, 0, 1, 0, -state.textState.leading]);
     state.textMatrix = [...state.textLineMatrix];
 }
-export function applyPdfTextStateOperator(state, operator, operands) {
+export function applyPdfTextStateOperator(state: PdfTextOperationState, operator: string, operands: PdfValue[]): boolean {
     if (operator === 'BT') {
         state.textMatrix = [...IDENTITY_MATRIX];
         state.textLineMatrix = [...IDENTITY_MATRIX];
@@ -108,7 +109,7 @@ export function applyPdfTextStateOperator(state, operator, operands) {
     if (operator === 'Tm' && operands.length >= 6) {
         const values = operands.slice(-6).filter((entry) => typeof entry === 'number');
         if (values.length === 6) {
-            state.textMatrix = values;
+            state.textMatrix = values as PdfMatrix;
             state.textLineMatrix = [...state.textMatrix];
         }
         return true;

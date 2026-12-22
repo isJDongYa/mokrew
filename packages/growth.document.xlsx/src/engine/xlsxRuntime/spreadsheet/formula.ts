@@ -1,4 +1,8 @@
-// @ts-nocheck
+import type {
+  XlsxCellFormulaModel, XlsxDynamicArrayMetadataModel, XlsxFormulaEdit, XlsxFormulaResolution,
+  XlsxInactiveFormulaAttributes, XlsxSharedFormulaMasterModel,
+} from './spreadsheetTypes.js';
+import type { OoxmlXmlElement, XlsxCellRangeReference } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellRangeReference, parseXlsxCellReference, } from './cellReference.js';
@@ -8,10 +12,10 @@ const FORMULA_ATTRIBUTES = new Set([
     'aca', 'bx', 'ca', 'del1', 'del2', 'dt2D', 'dtr', 'r1', 'r2', 'ref', 'si', 't',
 ]);
 const MAX_FORMULA_CHARACTERS = 8_192;
-export function readXlsxFormulaSpace(element) {
+export function readXlsxFormulaSpace(element: any) {
     return readXlsxXmlSpace(element, 'formula');
 }
-export function parseXlsxCellFormula(element, cellReference, dynamicMetadata) {
+export function parseXlsxCellFormula(element: OoxmlXmlElement, cellReference: string, dynamicMetadata: XlsxDynamicArrayMetadataModel | undefined): XlsxCellFormulaModel {
     if (childOoxmlElements(element).length > 0)
         throw new Error('XLSX cell formula must contain text only');
     for (const attribute of element.attributes) {
@@ -131,7 +135,7 @@ export function parseXlsxCellFormula(element, cellReference, dynamicMetadata) {
         ...inactiveFormulaAttributes({ sharedIndex, alwaysCalculateArray, rowInput: isTwoDimensional ? rowInput : undefined }),
     });
 }
-export function validateXlsxFormulaEdit(edit, cellReference) {
+export function validateXlsxFormulaEdit(edit: XlsxFormulaEdit, cellReference: string): void {
     if (!edit || typeof edit !== 'object')
         throw new TypeError('XLSX formula edit must be an object');
     parseXlsxCellReference(cellReference);
@@ -197,9 +201,9 @@ export function validateXlsxFormulaEdit(edit, cellReference) {
         }
         return;
     }
-    throw new TypeError(`XLSX formula edit kind is invalid: ${edit.kind}`);
+    throw new TypeError(`XLSX formula edit kind is invalid: ${(edit as {kind: string}).kind}`);
 }
-export function createXlsxCellFormulaElement(prefix, namespaceUri, cellReference, edit) {
+export function createXlsxCellFormulaElement(prefix: string, namespaceUri: string, cellReference: string, edit: XlsxFormulaEdit): OoxmlXmlElement {
     validateXlsxFormulaEdit(edit, cellReference);
     const attributes = [];
     if (edit.kind !== 'normal') {
@@ -237,10 +241,14 @@ export function createXlsxCellFormulaElement(prefix, namespaceUri, cellReference
     }
     return ooxmlElement(ooxmlName(prefix, 'f', namespaceUri), attributes, text ? [{ kind: 'text', value: text }] : []);
 }
-export function resolveXlsxFormulaGroups(cells) {
-    const result = new Map();
-    const sharedMasters = new Map();
-    const groupRanges = [];
+export function resolveXlsxFormulaGroups(cells: readonly Readonly<{ reference: string; row: number; column: number; formula?: XlsxCellFormulaModel }>[]): ReadonlyMap<string, XlsxFormulaResolution> {
+    const result = new Map<string, XlsxFormulaResolution>();
+    const sharedMasters = new Map<number, Readonly<{ reference: string; formula: XlsxSharedFormulaMasterModel }>>();
+    const groupRanges: Array<Readonly<{
+    kind: 'shared' | 'array' | 'dataTable' | 'dynamicArray';
+    masterCell: string;
+    range: XlsxCellRangeReference;
+  }>> = [];
     for (const cell of cells) {
         const formula = cell.formula;
         if (!formula)
@@ -261,8 +269,8 @@ export function resolveXlsxFormulaGroups(cells) {
     }
     for (let left = 0; left < groupRanges.length; left += 1) {
         for (let right = left + 1; right < groupRanges.length; right += 1) {
-            if (rangesOverlap(groupRanges[left].range, groupRanges[right].range)) {
-                throw new Error(`Overlapping XLSX formula ranges: ${groupRanges[left].range.reference} and ${groupRanges[right].range.reference}`);
+            if (rangesOverlap(groupRanges[left]!.range, groupRanges[right]!.range)) {
+                throw new Error(`Overlapping XLSX formula ranges: ${groupRanges[left]!.range.reference} and ${groupRanges[right]!.range.reference}`);
             }
         }
     }
@@ -300,54 +308,64 @@ export function resolveXlsxFormulaGroups(cells) {
     }
     return result;
 }
-function requireFormulaText(text, label) {
+function requireFormulaText(text: string, label: string): void {
     if (!text)
         throw new Error(`XLSX ${label} formula text must not be empty`);
 }
-function validateEditText(text, label) {
+function validateEditText(text: string, label: string): void {
     if (typeof text !== 'string' || !text)
         throw new TypeError(`XLSX ${label} formula text must be a non-empty string`);
     if (text.length > MAX_FORMULA_CHARACTERS)
         throw new RangeError(`XLSX formula exceeds ${MAX_FORMULA_CHARACTERS} characters`);
 }
-function unsignedEdit(value, label) {
+function unsignedEdit(value: number, label: string): number {
     if (!Number.isSafeInteger(value) || value < 0 || value > 0xFFFF_FFFF) {
         throw new RangeError(`XLSX ${label} must be an unsigned 32-bit integer: ${value}`);
     }
     return value;
 }
-function assertRangeContains(range, cell, label) {
+function assertRangeContains(range: XlsxCellRangeReference, cell: string, label: string): void {
     const reference = parseXlsxCellReference(cell);
     if (!rangeContains(range, reference.row, reference.column)) {
         throw new Error(`XLSX ${label} master ${cell} is outside ${range.reference}`);
     }
 }
-function rangeContains(range, row, column) {
+function rangeContains(range: XlsxCellRangeReference, row: number, column: number): boolean {
     return row >= range.start.row && row <= range.end.row
         && column >= range.start.column && column <= range.end.column;
 }
-function rangesOverlap(left, right) {
+function rangesOverlap(left: XlsxCellRangeReference, right: XlsxCellRangeReference): boolean {
     return left.start.row <= right.end.row && right.start.row <= left.end.row
         && left.start.column <= right.end.column && right.start.column <= left.end.column;
 }
-function inactiveFormulaAttributes(values) {
+function inactiveFormulaAttributes(values: Readonly<{
+    range?: XlsxCellRangeReference;
+    sharedIndex?: number;
+    alwaysCalculateArray?: boolean;
+    twoDimensional?: boolean;
+    rowInput?: boolean;
+    inputCell1?: string;
+    inputCell2?: string;
+    input1Deleted?: boolean;
+    input2Deleted?: boolean;
+  }>): Readonly<{ inactiveAttributes?: XlsxInactiveFormulaAttributes }> {
     const inactive = Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
     return Object.keys(inactive).length === 0
         ? Object.freeze({})
         : Object.freeze({ inactiveAttributes: Object.freeze(inactive) });
 }
-function optionalRange(element, name) {
+function optionalRange(element: OoxmlXmlElement, name: string): XlsxCellRangeReference | undefined {
     const raw = getOoxmlAttribute(element, undefined, name);
     return raw === undefined ? undefined : parseXlsxCellRangeReference(raw);
 }
-function optionalCell(element, name) {
+function optionalCell(element: OoxmlXmlElement, name: string): string | undefined {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         return undefined;
     const parsed = parseXlsxCellReference(raw);
     return canonicalCell(parsed.column, parsed.row);
 }
-function canonicalCell(column, row) {
+function canonicalCell(column: number, row: number): string {
     let value = column;
     let letters = '';
     while (value > 0) {
@@ -356,16 +374,16 @@ function canonicalCell(column, row) {
     }
     return `${letters}${row}`;
 }
-function canonicalReference(value) {
+function canonicalReference(value: string): string {
     if (typeof value !== 'string')
         throw new TypeError('XLSX formula cell reference must be a string');
     const parsed = parseXlsxCellReference(value);
     return canonicalCell(parsed.column, parsed.row);
 }
-function booleanAttribute(element, name, defaultValue) {
+function booleanAttribute(element: OoxmlXmlElement, name: string, defaultValue: boolean): boolean {
     return optionalBooleanAttribute(element, name) ?? defaultValue;
 }
-function optionalBooleanAttribute(element, name) {
+function optionalBooleanAttribute(element: OoxmlXmlElement, name: string): boolean | undefined {
     const raw = getOoxmlAttribute(element, undefined, name)?.replace(/^[\t\n\r ]+|[\t\n\r ]+$/gu,'');
     if (raw === undefined)
         return undefined;
@@ -375,7 +393,7 @@ function optionalBooleanAttribute(element, name) {
         return false;
     throw new Error(`XLSX formula ${name} must be a boolean: ${raw}`);
 }
-function optionalUnsignedAttribute(element, name) {
+function optionalUnsignedAttribute(element: OoxmlXmlElement, name: string): number | undefined {
     const raw = getOoxmlAttribute(element, undefined, name)?.replace(/^[\t\n\r ]+|[\t\n\r ]+$/gu,'');
     if (raw === undefined)
         return undefined;

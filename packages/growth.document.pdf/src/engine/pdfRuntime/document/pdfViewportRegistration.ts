@@ -95,7 +95,7 @@ export function projectPdfViewport(model:Model,raw:Value,box:number[],geometry:n
     if(!gcs)return;
     const info=(key:string)=>pdfStructureResolvedValue(model,gcs.entries[key]);
     const type=pdfNameValue(info('Type')),epsg=info('EPSG'),wkt=pdfStructureStringValue(info('WKT'));
-    if((type!=='GEOGCS' && type!=='PROJCS')||(!(Number.isSafeInteger(epsg)&&epsg>0) && !wkt))return;
+    if((type!=='GEOGCS' && type!=='PROJCS')||(!(Number.isSafeInteger(epsg)&&(epsg! as number)>0) && !wkt))return;
     const [x0,y0,x1,y1]=box as [number,number,number,number];
     if(!(x1>x0 && y1>y0))return;
     const local=points(geometry).map(([x,y]):Pair=>[(x-x0)/(x1-x0),(y-y0)/(y1-y0)]);
@@ -131,7 +131,7 @@ export function projectPdfViewport(model:Model,raw:Value,box:number[],geometry:n
         type==='GEOGCS'&&(Math.abs(a)>90||Math.abs(b)>180)))return;
     const pdu=get('PDU');
     const units=Array.isArray(pdu)&&pdu.length===3?pdu.map(v=>pdfNameValue(pdfStructureResolvedValue(model,v))):undefined;
-    return {coordinateSystem:{type,...(Number.isSafeInteger(epsg)&&epsg>0?{epsg}:{}),...(wkt?{wkt}:{})},
+    return {coordinateSystem:{type,...(Number.isSafeInteger(epsg)&&(epsg! as number)>0?{epsg}:{}),...(wkt?{wkt}:{})},
         ...(units?.every(Boolean)?{displayUnits:units}:{}),bounds:limits,
         ...(type==='GEOGCS'?{unit:'deg',points:world.map(([latitude,longitude])=>({latitude,longitude}))}
             :{points:world.map(([easting,northing])=>({easting,northing}))})};

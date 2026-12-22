@@ -1,4 +1,8 @@
-// @ts-nocheck
+import type {
+  WordAstContext, WordDocumentEditCommand, WordMoveRange, WordPartChanges, WordSettingsPart,
+  WordTextRunEdit,
+} from '../../wordTypes.js';
+import type { OoxmlDraftEntries, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode, OoxmlXmlParent } from '@mokrew/document/opc/ooxml/index';
 import { setNativeParagraphId } from './wordAttributeNames.js';
 import { modelNamespaces } from '../../ast/wordMarkup.js';
 import { newWordPart } from '../../ast/wordNodes.js';
@@ -22,7 +26,7 @@ import { ensurePartRelationship, ensureContentTypeOverride, ensureWordChild, dir
 
 import { insertWordSetting } from './wordSettingsOrder.js';
 
-function replaceMovedParagraphKind(context, paragraph, from, to, nextRevisionId, author, date) {
+function replaceMovedParagraphKind(context: WordAstContext, paragraph: OoxmlXmlElement, from: 'moveFrom' | 'moveTo', to: 'moveFrom' | 'moveTo', nextRevisionId: () => string, author: string, date: string): void {
     const revisions = findOoxmlElements(paragraph, context.wordNamespace, from);
     for (const revision of revisions) {
         const parent = findParent(paragraph, revision);
@@ -36,7 +40,7 @@ function replaceMovedParagraphKind(context, paragraph, from, to, nextRevisionId,
     }
 }
 
-function resolveWordRevision(context, revisionId, resolution, { projection = false, allowMissing = false } = {}) {
+function resolveWordRevision(context: WordAstContext, revisionId: string, resolution: 'accept' | 'reject', { projection = false, allowMissing = false } = {}): void {
     const normalizedId = revisionId.trim();
     if (!normalizedId)
         throw new TypeError('DOCX revision id must not be empty');
@@ -67,9 +71,9 @@ function resolveWordRevision(context, revisionId, resolution, { projection = fal
     }
     const targetRevisionIds = new Set([normalizedId]);
     let matches = 0;
-    const resolveChildren = (parent, ancestors = []) => {
+    const resolveChildren = (parent: OoxmlXmlParent, ancestors: any[] = []) => {
         for (let index = 0; index < parent.children.length; index += 1) {
-            const child = parent.children[index];
+            const child = parent.children[index]!;
             if (child.kind !== 'element')
                 continue;
             const revisionKind = wordRevisionContainerKind(child);
@@ -91,14 +95,14 @@ function resolveWordRevision(context, revisionId, resolution, { projection = fal
                     ? revisionKind === 'ins' || revisionKind === 'moveTo'
                     : revisionKind === 'del' || revisionKind === 'moveFrom';
                 const [paragraph, properties] = ancestors.slice(-2);
-                if (paragraph && properties && isWord(paragraph, 'p') && isWord(properties, 'pPr') && isWord(parent, 'rPr')
+                if (paragraph && properties && isWord(paragraph, 'p') && isWord(properties, 'pPr') && isWord(parent as OoxmlXmlElement, 'rPr')
                     && (revisionKind === 'ins' || revisionKind === 'del')) {
                     if (!keepsContents) mergeWordParagraphMark(paragraph, properties, ancestors.at(-3));
                     parent.children.splice(index--, 1);
                     continue;
                 }
                 const replacement = keepsContents
-                    ? child.children.map((node) => restoreRejectedDeletionText(context, node, revisionKind))
+                    ? child.children.map((node: OoxmlXmlNode) => restoreRejectedDeletionText(context, node, revisionKind))
                     : [];
                 parent.children.splice(index, 1, ...replacement);
                 for (const replacementNode of replacement) {
@@ -120,11 +124,11 @@ function resolveWordRevision(context, revisionId, resolution, { projection = fal
         throw new Error(`DOCX revision was not found: ${normalizedId}`);
 }
 
-function mergeWordParagraphMark(paragraph, properties, container) {
+function mergeWordParagraphMark(paragraph: OoxmlXmlElement, properties: OoxmlXmlElement, container: OoxmlXmlElement | undefined) {
     if (!container) return;
     const currentIndex = container.children.indexOf(paragraph);
     const following = container.children.slice(currentIndex + 1).find(node =>
-        node.kind === 'element' && ['p', 'tbl', 'sdt', 'altChunk', 'sectPr'].includes(node.name.localName));
+        node.kind === 'element' && ['p', 'tbl', 'sdt', 'altChunk', 'sectPr'].includes(node.name.localName)) as OoxmlXmlElement;
     if (!following || !isWord(following, 'p')) return;
     const followingProperties = childOoxmlElements(following).find(node => isWord(node, 'pPr'));
     const followingIndex = container.children.indexOf(following);
@@ -133,14 +137,18 @@ function mergeWordParagraphMark(paragraph, properties, container) {
         ...(followingProperties ? [followingProperties] : []),
         ...paragraph.children.filter(node => node !== properties),
         ...container.children.slice(currentIndex + 1, followingIndex),
-        ...following.children.filter(node => node !== followingProperties),
+        ...(following.children as OoxmlXmlElement[]).filter((node: OoxmlXmlElement) => node !== followingProperties),
     ];
     container.children.splice(currentIndex + 1, followingIndex - currentIndex);
 }
 
-function resolveWordTableStructureRevision(context, revisionId, resolution, projection = false) {
-    const matches = [];
-    const inspect = (parent) => {
+function resolveWordTableStructureRevision(context: WordAstContext, revisionId: string, resolution: 'accept' | 'reject', projection = false): boolean {
+    const matches: Array<Readonly<{
+    marker: OoxmlXmlElement;
+    kind: 'row-insert' | 'row-delete' | 'cell-insert' | 'cell-delete';
+    owner: OoxmlXmlElement;
+  }>> = [];
+    const inspect = (parent: OoxmlXmlParent) => {
         for (const child of parent.children) {
             if (child.kind !== 'element')
                 continue;
@@ -170,7 +178,7 @@ function resolveWordTableStructureRevision(context, revisionId, resolution, proj
     const kinds = new Set(matches.map(({ kind }) => kind));
     if (kinds.size !== 1)
         throw new Error(`DOCX structure revision ${revisionId} mixes incompatible operations`);
-    const kind = matches[0].kind;
+    const kind = matches[0]!.kind;
     const removesStructure = resolution === 'accept'
         ? kind === 'row-delete' || kind === 'cell-delete'
         : kind === 'row-insert' || kind === 'cell-insert';
@@ -191,7 +199,7 @@ function resolveWordTableStructureRevision(context, revisionId, resolution, proj
         }
         return true;
     }
-    const firstCell = matches[0].owner;
+    const firstCell = matches[0]!.owner;
     const firstRow = tableMemberOwner(context.root, firstCell);
     const table = firstRow && tableMemberOwner(context.root, firstRow);
     if (!firstRow || !isWord(firstRow, 'tr') || !table || !isWord(table, 'tbl')) {
@@ -208,7 +216,7 @@ function resolveWordTableStructureRevision(context, revisionId, resolution, proj
     return true;
 }
 
-function unwrapWordMoveRange(context, parent, start, end, revisionIds) {
+function unwrapWordMoveRange(context: WordAstContext, parent: OoxmlXmlParent, start: OoxmlXmlElement, end: OoxmlXmlElement, revisionIds: ReadonlySet<string>): void {
     let index = parent.children.indexOf(start) + 1;
     while (index < parent.children.indexOf(end)) {
         const child = parent.children[index];
@@ -234,9 +242,9 @@ function unwrapWordMoveRange(context, parent, start, end, revisionIds) {
     }
 }
 
-function unwrapWordMoveRevisions(context, parent, revisionIds) {
+function unwrapWordMoveRevisions(context: WordAstContext, parent: OoxmlXmlParent, revisionIds: ReadonlySet<string>): void {
     for (let index = 0; index < parent.children.length; index += 1) {
-        const child = parent.children[index];
+        const child = parent.children[index]!;
         if (child.kind !== 'element')
             continue;
         const isMove = wordNamespaces.has(child.name.namespaceUri)
@@ -256,14 +264,14 @@ function unwrapWordMoveRevisions(context, parent, revisionIds) {
     }
 }
 
-function retainedWordMoveChildren(context, member) {
-    return member.children.map(node => restoreRejectedDeletionText(context, cloneOoxmlNode(node), member.name.localName, true));
+function retainedWordMoveChildren(context: WordAstContext, member: OoxmlXmlElement | undefined) {
+    return member!.children.map((node: OoxmlXmlNode) => restoreRejectedDeletionText(context, cloneOoxmlNode(node), member!.name.localName as Parameters<typeof restoreRejectedDeletionText>[2], true));
 }
 
-function resolveWordCrossParagraphMove(context, range, removesRange) {
+function resolveWordCrossParagraphMove(context: WordAstContext, range: WordMoveRange, removesRange: boolean) {
     removeNode(context.root, range.start);
     removeNode(context.root, range.end);
-    for (const { node } of [...range.members].reverse()) {
+    for (const { node } of [...range.members!].reverse()) {
         const parent = findParent(context.root, node);
         if (!parent) continue;
         if (removesRange && isWord(parent, 'rPr')) {
@@ -278,14 +286,14 @@ function resolveWordCrossParagraphMove(context, range, removesRange) {
     }
 }
 
-function collectWordMoveRanges(context) {
+function collectWordMoveRanges(context: WordAstContext): WordMoveRange[] {
     return collectMoveRanges(context.body);
 }
 
-function pairedWordMoveRevision(context, revisionId, projection = false) {
+function pairedWordMoveRevision(context: WordAstContext, revisionId: string, projection = false): Readonly<{ revisionIds: ReadonlySet<string>; ranges: readonly WordMoveRange[] }> | undefined {
     const ranges = collectWordMoveRanges(context);
-    const pairRanges = completeWordMovePairs(ranges).find(group => group.some(range => range.revisionIds.includes(revisionId)));
-    if (pairRanges) return { revisionIds: new Set(pairRanges.flatMap(range => range.revisionIds)), ranges: pairRanges };
+    const pairRanges = completeWordMovePairs(ranges).find(group => group.some((range: Record<string, any>) => range.revisionIds.includes(revisionId)));
+    if (pairRanges) return { revisionIds: new Set(pairRanges.flatMap((range: Record<string, any>) => range.revisionIds)), ranges: pairRanges };
     if (ranges.some(range => range.revisionIds.includes(revisionId))
         || !projection && ['moveFrom', 'moveTo'].some(kind => findOoxmlElements(context.body, context.wordNamespace, kind)
             .some(item => getOoxmlAttribute(item, context.wordNamespace, 'id') === revisionId))) {
@@ -294,7 +302,7 @@ function pairedWordMoveRevision(context, revisionId, projection = false) {
     return undefined;
 }
 
-function wordPropertyRevisionKind(element) {
+function wordPropertyRevisionKind(element: OoxmlXmlElement): 'pPrChange' | 'rPrChange' | 'tblPrChange' | 'trPrChange' | 'tcPrChange' | 'sectPrChange' | 'tblPrExChange' | 'tblGridChange' | undefined {
     if (!wordNamespaces.has(element.name.namespaceUri))
         return undefined;
     if (element.name.localName === 'pPrChange'
@@ -309,7 +317,7 @@ function wordPropertyRevisionKind(element) {
     return undefined;
 }
 
-function resolveWordPropertyRevision(parent, index, revision, resolution) {
+function resolveWordPropertyRevision(parent: OoxmlXmlParent, index: number, revision: OoxmlXmlElement, resolution: 'accept' | 'reject'): void {
     if (resolution === 'accept') {
         parent.children.splice(index, 1);
         return;
@@ -329,7 +337,7 @@ function resolveWordPropertyRevision(parent, index, revision, resolution) {
     const retained = isWord(parent, 'sectPr') ? ['headerReference', 'footerReference']
         : isWord(parent, 'pPr') ? ['rPr', 'sectPr']
         : isWord(parent, 'trPr') ? ['ins', 'del'] : [];
-    const independent = node => node.kind === 'element' && retained.some(name => isWord(node, name));
+    const independent = (node: OoxmlXmlNode) => node.kind === 'element' && retained.some(name => isWord(node, name));
     const live = parent.children.filter(independent);
     const previous = snapshot.children.filter(node => !independent(node)).map(cloneOoxmlNode);
     parent.attributes = snapshot.attributes.map(({ name, value }) => ({ name, value }));
@@ -339,16 +347,16 @@ function resolveWordPropertyRevision(parent, index, revision, resolution) {
     ];
 }
 
-function wordTrackChangesEnabled(parts, documentPartPath) {
+function wordTrackChangesEnabled(parts: WordPartChanges, documentPartPath: string): boolean {
     const partPath = wordSettingsPartPath(parts, documentPartPath);
     if (!partPath)
         return false;
     const settings = parts.inspect(partPath);
-    const root = settings.children.find((node) => node.kind === 'element' && node.name.localName === 'settings');
+    const root = settings.children.find((node): node is OoxmlXmlElement => node.kind === 'element' && node.name.localName === 'settings');
     // Forced recording is independent of the user's ordinary tracking preference.
     const protection = root && directWordChild(root, 'documentProtection');
     if (protection && getOoxmlAttribute(protection, protection.name.namespaceUri, 'edit') === 'trackedChanges'
-        && ['true','1','on'].includes(getOoxmlAttribute(protection, protection.name.namespaceUri, 'enforcement')?.toLowerCase())) return true;
+        && ['true','1','on'].includes(getOoxmlAttribute(protection, protection.name.namespaceUri, 'enforcement')?.toLowerCase()!)) return true;
     const tracking = root && directWordChild(root, 'trackRevisions');
     if (!tracking)
         return false;
@@ -356,7 +364,7 @@ function wordTrackChangesEnabled(parts, documentPartPath) {
     return value === undefined || (value !== '0' && value !== 'false' && value !== 'off');
 }
 
-function setWordTrackChanges(documentPartPath, context, enabled) {
+function setWordTrackChanges(documentPartPath: string, context: WordAstContext, enabled: boolean): void {
     const settings = enabled
         ? ensureWordSettingsPart(documentPartPath, context)
         : openWordSettingsPart(documentPartPath, context);
@@ -368,7 +376,7 @@ function setWordTrackChanges(documentPartPath, context, enabled) {
     writeWordSettingsPart(context, settings);
 }
 
-function setWordDocumentProtection(documentPartPath, context, protection) {
+function setWordDocumentProtection(documentPartPath: string, context: WordAstContext, protection: Record<string, any>) {
     if (protection === null) {
         const settings = openWordSettingsPart(documentPartPath, context);
         if (!settings)
@@ -401,32 +409,32 @@ function setWordDocumentProtection(documentPartPath, context, protection) {
         insertWordSetting(settings.root, target);
     }
     const strict = current.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml;
-    const lexical = value => strict ? String(value) : value ? '1' : '0';
+    const lexical = (value: any) => strict ? String(value) : value ? '1' : '0';
     setOoxmlAttribute(target, wordAttribute(current, 'edit', '').name, protection.edit);
     setOoxmlAttribute(target, wordAttribute(current, 'enforcement', '').name, lexical(protection.enforcement));
     setOoxmlAttribute(target, wordAttribute(current, 'formatting', '').name, lexical(protection.formatting));
     writeWordSettingsPart(context, settings);
 }
 
-function wordSettingsContext(context, root) {
+function wordSettingsContext(context: WordAstContext, root: OoxmlXmlElement) {
     const prefix = root.name.prefix || existingNamespacePrefix(root, context.wordNamespace) || stableNamespacePrefix(context.wordNamespace);
     ensureNamespace(root, prefix, context.wordNamespace);
     return { ...context, wordPrefix: prefix };
 }
 
-function writeWordSettingsPart(context, { partPath, document }) {
+function writeWordSettingsPart(context: WordAstContext, { partPath, document }: Record<string, any>) {
     context.partChanges.write(partPath, document);
 }
 
-function wordSettingsPartPath(parts, documentPartPath) {
+function wordSettingsPartPath(parts: WordPartChanges, documentPartPath: string) {
     // Match the same owner as the parser, not a similarly named opaque part.
     return findRelatedWordPart(parts, documentPartPath, {
         test: type => type === OOXML_NAMESPACE.relationshipAttributes + '/settings'
             || type === OOXML_NAMESPACE.strictRelationshipAttributes + '/settings',
-    });
+    } as Parameters<typeof findRelatedWordPart>[2]);
 }
 
-function openWordSettingsPart(documentPartPath, context) {
+function openWordSettingsPart(documentPartPath: string, context: WordAstContext): WordSettingsPart | undefined {
     const partPath = wordSettingsPartPath(context.partChanges, documentPartPath);
     if (!partPath)
         return undefined;
@@ -436,10 +444,10 @@ function openWordSettingsPart(documentPartPath, context) {
         && node.name.localName === 'settings'));
     if (!root)
         throw new Error(`DOCX settings root is missing: ${partPath}`);
-    return { partPath, document, root };
+    return { partPath, document, root: root as OoxmlXmlElement };
 }
 
-function ensureWordSettingsPart(documentPartPath, context) {
+function ensureWordSettingsPart(documentPartPath: string, context: WordAstContext): WordSettingsPart {
     const existing = openWordSettingsPart(documentPartPath, context);
     const partPath = existing?.partPath
         ?? uniquePartPath(context.partChanges, path.posix.dirname(documentPartPath), 'settings.xml');
@@ -455,10 +463,10 @@ function ensureWordSettingsPart(documentPartPath, context) {
         ? 'http://purl.oclc.org/ooxml/officeDocument/relationships/settings'
         : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings', path.posix.relative(path.posix.dirname(documentPartPath), partPath), undefined);
     ensureContentTypeOverride(context.partChanges, `/${partPath}`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml');
-    return { partPath, document, root };
+    return { partPath, document, root: root as OoxmlXmlElement };
 }
 
-function wordRevisionContainerKind(element) {
+function wordRevisionContainerKind(element: OoxmlXmlElement): 'ins' | 'del' | 'moveFrom' | 'moveTo' | undefined {
     if (!wordNamespaces.has(element.name.namespaceUri))
         return undefined;
     if (element.name.localName === 'ins'
@@ -469,7 +477,7 @@ function wordRevisionContainerKind(element) {
     return undefined;
 }
 
-function restoreRejectedDeletionText(context, node, revisionKind, preserveNested = false) {
+function restoreRejectedDeletionText(context: WordAstContext, node: OoxmlXmlNode, revisionKind: 'ins' | 'del' | 'moveFrom' | 'moveTo', preserveNested = false): OoxmlXmlNode {
     if (node.kind !== 'element')
         return node;
     if (preserveNested && wordRevisionContainerKind(node)) return node;
@@ -488,8 +496,8 @@ function restoreRejectedDeletionText(context, node, revisionKind, preserveNested
     };
 }
 
-function parseWordAst(document, partPath, entries) {
-    const root = document.children.find((node) => node.kind === 'element' && wordNamespaces.has(node.name.namespaceUri) && node.name.localName === 'document');
+function parseWordAst(document: OoxmlXmlDocument, partPath: string, entries: OoxmlDraftEntries): Omit<WordAstContext, "partChanges"> {
+    const root = document.children.find((node): node is OoxmlXmlElement => node.kind === 'element' && wordNamespaces.has(node.name.namespaceUri) && node.name.localName === 'document');
     if (!root)
         throw new Error(`DOCX document root is missing: ${partPath}`);
     const body = childOoxmlElements(root).find((element) => isWord(element, 'body'));
@@ -506,16 +514,16 @@ function parseWordAst(document, partPath, entries) {
     };
 }
 
-function wordParagraphs(context) {
+function wordParagraphs(context: WordAstContext): OoxmlXmlElement[] {
     return findOoxmlElements(context.document, context.wordNamespace, 'p');
 }
 
-export function activeWordElements(context, onAlternate = undefined) {
-    const elements = new Set();
-    const locked = [];
+export function activeWordElements(context: WordAstContext, onAlternate: ((...args: any[]) => void) | undefined = undefined) {
+    const elements = new Set<OoxmlXmlElement>();
+    const locked: OoxmlXmlElement[] = [];
     processMarkupCompatibility(context.document, new Set([...SUPPORTED_DOCX_NAMESPACES,...modelNamespaces]), {
         onAlternate,
-        onElement: source => {
+        onElement: (source: OoxmlXmlElement) => {
             const {namespaceUri, localName} = source.name;
             if (namespaceUri === context.wordNamespace) elements.add(source);
             if (localName === 'lockedCanvas' && (namespaceUri === OOXML_NAMESPACE.lockedCanvas
@@ -528,7 +536,7 @@ export function activeWordElements(context, onAlternate = undefined) {
     return elements;
 }
 
-function requireParagraph(context, id) {
+function requireParagraph(context: WordAstContext, id: string): OoxmlXmlElement {
     const paragraphs = wordParagraphs(context);
     const normalized = id.toLowerCase();
     const candidates = paragraphs.filter((element, index) => paragraphId(element, index).toLowerCase() === normalized);
@@ -541,7 +549,7 @@ function requireParagraph(context, id) {
     return paragraph;
 }
 
-function requireTable(context, id) {
+function requireTable(context: WordAstContext, id: string): OoxmlXmlElement {
     const normalized = id.toLowerCase();
     const candidates = findOoxmlElements(context.document, context.wordNamespace, 'tbl').filter(element => {
         const nativeId = getOoxmlAttribute(element, OOXML_NAMESPACE.mokrewWordIdentifiers, 'id');
@@ -554,26 +562,26 @@ function requireTable(context, id) {
     return table;
 }
 
-function structuralWordNodeId(kind, element) {
+function structuralWordNodeId(kind: 'table' | 'row' | 'cell', element: OoxmlXmlElement): string {
     const id = getOoxmlAttribute(element, OOXML_NAMESPACE.mokrewWordIdentifiers, 'id');
     if (!id)
         throw new Error(`DOCX ${kind} is missing its persistent identity`);
     return `word:${kind}:${id}`;
 }
 
-function tableMemberOwner(root, node) {
+function tableMemberOwner(root: OoxmlXmlElement, node: OoxmlXmlElement) {
     let owner = findParent(root, node);
-    while (owner && ['customXml', 'sdt', 'sdtContent'].some(kind => isWord(owner, kind))) {
+    while (owner && ['customXml', 'sdt', 'sdtContent'].some(kind => isWord(owner!, kind))) {
         owner = findParent(root, owner);
     }
     return owner;
 }
 
-function tableRows(table) {
+function tableRows(table: OoxmlXmlElement): OoxmlXmlElement[] {
     return wordTableMembers(table, 'tr');
 }
 
-function requireTableRowIndex(table, rowId) {
+function requireTableRowIndex(table: OoxmlXmlElement, rowId: string): number {
     const normalized = rowId.toLowerCase();
     const index = tableRows(table).findIndex((row) => structuralWordNodeId('row', row).toLowerCase() === normalized);
     if (index < 0)
@@ -581,7 +589,12 @@ function requireTableRowIndex(table, rowId) {
     return index;
 }
 
-function requireTableCellPosition(table, cellId) {
+function requireTableCellPosition(table: OoxmlXmlElement, cellId: string): Readonly<{
+  rowIndex: number;
+  cellIndex: number;
+  gridColumnIndex: number;
+  cell: OoxmlXmlElement;
+}> {
     const normalized = cellId.toLowerCase();
     const grid = directWordChild(table, 'tblGrid');
     const columns = grid && childOoxmlElements(grid).filter(element => isWord(element, 'gridCol')).length;
@@ -598,7 +611,7 @@ function requireTableCellPosition(table, cellId) {
     throw new Error(`DOCX table cell was not found: ${cellId}`);
 }
 
-function replaceWordText(context, command) {
+function replaceWordText(context: WordAstContext, command: Extract<WordDocumentEditCommand, { kind: 'word.replaceText' }>): void {
     if (!command.search || command.search.length > 100_000) {
         throw new TypeError('DOCX search text must contain between 1 and 100,000 characters');
     }
@@ -647,11 +660,11 @@ function replaceWordText(context, command) {
         throw new Error(`DOCX search text was not found: ${command.search}`);
 }
 
-function setWordLastRenderedPageBreaks(context, requested) {
+function setWordLastRenderedPageBreaks(context: WordAstContext, requested: readonly Readonly<{ paragraphId: string; offset: number }>[]): void {
     if (requested.length > 100_000) {
         throw new TypeError('DOCX pagination metadata cannot exceed 100,000 page breaks');
     }
-    const seen = new Set();
+    const seen = new Set<string>();
     const targets = requested.map(({ paragraphId: requestedId, offset: requestedOffset }) => {
         const paragraph = requireParagraph(context, requestedId);
         const offset = validatedTextOffset(requestedOffset, wordVisibleTextLength(paragraph), 'offset');
@@ -661,13 +674,13 @@ function setWordLastRenderedPageBreaks(context, requested) {
         seen.add(key);
         return { paragraph, offset };
     });
-    for (const [index, paragraph] of wordParagraphs(context).entries()) {
+    for (const [_index, paragraph] of wordParagraphs(context).entries()) {
         paragraph.children = paragraph.children.flatMap((node) => {
             const stripped = stripWordLastRenderedPageBreaks(node);
             return stripped ? [stripped] : [];
         });
     }
-    const byParagraph = new Map();
+    const byParagraph = new Map<OoxmlXmlElement, number[]>();
     for (const { paragraph, offset } of targets) {
         const offsets = byParagraph.get(paragraph) ?? [];
         offsets.push(offset);
@@ -685,7 +698,7 @@ function setWordLastRenderedPageBreaks(context, requested) {
     }
 }
 
-function stripWordLastRenderedPageBreaks(node) {
+function stripWordLastRenderedPageBreaks(node: OoxmlXmlNode): OoxmlXmlNode | undefined {
     if (node.kind !== 'element')
         return node;
     if (isWord(node, 'lastRenderedPageBreak'))
@@ -706,8 +719,8 @@ function stripWordLastRenderedPageBreaks(node) {
     return node;
 }
 
-function literalTextMatches(source, search, options) {
-    const output = [];
+function literalTextMatches(source: string, search: string, options: Readonly<{ matchCase: boolean; wholeWord: boolean; all: boolean }>): number[] {
+    const output: number[] = [];
     for (let index = 0; index <= source.length - search.length;) {
         const candidate = source.slice(index, index + search.length);
         const matches = options.matchCase
@@ -726,16 +739,16 @@ function literalTextMatches(source, search, options) {
     return output;
 }
 
-function wholeWordMatch(source, start, end) {
+function wholeWordMatch(source: string, start: number, end: number): boolean {
     return !isWordCharacter([...source.slice(0, start)].at(-1) ?? '')
         && !isWordCharacter([...source.slice(end)][0] ?? '');
 }
 
-function isWordCharacter(value) {
+function isWordCharacter(value: string): boolean {
     return /[\p{L}\p{M}\p{N}_]/u.test(value);
 }
 
-function createReplacementRun(context, text, template) {
+function createReplacementRun(context: WordAstContext, text: string, template: OoxmlXmlElement | undefined): OoxmlXmlElement {
     const run = createRun(context, { text });
     const properties = template && childOoxmlElements(template).find((element) => isWord(element, 'rPr'));
     if (!properties)
@@ -747,14 +760,14 @@ function createReplacementRun(context, text, template) {
     return run;
 }
 
-function paragraphId(element, index) {
+function paragraphId(element: OoxmlXmlElement, index: number): string {
     const nativeId = storedWordParagraphId(element);
     return `word:para:${nativeId ?? syntheticWordParagraphId(index)}`;
 }
 
-function ensureStableParagraphIdentifiers(context) {
+function ensureStableParagraphIdentifiers(context: WordAstContext) {
     const active = activeWordElements(context);
-    const seen = new Set();
+    const seen = new Set<string>();
     const native = ooxmlName('w14', 'paraId', OOXML_NAMESPACE.word2010);
     const version = ooxmlName('w14', 'textId', OOXML_NAMESPACE.word2010);
     const privateId = ooxmlName('mkid', 'id', OOXML_NAMESPACE.mokrewWordIdentifiers);
@@ -774,7 +787,7 @@ function ensureStableParagraphIdentifiers(context) {
             seen.add(current);
             continue;
         }
-        let id = syntheticWordParagraphId(index);
+        let id: string = syntheticWordParagraphId(index);
         if (seen.has(id)) id = nextDocumentIdentifierBytes(4).toString('hex').toUpperCase();
         seen.add(id);
         if (nativeWordIdentifier(id)) setNativeParagraphId(paragraph, id, [context.root,context.body]);
@@ -786,11 +799,11 @@ function ensureStableParagraphIdentifiers(context) {
     // paragraph references and leave unselected MC branches untouched.
     for (const row of findOoxmlElements(context.document, context.wordNamespace, 'tr')) {
         if (!active.has(row)) continue;
-        const current = getOoxmlAttribute(row, OOXML_NAMESPACE.word2010, 'paraId')?.toUpperCase();
+        const current = getOoxmlAttribute(row, OOXML_NAMESPACE.word2010, 'paraId')?.toUpperCase()!;
         const text = getOoxmlAttribute(row, OOXML_NAMESPACE.word2010, 'textId');
         if (current === undefined && text === undefined) continue;
         if (!nativeWordIdentifier(current) || seen.has(current)) {
-            const id = nextDocumentIdentifierBytes(4).toString('hex').toUpperCase();
+            const id: string = nextDocumentIdentifierBytes(4).toString('hex').toUpperCase();
             setNativeParagraphId(row, id, [context.root,context.body]);
             seen.add(id);
         } else seen.add(current);
@@ -799,11 +812,11 @@ function ensureStableParagraphIdentifiers(context) {
     return active;
 }
 
-function ensureStableContextStructuralIdentifiers(context, active = activeWordElements(context)) {
+function ensureStableContextStructuralIdentifiers(context: WordAstContext, active = activeWordElements(context)): void {
     ensureIgnorableNamespace(context.root, 'mkid', OOXML_NAMESPACE.mokrewWordIdentifiers);
-    const seen = new Set();
+    const seen = new Set<string>();
     for (const [localName, kind] of [['tbl', 'table'], ['tr', 'row'], ['tc', 'cell']]) {
-        for (const [index, element] of findOoxmlElements(context.document, context.wordNamespace, localName).entries()) {
+        for (const [index, element] of findOoxmlElements(context.document, context.wordNamespace, localName!).entries()) {
             if (!active.has(element)) continue;
             const current = getOoxmlAttribute(element, OOXML_NAMESPACE.mokrewWordIdentifiers, 'id');
             const key = current ? `${kind}:${current.toLowerCase()}` : '';
@@ -811,7 +824,7 @@ function ensureStableContextStructuralIdentifiers(context, active = activeWordEl
                 seen.add(key);
                 continue;
             }
-            let id = syntheticWordStructuralId(context.partPath, kind, index);
+            let id: string = syntheticWordStructuralId(context.partPath, kind, index);
             if (seen.has(`${kind}:${id}`)) id = nextDocumentIdentifierBytes(16).toString('hex');
             seen.add(`${kind}:${id}`);
             setOoxmlAttribute(element, ooxmlName('mkid', 'id', OOXML_NAMESPACE.mokrewWordIdentifiers), id);
@@ -819,7 +832,11 @@ function ensureStableContextStructuralIdentifiers(context, active = activeWordEl
     }
 }
 
-function replaceEditableParagraphContent(context, paragraph, runs, options = {}) {
+function replaceEditableParagraphContent(context: WordAstContext, paragraph: OoxmlXmlElement, runs: readonly WordTextRunEdit[], options: Readonly<{
+    noteReferencesValidated?: boolean;
+    dynamicBlocksValidated?: boolean;
+    lastRenderedPageBreaksValidated?: boolean;
+  }> = {}): void {
     if (runs.length > 10_000)
         throw new TypeError('DOCX paragraph run count exceeds 10,000');
     if (!options.noteReferencesValidated)
@@ -838,28 +855,28 @@ function replaceEditableParagraphContent(context, paragraph, runs, options = {})
 
 // Range boundaries and standalone comment references are not text runs.
 // Keep them between their original neighbors during a tracked rewrite.
-function trackedAnchor(node) {
+function trackedAnchor(node: OoxmlXmlElement) {
     if (node.kind !== 'element') return false;
     if (['commentRangeStart','commentRangeEnd','bookmarkStart','bookmarkEnd','proofErr'].some(name=>isWord(node,name))) return true;
     return isWord(node,'r') && !!directWordChild(node,'commentReference')
         && childOoxmlElements(node).every(child=>isWord(child,'rPr') || isWord(child,'commentReference'));
 }
 
-function trackedAnchors(paragraph, oldNodes) {
-    const markers = [];
-    if (!paragraph.children.some(trackedAnchor)) return markers;
+function trackedAnchors(paragraph: OoxmlXmlElement, oldNodes: Iterable<unknown>) {
+    const markers: Record<string, any>[] = [];
+    if (!(paragraph.children as OoxmlXmlElement[]).some(trackedAnchor)) return markers;
     const content = new Set(oldNodes);
     let offset = 0;
     for (const node of paragraph.children) {
         if (content.has(node)) offset += wordVisibleTextValue(node).length;
-        else if (trackedAnchor(node)) markers.push({offset,node});
+        else if (trackedAnchor(node as OoxmlXmlElement)) markers.push({offset,node});
     }
     return markers;
 }
 
 // Split the source before wrapping deleted text. Splitting a finished
 // w:del or w:ins would duplicate its revision ID and swallow inner anchors.
-function anchoredSegments(context, nodes, markers, start, wrap = segment => segment) {
+function anchoredSegments(context: WordAstContext, nodes: OoxmlXmlNode[], markers: any[], start: number, wrap = (segment: OoxmlXmlNode[]) => segment) {
     const result = [];
     for (const {offset,node} of markers) {
         const split = splitWordChildrenAtOffset(context, nodes, offset - start);
@@ -873,11 +890,11 @@ function anchoredSegments(context, nodes, markers, start, wrap = segment => segm
 // Preserve earlier authors' native revision wrappers when typing beside them.
 // Only the unmarked interval may be changed. In particular, never split a
 // prior change into two elements with the same revision ID.
-function editBesideTrackedText(context, paragraph, runs, metadata) {
+function editBesideTrackedText(context: WordAstContext, paragraph: OoxmlXmlElement, runs: WordTextRunEdit[], metadata: Record<string, any>) {
     const properties = directWordChild(paragraph, 'pPr');
     const nodes = childOoxmlElements(paragraph).filter(node => node !== properties);
-    const marked = node => isWord(node,'ins') || isWord(node,'del');
-    const simple = node => isWord(node,'r') && childOoxmlElements(node).every(child =>
+    const marked = (node: OoxmlXmlElement) => isWord(node,'ins') || isWord(node,'del');
+    const simple = (node: OoxmlXmlElement) => isWord(node,'r') && childOoxmlElements(node).every(child =>
         ['rPr','t','delText','tab','br','cr','noBreakHyphen','softHyphen'].some(name => isWord(child,name)));
     if (!nodes.some(marked) || !nodes.every(node => trackedAnchor(node) || simple(node) || marked(node) && childOoxmlElements(node).every(simple))
         || findOoxmlElements(paragraph, context.wordNamespace, 'rPrChange').length
@@ -895,18 +912,18 @@ function editBesideTrackedText(context, paragraph, runs, metadata) {
     }
     const {before,after} = splitWordChildrenAtOffset(context,nodes,prefix);
     const tail = splitWordChildrenAtOffset(context,after,end-prefix);
-    if (tail.before.some(marked) || tail.before.some(trackedAnchor)) return false;
+    if ((tail.before as OoxmlXmlElement[]).some(marked) || (tail.before as OoxmlXmlElement[]).some(trackedAnchor)) return false;
     const {author,date} = validatedRevisionMetadata(metadata);
     const used = usedWordRevisionIds(context);
     const output = [...(properties ? [properties] : []), ...before];
-    const record = (kind,content) => {
+    const record = (kind: string,content: OoxmlXmlElement[]) => {
         if (!content.length) return;
         const id = nextNumericId(used,0);
         used.add(id);
-        output.push(wordRevisionElement(context,kind,id,author,date,content));
+        output.push(wordRevisionElement(context,kind as Parameters<typeof wordRevisionElement>[1],id,author,date,content));
     };
     const inserted = sliceWordTextRunEdits(runs,prefix,target.length-suffix).map(run=>createEditableRunNode(context,run));
-    const prior = before.at(-1);
+    const prior = before.at(-1) as OoxmlXmlElement;
     if (prefix === end && inserted.length && metadata.adjacentInsertionId && prior && isWord(prior, 'ins')
         && getOoxmlAttribute(prior, context.wordNamespace, 'id') === metadata.adjacentInsertionId
         && getOoxmlAttribute(prior, context.wordNamespace, 'author') === author) {
@@ -921,7 +938,11 @@ function editBesideTrackedText(context, paragraph, runs, metadata) {
     return true;
 }
 
-function replaceTrackedParagraphContent(context, paragraph, runs, metadata, options = {}) {
+function replaceTrackedParagraphContent(context: WordAstContext, paragraph: OoxmlXmlElement, runs: readonly WordTextRunEdit[], metadata: Readonly<{ author?: string; date?: string; adjacentInsertionId?: string }>, options: Readonly<{
+    noteReferencesValidated?: boolean;
+    dynamicBlocksValidated?: boolean;
+    lastRenderedPageBreaksValidated?: boolean;
+  }> = {}): void {
     if (runs.length > 10_000)
         throw new TypeError('DOCX paragraph run count exceeds 10,000');
     if (!options.noteReferencesValidated)
@@ -968,7 +989,7 @@ function replaceTrackedParagraphContent(context, paragraph, runs, metadata, opti
     };
     const markers = trackedAnchors(paragraph, oldNodes);
     const boundary = prefix + oldMiddleLength;
-    const replacement = anchoredSegments(context, prefixRuns.map(run => createEditableRunNode(context,run)),
+    const replacement: OoxmlXmlNode[] = anchoredSegments(context, prefixRuns.map(run => createEditableRunNode(context,run)),
         markers.filter(m => m.offset <= prefix), 0);
     replacement.push(...anchoredSegments(context, oldMiddle,
         markers.filter(m => prefix < m.offset && m.offset < boundary), prefix, segment => {
@@ -984,13 +1005,13 @@ function replaceTrackedParagraphContent(context, paragraph, runs, metadata, opti
     repositionWordProtectedZeroWidthRuns(context, paragraph, runs, protectedRuns);
 }
 
-function replaceTrackedRunFormatting(context, paragraph, oldNodes, edits, metadata) {
+function replaceTrackedRunFormatting(context: WordAstContext, paragraph: OoxmlXmlElement, oldNodes: readonly OoxmlXmlNode[], edits: readonly WordTextRunEdit[], metadata: Readonly<{ author?: string; date?: string }>): void {
     if (findOoxmlElements(paragraph, context.wordNamespace, 'rPrChange').length > 0) {
         throw new Error('DOCX paragraph contains an unresolved run format revision');
     }
     const oldRuns = revisionRuns(oldNodes).filter((run) => wordVisibleTextValue(run).length > 0);
     const totalLength = edits.reduce((total, edit) => total + edit.text.length, 0);
-    const boundaries = new Set([0, totalLength]);
+    const boundaries = new Set<number>([0, totalLength]);
     let cursor = 0;
     for (const run of oldRuns) {
         cursor += wordVisibleTextValue(run).length;
@@ -1002,15 +1023,15 @@ function replaceTrackedRunFormatting(context, paragraph, oldNodes, edits, metada
         boundaries.add(cursor);
     }
     const ordered = [...boundaries].filter((value) => value >= 0 && value <= totalLength).sort((a, b) => a - b);
-    const oldRunEnds = [];
+    const oldRunEnds: number[] = [];
     cursor = 0;
     for (const run of oldRuns) {
         cursor += wordVisibleTextValue(run).length;
         oldRunEnds.push(cursor);
     }
     const revisionIds = usedWordRevisionIds(context);
-    let validatedMetadata;
-    const replacement = [];
+    let validatedMetadata: Readonly<{ author: string; date: string }> | undefined;
+    const replacement: OoxmlXmlNode[] = [];
     for (let index = 0; index < ordered.length - 1; index += 1) {
         const start = ordered[index] ?? 0;
         const end = ordered[index + 1] ?? start;
@@ -1050,8 +1071,13 @@ function replaceTrackedRunFormatting(context, paragraph, oldNodes, edits, metada
         { replaceDynamicBlocks: true, replaceAnchors: markers.length > 0 });
 }
 
-function replaceEditableParagraphNodes(context, paragraph, replacement, options = {}) {
-    const next = [];
+function replaceEditableParagraphNodes(context: WordAstContext, paragraph: OoxmlXmlElement, replacement: readonly OoxmlXmlNode[], options: Readonly<{
+    replaceAnchors?: boolean;
+    replaceNoteReferences?: boolean;
+    replaceDynamicBlocks?: boolean;
+    replaceLastRenderedPageBreaks?: boolean;
+  }> = {}): void {
+    const next: OoxmlXmlNode[] = [];
     let inserted = false;
     for (const child of paragraph.children) {
         if (child.kind === 'element' && isWord(child, 'pPr')) {
@@ -1059,7 +1085,7 @@ function replaceEditableParagraphNodes(context, paragraph, replacement, options 
             continue;
         }
         if (isEditableTextContainer(child)
-            || (options.replaceAnchors && trackedAnchor(child))
+            || ((options as typeof options & { replaceAnchors: boolean }).replaceAnchors && trackedAnchor(child as OoxmlXmlElement))
             || (options.replaceNoteReferences && isWordNoteReferenceContainer(context, child))
             || (options.replaceDynamicBlocks && isWordDynamicBlockContainer(child))
             || (options.replaceLastRenderedPageBreaks
@@ -1079,7 +1105,7 @@ function replaceEditableParagraphNodes(context, paragraph, replacement, options 
     paragraph.children = next;
 }
 
-function assertWordNoteReferencesPreserved(context, paragraphs, runs) {
+function assertWordNoteReferencesPreserved(context: WordAstContext, paragraphs: readonly OoxmlXmlElement[], runs: readonly WordTextRunEdit[]): void {
     const existing = paragraphs.flatMap((paragraph) => wordNoteReferenceKeysFromNode(context, paragraph)).sort();
     const requested = runs.flatMap((run) => wordNoteReferenceKeysFromEdit(context, run)).sort();
     if (existing.length !== requested.length
@@ -1088,7 +1114,7 @@ function assertWordNoteReferencesPreserved(context, paragraphs, runs) {
     }
 }
 
-function assertWordDynamicBlocksPreserved(paragraphs, runs) {
+function assertWordDynamicBlocksPreserved(paragraphs: readonly OoxmlXmlElement[], runs: readonly WordTextRunEdit[]): void {
     const existing = paragraphs.flatMap(wordDynamicBlockKeysFromNode).sort();
     const requested = runs.flatMap(wordDynamicBlockKeysFromEdit).sort();
     if (existing.length !== requested.length
@@ -1097,7 +1123,7 @@ function assertWordDynamicBlocksPreserved(paragraphs, runs) {
     }
 }
 
-function assertWordLastRenderedPageBreaksPreserved(paragraphs, runs) {
+function assertWordLastRenderedPageBreaksPreserved(paragraphs: readonly OoxmlXmlElement[], runs: readonly WordTextRunEdit[]): void {
     const existing = paragraphs.reduce((total, paragraph) => total + wordLastRenderedPageBreakCount(paragraph), 0);
     const requested = runs.reduce((total, run) => total + wordLastRenderedPageBreakCountFromEdit(run), 0);
     if (existing !== requested) {
@@ -1105,13 +1131,13 @@ function assertWordLastRenderedPageBreaksPreserved(paragraphs, runs) {
     }
 }
 
-function wordLastRenderedPageBreakCountFromEdit(run) {
+function wordLastRenderedPageBreakCountFromEdit(run: WordTextRunEdit): number {
     return (run.lastRenderedPageBreak ? 1 : 0)
         + (run.ruby?.annotationRuns.reduce((total, nested) => total + wordLastRenderedPageBreakCountFromEdit(nested), 0) ?? 0)
         + (run.ruby?.baseRuns.reduce((total, nested) => total + wordLastRenderedPageBreakCountFromEdit(nested), 0) ?? 0);
 }
 
-function wordLastRenderedPageBreakCount(node) {
+function wordLastRenderedPageBreakCount(node: OoxmlXmlNode | OoxmlXmlParent): number {
     if (node.kind === 'element' && isWord(node, 'lastRenderedPageBreak'))
         return 1;
     if (node.kind !== 'element' && node.kind !== 'document')
@@ -1119,14 +1145,14 @@ function wordLastRenderedPageBreakCount(node) {
     return node.children.reduce((total, child) => total + wordLastRenderedPageBreakCount(child), 0);
 }
 
-function isWordLastRenderedPageBreakContainer(node) {
+function isWordLastRenderedPageBreakContainer(node: OoxmlXmlNode): boolean {
     return node.kind === 'element'
         && wordNamespaces.has(node.name.namespaceUri)
         && (node.name.localName === 'r' || node.name.localName === 'hyperlink')
         && wordLastRenderedPageBreakCount(node) > 0;
 }
 
-function wordDynamicBlockKeysFromEdit(run) {
+function wordDynamicBlockKeysFromEdit(run: WordTextRunEdit): string[] {
     return [
         ...(run.dynamicBlock ? [run.dynamicBlock.kind] : []),
         ...(run.ruby?.annotationRuns.flatMap(wordDynamicBlockKeysFromEdit) ?? []),
@@ -1134,7 +1160,7 @@ function wordDynamicBlockKeysFromEdit(run) {
     ];
 }
 
-function wordDynamicBlockKeysFromNode(node) {
+function wordDynamicBlockKeysFromNode(node: OoxmlXmlNode | OoxmlXmlParent): string[] {
     if (node.kind === 'element' && wordNamespaces.has(node.name.namespaceUri)) {
         const kind = wordDynamicBlockKindFromElementName(node.name.localName);
         if (kind)
@@ -1145,15 +1171,15 @@ function wordDynamicBlockKeysFromNode(node) {
     return node.children.flatMap(wordDynamicBlockKeysFromNode);
 }
 
-function isWordDynamicBlockContainer(node) {
+function isWordDynamicBlockContainer(node: OoxmlXmlNode): boolean {
     return node.kind === 'element'
         && wordNamespaces.has(node.name.namespaceUri)
         && (node.name.localName === 'r' || node.name.localName === 'hyperlink')
         && wordDynamicBlockKeysFromNode(node).length > 0;
 }
 
-function wordDynamicBlockKindFromElementName(name) {
-    const kinds = {
+function wordDynamicBlockKindFromElementName(name: string): NonNullable<WordTextRunEdit['dynamicBlock']>['kind'] | undefined {
+    const kinds: Readonly<Record<string, NonNullable<WordTextRunEdit['dynamicBlock']>['kind']>> = {
         dayShort: 'day-short',
         dayLong: 'day-long',
         monthShort: 'month-short',
@@ -1165,7 +1191,7 @@ function wordDynamicBlockKindFromElementName(name) {
     return kinds[name];
 }
 
-function wordNoteReferenceKeysFromEdit(context, run) {
+function wordNoteReferenceKeysFromEdit(context: WordAstContext, run: WordTextRunEdit): string[] {
     return [
         ...(run.noteReference ? [validatedWordNoteReferenceKey(context, run)] : []),
         ...(run.ruby?.annotationRuns.flatMap((nested) => wordNoteReferenceKeysFromEdit(context, nested)) ?? []),
@@ -1173,7 +1199,7 @@ function wordNoteReferenceKeysFromEdit(context, run) {
     ];
 }
 
-function validatedWordNoteReferenceKey(context, run) {
+function validatedWordNoteReferenceKey(context: WordAstContext, run: WordTextRunEdit): string {
     const reference = run.noteReference;
     if (!reference)
         throw new TypeError('DOCX note reference is missing');
@@ -1191,7 +1217,7 @@ function validatedWordNoteReferenceKey(context, run) {
     return `${reference.noteType}:${reference.noteId}`;
 }
 
-function wordNoteReferenceKeysFromNode(context, node) {
+function wordNoteReferenceKeysFromNode(context: WordAstContext, node: OoxmlXmlNode | OoxmlXmlParent): string[] {
     if (node.kind === 'element'
         && wordNamespaces.has(node.name.namespaceUri)
         && (node.name.localName === 'footnoteReference' || node.name.localName === 'endnoteReference')) {
@@ -1205,7 +1231,7 @@ function wordNoteReferenceKeysFromNode(context, node) {
     return node.children.flatMap((child) => wordNoteReferenceKeysFromNode(context, child));
 }
 
-function isWordNoteReferenceContainer(context, node) {
+function isWordNoteReferenceContainer(context: WordAstContext, node: OoxmlXmlNode): boolean {
     return node.kind === 'element'
         && wordNamespaces.has(node.name.namespaceUri)
         && (node.name.localName === 'r' || node.name.localName === 'hyperlink')

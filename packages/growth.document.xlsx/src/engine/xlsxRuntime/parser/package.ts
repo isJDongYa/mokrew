@@ -58,7 +58,7 @@ export function readXlsxPackageSource(entries: ReadonlyMap<string, Uint8Array>, 
   }
   const parts = [...entries.keys()].sort().map(path => {
     const contentType = ooxmlContentTypeForPart(model.contentTypes, path) as string | undefined;
-    const declaration = path === '[Content_Types].xml' ? 'container' : model.contentTypes.overrideKeys.has(opcPartComparisonKey(path))
+    const declaration = path === '[Content_Types].xml' ? 'container' : model.contentTypes.overrideKeys!.has(opcPartComparisonKey(path))
       ? 'Override' : contentType ? 'Default' : 'missing';
     const compressedSha256 = prior ? baseline.get(path)?.compressedSha256 :
       ooxmlResourceStatus(entries,path,(bytes:Uint8Array)=>createHash('sha256').update(bytes).digest('hex'))?.compressedSha256;

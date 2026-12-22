@@ -13,7 +13,7 @@ const allowed=new Set(['Type','Subtype','Name','Width','Height','ColorSpace','Bi
 const filters=new Set(['ASCII85Decode','ASCIIHexDecode','FlateDecode','LZWDecode','RunLengthDecode']);
 type Ast=ReturnType<typeof parsePdfDocumentAst>;
 
-function reduce(raw:Uint8Array,width:number,height:number,stride:number,signal:AbortSignal) {
+function reduce(raw:Uint8Array | Uint8ClampedArray,width:number,height:number,stride:number,signal:AbortSignal) {
   const w=Math.ceil(width/2),h=Math.ceil(height/2);
   const rgb=Buffer.alloc(w*h*3);
   for(let y=0;y<h;y++) {
@@ -42,7 +42,7 @@ export async function compressedPdfCopy(ast:Ast,quality:unknown,drawing:CanvasEn
     const ref={kind:'ref' as const,objectNumber,generationNumber};
     const e=value.dict.entries;
     const width=ast.model.resolve(e.Width),height=ast.model.resolve(e.Height);
-    const filter=context.imageFilters(value.dict);
+    const filter=context.imageFilters!(value.dict);
     const chain=(Array.isArray(filter)?filter:filter?[filter]:[]).map(pdfNameValue);
     const jpeg=chain.at(-1)==='DCTDecode';
     if(pdfNameValue(e.ColorSpace)!=='DeviceRGB'||e.BitsPerComponent!==8||Object.keys(e).some(k=>!allowed.has(k))
@@ -58,7 +58,7 @@ export async function compressedPdfCopy(ast:Ast,quality:unknown,drawing:CanvasEn
       continue;
     }
     const downsample=quality==='half'&&width>=2&&height>=2;
-    let data=context.decodeStream(value,{withoutLastFilter:jpeg});
+    let data: Buffer | Uint8ClampedArray=context.decodeStream(value,{withoutLastFilter:jpeg});
     const entries={...e};
     delete entries.Length;
     delete entries.DecodeParms;

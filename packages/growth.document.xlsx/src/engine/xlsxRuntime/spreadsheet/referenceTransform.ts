@@ -1,27 +1,27 @@
-// @ts-nocheck
+import type { XlsxFormulaGridMutation } from './spreadsheetTypes.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference } from './cellReference.js';
 import { rewriteXlsxFormulaGridReferences } from './formulaReferences.js';
 
-export function createXlsxReferenceTransform(mutation, options = {}) {
+export function createXlsxReferenceTransform(mutation: XlsxFormulaGridMutation, options: Record<string, any> = {}) {
     validateXlsxGridMutation(mutation);
     const frozenMutation = Object.freeze({ ...mutation });
     return Object.freeze({
         mutation: frozenMutation,
-        coordinate: (coordinate) => transformXlsxGridCoordinate(coordinate, frozenMutation),
-        interval: (start, end) => transformXlsxGridInterval(start, end, frozenMutation),
-        range: (value) => transformXlsxCellRange(value, frozenMutation),
-        sequence: (value) => transformXlsxReferenceSequence(value, frozenMutation),
-        formula: (value, formulaOptions = {}) => rewriteXlsxFormulaGridReferences(value, frozenMutation, {
+        coordinate: (coordinate: number) => transformXlsxGridCoordinate(coordinate, frozenMutation),
+        interval: (start: number, end: number) => transformXlsxGridInterval(start, end, frozenMutation),
+        range: (value: string) => transformXlsxCellRange(value, frozenMutation),
+        sequence: (value: string) => transformXlsxReferenceSequence(value, frozenMutation),
+        formula: (value: string, formulaOptions: Record<string, any> = {}) => rewriteXlsxFormulaGridReferences(value, frozenMutation, {
             ...(options.targetSheetName ? { targetSheetName: options.targetSheetName } : {}),
             transformUnqualified: formulaOptions.transformUnqualified ?? options.transformUnqualified ?? true,
         }),
-        zeroBasedCoordinate: (coordinate) => transformXlsxZeroBasedCoordinate(coordinate, frozenMutation),
-        zeroBasedInterval: (min, max, maximum) => transformXlsxZeroBasedInterval(min, max, maximum, frozenMutation),
+        zeroBasedCoordinate: (coordinate: number) => transformXlsxZeroBasedCoordinate(coordinate, frozenMutation),
+        zeroBasedInterval: (min: number, max: number, maximum: number) => transformXlsxZeroBasedInterval(min, max, maximum, frozenMutation),
     });
 }
 
-export function transformXlsxGridCoordinate(coordinate, mutation) {
-    validateXlsxGridMutation(mutation);
+export function transformXlsxGridCoordinate(coordinate: number, mutation: Record<string, any>) {
+    validateXlsxGridMutation(mutation as XlsxFormulaGridMutation);
     if (!Number.isSafeInteger(coordinate) || coordinate < 1)
         throw new RangeError(`XLSX grid coordinate must be a positive safe integer: ${coordinate}`);
     if (mutation.mutation === 'move')
@@ -38,15 +38,15 @@ export function transformXlsxGridCoordinate(coordinate, mutation) {
 
 // A formula pointing at an occupied destination remains a reference to that
 // address. The old cell, axis formatting and its handle must instead retire.
-export function transformXlsxGridItem(index, mutation) {
+export function transformXlsxGridItem(index: number, mutation: Record<string, any>) {
     const next = transformXlsxGridCoordinate(index,mutation);
     if (mutation.mutation === 'move' && mutation.overwrite && next === index && mutation.before !== mutation.start
         && index >= mutation.before && index < mutation.before + mutation.count) return undefined;
     return next;
 }
 
-export function transformXlsxGridInterval(start, end, mutation) {
-    validateXlsxGridMutation(mutation);
+export function transformXlsxGridInterval(start: number, end: number, mutation: Record<string, any>) {
+    validateXlsxGridMutation(mutation as XlsxFormulaGridMutation);
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || start > end)
         throw new RangeError(`XLSX grid interval is invalid: ${start}:${end}`);
     if (mutation.mutation === 'move') {
@@ -94,7 +94,7 @@ export function transformXlsxGridInterval(start, end, mutation) {
     });
 }
 
-export function transformXlsxCellRange(value, mutation) {
+export function transformXlsxCellRange(value: string, mutation: Record<string, any>) {
     const range = parseXlsxCellRangeReference(value.replaceAll('$', ''));
     const interval = mutation.axis === 'row'
         ? transformXlsxGridInterval(range.start.row, range.end.row, mutation)
@@ -114,7 +114,7 @@ export function transformXlsxCellRange(value, mutation) {
     });
 }
 
-export function transformXlsxReferenceSequence(value, mutation) {
+export function transformXlsxReferenceSequence(value: string, mutation: Record<string, any>) {
     if (typeof value !== 'string')
         throw new TypeError('XLSX reference sequence must be a string');
     return Object.freeze(value.trim().split(/\s+/u).filter(Boolean).flatMap((reference) => {
@@ -123,8 +123,8 @@ export function transformXlsxReferenceSequence(value, mutation) {
     }));
 }
 
-export function transformXlsxZeroBasedCoordinate(coordinate, mutation) {
-    validateXlsxGridMutation(mutation);
+export function transformXlsxZeroBasedCoordinate(coordinate: number, mutation: Record<string, any>) {
+    validateXlsxGridMutation(mutation as XlsxFormulaGridMutation);
     if (!Number.isSafeInteger(coordinate) || coordinate < 0)
         throw new RangeError(`XLSX zero-based coordinate is invalid: ${coordinate}`);
     if (mutation.mutation === 'move')
@@ -140,13 +140,13 @@ export function transformXlsxZeroBasedCoordinate(coordinate, mutation) {
     return coordinate - mutation.count;
 }
 
-export function transformXlsxZeroBasedInterval(min, max, maximum, mutation) {
+export function transformXlsxZeroBasedInterval(min: number, max: number, maximum: number, mutation: XlsxFormulaGridMutation) {
     validateXlsxGridMutation(mutation);
     if (![min, max, maximum].every(Number.isSafeInteger) || min < 0 || min > max || max > maximum)
         throw new RangeError(`XLSX zero-based interval is invalid: ${min}:${max}/${maximum}`);
     if (mutation.mutation === 'move') {
         const interval = transformXlsxGridInterval(min + 1,max + 1,mutation);
-        return Object.freeze({ min:interval.start - 1, max:interval.end - 1 });
+        return Object.freeze({ min:interval!.start - 1, max:interval!.end - 1 });
     }
     const start = mutation.start - 1;
     const fullTail = max === maximum;
@@ -167,7 +167,7 @@ export function transformXlsxZeroBasedInterval(min, max, maximum, mutation) {
     return Object.freeze({ min: Math.min(nextMin, nextMax), max: Math.max(nextMin, nextMax) });
 }
 
-export function validateXlsxGridMutation(mutation) {
+export function validateXlsxGridMutation(mutation: XlsxFormulaGridMutation) {
     if (!mutation || (mutation.axis !== 'row' && mutation.axis !== 'column'))
         throw new TypeError('XLSX grid mutation axis is invalid');
     if (mutation.mutation !== 'insert' && mutation.mutation !== 'delete' && mutation.mutation !== 'move')
@@ -175,11 +175,11 @@ export function validateXlsxGridMutation(mutation) {
     if (!Number.isSafeInteger(mutation.start) || mutation.start < 1
         || !Number.isSafeInteger(mutation.count) || mutation.count < 1)
         throw new RangeError('XLSX grid mutation start and count must be positive safe integers');
-    if (mutation.mutation === 'move' && (!Number.isSafeInteger(mutation.before) || mutation.before < 1))
+    if (mutation.mutation === 'move' && (!Number.isSafeInteger(mutation.before) || mutation.before! < 1))
         throw new RangeError('XLSX grid move destination must be a positive safe integer');
 }
 
-function reorderedCoordinate(index, {start,count,before,overwrite}) {
+function reorderedCoordinate(index: number, {start,count,before,overwrite}: Record<string, any>) {
     const after = start + count;
     if (overwrite) return index >= start && index < after ? before + index - start : index;
     if (before >= start && before <= after) return index;

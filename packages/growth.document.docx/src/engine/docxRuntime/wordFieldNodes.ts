@@ -1,10 +1,6 @@
 import { getOoxmlAttribute, OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/index';
 
-export interface WordFieldElement {
-  kind: 'element';
-  name: { namespaceUri: string; localName: string };
-  children: WordFieldNode[];
-}
+export type WordFieldElement = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
 type WordFieldNode = WordFieldElement | { kind: string; value?: string };
 type FieldPolicy = { preserveReason?: 'field-deleted' | 'field-invalid-boundary' | 'field-cross-paragraph' | 'field-nested-result' };
 type ComplexField = FieldPolicy & {

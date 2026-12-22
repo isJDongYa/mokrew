@@ -1,3 +1,4 @@
+import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { wordFieldText, wordFieldValue, type WordFieldElement as Element } from '../../wordFieldNodes.js';
 import { cloneOoxmlNode } from './wordDocumentEditor.part03.js';
 import { createRun, insertWordPropertyChild } from './wordDocumentEditor.part06.js';
@@ -78,8 +79,8 @@ function titlePieces(prior:Piece[],next:string):Piece[]{
 }
 
 export function contentsRun(ctx:Writer,text:string,style?:Element){
-  const run=createRun(ctx,{text}) as Element;
-  if(style)run.children.unshift(cloneOoxmlNode(style));
+  const run=createRun(ctx as Parameters<typeof createRun>[0],{text});
+  if(style)run.children.unshift(cloneOoxmlNode(style as OoxmlXmlNode));
   return run;
 }
 
@@ -89,13 +90,13 @@ export function contentsTitle(ctx:Writer,text:string,old?:PriorRow){
 
 export function contentsParagraph(ctx:Writer,defaults:Element,old:PriorRow|undefined,replaceTabs:boolean){
   if(!old?.paragraph)return defaults;
-  const props=cloneOoxmlNode(old.paragraph) as Element;
+  const props=cloneOoxmlNode(old.paragraph as OoxmlXmlNode) as Element;
   const original=value(child(props,'pStyle')),next=value(child(defaults,'pStyle'));
   const changeRank=!!original&&/^TOC[1-9]$/iu.test(original)&&original!==next;
   const replace=new Set(['outlineLvl',...(changeRank?['pStyle','ind']:[]),...(replaceTabs?['tabs']:[])]);
   props.children=props.children.filter(n=>!('name' in n&&n.name.namespaceUri===ctx.wordNamespace&&replace.has(n.name.localName)));
   for(const prop of children(defaults)){
-    if(!child(props,prop.name.localName))insertWordPropertyChild(ctx,props,prop);
+    if(!child(props,prop.name.localName))insertWordPropertyChild(ctx as Parameters<typeof insertWordPropertyChild>[0],props,prop);
   }
   return props;
 }

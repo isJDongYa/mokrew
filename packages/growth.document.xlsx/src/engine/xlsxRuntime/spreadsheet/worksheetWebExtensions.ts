@@ -26,7 +26,7 @@ type RecordRef={partPath:string;bindingId:string;bindingType:string};
 // and other active content are not evaluated or included in the AST view.
 function bindingIndex({entries,inspection}:Context) {
   const graph=readXlsxPackageGraph(entries);
-  const links=new Map<string,Entry[]>(graph.relationshipSets.map(set=>[set.sourcePart,set.relationships]));
+  const links=new Map<string,readonly Entry[]>(graph.relationshipSets.map(set=>[set.sourcePart,set.relationships]));
   const targets=new Set<string>(),bindings=new Map<string,RecordRef[]>();
   const internal=(link:Entry,type:string)=>link.targetMode==='Internal'&&entries.has(link.resolvedTarget)&&
     ooxmlContentTypeForPart(graph.contentTypes,link.resolvedTarget)?.toLowerCase()===type;
@@ -40,7 +40,7 @@ function bindingIndex({entries,inspection}:Context) {
     const root=childOoxmlElements(inspectXlsxPartTree(entries,link.resolvedTarget),wetp,'taskpanes')[0];
     if(!root)continue;
     const ids=new Set<string>();
-    for(const pane of children(root,wetp,'taskpane'))for(const ref of children(pane,wetp,'webextensionref')){
+    for(const pane of children(root as Element,wetp,'taskpane'))for(const ref of children(pane,wetp,'webextensionref')){
       const key=id(ref);
       if(key)ids.add(key);
     }
@@ -60,7 +60,7 @@ function bindingIndex({entries,inspection}:Context) {
   for(const partPath of targets){
     const root=childOoxmlElements(inspectXlsxPartTree(entries,partPath),we,'webextension')[0];
     if(!root)continue;
-    for(const list of children(root,we,'bindings'))for(const binding of children(list,we,'binding')){
+    for(const list of children(root as Element,we,'bindings'))for(const binding of children(list,we,'binding')){
       const key=attr(binding,'appref'),bindingId=attr(binding,'id'),bindingType=attr(binding,'type');
       if(key===undefined||bindingId===undefined||bindingType===undefined)continue;
       const records=bindings.get(key)??[];

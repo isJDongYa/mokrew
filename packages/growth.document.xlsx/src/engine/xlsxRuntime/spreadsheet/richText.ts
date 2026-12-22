@@ -1,4 +1,10 @@
-// @ts-nocheck
+import type {
+  XlsxPhoneticAlignment, XlsxPhoneticProperties, XlsxPhoneticRunModel, XlsxPhoneticType,
+  XlsxRichStringEdit, XlsxRichStringModel, XlsxRichTextColor, XlsxRichTextRunModel,
+  XlsxRichTextRunProperties, XlsxRichTextUnderline, XlsxRichTextVerticalAlignment, XlsxTextDirection,
+  XlsxTextScript,
+} from './spreadsheetTypes.js';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { parseXlsxStyleColor } from './styleColor.js';
 import { encodeSpreadsheetText, decodeSpreadsheetText, validateSpreadsheetText } from './spreadsheetText.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -8,12 +14,12 @@ const RICH_PROPERTY_NAMES = new Set([
     'b', 'i', 'strike', 'condense', 'extend', 'outline', 'shadow', 'u', 'vertAlign',
     'sz', 'color', 'rFont', 'family', 'charset', 'scheme',
 ]);
-export function parseXlsxRichString(element, namespaceUri, stableId) {
+export function parseXlsxRichString(element: OoxmlXmlElement, namespaceUri: string, stableId: string): XlsxRichStringModel {
     const standardChildren = childOoxmlElements(element).filter(({ name }) => name.namespaceUri === namespaceUri);
-    const plainTexts = [];
-    const richRuns = [];
-    const phoneticRuns = [];
-    const phoneticProperties = [];
+    const plainTexts: OoxmlXmlElement[] = [];
+    const richRuns: OoxmlXmlElement[] = [];
+    const phoneticRuns: OoxmlXmlElement[] = [];
+    const phoneticProperties: OoxmlXmlElement[] = [];
     let stage = 0;
     for (const child of standardChildren) {
         if (child.name.localName === 't') {
@@ -65,10 +71,10 @@ export function parseXlsxRichString(element, namespaceUri, stableId) {
     });
 }
 
-function splitRuns(runs, offset) {
+function splitRuns(runs: any[] | undefined, offset: number) {
     const before = [], after = [];
     let cursor = 0;
-    for (const run of runs) {
+    for (const run of runs!) {
         const end = cursor + run.text.length;
         if (end <= offset) before.push(run);
         else if (cursor >= offset) after.push(run);
@@ -81,8 +87,8 @@ function splitRuns(runs, offset) {
     return [before,after];
 }
 
-function joinRuns(runs) {
-    const joined = [];
+function joinRuns(runs: any[]) {
+    const joined: Record<string, any>[] = [];
     for (const run of runs) {
         if (!run.text) continue;
         const previous = joined.at(-1);
@@ -93,7 +99,7 @@ function joinRuns(runs) {
     return joined;
 }
 
-export function editXlsxRichString(source, edits, desired) {
+export function editXlsxRichString(source: Record<string, any>, edits: any[], desired: any) {
     if (!Array.isArray(edits) || !source || (source.kind !== 'rich' && !source.phoneticRuns?.length)) {
         throw new Error('找不到待编辑的富文本单元格 / The rich-text cell is unavailable');
     }
@@ -105,11 +111,11 @@ export function editXlsxRichString(source, edits, desired) {
         if (source.kind === 'rich') {
             const [before, rest] = splitRuns(runs,start);
             const [, after] = splitRuns(rest,end-start);
-            const style = before.at(-1) ?? rest[0];
-            runs = joinRuns([...before,...(inserted ? [{...style,text:inserted}] : []),...after]);
+            const style = before!.at(-1) ?? rest![0];
+            runs = joinRuns([...before!,...(inserted ? [{...style,text:inserted}] : []),...after!]);
         }
         const shift = inserted.length - (end-start);
-        phoneticRuns = (phoneticRuns ?? []).flatMap(run => end <= run.start ? [{...run,start:run.start+shift,end:run.end+shift}]
+        phoneticRuns = (phoneticRuns ?? []).flatMap((run: Record<string, any>) => end <= run.start ? [{...run,start:run.start+shift,end:run.end+shift}]
             : start >= run.end ? [run] : []);
         text = text.slice(0,start)+inserted+text.slice(end);
     }
@@ -117,7 +123,7 @@ export function editXlsxRichString(source, edits, desired) {
     return { ...source, text, runs, phoneticRuns };
 }
 
-export function createXlsxRichStringElement(prefix, namespaceUri, localName, edit) {
+export function createXlsxRichStringElement(prefix: string, namespaceUri: string, localName: 'si' | 'is' | 'text', edit: XlsxRichStringEdit): OoxmlXmlElement {
     validateXlsxRichStringEdit(edit);
     const element = ooxmlElement(ooxmlName(prefix, localName, namespaceUri));
     if (edit.kind === 'plain') {
@@ -150,10 +156,10 @@ export function createXlsxRichStringElement(prefix, namespaceUri, localName, edi
     }
     return element;
 }
-export function validateXlsxRichStringEdit(edit) {
+export function validateXlsxRichStringEdit(edit: XlsxRichStringEdit): void {
     if (!edit || typeof edit !== 'object')
         throw new TypeError('XLSX shared string item must be an object');
-    let text;
+    let text: string;
     if (edit.kind === 'plain') {
         assertText(edit.text, 'shared string text');
         validatePreserveSpace(edit.preserveSpace);
@@ -174,7 +180,7 @@ export function validateXlsxRichStringEdit(edit) {
         text = edit.runs.map(({ text: value }) => value).join('');
     }
     else {
-        throw new TypeError(`XLSX rich string kind is invalid: ${edit.kind}`);
+        throw new TypeError(`XLSX rich string kind is invalid: ${(edit as {kind: string}).kind}`);
     }
     assertTextLength(text, 'shared string');
     const phoneticRuns = edit.phoneticRuns ?? [];
@@ -199,7 +205,7 @@ export function validateXlsxRichStringEdit(edit) {
     if (edit.phoneticProperties)
         validateXlsxPhoneticProperties(edit.phoneticProperties);
 }
-export function xlsxRichStringSemanticKey(model) {
+export function xlsxRichStringSemanticKey(model: XlsxRichStringModel): string {
     return JSON.stringify({
         kind: model.kind,
         text: model.text,
@@ -208,21 +214,21 @@ export function xlsxRichStringSemanticKey(model) {
         ...(model.phoneticProperties ? { phoneticProperties: model.phoneticProperties } : {}),
     });
 }
-function parseRichTextRun(element, namespaceUri, id, index) {
+function parseRichTextRun(element: OoxmlXmlElement, namespaceUri: string, id: string, index: number): XlsxRichTextRunModel {
     const children = childOoxmlElements(element).filter(({ name }) => name.namespaceUri === namespaceUri);
     const properties = children.filter(({ name }) => name.localName === 'rPr');
     const texts = children.filter(({ name }) => name.localName === 't');
     if (children.some(({ name }) => name.localName !== 'rPr' && name.localName !== 't')
         || properties.length > 1 || texts.length !== 1
-        || (properties[0] && children.indexOf(properties[0]) > children.indexOf(texts[0]))) {
+        || (properties[0] && children.indexOf(properties[0]) > children.indexOf(texts[0]!))) {
         throw new Error('XLSX rich text run must contain optional rPr followed by exactly one t element');
     }
-    const text = textElementValue(texts[0]);
+    const text = textElementValue(texts[0]!);
     return Object.freeze({
         id,
         index,
         text,
-        preserveSpace: textPreservesSpace(texts[0]),
+        preserveSpace: textPreservesSpace(texts[0]!),
         ...classifyXlsxText(text),
         ...(properties[0] ? { properties: parseRichTextProperties(properties[0], namespaceUri) } : {}),
     });
@@ -232,7 +238,10 @@ function parseRichTextRun(element, namespaceUri, id, index) {
  * stores font/script hints but does not persist a resolved bidi direction for a
  * string, so the renderer needs a deterministic Unicode-based classification.
  */
-export function classifyXlsxText(value) {
+export function classifyXlsxText(value: string): Readonly<{
+  direction: XlsxTextDirection;
+  script: XlsxTextScript;
+}> {
     let hasLeftToRight = false;
     let hasRightToLeft = false;
     let hasLatin = false;
@@ -240,11 +249,11 @@ export function classifyXlsxText(value) {
     let hasComplex = false;
     for (const character of value) {
         const codePoint = character.codePointAt(0);
-        if (isRightToLeftCodePoint(codePoint)) {
+        if (isRightToLeftCodePoint(codePoint!)) {
             hasRightToLeft = true;
             hasComplex = true;
         }
-        else if (isEastAsianCodePoint(codePoint)) {
+        else if (isEastAsianCodePoint(codePoint!)) {
             hasLeftToRight = true;
             hasEastAsian = true;
         }
@@ -253,16 +262,16 @@ export function classifyXlsxText(value) {
             hasLatin = true;
         }
     }
-    const direction = hasLeftToRight && hasRightToLeft
+    const direction: XlsxTextDirection = hasLeftToRight && hasRightToLeft
         ? 'mixed'
         : hasRightToLeft ? 'rtl' : hasLeftToRight ? 'ltr' : 'neutral';
     const scriptCount = Number(hasLatin) + Number(hasEastAsian) + Number(hasComplex);
-    const script = scriptCount > 1
+    const script: XlsxTextScript = scriptCount > 1
         ? 'mixed'
         : hasEastAsian ? 'eastAsian' : hasComplex ? 'complex' : hasLatin ? 'latin' : 'neutral';
     return Object.freeze({ direction, script });
 }
-function parseRichTextProperties(element, namespaceUri) {
+function parseRichTextProperties(element: OoxmlXmlElement, namespaceUri: string): XlsxRichTextRunProperties {
     const children = childOoxmlElements(element).filter(({ name }) => name.namespaceUri === namespaceUri);
     // CT_RPrElt is a repeated choice, not a sequence. Keep the source
     // elements intact and use the last occurrence for each displayed property.
@@ -271,7 +280,7 @@ function parseRichTextProperties(element, namespaceUri) {
             throw new Error(`Unsupported XLSX rich text run property: ${child.name.localName}`);
     }
     const byName = new Map(children.map((child) => [child.name.localName, child]));
-    const value = {
+    const value: XlsxRichTextRunProperties = {
         ...booleanProperty(byName, 'b', 'bold'),
         ...booleanProperty(byName, 'i', 'italic'),
         ...booleanProperty(byName, 'strike', 'strike'),
@@ -282,7 +291,7 @@ function parseRichTextProperties(element, namespaceUri) {
         ...enumProperty(byName, 'u', 'underline', isUnderline, 'single'),
         ...enumProperty(byName, 'vertAlign', 'verticalAlignment', isVerticalAlignment),
         ...numberProperty(byName, 'sz', 'fontSize', 1, 409),
-        ...(byName.get('color') ? { color: parseColor(byName.get('color')) } : {}),
+        ...(byName.get('color') ? { color: parseColor(byName.get('color')!) } : {}),
         ...stringProperty(byName, 'rFont', 'font'),
         ...numberProperty(byName, 'family', 'family', 0, 14),
         ...numberProperty(byName, 'charset', 'charset', 0, 255),
@@ -291,10 +300,10 @@ function parseRichTextProperties(element, namespaceUri) {
     validateRichTextProperties(value);
     return Object.freeze(value);
 }
-function createRichTextProperties(prefix, namespaceUri, properties) {
+function createRichTextProperties(prefix: string, namespaceUri: string, properties: XlsxRichTextRunProperties): OoxmlXmlElement {
     validateRichTextProperties(properties);
     const root = ooxmlElement(ooxmlName(prefix, 'rPr', namespaceUri));
-    const booleanValues = [
+    const booleanValues: readonly [keyof XlsxRichTextRunProperties, string][] = [
         ['bold', 'b'], ['italic', 'i'], ['strike', 'strike'], ['condense', 'condense'],
         ['extend', 'extend'], ['outline', 'outline'], ['shadow', 'shadow'],
     ];
@@ -321,11 +330,11 @@ function createRichTextProperties(prefix, namespaceUri, properties) {
         root.children.push(propertyElement(prefix, namespaceUri, 'scheme', properties.scheme));
     return root;
 }
-function validateRichTextProperties(properties) {
+function validateRichTextProperties(properties: XlsxRichTextRunProperties): void {
     if (!properties || typeof properties !== 'object')
         throw new TypeError('XLSX rich text properties must be an object');
     for (const name of ['bold', 'italic', 'strike', 'condense', 'extend', 'outline', 'shadow']) {
-        const value = properties[name];
+        const value = properties[name as keyof typeof properties];
         if (value !== undefined && typeof value !== 'boolean')
             throw new TypeError(`XLSX rich text ${name} must be a boolean`);
     }
@@ -348,22 +357,22 @@ function validateRichTextProperties(properties) {
     if (properties.scheme !== undefined && !isFontScheme(properties.scheme))
         throw new TypeError('XLSX rich text font scheme is invalid');
 }
-function parsePhoneticRun(element, namespaceUri, id, index) {
+function parsePhoneticRun(element: OoxmlXmlElement, namespaceUri: string, id: string, index: number): XlsxPhoneticRunModel {
     const texts = childOoxmlElements(element, namespaceUri, 't');
     if (texts.length !== 1 || childOoxmlElements(element).some(({ name }) => name.namespaceUri === namespaceUri && name.localName !== 't')) {
         throw new Error('XLSX phonetic run must contain exactly one t element');
     }
-    const text = textElementValue(texts[0]);
+    const text = textElementValue(texts[0]!);
     return Object.freeze({
         id,
         index,
         start: requiredUnsignedAttribute(element, 'sb', 'phonetic start'),
         end: requiredUnsignedAttribute(element, 'eb', 'phonetic end'),
         text,
-        preserveSpace: textPreservesSpace(texts[0]),
+        preserveSpace: textPreservesSpace(texts[0]!),
     });
 }
-export function parseXlsxPhoneticProperties(element) {
+export function parseXlsxPhoneticProperties(element: OoxmlXmlElement): XlsxPhoneticProperties {
     if (childOoxmlElements(element).length > 0)
         throw new Error('XLSX phoneticPr must be empty');
     const rawType = getOoxmlAttribute(element, undefined, 'type') ?? 'fullwidthKatakana';
@@ -372,7 +381,7 @@ export function parseXlsxPhoneticProperties(element) {
         throw new Error(`XLSX phonetic type is invalid: ${rawType}`);
     if (!isPhoneticAlignment(rawAlignment))
         throw new Error(`XLSX phonetic alignment is invalid: ${rawAlignment}`);
-    const value = Object.freeze({
+    const value: XlsxPhoneticProperties = Object.freeze({
         fontId: requiredUnsignedAttribute(element, 'fontId', 'phonetic fontId'),
         type: rawType,
         alignment: rawAlignment,
@@ -380,7 +389,11 @@ export function parseXlsxPhoneticProperties(element) {
     validateXlsxPhoneticProperties(value);
     return value;
 }
-export function validateXlsxPhoneticProperties(value) {
+export function validateXlsxPhoneticProperties(value: Readonly<{
+  fontId: number;
+  type?: XlsxPhoneticType;
+  alignment?: XlsxPhoneticAlignment;
+}>): void {
     boundedInteger(value.fontId, 0, 0xFFFF_FFFF, 'phonetic fontId');
     if (value.type !== undefined && !isPhoneticType(value.type))
         throw new TypeError('XLSX phonetic type is invalid');
@@ -388,7 +401,7 @@ export function validateXlsxPhoneticProperties(value) {
         throw new TypeError('XLSX phonetic alignment is invalid');
     }
 }
-function validatePhoneticRuns(runs, textLength) {
+function validatePhoneticRuns(runs: readonly Pick<XlsxPhoneticRunModel, 'start' | 'end'>[], textLength: number): void {
     let previousEnd = 0;
     for (const run of runs) {
         if (run.start < previousEnd || run.start >= run.end || run.end > textLength) {
@@ -397,25 +410,25 @@ function validatePhoneticRuns(runs, textLength) {
         previousEnd = run.end;
     }
 }
-function parseColor(element) {
-    const color = parseXlsxStyleColor(element, 'rich text color');
+function parseColor(element: OoxmlXmlElement): XlsxRichTextColor {
+    const color = parseXlsxStyleColor(element, 'rich text color') as Exclude<XlsxRichTextColor,{kind:'rgb'}> | {kind:'rgb'; rgb:string; tint?:number};
     if (color.kind !== 'rgb') return color;
     const { rgb, ...source } = color;
     return Object.freeze({ ...source, argb: rgb });
 }
-function createColor(prefix, namespaceUri, color) {
+function createColor(prefix: string, namespaceUri: string, color: XlsxRichTextColor): OoxmlXmlElement {
     validateColor(color);
     const value = color.kind === 'auto' ? '1' : color.kind === 'rgb' ? color.argb : String(color.index);
     return ooxmlElement(ooxmlName(prefix, 'color', namespaceUri), [
         { name: ooxmlName('', color.kind, ''), value },
-        ...(color.tint !== undefined ? [{ name: ooxmlName('', 'tint', ''), value: String(color.tint) }] : []),
+        ...((color as typeof color & { tint: any }).tint !== undefined ? [{ name: ooxmlName('', 'tint', ''), value: String((color as typeof color & { tint: any }).tint) }] : []),
     ]);
 }
-function validateColor(color) {
+function validateColor(color: XlsxRichTextColor): void {
     if (!color || typeof color !== 'object')
         throw new TypeError('XLSX rich text color must be an object');
-    if (color.tint !== undefined)
-        finiteNumber(color.tint, -1, 1, 'rich text color tint');
+    if ((color as typeof color & { tint: any }).tint !== undefined)
+        finiteNumber((color as typeof color & { tint: any }).tint, -1, 1, 'rich text color tint');
     if (color.kind === 'auto')
         return;
     if (color.kind === 'rgb') {
@@ -431,16 +444,16 @@ function validateColor(color) {
         boundedInteger(color.index, 0, 0xFFFF_FFFF, 'rich text theme color');
         return;
     }
-    throw new TypeError(`XLSX rich text color kind is invalid: ${color.kind}`);
+    throw new TypeError(`XLSX rich text color kind is invalid: ${(color as {kind: string}).kind}`);
 }
-function booleanProperty(elements, elementName, propertyName) {
+function booleanProperty(elements: ReadonlyMap<string, OoxmlXmlElement>, elementName: string, propertyName: string): Record<string, boolean> {
     const element = elements.get(elementName);
     if (!element)
         return {};
     const raw = getOoxmlAttribute(element, undefined, 'val');
     return { [propertyName]: raw === undefined ? true : parseBoolean(raw, `rich text ${elementName}`) };
 }
-function enumProperty(elements, elementName, propertyName, predicate, defaultValue) {
+function enumProperty<T extends string>(elements: ReadonlyMap<string, OoxmlXmlElement>, elementName: string, propertyName: string, predicate: (value: string) => value is T, defaultValue?: T): Record<string, T> {
     const element = elements.get(elementName);
     if (!element)
         return {};
@@ -449,7 +462,7 @@ function enumProperty(elements, elementName, propertyName, predicate, defaultVal
         throw new Error(`XLSX rich text ${elementName} value is invalid: ${raw ?? '<missing>'}`);
     return { [propertyName]: raw };
 }
-function numberProperty(elements, elementName, propertyName, minimum, maximum) {
+function numberProperty(elements: ReadonlyMap<string, OoxmlXmlElement>, elementName: string, propertyName: string, minimum: number, maximum: number): Record<string, number> {
     const element = elements.get(elementName);
     if (!element)
         return {};
@@ -458,7 +471,7 @@ function numberProperty(elements, elementName, propertyName, minimum, maximum) {
         throw new Error(`XLSX rich text ${elementName} val is required`);
     return { [propertyName]: parseFinite(raw, minimum, maximum, `rich text ${elementName}`) };
 }
-function stringProperty(elements, elementName, propertyName) {
+function stringProperty(elements: ReadonlyMap<string, OoxmlXmlElement>, elementName: string, propertyName: string): Record<string, string> {
     const element = elements.get(elementName);
     if (!element)
         return {};
@@ -467,19 +480,19 @@ function stringProperty(elements, elementName, propertyName) {
         throw new Error(`XLSX rich text ${elementName} val is required`);
     return { [propertyName]: raw };
 }
-function createTextElement(prefix, namespaceUri, value, preserveSpace) {
+function createTextElement(prefix: string, namespaceUri: string, value: string, preserveSpace: boolean | undefined): OoxmlXmlElement {
     const preserve = preserveSpace === true || shouldPreserveSpace(value);
     const attributes = preserve
         ? [{ name: ooxmlName('xml', 'space', OOXML_NAMESPACE.xml), value: 'preserve' }]
         : [];
     return ooxmlElement(ooxmlName(prefix, 't', namespaceUri), attributes, value ? [{ kind: 'text', value:encodeSpreadsheetText(value) }] : []);
 }
-function propertyElement(prefix, namespaceUri, localName, value, attributeName = 'val') {
+function propertyElement(prefix: string, namespaceUri: string, localName: string, value?: string, attributeName = 'val'): OoxmlXmlElement {
     return ooxmlElement(ooxmlName(prefix, localName, namespaceUri), value === undefined ? [] : [
         { name: ooxmlName('', attributeName, ''), value },
     ]);
 }
-function textElementValue(element) {
+function textElementValue(element: OoxmlXmlElement): string {
     if (childOoxmlElements(element).length > 0)
         throw new Error('XLSX text element must not contain child elements');
     const space = getOoxmlAttribute(element, OOXML_NAMESPACE.xml, 'space');
@@ -488,74 +501,74 @@ function textElementValue(element) {
     }
     return decodeSpreadsheetText(element.children.map((node) => node.kind === 'text' || node.kind === 'cdata' ? node.value : '').join(''));
 }
-function textPreservesSpace(element) {
+function textPreservesSpace(element: OoxmlXmlElement): boolean {
     return getOoxmlAttribute(element, OOXML_NAMESPACE.xml, 'space') === 'preserve';
 }
-function shouldPreserveSpace(value) {
+function shouldPreserveSpace(value: string): boolean {
     return /^\s|\s$/u.test(value);
 }
-function validatePreserveSpace(value) {
+function validatePreserveSpace(value: boolean | undefined): void {
     if (value !== undefined && typeof value !== 'boolean')
         throw new TypeError('XLSX preserveSpace must be a boolean');
 }
-function assertText(value, label) {
+function assertText(value: string, label: string): void {
     if (typeof value === 'string') validateSpreadsheetText(value);
     if (typeof value !== 'string')
         throw new TypeError(`XLSX ${label} must be a string`);
 }
-function assertTextLength(value, label) {
+function assertTextLength(value: string, label: string): void {
     if (value.length > MAX_EXCEL_CELL_CHARACTERS) {
         throw new RangeError(`XLSX ${label} exceeds ${MAX_EXCEL_CELL_CHARACTERS} characters`);
     }
 }
-function requiredUnsignedAttribute(element, name, label) {
+function requiredUnsignedAttribute(element: OoxmlXmlElement, name: string, label: string): number {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         throw new Error(`XLSX ${label} is required`);
     return parseUnsigned(raw, label);
 }
-function parseUnsigned(value, label) {
+function parseUnsigned(value: string, label: string): number {
     if (!/^\d+$/u.test(value))
         throw new Error(`XLSX ${label} must be an unsigned integer: ${value}`);
     return boundedInteger(Number(value), 0, 0xFFFF_FFFF, label);
 }
-function unsignedInteger(value, label) {
+function unsignedInteger(value: number, label: string): number {
     return boundedInteger(value, 0, 0xFFFF_FFFF, label);
 }
-function boundedInteger(value, minimum, maximum, label) {
+function boundedInteger(value: number, minimum: number, maximum: number, label: string): number {
     if (!Number.isSafeInteger(value) || value < minimum || value > maximum) {
         throw new RangeError(`XLSX ${label} is outside ${minimum}:${maximum}: ${value}`);
     }
     return value;
 }
-function parseFinite(value, minimum, maximum, label) {
+function parseFinite(value: string, minimum: number, maximum: number, label: string): number {
     if (!value.trim())
         throw new Error(`XLSX ${label} must be a number`);
     return finiteNumber(Number(value), minimum, maximum, label);
 }
-function finiteNumber(value, minimum, maximum, label) {
+function finiteNumber(value: number, minimum: number, maximum: number, label: string): number {
     if (!Number.isFinite(value) || value < minimum || value > maximum) {
         throw new RangeError(`XLSX ${label} is outside ${minimum}:${maximum}: ${value}`);
     }
     return value;
 }
-function parseBoolean(value, label) {
+function parseBoolean(value: string, label: string): boolean {
     if (value === '1' || value === 'true')
         return true;
     if (value === '0' || value === 'false')
         return false;
     throw new Error(`XLSX ${label} must be a boolean: ${value}`);
 }
-function invalidRichStringOrder(child) {
+function invalidRichStringOrder(child: OoxmlXmlElement): never {
     throw new Error(`XLSX rich string child order or choice is invalid at ${child.name.localName}`);
 }
-function isRightToLeftCodePoint(codePoint) {
+function isRightToLeftCodePoint(codePoint: number): boolean {
     return (codePoint >= 0x0590 && codePoint <= 0x08FF)
         || (codePoint >= 0xFB1D && codePoint <= 0xFDFF)
         || (codePoint >= 0xFE70 && codePoint <= 0xFEFF)
         || (codePoint >= 0x1EE00 && codePoint <= 0x1EEFF);
 }
-function isEastAsianCodePoint(codePoint) {
+function isEastAsianCodePoint(codePoint: number): boolean {
     return (codePoint >= 0x1100 && codePoint <= 0x11FF)
         || (codePoint >= 0x3040 && codePoint <= 0x30FF)
         || (codePoint >= 0x31F0 && codePoint <= 0x31FF)
@@ -564,20 +577,20 @@ function isEastAsianCodePoint(codePoint) {
         || (codePoint >= 0xF900 && codePoint <= 0xFAFF)
         || (codePoint >= 0x20000 && codePoint <= 0x323AF);
 }
-function isUnderline(value) {
+function isUnderline(value: string): value is XlsxRichTextUnderline {
     return value === 'single' || value === 'double' || value === 'singleAccounting'
         || value === 'doubleAccounting' || value === 'none';
 }
-function isVerticalAlignment(value) {
+function isVerticalAlignment(value: string): value is XlsxRichTextVerticalAlignment {
     return value === 'baseline' || value === 'superscript' || value === 'subscript';
 }
-function isFontScheme(value) {
+function isFontScheme(value: string): value is 'major' | 'minor' | 'none' {
     return value === 'major' || value === 'minor' || value === 'none';
 }
-function isPhoneticType(value) {
+function isPhoneticType(value: string): value is XlsxPhoneticType {
     return value === 'noConversion' || value === 'fullwidthKatakana'
         || value === 'halfwidthKatakana' || value === 'Hiragana';
 }
-function isPhoneticAlignment(value) {
+function isPhoneticAlignment(value: string): value is XlsxPhoneticAlignment {
     return value === 'noControl' || value === 'left' || value === 'center' || value === 'distributed';
 }

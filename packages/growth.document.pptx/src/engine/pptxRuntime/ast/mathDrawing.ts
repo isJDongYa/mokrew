@@ -1,3 +1,4 @@
+import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { createOfficeMath, officeMathLinearSource } from '@mokrew/document/opc/ooxml/office-math';
 import { cloneOoxmlNode, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -33,17 +34,17 @@ export function createPptxMathDrawingMarkup(profile: Profile, shapeId: string, c
     paragraphs: [{ alignment: 'center', runs: [{ text: officeMathLinearSource(equation) ?? command.text, fontSize: 24 }] }],
   }) as Syntax;
   const fallback = cloneOoxmlNode(shape);
-  const body = firstChildInNamespace(shape, 'txBody', profile.presentationml);
+  const body = firstChildInNamespace(shape as OoxmlXmlElement, 'txBody', profile.presentationml);
   const paragraph = firstChildInNamespace(body, 'p', profile.drawingml);
   const run = firstChildInNamespace(paragraph, 'r', profile.drawingml);
-  const defaults = cloneOoxmlNode(firstChildInNamespace(run, 'rPr', profile.drawingml));
+  const defaults = cloneOoxmlNode(firstChildInNamespace(run, 'rPr', profile.drawingml)!);
   const properties = firstChildInNamespace(paragraph, 'pPr', profile.drawingml);
   if (properties && defaults) {
     defaults.name = ooxmlName('a', 'defRPr', profile.drawingml);
     properties.children.push(defaults);
   }
   const formula = element(ooxmlName('a14', 'm', drawing2010), [declare('m', math)], [equation]);
-  paragraph.children.splice(paragraph.children.indexOf(run), 1, formula);
+  paragraph!.children.splice(paragraph!.children.indexOf(run!), 1, formula as OoxmlXmlNode);
   return wrapPptxMathShape(shape,fallback);
 }
 

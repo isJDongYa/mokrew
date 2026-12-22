@@ -40,7 +40,7 @@ function imageBox(matrix: number[]) {
 function scopeInImage(region: unknown, page: Record<string,unknown>, matrix: number[]): ScanScope | undefined {
   if (region===undefined) return undefined;
   if (!Array.isArray(region)||region.length!==4||!region.every(Number.isFinite)||region[2]<=region[0]||region[3]<=region[1]) throw new TypeError('Invalid scan image selection');
-  const view = transformPdfOcrBox(region, pdfPageUserSpaceTransform(page)) as ScanRect;
+  const view = transformPdfOcrBox(region, pdfPageUserSpaceTransform(page as Parameters<typeof pdfPageUserSpaceTransform>[0] & Record<string, unknown>)) as ScanRect;
   const [a,b,c,d,e,f]=matrix as [number,number,number,number,number,number];
   const determinant=a*d-b*c;
   if (!determinant) throw new RangeError('The scan image has no invertible placement');
@@ -65,7 +65,7 @@ export async function scanCommands(source:ScanSource, canvas:CanvasEnvironment, 
   let originalBytes=0, outputBytes=0, removed=0;
   if (editsScanPixels(options)) {
     const rawPage=source.document.pages[page-1];
-    const table=resolvePdfValue(source.document.objects,rawPage.resources.entries.XObject);
+    const table=resolvePdfValue(source.document.objects,rawPage!.resources.entries.XObject);
     const width=Number(view.width), height=Number(view.height);
     const editable=images.flatMap(image=>{
       const parsed=parsePdfImageResourceId(image.resourceId);

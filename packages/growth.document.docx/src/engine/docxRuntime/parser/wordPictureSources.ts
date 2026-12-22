@@ -140,9 +140,9 @@ export function pictureSources(blip:Node,pkg:Package,relationships:ReadonlyMap<s
   const linked=link?source(link):undefined;
   const vector=extension?source(reference(extension,'embed'),true):undefined;
   const layer=officeChild(photo,OOXML_NAMESPACE.drawing2010,'imgLayer');
-  const original=photo?source(reference(layer,'embed')):undefined;
-  const effects=layer?childOoxmlElements(layer,OOXML_NAMESPACE.drawing2010,'imgEffect').flatMap((effect:Node)=>
-    childOoxmlElements(effect,OOXML_NAMESPACE.drawing2010,undefined).map((entry:Node)=>entry.name.localName)):undefined;
+  const original=photo?source(reference(layer as Node,'embed')):undefined;
+  const effects=layer?(childOoxmlElements(layer,OOXML_NAMESPACE.drawing2010,'imgEffect')).flatMap((effect:Node)=>
+    (childOoxmlElements(effect,OOXML_NAMESPACE.drawing2010,undefined)).map((entry:Node)=>entry.name.localName)):undefined;
   const usable=(item?:Source)=>item?.partPath&&!item.issue?item:undefined;
   const raster=usable(preview)??usable(linked),best=usable(vector)??raster;
   if(original?.partPath&&!original.issue)addResource(original.partPath);

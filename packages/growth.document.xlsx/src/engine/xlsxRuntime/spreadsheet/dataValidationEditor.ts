@@ -1,4 +1,9 @@
-// @ts-nocheck
+import type {
+  OpenWorksheet, WorksheetContext, XlsxDataValidationCollectionEdit, XlsxDataValidationCollectionModel,
+  XlsxDataValidationModel, XlsxDataValidationSource, XlsxDeleteDataValidationEdit,
+  XlsxSetDataValidationEdit, XlsxWorksheetModel,
+} from './spreadsheetTypes.js';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { encodeSpreadsheetText } from './spreadsheetText.js';
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import { newXlsxObjectIdentity } from './objectIdentity.js';
@@ -16,7 +21,7 @@ import { parseXlsxFormula } from './formulaLanguage.js';
 // incoming non-standard children readable but never author one. Both the
 // AST planner and internal transfers use this decision before constructing
 // a rule, so the saved rule and the active revision have the same identity.
-function validationTarget(sheet, edit, existing) {
+function validationTarget(sheet: XlsxWorksheetModel, edit: XlsxSetDataValidationEdit, existing: XlsxDataValidationModel | undefined) {
     if (edit.listText == null) return edit;
     if (edit.source === 'x14' && (edit.type === 'custom' || !edit.listText.includes('"'))) {
         const formula = { ...edit, formula1: edit.listText, listText: undefined };
@@ -25,7 +30,7 @@ function validationTarget(sheet, edit, existing) {
     }
     const moving = existing?.source === 'x14';
     for (const state of [edit.referenceState, existing?.referenceState]) {
-        if (state && ['edited', 'split', 'adjusted', 'adjust'].some(key => state[key]))
+        if (state && ['edited', 'split', 'adjusted', 'adjust'].some(key => state[key as keyof typeof state]))
             throw new Error('XLSX quoted validation cannot discard extension reference flags');
     }
     if (edit.source === 'base' && !moving) return edit;
@@ -33,7 +38,7 @@ function validationTarget(sheet, edit, existing) {
     let collection = edit.collection;
     if (moving || (edit.source === 'x14' && !existing)) {
         const requested = editedCollection(x14 ?? base, edit);
-        if (base && ['disablePrompts', 'xWindow', 'yWindow'].some(key => base[key] !== requested[key]))
+        if (base && ['disablePrompts', 'xWindow', 'yWindow'].some(key => base[key as keyof typeof base] !== requested[key as keyof typeof requested]))
             throw new Error('XLSX quoted validation would change the prompt settings of other rules');
         // Pin the target's attribute presence as well as its values. The
         // compiler may see both containers again while replaying this edit.
@@ -48,7 +53,7 @@ function validationTarget(sheet, edit, existing) {
         throw new Error('XLSX quoted validation would duplicate a base rule UID');
     return { ...edit, source: 'base', collection, referenceState: undefined };
 }
-export function applyXlsxSetDataValidationEdit(entries, edit, plannedUid) {
+export function applyXlsxSetDataValidationEdit(entries: Map<string, Uint8Array>, edit: XlsxSetDataValidationEdit, plannedUid?: string): readonly string[] {
     const before = snapshotXlsxPartState(entries);
     const context = resolveContext(entries, edit.sheetId);
     validateXlsxDataValidationRule(edit);
@@ -59,7 +64,7 @@ export function applyXlsxSetDataValidationEdit(entries, edit, plannedUid) {
     if (edit.validationId !== undefined && !existing) {
         throw new Error(`XLSX data validation was not found: ${edit.validationId}`);
     }
-    edit = validationTarget(context.model, edit, existing);
+    edit = validationTarget(context.model, edit, existing) as XlsxSetDataValidationEdit;
     const worksheet = openWorksheet(entries, context.sheet.partPath, context.spreadsheetNamespace);
     retainXlsxValidationIdentities(worksheet.root, context.spreadsheetNamespace, context.model.dataValidations);
     const replace = existing?.source === edit.source;
@@ -87,7 +92,7 @@ export function applyXlsxSetDataValidationEdit(entries, edit, plannedUid) {
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze(diffXlsxPartState(before, entries));
 }
-export function applyXlsxDeleteDataValidationEdit(entries, edit) {
+export function applyXlsxDeleteDataValidationEdit(entries: Map<string, Uint8Array>, edit: XlsxDeleteDataValidationEdit): readonly string[] {
     const before = snapshotXlsxPartState(entries);
     const context = resolveContext(entries, edit.sheetId);
     const existing = context.model.dataValidations.find(({ id }) => id === edit.validationId);
@@ -101,30 +106,30 @@ export function applyXlsxDeleteDataValidationEdit(entries, edit) {
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze(diffXlsxPartState(before, entries));
 }
-export function planXlsxDataValidationEdit(sheet, edit, allocateObjectIdentity = newXlsxObjectIdentity) {
-    const existing = sheet.dataValidations.find(({ id }) => id === edit.validationId);
+export function planXlsxDataValidationEdit(sheet: Record<string, any>, edit: Record<string, any>, allocateObjectIdentity = newXlsxObjectIdentity) {
+    const existing = sheet.dataValidations.find(({ id }: { id: string }) => id === edit.validationId);
     if (edit.validationId !== undefined && !existing)
         throw new Error(`XLSX data validation was not found: ${edit.validationId}`);
     if (edit.kind === 'sheet.deleteDataValidation') {
         if (!existing) throw new Error('XLSX data validation ID is required');
-        return { validations: indexedRules(sheet.dataValidations.filter(rule => rule !== existing)),
+        return { validations: indexedRules(sheet.dataValidations.filter((rule: any) => rule !== existing)),
             collections: updateCollections(sheet.dataValidationCollections, existing.source,
-                sheet.dataValidations.filter(rule => rule !== existing && rule.source === existing.source).length), existing };
+                sheet.dataValidations.filter((rule: Record<string, any>) => rule !== existing && rule.source === existing.source).length), existing };
     }
-    validateXlsxDataValidationRule(edit);
+    validateXlsxDataValidationRule(edit as Parameters<typeof validateXlsxDataValidationRule>[0]);
     validateCollectionEdit(edit.collection);
-    edit = validationTarget(sheet, edit, existing);
+    edit = validationTarget(sheet as XlsxWorksheetModel, edit as XlsxSetDataValidationEdit, existing);
     if (edit.type === 'custom' && edit.formula1 !== existing?.formula1) parseXlsxFormula(edit.formula1);
     const uid = existing?.uid ?? allocateObjectIdentity();
     const ns = OOXML_NAMESPACE.spreadsheetml;
     const root = ooxmlElement(ooxmlName('', 'worksheet', ns));
     const container = ensureValidationContainer(root, ns, edit.source);
-    container.children.push(createValidationElement(root, container, ns, edit, uid));
+    container.children.push(createValidationElement(root, container, ns, edit as XlsxSetDataValidationEdit, uid));
     const semantic = edit.source === 'base' && edit.listText
         ? processMarkupCompatibility({ kind: 'document', children: [root] }, SUPPORTED_XLSX_NAMESPACES).children[0] : root;
-    const rule = parseXlsxWorksheetDataValidations(semantic, sheet.id, ns, root).validations[0];
+    const rule = parseXlsxWorksheetDataValidations(semantic as OoxmlXmlElement, sheet.id, ns, root).validations[0]!;
     const sameCollection = existing?.source === edit.source;
-    const candidates = sheet.dataValidations.flatMap(item => item === existing ? sameCollection ? [rule] : [] : [item]);
+    const candidates = sheet.dataValidations.flatMap((item: any) => item === existing ? sameCollection ? [rule] : [] : [item]);
     if (!sameCollection) candidates.push(rule);
     const validations = indexedRules(candidates);
     const collections = { ...sheet.dataValidationCollections };
@@ -133,40 +138,40 @@ export function planXlsxDataValidationEdit(sheet, edit, allocateObjectIdentity =
         if (left) collections[existing.source] = withCount(collections[existing.source], left);
         else delete collections[existing.source];
     }
-    collections[edit.source] = editedCollection(collections[edit.source], edit,
+    collections[edit.source] = editedCollection(collections[edit.source], edit as XlsxSetDataValidationEdit,
         validations.filter(item => item.source === edit.source).length);
     return { validations, collections: Object.freeze(collections), uid, existing, edit,
         rule: validations.find(item => item.source === rule.source && item.index === (sameCollection
             ? existing.index : validations.filter(item => item.source === rule.source).length - 1)) };
 }
-function withCount(collection, count) {
+function withCount(collection: any, count: number) {
     return Object.freeze({ ...collection, count, actualCount: count });
 }
-function updateCollections(collections, source, count) {
+function updateCollections(collections: any, source: any, count: number) {
     const next = { ...collections };
     if (count) next[source] = withCount(next[source], count);
     else delete next[source];
     return Object.freeze(next);
 }
-function indexedRules(rules) {
+function indexedRules(rules: any[]) {
     return Object.freeze(['base', 'x14'].flatMap(source => rules.filter(rule => rule.source === source)
-        .map((rule, index) => {
+        .map((rule, index: number) => {
             return index === rule.index ? rule : Object.freeze({ ...rule, index });
         })));
 }
-function editedCollection(previous, edit, count) {
+function editedCollection(previous: XlsxDataValidationCollectionModel | undefined, edit: XlsxSetDataValidationEdit, count?: number) {
     const xWindow = edit.collection?.xWindow === null ? undefined :
         edit.collection?.xWindow ?? (previous?.explicitXWindow ? previous.xWindow : undefined);
     const yWindow = edit.collection?.yWindow === null ? undefined :
         edit.collection?.yWindow ?? (previous?.explicitYWindow ? previous.yWindow : undefined);
     return dataValidationCollection(edit.source, edit.collection?.disablePrompts ?? previous?.disablePrompts ?? false,
-        xWindow, yWindow, count, count);
+        xWindow, yWindow, count, count!);
 }
-function resolveContext(entries, sheetId) {
+function resolveContext(entries: Map<string, Uint8Array>, sheetId: string): WorksheetContext {
     if (!sheetId)
         throw new TypeError('XLSX worksheet sheetId must not be empty');
     const inspection = inspectXlsxPackage(entries);
-    const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }) => id === sheetId);
+    const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }: { id: string }) => id === sheetId);
     if (!sheet)
         throw new Error(`XLSX worksheet was not found: ${sheetId}`);
     if (sheet.kind !== 'worksheet')
@@ -177,15 +182,15 @@ function resolveContext(entries, sheetId) {
         spreadsheetNamespace: inspection.profile.spreadsheetml,
     };
 }
-function openWorksheet(entries, partPath, namespaceUri) {
+function openWorksheet(entries: Map<string, Uint8Array>, partPath: string, namespaceUri: string): OpenWorksheet {
     const document = readXlsxPartTree(entries, partPath);
     const roots = document.children.filter((node) => node.kind === 'element');
-    if (roots.length !== 1 || roots[0].name.namespaceUri !== namespaceUri || roots[0].name.localName !== 'worksheet') {
+    if (roots.length !== 1 || roots[0]!.name.namespaceUri !== namespaceUri || roots[0]!.name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${partPath}`);
     }
-    return { document, root: roots[0] };
+    return { document, root: roots[0]! };
 }
-function createValidationElement(root, container, spreadsheetNamespace, edit, uid) {
+function createValidationElement(root: OoxmlXmlElement, container: OoxmlXmlElement, spreadsheetNamespace: string, edit: XlsxSetDataValidationEdit, uid: string | undefined): OoxmlXmlElement {
     const namespaceUri = edit.source === 'base' ? spreadsheetNamespace : XLSX_DATA_VALIDATION_X14_NAMESPACE;
     const prefix = edit.source === 'base' ? container.name.prefix : ensureNamespace(root, 'x14', namespaceUri);
     const element = ooxmlElement(ooxmlName(prefix, 'dataValidation', namespaceUri));
@@ -224,7 +229,7 @@ function createValidationElement(root, container, spreadsheetNamespace, edit, ui
             element.children.push(x14FormulaElement(prefix, xmPrefix, 'formula2', formula2));
         const sqref = textElement(xmPrefix, 'sqref', XLSX_DATA_VALIDATION_XM_NAMESPACE, edit.ranges.join(' '));
         for (const name of ['edited', 'split', 'adjusted', 'adjust']) {
-            if (edit.referenceState?.[name] === true)
+            if (edit.referenceState?.[name as keyof NonNullable<typeof edit.referenceState>] === true)
                 setOoxmlAttribute(sqref, ooxmlName('', name, ''), '1');
         }
         element.children.push(sqref);
@@ -235,11 +240,11 @@ function createValidationElement(root, container, spreadsheetNamespace, edit, ui
 }
 // Excel's legacy branch uses a single string literal. The selected branch
 // keeps the exact field boundaries even when an item contains a comma.
-function quotedListAlternate(prefix, namespaceUri, listText) {
+function quotedListAlternate(prefix: string, namespaceUri: string, listText: string) {
     const mc = OOXML_NAMESPACE.markupCompatibility;
     const mcPrefix = prefix === 'mc' ? 'compat' : 'mc';
     const listPrefix = prefix === 'x12ac' ? 'quoted' : 'x12ac';
-    const legacy = '"' + xlsxQuotedItems(listText).join(',').replaceAll('"', '""') + '"';
+    const legacy = '"' + xlsxQuotedItems(listText)!.join(',').replaceAll('"', '""') + '"';
     return ooxmlElement(ooxmlName(mcPrefix, 'AlternateContent', mc), [
         { name: ooxmlName('xmlns', mcPrefix, OOXML_NAMESPACE.xmlns), value: mc },
         { name: ooxmlName('xmlns', listPrefix, OOXML_NAMESPACE.xmlns), value: XLSX_DATA_VALIDATION_LIST_NAMESPACE },
@@ -252,15 +257,15 @@ function quotedListAlternate(prefix, namespaceUri, listText) {
         ]),
     ]);
 }
-function x14FormulaElement(x14Prefix, xmPrefix, localName, text) {
+function x14FormulaElement(x14Prefix: string, xmPrefix: string, localName: 'formula1' | 'formula2', text: string): OoxmlXmlElement {
     return ooxmlElement(ooxmlName(x14Prefix, localName, XLSX_DATA_VALIDATION_X14_NAMESPACE), [], [
         textElement(xmPrefix, 'f', XLSX_DATA_VALIDATION_XM_NAMESPACE, text),
     ]);
 }
-function textElement(prefix, localName, namespaceUri, value) {
+function textElement(prefix: string, localName: string, namespaceUri: string, value: string): OoxmlXmlElement {
     return ooxmlElement(ooxmlName(prefix, localName, namespaceUri), [], [{ kind: 'text', value }]);
 }
-function removeValidationElement(root, spreadsheetNamespace, source, index, uid) {
+function removeValidationElement(root: OoxmlXmlElement, spreadsheetNamespace: string, source: XlsxDataValidationSource, index: number, uid: string | undefined): void {
     const container = findValidationContainer(root, spreadsheetNamespace, source);
     if (!container)
         throw new Error(`XLSX ${source} data validation container is missing`);
@@ -268,20 +273,20 @@ function removeValidationElement(root, spreadsheetNamespace, source, index, uid)
     container.children.splice(container.children.indexOf(target), 1);
     setOoxmlAttribute(container, ooxmlName('', 'count', ''), String(childOoxmlElements(container, container.name.namespaceUri, 'dataValidation').length));
 }
-function validationElement(container, index, uid) {
-    const elements = childOoxmlElements(container, container.name.namespaceUri, 'dataValidation');
+function validationElement(container: OoxmlXmlElement | undefined, index: number, uid?: string) {
+    const elements = childOoxmlElements(container!, container!.name.namespaceUri, 'dataValidation');
     const target = uid === undefined ? elements[index]
         : elements.find(element => getOoxmlAttribute(element, XLSX_DATA_VALIDATION_REVISION_NAMESPACE, 'uid')?.toUpperCase() === uid);
     if (!target) throw new Error('XLSX data validation element is missing');
     return target;
 }
-export function writeValidationUid(root, element, uid) {
+export function writeValidationUid(root: OoxmlXmlElement, element: OoxmlXmlElement, uid: string | undefined) {
     const prefix = ensureNamespace(root, 'xr', XLSX_DATA_VALIDATION_REVISION_NAMESPACE);
     setOoxmlAttribute(element, ooxmlName(prefix, 'uid', XLSX_DATA_VALIDATION_REVISION_NAMESPACE), uid);
     ensureIgnorablePrefix(root, prefix);
 }
-export function retainXlsxValidationIdentities(root, spreadsheetNamespace, rules) {
-    for (const [source, collection] of Map.groupBy(rules, rule => rule.source)) {
+export function retainXlsxValidationIdentities(root: OoxmlXmlElement, spreadsheetNamespace: string, rules: Iterable<{index:number;uid?:string;source:string}>) {
+    for (const [source, collection] of Map.groupBy(rules, rule => (rule as { source: any }).source)) {
         const container = findValidationContainer(root, spreadsheetNamespace, source);
         for (const { index, uid } of collection) {
             const element = validationElement(container, index);
@@ -291,7 +296,7 @@ export function retainXlsxValidationIdentities(root, spreadsheetNamespace, rules
         }
     }
 }
-function ensureValidationContainer(root, spreadsheetNamespace, source) {
+function ensureValidationContainer(root: OoxmlXmlElement, spreadsheetNamespace: string, source: XlsxDataValidationSource): OoxmlXmlElement {
     const existing = findValidationContainer(root, spreadsheetNamespace, source);
     if (existing)
         return existing;
@@ -315,7 +320,7 @@ function ensureValidationContainer(root, spreadsheetNamespace, source) {
     ensureIgnorablePrefix(root, x14Prefix);
     return container;
 }
-function findValidationContainer(root, spreadsheetNamespace, source) {
+function findValidationContainer(root: OoxmlXmlElement, spreadsheetNamespace: string, source: XlsxDataValidationSource): OoxmlXmlElement | undefined {
     if (source === 'base')
         return firstOoxmlElement(root, spreadsheetNamespace, 'dataValidations');
     const extensionList = firstOoxmlElement(root, spreadsheetNamespace, 'extLst');
@@ -323,7 +328,7 @@ function findValidationContainer(root, spreadsheetNamespace, source) {
         .find((candidate) => getOoxmlAttribute(candidate, undefined, 'uri')?.toUpperCase() === XLSX_DATA_VALIDATION_EXTENSION_URI);
     return extension && childOoxmlElements(extension, XLSX_DATA_VALIDATION_X14_NAMESPACE, 'dataValidations')[0];
 }
-function cleanupEmptyValidationContainers(root, spreadsheetNamespace) {
+function cleanupEmptyValidationContainers(root: OoxmlXmlElement, spreadsheetNamespace: string): void {
     const base = findValidationContainer(root, spreadsheetNamespace, 'base');
     if (base && childOoxmlElements(base, spreadsheetNamespace, 'dataValidation').length === 0) {
         root.children.splice(root.children.indexOf(base), 1);
@@ -344,7 +349,7 @@ function cleanupEmptyValidationContainers(root, spreadsheetNamespace) {
     if (childOoxmlElements(extensionList).length === 0)
         root.children.splice(root.children.indexOf(extensionList), 1);
 }
-function ensureExtensionList(root, spreadsheetNamespace) {
+function ensureExtensionList(root: OoxmlXmlElement, spreadsheetNamespace: string): OoxmlXmlElement {
     const existing = firstOoxmlElement(root, spreadsheetNamespace, 'extLst');
     if (existing)
         return existing;
@@ -352,7 +357,7 @@ function ensureExtensionList(root, spreadsheetNamespace) {
     insertWorksheetChild(root, spreadsheetNamespace, extensionList);
     return extensionList;
 }
-function insertWorksheetChild(root, namespaceUri, element) {
+function insertWorksheetChild(root: OoxmlXmlElement, namespaceUri: string, element: OoxmlXmlElement): void {
     const order = xlsxWorksheetChildOrder(element.name.localName);
     if (order === undefined)
         throw new Error(`XLSX worksheet child is unsupported: ${element.name.localName}`);
@@ -361,38 +366,38 @@ function insertWorksheetChild(root, namespaceUri, element) {
         && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order);
     root.children.splice(insertion >= 0 ? insertion : root.children.length, 0, element);
 }
-function applyCollectionAttributes(element, value) {
+function applyCollectionAttributes(element: OoxmlXmlElement, value: { readonly disablePrompts: boolean; readonly xWindow?: number; readonly yWindow?: number; explicitXWindow?: any; explicitYWindow?: any }): void {
     setOoxmlAttribute(element, ooxmlName('', 'disablePrompts', ''), value.disablePrompts ? '1' : undefined);
     setOoxmlAttribute(element, ooxmlName('', 'xWindow', ''), value.explicitXWindow ? String(value.xWindow) : undefined);
     setOoxmlAttribute(element, ooxmlName('', 'yWindow', ''), value.explicitYWindow ? String(value.yWindow) : undefined);
 }
-function validateCollectionEdit(value) {
+function validateCollectionEdit(value: XlsxDataValidationCollectionEdit | undefined): void {
     if (!value)
         return;
     if (value.disablePrompts !== undefined && typeof value.disablePrompts !== 'boolean') {
         throw new TypeError('XLSX data validation disablePrompts must be boolean');
     }
     for (const name of ['xWindow', 'yWindow']) {
-        const coordinate = value[name];
+        const coordinate = value[name as keyof typeof value];
         if (coordinate !== undefined && coordinate !== null
-            && (!Number.isInteger(coordinate) || coordinate < 0 || coordinate > 65_535)) {
+            && (!Number.isInteger(coordinate) || (coordinate as number) < 0 || (coordinate as number) > 65_535)) {
             throw new RangeError(`XLSX data validation ${name} must be an integer from 0 through 65535`);
         }
     }
 }
-function setDefaultedAttribute(element, name, value, fallback) {
+function setDefaultedAttribute(element: OoxmlXmlElement, name: string, value: string | undefined, fallback: string): void {
     setOoxmlAttribute(element, ooxmlName('', name, ''), value === undefined || value === fallback ? undefined : value);
 }
-function setTrueAttribute(element, name, value) {
+function setTrueAttribute(element: OoxmlXmlElement, name: string, value: boolean | undefined): void {
     setOoxmlAttribute(element, ooxmlName('', name, ''), value ? '1' : undefined);
 }
-function setNullableAttribute(element, name, value) {
+function setNullableAttribute(element: OoxmlXmlElement, name: string, value: string | null | undefined): void {
     setOoxmlAttribute(element, ooxmlName('', name, ''), value === null || value === undefined ? undefined : value);
 }
-function optionalText(value) {
+function optionalText(value: string | null | undefined): string | undefined {
     return value === null || value === undefined ? undefined : value;
 }
-function ensureNamespace(root, preferred, namespaceUri) {
+function ensureNamespace(root: OoxmlXmlElement, preferred: string, namespaceUri: string): string {
     const existing = root.attributes.find(({ name, value }) => name.namespaceUri === OOXML_NAMESPACE.xmlns && value === namespaceUri);
     if (existing)
         return existing.name.localName;
@@ -404,7 +409,7 @@ function ensureNamespace(root, preferred, namespaceUri) {
     root.attributes.push({ name: ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns), value: namespaceUri });
     return prefix;
 }
-function ensureIgnorablePrefix(root, prefix) {
+function ensureIgnorablePrefix(root: OoxmlXmlElement, prefix: string): void {
     const mcPrefix = ensureNamespace(root, 'mc', OOXML_NAMESPACE.markupCompatibility);
     const raw = getOoxmlAttribute(root, OOXML_NAMESPACE.markupCompatibility, 'Ignorable') ?? '';
     const prefixes = new Set(raw.trim().split(/\s+/u).filter(Boolean));
