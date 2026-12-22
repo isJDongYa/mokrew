@@ -678,7 +678,11 @@
   flex: none;
   inline-size: calc(100% - 2 * var(--composer-gutter));
 }
-.composer-frame { padding-block: 8px 24px }
+.composer-frame {
+  --composer-action-size: 30px;
+  --composer-danger: light-dark(#a63e3d, #f1a49a);
+  padding-block: 8px 24px;
+}
 .session[data-approval-pending] .composer-frame {
   display: flex;
   flex-direction: column;
@@ -704,6 +708,9 @@
   overflow: auto;
   overscroll-behavior: contain;
 }
+.session-approval-header { display: flex; align-items: flex-start; gap: 8px }
+.composer-approval-action { margin-inline-start: auto }
+.composer-approval-action:empty { display: none }
 .session-approval-title {
   display: flex;
   align-items: flex-start;
@@ -780,13 +787,11 @@
   .session-approval-actions button, .session-approval-options label, .session-approval-detail summary, .session-approval-range { min-block-size: 44px }
 }
 .composer {
-  --composer-action-size: 30px;
   --composer-line: color-mix(in srgb, var(--text) 24%, var(--canvas));
   --composer-border: var(--composer-line);
   --composer-halo: transparent;
   --composer-shelf: var(--chrome);
   --composer-glint: light-dark(#b26933, #f5c18a);
-  --composer-danger: light-dark(#a63e3d, #f1a49a);
   --composer-shadow: rgb(0 0 0 / .07);
   --composer-ease: var(--ui-ease);
   position: relative;
@@ -894,40 +899,89 @@
 .composer-actions .icon-button { min-block-size: var(--composer-action-size) }
 .composer-actions button:active:not(:disabled) { transform: scale(.96) }
 .composer-actions .icon-button:not(.primary-button) { color: var(--muted) }
-.composer-actions :is(.composer-attach, .context-button, .composer-primary) {
+.composer-actions :is(.composer-attach, .composer-long, .context-button) {
   inline-size: var(--composer-action-size);
   border-radius: 50%;
 }
-.composer-actions .composer-primary {
-  inline-size: auto;
+.composer-primary.icon-button {
+  --picker-width: 22px;
+  position: relative;
+  inline-size: calc(var(--composer-action-size) + var(--picker-width) + 6px);
+  block-size: var(--composer-action-size);
   color: var(--canvas);
   background: var(--text);
-  gap: 6px;
+  gap: 0;
+  border: 0;
   border-radius: 10px;
-  padding-inline: 12px;
-  white-space: nowrap;
-  font-size: var(--ui-font-secondary);
-  font-weight: 600;
 }
-.composer-actions .composer-primary:hover:enabled { color: var(--canvas); background: color-mix(in srgb, var(--text) 86%, var(--canvas)) }
-.composer-actions .composer-primary .icon { inline-size: 14px; block-size: 14px }
-.composer-steer { font-size: var(--ui-font-secondary); padding-inline: 9px; min-block-size: var(--composer-action-size); white-space: nowrap }
+.composer-primary.icon-button:hover:enabled { background: color-mix(in srgb, var(--text) 86%, var(--canvas)) }
+.composer-primary[aria-haspopup] { padding-inline-end: var(--picker-width) }
+.composer-primary > .icon:first-child { inline-size: 18px; block-size: 18px }
+.composer-primary > .composer-mode { inline-size: 12px; block-size: 12px; margin-inline-start: -3px }
+.composer-primary[data-menu-only] > .icon { opacity: .5 }
+.composer-picker {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  inline-size: var(--picker-width);
+  border-start-end-radius: inherit;
+  border-end-end-radius: inherit;
+}
+.composer-picker::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  block-size: 50%;
+  border-inline-start: 1px solid;
+  opacity: .32;
+}
+.composer-picker .icon { inline-size: 13px; block-size: 13px }
+.composer-picker:hover, .composer-primary[aria-expanded="true"] .composer-picker {
+  background: color-mix(in srgb, currentColor 18%, transparent);
+}
 .composer-options .composer-settings { display: none }
-.composer-options .composer-long { inline-size: var(--composer-action-size); border-radius: 50% }
-.composer-options .composer-long .icon { inline-size: 15px; block-size: 15px }
-.composer-primary:is([data-action="stop"], [data-action="retry"]) {
+.composer-commands .composer-long .icon { inline-size: 15px; block-size: 15px }
+.composer-primary[data-action="retry"] {
   color: var(--composer-danger);
   background: color-mix(in srgb, var(--composer-danger) 15%, var(--raised));
 }
-.composer-primary:is([data-action="stop"], [data-action="retry"]):hover:not(:disabled) {
+.composer-primary[data-action="retry"]:hover:not(:disabled) {
   background: color-mix(in srgb, var(--composer-danger) 25%, var(--raised));
 }
 .composer-actions .composer-primary:disabled { color: var(--muted); background: var(--composer-shelf); opacity: .65 }
-.composer-primary[data-action="stop"] .icon { inline-size: 10px; block-size: 10px; border-radius: 2px; mask: none }
+.composer-frame .composer-primary.icon-button:is([data-action="stop"], [data-action="stopping"]) {
+  background: transparent;
+  color: var(--canvas);
+  transition-property: transform;
+}
+/* Keep the same hit area as the split action, with a round face behind the stop glyph. */
+.composer-primary:is([data-action="stop"], [data-action="stopping"])::before {
+  content: "";
+  position: absolute;
+  inline-size: var(--composer-action-size);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--composer-danger);
+}
+.composer-primary[data-action="stop"]:hover::before { background: color-mix(in srgb, var(--composer-danger) 85%, var(--text)) }
+.composer-primary[data-action="stop"]:focus-visible { outline: none }
+.composer-primary[data-action="stop"]:focus-visible::before { outline: 2px solid var(--focus); outline-offset: 2px }
+.composer-primary:is([data-action="stop"], [data-action="stopping"]) > .icon { position: relative }
+.composer-primary[data-action="stop"] > .icon:first-child {
+  inline-size: calc(var(--composer-action-size) * .4);
+  block-size: auto;
+  aspect-ratio: 1;
+  border-radius: 23%;
+  mask: none;
+}
 .composer-primary:is([data-action="sending"], [data-action="stopping"]) { opacity: 1 }
-.context-ring {
+.context-ring, .context-popover {
   --context-ink: light-dark(#4d7143, #86ac76);
   --context-track: var(--line);
+}
+.context-ring {
   position: relative;
   display: grid;
   place-items: center;
@@ -948,11 +1002,25 @@
   background: conic-gradient(var(--context-ink) var(--context-fill, 0%), var(--context-track) 0);
   mask-image: radial-gradient(closest-side, transparent calc(100% - 2px), black calc(100% - 1.5px));
 }
-.context-ring[data-level="high"] { --context-ink: var(--warning); color: var(--warning) }
-.context-popover { padding: 9px 11px; min-inline-size: min(186px, calc(100vw - 12px)) }
-.context-popover dl { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 16px; margin: 0 }
-.context-popover dt { color: var(--muted) }
-.context-popover dd { margin: 0; text-align: end; font-variant-numeric: tabular-nums }
+.context-ring[data-level="high"], .context-popover[data-level="high"] { --context-ink: var(--warning) }
+.context-ring[data-level="high"], .context-popover[data-level="high"] strong { color: var(--warning) }
+.context-popover:is(.menu, .workbench-hint) {
+  display: grid;
+  gap: 10px;
+  inline-size: max-content;
+  min-inline-size: min(220px, calc(100vw - 12px));
+  max-inline-size: min(330px, calc(100vw - 12px));
+  padding: 12px 14px;
+  border-radius: 12px;
+  font-size: var(--ui-font-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.context-heading { display: flex; justify-content: space-between; gap: 16px; font-weight: 600 }
+.context-meter { block-size: 4px; background: var(--context-track); border-radius: 4px; overflow: hidden }
+.context-meter::before { content: ""; display: block; inline-size: var(--context-fill); block-size: 100%; background: var(--context-ink) }
+.context-popover dl { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px 20px; margin: 0 }
+.context-popover dt { color: var(--secondary); overflow-wrap: anywhere }
+.context-popover dd { margin: 0; text-align: end; white-space: nowrap }
 .composer-model {
   display: inline-flex;
   align-items: center;
@@ -1043,7 +1111,7 @@
 .chip .icon, .chip .icon-button { inline-size: 15px; min-block-size: 17px }
 .queued { color: var(--secondary); font-size: var(--ui-font-secondary); margin-block-end: 5px; min-inline-size: 0 }
 .queue-line, .queue-toggle, .queue-manage, .queue-controls { display: flex; align-items: center; gap: 6px }
-.queue-toggle, .queue-stop, .queue-manage button, .queue-controls button {
+.queue-toggle, .queue-manage button, .queue-controls button {
   min-block-size: 28px;
   font-size: inherit;
   padding-inline: 6px;
@@ -1057,8 +1125,6 @@
 .queue-count.supplement, .queue-count.paused { color: var(--focus) }
 .queue-count.undelivered, .queue-item[data-kind=undelivered] .queue-kind { color: var(--warning) }
 .queue-preview { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted) }
-.queue-stop { margin-inline-start: auto; white-space: nowrap }
-.queue-stop .icon { inline-size: 10px; block-size: 10px; background: var(--danger); mask: none; border-radius: 2px }
 .queue-items { max-block-size: min(28dvh, 234px); overflow: auto; padding-inline: 5px; overscroll-behavior: contain }
 .queue-manage { position: sticky; top: 0; background: var(--canvas); flex-wrap: wrap; padding-block: 3px; z-index: 1 }
 .queue-clear { margin-inline-start: auto }
@@ -1120,24 +1186,20 @@
   .session-approval-review { overflow: visible }
 }
 @container dock (max-width: 580px) {
-  .composer-options .composer-long, .composer-options .composer-thinking { display: none }
+  .composer-options .composer-thinking { display: none }
   .composer-options .composer-settings { display: inline-flex }
   .queue-preview { display: none }
 }
 @container dock (max-width: 470px) {
-  .composer-options .composer-model:not(.configure-model), .composer-options .context-button { display: none }
+  .composer-options .composer-model:not(.configure-model) { display: none }
   .queue-item { grid-template-columns: auto minmax(0, 1fr) }
   .queue-controls { grid-column: 1 / -1; justify-content: end }
-  .composer-actions .composer-primary { padding-inline: 9px }
-  .composer-steer { padding-inline: 5px }
   .composer-frame { max-block-size: 76%; overflow: auto }
   .session[data-longform] .composer-frame { max-block-size: none }
 }
 @container dock (max-width: 340px) {
-  .composer-actions .composer-primary .icon { display: none }
   .composer-actions { grid-template-columns: minmax(0, 1fr); gap: 3px }
   .composer-options { inline-size: 100% }
-  .composer-commands { flex-wrap: wrap }
 }
 @container dock (max-width: 280px) {
   .composer-actions { grid-template-columns: minmax(0, 1fr) }
@@ -1146,7 +1208,8 @@
 }
 @media (pointer: coarse) {
   .session-home-control { --home-control-height: 44px }
-  .composer { --composer-action-size: 44px }
+  .composer-frame { --composer-action-size: 44px }
+  .composer-primary.icon-button { --picker-width: 36px }
   .composer-writing > textarea { font-size: calc(var(--reading-font-size) + 3px) }
   .composer-model { block-size: 44px }
   .queue-line button, .queue-items button, .composer-tags button { min-block-size: 44px }

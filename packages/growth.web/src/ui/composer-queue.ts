@@ -2,11 +2,11 @@ import type { Session, WorkbenchRecord } from '@mokrew/contracts/schema';
 import { pendingMessages, queueCommand, queueOrder, type PendingAction, type PendingItem } from '@mokrew/contracts/pending';
 import { referenceLabel } from '@mokrew/contracts/references';
 import { activeTurn, editQueuedDraft, pendingLabels as kinds } from '@mokrew/workbench/session-ui';
-import { button, element, icon, textButton, type MenuAction } from '@mokrew/workbench/ui/elements';
+import { button, element, icon, type MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from './web.js';
 import type { ComposerDraft } from './composer.js';
 
-export function createQueueBar(app: Workbench, draft: ComposerDraft, focus: () => void, stop: (id?: string) => Promise<void>) {
+export function createQueueBar(app: Workbench, draft: ComposerDraft, focus: () => void) {
   const root = element('section', 'queued');
   const line = element('div', 'queue-line');
   const panel = element('div', 'queue-items');
@@ -15,8 +15,7 @@ export function createQueueBar(app: Workbench, draft: ComposerDraft, focus: () =
   const toggle = button(app.tr('tuiQueue'), () => expand(panel.hidden), undefined, 'queue-toggle');
   toggle.setAttribute('aria-controls', panel.id);
   const preview = element('span', 'queue-preview');
-  const stopButton = textButton(app.tr('queueStop'), () => app.act(() => stop(stopButton.dataset.turn)), 'square', 'queue-stop');
-  line.append(toggle, preview, stopButton);
+  line.append(toggle, preview);
   root.append(line, panel);
   let stamp = '';
   let live: Session | undefined;
@@ -43,17 +42,13 @@ export function createQueueBar(app: Workbench, draft: ComposerDraft, focus: () =
     const queued = items.filter(item => item.kind === 'queued');
     const paused = !!session.queuePaused;
     if (confirming && confirming !== queueOrder(session)) confirming = '';
-    root.hidden = !items.length && !turnId && !paused;
+    root.hidden = !items.length && !paused && (!turnId || panel.hidden);
     if (root.hidden) panel.hidden = true;
     const key = JSON.stringify([app.language, items.map(i => [i.kind, i.input.requestId, i.input.pendingVersion]),
       turnId, active?.status, paused, draft.pending, draft.value.queueEdit?.target.requestId, mutating, confirming, panel.hidden]);
     if (stamp === key) return;
     stamp = key;
     const busy = !!draft.pending || mutating;
-    stopButton.hidden = !turnId || !!session.replacement;
-    stopButton.disabled = busy || active?.status === 'stopping';
-    stopButton.dataset.turn = turnId;
-    stopButton.dataset.hint = app.tr(queued.length ? 'queueStopPending' : 'queueStop');
     toggle.setAttribute('aria-expanded', String(!panel.hidden));
     toggle.replaceChildren(icon(panel.hidden ? 'chevron-up' : 'chevron-down'));
     for (const [kind, label] of Object.entries(kinds)) {

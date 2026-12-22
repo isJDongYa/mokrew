@@ -1,6 +1,6 @@
 import { createQueueBar } from './composer-queue.js';
-import { activeTurn, canSteer, keepQueueEdit, staleQueueEdit, queueEditCommand, composerButtons, composerContext, composerModels, composerPermission, composerPermissions as permissions,
-  confirmSubmission, prepareSubmission, submittingDraft, withoutSubmission } from '@mokrew/workbench/session-ui';
+import { activeTurn, canSteer, keepQueueEdit, staleQueueEdit, queueEditCommand, composerActionLabels, composerButtons, composerContext, composerModels, composerPermission, composerPermissions as permissions,
+  confirmSubmission, hasComposerContent, prepareSubmission, submittingDraft, withoutSubmission } from '@mokrew/workbench/session-ui';
 import type { DraftInput, SendMode, Submission } from '@mokrew/workbench/session-ui';
 import { approvalForSession } from '@mokrew/workbench/approval-ui';
 export type { DraftInput } from '@mokrew/workbench/session-ui';
@@ -9,8 +9,7 @@ import { checkingGoal } from '@mokrew/contracts/schema';
 import type { ConversationReference } from '@mokrew/contracts/references';
 import { mergeReferences, parseReferences, referenceKey, referenceLabel } from '@mokrew/contracts/references';
 import { openSkillReferencePicker, referenceTransfer } from './reference-picker.js';
-import { thinkingChoices } from '@mokrew/workbench/workbench-ui';
-import type { Label } from '@mokrew/workbench/workbench-ui';
+import { thinkingChoices, type Label } from '@mokrew/workbench/workbench-ui';
 import type { SessionHome } from '@mokrew/workbench/workbench';
 import { button, cursor, element, icon, resourceIcon, updateIconButton } from '@mokrew/workbench/ui/elements';
 import type { Anchor, MenuAction } from '@mokrew/workbench/ui/elements';
@@ -32,11 +31,10 @@ export interface ComposerDraft {
   update?: () => void;
 }
 
-const actions = {
-  send: ['send', 'arrow-up'], queue: ['queueShort', 'list-plus'], saveQueue: ['saveQueueEdit', 'check'],
-  replace: ['sendReplacement', 'rotate-ccw'], stop: ['stop', 'square'], retry: ['retrySend', 'rotate-cw'],
-  sending: ['sending', 'loader-circle'], stopping: ['stopping', 'loader-circle'],
-} satisfies Record<string, [Label, string]>;
+const actionIcons = {
+  send: 'arrow-up', queue: 'arrow-up', steer: 'arrow-up', saveQueue: 'check',
+  replace: 'rotate-ccw', stop: 'square', retry: 'rotate-cw', sending: 'loader-circle', stopping: 'loader-circle',
+} satisfies Record<keyof typeof composerActionLabels, string>;
 
 export function createComposer(app: Workbench, id: string | undefined, accepted: () => void, expanded: (active: boolean) => void, home?: SessionHome) {
   const key = id ?? app.homeDraftKey(home);
@@ -50,7 +48,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   const writing = element('div', 'composer-writing');
   const editorText = element('textarea');
   editorText.rows = 2;
-  const pendingBar = createQueueBar(app, draft, () => editorText.focus({ preventScroll: true }), stopTurn);
+  const pendingBar = createQueueBar(app, draft, () => editorText.focus({ preventScroll: true }));
   const editIndicator = element('div', 'edit-indicator');
   editIndicator.append(icon('pencil-line'), element('span', '', app.tr('replaceLast')),
     button(app.tr('cancel'), cancelEdit, 'x'));
@@ -95,6 +93,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   const bar = element('div', 'composer-actions');
   const options = element('div', 'composer-options');
   const commands = element('div', 'composer-commands');
+  const approvalAction = element('div', 'composer-approval-action');
   const attach = button(app.tr('attach'), chooseReferences, 'plus', 'composer-attach');
   attach.setAttribute('aria-haspopup', 'dialog');
   const permissionLabel = element('span', 'composer-model-name');
@@ -123,28 +122,34 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   const long = button(app.tr('longForm'), () => setLongForm(!draft.longform), 'maximize-2', 'composer-long');
   const budget = button(app.tr('context'), () => showContext(), undefined, 'icon-button context-button');
   budget.setAttribute('aria-haspopup', 'dialog');
+  budget.dataset.hint = app.tr('context');
+  app.popups.setHintRenderer(budget, contextPanel);
   const ring = element('span', 'context-ring');
   ring.setAttribute('aria-hidden', 'true');
   const readout = element('span');
   ring.append(readout);
   budget.replaceChildren(ring);
-  const steer = button(app.tr('queueSteer'), sendSteer, undefined, 'composer-steer');
-  steer.dataset.hint = app.tr('steer') + ' · ⌘ / Ctrl + Enter';
-  steer.setAttribute('aria-keyshortcuts', 'Meta+Enter Control+Enter');
-  const primary = button(app.tr('send'), () => {
-    if (primary.dataset.action === 'stop') {
-      app.act(() => stopTurn(currentSession()?.activeTurnId));
+  let steerTurnId: string | undefined;
+  let closeTurnMenu: (() => void) | undefined;
+  let displayedTurnId: string | undefined;
+  const picker = element('span', 'composer-picker');
+  picker.append(icon('chevron-down'));
+  picker.dataset.hint = app.tr('turnActions') + ' · Alt+↓';
+  const primary = button(app.tr('send'), event => {
+    if (event.target instanceof Node && picker.contains(event.target) || primary.hasAttribute('data-menu-only')) {
+      showTurnActions();
+    } else if (primary.dataset.action === 'stop') {
+      const turnId = displayedTurnId;
+      if (turnId && event.detail < 2) app.act(() => stopTurn(turnId));
     } else app.act(sendDraft);
   }, 'arrow-up', 'primary-button composer-primary');
   const settings = button(app.tr('more'), () => app.popups.menu(settings, [
     { label: permission.dataset.hint ?? app.tr('permissionMode'), run: () => showPermissions() },
     { label: models.dataset.hint ?? app.tr('chooseModel'), run: () => showModels() },
     ...(!thinking.hidden && !thinking.disabled ? [{ label: thinking.dataset.hint ?? app.tr('thinkingOptions'), run: () => thinking.click() }] : []),
-    { label: app.tr('context'), run: () => showContext() },
-    { label: app.tr(draft.longform ? 'collapse' : 'longForm'), run: () => setLongForm(!draft.longform) },
   ], { session: true }), 'sliders-horizontal', 'composer-settings');
-  options.append(budget, long, settings);
-  commands.append(steer, primary);
+  options.append(settings);
+  commands.append(long, budget, primary);
   bar.append(options, commands, feedback);
   const goalBar = createGoalBar(app, id, () => editorText.focus({ preventScroll: true }));
   editor.append(edge, goalBar.element, writing, bar);
@@ -155,7 +160,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   const currentSession = () => id ? app.session(id) : undefined;
   const awaitingApproval = (session = currentSession()) => editor.hidden || Boolean(approvalForSession(app.state, session));
   const selection = () => composerModels(app.state, currentSession()).selection;
-  const hasDraft = () => Boolean(draft.value.text.trim() || !draft.value.directive && draft.value.references.length);
+  const hasDraft = () => hasComposerContent(draft.value);
   function showFeedback(text: string, level: 'error' | 'info' = 'error'): void {
     if (app.isCurrentComposer(key)) draft.feedback = { text, level };
   }
@@ -221,7 +226,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
 
   function sendSteer(): void {
     const session = currentSession();
-    if (!canSteer(session, draft.value) || !session?.activeTurnId || steer.disabled) return;
+    if (!canSteer(session, draft.value) || !session?.activeTurnId || !hasDraft() || actionState(session).disabled) return;
     app.act(() => send(submission('steer', session.activeTurnId)));
   }
 
@@ -290,20 +295,48 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   let visitingGoal = false;
   goalBar.element.addEventListener('focusin', () => { visitingGoal = true; syncAction() });
   editorText.addEventListener('focus', () => { visitingGoal = false; syncAction() });
+  function actionState(session = currentSession()) {
+    return composerButtons(draft.value, session, Boolean(selection()), draft.pending, Boolean(draft.validatingReferences), steerTurnId);
+  }
   function syncAction(session = currentSession()): void {
-    const { action: normal, active, waiting, retry, busy: pending, disabled }
-      = composerButtons(draft.value, session, Boolean(selection()), draft.pending, Boolean(draft.validatingReferences));
-    const preventStop = visitingGoal && !goalBar.element.hidden && !waiting && normal === 'stop';
-    const action = preventStop ? 'send' : normal;
-    if (primary.dataset.action !== action) {
-      const [label, glyph] = actions[action];
-      updateIconButton(primary, app.tr(label), glyph);
-      primary.prepend(element('span', 'primary-label', app.tr(label)));
+    const state = actionState(session);
+    const { action: normal, active, turnId, waiting, retry, busy: pending, disabled, menu } = state;
+    if (normal !== 'steer') steerTurnId = undefined;
+    const approval = editor.hidden && !!turnId;
+    const preventStop = visitingGoal && !goalBar.element.hidden && !approval && !waiting && normal === 'stop';
+    const action = approval && !pending ? 'stop' : preventStop ? 'send' : normal;
+    const hasMenu = !approval && menu.length > 0;
+    const menuOnly = !approval && state.menuOnly;
+    const label = app.tr(menuOnly ? 'turnActions' : composerActionLabels[action]);
+    if (displayedTurnId !== turnId || primary.dataset.action !== action || primary.contains(picker) !== hasMenu
+      || primary.hasAttribute('data-menu-only') !== menuOnly) {
+      closeTurnMenu?.();
+      displayedTurnId = turnId;
+      updateIconButton(primary, label, actionIcons[action]);
+      if (action === 'queue' || action === 'steer') {
+        const mode = icon(action === 'queue' ? 'menu' : 'plus');
+        mode.classList.add('composer-mode');
+        primary.append(mode);
+      }
+      if (hasMenu) primary.append(picker);
       primary.dataset.action = action;
+      primary.toggleAttribute('data-menu-only', menuOnly);
+      if (hasMenu) {
+        primary.setAttribute('aria-haspopup', 'menu');
+        primary.setAttribute('aria-expanded', 'false');
+        primary.setAttribute('aria-keyshortcuts', 'Alt+ArrowDown Shift+F10');
+      } else {
+        primary.removeAttribute('aria-haspopup');
+        primary.removeAttribute('aria-expanded');
+        primary.removeAttribute('aria-keyshortcuts');
+      }
     }
-    primary.disabled = disabled || preventStop;
-    steer.hidden = !canSteer(session, draft.value) || waiting;
-    steer.disabled = primary.disabled || !!pending;
+    primary.disabled = preventStop || !menuOnly && (approval ? !!pending : disabled);
+    const hint = action === 'stop' ? app.tr(state.stopLabel) : menuOnly ? picker.dataset.hint!
+      : label + (pending ? '' : ' · Enter') + (action === 'steer' ? ' / ⌘+Enter / Ctrl+Enter' : '');
+    if (primary.dataset.hint !== hint) primary.dataset.hint = hint;
+    const slot = approval ? approvalAction : commands;
+    if (primary.parentElement !== slot) slot.append(primary);
     pendingBar.update(session);
     const phase = pending ?? (retry ? 'error' : active?.status ?? (checkingGoal(session) ? 'running' : 'idle'));
     if (editor.dataset.phase !== phase) editor.dataset.phase = phase;
@@ -324,6 +357,10 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
 
   function sendDraft(): Promise<void> {
     if (draft.value.queueEdit) return saveEdit();
+    if (steerTurnId) {
+      if (actionState().action !== 'steer') return Promise.resolve();
+      return send(submission('steer', steerTurnId));
+    }
     const request = draft.value.submission ?? submission(draft.value.replace ? 'replace' : 'send');
     return send(request);
   }
@@ -374,8 +411,8 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     } finally { draft.pending = undefined; draft.update?.() }
   }
 
-  async function stopTurn(turnId?: string): Promise<void> {
-    if (!id || draft.pending) return;
+  async function stopTurn(turnId: string): Promise<void> {
+    if (!id || draft.pending || pendingBar.busy || actionState().turnId !== turnId) return;
     draft.pending = 'stopping';
     delete draft.feedback;
     draft.update?.();
@@ -387,42 +424,58 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     } finally { draft.pending = undefined; draft.update?.() }
   }
 
-  function showTurnActions(anchor: HTMLElement): void {
-    const session = currentSession();
-    const turn = activeTurn(session);
-    if (!turn || draft.pending) return;
-    const items: MenuAction[] = [];
-    if (canSteer(session, draft.value) && hasDraft()) items.push({
-      label: app.tr('steer'), icon: 'message-square-plus', run: () => app.act(() => send(submission('steer', turn.id))),
+  function showTurnActions(): void {
+    const { turnId, menu, action, disabled, stopLabel } = actionState();
+    if (!turnId || !menu.length || awaitingApproval() || closeTurnMenu) return;
+    const items: MenuAction[] = menu.map(mode => mode === 'stop' ? {
+      label: app.tr(stopLabel), icon: 'square', separated: menu.length > 1, danger: true,
+      run: () => app.act(() => stopTurn(turnId)),
+    } : {
+      label: app.tr(composerActionLabels[mode]), checked: mode === action, checkedRole: 'menuitemradio', disabled,
+      icon: mode === 'queue' ? 'list-plus' : 'message-square-plus',
+      run: () => {
+        const latest = actionState();
+        if (latest.turnId !== turnId || !latest.menu.includes(mode)) return;
+        steerTurnId = mode === 'steer' ? turnId : undefined;
+        syncAction();
+        editorText.focus({ preventScroll: true });
+      },
     });
-    items.push({ label: app.tr('stop'), icon: 'square', danger: true, run: () => app.act(() => stopTurn(turn.id)) });
-    app.popups.menu(anchor, items, { session: true });
+    primary.setAttribute('aria-expanded', 'true');
+    closeTurnMenu = app.popups.menu(primary, items, { session: true, initialFocus: Math.max(0, menu.indexOf(action === 'steer' ? 'steer' : 'queue')),
+      onClose: () => { closeTurnMenu = undefined; primary.setAttribute('aria-expanded', 'false') } });
   }
 
-  function contextTurn(session = currentSession()): Turn | undefined {
-    return composerContext(session, selection()).turn;
+  function contextUsage(ratio?: number): string {
+    return ratio === undefined ? '' : ratio > 0 && ratio < .01 ? '<1%' : percent.format(ratio);
   }
 
   function syncContext(session: Session | undefined): void {
     const { turn, estimate, limit, ratio } = composerContext(session, selection());
     budget.hidden = !selection() && estimate === undefined && !turn?.usage;
-    const usage = ratio === undefined ? '' : ratio > 0 && ratio < .01 ? '<1%' : percent.format(ratio);
+    const usage = contextUsage(ratio);
     readout.textContent = usage.replace(/\s/g, '');
     ring.style.setProperty('--context-fill', ((ratio ?? 0) * 100) + '%');
     ring.dataset.level = ratio === undefined ? 'unknown' : ratio >= .9 ? 'high' : 'normal';
-    const description = ratio === undefined ? undefined : usage + ' · ' + tokenCount.format(estimate!) + ' / ' + tokenCount.format(limit!);
-    budget.dataset.hint = description ? app.tr('context') + ' · ' + description : app.tr('context');
-    if (description) budget.setAttribute('aria-description', description);
+    if (estimate !== undefined && limit !== undefined) budget.setAttribute('aria-description',
+      [usage, app.tr('inputEstimate') + ' ' + tokenCount.format(estimate), app.tr('inputBudget') + ' ' + tokenCount.format(limit)].join(', '));
     else budget.removeAttribute('aria-description');
   }
 
-  function showContext(): void {
-    const turn = contextTurn();
-    const panel = element('div', 'menu menu--animated context-popover');
-    panel.setAttribute('role', 'dialog');
-    panel.setAttribute('aria-label', app.tr('context'));
-    panel.tabIndex = -1;
-    const rows: [Label, number | undefined][] = [['inputEstimate', turn?.estimate], ['inputBudget', turn?.inputBudget]];
+  function contextPanel(): HTMLElement {
+    const { turn, estimate, limit, ratio } = composerContext(currentSession(), selection());
+    const panel = element('div', 'context-popover');
+    const heading = element('div', 'context-heading', app.tr('context'));
+    panel.append(heading);
+    if (ratio !== undefined) {
+      heading.append(element('strong', '', contextUsage(ratio)));
+      const meter = element('div', 'context-meter');
+      meter.setAttribute('aria-hidden', 'true');
+      meter.style.setProperty('--context-fill', ratio * 100 + '%');
+      if (ratio >= .9) panel.dataset.level = 'high';
+      panel.append(meter);
+    }
+    const rows: [Label, number | undefined][] = [['inputEstimate', estimate], ['inputBudget', limit]];
     if (turn?.usage?.input !== undefined) rows.push(['providerInput', turn.usage.input]);
     if (turn?.usage?.total !== undefined) rows.push(['providerTotal', turn.usage.total]);
     const unreported = turn?.usageAttempts?.filter(attempt => attempt.usage?.total === undefined).length;
@@ -432,7 +485,16 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
       stats.append(element('dt', '', app.tr(label)), element('dd', '', value === undefined ? '—' : tokenCount.format(value)));
     }
     panel.append(stats);
-    app.popups.open(budget.offsetWidth ? budget : settings, panel);
+    return panel;
+  }
+
+  function showContext(): void {
+    const panel = contextPanel();
+    panel.classList.add('menu', 'menu--animated');
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', app.tr('context'));
+    panel.tabIndex = -1;
+    app.popups.open(budget, panel);
     panel.focus({ preventScroll: true });
   }
 
@@ -590,6 +652,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
       }) },
       { label: app.tr('paste'), shortcut: 'Ctrl+V', run: () => app.act(async () => replaceSelection(await navigator.clipboard.readText())) },
       { label: app.tr('selectAll'), shortcut: 'Ctrl+A', run: () => { editorText.focus(); editorText.select() } },
+      ...(actionState().turnId ? [{ label: app.tr('tuiQueue'), separated: true, run: pendingBar.reveal }] : []),
     ], { session: true });
   }
 
@@ -696,14 +759,16 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   }
 
   primary.addEventListener('contextmenu', event => {
-    if (!currentSession()?.activeTurnId) return;
+    if (!primary.contains(picker)) return;
     event.preventDefault();
-    showTurnActions(primary);
+    showTurnActions();
   });
-  primary.addEventListener('keydown', event => {
-    if (!currentSession()?.activeTurnId || !(event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) return;
+  editor.addEventListener('keydown', event => {
+    if (event.isComposing || event.defaultPrevented || !primary.contains(picker)) return;
+    if (!(event.altKey && event.key === 'ArrowDown' && (event.target === editorText || event.target === primary))
+      && !(event.target === primary && (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10'))) return;
     event.preventDefault();
-    showTurnActions(primary);
+    showTurnActions();
   });
   editorText.addEventListener('input', event => {
     if (!awaitingApproval() && editorText.value !== draft.value.text) revise(editorText.value, draft.value.references, draft.value.replace);
@@ -762,7 +827,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     editorText.scrollTop = draft.caret.scroll;
   }
   return {
-    connection, editor, update, queue: pendingBar.element,
+    connection, editor, update, queue: pendingBar.element, approvalAction,
     focus: () => editorText.focus({ preventScroll: true }),
     viewGoal: () => goalBar.reveal(),
     edit(value: Input, turn: Turn) {
@@ -775,6 +840,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
       editorText.focus();
     },
     dispose() {
+      closeTurnMenu?.();
       cancelAnimationFrame(measure);
       resizeTags.disconnect();
       completion.close();

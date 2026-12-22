@@ -766,7 +766,9 @@ try {
     && ${riskCard}.querySelector('.session-approval-environment').textContent.includes(${JSON.stringify(home)})
     && ${riskCard}.querySelector('.session-approval-reason').textContent.trim()
     && !${riskCard}.querySelector('.session-approval-range, input')
-    && ${riskCard}.closest('.session').querySelector('.composer').hidden`));
+    && ${riskCard}.closest('.session').querySelector('.composer').hidden
+    && ${riskCard}.closest('.session').querySelectorAll('.composer-primary').length === 1
+    && ${riskCard}.querySelector('.composer-primary[data-action="stop"]').offsetWidth > 0`));
   await shot('conversation-command-approval');
   await evaluate(`${riskCard}.querySelector('[data-approval-allow]').click()`);
   const riskResult = await runtime.dispatch('message.wait', { requestId: riskRequest.requestId });

@@ -83,12 +83,14 @@ test('the composer keeps a queue edit isolated and rejects a stale target withou
   assert.deepEqual(pending.flatMap(item => item.position ?? []), [1, 2]);
   assert.equal(canSteer(session, draft), true);
   const empty = composerButtons({ text: '', references: [] }, session, true);
-  assert.equal(empty.action, 'queue');
-  assert.equal(empty.disabled, true);
+  assert.equal(empty.action, 'stop');
+  assert.equal(empty.disabled, false);
+  assert.deepEqual(empty.menu, []);
   assert.equal(editQueuedDraft(draft, pending[1]), undefined);
   const edit = editQueuedDraft(draft, pending[3]);
   assert.equal(canSteer(session, edit), false);
   assert.equal(composerButtons(edit, session, false).action, 'saveQueue');
+  assert.deepEqual(composerButtons(edit, session, false).menu, ['stop']);
   assert.equal(staleQueueEdit(session, edit), false);
   edit.text = 'after';
   session.queue[1].pendingVersion = 1;
@@ -96,6 +98,45 @@ test('the composer keeps a queue edit isolated and rejects a stale target withou
   assert.deepEqual(keepQueueEdit(edit), { text: 'before\nafter', references: [reference] });
   assert.equal(draft.text, 'before');
   assert.equal(session.queue[1].text, 'item');
+});
+
+test('one composer control follows the live turn, sendable content and selected mode', () => {
+  const session = { activeTurnId: 'T1', turns: [{ id: 'T1', status: 'running' }], queue: [] };
+  const blank = { text: '  ', references: [] };
+  const text = { ...blank, text: 'new constraint' };
+  const ref = { ...blank, references: [{ kind: 'file', path: 'plan.txt' }] };
+  const selected = (draft, live = session) => composerButtons(draft, live, true, undefined, false, 'T1');
+  assert.equal(composerButtons(blank, undefined, true).disabled, true);
+  assert.equal(composerButtons(text, undefined, true).action, 'send');
+  assert.equal(selected(blank).action, 'stop');
+  assert.equal(selected(blank).canSend, false);
+  assert.equal(composerButtons(blank, session, false, undefined, true).disabled, false);
+  for (const draft of [text, ref]) {
+    const state = composerButtons(draft, session, true);
+    assert.equal(state.action, 'queue');
+    assert.deepEqual(state.menu, ['queue', 'steer', 'stop']);
+    assert.equal(selected(draft).action, 'steer');
+    assert.equal(selected(draft, { activeTurnId: 'T2', turns: [{ id: 'T2', status: 'running' }] }).action, 'queue');
+    assert.equal(selected(draft, { turns: [] }).action, 'send');
+  }
+  assert.equal(composerButtons(text, session, false).disabled, true);
+  assert.equal(composerButtons(text, session, true, undefined, true).disabled, true);
+  assert.equal(selected(text, { turns: [], queuePaused: true }).action, 'queue');
+  assert.equal(selected(blank, { turns: [], goal: { checkingTurnId: 'check' } }).action, 'stop');
+  assert.deepEqual(selected({ ...text, replace: {} }).menu, ['stop']);
+  assert.equal(selected({ ...text, submission: {} }).action, 'retry');
+  assert.deepEqual(selected({ ...text, submission: {} }).menu, ['stop']);
+  for (const phase of ['sending', 'stopping']) {
+    const state = composerButtons(text, session, true, phase);
+    assert.equal(state.action, phase);
+    assert.equal(state.disabled, true);
+    assert.deepEqual(state.menu, []);
+  }
+  session.turns[0].status = 'waiting';
+  assert.equal(selected(text).action, 'stop');
+  session.turns[0].status = 'stopping';
+  assert.equal(selected(text).disabled, true);
+  assert.deepEqual(selected(text).menu, []);
 });
 
 test('an empty goal input cannot stop a running turn and a pending goal has its own status', () => {
@@ -106,7 +147,7 @@ test('an empty goal input cannot stop a running turn and a pending goal has its 
   assert.equal(empty.disabled, true);
   const ready = composerButtons({ ...draft, text: 'Finish' }, session, true);
   assert.equal(ready.action, 'queue');
-  assert.equal(ready.alternatives, false);
+  assert.deepEqual(ready.menu, ['stop']);
   session.goal = { status: 'active', pendingRequestId: 'pending' };
   assert.equal(goalStateLabel(session), 'goalQueued');
   session.goal.status = 'paused';

@@ -39,7 +39,10 @@ const provider = createServer(async (request, response) => {
     const frame = (delta, finish) => response.write('data: ' + JSON.stringify({ choices: [{ delta, finish_reason: finish }] }) + '\n\n');
     if (title) frame({ content: 'Terminal fixture' }, 'stop');
     else if (body.messages.some(message => message.content === 'Reply with OK.')) frame({ content: 'OK' }, 'stop');
-    else if (body.messages.some(message => message.role === 'user' && message.content.startsWith('Check the reading position'))) {
+    else if (body.messages.some(message => message.role === 'user' && message.content.startsWith('Hold for stop'))) {
+      frame({ content: 'Ready to stop' });
+      return;
+    } else if (body.messages.some(message => message.role === 'user' && message.content.startsWith('Check the reading position'))) {
       frame({ content: 'Start of a long reply' });
       await expandReply.promise;
       frame({ content: '\nAnother line of the reply'.repeat(72) });
@@ -80,12 +83,12 @@ function start() {
 }
 const wait = (text, label = text) => screen.wait(frame => frame.includes(text), label, 16000);
 const top = text => screen.wait(() => screen.lines()[0].includes(text), text, 16000);
-function click(text) {
+function click(text, offset = 0) {
   const y = screen.lines().findIndex(line => line.includes(text));
   assert.ok(y >= 0, 'Missing control: ' + text);
   const line = screen.lines()[y];
   const prefix = line.slice(0, line.indexOf(text));
-  let x = 1;
+  let x = 1 + offset;
   for (const glyph of prefix) x += /[\u2e80-\uff60]/u.test(glyph) ? 2 : 1;
   terminal.write('\x1b[<0;' + x + ';' + (y + 1) + 'M');
 }
@@ -260,10 +263,22 @@ try {
   await screen.wait(() => activity().length === 1 && activity()[0] !== firstPhase, 'Elapsed time advances on one line');
   // Hold a real streaming turn while editing a second request in the same terminal.
   const liveSession = () => runtime.snapshot().sessions.find(item => item.id !== history.id);
+  const waitStopButton = () => screen.wait(() => screen.lines().some(line => line.trimEnd().endsWith('停止')),
+    'The single button changes to stop');
+  await waitStopButton();
+  assert.equal(screen.text().match(/停止/g)?.length, 1);
+  assert.doesNotMatch(screen.text(), /排队发送|补充发送/u);
+  terminal.write('\x1bOR');
+  await wait('停止本轮');
+  assert.ok(!screen.text().includes('✓ 停止本轮'), 'Stop is a command, never a selected mode');
+  terminal.write('\x1b');
+  await screen.wait(frame => !frame.includes('停止本轮'), 'Dismiss turn actions without stopping');
+  terminal.write('\r');
   terminal.write('@tui-note');
   await wait('tui-note.md');
   terminal.write('\r');
   await wait('@tui-note.md');
+  await wait('排队发送 ▾', 'An attachment alone activates the queue action');
   terminal.write('inspect-next\r');
   await wait('1. inspect-next');
   assert.equal(liveSession().queue[0].references.length, 1);
@@ -280,8 +295,24 @@ try {
   await wait('1. inspect-next-edited');
   await wait('return-to-me');
   assert.equal(liveSession().queue[0].references.length, 1);
-  terminal.write('\x1b[19~');
+  await wait('排队发送 ▾');
+  terminal.write('\x1b[13~');
+  await wait('✓ 排队发送');
+  await wait('停止本轮并暂停后续排队');
+  terminal.write('\x1b[B\r');
+  await wait('补充发送 ▾');
+  assert.ok(screen.text().includes('return-to-me'));
+  screen.resize(28, 16);
+  await screen.wait(() => screen.lines().some(line => line.includes('补充发送 ▾') && !line.includes('fixture')),
+    'The selected action remains legible in a narrow terminal');
+  screen.resize(110, 32);
+  await screen.wait(() => screen.lines().some(line => line.includes('补充发送 ▾') && line.includes('fixture')),
+    'Resizing preserves the current mode');
+  assert.equal(liveSession().turns[0].supplements?.length ?? 0, 0);
+  assert.equal(liveSession().queue.length, 1);
+  terminal.write('\r');
   await wait('待并入 1');
+  await waitStopButton();
   assert.equal(liveSession().turns[0].supplements[0].text, 'return-to-me');
   terminal.write('\x1b[20~');
   await wait('暂停队列');
@@ -289,6 +320,7 @@ try {
   await wait('撤回到草稿');
   terminal.write('\r');
   await screen.wait(frame => !frame.includes('待并入 1') && frame.includes('return-to-me'), 'Withdraw the pending supplement to the input');
+  await wait('排队发送 ▾', 'The next input starts in queue mode');
   terminal.write('\x1b[19~');
   await wait('待并入 1');
   terminal.write('\x1b[20~');
@@ -426,6 +458,18 @@ try {
   const stored = runtime.store.read().sessions.find(item => item.id === created.id).turns[0];
   assert.equal(stored.steps[0].reasoning, 'Hidden live thought');
   assert.equal(stored.steps[0].tools[0].result.ok, true);
+
+  await runtime.dispatch('message.send', { session: created.id, text: 'Hold for stop' });
+  await wait('Ready to stop');
+  await waitStopButton();
+  terminal.write('ikeep-draft');
+  await wait('排队发送 ▾');
+  click('排队发送 ▾', 9);
+  await wait('✓ 排队发送');
+  click('停止本轮');
+  await screen.wait(frame => !liveSession().activeTurnId && frame.includes('keep-draft') && !frame.includes('排队发送 ▾'),
+    'Stop from the primary button keeps the draft and returns to send');
+  assert.equal(liveSession().queue.length, 0);
 
   terminal.write('\x1bOQ');
   await wait('✓ 会话');
@@ -706,7 +750,7 @@ try {
   click('保存');
   await screen.wait(() => runtime.snapshot().providers.some(entry => entry.name === 'PTY provider' && entry.url === url), 'Provider saved by TUI');
   await stop();
-  console.log('TUI verified session search, scoped provider selection, edit and cancel, copy, keyboard navigation, system prompt selection, reset, model requests and read-only previews, grouped archives, language settings, paging, anchored controls, message bubbles, single-line activity, hidden execution records, goal status, streamed replies, approval, and provider editing.');
+  console.log('TUI verified session search, scoped provider selection, edit and cancel, copy, keyboard navigation, system prompt selection, reset, model requests and read-only previews, grouped archives, language settings, paging, anchored controls, message bubbles, single-line activity, single-button queue, steer and stop, hidden execution records, goal status, streamed replies, approval, and provider editing.');
 } finally {
   finishThinking.resolve();
   requestApproval.resolve();

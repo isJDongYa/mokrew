@@ -380,7 +380,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
     wrapper.toggleAttribute('data-longform', active);
     if (!active) timeline.scrollTop = pinned ? timeline.scrollHeight : conversationScroll;
   });
-  const approval = createApprovalCard(app);
+  const approval = createApprovalCard(app, composer.approvalAction);
   const questions = createQuestionCard(app, (submitted = false) => {
     // Reflow the timeline before a card resize can fire a scroll event and clear the follow state.
     if (submitted) pinned = true;

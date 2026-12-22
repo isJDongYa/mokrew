@@ -4,7 +4,7 @@ import { diagnosticIsLive, diagnosticMessage, receiptLookupMs, sendConfirmationM
 import type { DiagnosticNotice, DiagnosticSnapshot, LiveDiagnostic } from '@mokrew/contracts/diagnostics';
 import type { ConversationReference } from '@mokrew/contracts/references';
 import { mergeReferences, parseReferences } from '@mokrew/contracts/references';
-import { pendingTarget, type PendingItem, type PendingTarget } from '@mokrew/contracts/pending';
+import { pendingTarget, queuedUserInput, type PendingItem, type PendingTarget } from '@mokrew/contracts/pending';
 
 import type { SessionHome } from './workbench.js';
 import type { Label, Snapshot } from './workbench-ui.js';
@@ -104,7 +104,7 @@ export const composerPermissions = [
 ] as const satisfies readonly [PermissionMode, Label][];
 
 export const composerActionLabels = {
-  send: 'send', queue: 'queueShort', saveQueue: 'saveQueueEdit', replace: 'sendReplacement', stop: 'stop', retry: 'retrySend',
+  send: 'send', queue: 'queueMessage', steer: 'steer', saveQueue: 'saveQueueEdit', replace: 'sendReplacement', stop: 'stop', retry: 'retrySend',
   sending: 'sending', stopping: 'stopping',
 } as const satisfies Record<string, Label>;
 
@@ -175,18 +175,41 @@ export function composerContext(session?: Session, model?: ModelSelection) {
   return { turn, estimate, limit, ratio };
 }
 
+type ComposerTurnAction = 'queue' | 'steer' | 'stop';
+
+export function hasComposerContent(value: DraftInput) {
+  return Boolean(value.text.trim() || !value.directive && value.references.length);
+}
+
 export function composerButtons(value: DraftInput, session: Session | undefined, hasModel: boolean,
-  pending?: 'sending' | 'stopping', checkingReferences = false) {
+  pending?: 'sending' | 'stopping', checkingReferences = false, steerTurnId?: string) {
   const active = activeTurn(session);
+  const turnId = active?.id ?? session?.goal?.checkingTurnId;
   const waiting = active?.status === 'waiting';
   const busy = pending ?? (active?.status === 'stopping' ? 'stopping' : undefined);
   const retry = Boolean(value.submission);
-  const canSend = !staleQueueEdit(session, value) && Boolean(value.text.trim() || !value.directive && value.references.length) && (hasModel || Boolean(value.queueEdit)) && !(value.replace && session?.replacement);
-  const action: keyof typeof composerActionLabels = busy ?? (waiting ? 'stop' : value.queueEdit ? 'saveQueue'
-    : retry ? 'retry' : value.replace ? 'replace' : (active || session?.queuePaused || session?.queue?.length)
-      && (!value.directive || canSend) ? 'queue' : 'send');
-  return { action, active, waiting, retry, busy, canSend, disabled: Boolean(busy || checkingReferences && action !== 'stop') || !canSend && !['stop', 'retry'].includes(action),
-    alternatives: Boolean(active && !value.directive && !busy && ['queue', 'replace', 'retry'].includes(action)) };
+  const hasContent = hasComposerContent(value);
+  const canSend = hasContent && !staleQueueEdit(session, value) && (hasModel || Boolean(value.queueEdit))
+    && !(value.replace && session?.replacement);
+  const switchable = hasContent && canSteer(session, value);
+  // A mode selection belongs to this turn only. Never apply it to a later turn or a retry.
+  let action: keyof typeof composerActionLabels = 'send';
+  if (busy) action = busy;
+  else if (waiting) action = 'stop';
+  else if (value.queueEdit) action = 'saveQueue';
+  else if (retry) action = 'retry';
+  else if (value.replace) action = 'replace';
+  else if (turnId && !hasContent && !value.directive) action = 'stop';
+  else if (switchable && steerTurnId === turnId) action = 'steer';
+  else if (hasContent && (active || session?.queuePaused || session?.queue?.length)) action = 'queue';
+  const menu: ComposerTurnAction[] = [];
+  if (turnId && !busy && action !== 'stop') {
+    if (switchable) menu.push('queue', 'steer');
+    menu.push('stop');
+  }
+  const disabled = Boolean(busy || action !== 'stop' && (checkingReferences || !canSend && !retry));
+  const stopLabel = session?.queue?.some(queuedUserInput) ? 'queueStopPending' : 'queueStop';
+  return { action, active, turnId, waiting, retry, busy, canSend, disabled, menu, stopLabel, menuOnly: disabled && menu.length > 0 } as const;
 }
 
 export function prepareSubmission(value: DraftInput, mode: SendMode, createId: () => string,

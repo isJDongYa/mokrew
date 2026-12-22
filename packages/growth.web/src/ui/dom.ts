@@ -29,6 +29,7 @@ type PopupOptions = {
 
 export class Popups {
   private readonly layers: Layer[] = [];
+  private readonly hintRenderers = new WeakMap<HTMLElement, () => HTMLElement>();
   private hintAnchor?: HTMLElement;
   private hintTimer?: number;
   constructor(readonly host: HTMLElement) {
@@ -68,6 +69,9 @@ export class Popups {
     document.addEventListener('focusout', leave);
     document.addEventListener('pointerdown', () => this.hideHint(), { capture: true });
   }
+  setHintRenderer(anchor: HTMLElement, render: () => HTMLElement): void {
+    this.hintRenderers.set(anchor, render);
+  }
   private hideHint(): void {
     clearTimeout(this.hintTimer);
     this.hintAnchor = undefined;
@@ -83,7 +87,8 @@ export class Popups {
     this.hintTimer = window.setTimeout(() => {
       const label = anchor.dataset.hint;
       if (!anchor.isConnected || !label || anchor.matches(suppress)) return;
-      const hint = element('div', 'workbench-hint', label);
+      const hint = this.hintRenderers.get(anchor)?.() ?? element('div', '', label);
+      hint.classList.add('workbench-hint');
       hint.setAttribute('role', 'tooltip');
       const observation = new MutationObserver(() => {
         if (anchor.dataset.hint !== label || anchor.matches(suppress)) this.hideHint();

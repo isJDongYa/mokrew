@@ -21,7 +21,7 @@ import { openInteractiveRuntime } from '@mokrew/tree/runtime-service';
 import { withTuiFramework } from '@mokrew/tree/startup';
 import { activeTurn, canSteer, editQueuedDraft, keepQueueEdit, pendingLabels, queueEditCommand, staleQueueEdit,
   composerActionLabels, composerButtons, composerContext, composerModels, composerPermission,
-  composerPermissions, confirmSubmission, goalStateLabel, prepareSubmission, readSystemPrompt, resolveSessionHome,
+  composerPermissions, confirmSubmission, goalStateLabel, hasComposerContent, prepareSubmission, readSystemPrompt, resolveSessionHome,
   selectedSystemPrompt, sessionInputs, SessionDiagnosticView, submittingDraft, systemPromptOption } from '@mokrew/workbench/session-ui';
 import type { DiagnosticSource, DraftInput, SendMode } from '@mokrew/workbench/session-ui';
 import { archivedSessionTreeRows, followEvents, sessionDraftKey, sessionTreeRows, tabKey, validLayout } from '@mokrew/workbench/workbench';
@@ -57,7 +57,7 @@ type Position = Pages & { anchor?: { id: string; inset: number; row?: number }; 
 type Preference = { page: Page; session?: string; workspace?: string; folds: string[]; archiveFolds: string[];
   homeModels?: Record<string, ModelSelection>;
   positions?: Record<string, Position>; lang?: string; theme?: 'light' | 'dark' };
-type Layer = { id: string; title: string; rows(): Choice[]; status?: string; preferred?: string; anchor?: string;
+type Layer = { id: string; title: string; rows(): Choice[]; status?: string; preferred?: string; anchor?: string; turnId?: string;
   command?: CommandPalette; dropdown?: Dropdown; approval?: ApprovalPanel; questions?: QuestionPanel };
 type CommandPalette = { editor: TuiTextEditor; selection: PanelSelection; error?: string };
 type CommandCandidate = { value: string; label: string; detail?: string };
@@ -112,6 +112,7 @@ class Tui {
   private stopped = false;
   private exit?: () => void;
   private pending?: 'sending' | 'stopping';
+  private steerTurnId?: string;
   private checkingReferences = 0;
   private status = '';
   private statusTone: 'danger' | 'warning' | 'muted' = 'muted';
@@ -266,6 +267,7 @@ class Tui {
     this.surface.repaint();
   }
   private setDraft(value: DraftInput, trackSubmission = true): void {
+    if (!hasComposerContent(value)) this.steerTurnId = undefined;
     const slot = this.draftKey();
     const prior = this.drafts.get(slot);
     if (trackSubmission && !value.submission && prior?.submission) {
@@ -413,6 +415,27 @@ class Tui {
         ...item.input.references.map(ref => tagName(ref, true))]) });
     this.menu(item.id + ' · ' + this.tr(pendingLabels[item.kind]), choices);
   }
+  private composerState(session = this.currentSession(), selection = this.chatModels(session).selection) {
+    return composerButtons(this.draft(), session, Boolean(selection), this.pending, Boolean(this.checkingReferences), this.steerTurnId);
+  }
+  private turnActionMenu(): void {
+    const session = this.currentSession();
+    const { action, turnId, menu, disabled, stopLabel } = this.composerState(session);
+    if (!turnId || this.pendingReview(session) || (!menu.length && action !== 'stop')) return;
+    const choices: Choice[] = menu.filter(mode => mode !== 'stop').map(mode => ({
+      id: mode, label: this.tr(composerActionLabels[mode]), disabled,
+      use: () => {
+        const latest = this.composerState();
+        if (latest.turnId !== turnId || !latest.menu.includes(mode)) return;
+        this.steerTurnId = mode === 'steer' ? turnId : undefined;
+        this.startEditing();
+      },
+    }));
+    choices.push({ id: 'stop', label: this.tr(stopLabel), use: () => this.stop(turnId) });
+    const selected = action === 'queue' || action === 'steer' ? action : undefined;
+    this.menu(this.tr('turnActions'), choices, selected, 'primary');
+    this.activeLayer()!.turnId = turnId;
+  }
   private async send(mode?: SendMode): Promise<void> {
     const session = this.currentSession();
     const id = session?.id;
@@ -424,7 +447,7 @@ class Tui {
       this.goalMenu(session);
       return;
     }
-    const ui = composerButtons(draft, session, Boolean(this.chatModels(session).selection), this.pending);
+    const ui = this.composerState(session);
     if (ui.waiting || this.pendingReview()) { this.approval(); return }
     if (staleQueueEdit(session, draft)) { this.alternatives(); return }
     if (this.checkingReferences || ui.busy || (!ui.canSend && !ui.retry)) return;
@@ -438,7 +461,7 @@ class Tui {
       return;
     }
     const inputFocused = Boolean(this.editing?.composer || this.nav('conversation').activeId === 'primary');
-    const requested = mode ?? (draft.replace ? 'replace' : 'send');
+    const requested = mode ?? (ui.action === 'steer' ? 'steer' : draft.replace ? 'replace' : 'send');
     const submission = !mode && draft.submission ? draft.submission
       : prepareSubmission(draft, requested, randomUUID, id ? undefined : this.home(), id ? undefined : this.language(),
         requested === 'steer' ? turn?.id : undefined);
@@ -449,6 +472,7 @@ class Tui {
     this.dirtyDrafts.set(write.slot, write);
     clearTimeout(this.pendingDrafts.get(write.slot)?.timer);
     this.pendingDrafts.delete(write.slot);
+    this.steerTurnId = undefined;
     this.pending = 'sending';
     this.surface.repaint('input');
     try {
@@ -495,12 +519,12 @@ class Tui {
       await this.refresh();
     } finally { this.pending = undefined }
   }
-  private async stop(): Promise<void> {
+  private async stop(turnId: string | undefined): Promise<void> {
     const session = this.currentSession();
-    if (!session || !session.activeTurnId && !checkingGoal(session)) return;
+    if (!session || !turnId || this.pending || this.composerState(session).turnId !== turnId) return;
     this.pending = 'stopping';
     this.surface.repaint('input');
-    try { await this.call('session.stop', { id: session.id, turnId: session.activeTurnId ?? session.goal?.checkingTurnId }) }
+    try { await this.call('session.stop', { id: session.id, turnId }) }
     finally { this.pending = undefined }
   }
 
@@ -1002,14 +1026,14 @@ class Tui {
   }
   private chatActions(session?: Session): Choice[] {
     const draft = this.draft();
-    const active = activeTurn(session);
+    const { turnId, menu, disabled, busy, stopLabel } = this.composerState(session);
     const actions: Choice[] = [];
-    if (active?.status === 'running' && !this.pending && canSteer(session, draft)
-      && (draft.text.trim() || draft.references.length)) {
-      actions.push({ id: 'queue-send', label: this.tr('queueMessage'), use: () => this.send('send') },
-        { id: 'steer', label: this.tr('steer'), use: () => this.send('steer') });
+    if (turnId && menu.includes('steer') && !disabled) {
+      const send = (mode: SendMode) => { if (this.composerState().turnId === turnId) return this.send(mode) };
+      actions.push({ id: 'queue-send', label: this.tr('queueMessage'), use: () => send('send') },
+        { id: 'steer', label: this.tr('steer'), use: () => send('steer') });
     }
-    if (session && (active || checkingGoal(session))) actions.push({ id: 'stop', label: this.tr('stop'), use: () => this.stop() });
+    if (turnId && !busy) actions.push({ id: 'stop', label: this.tr(stopLabel), use: () => this.stop(turnId) });
     if (session) {
       const last = session.turns.findLast(item => item.input.source.kind === 'user');
       if (draft.queueEdit) {
@@ -1319,6 +1343,7 @@ class Tui {
     if (layer?.dropdown) { await this.dropdownInput(layer, event, view); return }
     if (layer?.questions?.edit(event, view)) return;
     if (!layer && event.kind === 'key' && this.preference.page === 'conversation') {
+      if (event.name === 'f3') { this.completion.close(true); this.turnActionMenu(); return }
       if (event.name === 'f10' && this.editing?.composer) { this.completion.close(true); this.alternatives(); return }
       if (event.name === 'f8') { this.completion.close(true); await this.send('steer'); return }
       if (event.name === 'f9') { this.completion.close(true); this.queueMenu(); return }
@@ -1528,6 +1553,14 @@ class Tui {
       return;
     }
     if (button & 32) return;
+    if (!layer && hit.id === 'primary') {
+      const target = view.anchor(hit.id)!;
+      if ((button & 3) === 2 || x >= target.x + target.width - 3 && this.composerState().menu.length) {
+        this.completion.close(true);
+        this.turnActionMenu();
+        return;
+      }
+    }
     if (!layer) { this.editing = undefined; this.completion.close(true) }
     if (layer && this.editing?.id.startsWith(layer.id + ':')) this.editing = undefined;
     view.focus(hit.id);
@@ -1604,7 +1637,9 @@ class Tui {
     const thinking = model && thinkingChoices(model.thinking);
     const current = thinking?.find(item => item.thinking && (item.thinking.level
       ? item.thinking.level === selection?.thinking?.level : item.thinking.mode === selection?.thinking?.mode)) ?? thinking?.[0];
-    const result = composerButtons(draft, session, Boolean(selection), this.pending, Boolean(this.checkingReferences));
+    const result = this.composerState(session, selection);
+    if (result.action !== 'steer') this.steerTurnId = undefined;
+    const { menuOnly } = result;
     const waiting = Boolean(this.pendingReview(session));
     const { ratio } = composerContext(session, selection);
     const context = ratio === undefined ? '' : ' · ' + (ratio && ratio < .01 ? '<1%' : Math.round(ratio * 100) + '%');
@@ -1621,13 +1656,11 @@ class Tui {
       { id: 'details', label: this.tr('inputDetails') + context, use: () => this.inputDetails() },
       { id: 'longform', label: this.tr(expanded ? 'collapse' : 'longForm'), disabled: waiting,
         use: () => { if (expanded) this.expandedInput.delete(key); else this.expandedInput.add(key); this.openingField = 'composer' } },
-      { id: 'primary', label: this.tr(composerActionLabels[result.action]), disabled: result.disabled,
-        use: () => result.action === 'stop' ? this.stop() : this.send() },
+      { id: 'primary', label: this.tr(menuOnly ? 'turnActions' : composerActionLabels[result.action]) + (result.menu.length ? ' ▾' : ''),
+        disabled: result.disabled && !menuOnly,
+        use: () => menuOnly ? this.turnActionMenu() : result.action === 'stop' ? this.stop(result.turnId) : this.send() },
       ...(resumableTurn(session) ? [{ id: 'resume', label: this.tr('resumeGeneration'), disabled: Boolean(this.pending),
         use: () => this.retryGeneration() }] : []),
-      ...(canSteer(session, draft) ? [{ id: 'steer', label: 'F8 ' + this.tr('queueSteer'), disabled: result.disabled,
-        use: () => this.send('steer') }] : []),
-      ...(result.alternatives ? [{ id: 'alternatives', label: this.tr('moreActions') + ' ▾', use: () => this.alternatives() }] : []),
     ];
   }
   private rowCount(view: View, width: number, choices: readonly Choice[]): number {
@@ -1692,14 +1725,7 @@ class Tui {
     if (session && bodyHeight > 0) {
       const height = bodyHeight - Number(!!activity);
       if (height > 0) this.timeline(view, { ...area, y: bodyY, height }, session);
-      if (activity) {
-        const stop = area.width > 35 ? '■ ' + this.tr('queueStop') : '■';
-        const width = !session.replacement && (session.activeTurnId || checkingGoal(session)) ? this.surface.textWidth(stop) + 1 : 0;
-        const space = Math.max(1, area.width - width);
-        view.text(area.x, bodyY + height, view.fit(activity, space), space, 'muted');
-        if (width) view.control(area.x + space, bodyY + height, width, { id: 'stop-turn', label: stop,
-          disabled: !!this.pending || activeTurn(session)?.status === 'stopping', use: () => this.stop() }, stop, 'right');
-      }
+      if (activity) view.text(area.x, bodyY + height, view.fit(activity, area.width), area.width, 'muted');
     } else if (!session && editorY > area.y) {
       const work = this.data.workspaces.find(item => item.id === this.home().workspace);
       const prompt = this.systemPrompt();
@@ -1787,7 +1813,7 @@ class Tui {
   private composerBar(view: View, area: TuiRect, session: Session | undefined, referencesVisible: boolean, directiveVisible: boolean, goalVisible: boolean): void {
     const buttons = this.composerChoices(session);
     const primary = buttons.find(choice => choice.id === 'primary')!;
-    const rightWidth = Math.min(Math.max(2, Math.floor(area.width * .5)), this.surface.textWidth(primary.label) + 2);
+    const rightWidth = Math.min(Math.max(4, area.width - 4), this.surface.textWidth(primary.label) + 2);
     const leftWidth = area.width - rightWidth - 1;
     const other = buttons.filter(choice => choice !== primary);
     if (!referencesVisible && this.draft().references.length) other.push({
@@ -1802,7 +1828,7 @@ class Tui {
       if (this.rowCount(view, leftWidth, other) === 1) visible.push(...other);
       else {
         // A failed turn must still offer recovery when provider controls crowd the bar.
-        for (const id of ['resume', 'steer', 'model', 'permission', 'provider']) {
+        for (const id of ['resume', 'model', 'permission', 'provider']) {
           const choice = other.find(item => item.id === id);
           if (choice && this.rowCount(view, leftWidth, [...visible, choice, more]) === 1) visible.push(choice);
         }
@@ -1811,7 +1837,8 @@ class Tui {
       }
       view.buttons({ ...area, width: leftWidth }, visible);
     }
-    const label = this.surface.textWidth(primary.label) <= rightWidth - 2 ? primary.label : primary.label === this.tr('stop') ? '■' : '↑';
+    const label = this.surface.textWidth(primary.label) <= rightWidth - 2 ? primary.label
+      : primary.label.endsWith(' ▾') ? '↑▾' : primary.label === this.tr('stop') ? '■' : '↑';
     view.control(area.x + area.width - rightWidth, area.y, rightWidth, { ...primary, tone: 'accent' }, ' ' + label + ' ', 'right');
   }
 
@@ -1906,6 +1933,8 @@ class Tui {
       while (this.layers.length > openedApproval) this.closeLayer();
     }
     if (this.preference.page === 'conversation') {
+      const menuTurnId = this.activeLayer()?.turnId;
+      if (menuTurnId && (approval || menuTurnId !== this.composerState(current).turnId)) this.closeLayer();
       const top = this.activeLayer();
       if (approval && !top?.approval && top?.anchor !== 'page-menu') this.approval();
       if (!approval && !top && this.resumeEditing) {
@@ -1958,10 +1987,12 @@ class Tui {
     const accountStatus = account ? (account.profile
       ? account.profile.name + (account.state === 'offline' ? ' · ' + this.tr('accountOffline') : '')
       : this.tr(account.state === 'authorizing' ? 'accountWaiting' : 'accountSignedOut')) : '';
+    const turnAction = this.editing?.composer && canSteer(current, this.draft()) ? this.composerState(current).action : undefined;
     const navigation = this.activeLayer()?.approval ? this.tr('tuiApprovalKeys')
       : this.activeLayer()?.questions ? this.tr('tuiQuestionKeys')
       : this.editing?.composer && this.draft().queueEdit ? this.tr('editingQueued')
-      : this.editing?.composer && canSteer(current, this.draft()) ? this.tr('editingDuringTurn')
+      : turnAction === 'stop' ? this.tr('editingEmptyTurn')
+      : turnAction === 'queue' || turnAction === 'steer' ? this.tr('editingDuringTurn', { action: this.tr(composerActionLabels[turnAction]) })
       : this.editing?.composer ? this.tr('editingInput') + (content.width >= 90 && !current ? ' · ' + this.tr('tuiReferenceKeys') : '')
       : this.tr('navigationFocus');
     const space = content.width - left;

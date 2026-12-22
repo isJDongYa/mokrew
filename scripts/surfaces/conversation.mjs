@@ -149,6 +149,27 @@ export async function checkConversation(web, project, navigation, markdown, fixt
   assert.ok(Number.isInteger(inputBudget) && inputBudget > 0 && inputBudget < modelContextWindow);
   const contextPercent = await evaluate(`parseFloat(document.querySelector('.context-ring').style.getPropertyValue('--context-fill'))`);
   assert.equal(contextPercent, 100 * (runningTurn.estimate / inputBudget));
+  const singleAction = action => evaluate(`(() => {
+    const buttons = document.querySelectorAll('.composer-commands button');
+    const [long, context, primary] = buttons;
+    if (buttons.length !== 3 || !long.matches('.composer-long')
+      || !context.matches('.context-button') || !primary.matches('.composer-primary')) return false;
+    const expand = long.getBoundingClientRect();
+    const ring = context.getBoundingClientRect();
+    const send = primary.getBoundingClientRect();
+    return !primary.textContent && primary.dataset.action === ${JSON.stringify(action)}
+      && expand.width > 0 && expand.right <= ring.left && ring.left - expand.right <= 8
+      && ring.width > 0 && send.width > 0 && ring.right <= send.left && send.left - ring.right <= 8
+      && Math.abs(ring.top + ring.height / 2 - send.top - send.height / 2) < 1;
+  })()`);
+  assert.ok(await singleAction('stop'), 'context usage sits immediately to the left of the primary button');
+  assert.ok(await evaluate(`(() => {
+    const stop = document.querySelector('.composer-primary');
+    const disc = getComputedStyle(stop, '::before');
+    const glyph = getComputedStyle(stop.querySelector('.icon'));
+    return disc.width === disc.height && parseFloat(disc.width) >= 30 && disc.borderRadius === '50%'
+      && glyph.width === glyph.height && parseFloat(glyph.width) >= 12;
+  })()`), 'the stop action has a circular face and a square glyph');
   assert.ok(await evaluate(`(() => {
     const box = document.querySelector('.composer');
     const editor = box.querySelector('textarea');
@@ -243,7 +264,11 @@ export async function checkConversation(web, project, navigation, markdown, fixt
   })()`);
   await evaluate(`window.composerAction = document.querySelector('.composer-primary');
     window.composerActionBounds = window.composerAction.getBoundingClientRect()`);
-  assert.equal(await evaluate(`window.composerAction.getAttribute('aria-label')`), 'Queue');
+  assert.ok(await singleAction('stop'));
+  assert.equal(await evaluate(`window.composerAction.getAttribute('aria-label')`), 'Stop');
+  await evaluate(`document.querySelector('.composer textarea').focus()`);
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', windowsVirtualKeyCode: 13 });
+  assert.ok((await runtime.dispatch('session.show', { id: initial.sessionId })).activeTurnId);
   await fillComposer('Keep the tool output in the same turn.');
   assert.ok(await evaluate(`(() => {
     const composer = document.querySelector('.composer');
@@ -251,6 +276,7 @@ export async function checkConversation(web, project, navigation, markdown, fixt
     const rect = send.getBoundingClientRect();
     const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
     return send === window.composerAction && rect.x === window.composerActionBounds.x && rect.y === window.composerActionBounds.y
+      && rect.width === window.composerActionBounds.width && !send.querySelector('.composer-picker').contains(hit)
       && send.getAttribute('aria-label') === 'Queue' && !send.disabled && send.contains(hit) && rect.right <= composer.getBoundingClientRect().right
       && rect.right >= composer.getBoundingClientRect().right - 12;
   })()`), 'the send control stays clickable at the right edge');
@@ -284,12 +310,58 @@ export async function checkConversation(web, project, navigation, markdown, fixt
   await chooseModel('Workspace Review · Full Context');
   await until(() => evaluate(`${modelLabel}.includes('Workspace Review')`), 'original model selected');
   await shot('conversation-narrow');
-  assert.ok(await evaluate(`document.querySelector('.composer-steer').getBoundingClientRect().width > 0`));
-  await evaluate(`document.querySelector('.composer-steer').click()`);
+  const clickControl = async selector => {
+    const point = await evaluate(`(() => {
+      const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    })()`);
+    await call('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, ...point });
+    await call('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point });
+  };
+  assert.ok(await singleAction('queue'));
+  const contextPoint = await evaluate(`(() => {
+    const rect = document.querySelector('.context-button').getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  })()`);
+  const contextRows = role => evaluate(`(() => {
+    const panel = document.querySelector('.context-popover[role="${role}"]');
+    if (!panel) return false;
+    const rows = [...panel.querySelectorAll('dt')];
+    const bounds = panel.getBoundingClientRect();
+    return panel.querySelector('strong')?.textContent === document.querySelector('.context-ring').textContent
+      && bounds.left >= 0 && bounds.right <= innerWidth && rows.length >= 2
+      && rows.every((row, i) => row.offsetTop === row.nextElementSibling.offsetTop
+        && (!i || row.offsetTop > rows[i - 1].offsetTop));
+  })()`);
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...contextPoint });
+  await until(() => contextRows('tooltip'), 'hover shows separate labeled rows beside the context ring');
+  await shot('composer-context-hover');
+  await clickControl('.context-button');
+  await until(() => contextRows('dialog'), 'click opens the same rows in a narrow composer');
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', windowsVirtualKeyCode: 27 });
+  assert.ok(await singleAction('queue'));
+  await clickControl('.composer-primary .composer-picker');
+  await until(() => evaluate(`document.querySelector('[role=menuitemradio][aria-label=Queue]')?.getAttribute('aria-checked') === 'true'`), 'queue selected by default');
+  await shot('composer-turn-actions');
+  await clickControl('[role=menuitemradio][aria-label="Add to turn"]');
+  await until(() => singleAction('steer'), 'selecting a mode changes the same button');
+  assert.ok(await evaluate(`document.activeElement === document.querySelector('.composer textarea')
+    && document.activeElement.value === 'Keep the tool output in the same turn.'`));
+  await shot('composer-add-to-turn');
+  await fillComposer('  ');
+  assert.ok(await singleAction('stop'));
+  await fillComposer('Keep the tool output in the same turn.');
+  assert.ok(await singleAction('queue'), 'a freshly typed draft does not inherit the previous mode');
+  await clickControl('.composer-primary .composer-picker');
+  await until(() => evaluate(`Boolean(document.querySelector('[role=menuitemradio][aria-label="Add to turn"]'))`), 'reopen turn actions');
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', windowsVirtualKeyCode: 40 });
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', windowsVirtualKeyCode: 13 });
+  await until(() => singleAction('steer'), 'keyboard selection changes mode without sending');
+  await clickControl('.composer-primary');
   await until(async () => {
     const session = await runtime.dispatch('session.show', { id: initial.sessionId });
     return session.turns.at(-1).supplements.some(input => input.text === 'Keep the tool output in the same turn.')
-      && await evaluate(`!document.querySelector('.queue-stop').hidden && document.querySelector('.composer-primary').dataset.action === 'queue'`);
+      && await singleAction('stop');
   }, 'steering through the fixed composer action');
   await evaluate('document.querySelector(".composer-attach").click()');
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('[role=menuitem]')].map(item => item.textContent.trim())`),
@@ -357,6 +429,7 @@ export async function checkConversation(web, project, navigation, markdown, fixt
     return editor.clientHeight > 300 && editor.selectionStart === 5 && editor.selectionEnd === 11
       && document.querySelector('.session').hasAttribute('data-longform');
   })()`), 'long form keeps the original draft and caret');
+  assert.ok(await singleAction('queue'), 'long form keeps the context ring beside the send action');
   await shot('conversation-long-form');
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', windowsVirtualKeyCode: 27 });
   assert.ok(await evaluate(`!document.querySelector('.session').hasAttribute('data-longform') && document.querySelector('.composer textarea').value.startsWith('Draft line 0')`));
@@ -517,12 +590,16 @@ export async function checkConversation(web, project, navigation, markdown, fixt
   await until(async () => {
     const session = await runtime.dispatch('session.show', { id: queued.sessionId });
     return session.queue.some(input => input.text === 'Send this once the active turn stops.')
-      && await evaluate(`!document.querySelector('.queue-stop').hidden && document.querySelector('.composer-primary').dataset.action === 'queue'`);
+      && await singleAction('stop');
   }, 'regular input is queued through the primary button');
-  await evaluate(`document.querySelector('.queue-stop').click()`);
+  await fillComposer('Keep this draft');
+  await evaluate(`document.querySelector('.composer textarea').focus()`);
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', windowsVirtualKeyCode: 40, modifiers: 1 });
+  await until(() => evaluate(`Boolean(document.querySelector('[role=menuitem][aria-label="Stop turn and pause queue"]'))`), 'stop stays reachable with a draft');
+  await clickControl('[role=menuitem][aria-label="Stop turn and pause queue"]');
   await until(async () => (await queuedSession()).queuePaused && await evaluate(`!!document.querySelector('.queue-count.paused')`), 'stop pauses pending messages');
   assert.equal((await queuedSession()).turns.length, 1);
-  await fillComposer('Keep this draft');
+  assert.equal(await evaluate(`document.querySelector('.composer textarea').value`), 'Keep this draft');
   await evaluate(`document.querySelector('.queue-toggle').click(); document.querySelector('.queue-edit').click()`);
   await until(() => evaluate(`document.querySelector('.composer textarea').value === 'Send this once the active turn stops.'`), 'edit the paused item');
   await fillComposer('Unsent local changes');
@@ -630,7 +707,7 @@ export async function checkConversation(web, project, navigation, markdown, fixt
   await shot('composer-running');
   await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   assert.equal(await evaluate(borderAnimation), 'none');
-  assert.ok(await evaluate(`document.querySelector('.queue-stop').getBoundingClientRect().width > 0`));
+  assert.ok(await singleAction('stop'));
   await call('Emulation.setEmulatedMedia', { features: [] });
   await until(() => evaluate(`document.querySelector('.stream strong')?.textContent === 'Visible while streaming'
     && document.querySelector('.stream .token.keyword')?.textContent === 'const'`), 'a streamed reply uses the shared Markdown renderer');

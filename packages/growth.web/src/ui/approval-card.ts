@@ -66,7 +66,7 @@ function scopePicker(app: Workbench, range: ApprovalRange, content: HTMLElement,
   sync();
 }
 
-export function createApprovalCard(app: Workbench) {
+export function createApprovalCard(app: Workbench, turnAction: HTMLElement) {
   const card = element('section', 'session-approval');
   card.dataset.approvalCard = '';
   card.tabIndex = -1;
@@ -88,6 +88,7 @@ export function createApprovalCard(app: Workbench) {
     const model = createApprovalReview(app.state, source, (key, values) => app.tr(key, values));
 
     const review = element('div', 'session-approval-review');
+    const header = element('div', 'session-approval-header');
     const heading = element('h3', 'session-approval-title');
     heading.id = titleId;
     const content = element('div', 'session-approval-content');
@@ -120,7 +121,8 @@ export function createApprovalCard(app: Workbench) {
     }
     actions.append(deny, allow);
     controls.append(actions);
-    review.append(heading, content);
+    header.append(heading, turnAction);
+    review.append(header, content);
     card.append(review, feedback, controls);
     if (hadFocus) focus();
 
