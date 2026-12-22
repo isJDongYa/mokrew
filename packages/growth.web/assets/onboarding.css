@@ -1,5 +1,5 @@
+:root:has(.onboarding), body:has(> .onboarding) { background: transparent }
 .onboarding {
-  --setup-bg: #201f1e;
   --setup-panel: #2d2c2b;
   --setup-raised: #343332;
   --setup-ink: #fcf7ef;
@@ -13,19 +13,19 @@
   --action: #f6ac4c;
   --action-ink: #281a0a;
   --focus: var(--setup-accent);
-  --gutter: clamp(28px, 5vw, 64px);
+  --gutter: clamp(18px, 4vw, 40px);
   position: fixed;
   inset: 0;
   display: grid;
-  place-items: center;
-  padding: 28px;
-  background: radial-gradient(ellipse at 32% 25%, #be864412, transparent 68%), var(--setup-bg);
+  grid-template-columns: clamp(218px, 24vw, 256px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
+  border-radius: 16px;
   color: var(--setup-ink);
   font-size: max(14px, 1rem);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", var(--ui-font);
 }
 [data-theme="light"] .onboarding {
-  --setup-bg: #edeae5;
   --setup-panel: #fffefa;
   --setup-raised: #faf9f6;
   --setup-ink: #292623;
@@ -33,18 +33,28 @@
   --setup-border: #ded9d1;
   --setup-accent: #a85712;
 }
-.setup-shell {
-  display: grid;
-  grid-template-columns: clamp(218px, 24vw, 256px) minmax(0, 1fr);
-  inline-size: min(100%, 920px);
-  block-size: min(100%, max(568px, 38rem));
-  min-block-size: 0;
-  overflow: hidden;
-  border-radius: 18px;
-  background: var(--setup-panel);
-  box-shadow: 0 0 0 1px #8f857833, 0 26px 66px -10px #0e08033b;
+.onboarding::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  block-size: 42px;
+  -webkit-app-region: drag;
 }
+.setup-close {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  inline-size: 32px;
+  block-size: 32px;
+  border-radius: 50%;
+  color: var(--setup-muted, var(--muted));
+  -webkit-app-region: no-drag;
+}
+.setup-close .icon { inline-size: 18px; block-size: 18px }
+.setup-close:hover:not(:disabled) { background: var(--setup-border, var(--hover)); color: var(--setup-ink, var(--text)) }
 .setup-side {
+  -webkit-app-region: drag;
+  user-select: none;
   min-block-size: 0;
   padding: 42px 14%;
   background: url("/setup-waves.svg") center bottom / 100% auto no-repeat,
@@ -78,8 +88,15 @@
 .setup-steps [aria-current] .setup-step-icon { color: #36220d; background: #f6b257; border-color: #f6b257 }
 .setup-steps .passed .setup-step-icon { color: #ffbd69; border-color: #8a653c }
 .setup-steps .passed + li::before { border-color: #8a653c }
-.setup-page { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-inline-size: 0; min-block-size: 0 }
-.setup-scroll { overflow: auto; padding: clamp(32px, 8vh, 72px) var(--gutter) 20px; scrollbar-gutter: stable both-edges }
+.setup-page {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-inline-size: 0;
+  min-block-size: 0;
+  padding-block-start: 42px;
+  background: var(--setup-panel);
+}
+.setup-scroll { overflow: auto; padding: 6px var(--gutter) 20px; scrollbar-gutter: stable both-edges }
 .setup-progress { color: var(--setup-accent); font-weight: 600; font-size: .91em; letter-spacing: .06em; font-variant-numeric: tabular-nums }
 .setup-page h1 { margin: 14px 0 10px; font-size: clamp(25px, 2.6vw, 32px); line-height: 1.3; letter-spacing: -.018em; outline: none }
 .setup-hint { color: var(--setup-muted); line-height: 1.7; text-wrap: pretty }
@@ -191,13 +208,12 @@
   .setup-controls > div { animation: setup-arrive .19s var(--ui-ease) }
   @keyframes setup-arrive { from { opacity: .3; transform: translateY(4px) } }
 }
-@media (max-width: 960px), (max-height: 644px) {
-  .onboarding { padding: 0; --gutter: clamp(18px, 4vw, 40px) }
-  .setup-shell { inline-size: 100%; block-size: 100%; border-radius: 0 }
-}
 @media (max-width: 760px), (max-height: 535px) {
-  .setup-shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) }
-  .setup-side { display: flex; align-items: center; gap: 24px; padding: 16px calc(var(--gutter) + 10px); background: #232120 }
+  .onboarding { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) }
+  .setup-close { top: 8px; right: 10px; color: #e6e0d7 }
+  .setup-close:hover:not(:disabled) { background: #514d48; color: white }
+  .setup-page { padding-block-start: 0 }
+  .setup-side { display: flex; align-items: center; gap: 24px; min-block-size: 48px; padding: 16px 58px 16px calc(var(--gutter) + 10px); background: #232120 }
   .setup-logo { inline-size: 106px }
   .setup-steps { flex: 1; margin: 0; display: flex; gap: 5px }
   .setup-steps li { flex: 1; border-radius: 4px; background: #534d48; block-size: 3px }

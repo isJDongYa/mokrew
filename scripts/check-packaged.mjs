@@ -280,12 +280,27 @@ async function dragFile(evaluate, request, selector, file) {
   for (const type of ['dragEnter', 'dragOver', 'drop']) await request('Input.dispatchDragEvent', { type, ...drag });
 }
 
-async function checkOnboarding(evaluate) {
+async function checkOnboarding(evaluate, dismiss) {
   const step = id => waitFor(() => evaluate(`document.querySelector('.onboarding')?.dataset.step === '${id}'`), '启动导览 ' + id);
   const click = selector => evaluate(`document.querySelector('${selector}').click()`);
   await step('language');
   assert.equal(await evaluate('document.querySelector("#workbench").hidden'), true);
+  assert.equal(await evaluate(`(() => {
+    const root = document.querySelector('.onboarding').getBoundingClientRect();
+    const close = document.querySelector('.setup-close');
+    const box = close.getBoundingClientRect();
+    return outerWidth === innerWidth && outerHeight === innerHeight &&
+      root.x === 0 && root.y === 0 && root.width === innerWidth && root.height === innerHeight &&
+      box.top >= 0 && box.top < 20 && box.right <= innerWidth && box.right > innerWidth - 20 &&
+      close.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)) &&
+      getComputedStyle(close).webkitAppRegion === 'no-drag';
+  })()`), true, '导览无原生边框、填满独立窗口且右上角可关闭');
+  if (dismiss) {
+    await evaluate('setTimeout(() => document.querySelector(".setup-close").click(), 50); true');
+    return;
+  }
   await click('[data-value="en-US"]');
+  assert.equal(await evaluate('document.querySelector(".setup-close").ariaLabel'), 'Close');
   assert.equal(await evaluate('document.documentElement.lang'), 'en-US');
   await click('.setup-skip');
   await step('account');
@@ -302,11 +317,10 @@ async function checkOnboarding(evaluate) {
   await step('workspace');
   assert.equal(await evaluate('document.querySelector("#setup-title").textContent'), '选择默认工作区');
   assert.equal(await evaluate('document.querySelector(".setup-folder p").textContent'), realpathSync(env.MOKREW_DEFAULT_WORKSPACE_DIR));
-  await click('.setup-skip');
-  await waitFor(() => evaluate('!document.querySelector(".onboarding") && !document.querySelector("#workbench").hidden'), '跳过所有设置进入工作台');
+  await evaluate('setTimeout(() => document.querySelector(".setup-skip").click(), 50); true');
 }
 
-async function checkDesktop(expectedMode = 'persistent', dockCheck, { mode = 'auto', show = false } = {}) {
+async function checkDesktop(expectedMode = 'persistent', dockCheck, { mode = 'auto', show = false, dismiss = false } = {}) {
   const site = createServer((_request, response) => {
     response.writeHead(200, { 'content-type': 'text/html' });
     response.end('<title>Native browser fixture</title><p>Rendered by the packaged Electron browser.</p>');
@@ -333,12 +347,18 @@ async function checkDesktop(expectedMode = 'persistent', dockCheck, { mode = 'au
   let socket;
   try {
     const port = await waitFor(() => existsSync(marker) && readFileSync(marker, 'utf8').split(/\r?\n/u)[0], '打包应用启动');
-    const page = await waitFor(async () => {
-      const result = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1000) });
-      return (await result.json()).find(item => item.type === 'page' && /^http:\/\/127\.0\.0\.1:/u.test(item.url));
-    }, '桌面运行端连接');
-    socket = new WebSocket(page.webSocketDebuggerUrl);
-    await once(socket, 'open', { signal: AbortSignal.timeout(8000) });
+    async function connectPage(previous) {
+      const page = await waitFor(async () => {
+        const result = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1000) });
+        const pages = (await result.json()).filter(item => item.type === 'page');
+        if (pages.some(item => item.id === previous)) return;
+        return pages.find(item => /^http:\/\/127\.0\.0\.1:/u.test(item.url));
+      }, previous ? '关闭导览并启动独立工作台' : '桌面运行端连接');
+      socket = new WebSocket(page.webSocketDebuggerUrl);
+      await once(socket, 'open', { signal: AbortSignal.timeout(8000) });
+      return page.id;
+    }
+    const firstPage = await connectPage();
     let nextId = 0;
     function request(method, params) {
       const id = ++nextId;
@@ -357,7 +377,18 @@ async function checkDesktop(expectedMode = 'persistent', dockCheck, { mode = 'au
       });
     }
     const evaluate = async expression => (await request('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result?.value;
-    if (show) await checkOnboarding(evaluate);
+    if (show) {
+      await checkOnboarding(evaluate, dismiss);
+      if (dismiss) {
+        await waitFor(() => child.exitCode !== null, '右上角关闭导览退出桌面');
+        assert.equal(child.exitCode, 0);
+        assert.equal(readFileSync(join(profile, 'onboarding'), 'utf8').trim(), 'pending');
+        return;
+      }
+      await connectPage(firstPage);
+      await waitFor(() => evaluate('!document.querySelector(".onboarding") && !document.querySelector("#workbench").hidden'), '跳过所有设置进入工作台');
+      assert.equal(readFileSync(join(profile, 'onboarding'), 'utf8').trim(), 'complete');
+    }
     if (dockCheck) {
       const geometry = await checkDockLayout(evaluate, waitFor, request, dockCheck.side, dockCheck.previous);
       await evaluate('setTimeout(() => window.close(), 50); true');
@@ -522,6 +553,7 @@ try {
   await checkDesktop('desktop', undefined, { mode: '0' });
   await checkTui();
   await checkTui(true);
+  await checkDesktop('persistent', undefined, { show: true, dismiss: true });
   const previous = await checkDesktop('persistent', { side: 1 }, { show: true });
   await checkDesktop('persistent', { side: 2, previous });
   await checkDesktop('persistent', { previous });

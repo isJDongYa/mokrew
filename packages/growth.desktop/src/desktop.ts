@@ -96,26 +96,80 @@ async function launch(onboarding: ReturnType<typeof desktopOnboarding>): Promise
   const url = connection.url;
   if (!url) throw new Error('此运行端尚未开放 Web 入口');
   const origin = new URL(url).origin;
+  const trustedFrame = (event: IpcMainInvokeEvent) => event.senderFrame && !event.senderFrame.parent
+    && new URL(event.senderFrame.url).origin === origin;
+  const openExternalLink = (url: string) => {
+    try {
+      if (['https:', 'http:', 'mailto:'].includes(new URL(url).protocol)) void shell.openExternal(url);
+    } catch { /* A malformed link cannot open a native application. */ }
+  };
+  const webPreferences = {
+    nodeIntegration: false, contextIsolation: true, sandbox: true,
+    // On macOS a hidden window entering native full screen can surface on a
+    // user Space and race an immediate exit. Keep HTML fullscreen in the renderer.
+    disableHtmlFullscreenWindowResize: headless,
+  };
+  // Create the workbench only after setup. Files opened during setup stay queued.
+  if (connection.local && onboarding.show) {
+    const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+    const width = Math.min(920, area.width);
+    const height = Math.min(600, area.height);
+    const guide = window = new BrowserWindow({
+      title: 'mokrew', width, height,
+      x: area.x + Math.floor((area.width - width) / 2),
+      y: area.y + Math.floor((area.height - height) / 2),
+      show: false, frame: false, autoHideMenuBar: true, hasShadow: false,
+      transparent: true, backgroundColor: '#00000000', thickFrame: false, roundedCorners: false,
+      resizable: false, maximizable: false, fullscreenable: false,
+      webPreferences: { ...webPreferences, preload: fileURLToPath(new URL('../assets/onboarding-preload.cjs', import.meta.url)) },
+    });
+    const { webContents } = guide;
+    const completed = Promise.withResolvers<void>();
+    webContents.on('will-navigate', event => event.preventDefault());
+    webContents.setWindowOpenHandler(({ url }) => {
+      openExternalLink(url);
+      return { action: 'deny' };
+    });
+    webContents.ipc.handle('mokrew/connection', event => {
+      if (!trustedFrame(event)) throw new Error('窗口身份无效');
+      return { token: connection.token, local: true, browserHostToken: connection.desktopHostToken };
+    });
+    webContents.ipc.handle('mokrew/onboarding-ready', event => {
+      if (trustedFrame(event) && !closing) reveal(guide);
+    });
+    webContents.ipc.handle('mokrew/onboarding-complete', event => {
+      if (!trustedFrame(event) || closing) throw new Error('窗口身份无效');
+      onboarding.complete();
+      completed.resolve();
+    });
+    guide.on('close', event => {
+      if (finished) return;
+      event.preventDefault();
+      void shutdown();
+    });
+    guide.on('session-end', () => { void shutdown(true) });
+    await guide.loadURL(url);
+    await completed.promise;
+    if (closing || finished) return;
+  }
   const createWorkbenchWindow = () => new BrowserWindow({
     title: 'mokrew', width: 1240, height: 830, minWidth: 440, minHeight: 340,
     show: false,
     backgroundColor: '#2f2f2f',
     webPreferences: {
-      nodeIntegration: false, contextIsolation: true, sandbox: true,
-      // On macOS a hidden window entering native full screen can surface on a
-      // user Space and race an immediate exit. Keep HTML fullscreen in the renderer.
-      disableHtmlFullscreenWindowResize: headless,
+      ...webPreferences,
       preload: fileURLToPath(new URL('../assets/desktop-preload.cjs', import.meta.url)),
     },
   });
-  const primary = window = createWorkbenchWindow();
+  // Create the next window before destroying the guide to avoid window-all-closed.
+  const primary = createWorkbenchWindow();
+  window?.destroy();
+  window = primary;
   if (app.isPackaged && process.platform === 'darwin') {
     const menu = Menu.getApplicationMenu() ?? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]);
     menu.append(new MenuItem({ label: '工具', submenu: [{ label: '安装命令行入口', click: () => { void installCli() } }] }));
     Menu.setApplicationMenu(menu);
   }
-  const trustedFrame = (event: IpcMainInvokeEvent) => event.senderFrame && !event.senderFrame.parent
-    && new URL(event.senderFrame.url).origin === origin;
   const authorize = (event: IpcMainInvokeEvent): BrowserWindow => {
     const owner = [window, localFileWindow,...(officeWindows?.children.keys()??[])].find(candidate => candidate && !candidate.isDestroyed() && candidate.webContents === event.sender);
     if (!owner || !trustedFrame(event)) {
@@ -365,12 +419,8 @@ async function launch(onboarding: ReturnType<typeof desktopOnboarding>): Promise
     const terminal = [...terminalWindows.values()].find(item => item.child.webContents === event.sender);
     const owner = terminal && trustedFrame(event) ? terminal.owner : authorize(event);
     return { token: connection.token, local: connection.local,officeWindow:officeWindows?.children.get(owner),
-      onboarding: !terminal && owner === primary && connection.local && onboarding.show,
       browserHostToken: owner === primary ? connection.desktopHostToken : undefined,
       scope: owner === primary && connection.local ? scope : undefined };
-  });
-  ipcMain.handle('mokrew/onboarding-complete', event => {
-    if (authorize(event) === primary && connection.local) onboarding.complete();
   });
   ipcMain.handle('mokrew/file-window-prepare', async (event, local: unknown) => {
     const owner = authorize(event);
@@ -527,11 +577,6 @@ async function launch(onboarding: ReturnType<typeof desktopOnboarding>): Promise
       || ![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0) return;
     browser.present(id, { x, y, width, height });
   });
-  const openExternalLink = (url: string) => {
-    try {
-      if (['https:', 'http:', 'mailto:'].includes(new URL(url).protocol)) void shell.openExternal(url);
-    } catch { /* A malformed link cannot open a native application. */ }
-  };
   const configureWorkbench = (owner: BrowserWindow): void => {
     const contents = owner.webContents;
     let openingAudience: { frameName: string; displayId: number } | undefined;

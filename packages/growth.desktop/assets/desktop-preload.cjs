@@ -1,7 +1,6 @@
 const { contextBridge, ipcRenderer, webFrame, webUtils } = require('electron');
 contextBridge.exposeInMainWorld('mokrew', {
   connection: () => ipcRenderer.invoke('mokrew/connection'),
-  completeOnboarding: () => ipcRenderer.invoke('mokrew/onboarding-complete'),
   wordWorkspace: (action,arg)=>ipcRenderer.invoke('mokrew/word-workspace',action,arg),
   onWordWorkspace: (update,activate)=>{
     ipcRenderer.on('mokrew/word-links',(_,links)=>update(links));

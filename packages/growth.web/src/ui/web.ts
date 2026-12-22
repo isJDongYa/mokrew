@@ -42,7 +42,7 @@ import type { EditorLocation, EditorState } from './editor.js';
 import { editorStateForStorage, restoreEditorState } from './editor.js';
 import { createManagement } from './management.js';
 import { AccountControl } from './account.js';
-import { showOnboarding } from './onboarding.js';
+import { showOnboarding, type OnboardingWindow } from './onboarding.js';
 import { displayTheme, systemDark } from './theme.js';
 import { createRailMore } from './rail-more.js';
 import type { ManagementPage, Preferences, SettingsSection } from './management.js';
@@ -55,8 +55,8 @@ import type { RuntimeConnection } from '@mokrew/contracts/server';
 
 declare global {
   interface Window { confirmMokrewWordExit?: () => Promise<boolean>; flushMokrewWorkbench?: () => Promise<void>; mokrew?: SheetWindowBridge<Tab> & {
-    connection(): Promise<{ token: string; local: boolean; onboarding?: boolean; browserHostToken?: string; scope?: string;officeWindow?: OfficeWindow }>;
-    completeOnboarding?(): Promise<void>;
+    connection(): Promise<{ token: string; local: boolean; browserHostToken?: string; scope?: string;officeWindow?: OfficeWindow }>;
+    onboarding?: OnboardingWindow;
     localFilePath?(file: File): string;
     openLocalFiles?(paths: string[]): Promise<void>;
     revealWorkbook?(scope:{id:string;workspace?:string;session?:string;homeWorkspace?:string}):Promise<boolean>;
@@ -205,7 +205,6 @@ export class Workbench {
   private clientScope?: string;
   private target?: RuntimeConnection['target'];
   private desktopLocal = false;
-  private onboarding = false;
   officeWindow?:OfficeWindow;
   wordWindows:WordWindow[]=[];
   private wordBinding='';
@@ -733,7 +732,6 @@ export class Workbench {
         await this.flushWorkbench();await window.mokrew?.sheetWindow?.('close');
       });
       this.desktopLocal = desktop?.local === true;
-      this.onboarding = desktop?.onboarding === true;
       this.clientScope = desktop?.scope;
       if (!window.mokrew) {
         const key = 'mokrew-ssh-scope';
@@ -771,6 +769,11 @@ export class Workbench {
     form.append(field(this.tr('token'), password), error, go);
     connection.replaceChildren(form);
     connection.hidden = false;
+    if (window.mokrew?.onboarding) {
+      status.hidden = true;
+      connection.append(button(this.tr('close'), () => window.close(), 'x', 'setup-close'));
+      void window.mokrew.onboarding.ready();
+    }
     form.addEventListener('submit', e => {
       e.preventDefault();
       if (go.disabled) return;
@@ -819,6 +822,11 @@ export class Workbench {
       this.acceptTypography(appearance, this.fontRevision);
       this.editorModes = readEditorModes(appearance.editorModes);
     }
+    // Only the full-size workbench should restore and persist dock layouts.
+    if (window.mokrew?.onboarding) {
+      connection.hidden = status.hidden = true;
+      return showOnboarding(this, this.state, preference => this.showPreferences(preference), window.mokrew.onboarding);
+    }
     if (this.token) sessionStorage.setItem('mokrew-token', this.token);
     else sessionStorage.removeItem('mokrew-token');
     for (const item of await this.api<WorkbenchRecord[]>('workbench.list')) {
@@ -831,19 +839,6 @@ export class Workbench {
       if (item.kind === 'tools') this.locations.set(item.slot, item.value as { terminal?: string; browser?: string });
     }
     this.restoreWorkspace();
-    if (this.onboarding && this.localRuntime && !this.officeWindow) {
-      connection.hidden = status.hidden = true;
-      try {
-        await showOnboarding(this, this.state, preference => this.showPreferences(preference), async () => {
-          const next = await this.api<Snapshot>('runtime.snapshot');
-          this.state = next;
-          this.account.apply(next.account);
-          this.showPreferences(readAppearance(next.settings, { ...this.fonts, ...this.preferences() }));
-          await window.mokrew?.completeOnboarding?.();
-          this.onboarding = false;
-        });
-      } finally { status.hidden = false }
-    }
     if (Object.values(this.content.editors).some(editor => editor.files.some(file => file.type === 'document'))) {
       this.documents ??= await loadDocumentWorkspace();
     }

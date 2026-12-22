@@ -2,7 +2,7 @@ import type { ProviderCatalog } from '@mokrew/contracts/model-providers';
 import { errorText, providerModels } from '@mokrew/contracts/schema';
 import { languages } from '@mokrew/workbench/workbench-ui';
 import type { Snapshot } from '@mokrew/workbench/workbench-ui';
-import { button, element, field, icon, input, textButton } from '@mokrew/workbench/ui/elements';
+import { button, element, field, icon, input, textButton, updateIconButton } from '@mokrew/workbench/ui/elements';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import type { Preferences } from './management.js';
 import type { Workbench } from './web.js';
@@ -84,15 +84,20 @@ function modelSetup(app: Workbench, state: Snapshot) {
   };
 }
 
+export interface OnboardingWindow {
+  ready(): Promise<void>;
+  complete(): Promise<void>;
+}
+
 export async function showOnboarding(app: Workbench, state: Snapshot, preview: (preferences: Preferences) => void,
-  complete: () => Promise<void>): Promise<void> {
+  guide: OnboardingWindow): Promise<void> {
   const initial = app.preferences();
   const draft = { ...initial };
   const home = state.workspaces.find(item => item.id === state.defaultWorkspaceId);
   let folder = home?.path;
   const setupModel = modelSetup(app, state);
   const root = element('main', 'onboarding');
-  const shell = element('div', 'setup-shell');
+  const close = button('', () => window.close(), 'x', 'setup-close');
   const side = element('aside', 'setup-side');
   const logo = element('img', 'setup-logo');
   logo.src = '/mokrew-wordmark.svg';
@@ -118,14 +123,14 @@ export async function showOnboarding(app: Workbench, state: Snapshot, preview: (
   next.type = 'submit';
   footer.append(back, skip, next);
   form.append(scroll, footer);
-  shell.append(side, form);
-  root.append(shell);
+  root.append(side, form, close);
   const done = Promise.withResolvers<void>();
   let index = 0;
   let dispose: (() => void) | undefined;
   let saveModel: (() => Promise<void> | undefined) | undefined;
 
   function labels() {
+    updateIconButton(close, app.tr('close'), 'x');
     const step = steps[index]!;
     list.replaceChildren(...steps.map((item, position) => {
       const row = element('li');
@@ -249,7 +254,7 @@ export async function showOnboarding(app: Workbench, state: Snapshot, preview: (
           await app.api('workspace.add', { path: folder, makeDefault: true });
         }
         await app.savePreferences(initial, draft);
-        await complete();
+        await guide.complete();
         done.resolve();
         return;
       }
@@ -264,6 +269,7 @@ export async function showOnboarding(app: Workbench, state: Snapshot, preview: (
   document.body.append(root);
   try {
     draw();
+    await guide.ready();
     await done.promise;
   } finally {
     dispose?.();
