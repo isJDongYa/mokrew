@@ -16,3 +16,23 @@ Web assets / 网页资源
     Material Icon Theme, Mermaid and browser bundle license files
 QPDF / PDF 工具
     scripts/qpdf-licenses in source, sand.process/qpdf/licenses when packaged
+
+Independent rights / 独立权利
+    Mokrew License and commercial grants govern the applicable Mokrew code.
+    They do not replace or narrow third-party permissions to obtain source,
+    modify, debug, reverse engineer for permitted purposes or redistribute.
+    The respective license texts govern these materials. Trademark and patent
+    rights outside those grants are not implied.
+    Mokrew License 及商业授权适用于相应的 Mokrew 代码。第三方组件的源码获取、
+    修改、调试、许可范围内的逆向工程和再分发权利依其各自条款保留。商标和专利
+    仅在相应授权范围内使用。
+
+Source access / 对应源码
+    See components.json in this directory for individual upstream downloads
+    and checksums. For official releases, use the third-party-sources.zip
+    attachment on the same release page as the installer. For offline
+    redistribution, supply the matching archive with the product.
+    本目录的 components.json 列出上游下载地址及校验值。正式发行的对应源码包
+    与安装程序在同一发行页面提供。离线分发请一并交付相应源码包。
+    https://github.com/isJDongYa/mokrew/releases
+    jidon.j.chen@gmail.com

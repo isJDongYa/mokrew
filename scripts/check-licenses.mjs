@@ -2,6 +2,7 @@ import { readdirSync, lstatSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { attachments, languages, local, packages, policy, project, read, root, termsId, text, validatePolicy } from './license-policy.mjs';
+import { validateRegistry } from './third-party.mjs';
 import { verifyTreeLicenses } from './stage-licenses.mjs';
 import { synchronize } from './sync-licenses.mjs';
 
@@ -15,7 +16,7 @@ for (const file of attachments.filter(f=>!f.endsWith('.zh-CN.txt'))) {
   if (a.join()!==b.join() || file.includes('MCCALA') && a.length!==38 || file.includes('Examples') && a.length!==36)
     throw new Error('双语附件编号不匹配 '+file);
 }
-const legal = new Set([...attachments, 'LICENSES/README.md','LICENSES/policy.json',
+const legal = new Set([...validateRegistry(),...attachments, 'LICENSES/README.md','LICENSES/policy.json',
   'LICENSES/third-party/README.md','LICENSES/third-party/THIRD-PARTY-NOTICES.txt']);
 for (const item of readdirSync(join(root,'LICENSES'),{recursive:true,withFileTypes:true})) {
   if (!item.isDirectory() && !legal.has(local(join(item.parentPath,item.name)))) throw new Error('许可目录存在未登记材料 '+item.name);

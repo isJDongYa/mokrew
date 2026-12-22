@@ -11,6 +11,7 @@ import { nativeTarget } from './native-target.mjs';
 import { selectTree, selectedDeclaration, pruneOmittedModules, writeSelectedDeclaration } from './tree-selection.mjs';
 import { workspacePackages } from './workspace-packages.mjs';
 import { browserImportMap, browserMaterials } from './browser-materials.mjs';
+import { bundleNotice, verifyMermaid } from './third-party.mjs';
 import { stageLicenses, stagePackage } from './stage-licenses.mjs';
 import { metadata } from './license-policy.mjs';
 import { synchronize } from './sync-licenses.mjs';
@@ -92,6 +93,7 @@ function bundleFileIcons(packageDirectory) {
 
 function bundleMermaid(packageDirectory) {
   const source = join(base, 'node_modules', 'mermaid');
+  verifyMermaid(source);
   const directory = join(packageDirectory, 'assets', 'preview-mermaid');
   const chunks = join('chunks', 'mermaid.esm.min');
   mkdirSync(join(directory, chunks), { recursive: true });
@@ -142,12 +144,7 @@ function bundleWebEngine(directory, name) {
     const name = parts.slice(0, parts[0].startsWith('@') ? 2 : 1).join(sep);
     modules.add(join(prefix, name));
   }
-  const notices = [...modules].sort().flatMap(packageDirectory => {
-    const { name, version } = read(join(packageDirectory, 'package.json'));
-    return readdirSync(packageDirectory).filter(file => /^licen[cs]e(?:\.\w+)?$/iu.test(file))
-      .map(file => name + '@' + version + '\n\n' + readFileSync(join(packageDirectory, file), 'utf8').trim());
-  });
-  writeFileSync(join(dirname(outfile), name + '.LICENSE.txt'), notices.join('\n\n') + '\n');
+  writeFileSync(join(dirname(outfile), name + '.LICENSE.txt'), bundleNotice(modules));
 }
 
 function bindPlatform(name, directory) {

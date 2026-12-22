@@ -1,0 +1,347 @@
+{
+  "schema": 1,
+  "files": {
+    "software/mermaid.json": "d87c6ee5c5758f2f1b8dcf87ef1eb9336e4f33a9a7bb73ca1466b0db6ad0c526",
+    "native/canvas.json": "c3a8b3c0998503d94acbce08a279af9400ce6dd151376c245398646afb0006d2",
+    "sources/archives.json": "864683e3b797f4cb19bb6546c65cc98de3a079d0a6266a2daebe3820eeb3aaed",
+    "assets.json": "8256961b5564fb5e548daaaa1d3f565e845f4f14e17dee95d1b530b83eb37fa0"
+  },
+  "components": [
+    {
+      "id": "w3c",
+      "name": "W3C XML Schema",
+      "version": "2001",
+      "license": "W3C-20230101",
+      "category": "standards",
+      "usedBy": [
+        "@mokrew/document"
+      ],
+      "source": "https://www.w3.org/copyright/software-license-2023/",
+      "notice": "standards/w3c.txt",
+      "sha256": "3213bc83bb66cb1660eb4cfb8639ba73fca72f80b7bee849b0f858e0fe77d394"
+    },
+    {
+      "id": "ecma",
+      "name": "Ecma International · ECMA-376",
+      "version": "Parts 1 and 4, fifth edition (2016)",
+      "license": "LicenseRef-Ecma-Default",
+      "category": "standards",
+      "usedBy": [
+        "@mokrew/document",
+        "@mokrew/growth.document.docx",
+        "@mokrew/growth.document.xlsx"
+      ],
+      "source": "https://ecma-international.org/policies/by-ipr/ecma-text-copyright-policy/",
+      "notice": "standards/ecma.txt",
+      "sha256": "37bfb0f9484ade7ac25b97cdc7ad127cf6abb418ca0cc7042cf2c3d4a283c428",
+      "modified": true
+    },
+    {
+      "id": "pdf-tables",
+      "name": "Mozilla PDF.js and Adobe glyph data",
+      "version": "Glyph List 2.0 and font metrics",
+      "license": "Apache-2.0 AND BSD-3-Clause",
+      "category": "datasets",
+      "usedBy": [
+        "@mokrew/growth.document.pdf"
+      ],
+      "source": "https://github.com/mozilla/pdf.js",
+      "notice": "datasets/pdf-tables.txt",
+      "sha256": "83bd3489fbb063bae0135a94a35e46ac9f4ff725805cbe6da0ce111e6e1a73ee",
+      "modified": true
+    },
+    {
+      "id": "pdfjs",
+      "name": "PDF.js bundled resources",
+      "version": "6.1.200",
+      "license": "LicenseRef-PDFjs-Resources",
+      "category": "software",
+      "usedBy": [
+        "pdfjs-dist@6.1.200"
+      ],
+      "source": "https://www.npmjs.com/package/pdfjs-dist/v/6.1.200",
+      "notice": "software/pdfjs.txt",
+      "sha256": "051bc4b96b74e96462e2f7f64bd6c87e53c2591c0ce9bd3d97c9d5a9c5d2860f"
+    },
+    {
+      "id": "libxml",
+      "name": "libxml2 in WebAssembly",
+      "version": "libxml2-wasm 0.7.2",
+      "license": "MIT",
+      "category": "native",
+      "usedBy": [
+        "libxml2-wasm@0.7.2"
+      ],
+      "source": "https://www.npmjs.com/package/libxml2-wasm/v/0.7.2",
+      "notice": "native/libxml.txt",
+      "sha256": "d6b46c48dcbf7204714abe0d162dd81ba88f3a97b5fe69bab8ea03ad8d515a6b"
+    },
+    {
+      "id": "saxes",
+      "name": "saxes",
+      "version": "6.0.0",
+      "license": "ISC",
+      "category": "software",
+      "usedBy": [
+        "saxes@6.0.0"
+      ],
+      "source": "https://raw.githubusercontent.com/lddubeau/saxes/v6.0.0/LICENSE",
+      "notice": "software/saxes.txt",
+      "sha256": "0fac2374380621b22e6b50451057721a9c52935b02d16d106a9f04897f061d0e"
+    },
+    {
+      "id": "xterm",
+      "name": "@xterm/headless",
+      "version": "5.5.0",
+      "license": "MIT",
+      "category": "software",
+      "usedBy": [
+        "@xterm/headless@5.5.0"
+      ],
+      "source": "https://raw.githubusercontent.com/xtermjs/xterm.js/9ba6c00a195c95fcf8292a2b9084d91450e5daae/LICENSE",
+      "notice": "software/xterm.txt",
+      "sha256": "b569f629d00f2626a8100df2a1798210535621e42164dfd426a6fe5aac7b0ccd"
+    },
+    {
+      "id": "go",
+      "name": "Go runtime",
+      "version": "go1.27.4",
+      "license": "BSD-3-Clause",
+      "category": "native",
+      "usedBy": [
+        "sh-syntax@0.8.7"
+      ],
+      "source": "https://raw.githubusercontent.com/golang/go/go1.27.4/LICENSE",
+      "notice": "native/go.txt",
+      "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
+    },
+    {
+      "id": "mvdan",
+      "name": "mvdan.cc/sh/v3",
+      "version": "6f0102cc00b2",
+      "license": "BSD-3-Clause",
+      "category": "native",
+      "usedBy": [
+        "sh-syntax@0.8.7"
+      ],
+      "source": "https://raw.githubusercontent.com/mvdan/sh/6f0102cc00b2/LICENSE",
+      "notice": "native/mvdan.txt",
+      "sha256": "ce63850f77649f00d1394045e2794ffb09a5596beabac51c9548edd958845d7c"
+    },
+    {
+      "id": "harfbuzz",
+      "name": "HarfBuzz and Unicode data",
+      "version": "harfbuzzjs 1.6.4",
+      "license": "MIT AND Unicode-3.0",
+      "category": "native",
+      "usedBy": [
+        "harfbuzzjs@1.6.4"
+      ],
+      "source": "https://github.com/harfbuzz/harfbuzzjs/tree/3f162fa2c6ba68b40839fe2c11502a26632e20df",
+      "notice": "native/harfbuzz.txt",
+      "sha256": "cd8037499794ee4a014655264b3ee5101a4278c4d860abde399fa3df1b561883"
+    },
+    {
+      "id": "qr",
+      "name": "QRCode for JavaScript",
+      "version": "qrcode 1.5.4",
+      "license": "MIT",
+      "category": "software",
+      "usedBy": [
+        "qrcode@1.5.4"
+      ],
+      "source": "https://github.com/soldair/node-qrcode",
+      "notice": "software/qr.txt",
+      "sha256": "3699e493aa55ee950c0d4f292bc6345774be6716453ea2ad5469bdb305fbdaaa"
+    },
+    {
+      "id": "opencc-legacy",
+      "name": "OpenCC data in opencc-js",
+      "version": "1.0.5",
+      "license": "Apache-2.0",
+      "category": "datasets",
+      "usedBy": [
+        "opencc-js@1.0.5"
+      ],
+      "source": "https://github.com/nk2028/opencc-js/tree/bf16ff16e5ce94cd6bcbe04f05b3fd8ca351bb7c",
+      "notice": "datasets/opencc-legacy.txt",
+      "sha256": "3b90d4c99a9bd2ff9c4a512e2611d8075441ea22d56c496124c223bdf670b709"
+    },
+    {
+      "id": "opencc-data",
+      "name": "OpenCC dictionaries via opencc-data",
+      "version": "opencc-js 1.4.2",
+      "license": "Apache-2.0",
+      "category": "datasets",
+      "usedBy": [
+        "opencc-js@1.4.2"
+      ],
+      "source": "https://github.com/nk2028/opencc-data",
+      "notice": "datasets/opencc-data.txt",
+      "sha256": "42c7dbe71c178fcca97ba945e9ac9ff360fb69bbfea4cb50556f6c65bfa59806"
+    },
+    {
+      "id": "katex",
+      "name": "KaTeX fonts",
+      "version": "0.16.46",
+      "license": "OFL-1.1",
+      "category": "fonts",
+      "usedBy": [
+        "katex@0.16.46"
+      ],
+      "source": "https://github.com/KaTeX/KaTeX/tree/v0.16.46/src/fonts",
+      "notice": "fonts/katex.txt",
+      "sha256": "aba33c5fc1d5338a4bcf53c8d6265fde992f9d93aefac5b547ff8d7d99d33868"
+    },
+    {
+      "id": "tex-gyre",
+      "name": "TeX Gyre Heros and Termes",
+      "version": "CTAN OpenType",
+      "license": "LicenseRef-GUST",
+      "category": "fonts",
+      "usedBy": [
+        "@mokrew/growth.document.pdf"
+      ],
+      "source": "https://mirrors.ctan.org/fonts/tex-gyre.zip",
+      "notice": "fonts/tex-gyre.txt",
+      "sha256": "d57ebe28b0aa911806394ce16077b6360f00e8ca427e232eec35df8e75c8232e"
+    },
+    {
+      "id": "codicons",
+      "name": "Microsoft Codicons",
+      "version": "monaco-editor 0.52.2",
+      "license": "CC-BY-4.0",
+      "category": "icons",
+      "usedBy": [
+        "monaco-editor@0.52.2"
+      ],
+      "source": "https://github.com/microsoft/vscode-codicons",
+      "notice": "icons/codicons.txt",
+      "sha256": "31277aff5c786ff0ae797935e7b47285ae59283f875a61ac1ec435ee9e426c08"
+    },
+    {
+      "id": "mermaid",
+      "name": "Mermaid bundled dependencies",
+      "version": "11.15.0",
+      "license": "LicenseRef-Mermaid-Dependencies",
+      "category": "software",
+      "usedBy": [
+        "mermaid@11.15.0"
+      ],
+      "source": "https://www.npmjs.com/package/mermaid/v/11.15.0",
+      "notice": "software/mermaid.txt",
+      "sha256": "10ad6afa3fb742b43d1d493d7654d237350fcaa13f6ccbefa9d5942920dfb200"
+    },
+    {
+      "id": "mtx",
+      "name": "mtx-decompressor TypeScript",
+      "version": "1.9.0",
+      "license": "MPL-2.0",
+      "category": "software",
+      "usedBy": [
+        "mtx-decompressor@1.9.0"
+      ],
+      "source": "https://github.com/ChristopherVR/mtx-decompressor/tree/bb0e738720f36828aedb14c26667bdde0740355c",
+      "notice": "software/mtx.txt",
+      "sha256": "30ca69d67e2fc83f422414295a7672b942c99ae5623cabdaa1553d45005e9aaf",
+      "sourceRequired": true
+    },
+    {
+      "id": "remark",
+      "name": "remark-math",
+      "version": "6.0.0",
+      "license": "MIT",
+      "category": "software",
+      "usedBy": [
+        "remark-math@6.0.0"
+      ],
+      "source": "https://raw.githubusercontent.com/remarkjs/remark-math/d5d0660b150810a535bbb07eac6cc96a4510aa24/license",
+      "notice": "software/remark.txt",
+      "sha256": "cb992262f361a5359e6771c28740d33c7041e15332ae8537fae40538992591a9"
+    },
+    {
+      "id": "canvas",
+      "name": "Skia and canvas native build inventory",
+      "version": "1.2.1",
+      "license": "LicenseRef-Canvas-Components",
+      "category": "native",
+      "usedBy": [
+        "@napi-rs/canvas@1.2.1"
+      ],
+      "source": "https://codeload.github.com/Brooooooklyn/canvas/tar.gz/040880ce4d72e7353319657d816536878fd478f8",
+      "notice": "native/canvas.txt",
+      "sha256": "4bb585f820a9fff3194a9b071df25b21f0c18213e788d5ec78a343265ccec045",
+      "sourceRequired": true
+    },
+    {
+      "id": "winpty",
+      "name": "winpty",
+      "version": "node-pty 1.1.0",
+      "license": "MIT",
+      "category": "native",
+      "usedBy": [
+        "node-pty@1.1.0"
+      ],
+      "source": "https://github.com/microsoft/node-pty/tree/1.1.0/deps/winpty",
+      "notice": "native/winpty.txt",
+      "sha256": "c39e428064b4f3e4fe81a975bf0fd3b845922b431bc4d9a7ffc8bfb091981836",
+      "platform": "win32"
+    },
+    {
+      "id": "conpty",
+      "name": "Microsoft ConPTY and OpenConsole",
+      "version": "node-pty 1.1.0",
+      "license": "MIT",
+      "category": "native",
+      "usedBy": [
+        "node-pty@1.1.0"
+      ],
+      "source": "https://raw.githubusercontent.com/microsoft/terminal/main/LICENSE",
+      "notice": "native/conpty.txt",
+      "sha256": "ad0cf28f3381ca9bb0bf101d127402d44c17bfa0991e1a00bff7ae6679e9dada",
+      "platform": "win32"
+    },
+    {
+      "id": "qpdf",
+      "name": "QPDF and Independent JPEG Group",
+      "version": "12.4.2",
+      "license": "Apache-2.0 AND LicenseRef-IJG",
+      "category": "native",
+      "usedBy": [
+        "runtime:qpdf"
+      ],
+      "source": "https://github.com/qpdf/qpdf/releases/tag/v12.4.2",
+      "notice": "native/qpdf.txt",
+      "sha256": "0c2a15382da4182cfa7dd853b32287402a0bc8561748d3a3c5d4109e5b7580e0"
+    },
+    {
+      "id": "win-gcc",
+      "name": "MinGW-w64 libgcc, libstdc++ and winpthreads",
+      "version": "MSYS2 GCC 16.2.0-4",
+      "license": "GPL-3.0-or-later WITH GCC-exception-3.1 AND MIT",
+      "category": "runtime",
+      "usedBy": [
+        "runtime:qpdf"
+      ],
+      "source": "https://repo.msys2.org/mingw/sources/mingw-w64-gcc-16.2.0-4.src.tar.zst",
+      "notice": "runtime/win-gcc.txt",
+      "sha256": "818036337050b74c441728258cce3d3715fead70dd6c732ede972eb425cd3ecb",
+      "platform": "win32",
+      "sourceRequired": true
+    },
+    {
+      "id": "ffmpeg",
+      "name": "FFmpeg in Electron 45.2.3",
+      "version": "9db86ce5b5b454dfc96c435f9f0723012980c37f",
+      "license": "LGPL-2.1-or-later",
+      "category": "runtime",
+      "usedBy": [
+        "electron@45.2.3"
+      ],
+      "source": "https://chromium.googlesource.com/chromium/third_party/ffmpeg/+archive/9db86ce5b5b454dfc96c435f9f0723012980c37f.tar.gz",
+      "notice": "runtime/ffmpeg.txt",
+      "sha256": "9a4677112673b416bfb7a45b54f94420e3483f8f7aed4e615a2ce9ac0713ec00",
+      "sourceRequired": true
+    }
+  ]
+}

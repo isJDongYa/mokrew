@@ -1,0 +1,128 @@
+[
+  {
+    "component": "mtx",
+    "file": "mtx.tar.gz",
+    "url": "https://codeload.github.com/ChristopherVR/mtx-decompressor/tar.gz/bb0e738720f36828aedb14c26667bdde0740355c",
+    "sha256": "6169045c2de01709519753fe169d4126b0f47640e85bcddc7848117cfa96b7ea",
+    "size": 449413
+  },
+  {
+    "component": "canvas",
+    "file": "cssparser-0.38.0.crate",
+    "url": "https://static.crates.io/crates/cssparser/cssparser-0.38.0.crate",
+    "sha256": "11119743ad110e8c1bdccd930d7f5c30c99e5fc76a7b63ec9807e84eef0c5f59",
+    "size": 57272
+  },
+  {
+    "component": "canvas",
+    "file": "cssparser-macros-0.7.1.crate",
+    "url": "https://static.crates.io/crates/cssparser-macros/cssparser-macros-0.7.1.crate",
+    "sha256": "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a",
+    "size": 8197
+  },
+  {
+    "component": "canvas",
+    "file": "dtoa-short-0.3.5.crate",
+    "url": "https://static.crates.io/crates/dtoa-short/dtoa-short-0.3.5.crate",
+    "sha256": "cd1511a7b6a56299bd043a9c167a6d2bfb37bf84a6dfceaba651168adfb43c87",
+    "size": 8287
+  },
+  {
+    "component": "canvas",
+    "file": "selectors-0.43.0.crate",
+    "url": "https://static.crates.io/crates/selectors/selectors-0.43.0.crate",
+    "sha256": "474a2075f58859e8482495e1a2ae9634754ee383ad09a3c4093b8d9a51910fa3",
+    "size": 70602
+  },
+  {
+    "component": "canvas",
+    "file": "canvas.tar.gz",
+    "url": "https://codeload.github.com/Brooooooklyn/canvas/tar.gz/040880ce4d72e7353319657d816536878fd478f8",
+    "sha256": "bcb0e9a3d22dde2261015a5b04c764a99fe9beaf50e7ea29eacc6825343cbaf3",
+    "size": 35997748
+  },
+  {
+    "component": "win-gcc",
+    "file": "mingw-w64-gcc-16.2.0-4.src.tar.zst",
+    "url": "https://repo.msys2.org/mingw/sources/mingw-w64-gcc-16.2.0-4.src.tar.zst",
+    "sha256": "a1792a44764405bc365746e0e60f0daa122076cec0dddd35a781d141f94273cf",
+    "size": 107228968
+  },
+  {
+    "component": "ffmpeg",
+    "file": "ffmpeg.tar.gz",
+    "url": "https://chromium.googlesource.com/chromium/third_party/ffmpeg/+archive/9db86ce5b5b454dfc96c435f9f0723012980c37f.tar.gz",
+    "sha256": "6bb44a439f00becee7c2011ba80f1686ba54f9d59e196d34109f3bcc00e1fda6",
+    "size": 18926157
+  },
+  {
+    "component": "ffmpeg",
+    "file": "chromium-DEPS",
+    "url": "https://raw.githubusercontent.com/chromium/chromium/156.0.8078.80/DEPS",
+    "sha256": "c4d60cae7b46d4ae476e3409226d89bf72c1fd61e1d97d64027ebae4356f23ae",
+    "size": 192396
+  },
+  {
+    "component": "ffmpeg",
+    "file": "chromium-build.tar.gz",
+    "url": "https://chromium.googlesource.com/chromium/src/+archive/refs/tags/156.0.8078.80/build.tar.gz",
+    "sha256": "5c781c81542f0813714bb38254326b2a99762fb7c4e603b12b7793710bc64e6e",
+    "size": 1992734
+  },
+  {
+    "component": "ffmpeg",
+    "file": "chromium-ffmpeg.tar.gz",
+    "url": "https://chromium.googlesource.com/chromium/src/+archive/refs/tags/156.0.8078.80/media/ffmpeg.tar.gz",
+    "sha256": "bf4fe7e95f278319edbf47f32ccb81bb4360723c520a500ca67b48aaeabfe104",
+    "size": 105235
+  },
+  {
+    "component": "ffmpeg",
+    "file": "chromium-media",
+    "url": "https://raw.githubusercontent.com/chromium/chromium/156.0.8078.80/media/media_options.gni",
+    "sha256": "1bcb71de32c1b658b6a95d0a50887c06c874e58e540defe626a0c039a586241b",
+    "size": 17205
+  },
+  {
+    "component": "ffmpeg",
+    "file": "electron.tar.gz",
+    "url": "https://codeload.github.com/electron/electron/tar.gz/refs/tags/v45.2.3",
+    "sha256": "09130d44c776444601de7a346b7747f59e503d68af95f88577f6337f585535d2",
+    "size": 20621869
+  },
+  {
+    "component": "ffmpeg",
+    "file": "ffmpeg",
+    "url": "https://raw.githubusercontent.com/electron/electron/v45.2.3/patches/ffmpeg/.patches",
+    "sha256": "9f6ecf225a7a6141e74cc1b30a6b0eb157baa16db027824d38c879f8a7a996ef",
+    "size": 121
+  },
+  {
+    "component": "ffmpeg",
+    "file": "link_with_loader_path.patch",
+    "url": "https://raw.githubusercontent.com/electron/electron/v45.2.3/patches/ffmpeg/link_with_loader_path.patch",
+    "sha256": "e2f63a2036ffa803db9a50dfec74c4f5628abc476cb44a5ede9d7e775bc7b238",
+    "size": 1219
+  },
+  {
+    "component": "ffmpeg",
+    "file": "cherry-pick-f4bee18dadeb.patch",
+    "url": "https://raw.githubusercontent.com/electron/electron/v45.2.3/patches/ffmpeg/cherry-pick-f4bee18dadeb.patch",
+    "sha256": "058d8da4c2c7ca0ca6a78a6b70b8f9d7f599f2b8244aadd8a14283e0988c36e6",
+    "size": 3506
+  },
+  {
+    "component": "ffmpeg",
+    "file": "cherry-pick-5eed87f44b0a.patch",
+    "url": "https://raw.githubusercontent.com/electron/electron/v45.2.3/patches/ffmpeg/cherry-pick-5eed87f44b0a.patch",
+    "sha256": "f036e4f0c6d131ec832c3727bb0dc5da51810cedcc146c0c8128c3a89e2e4ade",
+    "size": 2245
+  },
+  {
+    "component": "ffmpeg",
+    "file": "cherry-pick-fb424c4f78d1.patch",
+    "url": "https://raw.githubusercontent.com/electron/electron/v45.2.3/patches/ffmpeg/cherry-pick-fb424c4f78d1.patch",
+    "sha256": "37bf2d50981a61f42cb3907aa9e3e612eecb5322c6a0ca53a6c68b3415df868f",
+    "size": 1183
+  }
+]

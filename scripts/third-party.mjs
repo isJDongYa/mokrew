@@ -1,0 +1,216 @@
+import { existsSync, lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { digest, local, policy, project, read, root, text } from './license-policy.mjs';
+
+export const folder = 'LICENSES/third-party';
+export const noticesFile = folder + '/THIRD-PARTY-NOTICES.txt';
+export const inventoryFile = folder + '/components.json';
+export const sbomFile = folder + '/sbom.cdx.json';
+export const distributionFiles = [noticesFile,inventoryFile,sbomFile];
+const file = path => join(root,folder,path);
+export const registry = read(file('registry.json'));
+export const archives = read(file('sources/archives.json'));
+const lock = read(join(root,'package-lock.json')).packages;
+const mermaid = read(file('software/mermaid.json'));
+const canvas = read(file('native/canvas.json'));
+const legalName = /^(?:licen[cs]e|notice|copying|ofl|.*[-.]licen[cs]e|.*-ofl|.*notices)(?:-[\w-]+)?(?:\.(?:txt|md|rst|html|mit|apache|bsd))?$/iu;
+export const noticeFile = name => legalName.test(name) && !/\.(?:m?js|cjs|svg|css|ts|map|json)$/iu.test(name);
+const byId = id => registry.components.find(c=>c.id===id);
+const label = item => item.name+'@'+item.version;
+const normalized = value => value.replaceAll('\r\n','\n').trim();
+const json = value => JSON.stringify(value,null,2)+'\n';
+const header = 'Mokrew bundled npm inputs v1 ';
+const split = '\n\n--------------------\n\n';
+const approved = new Set(['MIT','Apache-2.0','BSD-3-Clause','BSD-2-Clause','ISC','BlueOak-1.0.0','(MIT AND Zlib)',
+  'MIT AND Apache-2.0','0BSD','Zlib','Unlicense','CC0-1.0','Python-2.0','MIT-0','(MIT OR Apache-2.0)']);
+const matches = (row,labels,platform) => (!row.platform || platform===row.platform) && row.usedBy.some(id=>labels.has(id));
+
+function checkFile(path,sha256) {
+  if (!/^[\w./-]+$/u.test(path) || path.includes('..') || !lstatSync(join(root,path)).isFile()
+    || digest(readFileSync(join(root,path)))!==sha256) throw new Error('第三方材料缺失或已变更 '+path);
+}
+export function validateRegistry() {
+  const paths = new Set([folder+'/registry.json']);
+  const ids = new Set();
+  for (const [name,hash] of Object.entries(registry.files)) {
+    checkFile(folder+'/'+name,hash);
+    paths.add(folder+'/'+name);
+  }
+  for (const row of registry.components) {
+    if (!row.license || !row.version || !row.usedBy.length || !row.source.startsWith('https://') || ids.has(row.id)
+      || !!row.sourceRequired!==archives.some(a=>a.component===row.id)) throw new Error('第三方登记无效 '+row.id);
+    checkFile(folder+'/'+row.notice,row.sha256);
+    paths.add(folder+'/'+row.notice);
+    ids.add(row.id);
+    for (const subject of row.usedBy) {
+      if (subject.startsWith('@mokrew/') || subject==='runtime:qpdf') continue;
+      if (!Object.entries(lock).some(([path,pkg])=>path.endsWith('node_modules/'+subject.slice(0,subject.lastIndexOf('@')))
+          && subject.endsWith('@'+pkg.version))) throw new Error('第三方登记与 npm 版本不符 '+subject);
+    }
+  }
+  for (const entry of archives) {
+    if (!ids.has(entry.component) || !/^[\w.+-]+$/u.test(entry.file) || !/^[a-f0-9]{64}$/u.test(entry.sha256)
+      || !entry.url.startsWith('https://') || !entry.size) throw new Error('无效的源码记录 '+entry.file);
+  }
+  if (new Set(archives.map(a=>a.file)).size!==archives.length) throw new Error('重复的源码文件');
+  const assets=read(file('assets.json'));
+  for (const [path,hash] of Object.entries(assets)) checkFile(path,hash);
+  for (const directory of new Set(Object.keys(assets).filter(p=>p.includes('/assets/') && !p.endsWith('.svg')).map(p=>p.slice(0,p.lastIndexOf('/'))))) {
+    for (const name of readdirSync(join(root,directory))) {
+      if (!assets[directory+'/'+name] && lstatSync(join(root,directory,name)).isFile()) throw new Error('未登记的资源 '+directory+'/'+name);
+    }
+  }
+  return paths;
+}
+
+// Inspect the sources of the actual prebuilt ESM chunks. npm's top-level
+// dependency graph can contain unrelated, newer versions of these modules.
+export function verifyMermaid(directory) {
+  const chunks=join(directory,'dist/chunks/mermaid.esm.min');
+  const maps=[join(directory,'dist/mermaid.esm.min.mjs.map'),...readdirSync(chunks)
+    .filter(n=>n.endsWith('.mjs')).map(n=>join(chunks,n+'.map'))];
+  const observed=new Set();
+  for (const path of maps) for (const input of read(path).sources) {
+    if (!input.includes('node_modules/')) continue;
+    const pnpm=input.split('node_modules/.pnpm/').at(-1).split('/')[0];
+    const tail=input.split('node_modules/').at(-1);
+    const name=tail.split('/').slice(0,tail.startsWith('@') ? 2 : 1).join('/');
+    const version=pnpm.split(name.replace('/','+')+'@').at(-1).split('_')[0];
+    observed.add(name+'@'+version+'/'+basename(path));
+  }
+  const expected=new Set(mermaid.flatMap(m=>m.maps.map(map=>label(m)+'/'+map)));
+  for (const key of new Set([...observed,...expected])) if (!expected.has(key) || !observed.has(key))
+    throw new Error('Mermaid 内联依赖变更 '+key);
+}
+function verifyCanvas(directory) {
+  const entries=read(join(directory,'sbom.cdx.json')).components.filter(c=>c.type!=='file');
+  const expected=new Map(canvas.map(c=>[c.purl,c]));
+  for (const entry of entries) {
+    const item=expected.get(entry.purl);
+    if (!item || item.sha256 && !entry.hashes?.some(h=>h.alg==='SHA-256' && h.content===item.sha256))
+      throw new Error('原生画布构建清单变更 '+entry.name);
+    expected.delete(entry.purl);
+  }
+  if (expected.size) throw new Error('缺少画布组件 '+[...expected.keys()].join(', '));
+}
+function vendor(directory) {
+  const path=local(directory);
+  const entry=lock[path];
+  if (!entry?.integrity || !entry.resolved?.startsWith('https://')) throw new Error('未锁定的 npm 材料 '+path);
+  const meta=read(join(directory,'package.json'));
+  const id=label(meta);
+  if (entry.version!==meta.version || !path.endsWith('node_modules/'+meta.name)) throw new Error('npm 版本或路径不符 '+id);
+  const license=meta.name==='dompurify' && meta.license==='(MPL-2.0 OR Apache-2.0)' ? 'Apache-2.0' : meta.license;
+  if (!approved.has(license) && !(license==='MPL-2.0' && id==='mtx-decompressor@1.9.0'))
+    throw new Error('需复核第三方许可 '+id+' '+license);
+  if (meta.name.startsWith('@napi-rs/canvas-')) verifyCanvas(directory);
+  const files=readdirSync(directory,{withFileTypes:true}).filter(e=>e.isFile() && noticeFile(e.name)).map(e=>e.name).sort();
+  const bodies=files.map(name=>normalized(text(join(directory,name)))).filter(Boolean);
+  if (!bodies.length) {
+    const extra=registry.components.find(c=>c.usedBy.includes(id) && !c.platform);
+    if (extra) bodies.push(normalized(text(file(extra.notice))));
+    else if (meta.name.startsWith('@napi-rs/canvas-') && entry.version===byId('canvas').version)
+      bodies.push(normalized(text(join(root,'node_modules/@napi-rs/canvas/LICENSE'))));
+    else throw new Error('只有许可标识，缺少原文 '+id);
+  }
+  return { id,info:{name:meta.name,version:meta.version,category:'npm',license,source:entry.resolved,
+    integrity:entry.integrity,path,files},body:[license,...bodies].join('\n\n') };
+}
+
+// Keep the first bundler's inputs next to its output. The second bundler
+// sees the compiled entry as one file, even for independent Growth archives.
+export function bundleNotice(modules) {
+  const paths=[...modules].map(local).sort();
+  return header+JSON.stringify(paths)+'\n\n'+paths.map(path=>{
+    const {id,body}=vendor(join(root,path));
+    return id+'\n\n'+body;
+  }).join(split)+'\n';
+}
+export function readBundle(path,vendors) {
+  const body=text(path);
+  if (!body.startsWith(header)) throw new Error('请重新构建浏览器入口 '+path);
+  const paths=JSON.parse(body.slice(header.length,body.indexOf('\n')));
+  if (!Array.isArray(paths) || paths.some(p=>typeof p!=='string' || !Object.hasOwn(lock,p) || !lock[p].integrity))
+    throw new Error('无效的浏览器依赖记录 '+path);
+  const modules=new Set(paths.map(p=>join(root,p)));
+  if (bundleNotice(modules)!==body) throw new Error('内联依赖声明已变更 '+path);
+  for (const dir of modules) vendors.add(dir);
+}
+
+export function collectDistribution(output,vendors,packages,target,bundles) {
+  const platform=target?.platform;
+  const labels=new Set([...packages.keys(),...bundles.map(b=>b.name)]);
+  if (target) labels.add('runtime:qpdf');
+  const web=packages.get('@mokrew/growth.web');
+  if (web && existsSync(join(web,'assets/preview-mermaid/mermaid.esm.min.mjs'))) vendors.add(join(root,'node_modules/mermaid'));
+  if (web && existsSync(join(web,'assets/file-icons/theme.json'))) vendors.add(join(root,'node_modules/material-icon-theme'));
+  const deps=new Map();
+  for (const directory of [...vendors].sort()) {
+    const {id,info,body}=vendor(directory);
+    if (deps.has(id) && deps.get(id).integrity!==info.integrity) throw new Error('同版本 npm 来源不一致 '+id);
+    deps.set(id,info);
+    output.set(id,body);
+    labels.add(id);
+  }
+  const supplements=registry.components.filter(item=>matches(item,labels,platform));
+  const sources=archives.filter(a=>supplements.some(s=>s.id===a.component));
+  for (const item of supplements) {
+    const id='third-party/'+item.id;
+    const source=sources.filter(a=>a.component===item.id).map(a=>a.file+'  '+a.url+'  SHA-256 '+a.sha256).join('\n');
+    output.set(id,[item.name+' '+item.version,item.license,item.source,source,normalized(text(file(item.notice)))].filter(Boolean).join('\n\n'));
+  }
+  return { npm:[...deps.values()], supplements,sources };
+}
+export function renderNotices(output) {
+  return [text(join(root,noticesFile)),...[...output.keys()].sort().map(key=>key+'\n\n'+output.get(key))].join(split)+'\n';
+}
+function makeBom(release,inventory) {
+  const components=[];
+  const push=(item,scope,kind) => {
+    const ref=kind+':'+label(item);
+    if (components.some(c=>c['bom-ref']===ref)) return;
+    components.push({type:'library','bom-ref':ref,name:item.name,version:item.version,scope,
+      licenses:[{license:{name:item.license}}],...(item.purl ? {purl:item.purl} : {}),
+      ...(item.sha256 ? {hashes:[{alg:'SHA-256',content:item.sha256}]} : {}),
+      ...(item.source ? {externalReferences:[{type:'distribution',url:item.source}]} : {}),
+      properties:[{name:'mokrew:origin',value:kind}]});
+  };
+  for (const c of [...release.components,...release.bundles]) push(c,'required','workspace');
+  for (const item of inventory.npm) push(item,'required','npm');
+  for (const {sha256, ...item} of inventory.supplements) push(item,'required',item.category);
+  if (inventory.supplements.some(c=>c.id==='mermaid')) for (const item of mermaid) push(item,'required','mermaid');
+  // A supplier build graph is evidence, not a claim that every macro ships.
+  if (inventory.supplements.some(c=>c.id==='canvas')) for (const item of canvas) push(item,'optional','canvas-build');
+  return {bomFormat:'CycloneDX',specVersion:'1.6',version:1,metadata:{component:{
+    type:'application',name:release.product,version:release.version}},components};
+}
+export function writeDistribution(directory,record,details,output) {
+  const inventory={schema:1,product:record.product,version:record.version,target:record.target,...details,
+    notices:Object.fromEntries([...output.keys()].sort().map(id=>[id,digest(output.get(id))]))};
+  writeFileSync(join(directory,noticesFile),renderNotices(output));
+  writeFileSync(join(directory,inventoryFile),json(inventory));
+  writeFileSync(join(directory,sbomFile),json(makeBom(record,inventory)));
+  record.materials=Object.fromEntries(distributionFiles.map(p=>[p,digest(readFileSync(join(directory,p)))]));
+}
+export function verifyDistribution(get,record) {
+  const inventory=JSON.parse(get(inventoryFile));
+  const notices=get(noticesFile);
+  const labels=new Set([...record.components,...record.bundles].map(c=>c.name));
+  if (record.target) labels.add('runtime:qpdf');
+  for (const item of inventory.npm) {
+    const {id,info,body}=vendor(join(root,item.path));
+    if (JSON.stringify(item)!==JSON.stringify(info) || !notices.includes(id+'\n\n'+body)) throw new Error('缺少依赖声明 '+id);
+    labels.add(id);
+  }
+  const expected=registry.components.filter(item=>matches(item,labels,record.target?.platform));
+  if (JSON.stringify(expected)!==JSON.stringify(inventory.supplements) ||
+      JSON.stringify(archives.filter(a=>expected.some(c=>c.id===a.component)))!==JSON.stringify(inventory.sources))
+    throw new Error('组件与第三方权利或源码清单不一致');
+  for (const c of expected) {
+    if (!notices.includes('third-party/'+c.id+'\n\n') || !notices.includes(normalized(text(file(c.notice)))))
+      throw new Error('缺少第三方声明 '+c.name);
+  }
+  if (get(sbomFile)!==json(makeBom(record,inventory))) throw new Error('SBOM 与实际清单不一致');
+  for (const p of distributionFiles) if (record.materials?.[p]!==digest(get(p))) throw new Error('发行材料摘要不符 '+p);
+  return inventory;
+}
