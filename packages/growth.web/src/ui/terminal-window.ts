@@ -5,6 +5,7 @@ import { say } from '@mokrew/workbench/workbench-ui';
 import type { Label, Snapshot } from '@mokrew/workbench/workbench-ui';
 import { createTerminalView } from './hosted-views.js';
 import { installTypography } from './typography.js';
+import { displayTheme, systemDark } from './theme.js';
 
 export async function showTerminalWindow(id: string): Promise<void> {
   const host = document.querySelector<HTMLElement>('#workbench')!;
@@ -42,7 +43,7 @@ export async function showTerminalWindow(id: string): Promise<void> {
     if (!life.signal.aborted) notice.textContent = error instanceof Error ? error.message : String(error);
   };
   const app = {
-    state, theme: defaultAppearance.theme, fonts: readTypography(undefined), language: defaultAppearance.language,
+    state, theme: displayTheme(defaultAppearance.theme), fonts: readTypography(undefined), language: defaultAppearance.language,
     api: <T>(action: string, args?: Record<string, unknown>) => request<T>(action, args), alert,
     act: (run: () => void | Promise<unknown>) => { void Promise.resolve().then(run).catch(alert) },
     tr: (label: Label, values?: Record<string, string | number>) => say(app.language, label, values),
@@ -53,7 +54,7 @@ export async function showTerminalWindow(id: string): Promise<void> {
   };
   const present = async () => {
     const preferences = readAppearance(app.state.settings);
-    app.theme = preferences.theme;
+    app.theme = displayTheme(preferences.theme);
     app.language = preferences.language;
     app.fonts = target ? readTypography(await request('settings.get', { key: 'appearance' }, true)) : preferences;
     document.documentElement.dataset.theme = app.theme;
@@ -66,6 +67,7 @@ export async function showTerminalWindow(id: string): Promise<void> {
     await present();
   }
   await present();
+  systemDark.addEventListener('change', () => app.act(present), { signal: life.signal });
   document.title = app.tr('terminalWindow') + ' · Mokrew';
   panel = createTerminalView(app, { name: app.tr('terminal'), type: 'terminal', sessionId: terminal.sessionId,
     homeWorkspaceId: terminal.homeWorkspaceId }, host, id);

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 256 156" fill="none">
+  <defs>
+    <linearGradient id="ink">
+      <stop stop-color="#b97646"/>
+      <stop offset=".38" stop-color="#ffd28a"/>
+      <stop offset=".74" stop-color="#b56f3c"/>
+      <stop offset="1" stop-color="#ffb454"/>
+    </linearGradient>
+    <path id="wave" d="M-18 72C36 69 62 142 135 93S211 8 282 29Q308 37 340 62" stroke="url(#ink)" stroke-width=".75"/>
+    <g id="lines">
+      <use xlink:href="#wave"/>
+      <use xlink:href="#wave" transform="translate(-5 7) skewY(-.9)"/>
+      <use xlink:href="#wave" transform="translate(-10 14) skewY(-1.8)"/>
+      <use xlink:href="#wave" transform="translate(-15 21) skewY(-2.7)"/>
+      <use xlink:href="#wave" transform="translate(-20 28) skewY(-3.6)"/>
+    </g>
+  </defs>
+  <g transform="translate(0 6)" opacity=".75">
+    <use xlink:href="#lines"/>
+    <use xlink:href="#lines" transform="translate(-25 36) skewY(-4.5)" opacity=".72"/>
+    <use xlink:href="#lines" transform="translate(-50 74) skewY(-9)" opacity=".4"/>
+  </g>
+  <g transform="translate(265 76) scale(-1 .74)" opacity=".36">
+    <use xlink:href="#lines"/>
+    <use xlink:href="#lines" transform="translate(-25 36) skewY(-4.5)"/>
+  </g>
+</svg>

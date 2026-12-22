@@ -42,6 +42,8 @@ import type { EditorLocation, EditorState } from './editor.js';
 import { editorStateForStorage, restoreEditorState } from './editor.js';
 import { createManagement } from './management.js';
 import { AccountControl } from './account.js';
+import { showOnboarding } from './onboarding.js';
+import { displayTheme, systemDark } from './theme.js';
 import { createRailMore } from './rail-more.js';
 import type { ManagementPage, Preferences, SettingsSection } from './management.js';
 import { installTypography, readingSizeChanged } from './typography.js';
@@ -53,7 +55,8 @@ import type { RuntimeConnection } from '@mokrew/contracts/server';
 
 declare global {
   interface Window { confirmMokrewWordExit?: () => Promise<boolean>; flushMokrewWorkbench?: () => Promise<void>; mokrew?: SheetWindowBridge<Tab> & {
-    connection(): Promise<{ token: string; local: boolean; browserHostToken?: string; scope?: string;officeWindow?: OfficeWindow }>;
+    connection(): Promise<{ token: string; local: boolean; onboarding?: boolean; browserHostToken?: string; scope?: string;officeWindow?: OfficeWindow }>;
+    completeOnboarding?(): Promise<void>;
     localFilePath?(file: File): string;
     openLocalFiles?(paths: string[]): Promise<void>;
     revealWorkbook?(scope:{id:string;workspace?:string;session?:string;homeWorkspace?:string}):Promise<boolean>;
@@ -202,6 +205,7 @@ export class Workbench {
   private clientScope?: string;
   private target?: RuntimeConnection['target'];
   private desktopLocal = false;
+  private onboarding = false;
   officeWindow?:OfficeWindow;
   wordWindows:WordWindow[]=[];
   private wordBinding='';
@@ -228,6 +232,7 @@ export class Workbench {
   private content: WindowContent = { editors: {} };
   language: Language = retained('mokrew-language', defaultAppearance.language);
   theme: 'dark' | 'light' = retained('mokrew-theme', defaultAppearance.theme);
+  private themePreference: Preferences['theme'] = this.theme;
   readonly account = new AccountControl(this);
   private railMore?: ReturnType<typeof createRailMore>;
   private railKey = '';
@@ -679,11 +684,16 @@ export class Workbench {
     installTypography(this.fonts);
     this.renderStatus();
     this.connectLocalFileOpening();
+    systemDark.addEventListener('change', () => {
+      if (this.themePreference !== 'system') return;
+      this.showPreferences(this.preferences());
+      for (const view of this.windows.values()) view.panel.update?.();
+    });
     window.addEventListener('pagehide', () => {
       for (const id of this.pendingDrafts.keys()) this.savePendingDraft(id);
     });
     window.addEventListener('resize', () => {
-      if (!this.state) return;
+      if (!this.state || slab.hidden) return;
       const compact = innerWidth < compactWidth;
       if (compact !== this.compact || this.dividerDrag) this.render();
       else for (const strip of board.querySelectorAll<HTMLElement>('.tabs')) updateTabOverflow(strip, true);
@@ -708,6 +718,7 @@ export class Workbench {
         await this.flushWorkbench();await window.mokrew?.sheetWindow?.('close');
       });
       this.desktopLocal = desktop?.local === true;
+      this.onboarding = desktop?.onboarding === true;
       this.clientScope = desktop?.scope;
       if (!window.mokrew) {
         const key = 'mokrew-ssh-scope';
@@ -805,6 +816,19 @@ export class Workbench {
       if (item.kind === 'tools') this.locations.set(item.slot, item.value as { terminal?: string; browser?: string });
     }
     this.restoreWorkspace();
+    if (this.onboarding && this.localRuntime && !this.officeWindow) {
+      connection.hidden = status.hidden = true;
+      try {
+        await showOnboarding(this, this.state, preference => this.showPreferences(preference), async () => {
+          const next = await this.api<Snapshot>('runtime.snapshot');
+          this.state = next;
+          this.account.apply(next.account);
+          this.showPreferences(readAppearance(next.settings, { ...this.fonts, ...this.preferences() }));
+          await window.mokrew?.completeOnboarding?.();
+          this.onboarding = false;
+        });
+      } finally { status.hidden = false }
+    }
     if (Object.values(this.content.editors).some(editor => editor.files.some(file => file.type === 'document'))) {
       this.documents ??= await loadDocumentWorkspace();
     }
@@ -1114,7 +1138,7 @@ export class Workbench {
     return resolveSessionHome(this.state?.workspaces ?? [], this.state?.defaultWorkspaceId, home);
   }
   homeDraftKey(home = this.sessionHome()): string {
-    return sessionDraftKey({ workspace: home.workspace }, this.state?.defaultWorkspaceId);
+    return sessionDraftKey(home);
   }
   newSession(home: SessionHome = {}): void {
     const owner = this.toolOwner;
@@ -1666,18 +1690,18 @@ export class Workbench {
     return dismiss;
   }
   preferences(): Preferences {
-    return { theme: this.theme, language: this.language };
+    return { theme: this.themePreference, language: this.language };
   }
-  async applyPreferences(preference: Preferences): Promise<void> {
-    const previous = this.preferences();
+  async savePreferences(previous: Preferences, preference: Preferences): Promise<void> {
     const appearance = Object.fromEntries(Object.entries(preference)
       .filter(([key, value]) => previous[key as keyof Preferences] !== value));
     if (Object.keys(appearance).length) await this.api('settings.set', { values: { appearance } });
-    await this.refresh();
   }
   private showPreferences(preference: Preferences): boolean {
-    if (this.theme !== preference.theme) {
-      this.theme = preference.theme;
+    this.themePreference = preference.theme;
+    const theme = displayTheme(preference.theme);
+    if (this.theme !== theme) {
+      this.theme = theme;
       document.documentElement.dataset.theme = this.theme;
     }
     const languageChanged = this.language !== preference.language;

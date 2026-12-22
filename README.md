@@ -68,7 +68,23 @@ node scripts/check-document-installation.mjs dist/tree-headless-docx-pptx-xlsx
 
 运行 `npm run package`。macOS 产物是 `release/mokrew.app`，Windows 和 Linux 产物是 `release/` 下对应平台的可运行目录。本地与正式发布共用应用包的组装逻辑，包内命令是 `mokrew` 和 `mk`。
 
-本地目录里还有 `start-mokrew` 和 `start-mokrew-dev` 两个启动脚本，扩展名按平台分别为 `.command`、`.cmd` 或 `.sh`。正常启动使用默认的数据目录，开发脚本为同一个应用设置 `~/.mokrew-dev`。打包后自动注册包外的 `mokrewd` 和 `mkd` 入口，macOS 和 Linux 使用软链接，Windows 使用命令转发。通过 `mokrewd tui` 或 `mkd tui` 打开开发环境的 TUI。
+桌面版首次启动时，导览依次提供语言、账号、主题、模型和默认工作区设置。每页都能跳过。跳过会保留原有设置，首次使用时采用默认值，也可以暂不登录、不配置模型。完成后直接进入工作台。中途退出，下次正常启动时会再次显示导览。已有桌面用户升级时默认跳过导览。
+
+本地打包会生成三个启动脚本。macOS、Windows 和 Linux 的扩展名分别为 `.command`、`.cmd` 和 `.sh`。
+
+| 启动脚本 | 默认数据目录 | `MOKREW_ONBOARDING` 默认值 | 启动行为 |
+| --- | --- | --- | --- |
+| `start-mokrew` | `~/.mokrew` | `auto` | 首次使用时显示 |
+| `start-mokrew-dev` | `~/.mokrew-dev` | `0` | 直接进入工作台 |
+| `start-mokrew-dev-onboarding` | `~/.mokrew-dev` | `1` | 每次启动都显示导览 |
+
+可以直接更改脚本中的默认值，也可以从外部覆盖，例如在 macOS 下执行 `MOKREW_ONBOARDING=1 ./release/start-mokrew-dev.command`。同一数据目录只运行一个桌面实例，切换脚本前请先彻底退出该实例。两个开发脚本共享数据，重看导览时确认的更改会保存到开发环境。
+
+语言、主题和默认工作区可在「设置 → 常规」里更改。账号菜单提供登录入口，模型可在「设置 → 模型提供商」中配置。
+
+在工作区内新建会话时，会话自动归属该工作区。只有未指定工作区时，才使用默认工作区。更改默认工作区会保留原来的目录、会话和草稿。
+
+打包后自动注册包外的 `mokrewd` 和 `mkd` 入口，macOS 和 Linux 使用软链接，Windows 使用命令转发。通过 `mokrewd tui` 或 `mkd tui` 打开开发环境的 TUI。
 
 开发版的默认工作区独立于运行数据。macOS 使用 `~/Documents/mokrew-dev`，Linux 使用 `~/mokrew-dev`，Windows 使用 `%USERPROFILE%\Documents\mokrew-dev`。首次启动前可用 `MOKREW_DEFAULT_WORKSPACE_DIR` 指定其他绝对路径。旧的 `~/.mokrew-dev/workspace` 为空时，启动器会在保留工作区 ID 和会话归属的前提下切换到新目录。旧目录中有文件时不会自动搬移或改绑。
 

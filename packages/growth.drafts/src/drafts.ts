@@ -41,22 +41,33 @@ export class Drafts {
     const { secret, ...display } = draft;
     return { ...display, hasKey: Boolean(secret) };
   }
-  workbench(): WorkbenchRecord[] { return this.store.read().workbench ?? [] }
+  workbench(): WorkbenchRecord[] {
+    // Older clients used "new" for the default workspace. Keep the persisted
+    // key for pending submissions, but index the draft by its original owner.
+    return (this.store.read().workbench ?? []).map(item =>
+      item.kind === 'composer' && item.slot === 'new' && !item.sessionId && item.workspaceId
+        ? { ...item, slot: 'new:workspace:' + item.workspaceId } : item);
+  }
   saveWorkbench(args: unknown): WorkbenchRecord | null {
     const data = record(args);
     const kind = data.kind;
     if (kind !== 'composer' && kind !== 'editor' && kind !== 'editors' && kind !== 'tools') throw new Error('工作台记录类型无效');
-    const slot = string(data.slot, '工作台记录 ID');
+    const requestedSlot = string(data.slot, '工作台记录 ID');
     const reference = optionalString(data.session, '会话');
     const session = reference ? this.sessions.get(reference) : undefined;
     const localFile = kind === 'editor' && data.file === true;
     const workspaceId = localFile ? undefined : session ? session.workspaceId : this.workspaces.workspace(string(data.workspace, '工作区')).id;
     if (!localFile && !workspaceId) throw new Error('会话缺少工作区');
     const sessionId = localFile ? undefined : session?.id;
+    const home = kind === 'composer' && !sessionId && workspaceId ? 'new:workspace:' + workspaceId : undefined;
+    const slot = home && requestedSlot === 'new' ? home : requestedSlot;
     const key = JSON.stringify([workspaceId ?? '', sessionId ?? '', kind, slot]);
     return this.store.write(next => {
       const entries = next.workbench ??= [];
-      const index = entries.findIndex(item => item.key === key);
+      let index = entries.findIndex(item => item.key === key);
+      if (index === -1 && slot === home) {
+        index = entries.findIndex(item => item.workspaceId === workspaceId && !item.sessionId && item.kind === kind && item.slot === 'new');
+      }
       if (kind === 'composer' && data.composerRevision !== undefined && data.composerRevision !== (entries[index]?.revision ?? 0)) {
         if (index !== -1 && JSON.stringify(entries[index]!.value) === JSON.stringify(data.value)) return entries[index]!;
         throw new Error('其他窗口已修改草稿，已保留本地内容，请核对后再发送');

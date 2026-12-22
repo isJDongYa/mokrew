@@ -16,13 +16,17 @@ test('development launchers separate user workspaces from private runtime data',
     const bundle = join(home, 'test-app');
     const program = join(bundle, platform === 'darwin' ? 'Contents/MacOS' : '', 'mokrew');
     mkdirSync(dirname(program), { recursive: true });
-    writeFileSync(program, '#!/bin/sh\nprintf "%s\\n" "$MOKREW_DATA_DIR" "$MOKREW_DEFAULT_WORKSPACE_DIR"\n', { mode: 0o755 });
-    const [normal, dev] = stageLocalLaunchers(home, 'test-app', platform);
+    writeFileSync(program, '#!/bin/sh\nprintf "%s\\n" "$MOKREW_DATA_DIR" "$MOKREW_DEFAULT_WORKSPACE_DIR" "$MOKREW_ONBOARDING"\n', { mode: 0o755 });
+    const [normal, dev, guided] = stageLocalLaunchers(home, 'test-app', platform);
     const launch = (entry, extra) => execFileSync(entry, { encoding: 'utf8', env: { HOME: home, PATH: process.env.PATH, ...extra } });
     const workspace = join(home, platform === 'darwin' ? 'Documents' : '', 'mokrew-dev');
-    assert.equal(launch(normal), '\n\n');
-    assert.equal(launch(dev), join(home, '.mokrew-dev') + '\n' + workspace + '\n');
-    assert.equal(launch(dev, { MOKREW_DEFAULT_WORKSPACE_DIR: home }), join(home, '.mokrew-dev') + '\n' + home + '\n');
+    const shared = join(home, '.mokrew-dev') + '\n' + workspace + '\n';
+    assert.equal(launch(normal), '\n\nauto\n');
+    assert.equal(launch(dev), shared + '0\n');
+    assert.equal(launch(guided), shared + '1\n');
+    assert.equal(launch(guided, { MOKREW_ONBOARDING: '0' }), shared + '0\n');
+    assert.equal(launch(dev, { MOKREW_DEFAULT_WORKSPACE_DIR: home, MOKREW_ONBOARDING: 'auto' }),
+      join(home, '.mokrew-dev') + '\n' + home + '\nauto\n');
   }
 });
 
@@ -94,6 +98,57 @@ async function fixture(run) {
     rmSync(root, { recursive: true, force: true });
   }
 }
+
+test('the default only applies to unscoped chats and never moves existing sessions or home drafts', () => fixture(
+  async ({ call, project, workspace, first, restart, runtime }) => {
+    const original = runtime().snapshot().defaultWorkspaceId;
+    const before = await call('session.new', { name: 'Before changing default' });
+    assert.equal(before.workspaceId, original);
+    await call('workspace.select', { id: original });
+    // The former default used a shared slot name. Simulate an older desktop profile.
+    runtime().store.write(next => {
+      (next.workbench ??= []).push({
+        key: JSON.stringify([original, '', 'composer', 'new']), workspaceId: original, kind: 'composer', slot: 'new',
+        value: { text: 'Original draft', references: [] }, revision: next.revision + 1,
+      });
+    });
+    const slot = id => 'new:workspace:' + id;
+    await call('workbench.save', { kind: 'composer', workspace: workspace.id, slot: slot(workspace.id), value: { text: 'Project draft' } });
+    const count = runtime().snapshot().workspaces.length;
+    assert.equal((await call('workspace.add', { path: project, makeDefault: true })).id, workspace.id);
+    assert.equal(runtime().snapshot().workspaces.length, count);
+    await assert.rejects(call('workspace.add', { path: runtime().directory, makeDefault: true }), /运行端数据目录/);
+    await assert.rejects(call('workspace.delete', { id: workspace.id }), /默认工作区/);
+    await restart();
+    const state = runtime().snapshot();
+    assert.equal(state.defaultWorkspaceId, workspace.id);
+    assert.equal(state.selectedWorkspaceId, original);
+    for (const session of [before, first]) {
+      assert.equal(state.sessions.find(item => item.id === session.id).workspaceId, session.workspaceId);
+    }
+    for (const id of [original, workspace.id, undefined]) {
+      assert.equal((await call('session.new', { workspace: id })).workspaceId, id ?? workspace.id);
+    }
+    const drafts = await call('workbench.list');
+    const old = drafts.find(item => item.slot === slot(original));
+    assert.equal(old.value.text, 'Original draft');
+    assert.equal(drafts.find(item => item.slot === slot(workspace.id)).value.text, 'Project draft');
+    const edit = { kind: 'composer', workspace: original, slot: old.slot, value: { text: 'Edited draft' } };
+    await assert.rejects(call('workbench.save', { ...edit, composerRevision: 0 }), /其他窗口/);
+    await call('workbench.save', { ...edit, composerRevision: old.revision });
+    const path = join(project, 'new default');
+    mkdirSync(path);
+    const added = await call('workspace.add', { path, makeDefault: true });
+    await restart();
+    assert.equal(runtime().snapshot().defaultWorkspaceId, added.id);
+    assert.equal((await call('session.new', { workspace: original })).workspaceId, original);
+    assert.equal((await call('session.new', { workspace: workspace.id })).workspaceId, workspace.id);
+    assert.equal((await call('session.new', {})).workspaceId, added.id);
+    const after = await call('workbench.list');
+    assert.equal(after.length, 2);
+    assert.equal(after.find(item => item.slot === slot(original)).value.text, 'Edited draft');
+    assert.equal(after.find(item => item.slot === slot(workspace.id)).value.text, 'Project draft');
+  }));
 
 test('local previews are shared by canonical path without a durable copy, and editor preferences survive restart', () => fixture(
   async ({ call, project, first, second, restart, runtime }) => {

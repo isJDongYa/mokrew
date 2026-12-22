@@ -16,6 +16,8 @@ export class AccountControl {
   private stamp = '';
   private avatarUrl?: string;
   private center?: HTMLElement;
+  private onboarding = false;
+  private setupLogin = false;
   private busy = false;
   private feedback?: Label;
 
@@ -36,17 +38,34 @@ export class AccountControl {
 
   setExpanded(expanded: boolean): void { this.control.setAttribute('aria-expanded', String(expanded)) }
 
-  mount(parent: HTMLElement): Panel {
+  mount(parent: HTMLElement, onboarding = false): Panel {
     const center = element('section', 'management-account');
     center.setAttribute('aria-label', this.app.tr('account'));
     center.tabIndex = -1;
     parent.append(center);
     this.center = center;
+    this.onboarding = onboarding;
     this.drawCenter();
+    // The normal workbench event subscription starts after setup.
+    const poll = onboarding ? window.setInterval(() => {
+      const current = this.state;
+      if (this.busy || current?.state !== 'authorizing') return;
+      void this.app.api<AccountStatus>('account.status', {}, AbortSignal.timeout(1000), false, true).then(next => {
+        if (this.center === center && current === this.state) this.apply(next);
+      }).catch(() => {});
+    }, 1200) : undefined;
     return { key: 'account', dispose: () => {
+      window.clearInterval(poll);
       this.center = undefined;
+      this.onboarding = false;
       this.feedback = undefined;
     } };
+  }
+
+  async skipLogin(): Promise<void> {
+    if (!this.setupLogin) return;
+    this.setupLogin = false;
+    if (this.busy || this.state?.state === 'authorizing') await this.request('account.cancel');
   }
 
   apply(next?: AccountStatus): void {
@@ -58,6 +77,7 @@ export class AccountControl {
       if (avatar) void this.fetchAvatar(avatar);
     }
     this.state = next;
+    if (next?.state !== 'authorizing') this.setupLogin = false;
     this.stamp = stamp;
     this.drawControl();
     this.drawCenter();
@@ -110,8 +130,10 @@ export class AccountControl {
     if (profile) {
       copy.append(element('span', 'muted', profile.id));
       if (status?.state === 'offline') copy.append(element('span', 'muted', this.app.tr('accountOffline')));
-      if (status?.website) actions.append(this.link('accountManage', accountPage(status.website + '/account', status.website, '/account').href));
-      actions.append(this.action('accountLogout', () => this.request('account.logout')));
+      if (!this.onboarding) {
+        if (status?.website) actions.append(this.link('accountManage', accountPage(status.website + '/account', status.website, '/account').href));
+        actions.append(this.action('accountLogout', () => this.request('account.logout')));
+      } else actions.append(icon('check'));
     } else if (status?.authorization) {
       const authorization = status.authorization;
       copy.append(element('span', 'muted', this.app.tr('accountCheckCode')));
@@ -123,7 +145,13 @@ export class AccountControl {
         this.action('accountCopyLink', async () => { await navigator.clipboard.writeText(url); this.feedback = 'accountLinkCopied' }),
         this.action('accountCancel', () => this.request('account.cancel')));
     } else {
-      actions.append(this.action('accountLogin', () => this.begin(), true));
+      const login = this.action('accountLogin', () => this.begin(), true);
+      if (this.onboarding) {
+        login.textContent = this.app.tr('setupLogin');
+        login.setAttribute('aria-label', login.textContent);
+        login.append(icon('external-link'));
+      }
+      actions.append(login);
     }
     center.replaceChildren(identity, actions);
     const feedback = this.feedback ?? (status?.issue && issues[status.issue]);
@@ -172,13 +200,14 @@ export class AccountControl {
   }
 
   private async begin(): Promise<void> {
+    this.setupLogin = this.onboarding;
     // Reserve the tab during the click so browser popup protection can stay enabled.
     const tab = window.mokrew ? null : window.open('about:blank', '_blank');
     if (tab) tab.opener = null;
     let used = false;
     try {
       const state = await this.request('account.login');
-      if (!state.authorization) return;
+      if (!state.authorization || this.onboarding && !this.setupLogin) return;
       const url = accountPage(state.authorization.browserUrl, state.website, '/activate').href;
       if (tab && !tab.closed) { tab.location.replace(url); used = true }
       else if (window.mokrew) window.open(url, '_blank', 'noopener,noreferrer');

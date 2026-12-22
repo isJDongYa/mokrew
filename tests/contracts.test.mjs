@@ -300,6 +300,9 @@ test('appearance keeps a saved conversation size and validates each typography p
   const patch = appearancePatch({ uiSize: 16, editorSize: 21, terminalSize: 18, editorFont: 'sarasa', editorLigatures: false });
   assert.deepEqual(readAppearance({ runtime: { appearance: { ...prior, ...patch } } }), { ...defaultAppearance, ...prior, ...patch });
   assert.deepEqual(appearancePatch({ terminalSize: 19 }), { terminalSize: 19 });
+  const system = appearancePatch({ theme: 'system' });
+  assert.equal(readAppearance({ runtime: { appearance: system } }).theme, 'system');
+  assert.throws(() => appearancePatch({ theme: 'blue' }));
   for (const bad of [{ uiSize: 99 }, { conversationSize: 11 }, { editorSize: 12.5 }, { terminalSize: '18' },
     { editorFont: 'missing' }, { editorLigatures: 'false' }]) assert.throws(() => appearancePatch(bad));
 });

@@ -17,6 +17,7 @@ import { openInteractiveRuntime } from '@mokrew/tree/runtime-service';
 import type { InteractiveRuntime } from '@mokrew/tree/runtime-service';
 import { errorText } from '@mokrew/contracts/schema';
 import { DesktopBrowser } from './browser-host.js';
+import { desktopOnboarding } from './onboarding.js';
 import { macConvertChinese, macCheckSpelling, macCheckWordGrammar, macWordDictionaries, macWordSuggestions } from './word-spelling.js';
 
 let runtime: InteractiveRuntime | undefined;
@@ -83,7 +84,7 @@ function showSlidePrintPanel(owner: BrowserWindow, pdf: Uint8Array, sheets: numb
   });
 }
 
-async function launch(): Promise<void> {
+async function launch(onboarding: ReturnType<typeof desktopOnboarding>): Promise<void> {
   const icon = fileURLToPath(new URL('../assets/mokrew.png', import.meta.url));
   if (process.platform === 'darwin') {
     if (!app.isPackaged) app.dock?.setIcon(icon);
@@ -364,8 +365,12 @@ async function launch(): Promise<void> {
     const terminal = [...terminalWindows.values()].find(item => item.child.webContents === event.sender);
     const owner = terminal && trustedFrame(event) ? terminal.owner : authorize(event);
     return { token: connection.token, local: connection.local,officeWindow:officeWindows?.children.get(owner),
+      onboarding: !terminal && owner === primary && connection.local && onboarding.show,
       browserHostToken: owner === primary ? connection.desktopHostToken : undefined,
       scope: owner === primary && connection.local ? scope : undefined };
+  });
+  ipcMain.handle('mokrew/onboarding-complete', event => {
+    if (authorize(event) === primary && connection.local) onboarding.complete();
   });
   ipcMain.handle('mokrew/file-window-prepare', async (event, local: unknown) => {
     const owner = authorize(event);
@@ -658,12 +663,13 @@ app.on('open-file', (event, path) => {
 prepareDesktopData();
 const launchFiles = fileArguments(process.argv.slice(process.defaultApp ? 2 : 1), process.cwd());
 if (app.requestSingleInstanceLock({ files: launchFiles })) {
+  const onboarding = desktopOnboarding(app.getPath('userData'), process.env.MOKREW_ONBOARDING ?? (headless ? '0' : 'auto'));
   enqueueFiles(launchFiles);
   app.on('second-instance', (_event, _args, _directory, data: unknown) => {
     const paths = data && typeof data === 'object' && 'files' in data ? data.files : undefined;
     if (!enqueueFiles(paths) && window && !closing) reveal(window);
   });
-  void app.whenReady().then(launch).catch(error => {
+  void app.whenReady().then(() => launch(onboarding)).catch(error => {
     if (app.commandLine.hasSwitch('headless')) process.stderr.write(errorText(error) + '\n');
     else dialog.showErrorBox('mokrew', errorText(error));
     return shutdown();

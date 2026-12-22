@@ -258,25 +258,50 @@ export function createManagement(app: Workbench, dismiss: () => void) {
     const theme = element('div', 'theme-options');
     theme.setAttribute('role', 'group');
     theme.setAttribute('aria-label', app.tr('theme'));
-    const themes = (['dark', 'light'] as const).map(choice => ({
-      choice, option: textButton(app.tr(choice), () => { preference.theme = choice; sync() }, choice === 'dark' ? 'moon' : 'sun'),
+    const themes = (['dark', 'light', 'system'] as const).map(choice => ({
+      choice, option: textButton(app.tr(choice), () => { preference.theme = choice; sync() },
+        { dark: 'moon', light: 'sun', system: 'monitor' }[choice]),
     }));
     theme.append(...themes.map(item => item.option));
     appearance.append(element('span', '', app.tr('theme')), theme);
     pane.append(locale, appearance);
+    const workspace = element('select');
+    const original = app.state?.defaultWorkspaceId;
+    if (app.localRuntime) {
+      workspace.setAttribute('aria-label', app.tr('defaultWorkspace'));
+      for (const item of app.state?.workspaces ?? []) {
+        if (item.path || item.id === original) {
+          const option = new Option(item.path ? item.name + ' · ' + item.path : item.name, item.id);
+          option.disabled = !item.path;
+          workspace.add(option);
+        }
+      }
+      workspace.value = original ?? '';
+      workspace.addEventListener('change', () => sync());
+      const row = element('label', 'setting-row');
+      row.append(element('span', '', app.tr('defaultWorkspace')), workspace);
+      pane.append(element('h3', 'management-section-title', app.tr('workspace')), row);
+    }
     const syncTypography = typographySettings(pane);
     const footer = element('footer', 'management-footer');
     const feedback = element('span', 'spacer', savedMessage);
     feedback.setAttribute('role', 'status');
     const reset = button(app.tr('restoreDefaults'), () => {
       preference = { language: defaultAppearance.language, theme: defaultAppearance.theme };
+      workspace.value = original ?? '';
       sync();
     }, undefined, 'flat-button');
     const save = button(app.tr('save'), () => {
       save.disabled = true;
       app.act(async () => {
         try {
-          await app.applyPreferences(preference);
+          if (app.localRuntime && workspace.value !== original) {
+            const path = app.state?.workspaces.find(item => item.id === workspace.value)?.path;
+            if (!path) throw new Error(app.tr('workspaceUnavailable'));
+            await app.api('workspace.add', { path, makeDefault: true });
+          }
+          await app.savePreferences(app.preferences(), preference);
+          await app.refresh();
           savedMessage = app.tr('preferencesSaved');
           show('settings', 'general', 'preferences-save');
         } finally { sync() }
@@ -289,7 +314,8 @@ export function createManagement(app: Workbench, dismiss: () => void) {
       const current = app.preferences();
       for (const choice of themes) choice.option.setAttribute('aria-pressed', String(preference.theme === choice.choice));
       language.value = preference.language;
-      save.disabled = preference.language === current.language && preference.theme === current.theme;
+      save.disabled = preference.language === current.language && preference.theme === current.theme
+        && (!app.localRuntime || workspace.value === original);
       if (!save.disabled) feedback.textContent = savedMessage = '';
     }
     update = syncTypography;

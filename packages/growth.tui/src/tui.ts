@@ -195,7 +195,7 @@ class Tui {
   private home() {
     return resolveSessionHome(this.data.workspaces, this.data.defaultWorkspaceId, { workspace: this.preference.workspace });
   }
-  private draftKey(): string { return this.currentSession()?.id ?? sessionDraftKey(this.home(), this.data.defaultWorkspaceId) }
+  private draftKey(): string { return this.currentSession()?.id ?? sessionDraftKey(this.home()) }
   private draft(): DraftInput { return this.drafts.get(this.draftKey()) ?? newDraft() }
   private acceptDrafts(records: readonly WorkbenchRecord[]): void {
     const available = new Set(records.filter(record => record.kind === 'composer').map(record => record.slot));
@@ -223,6 +223,7 @@ class Tui {
     try {
       for (const write of JSON.parse(readFileSync(file, 'utf8')) as RecoveryDraft[]) {
         if (!write.slot || typeof write.value?.text !== 'string' || !Number.isSafeInteger(write.composerRevision)) continue;
+        if (!write.session && write.slot === 'new') write.slot = sessionDraftKey(write);
         write.value.references = parseReferences(write.value.references);
         this.unsynced.set(write.slot, write);
         this.dirtyDrafts.set(write.slot, write);
@@ -1892,7 +1893,8 @@ class Tui {
 
   private paint(frame: TuiFrame): void {
     const { columns, rows } = frame;
-    const mode = this.appearance().theme;
+    const preference = this.appearance().theme;
+    const mode = preference === 'system' ? this.preference.theme ?? defaultAppearance.theme : preference;
     const theme = palettes[mode];
     const styles: ViewStyles = {
       normal: { fg: theme.text, bg: theme.background }, muted: { fg: theme.muted, bg: theme.background },

@@ -4,13 +4,14 @@ import { commandMarker, registerEntries, windowsCommand } from './cli-registrati
 
 const developmentCommands = ['mokrewd', 'mkd'];
 
-function shellLauncher(app, platform, development) {
+function shellLauncher(app, platform, development, onboarding) {
   const mac = platform === 'darwin';
   const executable = mac ? 'Contents/MacOS/mokrew' : 'mokrew';
   const cli = mac ? 'Contents/Resources/bin/mokrew' : 'bin/mokrew';
   return [
     '#!/bin/sh',
     '# ' + commandMarker,
+    '# MOKREW_ONBOARDING: auto = first run, 1 = always show, 0 = skip',
     'set -eu',
     'command=${0##*/}',
     'script=$0',
@@ -30,16 +31,18 @@ function shellLauncher(app, platform, development) {
         : 'export MOKREW_DEFAULT_WORKSPACE_DIR="${MOKREW_DEFAULT_WORKSPACE_DIR:-$HOME/mokrew-dev}"',
       `case "$command" in ${developmentCommands.join('|')}) exec "$bundle/${cli}" "$@" ;; esac`,
     ] : []),
+    `export MOKREW_ONBOARDING="\${MOKREW_ONBOARDING:-${onboarding}}"`,
     'unset ELECTRON_RUN_AS_NODE',
     `exec "$bundle/${executable}" "$@"`,
     '',
   ].join('\n');
 }
 
-function windowsLauncher(app, development) {
+function windowsLauncher(app, development, onboarding) {
   return [
     '@echo off',
     'rem ' + commandMarker,
+    'rem MOKREW_ONBOARDING: auto = first run, 1 = always show, 0 = skip',
     'setlocal DisableDelayedExpansion',
     `set "bundle=%~dp0${app}"`,
     ...(development ? [
@@ -48,6 +51,7 @@ function windowsLauncher(app, development) {
       String.raw`if not defined MOKREW_DEFAULT_WORKSPACE_DIR set "MOKREW_DEFAULT_WORKSPACE_DIR=%USERPROFILE%\Documents\mokrew-dev"`,
       'if defined MOKREW_LAUNCH_CLI goto cli',
     ] : []),
+    `if not defined MOKREW_ONBOARDING set "MOKREW_ONBOARDING=${onboarding}"`,
     'set "ELECTRON_RUN_AS_NODE="',
     String.raw`"%bundle%\mokrew.exe" %*`,
     'exit /b %errorlevel%',
@@ -58,9 +62,14 @@ function windowsLauncher(app, development) {
 
 export function stageLocalLaunchers(directory, bundle, platform) {
   const extension = { darwin: 'command', win32: 'cmd', linux: 'sh' }[platform];
-  return [false, true].map(development => {
-    const file = join(directory, `start-mokrew${development ? '-dev' : ''}.${extension}`);
-    const content = platform === 'win32' ? windowsLauncher(bundle, development) : shellLauncher(bundle, platform, development);
+  return [
+    { suffix: '', development: false, onboarding: 'auto' },
+    { suffix: '-dev', development: true, onboarding: '0' },
+    { suffix: '-dev-onboarding', development: true, onboarding: '1' },
+  ].map(({ suffix, development, onboarding }) => {
+    const file = join(directory, `start-mokrew${suffix}.${extension}`);
+    const content = platform === 'win32' ? windowsLauncher(bundle, development, onboarding)
+      : shellLauncher(bundle, platform, development, onboarding);
     writeFileSync(file, content, { mode: 0o755 });
     return file;
   });

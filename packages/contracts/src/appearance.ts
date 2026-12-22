@@ -19,7 +19,7 @@ export interface TypographyPreferences {
 }
 
 export interface Appearance extends TypographyPreferences {
-  theme: 'dark' | 'light';
+  theme: 'dark' | 'light' | 'system';
   language: string;
   editorModes?: EditorModes;
 }
@@ -42,7 +42,11 @@ export function readEditorModes(value: unknown): EditorModes {
 export const defaultTypography: TypographyPreferences = {
   uiSize: 13, conversationSize: 13, editorSize: 14, terminalSize: 13, editorFont: 'fira', editorLigatures: true,
 };
-export const defaultAppearance: Appearance = { theme: 'dark', language: 'zh-CN', ...defaultTypography };
+export const defaultAppearance = { theme: 'dark', language: 'zh-CN', ...defaultTypography } satisfies Appearance;
+
+function isTheme(value: unknown): value is Appearance['theme'] {
+  return value === 'dark' || value === 'light' || value === 'system';
+}
 
 function validSize(key: FontSizeSetting, value: unknown): value is number {
   const [min, max] = fontSizeLimits[key];
@@ -61,11 +65,11 @@ export function readTypography(value: unknown, fallback = defaultTypography): Ty
   return result;
 }
 
-export function readAppearance(settings: unknown, fallback = defaultAppearance): Appearance {
+export function readAppearance(settings: unknown, fallback: Appearance = defaultAppearance): Appearance {
   const values = obj(obj(obj(settings).runtime).appearance);
   return {
     ...readTypography(values, fallback),
-    theme: values.theme === 'dark' || values.theme === 'light' ? values.theme : fallback.theme,
+    theme: isTheme(values.theme) ? values.theme : fallback.theme,
     language: typeof values.language === 'string' ? values.language : fallback.language,
   };
 }
@@ -76,7 +80,7 @@ export function appearancePatch(value: unknown): Partial<Appearance> {
   const { theme, language, editorFont, editorLigatures } = patch;
   const result: Partial<Appearance> = {};
   if (theme !== undefined) {
-    if (theme !== 'dark' && theme !== 'light') throw new Error('主题无效');
+    if (!isTheme(theme)) throw new Error('主题无效');
     result.theme = theme;
   }
   if (language !== undefined) {

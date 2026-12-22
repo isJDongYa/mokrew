@@ -5,6 +5,7 @@
   "browser": {
     "entries": ["dist/ui/web.js"],
     "assets": ["assets/index.html", "assets/mokrew.svg", "assets/typography.css", "assets/workbench.css", "assets/conversation.css",
+      "assets/onboarding.css", "assets/mokrew-wordmark.svg", "assets/setup-waves.svg",
       "assets/panels.css", "assets/path-picker.css", "assets/markdown.css",
       "assets/editor-fonts/", "assets/file-icons/", "assets/preview-mermaid/"]
   },

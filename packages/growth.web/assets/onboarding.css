@@ -1,0 +1,231 @@
+.onboarding {
+  --setup-bg: #201f1e;
+  --setup-panel: #2d2c2b;
+  --setup-raised: #343332;
+  --setup-ink: #fcf7ef;
+  --setup-muted: #bdb8af;
+  --setup-border: #504d49;
+  --setup-accent: #f5ae55;
+  --field: var(--setup-raised);
+  --line: var(--setup-border);
+  --secondary: var(--setup-muted);
+  --muted: var(--setup-muted);
+  --action: #f6ac4c;
+  --action-ink: #281a0a;
+  --focus: var(--setup-accent);
+  --gutter: clamp(28px, 5vw, 64px);
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 28px;
+  background: radial-gradient(ellipse at 32% 25%, #be864412, transparent 68%), var(--setup-bg);
+  color: var(--setup-ink);
+  font-size: max(14px, 1rem);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", var(--ui-font);
+}
+[data-theme="light"] .onboarding {
+  --setup-bg: #edeae5;
+  --setup-panel: #fffefa;
+  --setup-raised: #faf9f6;
+  --setup-ink: #292623;
+  --setup-muted: #6c655c;
+  --setup-border: #ded9d1;
+  --setup-accent: #a85712;
+}
+.setup-shell {
+  display: grid;
+  grid-template-columns: clamp(218px, 24vw, 256px) minmax(0, 1fr);
+  inline-size: min(100%, 920px);
+  block-size: min(100%, max(568px, 38rem));
+  min-block-size: 0;
+  overflow: hidden;
+  border-radius: 18px;
+  background: var(--setup-panel);
+  box-shadow: 0 0 0 1px #8f857833, 0 26px 66px -10px #0e08033b;
+}
+.setup-side {
+  min-block-size: 0;
+  padding: 42px 14%;
+  background: url("/setup-waves.svg") center bottom / 100% auto no-repeat,
+    radial-gradient(ellipse 110% 32% at 82% 101%, #894a1e59, transparent), #232120;
+  color: #bab4ad;
+}
+.setup-logo { display: block; inline-size: 142px; max-inline-size: 100%; margin-inline-start: -3px }
+.setup-steps { margin: 52px 0 0; padding: 0; list-style: none }
+.setup-steps li { display: flex; align-items: center; gap: 14px; position: relative; font-weight: 500 }
+.setup-steps li + li { margin-block-start: 20px }
+.setup-steps li + li::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 16px;
+  inset-block-start: -17px;
+  block-size: 14px;
+  border-inline-start: 1px solid #514b44;
+}
+.setup-step-icon {
+  display: grid;
+  place-items: center;
+  inline-size: 34px;
+  block-size: 34px;
+  flex: none;
+  border: 1px solid #514d48;
+  border-radius: 50%;
+  background: #2b2927;
+}
+.setup-step-icon .icon { inline-size: 17px; block-size: 17px }
+.setup-steps [aria-current] { color: #ffbd69; font-weight: 600 }
+.setup-steps [aria-current] .setup-step-icon { color: #36220d; background: #f6b257; border-color: #f6b257 }
+.setup-steps .passed .setup-step-icon { color: #ffbd69; border-color: #8a653c }
+.setup-steps .passed + li::before { border-color: #8a653c }
+.setup-page { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-inline-size: 0; min-block-size: 0 }
+.setup-scroll { overflow: auto; padding: clamp(32px, 8vh, 72px) var(--gutter) 20px; scrollbar-gutter: stable both-edges }
+.setup-progress { color: var(--setup-accent); font-weight: 600; font-size: .91em; letter-spacing: .06em; font-variant-numeric: tabular-nums }
+.setup-page h1 { margin: 14px 0 10px; font-size: clamp(25px, 2.6vw, 32px); line-height: 1.3; letter-spacing: -.018em; outline: none }
+.setup-hint { color: var(--setup-muted); line-height: 1.7; text-wrap: pretty }
+.setup-controls { margin-block-start: clamp(22px, 5vh, 40px) }
+.setup-error { color: var(--danger); overflow-wrap: anywhere }
+.setup-error:not(:empty) { margin-block-start: 12px }
+.setup-choices, .setup-fields { display: grid; gap: 12px; min-inline-size: 0; grid-template-columns: minmax(0, 1fr) }
+.setup-choice {
+  display: flex;
+  gap: 18px;
+  align-items: center;
+  padding: 14px 20px;
+  min-block-size: 76px;
+  background: var(--setup-raised);
+  border: 1px solid var(--setup-border);
+  border-radius: 11px;
+  text-align: start;
+  font-size: 1.12em;
+  font-weight: 550;
+}
+.setup-choice:hover:not(:disabled) { background: color-mix(in srgb, var(--setup-ink) 5%, var(--setup-raised)) }
+.setup-choice[aria-pressed="true"] {
+  border-color: var(--setup-accent);
+  background: color-mix(in srgb, var(--setup-accent) 8%, var(--setup-panel));
+  box-shadow: inset 0 0 0 .5px var(--setup-accent);
+}
+.setup-choice:focus-visible { outline-offset: 3px }
+.setup-radio {
+  display: grid;
+  place-items: center;
+  margin-inline-start: auto;
+  inline-size: 17px;
+  block-size: 17px;
+  border: 1.5px solid var(--setup-muted);
+  border-radius: 50%;
+}
+[aria-pressed="true"] .setup-radio { border-color: var(--setup-accent) }
+[aria-pressed="true"] .setup-radio::after {
+  content: "";
+  inline-size: 9px;
+  block-size: 9px;
+  border-radius: 50%;
+  background: var(--setup-accent);
+}
+[data-step="language"] .setup-sample {
+  text-align: center;
+  font: 500 29px/1 Georgia, "Songti SC", serif;
+  inline-size: 44px;
+  color: var(--setup-muted);
+}
+[data-step="language"] [aria-pressed="true"] .setup-sample { color: var(--setup-accent) }
+[data-step="theme"] .setup-choices { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+[data-step="theme"] .setup-choice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px 5px;
+  font-size: 1em;
+  padding: 12px;
+}
+[data-step="theme"] .setup-sample { position: relative; grid-column: 1/-1; aspect-ratio: 1.47; overflow: hidden; border-radius: 6px }
+.setup-mini {
+  --mini-bar: #d5d6da;
+  --mini-side: #e9eaec;
+  --mini-main: #fdfdfc;
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(var(--mini-bar) 13%, transparent 13%),
+    linear-gradient(90deg, var(--mini-side) 27%, var(--mini-main) 27%);
+}
+.setup-mini.dark { --mini-bar: #48484a; --mini-side: #363639; --mini-main: #222224 }
+.setup-mini + .setup-mini { clip-path: polygon(66% 0,100% 0,100% 100%,34% 100%) }
+.setup-mini span { position: absolute; background: var(--mini-bar); border-radius: 2px; block-size: 5%; inset-inline-start: 35% }
+.setup-mini span:first-child { inset-block-start: 30%; inline-size: 27%; background: #d69443 }
+.setup-mini span:nth-child(2) { inset-block-start: 45%; inline-size: 53% }
+.setup-mini span:last-child { inset-block-start: 58%; inline-size: 38% }
+.setup-controls .management-account, .setup-folder {
+  margin: 0;
+  padding: 22px;
+  background: var(--setup-raised);
+  border: 1px solid var(--setup-border);
+  border-radius: 12px;
+}
+.setup-controls :is(.account-center-actions, .account-link, .flat-button, .primary-button) { display: inline-flex; align-items: center; gap: 8px }
+.setup-controls .account-center-actions > .icon { color: var(--setup-accent); inline-size: 22px }
+.setup-controls .account-identity { max-inline-size: 100% }
+.setup-controls .field { display: grid; gap: 6px; color: var(--setup-muted); font-size: .95em }
+.setup-controls :is(input, select) { inline-size: 100%; min-block-size: 38px; border-radius: 8px; color: var(--setup-ink); font-size: 1.06em }
+.setup-controls .setup-fields:has(> label > input[type="url"]) { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+.setup-fields label:has(input[type="url"]) { grid-column: 1/-1 }
+[data-step="model"] .setup-controls { margin-block-start: 22px }
+.setup-fields > .flat-button { justify-self: start; min-block-size: 36px }
+.setup-folder { display: flex; gap: 18px; align-items: center; overflow-wrap: anywhere }
+.setup-folder .icon { color: var(--setup-accent); inline-size: 32px; block-size: 32px }
+.setup-folder strong { font-size: 1.12em }
+.setup-folder p { color: var(--setup-muted); margin-block-start: 4px; user-select: text }
+.setup-actions {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin: 0 calc(var(--gutter) + 10px);
+  border-block-start: 1px solid var(--setup-border);
+  padding-block: 24px 32px;
+}
+.setup-back { margin-inline-start: -9px; color: var(--setup-muted) }
+.setup-skip { margin-inline-start: auto; padding: 10px 14px; font-size: .86em; color: var(--setup-muted) }
+.setup-next { display: flex; align-items: center; gap: 12px; padding: 10px 20px; min-block-size: 42px; border-radius: 8px; font-weight: 600 }
+.setup-actions :is(.setup-skip, .setup-back):hover:not(:disabled) { background: var(--setup-raised); color: var(--setup-ink) }
+@media (prefers-reduced-motion: no-preference) {
+  .setup-controls > div { animation: setup-arrive .19s var(--ui-ease) }
+  @keyframes setup-arrive { from { opacity: .3; transform: translateY(4px) } }
+}
+@media (max-width: 960px), (max-height: 644px) {
+  .onboarding { padding: 0; --gutter: clamp(18px, 4vw, 40px) }
+  .setup-shell { inline-size: 100%; block-size: 100%; border-radius: 0 }
+}
+@media (max-width: 760px), (max-height: 535px) {
+  .setup-shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) }
+  .setup-side { display: flex; align-items: center; gap: 24px; padding: 16px calc(var(--gutter) + 10px); background: #232120 }
+  .setup-logo { inline-size: 106px }
+  .setup-steps { flex: 1; margin: 0; display: flex; gap: 5px }
+  .setup-steps li { flex: 1; border-radius: 4px; background: #534d48; block-size: 3px }
+  .setup-steps li + li { margin: 0 }
+  .setup-steps li[aria-current], .setup-steps li.passed { background: #f6b257 }
+  .setup-steps li::before, .setup-steps li > span { display: none }
+  .setup-scroll { padding-block-start: 28px }
+  .setup-actions { padding-block: 16px }
+}
+@media (max-width: 540px), (max-height: 535px) {
+  .setup-side { padding-block: 9px }
+  .setup-scroll { padding-block: 14px }
+  .setup-actions { padding-block: 10px; gap: 4px }
+  .setup-next { padding: 8px 12px; gap: 6px; min-block-size: 36px }
+  .setup-skip { padding: 8px 10px }
+  .setup-page h1 { font-size: 23px; margin: 7px 0 }
+  .setup-controls { margin-block-start: 16px }
+  .setup-choice { min-block-size: 58px; padding-block: 8px }
+  [data-step="theme"] .setup-choice { padding: 8px; gap: 10px 4px; font-size: .93em }
+}
+@media (max-height: 420px) {
+  .setup-scroll { padding-block: 10px }
+  .setup-page h1 { margin: 0 0 4px; font-size: 21px }
+  .setup-progress { float: right; margin-block-start: 5px; font-size: 12px }
+  .setup-hint { font-size: 13px; line-height: 1.45 }
+  .setup-page .setup-controls { margin-block-start: 12px }
+  .setup-choice { min-block-size: 48px; padding-block: 6px }
+  .setup-controls .management-account, .setup-folder { padding: 12px }
+  [data-step="theme"] .setup-sample { max-block-size: 68px }
+  .setup-fields, .setup-choices { gap: 8px }
+}

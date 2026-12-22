@@ -697,7 +697,8 @@
 .setting-row select { max-inline-size: 100%; min-inline-size: 0; min-block-size: 38px; border-color: var(--line-strong); padding-block: 4px }
 .theme-options {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  container-type: inline-size;
   gap: 2px;
   padding: 3px;
   border: 1px solid var(--line-strong);
@@ -714,6 +715,7 @@
 }
 .theme-options button[aria-pressed="true"] { background: var(--selected); color: var(--text) }
 .theme-options .icon { inline-size: 15px; block-size: 15px }
+@container (width < 254px) { .theme-options .icon { display: none } }
 .setting-entry .setting-text { display: grid; gap: 2px; min-inline-size: 0; overflow-wrap: anywhere }
 .setting-text > :first-child { font-weight: 550 }
 .setting-detail { color: var(--muted); font-size: var(--ui-font-secondary) }

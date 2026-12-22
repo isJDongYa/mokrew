@@ -280,7 +280,33 @@ async function dragFile(evaluate, request, selector, file) {
   for (const type of ['dragEnter', 'dragOver', 'drop']) await request('Input.dispatchDragEvent', { type, ...drag });
 }
 
-async function checkDesktop(expectedMode = 'persistent', dockCheck) {
+async function checkOnboarding(evaluate) {
+  const step = id => waitFor(() => evaluate(`document.querySelector('.onboarding')?.dataset.step === '${id}'`), '启动导览 ' + id);
+  const click = selector => evaluate(`document.querySelector('${selector}').click()`);
+  await step('language');
+  assert.equal(await evaluate('document.querySelector("#workbench").hidden'), true);
+  await click('[data-value="en-US"]');
+  assert.equal(await evaluate('document.documentElement.lang'), 'en-US');
+  await click('.setup-skip');
+  await step('account');
+  assert.equal(await evaluate('document.documentElement.lang'), 'zh-CN');
+  await click('.setup-skip');
+  await step('theme');
+  await click('[data-value="light"]');
+  assert.equal(await evaluate('document.documentElement.dataset.theme'), 'light');
+  await click('.setup-skip');
+  await step('model');
+  assert.equal(await evaluate('document.documentElement.dataset.theme'), 'dark');
+  await waitFor(() => evaluate("!!document.querySelector('.onboarding option[value=\"preset:deepseek\"]')"), '导览读取模型提供商');
+  await click('.setup-skip');
+  await step('workspace');
+  assert.equal(await evaluate('document.querySelector("#setup-title").textContent'), '选择默认工作区');
+  assert.equal(await evaluate('document.querySelector(".setup-folder p").textContent'), realpathSync(env.MOKREW_DEFAULT_WORKSPACE_DIR));
+  await click('.setup-skip');
+  await waitFor(() => evaluate('!document.querySelector(".onboarding") && !document.querySelector("#workbench").hidden'), '跳过所有设置进入工作台');
+}
+
+async function checkDesktop(expectedMode = 'persistent', dockCheck, { mode = 'auto', show = false } = {}) {
   const site = createServer((_request, response) => {
     response.writeHead(200, { 'content-type': 'text/html' });
     response.end('<title>Native browser fixture</title><p>Rendered by the packaged Electron browser.</p>');
@@ -300,7 +326,7 @@ async function checkDesktop(expectedMode = 'persistent', dockCheck) {
   const marker = join(profile, 'DevToolsActivePort');
   rmSync(marker, { force: true });
   const child = spawn(executable, ['--headless', '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile, ...external],
-    { env, stdio: ['ignore', 'ignore', 'pipe'] });
+    { env: { ...env, MOKREW_ONBOARDING: mode }, stdio: ['ignore', 'ignore', 'pipe'] });
   const exited = once(child, 'exit');
   let stderr = '';
   child.stderr.on('data', data => { stderr = (stderr + data).slice(-3000) });
@@ -331,6 +357,7 @@ async function checkDesktop(expectedMode = 'persistent', dockCheck) {
       });
     }
     const evaluate = async expression => (await request('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result?.value;
+    if (show) await checkOnboarding(evaluate);
     if (dockCheck) {
       const geometry = await checkDockLayout(evaluate, waitFor, request, dockCheck.side, dockCheck.previous);
       await evaluate('setTimeout(() => window.close(), 50); true');
@@ -492,14 +519,14 @@ try {
   assert.match(call('provider', '--help'), /provider link/u);
   assert.throws(() => call('status', '--json'), /运行端未启动/);
   assert.match(call('tui', '--help'), /交互式终端工作台/u);
-  await checkDesktop('desktop');
+  await checkDesktop('desktop', undefined, { mode: '0' });
   await checkTui();
   await checkTui(true);
-  const previous = await checkDesktop('persistent', { side: 1 });
+  const previous = await checkDesktop('persistent', { side: 1 }, { show: true });
   await checkDesktop('persistent', { side: 2, previous });
   await checkDesktop('persistent', { previous });
   console.log('已验证会话树与会话详情分别最大化退出，重开后保持左右位置和分隔线宽度。');
-  await checkDesktop();
+  await checkDesktop('persistent', undefined, { mode: '1', show: true });
   assert.equal(JSON.parse(call('status', '--json')).runtime.mode, 'persistent', '桌面退出后显式启动的运行端继续在线');
   assert.equal(JSON.parse(call('stop', '--json')).stopped, true);
   console.log(`已验证 ${commands.join(' / ')}、TUI 和桌面启动。`);

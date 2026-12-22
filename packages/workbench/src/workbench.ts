@@ -23,8 +23,8 @@ export interface Tab extends ToolOwner {
   name: string;
 }
 export interface SessionHome { workspace?: string }
-export function sessionDraftKey(home: SessionHome, defaultWorkspace?: string): string {
-  return home.workspace && home.workspace !== defaultWorkspace ? 'new:workspace:' + home.workspace : 'new';
+export function sessionDraftKey(home: SessionHome): string {
+  return home.workspace ? 'new:workspace:' + home.workspace : 'new';
 }
 export const canvas = { x: 0, y: 0, width: extent, height: extent };
 interface SizedDock { rect: Rect }

@@ -43,6 +43,12 @@ export function selectWorkspace(next: State, reference: string): Workspace {
 export class Workspaces {
   constructor(private readonly store: Store, private readonly files: FileEnvironment) {}
 
+  private checkWritable(path: string): void {
+    const probe = join(path, '.write-check-' + randomUUID() + '.tmp');
+    this.files.atomicWrite(probe, '');
+    this.files.unlinkSync(probe);
+  }
+
   initialize(): void {
     const state = this.store.read();
     const saved = state.defaultWorkspace;
@@ -50,9 +56,7 @@ export class Workspaces {
       try {
         this.files.mkdirSync(directory, { recursive: true, mode: 0o700 });
         const path = this.files.realpathSync(directory);
-        const probe = join(path, '.write-check-' + randomUUID() + '.tmp');
-        this.files.atomicWrite(probe, '');
-        this.files.unlinkSync(probe);
+        this.checkWritable(path);
         return path;
       } catch { return undefined }
     };
@@ -160,13 +164,22 @@ export class Workspaces {
     const data = record(args);
     const path = this.files.realpathSync(resolve(string(data.path, '目录路径')));
     if (!this.files.statSync(path).isDirectory()) throw new Error('工作区必须指向目录');
-    const existing = this.store.read().workspaces.find(workspace => workspace.path === path);
-    if (existing) return existing;
-    const workspace: Workspace = { id: randomUUID(), name: directoryName(path), path };
+    const state = this.store.read();
+    const existing = state.workspaces.find(workspace => workspace.path === path);
+    const makeDefault = data.makeDefault === true;
+    if (existing && (!makeDefault || existing.id === state.defaultWorkspace?.id)) return existing;
+    if (makeDefault) {
+      if (inside(this.store.directory, path)) throw new Error('默认工作区不能位于运行端数据目录内');
+      this.checkWritable(path);
+    }
+    const workspace: Workspace = existing ?? { id: randomUUID(), name: directoryName(path), path };
     const alias = optionalString(data.name, '工作区别名');
     return this.store.write(next => {
-      next.workspaces.push(workspace);
-      if (alias && alias !== workspace.name) (next.workspaceAliases ??= {})[workspace.id] = alias;
+      if (!existing) {
+        next.workspaces.push(workspace);
+        if (alias && alias !== workspace.name) (next.workspaceAliases ??= {})[workspace.id] = alias;
+      }
+      if (makeDefault) next.defaultWorkspace = { id: workspace.id, directory: path };
       return workspace;
     });
   }
