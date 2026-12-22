@@ -1,11 +1,72 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
+import { stageLocalLaunchers } from '../scripts/local-launchers.mjs';
+
+test('development launchers separate user workspaces from private runtime data', { skip: process.platform === 'win32' }, t => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'mokrew dev home-')));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  for (const platform of ['darwin', 'linux']) {
+    const bundle = join(home, 'test-app');
+    const program = join(bundle, platform === 'darwin' ? 'Contents/MacOS' : '', 'mokrew');
+    mkdirSync(dirname(program), { recursive: true });
+    writeFileSync(program, '#!/bin/sh\nprintf "%s\\n" "$MOKREW_DATA_DIR" "$MOKREW_DEFAULT_WORKSPACE_DIR"\n', { mode: 0o755 });
+    const [normal, dev] = stageLocalLaunchers(home, 'test-app', platform);
+    const launch = (entry, extra) => execFileSync(entry, { encoding: 'utf8', env: { HOME: home, PATH: process.env.PATH, ...extra } });
+    const workspace = join(home, platform === 'darwin' ? 'Documents' : '', 'mokrew-dev');
+    assert.equal(launch(normal), '\n\n');
+    assert.equal(launch(dev), join(home, '.mokrew-dev') + '\n' + workspace + '\n');
+    assert.equal(launch(dev, { MOKREW_DEFAULT_WORKSPACE_DIR: home }), join(home, '.mokrew-dev') + '\n' + home + '\n');
+  }
+});
+
+test('correcting the dev default keeps the session and private storage boundary across restarts', async t => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'mokrew-dev-workspace-')));
+  const data = join(home, '.mokrew-dev');
+  const old = join(data, 'workspace');
+  const target = join(home, 'Documents', 'mokrew-dev');
+  const previous = process.env.MOKREW_DEFAULT_WORKSPACE_DIR;
+  let runtime;
+  t.after(async () => {
+    await runtime?.close();
+    if (previous === undefined) delete process.env.MOKREW_DEFAULT_WORKSPACE_DIR;
+    else process.env.MOKREW_DEFAULT_WORKSPACE_DIR = previous;
+    rmSync(home, { recursive: true, force: true });
+  });
+  const open = async directory => {
+    await runtime?.close();
+    process.env.MOKREW_DEFAULT_WORKSPACE_DIR = directory;
+    runtime = new RunningTree(data);
+    await runtime.prepare();
+    const state = runtime.snapshot();
+    return state.workspaces.find(item => item.id === state.defaultWorkspaceId);
+  };
+  const original = await open(old);
+  const session = await runtime.dispatch('session.new', { name: 'Retained conversation', workspace: original.id });
+  const existing = join(old, 'existing.txt');
+  writeFileSync(existing, 'keep');
+  assert.equal((await open(target)).path, old);
+  assert.equal(readFileSync(existing, 'utf8'), 'keep');
+  rmSync(existing);
+  const corrected = await open(target);
+  assert.equal(corrected.id, original.id);
+  assert.equal(corrected.path, target);
+  assert.equal(runtime.snapshot().sessions.find(item => item.id === session.id).workspaceId, original.id);
+  writeFileSync(join(target, 'sample.txt'), 'test');
+  const invoke = (name, input) => runtime.dispatch('tool.invoke', { name, input, session: session.id });
+  assert.equal((await invoke('file_list', { path: '.' })).value[0].name, 'sample.txt');
+  if (process.platform !== 'win32') assert.equal((await invoke('terminal_run', { command: 'pwd' })).text.trim(), target);
+  assert.equal((await runtime.dispatch('workspace.browse', { workspace: original.id })).path, target);
+  await assert.rejects(invoke('file_list', { path: data }), /运行端数据目录/);
+  await assert.rejects(invoke('terminal_run', { command: 'pwd', cwd: data }), /运行端数据目录/);
+  assert.equal((await open(join(home, 'some-other-default'))).path, target);
+});
 
 async function fixture(run) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'mokrew-local-files-')));

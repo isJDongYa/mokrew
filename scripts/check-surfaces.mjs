@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { checkWindowHeaders } from './check-window-headers.mjs';
 import { checkRailMore } from './check-rail-more.mjs';
+import { checkDockLayout } from './check-dock-layout.mjs';
 import { installed } from './document-check.mjs';
 import { checkTerminal, checkDiagnosticRetry } from './surfaces/terminal.mjs';
 import { checkExplorer } from './surfaces/explorer.mjs';
@@ -147,7 +148,10 @@ try {
   const absolute = await complete(join(notes, 'gui'), 'file');
   assert.equal(absolute.scope, 'global');
   assert.equal(absolute.entries[0]?.path, guidePath);
-  for (let i = 1; i <= 19; i++) {
+  const longSession = await runtime.dispatch('session.new', {
+    name: '这是一个较长的会话名称，窄栏中应当只有一行并在末尾显示省略号', workspace: workspace.id,
+  });
+  for (let i = 2; i <= 19; i++) {
     await runtime.dispatch('session.new', { name: 'Paging fixture ' + i, workspace: workspace.id });
   }
   const specimens = [
@@ -282,6 +286,16 @@ try {
   await until(() => evaluate('innerWidth === 1280'), 'Web desktop width restored');
   await restoreLayout();
   await until(() => evaluate('document.querySelectorAll(".dock").length === 2 && document.body.innerText.includes("Fixture Session")'), 'Web default Docks');
+  await evaluate(`localStorage.setItem(${JSON.stringify(layoutKey)}, '{}');
+    localStorage.setItem(${JSON.stringify(layoutKey + '-presets')}, '[{"name":"invalid","layout":{}}]')`);
+  await call('Page.reload');
+  await until(() => evaluate(`Boolean(JSON.parse(localStorage.getItem(${JSON.stringify(layoutKey)}))?.partition)
+    && !localStorage.getItem(${JSON.stringify(layoutKey + '-presets')})`), 'discard invalid layouts and start with default Docks');
+  const resized = await checkDockLayout(evaluate, until, 2);
+  await call('Page.reload');
+  await checkDockLayout(evaluate, until, undefined, resized);
+  await shot('dock-restored');
+  await restoreLayout();
   assert.equal(await evaluate('document.querySelector(".session-workspace-select").value'), defaultId);
   const homeLayout = `(() => {
     const heading = document.querySelector('.session-home-title');
@@ -447,6 +461,15 @@ try {
   const treeRow = selectorFor('session', first.id);
   const childRow = selectorFor('session', nested.id);
   const looseRow = selectorFor('session', standalone.id);
+  const longRow = selectorFor('session', longSession.id);
+  assert.deepEqual(await evaluate(`(() => {
+    const row = ${longRow};
+    const label = row.querySelector('.tree-label');
+    const text = label.querySelector('span:not(.icon)');
+    const style = getComputedStyle(text);
+    return [row.closest('.dock').clientWidth <= 240, row.offsetHeight === ${treeRow}.offsetHeight,
+      text.scrollWidth > text.clientWidth, style.whiteSpace, style.textOverflow, label.getAttribute('aria-label')];
+  })()`), [true, true, true, 'nowrap', 'ellipsis', longSession.name], 'narrow session names keep one row and the full accessible label');
   const chatLabel = 'document.querySelector("[data-window=session] .window-title")?.textContent';
   const openChat = async (id = first.id) => {
     if (!(await dockId('sessions'))) await rail('sessions');

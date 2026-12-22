@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { spawn as spawnTerminal } from 'node-pty';
 import { tuiScreen } from './tui-screen.mjs';
+import { checkDockLayout } from './check-dock-layout.mjs';
 import { verifyPlatformContents } from './package-runtime.mjs';
 import { documentExtensions } from '@mokrew/contracts/file-format';
 
@@ -279,7 +280,7 @@ async function dragFile(evaluate, request, selector, file) {
   for (const type of ['dragEnter', 'dragOver', 'drop']) await request('Input.dispatchDragEvent', { type, ...drag });
 }
 
-async function checkDesktop(expectedMode = 'persistent') {
+async function checkDesktop(expectedMode = 'persistent', dockCheck) {
   const site = createServer((_request, response) => {
     response.writeHead(200, { 'content-type': 'text/html' });
     response.end('<title>Native browser fixture</title><p>Rendered by the packaged Electron browser.</p>');
@@ -296,6 +297,8 @@ async function checkDesktop(expectedMode = 'persistent') {
     writeFileSync(coldFile, 'Original outside the workspace.');
     writeFileSync(secondFile, 'Second file outside the workspace.');
   }
+  const marker = join(profile, 'DevToolsActivePort');
+  rmSync(marker, { force: true });
   const child = spawn(executable, ['--headless', '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile, ...external],
     { env, stdio: ['ignore', 'ignore', 'pipe'] });
   const exited = once(child, 'exit');
@@ -303,7 +306,6 @@ async function checkDesktop(expectedMode = 'persistent') {
   child.stderr.on('data', data => { stderr = (stderr + data).slice(-3000) });
   let socket;
   try {
-    const marker = join(profile, 'DevToolsActivePort');
     const port = await waitFor(() => existsSync(marker) && readFileSync(marker, 'utf8').split(/\r?\n/u)[0], '打包应用启动');
     const page = await waitFor(async () => {
       const result = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1000) });
@@ -329,6 +331,13 @@ async function checkDesktop(expectedMode = 'persistent') {
       });
     }
     const evaluate = async expression => (await request('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result?.value;
+    if (dockCheck) {
+      const geometry = await checkDockLayout(evaluate, waitFor, dockCheck.side, dockCheck.previous);
+      await evaluate('setTimeout(() => window.close(), 50); true');
+      await waitFor(() => child.exitCode !== null, '关闭主窗口退出桌面');
+      assert.equal(child.exitCode, 0);
+      return geometry;
+    }
     await waitFor(() => evaluate('Boolean(document.querySelector(".composer .configure-model"))'), '桌面工作台加载');
     const runtime = JSON.parse(call('status', '--json')).runtime;
     assert.equal(runtime.mode, expectedMode);
@@ -480,6 +489,10 @@ try {
   await checkDesktop('desktop');
   await checkTui();
   await checkTui(true);
+  const previous = await checkDesktop('persistent', { side: 1 });
+  await checkDesktop('persistent', { side: 2, previous });
+  await checkDesktop('persistent', { previous });
+  console.log('已验证会话树与会话详情分别最大化退出，重开后保持左右位置和分隔线宽度。');
   await checkDesktop();
   assert.equal(JSON.parse(call('status', '--json')).runtime.mode, 'persistent', '桌面退出后显式启动的运行端继续在线');
   assert.equal(JSON.parse(call('stop', '--json')).stopped, true);

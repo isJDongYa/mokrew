@@ -12,9 +12,9 @@ import { ModelLimitError } from '../dist/tree/node_modules/@mokrew/contracts/dis
 import { pendingMessages } from '../dist/tree/node_modules/@mokrew/contracts/dist/pending.js';
 import { canSteer, editQueuedDraft, keepQueueEdit, staleQueueEdit, composerButtons, confirmSubmission, goalStateLabel, prepareSubmission, readSystemPrompt, selectedSystemPrompt,
   SessionDiagnosticView, submittingDraft, systemPromptOption } from '../dist/tree/node_modules/@mokrew/workbench/dist/session-ui.js';
-import { archivedSessionTreeRows, changeLayout, extent, followEvents, initialLayout, menuRect, sessionTreeRows, showSession, syncSessionTabs, tabKey, validLayout, visibleDocks, withDefaultDocks } from '../dist/tree/node_modules/@mokrew/workbench/dist/workbench.js';
-import { changeWindowLayout, displayedDocks, dockNumbers, importWindowLayout, initialWindowLayout,
-  occupiedDocks, upgradeWindowLayout, validWindowLayout } from '../dist/tree/node_modules/@mokrew/workbench/dist/window-layout.js';
+import { archivedSessionTreeRows, extent, followEvents, menuRect, sessionTreeRows, tabKey } from '../dist/tree/node_modules/@mokrew/workbench/dist/workbench.js';
+import { changeWindowLayout, displayedDocks, dockNumbers, initialWindowLayout,
+  occupiedDocks, restoreWindowLayout, validWindowLayout } from '../dist/tree/node_modules/@mokrew/workbench/dist/window-layout.js';
 
 const budgetEndpoint = { url: 'http://localhost/v1', protocol: 'openai-chat' };
 const contextTarget = model => ({ model, budget: output => requestBudget(budgetEndpoint, model, undefined, output) });
@@ -513,7 +513,7 @@ test('the eight graphical Docks show singleton windows and retain assignments wh
     layout = show(layout, window, dockNumbers[index]);
   }
   assert.equal(occupiedDocks(layout).length, 8);
-  const before = structuredClone(layout.docks.map(dock => dock.rect));
+  const before = occupiedDocks(layout).map(dock => dock.rect);
   layout = show(layout, 'growth', 2);
   assert.equal(layout.docks[1].window, 'growth');
   layout = show(layout, 'session');
@@ -534,16 +534,8 @@ test('restoring the graphical default layout resets resized Docks, window assign
   assert.deepEqual(restored, defaults);
 });
 
-test('new left-pane windows are added to saved layouts without changing Dock geometry or assignments', () => {
-  let saved = initialWindowLayout(1818);
-  saved = changeWindowLayout(saved, { type: 'show', window: 'editor', dock: 8 });
-  saved = changeWindowLayout(saved, { type: 'maximize', dock: 8 });
-  delete saved.assignments.approvals;
-  delete saved.assignments.skills;
-  const upgraded = upgradeWindowLayout(JSON.parse(JSON.stringify(saved)));
-  assert.deepEqual(upgraded, { ...saved, assignments: { ...saved.assignments, approvals: 1, skills: 1 } });
-  assert.ok(validWindowLayout(upgraded));
-  let layout = changeWindowLayout(upgraded, { type: 'show', window: 'approvals' });
+test('moving approvals and skills preserves their singleton assignments on reopen', () => {
+  let layout = changeWindowLayout(initialWindowLayout(1818), { type: 'show', window: 'approvals' });
   assert.equal(layout.docks[0].window, 'approvals');
   layout = changeWindowLayout(layout, { type: 'show', window: 'approvals', dock: 7 });
   assert.equal(occupiedDocks(layout).filter(dock => dock.window === 'approvals').length, 1);
@@ -555,7 +547,7 @@ test('new left-pane windows are added to saved layouts without changing Dock geo
   assert.equal(layout.docks[4].window, 'skills');
   assert.equal(layout.docks.length, 8);
   const resaved = JSON.parse(JSON.stringify(layout));
-  assert.deepEqual(upgradeWindowLayout(resaved), resaved);
+  assert.deepEqual(restoreWindowLayout(resaved, 1818), layout);
 });
 
 test('the default right column stacks the editor above the terminal in either opening order and folds vacant Docks', () => {
@@ -563,54 +555,31 @@ test('the default right column stacks the editor above the terminal in either op
   const hide = (layout, dock) => changeWindowLayout(layout, { type: 'hide', docks: [dock] });
   const fresh = initialWindowLayout(1818);
   const terminalFirst = show(fresh, 'terminal');
-  assert.equal(terminalFirst.docks[3].rect.height, extent);
-  assert.ok(terminalFirst.docks[3].rect.x > terminalFirst.docks[1].rect.x);
+  const rect = (state, id) => occupiedDocks(state).find(dock => dock.id === id).rect;
+  assert.equal(rect(terminalFirst, 4).height, extent);
+  assert.ok(rect(terminalFirst, 4).x > rect(terminalFirst, 2).x);
   const layout = show(terminalFirst, 'editor');
-  assert.deepEqual(layout.docks, show(show(fresh, 'editor'), 'terminal').docks);
-  const [center, editor, terminal] = layout.docks.slice(1, 4).map(dock => dock.rect);
+  assert.deepEqual(occupiedDocks(layout), occupiedDocks(show(show(fresh, 'editor'), 'terminal')));
+  const [center, editor, terminal] = [2, 3, 4].map(id => rect(layout, id));
   assert.equal(center.height, extent);
   assert.equal(editor.x, terminal.x);
   assert.equal(editor.width, terminal.width);
   assert.equal(editor.y + editor.height, terminal.y);
   assert.equal(terminal.y + terminal.height, extent);
   const onlyTerminal = hide(layout, 3);
-  assert.equal(onlyTerminal.docks[3].rect.height, extent);
+  assert.equal(rect(onlyTerminal, 4).height, extent);
   assert.equal(occupiedDocks(onlyTerminal).length, 3);
-  assert.deepEqual(show(onlyTerminal, 'editor').docks, layout.docks);
+  assert.deepEqual(occupiedDocks(show(onlyTerminal, 'editor')), occupiedDocks(layout));
   const onlyEditor = hide(layout, 4);
-  assert.equal(onlyEditor.docks[2].rect.height, extent);
-  assert.deepEqual(show(onlyEditor, 'terminal').docks, layout.docks);
+  assert.equal(rect(onlyEditor, 3).height, extent);
+  assert.deepEqual(occupiedDocks(show(onlyEditor, 'terminal')), occupiedDocks(layout));
   assert.equal(occupiedDocks(hide(onlyEditor, 3)).length, 2);
-
-  const legacy = structuredClone(layout);
-  delete legacy.version;
-  legacy.docks[1].rect.height = 7000;
-  legacy.docks[2].rect.height = extent;
-  legacy.docks[3].rect = { ...legacy.docks[1].rect, y: 7000, height: 3000 };
-  const migrated = upgradeWindowLayout(legacy);
-  assert.ok(validWindowLayout(legacy) && validWindowLayout(migrated));
-  assert.deepEqual(migrated.docks, layout.docks);
 });
 
 test('editor tab identity allows separate drafts of one file in two sessions', () => {
   const file = { type: 'editor', resource: '/fixture/shared.md', workspaceId: 'project', name: 'shared.md' };
   assert.notEqual(tabKey({ ...file, sessionId: 'first' }), tabKey({ ...file, sessionId: 'second' }));
   assert.equal(tabKey(file), JSON.stringify(['editor', '/fixture/shared.md', 'project']));
-});
-
-test('legacy graphical layouts merge two file panes into the one focused editor window', () => {
-  const first = { type: 'editor', resource: '/fixture/a.md', name: 'a.md' };
-  const second = { type: 'document', resource: 'doc-b', name: 'b.docx' };
-  let old = initialLayout();
-  old = changeLayout(old, { type: 'open', tab: { type: 'search', name: 'Search' }, placement: 'default' });
-  old = changeLayout(old, { type: 'open', tab: first, placement: 'default' });
-  old = changeLayout(old, { type: 'open', tab: second, placement: 'default' });
-  old = changeLayout(old, { type: 'split', target: old.focus, direction: 'right', tab: second });
-  const migrated = importWindowLayout(old);
-  assert.ok(validWindowLayout(migrated));
-  assert.deepEqual(occupiedDocks(migrated).map(dock => dock.window), ['search', 'session', 'editor']);
-  assert.equal(migrated.focus, migrated.assignments.editor);
-  assert.equal(migrated.assignments.sessions, migrated.assignments.search);
 });
 
 test('moving the editor back out of the center restores the dimensions of the three graphical Docks', () => {
@@ -624,8 +593,8 @@ test('moving the editor back out of the center restores the dimensions of the th
 
 test('restoring a Dock places it without reducing a neighboring window to a sliver', () => {
   const layout = initialWindowLayout(1818);
-  layout.docks[4].rect = { x: 1848, y: 0, width: extent - 1848, height: extent };
-  const restored = changeWindowLayout(layout, { type: 'show', window: 'editor', dock: 5 });
+  const narrow = changeWindowLayout(layout, { type: 'resize', dock: 1, direction: 'right', delta: 9500, minimum: 600 });
+  const restored = changeWindowLayout(narrow, { type: 'show', window: 'editor', dock: 5 });
   assert.equal(occupiedDocks(restored).length, 3);
   assert.ok(occupiedDocks(restored).every(({ rect }) => Math.min(rect.width, rect.height) >= 600));
 });
@@ -853,128 +822,11 @@ test('the built-in catalog defines provider endpoints, models and exact protocol
   assert.deepEqual(requestFor(router, resolved, { ...base, select: manual }).body.reasoning, { effort: 'high' });
 });
 
-test('Dock presets preserve tabs, resize segmented edges, and fold and restore eight regions', () => {
-  let state = initialLayout();
-  const initialOrder = state.visible.flatMap(item => item.tabs).map(tabKey);
-  assert.equal(state.visible[0].rect.width, extent / 4);
-  for (let i = 0; i < 10; i++) state = changeLayout(state, { type: 'open', tab: { type: 'fixture', resource: String(i), name: String(i) } });
-  const keys = state.visible.flatMap(item => item.tabs).map(tabKey).sort();
-  for (const count of [1, 2, 4, 8]) {
-    state = changeLayout(state, { type: 'preset', count });
-    assert.equal(state.visible.length, count);
-    assert.ok(validLayout(state));
-    assert.deepEqual(state.visible.flatMap(item => item.tabs).map(tabKey).sort(), keys);
-  }
-  const first = state.visible[0];
-  const below = state.visible[4];
-  const resized = changeLayout(state, { type: 'resize', dock: first.id, direction: 'right', delta: 350, minimum: 700 });
-  assert.equal(resized.visible[0].rect.width, first.rect.width + 350);
-  assert.equal(resized.visible[4].rect.width, below.rect.width);
-  const folded = changeLayout(resized, { type: 'fold', dock: first.id });
-  assert.equal(folded.visible.length, 7);
-  assert.equal(folded.folded[0].id, first.id);
-  assert.deepEqual(folded.folded[0].tabs, first.tabs);
-  const restored = changeLayout(folded, { type: 'restore', dock: first.id });
-  assert.equal(restored.visible.length, 8);
-  assert.equal(restored.focus, first.id);
-  assert.equal(visibleDocks(restored, true).length, 1);
-  assert.ok(initialOrder.every(key => keys.includes(key)));
+test('a menu near the lower right corner stays within the viewport', () => {
   const popup = menuRect({ x: 97, y: 37, width: 0, height: 0 }, { width: 28, height: 10 },
     { x: 0, y: 0, width: 100, height: 40 }, { point: true });
   assert.ok(popup.x < 97 && popup.y < 37);
   assert.ok(popup.x + popup.width <= 100 && popup.y + popup.height <= 40);
-});
-
-test('the 14 graphical views open in their default regions with the same tiling in either opening order', () => {
-  const groups = {
-    left: ['sessions', 'files', 'search', 'skills', 'templates'],
-    center: ['session', 'archived', 'settings'],
-    right: ['editor', 'document', 'image', 'browser', 'webpage'],
-    bottom: ['terminal'],
-  };
-  const rectangles = [];
-  for (const prefs of [['left', 'center', 'right', 'bottom'], ['left', 'center', 'bottom', 'right']]) {
-    let state = initialLayout();
-    for (const position of prefs) for (const type of groups[position]) {
-      const active = state.visible.find(dock => dock.id !== state.defaultDocks[position]);
-      if (active) state = changeLayout(state, { type: 'focus', dock: active.id });
-      state = changeLayout(state, { type: 'open', placement: 'default', tab: { type, name: type } });
-      assert.equal(state.focus, state.defaultDocks[position], type);
-      assert.ok(validLayout(state));
-    }
-    assert.equal(state.visible.length, 4);
-    const byPosition = Object.fromEntries(Object.keys(groups).map(position =>
-      [position, state.visible.find(dock => dock.id === state.defaultDocks[position]).rect]));
-    assert.equal(byPosition.left.height, extent);
-    assert.equal(byPosition.center.x, byPosition.left.width);
-    assert.equal(byPosition.bottom.y, byPosition.center.height);
-    assert.equal(byPosition.bottom.x, byPosition.center.x);
-    assert.equal(byPosition.bottom.width, byPosition.center.width);
-    assert.equal(byPosition.right.x, byPosition.center.x + byPosition.center.width);
-    assert.equal(byPosition.right.height, extent);
-    rectangles.push(byPosition);
-  }
-  assert.deepEqual(rectangles[0], rectangles[1]);
-});
-
-test('graphical tab placement preserves a moved tab and default Dock identities in saved layouts', () => {
-  const doc = { type: 'document', resource: 'report', name: 'Report.docx', workspaceId: 'ws' };
-  const other = { ...doc, resource: 'notes', name: 'Notes.docx' };
-  const settings = { type: 'settings', name: 'Settings' };
-  const open = (state, tab) => changeLayout(state, { type: 'open', placement: 'default', tab });
-  let state = open(initialLayout(), doc);
-  const { left, center, right } = state.defaultDocks;
-  const { defaultDocks, ...oldLayout } = JSON.parse(JSON.stringify(state));
-  const hydrated = withDefaultDocks(oldLayout);
-  assert.deepEqual(hydrated.defaultDocks, defaultDocks);
-  assert.deepEqual(hydrated.visible, oldLayout.visible);
-  let customized = open(open(hydrated, { type: 'search', name: 'Search' }), settings);
-  customized = changeLayout(customized, { type: 'move', source: left, target: right, tab: tabKey({ type: 'sessions' }) });
-  customized = changeLayout(customized, { type: 'move', source: center, target: right, tab: tabKey({ type: 'session' }) });
-  delete customized.defaultDocks;
-  assert.deepEqual(withDefaultDocks(customized).defaultDocks, defaultDocks);
-  state = open(hydrated, other);
-  state = changeLayout(state, { type: 'move', source: right, target: left, tab: tabKey(doc) });
-  state = open(state, settings);
-  state = open(state, doc);
-  assert.equal(state.focus, left);
-  assert.equal(state.visible.find(dock => dock.id === left).active, tabKey(doc));
-  state = changeLayout(state, { type: 'fold', dock: left });
-  state = open(state, doc);
-  assert.equal(state.focus, left);
-  assert.equal(state.folded.length, 0);
-  assert.ok(state.visible.find(dock => dock.id === left).tabs.some(tab => tab.type === 'sessions'));
-  assert.equal(open(state, { ...doc, resource: 'new-doc' }).focus, right);
-  state = showSession(state, { id: 'fresh', name: 'Fresh chat' }, 'default');
-  assert.equal(state.focus, center);
-  assert.ok(!state.visible.find(dock => dock.id === center).tabs.some(tab => tab.type === 'session' && !tab.resource));
-  state = changeLayout(state, { type: 'close', dock: right, tab: tabKey(other) });
-  assert.equal(state.defaultDocks.right, undefined);
-  state = open(state, other);
-  assert.notEqual(state.defaultDocks.right, right);
-  assert.equal(state.focus, state.defaultDocks.right);
-  state = changeLayout(state, { type: 'preset', count: 1 });
-  assert.ok(validLayout(state));
-  state = open(state, { ...doc, resource: 'after-preset' });
-  assert.equal(state.visible.length, 1);
-});
-
-test('opening a default view at capacity uses a visible Dock until its region can be created', () => {
-  let state = initialLayout();
-  for (let i = 0; i < 6; i++) state = changeLayout(state, { type: 'open', tab: { type: 'fixture', resource: String(i), name: String(i) } });
-  state = changeLayout(state, { type: 'preset', count: 8 });
-  const tab = { type: 'document', resource: 'full', name: 'At capacity' };
-  state = changeLayout(state, { type: 'open', placement: 'default', tab });
-  assert.equal(state.visible.length, 8);
-  assert.equal(state.focus, state.defaultDocks.center);
-  assert.equal(state.defaultDocks.right, undefined);
-  const spare = state.visible.find(dock => dock.tabs.every(tab => tab.type === 'fixture'));
-  state = changeLayout(state, { type: 'close', dock: spare.id, tab: spare.active });
-  state = changeLayout(state, { type: 'open', placement: 'default', tab: { ...tab, resource: 'another' } });
-  assert.equal(state.visible.length, 8);
-  assert.equal(state.focus, state.defaultDocks.right);
-  assert.equal(state.visible.find(dock => dock.id === state.defaultDocks.center).active, tabKey(tab));
-  assert.ok(validLayout(state));
 });
 
 test('Bedrock uses the configured deployment URL and model ID without a directory lookup', () => {
@@ -986,72 +838,6 @@ test('Bedrock uses the configured deployment URL and model ID without a director
   assert.equal(url.hostname, 'bedrock-runtime.us-east-1.amazonaws.com');
   assert.equal(url.pathname, '/openai/v1/chat/completions');
   assert.equal(body.model, 'custom-profile-id');
-});
-
-test('Dock closes or folds across a pinwheel gap and can open from an empty workbench', () => {
-  const rectangles = [
-    [0, 0, 7000, 3000], [7000, 0, 3000, 7000], [3000, 7000, 7000, 3000],
-    [0, 3000, 3000, 7000], [3000, 3000, 4000, 4000],
-  ];
-  const docks = rectangles.map(([x, y, width, height], index) => {
-    const tabs = [{ type: 'fixture', name: 'Dock ' + index, resource: String(index) }];
-    return { id: String(index), rect: { x, y, width, height }, tabs, active: tabKey(tabs[0]) };
-  });
-  let layout = { visible: docks, folded: [], focus: docks[4].id };
-  assert.ok(validLayout(layout));
-  layout = changeLayout(layout, { type: 'fold', dock: '4' });
-  assert.equal(layout.visible.length, 4);
-  assert.ok(validLayout(layout));
-  assert.deepEqual(layout.folded[0].rect, docks[4].rect);
-  for (const dock of [...layout.visible]) layout = changeLayout(layout, { type: 'fold', dock: dock.id });
-  assert.deepEqual(layout.visible, []);
-  assert.equal(layout.folded.length, 5);
-  const restored = changeLayout(layout, { type: 'restore', dock: '4' });
-  assert.equal(restored.visible[0].rect.width, extent);
-  assert.equal(restored.visible[0].rect.height, extent);
-  const opened = changeLayout(layout, { type: 'open', tab: docks[0].tabs[0] });
-  assert.equal(opened.visible[0].active, docks[0].active);
-  assert.deepEqual(layout.visible, []);
-});
-
-test('Dock applies the eight-region limit after a move and preserves a relocated session tab', () => {
-  const makeTab = index => ({ type: 'fixture', resource: 'r' + index, name: 'View ' + index });
-  let state = initialLayout();
-  for (let i = 0; i < 6; i++) state = changeLayout(state, { type: 'open', tab: makeTab(i) });
-  state = changeLayout(state, { type: 'preset', count: 8 });
-  const original = structuredClone(state);
-  const [source, target] = state.visible;
-  assert.throws(() => changeLayout(state, { type: 'split', target: target.id, direction: 'down', tab: makeTab(6) }), /最多八个/);
-  assert.deepEqual(state, original);
-  state = changeLayout(state, { type: 'split', target: target.id, direction: 'up', ratio: 0.3, tab: source.tabs[0] });
-  assert.equal(state.visible.length, 8);
-  assert.ok(validLayout(state));
-  assert.ok(!state.visible.some(item => item.id === source.id));
-  const selected = state.visible.find(item => item.id === state.focus);
-  state = changeLayout(state, { type: 'open', tab: makeTab(7) });
-  state = changeLayout(state, { type: 'move', source: selected.id, tab: tabKey(makeTab(7)), target: selected.id, index: 0 });
-  assert.equal(state.visible.find(item => item.id === selected.id).tabs[0].resource, makeTab(7).resource);
-  const folded = changeLayout(state, { type: 'fold', dock: selected.id });
-  const reopened = changeLayout(folded, { type: 'open', tab: makeTab(7) });
-  assert.equal(reopened.folded[0].id, selected.id);
-  assert.equal(reopened.folded[0].tabs.length, 1);
-  assert.ok(reopened.visible.some(item => item.active === tabKey(makeTab(7))));
-  let session = { id: 'session-fixture', name: 'Session fixture', workspaceId: 'a' };
-  let workbench = showSession(initialLayout(), session);
-  const sessionDock = workbench.focus;
-  session = { ...session, name: 'Renamed fixture', workspaceId: 'b' };
-  workbench = syncSessionTabs(workbench, [session]);
-  workbench = showSession(workbench, session);
-  assert.equal(workbench.focus, sessionDock);
-  assert.deepEqual(workbench.visible.find(item => item.id === sessionDock).tabs, [{
-    type: 'session', resource: session.id, name: 'Renamed fixture', workspaceId: 'b',
-  }]);
-  const max = changeLayout(workbench, { type: 'maximize', dock: sessionDock });
-  assert.equal(visibleDocks(max, false)[0].id, sessionDock);
-  const alternate = changeLayout(max, { type: 'focus', dock: max.visible[0].id });
-  assert.equal(visibleDocks(alternate, false)[0].id, max.visible[0].id);
-  const unmax = changeLayout(alternate, { type: 'maximize', dock: alternate.focus });
-  assert.deepEqual(unmax.visible, workbench.visible);
 });
 
 test('the session tree groups active sessions by their current workspace and folds each branch independently', () => {

@@ -45,13 +45,6 @@
   .tree-row { padding-inline-start: calc(4px + var(--depth) * 9px) }
   .tree-row :is(.tree-create, .tree-more) { inline-size: 22px }
   .tree-label { gap: 4px }
-  .tree-label > span:not(.icon) {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
 }
 @media (hover: none) {
   .tree-more { opacity: 1 }

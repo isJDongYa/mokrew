@@ -163,6 +163,14 @@ export async function checkWorkspaceLayout(web, navigation, rightDock, nested) {
     const box = dock.querySelector('[role=separator][aria-orientation=vertical]').getBoundingClientRect();
     return { x: box.x + box.width / 2, y: box.y + 40 };
   })()`);
+  const widths = () => evaluate('Array.from(document.querySelectorAll("#docks > .dock"), item => item.getBoundingClientRect().width)');
+  const beforeDrag = await widths();
+  await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...divider, button: 'left', buttons: 1, clickCount: 1 });
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: divider.x + 54, y: divider.y, button: 'left', buttons: 1 });
+  assert.ok((await widths())[0] > beforeDrag[0], 'drag preview resizes the first column');
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', windowsVirtualKeyCode: 27 });
+  await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: divider.x + 54, y: divider.y, button: 'left' });
+  assert.deepEqual(await widths(), beforeDrag, 'cancelling a drag restores the original columns');
   await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...divider, button: 'left', buttons: 1, clickCount: 1 });
   await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 3, y: divider.y, button: 'left', buttons: 1 });
   await until(() => evaluate('Boolean(document.querySelector(".fold-preview"))'), 'divider fold preview');
@@ -170,6 +178,7 @@ export async function checkWorkspaceLayout(web, navigation, rightDock, nested) {
   await until(() => evaluate('document.querySelectorAll(".dock").length === 2'), 'divider folds a Dock');
   await openFileTree();
   await until(() => evaluate('document.querySelectorAll(".dock").length === 3'), 'restore original Dock content');
+  assert.deepEqual(await widths(), beforeDrag, 'folding and reopening restores the original columns');
   console.log('Divider dragging previews and folds a Dock, and the rail restores its window');
   await resize(736, 820);
   await until(() => evaluate('document.querySelectorAll(".dock").length === 1'), 'Web focused Dock in a narrow window');

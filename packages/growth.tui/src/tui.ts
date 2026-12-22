@@ -24,8 +24,8 @@ import { activeTurn, canSteer, editQueuedDraft, keepQueueEdit, pendingLabels, qu
   composerPermissions, confirmSubmission, goalStateLabel, hasComposerContent, prepareSubmission, readSystemPrompt, resolveSessionHome,
   selectedSystemPrompt, sessionInputs, SessionDiagnosticView, submittingDraft, systemPromptOption } from '@mokrew/workbench/session-ui';
 import type { DiagnosticSource, DraftInput, SendMode } from '@mokrew/workbench/session-ui';
-import { archivedSessionTreeRows, followEvents, sessionDraftKey, sessionTreeRows, tabKey, validLayout } from '@mokrew/workbench/workbench';
-import type { Layout, SessionTreeRow } from '@mokrew/workbench/workbench';
+import { archivedSessionTreeRows, followEvents, sessionDraftKey, sessionTreeRows } from '@mokrew/workbench/workbench';
+import type { SessionTreeRow } from '@mokrew/workbench/workbench';
 import { ComposerReferences } from '@mokrew/workbench/composer-references';
 import type { ReferenceCandidate } from '@mokrew/workbench/composer-references';
 import { fuzzyName } from '@mokrew/contracts/paths';
@@ -135,21 +135,8 @@ class Tui {
     this.restoreDrafts();
     try {
       if (!existsSync(path)) return;
-      const old: Partial<Preference> & { layout?: Layout; home?: { workspace?: string } } = JSON.parse(readFileSync(path, 'utf8'));
-      const page = old.page;
-      if (page && pageLabels.some(([id]) => id === page)) this.preference = { ...this.preference, ...old, page };
-      else if (old.layout && validLayout(old.layout)) {
-        const dock = old.layout.visible.find(item => item.id === old.layout!.focus);
-        const tab = dock?.tabs.find(item => tabKey(item) === dock.active);
-        if (tab?.type === 'session') {
-          this.preference.page = 'conversation';
-          this.preference.session = tab.resource;
-        }
-        this.preference.workspace = old.home?.workspace;
-        if (Array.isArray(old.folds)) this.preference.folds = old.folds;
-        this.preference.lang = old.lang;
-        this.preference.theme = old.theme;
-      }
+      const saved: Partial<Preference> = JSON.parse(readFileSync(path, 'utf8'));
+      if (saved.page && pageLabels.some(([id]) => id === saved.page)) this.preference = { ...this.preference, ...saved };
     } catch { /* The default session tree is available without preferences. */ }
   }
 

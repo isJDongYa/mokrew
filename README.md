@@ -17,6 +17,10 @@ Mokrew 是一款面向 **AI 办公与 AI 编程**的工作台。打开存放资�
 
 打开 Mokrew，选择一个工作区并配置模型提供商。可以把文件、目录或编辑器里的选区加到会话，也可以输入 `/技能` 选择本轮要用的技能。按任务选择只读、授权或完全模式，再发送你的要求。
 
+### 工作台布局
+
+默认布局左侧是会话树（Dock 1），右侧是会话详情（Dock 2）。拖动分隔线调整大小，按 Esc 取消拖动。收起再打开窗口会恢复原来的分区和比例。窗口菜单里的最大化只在本次使用时生效，重新打开工作台会恢复分屏。要重新排布所有窗口，可以从头像进入「停靠与布局」并选择「恢复默认布局」。
+
 ### 在会话里使用图片、音频和视频
 
 在「设置 → 模型提供商」打开某个提供商，点击模型旁的「多模态」，按实际接口开启输入、输出和工具调用。普通会话沿用当前模型。需要专用模型时，在目标模型上勾选「用作专用生成模型」的图片或音频。该模型只收到生成指令和明确选择的参考图。选择语音合成接口时，模型只负责朗读。
@@ -65,6 +69,8 @@ node scripts/check-document-installation.mjs dist/tree-headless-docx-pptx-xlsx
 运行 `npm run package`。macOS 产物是 `release/mokrew.app`，Windows 和 Linux 产物是 `release/` 下对应平台的可运行目录。本地与正式发布共用应用包的组装逻辑，包内命令是 `mokrew` 和 `mk`。
 
 本地目录里还有 `start-mokrew` 和 `start-mokrew-dev` 两个启动脚本，扩展名按平台分别为 `.command`、`.cmd` 或 `.sh`。正常启动使用默认的数据目录，开发脚本为同一个应用设置 `~/.mokrew-dev`。打包后自动注册包外的 `mokrewd` 和 `mkd` 入口，macOS 和 Linux 使用软链接，Windows 使用命令转发。通过 `mokrewd tui` 或 `mkd tui` 打开开发环境的 TUI。
+
+开发版的默认工作区独立于运行数据。macOS 使用 `~/Documents/mokrew-dev`，Linux 使用 `~/mokrew-dev`，Windows 使用 `%USERPROFILE%\Documents\mokrew-dev`。首次启动前可用 `MOKREW_DEFAULT_WORKSPACE_DIR` 指定其他绝对路径。旧的 `~/.mokrew-dev/workspace` 为空时，启动器会在保留工作区 ID 和会话归属的前提下切换到新目录。旧目录中有文件时不会自动搬移或改绑。
 
 ### GitHub 发布
 

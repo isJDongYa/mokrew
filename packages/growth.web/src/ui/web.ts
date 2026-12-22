@@ -1,4 +1,5 @@
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
+import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
 import type { SheetWindowBridge } from '@mokrew/contracts/workbook-window';
 import { defaultAppearance, readAppearance, readEditorModes, readTypography } from '@mokrew/contracts/appearance';
 import type { EditorFormat, EditorMode, TypographyPreferences } from '@mokrew/contracts/appearance';
@@ -17,7 +18,7 @@ import { pptxDirectoryErrorCode, pptxModifyPasswordRequiredCode } from '@mokrew/
 import { extent, followEvents, sessionDraftKey, shrinkingDocks, tabKey, toolOwnerArgs, toolOwnerKey } from '@mokrew/workbench/workbench';
 import type { Direction, Rect, SessionHome, Tab, ToolOwner } from '@mokrew/workbench/workbench';
 import { captureWindowLayout, changeWindowLayout, displayedDocks, dockNumbers, editorTab, initialWindowLayout,
-  occupiedDocks, readWindowLayoutPresets, validWindowLayout, windowKind } from '@mokrew/workbench/window-layout';
+  occupiedDocks, readWindowLayoutPresets, restoreWindowLayout, windowKind } from '@mokrew/workbench/window-layout';
 import type { OccupiedDock, WindowAction, WindowKind, WindowLayout, WindowLayoutPreset } from '@mokrew/workbench/window-layout';
 import { eventReader } from '@mokrew/contracts/entries';
 import { browserSearchEngine } from '@mokrew/contracts/browser-search';
@@ -266,6 +267,7 @@ export class Workbench {
   private draggedWindow?: WindowKind;
   private draggedFile?: string;
   private preview?: HTMLElement;
+  private dividerDrag?: AbortController;
   private management?: ReturnType<typeof createManagement>;
   private managementReturn?: HTMLElement;
   private restoreWordSettings?: () => void;
@@ -276,13 +278,17 @@ export class Workbench {
   tr(label: Label, values?: Record<string, string | number>): string { return say(this.language, label, values) }
   get searchEngine() { return browserSearchEngine(obj(obj(this.state?.settings).runtime).browserSearchEngine) }
   storage(suffix = ''): string { return 'mokrew:' + this.state?.tree + (this.officeWindow&&(this.sheetWindow||suffix.startsWith(':window-'))?':'+this.officeWindow.kind+'-view:'+this.officeWindow.slot:'') + suffix }
-  private saveLayout(layout = this.layout): void { localStorage.setItem(this.storage(':window-layout'), JSON.stringify(layout)) }
+  private saveLayout(layout = this.layout): void {
+    localStorage.setItem(this.storage(':window-layout'), JSON.stringify(captureWindowLayout(layout)));
+  }
   defaultLayout(): WindowLayout { return graphicalLayout() }
   layoutPresets(): WindowLayoutPreset[] {
     return readWindowLayoutPresets(retained<unknown>(this.storage(':window-layout-presets'), []));
   }
   private writeLayoutPresets(presets: WindowLayoutPreset[]): void {
-    localStorage.setItem(this.storage(':window-layout-presets'), JSON.stringify(presets));
+    const key = this.storage(':window-layout-presets');
+    if (presets.length) localStorage.setItem(key, JSON.stringify(presets));
+    else localStorage.removeItem(key);
   }
   saveLayoutPreset(value: string, original?: string): void {
     const name = value.trim();
@@ -679,7 +685,7 @@ export class Workbench {
     window.addEventListener('resize', () => {
       if (!this.state) return;
       const compact = innerWidth < compactWidth;
-      if (compact !== this.compact) this.render();
+      if (compact !== this.compact || this.dividerDrag) this.render();
       else for (const strip of board.querySelectorAll<HTMLElement>('.tabs')) updateTabOverflow(strip, true);
     });
     this.act(async () => {
@@ -832,7 +838,8 @@ export class Workbench {
       };
       if (content.extension?.type === 'growth') this.content.extension = content.extension;
     }
-    this.layout = validWindowLayout(saved) ? this.supportedLayout(saved) : graphicalLayout();
+    this.layout = this.supportedLayout(restoreWindowLayout(saved, defaultSideWidth()));
+    this.writeLayoutPresets(this.layoutPresets());
     this.content.editors = Object.fromEntries(Object.entries(this.storedEditors).map(([key, editor]) => [
       key, restoreEditor(editor, key.startsWith('home:') ? { homeWorkspaceId: key.slice(5) } : { sessionId: key }),
     ]));
@@ -2439,20 +2446,21 @@ export class Workbench {
     const scale = () => extent / Math.max(1, horizontal ? board.clientWidth : board.clientHeight);
     edge.addEventListener('keydown', event => {
       if (event.key === 'Enter') { event.preventDefault(); this.splitPicker(dock, direction, edge); return }
-      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      if (horizontal ? event.key === 'ArrowLeft' || event.key === 'ArrowRight' : event.key === 'ArrowUp' || event.key === 'ArrowDown') {
         event.preventDefault();
         this.mutate({ type: 'resize', dock: dock.id, direction, delta: event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -150 : 150, minimum: 700 });
       }
     });
     edge.addEventListener('pointerdown', event => {
-      event.preventDefault();
+      if (event.button !== 0 || this.dividerDrag) return;
+      event.preventDefault(); event.stopPropagation();
       if (event.altKey) { this.splitPicker(dock, direction, edge); return }
       this.popups.closeAll();
+      const drag = this.dividerDrag = new AbortController();
       const checkpoint = this.layout;
       const initial = axis(event);
       let preview = checkpoint;
       let folded: OccupiedDock[] = [];
-      let cancelled = false;
       const move = (next: PointerEvent) => {
         const delta = (axis(next) - initial) * scale();
         folded = shrinkingDocks(occupiedDocks(checkpoint), dock, direction, delta, 300);
@@ -2469,22 +2477,15 @@ export class Workbench {
           board.append(overlay);
         }
       };
-      const finish = () => {
-        document.removeEventListener('pointermove', move);
-        document.removeEventListener('pointerup', finish);
-        document.removeEventListener('pointercancel', cancel);
-        document.removeEventListener('keydown', escape);
+      trackPointer(event, drag.signal, move, released => {
+        this.dividerDrag = undefined;
         this.clearPreview();
-        this.layout = cancelled ? checkpoint : folded.length
+        if (drag.signal.aborted || this.layout !== checkpoint) return;
+        if (!released) { this.render(); return }
+        this.layout = folded.length
           ? changeWindowLayout(checkpoint, { type: 'hide', docks: folded.map(item => item.id) }) : preview;
         this.saveLayout(); this.render();
-      };
-      const cancel = () => { cancelled = true; finish() };
-      const escape = (key: KeyboardEvent) => { if (key.key === 'Escape') cancel() };
-      document.addEventListener('pointermove', move);
-      document.addEventListener('pointerup', finish);
-      document.addEventListener('pointercancel', cancel);
-      document.addEventListener('keydown', escape);
+      });
     });
     node.append(edge);
   }
@@ -2702,6 +2703,7 @@ export class Workbench {
 
   render(rebuild = false): void {
     if (!this.state) return;
+    this.dividerDrag?.abort();
     const focused = document.activeElement instanceof HTMLElement && board.contains(document.activeElement) ? document.activeElement : undefined;
     const restoreEditor = rebuild ? undefined : this.windows.get('editor')?.panel.preserveDockLayout?.();
     if (rebuild) {

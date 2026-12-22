@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { basename, join, resolve } from 'node:path';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 import type { FileEnvironment } from '@mokrew/contracts/environment';
 import type { State, Workspace } from '@mokrew/contracts/schema';
 import { optionalString, record, string, workspaceByReference } from '@mokrew/contracts/schema';
+import { inside } from '@mokrew/contracts/tool';
 import type { Store } from '@mokrew/storage';
 import type { Operations } from '@mokrew/contracts/operations';
 import { provisionDefaultWorkspace } from './default-directory.js';
@@ -18,6 +19,10 @@ function disappeared(files: FileEnvironment, path: string): boolean {
 }
 
 function directoryName(path: string): string { return basename(path) || path }
+
+function emptyDirectory(files: FileEnvironment, path: string): boolean {
+  try { return files.readdirSync(path).length === 0 } catch { return false }
+}
 
 function nameAfterDirectory(state: State, workspace: Workspace, path: string): void {
   const name = directoryName(path);
@@ -51,8 +56,21 @@ export class Workspaces {
         return path;
       } catch { return undefined }
     };
-    const { directory, path } = saved ? { directory: saved.directory, path: provision(saved.directory) }
+    let location = saved ? { directory: saved.directory, path: provision(saved.directory) }
       : provisionDefaultWorkspace(provision);
+    // Older dev launchers registered an empty workspace under the private runtime root.
+    // Reuse its ID without moving user files or rebinding an unrelated workspace.
+    const prior = join(this.store.directory, 'workspace');
+    const override = process.env.MOKREW_DEFAULT_WORKSPACE_DIR;
+    if (saved && location.path === prior && override && isAbsolute(override)
+      && !inside(this.store.directory, override) && emptyDirectory(this.files, prior)) {
+      const target = provision(override);
+      if (target && !inside(this.store.directory, target)
+        && !state.workspaces.some(item => item.id !== saved.id && item.path === target)) {
+        location = { directory: override, path: target };
+      }
+    }
+    const { directory, path } = location;
     const previous = saved ? state.workspaces.find(workspace => workspace.id === saved.id)
       : state.workspaces.find(workspace => workspace.path && workspace.path === (path ?? directory));
     const defaultId = previous?.id ?? saved?.id ?? randomUUID();
