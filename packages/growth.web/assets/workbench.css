@@ -277,8 +277,11 @@ svg, .icon { display: inline-block; inline-size: 16px; block-size: 16px; flex: n
   align-items: stretch;
   flex: 0 0 var(--tab-height);
   min-inline-size: 0;
+  user-select: none;
   background: var(--chrome);
 }
+/* Keep a draggable, double-clickable area even with a full tab strip or workspace picker. */
+.dock > .tabrow > .tabs, .navigator-head > .workspace-picker { margin-inline-end: min(32px, 12cqi) }
 .tabs {
   display: flex;
   align-items: stretch;

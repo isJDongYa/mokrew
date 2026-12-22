@@ -332,7 +332,7 @@ async function checkDesktop(expectedMode = 'persistent', dockCheck) {
     }
     const evaluate = async expression => (await request('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result?.value;
     if (dockCheck) {
-      const geometry = await checkDockLayout(evaluate, waitFor, dockCheck.side, dockCheck.previous);
+      const geometry = await checkDockLayout(evaluate, waitFor, request, dockCheck.side, dockCheck.previous);
       await evaluate('setTimeout(() => window.close(), 50); true');
       await waitFor(() => child.exitCode !== null, '关闭主窗口退出桌面');
       assert.equal(child.exitCode, 0);

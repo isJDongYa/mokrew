@@ -291,9 +291,9 @@ try {
   await call('Page.reload');
   await until(() => evaluate(`Boolean(JSON.parse(localStorage.getItem(${JSON.stringify(layoutKey)}))?.partition)
     && !localStorage.getItem(${JSON.stringify(layoutKey + '-presets')})`), 'discard invalid layouts and start with default Docks');
-  const resized = await checkDockLayout(evaluate, until, 2);
+  const resized = await checkDockLayout(evaluate, until, call, 2);
   await call('Page.reload');
-  await checkDockLayout(evaluate, until, undefined, resized);
+  await checkDockLayout(evaluate, until, call, undefined, resized);
   await shot('dock-restored');
   await restoreLayout();
   assert.equal(await evaluate('document.querySelector(".session-workspace-select").value'), defaultId);

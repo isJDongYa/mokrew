@@ -1882,12 +1882,15 @@ export class Workbench {
       run: () => this.act(() => this.mutate({ type: 'split', dock: dock.id, direction, window: entry.id })),
     })));
   }
+  private toggleDockSize(dock: OccupiedDock): void {
+    this.mutate({ type: 'maximize', dock: dock.id });
+  }
   private dockMenu(dock: OccupiedDock, anchor: Anchor): void {
     const maximized = this.layout.maximized === dock.id;
     this.popups.menu(anchor, [
       { label: this.tr('moveToDock'), run: () => {}, children: this.dockChoices(dock.window) },
       { label: this.tr(maximized ? 'restoreDockSize' : 'maximize'), icon: maximized ? 'minimize-2' : 'maximize-2',
-        run: () => this.mutate({ type: 'maximize', dock: dock.id }) },
+        run: () => this.toggleDockSize(dock) },
     ], { caption: this.tr('dockNumber', { number: dock.id }) });
   }
   private removeTabs(tabs: Tab[], discarded: boolean): void {
@@ -2502,6 +2505,13 @@ export class Workbench {
   }
   private windowHandle(heading: HTMLElement, dock: OccupiedDock): void {
     heading.draggable = true;
+    heading.ondblclick = event => {
+      const target = event.target;
+      if (event.defaultPrevented || event.button !== 0 || !(target instanceof Element)) return;
+      if (target !== heading && !target.matches('.window-title, .tabs')) return;
+      event.preventDefault();
+      this.toggleDockSize(dock);
+    };
     heading.oncontextmenu = event => { event.preventDefault(); this.dockMenu(dock, cursor(event)) };
     heading.onkeydown = event => {
       if (event.defaultPrevented) return;
