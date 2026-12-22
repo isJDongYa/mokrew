@@ -215,6 +215,15 @@ export class Workbench {
   private browserHostToken?: string;
   get nativeBrowser() { return Boolean(!this.target && this.browserHostToken && window.mokrew?.presentBrowser) }
   private get entry() { return window.mokrew ? 'desktop' : 'web' }
+  async licenseAction(request: Record<string,unknown>, signal: AbortSignal) {
+    const response = await fetch('/api/license', {
+      method:'POST', credentials:'omit', signal, headers:{...this.headers(true),'x-mokrew-web-origin':location.origin,'content-type':'application/json'},
+      body: JSON.stringify(request),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error ?? 'mk license');
+    return result;
+  }
   private headers(local = false) {
     const headers: Record<string, string> = { 'x-mokrew-entry': this.entry };
     if (this.token) headers.authorization = 'Bearer ' + this.token;

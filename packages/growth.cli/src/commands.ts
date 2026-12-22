@@ -542,6 +542,18 @@ export const commands = [
     composerCommand('goal ' + action, '', label, noArgs, async context =>
       showGoal((await context.call<Session>('goal.' + action, { session: context.needSession().id })).goal))),
   command('version', '', '显示 Mokrew 版本'),
+  command('license', '', '查看 Mokrew License 全文、声明和源码', noArgs, undefined, [
+    option('lang', 'zh-CN 或 en', '语言'), option('third-party','第三方声明'), option('source','源码及发行信息'),
+    option('notice','版权与来源'), option('document','Commercial-Grants、MCCALA、Notices、Guide 或 Examples','文档')]),
+  command('license status', '', '本机确认记录与授权状态'),
+  command('license accept', '<条款摘要> <签署人> <本人或代表权限>', '确认已阅读并接受指定版本，独立于启动导览', [3,3], undefined, [option('lang','zh-CN 或 en','语言')]),
+  command('license quote', '<全球总流水美元> <内部席位数>', '预估免费及付费席位，不授予商业权利', [2,2]),
+  command('license verify', '<凭证文件>', '离线核验授权凭证', one),
+  command('license import', '<凭证文件>', '导入已签发的商业订单', one),
+  command('license seat add', '<订单号> <internal|special> <人员标识>', '分配席位', [3,3]),
+  command('license seat remove', '<订单号> <internal|special> <人员标识>', '撤销人员访问', [3,3]),
+  command('license seat replace', '<订单号> <internal|special> <原人员> <接替者> <原因>', '真实人员变更，同席承接', [5,5]),
+  command('license check', '<订单号> <internal|special> <人员标识> <部署> [专项权利]', '核验具体授权，无权则返回错误', [4,5]),
   command('session input list', '', '查看本会话和子任务等待处理的工具输入', noArgs, context => {
     const requests = sessionInputs(context.snapshot, context.needSession());
     return list(context.numbered('inputs:' + requirePage(context), requests),

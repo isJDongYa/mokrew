@@ -38,3 +38,8 @@ __pycache__/
 Thumbs.db
 /.idea/
 /.vscode/
+
+# 私有授权记录和签约材料
+*.mokrew-grant
+*.mokrew-order
+*.mokrew-acceptance

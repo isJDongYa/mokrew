@@ -130,7 +130,7 @@ export function installation(base = installDirectory) {
       || access.filter(role => role !== 'storage').length > 1
       || access.length && (kind !== 'growth' || declaration.id === release.root)) throw new Error('组件运行权限无效');
     return {
-      ...part, access, plan, moduleRoots, format: manifests.get(part.package)?.mokrew?.document?.format, declaration: { ...declaration, evidence: item.evidence },
+      ...part, access, plan, moduleRoots, license: manifests.get(part.package)?.license, format: manifests.get(part.package)?.mokrew?.document?.format, declaration: { ...declaration, evidence: item.evidence },
       readScript(entry: string, file: string): Uint8Array | undefined {
         const root = moduleRoots.get(entry);
         if (!root || typeof file !== 'string' || !/^(?:[\w-]+\/)*[\w.-]+\.js$/u.test(file)) return;
@@ -218,6 +218,10 @@ export function installation(base = installDirectory) {
     directory: base, version: release.version, evidence, choices: release.choices, components,
     bootstrap: [release.root, ...release.bootstrap],
     root: roots[0]!, seed: one('seed'), soil: one('soil'),
+    legalMaterial(path: string): string {
+      if (!['LICENSE','LICENSE.zh-CN','NOTICE'].includes(path) && !path.startsWith('LICENSES/')) throw new Error('许可材料路径无效');
+      return verify(path);
+    },
     browserMaterial(path: string): string | undefined { return browser.has(path) && !scripts.has(path) ? verify(path) : undefined },
     launcher(name: Exclude<EntryName, 'web'>): string {
       const selected = release.launchers[name];

@@ -1,0 +1,18 @@
+Mokrew · Third-party notices / 第三方声明
+
+Third-party materials remain under their own licenses. Keep the license texts
+and attribution files beside the corresponding assets. Packaged builds include
+notices selected for the shipped components and runtime dependencies.
+第三方材料保留原有许可。应随相应资源保留许可及署名文件。构建时按选定组件及实际
+运行依赖附加声明。
+
+Electron and Chromium / 桌面运行时
+    See the runtime LICENSE and LICENSES.chromium.html outside the app directory.
+PDF / 文档资源
+    growth.document.pdf/assets/adobe-pdf-cid and assets/standard-fonts
+Editor fonts / 编辑器字体
+    growth.web/assets/editor-fonts (Fira Code and Sarasa)
+Web assets / 网页资源
+    Material Icon Theme, Mermaid and browser bundle license files
+QPDF / PDF 工具
+    scripts/qpdf-licenses in source, sand.process/qpdf/licenses when packaged

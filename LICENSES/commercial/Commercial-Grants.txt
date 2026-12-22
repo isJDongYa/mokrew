@@ -1,0 +1,183 @@
+Mokrew License 1.0
+Commercial grants and order record
+Effective 22 December 2026 for designated releases.
+
+A  Business use grant
+
+Terms to accompany §§1-14 and an order completed by both parties. Link
+this grant to a verifiable order. A and B may be issued separately or recorded
+together. Determine purpose, billing and grant scope separately for each.
+
+A.1  For the specified term and territory, Chen Jiandong permits the grantee,
+     listed affiliates and designated personnel to use the identified versions
+     on listed deployments within the seat limit. Covered purposes may
+     include internal work, development, training and ordinary professional
+     deliverables.
+     Listed affiliates receive only the internal uses specified. Central
+     purchasing confers no external service right. Sections 7.7 and 10.7 still
+     apply to cross-entity delivery or access.
+
+A.2  Report the control group, receipts band, review month, exchange basis and
+     seats. Apply one allowance under Section 5. Identify the grantee, use,
+     term and offline proof for zero-fee orders. Do not resell, rent or lend
+     free seats.
+     Identify the control group in a common record and specify how members share
+     the allowance. Members may not each claim a fresh allowance.
+
+A.3  Count authorized operators in the control group each month, remove
+     duplicates under §6 and treat documented genuine replacements as the
+     same seat. Monthly paid seats are assessed seats less the applicable
+     free allowance, floored at zero. During a transition only existing seats
+     eligible under §6.4 retain prior terms. Additions use the new band and
+     cannot consume an unused pre-crossing allowance. When bands change within
+     a month, calculate each period separately, prorating its applicable seats
+     by the fraction of calendar days in that month unless the order expressly
+     specifies a different settlement method. State currency, unit price,
+     taxes, cycle and adjustments. Confirm new charges in advance. Do not expand
+     use without confirmation. Without agreed renewal, grants expire without
+     automatic charges.
+
+A.4  The grantee manages seat assignment and withdrawal, retains necessary
+     monthly summaries and adjusts under §6. Use verification records only for
+     license administration. Both parties restrict access and delete or retain
+     records as agreed and required by law.
+     The order specifies review frequency, verification method, purpose,
+     retention period and objection channel. Keep seat evidence separate from
+     contribution title records.
+
+A.5  This grant excludes external commercial services and commercial
+     distribution. For mixed use, specify coverage and prevent double billing
+     under Schedule B. Assess the same entity’s separate internal use apart from
+     service operations covered by B.
+
+B  Service and distribution grant
+
+Only rights listed in the order are granted.
+
+B.1  List approved services, hosting, APIs, processing, distribution, embedding
+     or white labeling. Specify operators, clients, products, functions,
+     deployment, territory, term and channels.
+     Distinguish service, commercial distribution, preinstallation, onward
+     supply and copy delivery. Naming a service alone grants no distribution or
+     resale rights.
+
+B.2  Identify tenants, end users, agents, contractors and subcontractors.
+     Verifiable classes, tenants and scope may identify changing user
+     populations without collecting unrelated personal information. The provider
+     must bind delegates and specify who performs tasks, delivers notices
+     and forwards source access. Service access grants no onward service,
+     sublicensing or distribution rights. Assess copy delivery separately under
+     §§7 and 10.
+
+B.3  Agree on seats, tenants, instances, transactions, calls, revenue or a
+     flat fee. Set units, overlap rules, caps, reports and disputes. Section 5
+     allowances do not apply. Zero fees may be agreed in writing.
+     Do not meter the same covered task, operator or access twice through
+     different channels. List separate internal work, additional operations,
+     separate deployments and distribution distinctly.
+
+B.4  Same-license terms, corresponding source, access, duration and credits
+     apply separately. Before proprietary distribution, relicensing, limits on
+     source delivery, changes to access or duration, or branding changes, verify
+     all affected rights and obtain both parties’ signatures for each exception
+     under §12.4. Approval of proprietary distribution does not automatically
+     waive same-license or source duties. All unvaried duties remain. If they
+     are incompatible, do not supply in the proposed form. Preserve true origin,
+     the sole official GitHub URL and required change notices in all cases.
+     Identify exempt components, versions, recipients and scope and give a
+     licensing contact. A dead link cannot replace required source. Third-party
+     terms and rights already obtained remain intact.
+
+B.5  On expiry or termination, cease new and unauthorized services. Follow
+     agreed notice, export, migration and deletion procedures. Maintain source
+     access under §§10.8 and 13.6. Section 13 governs existing downstream
+     grants.
+     Designate a successor contact and backup host and transfer necessary
+     version records. Sections 10.3 and 10.4 and validly signed exceptions
+     continue within their respective scopes.
+
+B.6  Identify provider staff, delegated operators, end customers, external
+     functions and units separately. End users accessing only the service
+     expressly covered by B during its term need not obtain A or count as
+     internal A seats for that access. Provider staff and delegates must be
+     covered by A or expressly included in B for service operations. Do not
+     charge twice for the same operation. Assess separate internal work,
+     customer deployments, onward service, resale and delivery of copies
+     independently.
+
+AB  Commercial order record
+
+For A and B. A mutually confirmed electronic record with the same information
+may replace this form. For exceptions under §12.4 an electronic record must
+carry valid signatures of both parties or legally equivalent proof of signing.
+Ordinary issuance alone creates no exception.
+
+Parties
+    Chen Jiandong and [customer name, location, representative and contact]
+
+Grant
+    [Order ID, A or B or both, version, purpose, territory and dates]
+
+Seats
+    [Group, receipts band, review month, total, free and paid seats]
+
+Special rights
+    [Features, channels, deployments, tenants, end users or none]
+
+Roles
+    [Operators, delegates, staff, cross-entity access and delivery]
+
+Metering
+    [Unit, overlap rules, transition, reports and grant reference]
+
+Settlement
+    [Amount, currency, tax, cycle, adjustments, renewal and exit]
+
+Variations
+    [Clause numbers, substitute language, scope and term, or none]
+
+Document identification
+    [License and schedule versions, release date, text or artifact identifier,
+    representative authority and notice addresses]
+
+Allowance and changes
+    [Group and members, rolling period, exchange rate, review time zone, first
+    crossing and restoration history, old and new seats, replacements and
+    cross-month settlement]
+
+Operations and end-user access
+    [Operators covered by A or B, end-user classes covered by B, separate
+    customer deployments, distinct service and distribution grants and delegate
+    duties]
+
+Source and exit
+    [Source access per build, entitled recipients, forwarding and backup
+    contacts, retention trigger, access without the old login and handover]
+
+Itemized exceptions
+    [Separate entries for proprietary distribution, relicensing, same terms,
+    source supply, access, duration and branding. Identify components,
+    recipients, basis of authority, replacement terms and both signatures,
+    or none]
+
+Verification and continuity
+    [Proof, scope, frequency, retention, dispute review, offline verification
+    and alternative contacts]
+
+Both parties reviewed the terms. Blanks grant no waiver, free service or
+rights. Include §10.8 source access in the exit plan. An order for B alone
+does not automatically cover unlisted internal uses. Approval for proprietary
+distribution cannot substitute for itemized signed exceptions to same-license
+and source duties.
+
+Licensor
+
+Signature ________________________
+
+Name, role and date ________________________
+
+Customer
+
+Signature ________________________
+
+Name, role and date ________________________

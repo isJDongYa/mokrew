@@ -417,6 +417,8 @@ export const words = {
   resourceUnavailable: ['资源无法打开', 'Could not open resource'], eventConnectionFailed: ['事件订阅失败', 'Could not subscribe to updates'],
   terminalRequired: ['请在交互式终端运行 TUI', 'Run the TUI in an interactive terminal'],
   extensions: ['扩展', 'Extensions'],
+  aboutMokrew: ['关于 Mokrew', 'About Mokrew'],
+  aboutLicensing: ['软件版本、许可与源码、商业授权', 'Version, licenses, source and commercial grants'],
   growthManager: ['Growth 管理', 'Growth manager'],
   managementGrowths: ['安装、启用和切换组件，查看依赖和权限', 'Install and switch components, inspect dependencies and access'],
   manualThinking: ['手填思考设置', 'Enter thinking settings'],

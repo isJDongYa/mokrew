@@ -1,0 +1,68 @@
+Mokrew License 1.0
+Release and signature checklist
+For guidance only. This file adds no license terms.
+
+First release checklist
+
+- Check ownership, existing contributions and redistribution obligations.
+  Apply the Mokrew License to first-party materials. Retain the original licenses
+  and notices for fonts and other third-party materials. Review all dependencies.
+
+- Complete D and publish pricing and the free authorization process. Highlight
+  fees, replication, source, services, termination and liability. Provide a
+  downloadable copy and record identity, version, time and authority.
+
+- Before merging, verify signatures, acceptance and final changes against the
+  MCCALA contribution record (C3). Test desktop, web, CLI, source and optional
+  Growth builds. Check notices, downloads, rebuilds and post-shutdown source
+  access. Protect keys. Retain release records.
+
+- Have local counsel review title, consumer terms, disputes and the MCCALA
+  before release. This checklist is not a jurisdiction-specific legal opinion.
+
+Assent and grant records
+
+These are review steps for releases and signatures. Keep assent records
+independent of optional onboarding.
+
+- At the relevant download, business application or contribution step, provide
+  a retainable copy of the applicable version. Highlight fees, services,
+  reconstruction, source, termination and liability. Explain scope and
+  consequences and provide a channel for questions.
+
+- A checkbox or popup alone does not establish adequate notice or explanation.
+  Keep necessary evidence of version, actual notice, time, assent and authority.
+  Avoid collecting conversations or project files.
+
+- Separate platform rights from additional grants. Viewing or forking a
+  repository on GitHub alone does not establish acceptance of §9.2. Verify the
+  account type, actual licenses and evidence of assent.
+
+- Before merging, flag the different patent scopes in §2.3 and C2.4. Verify
+  patent sublicensing rights, the C3 approver and accepted scope. Preserve a
+  mapping to the reviewed work if merge commit IDs change.
+
+- Check starter templates and generated working samples. Distinguish
+  declarations from implementation and record any special grant in D.1. Do not
+  assume unrestricted reuse by default.
+
+- Match the release manifest, main text, applicable schedules, bilingual
+  versions and signed exceptions to the release or order under §12.4. Check D.1
+  for first commit, paths, exclusions, previews and fetched components. Preserve
+  third-party licenses and original credits.
+
+- Test the USD 500,000 boundary, initial over-threshold applications, repeat
+  crossings, genuine replacements, unattended work, group deployments and
+  access covered only by B. Check rates, transition, billing periods and offline
+  renewal proof.
+
+- Sample independent plugins, automatic assemblies, headless processing and
+  proprietary exceptions. Verify delivery, three-year access, account closure,
+  isolation of restricted material, corrected builds, handover contacts and
+  backup access.
+
+- Verify submission authority, employer rights, signed content, accepted
+  differences, patents, license-back exceptions and unmerged settlement.
+  Check unknown modes, mandatory compensation, author consent and cross-border
+  requirements by work type and jurisdiction. Exclude signed C3 and private
+  evidence from releases.

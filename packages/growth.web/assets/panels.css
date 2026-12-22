@@ -963,3 +963,41 @@
 .growth-preview .primary-button { color: var(--text); background: var(--accent-fill); border: 1px solid var(--focus); padding: 6px 12px }
 .growth-rows .environment-heading { align-items: flex-start }
 .growth-rows .environment-actions { max-inline-size: 100% }
+
+/* Legal documents stay readable at narrow widths and use the active theme. */
+.mokrew-legal, .legal-controls, .legal-identity {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.mokrew-legal { max-inline-size: 880px; margin-inline: auto; padding: 4px 8px 18px; gap: 14px }
+.legal-identity > strong { font-size: 1.28em; letter-spacing: -.02em }
+.legal-toolbar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center }
+.legal-toolbar select { max-inline-size: 100% }
+.legal-link { color: var(--focus); text-decoration: underline; text-underline-offset: 3px }
+.legal-text {
+  padding: 16px;
+  margin: 0;
+  background: var(--management-row);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  min-block-size: 180px;
+  max-block-size: min(44vh, 540px);
+  white-space: pre-wrap;
+  font: 0.95em/1.65 ui-monospace, monospace;
+  overflow: auto;
+  overscroll-behavior: contain;
+  user-select: text;
+}
+.legal-text:focus-visible { outline: 2px solid var(--focus) }
+.legal-controls { align-items: start; justify-items: start }
+.legal-controls[hidden], .legal-feedback:empty, .legal-controls:empty { display: none }
+.legal-controls details { inline-size: 100% }
+.legal-controls summary { cursor: pointer; font-weight: 550 }
+.legal-controls details > .legal-controls { padding: 12px 0 }
+.legal-controls p { margin: 0; line-height: 1.55 }
+.legal-controls input:not([type="checkbox"]) { inline-size: min(100%, 380px); min-inline-size: 0 }
+.legal-consent { display: flex; gap: 8px; align-items: start }
+.legal-feedback { color: var(--secondary) }

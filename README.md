@@ -1,5 +1,13 @@
 # Mokrew 墨伴
 
+[English license](LICENSE) · [中文许可](LICENSE.zh-CN) · [版权与来源](NOTICE) · [商业授权](LICENSES/commercial/Commercial-Grants.zh-CN.txt) · [贡献](CONTRIBUTING.md)
+
+Mokrew 的唯一官方 GitHub 仓库为 [isJDongYa/mokrew](https://github.com/isJDongYa/mokrew)。© 2026 陈建东（Chen Jiandong）。本版本的自有部分适用 **Mokrew License 1.0**。第三方材料保留各自条款。
+
+个人非商业使用、社区公益协作、常规教学和符合条件的独立授课可免费使用。商用需事先授权。共同控制的经营主体按全球全部业务总流水核定，不超过 500,000 美元时共享 20 个免费商业席位。经营云端处理能力或商业发行须另行取得专项授权。请通过 [jidon.j.chen@gmail.com](mailto:jidon.j.chen@gmail.com) 申请。
+
+在「管理中心 → 关于 Mokrew」或运行 `mk license --lang zh-CN` 查看全文。查看[许可、源码及授权操作指南](LICENSES/README.md)。
+
 Mokrew 是一款面向 **AI 办公与 AI 编程**的工作台。打开存放资料或代码的文件夹，告诉智能体你要完成什么，然后在同一个工作区查看进度、检查结果并继续修改。
 
 ## AI 办公

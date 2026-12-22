@@ -1,0 +1,39 @@
+import { readFileSync, statSync } from 'node:fs';
+import { installation } from '@mokrew/tree/installation';
+import { licenseText, licensing, quote } from '@mokrew/tree/licensing';
+import type { Input } from './commands.js';
+import type { Result } from './conversation.js';
+
+export function licenseCommand(path:string[], input:Input, directory:string):Result {
+  const lang = input.flags.get('lang') ?? 'en';
+  if (lang !== 'zh-CN' && lang !== 'en') throw new Error('语言应为 zh-CN 或 en');
+  const release = installation();
+  const verb = path.at(-1);
+  if (verb === 'license') {
+    const selected = ['third-party','source','notice','document'].filter(flag => input.flags.has(flag));
+    if (selected.length > 1) throw new Error('一次只可选择一份文档');
+    const key = selected[0] === 'document' ? String(input.flags.get('document')) + '-' + lang : selected[0] ?? lang;
+    const body = licenseText(key,release);
+    if (!body) throw new Error('未知许可文档');
+    return {data:key === 'source' ? JSON.parse(body) : body,text:body.trimEnd()};
+  }
+  const [a,b,c,d,e] = input.positional;
+  let data:unknown;
+  if (verb === 'quote') {
+    if (!/^\d+(?:\.\d{1,2})?$/u.test(a!) || !/^\d+$/u.test(b!)) throw new Error('请提供美元金额（最多两位小数）和席位数');
+    const [whole,part=''] = a!.split('.');
+    data = quote(Number(whole)*100+Number(part.padEnd(2,'0')),Number(b));
+  } else {
+    const info = JSON.parse(licenseText('source',release)!);
+    const request:Record<string,unknown> = { action:verb };
+    if (verb === 'import' || verb === 'verify') {
+      const file = statSync(a!);
+      if (!file.isFile() || file.size > 65536) throw new Error('凭证文件无效');
+      request.document = JSON.parse(readFileSync(a!,'utf8'));
+    } else if (verb === 'accept') Object.assign(request,{termsId:a,name:b,authority:c,language:lang});
+    else if (verb === 'check') Object.assign(request,{order:a,kind:b,operator:c,deployment:d,right:e});
+    else if (verb !== 'status') Object.assign(request,{order:a,kind:b,operator:c,next:d,reason:e});
+    data = licensing(directory,info,request);
+  }
+  return {data,text:JSON.stringify(data,null,2)};
+}

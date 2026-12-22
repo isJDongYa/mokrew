@@ -1,201 +1,819 @@
-                                 Apache License
-                           Version 2.0, January 2004
-                        http://www.apache.org/licenses/
+Mokrew License
+Version 1.0
+Copyright © 2026 Chen Jiandong. All rights reserved.
+Effective 22 December 2026 for designated releases.
 
-   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+1. Scope and parties
 
-   1. Definitions.
+1.1  The “Licensor” is Chen Jiandong in his personal capacity. “You” means the
+     individual or entity exercising licensed rights. Acceptance for an entity
+     requires authority. Modifiers grant rights in their additions under §2.6.
+     The “official project” is the Mokrew project managed and published by Chen
+     Jiandong personally. Authority to sign, manage or operate does not itself
+     transfer title.
 
-      "License" shall mean the terms and conditions for use, reproduction,
-      and distribution as defined by Sections 1 through 9 of this document.
+1.2  “Software” covers the Mokrew code, official Growths, runtime, interfaces,
+     tools, skills, documentation, assets, compiled forms and identifiable
+     portions designated in a release notice and within the Licensor’s authority
+     to license.
+     A release notice in Schedule D or an equivalent record identifies the
+     license version, first covered commit, paths, builds and exclusions.
+     Development branches, previews, standalone components and automatically
+     fetched materials are covered only to the extent designated. Lack of
+     designation does not confer free use or sublicensing rights.
 
-      "Licensor" shall mean the copyright owner or entity authorized by
-      the copyright owner that is granting the License.
+1.3  “Derivative” means a work incorporating, adapting, translating or porting
+     protected expression from the Software. Section 8 separately governs
+     products assembled with official components. Shared functions or compatible
+     interfaces alone do not establish derivation.
 
-      "Legal Entity" shall mean the union of the acting entity and all
-      other entities that control, are controlled by, or are under common
-      control with that entity. For the purposes of this definition,
-      "control" means (i) the power, direct or indirect, to cause the
-      direction or management of such entity, whether by contract or
-      otherwise, or (ii) ownership of fifty percent (50%) or more of the
-      outstanding shares, or (iii) beneficial ownership of such entity.
+1.4  Third-party materials and expressly separately licensed parts keep their
+     respective terms. Prior valid grants continue on their own terms. The
+     Licensor grants only rights he may dispose of. Each rights holder reserves
+     all rights not expressly granted.
+     The same material may be lawfully available under different grants. The
+     rights actually obtained and the scope of use determine the applicable
+     terms. Identical code alone does not invalidate a separate grant.
 
-      "You" (or "Your") shall mean an individual or Legal Entity
-      exercising permissions granted by this License.
+1.5  This version applies to designated releases. Grants are subject to their
+     conditions. Contractual duties require valid assent, such as signature or
+     an affirmative click after adequate notice. Browsing or exercising platform
+     rights alone does not imply further assent. Independent legal rights
+     remain intact.
+     The distinct contractual obligations in §9.2 require valid assent to that
+     provision. An individual’s actions do not by themselves establish assent
+     by an entity. Provide a retainable copy at contracting, highlight material
+     terms on charges, external services, reconstruction, source, contribution
+     rights, termination and liability limits, and explain them as required
+     by law. Keep separate records of software assent, orders and contribution
+     signatures. Onboarding alone does not establish assent. Limit the records
+     to what is necessary to verify the accepting party, representative
+     authority, applicable text, disclosures, affirmative act and time.
 
-      "Source" form shall mean the preferred form for making modifications,
-      including but not limited to software source code, documentation
-      source, and configuration files.
+2. Grant and reserved rights
 
-      "Object" form shall mean any form resulting from mechanical
-      transformation or translation of a Source form, including but
-      not limited to compiled object code, generated documentation,
-      and conversions to other media types.
+2.1  Subject to this License and applicable grants, the Licensor grants you
+     worldwide, nonexclusive rights for the term of the relevant rights to
+     obtain, install, run, study, copy, modify, translate, build and test the
+     Software. Sections 4 to 7 govern purposes and fees.
+     Uses within §4 require no business order. Business use under §5 requires
+     prior authorization under Schedule A. Obtain separate authorization under
+     Schedule B for each activity requiring a special grant under §7. Operations
+     and access expressly covered by B follow B.6. Zero-fee business and special
+     grants still require proof of authorization.
 
-      "Work" shall mean the work of authorship, whether in Source or
-      Object form, made available under the License, as indicated by a
-      copyright notice that is included in or attached to the work
-      (an example is provided in the Appendix below).
+2.2  You may distribute source, binaries, Derivatives and assemblies or provide
+     network features under §§7–11. Recipients receive rights directly from
+     the respective rights holders. You may not issue business grants or waive
+     duties for the Licensor.
+     The MCCALA and its record establish rights in contributions. Users may rely
+     on permissions or consents for licensees only within their own applicable
+     license or order. Templates, blank forms and other parties’ orders do not
+     expand their rights.
 
-      "Derivative Works" shall mean any work, whether in Source or Object
-      form, that is based on (or derived from) the Work and for which the
-      editorial revisions, annotations, elaborations, or other modifications
-      represent, as a whole, an original work of authorship. For the purposes
-      of this License, Derivative Works shall not include works that remain
-      separable from, or merely link (or bind by name) to the interfaces of,
-      the Work and Derivative Works thereof.
+2.3  For patent claims the Licensor may license that are necessarily practiced
+     by operating the original Software as intended, the Licensor grants
+     permission solely for authorized acts. Claims implicated only by additions,
+     other combinations or further uses are excluded.
+     The original is the implementation as supplied in the official
+     configuration of the designated release, including contributions
+     incorporated in that release. Patent permission covers making, having
+     made, using, practicing methods, offering for sale, selling, importing
+     and necessary downstream licensing only to the extent the Licensor can
+     authorize them. Each act must fall within the versions, uses, channels,
+     territories and term of the applicable software license or order. Patent
+     rights from contributions are further limited by C2.4 and the rights
+     actually obtained. They may not be sublicensed separately from authorized
+     software acts. No clearance of other patents is guaranteed.
 
-      "Contribution" shall mean any work of authorship, including
-      the original version of the Work and any modifications or additions
-      to that Work or Derivative Works thereof, that is intentionally
-      submitted to Licensor for inclusion in the Work by the copyright owner
-      or by an individual or Legal Entity authorized to submit on behalf of
-      the copyright owner. For the purposes of this definition, "submitted"
-      means any form of electronic, verbal, or written communication sent
-      to the Licensor or its representatives, including but not limited to
-      communication on electronic mailing lists, source code control systems,
-      and issue tracking systems that are managed by, or on behalf of, the
-      Licensor for the purpose of discussing and improving the Work, but
-      excluding communication that is conspicuously marked or otherwise
-      designated in writing by the copyright owner as "Not a Contribution."
+2.4  You retain rights in original changes unless separately assigned. Your
+     business data, prompts, documents, code and other outputs do not become
+     subject to this License merely through use. Protected parts of the Software
+     included in outputs remain subject to their applicable terms.
 
-      "Contributor" shall mean Licensor and any individual or Legal Entity
-      on behalf of whom a Contribution has been received by Licensor and
-      subsequently incorporated within the Work.
+2.5  The Licensor may issue separate grants within his rights. Ordinary seats
+     confer no rights to offer services, white-label, relicense or waive source
+     obligations.
+     Separate grants operate only within their stated scope. The license back
+     in C2.7 and valid sublicenses under it operate on their own terms. Section
+     12.4 governs exceptions varying general duties.
 
-   2. Grant of Copyright License. Subject to the terms and conditions of
-      this License, each Contributor hereby grants to You a perpetual,
-      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-      copyright license to reproduce, prepare Derivative Works of,
-      publicly display, publicly perform, sublicense, and distribute the
-      Work and such Derivative Works in Source or Object form.
+2.6  When supplying covered changes externally, grant every lawful direct and
+     downstream recipient the Section 2 rights in the additions you control on
+     these same terms, including use, copying, modification and redistribution.
+     Do not supply additions you cannot so license.
+     Distributors must identify the additions, respective rights holders, scope
+     and origin for each release. The direct grant takes effect upon lawful
+     receipt subject to the applicable conditions. Discontinuing maintenance
+     does not itself revoke an effective grant.
 
-   3. Grant of Patent License. Subject to the terms and conditions of
-      this License, each Contributor hereby grants to You a perpetual,
-      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-      (except as stated in this section) patent license to make, have made,
-      use, offer to sell, sell, import, and otherwise transfer the Work,
-      where such license applies only to those patent claims licensable
-      by such Contributor that are necessarily infringed by their
-      Contribution(s) alone or by combination of their Contribution(s)
-      with the Work to which such Contribution(s) was submitted. If You
-      institute patent litigation against any entity (including a
-      cross-claim or counterclaim in a lawsuit) alleging that the Work
-      or a Contribution incorporated within the Work constitutes direct
-      or contributory patent infringement, then any patent licenses
-      granted to You under this License for that Work shall terminate
-      as of the date such litigation is filed.
+2.7  Rights in the additions are subject to this License. An applicable order
+     under §§5 and 7 satisfies the corresponding business conditions for the
+     additions for that use. A modifier may not require duplicate seat licenses.
+     An order does not transfer title to additions or prevent separate charges
+     for independent plugins, maintenance or distinct professional services.
 
-   4. Redistribution. You may reproduce and distribute copies of the
-      Work or Derivative Works thereof in any medium, with or without
-      modifications, and in Source or Object form, provided that You
-      meet the following conditions:
+3. Actual use and evasion
 
-      (a) You must give any other recipients of the Work or
-          Derivative Works a copy of this License; and
+3.1  This section applies to every grant, allowance, exception and special
+     authorization. Assess the actual task, who organizes or controls it, who
+     principally receives the work, the customers served and the financial
+     arrangements.
 
-      (b) You must cause any modified files to carry prominent notices
-          stating that You changed the files; and
+3.2  When acting under an organization’s direction, commission or control
+     primarily to carry out its business, production, training or research
+     and development tasks, classify that use according to the organization’s
+     purpose. Personal devices, off-hours work or the organization having no
+     installation or account do not change this test. Apply §6.7 to distinguish
+     directed operations from independent work products.
 
-      (c) You must retain, in the Source form of any Derivative Works
-          that You distribute, all copyright, patent, trademark, and
-          attribution notices from the Source form of the Work,
-          excluding those notices that do not pertain to any part of
-          the Derivative Works; and
+3.3  You may not evade obligations through employees, contractors, schools,
+     communities, affiliates, proxy accounts or automation. Splitting receipts,
+     rotating seats, pooling personal exemptions, subcontracting, rebranding
+     assemblies or rewriting in stages may not defeat seat, attribution, source
+     or special authorization requirements.
+     Consider who directs operations, what must be delivered, acceptance
+     criteria, who pays and who benefits, even if the transaction is split into
+     courses, sponsorships, consulting or other items.
 
-      (d) If the Work includes a "NOTICE" text file as part of its
-          distribution, then any Derivative Works that You distribute must
-          include a readable copy of the attribution notices contained
-          within such NOTICE file, excluding those notices that do not
-          pertain to any part of the Derivative Works, in at least one
-          of the following places: within a NOTICE text file distributed
-          as part of the Derivative Works; within the Source form or
-          documentation, if provided along with the Derivative Works; or,
-          within a display generated by the Derivative Works, if and
-          wherever such third-party notices normally appear. The contents
-          of the NOTICE file are for informational purposes only and
-          do not modify the License. You may add Your own attribution
-          notices within Derivative Works that You distribute, alongside
-          or as an addendum to the NOTICE text from the Work, provided
-          that such additional attribution notices cannot be construed
-          as modifying the License.
+3.4  Employment, a general study allowance, unconditional donations, improved
+     skills or incidental benefits alone do not establish commissioned business
+     use. Assess independent learning, development and commissioned outputs on
+     their facts.
 
-      You may add Your own copyright statement to Your modifications and
-      may provide additional or different license terms and conditions
-      for use, reproduction, or distribution of Your modifications, or
-      for any such Derivative Works as a whole, provided Your use,
-      reproduction, and distribution of the Work otherwise complies with
-      the conditions stated in this License.
+3.5  Obtain the grant matching the actual use. Qualifying users may still claim
+     free business seats under §5. The Licensor will not charge twice for the
+     same grant. Do not extend an exception to other activities.
 
-   5. Submission of Contributions. Unless You explicitly state otherwise,
-      any Contribution intentionally submitted for inclusion in the Work
-      by You to the Licensor shall be under the terms and conditions of
-      this License, without any additional terms or conditions.
-      Notwithstanding the above, nothing herein shall supersede or modify
-      the terms of any separate license agreement you may have executed
-      with Licensor regarding such Contributions.
+3.6  Assess each task separately when personal, teaching and organizational
+     uses overlap. Describing business work as study, portfolio development,
+     a contest, charity, community activity or freelance work does not change
+     its purpose.
+     Assess free and commercial tasks separately even within one account,
+     class, location or deployment. Those engaged only in free uses do not
+     automatically occupy business seats by sharing that environment.
 
-   6. Trademarks. This License does not grant permission to use the trade
-      names, trademarks, service marks, or product names of the Licensor,
-      except as required for reasonable and customary use in describing the
-      origin of the Work and reproducing the content of the NOTICE file.
+4. Personal, community and educational use
 
-   7. Disclaimer of Warranty. Unless required by applicable law or
-      agreed to in writing, Licensor provides the Work (and each
-      Contributor provides its Contributions) on an "AS IS" BASIS,
-      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
-      implied, including, without limitation, any warranties or conditions
-      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
-      PARTICULAR PURPOSE. You are solely responsible for determining the
-      appropriateness of using or redistributing the Work and assume any
-      risks associated with Your exercise of permissions under this License.
+4.1  Personal noncommercial use, genuine noncommercial community work,
+     public-interest activities and noncommercial academic research are
+     free without seat limits. An organization’s legal status alone does not
+     determine eligibility. Assess distinct uses separately.
 
-   8. Limitation of Liability. In no event and under no legal theory,
-      whether in tort (including negligence), contract, or otherwise,
-      unless required by applicable law (such as deliberate and grossly
-      negligent acts) or agreed to in writing, shall any Contributor be
-      liable to You for damages, including any direct, indirect, special,
-      incidental, or consequential damages of any character arising as a
-      result of this License or out of the use or inability to use the
-      Work (including but not limited to damages for loss of goodwill,
-      work stoppage, computer failure or malfunction, or any and all
-      other commercial damages or losses), even if such Contributor
-      has been advised of the possibility of such damages.
+4.2  Ordinary school instruction, student learning and assignments, lesson
+     preparation, classroom demonstrations and course labs are free. Ordinary
+     tuition and teacher salaries do not affect eligibility. Separate commercial
+     training businesses operated by schools fall under §4.4.
+     Assess school administration, business operations, commissioned production
+     and separate sales of software capabilities according to their actual
+     purposes.
 
-   9. Accepting Warranty or Additional Liability. While redistributing
-      the Work or Derivative Works thereof, You may choose to offer,
-      and charge a fee for, acceptance of support, warranty, indemnity,
-      or other liability obligations and/or rights consistent with this
-      License. However, in accepting such obligations, You may act only
-      on Your own behalf and on Your sole responsibility, not on behalf
-      of any other Contributor, and only if You agree to indemnify,
-      defend, and hold each Contributor harmless for any liability
-      incurred by, or claims asserted against, such Contributor by reason
-      of your accepting any such warranty or additional liability.
+4.3  Independent personal instruction, tutoring, writing teaching materials
+     and recording or publishing original tutorials are free. Individuals may
+     earn teaching fees, royalties, course or material sales, advertising and
+     platform revenue, sponsorships and tips. This exception covers instruction
+     and content creation only.
 
-   END OF TERMS AND CONDITIONS
+4.4  Commercial training providers, vocational boot camps, corporate training
+     and training businesses operating in an individual’s name follow commercial
+     rules. Relevant factors include centralized enrollment with a teaching or
+     delivery team and institutional control of teaching and assessment. Fees
+     or audience size alone do not defeat §4.3. A business purchasing a public
+     course for employees to watch does not disqualify the independent author.
+     If an organization requires hands-on use of the Software for specified
+     tasks, assessments or deliverables, assess that operation under §3.
 
-   APPENDIX: How to apply the Apache License to your work.
+4.5  Passive viewers do not occupy seats. Sales of hosted access, processing
+     capabilities or software copies are assessed separately under §7.
+     Assess quotas, hosted accounts, processing or copies supplied in return
+     for tuition, membership fees, tips or sponsorship separately from teaching
+     and creation.
 
-      To apply the Apache License to your work, attach the following
-      boilerplate notice, with the fields enclosed by brackets "{}"
-      replaced with your own identifying information. (Don't include
-      the brackets!)  The text should be enclosed in the appropriate
-      comment syntax for the file format. We also recommend that a
-      file or class name and description of purpose be included on the
-      same "printed page" as the copyright notice for easier
-      identification within third-party archives.
+4.6  Individuals controlling content, pace and delivery may teach or publish
+     original courses using marketing, payment or editing support or sponsorship
+     without losing eligibility on that basis alone. Commissioned corporate
+     training and institutionally directed commercial courses fall under §4.4.
+     Consider who sets topics and tasks, supplies business data, controls
+     execution, accepts the work and benefits from it. Later benefits alone
+     do not reclassify genuine independent study, ordinary teaching support or
+     unconditional support.
 
-   Copyright {yyyy} {name of copyright owner}
+4.7  To the extent the Licensor can authorize it, independent teaching may
+     include proportionate use of interface images, recordings and necessary
+     code excerpts with attribution. Independent course content keeps its
+     own terms. Assess working components, full projects and hosted access
+     separately.
 
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
+5. Business grants and gross receipts
 
-       http://www.apache.org/licenses/LICENSE-2.0
+5.1  Self-employment, internal business operations and other uses seeking direct
+     or indirect economic gain are commercial, subject to express exceptions
+     including §4. Obtain a written or verifiable electronic business grant from
+     the Licensor before starting, even when no fee is due.
+     Operations or access expressly covered by B follow B.6. Trials, pending
+     requests, loss of contact, expiry or pending renewal do not create new
+     business rights. Other effective grants that have not expired or ended, and
+     rights independently available by law, remain intact.
 
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
+5.2  On the first of each month, aggregate worldwide gross business receipts
+     over the preceding 12 complete calendar months. For an operating history
+     of less than 12 months, count the actual period through the end of
+     the preceding month. Controlling, controlled and commonly controlled
+     businesses share one allowance. Control means the practical power to direct
+     management. Include individual businesses and other operating organizations
+     under the same effective control. Adding a newly formed member does not
+     shorten the history of existing members. Use calendar months in Beijing
+     time for the entire group unless its orders uniformly provide otherwise.
+     Use the review for the application month on first application. On first
+     application, a new business with no full month of operations uses actual
+     receipts from commencement through the application date.
+
+5.3  Count gross external receipts across all businesses, including those
+     unrelated to Mokrew. Use the full amount paid by customers before platform
+     commissions or revenue splits. Deduct no costs, channel fees, payroll,
+     taxes or losses. Profit is irrelevant.
+     Attribute the full payment to the business primarily responsible for
+     delivery. An agent that merely collects and can document another’s
+     entitlement counts only its own service consideration. The principal still
+     counts the full customer payment. Businesses may not relabel their own
+     sales as collections. Personal receipts unrelated to business are excluded.
+
+5.4  Exclude genuine loans, equity financing and internal transfers. Count
+     each transaction once. For non-USD receipts use the main settlement bank’s
+     average rate for the receipt month or a public monthly average both parties
+     accept if unavailable. Record and use a consistent source.
+     Do not select rates transaction by transaction for advantage. Retain
+     precision until receipts for the full assessment period are totaled at each
+     review. Compare the threshold after rounding that final USD amount to the
+     nearest cent, with half cents rounded up.
+
+5.5  At or below USD 500,000 the first 20 business seats are free. Pay only for
+     the excess. Above USD 500,000 every business seat is paid. Section 7 grants
+     are separate.
+     The control group shares one allowance. Determine monthly use under §6 and
+     A.3. It does not offset charges or units under B. Section 6.4 governs first
+     crossings, additional seats during transition and renewed eligibility.
+
+5.6  Count prepayments, subscriptions and collections through others when the
+     customer pays. Include noncash consideration at verifiable fair value upon
+     receipt. Do not count performance or settlement again. Apply documented
+     actual refunds to the original receipt month.
+     Retain valuation and refund evidence. At the next review, recalculate
+     refunds against original receipt months still in the review window. Do
+     not reopen compliant settled periods except for fraud, material reporting
+     error, written agreement or as required by law.
+
+5.7  Splits, collection agents and contract transfers do not reset the period.
+     At the first review after an acquisition, count the current group’s
+     preceding 12 full months of external receipts without duplication,
+     subject to §5.2 for histories of less than 12 months. Ordinary trade does
+     not establish common control. Count receipts before and after a change
+     of control according to the group at review and verifiable business
+     attribution. Restructuring does not create another transition on crossing
+     the threshold.
+
+6. Seats and changes in eligibility
+
+6.1  One seat covers one individual authorized to operate the Software. Assign
+     seats to the people enabled during the grant. Count the same person only
+     once across accounts, devices, clients and workspaces. Concurrent sessions
+     and installations do not set the count.
+     Record seat assignments and their start and withdrawal dates monthly. Count
+     a person once within a control group for the same authorized use. Assess
+     operations for unrelated clients under each client’s grant.
+
+6.2  Count employees, interns, contractors and people operating indirectly
+     through systems, bots or shared access points. Exclude recipients of
+     completed work alone. Reassign a seat after a genuine change of users.
+     Rotating access among multiple users is prohibited.
+     A genuine departure or reassignment requires prior withdrawal of the old
+     access and a recorded reason. The replacement takes the same seat with no
+     extra monthly count. Count each person if prior access continues, users
+     work in shifts, alternate temporarily or dispatch tasks through a shared
+     account. Exclude the same service access already covered under B.6.
+
+6.3  Accounts, service processes and AI agents neither count as individual seats
+     nor replace the humans operating them. Count those authorized to configure
+     or control internal unattended tasks. Where operators cannot be identified,
+     specify a measure in the grant.
+     Unattended operation alone cannot justify zero seats. State who controls
+     the tasks, how usage is measured and when it is reviewed.
+
+6.4  If the control group already exceeds USD 500,000 on its first application,
+     all business seats are paid from first use. A compliant group previously
+     enjoying the allowance has one transition of 30 consecutive days from
+     midnight at the start of its first monthly review date above the threshold.
+     Only seats properly assigned before crossing retain prior terms, never
+     beyond the grant term. Obtain authorization for additions in advance at
+     the current receipts band. Adjust authorization or stop uncovered use
+     before expiry. Do not reprice earlier compliant periods. Upon renewed
+     eligibility, an approved adjustment request takes effect from the review
+     establishing renewed eligibility, without automatic retroactive refunds.
+     Determine the first crossing from the group’s continuous operating
+     history. Requalification or a change of contracting entity does not reset
+     the transition. A later crossing is charged at the full band from that
+     review date.
+
+6.5  A reasonable eligibility dispute may require relevant aggregate evidence,
+     preferably redacted. Seat verification alone cannot require private source
+     code, conversations or raw customer data.
+     State the issue, period and necessary scope in writing. Allow reasonable
+     time for explanations, corrections or a mutually accepted independent
+     review. Do not repeat a review without new facts. Resolve any unverified
+     disputed portion under the order and §§13–14. A dispute alone does not
+     establish that all use is unauthorized.
+
+6.6  Specify the application channel, eligibility and term for zero-fee business
+     grants. Application alone grants nothing. Proof of authorization may be
+     kept offline.
+     Proof must identify the issuer, grantee, version, deployment, seats,
+     purpose, review month, term and verification method. Grants, confirmed
+     electronic orders and changes must be downloadable and retainable. If
+     online verification is temporarily unavailable, check valid offline proof
+     or retained order records. A technical failure alone neither cancels nor
+     extends a valid grant.
+
+6.7  Count contractors operating a client deployment under client direction
+     toward that client’s seats. Assess contractors controlling their own tools
+     and independently producing professional work on their own use. A client
+     merely accepting completed work does not count.
+     If the client directs personnel in carrying out its tasks,
+     contractor-supplied devices or cloud accounts alone do not make the
+     work independent. Apply §7 separately if the contractor sells processing
+     capabilities.
+
+7. Commercial services and distribution
+
+7.1  Prior written authorization from the Licensor is required to commercialize
+     the Software’s capabilities for third parties, directly or indirectly. This
+     applies where customers can invoke a function on demand, in batches or on
+     a schedule, or effectively buy processing performed by the Software. One
+     function can qualify.
+     Consider whether customers can select inputs and parameters, dispatch
+     repeated tasks, inspect queues or buy standardized processing. A
+     service name, output format or billing unit alone does not determine
+     classification.
+
+7.2  This covers hosted workbenches, cloud agents, APIs, bots, white-label
+     platforms and processing services. Unmodified code, no distribution, a
+     hidden interface, results-only delivery or human relays confer no exemption
+     by themselves. Subscriptions, bundles, advertising, lead generation and
+     collection through others also count.
+     Assess equivalent capabilities supplied through courses, memberships,
+     bundled credits, related-party transactions or staff relays on their
+     substance. Provide source access and origin notices under §§10.2 and 11.2
+     even without a visible interface or direct login. If a valid exception to
+     source access is signed under §12.4, follow §11.6 and B.4.
+
+7.3  Internal work by staff using a private cloud controlled by the same legal
+     entity for its own operations, or professional work involving independent
+     judgment, normally follows the underlying use. Delivering reports, files
+     or code alone is not a hosted service when customers buy completed work
+     and cannot direct the Software. Generic infrastructure alone does not
+     trigger this rule. A professional must make substantive judgments and
+     take responsibility for the deliverable. Format checks, button clicks or
+     mechanical forwarding alone do not establish this exception.
+
+7.4  Obtain separate written distribution rights for sales of copies,
+     commercial bundles, white-label distribution, commercial preinstallation,
+     or commercially embedding the Software in or supplying it with goods
+     or services. Assess giveaways with paid products, customer acquisition
+     promotions and delivery through affiliates according to actual business
+     purpose. Service and distribution rights are granted separately. Seats,
+     small-business eligibility, source disclosure and free trials cannot
+     substitute for a special grant.
+
+7.5  Genuine noncommercial public-interest hosting may proceed under §§4, 10 and
+     11. Obtain the applicable grant before commercializing it.
+     Genuine noncommercial mirrors and distribution must also comply with §§8,
+     10 and 11 as applicable.
+
+7.6  The customer providing hardware, a cloud account, model keys or a copy
+     does not determine the grant. Providers who retain control over task
+     dispatch, execution or quotas and derive a benefit from supplying covered
+     functionality need a service grant even for execution on customer devices.
+
+7.7  Where affiliates or partners split billing, customer acquisition, the
+     interface and operations, assess their roles, control and benefits
+     together. Identify operators and delegates. Generic infrastructure, payment
+     processing or transmission alone is insufficient.
+     Central purchasing alone is not a service. A may cover a shared affiliate
+     deployment only if it names the parties and each party’s own use and no
+     party operates a business supplying processing. Assess cross-entity supply,
+     source and origin duties separately under §§10–11. One party signing cannot
+     replace another’s required authorization or valid assent.
+
+7.8  If a licensed customer directs the work and controls deployment,
+     installation, troubleshooting or maintenance on instructions alone does
+     not trigger a service grant. Assess actual operator seats, distribution of
+     copies and any supply of functionality separately under Sections 6 and 7.
+     Describing the contract as maintenance does not exempt a provider that
+     controls execution and supplies processing or quotas.
+
+8. Growths and assembled products
+
+8.1  An “Independent Growth” is an independently authored, clearly separable
+     plugin that interoperates through public interfaces, Traits, protocols
+     or data formats and contains no official implementation subject to this
+     License. Its author may choose its terms, keep it proprietary and charge
+     for it.
+     Renaming or splitting covered downstream changes does not qualify them
+     for the independent plugin exception. Independently licensed material
+     demonstrably obtained under a separate grant follows that grant.
+
+8.2  Independence does not depend on name, directory, language, process
+     boundary, discovery, startup loading or build-time inclusion. Offering a
+     standalone plugin on a marketplace alone does not distribute the Software.
+     Assess the developer’s own use of Mokrew separately.
+
+8.3  Anyone assembling a product with covered official code, libraries, runtime,
+     interface or Growth must comply for that use and assembled product. This
+     includes static linking, dynamic loading, installer retrieval, first-run
+     downloads, separate containers and runtime composition.
+     This clause preserves the standalone interoperability boundary in §8.6 and
+     does not transfer title to or licensing authority over independent plugins
+     to the assembly distributor.
+
+8.4  An assembly retaining the official runtime after replacing every official
+     plugin remains subject to §§7, 10 and 11. A repackaged modification of
+     the official XLSX component remains a Derivative. Independent plugins keep
+     their own terms without exempting the bundle.
+
+8.5  Independent implementation of a public specification or use of separately
+     licensed Seed Growth Tree alone does not trigger this License. Check
+     the terms of copied SDKs, templates, skills, generated samples or other
+     official code. Any special permission for starter code is limited to the
+     files, versions and purposes in the release notice.
+     Check starter code, generated code, adapters and launchers separately for
+     covered implementation. Distinguish declarations from generated output
+     retaining executable implementation.
+
+8.6  Declaring a Trait, using types absent from the shipped build, calling
+     a host independently installed and licensed by the user or documenting
+     installation alone does not make an independent author an assembly
+     distributor. Charging for the plugin’s own features alone does not trigger
+     §7. Assess commercial provision of the host software’s capabilities
+     separately. Under §7.6, distinguish hosts controlled by customers from
+     those directed or operated by developers, including remote execution on
+     customer devices. License the author’s own use according to its purpose.
+
+8.7  Assembly rules apply if a supplier arranges scripts, installers, images or
+     remote processes to fetch and combine covered runtime code into a usable
+     product. Consider the actual delivery even with a user click, separate
+     payments, multiple downloads or replacement of all optional Growths.
+
+8.8  The assembly distributor bears the package duties in Section 10.
+     Independent plugins keep their own licenses. Provide a way to build covered
+     parts using interface instructions, substitute settings or stubs. Official
+     implementation included in a plugin is outside the plugin exception.
+     The distributor must verify that the chosen delivery is compatible with
+     each independent component’s terms. Distinguish covered implementation,
+     necessary build materials, independent plugins and separately licensed
+     components in the manifest.
+
+9. AI assistance and replication
+
+9.1  You may use AI to read, retrieve, explain, debug, review and test code,
+     make tutorials, develop Growths, contribute patches or build compliant
+     Derivatives. Private indexes are allowed within the grant. Check your
+     authority to disclose material before sending it to an external tool.
+     Respect confidentiality, personal data and third-party permissions.
+     Disclose AI use relevant to contribution rights or confidentiality
+     under C1.3.
+
+9.2  Where lawful and validly accepted, if you systematically extract and
+     reconstruct a substitute or major component from the specific covered
+     implementation by AI, manual or mixed methods, meet equivalent conditions
+     under §§5–7, 10 and 11 for that use or obtain prior written permission.
+     This does not change title to independent work.
+     A major component performs a distinct core function and has had its
+     specific implementation substantially reconstructed. Examine the accepted
+     version, actual participation, provenance, extraction process and concrete
+     links to the result. Equivalent duties cover the identifiable reconstructed
+     parts and their actual use or supply. Assess purely internal use under
+     §§5, 6 and 10.5 without requiring unrelated code to be made public. Assess
+     external supply under §§7, 10 and 11 separately and accurately distinguish
+     reconstruction, direct reuse and independent creation.
+
+9.3  Implementation materials include source, interface assets and detailed
+     implementation specifications, pseudocode, test examples and intermediate
+     representations extracted from them. Consider the whole process. Changes
+     of language, model or personnel, deleting intermediates or splitting work
+     across agents do not alone remove duties, even without verbatim copying.
+
+9.4  Compliant ports and refactoring are allowed. This section preserves
+     independent creation, general knowledge and legally protected observation,
+     study, testing and interoperability.
+
+9.5  This section grants no separate training or corpus resale rights and
+     imposes no general training ban. Assess those activities under existing
+     grants and applicable law.
+
+9.6  This section also covers commissioned reconstruction. A person who knows
+     another is reconstructing to evade these conditions must not specifically
+     prepare or supply intermediate material sufficient to reconstruct that
+     implementation for that purpose. Assess the actual division of work.
+     General models, tools, hosting, teaching or advice alone do not trigger
+     this clause. Each participant is accountable according to the duties it
+     validly accepted, its own acts and applicable law.
+
+9.7  Assess direct reuse of protected expression under Sections 1, 2, 8, 10 and
+     11 without requiring substitution of the whole product. Similar functions,
+     compatibility, access or a similarity score alone do not establish
+     reconstruction. Sections 9.4 and 14.2 continue to apply.
+
+10. Same terms and corresponding source
+
+10.1  When supplying the original, a Derivative or an assembly with official
+      components externally, pass this version of the License to recipients
+      in full. Apply the same conditions to the Software, its derivatives and
+      the assembled distribution as a whole. Preserve commercial restrictions,
+      origin and downstream rights.
+      The same terms govern covered parts and the acts of assembly and supply.
+      Materials eligible for independent licensing under §§8 and 10.4 need not
+      change their terms. Identify each applicable license and its recipients.
+      Signed exceptions under §12.4 operate only within their express scope.
+
+10.2  Supply corresponding source for each copy to recipients at no charge.
+      For externally available network functionality, give interacting users
+      a prominent free source link in the service, including users of bots and
+      unmodified hosted versions. Enclose source or link to the exact version.
+      When selling processing, provide applicable license texts, origin notices
+      and free source access to the commissioning customer and end users able
+      to initiate or control tasks, including files-only delivery or operation
+      through staff. Task receipts, email, API documentation or a customer
+      portal may be used if effective. Intermediaries must forward access as
+      agreed and the operator must ensure it works. Mere recipients of finished
+      work who do not buy, invoke or control processing are not interacting
+      users on that basis alone. Ordinary independent deliverables follow §§7.3
+      and 11.5.
+
+10.3  Include the preferred form for modification, patches, component versions,
+      assembly manifest, necessary build scripts and instructions to rebuild
+      covered portions. Maintain access throughout distribution or service and
+      for at least three years after that version was last supplied. Replace
+      broken upstream links.
+      Each distributor and operator measures the period from its own last
+      external supply of the particular build. Rolling releases, staged
+      deployments and tenant-specific builds must remain traceable to the actual
+      build and dependency versions. Independent downstream supply does not
+      restart the upstream period. Resupplying only source, notices or access
+      credentials for that build to existing entitled recipients to fulfill
+      existing duties does not restart the period. A fresh distribution or
+      resumption of service for that build sets a new last supply date.
+
+10.4  Independent plugins and separable third-party materials keep their terms.
+      This section requires no disclosure of their independent source, unrelated
+      backends, keys, customer data or personal information. Use sample
+      configurations and interface instructions to make covered parts buildable.
+      Do not conceal covered code in exempt modules.
+      Where a substantiated title dispute, confidentiality duty or legal
+      prohibition makes restricted disclosure necessary, suspend only the
+      necessary part. Promptly notify entitled recipients of affected builds,
+      scope, reasons that may be disclosed and corrective steps. Preserve
+      necessary records and supply lawful parts. Promptly secure rights, remove
+      or replace material and resume lawful performance when the obstacle ends.
+      Identify corrected builds separately. Never pass them off as originals.
+      Self-imposed confidentiality cannot evade duties. Unauthorized use and
+      distribution must stop immediately.
+
+10.5  Private changes within one legal entity need no public release. Source
+      delivery and commercial permission do not substitute for each other.
+      A signed exception must address the same-license duty, source delivery,
+      access point and survival period separately. Waiving one duty does not
+      imply waiver of the others.
+
+10.6  This section does not itself transfer any rights held by a modifier.
+      A separate valid assignment or license remains effective. The Licensor
+      must first secure the relevant rights to offer proprietary terms, change
+      the license or waive source obligations for those additions. Independent
+      plugins and separately licensed materials keep their terms.
+
+10.7  Browser, LAN, SSH or remote access confined to authorized personnel for
+      one entity’s own operations does not itself constitute external service.
+      Group accounting does not extend that boundary. Identify parties’ roles
+      in cross-entity deployment, delegated access and copy delivery in business
+      orders.
+      Supplying another legal entity with a copy or functionality for its own
+      operations triggers external supply duties toward it and the relevant
+      interacting users. Access by a delegate acting solely on instructions
+      within the principal’s controlled environment, without independent use
+      rights or a copy, is not by itself an external supply of functionality.
+      Assess actual operators under §6.
+
+10.8  On external distribution or operation, record the source, modifications
+      and build information available for each version. Provide a matching
+      archive or stable download. Before shutdown, offer entitled users
+      continued access independent of the old login, without payment or renewal.
+      Expiry, termination, migration, shutdown or account closure does not
+      shorten §10.3. Distributors and operators must retain version evidence,
+      alternative access and transfer records. Promptly restore or replace
+      unexpectedly interrupted access. Sections 10.4 and 13.6 continue to apply.
+
+11. Origin, branding and outputs
+
+11.1  Retain copyright, credit, license, third-party and change notices. Each
+      external Derivative, mirror or assembly must state its base version and
+      the full URL of the sole official GitHub repository named in that release.
+      The same origin information is required for unmodified redistribution,
+      containers, packages and external services. Notice duties extend only to
+      the relevant supply and materials.
+
+11.2  Display the notice in applicable READMEs, package NOTICE files, About
+      or license pages, CLI license output and service license links. Headless
+      APIs use their documentation. Identify modifier, date and key changes in
+      Schedule D or equivalent bilingual text.
+      Deliver notices for processing without a user interface through the
+      channels in §10.2. Offline devices may include a readable file retaining
+      the full URL and a workable way to obtain source.
+
+11.3  Forks and mirrors may add their own links. Do not replace the official URL
+      with another repository, short link or product page. Clearly label both
+      the official URL and matching source link, which may differ.
+      After migration preserve the release-time URL as historical origin and
+      identify the sole current URL separately from a verifiable migration
+      notice. Historical locations, mirrors and source downloads may not be
+      represented as additional official repositories.
+
+11.4  Truthful, necessary origin and compatibility statements are permitted.
+      Without permission, do not use names, logos, domains, store listings
+      or advertising to imply endorsement, impersonate the project or confuse
+      origin. Rebranding preserves credit duties.
+
+11.5  Users need no Mokrew credit on independently created documents, images,
+      courses or programs. Attribution under §4.7 applies only to the Software
+      materials used.
+
+11.6  Unmodified hosting, redistribution of individual official components and
+      headless services must display the full URL of the sole official GitHub
+      repository and applicable source access. Rebranding may move a notice
+      if it remains clear and accessible. Business grants and branding changes
+      under B may not remove true origin, the official URL or required change
+      notices. Only for parts expressly exempted in writing from source delivery
+      or access duties, identify the scope and contact under B.4. Keep working
+      links for all nonexempt parts.
+
+12. Rights management and versions
+
+12.1  Chen Jiandong, in his personal capacity, is the sole owner of the official
+      Mokrew project. To the fullest extent permitted by applicable law, he
+      alone holds the copyright and other intellectual property rights in the
+      content he independently creates for the project, together with all rights
+      validly assigned to him.
+      Chen Jiandong holds the economic rights in his original work and rights
+      validly assigned to him. He exercises licensed rights within their scope.
+      Contributors retain attribution and other rights preserved by law. Title
+      to independent plugins and third-party materials does not change.
+      Contributions, collaboration, funding, use, distribution and commercial
+      cooperation do not by themselves confer co-ownership or any other joint
+      interest in the official project. Nor do they confer a right to manage
+      the project, participate in its decisions or share in its proceeds.
+      Compensation due by law or separate agreement remains payable.
+      Project governance, economic rights, patent licenses and brand rights each
+      depend on their own legal basis. A statement of project ownership does not
+      replace an assignment or another party’s required consent.
+
+12.2  Schedule C is the Mokrew Contributor Copyright Assignment and License
+      Agreement (MCCALA). Before merging an external contribution into an
+      official Mokrew version, confirm title, signatures and written acceptance
+      under Schedule C. Transfer or fallback rights in accepted material take
+      effect only under C2.1. Feedback, questions, independent plugin releases
+      and lawful downstream distribution do not by themselves transfer title.
+      Merging changes into a downstream project alone does not require an
+      assignment to Chen Jiandong.
+
+12.3  Subject to applicable law and within the scope of his rights and licenses,
+      Chen Jiandong alone decides whether to release official versions,
+      continue or end their maintenance, commercialize them, distribute them
+      in closed-source form, or license or sublicense them. He alone sets
+      and revises licensing policy, selects or changes the license for future
+      releases and determines the project’s official interpretation of its
+      licensing policy.
+      Chen Jiandong or a representative he designates in writing publishes
+      official versions, explains policy and issues grants. Others may not
+      purport to speak or contract on his behalf. Guidance cannot unilaterally
+      rewrite existing grants, exclude objections or restrict statutory
+      remedies.
+      A representative may act only within the scope of written authority.
+      Official interpretations do not empower either party to decide contractual
+      disputes unilaterally. This License and applicable agreements continue to
+      govern existing grants and ongoing obligations.
+      Document representatives’ authority, term, changes and revocation in
+      verifiable writing. Operating through a company, collecting fees or
+      maintaining the project on request does not itself transfer personal
+      rights. On a change of representative or lawful succession, notify
+      affected parties and arrange continuity for existing grants, licenses
+      back, payments, verification and source delivery. Promptly update
+      the verification channel specified in the release notice when issuing
+      authority changes or is revoked.
+
+12.4  Each release is governed by the version of the Mokrew License expressly
+      designated at release. New terms apply to the releases expressly
+      designated. Updates do not automatically replace earlier terms unless
+      validly agreed.
+      A signed exception must identify each varied clause and its scope. The
+      applicable version continues to govern other matters. Separate written
+      exceptions signed by both parties apply only to the rights, terms, scope
+      and duration expressly identified.
+      Mention of another agreement, website or address does not incorporate its
+      contents into this License. Changes to those contents or official guidance
+      do not amend this License or existing grants. Terms governing third-party
+      materials and services apply independently.
+      Mandatory law and valid preexisting rights take precedence. D identifies
+      release coverage. A, B and the mutually confirmed AB govern the relevant
+      business grants. C1, C2 and signed C3 govern contributions. The main text
+      governs remaining matters. Specific records settle particulars within
+      the schedules’ permitted fields. Beyond express grants in this License
+      or its schedules, varying a general duty requires signatures of both
+      authorized parties identifying each affected clause, replacement terms,
+      rights, persons, versions and duration. A variation prevails only within
+      the parties’ authority. A later variation must identify what it replaces.
+      Blanks, oral guidance, unilateral website changes and examples create no
+      exception. An order cannot use this general exception process to waive
+      true origin, the sole official URL or required change notices preserved by
+      §11.6 and B.4.
+
+12.5  Separate terms for third-party services, models, dependencies and hosting
+      platforms apply independently. This License does not itself revoke rights
+      already validly granted to others.
+      Link the main text, schedules and signed records by version, date and a
+      verifiable text or artifact identifier. Reference to a document does not
+      automatically apply later editions.
+
+13. Breach, termination and liability
+
+13.1  Stop unauthorized acts immediately, including unlicensed services and
+      excess distribution. For curable material breaches within a grant, the
+      Licensor may specify facts and measures in writing. Cure and report within
+      30 days of receipt to keep the grant.
+      Compute transition and cure periods independently. Cure does not extend an
+      expiring grant, allowance or §6.4 transition.
+
+13.2  If a breach remains uncured after written notice and expiry of the cure
+      period under §13.1, the Licensor may terminate the affected grant in
+      writing. In cases of deliberate forgery, repeated intentional evasion or
+      irreparable material harm, the Licensor may terminate it immediately in
+      writing where lawful. Reinstatement requires written confirmation. Cure
+      never licenses past unauthorized acts. C2.10 governs breaches and remedies
+      for both parties to the MCCALA.
+
+13.3  After termination, cease uses relying on the grant and remove unauthorized
+      copies, subject to §13.6 and mandatory record retention. Compliant
+      recipients keep independent grants despite upstream breach. Accrued fees,
+      source, attribution and dispute duties survive as appropriate.
+      The same rules apply to activities no longer authorized on normal expiry.
+      Ending one grant does not automatically revoke unrelated grants, existing
+      assignments or independent licenses back.
+
+13.4  Unless written warranties or mandatory law provide otherwise, the Software
+      is supplied as is, without promises of continuity, accuracy or fitness for
+      a specific purpose. Maintain backups and verify important model outputs.
+
+13.5  Indirect loss is excluded only to the extent lawful. Liability for
+      personal injury, fraud, intentional misconduct, gross negligence and other
+      mandatory liabilities remains where required by law.
+
+13.6  After expiry, termination, shutdown, migration or handover, a party
+      owing prior duties under §§10–11 may retain, copy and provide necessary
+      source and notices solely to meet those duties toward existing entitled
+      recipients for the required period. This does not permit unauthorized
+      continued operations, new users, new releases or unlawful disclosure.
+      Apply §10.4 to material that cannot lawfully be supplied.
+
+14. Law, languages and disputes
+
+14.1  The law of mainland China governs contractual matters under this License
+      and related A, B, AB, MCCALA and C3 documents, subject to overriding
+      mandatory rules. Applicable conflict rules determine the law governing
+      ownership, infringement and scope of protection. Non-waivable rights of
+      consumers, authors and others remain intact.
+
+14.2  Nothing restricts mandatory local rights of study, research, observation,
+      backup, interoperability, text and data mining, fair use or other
+      exceptions. Activities must meet the applicable conditions. A research or
+      education label alone does not establish eligibility.
+
+14.3  Chinese and English are equally authoritative texts of one agreement with
+      matching numbering. Reconcile differences by context, purpose and good
+      faith. Follow mandatory local language, consumer interpretation and local
+      supplement requirements.
+      This section applies to bilingual schedules and records. Preserve both
+      originals and their versions if a difference arises and reconcile them
+      under this section. Confirm substantive changes under §12.4. Neither party
+      may unilaterally select the text that favors it.
+
+14.4  Parties may negotiate through the contact in the release notice. Either
+      may bring proceedings before a competent court or seek urgent relief. A
+      valid separate arbitration agreement applies within its scope. Mandatory
+      jurisdiction and statutory consumer options remain available.
+      Each party may dispute official guidance. Negotiations do not bar timely
+      legal remedies.
+
+14.5  If a term is invalid or unenforceable, the remaining separable provisions
+      continue. Use agreed written or electronic channels that preserve a record
+      for notices. Delay in exercising a right does not by itself waive it.
+      Record notice addresses and changes. Determine receipt from agreed
+      verifiable delivery records and applicable law. Electronic records must
+      be retrievable and allow verification of signer, authority, text version,
+      signing time and later changes. Where law or this agreement requires
+      signature, use a valid signature or legally recognized equivalent.

@@ -59,6 +59,8 @@ export interface RuntimeConnections {
 }
 
 export interface ServerPlatform {
+  licenseText?(key: string): string | undefined;
+  licenseAction?(request: Record<string, unknown>): unknown;
   material(name: string): string | undefined;
   presentation?(path: string, body: Buffer): Buffer;
   listen(handler: RequestListener, options: ListenOptions, tls?: { cert: Buffer; key: Buffer }): Promise<Server>;

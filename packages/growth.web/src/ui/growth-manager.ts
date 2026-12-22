@@ -86,6 +86,7 @@ export function createGrowthManager(app: Workbench, body: HTMLElement, dismiss: 
     const contract = (item: Item['provides'][number]) => item.id + '@' + item.version + ' (' + item.operations.join(', ') + ')';
     line('ID', pack.id);
     line(t('声明的发布者', 'Declared publisher'), pack.publisher);
+    line(t('许可', 'License'), pack.license || t('未声明', 'Not declared'));
     line(t('来源', 'Source'), pack.location);
     line('SHA-256', pack.evidence);
     line(t('提供', 'Provides'), pack.provides.map(contract).join('\n'));

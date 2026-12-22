@@ -6,6 +6,9 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inspectPackage, GrowthCatalogue } from '@mokrew/growth/catalogue';
 import { composition } from '@mokrew/trait';
+import { metadata } from './license-policy.mjs';
+import { stagePackage, stageLicenses, bundleVendors } from './stage-licenses.mjs';
+import { synchronize } from './sync-licenses.mjs';
 import { workspacePackages } from './workspace-packages.mjs';
 import { bundleDocumentSkill } from './bundle-document-skill.mjs';
 
@@ -37,9 +40,18 @@ function create() {
   console.log(directory);
 }
 
+const vendors = new Set();
+const included = new Map();
+const inline = new Set();
 function bundleBrowser(source, destination) {
-  buildSync({ entryPoints: [source], outfile: destination, bundle: true, format: 'esm',
+  const { metafile } = buildSync({ absWorkingDir:root, metafile:true, entryPoints: [source], outfile: destination, bundle: true, format: 'esm',
     platform: 'browser', target: 'es2024', legalComments: 'inline' });
+  bundleVendors(metafile,vendors);
+  for (const file of Object.keys(metafile.inputs)) {
+    const path = file.replaceAll('\\','/');
+    const workspace = /^packages\/([^/]+)\/(?:libraries\/([^/]+)\/)?/u.exec(path);
+    if (workspace) inline.add('@mokrew/' + (workspace[2] ?? workspace[1]));
+  }
 }
 
 // Preserve each Node module's URL, lazy import boundary and top-level await.
@@ -47,6 +59,7 @@ function bundleBrowser(source, destination) {
 function copyServerGraph(entry, owner, target, packages) {
   const { metafile } = buildSync({ absWorkingDir: root, entryPoints: [entry], metafile: true, write: false,
     platform: 'node', bundle: true, format: 'esm', target: 'node24' });
+  bundleVendors(metafile,vendors);
   const dependencies = new Set();
   const workspaces = [...packages.values()].sort((a, b) => b.directory.length - a.directory.length);
   for (const file of Object.keys(metafile.inputs)) {
@@ -62,6 +75,8 @@ function copyServerGraph(entry, owner, target, packages) {
     const dest = pkg.directory === owner ? target : join(target, 'node_modules', pkg.manifest.name);
     if (dest !== target && !dependencies.has(dest)) {
       dependencies.add(dest);
+      stagePackage(pkg.directory,dest,pkg.manifest.name);
+      included.set(pkg.manifest.name,dest);
       cpSync(join(pkg.directory, 'package.json'), join(dest, 'package.json'));
       if (existsSync(join(pkg.directory, 'assets'))) cpSync(join(pkg.directory, 'assets'), join(dest, 'assets'), { recursive:true });
       const helper = join(pkg.directory, 'dist/vision-ocr');
@@ -76,12 +91,15 @@ function copyServerGraph(entry, owner, target, packages) {
 async function standalone(target, source) {
   const packages = workspacePackages(join(root, 'packages'));
   const { manifest, directory } = source;
+  synchronize();
+  included.set(manifest.name,target);
+  stagePackage(directory,target,manifest.name);
   const declaration = read(join(directory, 'growth.json'));
   const access = read(join(root, 'tree.json')).access[manifest.name];
   if (access) declaration.access = access;
   declaration.isolation ??= 'local';
   const { name, version, type, mokrew } = manifest;
-  write(join(target, 'package.json'), json({ name, version, type, exports: declaration.entry,
+  write(join(target, 'package.json'), json({ name, version, type, ...metadata(manifest), exports: declaration.entry,
     mokrew: mokrew?.document && { document: mokrew.document } }));
   if (existsSync(join(directory, 'assets'))) cpSync(join(directory, 'assets'), join(target, 'assets'), { recursive: true });
   for (const { declaration: d } of composition(declaration)) {
@@ -109,7 +127,18 @@ async function pack() {
   const temp = mkdtempSync(join(tmpdir(), 'mokrew-package-'));
   try {
     const source = [...workspacePackages(join(root, 'packages')).values()].find(item => item.directory === directory);
-    if (source) await standalone(temp, source);
+    if (source) {
+      await standalone(temp, source);
+      const workspaces = workspacePackages(join(root,'packages'));
+      const bundles = [...inline].sort().map(name => {
+        const item = workspaces.get(name);
+        if (!item) throw new Error('无法确认内嵌组件的许可 ' + name);
+        const destination = join(temp,'LICENSES/components',name);
+        stagePackage(item.directory,destination,name);
+        return {name,version:item.manifest.version,license:item.manifest.license};
+      });
+      stageLicenses(temp,included,{ owner:source, vendors, bundles });
+    }
     const info = inspectPackage(source ? temp : directory);
     const path = resolve(output ?? (info.id + '-' + info.version + '.growth'));
     if (path.startsWith(info.directory + sep)) throw new Error('请将归档保存到包目录之外');

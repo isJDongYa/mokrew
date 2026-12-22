@@ -3,6 +3,7 @@ import type { Declaration } from '@mokrew/trait';
 
 type Exports = string | Readonly<Record<string, string | { default?: string }>>;
 export type PackageIdentity = {
+  license?: string;
   name: string;
   version: string;
   exports?: Exports;

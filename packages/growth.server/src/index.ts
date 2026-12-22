@@ -82,6 +82,15 @@ async function bodyOf(request: Readable, limit = 150 * 1024 * 1024): Promise<unk
 }
 function staticFile(path: string, response: ServerResponse, platform: ServerPlatform, entries: ServerEntries): boolean {
   const { material } = platform;
+  if (path === '/license' || path.startsWith('/license/')) {
+    const key = path === '/license' ? 'en' : path.slice('/license/'.length);
+    const body = platform.licenseText?.(key);
+    if (body === undefined) { json(response, 404, {error:'Unknown license document'}); return true }
+    response.writeHead(200, { 'content-type':(key === 'source' ? 'application/json' : 'text/plain') + '; charset=utf-8',
+      'cache-control':'no-cache', 'x-content-type-options':'nosniff' });
+    response.end(body);
+    return true;
+  }
   const scriptPath = /^\/_ui\/([a-z][a-z0-9-]{0,63})\/((?:[\w-]+\/)*[\w.-]+\.js)$/u.exec(path);
   if (scriptPath) {
     const body = entries.script(scriptPath[1]!, scriptPath[2]!);
@@ -227,6 +236,20 @@ function handle(entries: ServerEntries, token: string, httpEnabled: boolean, pla
       const target = req.headers['x-mokrew-target'];
       const connections = !httpEnabled || localWebScheme && loopbackHosts.has(req.socket.remoteAddress ?? '')
         ? platform.connections : undefined;
+      if (req.method === 'POST' && path === '/api/license') {
+        // The public document endpoints never expose order or personnel records.
+        if (!platform.licenseAction || target !== undefined || !httpEnabled ||
+          !loopbackHosts.has(req.socket.remoteAddress ?? '') ||
+          !(source === 'desktop' && requiresHost || directLocalWeb(req, localWebScheme))) {
+          json(res, 403, {error:'请在本地通过 mk license 管理授权'}); return;
+        }
+        const request = record(await bodyOf(req, 64 * 1024));
+        if (!['status','accept','import','add','remove','replace'].includes(String(request.action))) {
+          json(res, 400, {error:'未知许可操作'}); return;
+        }
+        json(res, 200, platform.licenseAction(request));
+        return;
+      }
       const clientScope = typeof scope === 'string' && /^[\w-]{24,128}$/u.test(scope) ? scope : undefined;
       const relay = () => {
         if (!connections || !clientScope || typeof target !== 'string') throw new Error('远程连接身份无效');

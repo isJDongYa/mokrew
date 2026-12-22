@@ -54,6 +54,7 @@ const sections = [
     ['login', '登录墨伴账号'],
     ['logout', '退出墨伴账号'],
     ['version', '显示版本'],
+    ['license', '软件许可、源码、授权和席位'],
     ['tui', '打开交互式终端工作台'],
   ]],
 ] as const;

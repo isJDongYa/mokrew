@@ -16,6 +16,7 @@ if (resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
     const inbox = (await host.runtime.dispatch('growth.list')).inbox;
     mkdirSync(inbox, { recursive: true });
     execFileSync(process.execPath, ['scripts/growth.mjs', 'create', join(inbox, 'my.calendar')]);
+    await runGrowthDesktop(host, dir, 'licenses');
     await runGrowthDesktop(host, dir, 'dynamic');
     assert.equal(host.runtime.snapshot().extensions.entries.length, 0);
     console.log('Growth management UI verified discovery, installation, opening and deactivation.');
@@ -68,6 +69,24 @@ async function desktop() {
       await click('.file-row[aria-label="standalone.xlsx"]');
       await wait('!!document.querySelector(".document-mode")');
       await wait('document.querySelector("td[data-cell=A1]")?.textContent.includes("standalone-xlsx-421")');
+      app.exit(0);
+      return;
+    }
+    if (process.env.TEST_TASK === 'licenses') {
+      await click('.account-rail-button');
+      await click('[data-management-focus=module-about]');
+      await wait('document.querySelector(".legal-text")?.textContent.includes("Mokrew License")');
+      await wait('!!document.querySelector(".legal-controls details summary")');
+      await run('const change = (i,v) => { const s=document.querySelectorAll(".legal-toolbar select")[i]; s.value=v; s.dispatchEvent(new Event("change")) }; change(1,"en")');
+      await wait('document.querySelector(".legal-text")?.textContent.includes("All rights reserved")');
+      await run('change(1,"zh-CN")');
+      await wait('document.querySelector(".legal-text")?.textContent.includes("陈建东")');
+      if (process.env.MOKREW_GROWTH_CAPTURE) require('node:fs').writeFileSync(process.env.MOKREW_GROWTH_CAPTURE,
+        (await win.webContents.capturePage()).toPNG());
+      await run('change(0,"MCCALA")');
+      await wait('document.querySelector(".legal-text")?.textContent.includes("C2.11")');
+      await run('change(0,"third-party")');
+      await wait('document.querySelector(".legal-text")?.textContent.includes("Fira Code")');
       app.exit(0);
       return;
     }

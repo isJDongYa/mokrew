@@ -2,6 +2,13 @@
   "name": "@mokrew/soil",
   "version": "0.5.0",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
+  "author": "Chen Jiandong",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/isJDongYa/mokrew.git",
+    "directory": "packages/soil"
+  },
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.json"
@@ -20,6 +27,9 @@
     "@mokrew/seed": "0.5.0"
   },
   "files": [
+    "LICENSE",
+    "LICENSE.zh-CN",
+    "NOTICE",
     "dist",
     "src",
     "soil.json"

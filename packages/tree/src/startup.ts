@@ -20,6 +20,7 @@ import type { Sand, Soil } from '@mokrew/soil';
 import { GrowthCatalogue, localMaterial } from '@mokrew/growth/catalogue';
 import { documentExtensions } from '@mokrew/contracts/file-format';
 import { Store, atomicWrite } from '@mokrew/storage';
+import { licenseText, licensing } from './licensing.js';
 import { installation, installedVersion } from './installation.js';
 
 export const appVersion = installedVersion();
@@ -50,6 +51,7 @@ export class RunningTree {
 
   readonly store: Store;
   readonly tree: Tree;
+  private readonly legal: Pick<ServerPlatform,'licenseText'|'licenseAction'>;
   readonly browserMaterial: (path: string) => string | undefined;
   private readonly entry: Entry & ServerEntry;
   private readonly catalogue: GrowthCatalogue;
@@ -60,6 +62,11 @@ export class RunningTree {
   constructor(directory?: string, browserHost?: BrowserHost) {
     const release = installation();
     this.browserMaterial = release.browserMaterial;
+    const info = JSON.parse(licenseText('source', release)!);
+    this.legal = {
+      licenseText: key => licenseText(key,release),
+      licenseAction: request => licensing(this.directory,info,request),
+    };
     this.store = new Store(directory, complete => { this.completeUpgrade = complete });
     let tree: Tree | undefined;
     let trial: GrowthCatalogue | undefined;
@@ -138,6 +145,7 @@ export class RunningTree {
     if (this.closing) throw new Error('运行端正在退出');
     return this.entry.listen(options, {
       ...platform,
+      ...this.legal,
       presentation: (path, body) => this.catalogue.presentation(path, body, documentExtensions),
     });
   }

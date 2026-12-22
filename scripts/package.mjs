@@ -8,6 +8,8 @@ import { parseArgs } from 'node:util';
 import { transformSync } from 'esbuild';
 import { cliNames, commandFile } from './cli-registration.mjs';
 import { registerDevelopmentCommands, stageLocalLaunchers } from './local-launchers.mjs';
+import { verifyTreeLicenses } from './stage-licenses.mjs';
+import { revision, validatePolicy } from './license-policy.mjs';
 import { nativeTarget } from './native-target.mjs';
 import { createInstaller } from './release-installers.mjs';
 import { macIcon, setWindowsIcon } from './app-icons.mjs';
@@ -38,6 +40,11 @@ if (built.schema !== 3 || !built.launchers?.cli || (!headless && !built.launcher
 if (headless && !values.isolated) throw new Error('无界面安装使用 --isolated 和独立输出目录');
 const { installation } = await import(pathToFileURL(join(tree, 'node_modules/@mokrew/tree/dist/installation.js')));
 installation(tree);
+validatePolicy(Boolean(values.release));
+if (values.release && read(join(tree,'LICENSES/release.json')).commit !== revision()) {
+  throw new Error('正式发行必须从当前提交重新构建许可证和源码入口');
+}
+verifyTreeLicenses(tree,built);
 const associations = fileAssociations(built.selection);
 const local = !values.release;
 const output = resolve(positionals[0] ?? join(root, local ? 'release' : 'dist/installers'));
@@ -156,6 +163,7 @@ async function stageProgram(program) {
   }
   await stageQpdf(root, program, target.platform, path => run('codesign', ['--force', '--sign', '-', path]));
   verifyPlatformContents(program, target);
+  verifyTreeLicenses(program,built);
   if (!mac || Number.parseInt(release(), 10) >= 24) {
     const qpdf = join(dependencies, '@mokrew/sand.process/qpdf', windows ? 'qpdf.exe' : 'bin/qpdf');
     if (run(qpdf, ['--version'], { timeout: 10_000 }).split(/\r?\n/u)[0] !== 'qpdf version ' + qpdfVersion) {

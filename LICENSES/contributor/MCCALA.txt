@@ -1,0 +1,510 @@
+Mokrew Contributor Copyright Assignment and License Agreement (MCCALA)
+Schedule C to the Mokrew License 1.0
+Effective 22 December 2026 for designated releases.
+
+C1  Contributors, scope and signatures
+
+For individuals and entities. C1, C2 and signed C3 form the agreement. Rights
+take effect under C2.1. The C3 review supplement takes effect independently on
+its own terms and does not itself activate the full contribution agreement.
+
+C1.1  The contributor is the rights holder identified in C3. Chen Jiandong
+      personally is the assignee and licensee. Individuals may dispose only
+      of rights they control. Employers, clients, coauthors or authorized
+      representatives must confirm their respective rights in writing.
+      Distinguish authors, employees, clients, actual rights holders and
+      signers. Attach necessary authority or title records. Where an entity
+      contributes, its employees do not automatically receive its license back
+      by participating.
+
+C1.2  Contributions are limited to existing, identified code, documentation,
+      tests, designs and other materials on the signed record. It may list
+      specific commits. Unidentified future work, prior tools, unsubmitted work
+      and independent plugins do not automatically transfer.
+      For code, documentation, designs and other works separately identify
+      publication status, source of rights, earlier terms, restricted parts and
+      relevant jurisdictions.
+
+C1.3  The contributor confirms authority and discloses third-party
+      components, license terms, prior grants and AI use relevant to title
+      or confidentiality. Exclude unauthorized secrets, personal data and
+      conflicting material. Promptly report discovered problems.
+      Identify material of uncertain origin and generated portions accurately.
+      Exclude material lacking necessary permissions from assignments and
+      grants.
+
+C1.4  Where authorized, review before signature may include necessary copying,
+      building, testing and internal discussion. Submission alone does not
+      transfer title or revoke valid grants or platform rights. Identify
+      works and exclusions in C3 and complete signature and written acceptance
+      before merging into an official Mokrew version. Check existing authority
+      before review. If insufficient, first obtain permission from the rights
+      holder through the separate review record accompanying C3 or equivalent
+      documentation. Later signature of the full agreement does not itself
+      ratify earlier unauthorized acts. Identify public or private channels,
+      applicable terms and signature requirements at submission. Document prior
+      grants, platform rights and disclosures for public submissions in C3 or a
+      linked record. Use an authorized private channel for confidential material
+      or material requiring control of first publication.
+
+C1.5  Limit records to verification, title, notices and performance. Public
+      display may be limited to credits and signature status. Keep necessary
+      evidence private.
+      Manage credits, title evidence, settlement records and dispute holds
+      separately. Give necessary notice of purposes, data categories,
+      recipients, retention basis and periods, and channels for access,
+      corrections and any lawful withdrawal of consent. Delete on expiry or
+      restrict processing as required by law. Complete applicable steps before
+      cross-border transfers. Do not disclose signed C3 records, personal data
+      or confidential attachments in public releases.
+
+C2  Rights in contributions
+
+C2.1  The effective time is the later of both parties signing C3 and written
+      acceptance by Chen Jiandong or his authorized representative. For accepted
+      parts only, the contributor assigns to Chen Jiandong, as lawful, worldwide
+      for each full statutory term, the rights of reproduction, distribution,
+      rental, exhibition, performance, projection, broadcasting, online
+      communication, filming, adaptation, translation and compilation.
+      Preserve unaltered copies of what each party signed and a separate
+      acceptance record. Only matching items in the final signed list and
+      written acceptance take effect. An earlier acceptance must identify
+      the same submission, material and version. Differences require renewed
+      written acceptance and cannot enlarge the scope. Map any changed commit
+      identifiers. Both parties must reconfirm material additions or changes and
+      record acceptance of the changed parts.
+
+C2.2  From the time stated in C2.1, the contributor grants Chen Jiandong an
+      exclusive license to nonassignable but lawfully licensable rights in the
+      accepted portion for the same territory, term and uses. Where exclusivity
+      is unavailable, the contributor grants the corresponding nonexclusive
+      license. These grants are subject to reservations in C2.7 and restrictions
+      listed in C3. Within its authority the contributor expressly consents to
+      Chen Jiandong transferring the license and sublicensing through multiple
+      tiers. Obtain any further required consent before the relevant act. Rights
+      never acquired, outside the contributor’s authority or expressly excluded
+      are not automatically licensed.
+
+C2.3  Uses include source and object distribution, modification, services,
+      proprietary releases and relicensing for existing desktop, server, web
+      and mobile environments. The contributor consents to necessary edits.
+      Non-waivable credit, moral rights, statutory payments and termination
+      rights remain.
+      C2.9 governs new technologies and unknown uses. Complete any further
+      signature, consent, notice or payment required for the work type or
+      jurisdiction.
+
+C2.4  From the time in C2.1, the contributor grants Chen Jiandong a worldwide,
+      nonexclusive, royalty-free license, sublicensable through multiple tiers
+      until the relevant patents expire, under patent claims the contributor can
+      license that are necessarily practiced by the accepted material alone or
+      in its submitted combination with the project. The license covers making,
+      having made, using, practicing methods, offering for sale, selling and
+      importing. Chen Jiandong may pass corresponding rights to lawful licensees
+      within the rights obtained. When Chen Jiandong lawfully exercises that
+      sublicensing right, the contributor consents to patent coverage for lawful
+      licensees only for versions, uses, acts, channels, territories and terms
+      already authorized by an effective software license or order. This clause
+      alone gives downstream parties no independent patent license or additional
+      software rights. Claims needed only for later changes, unrelated
+      combinations or additional uses are excluded. Identify necessary patents
+      and grant limits in C3. Patent ownership does not transfer.
+
+C2.5  C3 specifies consideration. Contribution creates no automatic equity,
+      profit share or employment. Compatible provisions of §§13-14 govern breach
+      and disputes.
+      State expressly that the contribution is free of charge or specify which
+      of signature, acceptance, internal adoption, merge or release triggers
+      payment. State settlement terms for partial acceptance, non-merger and
+      internal development use. Sections 12.4 and 14 govern this agreement and
+      C3, including language authority, changes, governing law, notices and
+      disputes. C2.10 governs contribution-specific remedies first.
+
+C2.6  The contributor acknowledges that Chen Jiandong, in his personal capacity,
+      is the sole owner of the official Mokrew project. The contributor does
+      not become a co-owner merely by signing this agreement, submitting
+      a contribution or having it accepted or merged. These acts do not by
+      themselves confer any other joint interest in the official project or any
+      right to manage it, participate in its decisions or share in its proceeds.
+      Section 12.3 of the version of the Mokrew License identified in C3 applies
+      within the scope of rights validly assigned or licensed under C2.1–C2.4.
+      Chen Jiandong alone decides whether to release official versions,
+      continue or end their maintenance, commercialize them, distribute them
+      in closed-source form, or license or sublicense them. He alone sets
+      and revises licensing policy, selects or changes the license for future
+      releases and determines the project’s official interpretation of its
+      licensing policy.
+      This clause does not expand the scope of an assignment or license,
+      dispense with any required further consent, or affect rights the
+      contributor retains by law or the consideration agreed in C3.
+      Official project control does not replace evidence of title. Chen Jiandong
+      exercises and grants only rights actually obtained. Delegated operations,
+      later incorporation or management changes do not automatically transfer
+      rights under this agreement.
+
+C2.7  License back to the contributor
+
+      (a) As of the effective time under C2.1, Chen Jiandong grants the
+          contributor named in C3 a worldwide, nonexclusive, royalty-free
+          license for the full remaining term of the relevant rights, to the
+          extent he can grant it. The license covers original material in the
+          accepted portion that the contributor independently created or owned
+          as the initial rights holder and that can be separated from other
+          material. No separate application is required.
+          Leaving the license-back field in C3 blank neither cancels this
+          default grant nor adds another person’s material. Identify mixed
+          contributions by the original submissions, files, versions,
+          differences and effective grants.
+
+      (b) The contributor may use, copy, modify, adapt, translate, compile,
+          distribute, display and make the original material available online,
+          alone or in other projects, including commercial services and
+          proprietary products. The contributor may choose its own license
+          terms for the material and for modifications within its control, and
+          may permit sublicensing through multiple tiers. This license back is
+          a separate grant under §2.5 of the Mokrew License. Such reuse alone
+          requires no additional Mokrew commercial grant or seat fee and does
+          not subject other projects to the Mokrew License.
+          Lawful recipients may establish their rights through a valid
+          sublicense and corresponding provenance. Later inclusion of the same
+          material in an official release does not change lawful reuse of that
+          independent copy. Obtaining material only from an official release
+          does not establish a license back by code identity alone.
+
+      (c) Any exclusive license under C2.2 is subject to the contributor’s
+          reservation of the right to use the material and authorize its use
+          within this clause. Where another rights holder’s consent is required
+          by law, obtain it before the relevant use. This clause does not reduce
+          rights the contributor otherwise retains.
+          If a core contribution requires exclusive exploitation, both
+          parties must sign a specific arrangement under §12.4 before written
+          acceptance. Identify C2.7 and each affected subparagraph, works,
+          rights, uses, territory, duration, consideration and retained reuse.
+          A core designation, official inclusion or a blank field does not limit
+          the license back. Existing grants may not be withdrawn unilaterally
+          with retroactive effect.
+
+      (d) The license back excludes other Mokrew code, contributions by others,
+          third-party material, branding, trademarks and the official project
+          as a whole. It grants no additional patent rights. Anyone who includes
+          such material or separately invokes, assembles or operates Mokrew
+          must secure the necessary rights and comply with the terms applicable
+          to those parts and activities. Confidentiality, attribution and
+          third-party rights remain in force.
+          Check later patches by others, covered adapters and runtimes
+          separately. A license-back record does not exempt bundle distribution
+          or commercial provision of official functionality.
+
+      (e) To the extent permitted by law, Chen Jiandong may not revoke the
+          license back at will. The license back remains in place even if the
+          contribution is never merged or is later removed, maintenance ends,
+          project rights change hands or a later release uses a different
+          license. If Chen Jiandong transfers the relevant rights, he must
+          ensure that the transferee honors the license back. Remedies under
+          applicable law or expressly provided in this agreement remain
+          available.
+
+C2.8  Accepted contributions that are not merged
+
+      (a) Record written acceptance separately from the actual merge.
+          Assignments, licenses and the license back take effect at the time
+          specified in C2.1 regardless of whether a merge occurs. Acceptance
+          does not promise a merge, release, retention or continued maintenance.
+          Rights in unaccepted material do not transfer through review, testing,
+          closure of a pull request or the passage of time.
+
+      (b) If Chen Jiandong or his authorized representative decides against
+          merging some or all of an accepted contribution, the decision must
+          be promptly communicated to the contributor in writing. Identify
+          the affected commits, files or changes, the decision date, a brief
+          reason and any prior use or grants. Preserve this information in C3
+          or a linked record. For a partial merge, distinguish material already
+          merged, material still pending and material that will not be merged.
+          Distinguish internal adoption, actual merge and public release. Limit
+          notice to information necessary to verify rights and payment. Protect
+          customer information subject to legal or contractual confidentiality.
+
+      (c) The parties may set a review date in C3. If no date is set or a
+          decision remains pending at that date, the contributor may request an
+          update in writing. Chen Jiandong or his authorized representative must
+          reply in writing within a reasonable time and give the next review
+          date if the matter remains open. Silence, delay or closure of a pull
+          request does not reassign rights.
+          Unless C3 sets another response period, reply within 30 days of
+          receipt. If overdue, the contributor may give notice and seek
+          performance under C2.10. A pending status alone cannot postpone
+          payment already due.
+
+      (d) Unless applicable law or an express written agreement provides
+          otherwise, a decision not to merge does not by itself undo an
+          effective assignment, license or license back, or excuse payments
+          already due. In C3 or a separate signed instrument the parties may
+          reassign specified rights to the contributor or vary or end specified
+          licenses. Identify the material, rights, territory, term, conditions
+          for taking effect, how payments will be settled and how retained
+          copies and existing grants will be handled. Complete the required
+          formalities. The parties’ agreement alone may not impair rights
+          lawfully acquired by others.
+          Before a reassignment or change, review patents, licenses back,
+          existing downstream grants and continuing delivery duties separately.
+
+C2.9  Future technologies, media and modes of use
+
+      (a) Within the rights, territory and term specified in C2.1, C2.2 and
+          C3, the uses in C2.3 may be carried out through present or future
+          technologies, media, operating environments and product formats.
+          These include running, deploying, updating, delivering and providing
+          services on embedded devices, in virtual environments, in the cloud,
+          at the edge and across distributed systems, and carrying out those
+          functions through later technologies.
+
+      (b) For distinct modes of use unknown at signing, the contributor assigns
+          the relevant rights or grants the corresponding license in the
+          accepted material on the terms of C2.1 and C2.2 only where applicable
+          law permits an advance grant and the required formalities have
+          been met. Changes in technology do not expand the accepted scope or
+          add unidentified future works, third-party rights or patent rights
+          beyond C2.4.
+
+      (c) If a new mode of use requires a separate writing, notice, consent or
+          payment by law, Chen Jiandong must meet each requirement at the time
+          prescribed by law. The use may not begin until all prerequisites are
+          satisfied. Record the use, rights, remuneration and formalities in C3
+          or a linked supplement. Silence cannot substitute for legally required
+          consent. Statutory rights to object, withdraw, terminate or receive
+          remuneration remain intact.
+          Review program code, interface assets, documentation and other
+          works separately. An exception for one category does not extend
+          automatically to others.
+
+C2.10  Breach, competing claims and remedies
+
+      (a) Breaches include passing off another’s work as one’s own, falsely
+          claiming authority, concealing relevant employer or co-owner rights,
+          making conflicting assignments or grants, and disclosing trade
+          secrets, personal data or other restricted material in breach of C1.3.
+          This clause also applies if Chen Jiandong exceeds the rights obtained,
+          fails to pay agreed consideration when due or breaches the license
+          back. A third-party allegation alone does not establish breach.
+
+      (b) A party with reasonable grounds to suspect a conflict of rights,
+          unauthorized disclosure or other material risk must promptly notify
+          the other in writing to the extent lawful. Identify the affected
+          material, known facts, supporting grounds and proposed measures. Both
+          parties must preserve necessary evidence securely, restrict access
+          and reasonably cooperate in the review. Notice and evidence collection
+          must avoid further unlawful disclosure.
+
+      (c) Unauthorized acts must stop immediately. To limit harm, each party
+          may, within its control, pause a merge, isolate material, suspend
+          affected releases or services, remove or replace disputed material,
+          lawfully notify affected persons or seek urgent relief. Measures must
+          be proportionate to the risk and reviewed promptly once it subsides.
+          Interim measures do not establish liability.
+          For released versions also apply §§10.4, 10.8 and 13.6 and document
+          what may still be supplied and when normal supply can resume.
+
+      (d) For a curable material breach, either party seeking relief for failure
+          to cure must first give the party in breach written notice of the
+          facts and requested cure. The party in breach must cure and report
+          the result in writing within 30 days of receipt. Cure may include
+          securing valid permissions, correcting credit, removing or replacing
+          material, paying overdue amounts and restoring the license back.
+          Unauthorized acts may not continue during cure and urgent measures
+          must not be delayed. If the cure period expires without cure or if the
+          conditions for immediate termination in §13.2 apply, the nonbreaching
+          party may lawfully seek performance, cessation of excess use, damages
+          or termination of the affected contractual arrangement. Give written
+          termination notice only for licenses that party may lawfully end. The
+          Licensor’s right to terminate software grants under §13.2 does not
+          exclude the contributor’s remedies.
+
+      (e) Each party is responsible under applicable law for losses its breach
+          causes and must take reasonable steps to mitigate loss. To the extent
+          permitted by applicable law and §13, damages are limited to proven
+          losses caused by the breach and reasonably foreseeable at contracting,
+          including reasonable mitigation costs. Neither party may admit
+          liability for the other or bind the other to a settlement without
+          consent. Mandatory liabilities and remedies remain unaffected.
+          Promptly notify the other party of third-party claims and provide
+          reasonable defense assistance consistent with confidentiality.
+          Allocate reasonable and necessary defense costs according to
+          responsibility, causation, binding terms and applicable law. Unlimited
+          indemnity is not presumed.
+
+      (f) Removal, discontinued use or termination of a license does not by
+          itself reassign transferred rights or terminate grants for unrelated
+          portions. C2.8, valid written agreements and applicable law govern
+          reassignment and existing licenses. This agreement does not validate
+          transfers or grants made without authority. C2.5 governs disputes.
+          Address effective assignments, fallback licenses, patent licenses,
+          licenses back and independent downstream grants separately. An
+          unrelated breach does not automatically revoke them, subject to
+          binding terms, applicable law or an effective decision of a competent
+          authority.
+
+C2.11  Software publication, modification and version development
+
+      (a) For accepted software and related documentation, to the extent the
+          contributor has authority and C3 confirms the scope, the contributor
+          expressly agrees that Chen Jiandong may decide whether, when and how
+          to publish that material for the first time, release it and update
+          it. Confidentiality duties, embargoes and third-party restrictions
+          continue to apply. Obtain any further consent required by law from
+          the author.
+
+      (b) Within C2.1–C2.3 and C3, the contributor expressly authorizes Chen
+          Jiandong and his lawful licensees to copy, modify, add, delete,
+          reorder or replace code, instructions and statements, change
+          interfaces, structures, dependencies and data formats, and debug,
+          test, repair, refactor, optimize, translate, port, separate, combine
+          and integrate the material. They may create patches, branches,
+          upgrades, later versions and derivative versions.
+          Chen Jiandong acts within the rights he has obtained. Each downstream
+          licensee benefits from authorization or consent only for the acts,
+          material, versions, uses, channels, territories and term already
+          allowed by its effective software license or order. This clause
+          gives downstream parties no independent rights to commercial use,
+          closed-source release, distribution, hosting or sublicensing. C2.7 and
+          other effective independent grants operate on their own terms.
+
+      (c) The authorization includes building, compiling, linking, packaging,
+          signing, installing, deploying, running and maintaining the software.
+          It covers reproduction, distribution, online delivery and commercial
+          services using source code, object code, executables, update packages
+          and other authorized forms. Proprietary releases, relicensing and
+          sublicensing remain subject to the limits in C2.1–C2.4, C2.6 and C3.
+          The limits on downstream licensees in C2.11(b) apply to all these
+          acts.
+
+      (d) Rights of disclosure, attribution, modification, integrity and
+          other moral rights remain with their holders where nontransferable.
+          As to such rights, this clause supplies permission or consent only
+          for the specified acts and only where lawful. Preserve credits and
+          change records required by law or agreement. Do not attribute another
+          person’s modifications to the original author or imply that the author
+          endorses later versions.
+
+C3  MCCALA contribution record
+
+Sign for a contribution or specified batch. Record signatures and acceptance
+separately. Rejected parts do not transfer. Legally recognized electronic
+signatures that verify identity and text integrity are permitted. Each party
+retains its signed copy. Record written acceptance, merge, payment and later
+changes separately without overwriting signed texts.
+
+Contributor
+    [Individual or entity name, contact, location, authorized signer]
+
+Works
+    [Repository, PR, commit IDs, files, version, date and changes]
+
+Title
+    [Authors, credits, employer or co-owner consent and authority]
+
+Exclusions
+    [Third-party content, prior grants, AI sources and reserved parts]
+
+Rights
+    [License version, C2 rights and patents, media, territory, term]
+
+Consideration
+    [Expressly free of charge or amount, currency, date and method]
+
+Acceptance
+    [Accepted parts, approver, authority, date and record ID]
+
+Merge
+    [Original and final changes, reconfirmation of material changes]
+
+Use these additional fields for a contribution or batch. Later events may
+be documented in linked records. C2.7–C2.11 govern any matters not otherwise
+agreed. Blank fields do not expand acceptance or grants or replace separate
+consent required by law or this agreement. Both parties must confirm each change
+to signed rights arrangements in writing under §12.4.
+
+License back (C2.7)
+    [Separable original material, files or changes, exclusions and any further
+    consents required]
+
+Unmerged material (C2.8)
+    [Review date, status of each part, notices and any separate instrument for
+    reassignment or license changes, or the default terms of C2.8]
+
+New technologies and modes of use (C2.9)
+    [Known special uses, matters requiring further consent, formalities,
+    remuneration and supplemental records, or none]
+
+Notices and remedies (C2.10)
+    [Written notice channels that preserve a record for both parties, contacts
+    for rights disputes and any reference numbers for corrective action]
+
+Software publication and modification (C2.11)
+    [Covered software and documentation, first publication, credits, scope of
+    modifications, confidentiality, embargoes and attached consents, or not
+    applicable]
+
+Signed texts and authority
+    [Versions, dates and retained text identifiers for the main license and
+    MCCALA, each signing time, identities and evidence of authority]
+
+Rights and uses
+    [For each item, identify original rights, assignments, exclusive licenses
+    and reserved uses, nonexclusive grants, patent claims, sublicensing
+    authority, published and excluded material]
+
+License back and exceptions
+    [Default C2.7 grant or itemized exception signed by both parties before
+    acceptance. Specify rights, works, uses, territory, term, consideration and
+    reservations]
+
+Acceptance, review and settlement
+    [Accepted subset and immutable record identifier, internal adoption, merge,
+    release, review and response dates, payment due if unmerged or explicit
+    confirmation of no charge]
+
+Records and notices
+    [Copies for both parties, information and notice channels, retention,
+    deletion, corrections and any applicable cross-border steps]
+
+Signers agree to parts C1–C3 of the MCCALA. Unlisted work is excluded. Reconfirm
+material changes. Attach evidence of rights, authority and acceptance. Both
+parties have reviewed assignment, exclusivity and reservations, the license
+back, non-merger, commercial and proprietary uses and statutory rights. Review
+consent in the C3 supplement cannot replace these signatures.
+
+Contributor
+
+Signature ________________________
+
+Name, role and date ________________________
+
+Chen Jiandong or delegate
+
+Signature ________________________
+
+Name, role and date ________________________
+
+C3 supplement  Permission for pre-acceptance review
+
+Use this supplement independently when existing permission is insufficient.
+The rights holder and reviewer must sign or confirm by a legally effective
+equivalent before review. It takes effect when both have validly confirmed.
+This does not sign the main C3 record, accept a contribution, transfer rights or
+authorize an official merge or commercial exploitation.
+
+The rights holder grants designated reviewers nonexclusive permission only for
+necessary copying, building, testing and internal discussion within the scope
+and term below. Delegated builds, external tools and other disclosures require
+listed authority and appropriate confidentiality and data safeguards. On expiry,
+rejection or completion of review, cease use under this supplement and return
+or delete material as agreed. Isolate any legally required evidence and do not
+reuse it.
+
+[Submission identifier, works and exclusions, reviewers and environment,
+delegates and permitted tools, term, confidentiality, return or deletion and
+confirmation record ID]
+
+Rights holder or representative and date ________________________
+
+Reviewer or representative and date ________________________

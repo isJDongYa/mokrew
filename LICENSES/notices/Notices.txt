@@ -1,0 +1,57 @@
+Mokrew License 1.0
+D  Copyright and origin notices
+Effective 22 December 2026 for designated releases.
+
+D.1  Official release notice
+
+Mokrew. Copyright © 2026 Chen Jiandong. The identified first-party portions
+are under the Mokrew License 1.0 except where separately marked. Third-party
+materials remain under their respective terms.
+
+Official URL
+    [Full HTTPS URL of the sole official GitHub repository]
+
+Scope
+    [First release, current build, commit, covered files and effective date]
+
+Channels
+    [Matching source, third-party notices and licensing contact]
+
+Samples
+    [Separately permitted files, versions, uses and terms, or none]
+
+Version identification
+    [Dates and text identifiers for both languages, schedules and manifest.
+    First covered commit and paths with continuing coverage. Coverage of
+    development branches, previews, standalone components and fetched materials]
+
+Rights inventory
+    [Components, paths and builds by ownership, assignment, license-only or
+    exclusion status, separate grants and location of third-party notices]
+
+Continuity and verification
+    [Verified migration records, backup contacts and source access, verification
+    of the issuer, representatives and revocations, application channel and term
+    for zero-fee business grants]
+
+D.2  Notice for unofficial products
+
+Based on Mokrew [base version and build]. Covered portions are under the Mokrew
+License 1.0. Separately licensed portions are [components and applicable terms,
+or none]. The sole official GitHub repository at release is [full URL]. Provided
+independently by [publisher] without official endorsement. [Date and changes or
+unmodified supply]. For corresponding source, see [components, origin and access
+instructions or express exception and contact]. Where applicable, list [current
+official URL and migration record, exceptions and contacts, and component terms]
+separately.
+
+D.3  Notice delivery
+
+Ship both license texts, true origin, third-party notices, changes and
+applicable source instructions. Preserve the official URL for rebranding,
+unmodified hosting, headless services and unchanged redistribution. Provide
+working source access under §§10–11 and B.4. Identify expressly exempt parts and
+contacts. An exception notice cannot replace source that remains due. Check the
+GUI, CLI, web, API documentation, offline packages and task receipts. Describe
+reconstructed material accurately without falsely claiming code reuse or
+official endorsement.

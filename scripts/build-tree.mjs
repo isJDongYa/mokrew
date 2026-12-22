@@ -11,6 +11,9 @@ import { nativeTarget } from './native-target.mjs';
 import { selectTree, selectedDeclaration, pruneOmittedModules, writeSelectedDeclaration } from './tree-selection.mjs';
 import { workspacePackages } from './workspace-packages.mjs';
 import { browserImportMap, browserMaterials } from './browser-materials.mjs';
+import { stageLicenses, stagePackage } from './stage-licenses.mjs';
+import { metadata } from './license-policy.mjs';
+import { synchronize } from './sync-licenses.mjs';
 import { runtimeModules } from './runtime-modules.mjs';
 import { growthBoundary } from './growth-boundaries.mjs';
 import { iconPng } from './app-icons.mjs';
@@ -20,6 +23,7 @@ const base = fileURLToPath(new URL('..', import.meta.url));
 const read = path => JSON.parse(readFileSync(path, 'utf8'));
 const hash = data => createHash('sha256').update(data).digest('hex');
 const slash = path => path.split(sep).join('/');
+synchronize();
 const root = read(join(base, 'package.json'));
 prepareTerminalRuntime(join(base, 'node_modules/node-pty'), target);
 const source = join(base, 'packages');
@@ -270,7 +274,7 @@ mkdirSync(dist, { recursive: true });
 const stage = mkdtempSync(join(dist, '.install-'));
 try {
   const write = (file, value) => writeFileSync(join(stage, file), value);
-  write('package.json', JSON.stringify({ name: root.name, version: root.version, private: true, type: 'module', main: assembly.launchers.desktop ? 'desktop.js' : 'cli.js',
+  write('package.json', JSON.stringify({ name: root.name, version: root.version, ...metadata(root), private: true, type: 'module', main: assembly.launchers.desktop ? 'desktop.js' : 'cli.js',
     engines: root.engines, bin: Object.fromEntries(Object.entries(root.bin).map(([name, path]) => [name, './' + basename(path)])) }, null, 2) + '\n');
   for (const name of ['cli', 'desktop'].filter(name => assembly.launchers[name])) {
     write(name + '.js', [
@@ -317,6 +321,7 @@ try {
     for (const part of ['package.json', 'dist', 'assets', 'skills', ...kinds.map(kind => kind + '.json')]) {
       if (existsSync(join(directory, part))) cpSync(join(directory, part), join(destination, part), { recursive: true });
     }
+    stagePackage(directory, destination, name);
     const part = components.find(item => item.package === name);
     if (manifest.mokrew?.browserDirectory && !assembly.selection.browser) {
       if (part || manifest.mokrew.browserDirectory !== 'dist/ui') throw new Error('浏览器公共材料的目录无效 ' + name);
@@ -372,6 +377,7 @@ try {
     if (part) componentEntries(part.declaration, part.kind, members);
     lock.packages[name] = { version: manifest.version, files: members };
   }
+  stageLicenses(stage, new Map([...prepared].map(([name, item]) => [name,item.destination])), { target, selection: lock.selection });
   lock.browser = browserMaterials(stage, lock);
   if (assembly.selection.browser) {
     const page = join(prepared.get('@mokrew/growth.web').destination, 'assets/index.html');

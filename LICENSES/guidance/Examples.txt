@@ -1,0 +1,170 @@
+Mokrew License 1.0
+Scenarios
+For guidance only. This file adds no license terms.
+
+E1  Examples of people and seats
+
+These examples illustrate §§3-6. Counts refer to people authorized to operate
+the Software.
+
+E1.1  USD 500,000 with 21 people
+      20 free and 1 paid. Obtain a business grant first.
+
+E1.2  USD 500,001 in annual receipts, three people and a loss
+      All three seats are paid on an above-threshold first application, after
+      transition or if no transition applies. Losses do not reduce receipts.
+
+E1.3  Two affiliates, 15 each, USD 400,000 total
+      If no users overlap, pay for 10 out of 30. The group shares one allowance.
+
+E1.4  Staff use personal accounts for assigned work
+      Count as business users. A general study allowance alone does not trigger
+      this rule.
+
+E1.5  Independent tutoring or paid tutorials
+      Personal teaching and creation are free. Viewers do not count as
+      operators.
+
+E1.6  Client-directed contractors
+      Count toward the client’s seats. Independent deliverables using the
+      contractor’s tools follow the contractor’s use.
+
+E1.7  Boot camp hires instructors
+      Count actual operators under the business. Selling hosted access also
+      requires B.
+
+E1.8  One account used by 26 people to submit jobs
+      The bot adds no seat. Pay for six seats at USD 500,000 and 26 at USD
+      500,001 once any applicable transition ends.
+
+E2  Examples of products and services
+
+Check code origin, actual use and what the customer receives. These examples
+add no duties.
+
+E2.1  Selling an independent plugin
+      May remain proprietary. Assess host use separately under §8.
+
+E2.2  Original plugins fetch the runtime
+      The assembly carries §§8-11 duties. Commercial distribution also needs B.
+
+E2.3  Renamed official XLSX fork
+      Apply the same terms and provide source for covered changes under §§8-11.
+
+E2.4  Paid bot processes batches
+      Selling processing requires B even for files-only delivery. No seat
+      offset.
+
+E2.5  Consultant delivers a report
+      Normally A for expert work with no customer control of the backend.
+
+E2.6  AI extracts source details to rebuild in a different language
+      After valid assent to §9.2, systematic reconstruction of a substitute from
+      specific implementation details triggers a seat assessment for internal
+      business use. Assess service, distribution, source and origin on external
+      supply. Changing models does not alter the test. Check direct reuse
+      separately under §9.7.
+
+E2.7  Similar independent app
+      Function, access or compatibility alone cannot establish replication.
+
+E2.8  Compliant port to another language
+      Allowed. Retain terms, credits and source. Obtain relevant commercial
+      rights.
+
+E3  Additional scenarios
+
+A covers business use. B covers services or distribution. Apply the terms to the
+actual use.
+
+E3.1  Company buys a course
+      Independent teaching stays free. Assigned operations follow company use.
+      Viewing alone takes no seat.
+
+E3.2  Sponsor or client
+      Unconditional sponsorship preserves eligibility. A commissioned internal
+      tool is assessed separately.
+
+E3.3  Remote service
+      Provider controls execution and charges per task on customer hardware with
+      customer keys. B applies.
+
+E3.4  Maintenance alone
+      The customer controls deployment and jobs in practice. The provider
+      troubleshoots only as directed. Check actual grants and seats. The
+      maintenance fee alone does not trigger B. Reassess B if the provider takes
+      control of jobs and sells processing capacity.
+
+E3.5  Plugin alone
+      An independent paid plugin may remain proprietary if it only calls an
+      existing host and ships no official implementation.
+
+E3.6  Split downloads
+      Fetching the runtime for assembly brings package duties. Commercial
+      distribution needs B.
+
+E3.7  Multiple models
+      For commissioned reconstruction, check assent, roles and extracted
+      material under §§9.2 and 9.6.
+
+E3.8  Independent work
+      An independently implemented public Trait and similar functions alone do
+      not establish reconstruction.
+
+E4  Further examples
+
+E4.1  Replacement and rotating access
+      When one of 20 leaves, revoking access and recording a genuine replacement
+      keeps the count at 20. Twenty-one people rotating through 20 accounts
+      count as 21.
+
+E4.2  Adding people at the first crossing
+      Eighteen eligible seats retain prior terms during the transition within
+      the original grant term. Two additions require prior approval at the
+      new band.
+
+E4.3  Crossing again
+      An approved restoration applies from the review establishing eligibility.
+      A later crossing gets no new transition.
+
+E4.4  Intermediary commission
+      A customer pays USD 100. The seller counts 100 before commission.
+      An unrelated collection agent counts only its own USD 30 fee for the
+      transaction.
+
+E4.5  One thousand service users
+      B covers 1,000 service users without separate A grants for that access.
+      Four operators need explicit coverage in A or B.
+
+E4.6  Batch processing by email
+      Selling processing requires B even without login. Use job receipts to
+      deliver applicable access to commissioning customers and users who can
+      initiate or control tasks.
+
+E4.7  Central purchasing
+      Assess listed internal deployments under §7.7. Copies to another entity
+      trigger a separate source and origin review. Purchasing alone is not
+      a service.
+
+E4.8  Course with processing credits
+      An independent teacher may sell original tutorials. Assess cloud task
+      credits bundled with membership separately under B.
+
+E4.9  Reusing an original parser
+      Separable material eligible for the license back may be commercialized
+      elsewhere subject to C2.7 evidence and prior exceptions. Check later
+      official patches and the host separately.
+
+E4.10  Accepted but unmerged
+       Rights take effect at the later of signature and written acceptance.
+       Non-merger does not reassign them. Follow C3 for notice, review and
+       payment.
+
+E4.11  Commercial proprietary rebranding
+       Sign each exception for proprietary supply, same terms and source. Keep
+       the official URL and supply source for nonexempt components.
+
+E4.12  Restricted source at shutdown
+       Isolate only affected parts and notify entitled recipients. Provide
+       lawful portions and correction records. Distinguish builds and maintain
+       backup access.

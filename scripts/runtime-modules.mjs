@@ -18,8 +18,8 @@ export function runtimeModules(packages, browser) {
     resolved.get(name).metadata.exports[key] = { default: entry };
   }
   for (const [name, { manifest, part }] of packages) {
-    const { version, type, dependencies, mokrew = {} } = manifest;
-    const metadata = { name, version, type, private: true, dependencies, exports: {} };
+    const { version, type, license, author, repository, dependencies, mokrew = {} } = manifest;
+    const metadata = { name, version, type, license, author, repository, private: true, dependencies, exports: {} };
     if (mokrew.document) metadata.mokrew = { document: mokrew.document };
     resolved.set(name, { entries: new Set(), metadata });
     const development = new Set(mokrew.developmentExports ?? []);

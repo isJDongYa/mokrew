@@ -13,6 +13,7 @@ export interface PackageInfo {
   id: string;
   name: string;
   publisher?: string;
+  license?: string;
   version: string;
   evidence: string;
   isolation: 'process' | 'local';
@@ -40,7 +41,7 @@ interface Lock {
   failure?: string;
   revision: number;
 }
-type Builtin = { directory: string; material: GrowthMaterial; declaration: Declaration; access: readonly Access[]; format?: string };
+type Builtin = { license?: string; directory: string; material: GrowthMaterial; declaration: Declaration; access: readonly Access[]; format?: string };
 const read = (path: string) => JSON.parse(readFileSync(path, 'utf8'));
 const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const validHash = (value: string) => /^[a-f0-9]{64}$/u.test(value);
@@ -78,7 +79,7 @@ function contents(directory: string) {
   return files;
 }
 
-function describePackage(declaration: Declaration, source: Source, access: readonly Access[], format?: string): PackageInfo {
+function describePackage(declaration: Declaration, source: Source, access: readonly Access[], format?: string, license?: string): PackageInfo {
   const isolation = declaration.isolation ?? 'local';
   if (isolation !== 'local' && isolation !== 'process') throw new Error('不支持的运行环境');
   const { id, name, publisher, version, evidence } = declaration;
@@ -86,7 +87,7 @@ function describePackage(declaration: Declaration, source: Source, access: reado
   if (typeof name !== 'undefined' && typeof name !== 'string' || typeof publisher !== 'undefined' && typeof publisher !== 'string') {
     throw new Error('Growth 名称或发布者无效');
   }
-  return { id, version, name: name || id, publisher, isolation, evidence: evidence!, activation, source, access,
+  return { id, version, name: name || id, publisher, license: typeof license === 'string' ? license.slice(0,200) : undefined, isolation, evidence: evidence!, activation, source, access,
     permissions: declaration.permissions, format };
 }
 
@@ -110,7 +111,7 @@ export function inspectPackage(directory: string, source: Source = 'installed', 
   if (format && (!/^[a-z][a-z0-9]+$/u.test(format) || !declaration.provides.some(item => item.id === 'mokrew.document.engine.' + format))) {
     throw new Error('文档格式与引擎不符');
   }
-  const info = describePackage(declaration, source, access, format);
+  const info = describePackage(declaration, source, access, format, meta.license);
   const executables = declaration.executables ?? [];
   if (!Array.isArray(executables) || executables.some(file => !files.has(file))) throw new Error('辅助程序材料未锁定');
   if (info.isolation === 'process') {
@@ -195,10 +196,10 @@ export class GrowthCatalogue {
     this.lock = join(directory, 'growth-lock.json');
     this.inbox = join(directory, 'inbox');
     this.permanent = new Set(permanent);
-    for (const { declaration, access, format, directory, material } of builtins) {
+    for (const { declaration, access, format, directory, material, license } of builtins) {
       const pack = declaration.isolation === 'process'
         ? inspectPackage(directory, 'builtin')
-        : { ...describePackage(declaration, 'builtin', access, format), declaration, material };
+        : { ...describePackage(declaration, 'builtin', access, format, license), declaration, material };
       if (pack.evidence !== declaration.evidence) throw new Error('随包材料不符 ' + pack.id);
       this.bundled.set(pack.id, pack);
       this.packages.set(pack.evidence, pack);

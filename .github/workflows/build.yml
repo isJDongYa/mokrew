@@ -43,7 +43,17 @@ jobs:
         if: github.ref_type == 'tag'
         run: node -e "require('node:assert/strict').equal(process.env.GITHUB_REF_NAME, 'v' + require('./package.json').version)"
       - run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=always
+      - run: npm run license:check
       - run: npm run build
+      - run: npm run license:check -- --tree dist/tree
+      - name: Check designated release and preserve corresponding source
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          npm run license:check -- --tree dist/tree --release
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            git archive --format=zip --prefix=mokrew-"$GITHUB_REF_NAME"/ -o dist/mokrew-"$GITHUB_REF_NAME"-source.zip HEAD
+          fi
       - name: Prepare Linux native tool tests
         if: runner.os == 'Linux'
         run: |
@@ -55,7 +65,7 @@ jobs:
       - name: Test Windows file, document, and desktop tools
         if: runner.os == 'Windows'
         run: |
-          node --test tests/contracts.test.mjs tests/platform-tools.test.mjs tests/platform-runtime.test.mjs tests/document-pages.test.mjs tests/computer.test.mjs tests/skills.test.mjs
+          node --test tests/licenses.test.mjs tests/contracts.test.mjs tests/platform-tools.test.mjs tests/platform-runtime.test.mjs tests/document-pages.test.mjs tests/computer.test.mjs tests/skills.test.mjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node dist/cli.js tui --help
       - name: Test Windows Agent tool dispatch
@@ -166,6 +176,13 @@ jobs:
           path: dist/installers/*.${{ matrix.extension }}
           if-no-files-found: error
 
+      - uses: actions/upload-artifact@v6
+        if: github.ref_type == 'tag' && runner.os == 'Linux'
+        with:
+          name: mokrew-source
+          path: dist/mokrew-*-source.zip
+          if-no-files-found: error
+
   publish:
     if: github.ref_type == 'tag'
     needs: build
@@ -178,13 +195,13 @@ jobs:
           pattern: mokrew-*
           path: assets
           merge-multiple: true
-      - name: Publish all three verified assets
+      - name: Publish verified installers and corresponding source
         env:
           GH_TOKEN: ${{ github.token }}
         working-directory: assets
         shell: bash
         run: |
           version="${GITHUB_REF_NAME#v}"
-          packages=("mokrew-$version-macos-arm64.dmg" "mokrew-$version-windows-x64-setup.exe" "mokrew-$version-linux-x64.deb")
+          packages=("mokrew-$version-macos-arm64.dmg" "mokrew-$version-windows-x64-setup.exe" "mokrew-$version-linux-x64.deb" "mokrew-$GITHUB_REF_NAME-source.zip")
           sha256sum -- "${packages[@]}" > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${packages[@]}" SHA256SUMS

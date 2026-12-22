@@ -9,6 +9,7 @@ import { languages } from '@mokrew/workbench/workbench-ui';
 import type { Label } from '@mokrew/workbench/workbench-ui';
 import { button, element, field, icon, input, textButton } from '@mokrew/workbench/ui/elements';
 import { modelMediaEditor } from './model-media.js';
+import { createLicensePanel } from './license-panel.js';
 import { createGrowthManager } from './growth-manager.js';
 import { createEnvironmentPanel } from './environment-panel.js';
 import { createLayoutSettings } from './layout-settings.js';
@@ -23,7 +24,7 @@ import type { Workbench } from './web.js';
 
 export type SettingsSection = 'general' | 'browser' | 'providers';
 export type ManagementPage = 'home' | 'settings' | 'provider' | 'mcp' | 'library' | 'tools' | 'environment' | 'external-browsers'
-  | 'external-terminals' | 'computer' | 'runtime' | 'layout' | 'growths';
+  | 'external-terminals' | 'computer' | 'runtime' | 'layout' | 'growths' | 'about';
 export type Preferences = Pick<Appearance, 'theme' | 'language'>;
 type State = NonNullable<Workbench['state']>;
 type Provider = State['providers'][number];
@@ -99,7 +100,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
     const name = next === 'provider' ? provider?.name ?? app.tr('modelProviders') : app.tr({
       home: 'management', settings: 'settings', mcp: 'mcpServer', library: 'templateLibrary', tools: 'toolCatalog', environment: 'environment',
       'external-browsers': 'externalBrowsers', 'external-terminals': 'externalTerminals', computer: 'computerUse', runtime: 'runtimeConnection',
-      layout: 'dockLayouts', growths: 'growthManager',
+      layout: 'dockLayouts', growths: 'growthManager', about: 'aboutMokrew',
     }[next] as Label);
     title.textContent = name;
     back.hidden = next === 'home';
@@ -123,6 +124,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
       }
       case 'library': library(); break;
       case 'tools': tools(); break;
+      case 'about': children.push(createLicensePanel(app,body)); break;
       case 'growths': children.push(createGrowthManager(app, body, dismiss)); break;
       case 'environment': {
         const panel = createEnvironmentPanel(app, body);
@@ -161,6 +163,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
       { id: 'mcp', title: 'mcpServer', detail: 'managementMcp', glyph: 'cable' },
       { id: 'library', title: 'templateLibrary', detail: 'managementLibrary', glyph: 'book-open' },
       { id: 'tools', title: 'toolCatalog', detail: 'managementToolCatalog', glyph: 'wrench' },
+      { id: 'about', title: 'aboutMokrew', detail: 'aboutLicensing', glyph: 'info' },
     ] as const;
     for (const module of modules) {
       if (module.id === 'growths' && !app.state?.available.actions.includes('growth.list')) continue;

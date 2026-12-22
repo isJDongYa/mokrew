@@ -20,6 +20,7 @@ import { Profile } from './profile.js';
 import { connectSsh } from './remote.js';
 import { terminalContext } from './terminal-context.js';
 import { accountLabel, signIn, signOut } from './account.js';
+import { licenseCommand } from './license.js';
 import { findCommand, help, usage } from './command-line.js';
 
 type Command = typeof commands[number];
@@ -175,6 +176,7 @@ async function main(args: string[]): Promise<number> {
   if (!selected) return emit({ data: null, text: help(args) });
   const input = parse(selected, args.slice(selected.path.length));
   const group = selected.path[0];
+  if (group === 'license') return emit(licenseCommand(selected.path, input, dataDirectory()),input.json);
   if (group === 'version') return emit({ data: appVersion, text: appVersion }, input.json);
   if (group === 'tui') {
     if (input.json || !process.stdin.isTTY || !process.stdout.isTTY) throw new Error('请在交互式终端运行 mokrew tui');

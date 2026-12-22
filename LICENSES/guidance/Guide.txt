@@ -1,0 +1,118 @@
+Mokrew License 1.0
+Guide and index
+For guidance only. This file adds no license terms.
+
+This License applies to designated releases. Sections 1 to 14 contain the
+License. Schedules A to D contain related terms and forms. The guide, examples
+and checklist are for reference only.
+
+Personal, community and teaching
+    Qualifying uses are free under §4.
+
+Internal business use
+    Obtain a grant first. The first 20 seats are free at gross receipts up to
+    USD 500,000. See §§5-6 and A.
+
+Services and distribution
+    Commercial services, distribution and white labeling require separate rights
+    under §7 and B.
+
+Growth and AI development
+    Independent plugins choose their terms. Check assembled products and
+    replication under §§8-10.
+
+Contributions and releases
+    Sign the Mokrew Contributor Copyright Assignment and License Agreement
+    (MCCALA) in Schedule C and record acceptance of identified contributions.
+    Retain origin and license notices under Schedule D.
+
+Identify the actual user and what customers receive before counting seats. A
+deployment can require several grants.
+
+Policy and open items
+
+How to determine coverage
+
+Distinguish independent plugins, products with official implementation and
+users’ own work. Identify operators, who directs them and what the customer
+receives. Check use, services and distribution separately.
+
+Qualifying personal, public-interest, school and independent teaching uses are
+free under Section 4. Labels and fees alone do not determine eligibility.
+
+Business grants
+
+Each month, review the control group’s worldwide gross receipts from all
+businesses over the preceding 12 full calendar months. At or below USD 500,000
+the group shares 20 free business seats. Apply §6.4 above that amount. Obtain
+authorization first even when the fee is zero. Assess services, distribution and
+other special grants under B separately. Do not count the same covered access
+twice under B.6.
+
+Periods and applicable law
+
+Eligible existing seats receive one 30-day transition at the compliant group’s
+first monthly crossing. The 30-day period for curable material breaches is
+separate. Each provider maintains lawful source access for at least three years
+after its last external supply of the build, subject to §10.4 and effective
+exceptions. Both languages have equal authority. The chosen contract law is that
+of mainland China, subject to applicable mandatory rules.
+
+Complete before release
+
+Confirm the sole official GitHub URL, source and licensing contacts, first
+covered version and effective date. Verify title, patent scope, third-party
+notices and local law. Orders set price, term, settlement and special scope.
+Blanks do not add rights or displace express defaults.
+
+Index
+
+References are to the License. The examples and release checklist add no
+contractual obligations.
+
+Downstream changes
+    Sections 2.2, 2.6, 2.7 and 10.6 address rights in additions.
+
+Education and people
+    Sections 3.6, 4.6, 4.7 and 6.7 cover teaching and delegated work.
+
+Receipts and seats
+    Sections 5–6, A and AB cover payments, groups and transition.
+
+Managed services
+    Section 7, B and AB address roles, rights and billing.
+
+Plugins and AI
+    Sections 8–9 cover assembly, staged reconstruction and independent work.
+
+Source and attribution
+    Sections 10, 11, 13.6 and D cover shutdown and origin notices.
+
+Ownership and decisions for the official project
+    Sections 12.1–12.3 and Schedule C2.6 identify Chen Jiandong personally as
+    the sole owner. Contribution alone confers no joint interest, management or
+    decision-making rights, or share of proceeds. C2 and the signed C3 define
+    the scope of assignments and licenses.
+
+Contributions
+    Sections 12 and 14 and parts C1–C3 of the MCCALA address signature,
+    acceptance and rights.
+
+Examples
+    E1–E4 contain 36 examples.
+
+License versions
+    Sections 1.4 and 12.3–12.5 address release-specific terms, changes to
+    external material, third-party terms and signed exceptions.
+
+Signing and grants
+
+Under §12.4 identify the text, version and source of rights first. Use A, B and
+AB to verify business scope. Assess proprietary distribution, same terms, source
+delivery and access separately. Preserve true origin and the official URL when
+rebranding.
+
+Official contributions follow C1, C2 and C3. Obtain any needed limited review
+authority before review. Sign any specific exclusivity arrangement under C2.7(c)
+before acceptance. Rights take effect at the later of signature and acceptance.
+Record merge, internal adoption and payment triggers separately.
