@@ -1,6 +1,6 @@
-import {button,element,field,input} from './dom.js';
+import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import {sheetRange} from '@mokrew/document/sheet-layout';
-import {stringValue,type Fields} from './office-ribbon.js';
+import { stringValue, type Fields } from '@mokrew/workbench/ui/values';
 import type {RangePicker} from './sheet-page-setup.js';
 import {openProtectionDialog,rangePasswordVerifier} from './sheet-protection.js';
 import type {OfficeView} from './office-workbench.js';

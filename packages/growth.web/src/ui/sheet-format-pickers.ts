@@ -1,8 +1,9 @@
 import { sheetInstalledFonts, sheetFontMatch, sheetThemeFonts, sheetPinnedFonts } from './sheet-font-catalog.js';
 import { splitTool } from './sheet-style-actions.js';
-import { button, element, icon, input } from './dom.js';
-import { object, records, solidColor, stringValue } from './office-ribbon.js';
-import type { Caption, Fields, OfficeTools } from './office-ribbon.js';
+import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
+import { object, records, solidColor, stringValue } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeTools } from './office-ribbon.js';
 import { sheetTextFamily } from '@mokrew/document/xlsx/text-layout';
 import type { Cell } from './sheet-cell.js';
 

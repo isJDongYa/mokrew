@@ -1,5 +1,5 @@
-import { button, cursor, element, icon } from './dom.js';
-import { officeLabel, stringValue } from './office-ribbon.js';
+import { button, cursor, element, icon } from '@mokrew/workbench/ui/elements';
+import { officeLabel, stringValue } from '@mokrew/workbench/ui/values';
 import type { Workbench } from './web.js';
 
 type Bookmark = Record<string, unknown>;

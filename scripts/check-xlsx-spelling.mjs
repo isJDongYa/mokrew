@@ -6,12 +6,12 @@ import { test } from 'node:test';
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 
 const filename='xlsx-128-worksheet-spelling-selection.xlsx';
-const path=resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/xlsx',filename);
+const path=resolve(process.argv[2] ?? resolve(process.env.MOKREW_TEST1_DIR ?? '../../test_echo_code/test1', '__echoink_document_fixtures__/xlsx'),filename);
 const output=resolve(process.argv[3] ?? 'dist/test-results/xlsx-spelling');
 const tree=resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const {createXlsxDocumentSession}=await import(pathToFileURL(join(tree,'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js')).href);
 const {readXlsxSpelling}=await import(pathToFileURL(join(tree,'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/ast/spellingView.js')).href);
-const {spellingRichValue}=await import(pathToFileURL(join(tree,'node_modules/@mokrew/growth.web/dist/ui/sheet-spelling-runs.js')).href);
+const {spellingRichValue}=await import(pathToFileURL(join(tree,'node_modules/@mokrew/growth.document.xlsx/dist/ui/sheet-spelling-runs.js')).href);
 const original=readFileSync(path);
 const workbook=(bytes=original)=>createXlsxDocumentSession(path,bytes);
 const id='workbook:sheet:1';

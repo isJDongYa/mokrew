@@ -1,5 +1,6 @@
 import { isSlideLineShape } from './slide-connector-controls.js';
-import { numeric, object, type Fields, type Caption, type OfficeTools } from './office-ribbon.js';
+import { numeric, object, type Fields, type Caption } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 
 const arrows: readonly [string,Caption][] = [
   ['none',['无箭头','No arrow']],['triangle',['三角形','Triangle']],['stealth',['燕尾形','Stealth']],

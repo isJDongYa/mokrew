@@ -1,6 +1,6 @@
 import type { SheetMerge, sheetAxes } from '@mokrew/document/sheet-layout';
 import { sheetTextCanOverflow } from '@mokrew/document/xlsx/text-layout';
-import { element } from './dom.js';
+import { element } from '@mokrew/workbench/ui/elements';
 import { layoutSheetCell, paintSheetText, sheetTextLeft } from './sheet-cell.js';
 import type { Cell } from './sheet-cell.js';
 

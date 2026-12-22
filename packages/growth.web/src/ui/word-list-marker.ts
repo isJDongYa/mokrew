@@ -1,6 +1,6 @@
-import { element } from './dom.js';
-import { object, stringValue } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { element } from '@mokrew/workbench/ui/elements';
+import { object, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import { wordFontFamily, wordSymbolGlyph } from './word-typography.js';
 import type { WordTypography } from './word-typography.js';
 import { wordSourceOffset } from './word/render/word-paragraph-flow.js';

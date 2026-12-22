@@ -1,11 +1,12 @@
 import { directionTitle,wordDirectionDialog } from './word-direction.js';
 import { paintWordEastAsianLayout } from './word/render/word-typography-layout.js';
-import { element } from './dom.js';
+import { element } from '@mokrew/workbench/ui/elements';
 import { wordSplitButton } from './word-split-button.js';
 import { paintWordParagraphWidth, wordParagraphInsets } from './word/render/word-paragraph-width.js';
 import { wordCentimeters } from './word-settings.js';
-import { numeric, object, records, stringValue } from './office-ribbon.js';
-import type { Fields, OfficeOption, OfficeTab } from './office-ribbon.js';
+import { numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeOption, OfficeTab } from './office-ribbon.js';
 import type { OfficeView } from './office-workbench.js';
 import { renderWordArt, wordInsertArtTool, wordArtRibbon } from './word-art.js';
 export { wordInsertArtTool };
@@ -100,6 +101,11 @@ function fitTextBoxParagraph(ctx: CanvasRenderingContext2D, paragraph: Fields, w
   const {start,end,first:indent}=wordParagraphInsets(object(paragraph.paragraphFormat),size(runs[0]??{}),continued);
   width=Math.max(1,width-(start+end)*4/3);
   let current = 1, advance = indent*4/3, seen = 0, limit = 0;
+  const marker=continued ? '' : stringValue(object(paragraph.listMarker).text);
+  if (marker) {
+    ctx.font=measure(size(runs[0]??{}))+' serif';
+    advance+=ctx.measureText(marker+'\u00a0').width;
+  }
   const words = new Intl.Segmenter(undefined, { granularity: 'word' });
   let graphemes: Intl.Segmenter | undefined;
   measureRuns: for (const run of runs) {
@@ -192,6 +198,11 @@ export function renderWordTextBox(drawing: Fields, flows: TextBoxFlow,
     const { paragraph } = fragment;
     const row = element('span', 'word-text-box-paragraph');
     row.dataset.wordBoxParagraph=String(fragment.index);
+    const marker=stringValue(object(paragraph.listMarker).text);
+    if (!fragment.offset && marker) {
+      row.dataset.wordBoxMarker=marker;
+      row.style.setProperty('--word-box-marker-size',measure(size(records(paragraph.runs)[0]??{})));
+    }
     row.dataset.wordBoxStart=String(fragment.offset);
     row.dataset.wordBoxEnd=String(fragment.offset+records(paragraph.runs).reduce((sum,r)=>sum+stringValue(r.text).length,0));
     if (authored.wrap === false) row.style.whiteSpace = 'pre';
@@ -238,12 +249,17 @@ export function wordInsertTextBox(view: OfficeView, disabled: boolean, afterPara
     options.dataset.wordInsertTextBox = '';
     return wordSplitButton(trigger, options);
   }
-  return tools.form(caption, 'square-pen', [
+  return tools.form(['自定义文本框','Custom text box'], 'square-pen', [
     { id: 'name', label: ['名称', 'Name'], value: tools.label(['文本框', 'Text box']) },
     { id: 'text', label: ['文本', 'Text'], type: 'textarea' },
     { id: 'width', label: ['宽（pt）', 'Width (pt)'], type: 'number', value: '252' },
     { id: 'height', label: ['高（pt）', 'Height (pt)'], type: 'number', value: '90' },
+    { id: 'left', label: ['左内边距（pt）', 'Left inset (pt)'], type:'number', value:'7.2' },
+    { id: 'right', label: ['右内边距（pt）', 'Right inset (pt)'], type:'number', value:'7.2' },
+    { id: 'top', label: ['上内边距（pt）', 'Top inset (pt)'], type:'number', value:'3.6' },
+    { id: 'bottom', label: ['下内边距（pt）', 'Bottom inset (pt)'], type:'number', value:'3.6' },
   ], disabled ? undefined : values => ({ kind: 'word.insertTextBox', direction:vertical?'eaVert':'horz', text: values.text ?? '', name: values.name,
+    insets:{left:Number(values.left),right:Number(values.right),top:Number(values.top),bottom:Number(values.bottom)},
     width: Number(values.width), height: Number(values.height), ...(afterParagraphId ? { afterParagraphId } : {}) }));
 }
 
@@ -258,10 +274,12 @@ export function wordTextBoxRibbon(view: OfficeView, drawing: Fields, candidates:
   };
   const empty: OfficeOption[] = candidates.flatMap(item => {
     const id = stringValue(item.drawingId), box = object(item.box);
-    if (!id || id === drawingId || box.simple !== true || linked(item) || box.wordArtPreset || records(box.paragraphs).some(p => stringValue(p.text).trim())) return [];
+    if (!id || id === drawingId || box.simple !== true || linked(item) || box.wordArtPreset || records(box.paragraphs).some(p => stringValue(p.text))) return [];
     const name = stringValue(item.name) || id;
     return [[id, [name, name]]];
   });
+  const head = object(drawing.box).continuation && typeof object(drawing.box).story==='number'
+    ? candidates.filter(item=>object(item.box).story===object(drawing.box).story && object(item.box).sequence===0) : [];
   const dimensions = wordCentimeters(tools, [
     { name:['文本框宽度（厘米）','Text box width (cm)'],value:numeric(drawing.width),
       update:width=>({kind:'word.setImageProperties',drawingId,width}) },
@@ -280,5 +298,8 @@ export function wordTextBoxRibbon(view: OfficeView, drawing: Fields, candidates:
       { id: 'target', label: ['目标文本框', 'Destination text box'], options: empty, value: empty[0]?.[0] },
     ], readOnly || !drawingId || object(drawing.box).continuation || !empty.length ? undefined : values => ({
       kind: 'word.linkTextBoxes', drawingId, targetDrawingId: values.target,
-    })))), contextual: true };
+    })),
+    tools.command(['断开文本框链接','Unlink text box'],'unlink',readOnly || !drawingId || head.length!==1 ? undefined : {
+      kind:'word.linkTextBoxes',drawingId:head[0]!.drawingId,targetDrawingId:drawingId,unlink:true,
+    }))), contextual: true };
 }

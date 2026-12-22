@@ -1,4 +1,4 @@
-import { input } from './dom.js';
+import { input } from '@mokrew/workbench/ui/elements';
 
 export type WordEquationAddress = { paragraphId: string; ordinal: number };
 type EquationDraft = { address: WordEquationAddress; original: string; value: string };

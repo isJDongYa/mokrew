@@ -1,7 +1,8 @@
 import { pptxTransitionDuration } from '@mokrew/document/drawing/pptx-transition';
-import { button, element } from './dom.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
 import { slideTargets, trackPointer } from './slide-canvas-controls.js';
-import { numeric, object, records, stringValue, type Caption, type Fields, type OfficeTools, type OfficeOption } from './office-ribbon.js';
+import { numeric, object, records, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools, type OfficeOption } from './office-ribbon.js';
 import { animationGallery } from './slide-animation-gallery.js';
 import type { MotionDrawing } from './slide-motion-path.js';
 import { animationRemoval } from './slide-animation-clear.js';

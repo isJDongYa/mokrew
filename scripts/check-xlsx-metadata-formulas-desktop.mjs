@@ -55,7 +55,7 @@ export async function checkXlsxMetadataFormulas(context) {
   await until(() => evaluate('Boolean(' + ui(grid + ' td[data-cell="X5"].worksheet-active-cell') + ')'),
     'scroll the real grid horizontally before calculating INFO origin');
   await hit('switch back to the formulas ribbon', '.document-ribbon [role=tab][aria-label="公式"]');
-  await hit('recalculate from the actual current viewport', '.document-ribbon button[aria-label="重新计算"]');
+  await hit('recalculate from the actual current viewport', '.document-ribbon button[aria-label="计算工作簿"]');
   const readOrigin = async () => {
     const origin = metadataCaseAddress('INFO("origin")');
     await pressEnter(field, origin);

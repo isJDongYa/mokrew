@@ -105,11 +105,36 @@ test('XLSX V385 and V386 check all official future-function spellings and runtim
     const preview=async(id,request)=>(await dispatch('document.preview',{id,...request})).content;
     const id=await open();
     await dispatch('document.mode',{id,edit:true});
+    // Automatic calculation on open updates the AST but keeps the source
+    // package intact until the author edits the workbook.
+    const ast=selector=>preview(id,{view:'xlsx-agent-ast',selector:{sheetId,...selector}});
+    const trace=async()=> (await ast({scope:'calculation',cell:'D5'})).xlsx;
+    const initial=await dispatch('document.status',{id});
+    assert.equal((await ast({scope:'cell',cell:'D5'})).xlsx.cell.value,4);
+    const previous=await trace();
     await dispatch('document.command',{id,command:{kind:'workbook.recalculate'}});
+    const receipt=await trace();
+    assert.ok(receipt.evaluationEpoch>previous.evaluationEpoch);
+    assert.equal(receipt.execution,'evaluated');
+    assert.equal(receipt.reason,'explicit');
+    const unchanged=await dispatch('document.status',{id});
+    assert.equal(unchanged.dirty,false);
+    assert.equal(unchanged.revision,initial.revision);
+    await dispatch('document.save',{id});
+    assert.deepEqual(readFileSync(path),source);
+    const marker=async()=> (await ast({scope:'cell',cell:'J3'})).xlsx.cell;
+    assert.equal((await marker()).present,false);
+    await dispatch('document.command',{id,command:{kind:'sheet.setCell',sheet:sheetId,cell:'J3',value:37}});
+    assert.equal((await marker()).value,37);
+    await dispatch('document.command',{id,direction:'undo'});
+    assert.equal((await marker()).present,false);
+    await dispatch('document.command',{id,direction:'redo'});
+    assert.equal((await marker()).value,37);
     await dispatch('document.save',{id});
     verifySavedFormulas(readFileSync(path));
     await dispatch('document.discard',{id});
     const reopened=await open();
+    assert.equal((await preview(reopened,{view:'xlsx-agent-ast',selector:{scope:'cell',cell:'J3',sheetId}})).xlsx.cell.value,37);
     await inventory(request=>preview(reopened,request));
     const grid=await preview(reopened,rect);
     assert.equal(grid.rows.length,159);

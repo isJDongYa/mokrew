@@ -21,7 +21,7 @@ export async function checkSpreadsheetEvaluation(ctx){
   await pressEnter('.worksheet-formula > input:first-child','C1');
   await until(()=>evaluate(ui('td.worksheet-active-cell')+'?.dataset.cell==="C1"'),'show Graph!C1');
   await hit('select formula ribbon','.document-ribbon [role=tab][aria-label="公式"]');
-  const recalc='.document-ribbon button[aria-label="重新计算"]:not(:disabled)';
+  const recalc='.document-ribbon button[aria-label="计算工作簿"]:not(:disabled)';
   await until(()=>evaluate('Boolean('+ui(recalc)+')'),'workbook recalculation is available');
   const start=await status(),events=[];
   const invoke=async(name,input)=>{

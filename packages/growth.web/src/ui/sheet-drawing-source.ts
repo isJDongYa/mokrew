@@ -1,8 +1,8 @@
 import {paintPictureColors} from './sheet-picture-bitmap.js';
 import { shapePreview } from './sheet-shape-preview.js';
-import { element } from './dom.js';
+import { element } from '@mokrew/workbench/ui/elements';
 import { renderWordArt } from './word-art.js';
-import { numeric, object, records, stringValue } from './office-ribbon.js';
+import { numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
 
 type Fields = Record<string, unknown>;
 type GroupCanvas = { x: number; y: number; width: number; height: number };
@@ -56,6 +56,51 @@ export function worksheetGroupPicture(assets:ReadonlyMap<string,string>){
     return image;
   };
 }
+function paintShapeText(visual:HTMLElement,tree:Fields) {
+  visual.style.display='flex';
+  visual.style.flexDirection='column';
+  visual.style.justifyContent=tree.valign==='ctr'?'center':tree.valign==='b'?'end':'start';
+  if (tree.vertical===true) visual.style.writingMode='vertical-rl';
+  const body=object(tree.body);
+  if(tree.body){
+    visual.style.padding=['tIns','rIns','bIns','lIns'].map(k=>numeric(body[k])/9525+'px').join(' ');
+    if(body.wrap==='none')visual.style.whiteSpace='pre';
+    if(body.vert==='vert'||body.vert==='vert270')visual.style.writingMode='vertical-rl';
+    if(numeric(body.numCol)>1){
+      visual.style.display='block';visual.style.columnCount=String(body.numCol);
+      visual.style.columnGap=numeric(body.spcCol)/9525+'px';
+      if(body.rtlCol)visual.style.direction='rtl';
+    }
+  }
+  visual.classList.add('sheet-drawing-text-box');
+  for (const paragraph of records(tree.paragraphs)) {
+    const row = element('div','sheet-drawing-paragraph');
+    applyEffects(row,{rotation3d:tree.textRotation3d});
+    row.style.paddingInlineStart=numeric(paragraph.indent)+'px';
+    row.style.textAlign = paragraph.alignment === 'ctr' ? 'center' : paragraph.alignment === 'r' ? 'right' :
+      paragraph.alignment==='dist'||paragraph.alignment==='just'?'justify':'left';
+    if (paragraph.alignment==='dist') {
+      row.style.textAlignLast='justify';
+      row.style.setProperty('text-justify','inter-character');
+    }
+    for (const run of records(paragraph.runs)) {
+      const text = element('span','',stringValue(run.text));
+      if (stringValue(run.fontFamily)) text.style.fontFamily = stringValue(run.fontFamily);
+      if (numeric(run.fontSize)) text.style.fontSize = numeric(run.fontSize) + 'pt';
+      if (stringValue(run.color)) text.style.color = stringValue(run.color);
+      if(typeof run.opacity==='number')text.style.opacity=String(run.opacity/100000);
+      if (run.bold === true) text.style.fontWeight = '700';
+      if (run.italic === true) text.style.fontStyle = 'italic';
+      text.style.textDecorationLine=[run.underline?'underline':'',run.strike?'line-through':''].filter(Boolean).join(' ');
+      if(run.outline) text.style.webkitTextStroke=numeric(run.outlineWidth)+'px '+stringValue(run.outline);
+      applyTextPaint(text,object(run.paint));applyEffects(text,run);
+      row.append(text);
+    }
+    visual.append(row);
+  }
+  if (!visual.firstChild) visual.textContent = stringValue(tree.text);
+}
+
 export function paintWorksheetShape(tree: Fields, canvas?: GroupCanvas, bounds?: Pick<GroupCanvas,'width'|'height'>,
   picture?:(id:string)=>HTMLElement|undefined): HTMLElement {
   const group = tree.storage === 'grpSp';
@@ -103,43 +148,7 @@ export function paintWorksheetShape(tree: Fields, canvas?: GroupCanvas, bounds?:
       visual.dataset.wordArt = stringValue(tree.wordArtPreset);
       visual.append(decorative);
     } else if (tree.textBox === true) {
-      visual.style.display='flex';
-      visual.style.flexDirection='column';
-      visual.style.justifyContent=tree.valign==='ctr'?'center':tree.valign==='b'?'end':'start';
-      if (tree.vertical===true) visual.style.writingMode='vertical-rl';
-      const body=object(tree.body);
-      if(tree.body){
-        visual.style.padding=['tIns','rIns','bIns','lIns'].map(k=>numeric(body[k])/9525+'px').join(' ');
-        if(body.wrap==='none')visual.style.whiteSpace='pre';
-        if(body.vert==='vert'||body.vert==='vert270')visual.style.writingMode='vertical-rl';
-        if(numeric(body.numCol)>1){
-          visual.style.display='block';visual.style.columnCount=String(body.numCol);
-          visual.style.columnGap=numeric(body.spcCol)/9525+'px';
-          if(body.rtlCol)visual.style.direction='rtl';
-        }
-      }
-      visual.classList.add('sheet-drawing-text-box');
-      for (const paragraph of records(tree.paragraphs)) {
-        const row = element('div','sheet-drawing-paragraph');
-        applyEffects(row,{rotation3d:tree.textRotation3d});
-        row.style.paddingInlineStart=numeric(paragraph.indent)+'px';
-        row.style.textAlign = paragraph.alignment === 'ctr' ? 'center' : paragraph.alignment === 'r' ? 'right' : 'left';
-        for (const run of records(paragraph.runs)) {
-          const text = element('span','',stringValue(run.text));
-          if (stringValue(run.fontFamily)) text.style.fontFamily = stringValue(run.fontFamily);
-          if (numeric(run.fontSize)) text.style.fontSize = numeric(run.fontSize) + 'pt';
-          if (stringValue(run.color)) text.style.color = stringValue(run.color);
-          if(typeof run.opacity==='number')text.style.opacity=String(run.opacity/100000);
-          if (run.bold === true) text.style.fontWeight = '700';
-          if (run.italic === true) text.style.fontStyle = 'italic';
-          text.style.textDecorationLine=[run.underline?'underline':'',run.strike?'line-through':''].filter(Boolean).join(' ');
-          if(run.outline) text.style.webkitTextStroke=numeric(run.outlineWidth)+'px '+stringValue(run.outline);
-          applyTextPaint(text,object(run.paint));applyEffects(text,run);
-          row.append(text);
-        }
-        visual.append(row);
-      }
-      if (!visual.firstChild) visual.textContent = stringValue(tree.text);
+      paintShapeText(visual,tree);
     } else {
       const vector=shapePreview(visual.dataset.preset,width,height,{...tree,paths:object(tree.custom).paths,strokeOpacity,
         fill:color||'none',stroke:line||'none'});
@@ -150,10 +159,42 @@ export function paintWorksheetShape(tree: Fields, canvas?: GroupCanvas, bounds?:
         visual.style.clipPath='none';
         visual.append(vector);
       }
-      if (tree.text) visual.append(element('span','sheet-vector-text',stringValue(tree.text)));
+      if (tree.text) {
+        const label=element('div','sheet-vector-text');
+        paintShapeText(label,tree);visual.append(label);
+      }
     }
   }
   return visual;
+}
+
+function stylePicture(visual:HTMLElement,tree:Fields) {
+  const transform=object(tree.transform);
+  if(tree.stroke&&tree.stroke!=='none'){
+    visual.style.outline=(numeric(tree.lineWidth)||1)+'px '+(tree.dash==='dash'?'dashed':tree.dash==='dot'?'dotted':'solid')+' '+stringValue(tree.stroke);
+    visual.style.outlineOffset=-(numeric(tree.lineWidth)||1)+'px';
+  }
+  if(transform.flipX||transform.flipY)visual.style.transform='scale('+(transform.flipX?-1:1)+','+(transform.flipY?-1:1)+')';
+  applyEffects(visual,tree);
+}
+
+export function picturePreview(grid:()=>HTMLElement|undefined,drawing:Fields){
+  const tree=object(drawing.tree);
+  return (changes:Fields)=>{
+    let reset:(()=>void)|undefined;
+    return (active:boolean)=>{
+      reset?.();reset=undefined;
+      if(!active)return;
+      const target=grid()?.querySelector<HTMLElement>('[data-drawing-id="'+CSS.escape(stringValue(drawing.id))+'"] [data-sheet-picture-style]');
+      if(!target)return;
+      const before=target.style.cssText;
+      reset=()=>{target.style.cssText=before};
+      for(const property of ['outline','outline-offset','filter','transform','-webkit-box-reflect'])target.style.removeProperty(property);
+      const effects=records(tree.effects),effect=object(changes.effect);
+      const next=effect.kind==='clear'?[]:effect.kind?[...effects.filter(e=>e.kind!==effect.kind),{angle:45,...effect}]:effects;
+      stylePicture(target,{...tree,...changes,effects:next,rotation3d:changes.rotation3d==='none'?undefined:changes.rotation3d??tree.rotation3d});
+    };
+  };
 }
 
 export function paintWorksheetPicture(source: Fields, image: HTMLElement): HTMLElement {
@@ -161,15 +202,11 @@ export function paintWorksheetPicture(source: Fields, image: HTMLElement): HTMLE
   const title = stringValue(source.title);
   if (alternative) image.setAttribute('alt', alternative);
   if (title) image.title = title;
-  const tree=object(source.tree),transform=object(tree.transform);
+  const tree=object(source.tree);
   if(tree.picture && image instanceof HTMLImageElement)paintPictureColors(image,object(tree.picture));
   const paint=(visual:HTMLElement)=>{
-    if(tree.stroke){
-      visual.style.outline=(numeric(tree.lineWidth)||1)+'px '+(tree.dash==='dash'?'dashed':tree.dash==='dot'?'dotted':'solid')+' '+stringValue(tree.stroke);
-      visual.style.outlineOffset=-(numeric(tree.lineWidth)||1)+'px';
-    }
-    if(transform.flipX||transform.flipY)visual.style.transform='scale('+(transform.flipX?-1:1)+','+(transform.flipY?-1:1)+')';
-    applyEffects(visual,tree);
+    visual.dataset.sheetPictureStyle='';
+    stylePicture(visual,tree);
     const shape=stringValue(tree.shape);
     if(shape&&shape!=='rect'){
       const template=shapePreview(shape,100,100);

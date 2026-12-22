@@ -1,6 +1,6 @@
-import type { Anchor, MenuAction } from './dom.js';
-import { numeric, officeLabel, solidColor, stringValue } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import type { Anchor, MenuAction } from '@mokrew/workbench/ui/elements';
+import { numeric, officeLabel, solidColor, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import type { Workbench } from './web.js';
 
 export function slideGuideLabel(app: Workbench, guide: Fields): string {

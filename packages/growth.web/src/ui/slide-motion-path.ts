@@ -1,8 +1,8 @@
 import { motionAxes, parseMotionPath } from './slide-motion-coordinates.js';
 import type { MotionAxes, MotionSegment as Segment } from './slide-motion-coordinates.js';
-import { button, element } from './dom.js';
-import { officeLabel } from './office-ribbon.js';
-import type { Caption } from './office-ribbon.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
 import { slideGestureReadout } from './slide-canvas-coordinates.js';
 import { trackPointer } from './slide-canvas-controls.js';
 import type { Workbench } from './web.js';

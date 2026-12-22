@@ -5,9 +5,9 @@ type XmlName = { localName: string; namespaceUri: string; qualifiedName: string;
 type Element = { kind: 'element'; name: XmlName; attributes: { name: XmlName; value: string }[]; children: XmlNode[] };
 type XmlNode = Element | { kind: 'text' | 'cdata' | 'comment' | 'processing-instruction'; value?: string };
 type ChartContext = { ns: string; prefix: string; root: Element; area: Element };
-type Edit = { kind: string; visibleOnly?:boolean; blanks?:string; axisId?: string; seriesIndex?: number; secondary?: boolean;
+type Edit = { kind: string; visibleOnly?:boolean; blanks?:string; axisId?: string; seriesIndex?: number; pointIndex?:number; secondary?: boolean;
   minimum?: number | null; maximum?: number | null; logarithmicBase?: number | null; position?: string; showValue?: boolean;
-  showCategory?: boolean; amount?: number; endCaps?: boolean };
+  showCategory?: boolean; errorType?:string; amount?: number; endCaps?: boolean };
 
 const valueAxes = ['catAx', 'dateAx', 'valAx', 'serAx'];
 const dualAxisPlots = new Set(['barChart', 'lineChart', 'areaChart']);
@@ -175,6 +175,19 @@ export function editChartPresentation(chart: ChartContext, edit: Edit): void {
       labels = node('dLbls');
       replace(series, 'dLbls', labels, ['trendline', 'errBars', 'cat', 'val', 'xVal', 'yVal', 'bubbleSize', 'smooth', 'extLst']);
     }
+    if(edit.pointIndex!==undefined){
+      const matches=children(labels,'dLbl').filter(n=>Number(value(n,'idx'))===edit.pointIndex);
+      if(matches.length>1)throw new Error('点标签索引不唯一。');
+      const item=matches[0]??node('dLbl',undefined,[node('idx',edit.pointIndex)]);
+      if(!matches.length)labels.children.unshift(item);
+      if(!edit.showValue&&!edit.showCategory){
+        // CT_DLbl chooses either deletion or a complete label property group.
+        item.children=[child(item,'idx')!,node('delete',1),...children(item,'extLst')];
+        return;
+      }
+      replace(item,'delete',undefined,[]);
+      labels=item;
+    }
     replace(labels, 'delete', undefined, []);
     replace(labels, 'dLblPos', node('dLblPos', edit.position), ['showLegendKey', 'showVal', 'showCatName', 'showSerName', 'showPercent', 'showBubbleSize', 'separator', 'showLeaderLines', 'leaderLines', 'extLst']);
     replace(labels, 'showVal', node('showVal', Number(edit.showValue)), ['showCatName', 'showSerName', 'showPercent', 'showBubbleSize', 'separator', 'showLeaderLines', 'leaderLines', 'extLst']);
@@ -183,14 +196,16 @@ export function editChartPresentation(chart: ChartContext, edit: Edit): void {
   }
   if (edit.kind !== 'sheet.setChartErrorBars') throw new Error('XLSX chart presentation edit is unavailable');
   const { series } = requireSeries(errorPlots);
-  if (!Number.isFinite(edit.amount) || edit.amount! < 0) throw new Error('XLSX fixed error-bar value must be a nonnegative finite number');
+  const type=edit.errorType??'fixedVal';
+  if(!['fixedVal','stdDev','stdErr','percentage'].includes(type))throw new Error('不支持的误差量类型。');
+  if (type!=='stdErr'&&(!Number.isFinite(edit.amount) || edit.amount! < 0)) throw new Error('XLSX error-bar value must be a nonnegative finite number');
   if (edit.endCaps !== undefined && typeof edit.endCaps !== 'boolean') throw new Error('Invalid XLSX error-bar end caps');
   const bars = children(series, 'errBars').filter(item => value(item, 'errDir') !== 'x');
   const [current] = bars;
   if (bars.length > 1 || child(current, 'plus') || child(current, 'minus'))
     throw new Error('XLSX custom error-bar references cannot be replaced with a fixed amount');
-  const error = node('errBars', undefined, [node('errDir', 'y'), node('errBarType', 'both'), node('errValType', 'fixedVal'),
-    node('noEndCap', Number(edit.endCaps === false)), node('val', edit.amount),
+  const error = node('errBars', undefined, [node('errDir', 'y'), node('errBarType', 'both'), node('errValType', type),
+    node('noEndCap', Number(edit.endCaps === false)), ...(type==='stdErr'?[]:[node('val', edit.amount)]),
     ...(current ? children(current).filter(item => ['spPr', 'extLst'].includes(item.name.localName)) : [])]);
   if (current) series.children.splice(series.children.indexOf(current), 1, error);
   else {

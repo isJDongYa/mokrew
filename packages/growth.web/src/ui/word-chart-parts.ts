@@ -1,6 +1,6 @@
-import { element } from './dom.js';
+import { element } from '@mokrew/workbench/ui/elements';
 import { officeChartSize, type OfficeChartRegion } from './word-chart-render.js';
-import type { Caption } from './office-ribbon.js';
+import type { Caption } from '@mokrew/workbench/ui/values';
 
 export type WordChartPartOptions = {
   signal: AbortSignal;

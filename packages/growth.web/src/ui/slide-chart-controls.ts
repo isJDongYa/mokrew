@@ -1,5 +1,5 @@
-import { object, officeLabel, records } from './office-ribbon.js';
-import type { Caption, Fields } from './office-ribbon.js';
+import { object, officeLabel, records } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
 import { renderOfficeChart } from './office-chart.js';
 import { chartElementKey, chartHit, chartRegion, chartSize } from './slide-chart-scene.js';
 import type { ChartElement, ChartPoint, ChartRegion, ChartScene } from './slide-chart-scene.js';

@@ -1,9 +1,9 @@
 import { canDeleteDrawingPathPoint, drawingPathControls, drawingPathPointMode, editDrawingCustomPath,
   resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry-core';
 import type { DrawingGeometrySource, DrawingPathEdit } from '@mokrew/document/drawing/shape-geometry-core';
-import { element } from './dom.js';
-import { object, officeLabel } from './office-ribbon.js';
-import type { Caption, Fields } from './office-ribbon.js';
+import { element } from '@mokrew/workbench/ui/elements';
+import { object, officeLabel } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
 import { slideShapeBounds, trackPointer } from './slide-canvas-controls.js';
 import type { Workbench } from './web.js';
 

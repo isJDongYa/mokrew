@@ -1,5 +1,6 @@
-import { numeric, records, stringValue } from './office-ribbon.js';
-import type { Fields, OfficeOption, OfficeTools } from './office-ribbon.js';
+import { numeric, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeOption, OfficeTools } from './office-ribbon.js';
 
 export function pdfBookmarkTools(tools: OfficeTools, outline: unknown, currentPage: number) {
   const options: OfficeOption[] = [];

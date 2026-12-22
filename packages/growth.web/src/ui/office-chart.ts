@@ -1,6 +1,6 @@
-import { element } from './dom.js';
-import { object, stringValue } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { element } from '@mokrew/workbench/ui/elements';
+import { object, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import { paintOfficeChart } from '@mokrew/document/drawing/office-chart';
 import { chartSize } from './slide-chart-scene.js';
 import type { ChartScene } from './slide-chart-scene.js';

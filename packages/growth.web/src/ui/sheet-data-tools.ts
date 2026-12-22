@@ -1,8 +1,8 @@
 import { openSplitWizard } from './sheet-split-wizard.js';
 import type { RangePicker } from './sheet-page-setup.js';
-import { button, element, field, input } from './dom.js';
+import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from './web.js';
-import type { SheetWhatIfTool } from './sheet-what-if.js';
+import type { SheetWhatIfTool } from '@mokrew/growth.document.xlsx/ui';
 import type { SheetAnalysisTool } from './sheet-analysis-tools.js';
 import { sheetAddress, sheetColumn } from '@mokrew/document/sheet-layout';
 

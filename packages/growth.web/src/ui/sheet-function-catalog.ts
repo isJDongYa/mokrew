@@ -530,7 +530,7 @@ const groups: Record<string, Spec[]> = {
     ['ISNUMBER', 1, 1, '值', '判断是否为数字'],
     ['ISODD', 1, 1, '值'],
     ['ISOMITTED', 1, 1, '待检查的参数', '检查是否省略了函数参数'],
-    ['ISREF', 1, 1, '值'],
+    ['ISREF', 1, 1, '值', '判断参数是否引用了单元格或区域'],
     ['ISTEXT', 1, 1, '值'],
     ['N', 1, 1, '值'],
     ['NA', 0, 0, ''],
@@ -605,7 +605,27 @@ export function rememberFunction(name:string) {
   catch { /* Some workspaces disable persistent preferences. */ }
 }
 
+export function commonFunctions():string[]{
+  return [...new Set([...recentFunctions(),'SUM','AVERAGE','IF','COUNT','MAX','SIN','SUMIF'])].slice(0,10);
+}
+
+// Prefer exact matches, then suffixes (including the database and complex
+// number variants), prefixes, substrings and finally descriptions.
+export function findFunctions(query:string,category:string) {
+  const term=functionName(query.trim());
+  const order=category==='common'?commonFunctions():category==='recent'?recentFunctions():undefined;
+  const list=functions.filter(fn=>order?order.includes(fn.name):!category||category===fn.category);
+  const rank=(name:string)=>name===term?0:name.endsWith(term)?1:name.startsWith(term)?2:name.includes(term)?3:4;
+  const matches=term?list.filter(fn=>[fn.name,fn.summary,fn.purpose,categories[fn.category],fn.category].some(s=>s?.toUpperCase().includes(term))):list;
+  if(term&&!matches.length){
+    const prefix=list.filter(fn=>term.startsWith(fn.name)).sort((a,b)=>b.name.length-a.name.length)[0];
+    if(prefix)return [prefix];
+  }
+  return matches.sort((a,b)=>rank(a.name)-rank(b.name)||(order?order.indexOf(a.name)-order.indexOf(b.name):0));
+}
+
 export const signatures:Record<string,string>={
+  SUM:'SUM(number1, [number2], ...)',ISREF:'ISREF(value)',NOT:'NOT(logical)',
   MAXIFS:'MAXIFS(max_range, criteria_range, criteria, ...)',
   MINIFS:'MINIFS(min_range, criteria_range, criteria, ...)',
   AVERAGEIFS:'AVERAGEIFS(average_range, criteria_range, criteria, ...)',

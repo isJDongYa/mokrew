@@ -2,8 +2,8 @@ import { formatXlsxQuotedItems, xlsxQuotedItems } from '@mokrew/document/xlsx/va
 import { parseSheetDateEntry } from './sheet-date-entry.js';
 import type { RangePicker } from './sheet-page-setup.js';
 import { gridPickButton } from './sheet-tool-controls.js';
-import { button, element, field, icon, input } from './dom.js';
-import { officeLabel } from './office-ribbon.js';
+import { button, element, field, icon, input } from '@mokrew/workbench/ui/elements';
+import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Workbench } from './web.js';
 
 export type SheetValidationRule = {
@@ -367,7 +367,10 @@ export function openSheetDataValidation(app: Workbench, anchor: HTMLElement, she
       }
       const command:Fields=removing?{kind:'sheet.deleteDataValidation',sheetId,validationId:rule!.id}:{
         kind:'sheet.setDataValidation',sheetId,validationId:rule?.id,
-        source:rule?.source==='x14'||isList&&!literal&&formula1?.includes('!')?'x14':'base',
+        // Author edited quoted choices through the base alternate-content
+        // form. Leave imported extension rules in place on range-only edits.
+        source:listText!==undefined&&listText!==rule?.listText?'base':
+          rule?.source==='x14'||isList&&!literal&&formula1?.includes('!')?'x14':'base',
         ranges,type:category,operator:measured()?operator.value:'between',imeMode:rule?.imeMode,referenceState:rule?.referenceState,
         allowBlank:quick?true:blank.node.checked,showDropDown:isList&&!quick&&!dropdown.node.checked,
         showInputMessage:quick?true:showPrompt.node.checked,promptTitle:promptTitle.node.value,prompt:prompt.node.value,

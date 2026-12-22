@@ -1,4 +1,4 @@
-import { element } from './dom.js';
+import { element } from '@mokrew/workbench/ui/elements';
 import type { PrintablePage } from './office-print.js';
 
 export type WordPrintLayout = 'single' | 'two' | 'four' | 'booklet';

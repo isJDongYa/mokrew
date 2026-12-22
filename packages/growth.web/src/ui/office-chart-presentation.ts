@@ -1,4 +1,4 @@
-import { object, records, stringValue } from './office-ribbon.js';
+import { object, records, stringValue } from '@mokrew/workbench/ui/values';
 import type { ChartSeries } from './office-chart-special.js';
 import { sheetChartScale } from './sheet-chart-scale.js';
 

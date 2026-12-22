@@ -1,4 +1,3 @@
-export const canvas = Object.freeze({
-  context: () => import('@napi-rs/canvas'),
-});
-export type CanvasEnvironment = typeof canvas;
+export interface CanvasEnvironment {
+  context(signal?: AbortSignal): Promise<typeof import('@napi-rs/canvas')>;
+}

@@ -12,6 +12,14 @@
   ],
   "needs": [
     {
+      "optional": true,
+      "trait": { "id": "mokrew.web.module", "version": 1, "interaction": "call", "operations": ["script"] }
+    },
+    {
+      "optional": true,
+      "trait": { "id": "mokrew.web.images", "version": 1, "interaction": "call", "operations": ["image"] }
+    },
+    {
       "trait": {
         "id": "mokrew.entry",
         "version": 1,

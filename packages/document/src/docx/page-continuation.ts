@@ -18,6 +18,7 @@ export type DocxPageCursor<Outline> = {
   notes: (DocxRemainder & { id: string; continued: boolean })[];
   numbering: {
     nextLabel: number;
+    chapter?: {section: string; prefix: string};
     lines?: { sectionId:string; next:number; countedTables:string[] };
     assigned: string[]; labels: [string,string][];
     owners: [string,number][]; pages: [string,number][];

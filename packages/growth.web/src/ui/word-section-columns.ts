@@ -1,4 +1,4 @@
-import { button, element } from './dom.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
 
 type ColumnSize = { width: number; spacing?: number };
 export type WordSectionColumns = {

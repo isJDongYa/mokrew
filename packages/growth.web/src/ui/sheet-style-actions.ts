@@ -1,8 +1,9 @@
-import type { MenuAction } from './dom.js';
+import type { MenuAction } from '@mokrew/workbench/ui/elements';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
-import { element } from './dom.js';
-import { numeric, stringValue } from './office-ribbon.js';
-import type { Caption, Fields, OfficeTools } from './office-ribbon.js';
+import { element } from '@mokrew/workbench/ui/elements';
+import { numeric, stringValue } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeTools } from './office-ribbon.js';
 export const sheetFontSizes=[8,9,10,11,12,14,16,18,20,22,24,26,28,36,48,72] as const;
 import type { SheetSelection } from './office-workbench.js';
 

@@ -1,5 +1,6 @@
-import { button,element,field,input } from './dom.js';
-import { officeLabel,records,stringValue,type Caption,type Fields,type OfficeTools } from './office-ribbon.js';
+import { button, element, field, input } from '@mokrew/workbench/ui/elements';
+import { officeLabel, records, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import type { SheetSelection } from './office-workbench.js';
 import type { Workbench } from './web.js';
 import { sheetAddress,sheetColumn,sheetLimits } from '@mokrew/document/sheet-layout';

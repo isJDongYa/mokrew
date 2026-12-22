@@ -1,12 +1,13 @@
 // Read the actual application menu installed for the isolated DOCX window.
 // Native actions are issued separately by the application's guarded AX driver.
+const { nativeMenus }=require('./docx-menu-scenarios.cjs');
 const { app, Menu, BrowserWindow }=require('electron');
 const assert=require('node:assert/strict');
 const {writeFileSync,renameSync}=require('node:fs');
 const {join}=require('node:path');
 const dir=process.env.MOKREW_CHECKLIST_SAVED;
 assert.equal(process.env.MOKREW_DOCX_SCENARIO_ONLY,'1');
-assert.ok(['nativeWordMenu','nativeWordLifecycle','nativeWordFiles','nativeWordCreate'].includes(process.env.MOKREW_DOCX_SCENARIO));
+assert.ok(nativeMenus.has(process.env.MOKREW_DOCX_SCENARIO));
 assert.equal(process.env.MOKREW_TEST_DESKTOP_VISIBLE,'1');
 assert.ok(dir);
 const path=name=>join(dir,'menu-'+name+'.json');
@@ -20,8 +21,8 @@ app.on('browser-window-created',(_event,owner)=>{
   const poll=setInterval(()=>{
     if(owner.isDestroyed()||BrowserWindow.getFocusedWindow()!==owner)return;
     const list=items(Menu.getApplicationMenu());
-    const payload=JSON.stringify(list.filter(({item})=>item.label).map(({item,route})=>({
-      route,accelerator:item.accelerator,checked:item.checked,enabled:item.enabled,visible:item.visible,role:item.role,
+    const payload=JSON.stringify(list.filter(({item})=>item.label||item.type==='separator').map(({item,route})=>({
+      route,type:item.type,accelerator:item.accelerator,checked:item.checked,enabled:item.enabled,visible:item.visible,role:item.role,
     })));
     if(payload!==last){
       writeFileSync(path('swap'),payload);renameSync(path('swap'),path('items'));last=payload;

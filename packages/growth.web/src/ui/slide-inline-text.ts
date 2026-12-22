@@ -1,5 +1,5 @@
-import { object, records } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { object, records } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import { slideClipboardInsertion, slideClipboardTextMarkup } from './slide-clipboard-text.js';
 import type { SlideClipboardText, SlidePasteMode } from './slide-clipboard-text.js';
 

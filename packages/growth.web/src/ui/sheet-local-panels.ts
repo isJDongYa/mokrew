@@ -1,6 +1,7 @@
 import {beautifySheet} from './sheet-beautify.js';
-import { button,element,field,icon,input } from './dom.js';
-import { object,records,stringValue,type Fields,type OfficeTools } from './office-ribbon.js';
+import { button, element, field, icon, input } from '@mokrew/workbench/ui/elements';
+import { object, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import { openLookupEntry } from './sheet-lookup-entry.js';
 import type { RangePicker } from './sheet-page-setup.js';
 import type { OfficeView, SheetSelection } from './office-workbench.js';
@@ -112,7 +113,7 @@ export function localSheetPanels(view:OfficeView,sheets:Fields[],sheet:Fields,se
     const arrow=icon('chevron-down');arrow.classList.add('office-menu-arrow');control.append(arrow);
     return control;
   };
-  const beautify=()=>beautifySheet(view,sheet,selected,read,disabled);
+  const beautify=(automatic=false)=>beautifySheet(view,sheet,selected,read,disabled,automatic);
   const lookup=()=>tools.action(['查找录入','Lookup and fill'],'search',()=>{
     openLookupEntry(tools,sheetId,sheets,pick,read);
   },{disabled});

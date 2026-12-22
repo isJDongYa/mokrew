@@ -465,8 +465,8 @@ export function parsePptxTextBody(textBody, theme, relationships = new Map(), ad
       overflow: firstChild(bodyProperties, 'spAutoFit') ? 'shape-autofit'
         : normalAutofit ? 'text-autofit'
           : firstChild(bodyProperties, 'noAutofit') ? 'none' : undefined,
-      fontScale: normalAutofit ? percentage(attribute(normalAutofit, 'fontScale'), 100) : undefined,
-      lineSpaceReduction: normalAutofit ? percentage(attribute(normalAutofit, 'lnSpcReduction'), 0) : undefined,
+      fontScale: attribute(normalAutofit, 'fontScale') !== undefined ? percentage(attribute(normalAutofit, 'fontScale'), 100) : undefined,
+      lineSpaceReduction: attribute(normalAutofit, 'lnSpcReduction') !== undefined ? percentage(attribute(normalAutofit, 'lnSpcReduction'), 0) : undefined,
     })),
   });
 }

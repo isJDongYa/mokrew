@@ -1,8 +1,8 @@
 import { officeSourceVersionViews } from '@mokrew/contracts/document-version';
 import type { WordFileVersion, WordSourceVersions } from '@mokrew/contracts/document-version';
-import { button, element, textButton } from './dom.js';
-import { officeLabel } from './office-ribbon.js';
-import type { Caption, Fields } from './office-ribbon.js';
+import { button, element, textButton } from '@mokrew/workbench/ui/elements';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
 import { openPathPicker } from './path-picker.js';
 import { openWordComparison, type WordComparison } from './word-compare-dialog.js';
 import type { Workbench } from './web.js';

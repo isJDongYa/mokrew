@@ -1,6 +1,7 @@
-import {button,element,field,input,type MenuAction} from './dom.js';
+import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
 import {selectField} from './sheet-local-panels.js';
-import {records,type Fields,type OfficeTools} from './office-ribbon.js';
+import { records, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import type {SheetSelection} from './office-workbench.js';
 
 export type SheetPicture={name:string;mime:string;base64:string};

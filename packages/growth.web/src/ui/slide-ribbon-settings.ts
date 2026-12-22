@@ -1,4 +1,4 @@
-import { button,element,type MenuAction } from './dom.js';
+import { button, element, type MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from './web.js';
 
 type Quick = { id:string; label:string; node:HTMLElement };

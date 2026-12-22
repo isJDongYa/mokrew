@@ -1,8 +1,8 @@
-import { button, element } from './dom.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
 import type { OfficeTools } from './office-ribbon.js';
 
 type Point = { x: number; y: number; pressure?: number };
-type Stroke = { points: Point[]; path: SVGPathElement };
+type Stroke = { points: Point[]; path: SVGPathElement; color:string; width:number };
 const svg = 'http://www.w3.org/2000/svg';
 const paper = { width: 480, height: 220 };
 
@@ -38,8 +38,8 @@ function draw(tools: OfficeTools, afterParagraphId: string): void {
     undo.disabled = !strokes.length || Boolean(active);
     insert.disabled = undo.disabled;
     for (const stroke of strokes) {
-      stroke.path.setAttribute('stroke', colors.value);
-      stroke.path.setAttribute('stroke-width', weight.value);
+      stroke.path.setAttribute('stroke', stroke.color);
+      stroke.path.setAttribute('stroke-width', String(stroke.width));
     }
   }
   const undo = button(label('撤销上一笔', 'Undo last stroke'), () => {
@@ -55,13 +55,15 @@ function draw(tools: OfficeTools, afterParagraphId: string): void {
       top = Math.min(top, point.y);
       bottom = Math.max(bottom, point.y);
     }
-    const size = Number(weight.value);
+    const size = strokes.reduce((n,stroke)=>Math.max(n,stroke.width),0);
     const inset = Math.max(4, size * 2);
-    const traces = strokes.map(({ points }) => ({ points: points.map(point => ({ ...point, x: point.x - left, y: point.y - top })) }));
+    const brush = (stroke:Stroke) => ({color:stroke.color,width:stroke.width,height:stroke.width,tip:'ellipse'});
+    const traces = strokes.map(stroke => ({brush:brush(stroke),
+      points: stroke.points.map(point => ({ ...point, x: point.x - left, y: point.y - top })) }));
     panel.close();
     tools.app.act(() => tools.dispatch({ kind: 'word.insertInk', ...(afterParagraphId ? { afterParagraphId } : {}),
       name: label('手绘墨迹', 'Freehand ink'), width: right - left + 2 * inset, height: bottom - top + 2 * inset,
-      brush: { color: colors.value, width: size, height: size, tip: 'ellipse' }, traces }));
+      brush:brush(strokes[0]!), traces }));
   });
   const close = button(label('取消', 'Cancel'), () => panel.close());
 
@@ -89,7 +91,7 @@ function draw(tools: OfficeTools, afterParagraphId: string): void {
     path.setAttribute('fill', 'none');
     path.setAttribute('stroke-linecap', 'round');
     path.setAttribute('stroke-linejoin', 'round');
-    const stroke = { points: [], path };
+    const stroke = { points: [], path, color:colors.value, width:Number(weight.value) };
     strokes.push(stroke);
     canvas.append(path);
     active = { id: event.pointerId, stroke };

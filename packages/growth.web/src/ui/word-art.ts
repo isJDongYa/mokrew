@@ -1,6 +1,7 @@
 import { drawingTextWarpPaths } from '@mokrew/document/drawing/shape-geometry-core';
-import { object, numeric, records, stringValue } from './office-ribbon.js';
-import type { Fields, OfficeOption, OfficeTab } from './office-ribbon.js';
+import { object, numeric, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeOption, OfficeTab } from './office-ribbon.js';
 import type { OfficeView } from './office-workbench.js';
 
 const presets: readonly OfficeOption[] = [

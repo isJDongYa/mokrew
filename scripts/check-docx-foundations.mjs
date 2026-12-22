@@ -275,7 +275,7 @@ test('DOCX-K-106 replace all occurrences in an immutable result set even when th
 });
 
 const {compareWordDocuments:compare}=await import('../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/wordComparison.js');
-const {wordFindMatches}=await import('../dist/tree/node_modules/@mokrew/growth.web/dist/ui/word-advanced-find.js');
+const {wordFindMatches}=await import('../dist/tree/node_modules/@mokrew/growth.document.docx/dist/ui/word-advanced-find.js');
 
 test('DOCX-K-206/207 compare, move, atomic merge and stale target',()=>{
   const s=sample('28'), name='docx-28-auxiliary-relay-revised.docx';

@@ -1,6 +1,6 @@
 import { sheetColumn, sheetLimits } from '@mokrew/document/sheet-layout';
 import type { SheetPageBoundary, SheetPrintPage, sheetAxes } from '@mokrew/document/sheet-layout';
-import { element } from './dom.js';
+import { element } from '@mokrew/workbench/ui/elements';
 
 type Axes = ReturnType<typeof sheetAxes>;
 type PrintBreak = { position: number; min: number; max: number; manual: boolean; pivotCreated: boolean };

@@ -1,4 +1,4 @@
-import { element } from './dom.js';
+import { element } from '@mokrew/workbench/ui/elements';
 import type { SheetAxis } from './sheet-dimensions.js';
 
 type Geometry = { editable: boolean; width: number; height: number; headingWidth: number; headingHeight: number; rtl: boolean; horizontal: boolean; vertical: boolean };

@@ -1,6 +1,6 @@
-import { button, element, icon } from './dom.js';
+import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import { scrollWordPaperEdge } from './word-paper-edge-scroll.js';
-import type { Caption, Fields } from './office-ribbon.js';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
 import { wordCell, wordCellRange, wordTableContentBounds, wordTableMetrics, wordTablePointFactor, type WordCellRange, type WordTableMetrics } from './word-table-selection.js';
 import { wordTableInsertTargets } from './word-table-insert-targets.js';
 import { isWordTableBandSelected, wordTableBandDrag } from './word-table-reorder.js';

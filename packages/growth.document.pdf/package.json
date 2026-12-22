@@ -6,6 +6,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json"
   },
+  "mokrew": { "document": { "format": "pdf", "selector": "pdf" } },
   "exports": {
     ".": {
       "types": "./src/index.ts",

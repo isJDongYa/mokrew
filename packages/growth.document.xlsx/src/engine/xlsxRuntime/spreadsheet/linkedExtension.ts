@@ -37,9 +37,12 @@ export function structure(e:Element,attrs:string[],keys:string[],repeat?:string)
       ext.name.localName!=='ext'||children(ext).length!==1))throw new Error('invalid extension list');
   }
 }
+export function validGuid(value:string){
+  return /^\{[0-9A-F]{8}-(?:[0-9A-F]{4}-){3}[0-9A-F]{12}\}$/u.test(value);
+}
 export function guid(e:Element,key:string) {
   const raw=attr(e,key)?.trim();
-  if(!raw||!/^\{[0-9A-F]{8}-(?:[0-9A-F]{4}-){3}[0-9A-F]{12}\}$/u.test(raw))throw new Error('invalid '+key+' GUID');
+  if(!raw||!validGuid(raw))throw new Error('invalid '+key+' GUID');
   return raw;
 }
 export function flag(e:Element,key:string) {

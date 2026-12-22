@@ -1,8 +1,9 @@
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { chartElementOptions } from './slide-chart-element-options.js';
-import { button, element } from './dom.js';
-import { numeric, object, officeLabel, records, stringValue } from './office-ribbon.js';
-import type { Caption, Fields, OfficeTools } from './office-ribbon.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import { numeric, object, officeLabel, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeTools } from './office-ribbon.js';
 import { renderOfficeChart } from './office-chart.js';
 import { chartElementCaption } from './slide-chart-controls.js';
 import { mountSlideStyleGallery, slideStyleThumbnail } from './slide-style-gallery.js';

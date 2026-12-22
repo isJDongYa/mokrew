@@ -1,7 +1,8 @@
 import { isPptxDiagramComposite, pptxDiagramComposite, pptxDiagramComposites,
   type PptxDiagramComposite } from '@mokrew/document/drawing/pptx-diagram-layouts';
-import { button, element, field, input } from './dom.js';
-import { solidColor, stringValue, type Caption, type Fields, type OfficeTools } from './office-ribbon.js';
+import { button, element, field, input } from '@mokrew/workbench/ui/elements';
+import { solidColor, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 
 type Kind = PptxDiagramComposite | 'process' | 'hierarchy' | 'picture';
 type Entry = { kind: Kind; group: Caption; title: Caption; use: Caption; count: number };

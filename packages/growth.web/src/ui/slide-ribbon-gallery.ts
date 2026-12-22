@@ -1,6 +1,7 @@
-import { button, element, field, input } from './dom.js';
+import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { slideTextWarps } from './slide-word-art.js';
-import { object, solidColor, stringValue, type Caption, type Fields, type OfficeTools } from './office-ribbon.js';
+import { object, solidColor, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import { slideSvgFile } from './slide-picture-resources.js';
 
 const samples = [

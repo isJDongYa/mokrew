@@ -1,6 +1,6 @@
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
-import { numeric, object, records, stringValue } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 
 export type WordConnectorEnd = 'start' | 'end';
 export type WordConnection = { targetId: string; index: number };

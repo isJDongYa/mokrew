@@ -105,7 +105,7 @@ test('DOCX discards older checkpoints and scopes style changes to resolved consu
 });
 
 test('DOCX print packaging survives a save of the pinned node only',async()=>{
-  const {finishWordPrint}=await import('../dist/tree/node_modules/@mokrew/growth.web/dist/ui/word-print-snapshot.js');
+  const {finishWordPrint}=await import('../dist/tree/node_modules/@mokrew/growth.document.docx/dist/ui/word-print-snapshot.js');
   const signal=new AbortController().signal;
   const source={id:'doc',path:'/project/test.docx',revision:7,dirty:true,binding:'A',historyNode:'N'};
   const saved={...source,revision:8,dirty:false,savedNode:'N'};

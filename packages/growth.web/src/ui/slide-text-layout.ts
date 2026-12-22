@@ -1,8 +1,8 @@
 import { slideFramePainter, type SlideFrame } from './slide-author-frames.js';
 import { refreshSlideFonts } from './slide-typography.js';
 import { solvePptxTextFit } from '@mokrew/document/drawing/pptx-text-fit';
-import type { Fields } from './office-ribbon.js';
-import type { SlideTabLayout } from './slide-tabs.js';
+import type { Fields } from '@mokrew/workbench/ui/values';
+import type { SlideTabLayout } from '@mokrew/growth.document.pptx/ui';
 import { setSlideInlineSelection, slideInlineSelection } from './slide-inline-text.js';
 
 export const slideTextAutofits = [

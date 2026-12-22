@@ -1,4 +1,5 @@
-import { records, stringValue, type Fields, type OfficeTools } from './office-ribbon.js';
+import { records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import { animationPresets } from './slide-animation-pane.js';
 
 export function animationRemoval(tools:OfficeTools,slides:Fields[],current:Fields|undefined,

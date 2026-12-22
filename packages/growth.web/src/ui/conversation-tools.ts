@@ -5,7 +5,7 @@ import type { Session, ToolCall, ToolResult } from '@mokrew/contracts/schema';
 import { answerText } from '@mokrew/contracts/questions';
 import { toolFields, toolOutput } from './conversation-tool-output.js';
 import { resourceTarget, resultTarget, toolOperation, toolTarget } from './conversation-tool-target.js';
-import { button, element, icon, updateIconButton } from './dom.js';
+import { button, element, icon, updateIconButton } from '@mokrew/workbench/ui/elements';
 import { renderMarkdown } from './markdown-renderer.js';
 import type { Workbench } from './web.js';
 

@@ -29,7 +29,7 @@ const section=k=>'分节符（'+starts[k]+'）';
 const split='分页选项',blank='空白页选项';
 const direction=(s)=>s.pageLayout.orientation??(s.pageLayout.width>s.pageLayout.height?'landscape':'portrait');
 
-export {scenario as layoutRibbonScenario};
+export {scenario as layoutRibbonScenario, marks as enableBreakMarks, preview as previewSections, sectionAt as addSection};
 async function scenario(context,key,name,projection=fingerprint,prepare){
   const fingerprint=projection;
   const source=assertTestCopy(context.project,name);
@@ -244,7 +244,7 @@ export async function rbLine(context){
 const pageNode=selector=>'[data-document-page="'+selector+'"]';
 async function preview(context,d,key,where){
   const printed='dialog.word-print-preview[open] .word-print-sheets .word-print-paper[data-word-print-page]';
-  await d.tab('view');await d.click(ribbon+label('打印预览'));await d.observe(printed);
+  await d.tab('view');await d.click(ribbon+'.office-quick-actions [data-word-quick=preview]');await d.observe(printed);
   await context.evaluate(q(printed+'[data-word-print-page="'+where+'"]')+'.scrollIntoView({block:"center",behavior:"instant"})');
   await d.idle();
   const state=await context.evaluate('('+function(q){

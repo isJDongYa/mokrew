@@ -6,3 +6,42 @@ export function measuredFunctions(target:Readonly<DocumentTarget>) {
   return target.product==='desktop-sheets' && target.version==='12.1.29182' &&
     target.platform==='macos' && target.language==='zh-CN' && target.purpose!=='print';
 }
+
+// Build- and language-scoped observations. Keep the calculation policy
+// separate from the host UI locale and from the workbook's stored spelling.
+export const lexicalProfile='spreadsheet-storage-v1';
+export const profileVersion='xlsx-interop/2';
+export function measuredStorage(target:Readonly<DocumentTarget>) {
+  return target.product==='excel' && target.version==='16.118.26121439' &&
+    target.platform==='macos' && target.language==='zh-CN' && target.purpose!=='print';
+}
+type Call={name:string;namespace?:string;arguments?:readonly {kind:string;value?:unknown;rows?:unknown[][]}[]};
+export function functionIdentity(call:Call){
+  const udf=/^_xludf\./iu.test(call.name);
+  return {name:udf?call.name.slice(7):call.name,namespace:udf?'_xludf.':call.namespace??''};
+}
+
+// A literal endpoint model is not a blanket declaration of support for
+// every distribution. Keep unknown shapes and parameterizations unclassified.
+export function observedCall(node:Call,target:Readonly<DocumentTarget>){
+  const {name,namespace}=functionIdentity(node);
+  const args=node.arguments??[];
+  const storage=measuredStorage(target);
+  if(!storage && !measuredFunctions(target))return;
+  if(namespace==='_xludf.')return;
+  if(name==='TEXTBEFORE' && (!namespace||namespace==='_xlfn.') && args.length===3 && args[2]?.value===1)
+    return {behavior:storage&&!namespace?'unknown-name':'evaluate',evidence:'prefix/B1:C1'};
+  if(name==='LEFT' && !namespace && args.length===2 && args[1]?.value===2)
+    return {behavior:'evaluate',evidence:'prefix/D1'};
+  if(name==='AGGREGATE' && (!namespace||namespace==='_xlfn.') && args.length===3 && args[0]?.value===13 &&
+      [0,8].includes(Number(args[1]?.value)) && args[2]?.kind==='array' && args[2].rows?.length===4 &&
+      args[2].rows.every(row=>row.length===1))
+    return {behavior:storage&&!namespace?'unknown-name':'array-value-error',evidence:'edge/P10:Q17'};
+  if((name==='BETAINV'&&!namespace||name==='BETA.INV'&&namespace==='_xlfn.')&&args.length===3&&
+      args[1]?.value===1 && args[2]?.value===2 && args[0]?.kind==='number' &&
+      [0,1,.001,.999].includes(Number(args[0].value))) {
+    const endpoint=args[0].value===0||args[0].value===1;
+    const behavior=!storage&&name==='BETA.INV'?'unknown-name':!endpoint?'evaluate':storage?'domain-error':'endpoint';
+    return {behavior,evidence:'prefix/B3:E4'};
+  }
+}

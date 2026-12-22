@@ -1,4 +1,4 @@
-import { button, element } from './dom.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
 import { wordRulerMargins } from './word-ruler-margins.js';
 import type { WordMarginSide, WordRulerMargin } from './word-ruler-margins.js';
 import { wordRulerTable, type WordRulerTable } from './word-ruler-table.js';

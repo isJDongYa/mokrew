@@ -1,4 +1,4 @@
-import { button } from './dom.js';
+import { button } from '@mokrew/workbench/ui/elements';
 import { wordTableRulerEdges } from './word-column-resize.js';
 import type { wordColumnResize, WordTableResizeEdge } from './word-column-resize.js';
 

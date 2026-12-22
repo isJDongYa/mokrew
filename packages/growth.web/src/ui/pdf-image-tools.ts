@@ -1,5 +1,5 @@
-import { button, element, input } from './dom.js';
-import type { Caption } from './office-ribbon.js';
+import { button, element, input } from '@mokrew/workbench/ui/elements';
+import type { Caption } from '@mokrew/workbench/ui/values';
 
 type Label=(caption:Caption)=>string;
 type Fields=Record<string,unknown>;

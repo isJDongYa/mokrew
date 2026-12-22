@@ -2,11 +2,11 @@ import type { FileReplaceReport, FileSearchReport, Workspace } from '@mokrew/con
 import type { Label } from '@mokrew/workbench/workbench-ui';
 import { tabKey } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
-import { button, cursor, element, icon, input, syncChildren, updateIconButton } from './dom.js';
-import type { Anchor } from './dom.js';
+import { button, cursor, element, icon, input, syncChildren, updateIconButton } from '@mokrew/workbench/ui/elements';
+import type { Anchor } from '@mokrew/workbench/ui/elements';
 import { loadFileIcons } from './explorer-icons.js';
 import { highlightSearch, searchHitRow, workspacePathLabel } from './file-search-hit.js';
-import { officeLabel } from './office-ribbon.js';
+import { officeLabel } from '@mokrew/workbench/ui/values';
 import { openPdfScanComposer } from './pdf-scan-composer.js';
 import { invoke, output } from './panels.js';
 import type { Panel } from './panels.js';

@@ -1,5 +1,6 @@
-import { button, element, input } from './dom.js';
-import { numeric, object, solidColor, stringValue, type Caption, type Fields, type OfficeTools } from './office-ribbon.js';
+import { button, element, input } from '@mokrew/workbench/ui/elements';
+import { numeric, object, solidColor, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import { chartElementKey, type ChartElement, type ChartScene } from './slide-chart-scene.js';
 import { chartElementCaption } from './slide-chart-controls.js';
 

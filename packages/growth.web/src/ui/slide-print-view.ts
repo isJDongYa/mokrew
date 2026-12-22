@@ -1,9 +1,9 @@
 import { mountSlideGuides } from './slide-canvas-geometry.js';
 import { configureHandoutGrid } from './slide-handout-layout.js';
 import { waitForSlideBackgrounds } from './slide-background.js';
-import { button, element, input } from './dom.js';
-import { numeric, object, officeLabel, records, stringValue } from './office-ribbon.js';
-import type { Caption, Fields } from './office-ribbon.js';
+import { button, element, input } from '@mokrew/workbench/ui/elements';
+import { numeric, object, officeLabel, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
 import { exportSlidePrintPdf, printOfficePages, printSlidePagesWithDevice } from './office-print.js';
 import type { PrintablePage } from './office-print.js';
 import { slideComments } from './slide-comments.js';

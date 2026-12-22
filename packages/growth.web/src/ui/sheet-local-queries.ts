@@ -1,11 +1,12 @@
 import {sheetAddress,sheetColumn,sheetRange} from '@mokrew/document/sheet-layout';
 import type {WorkbookDataSourceRecord as RecordRow} from '@mokrew/contracts/spreadsheet-package';
 import type {PathListing} from '@mokrew/contracts/paths';
-import {element,button,field,input} from './dom.js';
+import { element, button, field, input } from '@mokrew/workbench/ui/elements';
 import {invoke} from './panels.js';
 import type {DataContext} from './sheet-local-data.js';
 import type {SheetSelection} from './office-workbench.js';
-import {records,object,stringValue,type Fields,type OfficeTools} from './office-ribbon.js';
+import { records, object, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import {openPathPicker} from './path-picker.js';
 import {openQueryEditor,type QueryItem,type QueryResult} from './sheet-query-editor.js';
 import {openTextConnection} from './sheet-text-connection.js';

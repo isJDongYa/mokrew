@@ -1,4 +1,4 @@
-import { object, records, stringValue } from './office-ribbon.js';
+import { object, records, stringValue } from '@mokrew/workbench/ui/values';
 
 type Fields = Record<string, unknown>;
 const mathNamespace = 'http://www.w3.org/1998/Math/MathML';

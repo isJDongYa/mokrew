@@ -12,7 +12,7 @@ const original='Nearby stations';
 const tab=name=>'.worksheet-tab[aria-label='+JSON.stringify(name)+']';
 const chart=name=>grid+' .worksheet-drawing[data-drawing-name='+JSON.stringify(name)+']';
 const canvas='.worksheet-chartsheet-chart .office-chart';
-const drawingRibbon='.document-ribbon [role=tab][aria-label="图表格式"]';
+const drawingRibbon='.document-ribbon [role=tab][data-office-tab="chartDesign"]';
 const tool='.document-ribbon button[aria-label="移动图表"]';
 const control='.form-popover input[aria-label="图表工作表名"]';
 
@@ -48,6 +48,7 @@ export async function checkXlsxChartSheet({openOffice,reopenSavedOffice,saveDocu
   await wait(drawingRibbon+'[aria-selected=true]','chart contextual ribbon is active');
   await clickable(tool,'move chart to a new chart sheet');
   await wait(control,'new chart sheet name is editable');
+  await evaluate(`(()=>{const v=document.querySelector('.form-popover [aria-label="放置图表"]');v.value="new";v.dispatchEvent(new Event("change",{bubbles:true}))})()`);
   await evaluate(`(() => {const field=${ui(control)}; field.value=${JSON.stringify(sheet)}; field.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   await clickable('.form-popover button[type=submit]:not(:disabled)','confirm native chart sheet relocation');
   await showStandalone();

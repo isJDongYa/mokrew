@@ -1,11 +1,11 @@
 import { pptxEffectPlayback, pptxVideoRoute, pptxCueStart, pptxAdvanceSettings } from '@mokrew/document/drawing/pptx-timeline';
 import { pptxTransitionDuration } from '@mokrew/document/drawing/pptx-transition';
-import { numeric, object, records, stringValue } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import { playSlideEffect, slideAnimationMediaBookmark, slideAnimationTargets,
   slideEffectDuration, supportedSlideEffect } from './slide-animation-playback.js';
 import { exportSlideObjectImage } from './slide-picture-resources.js';
-import type { AudioCue, VideoPage } from './slide-video.js';
+import type { AudioCue, VideoPage } from '@mokrew/growth.document.pptx/ui';
 
 type Options = { settings: Fields; fallback: number; events: string; rounds: number; posters: boolean;
   media: (id: string) => Promise<{ url: string; blob: Blob }>; surface: (page: Fields) => Promise<HTMLElement>;

@@ -1,9 +1,10 @@
 import { sheetColumn, sheetRange, sheetRangeAxis } from '@mokrew/document/sheet-layout';
 import { borderControl, splitTool, styleRanges, sheetFontSizes } from './sheet-style-actions.js';
-import { element } from './dom.js';
-import type { Anchor, MenuAction } from './dom.js';
-import { numeric, stringValue } from './office-ribbon.js';
-import type { Caption, Fields, OfficeOption, OfficeTools } from './office-ribbon.js';
+import { element, button } from '@mokrew/workbench/ui/elements';
+import type { Anchor, MenuAction } from '@mokrew/workbench/ui/elements';
+import { numeric, stringValue } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeOption, OfficeTools } from './office-ribbon.js';
 import { typefaces } from './office-workbench.js';
 import type { SheetSelection } from './office-workbench.js';
 import type { createSheetClipboard, SheetPasteMode } from './sheet-clipboard.js';
@@ -182,7 +183,7 @@ export function sheetPasteControl(tools: OfficeTools, clipboard: Clipboard, sele
   return split;
 }
 export function sheetCopyControl(tools:OfficeTools, clipboard:Clipboard, selection:SheetSelection|undefined):HTMLElement {
-  const disabled=!selection || (selection.ranges?.length??1)>1;
+  const disabled=!selection || (selection.ranges?.length??1)>1&&!selection.visibleRange;
   const copy=()=>tools.app.act(clipboard.copy);
   const primary=tools.action(['复制选区','Copy range'],'copy',copy,{disabled,compact:true});
   const shortcut=navigator.platform.startsWith('Mac')?'⌘C':'Ctrl+C';
@@ -191,7 +192,7 @@ export function sheetCopyControl(tools:OfficeTools, clipboard:Clipboard, selecti
     arrow.setAttribute('aria-expanded','true');
     tools.app.popups.menu(anchor,[
       {label:tools.label(['复制','Copy']),icon:'copy',shortcut,run:copy},
-      {label:tools.label(['复制为图片','Copy as picture']),icon:'image',run:()=>tools.app.act(clipboard.copyPicture)},
+      {label:tools.label(['复制为图片','Copy as picture']),icon:'image',disabled:!!selection?.visibleRange,run:()=>tools.app.act(clipboard.copyPicture)},
     ],{restoreFocus:anchor,onClose:()=>arrow.setAttribute('aria-expanded','false')});
   },{compact:true,disabled});
   arrow.setAttribute('aria-haspopup','menu');
@@ -227,10 +228,11 @@ export function editSheetHyperlink(tools:OfficeTools,anchor:Anchor,sheetId:strin
   const locations=sheets.map(s=>({value:String(s.name),label:String(s.name)}));
   tools.app.form(anchor,[
     ...(editable?[{id:'display',label:tools.label(['显示文字','Text to display']),value:text}]:[]),
-    {id:'kind',label:tools.label(['链接类型','Link type']),value:source?.kind==='internal'?'internal':source?.localPath?'file':'external',options:[
+    {id:'kind',label:tools.label(['链接类型','Link type']),value:source?.kind==='internal'?'internal':source?.localPath?'file':/^mailto:/iu.test(destination)?'email':'external',options:[
       {value:'external',label:tools.label(['网址','Web address'])},
       {value:'file',label:tools.label(['本地文件','Local file'])},
       {value:'internal',label:tools.label(['当前工作簿位置','Place in this workbook'])},
+      {value:'email',label:tools.label(['电子邮件地址','Email address'])},
     ]},
     ...(locations.length?[{id:'sheet',label:tools.label(['工作表','Worksheet']),value:'',options:[
       {value:'',label:tools.label(['使用目标中的工作表','From link target'])},...locations]}]:[]),
@@ -241,7 +243,10 @@ export function editSheetHyperlink(tools:OfficeTools,anchor:Anchor,sheetId:strin
     if(!value)throw new Error(tools.label(['请输入链接目标','Enter a link target']));
     const internal=values.kind==='internal';
     const location=(values.sheet?"'"+values.sheet.replaceAll("'","''")+"'!":'')+value.replace(/^#/u,'');
-    const target=values.kind==='file'&&value.startsWith('/')?'file://'+value.split('/').map(encodeURIComponent).join('/'):value;
+    const email=values.kind==='email'?value.replace(/^mailto:/iu,''):'';
+    if(values.kind==='email'&&!/^[^@?\s]+@[^@?\s]+(?:\?.*)?$/u.test(email))
+      throw new Error(tools.label(['请输入有效的电子邮件地址','Enter a valid email address']));
+    const target=email?'mailto:'+email:values.kind==='file'&&value.startsWith('/')?'file://'+value.split('/').map(encodeURIComponent).join('/'):value;
     const display=editable?values.display?.trim()||value:source?.display;
     const edit={kind:'sheet.setHyperlink',sheetId,range,...(internal?{location}:{target,
       ...(source?.kind==='external'&&source.location?{location:source.location}:{})}),
@@ -249,6 +254,35 @@ export function editSheetHyperlink(tools:OfficeTools,anchor:Anchor,sheetId:strin
     return tools.dispatch(editable&&display!==current?{kind:'document.batch',commands:[
       {kind:'sheet.setCell',sheet:sheetId,cell:range,value:display},edit,
     ]}:edit);
+  },undefined,form=>{
+    const nav=element('div','sheet-link-destinations');
+    nav.setAttribute('role','group');nav.ariaLabel=tools.label(['链接到','Link to']);
+    const fields=element('div','sheet-link-fields');
+    const kind=form.querySelector('select')!;
+    const location=form.querySelectorAll('select')[1]?.closest<HTMLElement>('.field');
+    const target=form.querySelectorAll('input')[editable?1:0]!;
+    const refresh=()=>{
+      const active=kind.value==='file'?'external':kind.value;
+      for(const item of nav.querySelectorAll('button'))item.ariaPressed=String(item.dataset.location===active);
+      if(location)location.hidden=active!=='internal';
+      target.placeholder=kind.value==='email'?'name@example.org':kind.value==='internal'?'A1':kind.value==='file'?'/…':'https://';
+    };
+    for(const [mode,zh,en,glyph] of [
+      ['external','原有文件或网页','Existing file or web page','link'],
+      ['internal','本文档中的位置','Place in this document','file-text'],
+      ['email','电子邮件地址','Email address','mail'],
+    ] as const){
+      const item=button(tools.label([zh,en]),()=>{
+        if(!(mode==='external'&&kind.value==='file'))kind.value=mode;
+        refresh();target.focus();target.select();
+      },glyph,'flat-button');
+      item.dataset.location=mode;
+      nav.append(item);
+    }
+    fields.append(...form.children);
+    form.append(nav,fields);form.parentElement?.classList.add('sheet-link-dialog');
+    kind.onchange=refresh;refresh();
+    return undefined;
   });
 }
 
@@ -265,8 +299,12 @@ export function sheetQuickFormat(tools: OfficeTools, selection: SheetSelection, 
   return panel;
 }
 
+export type SheetMenuExtras = (cell:HTMLElement, selection:SheetSelection, pickText:()=>void) => {
+  table?: MenuAction[]; ordinary?: MenuAction[]; choose:MenuAction; commands:MenuAction[];
+};
 export function sheetCellMenu(tools: OfficeTools, anchor: Anchor, selection: SheetSelection, protection: Fields,
-  clipboard: Clipboard, format: () => void, palette:SheetPalette, reference?: MenuAction, picture?:MenuAction): void {
+  clipboard: Clipboard, format: () => void, palette:SheetPalette, reference?: MenuAction, picture?:MenuAction,
+  extra?:ReturnType<SheetMenuExtras>): void {
   const single = (selection.ranges?.length ?? 1) === 1;
   const writable = !protection.readOnly && selection.writable!==false;
   const permits = (kind:string) => single && !protection.readOnly && (protection.sheet !== true || protection[kind]===false);
@@ -279,11 +317,12 @@ export function sheetCellMenu(tools: OfficeTools, anchor: Anchor, selection: She
     : protection.sheet === true ? writable ? label('允许编辑区域','Editable range') : label('工作表受保护','Worksheet is protected')
     : !single ? label('插入和删除需要连续选区','Insert and delete require a contiguous selection') : '';
   const shortcut = navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl+';
+  const clipboardIcon=()=>element('span','worksheet-clipboard-item');
   tools.app.popups.menu(anchor, [
-    { label: label('剪切', 'Cut'), icon: 'scissors', shortcut:shortcut+'X', disabled: !single || !writable, run: () => tools.app.act(clipboard.cut) },
-    { label: label('复制', 'Copy'), icon: 'copy', shortcut:shortcut+'C', disabled: !single, run: () => tools.app.act(clipboard.copy) },
-    { label: label('粘贴', 'Paste'), icon: 'clipboard-paste', shortcut:shortcut+'V', disabled: !single || !writable, run: () => tools.app.act(() => clipboard.paste('all')) },
-    { label: label('选择性粘贴', 'Paste special'), icon: 'clipboard-list', disabled: !single || !writable,
+    { leadingSample:clipboardIcon,label: label('复制', 'Copy'), icon: 'copy', shortcut:shortcut+'C', disabled: !single&&!selection.visibleRange, run: () => tools.app.act(clipboard.copy) },
+    { leadingSample:clipboardIcon,label: label('剪切', 'Cut'), icon: 'scissors', shortcut:shortcut+'X', disabled: !single || !writable, run: () => tools.app.act(clipboard.cut) },
+    { leadingSample:clipboardIcon,label: label('粘贴', 'Paste'), icon: 'clipboard-paste', shortcut:shortcut+'V', disabled: !single || !writable, run: () => tools.app.act(() => clipboard.paste('all')) },
+    { leadingSample:clipboardIcon,label: label('选择性粘贴', 'Paste special'), icon: 'clipboard-list', disabled: !single || !writable,
       children: sheetPasteItems(tools,clipboard), run: () => {} },
     { label: label('插入', 'Insert'), icon: 'plus', disabled: !permits('insertRows') && !permits('insertColumns'), separated: true, run: () => {}, children: [
       tools.item(['插入行', 'Insert rows'], command('insertRows', { beforeRow:start.row,count:end.row-start.row+1 })),
@@ -297,7 +336,9 @@ export function sheetCellMenu(tools: OfficeTools, anchor: Anchor, selection: She
       tools.item(['删除单元格，左移','Delete cells, shift left'], cells('deleteCells','left')),
       tools.item(['删除单元格，上移','Delete cells, shift up'], cells('deleteCells','up')),
     ] },
+    ...(extra?.table??[]),
     { label: label('清除内容', 'Clear contents'), icon: 'eraser', disabled: !writable, run: () => tools.app.act(() => clearSheetSelection(tools,selection)) },
+    ...(extra?[extra.choose,...(extra.ordinary??[]),...extra.commands]:[]),
     tools.item(['清除格式', 'Clear formatting'], sheetSelectionStyle(selection,protection,null)),
     { label: label('设置单元格格式', 'Format cells'), icon: 'sliders-horizontal', separated: true,
       shortcut:shortcut+'1', disabled: !sheetSelectionStyle(selection,protection,{}), run:format },

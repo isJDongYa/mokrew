@@ -1,6 +1,6 @@
 import type { PathEntry, PathListing, PathLocation } from '@mokrew/contracts/paths';
 import type { Label } from '@mokrew/workbench/workbench-ui';
-import { button, element, field, icon, input, resourceIcon } from './dom.js';
+import { button, element, field, icon, input, resourceIcon } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from './web.js';
 
 // A secondary confirmation can leave the current picker open with its selection intact.

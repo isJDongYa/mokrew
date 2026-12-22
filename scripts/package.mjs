@@ -3,28 +3,42 @@ import { createHash } from 'node:crypto';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { release } from 'node:os';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { packageEvidence } from '@mokrew/growth/manifest';
 import { parseArgs } from 'node:util';
 import { transformSync } from 'esbuild';
 import { cliNames, commandFile } from './cli-registration.mjs';
 import { registerDevelopmentCommands, stageLocalLaunchers } from './local-launchers.mjs';
 import { nativeTarget } from './native-target.mjs';
 import { createInstaller } from './release-installers.mjs';
-import { macDocumentTypes } from './file-associations.mjs';
+import { fileAssociations } from './file-associations.mjs';
 import { qpdfVersion, stageQpdf } from './stage-qpdf.mjs';
 import { copyTerminalRuntime, runtimeDependency, verifyPlatformContents } from './package-runtime.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const read = path => JSON.parse(readFileSync(path, 'utf8'));
 const { version } = read(join(root, 'package.json'));
-const tree = join(root, 'dist/tree');
+const { values, positionals } = parseArgs({ allowPositionals: true, options: {
+  release: { type: 'boolean' }, isolated: { type: 'boolean' }, tree: { type: 'string', default: 'tree' },
+} });
+if (positionals.length > 1 || values.release && values.isolated || values.isolated && !positionals.length
+  || !/^tree(?:-[a-z][a-z0-9]*)*$/u.test(values.tree)) {
+  throw new Error('用法为 package.mjs [--tree=tree] [--release | --isolated] [输出目录]。隔离打包需要指定输出目录。');
+}
+const tree = join(root, 'dist', values.tree);
 const target = nativeTarget();
 const built = read(join(tree, 'tree-lock.json'));
 if (built.version !== version || built.target?.platform !== target.platform || built.target.arch !== target.arch) {
   throw new Error('请先构建当前平台的 Mokrew');
 }
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { release: { type: 'boolean' } } });
-if (positionals.length > 1) throw new Error('用法为 package.mjs [--release] [输出目录]');
+const headless = built.selection?.profile === 'headless';
+if (built.schema !== 3 || !built.launchers?.cli || (!headless && !built.launchers.desktop)) {
+  throw new Error('安装组合缺少可运行的入口');
+}
+if (headless && !values.isolated) throw new Error('无界面安装使用 --isolated 和独立输出目录');
+const { installation } = await import(pathToFileURL(join(tree, 'node_modules/@mokrew/tree/dist/installation.js')));
+installation(tree);
+const associations = fileAssociations(built.selection);
 const local = !values.release;
 const output = resolve(positionals[0] ?? join(root, local ? 'release' : 'dist/installers'));
 const mac = target.platform === 'darwin';
@@ -52,7 +66,7 @@ function refreshSignedTree(program) {
   for (const path of Object.keys(locked.materials)) locked.materials[path] = checksum(readFileSync(join(program, path)));
   for (const [name, entry] of Object.entries(locked.packages)) {
     const members = entry.files.map(file => [file, locked.materials[`node_modules/${name}/${file}`]]);
-    entry.evidence = checksum(JSON.stringify(members));
+    entry.evidence = packageEvidence(members);
   }
   const payload = JSON.stringify(locked, null, 2) + '\n';
   writeFileSync(manifest, payload);
@@ -70,7 +84,7 @@ async function finishMacApp(app, program) {
   run('/usr/bin/plutil', ['-replace', 'NSMicrophoneUsageDescription', '-string', '仅在选择录制讲解声音时使用麦克风。', info]);
   const plist = JSON.parse(run('/usr/bin/plutil', ['-convert', 'json', '-o', '-', info]));
   const associationOption = Object.hasOwn(plist, 'CFBundleDocumentTypes') ? '-replace' : '-insert';
-  run('/usr/bin/plutil', [associationOption, 'CFBundleDocumentTypes', '-json', JSON.stringify(macDocumentTypes), info]);
+  run('/usr/bin/plutil', [associationOption, 'CFBundleDocumentTypes', '-json', JSON.stringify(associations.macDocumentTypes), info]);
   if (identity) {
     const { sign } = await import('@electron/osx-sign');
     await sign({ app, identity, keychain, preAutoEntitlements: false });
@@ -79,6 +93,8 @@ async function finishMacApp(app, program) {
       '--timestamp', '--options', 'runtime', '--preserve-metadata=entitlements', app]);
   } else {
     run('codesign', ['--force', '--deep', '--sign', '-', app], { stdio: ['ignore', 'inherit', 'inherit'] });
+    refreshSignedTree(program);
+    run('codesign', ['--force', '--sign', '-', app]);
   }
   run('codesign', ['--verify', '--deep', '--strict', app]);
 }
@@ -113,6 +129,13 @@ async function assemble(app) {
     if (existsSync(join(electron, name))) cpSync(join(electron, name), join(resources, name));
   }
   const program = join(resources, 'app');
+  await stageProgram(program);
+  addCommands(app);
+  if (mac) await finishMacApp(app, program);
+  run(executable, [join(program, 'cli.js'), 'version', '--json'], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
+}
+
+async function stageProgram(program) {
   cpSync(tree, program, { recursive: true });
   // The build stages use private directories. An installed application needs traversable resources.
   chmodSync(program, 0o755);
@@ -149,9 +172,6 @@ async function assemble(app) {
       throw new Error('安装包内的 qpdf 无法运行');
     }
   }
-  addCommands(app);
-  if (mac) await finishMacApp(app, program);
-  run(executable, [join(program, 'cli.js'), 'version', '--json'], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
 }
 
 mkdirSync(output, { recursive: true });
@@ -186,15 +206,24 @@ function publish(products, setup) {
 }
 
 try {
-  const app = join(stage, bundleName);
-  await assemble(app);
-  if (local) {
-    const launchers = stageLocalLaunchers(stage, bundleName, target.platform);
-    publish([app, ...launchers], () => {
-      const bin = registerDevelopmentCommands(join(output, basename(launchers[1])));
-      console.log(`开发命令已注册到 ${bin} · mokrewd / mkd`);
-    });
-  } else publish([createInstaller({ app, stage, target, version, identity, notaryProfile, keychain })]);
+  if (headless) {
+    const program = join(stage, values.tree);
+    await stageProgram(program);
+    installation(program);
+    run(process.execPath, [join(program, 'cli.js'), 'version', '--json'], { cwd: program });
+    publish([program]);
+  } else {
+    const app = join(stage, bundleName);
+    await assemble(app);
+    if (local) {
+      const launchers = stageLocalLaunchers(stage, bundleName, target.platform);
+      publish([app, ...launchers], () => {
+        if (values.isolated) return;
+        const bin = registerDevelopmentCommands(join(output, basename(launchers[1])));
+        console.log(`开发命令已注册到 ${bin} · mokrewd / mkd`);
+      });
+    } else publish([createInstaller({ app, stage, target, version, identity, notaryProfile, keychain, associations })]);
+  }
 } finally {
   if (!keepStage) rmSync(stage, { recursive: true, force: true, maxRetries: 5 });
 }

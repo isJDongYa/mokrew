@@ -1,8 +1,27 @@
-import { records, stringValue, numeric, object } from './office-ribbon.js';
-import type { Caption, Fields, OfficeTools } from './office-ribbon.js';
+import { records, stringValue, numeric, object } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeTools } from './office-ribbon.js';
 
 export function createWordOutlineTools(root:HTMLElement,tools:OfficeTools,toggle:()=>void,contents:(anchor:HTMLElement)=>void) {
   let enabled = false, first = false, formatted = true, limit = 10;
+  // A headings-only outline can be shorter than the viewport. Keep the desired
+  // caret offset across that clamp, until the user scrolls or changes paragraph.
+  let anchor:{id:string;desired:number;scroll:number;height:number}|undefined;
+  function repaint(id:string) {
+    const row=root.querySelector<HTMLElement>('[data-word-layout=outline] p[data-paragraph="'+CSS.escape(id)+'"]');
+    const viewport=root.getBoundingClientRect();
+    const offset=()=>row!.getBoundingClientRect().top-viewport.top;
+    const prior=anchor?.id===id && anchor.height===viewport.height && Math.abs(anchor.scroll-root.scrollTop)<1
+      ? anchor.desired:undefined;
+    const desired=prior??(row?.getClientRects().length ? offset():undefined);
+    paint();
+    if(!row || desired===undefined || desired<0 || desired>=viewport.height) {
+      anchor=undefined;
+      return;
+    }
+    if(row.getClientRects().length)root.scrollTop+=offset()-desired;
+    anchor={id,desired,height:viewport.height,scroll:root.scrollTop};
+  }
   const choices = Array.from({length:9},(_,i)=>[String(i+1),[String(i+1)+' 级','Level '+(i+1)] as Caption] as const);
   function paint(page = root.querySelector<HTMLElement>('[data-word-layout=outline]')) {
     if (!page || !enabled) return;
@@ -52,7 +71,7 @@ export function createWordOutlineTools(root:HTMLElement,tools:OfficeTools,toggle
       return paragraph?.closest<HTMLDetailsElement>('.word-outline-group');
     };
     const group=focusGroup();
-    const update = () => { paint(); refresh() };
+    const update = () => { repaint(id); refresh() };
     const expand = (open:boolean)=>{
       for (const group of root.querySelectorAll<HTMLDetailsElement>('.word-outline-group')) group.open=open;
     };
@@ -75,5 +94,5 @@ export function createWordOutlineTools(root:HTMLElement,tools:OfficeTools,toggle
       tools.group(['目录','Contents'],updateContents,tools.action(['转到目录','Go to table of contents'],'list-tree',contents)),
       tools.group(['关闭','Close'],tools.action(['关闭大纲','Close outline'],'x',toggle))),contextual:true};
   }
-  return {tab,paint,enabled:()=>enabled,toggle:()=>{enabled=!enabled}};
+  return {tab,paint,enabled:()=>enabled,toggle:()=>{enabled=!enabled;anchor=undefined}};
 }

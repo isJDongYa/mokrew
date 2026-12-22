@@ -1,6 +1,6 @@
 import type { Snapshot } from '@mokrew/workbench/workbench-ui';
 import { array, obj, str } from '@mokrew/contracts/json-values';
-import { button, element, field, input, textButton } from './dom.js';
+import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { mcpCopy, mcpDialog } from './mcp-settings.js';
 import type { Workbench } from './web.js';
 

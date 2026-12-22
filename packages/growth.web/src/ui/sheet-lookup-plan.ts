@@ -1,5 +1,5 @@
 import {sheetColumn,sheetLimits,sheetRange} from '@mokrew/document/sheet-layout';
-import {records,stringValue,type Fields} from './office-ribbon.js';
+import { records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
 import {readFormulaGrid} from './sheet-formula-plan.js';
 
 type Read=(request:Fields)=>Promise<Fields>;

@@ -4,7 +4,7 @@ type Fields = Record<string, unknown>;
 const object = (value: unknown): Fields => value && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {};
 const stringValue = (value: unknown): string => ['number', 'boolean', 'string'].includes(typeof value) ? String(value) : '';
 
-export type ClipboardRun = { text: string; href?: string; format?: Fields; named?: { name: string; format: Fields; direct?: Fields }; styleId?: string; paragraphBreak?: boolean };
+export type ClipboardRun = { text: string; symbol?:{codePoint:number; fontFamily:string; extended?:boolean}; href?: string; format?: Fields; named?: { name: string; format: Fields; direct?: Fields }; styleId?: string; paragraphBreak?: boolean };
 export type SelectedWordRange = { paragraphId: string; startOffset: number; endOffset: number };
 const clipboardStyle = ['fontFamily', 'asciiFont', 'eastAsiaFont', 'complexScriptFont', 'fontSize', 'complexScriptFontSize',
   'color', 'bold', 'italic', 'underlineStyle', 'strike',
@@ -138,8 +138,8 @@ function styleImporter(styles: WordClipboardStyle[], commands: Fields[]) {
 
 export function importedRuns(runs:ClipboardRun[],styles:WordClipboardStyle[],commands:Fields[],
   importStyle=styleImporter(styles,commands)): ClipboardRun[] {
-  return runs.map(({ named, format, text, href }) => {
-    const run = { text, format: format && Object.keys(format).length ? format : undefined, ...(href ? { href } : {}) };
+  return runs.map(({ named, format, text, href, symbol }) => {
+    const run = { text, ...(symbol?{symbol}:{}), format: format && Object.keys(format).length ? format : undefined, ...(href ? { href } : {}) };
     if (!named) return run;
     // Do not bake CSS inherited from a named style into direct formatting.
     // Preserve explicit overrides, even if equal to the current style.
@@ -192,7 +192,13 @@ export function planWordFragment(fragment:Fragment,mode:'source'|'destination',s
       let href=clipboardHref(run.href??null);
       if(href?.startsWith('#'))href='#'+(names.get(href.slice(1).toLowerCase())??href.slice(1));
       const named = run.named;
-      items.push({ text:run.text, href, ...mode==='source' ? {
+      const symbol=run.symbol;
+      if(symbol && (typeof symbol.fontFamily!=='string'||!symbol.fontFamily.trim()||symbol.fontFamily.length>255 ||
+        /\p{Cc}/u.test(symbol.fontFamily)||!Number.isInteger(symbol.codePoint)||symbol.codePoint<0||symbol.codePoint>0x10ffff ||
+        symbol.codePoint>=0xd800 && symbol.codePoint<=0xdfff || run.text!==String.fromCodePoint(symbol.codePoint)))
+        throw new TypeError('Invalid DOCX clipboard symbol');
+      items.push({ text:run.text, href, ...(symbol?{symbol:{fontFamily:symbol.fontFamily,codePoint:symbol.codePoint,
+        ...(symbol.extended===true?{extended:true}:{})}}:{}), ...mode==='source' ? {
         format:allowedFormat(run.format??{}),
         named:named?.name ? { name:named.name, format:allowedFormat(named.format??{}), direct:allowedFormat(named.direct??{}) } : undefined,
       } : {} });

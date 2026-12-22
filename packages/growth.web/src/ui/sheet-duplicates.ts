@@ -1,6 +1,7 @@
 import {sheetColumn, sheetRange} from '@mokrew/document/sheet-layout';
-import {button, element, input, type MenuAction} from './dom.js';
-import {records, stringValue, type Fields, type OfficeTools} from './office-ribbon.js';
+import { button, element, input, type MenuAction } from '@mokrew/workbench/ui/elements';
+import { records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import type {SheetSelection} from './office-workbench.js';
 import type {RangePicker} from './sheet-page-setup.js';
 import {gridPickButton} from './sheet-tool-controls.js';

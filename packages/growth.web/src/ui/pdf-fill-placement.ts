@@ -1,6 +1,6 @@
-import {element} from './dom.js';
-import {numeric,object,records,officeLabel,stringValue} from './office-ribbon.js';
-import type {Fields} from './office-ribbon.js';
+import { element } from '@mokrew/workbench/ui/elements';
+import { numeric, object, records, officeLabel, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import type {Workbench} from './web.js';
 import type {PdfPagePlacement} from './pdf-page-placement.js';
 import {editablePdfField} from './office-pdf.js';

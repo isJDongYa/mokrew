@@ -1,5 +1,5 @@
-import {button,element,icon,input} from './dom.js';
-import {officeLabel,type Caption} from './office-ribbon.js';
+import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
+import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type {Workbench} from './web.js';
 
 type Axis='row'|'column'|'value'|'filter';

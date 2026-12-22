@@ -287,8 +287,9 @@ export function planMultiRangeConsolidation(ast,query,formulaEnvironment) {
   const plan=outputPlan(ast,query,matrix,{sources:inputs.length,operation},inputs,columns.map(({label})=>display(label)));
   if (external) return plan;
   const refs=inputs.map(({sheet,range})=>Object.freeze({sheet:sheet.name,ref:range.reference}));
+  const xmlSpace=plan.sheet.dataConsolidate?.xmlSpace;
   const dataConsolidate=Object.freeze({function:consolidationNames[operation],topLabels:top,startLabels:left,link:linked,
-    refs:Object.freeze(refs)});
+    ...(xmlSpace!==undefined && {xmlSpace}),refs:Object.freeze(refs)});
   return {...plan,dataConsolidate};
 }
 

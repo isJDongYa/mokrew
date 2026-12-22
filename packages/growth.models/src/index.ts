@@ -4,8 +4,8 @@ import { sessionModel } from '@mokrew/contracts/domain';
 import { managedCredential } from '@mokrew/contracts/environment-traits';
 import { modelProviders } from '@mokrew/contracts/model-providers';
 import type { Wiring } from '@mokrew/growth';
-import type { GrowthContext } from '@mokrew/growth/module';
-export function start(wiring: Wiring, { store }: GrowthContext) {
+import type { StorageContext } from '@mokrew/growth/module';
+export function start(wiring: Wiring, { store }: StorageContext) {
   const owner = new Models(store, wiring.use(managedCredential), wiring.use(modelProviders), () => wiring.use(sessionModel));
   return Object.assign(owner, operationsFor(owner, modelOperations));
 }

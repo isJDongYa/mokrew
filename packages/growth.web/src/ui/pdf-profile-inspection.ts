@@ -1,6 +1,6 @@
-import { button, element } from './dom.js';
-import { object, officeLabel, records, stringValue } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import { object, officeLabel, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import { pdfProfileCheckCaptions } from './office-pdf-catalog.js';
 import type { Workbench } from './web.js';
 

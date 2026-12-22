@@ -1,6 +1,7 @@
 import type {WorkbookDataSourceRecord as Link} from '@mokrew/contracts/spreadsheet-package';
-import {button,element,icon,input} from './dom.js';
-import {records,stringValue,type Fields,type OfficeTools} from './office-ribbon.js';
+import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
+import { records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import {invoke} from './panels.js';
 import {openPathPicker} from './path-picker.js';
 import type {DataContext} from './sheet-local-data.js';

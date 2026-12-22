@@ -8,6 +8,8 @@ import { installMemoryClipboard } from './docx-memory-clipboard.mjs';
 import { buttons,ribbon,tab,item,para,q } from './check-docx-table-surface-desktop.mjs';
 
 const files={
+  11:['docx-04-multilingual-formatting.docx','629a721c6698'],
+  146:['docx-98-pumping-station-wordart.docx','7c5f4966f4b8'],
   8:['docx-01-operations-handbook.docx','07aca519153f'],
   110:['docx-71-spillway-textbox-dispatch.docx','bbe7a7fff9b3'],
   133:['docx-86-empty-paper.docx','a4bedf390d7d'],
@@ -22,7 +24,7 @@ const line=(id,index=0)=>frame(id)+' [data-word-box-paragraph="'+index+'"]';
 const all=w=>w.blocks.flatMap(b=>(b.runs??[]).map(r=>r.image).filter(v=>v?.box));
 const get=(w,id)=>all(w).find(p=>p.drawingId===String(id));
 const lines=p=>(p?.box?.paragraphs??[]).map(t=>(t.runs??[]).map(r=>r.text??'').join(''));
-const shape=p=>p&&({id:p.drawingId,name:p.name,w:p.width,h:p.height,anchor:p.anchor,direction:p.box.direction,
+const shape=p=>p&&({id:p.drawingId,name:p.name,w:p.width,h:p.height,anchor:p.anchor,direction:p.box.direction,insets:p.box.insets,warp:p.box.wordArtPreset,
  story:p.box.story,sequence:p.box.sequence,paragraphs:p.box.paragraphs?.map(t=>t.runs?.map(r=>[r.text,!!r.bold,!!r.italic,r.fontSize??0,r.color??'']))});
 const snapshot=w=>[all(w).map(shape),w.blocks.filter(b=>b.type==='paragraph').map(b=>b.text)];
 const signature=w=>sha(JSON.stringify(snapshot(w)));
@@ -31,7 +33,7 @@ const xml=saved=>new TextDecoder().decode(saved['word/document.xml']);
 const action=name=>ribbon+buttons(name);
 const readNode=(c,s,fn,...args)=>c.evaluate('('+fn+')('+q(s)+(args.length?','+args.map(arg=>JSON.stringify(arg)).join(','):'')+')');
 const rect=(c,s)=>readNode(c,s,n=>{const b=n.getBoundingClientRect();return {x:b.x,y:b.y,w:b.width,h:b.height}});
-async function open(context,id,memoryClipboard){
+async function open(context,id,memoryClipboard,fixture){
   // Hidden Electron can stall animation frames when the host display sleeps.
   // Bound only the idle delays. Explicit visibility, geometry and AST checks
   // still determine whether each operation passes.
@@ -39,8 +41,10 @@ async function open(context,id,memoryClipboard){
     ? 'Promise.race(['+expr+',new Promise(r=>setTimeout(r,180))])' : expr);
   const d=pictures({...context,evaluate:evaluateIdle}),[name,digest]=files[id];
   const {project,shot,call,mousePoint,evaluate,until,saveDocument,reopenSavedOffice,savedChecklistSamples:out}=context;
-  const path=join(project,name),source=readFileSync(path),initialHash=sha(source),zip=unzipSync(source);
+  const path=join(project,name),source=readFileSync(path),initialHash=sha(source);
   assert.ok(initialHash.startsWith(digest));
+  const input=fixture?fixture(source):source,zip=unzipSync(input);
+  if(fixture){writeFileSync(path,input);if(out)writeFileSync(join(out,'box-input.docx'),input)}
   const clip=memoryClipboard??await installMemoryClipboard(context);
   await context.resize(1760,980);await d.scenario(name);
   const original=await d.word(),records=[];
@@ -532,4 +536,123 @@ export async function checkHosts(c) {
   }
   const driver=pictures(c);driver.record('box-hosts',null,{data});
   c.passed('X-013');
+}
+
+const popoverField=key=>'.form-popover [aria-label="'+key+'"]';
+async function fillBoxForm(d,values){
+  const c=d.context;
+  for(const [name,value] of Object.entries(values)){
+    await d.observe(popoverField(name));await c.valueOf(popoverField(name),String(value));
+  }
+  await d.click('.form-popover form button[type=submit]');await c.waitForForm();
+}
+export async function checkBoxThree(c){
+  const d=await open(c,110),id=await draw(d,'chain-first',{x:.13,y:.46,w:222,h:45});
+  await back(d,id);
+  const mid=await draw(d,'chain-mid',{x:.56,y:.46,w:222,h:45});await back(d,mid);
+  const last=await draw(d,'chain-last',{x:.28,y:.64,w:330,h:150});
+  await cycle(d,'chain-create');
+  const link='链接到空文本框',cut='断开文本框链接';
+  for(const [i,other] of [mid,last].entries()){
+    await outline(d,id);
+    await d.pass('chain-link-'+other,async()=>{
+      await d.tool(link);await fillBoxForm(d,{'目标文本框':other});
+    },async(p,w)=>{
+      const box=get(w,other).box;assert.equal(p.box.story,box.story);assert.equal(box.sequence,i+1);
+    },id);
+  }
+  const passage='The spillway crew inspected the gate. Keep access clear for the second shift. Archive the signed record at the control room.';
+  const check=async(tag,ids)=>{
+    const parts=[];
+    for(const target of ids){
+      const list=await fragments(d,target);assert.equal(list.length,1);assert.ok(list[0].text.length>0);
+      assert.equal(list[0].start,parts.join('').length);assert.equal(list[0].id,id+'/paragraph/0');
+      parts.push(list[0].text);
+    }
+    d.note(tag,{ids,parts});assert.equal(parts.join(''),passage);await d.shot(tag);
+    return parts;
+  };
+  await d.click(line(id));await d.observe(frame(id)+'[data-word-text-edit]');
+  await d.pass('chain-fill',()=>d.typing(passage),async p=>assert.deepEqual(lines(p),[passage]),id);
+  const sequence=[id,mid,last],frags=await check('chain-before-cut',sequence);
+  await d.save('chain-before',last);
+  assert.deepEqual(await check('chain-restored',sequence),frags);
+  await outline(d,mid);await d.observe(action(link)+':disabled');
+  await d.pass('chain-cut',()=>d.tool(cut),async(p,w)=>{
+    assert.deepEqual(lines(p),['']);assert.equal(p.box.continuation,false);assert.equal(p.box.story,undefined);
+    assert.equal(get(w,last).box.sequence,1);assert.deepEqual(lines(get(w,id)),[passage]);
+  },mid);
+  const joined=await check('chain-cut',[id,last]);assert.equal(joined[1],frags[1]+frags[2]);
+  const saved=xml(await d.save('chain-after',last));assert.equal(saved.split(passage).length,2);
+  assert.deepEqual(await check('chain-reopened',[id,last]),joined);
+  c.passed('WC-087');
+}
+export async function checkBoxInsets(c){
+  const d=await open(c,11),id='1';
+  const words=['甲乙丙丁','一二三四','东南西北','上下左右','春夏秋冬','江河湖海','梅兰竹菊','金木水火','高低远近','出入平安'];
+  await d.click(tab('insert'));
+  await d.pass('insets-add',async()=>{
+    await d.tool('自定义文本框');
+    await fillBoxForm(d,{'名称':'边距验证','文本':words.join('\n'),'宽（pt）':113,'高（pt）':108,
+      '左内边距（pt）':15,'右内边距（pt）':6,'上内边距（pt）':5,'下内边距（pt）':3});
+  },async p=>{
+    assert.deepEqual(p.box.insets,{left:15,right:6,top:5,bottom:3});assert.deepEqual(lines(p),words);
+  },id);
+  await d.show(frame(id));
+  const padding=await d.node(frame(id),'["Left","Right","Top","Bottom"].map(k=>parseFloat(getComputedStyle(n)["padding"+k]))');
+  for(const [i,v] of [15,6,5,3].entries())close(padding[i],v*4/3,.05);
+  d.note('insets-layout',{padding});await d.shot('insets-horizontal');await d.save('insets-horizontal',id);
+  await outline(d,id);
+  await d.pass('insets-direction',()=>d.tool('竖排文字'),async p=>{
+    assert.equal(p.box.direction,'eaVert');assert.deepEqual(lines(p),words);
+  },id);
+  for(const tag of ['insets-vertical','insets-cold']){
+    if(tag==='insets-cold')await d.save('insets-vertical',id);
+    await columns(d,tag,id,words);
+    const bounds=await rect(c,frame(id)),first=await glyph(d,id,0,0),last=await glyph(d,id,words.length-1,0);
+    const info=await geometry(d,id);
+    const mask=await d.node(frame(id),'getComputedStyle(n).overflow');
+    d.note(tag+'-bounds',{bounds,first,last,info,mask});
+    assert.ok(first.x>bounds.x&&first.x<bounds.x+bounds.w&&last.x<bounds.x);
+    assert.ok(info.overflow);assert.match(mask,/hidden|clip/u);
+  }
+  c.passed('WC-083','WC-086');
+}
+export async function checkBoxArt(c){
+  const d=await open(c,146),id='1',text='MARKER TITLE',initial='textArchUp',next='textWave1';
+  const edit=async(label,preset)=>{
+    await d.tool(label);await fillBoxForm(d,{'艺术字正文':text,'形态':preset});
+  };
+  await d.click(tab('insert'));
+  await d.pass('title-arch',()=>edit('插入艺术字',initial),async p=>{
+    assert.equal(p.box.wordArtPreset,initial);assert.deepEqual(lines(p),[text]);
+  },id);
+  await d.show(frame(id));await d.click(frame(id));
+  const art='.document-ribbon [role=tab][aria-label="艺术字格式"]';
+  await d.observe(art);if(!await d.has(art+'[aria-selected=true]'))await d.click(art);
+  await d.pass('title-wave',()=>edit('编辑艺术字',next),async p=>{
+    assert.equal(p.box.wordArtPreset,next);assert.deepEqual(lines(p),[text]);
+  },id);
+  const check=async tag=>{
+    const out=await d.node(frame(id),'[n.dataset.wordArt,n.querySelector("svg text")?.textContent,n.querySelector("svg text")?.getNumberOfChars()]');
+    d.note(tag,{out});assert.deepEqual(out,[next,text,text.length]);await d.shot(tag);
+  };
+  await check('title-wave');await d.save('title-wave',id);await check('title-wave-cold');c.passed('WC-077');
+}
+export async function checkBoxNumbered(c){
+  const {makeNumbered}=await import('./docx-box-contract-cases.mjs');
+  const d=await open(c,11,undefined,makeNumbered),id='1';
+  const outside=w=>w.blocks.filter(b=>b.type==='paragraph').map(b=>[b.id,b.text,b.listMarker?.text]);
+  const verify=async(tag,text)=>{
+    const w=await d.word(),box=get(w,id),values=lines(box);
+    await d.show(frame(id));
+    const markers=await d.node(frame(id),'[...n.querySelectorAll("[data-word-box-paragraph]")].map(node=>[node.dataset.wordBoxMarker,getComputedStyle(node,"::before").content])');
+    d.note(tag,{values,markers});assert.deepEqual(values,['Alpha',text,'Gamma']);
+    assert.deepEqual(markers.map(a=>a[0]),['1.','2.','3.']);
+    for(const [marker,paint] of markers)assert.ok(paint.includes(marker));
+    assert.deepEqual(outside(w),outside(d.original));await d.shot(tag);
+  };
+  await verify('list-before','Bravo');await d.clickGlyph(line(id,1),1);
+  await d.pass('list-type',()=>d.typing('中'),async()=>verify('list-after','B中ravo'),id);
+  await d.save('list-numbered',id);await verify('list-cold','B中ravo');c.passed('WC-084');
 }

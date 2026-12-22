@@ -1,6 +1,7 @@
-import { button, element, field, input } from './dom.js';
-import { object, solidColor } from './office-ribbon.js';
-import type { Caption, Fields, OfficeTools } from './office-ribbon.js';
+import { button, element, field, input } from '@mokrew/workbench/ui/elements';
+import { object, solidColor } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeTools } from './office-ribbon.js';
 
 export const themeColors = [
   ['dk1', 'dark1', ['深色 1', 'Dark 1']], ['lt1', 'light1', ['浅色 1', 'Light 1']],

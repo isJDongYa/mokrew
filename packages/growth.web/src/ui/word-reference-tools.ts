@@ -1,7 +1,8 @@
 import { referenceNumber } from '@mokrew/document/docx/reference-number';
-import { button, element } from './dom.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
 import { wordMissingReferences } from './word-formatting-marks.js';
-import { numeric, object, records, stringValue, type Fields, type Caption, type OfficeOption, type OfficeTools } from './office-ribbon.js';
+import { numeric, object, records, stringValue, type Fields, type Caption } from '@mokrew/workbench/ui/values';
+import { type OfficeOption, type OfficeTools } from './office-ribbon.js';
 import { changes,flag,openWordSettings,opt, type Values } from './word-settings.js';
 
 const levels:OfficeOption[] = Array.from({length:9},(_,i)=>[String(i+1),[String(i+1),String(i+1)]]);

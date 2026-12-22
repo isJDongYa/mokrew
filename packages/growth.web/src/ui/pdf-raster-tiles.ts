@@ -1,6 +1,6 @@
 import { renderPdfPageToCanvas, resolvePdfCanvasBitmapSize } from '@mokrew/document/canvas/pdfCanvasDevice';
-import { element } from './dom.js';
-import type { Fields } from './office-ribbon.js';
+import { element } from '@mokrew/workbench/ui/elements';
+import type { Fields } from '@mokrew/workbench/ui/values';
 
 type Tile={x:number;y:number;width:number;height:number};
 const tileSide=1024;

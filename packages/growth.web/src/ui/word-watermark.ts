@@ -1,6 +1,6 @@
-import { element } from './dom.js';
-import { numeric, object, solidColor, stringValue } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { element } from '@mokrew/workbench/ui/elements';
+import { numeric, object, solidColor, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import { wordFontFamily } from './word-typography.js';
 
 function position(axis: Fields, leading: string, trailing: string): [string,number] {

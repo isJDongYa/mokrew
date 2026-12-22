@@ -1,3 +1,4 @@
+import { wordResultSwitch } from './table-formula.js';
 /** Logical UTF-16 ranges in reading order. Repeated table headers retain their first occurrence. */
 export type WordPagePosition = { label: string; section: number; sectionPages: number; physical?: number };
 export type WordPageFragment = WordPagePosition & { start: number; end: number; physical: number };
@@ -22,7 +23,8 @@ export function wordPageAt(layout: WordPageMap | undefined, id: string, offset: 
   return edge;
 }
 
-export { defaultWordNoteFormat, pageNumberText, wordFootnoteCounter, wordFootnotesRestartByPage } from './note-numbering.js';
+export { wordChapterNumbers } from './chapter-numbering.js';
+export { cjkListCounter, defaultWordNoteFormat, pageNumberText, wordFootnoteCounter, wordFootnotesRestartByPage } from './note-numbering.js';
 
 // One running head may be shared by many pages. Resolve each occurrence
 // against the paginated body instead of modifying the cached field result.
@@ -44,4 +46,17 @@ export function wordRunningHeading(instruction: string, physical: number,
     } else return local ?? previous ?? h.text;
   }
   return local ?? previous;
+}
+
+// Page placeholders repeat across the printed sheets. Apply the field's
+// general format to each live value, independently of the last cached run.
+export function wordPageFieldText(instruction:string,value:string):string {
+  if(!instruction.includes('\\*'))return value;
+  const tokens=instruction.match(/"[^"]*"|\\\*|[^\s"\\]+|\\./gu)??[];
+  for(let i=1;i<tokens.length;i++){
+    if(tokens[i]!=='\\*')continue;
+    const format=tokens[++i]?.replace(/^"|"$/gu,'');
+    if(format)value=wordResultSwitch(value,format)??value;
+  }
+  return value;
 }

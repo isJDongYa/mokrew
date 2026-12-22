@@ -1,4 +1,4 @@
-import { button, element } from './dom.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
 import { arrangementActions, minimumObjects, type Arrangement } from './sheet-drawing-arrange.js';
 
 type ObjectSelection = {

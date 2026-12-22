@@ -1,3 +1,9 @@
+import { documentTarget } from '@mokrew/contracts/document-review';
+import { CompatibilitySession, type CompatibilityAdapter } from './compatibility.js';
+import type { TargetDecision } from '@mokrew/contracts/document-engine';
+import { compatibilityProtocol, scopedReadProtocol, type DocumentReadAccess } from '@mokrew/contracts/document-engine';
+export type { TargetDecision } from '@mokrew/contracts/document-engine';
+export { resolveDecisions, type CompatibilityAdapter, type ReviewContext, type ReviewResult } from './compatibility.js';
 import { createHash } from 'node:crypto';
 import { documentFormat } from '@mokrew/contracts/file-format';
 import type { DocumentTarget, DocumentCompileOptions, DocumentAsset, DocumentEngine, DocumentFields, Format, OpenDocument } from '@mokrew/contracts/document-engine';
@@ -16,7 +22,7 @@ export type NativeSession = {
   undo(): boolean;
   redo(): boolean;
   serialize(): Uint8Array;
-  serializeForSave?(password?: string): Uint8Array | Promise<Uint8Array>;
+  serializeForSave?(password?: string, signal?: AbortSignal): Uint8Array | Promise<Uint8Array>;
   serializeEncrypted?(options: DocumentFields): Promise<Uint8Array> | Uint8Array;
   readWorkbookPage?(request: DocumentFields): unknown;
   readWorkbookView?(request: DocumentFields): unknown;
@@ -27,29 +33,14 @@ export type NativeSession = {
   ast?(): { model?: unknown };
   acceptSaved(expected?:unknown): void;
   restoreCleanCursor?():void;
-  outputReceipt?():unknown;
+  outputReceipt?(bytes: Uint8Array):unknown;
   close(): void;
 };
 interface LiveDocument { source: OpenDocument; native?: NativeSession; deferredRedo?: number }
-export type TargetDecision = Readonly<{
-  rule: string; behavior: string; basis: 'standard' | 'document' | 'observed' | 'local'; evidence?: string;
-}>;
-
-export function documentTarget(input: unknown): Readonly<DocumentTarget> {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('缺少文档目标');
-  const fields = input as DocumentFields;
-  const text = (key: string) => {
-    const value = fields[key];
-    if (typeof value !== 'string' || !value.trim() || value.length > 512) throw new TypeError('文档目标参数无效 ' + key);
-    return value.trim();
-  };
-  const purpose = fields.purpose;
-  if (purpose !== 'print' && purpose !== 'display' && purpose !== 'compatible-copy') throw new TypeError('文档目标用途无效');
-  return Object.freeze({ product: text('product'), version: text('version'), platform: text('platform'),
-    language: text('language'), fonts: text('fonts'), purpose });
-}
-
 export type FormatDriver = {
+  compatibility?: CompatibilityAdapter;
+  /** Opt in only after both the AST projection and diagnostic views enforce access. */
+  scopedReads?: true;
   device?: DocumentDevice;
   policy?(target: Readonly<DocumentTarget>): readonly TargetDecision[];
   open(source: OpenDocument, signal?: AbortSignal): Promise<NativeSession | undefined>;
@@ -63,6 +54,7 @@ export const resourceUrl = (_path: string, id: string): string => 'echo-resource
 export class NativeFormat implements DocumentEngine {
   // A concurrent export must never acknowledge a different output.
   private readonly receipts = new WeakMap<Uint8Array, {id:string, revision:unknown}>();
+  private readonly reviews = new WeakMap<LiveDocument,CompatibilitySession>();
   private readonly opened = new Map<string, Promise<LiveDocument>>();
 
   constructor(readonly format: Format, private readonly driver: FormatDriver) {}
@@ -143,6 +135,7 @@ export class NativeFormat implements DocumentEngine {
   apply(id: string, command: DocumentFields, context?: { signal?: AbortSignal; typingGroup?: string; mergeTyping?: boolean; wordParagraphUpdate?: boolean; typingCount?: number }): unknown {
     const native = this.requireNative(id);
     native.assertEditable?.();
+    this.reviews.get(this.get(id))?.invalidate();
     const result = this.format === 'docx' ? native.apply(command, context) : this.format==='pdf' && native.applyDerived ? native.applyDerived(command) : native.apply(command);
     if (this.format==='xlsx' && result && typeof result==='object' && 'changed' in result && result.changed)
       delete this.get(id).deferredRedo;
@@ -158,11 +151,13 @@ export class NativeFormat implements DocumentEngine {
   undo(id: string): boolean {
     const native = this.requireNative(id);
     native.assertEditable?.();
+    this.reviews.get(this.get(id))?.invalidate();
     return native.undo();
   }
   redo(id: string): boolean {
     const native = this.requireNative(id);
     native.assertEditable?.();
+    this.reviews.get(this.get(id))?.invalidate();
     if (native.redo()) return true;
     const current=this.get(id);
     const index=current.deferredRedo;
@@ -183,8 +178,40 @@ export class NativeFormat implements DocumentEngine {
   }
   async project(id: string, request: DocumentFields, signal?: AbortSignal): Promise<unknown> {
     signal?.throwIfAborted();
+    if (request.view === 'document-scoped-read') {
+      const grant=request.access as DocumentReadAccess | undefined;
+      const query=request.query as DocumentFields | undefined;
+      if (!this.driver.scopedReads || request.protocol!==scopedReadProtocol || !grant ||
+          typeof grant.id!=='string' || !grant.id.trim() || !Array.isArray(grant.scopes) ||
+          !grant.scopes.length || grant.scopes.some(s=>typeof s!=='string' || !s.trim()) ||
+          typeof request.nonce!=='string' || !request.nonce || !query ||
+          !(query.view==='document-compatibility' || query.view===(this.format==='docx'?'word':this.format)+'-agent-ast') ||
+          query.destination!==undefined)
+        throw Object.assign(new Error('当前引擎无法按授权范围读取文档'),{code:'DOCUMENT_SCOPE_DENIED'});
+      const access=Object.freeze({id:grant.id,scopes:Object.freeze([...grant.scopes])});
+      const live=this.get(id);
+      const content=await this.projectValue(id,{...query,access},signal);
+      signal?.throwIfAborted();
+      if (this.get(id)!==live) throw new Error('读取期间文档已重新打开');
+      return {protocol:scopedReadProtocol,nonce:request.nonce,content};
+    }
+    return this.projectValue(id,request,signal);
+  }
+  private async projectValue(id:string, request:DocumentFields, signal?:AbortSignal): Promise<unknown> {
     const value = this.get(id);
     const verify = value.native?.projectionGuard?.(request);
+    if (request.view === 'document-compatibility') {
+      if (request.protocol !== compatibilityProtocol || !value.native || this.format === 'pdf')
+        throw Object.assign(new Error('当前文档不支持此版本的兼容检查'),{code:'DOCUMENT_REVIEW_UNAVAILABLE'});
+      let session = this.reviews.get(value);
+      if (!session) this.reviews.set(value, session = new CompatibilitySession());
+      const result = await session.review(this.format, value.native, this.driver.compatibility,
+        this.driver.policy, request, signal);
+      signal?.throwIfAborted();
+      if (this.get(id)!==value) throw new Error('文档已重新打开，请重新检查');
+      verify?.(result);
+      return result;
+    }
     if (request.view === 'document-policy') {
       const target = documentTarget(request.target);
       const decisions = this.driver.policy?.(target) ?? [];
@@ -206,12 +233,29 @@ export class NativeFormat implements DocumentEngine {
   }
   // Only one ordinary save may be in flight per binding. Other compilations
   // cannot acquire or replace its receipt, even if they produce equal bytes.
+  private readonly publishing = new WeakMap<LiveDocument,object>();
   private readonly publications = new WeakMap<LiveDocument, { saveId: string; digest: string; receipt?: unknown }>();
   async serialize(id: string, unchanged: boolean, options?: DocumentCompileOptions): Promise<Uint8Array> {
     const live = this.get(id);
+    options?.signal?.throwIfAborted();
+    if (options?.copy) {
+      const session=this.reviews.get(live);
+      if (!session || options.saveId!==undefined || options.password!==undefined || live.source.isolatedRead)
+        throw Object.assign(new Error('副本确认无效，请重新检查'),{code:'DOCUMENT_STALE_REVIEW'});
+      return session.compile(options.copy,this.driver.compatibility,options.signal);
+    }
+    const attempt=options?.saveId ? {} : undefined;
+    if (attempt) {
+      if (live.native) this.driver.compatibility?.checkSave?.(live.native);
+      this.publishing.set(live,attempt);
+      this.publications.delete(live);
+    }
     const output = await this.compile(id, unchanged, options);
-    if (this.get(id) !== live) throw new Error('文档已重新打开，请重新编译');
+    options?.signal?.throwIfAborted();
+    if (this.live.get(id) !== live) throw new Error('文档会话已关闭或已重新打开，请重新编译');
     if (options?.saveId) {
+      if (this.publishing.get(live)!==attempt)
+        throw Object.assign(new Error('当前文档已变更，请重新保存'),{code:'DOCUMENT_STALE_SAVE'});
       const digest = createHash('sha256').update(output).digest('hex');
       this.publications.set(live, { saveId: options.saveId, digest, receipt: this.receipts.get(output)?.revision });
     }
@@ -220,13 +264,20 @@ export class NativeFormat implements DocumentEngine {
   private async compile(id: string, unchanged: boolean, options?: DocumentCompileOptions): Promise<Uint8Array> {
     const { source, native } = this.get(id);
     if (options?.password !== undefined && !native?.serializeEncrypted) throw new Error('此文档不支持加密保存');
-    if (!native || options?.password === undefined && unchanged && this.driver.originalIfUnchanged) return source.bytes;
+    if (!native) return source.bytes;
+    if (options?.password === undefined && unchanged && this.driver.originalIfUnchanged) {
+      if (options?.saveId) {
+        const revision=native.outputReceipt?.(source.bytes);
+        if (revision!==undefined) this.receipts.set(source.bytes,{id,revision});
+      }
+      return source.bytes;
+    }
     const password = options?.password ?? source.password;
-    const serialized = options?.saveId && native.serializeForSave ? native.serializeForSave(password)
+    const serialized = options?.saveId && native.serializeForSave ? native.serializeForSave(password,options.signal)
       : password !== undefined && native.serializeEncrypted ? native.serializeEncrypted({ password }) : native.serialize();
     const bytes = serialized instanceof Uint8Array ? serialized : await serialized;
-    const revision = native.outputReceipt?.();
-    if (revision) this.receipts.set(bytes, {id, revision});
+    const revision = native.outputReceipt?.(bytes);
+    if (revision!==undefined) this.receipts.set(bytes, {id, revision});
     return bytes;
   }
   asset(id: string, resource: string): Promise<DocumentAsset | undefined> {
@@ -248,17 +299,21 @@ export class NativeFormat implements DocumentEngine {
     // The bridge may clone the bytes. Validate them before consuming the pending
     // publication so that a mismatched callback cannot block a subsequent valid one.
     const supplied = legacy instanceof Uint8Array ? legacy : undefined;
-    if (publication?.saveId !== saveId ||
+    // A binding that has negotiated tagged saves cannot later be marked
+    // clean by an untagged preview, even during compilation or after a retry.
+    if ((this.publishing.has(live) && !publication) || publication?.saveId !== saveId ||
         (publication && supplied && createHash('sha256').update(supplied).digest('hex') !== publication.digest)) {
       throw Object.assign(new Error('保存回执已过期或不属于此文档'), { code: 'DOCUMENT_STALE_SAVE' });
     }
     const prior = supplied && this.receipts.get(supplied);
     live.native?.acceptSaved(this.format === 'pdf' && typeof legacy === 'number' ? legacy : saveId !== undefined ? publication?.receipt : prior?.id === id ? prior.revision : undefined);
+    this.reviews.get(live)?.invalidate();
     this.publications.delete(live);
     if (supplied) this.receipts.delete(supplied);
   }
   close(id: string): void {
     const value = this.live.get(id);
+    if (value) this.reviews.get(value)?.invalidate();
     this.live.delete(id);
     this.opened.delete(id);
     value?.native?.close();

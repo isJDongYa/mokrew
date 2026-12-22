@@ -1,8 +1,9 @@
 import { trackPointer } from './slide-canvas-controls.js';
 import { configureHandoutGrid } from './slide-handout-layout.js';
-import { button, cursor, element } from './dom.js';
-import { numeric, object, officeLabel, records, stringValue } from './office-ribbon.js';
-import type { Caption, Fields, OfficeField, OfficeOption, OfficeTab, OfficeTools } from './office-ribbon.js';
+import { button, cursor, element } from '@mokrew/workbench/ui/elements';
+import { numeric, object, officeLabel, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeField, OfficeOption, OfficeTab, OfficeTools } from './office-ribbon.js';
 import { navigationItem } from './office-workbench.js';
 import type { OfficeView } from './office-workbench.js';
 import { slideTitle } from './slide-navigation.js';

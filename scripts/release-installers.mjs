@@ -1,13 +1,13 @@
 import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdirSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { linuxOpenWithMimes, windowsOpenWithExtensions } from './file-associations.mjs';
 
 function run(program, args) {
   execFileSync(program, args, { stdio: 'inherit' });
 }
 
-export function createInstaller({ app, stage, target, version, identity, notaryProfile, keychain }) {
+export function createInstaller({ app, stage, target, version, identity, notaryProfile, keychain, associations }) {
+  const { windowsOpenWithExtensions, linuxOpenWithMimes } = associations;
   const platform = { darwin: 'macos', win32: 'windows', linux: 'linux' }[target.platform];
   const filename = `mokrew-${version}-${platform}-${target.arch}`;
   if (target.platform === 'darwin') {
@@ -29,7 +29,7 @@ export function createInstaller({ app, stage, target, version, identity, notaryP
     const file = join(stage, filename + '-setup.exe');
     const script = join(stage, 'installer.nsi');
     const nsiPath = value => value.replaceAll('$', '$$');
-    writeFileSync(script, windowsInstaller(nsiPath(app), nsiPath(file), version));
+    writeFileSync(script, windowsInstaller(nsiPath(app), nsiPath(file), version, windowsOpenWithExtensions));
     run(process.env.MOKREW_MAKENSIS || 'makensis', [script]);
     return file;
   }
@@ -61,7 +61,7 @@ export function createInstaller({ app, stage, target, version, identity, notaryP
   return file;
 }
 
-function windowsInstaller(app, output, version) {
+function windowsInstaller(app, output, version, windowsOpenWithExtensions) {
   const appClass = 'Software\\Classes\\Applications\\mokrew.exe';
   const fileClass = 'Software\\Classes\\Mokrew.Document';
   const openCommand = '"$INSTDIR\\app\\mokrew.exe" -- "%1"';

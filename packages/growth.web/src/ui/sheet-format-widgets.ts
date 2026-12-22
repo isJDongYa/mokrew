@@ -1,7 +1,7 @@
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
-import { element, button, field, input } from './dom.js';
-import { numeric, object, stringValue } from './office-ribbon.js';
-import type { Fields, Caption } from './office-ribbon.js';
+import { element, button, field, input } from '@mokrew/workbench/ui/elements';
+import { numeric, object, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields, Caption } from '@mokrew/workbench/ui/values';
 import type { SheetSelection } from './office-workbench.js';
 import { innerEdges, outerEdges } from './sheet-style-actions.js';
 

@@ -1,9 +1,9 @@
 import {borderStyles, borderLineGrid} from './sheet-border-styles.js';
 import { angleDial, borderDiagram, numberCategories } from './sheet-format-widgets.js';
 import { fontSizes, typefaces } from './office-workbench.js';
-import { button, element, field, input } from './dom.js';
-import { numeric, officeLabel, solidColor, stringValue } from './office-ribbon.js';
-import type { Caption, Fields } from './office-ribbon.js';
+import { button, element, field, input } from '@mokrew/workbench/ui/elements';
+import { numeric, officeLabel, solidColor, stringValue } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
 import type { SheetSelection } from './office-workbench.js';
 import type { Workbench } from './web.js';
 

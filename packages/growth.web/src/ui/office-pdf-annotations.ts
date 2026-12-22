@@ -1,5 +1,6 @@
-import { numeric, object, stringValue } from './office-ribbon.js';
-import type { Caption, Fields, OfficeField, OfficeOption } from './office-ribbon.js';
+import { numeric, object, stringValue } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeField, OfficeOption } from './office-ribbon.js';
 import type { OfficeFile, OfficeView, PdfSelection } from './office-workbench.js';
 import type { PdfDrawingCalibration, PdfDrawingMode, PdfDrawing, PdfDrawingSelection, PdfShapePreview, PdfShapeStyle } from './pdf-annotation-drawing.js';
 import type { PdfTextMarkup } from './pdf-text-markup.js';
@@ -8,7 +9,7 @@ import { openPdfPlacementForm } from './pdf-page-placement.js';
 import { openPdfStampGallery } from './pdf-stamp-gallery.js';
 import type { PdfDecorationPreview } from './pdf-page-decoration.js';
 import type { PdfPageImportSource } from './pdf-page-import-preview.js';
-import { element, updateIconButton } from './dom.js';
+import { element, updateIconButton } from '@mokrew/workbench/ui/elements';
 
 export type PdfReviewTools = {
   continuous?:boolean;

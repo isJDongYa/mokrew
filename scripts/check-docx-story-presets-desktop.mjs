@@ -1,25 +1,27 @@
 // DOCX-only page story scenarios. Do not infer a rendered number from its
 // XML field cache: read the painted page, then verify saved parts separately.
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {strFromU8,unzipSync} from 'fflate';
 import {open,book,mixed,tidal,page,area,field,active,ribbon,action,q,values,sha,sectionText} from './check-docx-story-paper-desktop.mjs';
 import {clickWordRibbon} from './docx-ribbon-controls.mjs';
-export {book,mixed,tidal};
+import {facing} from './check-docx-view-ribbon-desktop.mjs';
+export {book,mixed,tidal,facing};
 export const both=[...book,...mixed];
 const tab=id=>ribbon+' [data-office-tab="'+id+'"]',button=name=>'button[aria-label="'+name+'"]';
 const item=label=>'[role^=menuitem][aria-label="'+label+'"]',gallery='.word-number-presets',dialog='dialog.word-settings[open]';
-const typeOf=name=>name===book[0]?'D008':name===mixed[0]?'D009':'D108';
+const typeOf=name=>name===book[0]?'D008':name===mixed[0]?'D009':name===facing[0]?'D024':'D108';
 const paper='.document-body .office-page[data-document-page]';
 const snapshot=w=>w.sections.map(s=>({
   fields:['headers','footers'].map(kind=>(s[kind]??[]).map(src=>({variant:src.type,linked:src.inherited,path:src.partPath,
     rows:src.blocks.map(p=>[p.text,p.paragraphFormat?.alignment??null,p.runs?.filter(r=>r.field).map(r=>r.field)])}))),
   first:s.differentFirstPage??false,start:s.pageLayout?.pageNumberStart??null,width:s.pageLayout?.width,even:w.evenAndOddHeaders??false
 }));
-async function start(context,name,prefix){
+export {start as openNumberPresets};
+async function start(context,name,prefix,prepare){
   const tag=prefix+'-'+typeOf(name);
-  const t=await open(context,name,tag),{d,idle,log,click}=t;
+  const t=await open(context,name,tag,prepare),{d,idle,log,click}=t;
   const {evaluate,until,saveDocument,reopenSavedOffice,shot,project}=context;
   const path=join(project,name);
   const trace=(label,data={})=>log(label,data);
@@ -67,6 +69,8 @@ async function start(context,name,prefix){
     await reopenSavedOffice(name,'.office-page');await idle();
     const now=await d.status(),fresh=await d.word();
     assert.notEqual(status.id,now.id);assert.equal(now.dirty,false);
+    if(context.savedChecklistSamples&&/^[a-z0-9_-]+$/iu.test(label))
+      writeFileSync(join(context.savedChecklistSamples,tag+'-'+label+'.docx'),data);
     trace(label+' cold open',{output:sha(data),changed,after:project(fresh)});
     assert.deepEqual(project(fresh),before);assert.deepEqual(values(fresh),body);
     assert.equal(sha(readFileSync(join(context.mediaFixture,'__echoink_document_fixtures__','docx',name))),t.report.source);
@@ -109,8 +113,8 @@ async function start(context,name,prefix){
       };
       for(let i=1;i<=rows.length;i+=2){
         await turn(i);const pair=(await frame(side,root)).filter(r=>r.width>0);
-        assert.deepEqual(pair.map(r=>r.index),[i,i+1]);rows.splice(i-1,2,...pair);
-        await shot(tag+'-spread-'+i);
+        assert.deepEqual(pair.map(r=>r.index),i===rows.length?[i]:[i,i+1]);rows.splice(i-1,pair.length,...pair);
+        await shot(tag+'-spread-'+side+'-'+position+'-'+i);
       }
       await turn(1);
     }
@@ -757,4 +761,122 @@ export async function storyFields(context){
     await pages('cold total');
   });
   context.passed('UI-S023','UI-S029','UI-S030');
+}
+
+export async function facingNumbers(context){
+  const t=await start(context,facing[0],'t203'),{d}=t;
+  const roman=['I','II','XIX','XXXI'],decimal=['1','2','19','31'];
+  const options=[['upperRoman','inside'],['decimal','outside'],['upperRoman','center']];
+  const projection=w=>[snapshot(w),w.sections.map(s=>s.pageLayout?.pageNumberFormat??'decimal')];
+  const first=await t.frame();assert.equal(first.length,4);
+  assert.ok(first.every(row=>!row.page.length));
+  for(const [format,pos] of options){
+    const key=format+'-'+pos;
+    await t.inspect('footer',pos,1,'layout');
+    await t.click(gallery+' '+button('页码…'));await d.observe(dialog+' [name=story]');
+    for(const [k,v] of Object.entries({scope:'document',story:'footer',side:pos,numberFormat:format}))await d.fill(k,v);
+    await context.shot(t.tag+'-'+key+'-settings');
+    const after=await t.step(key,d.submit,projection);
+    assert.deepEqual(after[1],[format,format,format]);
+    assert.deepEqual(after[0].map(row=>row.start),[null,19,31]);
+    const verify=async(label,visible)=>{
+      const rows=(await t.frame()).filter(r=>r.width>0);
+      t.log(label+' '+key,{rows});
+      assert.deepEqual(rows.map(r=>r.index),visible??first.map(r=>r.index));
+      for(const {page,index} of rows){
+        assert.equal(page.length,1);const mark=page[0];
+        assert.equal(mark.value,(format==='upperRoman'?roman:decimal)[index-1]);
+        const edge=(pos==='inside')===Boolean(index%2)?'left':'right';
+        assert.ok(Math.abs(pos==='center'?mark.fieldLeft-mark.fieldRight:mark['field'+(edge==='left'?'Left':'Right')])<2,q(mark));
+      }
+      if(visible){
+        const [even,odd]=rows;
+        assert.ok(even.x<odd.x);assert.ok(even.width<odd.width);
+        const left=even.page[0],right=odd.page[0];
+        if(pos==='inside')assert.ok(Math.abs(left.fieldRight-right.fieldLeft)<2);
+        if(pos==='outside')assert.ok(Math.abs(left.fieldLeft-right.fieldRight)<2);
+      }
+    };
+    await t.leave();await verify('paper');await t.tabTo('view');await t.press('多页');
+    const cover='.page-mode-controls '+button('独立封面');
+    if(!await context.evaluate('document.querySelector('+q(cover)+').ariaPressed==="true"')){
+      await clickWordRibbon(context,cover);await t.idle();
+    }
+    await context.valueOf('.page-controls input[type=number]','2');await t.idle();
+    await verify('spread',[2,3]);await context.shot(t.tag+'-'+key+'-spread');
+    await clickWordRibbon(context,'.page-controls .page-mode-controls button:first-child');await t.idle();
+    if(await context.evaluate('!!document.querySelector(".office-group-popup")'))await d.press('Escape','Escape',27);
+    await t.tabTo('view');await t.press('100%');
+    const bytes=await t.cold(key,projection);
+    const xml=strFromU8(bytes['word/document.xml']);
+    if(format==='upperRoman')assert.match(xml,/w:fmt="upperRoman"/u);
+    else assert.doesNotMatch(xml,/w:fmt="upperRoman"/u);
+    await verify('reopened');
+    if(pos!=='center')await t.resume();
+  }
+  context.passed('UI-T203');
+}
+
+export async function storyRuleTidal(context){
+  const pageLine='<w:pgBorders w:offsetFrom="page"><w:top w:val="dashed" w:sz="12" w:space="8" w:color="A25518"/></w:pgBorders>';
+  const bodyLine='<w:pBdr><w:bottom w:val="single" w:sz="8" w:color="336699"/></w:pBdr>';
+  const t=await start(context,tidal[0],'t200',xml=>xml
+    .replace('<w:pPr/>','<w:pPr>'+bodyLine+'</w:pPr>')
+    .replace('<w:titlePg/>',pageLine+'<w:titlePg/>')),{d}=t;
+  const project=w=>{
+    const section=w.sections[0];
+    const header=section.headers.find(h=>h.type==='first').blocks[0];
+    return {edge:header.paragraphFormat?.borders?.bottom??null,header:header.text,
+      runs:header.runs.map(r=>[r.text,r.field,r.positionalTab]),body:w.blocks[0].paragraphFormat.borders.bottom,
+      page:section.pageLayout.pageBorders.edges.top,other:section.headers.filter(h=>h.type!=='first').map(h=>h.blocks.map(p=>p.text))};
+  };
+  const original=project(t.word);assert.equal(original.edge,null);
+  assert.equal(original.page.style,'dashed');assert.equal(original.body.style,'single');
+  const keep=async style=>{
+    const {edge,body,page,other}=project(await d.word());
+    assert.equal(edge?.style??null,style);
+    assert.deepEqual({body,page,other},{body:original.body,page:original.page,other:original.other});
+  };
+  const apply=async style=>{
+    await activate(t,1,'header');await t.press('页眉横线');await d.observe('.form-popover select');
+    await context.valueOf('.form-popover select',style);
+    await context.valueOf('.form-popover input[type=color]','#932636');
+    await t.step('header '+style,()=>t.click('.form-popover button[type=submit]'),project);
+    await t.leave();await keep(style==='none'?null:style);
+    const row=await context.evaluate(`(()=>{
+      const paper=document.querySelector(${q(page(1))});
+      const body=paper.querySelector('p[data-word-paper-text] [data-word-border-edge=bottom]');
+      const header=paper.querySelector('header [data-word-border-edge=bottom]');
+      const border=paper.querySelector('[data-word-page-border]');
+      return {body:body&&getComputedStyle(body).borderBottomColor,header:header&&getComputedStyle(header).borderBottomStyle,
+        page:border&&getComputedStyle(border).borderTopColor}
+    })()`);
+    t.log(style,{row});assert.equal(row.body,'rgb(51, 102, 153)');assert.equal(row.page,'rgb(162, 85, 24)');
+    assert.equal(row.header,style==='none'?null:style.toLowerCase());await context.shot('tidal-'+style);
+  };
+  await apply('double');await apply('dashed');await apply('none');
+  await t.cold('removed',project);await t.resume();
+  const head=area(1,'header')+' p';
+  await activate(t,1,'header');await d.select(head,head,0,0);
+  await t.step('left text',()=>d.typing('北湾 '),project);
+  await activate(t,1,'header');await t.press('对齐制表位');await d.observe('.form-popover select');
+  await context.valueOf('.form-popover select','right');await t.step('alignment tab',()=>t.click('.form-popover button[type=submit]'),project);
+  await activate(t,1,'header');const n=(await d.text(head)).length;
+  await d.select(head,head,n,n);await t.step('right text',()=>d.typing('右侧'),project);
+  await t.leave();
+  const measure=async label=>{
+    await keep(null);
+    const row=await context.evaluate(`(()=>{
+      const line=document.querySelector(${q(page(1)+' > header.word-page-story p')}),box=line.getBoundingClientRect();
+      const tab=line.querySelector('[data-word-positional-tab=right]');
+      const range=new Range();range.selectNodeContents(line);
+      const rs=Array.from(range.getClientRects()).filter(r=>r.width>0);
+      return {text:line.textContent,left:rs[0].left-box.left,right:box.right-rs.at(-1).right,
+        tab:tab?.getBoundingClientRect().width,field:line.querySelector('[data-word-page-field=PAGE]')?.textContent}
+    })()`);
+    t.log(label,{row});assert.ok(row.text.startsWith('北湾 ')&&row.text.endsWith('右侧'));
+    assert.equal(row.field,'1');assert.ok(Math.abs(row.left)<2&&Math.abs(row.right)<2&&row.tab>30);await context.shot('tidal-'+label);
+  };
+  await measure('alignment');await t.cold('text',project);await measure('reopened');
+  context.passed('UI-T200');
 }

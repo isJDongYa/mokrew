@@ -1,7 +1,8 @@
 import { sheetAddress, sheetColumn, sheetLimits, sheetRange } from '@mokrew/document/sheet-layout';
 import { diagnoseXlsxFormula } from '@mokrew/document/xlsx/formula-language';
-import { element, field, input, type MenuAction } from './dom.js';
-import { object, records, stringValue, type Fields, type OfficeTools } from './office-ribbon.js';
+import { element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
+import { object, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import type { SheetSelection } from './office-workbench.js';
 
 const partial = [['removeFirst','删除开头文本','Delete first characters'],['removeMid','删除中间文本','Delete middle characters'],

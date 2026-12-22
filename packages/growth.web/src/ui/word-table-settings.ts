@@ -1,12 +1,14 @@
+import { wordTableSubmenu } from './word-table-menu.js';
 import { wordTableStylePaint } from './word-table-style-paint.js';
 import type { WordTablePen } from './word-table-border-panel.js';
 import { wordTableStyleGallery } from './word-table-style-gallery.js';
 import { wordTableDirectionOption } from './word-table-appearance.js';
 import { isWordTextEditable } from './word-format-controls.js';
 import { wordTableFormula, wordTableFormulaDetails } from '@mokrew/document/docx/table-formula';
-import { button, element } from './dom.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
 import { wordTableMergeTarget } from './word-table-tools.js';
-import { type Caption, type Fields, type OfficeTools, type OfficeTab, object, records, numeric, stringValue } from './office-ribbon.js';
+import { type Caption, type Fields, object, records, numeric, stringValue } from '@mokrew/workbench/ui/values';
+import { type OfficeTools, type OfficeTab } from './office-ribbon.js';
 import type { WordSelection } from './office-workbench.js';
 import { cm, pts, wordCentimeters, openWordSettings, changes, unit, flag, opt, type Field } from './word-settings.js';
 
@@ -352,11 +354,11 @@ export function tableFormulaGroup(tools:OfficeTools,target:WordSelection,word:Fi
     });
     return preview(form,read);
   }),
-  tools.menu(['快速计算','Quick calculation'],'sigma',available||selection?ops.map((op,i)=>{
+  wordTableSubmenu(tools,['快速计算','Quick calculation'],'sigma',available||selection?ops.map((op,i)=>{
     const instruction='='+op+'('+preferred+')'+(i===5?' \\* DBNUM2':'');
     const info=selection ? wordTableFormulaDetails([table],paragraphId,instruction) : quick;
     const temporary=tools.label(['仅预览','Preview only']);
-    return {
+    return [i===5?'currency':op,{
       label:tools.label([names[i]!,op])+' ('+preferred+')',
       shortcut:selection ? (info?.result??'—')+' · '+(available?'→ '+(info?.target??''):temporary)
         : quick?.range ? quick.range+' → '+quick.target : undefined,
@@ -364,7 +366,7 @@ export function tableFormulaGroup(tools:OfficeTools,target:WordSelection,word:Fi
       disabledReason:!available ? tools.label(['请在选区下方预留空单元格','Leave an empty cell below the selection'])
         : tools.label(['此方向没有可用于该计算的数值','No usable numbers in this direction']),
       run:()=>{if(available)tools.app.act(()=>tools.dispatch(compute(instruction)))},
-    };
+    }] as const;
   }):[]));
 }
 

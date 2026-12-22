@@ -1,4 +1,5 @@
 // Run with node_modules/.bin/electron scripts/check-xlsx-fill-tools-desktop.mjs
+import { sheetDialogStyles } from './xlsx-dialog-styles.mjs';
 import {app,BrowserWindow} from 'electron';
 import {buildSync} from 'esbuild';
 import assert from 'node:assert/strict';
@@ -49,7 +50,7 @@ const main=async()=>{
     window.cancelFill=()=>panel().querySelector('button[type=button]').click();
   `},platform:'browser',bundle:true,write:false,format:'iife'}).outputFiles[0].text;
   await window.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent('<!doctype html><html lang="zh-CN"><body><button>填充</button></body></html>'));
-  await window.webContents.insertCSS(readFileSync('packages/growth.web/assets/panels.css','utf8'));
+  await window.webContents.insertCSS(await sheetDialogStyles());
   await run(script);
   const choose=(range,title)=>run('choose('+JSON.stringify(range)+','+JSON.stringify(title)+')');
   const finish=async()=>{

@@ -52,7 +52,65 @@
       ]
     }
   ],
+  "children": [
+    {
+      "name": "compatibility",
+      "declaration": {
+        "id": "mokrew.documents.compatibility",
+        "version": "0.5.0",
+        "entry": "./dist/compatibility/index.js",
+        "provides": [
+          { "id": "mokrew.documents.reviews", "version": 1, "interaction": "call", "operations": ["inspect", "confirm"] }
+        ],
+        "needs": [],
+        "environment": [],
+        "dependencies": [],
+        "optionalDependencies": []
+      }
+    },
+    {
+      "name": "storage",
+      "declaration": {
+        "id": "mokrew.documents.storage",
+        "version": "0.5.0",
+        "entry": "./dist/storage/index.js",
+        "provides": [{"id": "mokrew.documents.storage", "version": 1, "interaction": "call", "operations": ["readVersion", "initializeBackups", "cleanBackups", "stageBackup", "settleBackup", "readBackup", "atomicWrite", "atomicWriteNew", "verifyStaging", "reconcile"]}],
+        "needs": [],
+        "environment": [{ "trait": {"id": "sand.file", "version": 1, "interaction": "call", "operations": ["statSync", "lstatSync", "existsSync", "readFileSync", "readdirSync", "renameSync", "mkdirSync", "unlinkSync", "atomicWrite", "atomicWriteNew"]} }],
+        "dependencies": [],
+        "optionalDependencies": []
+      }
+    },
+    {
+      "name": "tools",
+      "declaration": {
+        "id": "mokrew.documents.tools",
+        "version": "0.5.0",
+        "entry": "./dist/tools/index.js",
+        "provides": [
+          { "id": "mokrew.documents.catalogue", "version": 1, "interaction": "call", "operations": ["install"] }
+        ],
+        "needs": [
+          { "trait": { "id": "mokrew.tools", "version": 1, "interaction": "mixed", "operations": ["publish"] } }
+        ],
+        "environment": [],
+        "dependencies": [],
+        "optionalDependencies": []
+      }
+    }
+  ],
   "needs": [
+    {
+      "provider": "./compatibility",
+      "optional": true,
+      "trait": { "id": "mokrew.documents.reviews", "version": 1, "interaction": "call", "operations": ["inspect", "confirm"] }
+    },
+    { "provider": "./storage", "trait": {"id": "mokrew.documents.storage", "version": 1, "interaction": "call", "operations": ["readVersion", "initializeBackups", "cleanBackups", "stageBackup", "settleBackup", "readBackup", "atomicWrite", "atomicWriteNew", "verifyStaging", "reconcile"]} },
+    {
+      "provider": "./tools",
+      "optional": true,
+      "trait": { "id": "mokrew.documents.catalogue", "version": 1, "interaction": "call", "operations": ["install"] }
+    },
     {
       "trait": {
         "id": "mokrew.resources",
@@ -76,15 +134,9 @@
         "version": 1,
         "interaction": "mixed",
         "operations": [
-          "available",
-          "prepare",
-          "compactResult",
           "scope",
-          "setOutput",
-          "register",
           "path",
-          "plan",
-          "output"
+          "plan"
         ]
       }
     },
@@ -290,21 +342,7 @@
         "id": "sand.file",
         "version": 1,
         "interaction": "call",
-        "operations": [
-          "createReadStream",
-          "existsSync",
-          "mkdirSync",
-          "readFileSync",
-          "readdirSync",
-          "realpathSync",
-          "renameSync",
-          "rmSync",
-          "statSync",
-          "unlinkSync",
-          "atomicWrite",
-          "atomicWriteNew",
-          "lstatSync"
-        ]
+        "operations": ["mkdirSync", "readdirSync", "existsSync", "statSync", "lstatSync", "realpathSync", "readFileSync", "unlinkSync", "rmdirSync"]
       }
     },
     {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createEmptyXlsxDocumentSession as blank,createXlsxDocumentSession as open}
   from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
-import {directoryPlan} from '../dist/tree/node_modules/@mokrew/growth.web/dist/ui/sheet-organize-tools.js';
+import {directoryPlan} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/ui/sheet-organize-tools.js';
 
 const sheetId='workbook:sheet:1',options={preview:false};
 const identity={guid:'{5C82F2E8-967C-4324-93BE-06BA4D5D20AB}',dateTime:'2026-12-15T10:00:00.000Z',author:'mokrew'};

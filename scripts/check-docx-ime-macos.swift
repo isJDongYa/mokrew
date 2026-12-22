@@ -50,7 +50,7 @@ func postKey(_ key: CGKeyCode, target: NSRunningApplication, flags: CGEventFlags
 
 // Only the whitelisted menu routes below can be invoked. Resolve them in the
 // same test application's accessibility hierarchy at every step.
-func pressMenu(_ route: [String], app: NSRunningApplication) throws {
+func pressMenu(_ route: [String], app: NSRunningApplication, cancel: Bool = false) throws {
     func attribute(_ element: AXUIElement, _ name: CFString) throws -> CFTypeRef {
         var value: CFTypeRef?
         guard foreground(app),
@@ -65,6 +65,7 @@ func pressMenu(_ route: [String], app: NSRunningApplication) throws {
     let bar = try attribute(root, kAXMenuBarAttribute as CFString)
     guard CFGetTypeID(bar) == AXUIElementGetTypeID() else { throw InputTestError.unavailable }
     var level = bar as! AXUIElement
+    var top: AXUIElement?
     for (index, name) in route.enumerated() {
         let option = try children(level).first { item in
             (try? attribute(item, kAXTitleAttribute as CFString) as? String) == name
@@ -74,8 +75,15 @@ func pressMenu(_ route: [String], app: NSRunningApplication) throws {
               AXUIElementPerformAction(option, kAXPressAction as CFString) == .success else { throw InputTestError.unavailable }
         if index + 1 < route.count {
             guard let submenu = try children(option).first else { throw InputTestError.unavailable }
+            if index == 0 { top = submenu }
             level = submenu
         }
+    }
+    if cancel {
+        // Cancel the menu itself. Extra Escape keystrokes can escape the menu
+        // and collapse a backward selection on the editing surface.
+        guard let top, foreground(app),
+            AXUIElementPerformAction(top, kAXCancelAction as CFString) == .success else { throw InputTestError.unavailable }
     }
 }
 
@@ -98,6 +106,63 @@ func inputWindows(_ pid: Int32) throws -> String {
     return String(decoding: json, as: UTF8.self)
 }
 
+// Only the explicit clipboard checks take this path. Keep all representations
+// in memory. If another application writes, leave its pasteboard untouched.
+final class MenuPasteboard {
+    let board = NSPasteboard.general
+    var saved: [NSPasteboardItem] = []
+    var owned: Int
+    var expected: String
+    var restored = false
+    init(_ token: String) throws {
+        switch token {
+        case "title": expected = "观测站"
+        case "line": expected = "东四站\n夜班"
+        default: throw InputTestError.unavailable
+        }
+        let stamp = board.changeCount
+        owned = stamp
+        for source in board.pasteboardItems ?? [] {
+            let target = NSPasteboardItem()
+            for type in source.types {
+                guard let data = source.data(forType: type),
+                      target.setData(data, forType: type) else { throw InputTestError.unavailable }
+            }
+            guard !source.types.isEmpty else { throw InputTestError.unavailable }
+            saved.append(target)
+        }
+        guard board.changeCount == stamp else { throw InputTestError.unavailable }
+        owned = board.clearContents()
+    }
+    func verify() throws {
+        for _ in 0..<80 {
+            let current = board.changeCount
+            if current != owned, board.string(forType: .string)?.replacingOccurrences(of: "\r\n", with: "\n") == expected,
+               board.changeCount == current {
+                owned = current
+                return
+            }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.025))
+        }
+        throw InputTestError.unavailable
+    }
+    func restore() throws {
+        if restored { return }
+        restored = true
+        if board.changeCount != owned {
+            guard board.string(forType: .string)?.replacingOccurrences(of: "\r\n", with: "\n") == expected else {
+                throw InputTestError.unavailable
+            }
+            owned = board.changeCount
+        }
+        guard board.changeCount == owned else { throw InputTestError.unavailable }
+        board.clearContents()
+        if !saved.isEmpty {
+            guard board.writeObjects(saved) else { throw InputTestError.unavailable }
+        }
+    }
+}
+
 func run() throws {
     guard CommandLine.arguments.count == 2, let pid = Int32(CommandLine.arguments[1]),
           let app = NSRunningApplication(processIdentifier: pid),
@@ -114,6 +179,133 @@ func run() throws {
         output("restored " + restored)
     }
     try focus(app)
+    if ProcessInfo.processInfo.environment["DOCX_LOCAL_PAPER_MENU"] == "1" {
+        var pasteboard: MenuPasteboard?
+        var hover: (previous:CGPoint, target:CGPoint)?
+        defer {
+            if let hover, let current=CGEvent(source:nil)?.location,
+               abs(current.x-hover.target.x)<1 && abs(current.y-hover.target.y)<1 {
+                CGWarpMouseCursorPosition(hover.previous)
+            }
+            try? pasteboard?.restore()
+        }
+        let routes = [
+            "工具": ["拼写检查…","设置拼写检查语言…","中文简繁转换…","字数统计…","修订","比较…"],
+            "文件": ["页面设置…","属性…","文件加密…","打印","打印预览","导出 PDF","导出页面图片"],
+            "编辑": ["复制","剪切","粘贴","选择性粘贴…","查找…","替换…","定位…","全选"],
+            "清除": ["格式","内容","dismiss"],
+            "视图": ["页眉页脚","脚注","页面","大纲","Web 版式","写作模式","任务窗格","显示文稿窗口面板","状态栏","标尺","网格线","显示段落标记","全屏显示","护眼模式","显示比例…","标记"],
+            "审阅窗格": ["垂直审阅窗格","水平审阅窗格","关闭审阅窗格"],
+            "排版": ["段落整理","段落重排","文字悬挂对齐","段落首行缩进2字符"],
+            "更多段落处理": ["转为空段分割风格","换行符转为回车","段落首行缩进转为空格","增加空段"],
+            "删除文字": ["删除空段","删除段首空格","删除空格","删除换行符"],
+            "分隔符": ["分页符", "分栏符", "换行符", "分节符（下一页）", "分节符（连续）", "分节符（偶数页）", "分节符（奇数页）"],
+            "空白页": ["纵向空白页", "横向空白页"],
+            "页码": ["无页码", "顶端居左", "顶端居中", "顶端居右", "顶端内侧", "顶端外侧", "底端居左", "底端居中", "底端居右", "底端内侧", "底端外侧", "页码…"],
+            "背景":["其他填充颜色…","取色器","渐变…","纹理…","图案…","图片…"],
+            "中文版式":["拼音指南…","带圈字符…","合并字符…","双行合一…"],
+            "格式菜单": ["项目符号和编号…","文字方向…","更改大小写…","分栏…","边框和底纹…","字体…","段落…","制表位…","首字下沉…","样式和格式…"],
+            "插入菜单": ["日期和时间…","域…","符号…","批注","编号","文件…","图表…","书签…","超链接…"],
+            "引用": ["dismiss","脚注和尾注…","题注…","交叉引用…","目录…","索引…"],
+            "文本框": ["dismiss","横向","竖向"],
+            "页眉横线": ["dismiss"],
+            "页眉横线颜色": ["dismiss", "更多颜色"],
+            "页面与正文": ["分页符"],
+            "行号": ["无行号", "连续", "每页重新开始", "每节重新开始", "禁止用于当前段落", "空行不显示行号", "行编号选项…"],
+            "导航窗格": ["靠左", "靠右", "隐藏"],
+            "插入": ["表格…", "在上方插入行", "在下方插入行", "在左侧插入列", "在右侧插入列", "单元格…"],
+            "删除": ["表格", "列", "行", "单元格…"],
+            "选择": ["表格", "列", "行", "单元格"],
+            "拆分表格": ["按行拆分", "按列拆分"],
+            "快速计算": ["求和", "平均值", "最大值", "最小值"],
+            "自动调整": ["表格自动布局", "根据窗口调整表格", "根据内容调整表格", "行列互换", "平均分布各行", "平均分布各列"],
+            "转换": ["文本转换成表格…", "表格转换成文本…"],
+            "表格工具": ["合并单元格", "拆分单元格…", "公式…", "标题行重复", "斜线表头…", "表格属性…"]
+        ]
+        output("ready " + previousIdentifier)
+        while let command = readLine(), command != "stop" {
+            let pair = command.components(separatedBy: "/")
+            if pair.count == 3, pair[0] == "hover", foreground(app), hover == nil,
+               let x=Double(pair[1]), let y=Double(pair[2]), x.isFinite, y.isFinite,
+               let previous=CGEvent(source:nil)?.location {
+                let point=CGPoint(x:x,y:y)
+                var node:AXUIElement?
+                AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(),Float(x),Float(y),&node)
+                var owner:Int32=0
+                guard let node, AXUIElementGetPid(node,&owner) == .success, owner == pid,
+                      let event=CGEvent(mouseEventSource:nil,mouseType:.mouseMoved,mouseCursorPosition:point,mouseButton:.left)
+                    else { throw InputTestError.focus }
+                hover=(previous,point)
+                event.post(tap:.cghidEventTap)
+                RunLoop.current.run(until:Date(timeIntervalSinceNow:0.05))
+                output("done " + command)
+                continue
+            }
+            if pair.count == 2, foreground(app), pair[0] == "pasteboard" {
+                if let active = pasteboard {
+                    if pair[1] == "check" { try active.verify() }
+                    else if pair[1] == "restore" { try active.restore(); pasteboard = nil }
+                    else { throw InputTestError.unavailable }
+                } else { pasteboard = try MenuPasteboard(pair[1]) }
+                output("done " + command)
+                continue
+            }
+            if ["select/keyboard", "print/keyboard"].contains(command), foreground(app) {
+                try postKey(command == "select/keyboard" ? 0 : 35, target: app, flags: .maskCommand)
+                output("done " + command)
+                continue
+            }
+            guard pair.count == 2, let choices = routes[pair[0]], foreground(app) else { throw InputTestError.unavailable }
+            let table = ["插入", "删除", "选择", "拆分表格", "快速计算", "自动调整", "转换", "表格工具"]
+            let section = table.contains(pair[0]) ? "表格" : (["行号", "导航窗格"].contains(pair[0]) ? "视图" : "插入")
+            if pair[0] == "中文版式" || pair[0] == "背景" {
+                guard choices.contains(pair[1]) else { throw InputTestError.unavailable }
+                try pressMenu(["格式",pair[0],pair[1]],app:app)
+            } else if pair[0] == "格式菜单" {
+                guard choices.contains(pair[1]) else { throw InputTestError.unavailable }
+                try pressMenu(["格式",pair[1]],app:app)
+            } else if ["插入菜单","引用","文本框"].contains(pair[0]) {
+                guard choices.contains(pair[1]) else { throw InputTestError.unavailable }
+                let path = pair[0] == "插入菜单" ? ["插入"] : ["插入",pair[0]]
+                if pair[1] == "dismiss" { try pressMenu(path, app:app, cancel:true) }
+                else { try pressMenu(path + [pair[1]], app:app) }
+            } else if ["页眉横线","页眉横线颜色"].contains(pair[0]) {
+                guard choices.contains(pair[1]) else { throw InputTestError.unavailable }
+                var path = ["插入", "页眉横线"]
+                if pair[0] == "页眉横线颜色" { path.append(pair[0]) }
+                if pair[1] == "dismiss" { try pressMenu(path, app: app, cancel:true) }
+                else { try pressMenu(path + [pair[1]], app: app) }
+            } else if ["文件","工具"].contains(pair[0]) {
+                guard choices.contains(pair[1]) else { throw InputTestError.unavailable }
+                try pressMenu(pair, app: app)
+            } else if ["编辑","清除"].contains(pair[0]) {
+                guard choices.contains(pair[1]) else { throw InputTestError.unavailable }
+                if pair[1] == "dismiss" { try pressMenu(["编辑","清除"], app: app, cancel: true) }
+                else { try pressMenu(pair[0] == "编辑" ? pair : ["编辑"] + pair, app: app) }
+            } else if ["视图","审阅窗格"].contains(pair[0]) {
+                guard choices.contains(pair[1]) else { throw InputTestError.unavailable }
+                try pressMenu(pair[0] == "视图" ? pair : ["视图"] + pair, app: app)
+            } else if ["排版", "更多段落处理", "删除文字"].contains(pair[0]) {
+                var path = ["工具", "排版"]
+                if pair[0] != "排版" { path.append(pair[0] == "删除文字" ? "删除" : pair[0]) }
+                if pair[1] == "dismiss" {
+                    try pressMenu(path, app: app, cancel: true)
+                } else {
+                    guard choices.contains(pair[1]) else { throw InputTestError.unavailable }
+                    try pressMenu(path + [pair[1]], app: app)
+                }
+            } else if pair[1] == "dismiss" {
+                try pressMenu([section, pair[0]], app: app)
+                try postKey(53, target: app)
+                try postKey(53, target: app)
+            } else {
+                guard choices.contains(pair[1]) else { throw InputTestError.unavailable }
+                try pressMenu(pair[0] == "表格工具" ? [section, pair[1]] : [section] + pair, app: app)
+            }
+            output("done " + command)
+        }
+        return
+    }
     let pinyinID = "com.apple.inputmethod.SCIM.ITABC"
     let properties = [kTISPropertyInputSourceID as String: pinyinID] as CFDictionary
     guard let sources = TISCreateInputSourceList(properties, false)?.takeRetainedValue() as? [TISInputSource],

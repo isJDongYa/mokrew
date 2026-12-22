@@ -1,5 +1,5 @@
-import { object, numeric, solidColor, stringValue } from '../../office-ribbon.js';
-import type { Fields } from '../../office-ribbon.js';
+import { object, numeric, solidColor, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 
 const sides = ['top', 'left', 'bottom', 'right'] as const;
 const visible = (border: Fields) => typeof border.style === 'string' && border.style !== 'nil' && border.style !== 'none';

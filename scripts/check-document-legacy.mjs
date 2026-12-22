@@ -1,5 +1,6 @@
 // Run in a format checkout after session417. Pass a previous built release
 // (containing dist/tree and source.txt) and the directory of the original 417s.
+import {unzipSync} from 'fflate';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
@@ -13,7 +14,7 @@ const read=path=>JSON.parse(readFileSync(path,'utf8'));
 const out=area ?? mkdtempSync(join(root,'legacy-'));
 assert.ok(out.startsWith(root+'/legacy-') && realpathSync(out)===out);
 const write=(key,obj)=>writeFileSync(join(out,key+'.json'),JSON.stringify(obj,null,2)+'\n');
-const ui=read(join(root,'session417/files/session.json'));
+const ui=read(process.env.MOKREW_SESSION_EVIDENCE ?? join(root,'session417/files/session.json'));
 const fmt=ui.name.split('.').pop();
 const name={docx:'D417.docx',xlsx:'X417.xlsx',pptx:'P417.pptx',pdf:'R417.pdf'}[fmt];
 const fixture=join(fixtures,name);
@@ -107,10 +108,47 @@ if (!phase) {
     writeFileSync(join(out,phase+'.png'),image.bytes);
   }
   if (phase==='replay') {
-    // Compare the actual legacy page, apart from PPTX's instance-specific snapshot id.
+    // Keep the complete old page as the reference. For a known 417 input
+    // derive the newly exposed fields independently from its source XML.
     const old=read(join(out,'draft-page.json'));
     const current=JSON.parse(data);
+    if (fmt==='docx' && !old.word.settings.proofState) {
+      const settings=Buffer.from(unzipSync(readFileSync(fixture))['word/settings.xml']).toString('utf8');
+      assert.ok(settings.includes('<w:zoom w:val="bestFit"/>'));
+      assert.ok(settings.includes('<w:proofState w:spelling="clean" w:grammar="clean"/>'));
+      assert.equal(old.word.settings.diagnostics,undefined);
+      old.word.settings.proofState={spelling:'clean',grammar:'clean'};
+      old.word.settings.diagnostics=[{part:'word/settings.xml',code:'missing-zoom-percent'}];
+    }
     if (fmt==='pptx') {
+      const master=old.presentation.masters[0];
+      if (master.elements[0].textBody.properties.fontScale===100) {
+        const archive=unzipSync(readFileSync(fixture));
+        const source=Buffer.from(archive[master.partPath]).toString('utf8');
+        assert.equal(source.split('<a:normAutofit/>').length-1,2);
+        const implicit=element=>{
+          const props=element.textBody.properties;
+          assert.equal(props.fontScale,100);
+          assert.equal(props.lineSpaceReduction,0);
+          delete props.fontScale;
+          delete props.lineSpaceReduction;
+        };
+        const placeholders=master.elements.filter(e=>e.textBody?.properties.overflow==='text-autofit');
+        assert.equal(placeholders.length,2);
+        placeholders.forEach(implicit);
+        let inherited=0;
+        for (const layout of old.presentation.layouts) for (const shape of layout.effectiveElements) {
+          if (shape.textBody?.properties.overflow!=='text-autofit') continue;
+          const parent=shape.placeholderSources.master;
+          assert.equal(parent.partPath,master.partPath);
+          assert.ok(placeholders.some(item=>item.id===parent.shapeId));
+          assert.equal(shape.placeholderSources.autofit,undefined);
+          implicit(shape);
+          shape.placeholderSources.autofit='master';
+          inherited++;
+        }
+        assert.equal(inherited,24);
+      }
       assert.equal(typeof current.snapshot,'string');
       delete old.snapshot;
       delete current.snapshot;
@@ -139,7 +177,18 @@ if (!phase) {
   }
   assert.equal(value,draft().value);
   if (fmt==='pdf') assert.deepEqual(page.resource,draft().page.resource);
-  if (fmt==='docx'||fmt==='xlsx') assert.equal(page.sha,draft().page.sha);
+  if (fmt==='docx') {
+    // Retain the byte-for-byte check of all fields exposed by the previous
+    // release. The two additional fields are checked above using settings.xml.
+    const baseline=read(join(out,'draft-page.json'));
+    const common=JSON.parse(data);
+    for (const field of ['proofState','diagnostics']) {
+      if (!(field in baseline.word.settings)) delete common.word.settings[field];
+    }
+    assert.equal(digest(JSON.stringify(common)),draft().page.sha);
+    if (phase==='cold') assert.equal(page.sha,read(join(out,'replay.json')).page.sha);
+  }
+  if (fmt==='xlsx') assert.equal(page.sha,draft().page.sha);
   if (phase==='replay') {
     await call('command',{revision:state.revision,direction:'undo'});
     result.undo=await select(initial);

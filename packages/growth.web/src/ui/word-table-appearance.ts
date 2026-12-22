@@ -1,6 +1,6 @@
-import { element } from './dom.js';
-import { numeric, object, records } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { element } from '@mokrew/workbench/ui/elements';
+import { numeric, object, records } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import { wordVerticalParagraph } from './word/render/word-typography-layout.js';
 
 const points = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value + 'pt' : '';

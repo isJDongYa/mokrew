@@ -1,7 +1,7 @@
 import type { ApprovalRule } from '@mokrew/contracts/schema';
 import { tabKey } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
-import { button, element, icon } from './dom.js';
+import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import { workspacePicker } from './explorer.js';
 import { workspacePathLabel } from './file-search-hit.js';
 import { approvalCapability, toolTitle } from './conversation-tools.js';

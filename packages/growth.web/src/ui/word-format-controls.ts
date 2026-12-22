@@ -1,9 +1,10 @@
 import type { WordRevisionRange } from '@mokrew/document/docx/revision-selection';
 import { paragraphStyleCreator, wordStyleSetStorage, type WordStyleSource } from './word-style-controls.js';
 import { wordStyleLabels, wordStylePreview, wordStyleShortcuts } from './word-paragraph-layout.js';
-import { button, element, input, textButton } from './dom.js';
-import { object, records, solidColor, stringValue } from './office-ribbon.js';
-import type { Caption, Fields, OfficeOption, OfficeTools } from './office-ribbon.js';
+import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
+import { object, records, solidColor, stringValue } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeOption, OfficeTools } from './office-ribbon.js';
 import { alignments, fontSizes, typefaces } from './office-workbench.js';
 import { wordColorPalette, wordColorPicker } from './word-color-picker.js';
 import { wordRangeFamily, type WordTypography } from './word-typography.js';

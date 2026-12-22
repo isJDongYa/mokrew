@@ -1,12 +1,16 @@
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
 import { isStraightDrawingLinePreset, snapDrawingLineEndpoint } from '@mokrew/document/drawing/drawing-line';
-import { button, element, field } from './dom.js';
-import { numeric, object, officeLabel, records, stringValue } from './office-ribbon.js';
-import type { Caption, Fields } from './office-ribbon.js';
+import { button, element, field } from '@mokrew/workbench/ui/elements';
+import { numeric, object, officeLabel, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
 import type { Workbench } from './web.js';
-import { slideReviewObjects } from './slide-review.js';
+
 import { slideGestureReadout, slidePointerCoordinates, slidePreviewFrame } from './slide-canvas-coordinates.js';
 import { slideTextAutofits } from './slide-text-layout.js';
+
+function slideReviewObjects(slide: Fields): Fields[] {
+  return records(slide.elements).filter(shape => stringValue(shape.id) && shape.type !== 'content-part' && shape.hidden !== true);
+}
 
 const emuPerPoint = 12_700;
 export const slideSurfaceDeactivated = 'slide-surface-deactivated';

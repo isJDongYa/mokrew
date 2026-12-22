@@ -1,6 +1,8 @@
+import {splitTool} from './sheet-style-actions.js';
 import {sheetAddress,sheetColumn} from '@mokrew/document/sheet-layout';
-import {element,input,field,button} from './dom.js';
-import {object,stringValue,type Fields,type OfficeTools} from './office-ribbon.js';
+import { element, input, field, button } from '@mokrew/workbench/ui/elements';
+import { object, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import {localPanel} from './sheet-local-panels.js';
 
 type Box={width:number;height:number;paint:(x:number,y:number)=>void};
@@ -60,8 +62,8 @@ function typeset(canvas:HTMLCanvasElement,expression:string) {
 export function mathTool(tools:OfficeTools,sheetId:string|undefined,initial:string,drawing:Fields|undefined,disabled:boolean){
   const t=(zh:string,en:string)=>tools.label([zh,en]);
   const math=stringValue(drawing?.alt).startsWith(mathTag)?drawing:undefined;
-  return tools.action(math?['编辑数学公式','Edit equation']:['数学公式','Equation'],'sigma',a=>{
-    const expression=input(t('数学表达式','Expression'),math?stringValue(math.alt).slice(mathTag.length):'x=\\frac{-b\\pm\\sqrt{b^2-4ac}}{2a}');
+  const open=(a:HTMLElement,initialExpression?:string)=>{
+    const expression=input(t('数学表达式','Expression'),math?stringValue(math.alt).slice(mathTag.length):initialExpression??'x=\\frac{-b\\pm\\sqrt{b^2-4ac}}{2a}');
     expression.maxLength=230;
     const anchor=object(math?.anchor),from=object(anchor.from);
     const cell=input(t('放置位置','Place at'),math?sheetColumn(Number(from.column))+from.row:initial);
@@ -92,6 +94,27 @@ export function mathTool(tools:OfficeTools,sheetId:string|undefined,initial:stri
     }
     canvas.className='sheet-math-preview';
     p.body.append(field(expression.placeholder,expression),shortcuts,canvas,field(cell.placeholder,cell));
-    render();p.open();expression.select();
-  },{disabled});
+    render();tools.app.popups.open(a.getBoundingClientRect(),p.panel);expression.focus();expression.select();
+  };
+  const main=tools.action(math?['编辑数学公式','Edit equation']:['数学公式','Equation'],'sigma',a=>open(a),{disabled});
+  if(math)return main;
+  const templates=tools.action(['公式模板','Equation templates'],'chevron-down',a=>{
+    const gallery=element('div','menu sheet-math-templates');
+    gallery.setAttribute('role','dialog');gallery.ariaLabel=t('公式模板','Equation templates');
+    for(const [name,expression] of [
+      [t('圆的面积','Area of a circle'),'A=\\pi r^2'],
+      [t('二项式定理','Binomial theorem'),'(x+a)^n=\\sum_{k=0}^{n} \\frac{n!}{k!(n-k)!}x^k a^{n-k}'],
+      [t('勾股定理','Pythagorean theorem'),'a^2+b^2=c^2'],
+      [t('二次公式','Quadratic formula'),'x=\\frac{-b\\pm\\sqrt{b^2-4ac}}{2a}'],
+    ] as const){
+      const item=button(name,()=>open(a,expression),undefined,'flat-button');
+      const sample=element('canvas');
+      typeset(sample,expression);
+      item.replaceChildren(element('span','',name),sample);
+      gallery.append(item);
+    }
+    tools.app.popups.open(a.getBoundingClientRect(),gallery);
+  },{disabled,compact:true});
+  templates.setAttribute('aria-haspopup','dialog');
+  return splitTool(main,templates);
 }

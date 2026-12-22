@@ -2,41 +2,83 @@ import type { Store } from '@mokrew/storage';
 import type { Declaration, Trait } from '@mokrew/trait';
 import type { Growth, Tree, Wiring } from './index.js';
 
-export interface GrowthContext {
-  readonly store: Store;
-  readonly tree: Tree;
-  readonly version: string;
+export interface GrowthContext { readonly version: string }
+export interface StorageContext extends GrowthContext { readonly store: Store }
+export interface EntryContext extends StorageContext {
+  readonly tree: Pick<Tree, 'declarations' | 'instances'> & {
+    readonly seed: Pick<Tree['seed'], 'tree' | 'incarnation' | 'identity'>;
+  };
 }
-export interface RootContext extends GrowthContext {
-  readonly installed: readonly GrowthMaterial[];
+export interface ExtensionContext extends StorageContext { readonly tree: Pick<Tree, 'register'> }
+export interface PeerContext extends StorageContext {
+  readonly tree: Pick<Tree, 'stagePeer'> & { readonly seed: Pick<Tree['seed'], 'tree' | 'incarnation'> };
 }
+export interface RootContext extends GrowthContext { install(): void }
+export interface ResourceContext extends GrowthContext { readResource(file: string): Uint8Array }
+export type Access = 'storage' | 'inspect' | 'extensions' | 'peers';
+
+export function contextFor(version: string, access: readonly Access[], tree: Tree, store: Store): GrowthContext {
+  const identity = { tree: tree.seed.tree, incarnation: tree.seed.incarnation };
+  const methods = {
+    ...(access.includes('inspect') && {
+      declarations: tree.declarations.bind(tree), instances: tree.instances.bind(tree),
+      seed: Object.freeze({ ...identity, identity: tree.seed.identity.bind(tree.seed) }),
+    }),
+    ...(access.includes('extensions') && { register: tree.register.bind(tree) }),
+    ...(access.includes('peers') && { stagePeer: tree.stagePeer.bind(tree), seed: Object.freeze(identity) }),
+  };
+  return Object.freeze({ version, ...(access.includes('storage') && { store }),
+    ...(Object.keys(methods).length && { tree: Object.freeze(methods) }) });
+}
+
 interface GrowthModule {
   start(wiring: Wiring, context: GrowthContext): object;
   healthy?(instance: object): boolean;
   quiesce?(instance: object): void;
   validateProvider?(instance: object, contract: Trait, candidate: object): Promise<() => void>;
+  providerReplaced?: Growth<object>['providerReplaced'];
   release?(instance: object): void | Promise<void>;
 }
 export interface GrowthMaterial {
   readonly declaration: Declaration;
-  load(): GrowthModule;
+  load(entry: string): GrowthModule;
+  readResource?(file: string): Uint8Array;
+  readScript?(entry: string, file: string): Uint8Array | undefined;
 }
 
-export function definition(material: GrowthMaterial, context: GrowthContext | RootContext): Growth<object> {
+export function definition(material: GrowthMaterial, context: GrowthContext): Growth<object> {
+  return moduleAt(material, material.declaration, context);
+}
+
+function moduleAt(material: GrowthMaterial, declaration: Declaration, context: GrowthContext): Growth<object> {
+  const files = new Set(declaration.resources ?? []);
+  const local = files.size ? Object.freeze({ ...context, readResource(file: string) {
+    if (!files.has(file) || !material.readResource) throw new Error('未授权的组件材料');
+    return material.readResource(file);
+  } }) : context;
   let implementation: GrowthModule | undefined;
   return {
-    declaration: material.declaration,
+    declaration,
+    child: child => moduleAt(material, child, Object.freeze({ version: context.version })),
     start(wiring) {
-      implementation = material.load();
-      if (typeof implementation.start !== 'function') throw new Error('Growth 缺少启动入口 ' + material.declaration.id);
-      const owner = implementation.start(wiring, context);
-      if (!owner || typeof owner !== 'object') throw new Error('Growth 启动未返回端点 ' + material.declaration.id);
+      // A browser module is never evaluated in the host process. Its only server endpoint
+      // reads the statically resolved, verified graph for this specific placement.
+      if (declaration.browser?.clientOnly) {
+        if (!material.readScript) throw new Error('浏览器脚本未安装 ' + declaration.id);
+        return { script: (file: string) => material.readScript!(declaration.entry, file) };
+      }
+      implementation = material.load(declaration.entry);
+      if (typeof implementation.start !== 'function') throw new Error('Growth 缺少启动入口 ' + declaration.id);
+      const owner = implementation.start(wiring, local);
+      if (!owner || typeof owner !== 'object') throw new Error('Growth 启动未返回端点 ' + declaration.id);
       return owner;
     },
     healthy: owner => implementation?.healthy?.(owner) ?? true,
     quiesce: owner => implementation?.quiesce?.(owner),
     validateProvider: async (owner, contract, candidate) =>
       await implementation?.validateProvider?.(owner, contract, candidate) ?? (() => {}),
+    providerReplaced: (owner, contract, previous, current) =>
+      implementation?.providerReplaced?.(owner, contract, previous, current),
     release: owner => implementation?.release?.(owner),
   };
 }

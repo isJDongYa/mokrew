@@ -1,5 +1,5 @@
-import {button,element,input,type MenuAction} from './dom.js';
-import {object,stringValue,solidColor,type Fields} from './office-ribbon.js';
+import { button, element, input, type MenuAction } from '@mokrew/workbench/ui/elements';
+import { object, stringValue, solidColor, type Fields } from '@mokrew/workbench/ui/values';
 import {standardColors} from './sheet-format-pickers.js';
 import {protectionAction} from './sheet-protection.js';
 import type {OfficeView} from './office-workbench.js';
@@ -8,7 +8,7 @@ type Commands={move(id:string,n:number):Promise<void>;copy(id:string,n:number):P
 type Sheet={id:string;name:string;tabColorRgb?:string};
 type TabTools={
   view:OfficeView;commands?:Commands;order:Fields[];finalized:boolean;theme:Fields;
-  copyTo:(id:string,anchor:HTMLElement)=>void;duplicateName:(name:string)=>string;
+  copyTo:(id:string,anchor:HTMLElement,move?:boolean)=>void;duplicateName:(name:string)=>string;
   tabSize:()=>number;setTabSize:(n:number)=>void;
 };
 
@@ -74,20 +74,28 @@ export function openTabMenu(options:TabTools,anchor:HTMLElement,item?:Sheet,name
       select.setAttribute('aria-label',label);field.append(element('span','',label),select);form.append(field);return select;
     };
     const book=choose(t('工作簿','Workbook'));
-    book.append(new Option(t('当前工作簿','This workbook'),'here'),new Option(t('复制到其他工作簿…','Copy to another workbook…'),'other'));
+    book.append(new Option(t('当前工作簿','This workbook'),'here'),new Option(t('其他工作簿…','Another workbook…'),'other'));
     const to=choose(t('下列工作表之前','Before sheet'));
     order.forEach((s,i)=>to.append(new Option(stringValue(s.name),String(i))));
     to.append(new Option(t('移至最后','Move to end'),String(order.length)));to.size=Math.min(8,order.length+1);
     to.value=String(position);
     const copy=input(t('建立副本','Create a copy'),'','checkbox');
     const row=element('label','office-flatten-option');row.append(copy,element('span','',copy.ariaLabel!));form.append(row);
-    book.onchange=()=>{
+    const advice=element('div','sheet-number-status');
+    advice.setAttribute('role','status');form.append(advice);
+    const refresh=()=>{
       const external=book.value==='other';
-      copy.disabled=external;to.disabled=external;
-      if(external)copy.checked=true;
+      to.disabled=external;
+      copy.disabled=external&&lastVisible;
+      if(copy.disabled)copy.checked=true;
+      advice.textContent=!external?'':lastVisible
+        ?t('工作簿须保留至少一张可见工作表，只能建立副本。','The workbook needs at least one visible sheet. Only copying is available.')
+        :copy.checked?'':t('先保存目标工作簿，再从当前工作簿移除本表。引用本表的公式可能失效，请分别撤销两个工作簿的更改。',
+          'The destination is saved before this sheet is removed. References to the sheet may break. Undo changes in each workbook separately.');
     };
+    book.onchange=copy.onchange=refresh;
     dialog(t('移动或复制工作表','Move or copy sheet'),form,t('确定','OK'),async()=>{
-      if(book.value==='other'){queueMicrotask(()=>copyTo(id,anchor));return}
+      if(book.value==='other'){queueMicrotask(()=>copyTo(id,anchor,!copy.checked));return}
       const destination=Number(to.value);
       if(copy.checked)await commands?.copy(id,destination);
       else {

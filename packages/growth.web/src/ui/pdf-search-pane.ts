@@ -1,5 +1,5 @@
-import {button,element,input} from './dom.js';
-import type {Caption,Fields} from './office-ribbon.js';
+import { button, element, input } from '@mokrew/workbench/ui/elements';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
 
 export type PdfSearchResults={query:string;matches:Fields[];index:number;partial:boolean;truncated:boolean};
 

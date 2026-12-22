@@ -1,7 +1,8 @@
 import { newPptxChartSpec, pptxSeriesColors } from '@mokrew/document/drawing/pptx-chart-types';
 import { renderOfficeChart } from './office-chart.js';
-import { button, element, field, input } from './dom.js';
-import type { Caption, Fields, OfficeTools } from './office-ribbon.js';
+import { button, element, field, input } from '@mokrew/workbench/ui/elements';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeTools } from './office-ribbon.js';
 
 const kinds: [string, Caption][] = [
   ['bar', ['柱状图', 'Column']], ['horizontal', ['条形图', 'Bar']], ['stacked', ['堆积柱形图', 'Stacked column']],

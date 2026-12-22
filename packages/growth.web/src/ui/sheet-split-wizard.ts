@@ -1,4 +1,4 @@
-import {button,element,input} from './dom.js';
+import { button, element, input } from '@mokrew/workbench/ui/elements';
 import {gridPickButton} from './sheet-tool-controls.js';
 import {smartSplitControls} from './sheet-smart-split.js';
 import {fixedWidthPreview,type SplitSourceRow} from './sheet-split-preview.js';

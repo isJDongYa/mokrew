@@ -1,7 +1,9 @@
+import { wordLigatures } from '@mokrew/document/docx/open-type';
 import { wordTextIndent } from './word/render/word-paragraph-width.js';
-import {button,element} from './dom.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
 import {attachWordFontFields} from './word-font-fields.js';
-import { type Fields, type OfficeTools, type Caption, numeric, object, records, stringValue, solidColor } from './office-ribbon.js';
+import { type Fields, type Caption, numeric, object, records, stringValue, solidColor } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import { type Field, type WordSettingsSwitch, changes, flag, openWordSettings, opt, unit, wordLauncher } from './word-settings.js';
 import { isGenericOfficeFont, officeFontAvailable, paintWordEmphasis, paintWordRunFonts, wordFontReplacement } from './word-typography.js';
 import { wordSizeValue } from './word-font-combo.js';
@@ -31,6 +33,17 @@ function fontSamples(selection:ReturnType<typeof wordRunFormatting>, sample:stri
 export function wordFontSettings(view:OfficeView, selection:ReturnType<typeof wordRunFormatting>, sample:string, word:Fields) {
   const {tools} = view;
   const {format,uniform,canFormat,patch} = selection;
+  const currentLigatures=object(format.openType).ligatures;
+  const uniformLigatures=selection.formats.every(item=>object(item.openType).ligatures===currentLigatures);
+  const enabledLigatures=object(object(word.settings).officeSettings).enableOpenTypeFeatures===true;
+  const names:Record<string,Caption>={
+    liga:['标准','Standard'],clig:['上下文','Contextual'],hlig:['历史','Historical'],dlig:['特殊','Discretionary'],
+  };
+  const ligatures=wordLigatures.map(({value,features})=>{
+    const name:Caption=value==='none'?['无','None']:value==='all'?['全部','All']:
+      [features.map(tag=>names[tag]![0]).join('、'),features.map(tag=>names[tag]![1]).join(', ')];
+    return [value,name] as const;
+  });
   const read = (key:string, fallback?:unknown) => uniform(key) ? format[key] ?? fallback : undefined;
   const toggle = (key:string,title:Caption) => flag(key,title,read(key,false));
   function exclusive(key:string, title:Caption, other:string, value:unknown):Field {
@@ -123,6 +136,8 @@ export function wordFontSettings(view:OfficeView, selection:ReturnType<typeof wo
         {...unit('characterSpacing',['字距（磅）','By (pt)'],Math.abs(Number(initialSpacing)) || 1,0.05),
           disabled:d=>!d.spacingMode || d.spacingMode==='standard'},
         unit('position',['提升或降低（磅）','Raise or lower (pt)'],read('position',0),-1584),
+        {key:'ligatures',title:enabledLigatures?['连字','Ligatures']:['连字（文档未启用）','Ligatures (disabled in this document)'],
+          options:ligatures,value:uniformLigatures?currentLigatures??'none':undefined,disabled:()=>!enabledLigatures},
         flag('kernEnabled',['为字体调整字间距','Kerning for fonts'],uniform('kerning')?numeric(format.kerning)>0:undefined),
         {...unit('kerning',['起始字号（磅）','Points and above'],numeric(format.kerning)||12,1,400),disabled:d=>d.kernEnabled!=='true'},
         flag('snapToGrid',['如果定义了文档网格，则对齐网格','Snap to document grid'],read('snapToGrid',true)),
@@ -215,6 +230,7 @@ export function wordFontSettings(view:OfficeView, selection:ReturnType<typeof wo
         // Match paper shaping, including embedded faces. A CSS fallback list
         // alone picks the first installed face that contains the glyph.
         paintWordRunFonts(node,{
+          openType:dirty.has('ligatures')?{ligatures:d.ligatures}:run.openType,openTypeEnabled:enabledLigatures,
           fontSize,kerning:dirty.has('kerning')||dirty.has('kernEnabled')
             ? d.kernEnabled==='true' ? Number(d.kerning) : 0 : run.kerning,
           fontFamily:d.asciiFont || run.fontFamily || d.eastAsiaFont || d.complexScriptFont,

@@ -1,5 +1,5 @@
-import {element} from './dom.js';
-import {numeric,stringValue,type Fields} from './office-ribbon.js';
+import { element } from '@mokrew/workbench/ui/elements';
+import { numeric, stringValue, type Fields } from '@mokrew/workbench/ui/values';
 
 export const originals=new WeakMap<HTMLImageElement,string>();
 export function paintPictureColors(image:HTMLImageElement,settings:Fields){

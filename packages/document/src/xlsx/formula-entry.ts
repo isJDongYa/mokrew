@@ -34,9 +34,15 @@ export function editableXlsxFormula(source:string):string {
     const logical=name.replace(/^_(?:xlfn|wpsfn)\.(?:_xlws\.)?/iu,'');
     if (/^(?:ANCHORARRAY|SINGLE)$/iu.test(logical)) {
       const ref=index+(tokens[index+2]?.type==='sheet'?3:2);
-      const close=tokens[ref+1];
+      const spill=logical.toUpperCase()==='ANCHORARRAY';
+      let end=ref;
+      // @ can intersect a rectangular operand. A spill still needs one anchor.
+      if (!spill && tokens[ref+1]?.value===':') {
+        const tail=ref+(tokens[ref+2]?.type==='sheet'?3:2);
+        if (tokens[tail]?.type==='reference') end=tail;
+      }
+      const close=tokens[end+1];
       if (tokens[ref]?.type==='reference' && close?.value===')') {
-        const spill=logical.toUpperCase()==='ANCHORARRAY';
         edits.push({start:token.start,end:open.end,value:spill?'':'@'}, {...close,value:spill?'#':''});
         return;
       }

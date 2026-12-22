@@ -1,5 +1,5 @@
 import type { TemplateSummary } from '@mokrew/contracts/schema';
-import { button, element, icon, input } from './dom.js';
+import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from './web.js';
 
 interface TemplatePickerOptions {

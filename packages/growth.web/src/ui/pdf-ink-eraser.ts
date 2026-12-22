@@ -1,6 +1,6 @@
-import { element } from './dom.js';
-import { numeric, object, records, stringValue } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { element } from '@mokrew/workbench/ui/elements';
+import { numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import { pdfEditableAnnotation } from './office-pdf-annotations.js';
 
 type Point={x:number;y:number};

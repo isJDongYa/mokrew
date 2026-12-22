@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { bindEndpoint } from '@mokrew/bond';
+import { ActivityScope, type Activities, bindEndpoint } from '@mokrew/bond';
 import type { Seed } from '@mokrew/seed';
 import { compatible, declarationCheck, digest } from '@mokrew/trait';
 import type { Component, Declaration, Need, ReceiptIssuer, Requirement, Selection, Trait } from '@mokrew/trait';
 
-interface SandContext {
+export interface SandContext extends Activities {
   use<T extends object>(trait: Trait<T>): T;
 }
 export interface Sand<T extends object = object> {
@@ -13,6 +13,7 @@ export interface Sand<T extends object = object> {
   close?(value: T): void | Promise<void>;
 }
 interface Active {
+  activity: ActivityScope;
   sand: Sand;
   instance: Component;
   value: object;
@@ -39,7 +40,7 @@ export class Soil {
     const configured = need.provider ?? this.choices[need.trait.id];
     const candidates = [...this.definitions.values()].flatMap(sand => {
       const declaration = sand.declaration;
-      const component: Component = { id: declaration.id, kind: 'sand', evidence: '', instance: '', boot: '',
+      const component: Component = { id: declaration.id, definition: declaration.id, kind: 'sand', evidence: '', instance: '', boot: '',
         isolation: declaration.isolation ?? 'local' };
       return declaration.provides.filter(expression => compatible(need, expression, component)).map(trait => ({ sand, trait }));
     });
@@ -61,6 +62,7 @@ export class Soil {
     if (cached) return cached;
     if (this.pending.has(id)) throw new Error('Sand 依赖形成循环 ' + id);
     const component = seed.enroll(sand.declaration, 'sand');
+    const activity = new ActivityScope();
     this.pending.add(id);
     try {
       const bound = new Map<string, object>();
@@ -73,11 +75,12 @@ export class Soil {
         return endpoint;
       };
       for (const { trait, optional } of sand.declaration.environment) if (!optional) use(trait);
-      const opened = { sand, instance: component, value: sand.open({ use }) };
+      const opened = { sand, instance: component, activity, value: sand.open({ use, shared: activity.shared, hold: activity.hold }) };
       this.mounted.set(id, opened);
       return opened;
     } catch (error) {
-      try { seed.revoke(component.id) }
+      void activity.close();
+      try { seed.revoke(component) }
       finally { seed.forget(component) }
       throw error;
     } finally { this.pending.delete(id) }
@@ -87,13 +90,25 @@ export class Soil {
     for (const [id] of items) this.releasing.add(id);
     return () => this.release(seed, items);
   }
+  async releaseUnused(seed: Seed): Promise<void> {
+    const facts = seed.facts().filter(fact => fact.scope === 'environment' && !fact.revoked);
+    const keep = new Set<string>();
+    const retain = (id: string) => {
+      if (keep.has(id)) return;
+      keep.add(id);
+      for (const fact of facts) if (fact.consumer === id) retain(fact.provider);
+    };
+    for (const fact of facts) if (fact.requirement.consumer.kind === 'growth') retain(fact.provider);
+    await this.prepareRelease(seed, keep)();
+  }
   close(seed: Seed): Promise<void> { return this.prepareRelease(seed)() }
   private async release(seed: Seed, items: [string, Active][]): Promise<void> {
     const errors: unknown[] = [];
     for (const [id, entry] of items) {
+      await entry.activity.close();
       try { await entry.sand.close?.(entry.value) }
       catch (error) { errors.push(error) }
-      try { seed.revoke(id) } catch (error) { errors.push(error) }
+      try { seed.revoke(entry.instance) } catch (error) { errors.push(error) }
       seed.forget(entry.instance);
       this.mounted.delete(id);
       this.releasing.delete(id);

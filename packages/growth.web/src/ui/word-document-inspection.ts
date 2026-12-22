@@ -1,6 +1,6 @@
-import { button, element, field, input, textButton } from './dom.js';
-import { object, officeLabel, records, stringValue } from './office-ribbon.js';
-import type { Caption, Fields } from './office-ribbon.js';
+import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
+import { object, officeLabel, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
 import type { Workbench } from './web.js';
 import { mountWordSourceAttributes } from './word-source-attributes.js';
 

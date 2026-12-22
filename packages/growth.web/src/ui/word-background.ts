@@ -1,5 +1,6 @@
-import {button,element} from './dom.js';
-import {object,solidColor,type Fields} from './office-ribbon.js';
+import { wordMenuBranch } from './word-native-menu.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import { object, solidColor, type Fields } from '@mokrew/workbench/ui/values';
 import type {OfficeView} from './office-workbench.js';
 import {openWordSettings,opt} from './word-settings.js';
 import {wordSplitButton} from './word-split-button.js';
@@ -9,10 +10,8 @@ const gradient=['自定义渐变…','Custom gradient…'] as const;
 const tile=['平铺','Tile'] as const;
 const stretch=['拉伸','Stretch'] as const;
 
-export function wordBackgroundCommands(view:OfficeView, word:Fields, anchor:HTMLElement, watermark:(anchor:HTMLElement)=>void) {
+function backgroundActions(view:OfficeView,word:Fields,anchor:HTMLElement) {
   const {tools}=view;
-  const root=element('div','word-background-commands');
-  const drawing=word.documentFamily!=='strict';
   const close=()=>tools.app.popups.close();
   const fill=solidColor(word.pageBackground)||'#ffffff';
   const choosePicture=(initial:string)=>{
@@ -48,7 +47,15 @@ export function wordBackgroundCommands(view:OfficeView, word:Fields, anchor:HTML
       preview.replaceChildren(box);
     });
   };
-  if(drawing){
+  return {choosePicture,chooseGradient};
+}
+
+export function wordBackgroundCommands(view:OfficeView, word:Fields, anchor:HTMLElement, watermark:(anchor:HTMLElement)=>void) {
+  const {tools}=view;
+  const root=element('div','word-background-commands');
+  const {choosePicture,chooseGradient}=backgroundActions(view,word,anchor);
+  const close=()=>tools.app.popups.close();
+  if(word.documentFamily!=='strict'){
     const controls=element('div','word-background-modes');
     const main=button(tools.label(picture),()=>choosePicture(object(word.pageBackgroundImage).tile?'tile':'frame'));
     const arrow=button(tools.label(['图片背景选项','Picture background options']),()=>{
@@ -67,4 +74,68 @@ export function wordBackgroundCommands(view:OfficeView, word:Fields, anchor:HTML
   }
   root.append(button(tools.label(['水印','Watermark']),()=>{close();watermark(anchor)}));
   return root;
+}
+
+// A texture or motif is stored as a self-contained repeating image, so it
+// follows the same document relationships as a user-supplied tiled picture.
+function backgroundTile(texture:boolean,kind:string,paper:string,ink:string,scale:number) {
+  const tile=document.createElement('canvas');
+  tile.width=tile.height=Math.max(4,Math.round((texture?40:12)*scale/100));
+  const g=tile.getContext('2d')!,n=tile.width;
+  g.fillStyle=paper;g.fillRect(0,0,n,n);
+  g.strokeStyle=ink;g.fillStyle=ink;
+  if(texture){
+    for(let i=0;i<n;i++){
+      g.globalAlpha=kind==='weave'?.08*(i%3):.03*(2+Math.cos(i*6*Math.PI/n));
+      g.fillRect(0,i,n,1);
+      if(kind==='weave')g.fillRect(i,0,1,n);
+    }
+  }else if(kind==='dots'){
+    g.beginPath();g.arc(n/2,n/2,n/8,0,Math.PI*2);g.fill();
+  }else if(kind==='grid'){
+    g.fillRect(0,0,1,n);g.fillRect(0,0,n,1);
+  }else{
+    g.beginPath();g.moveTo(0,n);g.lineTo(n,0);g.stroke();
+  }
+  return tile.toDataURL('image/png');
+}
+
+export function wordBackgroundMenu(view:OfficeView,word:Fields,owner:HTMLButtonElement){
+  const {tools}=view;
+  const {choosePicture,chooseGradient}=backgroundActions(view,word,owner);
+  const group=tools.label(['背景','Background']);
+  const format=tools.label(['格式','Format']);
+  const disabled=word.documentFamily==='strict';
+  const solid=(color:string)=>({kind:'word.setPageBackground',color,image:null});
+  const open=(kind:'solid'|'pattern'|'texture')=>{
+    const texture=kind==='texture';
+    const title=texture?['纹理','Texture'] as const:kind==='pattern'?['图案','Pattern'] as const:['其他填充颜色','More fill colors'] as const;
+    const make=(d:Record<string,string>)=>backgroundTile(texture,d.tile!,d.color!,d.ink!,Number(d.scale));
+    openWordSettings(tools,owner,title,[{name:title,fields:[
+      {key:'color',title:['背景色','Background color'],type:'color',value:solidColor(word.pageBackground)||'#FFFFFF'},
+      ...(kind==='solid'?[]:[
+        {key:'tile',title,value:texture?'weave':'lines',options:texture?
+          opt(['weave','织物','Woven'],['paper','纸纹','Paper']):opt(['lines','斜线','Diagonal'],['grid','网格','Grid'],['dots','圆点','Dots'])},
+        {key:'ink',title:['前景色','Foreground color'] as const,type:'color' as const,value:texture?'#A48C69':'#C3D5EA'},
+        {key:'scale',title:['缩放','Scale'] as const,value:'100',options:opt(['50','50%','50%'],['100','100%','100%'],['200','200%','200%'])},
+      ]),
+    ]}],d=>kind==='solid'?solid(d.color!):{...solid(d.color!),image:{
+      fileName:'paper-'+d.tile+'.png',base64:make(d).split(',')[1],mimeType:'image/png',tile:true,
+    }},(node,d)=>{
+      const swatch=element('span','word-background-sample');
+      swatch.style.backgroundColor=d.color!;
+      if(kind!=='solid')swatch.style.backgroundImage='url("'+make(d)+'")';
+      node.replaceChildren(swatch);
+    });
+  };
+  wordMenuBranch(owner,(section,activate)=>[
+    {section,group:tools.label(['页面背景','Page background']),label:group,run:()=>activate(owner)},
+    {section:format,group,label:tools.label(['其他填充颜色…','More fill colors…']),run:()=>open('solid')},
+    {section:format,group,label:tools.label(['取色器','Eyedropper']),disabled:!view.pickWordColor,
+      run:()=>view.pickWordColor?.(color=>tools.app.act(()=>tools.dispatch(solid(color))))},
+    {section:format,group,label:tools.label(['渐变…','Gradient…']),disabled,run:chooseGradient},
+    {section:format,group,label:tools.label(['纹理…','Texture…']),disabled,run:()=>open('texture')},
+    {section:format,group,label:tools.label(['图案…','Pattern…']),disabled,run:()=>open('pattern')},
+    {section:format,group,label:tools.label(['图片…','Picture…']),disabled,run:()=>choosePicture('frame')},
+  ]);
 }

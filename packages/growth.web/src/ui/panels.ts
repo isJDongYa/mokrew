@@ -3,8 +3,8 @@ import type { FileKind } from '@mokrew/contracts/file-format';
 import { say } from '@mokrew/workbench/workbench-ui';
 import type { Tab } from '@mokrew/workbench/workbench';
 import { archivedSessionTreeRows, tabKey, toolOwnerKey } from '@mokrew/workbench/workbench';
-import { button, element, icon, input } from './dom.js';
-import type { Anchor } from './dom.js';
+import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
+import type { Anchor } from '@mokrew/workbench/ui/elements';
 import { createDocumentView } from './document-view.js';
 import { createEditorPanel } from './editor.js';
 import { createFilePanel, createSearchPanel } from './explorer.js';
@@ -32,7 +32,7 @@ export interface Panel {
   reveal?: () => void;
   selectPage?: (id: string) => void;
   runSheetAction?: (action: import('./sheet-file-menu.js').SheetTabAction) => Promise<void>;
-  presentationFiles?: () => import('./dom.js').MenuAction[];
+  presentationFiles?: () => import('@mokrew/workbench/ui/elements').MenuAction[];
 }
 export const documentFormats = /\.(doc|docx|docm|dotx|dotm|xlsx|ppt|pptx|pptm|potx|potm|ppsx|ppsm|pdf)$/i;
 

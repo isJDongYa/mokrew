@@ -17,6 +17,8 @@ export async function checkBookGuard(ctx) {
   assert.equal((await status()).revision,before.revision);
   await open();await click(confirm);await wait(mark);await gone(field);
   assert.match(await text(mark),/已定稿/u);
+  await roundtrip(false,true,async()=>shown(mark));
+  await shot('book-remarked');
   await ctx.saveDocument();
   const marked=join(ctx.project,name);
   if(ctx.savedChecklistSamples)copyFileSync(marked,join(ctx.savedChecklistSamples,'marked.xlsx'));
@@ -26,10 +28,12 @@ export async function checkBookGuard(ctx) {
   await shot('book-marked');
   if(!await shown(mark+' button'))await click('.document-mode[aria-label="编辑"]');
   await click(mark+' button[aria-label="仍然编辑"]');await gone(mark);await wait(field);
+  await roundtrip(true,false,async()=>shown(mark));
   const current=async()=>String((await read()).C5.value);
   const old=await current();
   await select('C5');await ctx.pressEnter(bar,'35');
   await roundtrip(old,'35',current);
+  await prove('U-H18',{banner,cancelled:before.revision,old,resumed:await current()});
   await prove('X25',{banner,old,resumed:await current()});
   await shot('book-resumed');
   await finish(async()=>{

@@ -1,6 +1,7 @@
 import { sheetAddress, sheetAxes, sheetColumn, sheetLimits, sheetRange, type SheetLayout } from '@mokrew/document/sheet-layout';
-import { button, element, field, input, type MenuAction } from './dom.js';
-import { object, records, stringValue, type Fields, type OfficeTools } from './office-ribbon.js';
+import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
+import { object, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import type { SheetSelection } from './office-workbench.js';
 import type { RangePicker } from './sheet-page-setup.js';
 import { annotationObjects } from './sheet-annotation-tools.js';

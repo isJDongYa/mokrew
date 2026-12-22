@@ -1,5 +1,5 @@
-import { button, element, field } from './dom.js';
-import { numeric, object, officeLabel, records, stringValue, type Fields } from './office-ribbon.js';
+import { button, element, field } from '@mokrew/workbench/ui/elements';
+import { numeric, object, officeLabel, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
 import { trackPointer } from './slide-canvas-controls.js';
 import { slidePreviewFrame } from './slide-canvas-coordinates.js';
 import { renderWordInk } from './word-ink.js';

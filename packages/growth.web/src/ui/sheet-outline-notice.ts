@@ -1,5 +1,5 @@
 import {sheetColumn, type SheetLayout} from '@mokrew/document/sheet-layout';
-import {button,element,icon} from './dom.js';
+import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import type {SheetOutlineGroup} from './sheet-outline.js';
 
 type Axis = SheetOutlineGroup['axis'];

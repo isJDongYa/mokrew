@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import { officePackageFromArchive } from '@mokrew/document/opc/opc/package';
 import { getMimeTypeByPartPath, normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
 import { extname } from 'node:path';
+import { bindWordIntrinsicFields } from '../wordIntrinsicFields.js';
+import { bindWordPropertyFields } from '../wordPropertyFields.js';
 import { parseWordContent } from './word.js';
 import { isWordSvgResource } from '../wordVectorIcon.js';
 import { docxStandardProfile } from '../ast/packageView.js';
@@ -24,7 +26,8 @@ export function parseDocxWordContent(entries, filePath, container, readXmlPart) 
   const office = officePackageFromArchive(entries);
   const isSvgPart = path => isWordSvgResource(entries.get(office.resolvePartPath(path)));
   const partTypes = new Map(parts.map(({path,contentType}) => [path,contentType]));
-  const word = parseWordContent({ ...office, isSvgPart, readXmlPart, relationshipsBySource, partTypes }, addResource, documentPart);
+  const parsed = parseWordContent({ ...office, isSvgPart, readXmlPart, relationshipsBySource, partTypes }, addResource, documentPart);
+  const word = bindWordIntrinsicFields(bindWordPropertyFields(parsed,properties),documentPart);
   for(const font of [...word.fonts,...(word.glossaryDefinitions?.fonts??[])])for(const variant of font.embeddings??[]){
     const bytes=entries.get(variant.partPath);
     if(!bytes)continue;

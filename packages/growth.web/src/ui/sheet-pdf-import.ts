@@ -1,6 +1,6 @@
 import { sheetColumn } from '@mokrew/document/sheet-layout';
-import { button, element, field, input, type MenuAction } from './dom.js';
-import { object, records, stringValue, type Fields } from './office-ribbon.js';
+import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
+import { object, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
 import type { OfficeView } from './office-workbench.js';
 import { openPathPicker } from './path-picker.js';
 import { pdfPageRange } from './pdf-ocr-panel.js';

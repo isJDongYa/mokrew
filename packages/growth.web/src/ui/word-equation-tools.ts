@@ -1,6 +1,7 @@
 import { unicodeFromLatex,latexFromUnicode } from '@mokrew/document/docx/equation-latex';
-import { button,element } from './dom.js';
-import type { Caption,Fields,OfficeTools } from './office-ribbon.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeTools } from './office-ribbon.js';
 import type { WordEquationAddress } from './word-equation-mode.js';
 import { openWordSettings } from './word-settings.js';
 

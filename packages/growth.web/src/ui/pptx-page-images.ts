@@ -1,8 +1,8 @@
 import { stampPicture } from '@mokrew/document/drawing/pptx-picture-effects';
-import { button, element, field, input, textButton } from './dom.js';
+import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { officeArchive } from './office-print.js';
-import { officeLabel } from './office-ribbon.js';
-import { pictureSurface } from './pptx-picture-batch.js';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import { pictureSurface } from '@mokrew/workbench/ui/picture';
 import type { Workbench } from './web.js';
 
 export function imagePageOrder(range: string, count: number): number[] {

@@ -5,6 +5,8 @@ import type { WordConformance, WordConversion, WordSourceAttributes } from '@mok
 import { officePasswordRequiredCode } from '@mokrew/contracts/document-engine';
 import { compareWordDocuments } from './engine/docxRuntime/wordComparison.js';
 import { inspectWordDocument } from './engine/docxRuntime/wordInspection.js';
+import { docxReadAccess,denyDocxRead } from './engine/docxRuntime/ast/access.js';
+import { docxCompatibility } from './engine/docxRuntime/compatibility.js';
 import { docxRead } from './engine/docxRuntime/diagnostics.js';
 import { docxClipboardFragment } from './engine/docxRuntime/ast/clipboardFragment.js';
 import { readDocxReference } from './engine/docxRuntime/ast/selectionReference.js';
@@ -24,12 +26,15 @@ type WordSession = Omit<NativeSession, 'ast'> & {
   exportMailMerge(request: Record<string, unknown>, resources: typeof resourceUrl, signal?: AbortSignal): unknown;
   previewReferencedWord(request: Record<string, unknown>): unknown;
   readPreviewResource(resourceId:string): {bytes:Uint8Array};
-  scheduleWordFieldLayout(command: unknown, resources: typeof resourceUrl, signal?: AbortSignal): Promise<unknown>;
+  closeLayoutView(viewId?:string):void;
+  scheduleWordFieldLayout(command: unknown, resources: typeof resourceUrl, signal?: AbortSignal, viewId?: unknown): Promise<unknown>;
 };
 
 export function create(device?: DocumentDevice) {
   return new NativeFormat('docx', {
     device,
+    compatibility:docxCompatibility,
+    scopedReads:true,
     policy: target => [
       {rule:'pagination',behavior:'section-and-paragraph-constraints',basis:'document'},
       {rule:'keep-lines',behavior:'relax-only-if-taller-than-empty-page',basis:'standard'},
@@ -40,6 +45,8 @@ export function create(device?: DocumentDevice) {
     ],
     originalIfUnchanged: true,
     async projection({ native, source }, request, signal) {
+      const access=docxReadAccess(request.access);
+      if(access && request.view!=='word-agent-ast')denyDocxRead();
       if (request.view === 'word-save-extension') {
         if (!native) return undefined;
         const ast = (native as WordSession).ast() as DocxReadAst & {preview:{wordPackage:{expectedExtension:string}}};
@@ -60,8 +67,9 @@ export function create(device?: DocumentDevice) {
       if (request.view === 'word-paper-positions') {
         if (!native || typeof request.snapshotKey !== 'string') throw new Error('Word 文稿未打开');
         const ast = (native as WordSession).reviewAst(request.reviewMode);
-        rememberDocxLayout(ast, request.snapshotKey, request);
-        return { recorded: true };
+        const recorded=rememberDocxLayout(ast,request.snapshotKey,request);
+        if (recorded && request.close===true) (native as WordSession).closeLayoutView(request.viewId as string|undefined);
+        return { recorded };
       }
       if (request.view === 'word-reference-selection') {
         if (!native) throw new Error('Word 文档没有可读取的原生 AST');
@@ -74,10 +82,13 @@ export function create(device?: DocumentDevice) {
         if (!native) throw new Error('Word 文档没有可读取的原生 AST');
         signal?.throwIfAborted();
         const key = typeof request.snapshotKey === 'string' ? request.snapshotKey : undefined;
-        if (request.selector === undefined) return readDocxAgentOverview((native as WordSession).ast(),key,signal);
+        if (request.selector === undefined) return readDocxAgentOverview((native as WordSession).ast(),key,signal,access);
         const selector = request.selector as Record<string, unknown>;
         const ast = docxRead('review', () => (native as WordSession).reviewAst(selector?.reviewMode));
-        return readDocxAgentView(ast, selector, key,signal);
+        // A scoped cursor belongs to the grant. The paper still belongs
+        // to the host's active document and revision.
+        const layoutKey=access && typeof request.layoutKey==='string'?request.layoutKey:key;
+        return readDocxAgentView(ast,selector,key,signal,access,layoutKey);
       }
       if (request.view === 'word-conformance-conversion') {
         const target = request.target;
@@ -103,7 +114,7 @@ export function create(device?: DocumentDevice) {
       }
       if (request.view === 'word-field-layout') {
         if (!native) throw new Error('Word 文档没有可分页更新的原生域');
-        return (native as WordSession).scheduleWordFieldLayout(request.command, resourceUrl, signal);
+        return (native as WordSession).scheduleWordFieldLayout(request.command, resourceUrl, signal, request.viewId);
       }
       if (request.view === 'word-referenced-document') {
         if (!native) throw new Error('Word 文档没有可读取的引用域');

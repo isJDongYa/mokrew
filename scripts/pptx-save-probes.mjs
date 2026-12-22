@@ -13,13 +13,13 @@ export function installPptxSaveProbe(){
     let names;
     if(url.endsWith('/growth.document.pptx/dist/engine/pptxRuntime/session.js')) names=['serializePackage','acceptSaved'];
     if(url.endsWith('/growth.documents/dist/documents.js')) names=['assertSaveRevision','validate'];
-    if(url.endsWith('/growth.documents/dist/word-versions.js')){
+    if(url.endsWith('/growth.documents/dist/storage/versions.js')){
       // Include both metadata reads and content hashing. A raw read alone understates conflict checks.
       const source=Buffer.from(raw.source).toString('utf8').replace(
-        /export function readWordVersion\(path, files\) \{([\s\S]*?)\n\}/,
+        /export function readFileVersion\(path, files\) \{([\s\S]*?)\n\}/,
         (_,body)=>{
           installed.add('disk-version');
-          return 'export function readWordVersion(path, files) {\n'+
+          return 'export function readFileVersion(path, files) {\n'+
             'const finishStage=globalThis.__pptxSaveStart?.("disk-version", path);try{'+body+
             '\n}finally{finishStage?.()}\n}';
         });
@@ -99,7 +99,7 @@ export function observePptxSave(service,target,event,t0,failure){
       if(file!==target)return fn(file,data,permissions,check);
       active=true;
       try {
-        return span('atomic',()=>fn(file,data,permissions,check&&(()=>span('pre-publish',check))));
+        return span('atomic',()=>fn(file,data,permissions,check&&((...args)=>span('pre-publish',()=>check(...args)))));
       } finally {active=false;}
     };
     service.files={...files,atomicWrite:wrapAtomic(files.atomicWrite),atomicWriteNew:wrapAtomic(files.atomicWriteNew),

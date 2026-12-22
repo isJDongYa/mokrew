@@ -1,5 +1,5 @@
-import { button, element } from './dom.js';
-import { object, officeLabel, records, stringValue, type Caption, type Fields } from './office-ribbon.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import { object, officeLabel, records, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
 import type { Workbench } from './web.js';
 import { slideTargets } from './slide-canvas-controls.js';
 

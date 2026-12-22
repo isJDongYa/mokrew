@@ -4,7 +4,7 @@ import { applyAssociatedCommentTransfer, applyXlsxCopyCellEdit, conditionalForma
 import { applyXlsxSetConditionalFormattingRuleEdit } from './conditionalFormattingEditor.js';
 import { applyXlsxDeleteDataValidationEdit, applyXlsxSetDataValidationEdit } from './dataValidationEditor.js';
 import { applyXlsxMergeCellsEdit, applyXlsxUnmergeCellsEdit } from './mergedCellEditor.js';
-import { xlsxRangeMoveBounds } from './rangeMove.js';
+import { xlsxRangeMoveBounds, sparseXlsxRangeCells } from './rangeMove.js';
 import { subtractXlsxRectangle } from './rangeMoveRules.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { applyXlsxWorksheetColumnPropertiesEdits, applyXlsxWorksheetRowPropertiesEdits } from './worksheetDimensionEditor.js';
@@ -91,7 +91,7 @@ export function applyXlsxRangeCopy(entries: Map<string,Uint8Array>, command: Rec
     if (paste==='all' && !merges.delete(range)) applyXlsxUnmergeCellsEdit(entries,{sheetId:destinationSheetId,range},undefined);
   }
 
-  const order = paste==='validation' ? [] : axis ? sparseXlsxRangeCopyCells(origin,target,transfer,paste==='all')
+  const order = paste==='validation' ? [] : axis ? sparseXlsxRangeCells(origin,target,transfer,paste==='all')
     : Array.from({length:height*width},(_,index)=>({row:source.start.row+Math.floor(index/width),column:source.start.column+index%width}));
   if (same && (rowDelta>0 || rowDelta===0 && columnDelta>0)) order.reverse();
   for (const reference of order) {
@@ -115,36 +115,6 @@ export function applyXlsxRangeCopy(entries: Map<string,Uint8Array>, command: Rec
       shifted,null,++priority),undefined,undefined,{sheetId:sourceSheetId,rule});
   }
   return diffXlsxPartState(before, entries);
-}
-
-export function sparseXlsxRangeCopyCells(origin:Worksheet,target:Worksheet,transfer:Transfer,associated:boolean): Address[] {
-  const {source,destination} = transfer;
-  const rowDelta = destination.start.row-source.start.row;
-  const columnDelta = destination.start.column-source.start.column;
-  const positions = new Map<string,Address>();
-  const collect = (model:Worksheet,bounds:Rectangle,offsetRow:number,offsetColumn:number) => {
-    const add = (cell:Address) => {
-      if (!contains(bounds,cell)) return;
-      const row = cell.row+offsetRow,column = cell.column+offsetColumn;
-      positions.set(row+':'+column,{row,column});
-    };
-    for (const cell of model.cells) add(cell);
-    if (!associated) return;
-    for (const entry of [...model.comments,...model.reviewConversations]) add(parseXlsxCellReference(entry.reference));
-    for (const sparkline of model.sparklines) add(parseXlsxCellReference(sparkline.targetCell));
-    for (const link of model.hyperlinks) {
-      const range:Rectangle = parseXlsxCellRangeReference(link.reference);
-      if (!intersection(bounds,range)) continue;
-      if (range.start.row!==range.end.row || range.start.column!==range.end.column) {
-        throw new Error('整行列粘贴范围包含跨格超链接 '+link.reference+'。');
-      }
-      add(range.start);
-    }
-  };
-  collect(origin,source,0,0);
-  collect(target,destination,-rowDelta,-columnDelta);
-  if (positions.size>1_000) throw new RangeError('原生整行列粘贴最多变更 1000 个现有单元格。');
-  return [...positions.values()].sort((a,b)=>a.row-b.row || a.column-b.column);
 }
 
 function copyAxisProperties(entries:Map<string,Uint8Array>,origin:Worksheet,target:Worksheet,transfer:Transfer,paste:string): void {

@@ -1,9 +1,9 @@
 import { fitDrawingLine, isStraightDrawingLinePreset, snapDrawingLineEndpoint } from '@mokrew/document/drawing/drawing-line';
 import type { DrawingTransform } from '@mokrew/document/drawing/drawing-frame';
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
-import { element } from './dom.js';
-import { numeric, object, officeLabel, records, stringValue } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { element } from '@mokrew/workbench/ui/elements';
+import { numeric, object, officeLabel, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import { slideShapeBounds, slideTargets, suppressSlideGestureClick, trackPointer } from './slide-canvas-controls.js';
 import type { Workbench } from './web.js';
 

@@ -308,8 +308,18 @@ if(!child)for(const name of protectedFiles)test('SV-07 private history and prote
     assert.equal(existsSync(destination),false);
     assert.deepEqual(await status(),before);
     await env.restart();
-    assert.deepEqual(JSON.parse(JSON.stringify(await status())),JSON.parse(JSON.stringify(before)));
+    // The native binding is ephemeral. Persisting its authority would let
+    // pre-restart requests act on a newly restored document.
+    const restored=await status();
+    assert.ok(before.binding);
+    assert.notEqual(restored.binding,before.binding);
+    const durable=value=>JSON.parse(JSON.stringify({...value,binding:undefined}));
+    assert.deepEqual(durable(restored),durable(before));
     await act('preview');
+    const rebound=await status();
+    assert.ok(rebound.binding);
+    assert.notEqual(rebound.binding,before.binding);
+    assert.deepEqual(durable(rebound),durable(before));
     const contains=()=>native().ast().word.blocks.some(p=>p.text===secret);
     assert.equal(contains(),true);
     assert.throws(()=>native().serialize(),/encrypted source/u);

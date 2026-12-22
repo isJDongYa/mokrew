@@ -1,5 +1,6 @@
-import {button,element} from './dom.js';
-import {object,records,stringValue,type Fields,type OfficeTools} from './office-ribbon.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import { object, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import {sheetConditionalIcon} from './sheet-conditional-icons.js';
 
 export type VisualKind='dataBar'|'colorScale'|'iconSet';

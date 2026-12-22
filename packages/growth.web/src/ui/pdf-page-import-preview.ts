@@ -1,6 +1,6 @@
-import { button, element } from './dom.js';
-import { officeLabel } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import type { Workbench } from './web.js';
 
 export type PdfPageImportSource = { name:string; edit:Fields };

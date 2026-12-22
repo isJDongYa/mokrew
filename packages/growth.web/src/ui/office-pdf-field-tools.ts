@@ -1,5 +1,6 @@
-import type { Caption, Fields, OfficeField, OfficeOption } from './office-ribbon.js';
-import { numeric, object, records, stringValue } from './office-ribbon.js';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeField, OfficeOption } from './office-ribbon.js';
+import { numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
 import type { OfficeView, PdfSelectedWidget } from './office-workbench.js';
 import { openPdfPlacementForm, type PdfPagePlacement } from './pdf-page-placement.js';
 import { pdfWidgetBox } from './pdf-selection-transform.js';

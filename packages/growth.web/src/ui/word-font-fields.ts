@@ -1,5 +1,6 @@
-import {button,element} from './dom.js';
-import {object,records,solidColor,stringValue,type Fields,type OfficeTools} from './office-ribbon.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import { object, records, solidColor, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import {discoverWordFonts,wordPointSizes,wordSizeValue} from './word-font-combo.js';
 import {fontSearchKeys} from './word-font-search.js';
 import {standardColors,themeColors} from './word-color-picker.js';

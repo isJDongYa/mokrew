@@ -1,4 +1,4 @@
-import type { MenuAction } from './dom.js';
+import type { MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from './web.js';
 
 type Entry={label:string;id?:string;enabled?:boolean;checked?:boolean;radio?:boolean;shortcut?:string;children?:Entry[]};

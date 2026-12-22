@@ -1,6 +1,6 @@
-import { button, element } from './dom.js';
-import { numeric, officeLabel, records, stringValue } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import { numeric, officeLabel, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import type { Workbench } from './web.js';
 
 export function showPdfXlsxConversion(app:Workbench,result:Fields,lifetime:AbortSignal,

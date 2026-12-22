@@ -2,8 +2,8 @@ import { scanPageLayout } from '@mokrew/contracts/scan-layout';
 import type { ScanPdfOptions } from '@mokrew/contracts/document-engine';
 import { toolOwnerArgs } from '@mokrew/workbench/workbench';
 import type { ToolOwner } from '@mokrew/workbench/workbench';
-import { button, element, field, input, textButton } from './dom.js';
-import { officeLabel } from './office-ribbon.js';
+import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
+import { officeLabel } from '@mokrew/workbench/ui/values';
 import { openPathPicker } from './path-picker.js';
 import type { Workbench } from './web.js';
 

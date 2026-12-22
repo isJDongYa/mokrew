@@ -1,3 +1,4 @@
+import { fixtureFiles, fixtureTools } from './document-service-fixture.mjs';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -41,12 +42,11 @@ async function casebook(run) {
   });
   const files = { ...fs, atomicWrite, atomicWriteNew };
   const context = { session: { id: 'workbench', workspaceId: 'xlsx-save' }, signal: new AbortController().signal };
-  const tools = new Map();
   const documents = new Documents(store, {}, {
     path: (_context, path) => path,
-    register: tool => tools.set(tool.name, tool),
     plan: (_context, _retry, execute) => ({ execute }),
-  }, files, {}, () => provider, () => context);
+  }, fixtureFiles(files), {}, () => provider, () => context);
+  const tools = fixtureTools(documents, 'xlsx');
   const persisted = (file = path) => {
     const reopened = createXlsxDocumentSession(file, fs.readFileSync(file));
     const model = [...reopened.ast().worksheets.values()][0];

@@ -1,6 +1,6 @@
 import {conditionalSample} from './sheet-conditional-gallery.js';
 import { sheetColumn,sheetRange } from '@mokrew/document/sheet-layout';
-import { button, element, field, input } from './dom.js';
+import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from './web.js';
 
 export type SheetConditionalRule = {

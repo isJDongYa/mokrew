@@ -44,6 +44,24 @@ async function exercise(context){
     const after=await state();assert.deepEqual(after,before);trace.unchanged[name]={before,after};
     await pic(name);
   };
+  const inspect=async(name,kind)=>{
+    const id=await context.activeDocument();
+    const model=await context.host.runtime.dispatch('document.preview',{id,view:'workbench'});
+    const {sheets:views,sources}=model.content.workbook;
+    const reports=views.flatMap(v=>v.pivotReports??[]);
+    const sight={sheets:views.map(v=>v.name),sources,
+      reports:reports.map(r=>({id:r.id,reference:r.reference,localQuery:r.localQuery,measures:r.measureCount}))};
+    (trace.projection??={})[name]=sight;
+    console.log('Query projection',name,JSON.stringify(sight));
+    assert.equal(sources.connections,1);
+    assert.equal(sources.queries,kind==='table'?1:0);
+    assert.deepEqual(sight.sheets,kind==='table'?sheets:[pivot,...sheets]);
+    assert.equal(reports.length,kind==='table'?0:1);
+    if(reports.length){
+      assert.equal(reports[0].localQuery,true);
+      assert.equal(reports[0].measureCount,kind==='both'?1:0);
+    }
+  };
   const history=async(name,undo=true)=>{
     const before=await status();
     await click('.office-quick-actions',undo?'撤销':'重做');
@@ -59,9 +77,12 @@ async function exercise(context){
   const originalAt=()=>region(station,'ABC',1,rows);
   const resultAt=()=>region(pivot,'AB',1,totals);
   const emptyAt=()=>region(station,'ABC',1,rows.map(row=>row.map(()=>'')));
+  let initialBytes;
   const save=async(stage,expected,queries)=>{
+    const prior=await state();
     await saveDocument();
     const data=bytes(book),zip=unzipSync(data);
+    if(stage==='existing')initialBytes=data;
     const actual=[...strFromU8(zip['xl/workbook.xml']).matchAll(/<(?:\w+:)?sheet\b[^>]*\bname="([^"]+)"/gu)].map(m=>m[1]);
     assert.deepEqual(actual,expected);
     const connections=strFromU8(zip['xl/connections.xml']);
@@ -69,7 +90,18 @@ async function exercise(context){
     assert.ok(connections.includes(source));
     assert.equal(Object.keys(zip).filter(n=>/^xl\/queryTables\/queryTable\d+\.xml$/u.test(n)).length,queries);
     const saved=await state();
-    assert.equal(saved.dirty,false);assert.equal(saved.cursor,({existing:1,stageonly:3,flowonly:3,retarget:4})[stage]??2);
+    // I19 is an explicit frozen-pane selection on Readings. The first save
+    // commits it separately from the output. Moving onto Readings also saves M4.
+    const cursor=({existing:1,stageonly:3,flowonly:3,retarget:4})[stage]??2;
+    assert.equal(saved.dirty,false);
+    assert.equal(prior.cursor,cursor+Number(stage!=='existing'));
+    const pane=Object.entries(zip).filter(([name])=>/^xl\/worksheets\/sheet\d+\.xml$/u.test(name))
+      .flatMap(([,part])=>[...strFromU8(part).matchAll(/<(?:\w+:)?selection\b[^>]*pane="bottomRight"[^>]*>/gu)].map(m=>m[0]));
+    assert.equal(saved.cursor,cursor+1+Number(stage==='moved'));
+    const active=stage==='moved'?'M4':'I19';
+    assert.equal(pane.length,1);
+    assert.ok(pane[0].includes('activeCell="'+active+'"')&&pane[0].includes('sqref="'+active+'"'),
+      'Persist the active cell on the frozen Readings sheet');
     trace.saves[stage]={...saved,sheets:actual,queries};
     if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,stage+'.xlsx'),data);
     await pic(stage);
@@ -128,7 +160,7 @@ async function exercise(context){
   for(let i=1;i<=3;i++)await tap(input(importer,'第 '+i+' 列'));
   await pic('projection');await click(importer,'导入');await gone(importer);await wait(btn(editor,'选择列 · Stage'));
   assert.deepEqual(await gridRows(),preview);await output();await originalAt();await save('existing',sheets,1);
-  await value('Readings','F23','Shift 4');await point('F23');await manage('book',1);
+  await value('Readings','F23','Shift 4');await point('F23');await manage('book',1);await point('I19');
   await originalAt();await point('B3');await manage('selected',1);
   const baseline=await state();
 
@@ -160,7 +192,10 @@ async function exercise(context){
   await until(async()=>!!await get(options+' [role=status]'),'occupied destination warning');
   await preserve('occupied',baseline);
   await change(start,'M4');await apply('move table');await emptyAt();await region('Readings','MNO',4,rows);
+  await history('undo-move-before-save');await originalAt();
+  await history('redo-move-before-save',false);await emptyAt();await region('Readings','MNO',4,rows);
   await save('moved',sheets,1);
+  await history('undo-move-selection');await emptyAt();await region('Readings','MNO',4,rows);
   await history('undo-move');await originalAt();await pic('undo-move');
 
   await openEditor();await openOptions();await confirm(type,'connection');
@@ -197,13 +232,48 @@ async function exercise(context){
   assert.match(strFromU8(zip[part]),/<pivotTableDefinition\b[\s\S]*PivotStylePreset2_Accent1/u);
   const cache=linked([posix.join(posix.dirname(part),'_rels',posix.basename(part)+'.rels')],'pivotCacheDefinition');
   assert.match(strFromU8(zip[cache]),/<cacheSource type="external" connectionId="1"/u);
-  await history('undo-values');await region(pivot,'A',1,totals.map(r=>[r[0]]));await value(pivot,'B5','');await pic('undo-values');
-  await history('undo-rows');await wait(place);await pic('undo-rows');
-  await history('undo-pivot');await originalAt();await gone(dock);await pic('undo-pivot');
-  await history('redo-empty',false);await emptyAt();await value(pivot,'A1','');await wait(place);await pic('redo-empty');
-  await history('redo-stage',false);await value(pivot,'A5','总计');await pic('redo-stage');
-  await history('redo-pivot',false);await emptyAt();await resultAt();await pic('redo-pivot');
+  await history('undo-values');await inspect('undo-values','stage');await region(pivot,'A',1,totals.map(r=>[r[0]]));await value(pivot,'B5','');await pic('undo-values');
+  await history('undo-rows');await inspect('undo-rows','empty');await wait(place);await pic('undo-rows');
+  await history('undo-pivot');await inspect('undo-pivot','table');await originalAt();await gone(dock);await pic('undo-pivot');
+  await history('redo-empty',false);await inspect('redo-empty','empty');await emptyAt();await value(pivot,'A1','');await wait(place);await pic('redo-empty');
+  await history('redo-stage',false);await inspect('redo-stage','stage');await value(pivot,'A5','总计');await pic('redo-stage');
+  await history('redo-pivot',false);await inspect('redo-pivot','both');await emptyAt();await resultAt();await pic('redo-pivot');
   assert.equal((await status()).dirty,false);
+  if(process.env.MOKREW_XLSX_QUERY_RESTORE==='1'){
+    // A second traversal must restore the query itself, not a static copy
+    // of its visible results or an orphaned pivot cache.
+    for(const name of ['values','rows','pivot'])await history('restore-'+name);
+    await inspect('restored','table');await originalAt();await gone(dock);
+    await saveDocument();
+    const data=bytes(book),parts=unzipSync(data);
+    const entries=Object.keys(parts);
+    assert.ok(!entries.some(n=>/^xl\/pivot(?:Cache|Tables)\//u.test(n)));
+    assert.equal(entries.filter(n=>/^xl\/queryTables\/queryTable\d+\.xml$/u.test(n)).length,1);
+    assert.equal(entries.filter(n=>/^xl\/tables\/table\d+\.xml$/u.test(n)).length,1);
+    assert.equal((await state()).dirty,false);
+    if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'restored.xlsx'),data);
+    const expected=unzipSync(initialBytes);
+    const hashes=z=>Object.fromEntries(Object.entries(z).map(([name,part])=>[name,sha(part)]));
+    trace.restored={sha256:sha(data),original:hashes(expected),parts:hashes(parts)};
+    // Undo must restore every part. Sheet ids already exposed to clients
+    // stay reserved so a stale reference cannot identify a different sheet.
+    const workbook='xl/workbook.xml';
+    const reservation='<ext uri="urn:mokrew:xlsx:sheet-identity:1"><mkSheet:sheetIdentity xmlns:mkSheet="urn:mokrew:xlsx:sheet-identity:1" maximumId="4"/></ext>';
+    const before=strFromU8(expected[workbook]),restored=strFromU8(parts[workbook]);
+    assert.ok(!before.includes('sheet-identity:')&&before.includes('</extLst>'));
+    assert.equal(restored,before.replace('</extLst>',reservation+'</extLst>'));
+    assert.deepEqual(Object.keys(parts).sort(),Object.keys(expected).sort());
+    for(const name of entries)if(name!==workbook)assert.equal(trace.restored.parts[name],trace.restored.original[name],name);
+    trace.restored.onlyDifference=reservation;
+    await pic('restored');
+    await reopenSavedOffice(book,grid);await inspect('reopened','table');await originalAt();
+    await edit();await point('B3');await manage('restored',1);await openEditor();
+    await pic('restored-preview');await click(editor,'关闭');await gone(editor);
+    assert.equal(sha(bytes(book)),trace.restored.sha256);
+    assert.equal(sha(bytes(source)),trace.inputs['refresh330.xlsx']);
+    console.log('Query history restored and reopened');
+    return;
+  }
   await reopenSavedOffice(book,grid);await emptyAt();await resultAt();await pic('reopen');
   assert.equal(sha(bytes(book)),trace.saves.retarget.sha256);assert.equal(sha(bytes(source)),trace.inputs['refresh330.xlsx']);
   console.log('Query retarget passed');

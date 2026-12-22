@@ -1,5 +1,5 @@
-import { button, element } from './dom.js';
-import type { Caption, Fields } from './office-ribbon.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
 
 type Insertion = {
   table: HTMLTableElement;

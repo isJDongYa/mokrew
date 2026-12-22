@@ -1,4 +1,4 @@
-import {button,element,input} from './dom.js';
+import { button, element, input } from '@mokrew/workbench/ui/elements';
 import type {Workbench} from './web.js';
 
 // Display colors only. Workbook fills, styles and saved conditional formats stay intact.

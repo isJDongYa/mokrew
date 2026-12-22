@@ -1,12 +1,14 @@
+import { wordMenuBranch, type WordMenuEntry } from './word-native-menu.js';
 import { wordSplitButton } from './word-split-button.js';
-import { pageNumberText } from './word-page-number.js';
+import { pageNumberText, wordChapterNumbers } from '@mokrew/document/docx/pagination';
 import { changes, flag, openWordSettings, opt, wordCentimeters } from './word-settings.js';
 import { chooseWordPicture } from './word-picture.js';
 import type { OfficeView } from './office-workbench.js';
 import { wordDate } from './word-insert-tools.js';
-import { button, element, input } from './dom.js';
-import { records, object } from './office-ribbon.js';
-import type { Caption, Fields, OfficeTools } from './office-ribbon.js';
+import { button, element, input } from '@mokrew/workbench/ui/elements';
+import { records, object } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeTools } from './office-ribbon.js';
 
 type StoryKind = 'header' | 'footer';
 type StoryType = 'default' | 'first' | 'even';
@@ -22,9 +24,55 @@ export function wordPageStoryTarget(region: HTMLElement): WordPageStory | undefi
 
 export type WordStorySurface = {
   settings(target:WordPageStory):void;
-  current(): (WordPageStory & { page:number }) | undefined;
+  current(story?:StoryKind): (WordPageStory & { page:number }) | undefined;
+  boundary(page:number,sectionId:string):Fields[]|undefined;
   reveal(story:StoryKind,sectionId:string,page:number,mirror:boolean):void;
 };
+
+export function wordInsertHeader(tools:OfficeTools,word:Fields,surface:WordStorySurface|undefined,
+  enabled:boolean,open:()=>void) {
+  const title:Caption=['页眉','Header'];
+  const trigger=tools.action(title,'panel-top',open);
+  return wordMenuBranch(trigger,(section,activate)=>{
+    const actions:WordMenuEntry[]=[{section,group:tools.label(['页眉和页脚','Headers and footers']),
+      label:tools.label(title),run:()=>activate(trigger)}];
+    const current=surface?.current('header');
+    if(!current)return actions;
+    const {type,sectionId}=current;
+    const sections=records(word.sections);
+    const index=sections.findIndex(s=>s.id===sectionId);
+    if(index<0)return actions;
+    const source=records(sections[index]?.headers).find(s=>s.type===type);
+    const paragraphs=records(source?.blocks).filter(b=>b.type==='paragraph');
+    // A rule belongs to the page's own header variant, never the body caret.
+    const edges=paragraphs.map(p=>object(object(object(p.paragraphFormat).borders).bottom));
+    const last=edges.findLastIndex(b=>!!b.style&&b.style!=='none'&&b.style!=='nil');
+    const edge=edges[last];
+    const paragraph=last>=0?last:Math.max(0,paragraphs.length-1);
+    const color=typeof edge?.color==='string'&&/^#[0-9a-f]{6}$/iu.test(edge.color)?edge.color:'#000000';
+    const where=tools.label(['第 '+(index+1)+' 节','Section '+(index+1)])+' · '+tools.label(
+      type==='first'?['首页页眉','First page header']:type==='even'?['偶数页页眉','Even page header']:
+        word.evenAndOddHeaders?['奇数页页眉','Odd page header']:['页眉','Header']);
+    const linked=source?.inherited?tools.label([' · 同前节',' · Linked to previous']):'';
+    const caption:Caption=['页眉横线颜色','Header rule color'];
+    actions.push({section,group:tools.label(['页眉横线','Header rule']),subgroup:tools.label(caption),
+      label:tools.label(['更多颜色','More colors']),disabled:!enabled||!!word.trackChanges,run:()=>{
+        openWordSettings(tools,trigger,caption,[{name:[where+linked,where+linked],fields:[
+          {key:'ruleColor',title:['横线颜色','Rule color'],type:'color',value:color},
+        ]}],v=>{
+          if(!v.ruleColor||edge&&color.toLowerCase()===v.ruleColor.toLowerCase())return;
+          return {kind:'word.editPageStory',sectionId,story:'header',type,action:'decorate',paragraph,
+            ...(!edge?{rule:'single'}:{}),ruleColor:v.ruleColor};
+        },(node,v)=>{
+          const line=element('div');
+          line.style.borderBottom='2px solid '+v.ruleColor;
+          node.replaceChildren(element('span','',where+linked),line);
+          if(!edge)node.append(tools.label(['确认后将在页眉中添加单线。','Confirm to add a single line to the header.']));
+        });
+      }});
+    return actions;
+  });
+}
 
 const placement=(side:string|undefined,even:boolean)=>side==='inside' ? even?'right':'left' :
   side==='outside' ? even?'left':'right' : side;
@@ -62,22 +110,38 @@ function numberPosition(section:Fields,story:StoryKind,type:StoryType,evenAndOdd
 
 export function wordNumberPresets(tools:OfficeTools,word:Fields,surface:WordStorySurface,enabled:boolean,arrow=false) {
   const name=tools.label(['页码预设','Page number presets']);
-  const trigger=tools.action(['页码预设','Page number presets'],arrow?'chevron-down':'hash',anchor=>{
+  const controls=()=>{
     const target=surface.current();
     const section=records(word.sections).find(s=>s.id===target?.sectionId);
     if(!target||!section)return;
     const {sectionId,page,type}=target;
+    const positions=[['left','左侧','left'],['center','中间','center'],['right','右侧','right'],
+      ['inside','内侧','inside'],['outside','外侧','outside']] as const;
+    const at=(story:StoryKind)=>numberPosition(section,story,type,!!word.evenAndOddHeaders);
+    const other=target.story==='header'?'footer':'header';
+    const current=at(target.story)?target.story:at(other)?other:target.story;
+    const apply=(story:StoryKind,side:string)=>{
+      const base={kind:'word.editPageStory',sectionId,story};
+      tools.app.act(async()=>{
+        await tools.dispatch(changes(numberCommands(word,base,type,side)));
+        surface.reveal(story,sectionId,page,side==='inside'||side==='outside');
+      });
+    };
+    const settings=(documentWide=false)=>openWordPageNumbers(tools,trigger,word,sectionId,current,type,
+      surface.boundary(page,sectionId),documentWide);
+    const erase=()=>tools.app.act(()=>tools.dispatch({kind:'word.editPageStory',story:current,sectionId,type,action:'deletePageNumbers'}));
+    return {positions,at,current,apply,settings,erase};
+  };
+  const trigger=tools.action(['页码预设','Page number presets'],arrow?'chevron-down':'hash',anchor=>{
+    const options=controls();
+    if(!options)return;
+    const {positions,at,current,apply,settings,erase}=options;
     const panel=element('div','menu word-number-presets');
     panel.setAttribute('role','dialog');
     panel.setAttribute('aria-label',name);
     panel.append(element('span','',tools.label(['预设样式','Presets'])));
     const grid=element('div','word-number-grid');
     panel.append(grid);
-    const positions=[['left','左侧','left'],['center','中间','center'],['right','右侧','right'],
-      ['inside','内侧','inside'],['outside','外侧','outside']] as const;
-    const at=(story:StoryKind)=>numberPosition(section,story,type,!!word.evenAndOddHeaders);
-    const other=target.story==='header'?'footer':'header';
-    const current=at(target.story)?target.story:at(other)?other:target.story;
     const close=()=>tools.app.popups.close();
     for(const story of ['header','footer'] as const) {
       const top=story==='header';
@@ -87,11 +151,7 @@ export function wordNumberPresets(tools:OfficeTools,word:Fields,surface:WordStor
         const mirror=side==='inside'||side==='outside';
         const tile=button(title,()=>{
           close();
-          const base={kind:'word.editPageStory',sectionId,story};
-          tools.app.act(async()=>{
-            await tools.dispatch(changes(numberCommands(word,base,type,side)));
-            surface.reveal(story,sectionId,page,mirror);
-          });
+          apply(story,side);
         });
         tile.dataset.story=story;
         tile.dataset.position=side;
@@ -111,11 +171,11 @@ export function wordNumberPresets(tools:OfficeTools,word:Fields,surface:WordStor
     }
     const more=button(tools.label(['页码…','Page numbers…']),()=>{
       close();
-      openWordPageNumbers(tools,trigger,word,sectionId,current,type);
+      settings();
     });
     const remove=button(tools.label(['删除页码','Remove page numbers']),()=>{
       close();
-      tools.app.act(()=>tools.dispatch({kind:'word.editPageStory',story:current,sectionId,type,action:'deletePageNumbers'}));
+      erase();
     });
     const empty=element('span','word-number-blank');
     empty.setAttribute('aria-hidden','true');
@@ -142,7 +202,25 @@ export function wordNumberPresets(tools:OfficeTools,word:Fields,surface:WordStor
   },{disabled:!enabled,compact:arrow});
   trigger.setAttribute('aria-haspopup','dialog');
   trigger.setAttribute('aria-expanded','false');
-  return trigger;
+  return wordMenuBranch(trigger,section=>{
+    const options=controls();
+    if(!options)return [];
+    const {positions,at,current,apply,settings,erase}=options;
+    const group=tools.label(['页码','Page number']);
+    const entries:WordMenuEntry[]=[{
+      section,group,label:tools.label(['无页码','No page number']),disabled:!at(current),run:erase,
+    }];
+    for(const story of ['header','footer'] as const) {
+      const top=story==='header';
+      for(const [side,zh,en] of positions) {
+        const suffix=({left:'居左',right:'居右',center:'居中',inside:zh,outside:zh})[side];
+        const label=tools.label([(top?'顶端':'底端')+suffix,(top?'Top ':'Bottom ')+en]);
+        entries.push({section,group,label,separated:side==='left',checked:at(story)===side,run:()=>apply(story,side)});
+      }
+    }
+    entries.push({section,group,label:tools.label(['页码…','Page numbers…']),separated:true,run:()=>settings(true)});
+    return entries;
+  });
 }
 
 export function wordPageNumberGallery(tools:OfficeTools, word:Fields, sectionId:string, enabled:boolean, area:StoryKind='footer') {
@@ -151,7 +229,8 @@ export function wordPageNumberGallery(tools:OfficeTools, word:Fields, sectionId:
     {disabled:!enabled || !records(word.sections).some(s=>s.id===sectionId)});
 }
 
-export function openWordPageNumbers(tools:OfficeTools,anchor:HTMLElement,word:Fields,sectionId:string,area:StoryKind,variant?:StoryType) {
+export function openWordPageNumbers(tools:OfficeTools,anchor:HTMLElement,word:Fields,sectionId:string,area:StoryKind,
+  variant?:StoryType,boundary?:Fields[],documentWide=false) {
   const sections=records(word.sections);
   const section=sections.find(s=>s.id===sectionId);
   if (!section) return;
@@ -160,47 +239,73 @@ export function openWordPageNumbers(tools:OfficeTools,anchor:HTMLElement,word:Fi
   const variants = opt(['default','常规页','Regular pages']);
   if (section?.differentFirstPage) variants.push(...opt(['first','首页','First page']));
   if (word.evenAndOddHeaders) variants.push(...opt(['even','偶数页','Even pages']));
-    openWordSettings(tools,anchor,title,[{name:['本节页码','Section page numbers'],fields:[
+  const scopes=opt(['document','整篇文档','Whole document']);
+  if(boundary)scopes.push(...opt(['following','本页及之后','This page onwards']));
+  scopes.push(...opt(['section','本节','This section']));
+  const chapterOptions=opt(['off','不含章节号','No chapter number']);
+  for(let i=1;i<=9;i++)chapterOptions.push(...opt([String(i),'标题 '+i,'Heading '+i]));
+  const blocks=records(word.blocks);
+  const exampleIds=blocks.slice(Number(section.startBlockIndex),Number(section.endBlockIndex)).map(p=>String(p.id));
+  openWordSettings(tools,anchor,title,[{name:['页码设置','Page numbering'],fields:[
+      {key:'scope',title:['应用范围','Apply to'],value:documentWide?'document':'section',options:scopes},
       {key:'story',title:['区域','Area'],value:area,options:opt(['header','页顶','Top of page'],['footer','页底','Bottom of page'])},
       {key:'side',title:['位置','Position'],value:variant?'keep':'center',options:opt(['keep','保留原位置','Keep position'],['left','左','Left'],['center','中','Center'],
         ['right','右','Right'],['inside','内侧','Inside'],['outside','外侧','Outside'],['remove','无页码','No page number'])},
       {key:'variant',title:['应用于本节','In this section'],value:variant??'default',options:variants,
-        disabled:d=>d.side==='inside'||d.side==='outside'||d.side==='keep'},
+        disabled:d=>d.scope!=='section'||d.side==='inside'||d.side==='outside'||d.side==='keep'},
       {key:'numberFormat',title:['编号格式','Number format'],value:layout.pageNumberFormat??'decimal',
         options:opt(['decimal','1, 2, 3','1, 2, 3'],['decimalZero','01, 02, 03','01, 02, 03'],['upperRoman','I, II, III','I, II, III'],
           ['lowerRoman','i, ii, iii','i, ii, iii'],['upperLetter','A, B, C','A, B, C'],['lowerLetter','a, b, c','a, b, c'],
+          ['chineseCounting','一、二、三','一, 二, 三'],['chineseLegalSimplified','壹、贰、叁','壹, 贰, 叁'],
+          ['decimalFullWidth','１、２、３','１, ２, ３'],['decimalEnclosedCircle','①、②、③','①, ②, ③'],
           ['numberInDash','- 1 -, - 2 -','- 1 -, - 2 -']), disabled:d=>d.side==='remove'},
+      {key:'chapterStyle',title:['章节起始样式','Chapter starts with'],value:layout.pageChapterStyle??'off',
+        options:chapterOptions,disabled:d=>d.side==='remove'},
+      {key:'chapterSeparator',title:['章节分隔符','Chapter separator'],value:layout.pageChapterSeparator??'hyphen',
+        options:opt(['hyphen','‑','‑'],['period','.','.'],['colon',':',':'],['enDash','–','–'],['emDash','—','—']),
+        disabled:d=>d.chapterStyle==='off'||d.side==='remove'},
       {key:'numbering',title:['页码编号','Page numbering'],value:layout.pageNumberStart==null?'continue':'restart',
         options:opt(['continue','续前节','Continue from previous section'],['restart','重新编号','Start at']),disabled:d=>d.side==='remove'},
       {key:'start',title:['起始页码','Start at'],value:layout.pageNumberStart??1,type:'number',min:0,max:2147483647,step:1,
         required:true,disabled:d=>d.numbering!=='restart'||d.side==='remove'},
     ]}],(d,dirty)=>{
-      const base={kind:'word.editPageStory',story:d.story,sectionId};
-      if (d.side==='remove') return {...base,action:'deletePageNumbers',type:d.variant};
-      const commands:Fields[]=[];
-      const layoutChanges:Fields={};
-      if (dirty.has('numberFormat')) layoutChanges.pageNumberFormat=d.numberFormat;
-      if (dirty.has('numbering')||dirty.has('start')) layoutChanges.pageNumberStart=d.numbering==='restart'?Number(d.start):null;
-      if (Object.keys(layoutChanges).length) commands.push({kind:'word.setSectionLayout',sectionId,...layoutChanges});
-      if (d.side==='keep') return commands.length?changes(commands):undefined;
-      return changes([...commands,...numberCommands(word,base,d.variant,d.side)]);
+      const renumber=dirty.has('numbering')||dirty.has('start');
+      // Other sections can use a different format even when the chosen value
+      // equals the current section's default.
+      const format=dirty.has('numberFormat')||renumber&&d.scope!=='section'?d.numberFormat:undefined;
+      const restart=renumber?d.numbering==='restart'?Number(d.start):null:undefined;
+      const chapter=dirty.has('chapterStyle')||dirty.has('chapterSeparator')
+        ? {pageChapterStyle:d.chapterStyle==='off'?null:Number(d.chapterStyle),
+          pageChapterSeparator:d.chapterStyle==='off'?null:d.chapterSeparator} : undefined;
+      if(d.side==='keep'&&format===undefined&&restart===undefined&&!chapter)return;
+      const actions=scopedNumbers(word,sections.indexOf(section),d.story!,d.variant!,d.side!,d.scope!,boundary,format,restart,chapter);
+      if(actions.length)return changes(actions);
     },(node,d)=>{
       node.replaceChildren();
       const mirror=d.side==='inside'||d.side==='outside';
+      const chapter=d.chapterStyle==='off'?undefined:wordChapterNumbers(blocks,{...section,pageLayout:{
+        pageChapterStyle:Number(d.chapterStyle),pageChapterSeparator:d.chapterSeparator,
+      }})?.(exampleIds,'').current;
       for (const even of mirror?[true,false]:[d.variant==='even']) {
         const sheet=element('div','word-number-sample');
         sheet.style.alignItems=d.story==='header'?'start':'end';
         if (d.side!=='remove') {
           const value=d.numbering==='restart'?Number(d.start):2;
-          const mark=element('strong','',pageNumberText(value+(mirror&&Boolean(value%2)===even?1:0),d.numberFormat));
+          const mark=element('strong','',(chapter??'')+pageNumberText(value+(mirror&&Boolean(value%2)===even?1:0),d.numberFormat));
           mark.style.textAlign=d.side==='keep'?'center':placement(d.side,even)??'center';
           sheet.append(mark);
         }
         node.append(sheet);
       }
-      node.append(tools.label(d.side==='keep'?['仅调整本节页码格式或起始值。','Change numbering in this section without moving fields.']:d.side==='remove'?['仅删除本节所选区域的页码域，保留手工数字。','Remove PAGE fields only in this area of the section.']:
-        mirror?['启用奇偶页不同，本节常规页和偶数页分别对齐。','Enable different even pages and align both sides in this section.']:
-        ['替换本节所选区域的页码域。','Replace PAGE fields in this part of the section.']));
+      const label=scopes.find(([value])=>value===d.scope)?.[1];
+      if(label)node.append(element('strong','',tools.label(label)));
+      if(d.side!=='remove'&&d.chapterStyle!=='off'&&!chapter)node.append(element('span','',tools.label([
+        '本节没有匹配的编号标题，页码将省略章节号。','No matching numbered heading in this section. The page number will omit the chapter.',
+      ])));
+      node.append(tools.label(d.side==='keep'?['仅调整页码格式或起始值，保留页码位置。','Change numbering without moving fields.']:
+        d.side==='remove'?['删除所选区域的页码域，保留手工数字。','Remove PAGE fields in the selected area, preserving literal numbers.']:
+        mirror?['启用奇偶页不同，常规页和偶数页分别对齐。','Enable different even pages and align both sides.']:
+        ['替换所选区域的页码域。','Replace PAGE fields in the selected area.']));
     });
 }
 
@@ -494,6 +599,56 @@ export function pageNumberBoundary(word:Fields,first:HTMLElement|undefined,start
   return ops;
 }
 
+// A boundary is empty on the first page of a section and unavailable when
+// no editable body fragment owns the top of this page. Never move an edit
+// onto another page if the anchor cannot be resolved.
+function scopedNumbers(word:Fields,index:number,story:string,variant:string,side:string,scope:string,
+  boundary?:Fields[],format?:string,start?:number|null,chapter?:Fields):Fields[] {
+  const sections=records(word.sections);
+  if(!sections[index]||scope==='following'&&!boundary)return [];
+  const split=scope==='following'&&!!boundary?.length;
+  const commands:Fields[]=split?[...boundary!]:[];
+  const mirror=side==='inside'||side==='outside';
+  const first=scope==='document'?0:index;
+  let even=!!word.evenAndOddHeaders;
+  // The newly inserted section inherits its neighbours' page stories. If
+  // mirroring is enabled, copy the real later owners using their shifted ids.
+  const owners=split?sections.map((s,i)=>i<=index?s:{...s,id:'word:section:'+(i+1)}):sections;
+  for(let i=first;i<(scope==='section'?first+1:sections.length);i++){
+    const section=sections[i]!;
+    const layout=object(section.pageLayout);
+    const sectionId='word:section:'+(i+Number(split));
+    const base={kind:'word.editPageStory',story,sectionId};
+    if(side!=='remove'){
+      const patch:Fields={};
+      if(chapter)for(const [key,value] of Object.entries(chapter)){
+        if((layout[key]??null)!==value)patch[key]=value;
+      }
+      if(format!==undefined&&(layout.pageNumberFormat??'decimal')!==format)patch.pageNumberFormat=format;
+      // Set an explicit start only once. Every later section continues it.
+      const number=i===first?start:null;
+      if(start!==undefined&&((layout.pageNumberStart??null)!==number||split&&i===first))patch.pageNumberStart=number;
+      if(Object.keys(patch).length)commands.push({kind:'word.setSectionLayout',sectionId,...patch});
+    }
+    if(side==='keep')continue;
+    const types=scope==='section'?(mirror&&variant==='first'?['default','first']:[variant]):
+      ['default',...(even&&!mirror?['even']:[]),...(section.differentFirstPage?['first']:[])];
+    for(const type of types){
+      if(side==='remove'){
+        const source=records(section[story+'s']).find(s=>s.type===type);
+        if(records(source?.blocks).some(block=>records(block.runs).some(run=>run.field==='PAGE')))
+          commands.push({...base,action:'deletePageNumbers',type});
+        continue;
+      }
+      const position=mirror&&type==='first'?placement(side,false):side;
+      commands.push(...numberCommands({...word,sections:owners,evenAndOddHeaders:even},base,type,position));
+      if(mirror)even=true;
+    }
+  }
+  // Do not split a section for a no-op removal.
+  return split&&commands.length===boundary!.length?[]:commands;
+}
+
 // Keep the paper insertion point visible while the user tries positions.
 // Only the confirmation button writes to the document, in one undo step.
 export function paperPageNumbers(tools:OfficeTools,word:Fields,surface:WordStorySurface,atSectionStart:boolean,
@@ -569,27 +724,11 @@ export function paperPageNumbers(tools:OfficeTools,word:Fields,surface:WordStory
     const confirm=button(label(['确定','OK']),()=>{
       const selected=scope.querySelector<HTMLInputElement>('input:checked')?.value;
       if(!trigger.isConnected||!selected||surface.current()?.sectionId!==target.sectionId)return;
-      const insert=selected==='following'&&!atSectionStart;
-      if(insert&&!split)return;
-      const commands:Fields[]=insert?[...split!]:[];
+      const commands=scopedNumbers(word,index,target.story,target.type,side,selected,
+        atSectionStart?[]:split,format[0]);
+      if(!commands.length)return;
       const mirror=side==='inside'||side==='outside';
-      let even=!!word.evenAndOddHeaders;
-      const owner='word:section:'+(index+Number(insert));
-      for(let i=0;i<sections.length;i++){
-        if(selected!=='document'&&(i<index||(selected==='section'&&i!==index)))continue;
-        const section=sections[i]!;
-        const sectionId='word:section:'+(i+Number(insert));
-        const base={kind:'word.editPageStory',story:target.story,sectionId};
-        if((object(section.pageLayout).pageNumberFormat??'decimal')!==format[0])
-          commands.push({kind:'word.setSectionLayout',sectionId,pageNumberFormat:format[0]});
-        const variants=selected==='section'?(mirror&&target.type==='first'?['default','first']:[target.type]):['default',...(even&&!mirror?['even']:[]),
-          ...(section.differentFirstPage?['first']:[])];
-        for(const type of variants){
-          const position=mirror&&type==='first'?placement(side,false):side;
-          commands.push(...numberCommands({...word,evenAndOddHeaders:even},base,type,position));
-          if(mirror)even=true;
-        }
-      }
+      const owner='word:section:'+(index+Number(selected==='following'&&!atSectionStart));
       tools.app.popups.close();
       tools.app.act(async()=>{
         await tools.dispatch(changes(commands));

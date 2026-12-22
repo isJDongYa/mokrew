@@ -1,9 +1,10 @@
 import { sheetRange, sheetSeriesCell } from '@mokrew/document/sheet-layout';
-import { button, element, field, input } from './dom.js';
-import type { Anchor } from './dom.js';
+import { button, element, field, input } from '@mokrew/workbench/ui/elements';
+import type { Anchor } from '@mokrew/workbench/ui/elements';
 import { renderOfficeChart } from './office-chart.js';
-import { object, records, stringValue } from './office-ribbon.js';
-import type { Caption, Fields, OfficeTools } from './office-ribbon.js';
+import { object, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeTools } from './office-ribbon.js';
 
 type Column = { label: string; original: string[]; cells: HTMLInputElement[]; area: ReturnType<typeof sheetRange> };
 type Series = { index: unknown; label: string; name: HTMLInputElement; category: Column; value: Column; sizes?: Column };

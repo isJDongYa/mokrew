@@ -1,6 +1,6 @@
 import { officeArchive } from './office-print.js';
-import { object, records, stringValue } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { object, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 
 type SlideNotes = { number: number; title: string; outline: Fields[]; notes: string };
 

@@ -7,10 +7,12 @@ export class DocumentDevice implements CanvasEnvironment {
   constructor(private readonly canvas: CanvasEnvironment | undefined,
     readonly capability: string, readonly required: (request: DocumentFields) => boolean) {}
 
-  async context() {
+  async context(signal?: AbortSignal) {
+    signal?.throwIfAborted();
     try {
-      if (this.canvas) return await this.canvas.context();
+      if (this.canvas) return await this.canvas.context(signal);
     } catch (cause) {
+      signal?.throwIfAborted();
       throw this.unavailable(cause);
     }
     throw this.unavailable();
@@ -25,11 +27,11 @@ export class DocumentDevice implements CanvasEnvironment {
   // or a measured page alive does not keep the authorization alive.
   async run<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
     signal?.throwIfAborted();
-    await this.context();
+    await this.context(signal);
     signal?.throwIfAborted();
     const result = await task();
     signal?.throwIfAborted();
-    await this.context();
+    await this.context(signal);
     signal?.throwIfAborted();
     return result;
   }

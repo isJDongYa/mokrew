@@ -1,5 +1,5 @@
 import type { FileSearchHit } from '@mokrew/contracts/schema';
-import { button, element } from './dom.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
 
 export function highlightSearch(query: string, ignoreCase: boolean): RegExp {
   if (!query) return /(?!)/gu;

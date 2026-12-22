@@ -1,4 +1,4 @@
-import { button, element, icon, input } from './dom.js';
+import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from './web.js';
 
 // Chinese typesetting names map to point sizes, including half-point values.

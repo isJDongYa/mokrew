@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('mokrew', {
     },
   }:{}),
   localFilePath: file => webUtils.getPathForFile(file),
+  revealWorkbook: scope => ipcRenderer.invoke('mokrew/reveal-workbook',scope),
   openLocalFiles: paths => ipcRenderer.invoke('mokrew/open-local-files', paths),
   prepareFileWindow: local => ipcRenderer.invoke('mokrew/file-window-prepare', local),
   fileWindowReady: local => ipcRenderer.invoke('mokrew/file-window-ready', local),

@@ -1,5 +1,5 @@
-import { button, element } from './dom.js';
-import type { Caption } from './office-ribbon.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import type { Caption } from '@mokrew/workbench/ui/values';
 import type { PdfSelection } from './office-workbench.js';
 import type { PdfCanvasTool } from './pdf-reader.js';
 

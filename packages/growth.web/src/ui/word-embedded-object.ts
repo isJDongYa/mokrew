@@ -1,7 +1,7 @@
 import { attachmentThumbnail } from './office-attachment-thumbnail.js';
-import { element } from './dom.js';
-import { numeric, records, stringValue } from './office-ribbon.js';
-import type { Caption, Fields } from './office-ribbon.js';
+import { element } from '@mokrew/workbench/ui/elements';
+import { numeric, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
 import type { OfficeView } from './office-workbench.js';
 
 const fallbackFormats = ['png', 'jpg', 'jpeg', 'gif'];

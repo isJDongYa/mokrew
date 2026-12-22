@@ -1,6 +1,6 @@
-import { button, element } from './dom.js';
-import { officeLabel } from './office-ribbon.js';
-import type { Caption } from './office-ribbon.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Workbench } from './web.js';
 
 type Fields = Record<string, unknown>;

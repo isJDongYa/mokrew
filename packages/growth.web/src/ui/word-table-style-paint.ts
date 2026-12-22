@@ -1,6 +1,7 @@
-import { element } from './dom.js';
+import { element } from '@mokrew/workbench/ui/elements';
 import type { WordSelection } from './office-workbench.js';
-import { type Fields, type Caption, type OfficeTools, object, records, solidColor, stringValue } from './office-ribbon.js';
+import { type Fields, type Caption, object, records, solidColor, stringValue } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import { wordTableMergeTarget } from './word-table-tools.js';
 import { wordTableBorderCommands, type WordTablePen } from './word-table-border-panel.js';
 import { wordColorPalette, wordShadingColor } from './word-color-picker.js';

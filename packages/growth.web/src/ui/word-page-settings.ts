@@ -1,5 +1,6 @@
+import { wordMenuBranch } from './word-native-menu.js';
 import {type OfficeView} from './office-workbench.js';
-import { numeric, object, records, stringValue, type Caption, type Fields } from './office-ribbon.js';
+import { numeric, object, records, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
 import { cm, pts, changes, flag, openWordSettings, opt, unit, wordCentimeters, wordLauncher, type Field, type Values } from './word-settings.js';
 
 // Centimeters, short edge first. The menu and page setup dialog use the same
@@ -428,5 +429,9 @@ export function wordPageControls(view:OfficeView, sections:Fields[], id:string, 
     }),
     {label:tools.label(['自定义页边距','Custom margins']),separated:true,run:()=>open(marginMenu)},
   ]:[],true,'position');
+  wordMenuBranch(button,(section,activate)=>[
+    {section,group:tools.label(['纸张和分栏','Orientation and columns']),label:tools.label(['分栏','Columns']),run:()=>activate(button)},
+    {section:tools.label(['格式','Format']),label:tools.label(['分栏…','Columns…']),disabled:blocked,run:()=>open(button,true)},
+  ]);
   return {quick,launch,columns:button,marginMenu,openSetup:open,openPaper:(anchor:HTMLElement)=>open(anchor,false,true)};
 }

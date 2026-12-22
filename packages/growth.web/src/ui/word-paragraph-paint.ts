@@ -1,5 +1,7 @@
-import { element } from './dom.js';
-import { object, solidColor, stringValue, type Caption, type Fields, type OfficeTools } from './office-ribbon.js';
+import { wordMenuBranch } from './word-native-menu.js';
+import { element } from '@mokrew/workbench/ui/elements';
+import { object, solidColor, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import type { OfficeView, WordSelection } from './office-workbench.js';
 import { wordTableMergeTarget } from './word-table-tools.js';
 import { wordTableBorderCommands, type WordTablePen } from './word-table-border-panel.js';
@@ -135,6 +137,10 @@ export function wordParagraphPaint(view:OfficeView,word:Fields,paragraphs:Fields
     ...positions.map(([id,title])=>item(id,title)),
     {label:tools.label(['边框和底纹…','Borders and shading…']),separated:true,run:()=>more(menu)},
   ]:[],true);
+  wordMenuBranch(menu,(section,activate)=>[
+    {section,group:tools.label(['段落','Paragraph']),label:tools.label(['段落边框选项','Paragraph border options']),run:()=>activate(menu)},
+    {section,label:tools.label(['边框和底纹…','Borders and shading…']),run:()=>more(menu)},
+  ]);
   return {
     shading:wordSplitButton(apply,shadeOptions),borders:wordSplitButton(quick,menu),
     rememberShading:(value:Fields)=>{choice.shading=value.shading===null?null:object(value.shading);return value},

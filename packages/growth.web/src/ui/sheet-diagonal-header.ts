@@ -1,7 +1,8 @@
 import { sheetAddress, sheetAxes, sheetColumnWidth, sheetRange, sheetRowPoints, type SheetLayout } from '@mokrew/document/sheet-layout';
 import { sheetTextFont } from '@mokrew/document/xlsx/text-layout';
-import { button, element, field, input, type MenuAction } from './dom.js';
-import { object, records, stringValue, type Fields, type OfficeTools } from './office-ribbon.js';
+import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
+import { object, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import type { SheetSelection } from './office-workbench.js';
 import { applySheetCell, diagonalHeaderLabels } from './sheet-cell.js';
 

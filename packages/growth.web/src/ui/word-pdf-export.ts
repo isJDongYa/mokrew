@@ -1,8 +1,8 @@
-import {button,element,field,input,textButton} from './dom.js';
+import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import type {WordPrintPaper} from './word-print-layout.js';
 
 import type {PrintedPage,WordPdfProperties} from '@mokrew/contracts/document-engine';
-import {stringValue,type Fields} from './office-ribbon.js';
+import { stringValue, type Fields } from '@mokrew/workbench/ui/values';
 
 export type WordPdfSource={core:Fields;styles:Fields[];blocks:Fields[];bookmarks:Fields[]};
 type Localize=(zh:string,en:string)=>string;

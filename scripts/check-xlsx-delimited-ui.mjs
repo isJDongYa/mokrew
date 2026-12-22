@@ -1,3 +1,4 @@
+import { sheetDialogStyles } from './xlsx-dialog-styles.mjs';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -19,7 +20,7 @@ const content=readFileSync(join(fixtures,source)).toString('base64');
 const script=async(module,globalName)=>(await build({entryPoints:[join(web,'dist/ui/'+module+'.js')],
   globalName,bundle:true,write:false})).outputFiles[0].text;
 const code=await script('sheet-csv-import','csv')+'\n'+await script('sheet-data-tools','split');
-const css=['workbench','panels'].map(n=>readFileSync(join(web,'assets',n+'.css'),'utf8')).join('\n');
+const css=await sheetDialogStyles();
 const chrome=process.env.XLSX_TEST_CHROME;
 assert.ok(chrome&&existsSync(chrome),'Set XLSX_TEST_CHROME');
 const raw=(s,cell,sheetId=sheet)=>s.readWorkbookView({view:'xlsx-agent-ast',selector:{scope:'cell',sheetId,cell}}).xlsx.cell;

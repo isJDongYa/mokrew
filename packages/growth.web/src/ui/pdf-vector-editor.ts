@@ -1,4 +1,4 @@
-import { button, element } from './dom.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
 import type { PdfHitShape } from './pdf-path-hit.js';
 
 type Point={x:number;y:number};

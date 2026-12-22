@@ -1,6 +1,7 @@
-import { element, field, input } from './dom.js';
-import { numeric, records, stringValue } from './office-ribbon.js';
-import type { Fields, OfficeField, OfficeTools } from './office-ribbon.js';
+import { element, field, input } from '@mokrew/workbench/ui/elements';
+import { numeric, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeField, OfficeTools } from './office-ribbon.js';
 
 export type PdfDecoration = 'header' | 'footer' | 'page-number' | 'bates' | 'watermark';
 export type PdfDecorationPreview = (edit:Fields,page:number,signal:AbortSignal)=>Promise<Fields>;

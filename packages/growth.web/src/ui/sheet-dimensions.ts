@@ -1,6 +1,6 @@
 import { sheetColumn, sheetColumnPixels, sheetColumnWidth, sheetRowPixels, sheetRowPoints, type SheetLayout } from '@mokrew/document/sheet-layout';
-import { element } from './dom.js';
-import type { Fields } from './office-ribbon.js';
+import { element } from '@mokrew/workbench/ui/elements';
+import type { Fields } from '@mokrew/workbench/ui/values';
 
 export type SheetAxis = 'row' | 'column';
 export type SheetAxisCommand = (command: Fields) => Promise<void>;
@@ -48,33 +48,42 @@ export function sheetDimensionDrag(grid: HTMLElement, signal: AbortSignal, langu
   const zh = language.startsWith('zh');
   const number = new Intl.NumberFormat(language,{maximumFractionDigits:2});
 
-  type Resize = { sheetId: string; axis: SheetAxis; index: number; initialSize: number; digitWidth: number;
+  type Resize = { sheetId: string; axis: SheetAxis; index: number; initialSize: number; digitWidth: number; density:number;
     pointer: number; point: number; zoom: number; scale: number; boundary: number; direction: number; size: number; fit: () => void; active: boolean;
     spans: readonly SheetAxisSpan[]; scope: string };
   let drag: Resize | undefined;
+  let preview:HTMLElement|undefined;
   let previousClick: { axis: SheetAxis; index: number; sheetId: string; time: number } | undefined;
-  function showSize({ axis, initialSize, digitWidth, size, direction, boundary, scale, scope }: Resize): void {
+  function showSize({ axis, initialSize, digitWidth, density, size, direction, boundary, scale, scope }: Resize): void {
     guide.dataset.axis = axis;
     guide.hidden = false;
     const horizontal = axis === 'column';
     const where = boundary + direction * (size - initialSize) * scale;
     guide.style[horizontal ? 'left' : 'top'] = where + 'px';
+    if(drag?.active&&preview){
+      const sizeProperty=horizontal?'width':'height';
+      const delta=direction*(size-initialSize);
+      preview.style[sizeProperty]=size+'px';
+      for(let sibling=preview.nextElementSibling;sibling instanceof HTMLElement;sibling=sibling.nextElementSibling){
+        if(sibling.hasAttribute('data-axis'))sibling.style.translate=horizontal?delta+'px 0':'0 '+delta+'px';
+      }
+    }
     guide.toggleAttribute('data-flip-readout',where > (horizontal ? grid.clientWidth - 140 : grid.clientHeight - 25));
-    const measurement = horizontal ? number.format(sheetColumnWidth(size,digitWidth)) + (zh ? ' 字符' : ' char')
+    const measurement = horizontal ? number.format(sheetColumnWidth(size*density,digitWidth)) + (zh ? ' 字符' : ' char')
       : number.format(sheetRowPoints(size)) + (zh ? ' 磅' : ' pt');
     readout.value = scope + ' · ' + (size === 0 ? (zh ? '隐藏' : 'Hide') : measurement);
   }
   function update(event: PointerEvent): void {
     if (!drag || event.pointerId !== drag.pointer) return;
-    const { axis, digitWidth, initialSize, point, zoom, direction } = drag;
+    const { axis, digitWidth, initialSize, point, zoom, direction, density } = drag;
     const position = axis === 'column' ? event.clientX : event.clientY;
     if (!drag.active) {
       if (Math.abs(position - point) < 3) return;
       drag.active = true;
       if (event.type === 'pointermove' && event.buttons) grid.setPointerCapture(event.pointerId);
     }
-    const maximum = axis === 'column' ? sheetColumnPixels(255, digitWidth) : sheetRowPixels(409.5);
-    const size = initialSize + Math.round(direction * (position - point) / zoom);
+    const maximum = axis === 'column' ? sheetColumnPixels(255, digitWidth)/density : sheetRowPixels(409.5);
+    const size = initialSize + Math.round(direction * (position - point) * density / zoom) / density;
     drag.size = size <= 2 && size < initialSize ? 0 : Math.max(1, Math.min(maximum, size));
     showSize(drag);
   }
@@ -82,6 +91,14 @@ export function sheetDimensionDrag(grid: HTMLElement, signal: AbortSignal, langu
     const previous = drag;
     drag = undefined;
     guide.hidden = true;
+    if(preview&&previous){
+      delete preview.dataset.resizing;
+      preview.style[previous.axis==='column'?'width':'height']=previous.initialSize+'px';
+      for(let sibling=preview.nextElementSibling;sibling instanceof HTMLElement;sibling=sibling.nextElementSibling){
+        if(sibling.hasAttribute('data-axis'))sibling.style.removeProperty('translate');
+      }
+      preview=undefined;
+    }
     if (previous && grid.hasPointerCapture(previous.pointer)) grid.releasePointerCapture(previous.pointer);
     return previous;
   }
@@ -91,7 +108,7 @@ export function sheetDimensionDrag(grid: HTMLElement, signal: AbortSignal, langu
     update(event);
     const finished = clear();
     if (!finished) return;
-    const { sheetId, axis, index, size, digitWidth } = finished;
+    const { sheetId, axis, index, size, digitWidth, density } = finished;
     if (!finished.active) {
       if (previousClick?.axis === axis && previousClick.index === index && previousClick.sheetId === sheetId
           && event.timeStamp - previousClick.time < 500) {
@@ -103,7 +120,7 @@ export function sheetDimensionDrag(grid: HTMLElement, signal: AbortSignal, langu
     previousClick = undefined;
     if (size === finished.initialSize) return;
     commit(() => sheetAxisSizes(sheetId, axis, finished.spans,
-      axis === 'column' ? sheetColumnWidth(size, digitWidth) : sheetRowPoints(size),size === 0));
+      axis === 'column' ? sheetColumnWidth(size*density, digitWidth) : sheetRowPoints(size),size === 0));
   }, { signal });
   const cancel = (event: PointerEvent) => { if (event.pointerId === drag?.pointer) clear() };
   window.addEventListener('pointercancel', cancel, { signal });
@@ -118,7 +135,7 @@ export function sheetDimensionDrag(grid: HTMLElement, signal: AbortSignal, langu
   signal.addEventListener('abort', clear, { once: true });
 
   return function grip(label: string, header: HTMLElement, sheetId: string, axis: SheetAxis, index: number,
-    initialSize: number, nextSize: number, digitWidth: number, fit: () => void, spans: () => readonly SheetAxisSpan[]): HTMLElement {
+    initialSize: number, nextSize: number, digitWidth: number, fit: () => void, spans: () => readonly SheetAxisSpan[], density=1): HTMLElement {
     const handle = element('span', 'worksheet-heading-resize');
     handle.setAttribute('role', 'separator');
     handle.setAttribute('aria-orientation', axis === 'column' ? 'vertical' : 'horizontal');
@@ -138,7 +155,9 @@ export function sheetDimensionDrag(grid: HTMLElement, signal: AbortSignal, langu
       const boundary = (horizontal ? (direction < 0 ? box.left : box.right) - origin.left : box.bottom - origin.top) / gridScale;
       const ranges = spans();
       const caption = horizontal ? sheetColumn : String;
-      drag = { sheetId, axis, index, initialSize, digitWidth, fit, pointer: event.pointerId, direction,
+      preview = header;
+      preview.dataset.resizing = '';
+      drag = { sheetId, axis, index, initialSize, digitWidth, density, fit, pointer: event.pointerId, direction,
         point: horizontal ? event.clientX : event.clientY, zoom, scale:zoom/gridScale, boundary, size:initialSize, active:false, spans:ranges,
         scope:ranges.map(({min,max}) => min === max ? caption(min) : caption(min)+':'+caption(max)).join(', ') };
       showSize(drag);

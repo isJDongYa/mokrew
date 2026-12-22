@@ -2,7 +2,7 @@ import { documentExtensions } from '@mokrew/contracts/file-format';
 
 const types = [
   {
-    name: 'Word document', extensions: documentExtensions.docx,
+    name: 'Word document', format: 'docx', extensions: documentExtensions.docx,
     apple: ['com.microsoft.word.doc', 'org.openxmlformats.wordprocessingml.document',
       'org.openxmlformats.wordprocessingml.document.macroenabled', 'org.openxmlformats.wordprocessingml.template',
       'org.openxmlformats.wordprocessingml.template.macroenabled'],
@@ -11,14 +11,14 @@ const types = [
       'application/vnd.ms-word.template.macroenabled.12'],
   },
   {
-    name: 'Excel workbook', extensions: documentExtensions.xlsx,
+    name: 'Excel workbook', format: 'xlsx', extensions: documentExtensions.xlsx,
     apple: ['org.openxmlformats.spreadsheetml.sheet', 'org.openxmlformats.spreadsheetml.sheet.macroenabled',
       'org.openxmlformats.spreadsheetml.template', 'org.openxmlformats.spreadsheetml.template.macroenabled'],
     mime: ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.ms-excel.sheet.macroenabled.12',
       'application/vnd.openxmlformats-officedocument.spreadsheetml.template', 'application/vnd.ms-excel.template.macroenabled.12'],
   },
   {
-    name: 'PowerPoint presentation', extensions: documentExtensions.pptx,
+    name: 'PowerPoint presentation', format: 'pptx', extensions: documentExtensions.pptx,
     apple: ['com.microsoft.powerpoint.ppt', 'org.openxmlformats.presentationml.presentation',
       'org.openxmlformats.presentationml.presentation.macroenabled', 'org.openxmlformats.presentationml.template',
       'org.openxmlformats.presentationml.template.macroenabled', 'org.openxmlformats.presentationml.slideshow',
@@ -28,7 +28,7 @@ const types = [
       'application/vnd.ms-powerpoint.template.macroenabled.12', 'application/vnd.openxmlformats-officedocument.presentationml.slideshow',
       'application/vnd.ms-powerpoint.slideshow.macroenabled.12'],
   },
-  { name: 'PDF', extensions: documentExtensions.pdf, apple: ['com.adobe.pdf'], mime: ['application/pdf'] },
+  { name: 'PDF', format: 'pdf', extensions: documentExtensions.pdf, apple: ['com.adobe.pdf'], mime: ['application/pdf'] },
   {
     name: 'Text document', extensions: ['.txt', '.md', '.markdown', '.csv', '.tsv', '.json', '.yaml', '.yml', '.xml',
       '.html', '.css', '.js', '.ts', '.jsx', '.tsx', '.py', '.sh', '.log'],
@@ -48,9 +48,15 @@ const types = [
   },
 ];
 
-export const macDocumentTypes = types.map(type => ({
-  CFBundleTypeName: type.name, CFBundleTypeRole: type.role ?? 'Editor',
-  LSHandlerRank: 'Alternate', LSItemContentTypes: type.apple,
-}));
-export const windowsOpenWithExtensions = [...new Set(types.flatMap(type => type.extensions))];
-export const linuxOpenWithMimes = [...new Set(types.flatMap(type => type.mime))].join(';') + ';';
+export function fileAssociations(selection) {
+  const enabled = selection.browser ? types.filter(item => !item.format || selection.formats.includes(item.format)) : [];
+  const mimes = [...new Set(enabled.flatMap(type => type.mime))];
+  return {
+    macDocumentTypes: enabled.map(type => ({
+      CFBundleTypeName: type.name, CFBundleTypeRole: type.role ?? 'Editor',
+      LSHandlerRank: 'Alternate', LSItemContentTypes: type.apple,
+    })),
+    windowsOpenWithExtensions: [...new Set(enabled.flatMap(type => type.extensions))],
+    linuxOpenWithMimes: mimes.length ? mimes.join(';') + ';' : '',
+  };
+}

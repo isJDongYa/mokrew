@@ -1,6 +1,6 @@
 import { sheetColumn } from '@mokrew/document/sheet-layout';
 import type { sheetAxes } from '@mokrew/document/sheet-layout';
-import { button, element } from './dom.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
 
 type OutlineAxis = 'row' | 'column';
 type Axis = ReturnType<typeof sheetAxes>['rows'];

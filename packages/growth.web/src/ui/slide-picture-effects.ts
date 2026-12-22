@@ -1,5 +1,5 @@
-import { numeric, object } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { numeric, object } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import { shapePaint } from './slide-shape-geometry.js';
 
 type RGBA = [number, number, number, number];

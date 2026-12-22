@@ -10,11 +10,11 @@ import { canvasSand, file, net, processSand } from '@mokrew/contracts/environmen
 import { managedPrograms } from '@mokrew/contracts/domain';
 import { join } from 'node:path';
 import type { Wiring } from '@mokrew/growth';
-import type { GrowthContext } from '@mokrew/growth/module';
+import type { StorageContext } from '@mokrew/growth/module';
 import { pdfFastWebCopy } from './fast-web-copy.js';
 import { pdfConformanceCopy } from './pdf-conformance-copy.js';
 
-export function start(wiring: Wiring, { store }: GrowthContext) {
+export function start(wiring: Wiring, { store }: StorageContext) {
   const temporary = join(store.paths.tmp, 'pdf');
   const canvas = new DocumentDevice(wiring.optional(canvasSand), 'PDF 页面光栅化',
     request => ['ocr', 'compare-pdf', 'pdf-image-export', 'pdf-display-tile'].includes(String(request.view)));

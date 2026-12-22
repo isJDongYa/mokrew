@@ -1,4 +1,4 @@
-import type { Fields } from './office-ribbon.js';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import { officeClipboardRuns, readWordClipboard } from './word-clipboard.js';
 
 export type SlidePasteMode = 'source' | 'destination' | 'plain';

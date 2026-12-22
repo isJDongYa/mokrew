@@ -1,6 +1,6 @@
 import { toolOwnerArgs, type Tab } from '@mokrew/workbench/workbench';
-import { button, element, field, input, textButton } from './dom.js';
-import { officeLabel, records, type Fields } from './office-ribbon.js';
+import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
+import { officeLabel, records, type Fields } from '@mokrew/workbench/ui/values';
 import { slidePrintBytes, type PrintablePage } from './office-print.js';
 import { openPathPicker } from './path-picker.js';
 import { presentationOutputPages } from './slide-print-view.js';

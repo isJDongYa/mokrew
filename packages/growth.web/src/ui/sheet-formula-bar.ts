@@ -1,4 +1,4 @@
-import { button, element, updateIconButton } from './dom.js';
+import { button, element, updateIconButton } from '@mokrew/workbench/ui/elements';
 
 const collapsed = 27;
 const expanded = 77;

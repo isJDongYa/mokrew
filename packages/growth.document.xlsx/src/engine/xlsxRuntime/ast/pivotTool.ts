@@ -167,8 +167,15 @@ export function planNativeXlsxPivot(ast,command,editing,preview) {
   const [functionName,operation]=extended?[subtotal,subtotal]:functions.get(subtotal);
   const summary={sum:'求和项',average:'平均值项',count:'计数项',countNums:'数值计数项',max:'最大值项',min:'最小值项'};
   const localized=query||tableName||editing?.localized;
-  const fieldCaption=localized?summary[subtotal]+':'+headers[valueField]:
+  const generatedCaption=localized?summary[subtotal]+':'+headers[valueField]:
     extended&&editing.table.dataFields[0].name||functionName+' of '+headers[valueField];
+  const previousMeasure=editing?.table?.dataFields[0];
+  const explicitName=editing?.presentation?.valueCaption;
+  if(explicitName!==undefined&&(typeof explicitName!=='string'||!explicitName.trim()||explicitName.length>255||
+    explicitName!==previousMeasure?.name&&headers.some(h=>h.toLowerCase()===explicitName.trim().toLowerCase())))
+    throw new Error('请为值字段填写不与源字段重名的有效名称。');
+  const unchanged=previousMeasure?.field===valueField&&previousMeasure?.subtotal===subtotal;
+  const fieldCaption=explicitName?.trim()||(unchanged&&previousMeasure.name)||generatedCaption;
   const dataCaption=localized?(headers.includes('值')?'透视值':'值'):(headers.includes('Values') ? 'Pivot values' : 'Values');
   const totalCaption=localized?'总计':'Grand Total';
   const byRow=new Map(),byColumn=new Map(),byBoth=new Map();
@@ -404,7 +411,9 @@ export function readXlsxPivotTool(ast,request) {
       return {label:header.value ?? cell,index,numeric};
     })};
   }
-  const plan=planNativeXlsxPivot(ast,request);
+  // The target sheet is allocated only when the batch is accepted.
+  const newSheet=request.sourceTableId&&typeof request.sheetId==='string'&&request.sheetId.startsWith('@new:');
+  const plan=planNativeXlsxPivot(ast,request,undefined,newSheet?captureXlsxPivotSource(ast,request):undefined);
   return {name:plan.definition.name,destination:plan.destination,blockers:plan.blockers,collisions:plan.collisions.slice(0,30),
     collisionCount:plan.collisions.length,rows:plan.rows.slice(0,100).map(row=>row.fields.map(({cell,value})=>({cell,value})))};
 }

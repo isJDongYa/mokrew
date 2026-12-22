@@ -1,6 +1,6 @@
-import { button, element } from './dom.js';
-import { numeric, object } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import { numeric, object } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import type { Workbench } from './web.js';
 
 export type DrawingBox = { x: number; y: number; width: number; height: number };

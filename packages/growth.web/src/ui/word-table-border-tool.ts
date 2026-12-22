@@ -1,5 +1,5 @@
-import { element } from './dom.js';
-import type { Fields } from './office-ribbon.js';
+import { element } from '@mokrew/workbench/ui/elements';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import type { WordTablePen } from './word-table-border-panel.js';
 import { wordCell } from './word-table-selection.js';
 

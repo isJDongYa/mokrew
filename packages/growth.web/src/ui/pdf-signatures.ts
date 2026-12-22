@@ -1,6 +1,6 @@
-import { button, element, textButton } from './dom.js';
-import { officeLabel, records, stringValue } from './office-ribbon.js';
-import type { Caption, Fields } from './office-ribbon.js';
+import { button, element, textButton } from '@mokrew/workbench/ui/elements';
+import { officeLabel, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
 import type { Workbench } from './web.js';
 
 const integrityLabels: Record<string, Caption> = {

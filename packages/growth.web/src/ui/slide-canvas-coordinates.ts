@@ -1,4 +1,4 @@
-import { element } from './dom.js';
+import { element } from '@mokrew/workbench/ui/elements';
 
 export function slideDrawingTransform(degrees: number, axisRatio: number, horizontal = false, vertical = false): string {
   if (!degrees && !horizontal && !vertical) return '';

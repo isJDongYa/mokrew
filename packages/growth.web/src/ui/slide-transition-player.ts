@@ -1,6 +1,6 @@
 import { pptxTransitionDuration, pptxTransitionPlayback, type PptxTextMatch } from '@mokrew/document/drawing/pptx-transition';
-import { numeric, stringValue } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { numeric, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 
 const playing = new WeakMap<HTMLElement, () => void>();
 export function previewUsesPreviousSlide(authored: Fields, fallback: Fields): boolean {

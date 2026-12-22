@@ -1,4 +1,5 @@
 // Run with node_modules/.bin/electron scripts/check-xlsx-picture-ocr-desktop.mjs <fixture directory>.
+import { sheetDialogStyles } from './xlsx-dialog-styles.mjs';
 import {app,BrowserWindow,nativeImage} from 'electron';
 import {buildSync} from 'esbuild';
 import assert from 'node:assert/strict';
@@ -38,7 +39,7 @@ const main=async()=>{
     const initial=await api('document.mode',{id,edit:true});
     const scope={workspace,id};
     const bundle=buildSync({stdin:{resolveDir:process.cwd(),contents:`
-      import {sheetPictureOcr} from './packages/growth.web/src/ui/sheet-picture-ocr.ts';
+      import {sheetPictureOcr} from './packages/growth.document.xlsx/src/ui/sheet-picture-ocr.ts';
       import {OfficeTools} from './packages/growth.web/src/ui/office-ribbon.ts';
       import {Popups} from './packages/growth.web/src/ui/dom.ts';
       Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>window.copied=value}});
@@ -86,7 +87,7 @@ const main=async()=>{
     const html=join(root,'test.html');
     writeFileSync(html,'<!doctype html><html lang="zh"><body><button>图片</button><div id="overlays"></div></body></html>');
     await window.loadFile(html);
-    for(const name of ['workbench','panels','path-picker'])await window.webContents.insertCSS(readFileSync('packages/growth.web/assets/'+name+'.css','utf8'));
+    await window.webContents.insertCSS(await sheetDialogStyles(true));
     await run(bundle);
     await run('setup(...'+JSON.stringify([scope,sheet])+')');
     let scans=0;

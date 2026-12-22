@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {createHash,randomBytes} from 'node:crypto';
-import {readFileSync,existsSync} from 'node:fs';
+import {readFileSync,existsSync,copyFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {clickWordRibbon} from './docx-ribbon-controls.mjs';
 import {setupWordRibbon} from './check-docx-top-desktop.mjs';
 
 export const files=['docx-01-operations-handbook.docx'];
@@ -177,7 +178,22 @@ export async function checkHistory(c){
   c.passed('UI-F057','UI-F058','UI-F059','UI-F060');
 }
 
-export async function checkPassword(c){
+export async function checkReviewPassword(c){
+  let opened=0;
+  return checkPassword({...c,passed:()=>c.passed('UI-T265')},async()=>{
+    const tab='.document-ribbon:not([hidden]) [data-office-tab="review"]';
+    const selected=()=>c.evaluate('document.querySelector('+JSON.stringify(tab)+')?.ariaSelected==="true"');
+    if(!await selected())await c.mouseClick(tab);
+    await c.until(selected,'review tab');
+    await clickWordRibbon(c,'button[aria-label="文档加密"]');
+    const control=button(details,password);
+    await c.until(()=>c.evaluate('!!document.querySelector('+JSON.stringify(control)+')'),'local password copy');
+    await c.shot('review-protection-'+(++opened));
+    await c.mouseClick(control);
+  });
+}
+
+export async function checkPassword(c,native){
   const d=await ready(c),target=d.name.replace(/\.docx$/, '-protected.docx'),path=join(c.project,target);
   const temp=randomBytes(16).toString('hex'),mismatch='Z'+temp;
   const set=label=>encrypted+' input[aria-label="'+label+'"]';
@@ -188,7 +204,16 @@ export async function checkPassword(c){
   await d.clickGlyph(d.p,0);await d.typing(marker);await c.until(async()=>inserted(await d.word()),'test copy content');
   await d.roundtrip(w=>w.blocks[4].text===text,inserted);
   const before=await d.status();
-  await d.branch(security,'password-menu');await d.invoke(password);await d.observe(encrypted);
+  if(native){
+    await native();await d.observe(encrypted);
+    await c.valueOf(set('新打开密码'),temp);await d.exit(encrypted);
+    assert.ok(!existsSync(path));assert.equal(sha(d.path),d.base);
+    await d.snap('cancel-protection');
+    await native();
+  }else{
+    await d.branch(security,'password-menu');await d.invoke(password);
+  }
+  await d.observe(encrypted);
   await c.valueOf(set('新打开密码'),temp);await c.valueOf(set('重复打开密码'),mismatch);await d.click(save);
   assert.ok((await d.read(encrypted+' [role=status]','innerText')).includes('两次密码'));
   assert.equal(await d.read(picker,'open'),undefined);assert.ok(!existsSync(path));
@@ -231,5 +256,6 @@ export async function checkPassword(c){
   await c.shot('files-password-state');await d.exit(details);
   assert.equal(sha(path),copy);assert.equal(sha(d.path),d.base);
   d.record('file-password',d.name,{original:d.base,target,copy,events:d.entries,steps:['mismatch','save-copy','cancel','file-tree','incorrect','open','inspect']});
-  c.passed('UI-F055');
+  if(native)copyFileSync(path,join(c.savedChecklistSamples,target));
+  c.passed(native?'UI-N028':'UI-F055');
 }

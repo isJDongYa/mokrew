@@ -1,6 +1,6 @@
 import { sheetRange } from '@mokrew/document/sheet-layout';
-import { button,element,field,input,textButton } from './dom.js';
-import { officeLabel,type Caption } from './office-ribbon.js';
+import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
+import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { SheetSelection } from './office-workbench.js';
 import type { Workbench } from './web.js';
 import {mountQueryPivot,type QueryReport} from './sheet-query-pivot.js';
@@ -16,7 +16,7 @@ type Pivot={id:string;name:string;range:string;cacheId:number;records:number;dep
 
 export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:SheetSelection,
     query:(fields:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(command:Fields)=>Promise<void>,
-    dock?:{wrapper:HTMLElement;design:boolean;current:()=>SheetSelection|undefined;again:()=>void}) {
+    dock?:{wrapper:HTMLElement;design:boolean;automatic?:boolean;current:()=>SheetSelection|undefined;again:()=>void}) {
   const local=(caption:Caption)=>officeLabel(app,caption);
   const title=local(['透视字段布局','Pivot fields and layout']);
   const panel=element('div','menu form-popover sheet-pivot-fields');
@@ -53,14 +53,19 @@ export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:
   const transfer='text/x-mokrew-pivot-field';
 
   if (dock) {
-    app.popups.closeAll();
+    if(!dock.automatic)app.popups.closeAll();
+    let pinned=false;
+    const pin=button(local(['固定字段列表','Pin field list']),()=>{
+      pinned=!pinned;pin.setAttribute('aria-pressed',String(pinned));
+    },'pin');
+    pin.setAttribute('aria-pressed','false');tools.prepend(pin);
     dock.wrapper.querySelector<HTMLElement>('.sheet-pivot-dock')?.dispatchEvent(new Event('dismiss'));
     panel.className='sheet-pivot-fields sheet-pivot-dock';
     dock.wrapper.append(panel);
     const observe=new MutationObserver(()=>{
       const point=dock.current();
       const area=value&&sheetRange(value.range);
-      if(!panel.isConnected || !point || point.sheet!==selection.sheet || area &&
+      if(!panel.isConnected || !point || point.sheet!==selection.sheet || !pinned&&area &&
         (point.row<area.start.row || point.row>area.end.row || point.column<area.start.column || point.column>area.end.column))close();
     });
     observe.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['aria-selected']});

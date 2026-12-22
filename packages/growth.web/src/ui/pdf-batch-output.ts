@@ -1,7 +1,7 @@
 import { pdfPasswordRequiredCode } from '@mokrew/contracts/pdf-protection';
 import { requestDocumentPassword } from './pdf-protection.js';
-import { button, element, field, input } from './dom.js';
-import { numeric, object, officeLabel, records, stringValue, type Fields } from './office-ribbon.js';
+import { button, element, field, input } from '@mokrew/workbench/ui/elements';
+import { numeric, object, officeLabel, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
 import { openPathPicker } from './path-picker.js';
 import { pdfPageRange } from './pdf-ocr-panel.js';
 import type { Workbench } from './web.js';

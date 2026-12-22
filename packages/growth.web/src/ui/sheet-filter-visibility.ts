@@ -1,4 +1,4 @@
-import {button,element} from './dom.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
 import {localPanel} from './sheet-local-panels.js';
 import type {OfficeTools} from './office-ribbon.js';
 

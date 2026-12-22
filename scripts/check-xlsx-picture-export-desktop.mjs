@@ -17,7 +17,7 @@ async function run(){
     const exec=v=>window.webContents.executeJavaScript(v);
     const script=buildSync({stdin:{resolveDir:process.cwd(),contents:`
       import {sheetPictureExport,encodeSheetPicture} from './dist/tree/node_modules/@mokrew/growth.web/dist/ui/sheet-picture-export.js';
-      import {imageEffect} from './dist/tree/node_modules/@mokrew/growth.web/dist/ui/sheet-picture-effects.js';
+      import {imageEffect} from './dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/ui/sheet-picture-effects.js';
       const create=(w,h)=>{
         const c=document.createElement('canvas');c.width=w;c.height=h;
         const ctx=c.getContext('2d');

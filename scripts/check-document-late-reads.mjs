@@ -1,5 +1,6 @@
 // Run from the format tree after the session417 desktop scenario. Delay only
 // delivery of already-computed results. The provider, AST and edits are real.
+import { fixtureEngine } from './document-service-fixture.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync} from 'node:fs';
@@ -8,14 +9,14 @@ import {pathToFileURL} from 'node:url';
 import {setTimeout as wait} from 'node:timers/promises';
 
 const [format] = process.argv.slice(2);
-const tree = resolve('dist/tree');
+const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const data = realpathSync('tmp/arch07');
 const out = mkdtempSync(join(data, 'late-'));
 console.log(out);
 const read = file => JSON.parse(readFileSync(file, 'utf8'));
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const digest = value => sha(JSON.stringify(value));
-const ui = read(join(data, 'session417/files/session.json'));
+const ui = read(process.env.MOKREW_SESSION_EVIDENCE ?? join(data, 'session417/files/session.json'));
 const step = key => ui.steps.find(s => s.step === key);
 const build = sha(readFileSync(join(tree, 'tree-lock.json')));
 assert.equal(ui.build, build);
@@ -32,7 +33,7 @@ const {RunningTree} = await load('tree', 'startup');
 const {documentEngine} = await load('contracts', 'document-engine');
 const {start, release} = await load('growth.document.'+format, 'index');
 const contract = documentEngine(format);
-const source = read(join(tree, 'tree-lock.json')).components.find(p => p.declaration.id === 'mokrew.document.'+format);
+const installed = await fixtureEngine(format);
 const candidate = 'fixture.late.' + format;
 const scenario = {
   docx: {word:{scope:'paragraph', id:'word:para:E0000000'}},
@@ -69,7 +70,7 @@ try {
   };
   const preview = () => call('preview', position);
   app.tree.register({
-    declaration:{...source.declaration, id:candidate, provides:[contract]},
+    child:installed.child, declaration:{...installed.declaration, id:candidate, provides:[contract]},
     start(wiring) {
       const engine = start(wiring, {store:app.store});
       const project = engine.project.bind(engine);

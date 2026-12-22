@@ -1,5 +1,5 @@
 import {sheetRange, sheetRangeAxis} from '@mokrew/document/sheet-layout';
-import {button, element, input} from './dom.js';
+import { button, element, input } from '@mokrew/workbench/ui/elements';
 import type {SheetOutlineGroup} from './sheet-outline.js';
 import type {SheetSelection} from './office-workbench.js';
 import type {Workbench} from './web.js';

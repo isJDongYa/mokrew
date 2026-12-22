@@ -1,6 +1,7 @@
 import {sheetAxes,sheetRange,type SheetLayout} from '@mokrew/document/sheet-layout';
-import {button,element,field,input} from './dom.js';
-import {object,type Fields,type OfficeTools} from './office-ribbon.js';
+import { button, element, field, input } from '@mokrew/workbench/ui/elements';
+import { object, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import type {SheetSelection} from './office-workbench.js';
 import {localPanel,selectField} from './sheet-local-panels.js';
 

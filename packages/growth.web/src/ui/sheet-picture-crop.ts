@@ -1,7 +1,8 @@
 import {worksheetShapeGroups} from '@mokrew/document/drawing/worksheet-shapes';
 import {sheetAxes,sheetDrawingBox,type SheetLayout} from '@mokrew/document/sheet-layout';
-import {button,element} from './dom.js';
-import {object,stringValue,type Fields,type OfficeTools} from './office-ribbon.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import { object, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import {shapePreview} from './sheet-shape-preview.js';
 
 export function cropGallery(tools:OfficeTools,sheet:Fields,drawing:Fields,disabled:boolean,grid:()=>HTMLElement|undefined){

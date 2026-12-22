@@ -1,6 +1,6 @@
 import { pictureExportNames } from '@mokrew/document/drawing/pptx-picture-export';
-import { button, element, field, input } from './dom.js';
-import { officeLabel, stringValue, type Fields } from './office-ribbon.js';
+import { button, element, field, input } from '@mokrew/workbench/ui/elements';
+import { officeLabel, stringValue, type Fields } from '@mokrew/workbench/ui/values';
 import { canProcessPictures, type PictureExportSettings } from './pptx-picture-batch.js';
 import { pictureScope } from './pptx-picture-scope.js';
 import { slidePictureResources } from './slide-picture-resources.js';

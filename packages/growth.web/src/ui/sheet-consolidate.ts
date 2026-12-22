@@ -1,5 +1,5 @@
 import { sheetAddress, sheetRange } from '@mokrew/document/sheet-layout';
-import { button, element, input } from './dom.js';
+import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { openPathPicker } from './path-picker.js';
 import type { RangePicker } from './sheet-page-setup.js';
 import { gridPickButton } from './sheet-tool-controls.js';
@@ -19,6 +19,7 @@ export interface ConsolidationContext {
   editor:boolean;
   pick:RangePicker;
   revision:()=>number|undefined;
+  pivotSource?:(range:string)=>void;
 }
 
 const absolute=(ref:string)=>ref.replace(/([A-Z]+)(\d+)/gu,'$$$1$$$2');
@@ -30,8 +31,8 @@ export function openConsolidation(app:Workbench,sheetId:string,range:string,shee
     read:(query:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(edit:Fields)=>Promise<void>,
     locate:(cell:string)=>void,context?:ConsolidationContext):void {
   const t=(zh:string,en:string)=>app.language.startsWith('zh')?zh:en;
-  const title=t('合并计算','Consolidate');
-  const key=JSON.stringify([context?.scope.id,sheetId]);
+  const title=context?.pivotSource?t('合并计算透视来源','Consolidate source for PivotTable'):t('合并计算','Consolidate');
+  const key=JSON.stringify([context?.scope.id,sheetId,!!context?.pivotSource]);
   const memory=remembered.get(app)??new Map<string,Settings>();
   if(context)remembered.set(app,memory);
   const panel=element('div','menu sheet-analysis-tool sheet-consolidate');
@@ -102,6 +103,14 @@ export function openConsolidation(app:Workbench,sheetId:string,range:string,shee
   const overwrite=check(t('覆盖已有目标单元格','Overwrite occupied output cells'));
   const close=button(t('关闭','Close'),()=>app.popups.close(true));
   const submit=element('button','primary-button',t('确定','OK'));
+  if(context?.pivotSource){
+    top.node.checked=true;top.node.disabled=true;
+    left.node.checked=true;linked.node.checked=true;
+    details.open=true;
+    details.append(element('p','muted',t('先将合并结果写入目标区域，再从该区域创建透视表。两个步骤可分别撤销。',
+      'Write the consolidation to the destination first, then create a PivotTable from it. Each step can be undone separately.')));
+    submit.textContent=t('生成合并区域并继续','Consolidate and continue');
+  }
   submit.type='submit';
   const actions=element('div','sheet-consolidate-actions sheet-consolidate-footer');
   actions.append(close,submit);
@@ -282,7 +291,14 @@ export function openConsolidation(app:Workbench,sheetId:string,range:string,shee
       return;
     }
     if(!preview||preview.report.blockers.length||preview.report.collisionCount&&!overwrite.node.checked)return;
-    const {command,revision}=preview;
+    const {command,revision,report}=preview;
+    if(context?.pivotSource){
+      const labels=report.rows[0]?.fields.map(cell=>String(cell.value??'').trim())??[];
+      if(!command.useTopRow||labels.length<2||report.rowCount<2||labels.some(v=>!v)||new Set(labels).size!==labels.length){
+        status.textContent=t('请选择具有唯一标题和数据行的来源，或启用链接以保留首列标题。','Choose ranges with unique headers and data, or link to preserve the corner label.');
+        return;
+      }
+    }
     applying=true;
     form.inert=true;
     stopDirect();
@@ -303,6 +319,7 @@ export function openConsolidation(app:Workbench,sheetId:string,range:string,shee
       }
       if(panel.isConnected)app.popups.close(true);
       locate(String(command.destination));
+      if(context?.pivotSource)context.pivotSource(report.destination);
     }catch(error){
       applying=false;form.inert=false;
       if(!panel.isConnected)return;

@@ -1,5 +1,6 @@
-import { button, element, field, input, textButton } from './dom.js';
-import type { Caption, OfficeTools } from './office-ribbon.js';
+import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { OfficeTools } from './office-ribbon.js';
 
 const stampLibrary = [
   ['Approved', '已批准', 'review'], ['NotApproved', '未批准', 'review'], ['Draft', '草案', 'review'],

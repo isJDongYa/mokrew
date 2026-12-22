@@ -1,6 +1,6 @@
-import { toolOwnerKey, type Tab } from '@mokrew/workbench/workbench';
-import { button, element, icon, resourceIcon, type Anchor, type MenuAction } from './dom.js';
-import { officeLabel } from './office-ribbon.js';
+import { toolOwnerKey, toolOwnerArgs, type Tab } from '@mokrew/workbench/workbench';
+import { button, element, icon, resourceIcon, type Anchor, type MenuAction } from '@mokrew/workbench/ui/elements';
+import { officeLabel } from '@mokrew/workbench/ui/values';
 import { invoke, output } from './panels.js';
 import { openPathPicker } from './path-picker.js';
 import type { Workbench } from './web.js';
@@ -140,7 +140,12 @@ export function showSheetTabMenu(app: Workbench, tab: Tab, anchor: Anchor, optio
   row({ label: app.tr('save'), icon: 'save', run: () => options.run('save') },
     { label: app.tr('saveAs'), run: () => options.run('saveAs') });
   separator();
-  row({ label: local('打开文件位置', 'Open file location'), icon: 'folder-open', disabled: !tab.path, run: () => chooseWorkbook(app, tab, true) });
+  row({ label: local('打开文件位置', 'Open file location'), icon: 'folder-open', disabled: !tab.path, run: () => app.act(async()=>{
+    if(app.localRuntime&&tab.resource&&window.mokrew?.revealWorkbook&&await window.mokrew.revealWorkbook({
+      id:tab.resource,workspace:tab.workspaceId,...toolOwnerArgs(tab),
+    }))return;
+    chooseWorkbook(app,tab,true);
+  }) });
   row({ label: local('输出为 PDF', 'Export PDF'), icon: 'file-down', run: () => options.run('pdf') },
     { label: local('输出为图片', 'Export image'), run: () => options.run('image') });
   separator();

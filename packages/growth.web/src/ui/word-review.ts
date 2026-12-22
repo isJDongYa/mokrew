@@ -1,7 +1,7 @@
 import { wordRevisionAuthors, wordRevisionForMember, wordRevisionMembers, wordLogicalRevisions } from '@mokrew/document/docx/revision-selection';
-import { button, element } from './dom.js';
-import { officeLabel, stringValue, records, object } from './office-ribbon.js';
-import type { Caption, Fields } from './office-ribbon.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import { officeLabel, stringValue, records, object } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
 import type { Workbench } from './web.js';
 
 export const wordReviewModes = [

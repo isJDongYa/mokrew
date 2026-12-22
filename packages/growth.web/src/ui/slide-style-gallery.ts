@@ -1,5 +1,5 @@
-import { button, element, icon } from './dom.js';
-import { officeLabel } from './office-ribbon.js';
+import { button, element, icon } from '@mokrew/workbench/ui/elements';
+import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Workbench } from './web.js';
 
 export function mountSlideStyleGallery(app: Workbench, panel: HTMLElement, grid: HTMLElement, cards: readonly HTMLButtonElement[],

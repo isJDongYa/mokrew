@@ -1,5 +1,5 @@
-import { button, element, field } from './dom.js';
-import { object, officeLabel, stringValue } from './office-ribbon.js';
+import { button, element, field } from '@mokrew/workbench/ui/elements';
+import { object, officeLabel, stringValue } from '@mokrew/workbench/ui/values';
 import type { PdfObjectPick, PdfPickBox } from './pdf-object-picks.js';
 import type { Workbench } from './web.js';
 

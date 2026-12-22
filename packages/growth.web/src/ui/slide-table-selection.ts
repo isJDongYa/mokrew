@@ -1,6 +1,6 @@
 import { suppressSlideGestureClick, trackPointer } from './slide-canvas-controls.js';
-import { numeric, records, stringValue } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { numeric, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 
 export type SlideTableRange = {
   firstRow: number; lastRow: number; firstColumn: number; lastColumn: number; cells: Fields[];

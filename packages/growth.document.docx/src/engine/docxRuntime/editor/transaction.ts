@@ -1,4 +1,6 @@
 import { reconcileWordNativeVersions } from './native/wordNativeVersions.js';
+import { refreshStoreChecksums } from '../wordBindingChecksum.js';
+import { assertProtectedControls } from './controlProtection.js';
 import { checkDerivedPlan } from './derivedPlan.js';
 import { checkDocxPropertyTarget } from '../ast/propertyValues.js';
 import { editCoreProperty } from '../opc/coreProperties.js';
@@ -134,6 +136,7 @@ const nativeCommands = new Set([
   'word.setContentControlBinding',
   'word.updateContentControl',
   'word.updateContentControlOptions',
+  'word.removeContentControl',
   'word.insertRepeatingSectionItem',
   'word.deleteRepeatingSectionItem',
   'word.insertCoverPage',
@@ -167,7 +170,7 @@ const workbooks = new WeakMap<Uint8Array, ReturnType<typeof inspectChartWorkbook
 
 export function editDocxParts(
   ast: { word?: {
-      contentControls?: readonly {contentControlId:string; dataBinding?:unknown}[];
+      contentControls?: readonly {contentControlId:string; dataBinding?:unknown; type?:string;lock?:string;sourcePartPath?:string}[];
       numbering?: {partPath:string};
       styleSheet?: {partPath:string};
       partDiagnostics?: readonly {part:string; role?:string}[];
@@ -289,6 +292,12 @@ export function editDocxParts(
       if (this.has(path)) {
         const source=existingPart(path).tree;
         if(isDeepStrictEqual(source,tree))return;
+        if (!['word.updateContentControl','word.updateContentControlOptions','word.insertContentControl',
+              'word.removeContentControl','word.insertRepeatingSectionItem','word.deleteRepeatingSectionItem'].includes(command.kind)
+            && ast.word?.contentControls?.some(item=>item.sourcePartPath===path &&
+              (item.type==='group'||item.lock==='content'||item.lock==='both'))) {
+          assertProtectedControls(source,tree);
+        }
         reconcileWordNativeVersions(source,tree);
       }
       parts.set(path, changedDocxXmlPart(path, tree));
@@ -322,5 +331,9 @@ export function editDocxParts(
     applyWordDocumentCommand(entries, command, clock, draft.tree, partChanges);
     partChanges.write(main.path, draft.tree);
   }
+  refreshStoreChecksums(ast.word?.contentControls,path=>changedParts.has(path)?entries.get(path):undefined,{
+    readPart:partChanges.read,
+    write:(path,tree)=>partChanges.write(path,tree),
+  });
   return { xmlParts: [...parts.values()], entries: resources, embeddedWorkbooks: Object.freeze([...embedded.values()]), changedParts: Object.freeze([...changedParts].sort()) };
 }

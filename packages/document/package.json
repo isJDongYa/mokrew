@@ -131,6 +131,10 @@
       "types": "./src/drawing/shapeGeometry.ts",
       "default": "./dist/drawing/shapeGeometry.js"
     },
+    "./docx/open-type": {
+      "types": "./src/docx/open-type.ts",
+      "default": "./dist/docx/open-type.js"
+    },
     "./docx/reflow": {
       "types": "./src/docx/reflow.ts",
       "default": "./dist/docx/reflow.js"

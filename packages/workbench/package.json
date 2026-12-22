@@ -6,7 +6,20 @@
   "scripts": {
     "build": "tsc -p tsconfig.json"
   },
+  "mokrew": { "browserDirectory": "dist/ui" },
   "exports": {
+    "./ui/elements": {
+      "types": "./src/ui/elements.ts",
+      "default": "./dist/ui/elements.js"
+    },
+    "./ui/picture": {
+      "types": "./src/ui/picture.ts",
+      "default": "./dist/ui/picture.js"
+    },
+    "./ui/values": {
+      "types": "./src/ui/values.ts",
+      "default": "./dist/ui/values.js"
+    },
     "./question-ui": {
       "types": "./src/question-ui.ts",
       "default": "./dist/question-ui.js"

@@ -1,4 +1,4 @@
-import {button,element,input} from './dom.js';
+import { button, element, input } from '@mokrew/workbench/ui/elements';
 
 export const worksheetZoomBounds={min:10,max:400};
 // The automatic command stops below the manual limit. Confirmed with single
@@ -107,12 +107,13 @@ export function openSheetZoom(label:Label,value:number,apply:(value:number,fit:b
 
 // The grid is zoomed with its contents, but the scrollbar belongs to the
 // window. Keep it at the screen size defined by the workbench theme.
-export function setupWorksheetZoomScrollbar(scroller:HTMLElement){
+export function setupWorksheetZoomScrollbar(scroller:HTMLElement,density=1){
   if(!CSS.supports('selector(::-webkit-scrollbar)')||matchMedia('(forced-colors: active)').matches)return;
-  scroller.style.setProperty('--worksheet-control-zoom','var(--sheet-axis-zoom, 1)');
+  scroller.style.setProperty('--worksheet-control-zoom','calc(var(--sheet-axis-zoom, 1) * '+density+')');
 }
 
-export function worksheetFitScale(scroller:HTMLElement,box:DOMRect,width:number,height:number){
+export function worksheetFitScale(scroller:HTMLElement,box:DOMRect,width:number,height:number,headingPadding=0,
+  projected?:{rows:(scale:number)=>number;columns?:(scale:number)=>number;heading:number;margin:number}){
   const scrollbarWidth=scroller.offsetWidth-scroller.clientWidth;
   const scrollbarHeight=scroller.offsetHeight-scroller.clientHeight;
   const fixed=scroller.style.getPropertyValue('--worksheet-control-zoom')?
@@ -122,6 +123,24 @@ export function worksheetFitScale(scroller:HTMLElement,box:DOMRect,width:number,
   function ratio(available:number,content:number,scrollbar:number){
     return fixed&&scrollbar?(available-fixed)/Math.max(1,content):available/Math.max(1,content+scrollbar);
   }
-  const scale=Math.min(ratio(box.width,width,scrollbarWidth),ratio(box.height,height,scrollbarHeight));
+  if(projected){
+    // Fixed-pixel controls cannot be scaled with the row content. Reserve
+    // the visible half of the fill handle beyond the final cell.
+    const {rows,columns,heading,margin}=projected;
+    let lo=worksheetZoomBounds.min,hi=automaticZoomLimit;
+    while(hi>lo){
+      const mid=Math.ceil((lo+hi)/2),zoom=mid/100;
+      const reserved=(size:number)=>size?(fixed||size*zoom):0;
+      const occupied=rows(zoom)+(heading-headingPadding)*zoom+headingPadding+margin+reserved(scrollbarHeight);
+      const across=(columns?columns(zoom):width*zoom)+margin+reserved(scrollbarWidth);
+      if(occupied<=box.height && across<=box.width)lo=mid;
+      else hi=mid-1;
+    }
+    return lo;
+  }
+  // Fit against the nominal heading, reserving its full on-screen margins
+  // even below 100%. The previous zoom must not influence a second fit.
+  const scale=Math.min(ratio(box.width,width,scrollbarWidth),ratio(box.height,height,scrollbarHeight),
+    ratio(box.height-headingPadding,height-headingPadding,scrollbarHeight));
   return Math.max(worksheetZoomBounds.min,Math.min(automaticZoomLimit,Math.floor(100*scale)));
 }

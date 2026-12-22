@@ -1,5 +1,5 @@
-import { numeric, object, solidColor, stringValue } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { numeric, object, solidColor, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 
 const svg = 'http://www.w3.org/2000/svg';
 const lightAngles: Record<string,number> = { t:0,tr:45,r:90,br:135,b:180,bl:225,l:270,tl:315 };

@@ -3,7 +3,7 @@ import type { Terminal } from '@xterm/xterm';
 import { getTerminalThemePalette } from '@mokrew/workbench/theme/terminalTheme';
 import { browserSearchEngines, browserSearchUrl } from '@mokrew/contracts/browser-search';
 import type { BrowserSearchEngine } from '@mokrew/contracts/browser-search';
-import { button, element, field, icon, input } from './dom.js';
+import { button, element, field, icon, input } from '@mokrew/workbench/ui/elements';
 import { openPathPicker } from './path-picker.js';
 import { vendorModules } from './panels.js';
 import type { Panel } from './panels.js';

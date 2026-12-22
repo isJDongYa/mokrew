@@ -1,5 +1,6 @@
-import { button, element, input } from './dom.js';
-import { type Caption, type OfficeTools, type Fields, stringValue } from './office-ribbon.js';
+import { button, element, input } from '@mokrew/workbench/ui/elements';
+import { type Caption, type Fields, stringValue } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 
 export type Values = Record<string,string>;
 export type WordSettingsDraft = { page:number; values:Values };

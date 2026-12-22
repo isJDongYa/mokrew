@@ -3,6 +3,13 @@ import {homeTools,homeFixtures as fillFixtures} from './check-xlsx-home-tools-de
 export {fillFixtures};
 export async function checkVisibleClipboard(ctx){
   const t=await homeTools(ctx,'visible-clipboard');
+  // Keep the Chromium clipboard items in this disposable renderer.
+  await t.evaluate(`(()=>{let items=[];Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+    read:async()=>items,write:async next=>{items=next},
+    writeText:async text=>{items=[new ClipboardItem({'text/plain':new Blob([text],{type:'text/plain'})})]},
+    readText:async()=>items.length?(await items[0].getType('text/plain')).text():''
+  }})})()`);
+  console.log('ClipboardItem storage scoped to the test renderer');
   const {select,field,grid,click,wait,tool,menu,preview,roundtrip,ui,evaluate,read,shot,painted,until,value,button,finish,prove}=t;
   const hidden=async()=>!!(await preview('workbench')).workbook.sheets[0].layout.rows.find(r=>r.row===5)?.hidden;
   const pane='.sheet-find-dialog[open]';
@@ -17,14 +24,15 @@ export async function checkVisibleClipboard(ctx){
   assert.equal(scope,'C4,C6:C7');assert.deepEqual(selected.map(r=>r[0]),['C4','C6','C7']);
   assert.match(selected[0][1],/bottom/);assert.match(selected[1][1],/top/);
   await shot('visible-selection');
-  const copy=async expected=>{
+  const copy=async (expected,visible=false)=>{
     await click(tool('复制选区'));
-    await wait(grid+' .worksheet-copy-outline[data-sheet-copy=copy]');
+    if(!visible)await wait(grid+' .worksheet-copy-outline[data-sheet-copy=copy]');
+    await until(async()=>await evaluate('navigator.clipboard.readText()')===expected,'copy the selected rows');
     const text=await evaluate('navigator.clipboard.readText()');
     console.log('copy',JSON.stringify(text));
     assert.equal(text,expected);
   };
-  await copy('17\n18.2\n18.8');
+  await copy('17\n18.2\n18.8',true);
   const rows=async(...refs)=>{
     const cells=await read();return refs.map(ref=>String(cells[ref]?.value??'')).join('|');
   };
@@ -66,4 +74,87 @@ export async function checkVisibleClipboard(ctx){
     assert.ok(saved.J5);assert.equal(await destination(),'17|18.8|17|18.2|18.8');
     return {saved,hidden:await hidden(),transposed:await post()};
   });
+}
+const badge='.worksheet-fill-options:not([hidden])';
+async function setupFill(ctx,base){
+  const t=await homeTools(ctx,base);
+  const {select,painted,call,bar,frame,grid,read,wait,click,menu,status,evaluate,until}=t;
+  const series=async(column='H',last=9)=>{
+    const cells=await read();
+    return Array.from({length:last-3},(_,i)=>String(cells[column+(i+4)]?.value??'')).join('|');
+  };
+  const input=async(ref,value)=>{
+    await select(ref);await ctx.pressEnter(bar,value);
+    await until(async()=>String((await read())[ref]?.value)===value,'write '+ref);await painted();
+  };
+  const drag=async(from,to,check)=>{
+    await select(from);
+    const handle=grid+' .worksheet-fill-handle:not([hidden])';
+    await wait(handle);
+    const a=await ctx.mousePoint(handle),b=await ctx.mousePoint(grid+' td[data-cell='+to+']');
+    const before=await status();
+    await call('Input.dispatchMouseEvent',{type:'mouseMoved',...a});
+    await call('Input.dispatchMouseEvent',{type:'mousePressed',...a,button:'left',buttons:1,clickCount:1});
+    for(let i=1;i<=4;i++)await call('Input.dispatchMouseEvent',{type:'mouseMoved',button:'left',buttons:1,
+      x:a.x+(b.x-a.x)*i/4,y:a.y+(b.y-a.y)*i/4});
+    await frame();
+    try{await check?.()}finally{await call('Input.dispatchMouseEvent',{type:'mouseReleased',...b,button:'left',clickCount:1})}
+    await until(async()=>(await status()).cursor===before.cursor+1,'single gesture');await painted();
+    return before.cursor;
+  };
+  const controls=async()=>{
+    await click(badge);await wait(menu('智能填充'));
+    const list=await evaluate('Array.from(document.querySelectorAll("[role=menu] button"),n=>[n.ariaLabel,n.ariaChecked,!n.disabled])');
+    assert.deepEqual(list.map(l=>l[0]),['复制单元格','以序列方式填充','仅填充格式','不带格式填充','智能填充']);
+    assert.ok(list.every(l=>l[2]));return list;
+  };
+  return {...t,series,input,drag,controls};
+}
+export async function checkFillHandles(ctx){
+  const t=await setupFill(ctx,'fill-handles');
+  const {input,drag,series,evaluate,shot,roundtrip,finish,prove,wait,controls,esc,grid,ui}=t;
+  const outline=async(cells,tail,name)=>{
+    await wait(grid+' .worksheet-fill-frame');
+    const measured=await evaluate('Array.from('+ui(grid)+'.querySelectorAll(".worksheet-fill-frame"),n=>{const s=getComputedStyle(n);return [n.parentElement.dataset.cell,s.borderTopWidth,s.borderBottomWidth,s.borderInlineStartWidth,s.borderInlineEndWidth]})');
+    const red=await evaluate('Array.from('+ui(grid)+'.querySelectorAll("td[data-fill-shrink]"),n=>[n.dataset.cell,getComputedStyle(n).outlineStyle])');
+    await shot(name);
+    assert.deepEqual(measured,cells.map((r,i)=>['H'+r,i?'0px':'2px',i===cells.length-1?'2px':'0px','2px','2px']));
+    assert.deepEqual(red.map(r=>r[0]),tail.map(r=>'H'+r));
+    assert.ok(red.every(r=>r[1]!=='dashed'));
+    return {measured,red};
+  };
+  await input('H4','17');assert.equal(await series(),'17|||||');
+  let expanded,shrunk;
+  await drag('H4','H9',async()=>{expanded=await outline([4,5,6,7,8,9],[],'growing-fill')});
+  const options=await controls();assert.equal(options[1][1],'true');
+  await shot('checked-series');await esc();
+  await roundtrip('17|||||','17|18|19|20|21|22',series);
+  await prove('U-O31',{expanded,options,values:await series()});
+  await drag('H4:H9','H6',async()=>{shrunk=await outline([4,5,6],[7,8,9],'contracting-fill')});
+  await roundtrip('17|18|19|20|21|22','17|18|19|||',series);
+  await shot('shortened');await prove('U-O32',{shrunk,values:await series()});
+  await finish(async()=>{assert.equal(await series(),'17|18|19|||');return {values:await series()}});
+}
+export async function checkFillSuggestion(ctx){
+  const t=await setupFill(ctx,'fill-suggestion');
+  const {input,drag,series,controls,menu,click,shot,button,evaluate,wait,roundtrip,status,prove,finish,gone}=t;
+  const names=['Outer Bay','North Pier','Tide Beacon','Rose Hill'];
+  for(const [i,name] of names.entries())await input('J'+(4+i),name);
+  await input('K4','Outer');
+  const cursor=await drag('K4','K7');
+  const get=()=>series('K',7);
+  assert.equal(await get(),'Outer|Outer|Outer|Outer');
+  const options=await controls();assert.equal(options[1][1],'true');await shot('available-choices');
+  const dialog='.sheet-smart-fill-dialog[open]';
+  const suggest=async()=>{
+    await click(menu('智能填充'));await wait(dialog+' [data-sheet-smart-fill-cell=K7]');
+    return evaluate('Array.from(document.querySelectorAll(".sheet-smart-fill-proposal span"),n=>n.textContent)');
+  };
+  const proposed=await suggest();assert.deepEqual(proposed,['North','Tide','Rose']);
+  await shot('proposal');await click(dialog+' '+button('关闭'));await gone(dialog);
+  assert.equal(await get(),'Outer|Outer|Outer|Outer');assert.equal((await status()).cursor,cursor+1);
+  await controls();assert.deepEqual(await suggest(),proposed);await click(dialog+' '+button('接受填充'));await gone(dialog);
+  await roundtrip('Outer|||','Outer|North|Tide|Rose',get);assert.equal((await status()).cursor,cursor+1);
+  await shot('smart-filled');await prove('U-O33',{names,options,proposed,values:await get(),cursorBefore:cursor});
+  await finish(async()=>{assert.equal(await get(),'Outer|North|Tide|Rose');return {values:await get()}});
 }

@@ -9,7 +9,7 @@ import { editorThemeName } from '@mokrew/workbench/theme/theme';
 import { say } from '@mokrew/workbench/workbench-ui';
 import { tabKey } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
-import { button, element, updateIconButton } from './dom.js';
+import { button, element, updateIconButton } from '@mokrew/workbench/ui/elements';
 import { languageForExtension } from './code-languages.js';
 import { csvDecorations } from './csv-alignment.js';
 import { renderMarkdown } from './markdown-renderer.js';

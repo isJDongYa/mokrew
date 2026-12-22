@@ -91,12 +91,57 @@ test('S-G066 edit via AST with literal underscore, embedded quotes and commas, t
   book.apply({kind:'sheet.setDataValidation',sheetId,source:'base',type:'list',ranges:['B2'],listText:original,operator:'equal'});
   round(book,'authored','B2',choices,original,fallback);
 });
+test('S-G066 author through the extension API and validate both reader branches',t=>{
+  const book=begin(t,source);
+  book.apply({kind:'sheet.deleteDataValidation',sheetId,validationId:rule(book).id});
+  const create={kind:'sheet.setDataValidation',sheetId,source:'x14',type:'list',operator:'equal',
+    ranges:['B2'],listText:original};
+  book.apply(create);
+  const {id,uid}=rule(book);
+  assert.equal(book.ast().validationEdits.at(-1).edit.source,'base');
+  round(book,'extension create','B2',choices,original,fallback);
+  book.apply({...create,validationId:id,listText:'"a, b","c""d"'});
+  assert.equal(rule(book).uid,uid);
+  assert.ok(book.undo());check(book,'B2',choices,original);
+  assert.ok(book.redo());assert.equal(rule(book).id,id);
+  round(book,'extension change','B2',['a, b','c"d'],'"a, b","c""d"','"a, b,c""d"');
+});
 const variant=(from,to)=>{
   const pkg=unzipSync(source),before=text(pkg[page]);
   pkg[page]=xml(before.replace(from,to));
   assert.notEqual(text(pkg[page]),before);
   return pkg;
 };
+test('S-G066 change an extension source to quoted choices through native alternate content',t=>{
+  const doc=begin(t,control),old=rule(doc);
+  assert.equal(old.source,'x14');
+  const listText='"North, East","South"';
+  doc.apply({kind:'sheet.setDataValidation',sheetId,source:'base',type:'list',validationId:old.id,
+    operator:'equal',ranges:old.ranges,listText});
+  assert.equal(rule(doc).source,'base');
+  assert.equal(rule(doc).listText,listText);
+  assert.ok(doc.undo());assert.equal(rule(doc).source,'x14');assert.equal(rule(doc).formula1,old.formula1);
+  assert.ok(doc.redo());
+  results.migrated=[];
+  for(const mode of ['incremental','full']){
+    const saved=doc.compile({mode}).bytes,pkg=unzipSync(saved);
+    validate(new Map(Object.entries(pkg)));
+    const serialized=text(pkg[page]);
+    assert.doesNotMatch(serialized,/<x14:dataValidation\b/u);
+    const reopened=open('Reopened.xlsx',saved,{preview:false});
+    try{
+      const model=read(reopened);
+      assert.equal(model.rule.source,'base');
+      assert.equal(model.rule.listText,listText);
+      assert.deepEqual(model.items,old.ranges);
+      assert.deepEqual(reopened.readWorkbookView({view:'validationOptions',sheet:sheetId,cell:'C3'}).options,['North, East','South']);
+      const issues=reopened.readWorkbookView({view:'xlsx-agent-ast',selector:{scope:'diagnostics',sheetId}}).xlsx.items;
+      assert.ok(!issues.some(v=>v.code==='XLSX_VALIDATION_LIST_HOST'));
+      inputs.push(['replaced '+mode,serialized,'"North, East,South"']);
+      results.migrated.push({mode,hash:hash(saved),listText,ranges:model.items});
+    }finally{reopened.close()}
+  }
+});
 test('S-G066 changing the range preserves a producer-specific fallback and a non-default prefix',t=>{
   const custom='"enable,disable"';
   const pkg=variant(fallback,custom);
@@ -210,5 +255,5 @@ print(json.dumps(dict(msSha256=hashlib.sha256(data).hexdigest(),listSchemaSha256
     {input:JSON.stringify(inputs),encoding:'utf8'});
   assert.equal(result.status,0,result.stderr);
   results.xsd=JSON.parse(result.stdout);
-  assert.equal(inputs.length,11);
+  assert.equal(inputs.length,17);
 });

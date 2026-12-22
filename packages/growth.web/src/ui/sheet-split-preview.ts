@@ -1,4 +1,4 @@
-import { button, element } from './dom.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
 
 export type SplitSourceRow={ref:string;text:string};
 type Label=(zh:string,en:string)=>string;

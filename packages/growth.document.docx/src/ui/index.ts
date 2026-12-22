@@ -1,0 +1,32 @@
+export const uiVersion = 1;
+export { default as stylesheet } from './controls.css.js';
+export { wordReadingOrder } from './word-reading-order.js';
+export { reserveSelectionBand, wordPaperSelectionBand } from './word-paper-selection-band.js';
+
+export { openWordAdvancedFind, wordFindFormatting, wordFindMatches, type WordFindGroup, type WordFindHit, type WordFindState } from './word-advanced-find.js';
+export { sampleWordColor, type WordColorSampler } from './word-color-sample.js';
+export { openWordConformanceDialog } from './word-conformance-dialog.js';
+export { openWordFileDetails } from './word-file-details.js';
+export { openWordFileMenu, type WordFileAction } from './word-file-menu.js';
+export { paintWordFontHover } from './word-font-hover.js';
+export { wordHeadingTree, type WordHeading } from './word-heading-tree.js';
+export { wordInspectorNumber } from './word-inspector-number.js';
+export { wordNavigationFind } from './word-navigation-find.js';
+export { wordObjectPane, type WordObjectItem } from './word-object-pane.js';
+export { wordAuxiliaryProperties } from './word-package-info.js';
+export { hiddenWordPaperBlocks, mountWordPaperFolds, wordPaperHeadingRanges } from './word-paper-fold.js';
+export { showWordSelectionSlides, wordSelectionSlides } from './word-presentation-preview.js';
+export { finishWordPrint } from './word-print-snapshot.js';
+export { createWordReviewAssistance } from './word-review-assistance.js';
+export { resolveWordTableBorders, type WordTableCellBorderSource } from './word-table-borders.js';
+export { patchWordProjection } from './word/word-paragraph-update.js';
+
+export { bookmarkControls } from './word-bookmark-controls.js';
+export { wordCitationTool } from './word-citations.js';
+export { activateWordPaperControl, isWordFillControl, isFormatOnlyControl, openWordProtectedControl, renderWordControlDesigner, renderWordControlIcons, renderWordControlProperties, type WordControlSelection, wordControlValue } from './word-control-design.js';
+export { wordCoverGallery } from './word-cover-gallery.js';
+export { stopWordProtection, wordRestrictionInfo } from './word-edit-restrictions.js';
+export { equationLibrary } from './word-equation-library.js';
+export { wordLegacyFormTool } from './word-legacy-fields.js';
+export { wordManuscript } from './word-manuscript.js';
+export { wordThemeTools } from './word-theme-tools.js';

@@ -1,5 +1,5 @@
 import type { Skill, SkillEntry } from '@mokrew/growth.skills/skills';
-import { button, element, icon, resourceIcon } from './dom.js';
+import { button, element, icon, resourceIcon } from '@mokrew/workbench/ui/elements';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
 

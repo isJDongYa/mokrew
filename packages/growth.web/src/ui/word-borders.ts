@@ -1,6 +1,7 @@
 import {predefinedWordPageBorder} from './word-page-art-borders.js';
-import {button,element} from './dom.js';
-import {object,stringValue,type Caption,type Fields,type OfficeTools} from './office-ribbon.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import { object, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import {changes,flag,openWordSettings,opt,unit,type Field,type Values} from './word-settings.js';
 
 const sides = ['top','left','bottom','right'] as const;

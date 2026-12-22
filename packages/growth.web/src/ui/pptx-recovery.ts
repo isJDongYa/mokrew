@@ -1,5 +1,5 @@
-import { button, element, textButton } from './dom.js';
-import { officeLabel, type Caption } from './office-ribbon.js';
+import { button, element, textButton } from '@mokrew/workbench/ui/elements';
+import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { openPathPicker } from './path-picker.js';
 import type { Workbench } from './web.js';
 

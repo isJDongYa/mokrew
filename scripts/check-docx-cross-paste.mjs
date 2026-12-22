@@ -163,8 +163,20 @@ async function persist(s,label,op,index,count){
   const saved=s.save(),x=unzipSync(input),y=unzipSync(saved);
   const changed=Array.from(new Set([...Object.keys(x),...Object.keys(y)])).filter(k=>!x[k]||!y[k]||hash(x[k])!==hash(y[k])).sort();
   assert.deepEqual([...receipt.changedParts].sort(),changed);
-  const wanted=['word/_rels/document.xml.rels','word/document.xml','word/numbering.xml',checked.picture];
-  if(count===1) wanted.push('word/styles.xml','word/stylesWithEffects.xml');
+  const wanted=['word/document.xml','word/numbering.xml'];
+  const relationships='word/_rels/document.xml.rels';
+  if(count===1) wanted.push(relationships,checked.picture,'word/styles.xml','word/stylesWithEffects.xml');
+  else {
+    // A subsequent paste keeps each drawing ID distinct while reusing the
+    // identical resource and its existing relationship in this same part.
+    assert.equal(hash(x[checked.picture]),hash(png));
+    assert.deepEqual(y[checked.picture],x[checked.picture]);
+    assert.deepEqual(y[relationships],x[relationships]);
+    assert.deepEqual(Object.keys(y).filter(part=>part.startsWith('word/media/')&&hash(y[part])===hash(png)),[checked.picture]);
+    const pictures=paragraphs(s).flatMap(p=>p.runs.flatMap(r=>r.image?.resourceId===checked.picture?[r.image]:[]));
+    assert.equal(pictures.length,count);
+    assert.equal(new Set(pictures.map(item=>item.drawingId)).size,count);
+  }
   assert.deepEqual(changed,wanted.sort());
   s.close();
   const cold=session(copy(label+'.docx',saved)),schema=await issues(cold);

@@ -1,3 +1,4 @@
+import { sheetDialogStyles } from './xlsx-dialog-styles.mjs';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -10,7 +11,7 @@ import {createEmptyXlsxDocumentSession as blank,createXlsxDocumentSession as ope
 
 const web=resolve('dist/tree/node_modules/@mokrew/growth.web'),sheet='workbook:sheet:1',name='controls.xlsx';
 const code=(await build({entryPoints:[join(web,'dist/ui/sheet-formula-tools.js')],globalName:'local',bundle:true,write:false})).outputFiles[0].text;
-const css=['workbench','panels'].map(n=>readFileSync(join(web,'assets',n+'.css'),'utf8')).join('\n');
+const css=await sheetDialogStyles();
 const chrome=process.env.MOKREW_CHROME??(process.platform==='darwin'?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':'/usr/bin/google-chrome');
 assert.ok(existsSync(chrome),'Set MOKREW_CHROME to run the UI fixture');
 const profile=mkdtempSync(join(tmpdir(),'mokrew-formula-tools-'));

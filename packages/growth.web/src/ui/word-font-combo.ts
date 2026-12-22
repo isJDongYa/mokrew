@@ -1,5 +1,6 @@
-import { button, element, icon, input } from './dom.js';
-import type { Caption, OfficeOption, OfficeTools } from './office-ribbon.js';
+import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { OfficeOption, OfficeTools } from './office-ribbon.js';
 
 import { missingWordFonts, officeFontAvailable, wordFontFamily, wordFontReplacement, type WordTypography } from './word-typography.js';
 import { fontSearchKeys, readPinnedFonts, writePinnedFonts } from './word-font-search.js';

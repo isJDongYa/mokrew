@@ -1,4 +1,4 @@
-import { numeric, solidColor, type Fields } from './office-ribbon.js';
+import { numeric, solidColor, type Fields } from '@mokrew/workbench/ui/values';
 
 const namespace='http://www.w3.org/2000/svg';
 function primitive(tag:string,attrs:Record<string,string|number>) {

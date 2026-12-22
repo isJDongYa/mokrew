@@ -1,4 +1,4 @@
-import { element } from '../../dom.js';
+import { element } from '@mokrew/workbench/ui/elements';
 import { wordFragmentStart, wordSourceOffset } from './word-paragraph-flow.js';
 import { wordWrapIntervals } from './word-floating-layout.js';
 import type { WordFloatingPlacement } from './word-floating-layout.js';

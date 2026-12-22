@@ -1,3 +1,4 @@
+import { fixtureFiles } from './document-service-fixture.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import * as fs from 'node:fs';
@@ -28,13 +29,12 @@ async function fixture(t,tag,name,make=x=>x){
   const parent=join(samples,name),body=make(read(parent));
   fs.writeFileSync(path,body,{flag:'wx'});
   const report={build,name,original:sha(parent),source:sha(path),steps:[]};
-  const store=new Store(join(root,'session')),tools=new Map(),provider=create();
+  const store=new Store(join(root,'session')),provider=create();
   const context={callId:'project',session:{id:'reader',workspaceId:'book',turns:[]},signal:new AbortController().signal};
   const documents=new Documents(store,{},{
-    register:tool=>tools.set(tool.name,tool),
     path:(_,file)=>{if(file!==path&&file!==target)throw new Error('Outside authorization');return file},
     plan:(_context,_retry,execute)=>({execute}),
-  },{...fs,atomicWrite,atomicWriteNew},{},()=>provider,()=>context);
+  },fixtureFiles({...fs,atomicWrite,atomicWriteNew}),{},()=>provider,()=>context);
   t.after(async()=>{await documents.close();store.close();await provider.release()});
   const {id}=await documents.open({path},context);await documents.mode(id,true);
   const edit=async command=>documents.command(id,{revision:documents.get(id).revision,command});

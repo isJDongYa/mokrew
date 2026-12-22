@@ -357,6 +357,18 @@ async function launch(): Promise<void> {
     fileReady.set(authorize(event), local);
     notifyFiles?.();
   });
+  ipcMain.handle('mokrew/reveal-workbook',async(event,scope:unknown)=>{
+    const owner=authorize(event);
+    if(headless||!connection.local||!fileReady.get(owner)||!scope||typeof scope!=='object')return false;
+    const {id,workspace,session,homeWorkspace}=scope as Record<string,unknown>;
+    if(typeof id!=='string'||[workspace,session,homeWorkspace].some(x=>x!==undefined&&typeof x!=='string'))return false;
+    // Resolve the opened file through the owning runtime, never a renderer-provided filesystem path.
+    const current=await connection.client.call<{path?:string;format:string}>('document.status',{id,workspace,session,homeWorkspace});
+    if(!fileReady.get(owner)||owner.isDestroyed()||authorize(event)!==owner||current.format!=='xlsx'||
+        !current.path||!isAbsolute(current.path)||extname(current.path).toLowerCase()!=='.xlsx')return false;
+    shell.showItemInFolder(current.path);
+    return true;
+  });
   ipcMain.handle('mokrew/open-local-files', (event, paths: unknown) => {
     authorize(event);
     if (connection.local) enqueueFiles(paths);

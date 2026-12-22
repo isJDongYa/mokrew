@@ -1,5 +1,5 @@
 import type { DocumentTarget } from '@mokrew/contracts/document-engine';
-import { documentTarget } from '@mokrew/document/native';
+import { documentTarget } from '@mokrew/contracts/document-review';
 import { formatXlsxCellReference, parseXlsxCellReference } from './cellReference.js';
 
 export interface WorkbookTrial {

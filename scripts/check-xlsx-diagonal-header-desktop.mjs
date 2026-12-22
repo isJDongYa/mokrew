@@ -1,4 +1,5 @@
 // Run with node_modules/.bin/electron scripts/check-xlsx-diagonal-header-desktop.mjs
+import { sheetDialogStyles } from './xlsx-dialog-styles.mjs';
 import {app,BrowserWindow} from 'electron';
 import {buildSync} from 'esbuild';
 import assert from 'node:assert/strict';
@@ -65,7 +66,7 @@ const main=async()=>{
   `},bundle:true,platform:'browser',write:false,format:'iife'}).outputFiles[0].text;
   await window.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(
     '<!doctype html><html lang="zh"><body><button>边框</button><table style="border-spacing:0"><tr><td id="cell" style="position:relative;padding:0"></td></tr></table><div id="overlays"></div></body></html>'));
-  for(const name of ['workbench','panels'])await window.webContents.insertCSS(readFileSync('packages/growth.web/assets/'+name+'.css','utf8'));
+  await window.webContents.insertCSS(await sheetDialogStyles());
   await run(script);
   const respond=async()=>{
     let request;

@@ -1,4 +1,5 @@
 // Run with node_modules/.bin/electron scripts/check-xlsx-content-split-desktop.mjs <fixture directory>.
+import { sheetDialogStyles } from './xlsx-dialog-styles.mjs';
 import {app,BrowserWindow} from 'electron';
 import {buildSync} from 'esbuild';
 import assert from 'node:assert/strict';
@@ -34,7 +35,8 @@ const main=async()=>{
     const initial=await api('document.mode',{id,edit:true});
     const scope={workspace,id};
     const bundle=buildSync({stdin:{resolveDir:process.cwd(),contents:`
-      import {openSheetWorkbookSplit} from './packages/growth.web/src/ui/sheet-workbook-split.ts';
+      import {documentFiles} from './packages/growth.web/src/ui/document-files.ts';
+      import {openSheetWorkbookSplit} from './packages/growth.document.xlsx/src/ui/sheet-workbook-split.ts';
       import {Popups} from './packages/growth.web/src/ui/dom.ts';
       const app={popups:new Popups(document.querySelector('#overlays')),language:'zh',tr:k=>k,alert:message=>window.notice=message,
         act:fn=>{Promise.resolve(fn()).catch(e=>window.failure=String(e))},
@@ -43,6 +45,7 @@ const main=async()=>{
           window.request={action,params};
           window.deliver=(value,error)=>{window.request=null;if(error)reject(new Error(error));else resolve(value)};
         })};
+      app.documentFiles=documentFiles(app);
       window.openPanel=(scope,sheet)=>{
         window.request=window.failure=window.notice=null;
         openSheetWorkbookSplit(app,document.querySelector('button'),{sheet,range:'B5',cell:'B5'},scope,
@@ -63,7 +66,7 @@ const main=async()=>{
       };
     `},platform:'browser',bundle:true,write:false,format:'iife'}).outputFiles[0].text;
     await window.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent('<!doctype html><html lang="zh"><body><button>分拆工作表</button><div id="overlays"></div></body></html>'));
-    for(const name of ['workbench','panels','path-picker'])await window.webContents.insertCSS(readFileSync('packages/growth.web/assets/'+name+'.css','utf8'));
+    await window.webContents.insertCSS(await sheetDialogStyles(true));
     await run(bundle);
     const pump=async expr=>{
       await run(expr);

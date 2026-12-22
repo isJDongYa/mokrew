@@ -1,4 +1,5 @@
-import {object,numeric,stringValue,type OfficeTools,type Fields} from './office-ribbon.js';
+import { object, numeric, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import {flag,openWordSettings,opt,unit} from './word-settings.js';
 
 export function paintPictureStyle(surface:HTMLElement,style:Fields) {

@@ -1,8 +1,8 @@
 import { sheetAddress, sheetAxes, sheetColumn, sheetHiddenDimensions, sheetLimits, sheetRange, sheetRangeAxis } from '@mokrew/document/sheet-layout';
 import type { SheetLayout } from '@mokrew/document/sheet-layout';
-import { button, element } from './dom.js';
-import { object,records } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import { object, records } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import type { SheetSelection } from './office-workbench.js';
 import { choosePicture, type PictureChoice } from './sheet-copy-picture.js';
 import { showPasteSpecial } from './sheet-paste-special.js';
@@ -37,7 +37,7 @@ type Model = {
   layout: (sheet: string) => SheetLayout | undefined;
   sheetName: (sheet: string) => string | undefined;
   signal: () => AbortSignal | undefined;
-  read: (sheet: string, range: string, trimAxisExtent?: boolean) => Promise<string>;
+  read: (sheet: string, range: string, trimAxisExtent?: boolean, includeHidden?:boolean) => Promise<string>;
   picture:(sheet:string,range:string,choice:PictureChoice)=>Promise<Record<string,Blob>>;
   exportSource: (sheet: string, range: string, tableAppearance?:boolean) => Promise<unknown>;
   foreignPaste: (request: Fields) => Promise<Fields[]>;
@@ -105,6 +105,16 @@ export function createSheetClipboard(app: Workbench, model: Model) {
   async function copy(cut = false): Promise<void> {
     const selection = model.selection();
     const source = model.current();
+    // A visible-only selection may comprise several ranges separated by a
+    // hidden row or column. A rectangular copy token would include those gaps.
+    if(!cut&&selection?.visibleRange&&source) {
+      const text=await model.read(selection.sheet,selection.visibleRange,false,false);
+      if(model.current()?.id!==source.id||model.current()?.revision!==source.revision||
+        model.selection()?.sheet!==selection.sheet||model.selection()?.visibleRange!==selection.visibleRange)return;
+      await navigator.clipboard.writeText(text);
+      clear(true);
+      return;
+    }
     const range = selection && sheetRange(selection.range);
     if (!selection || !source || !range || (selection.ranges?.length ?? 1) !== 1) return;
     const axis = sheetRangeAxis(range);

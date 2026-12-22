@@ -1,7 +1,7 @@
 import { appendWordSchemaNotes, schemaIssueLabel } from './word-schema-notes.js';
-import { button, element } from './dom.js';
-import { numeric, object, officeLabel, records, stringValue } from './office-ribbon.js';
-import type { Caption } from './office-ribbon.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import { numeric, object, officeLabel, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Workbench } from './web.js';
 
 export function openOfficeSchemaValidation(app: Workbench, scope: Record<string, unknown>, name: string, parent: AbortSignal,

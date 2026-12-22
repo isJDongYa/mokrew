@@ -1,11 +1,11 @@
-import { button, element, icon, textButton } from './dom.js';
+import { button, element, icon, textButton } from '@mokrew/workbench/ui/elements';
 import { mountDocumentPages } from './document-pages.js';
 import { planSlideThumbnailDrop, selectSlidePages, slideRosterSignature, slideSectionGroups } from './slide-navigation.js';
 import type { SlideNavigationEdit } from './slide-navigation.js';
 import { mountSlideThumbnailDrag } from './slide-thumbnail-drag.js';
 import type { SlideInsertionPoint } from './slide-thumbnail-drag.js';
-import { officeLabel } from './office-ribbon.js';
-import type { Caption, Fields } from './office-ribbon.js';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
 import type { Workbench } from './web.js';
 
 type Page = { id: string; label: string; hidden: boolean };

@@ -1,4 +1,4 @@
-import { element } from './dom.js';
+import { element } from '@mokrew/workbench/ui/elements';
 
 type Run = Record<string, unknown>;
 const runText = (run: Run) => typeof run.text === 'string' ? run.text : '';

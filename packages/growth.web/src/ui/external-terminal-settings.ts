@@ -1,5 +1,5 @@
 import { toolOwnerArgs } from '@mokrew/workbench/workbench';
-import { element, textButton } from './dom.js';
+import { element, textButton } from '@mokrew/workbench/ui/elements';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
 

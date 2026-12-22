@@ -1,3 +1,4 @@
+import { fixtureFiles, fixtureTools } from './document-service-fixture.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import * as fs from 'node:fs';
@@ -31,13 +32,13 @@ async function fixture(t, minimal=false) {
     fs.writeFileSync(path,zipSync(parts));
   }
   const store=new Store(join(root,'data'));
-  const tools=new Map(), provider=create();
+  const  provider=create();
   const context={callId:'read',session:{id:'alice',workspaceId:'book',turns:[]},signal:new AbortController().signal};
   const documents=new Documents(store,{},{
-    register:tool=>tools.set(tool.name,tool),
     path:(_,file)=>{if(file!==path && file!==sourcePath) throw new Error('Outside authorization');return file;},
     plan:(_context,_retry,execute)=>({execute}),
-  },{...fs,atomicWrite,atomicWriteNew},{},()=>provider,()=>context);
+  },fixtureFiles({...fs,atomicWrite,atomicWriteNew}),{},()=>provider,()=>context);
+  const tools = fixtureTools(documents, 'xlsx');
   t.after(async()=>{await documents.close();store.close();fs.rmSync(root,{recursive:true,force:true})});
   const {id}=await documents.open({path},context);
   await documents.mode(id,true);

@@ -1,3 +1,4 @@
+import { documentFiles } from './document-files.js';
 import type {SheetWindowInfo,SheetWindowMessage} from './sheet-window-state.js';
 import { defaultAppearance, readAppearance, readEditorModes, readTypography } from '@mokrew/contracts/appearance';
 import type { EditorFormat, EditorMode, TypographyPreferences } from '@mokrew/contracts/appearance';
@@ -28,8 +29,9 @@ import type { Language, Label, Snapshot } from '@mokrew/workbench/workbench-ui';
 import type { Resource, ResultView, Session, ToolResult, WorkbenchRecord } from '@mokrew/contracts/schema';
 import type { ConversationReference } from '@mokrew/contracts/references';
 import { mergeReferences, parseReferences, referenceLabel } from '@mokrew/contracts/references';
-import { Popups, button, cursor, element, field, icon, input, resourceIcon } from './dom.js';
-import type { Anchor, MenuAction } from './dom.js';
+import { Popups } from './dom.js';
+import { button, cursor, element, field, icon, input, resourceIcon } from '@mokrew/workbench/ui/elements';
+import type { Anchor, MenuAction } from '@mokrew/workbench/ui/elements';
 import { createSessionView, createTreeView } from './conversation.js';
 import type { ComposerDraft, DraftInput } from './composer.js';
 import { createPanel, documentFormats, invoke, output } from './panels.js';
@@ -55,6 +57,7 @@ declare global {
     onSheetScroll?(move:(p:SheetWindowMessage)=>void,link:(state:SheetWindowInfo[])=>void):()=>void;
     localFilePath?(file: File): string;
     openLocalFiles?(paths: string[]): Promise<void>;
+    revealWorkbook?(scope:{id:string;workspace?:string;session?:string;homeWorkspace?:string}):Promise<boolean>;
     prepareFileWindow?(local: boolean): Promise<void>;
     fileWindowReady?(local: boolean): Promise<void>;
     setPresentationMenu?(value:string|null):Promise<void>;
@@ -74,7 +77,7 @@ declare global {
     presentationDisplays(): Promise<{ id: number; label: string; width: number; height: number; current: boolean }[]>;
     presentationWindow(displayId: number): Promise<string>;
     terminalWindow(id: string, activate: boolean): Promise<void>;
-    publishWordMenu?(token:string,version:number,rows:[string,string,string,boolean,boolean|null][]):Promise<void>;
+    publishWordMenu?(token:string,version:number,rows:[string,string,string,boolean,boolean|null,boolean?,string?][]):Promise<void>;
     onWordMenu?(handler:(token:string,version:number,index:number)=>void):()=>void;
     wordDictionaries?(): Promise<string[]>;
     wordSuggestions?(word: string, language: string): Promise<string[]>;
@@ -160,7 +163,18 @@ function revealActiveTab(strip: HTMLElement): void {
   else if (tab.left < visible.left) strip.scrollLeft += tab.left - visible.left;
 }
 
+export type { SheetSelection, OfficeView } from './office-workbench.js';
+export type { OfficeTools } from './office-ribbon.js';
+export type { RangePicker } from './sheet-page-setup.js';
+export type { SlideInkBrush, SlideStroke } from './slide-ink.js';
+export type { SheetViewAnchor } from './sheet-view.js';
+
+export type { OfficeField } from './office-ribbon.js';
+export type { OfficeOption } from './office-ribbon.js';
+export type { Popups } from './dom.js';
+export type { SlideDrawingTool } from './slide-canvas-controls.js';
 export class Workbench {
+  readonly documentFiles = documentFiles(this);
   private token = '';
   private timer?: number;
   private noticeError?: Error;

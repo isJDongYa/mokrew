@@ -4,9 +4,9 @@ import { resources, workspace, documentState, toolkit } from '@mokrew/contracts/
 import { file, processPipe } from '@mokrew/contracts/environment-traits';
 import { installMediaTools } from './media-tools.js';
 import type { Wiring } from '@mokrew/growth';
-import type { GrowthContext } from '@mokrew/growth/module';
+import type { StorageContext } from '@mokrew/growth/module';
 
-export function start(wiring: Wiring, { store }: GrowthContext): FileChanges {
+export function start(wiring: Wiring, { store }: StorageContext): FileChanges {
   const attachments = wiring.use(resources);
   const workspaces = wiring.use(workspace);
   const documents = wiring.use(documentState);

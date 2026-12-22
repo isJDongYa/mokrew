@@ -1,8 +1,8 @@
 import { xlsxSerialToDateTime } from '@mokrew/document/xlsx/date-serial';
-import { button, element, input, type MenuAction } from './dom.js';
+import { button, element, input, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { parseSheetDateEntry } from './sheet-date-entry.js';
 import type { Workbench } from './web.js';
-import type { Fields } from './office-ribbon.js';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import type { FilterCriteria, WorksheetFilterChoices } from './sheet-filter-tools.js';
 
 type Options = {

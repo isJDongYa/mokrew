@@ -51,50 +51,60 @@ function fields(directory, name, title, schema) {
     ({ key, body: fieldLine(key, field, schema.required?.includes(key)) })));
 }
 
-const formats = { docx: 'word', xlsx: 'xlsx', pptx: 'pptx', pdf: 'pdf' };
-const load = (directory, module) => import(pathToFileURL(join(directory, 'dist', module)).href);
+async function published(owner, name) {
+  const entry = owner.manifest.exports?.[name]?.default;
+  if (!entry || !/^\.\/dist\/(?:[a-z-]+\/)*[a-z-]+\.js$/u.test(entry)) throw new Error('文档技能缺少已发布的入口 ' + name);
+  return import(pathToFileURL(join(owner.directory, entry)).href);
+}
 
-// Assembly is the only point where the per-format guides meet. No Growth
-// imports another Growth at runtime. All output becomes part of the Tree lock.
 export async function bundleDocumentSkill(destination, packages, installed) {
   if (!installed.has('@mokrew/growth.documents')) return;
-  const documents = packages.get('@mokrew/growth.documents').directory;
-  const { documentContracts: tools } = await load(documents, 'document-tools.js');
+  const contributors = [...installed].map(name => packages.get(name)).filter(owner => owner.manifest.mokrew?.document);
+  if (!contributors.length) return;
+  const service = packages.get('@mokrew/growth.documents');
+  const documents = service.directory;
+  const { documentContracts: tools, selectedProperties } = await published(service, './document-tools');
   const root = join(destination, 'skills', 'document');
   const common = join(root, 'common');
   mkdirSync(common, { recursive: true });
   cpSync(join(documents, 'skill', 'common'), common, { recursive: true });
   const guides = [];
-  for (const [format, key] of Object.entries(formats)) {
-    const name = '@mokrew/growth.document.' + format;
-    if (!installed.has(name)) continue;
-    const source = packages.get(name).directory;
-    const target = join(root, format);
-    cpSync(join(source, 'skill'), target, { recursive: true });
-    guides.push('- ' + link(format.toUpperCase(), format + '/guide.md') + '　' + quote(key + '.scope'));
-    fields(target, 'fields', 'document_read · ' + key, tools.document_read.properties[key]);
-    if (format === 'xlsx') {
-      const { xlsxCommands } = await load(source, 'engine/xlsxRuntime/ast/contract.js');
-      reference(target, 'commands', 'XLSX · command.kind',
-        '以下为 Agent 可请求的命令。使用 commandVersion=1 时选一行作为 argumentProfile 原文，另传其中所有字段的实际值。default 表示无业务字段。使用前核对 availability 和目标权限。',
-        xlsxCommands.filter(item => item.agent).map(({ kind, profiles }) => ({
-          key: kind, body: '## ' + kind + '\n\n' + profiles.map(line => '- ' + quote(line)).join('\n') + '\n',
-        })));
+  const formats = new Set();
+  const selectors = new Set();
+  for (const owner of contributors) {
+    const { format, selector: key } = owner.manifest.mokrew.document;
+    const schema = tools.document_read.properties[key];
+    if (!/^[a-z][a-z0-9]+$/u.test(format) || !schema?.properties?.scope || formats.has(format) || selectors.has(key)) {
+      throw new Error('文档技能身份或选择器冲突 ' + owner.manifest.name);
     }
-    if (format === 'pptx') {
-      const { PPTX_COMMAND_CATALOG } = await load(source, 'engine/pptxRuntime/presentation/commandProtocol.js');
-      const groups = Object.groupBy(PPTX_COMMAND_CATALOG, item => item.scope);
-      reference(target, 'commands', 'PPTX · command.kind',
-        '按对象查找命令。先从 capabilities 或 plan 获取适用的目标与参数，再用 dryRun 预检。签名移除必须获得明确授权。',
-        Object.entries(groups).map(([key, group]) => ({
-          key, body: '## ' + key + '\n\n' + group.map(item => quote(item.kind)).join(' ') + '\n',
-        })));
+    formats.add(format);
+    selectors.add(key);
+    const target = join(root, format);
+    cpSync(join(owner.directory, 'skill'), target, { recursive: true });
+    guides.push('- ' + link(format.toUpperCase(), format + '/guide.md') + '　' + quote(key + '.scope'));
+    fields(target, 'fields', 'document_read · ' + key, schema);
+    if (owner.manifest.exports['./document-commands']) {
+      const { commands } = await published(owner, './document-commands');
+      const seen = new Set();
+      const entries = commands.groups.map(({ name, items }) => {
+        if (!name || !items.length) throw new Error('文档命令分组为空 ' + format);
+        for (const item of items) {
+          if (seen.has(item.kind) || !item.kind) throw new Error('重复或无效的文档命令 ' + format);
+          seen.add(item.kind);
+        }
+        const body = items.map(item => item.profiles
+          ? item.profiles.map(line => '- ' + quote(line)).join('\n') : quote(item.kind)).join(' ');
+        return { key: name, body: '## ' + name + '\n\n' + body + '\n' };
+      });
+      reference(target, 'commands', format.toUpperCase() + ' · command.kind', commands.intro, entries);
     }
   }
   const entry = readFileSync(join(documents, 'skill', 'SKILL.md'), 'utf8');
-  writeFileSync(join(root, 'SKILL.md'), entry.replace('<!-- formats -->', guides.join('\n')));
+  writeFileSync(join(root, 'SKILL.md'), entry.replace('<!-- formats -->', guides.join('\n'))
+    .replaceAll('{{formats}}', [...formats].map(value => value.toUpperCase()).join('、'))
+    .replaceAll('{{first}}', [...formats][0]));
   const top = Object.entries(tools).map(([key, schema]) => {
-    const lines = Object.entries(schema.properties).map(([name, field]) =>
+    const lines = Object.entries(selectedProperties(key, [...formats])).map(([name, field]) =>
       fieldLine(name, field.properties && (key === 'document_read' || key === 'document_edit')
         ? { type: 'object' } : field, schema.required.includes(name)));
     return { key, body: '## ' + key + '\n\n' + schema.description + '\n\n' + lines.join('\n') + '\n' };

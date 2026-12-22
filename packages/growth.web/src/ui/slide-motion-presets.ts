@@ -1,4 +1,4 @@
-import type { Caption } from './office-ribbon.js';
+import type { Caption } from '@mokrew/workbench/ui/values';
 
 type Point=[number,number];
 export type MotionGroup='basic'|'lines'|'special';

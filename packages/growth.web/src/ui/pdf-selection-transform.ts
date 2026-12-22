@@ -1,6 +1,6 @@
-import { button, element } from './dom.js';
-import { numeric, object } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import { numeric, object } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import { menuRect } from '@mokrew/workbench/workbench';
 
 type Point = { x:number; y:number };

@@ -1,7 +1,7 @@
 import type { WorkbookSourceRow, WorkbookSourceView } from '@mokrew/contracts/spreadsheet-package';
-import { button, element, field, input, textButton } from './dom.js';
-import { officeLabel } from './office-ribbon.js';
-import type { Caption, Fields } from './office-ribbon.js';
+import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
 import { openOfficeSchemaValidation } from './word-schema-dialog.js';
 import type { Workbench } from './web.js';
 

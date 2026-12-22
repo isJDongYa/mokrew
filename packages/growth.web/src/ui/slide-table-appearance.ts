@@ -1,6 +1,6 @@
 import { pptxLineDash, resolvePptxTable } from '@mokrew/document/drawing/pptx-table-style';
-import { numeric, object } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { numeric, object } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import { paintDrawingBackground } from './slide-background.js';
 import { shapePaint } from './slide-shape-geometry.js';
 

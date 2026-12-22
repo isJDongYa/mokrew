@@ -1,6 +1,6 @@
-import { element } from './dom.js';
-import { records, stringValue } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { element } from '@mokrew/workbench/ui/elements';
+import { records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import type { OfficeView } from './office-workbench.js';
 
 export function pdfFlattenControl(view: OfficeView, targets: Fields[], kind: 'fields' | 'annotations', pageNumber: number,

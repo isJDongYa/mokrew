@@ -1,10 +1,11 @@
-import { element,button } from './dom.js';
+import { element, button } from '@mokrew/workbench/ui/elements';
 import { renderWordChart } from './word-chart.js';
 import { renderWordInk } from './word-ink.js';
 import { wordShapeOutline } from './word-shape-geometry.js';
 import { renderWordPicture } from './word-picture.js';
-import { numeric, object, records, stringValue } from './office-ribbon.js';
-import type { Fields, OfficeTab,Caption } from './office-ribbon.js';
+import { numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields, Caption } from '@mokrew/workbench/ui/values';
+import type { OfficeTab } from './office-ribbon.js';
 import type { OfficeView } from './office-workbench.js';
 
 const percentage = (ratio: number) => (ratio * 100) + '%';
@@ -150,13 +151,18 @@ export function renderWordShapeGroup(drawing: Fields, label: string, picture: (i
     const items=records(group.items);
     const layers=surfaces(items,viewport,viewport.width,picture);
     if (group.kind==='shape-group' && layers.length===1 && items[0]?.kind==='group') {
-      const members=records(items[0].items);
-      for (const node of layers[0]!.querySelectorAll<HTMLElement>(':scope > [data-diagram-model]')) {
-        const member=members.find(m=>m.modelId===node.dataset.diagramModel);
-        if(!member) continue;
-        node.dataset.wordGroupChild=node.dataset.diagramModel;
-        node.dataset.wordGroupLabel=stringValue(member.name || member.geometry || member.kind)+' '+node.dataset.diagramModel;
+      function markMembers(parent:HTMLElement,members:Fields[],path:string[]) {
+        for (const node of parent.querySelectorAll<HTMLElement>(':scope > [data-diagram-model]')) {
+          const id=node.dataset.diagramModel!;
+          const member=members.find(m=>m.modelId===id);
+          if(!member||!/^\d+$/u.test(id))continue;
+          const address=[...path,id];
+          node.dataset.wordGroupChild=address.join('/');
+          node.dataset.wordGroupLabel=stringValue(member.name || member.geometry || member.kind)+' '+address.join(' › ');
+          if(member.kind==='group')markMembers(node,records(member.items),address);
+        }
       }
+      markMembers(layers[0]!,records(items[0].items),[]);
     }
     frame.append(...layers);
   }

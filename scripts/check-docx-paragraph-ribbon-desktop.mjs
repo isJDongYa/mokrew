@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {strFromU8} from 'fflate';
 import {open,book,action,ribbon,page,q} from './check-docx-story-paper-desktop.mjs';
+import {runNativeMenu} from './check-docx-menu-pages-desktop.mjs';
 import {clickWordRibbon} from './docx-ribbon-controls.mjs';
 
 export {book};
@@ -72,42 +73,62 @@ export async function flowPopup(ctx){
   assert.equal((await d.status()).cursor,0);
   ctx.passed('UI-T116+H100');
 }
-function seed(xml){
+function seed(xml,native=false){
   const header='<w:p><w:pPr><w:pStyle w:val="Heading1"';
   const at=xml.indexOf('</w:p>',xml.indexOf(header))+6;
   assert.ok(at>5&&xml.includes(header));
   const run=(t,z,b=false)=>'<w:r><w:rPr><w:sz w:val="'+z+'"/>'+(b?'<w:b/>':'')+'</w:rPr><w:t xml:space="preserve">'+t+'</w:t></w:r>';
   const p=(id,s,pr='')=>'<w:p w14:paraId="BD00200'+id+'">'+pr+s+'</w:p>';
-  const a=p(1,run('  风压 记录',20,true)+'<w:r><w:br/></w:r>'+run('后续记录',20));
+  const a=p(1,run(native?'  风压  Log ':'  风压 记录',20,true)+'<w:r><w:br/></w:r>'+run('后续记录',20),native?'<w:pPr><w:ind w:firstLine="240"/></w:pPr>':'');
   const b=p(2,run('　请确认 交接',32)+run('细则',32,true));
-  const blank=p(3,'')+p(4,'');
+  const blank=p(3,'')+p(4,native?run(' 　',22):'');
   const link=p(5,'<w:hyperlink w:anchor="Point">'+run('　链接 内容',22)+'</w:hyperlink>');
-  const tail=p(6,run('设备交接现场核对记录和交班资料重复检查。'.repeat(4),24),'<w:pPr><w:ind w:firstLine="480" w:firstLineChars="200"/></w:pPr>');
-  return xml.slice(0,at)+a+b+blank+link+tail+xml.slice(at);
+  const tail=p(6,run((native?'1. ':'')+'设备交接现场核对记录和交班资料重复检查。'.repeat(4),24),'<w:pPr><w:ind w:firstLine="480" w:firstLineChars="200"/></w:pPr>');
+  const field=native?p(8,'<w:fldSimple w:instr="PAGE"><w:r><w:t>2</w:t></w:r></w:fldSimple>'):'';
+  const rest=native?p(7,run('Next paragraph with no indentation.',24))+p(9,''):'';
+  return xml.slice(0,at)+a+b+blank+field+link+tail+rest+xml.slice(at);
 }
 const sample=(w,n)=>w.blocks.find(b=>b.id==='word:para:BD00200'+n);
 const outline=w=>w.blocks.filter(b=>b.type==='table'||b.styleId?.includes('Heading')||b.listType||b.numberingId||b.styleId==='Title').map(b=>[b.type,b.styleId,b.text]);
 const get=w=>w.blocks.slice(4,11).map(p=>[p.text,p.paragraphFormat?.firstLineChars,p.paragraphFormat?.hangingChars,p.runs?.map(r=>[r.text,r.bold,r.fontSize])]);
 async function format(ctx,key,label,mode,from,to,check,group){
-  const life=await open(ctx,book[0],key,seed);
+  const life=await open(ctx,book[0],key,xml=>seed(xml,!!ctx.flowMenu));
   const {d,word,log,idle,click,round,save}=life;
   const {evaluate,shot,until}=ctx;
-  const a=sample(word,from),b=sample(word,to);
+  const a=ctx.flowMenu&&mode==='join'?word.blocks[3]:sample(word,from);
+  const b=sample(word,ctx.flowMenu&&mode==='spaces'?7:to);
   assert.ok(a&&b);
   const original=words(word);
+  const pageOf=async p=>evaluate('document.querySelector('+q(line(p))+').closest("[data-document-page]").dataset.documentPage');
+  const tail=word.blocks.find(b=>b.text==='数据核对');
+  const glyph=async offset=>evaluate('('+function(sel,n){
+    const p=document.querySelector(sel),range=document.createRange();
+    const text=document.createTreeWalker(p,NodeFilter.SHOW_TEXT);let node=text.nextNode();
+    while(node&&n>=node.length){n-=node.length;node=text.nextNode()}
+    range.setStart(node,n);range.setEnd(node,n+1);
+    return range.getBoundingClientRect().left-p.getBoundingClientRect().left;
+  }+')('+q(line(a))+','+offset+')');
+  const originalStart=ctx.flowMenu&&mode==='spaces'?await glyph(0):undefined;
+  const anchor=ctx.flowMenu&&mode==='insertEmpty'?await pageOf(tail):undefined;
+  let attempts=0;
   const act=async()=>{
     await d.clickGlyph(line(a),1);
     await d.select(line(a),line(b),0,b.text.replace(/\n/gu,'').length);
-    await popup(ctx,life,'版式',group||label);
-    if(group)await hover(ctx,life,group,label);
-    await click(item(label));
+    if(ctx.flowMenu){
+      await idle();
+      await ctx.flowMenu.press(group==='删除'?'删除文字':group??'排版',label);
+    }else{
+      await popup(ctx,life,'版式',group||label);
+      if(group)await hover(ctx,life,group,label);
+      await click(item(label));
+    }
     await d.observe(d.modal+' select[name=action]');
     if(label==='段落整理')await d.fill('action',mode);
     assert.equal(await evaluate('document.querySelector(".word-settings [name=action]").value'),mode);
     const preview=await evaluate('document.querySelector(".word-settings-preview").textContent');
     log('preview',{label,mode,from,to,preview});
     assert.match(preview,/[1-9]\d* (?:段正文|处段落边界|个换行符)/u);
-    await shot(key+'-preview');
+    await shot(key+'-preview-'+(++attempts));
     assert.deepEqual(words(await d.word()),original);
   };
   await act();
@@ -125,8 +146,21 @@ async function format(ctx,key,label,mode,from,to,check,group){
     assert.equal(w.sections.length,word.sections.length);
     assert.deepEqual(words({blocks:[sample(w,5)]}),words({blocks:[sample(word,5)]}));
     await check(w,word);
+    if(ctx.flowMenu){
+      assert.equal(sample(w,7).text,sample(word,7).text);
+      assert.equal(sample(w,8).text,sample(word,8).text);
+      assert.equal(sample(w,9).text,'');
+      if(mode==='trim')assert.equal(sample(w,1).paragraphFormat.firstLineIndent,sample(word,1).paragraphFormat.firstLineIndent);
+      if(mode==='line')assert.equal(w.blocks[5].styleId,sample(word,1).styleId);
+      if(mode==='insertEmpty')assert.equal(await pageOf(tail),anchor);
+      if(mode==='spaces')assert.ok(!sample(w,6).paragraphFormat?.firstLineChars);
+    }
   };
   await verify(after);
+  if(ctx.flowMenu&&mode==='spaces'){
+    const shifted=await glyph(2);log('glyph',{originalStart,shifted});
+    assert.ok(Math.abs(shifted-originalStart)<2);
+  }
   await shot(key+'-applied');
   await round(async stage=>{
     const w=await d.word();
@@ -134,8 +168,34 @@ async function format(ctx,key,label,mode,from,to,check,group){
     else await verify(w);
     log(stage,{sample:get(w)});
   });
+  if(ctx.flowMenu&&mode==='blankStyle'){
+    const cursor=(await d.status()).cursor;
+    await click(ribbon+' [data-office-tab=view]');await click(action('显示格式标记'));
+    await d.observe('.word-format-marks [data-word-format-mark="paragraph"]');
+    await shot(key+'-marks');
+    await d.clickGlyph(line(a),1);await d.select(line(a),line(b),0,b.text.length);await idle();
+    await ctx.flowMenu.press(extra,label);await d.observe(d.modal);
+    const repeat=await evaluate('document.querySelector(".word-settings-preview").textContent');
+    log('repeat',{repeat});assert.ok(repeat.startsWith('0 '));
+    await d.press('Escape','Escape',27);await idle();
+    assert.equal((await d.status()).cursor,cursor);assert.deepEqual(words(await d.word()),words(after));
+  }
   if(mode==='hang'){
     const p=sample(after,6);
+    if(ctx.flowMenu){
+      await d.clickGlyph(line(p),3);await click(ribbon+' [data-office-tab=view]');
+      if(!await evaluate('document.querySelector(".word-ruler-x:not([hidden])")!==null'))await click(action('标尺'));
+      const ruler='.word-ruler-x:not([hidden])';await d.observe(ruler+' [data-word-indent=hanging]');
+      const state=await evaluate('('+function(r,s){
+        const marks=Array.from(document.querySelectorAll(r+' [data-word-indent]'),n=>[n.dataset.wordIndent,n.ariaValueNow]);
+        const node=document.querySelector(s),range=document.createRange();range.selectNodeContents(node);
+        const lines=Array.from(range.getClientRects(),box=>[box.left,box.top,box.width]).filter(row=>row[2]>5);
+        return {marks,lines};
+      }+')('+q(ruler)+','+q(line(p))+')');
+      log('ruler',state);assert.equal(Object.fromEntries(state.marks).hanging,'24');
+      assert.ok(state.lines.some(row=>row[1]>state.lines[0][1]+2&&row[0]>state.lines[0][0]+20));
+      await shot(key+'-ruler');
+    }
     await d.clickGlyph(line(p),3);await d.select(line(p),line(p),3,3);
     await life.edit(()=>d.typing('核'));
     await round(async stage=>{const w=await d.word();assert.equal(sample(w,6).paragraphFormat.hangingChars,2);
@@ -148,6 +208,7 @@ async function format(ctx,key,label,mode,from,to,check,group){
   assert.deepEqual(words(saved),words(final));
   const xml=strFromU8(parts['word/document.xml']);
   assert.match(xml,/<w:hyperlink w:anchor="Point"/u);
+  if(ctx.flowMenu)assert.match(xml,/<w:fldSimple w:instr="PAGE">/u);
   if(mode==='hang'||mode==='indent'){
     assert.match(xml,mode==='indent'?/w:firstLineChars="200"/u:/w:hangingChars="200"/u);
   }
@@ -524,4 +585,47 @@ export async function flowStack(ctx){
   await show();await click(item('选择窗格'));await click(row('2')+' .word-object-name');
   await idle();await layers();
   await ctx.shot('flow-stack-verified');ctx.passed('flow-stack');
+}
+
+const nativeExtras={
+  Trim:ctx=>format(ctx,'flow-trim','删除段首空格','trim',1,2,(w,old)=>{
+    for(const i of [1,2])assert.equal(at(w,i),at(old,i).trimStart());
+    assert.ok(at(w,1).startsWith('风压  Log '));assert.equal(w.blocks.length,old.blocks.length);
+  },'删除'),
+  Lines:ctx=>format(ctx,'flow-lines','删除换行符','removeLines',1,2,(w,old)=>{
+    assert.equal(at(w,1),at(old,1).replace('\n',''));assert.equal(at(w,2),at(old,2));
+    assert.equal(w.blocks.length,old.blocks.length);
+  },'删除'),
+};
+export async function checkNativeParagraphs(ctx){
+  const scenario=process.env.MOKREW_DOCX_SCENARIO,key=scenario.slice('nativeFlow'.length);
+  const cases={Clean:[218,flowClean],Breaks:[219,flowBreaks],Hang:[220,flowHang],Indent:[221,flowIndent],
+    Separate:[225,flowSeparate],Convert:[226,flowConvert],Expand:[227,flowExpand],Insert:[228,flowInsert],Delete:[229,flowDelete],
+    Trim:[230,nativeExtras.Trim],Spaces:[231,flowSpaces],Lines:[232,nativeExtras.Lines]};
+  if(key==='Popup'){
+    const t=await open(ctx,book[0],'flow-menus',xml=>seed(xml,true)),{word,d}=t;
+    await d.clickGlyph(line(sample(word,1)),2);
+    await d.select(line(sample(word,1)),line(sample(word,2)),1,5,true);await t.idle();
+    const range=()=>ctx.evaluate(`(()=>{const s=getSelection();return {text:s.toString(),direction:s.direction,a:s.anchorOffset,f:s.focusOffset}})()`);
+    const before=await range();assert.ok(before.text&&before.direction==='backward');
+    await runNativeMenu(ctx,scenario,async(press,rows)=>{
+      await press('排版','dismiss');await t.idle();
+      const top=rows('排版');
+      for(const label of ['段落首行缩进2字符','段落重排','段落整理'])assert.ok(top.some(row=>row.route.at(-1)===label));
+      assert.deepEqual(await range(),before);assert.deepEqual(words(await d.word()),words(word));
+      assert.equal((await d.status()).cursor,0);assert.equal((await d.word()).blocks.length,word.blocks.length);
+      t.log('top',{top,before,count:word.blocks.length});await ctx.shot('native-paragraph-parent');
+      for(const [i,[group,expected]] of [[extra,extraItems],['删除文字',deletes]].entries()){
+        await press(group,'dismiss');await t.idle();
+        const entries=rows(group);assert.deepEqual(entries.map(x=>x.route.at(-1)),expected);
+        assert.equal(entries.length,4);
+        const after=await range();assert.deepEqual(after,before);assert.deepEqual(words(await d.word()),words(word));
+        assert.equal((await d.status()).cursor,0);assert.ok(!(await d.status()).dirty);
+        t.log('closed '+group,{before,after,entries,count:word.blocks.length});await ctx.shot('native-paragraph-popup-'+i);
+      }
+    });
+    ctx.passed('UI-N096','UI-N222','UI-N223');return;
+  }
+  const [id,run]=cases[key];
+  await runNativeMenu(ctx,scenario,(press,rows)=>run({...ctx,flowMenu:{press,rows},passed:()=>ctx.passed('UI-N'+id)}));
 }

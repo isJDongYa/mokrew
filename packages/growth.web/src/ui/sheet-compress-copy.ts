@@ -1,14 +1,15 @@
 import { downloadSheetCopy } from './sheet-copy-download.js';
-import {button,element,field,input,type MenuAction} from './dom.js';
-import {records,stringValue,type Fields,type OfficeTools} from './office-ribbon.js';
+import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
+import { records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import {selectField} from './sheet-local-panels.js';
-import {pictureBitmap,decodePictureData} from './pptx-picture-batch.js';
-import {compress,pictureBytes,type Encoded} from './sheet-picture-processing.js';
+import {pictureBitmap,decodePictureData} from '@mokrew/workbench/ui/picture';
+import type { Encoded } from '@mokrew/growth.document.xlsx/ui';
 
 type Read=(request:Fields)=>Promise<Fields>;
 const kb=(n:unknown)=>(Number(n)/1024).toFixed(2)+' KB';
 const view='sheet-compressed-copy';
-export function sheetCompressCopy(tools:OfficeTools,read:Read):MenuAction{
+export function sheetCompressCopy({ compress, pictureBytes }: typeof import('@mokrew/growth.document.xlsx/ui'), tools:OfficeTools,read:Read):MenuAction{
   const t=(zh:string,en:string)=>tools.label([zh,en]);
   const label=t('压缩工作簿','Compress workbook');
   return {label,run:()=>{

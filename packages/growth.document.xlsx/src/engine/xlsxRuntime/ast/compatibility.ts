@@ -11,7 +11,7 @@ type FormulaCell={reference:string;row:number;column:number;formula?:{kind:strin
   content?:{kind:string;code?:string;value?:unknown;index?:number}};
 type Workbook={source?:XlsxPackageSource;workbook:PivotWorkbook&{definedNames:readonly {name:string;formula?:string}[];calculation?:{mode?:string}};
   sharedStrings:readonly {text?:string}[];worksheets:ReadonlyMap<string,{partPath?:string;cells:readonly FormulaCell[];opaqueSource?:unknown;
-    reviewConversations?:readonly {reference?:string;messages:readonly {personId:string}[]}[];
+    reviewConversations?:readonly {reference?:string;messages:readonly {personId?:string}[]}[];
     protectedRanges?:readonly {securityDescriptors?:readonly string[]}[];
     protection?:{sheet?:boolean};cellPresentations?:ReadonlyMap<string,{resolvedStyle?:{protection?:{hidden?:boolean}}}>}>};
 type Query={scope:string;offset?:number;limit?:number;scanLimit?:number;sheetId?:string};
@@ -158,7 +158,7 @@ export function planCompatibility(ast:Workbook,locale?:string,signal?:AbortSigna
   const authors=new Set<string>();
   if(threadCount)for(const sheet of ast.worksheets.values())for(const thread of sheet.reviewConversations??[]){
     signal?.throwIfAborted();
-    for(const message of thread.messages)authors.add(message.personId.toUpperCase());
+    for(const message of thread.messages)if(message.personId)authors.add(message.personId.toUpperCase());
   }
   return {commands,images,branches,worksheetBranches,report:{profile:formulaProfile,total,scanned,blocked,incomplete,readsFormula,examples,
     ...(timelineCount>0 && {pivotLoss:{timelineCaches:timelineCount,reports:affected.size,
@@ -179,7 +179,7 @@ export function sameCopyResult(a?:Scalar,b?:Scalar) {
   if(a.kind==='number'){
     const x=a.value,y=b.value;
     return typeof x==='number' && typeof y==='number' && Number.isFinite(x) && Number.isFinite(y)
-      && (x===y || x!==0 && Math.abs((y-x)/x)<1e-12);
+      && x===y;
   }
   return ['boolean','text','formulaString','error','blank'].includes(a.kind) && a.value===b.value;
 }
@@ -187,24 +187,30 @@ export function sameCopyResult(a?:Scalar,b?:Scalar) {
 // IF deliberately skips inactive branches during normal calculation. Compare each
 // rewritten subexpression in its original cell context, including nested IFs and
 // predicates. A preview must not force a branch by editing a user's precedents.
-export function checkPortableBranches(ast:Workbook,branches:BranchCheck[],options:{signal?:AbortSignal}){
+export function* branchComparisons(ast:Workbook,branches:BranchCheck[],options:{signal?:AbortSignal}){
   if(!branches.length)return;
   const calculation=calculateXlsxModel(ast.workbook,ast.worksheets,ast.sharedStrings,{
     ...options,references:[],preserveUnavailable:true,skipDataTables:true,
   });
   for(const {sheetId,cell,source,replacement} of branches){
     options.signal?.throwIfAborted();
-    let reason='unavailable';
+    let reason='unavailable',original:Scalar|undefined,variant:Scalar|undefined;
     try {
       const before=calculation.previewAt(sheetId,cell,source);
       const after=calculation.previewAt(sheetId,cell,replacement);
       if(!before.pending && !after.pending){
-        if(sameCopyResult(before.value,after.value))continue;
-        reason='different';
+        original=before.value;variant=after.value;
+        reason=sameCopyResult(original,variant)?'equal':'different';
       }
     } catch {
       options.signal?.throwIfAborted();
     }
+    yield {sheetId,cell,reason,original,variant};
+  }
+}
+export function checkPortableBranches(ast:Workbook,branches:BranchCheck[],options:{signal?:AbortSignal}){
+  for(const {sheetId,cell,reason} of branchComparisons(ast,branches,options)){
+    if(reason==='equal')continue;
     throw Object.assign(new Error('兼容副本的 '+sheetId+'!'+cell+' 条件分支无法确认等价，已保留原式。'),{
       code:'XLSX_UNSAFE_COMPATIBLE_COPY',sheetId,cell,reason,scope:'conditional-branch',
     });
@@ -227,4 +233,52 @@ export function checkDisplayImageDependencies(original:Workbook, variant:Workboo
       throw Object.assign(new Error('图片转换会影响引用该单元格的公式'),{code:'XLSX_UNSAFE_COMPATIBLE_COPY',dependency:key});
     }
   }
+}
+
+// A replacement can preserve the scalar shown in its own cell while changing a
+// downstream IF, a spill boundary, or the literal observed by FORMULATEXT.
+// Run independent graphs. Only a confirmed text observer may change a value.
+export function verifyFormulaProjection(before:Workbook,after:Workbook,plan:ReturnType<typeof planCompatibility>,
+    allowText:boolean,options:{signal?:AbortSignal}){
+  const evaluate=(book:Workbook)=>calculateXlsxModel(book.workbook,book.worksheets,book.sharedStrings,
+    {...options,snapshot:true,preserveUnavailable:true,skipDataTables:false});
+  const a=evaluate(before),b=evaluate(after);
+  const references=plan.commands.map(c=>[c.sheet,c.cell]);
+  const roots=new Set(references.map(([id,ref])=>id+'!'+ref));
+  const pending=new Set<string>([...roots,...a.affectedBy(references),...b.affectedBy(references)]);
+  const risks:{key:string;reason:string}[]=[];
+  const fail=(key:string,reason:string):never=>{
+    throw Object.assign(new Error('兼容公式无法安全替换，已保留原工作簿。'),{
+      code:'XLSX_UNSAFE_COMPATIBLE_COPY',scope:'dependency',key,reason});
+  };
+  const observers=new Set<string>();
+  if(allowText&&plan.report.readsFormula)for(const key of pending){
+    const split=key.lastIndexOf('!'),id=key.slice(0,split),address=key.slice(split+1);
+    const sheet=before.worksheets.get(id);
+    const cell=sheet&&cellAt(sheet.cells,parseXlsxCellReference(address));
+    if(cell?.formula&&/\bFORMULATEXT\s*\(/iu.test(formulaText(cell)??cell.formula.text))observers.add(key);
+  }
+  if(observers.size){
+    const starts=[...observers].map(key=>key.split('!'));
+    for(const key of [...a.affectedBy(starts),...b.affectedBy(starts)])observers.add(key);
+  }
+  for(const key of pending){
+    options.signal?.throwIfAborted();
+    if(a.unavailableDetails.has(key)||b.unavailableDetails.has(key))fail(key,'unavailable');
+    const first=a.results.get(key),second=b.results.get(key);
+    const shape=(result:typeof a)=>JSON.stringify([result.dynamicRanges.get(key),result.spillBlockers.get(key),
+      result.spillSources.get(key),result.arrayFollowers.has(key)]);
+    if(shape(a)!==shape(b))fail(key,'different-shape');
+    // Structured rewrites may explicitly add references to the endpoints of a
+    // range. Compare the actual bound addresses, not token or section counts.
+    const edges=(result:typeof a)=>[...result.graph.get(key)??[]].sort();
+    if(JSON.stringify(edges(a))!==JSON.stringify(edges(b)))fail(key,'different-binding');
+    if(sameCopyResult(first,second))continue;
+    if(!roots.has(key)&&observers.has(key)){
+      risks.push({key,reason:'formula-text'});
+      continue;
+    }
+    fail(key,'different-value');
+  }
+  return {checked:pending.size,changes:risks,precision:'exact'};
 }

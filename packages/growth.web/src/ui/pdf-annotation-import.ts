@@ -1,6 +1,6 @@
-import { button, element, field, input, textButton } from './dom.js';
-import { officeLabel } from './office-ribbon.js';
-import type { Caption } from './office-ribbon.js';
+import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Workbench } from './web.js';
 
 type AnnotationRow={page:number;name?:string;author?:string;subtype:string;reply?:string;result:'add'|'update'|'conflict'};

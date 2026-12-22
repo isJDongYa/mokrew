@@ -1,5 +1,5 @@
-import { button, element, field, input } from './dom.js';
-import { officeLabel } from './office-ribbon.js';
+import { button, element, field, input } from '@mokrew/workbench/ui/elements';
+import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Workbench } from './web.js';
 
 export type PdfOcrBox = [number, number, number, number];

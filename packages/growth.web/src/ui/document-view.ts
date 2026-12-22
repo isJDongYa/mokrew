@@ -1,17 +1,14 @@
+import { object as obj, records as list, numeric as number, stringValue as text, solidColor as color, type Fields } from '@mokrew/workbench/ui/values';
 import {openTabMenu} from './sheet-tab-menu.js';
-import {askMerge,mergePreference} from './sheet-merge-actions.js';
 import {bindSheetWindow,nativeSheetGroup,notifySheetRevision} from './sheet-window-state.js';
 import {worksheetZoomEdits} from './sheet-zoom-state.js';
 import {calculationDescription} from './sheet-function-catalog.js';
 import { connectSheetPresence } from './sheet-presence.js';
 import { pictureExportNames } from '@mokrew/document/drawing/pptx-picture-export';
 import { pptxAdvanceClock, pptxCueStart } from '@mokrew/document/drawing/pptx-timeline';
-import { openSheetFormulaSteps } from './sheet-formula-steps.js';
 import type { ConversationReference, OfficeAnchor } from '@mokrew/contracts/references';
-import { openSheetSpelling, type SpellingPage } from './sheet-spelling.js';
-import { openSheetSolver, type SheetSolverPlan } from './sheet-solver.js';
-import { openSheetWhatIf } from './sheet-what-if.js';
-import { openSheetFormulaGroup } from './sheet-formula-group.js';
+import type { SpellingPage } from '@mokrew/growth.document.xlsx/ui';
+import type { SheetSolverPlan } from '@mokrew/growth.document.xlsx/ui';
 import type { WorkbookXmlMap, WorkbookXmlValueCommand } from '@mokrew/contracts/spreadsheet-package';
 import { initialDocxExtent, docxLineRules, docxLayoutProfiles, type DocxLayoutProfile } from '@mokrew/document/docx/reflow';
 import { mapWordPoint, mapWordComposition, type WordPositionChange } from '@mokrew/document/docx/positions';
@@ -22,60 +19,54 @@ import { diagnosticMessage } from '@mokrew/contracts/diagnostics';
 import type { DocumentEntry } from '@mokrew/growth.documents/documents';
 import { toolOwnerArgs } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
-import { button, cursor, element, icon, input, updateIconButton, type MenuAction } from './dom.js';
+import { button, cursor, element, icon, input, updateIconButton, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { invoke } from './panels.js';
 import { openWordDocument, rememberWordDocument, wordRecentDocuments } from './word-open-document.js';
 import { wordNativeMenu, type WordMenuEntry } from './word-native-menu.js';
-import { openWordFileMenu, type WordFileAction } from './word-file-menu.js';
-import { confirmPresentationReplace, pptxFileActions, recentPresentations, rememberPresentation } from './pptx-file-actions.js';
+import type { WordFileAction } from '@mokrew/growth.document.docx/ui';
 import { openPathPicker } from './path-picker.js';
-import { patchWordProjection } from './word/word-paragraph-update.js';
+import type { patchWordProjection } from '@mokrew/growth.document.docx/ui';
 import { createWordParagraphLayout } from './word-paragraph-layout.js';
 import { workbookTools } from './sheet-local-data.js';
 import { sheetCompatibleCopy } from './sheet-compatible-copy.js';
 import { sheetCompressCopy } from './sheet-compress-copy.js';
-import { openSheetPreferences } from './sheet-preferences.js';
 import { chooseWorkbook, newWorkbook, showSheetFiles, type SheetTabAction } from './sheet-file-menu.js';
 import { openSlidePictureCompression } from './slide-picture-compression.js';
-import { openSlideMediaTrim } from './slide-media-trim.js';
-import { createOfficeRibbon, OfficeTools, officeLabel, officeGroupTrigger } from './office-ribbon.js';
-import type { Caption } from './office-ribbon.js';
+import { createOfficeRibbon, OfficeTools, officeGroupTrigger } from './office-ribbon.js';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
 import { navigationItem } from './office-workbench.js';
 import type { OfficeDisplay, OfficeFile, OfficeView, PdfSelection, SheetSelection, SheetSelectionEdit, SheetFillEdit, WordSelection } from './office-workbench.js';
 import { wordRibbon } from './office-word.js';
+import { wordSplitButton } from './word-split-button.js';
 import { wordPageMetrics } from './word/render/word-page-metrics.js';
 import { wordFormatSample, wordPaintFormat, type WordFormatSample } from './word-format-painter.js';
 import { isWordTextEditable, lastWordFormat, wordFormattingTarget, wordRangeAllowed, wordRangePermission, markWordEditableRanges, wordFontControls, wordRunFormatting, wordSimilarText, wordSelectionFormatBar, wordTextFormatMenu, type WordFormatRange } from './word-format-controls.js';
-import { paintWordFontHover } from './word-font-hover.js';
 import { copyWordPicture, clipboardPictureData, createWordCopySelection, rememberWordFragment, readWordClipboard, setWordClipboardStyle, wordClipboardEvent, wordClipboardMarkup, wordPasteCommands, wordPasteFormats } from './word-clipboard.js';
 import type { WordClipboardData, WordClipboardStyle, WordPasteMode } from './word-clipboard.js';
-import { openSheetFindReplace } from './sheet-find-replace.js';
-import type { SheetFindSnapshot } from './sheet-find-replace.js';
-import { openSheetSmartFill } from './sheet-smart-fill.js';
-import type { SheetFindHit } from './sheet-find-replace.js';
-import { openWordAdvancedFind, wordFindFormatting, wordFindMatches } from './word-advanced-find.js';
+import type { openSheetFindReplace } from '@mokrew/growth.document.xlsx/ui';
+import type { SheetFindSnapshot } from '@mokrew/growth.document.xlsx/ui';
+import type { SheetFindHit } from '@mokrew/growth.document.xlsx/ui';
+import type { openWordAdvancedFind } from '@mokrew/growth.document.docx/ui';
 import { wordStylePane } from './word-style-pane.js';
+import { installWordStatusMenu, wordOvertypeEnd, wordViewShortcuts } from './word-status.js';
 import { wordZoomTools } from './word-zoom.js';
-import { adjacentWordNote } from './word-note-tools.js';
+import { adjacentWordNote, currentWordFootnote } from './word-note-tools.js';
 import { wordGoTo, wordGoToPanel, type WordLocation } from './word-go-to.js';
 import { createWordOutlineTools } from './word-outline-tools.js';
-import { wordNavigationFind } from './word-navigation-find.js';
-import type { WordFindGroup, WordFindHit, WordFindState } from './word-advanced-find.js';
+import type { WordFindGroup, WordFindHit, WordFindState } from '@mokrew/growth.document.docx/ui';
 import { fitWordText,scaleWordText, paintWordDropCaps, paintWordEastAsianLayout, wordVerticalParagraph } from './word/render/word-typography-layout.js';
 import { createWordPairedView } from './word-paired-view.js';
 import { createWordComments } from './word-comments.js';
-import { wordReadingOrder } from './word-reading-order.js';
+import { documentInterface } from './document-modules.js';
 import { countWordBody, countWordParagraph, countWordText, findWordText, plainWordSelection, revealWordOutline, showWordCount, wordOutlineFlow, wordReaderThumbnails } from './word-reading-tools.js';
 import { openWordComparison } from './word-compare-dialog.js';
 import { confirmOfficeDraftRestore, openOfficeFileVersions, saveOfficeVersionCopy, type WordVersionPage } from './word-file-versions.js';
-import { openWordFileDetails } from './word-file-details.js';
 import type { WordSourceVersions } from '@mokrew/contracts/document-version';
-import { openWordConformanceDialog } from './word-conformance-dialog.js';
 import type { WordComparison } from './word-compare-dialog.js';
 import { createWordReview, resolvedWordRange } from './word-review.js';
-import { createWordReviewAssistance } from './word-review-assistance.js';
-import { openWordSpelling, correctWordOnInput, wordCorrection, wordSpellingIgnores, mountWordSpelling, openWordAutoCorrect, wordProofingLanguage, wordProofingLocale, wordProofingRange } from './word-proofing.js';
-import { wordAuxiliaryProperties } from './word-package-info.js';
+import { openWordSpelling, correctWordOnInput, wordCorrection, wordSpellingIgnores, wordLiveSpelling, mountWordSpelling, openWordAutoCorrect, wordProofingLanguage, wordProofingLocale, wordProofingRange } from './word-proofing.js';
+import { openOfficeReview } from './office-review-dialog.js';
 import { openOfficeSchemaValidation } from './word-schema-dialog.js';
 import { renderWordEmbeddedObject } from './word-embedded-object.js';
 import {clipWordPaper} from './word-picture.js';
@@ -93,19 +84,16 @@ import { wordTableBorderPreview, type WordTablePen } from './word-table-border-p
 import { mountWordTableBorderTool, type WordTableBorderMode } from './word-table-border-tool.js';
 import { mountWordTextDrag } from './word-text-drag.js';
 import { mountWordFloatingMove, wordFloatingPositionCommand } from './word-floating-move.js';
-import { wordObjectPane, type WordObjectItem } from './word-object-pane.js';
+import type { WordObjectItem } from '@mokrew/growth.document.docx/ui';
 import { wordFloatingOffset, wordFloatingPlacement } from './word/render/word-floating-layout.js';
 import { wordFloatingWrapPreview } from './word-floating-wrap-preview.js';
 import { mountWordFormattingMarks, wordMarkOptions, wordBookmarkMarks, wordMissingReferences, type WordBreakTarget } from './word-formatting-marks.js';
-import { showWordSelectionSlides, wordSelectionSlides } from './word-presentation-preview.js';
-import { renderWordVmlShape } from './word-vml-shape.js';
+import { renderWordVmlShape, wordVmlResize } from './word-vml-shape.js';
 import { openOfficeCustomProperties, openWordCoreProperties, openWordDocumentInspection } from './word-document-inspection.js';
 import { sheetRibbon } from './office-sheet.js';
 import { sheetPictureContext } from './sheet-picture-import.js';
-import { clearSheetSelection, editSheetHyperlink, sheetCellMenu, sheetFontToggle, sheetQuickFormat, sheetSelectionStyle } from './sheet-edit-controls.js';
+import { type SheetMenuExtras, clearSheetSelection, editSheetHyperlink, sheetCellMenu, sheetFontToggle, sheetQuickFormat, sheetSelectionStyle } from './sheet-edit-controls.js';
 import type { SheetPalette } from './sheet-format-pickers.js';
-import { openWorkbookPackageInspection } from './workbook-package-inspection.js';
-import { openPresentationPackageInspection } from './presentation-package-inspection.js';
 import { composeSlideComment, mountSlideCommentMarkers, mountSlideComments, slideComments } from './slide-comments.js';
 import type { SlideCommentTarget } from './slide-comments.js';
 import { openWorkbookSourceCompatibility } from './workbook-source-compatibility.js';
@@ -113,49 +101,35 @@ import type { SheetAuditAction } from './office-sheet.js';
 import { slideNotes, slidesRibbon } from './office-slides.js';
 import type { SlideContextControls } from './office-slides.js';
 import { openSlideImportPicker } from './slide-insert-pickers.js';
-import { pickSlidePixel, slidePaletteCss } from './slide-color-picker.js';
-import type { SlideColor } from './slide-color-picker.js';
+import type { SlideColor } from '@mokrew/growth.document.pptx/ui';
 import { openSlideCompanion, openSlideSorter } from './slide-workbench-views.js';
 import { playSlideTransition, previewUsesPreviousSlide } from './slide-transition-player.js';
-import { slideShowNavigation, slideShowPause } from './slide-show-navigation.js';
-import { slideShowSource, type SlideShowSource } from './slide-show-source.js';
-import { slideShowHistory, resumeSlideMedia } from './slide-show-history.js';
-import type { SlideMediaPosition } from './slide-show-history.js';
+import type { slideShowNavigation } from '@mokrew/growth.document.pptx/ui';
+import type { SlideShowSource } from '@mokrew/growth.document.pptx/ui';
+import type { SlideMediaPosition } from '@mokrew/growth.document.pptx/ui';
 import { playSlideEffect, previewSlideAnimations, slideAnimationMediaBookmark, slideAnimationTargets, slideEffectDuration, supportedSlideEffect } from './slide-animation-playback.js';
 import { mountSlideAnimationMarkers, mountSlideAnimationPane } from './slide-animation-pane.js';
 import { drawSlideMotion, mountSlideMotionPath } from './slide-motion-path.js';
 import { createSlideEditorMediaControls, mountSlideMediaPlayback, observeSlideMediaBookmark, slideMediaReady, slideShowAudio, mountSlideFade } from './office-slide-media.js';
 import { mountSlidePathPoints } from './slide-path-point-controls.js';
 import type { SlidePathFocus } from './slide-path-point-controls.js';
-import { openSlideShapeMerge } from './slide-shape-merge.js';
-import type { SlideMergeOperation, SlideMergePreview } from './slide-shape-merge.js';
+import type { SlideMergeOperation, SlideMergePreview } from '@mokrew/growth.document.pptx/ui';
 import { isSlideLineShape, mountSlideConnectorHandles } from './slide-connector-controls.js';
-import { openSlideQualityReview } from './slide-quality-review.js';
 import { clearsFinal, compareSlideText, finalCommand, finalPresentation } from './slide-local-review.js';
-import { openSlideRecording } from './slide-recording.js';
-import { openSlideCountdown, showTimer } from './slide-show-timer.js';
-import { slideDisplayPicker, mountSlideshowChrome } from './slide-show-controls.js';
-import { mountSlidePresenter, selectSlideAudience } from './slide-presenter.js';
-import type { SlideAudience } from './slide-presenter.js';
+import type { SlideAudience } from '@mokrew/growth.document.pptx/ui';
 import { mountSlideInk, openSlideInkBrush, renderSlideInk, slideInkCommand, slideInkHit } from './slide-ink.js';
 import type { SlideInkBrush } from './slide-ink.js';
-import { playSlideLaserRecording, showPens } from './slide-show-ink.js';
-import { openSlideCapture, showSlideOcr } from './slide-capture.js';
-import { slideReadingText, slideSpelling } from './slide-review.js';
 import { planVideo } from './slide-video-scene.js';
-import { exportSlideVideo } from './slide-video.js';
-import { openSlideTimingInspection } from './slide-timing-inspection.js';
 import { mountSlideAdjustmentHandles, mountSlideCanvasHover, mountSlideCanvasSelection, mountSlideCanvasTouch, mountSlideDrawingTool, mountSlideGeometry, mountSlideReadingOrder, mountSlideResizeHandles, slideGroupTarget, slideParentGroup, slideSelectionRoots, slideSurfaceDeactivated, slideTargets } from './slide-canvas-controls.js';
 import { mountSlideSelectionFrame } from './slide-selection-transform.js';
 import { mountSlideObjectList } from './slide-object-list.js';
-import { mountSlideDiagramPane, slideDiagramNodes } from './slide-diagram-pane.js';
+import type { mountSlideDiagramPane } from '@mokrew/growth.document.pptx/ui';
 import { mountSlideFreeform } from './slide-freeform.js';
 import type { SlideDrawingTool, SlideInspector } from './slide-canvas-controls.js';
 import { mountSlideGrid, mountSlideGuides, mountSlideKeyboardNudge, mountSlideMove, mountSlideRotate } from './slide-canvas-geometry.js';
 import { pptxShowOrder } from '@mokrew/document/drawing/pptx-show';
 import { pptxPlaceholderContent } from '@mokrew/document/drawing/pptx-placeholders';
 import { openSlideContentPicker, slideContentInsertions } from './slide-insert-pickers.js';
-import { rememberSlideDrawingPreset } from './slide-shape-picker.js';
 import { openSlideChartData } from './slide-chart-data.js';
 import { slideDrawingTransform, slidePreviewFrame } from './slide-canvas-coordinates.js';
 import { mountSlideTableResize, slideTableResizeCommand, slideTableResizeMinimum } from './slide-table-resize.js';
@@ -165,8 +139,6 @@ import { mountSlideChartControls } from './slide-chart-controls.js';
 import { chartElementKey, type ChartElement } from './slide-chart-scene.js';
 import { openSlideChartTool, type SlideChartTool } from './slide-chart-tools.js';
 import { startSlidePictureCrop } from './slide-picture-crop.js';
-import { mountSlideRulers } from './slide-ruler.js';
-import { confirmSlideTextFit } from './slide-text-fit-confirm.js';
 import { configureSlideTextBox, fitSlideTextBox, observeSlideTextLayout, slideNumberLabel } from './slide-text-layout.js';
 import { copySlideTextRange, editSlideInline, formatSlideTextSelection, replaceSlideText, sameSlideTextFormatting, slideAuthoredParagraphs, slideCharacterEdits, slideEditableParagraphs, slideInlineSelection, slideRunIsProtected,
   slideTextNeedsNativeEdit, type SlideInlineDraft, type SlideInlineEditor, type SlideTextEntry } from './slide-inline-text.js';
@@ -174,10 +146,9 @@ import { readSlideClipboardText, slideClipboardInsertion, slidePasteModes, write
 import type { SlidePasteMode } from './slide-clipboard-text.js';
 import { openSlidePasteOptions, readSlideClipboard, writeSlideNativeClipboard, type SlideClipboardData } from './slide-clipboard.js';
 import { failedSlideTexts, slideTextDraftsFor, type FailedSlideText, type SlideTextAddress, type SlideTextBoxBounds } from './slide-text-drafts.js';
-import { prepareSlideTabs, type SlideTabLayout } from './slide-tabs.js';
+import type { SlideTabLayout } from '@mokrew/growth.document.pptx/ui';
 import { mountSlideStrokeHitArea, slideBackgroundPattern, slideShapeGeometry } from './slide-shape-geometry.js';
 import { slideWordArt } from './slide-word-art.js';
-import { slideVmlClipRegion } from './slide-vml-clip.js';
 import { paintSlideText, waitForSlideTextPaint } from './slide-text-paint.js';
 import { mountSlideTextScene, paintSlideTextEffects } from './slide-text-effects.js';
 import { renderSlidePictureEffects, slidePictureNeedsRaster } from './slide-picture-effects.js';
@@ -186,20 +157,13 @@ import { mountPptxDrawingShapeEffects, mountPptxPictureShapeEffects } from './pp
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { exportSlideObjectImage, slidePictureResources, slideSvgFile } from './slide-picture-resources.js';
 import { openPresentationOutput, presentationOutputBase64 } from './pptx-publish.js';
-import { openPresentationAssembly } from './pptx-assembly.js';
-import { openPresentationCompression } from './pptx-compress-presentation.js';
-import { openSlideDeliveryCopy } from './pptx-delivery-copy.js';
-import { openPptxDependencyBundle, packagePresentation } from './pptx-dependency-bundle.js';
 import { openPageImages } from './pptx-page-images.js';
 import { openPictureAdjustment, type AdjustmentMode } from './pptx-picture-adjustment.js';
-import { openPptxPictureBackgroundPreview } from './pptx-picture-background.js';
-import { decodePictureData, pictureBitmap } from './pptx-picture-batch.js';
+import { decodePictureData, pictureBitmap } from '@mokrew/workbench/ui/picture';
 import { openPictureCarousel } from './pptx-picture-carousel.js';
-import { openPictureLayout } from './pptx-picture-layout.js';
 import { picturePositions } from './pptx-picture-scope.js';
 import type { PictureExportSettings } from './pptx-picture-batch.js';
-import { slideSvgPaintTargets } from './slide-svg-paint.js';
-import type { SlideSvgPaint } from './slide-svg-paint.js';
+import type { SlideSvgPaint } from '@mokrew/growth.document.pptx/ui';
 import { mountSlideNavigation, mountSlideNavigationWidth, slideRosterSignature, slideTitle } from './slide-navigation.js';
 import type { SlideNavigation, SlideNavigationEdit, SlidePageSelection } from './slide-navigation.js';
 import { mountSlideMasterView, slideMasterRibbon } from './slide-master-view.js';
@@ -259,8 +223,6 @@ import { renderSheetPaper, resolveSheetPaper } from './sheet-print-view.js';
 import { worksheetPicture } from './sheet-copy-picture.js';
 import { captureSheetCamera, type SheetCameraPage } from './sheet-camera.js';
 import { sheetRange } from '@mokrew/document/sheet-layout';
-import { openSheetFormulaFreeze } from './sheet-formula-freeze.js';
-import { openSheetNumberFormat } from './sheet-number-format.js';
 import { styleRanges } from './sheet-style-actions.js';
 import { openSheetCellFormat } from './sheet-cell-format.js';
 import { parseSheetDateEntry, type SheetDateOrder } from './sheet-date-entry.js';
@@ -269,28 +231,19 @@ import type { SheetLayout, SheetProtectionRanges } from '@mokrew/document/sheet-
 import { openSheetDataValidation, promptSheetValidation } from './sheet-validation.js';
 import type { SheetValidationRule } from './sheet-validation.js';
 import { openSheetDataTool } from './sheet-data-tools.js';
-import { openSheetWorkbookSplit } from './sheet-workbook-split.js';
-import { openSheetRecordForm } from './sheet-record-form.js';
 import { openSheetAnalysisTool } from './sheet-analysis-tools.js';
-import {openTableRecommendations} from './sheet-table-recommendations.js';
-import { openSheetPivot } from './sheet-pivot-tool.js';
 import { openSheetPivotFields } from './sheet-pivot-fields.js';
 import { openSheetPivotFieldFilter } from './sheet-pivot-field-filter.js';
 import { openPivotSlicerInsertion } from './sheet-pivot-slicer-editor.js';
 import { createSheetRtdFeed } from './sheet-rtd-feed.js';
-import { openSheetPivotDetails } from './sheet-pivot-details.js';
-import { openSheetRevisionHistory } from './sheet-revision-history.js';
-import { openSheetReview } from './sheet-review.js';
-import type { SheetReviewRequest } from './sheet-review.js';
-import type { Anchor } from './dom.js';
-import { openRecordTools } from './sheet-record-tools.js';
+import type { SheetReviewRequest } from '@mokrew/growth.document.xlsx/ui';
+import type { Anchor } from '@mokrew/workbench/ui/elements';
 import { openSheetConditionalFormatting } from './sheet-conditional-format.js';
 import type { SheetConditionalRule } from './sheet-conditional-format.js';
 import { inlineText, replaceRunText, textReplacement } from './document-inline.js';
 import { bindWordPaperInput, wordPaperPoint, wordPaperSelection, type WordPaperInput, type WordPaperRange } from './word-paper-input.js';
 import { moveWordPaperBoundary, trackWordCaretOnResize } from './word-paper-navigation.js';
 import { mountWordPaperTouch } from './word-paper-touch.js';
-import { wordPaperSelectionBand } from './word-paper-selection-band.js';
 import { mountDocumentPages, type SlideViewport } from './document-pages.js';
 import type { Panel } from './panels.js';
 import { showPdfEmbeddedFont } from './pdf-embedded-font.js';
@@ -319,16 +272,12 @@ import { presentationSystemMenu } from './slide-mac-menu.js';
 import { paintWordParagraphWidth, wordParagraphInsets } from './word/render/word-paragraph-width.js';
 import type { WordPageTransfer } from './word/render/word-continuation.js';
 import { wordPages, applyWordContextSpacing } from './word/render/word-pages.js';
-import { activateWordPaperControl, isWordFillControl } from './word-control-design.js';
 import { createWordMailMerge, type WordMailMerge } from './word-mail-merge.js';
 import { readWordFieldProfile } from './word-field-profile.js';
 import { settleWordPagination, wordFieldPagination, type WordPaginationReport } from './word/render/word-field-pagination.js';
 import { wordPageWindow } from './word-page-window.js';
 import { wordRulers } from './word-ruler.js';
-import { wordInspectorNumber } from './word-inspector-number.js';
-import { wordHeadingTree, type WordHeading } from './word-heading-tree.js';
-import { hiddenWordPaperBlocks, mountWordPaperFolds, wordPaperHeadingRanges } from './word-paper-fold.js';
-import { finishWordPrint } from './word-print-snapshot.js';
+import type { WordHeading } from '@mokrew/growth.document.docx/ui';
 import { openWordPrintPreview, wordPrintPaper, wordPrintSelection } from './word-print-view.js';
 import type { WordFloatingFrame } from './word/render/word-floating-layout.js';
 import { prepareWordFloatingTable } from './word/render/word-floating-table.js';
@@ -343,8 +292,7 @@ import { decorateWordRun } from './word-run-decoration.js';
 import { renderWordListMarker, selectedWordListRange } from './word-list-marker.js';
 import { wordAutomaticList } from './word-list-tools.js';
 import { constrainWordTableRows, wordTableCellContent, wordTableGap, wordTableSize } from './word-table-appearance.js';
-import { resolveWordTableBorders } from './word-table-borders.js';
-import type { WordTableCellBorderSource } from './word-table-borders.js';
+import type { WordTableCellBorderSource } from '@mokrew/growth.document.docx/ui';
 import { paintWordCellRange, wordAdjacentTableCell, wordCell, wordCellParagraph, wordCellRange, wordTableCells, wordTableClipboard, wordTableMetrics } from './word-table-selection.js';
 import { paintWordParagraphBorders, paintWordShading, prepareWordParagraphSurface } from './word/render/word-paragraph-surface.js';
 import { layoutWordTabs, prepareWordTabs } from './word/render/word-tabs.js';
@@ -367,19 +315,9 @@ type View = Omit<DocumentEntry, 'history' | 'password' | 'modifyPasswordCredenti
   astRevision?: number;
   clipboardVersion?: string;
   peerChanges?: { drafts: number; saved: boolean } };
-type Fields = Record<string, unknown>;
-const obj = (value: unknown): Fields => value && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {};
-const list = (value: unknown): Fields[] => Array.isArray(value) ? value.map(obj) : [];
-const number = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? v : 0;
-const text = (v: unknown): string => typeof v === 'string' ? v : (typeof v === 'number' || typeof v === 'boolean') ? String(v) : '';
-const color = (value: unknown) => {
-  const properties = obj(value);
-  const hex = text(value) || text(properties.rgb ?? properties.hex ?? properties.resolved ?? properties.value ?? properties.color);
-  return /^#?[0-9A-F]{6}$/i.test(hex) ? '#' + hex.replace(/^#/, '') : '';
-};
 const points = (value: unknown): string => typeof value === 'number' && Number.isFinite(value) ? value + 'pt' : '';
 type WordRender = { word: Fields; markup: boolean; printing: boolean; deferredImages: boolean; floats: Map<string, WordFloatingFrame>;
-  textBoxFlows: ReturnType<typeof wordTextBoxFlows>; webLayout?: boolean; missingReferences?:Map<string,string> };
+  textBoxFlows: ReturnType<typeof wordTextBoxFlows>; webLayout?: boolean; missingReferences?:Map<string,string>; intrinsicFields?:Map<string,Fields> };
 
 function officeLinkTarget(value: string): string | undefined {
   try {
@@ -600,20 +538,9 @@ const unsentWordText = new WeakMap<Tab, string>();
 const ignoredSpellings = new WeakMap<Tab,ReturnType<typeof wordSpellingIgnores>>();
 
 let lastWordLayoutSerial = 0;
-export function newWorksheetSelection(mutation: Fields, sheets: Fields[]): SheetViewAnchor | undefined {
-  const [create, write, ...more] = mutation.kind === 'document.batch' ? list(mutation.commands) : [mutation];
-  if (!create || !['workbook.createChartDashboard', 'workbook.addSheet', 'workbook.copySheet'].includes(text(create.kind))) return;
-  const sheet = text(sheets.find(item => item.name === text(create.name).trim())?.id);
-  if (!sheet) return;
-  if (mutation.kind === 'document.batch' && (create.kind !== 'workbook.addSheet' ||
-    more.some(step=>!['sheet.addChart','sheet.setColumnProperties'].includes(text(step.kind))||step.sheetId!==sheet)
-    || write?.kind !== 'sheet.setRange' || write.sheet !== sheet || write.startCell !== 'A1')) return;
-  const origin = { row: 1, column: 1 };
-  return { sheet, active: origin, origin, extent: origin, additional: [] };
-}
-
 export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement): Panel {
   const id = tab.resource!;
+  const editorUI = documentInterface(host.ownerDocument);
   const local = (caption: Caption) => officeLabel(app, caption);
   host.classList.add('document-pane');
   const bar = element('div', 'actions panel-toolbar editor-toolbar document-toolbar');
@@ -864,6 +791,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let wordPrefix:{revision:number;pages:number;resume:(reason:'idle'|'jump'|'print',target?:number)=>void}|undefined;
   type ResumePapers={prefix:HTMLElement[];cursor:NonNullable<WordPageTransfer['resume']>;target?:number};
   let resumeCause:'idle'|'jump'|'print'|undefined;
+  const paperViewId=crypto.randomUUID();
   let paperPositionsTimer = 0;
   let paperPositionGeneration = 0;
   // Never send DOM text to the document engine. Only publish fragment addresses
@@ -874,27 +802,17 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
   // Invalidate published addresses before changing a derived environment.
   // An older in-flight measurement is ordered before this empty report.
-  function clearPaperPositions() {
+  function clearPaperPositions(close=false) {
     ++paperPositionGeneration;
     window.clearTimeout(paperPositionsTimer);
     if (document?.format !== 'docx') return;
-    void get({view:'word-paper-positions',revision:document.revision,serial:nextPaperSerial(),
+    void get({view:'word-paper-positions',revision:document.revision,serial:nextPaperSerial(),viewId:paperViewId,primary:true,close,
       environment:'pending',pages:[]}).catch(()=>{ /* A closed view needs no refresh. */ });
   }
-  function schedulePaperPositions() {
-    if (disposed || document?.format !== 'docx') return;
-    const revision = document.revision;
-    const generation = ++paperPositionGeneration;
-    const pending = wordPrefix;
-    const serial = nextPaperSerial();
-    window.clearTimeout(paperPositionsTimer);
-    paperPositionsTimer = window.setTimeout(() => {
-      if (disposed || measuredDuringFontLoad || generation !== paperPositionGeneration || document?.revision !== revision
-        || paperInput.composing || !documentRoot.isConnected || wordMailMerge?.previewing) return;
-      // A virtualized page may have parked its children in a DocumentFragment.
-      // Off-screen content has the same AST addresses without forcing a mount.
-      const roots = wordWindow?.roots() ?? wordPapers;
-      const pages = wordPapers.map((page, i) => ({
+  // Print and screen share addresses. Print-only selections and merged
+  // records do not refer to the active root and never publish their spans.
+  function wordPaperAddresses(papers:readonly HTMLElement[],roots:readonly ParentNode[]) {
+    return papers.map((page, i) => ({
         label: page.dataset.pageLabel || String(i + 1),
         sectionId: page.dataset.wordSection,
         storyType: page.dataset.wordStoryType,
@@ -909,10 +827,30 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           ...(p.closest('[data-word-repeated-header]') ? { repeated: true } : {}),
         })),
       }));
+  }
+  function wordPaperEnvironment() {
+    return [wordReview.mode, wordLayout, show('marks'), window.document.fonts.status, fontEpoch, navigator.language, window.devicePixelRatio,
+      wordLayoutProfile.id, wordLayoutProfile.version, wordFontMetricsId(wordTypography)].join('/');
+  }
+  function schedulePaperPositions() {
+    if (disposed || document?.format !== 'docx') return;
+    const revision = document.revision;
+    const generation = ++paperPositionGeneration;
+    const pending = wordPrefix;
+    const serial = nextPaperSerial();
+    window.clearTimeout(paperPositionsTimer);
+    paperPositionsTimer = window.setTimeout(() => {
+      if (disposed || measuredDuringFontLoad || generation !== paperPositionGeneration || document?.revision !== revision
+        || paperInput.composing || !documentRoot.isConnected || wordMailMerge?.previewing) return;
+      // A virtualized page may have parked its children in a DocumentFragment.
+      // Off-screen content has the same AST addresses without forcing a mount.
+      const roots = wordWindow?.roots() ?? wordPapers;
+      const pages = wordPaperAddresses(wordPapers,roots);
       const explicit=wordPaperSelection(documentRoot);
       const selection=explicit ?? (!wordEditable() ? visibleWordTextRange() : undefined);
       void get({ view: 'word-paper-positions', revision, serial, complete:!pending,
-        environment: [wordReview.mode, wordLayout, show('marks'), window.document.fonts.status, fontEpoch, navigator.language, window.devicePixelRatio, wordLayoutProfile.id, wordLayoutProfile.version, wordFontMetricsId(wordTypography)].join('/'),
+        viewId:paperViewId, primary:true, profile:wordLayoutProfile.id, missingFonts:!!missingWordFonts(wordTypography).length,
+        environment:wordPaperEnvironment(),
         pages, selection, glyphs:selectedWordFonts(documentRoot,explicit,wordTypography) }).catch(error => {
           if (!disposed && generation === paperPositionGeneration && document?.revision === revision
             && !/版本/u.test(String(error))) console.warn('Word layout unavailable');
@@ -930,6 +868,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let wordIndexMarks = false;
   let focusedWordField: HTMLElement | undefined;
   let focusedWordControl: HTMLElement | undefined;
+  let focusedWordGroup: HTMLElement | undefined;
+  function selectedWordControls() {
+    const selection = window.getSelection();
+    if (!selection?.rangeCount || selection.isCollapsed || !documentRoot.contains(selection.anchorNode)
+        || !documentRoot.contains(selection.focusNode)) return [];
+    const range=selection.getRangeAt(0);
+    const targets=[...documentRoot.querySelectorAll<HTMLElement>('.office-page:not(.word-measure) [data-word-control-id]')];
+    return [...new Set(targets.filter(node=>range.intersectsNode(node)).map(node=>node.dataset.wordControlId!))];
+  }
   let wordWindow: ReturnType<typeof wordPageWindow> | undefined;
   let disposed = false;
   let loadController: AbortController | undefined;
@@ -949,6 +896,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const label = local(['第 ', 'Page ']) + (wordCaretPage?.index ?? wordPage) + ' / ' +
       (wordPrefix ? local(['排版中，已排 ', 'Paginating, laid out '])+wordPrefix.pages : wordPapers.length);
     if (wordPageStatus.textContent !== label) wordPageStatus.textContent = label;
+    wordStatus.refresh();
   }
   let wordSection: string | undefined;
   let openPage: ((index: number) => void) | undefined;
@@ -1078,36 +1026,34 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const wordGraphics = new Map<string, Fields>();
   const wordCarets = new WeakMap<HTMLElement, number>();
   let sheetTarget: SheetSelection | undefined;
-  let activeQueryReport: {key:string;wrapper:HTMLElement}|undefined;
-  function queryReportSelection(point:SheetSelection|undefined){
+  let activePivotReport: {key:string;wrapper:HTMLElement}|undefined;
+  function pivotReportSelection(point:SheetSelection|undefined){
     const sheet=point&&sheets().find(s=>s.id===point.sheet);
     const report=point&&list(sheet?.pivotReports).find(item=>{
-      const table=text(obj(item.source).definedName);
-      const structured=table&&sheets().some(s=>list(s.tables).some(t=>text(t.name)===table));
-      const area=(item.localQuery===true||structured)&&sheetRange(text(item.reference));
+      const area=sheetRange(text(item.reference));
       if(area&&item.pageField!=null&&point.row===area.start.row-2&&
         point.column>=area.start.column&&point.column<=area.start.column+1)return true;
       return area&&point.row>=area.start.row&&point.row<=area.end.row&&
         point.column>=area.start.column&&point.column<=area.end.column;
     });
-    if(!point||!report){activeQueryReport=undefined;return}
+    if(!point||!report){activePivotReport=undefined;return}
     const revision=document?.revision;
     requestAnimationFrame(()=>{
       if(disposed||document?.mode!=='edit'||document.revision!==revision||sheetTarget!==point)return;
       const wrapper=documentRoot.querySelector<HTMLElement>('.worksheet');
       if(!wrapper)return;
       const key=text(report.id)+'/'+revision;
-      if(activeQueryReport?.wrapper===wrapper&&activeQueryReport.key===key)return;
-      activeQueryReport={key,wrapper};
+      if(activePivotReport?.wrapper===wrapper&&activePivotReport.key===key)return;
+      activePivotReport={key,wrapper};
       const mount=()=>{
-        if(!wrapper.isConnected||document?.revision!==revision||activeQueryReport?.key!==key)return;
+        if(!wrapper.isConnected||document?.revision!==revision||activePivotReport?.key!==key)return;
         openSheetPivotFields(app,wrapper,point,async(fields,signal)=>{
           await pendingMutation;return (await get(fields,signal)).content;
         },command=>{
           if(document?.revision!==revision||sheetTarget?.sheet!==point.sheet)
             throw Error(local(['工作簿已更改，请重新选择透视表。','Workbook changed. Select the PivotTable again.']));
           return tools.dispatch(command);
-        },{wrapper,design:false,current:()=>sheetTarget,again:mount});
+        },{wrapper,design:false,current:()=>sheetTarget,again:mount,automatic:true});
       };
       mount();
     });
@@ -1196,6 +1142,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let slidePathTarget: { slideId: unknown; shapeId: string; selection?: SlidePathFocus } | undefined;
   let slidePathControls: AbortController | undefined;
   let slideTextRange: SlideTextRange | undefined;
+  let slideFitTarget:Fields|undefined;
   let reviewSlideFit: { slideId:string; shapeId:string; revision:number } | undefined;
   const reviewingFit=(slideId:unknown,shapeId:unknown)=>!!reviewSlideFit && reviewSlideFit.revision===document?.revision
     && reviewSlideFit.slideId===slideId && reviewSlideFit.shapeId===shapeId;
@@ -1395,6 +1342,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const pdfReviewDisplay:PdfReviewDisplay={query:'',order:'page'};
   let pdfReader: ReturnType<typeof mountPdfReader>;
   let toggleSheetFilter: (()=>void) | undefined;
+  let sheetMenuExtras:SheetMenuExtras|undefined;
   let pdfViewLanguage = app.language;
   let sheetView: ReturnType<typeof mountSheetView> | undefined;
   const circledValidationSheets=new Set<string>();
@@ -1444,6 +1392,23 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     pdfPageStatus, pdfZoomStatus, pdfZoomDown, pdfSlider, pdfZoomUp, pdfSelectionStatus, pdfDirtyStatus, sheetPeerStatus, pdfFindNavigation, pdfSearchSource,
     pdfReadingQuality, verifyPdfCopy, pdfCopyVerification, sourceStatus);
   bar.append(status, sheetStatusTools, slideStatusTools, wordStatusTools, actions);
+  const liveSpelling=wordLiveSpelling(app,()=>{
+    if (document?.format!=='docx')return;
+    wordSpelling?.refresh();wordStatus.refresh();scheduleRibbon();
+  });
+  const wordStatus=installWordStatusMenu(app,bar,wordPageStatus,wordCountStatus,()=>{
+    const page=wordPapers[(wordCaretPage?.index??wordPage)-1];
+    return {
+      page,sections:list(obj(snapshot.word).sections).map(s=>text(s.id)),
+      section:wordCaretPage?sectionAt(wordFocusElement())??page?.dataset.wordSection:page?.dataset.wordSection,
+      track:obj(snapshot.word).trackChanges===true,
+      enabled:document?.format==='docx' && document.mode==='edit' && !wordPageStatus.hidden,
+    };
+  },anchor=>{
+    const target=anchor.dataset.wordStatus;
+    if(target==='number')locateWordTarget(anchor);
+    else view.wordNavigationPane?.(target==='section'?'sections':'outline');
+  },openWordCount,wordFileReturn,liveSpelling);
   const finalBanner=element('div','word-final-banner');
   finalBanner.hidden=true;
   finalBanner.setAttribute('role','status');
@@ -1509,6 +1474,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const read=(cancellation?:AbortSignal)=>app.api<{ document: View; content: Fields }>('document.preview', {
       ...scope,
       ...(wordReview.mode === 'markup' ? {} : { reviewMode: wordReview.projection }),
+      ...(document?.format === 'pptx' && slideFitTarget && ['workbench','presentation-frame-text','presentation-frame-resize'].includes(String(fields.view)) ? { target:slideFitTarget } : {}),
       ...(document?.format === 'pdf' && hidePdfReview && !fields.print && (!fields.view || fields.view === 'workbench') ? {hideReview:true} : {}),
       ...(document?.format !== 'pdf' ? {} : document.mode === 'read'
         ? { layerVisibility: { ...pdfLayerVisibility } } : { baseLayerConfig: true, textHitGeometry: true }),
@@ -1526,7 +1492,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     layout: sheetId => sheets().find(item=>item.id === sheetId)?.layout as SheetLayout | undefined,
     sheetName: sheetId => text(sheets().find(item=>item.id===sheetId)?.name) || undefined,
     signal: () => request?.signal,
-    read: async (sheet,range,trimAxisExtent) => text((await get({view:'selection-copy',sheet,ranges:[range],includeHidden:true,trimAxisExtent},request?.signal)).content.text),
+    read: async (sheet,range,trimAxisExtent,includeHidden=true) => text((await get({view:'selection-copy',sheet,ranges:[range],includeHidden,trimAxisExtent},request?.signal)).content.text),
     picture:async(sheet,source,choice)=>{
       const signal=request?.signal??viewEvents.signal;
       const page=(await get({view:'camera',sheet,source},signal)).content as unknown as SheetCameraPage;
@@ -1899,7 +1865,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         && update.revision!==document.revision;
       const movedSlideCursor = document.format === 'pptx' && update.cursor !== previousCursor;
       if (movedSlideCursor && ['presentation.addShape', 'presentation.addConnector'].includes(text(mutation.kind))) {
-        rememberSlideDrawingPreset(text(mutation.preset));
+        editorUI.get('pptx').rememberSlideDrawingPreset(text(mutation.preset));
       }
       const movedPdfCursor = document.format === 'pdf' && update.cursor !== previousCursor;
       const relocatedChart = movedSheetCursor && mutation.kind==='sheet.moveChartToSheet';
@@ -1907,7 +1873,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       let restoredSheet: SheetViewAnchor | undefined;
       if (movedSheetCursor && data.direction === 'undo') restoredSheet = sheetHistory.get(previousCursor)?.before;
       if (movedSheetCursor && data.direction === 'redo') restoredSheet = sheetHistory.get(update.cursor)?.after;
-      if(movedSheetCursor&&['sheet.addShape','sheet.addTextBox','sheet.addWordArt','sheet.addCamera'].includes(text(mutation.kind))){
+      if(movedSheetCursor&&['sheet.addShape','sheet.addTextBox','sheet.addWordArt','sheet.addCamera','sheet.addFormControl'].includes(text(mutation.kind))){
         const previous=list(sheets().find(item=>item.id===mutation.sheetId)?.drawings).map(item=>text(item.id));
         sheetDrawingRestore={sheet:text(mutation.sheetId),id:'',previous};
       }
@@ -1938,7 +1904,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         wordHistorySelection = wordSelection.after;
       } else if (movedWordCursor && !data.direction && beforeSelection && document.format === 'docx') {
         const operations = mutation.kind === 'document.batch' ? list(mutation.commands) : [mutation];
-        if (operations.length && operations.every(item => ['word.setRunFormat', 'word.setParagraphFormat', 'word.setSectionLayout', 'word.editList',
+        if (operations.length && operations.every(item => ['word.setRunFormat', 'word.setParagraphFormat', 'word.setSectionLayout', 'word.setSectionLineNumbers', 'word.editList',
           'word.updateStyle', 'word.renameBookmark', 'word.positionTable', 'word.setTableProperties',
           'word.resizeTableColumn', 'word.setTableRowProperties', 'word.resizeTable', 'word.moveTable',
           'word.setTableCellProperties', 'word.patchTableCellBorders', 'word.setTextBoxDirection',
@@ -2134,7 +2100,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             const after = wordParagraphSelection(id, 0, 0);
             placeWordRange?.(after, true);
             wordSelection = { before: beforeSelection, after };
-          } else selectWord(paragraph, undefined, undefined, wordCellRange(cell, cell, true));
+          } else {
+            const range = wordCellRange(cell, cell, true);
+            if (range) selectWordCells(cell, range);
+          }
         }
       }
       if (drawingsBefore && movedWordCursor) {
@@ -2185,7 +2154,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (destination) sheetView?.activate(text(destination.id));
       }
       if (movedSheetCursor && !restoredSheet) {
-        const created = newWorksheetSelection(mutation, sheets());
+        const created = editorUI.get('xlsx').newWorksheetSelection(mutation, sheets());
         if (created) {
           sheetView?.restoreSelection(created);
           if (mutation.kind==='workbook.addSheet'&&window.document.activeElement===window.document.body&&host.isConnected)
@@ -3109,6 +3078,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (copied) await navigator.clipboard.writeText(copied);
   }), 'copy');
   const viewEvents = new AbortController();
+  liveSpelling.listen(viewEvents.signal);
   let utterance:SpeechSynthesisUtterance|undefined;
   const stopReading=()=>{
     if(!utterance)return;
@@ -3641,6 +3611,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (html) await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([plain], { type: 'text/plain' }),
       'text/html': new Blob([html], { type: 'text/html' }) })]);
     else await navigator.clipboard.writeText(plain);
+    scheduleWordMenu?.(true);
   }
   async function deleteWordSelection(selected: ClipboardTarget, before?: WordHistorySelection, keepEmptyFormat = false) {
     const { paragraphId, startOffset, endOffset } = selected;
@@ -3653,6 +3624,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       before: before ?? selected.range ?? wordParagraphSelection(paragraphId, startOffset, endOffset),
       after: wordParagraphSelection(paragraphId, startOffset, startOffset),
     });
+  }
+  function clearWordContents() {
+    if (wordTarget.cellRange) return clearWordCells();
+    const selected = wordClipboardSelection();
+    if (selected && (selected.joins || selected.startOffset !== selected.endOffset)) {
+      app.act(() => deleteWordSelection(selected, selected.range, true));
+    }
   }
   async function cutWord(selected: ClipboardTarget | undefined = wordClipboardSelection(), copied?: { plain: string; html: string }, before?: WordHistorySelection): Promise<void> {
     if (!selected || !selected.joins && selected.startOffset === selected.endOffset) return;
@@ -3937,8 +3915,19 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
   function wordFileReturn() {
     const range = currentWordRange(), revision = document?.revision;
+    const cells = wordTarget.cellRange, owner = document?.id, interaction = paperInteraction;
+    const tableId = text(wordTarget.table?.id), cellId = text(wordTarget.cell?.id);
     return () => {
-      if (range && !disposed && wordEditable() && document?.revision === revision) placeWordRange?.(range, true);
+      if (disposed || !wordEditable() || document?.id !== owner || document?.revision !== revision) return;
+      if (cells && tableId && cellId) {
+        // A form may move DOM focus to the ribbon. Its cancelled operation
+        // still belongs to the original grid, unless the user moved elsewhere.
+        if (paperInteraction !== interaction || !documentRoot.isConnected || !documentRoot.getClientRects().length) return;
+        const grid = wordTableCells(documentRoot,tableId);
+        const active = grid.find(item=>item.dataset.wordCell===cellId);
+        if (active && [cells.startCellId,cells.endCellId].every(id=>grid.some(item=>item.dataset.wordCell===id)))
+          selectWordCells(active,cells);
+      } else if (range) placeWordRange?.(range, true);
     };
   }
   async function openLocalWordDocument(path: string) {
@@ -3981,17 +3970,36 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
   const encryptCopy = wordSourceAction((source, signal) =>
     openOfficePackageProtection(app, scope, source, signal, path => app.openPath(path, tab.workspaceId, undefined, tab)));
-  const wordDetails = (page: 'protection' | 'properties') => wordSourceAction((source, signal) =>
-    openWordFileDetails(app, source, snapshot, signal, page, encryptCopy, source.mode === 'edit'
-      ? () => ribbon.querySelector<HTMLButtonElement>('[data-office-tab="review"]')?.click() : undefined));
+  const wordDetails = (page: 'protection' | 'properties') => wordSourceAction((source, signal) => {
+    const revision=source.revision;
+    return editorUI.get('docx').openWordFileDetails(app, source, snapshot, signal, page, encryptCopy, source.mode === 'edit'
+      ? () => ribbon.querySelector<HTMLButtonElement>('[data-office-tab="review"]')?.click() : undefined, {
+        diskSize:source.path ? async()=>{
+          const inspected=await invoke(app,'file_inspect',{path:source.path},scope.workspace,signal);
+          return obj(inspected.value).size;
+        } : undefined,
+        rename:source.mode==='edit' && wordEditable() ? async value=>{
+          if (signal.aborted || document?.id!==source.id || document.revision!==revision || !wordEditable())
+            throw new Error(local(['文稿已改变，请重新打开属性。','The document changed. Reopen Properties.']));
+          await applyCommand({command:{kind:'word.setCoreProperty',name:'title',value}});
+        } : undefined,
+      });
+  });
   const wordVersions = (page: WordVersionPage) => wordSourceAction((source, signal) =>
     openOfficeFileVersions(app, scope, source, signal, openWordVersionCopy, 'docx', showWordDiskComparison, page));
+  const wordBackupStatus=button(local(['本地备份开','Local backup on']),wordVersions('backup'),undefined,'flat-button word-backup-status');
+  wordBackupStatus.textContent=local(['本地备份开','Local backup on']);
+  wordBackupStatus.dataset.hint=local(['覆盖保存更改时保留上一版。查看本地备份。','Keep the previous version when overwriting a changed document. View local backup.']);
+  wordBackupStatus.setAttribute('aria-haspopup','dialog');
+  wordBackupStatus.hidden=true;
+  wordBackupStatus.onmousedown=event=>{if(event.button===0)event.preventDefault()};
+  status.insertBefore(wordBackupStatus,wordDirtyStatus);
   function fileCommands():WordFileAction[] {
     if(!document)return [];
     const item = document;
     const wordSeal = item.format === 'docx' ? list(obj(snapshot.wordPackage).signatures) : [];
     return [
-      ...(item.format==='pptx' ? pptxFileActions(app,tab,item,async()=>{
+      ...(item.format==='pptx' ? editorUI.get('pptx').pptxFileActions(app,tab,item,async()=>{
         await flushSlideEdits();
         await pendingMutation;
         return document?.id===item.id?document:undefined;
@@ -4007,6 +4015,24 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }]:[]),
       { fileCommand: 'save' as const, label: app.tr('save'), icon: 'save', run: () => quickSave.click() },
       { fileCommand: 'saveAs' as const, label: app.tr('saveAs'), icon: 'save-all', run: saveCurrentAs },
+      ...(item.format==='pdf' ? [] : [{
+        label:local(['兼容性检查','Compatibility check']),icon:'file-check',
+        run:()=>app.act(async()=>{
+          if (item.format==='pptx') await flushSlideEdits();
+          else await commitInput(true);
+          await pendingMutation;
+          if (!disposed && document?.id===item.id && request && !sheetView?.hasDraft()) {
+            let selected:string|undefined;
+            if(item.format==='pptx' && !slideMasterSelection && shapeIds.length===1) {
+              const page=currentSlide();
+              const matches=slideTargets(list(page.elements)).filter(({shape})=>shape.id===shapeIds[0]);
+              if(page.id && matches.length===1) selected=text(obj(matches[0]!.shape.meta).nodeId) ||
+                'pptx:shape:'+page.id+':'+shapeIds[0];
+            }
+            openOfficeReview(app,scope,document,request.signal,selected);
+          }
+        }),
+      }]),
       ...(item.format==='docx' && window.mokrew?.wordPrintPdf ? [{fileCommand: 'pdf' as const, label:local(['导出 PDF','Export PDF']),
         icon:'file-down',run:()=>app.act(()=>printWordDocument(undefined, 'pdf'))},
         {fileCommand: 'image' as const, label:local(['导出页面图片','Export page images']),icon:'image',run:()=>app.act(()=>printWordDocument(undefined, 'images'))}]:[]),
@@ -4030,7 +4056,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           await pendingMutation;
           const family = obj(snapshot.wordPackage).schemaFamily;
           if (document && request && (family === 'strict' || family === 'transitional'))
-            openWordConformanceDialog(app, scope, document, family, request.signal, openWordVersionCopy);
+            editorUI.get('docx').openWordConformanceDialog(app, scope, document, family, request.signal, openWordVersionCopy);
         }),
       }, {
         fileCommand: 'history' as const, label: local(['备份与恢复', 'Backup and recovery']), icon: 'history', run: wordVersions('history'),
@@ -4093,13 +4119,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         label: local(['文档拆分','Split presentation']), icon:'split', run: () => app.act(async () => {
           await flushSlideEdits();
           await pendingMutation;
-          if (document && request) openPresentationAssembly(app,tab,id,document.path,'split',request.signal);
+          if (document && request) editorUI.get('pptx').openPresentationAssembly(app,tab,id,document.path,'split',request.signal);
         }),
       }, {
         label: local(['合并演示文稿','Merge presentations']), icon:'combine', run: () => app.act(async () => {
           await flushSlideEdits();
           await pendingMutation;
-          if (document && request) openPresentationAssembly(app,tab,id,document.path,'merge',request.signal);
+          if (document && request) editorUI.get('pptx').openPresentationAssembly(app,tab,id,document.path,'merge',request.signal);
         }),
       }, {
         label: local(['压缩演示文稿', 'Compress presentation']), icon: 'shrink', run: () => app.act(async () => {
@@ -4107,7 +4133,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           await pendingMutation;
           if (!document || !request) return;
           const signal = request.signal;
-          openPresentationCompression(app,scope,signal,downloadOfficeAsset,document.mode !== 'edit' ? undefined :
+          editorUI.get('pptx').openPresentationCompression(app,scope,signal,downloadOfficeAsset,document.mode !== 'edit' ? undefined :
             async (commands, revision) => {
               const state = await app.api<View>('document.status',scope,signal);
               signal.throwIfAborted();
@@ -4122,7 +4148,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         label: local(['清理交付副本', 'Prepare a clean copy']), icon: 'file-check', run: () => app.act(async () => {
           await commitInput(true);
           await pendingMutation;
-          if (document && request) openSlideDeliveryCopy(app,scope,request.signal,downloadOfficeAsset);
+          if (document && request) editorUI.get('pptx').openSlideDeliveryCopy(app,scope,request.signal,downloadOfficeAsset);
         }),
       }, {
         label:local(['文件打包','Package presentation']),icon:'package',run:()=>{},
@@ -4131,14 +4157,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           run:()=>app.act(async()=>{
             await commitInput(true);
             await pendingMutation;
-            if(document && request)await packagePresentation(app,scope,document,archive,request.signal);
+            if(document && request)await editorUI.get('pptx').packagePresentation(app,scope,document,archive,request.signal);
           }),
         })),
       }, {
         label: local(['打包演示文稿依赖', 'Package presentation dependencies']), icon: 'package', run: () => app.act(async () => {
           commitInput();
           await pendingMutation;
-          if (document && request) await openPptxDependencyBundle(app,scope,request.signal,downloadOfficeAsset);
+          if (document && request) await editorUI.get('pptx').openPptxDependencyBundle(app,scope,request.signal,downloadOfficeAsset);
         }),
       }, {
         label: local(['检查演示文稿内容', 'Check presentation contents']), icon: 'clipboard-check', run: () => app.act(async () => {
@@ -4146,7 +4172,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           await pendingMutation;
           if (!document || !request) return;
           const revision = document.revision;
-          await openSlideQualityReview(app, viewEvents.signal, document.name,
+          await editorUI.get('pptx').openSlideQualityReview(app, viewEvents.signal, document.name,
             async selector => (await get({ view: 'pptx-agent-ast', selector }, viewEvents.signal)).content,
             (page, shapeId) => {
               if (document?.revision !== revision) {
@@ -4165,7 +4191,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         label: local(['检查演示文稿封装', 'Inspect presentation package']), icon: 'clipboard-check', run: () => app.act(async () => {
           commitInput();
           await pendingMutation;
-          if (document && request) openPresentationPackageInspection(app, scope, document.name, viewEvents.signal,
+          if (document && request) editorUI.get('pptx').openPresentationPackageInspection(app, scope, document.name, viewEvents.signal,
             document.mode === 'edit' ? () => applyCommand({ command: { kind: 'document.removeDigitalSignatures' } }) : undefined);
         }),
       }, {
@@ -4203,12 +4229,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const anchor = event.currentTarget as HTMLElement;
     if (item.format === 'docx') {
       const extension=text(obj(snapshot.wordPackage).expectedExtension);
-      openWordFileMenu(app, anchor, actions, wordRecentDocuments(app, tab.workspaceId),
+      editorUI.get('docx').openWordFileMenu(app, anchor, actions, wordRecentDocuments(app, tab.workspaceId),
         path => app.act(() => openLocalWordDocument(path)), wordFileReturn(), () => app.act(() => printWordDocument(undefined, 'manual')),
         /^\.do[ct][xm]$/iu.test(extension)?extension:/\.do[ct][xm]$/iu.exec(item.name)?.[0]??'.docx');
       return;
     }
-    const toolbar=document.format==='pptx'?recentPresentations(app,tab,async()=>{
+    const toolbar=document.format==='pptx'?editorUI.get('pptx').recentPresentations(app,tab,async()=>{
       await flushSlideEdits();
       await pendingMutation;
     }):undefined;
@@ -4222,7 +4248,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           await pendingMutation;
           if (disposed || document?.format !== 'xlsx' || sheetView?.hasDraft()) return;
           const revision = document.revision;
-          openSheetPreferences(tools, {
+          editorUI.get('xlsx').openSheetPreferences(tools, {
             target: sheetTarget, calculation: obj(obj(snapshot.workbook).calculation), signal: viewEvents.signal,
             valid: () => !disposed && document?.revision === revision, versions: () => sheetFileAction('versions'),
           });
@@ -4243,7 +4269,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         ...sheetCompatibleCopy(tools, async fields => (await get(fields, request?.signal)).content),
         icon: 'copy',
       }, {
-        ...sheetCompressCopy(tools, async fields => (await get(fields, request?.signal)).content),
+        ...sheetCompressCopy(editorUI.get('xlsx'), tools, async fields => (await get(fields, request?.signal)).content),
         icon: 'archive',
       }, {
         label: local(['保护工作簿副本', 'Protect a workbook copy']), icon: 'lock', run: () => app.act(async () => {
@@ -4258,7 +4284,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         label: local(['检查工作簿封装', 'Inspect workbook package']), icon: 'clipboard-check', run: () => app.act(async () => {
           commitInput();
           await pendingMutation;
-          if (document && request) openWorkbookPackageInspection(app,scope,document.name,viewEvents.signal,document.mode !== 'edit' ? undefined : {
+          if (document && request) editorUI.get('xlsx').openWorkbookPackageInspection(app,scope,document.name,viewEvents.signal,document.mode !== 'edit' ? undefined : {
             file: chooseFile,
             dispatch: (command, sheet) => {
               if (sheet) command.sheetId = sheets().find(item=>item.name===sheet)?.id;
@@ -4388,6 +4414,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     },{once:true});
     root.body.append(dialog);dialog.showModal();
   }
+  let priorWordPanelFold:boolean|undefined;
+  function setWordPanels(visible:boolean) {
+    if (visible===!host.hasAttribute('data-word-hide-panels')) return;
+    if (!visible) priorWordPanelFold=officeRibbon.snapshot().folded;
+    host.toggleAttribute('data-word-hide-panels',!visible);
+    officeRibbon.setWordPanelFold(!visible||!!priorWordPanelFold);
+    if (visible) priorWordPanelFold=undefined;
+    syncRibbon();
+  }
   function systemWordCommands():WordMenuEntry[] {
     if(!document||document.format!=='docx')return [];
     const files=local(['文件','File']),edit=local(['编辑','Edit']);
@@ -4396,6 +4431,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const entries:WordMenuEntry[]=[
       ...fileCommands().filter(action=>action.fileCommand||action.icon==='info').map(action=>({...action,section:files})),
       {...wordTemplateChoice(),section:files},
+      {section:files,label:local(['属性…','Properties…']),run:wordDetails('properties')},
+      {section:files,label:local(['文件加密…','Encrypt file…']),run:encryptCopy},
       ...app.wordFileCommands(tab).map(action=>({...action,section:files})),
       {section:files,label:local(['设置…','Settings…']),run:()=>app.openWordSettings()},
       {section:local(['帮助','Help']),label:local(['查找命令','Find command']),run:()=>{
@@ -4405,15 +4442,160 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       {section:edit,label:undoable?app.tr('undo'):local(['无法撤销','Cannot undo']),disabled:!undoable,run:()=>undo.click()},
       {section:edit,label:redoable?app.tr('redo'):local(['无法重做','Cannot redo']),disabled:!redoable,run:()=>redo.click()},
     ];
-    if(document.mode==='edit')entries.push(...officeRibbon.wordMenuCommands());
+    if(document.mode==='edit'){
+      const section=local(['视图','View']);
+      const commands=officeRibbon.wordMenuCommands();
+      const setup=commands.find(item=>item.label===local(['页面设置','Page setup']));
+      if(setup) entries.push({...setup,section:files,group:undefined,label:local(['页面设置…','Page setup…'])});
+      // Keep the selection, protection checks and undo units of the ribbon
+      // when a command is issued from the application's Edit menu.
+      const promoted = new Set<WordMenuEntry>();
+      const promote=(title:Caption,name?:Caption,separated=false,run?:()=>void) => {
+        const command=commands.find(item=>item.section===edit && item.label===local(title));
+        if (!command) return;
+        promoted.add(command);
+        entries.push({...command,group:undefined,label:local(name??title),separated,run:run??command.run});
+      };
+      promote(['复制','Copy'],undefined,true);
+      promote(['剪切','Cut']);
+      promote(['粘贴','Paste']);
+      promote(['选择性粘贴','Paste special'],['选择性粘贴…','Paste special…']);
+      const clear=local(['清除','Clear']);
+      const format=commands.find(item=>item.label===local(['清除文字格式','Clear text formatting']));
+      if (format) entries.push({...format,section:edit,group:clear,label:local(['格式','Formats'])});
+      entries.push({section:edit,group:clear,label:local(['内容','Contents']),
+        disabled:!wordTarget.cellRange && !wordClipboardSelection(),run:clearWordContents});
+      entries.push({section:edit,label:local(['全选','Select all']),disabled:!wordEditable(),run:()=>selectWordScope('all')});
+      promote(['查找','Find'],['查找…','Find…'],true);
+      promote(['替换文字','Replace text'],['替换…','Replace…'],false,()=>advancedWordSearch(true,true));
+      promote(['定位','Go to'],['定位…','Go to…'],false,()=>advancedWordSearch(false,true,true));
+
+      const insert=local(['插入','Insert']);
+      const reference=local(['引用','References']);
+      const nativeInsert=(title:Caption,name:Caption,group?:Caption,source=insert)=>{
+        const action=commands.find(item=>item.section===source&&item.label===local(title));
+        if (!action)return;
+        if(source===insert)promoted.add(action);
+        entries.push({...action,section:insert,group:group?local(group):undefined,label:local(name)});
+      };
+      nativeInsert(['日期和时间','Date and time'],['日期和时间…','Date and time…']);
+      nativeInsert(['域','Field'],['域…','Field…']);
+      nativeInsert(['特殊符号','Symbol'],['符号…','Symbol…']);
+      nativeInsert(['批注','Comment'],['批注','Comment']);
+      nativeInsert(['插入文件内容','Insert text from file'],['文件…','File…']);
+      nativeInsert(['插入图表','Insert chart'],['图表…','Chart…']);
+      nativeInsert(['书签','Bookmark'],['书签…','Bookmark…']);
+      nativeInsert(['链接','Link'],['超链接…','Hyperlink…']);
+      const references:Caption=['引用','References'];
+      nativeInsert(['脚注和尾注','Footnotes and endnotes'],['脚注和尾注…','Footnotes and endnotes…'],references,reference);
+      nativeInsert(['题注','Insert caption'],['题注…','Caption…'],references,reference);
+      nativeInsert(['交叉引用','Cross-reference'],['交叉引用…','Cross-reference…'],references,reference);
+      nativeInsert(['目录设置','Table of contents settings'],['目录…','Table of contents…'],references,reference);
+      nativeInsert(['插入索引','Insert index'],['索引…','Index…'],references,reference);
+      nativeInsert(['插入文本框','Insert text box'],['横向','Horizontal'],['文本框','Text box']);
+      nativeInsert(['竖排文本框','Vertical text box'],['竖向','Vertical'],['文本框','Text box']);
+
+      const formatting=local(['格式','Format']);
+      const formatAction=(title:Caption,name:Caption,section=formatting)=>{
+        const item=commands.find(candidate=>candidate.section===section && candidate.label===local(title));
+        if (!item)return;
+        if (section===formatting)promoted.add(item);
+        entries.push({...item,section:formatting,group:undefined,label:local(name)});
+      };
+      formatAction(['字体设置','Font settings'],['字体…','Font…']);
+      formatAction(['段落设置','Paragraph settings'],['段落…','Paragraph…']);
+      formatAction(['项目符号和编号…','Bullets and numbering…'],['项目符号和编号…','Bullets and numbering…']);
+      formatAction(['边框和底纹…','Borders and shading…'],['边框和底纹…','Borders and shading…']);
+      formatAction(['分栏…','Columns…'],['分栏…','Columns…']);
+      formatAction(['制表位','Tab stops'],['制表位…','Tab stops…']);
+      formatAction(['首字下沉','Drop cap'],['首字下沉…','Drop cap…'],insert);
+      const directionSection=local(wordTarget.textBox?['文本框','Text box']:wordTarget.table?['表格','Table']:['页面','Layout']);
+      formatAction(['文字方向选项','Text direction options'],['文字方向…','Text direction…'],directionSection);
+      formatAction(['更改大小写…','Change case…'],['更改大小写…','Change case…']);
+      for (const [source,caption] of [
+        [['拼音指南','Phonetic guide'],['拼音指南…','Phonetic guide…']],
+        [['带圈字符…','Enclose characters…'],['带圈字符…','Enclose characters…']],
+        [['合并字符…','Combine characters…'],['合并字符…','Combine characters…']],
+        [['双行合一','Two lines in one'],['双行合一…','Two lines in one…']],
+      ] as const) {
+        const item=commands.find(e=>e.section===formatting && e.label===local(source));
+        if(!item)continue;
+        if(item.group===local(['中文版式','Chinese typography']))promoted.add(item);
+        entries.push({...item,group:local(['中文版式','Chinese typography']),label:local(caption)});
+      }
+      formatAction(['样式窗格','Styles pane'],['样式和格式…','Styles and formatting…']);
+      const utilities=local(['工具','Tools']);
+      const utility=(title:Caption,name:Caption,run?:()=>void)=>{
+        const source=commands.find(item=>item.label===local(title));
+        if (source) entries.push({...source,section:utilities,group:undefined,label:local(name),run:run??source.run});
+      };
+      utility(['拼写检查','Check spelling'],['拼写检查…','Check spelling…'],()=>scanWordSpelling(ribbon));
+      utility(['设置拼写检查语言','Set proofing language'],['设置拼写检查语言…','Set proofing language…'],()=>chooseWordLanguage(ribbon));
+      utility(['简繁转换设置','Conversion settings'],['中文简繁转换…','Chinese conversion…']);
+      utility(['字数统计','Word count'],['字数统计…','Word count…']);
+      utility(['修订','Track changes'],['修订','Track changes']);
+      entries.push({section:utilities,label:local(['比较…','Compare…']),run:chooseWordComparison});
+
+      const native=(title:Caption,checked:boolean,run:()=>void,disabled=false)=>{
+        entries.push({section,label:local(title),checked,run,disabled});
+      };
+      const changing=!!wordStoryEdit||paperInput.composing;
+      native(['写作模式','Focus mode'],!!writing,beginWriting,changing||!wordEditable()||outlineTools.enabled());
+      native(['页面','Print layout'],!wordWebEditing&&!outlineTools.enabled(),()=>switchWordEditLayout('pages'),changing);
+      native(['大纲','Outline'],outlineTools.enabled(),()=>switchWordEditLayout('outline'),changing);
+      native(['Web 版式','Web layout'],wordWebEditing,()=>switchWordEditLayout('web'),changing);
+      native(['护眼模式','Paper tint'],wordPaperTone,()=>{wordTone.click();syncRibbon()});
+      const panels=!host.hasAttribute('data-word-hide-panels');
+      const taskOpen=show('properties')||stylesPane.active();
+      native(['任务窗格','Task pane'],panels&&taskOpen,()=>{
+        setWordPanels(true);
+        if(!panels&&taskOpen)return;
+        view.wordTaskPane?.(stylesPane.active()?'styles':view.wordObjects?.active()?'objects':'properties');
+      });
+      for(const [direction,caption] of [
+        ['vertical',['垂直审阅窗格','Vertical reviewing pane']],
+        ['horizontal',['水平审阅窗格','Horizontal reviewing pane']],
+      ] as const)entries.push({section,group:local(['审阅窗格','Reviewing pane']),label:local(caption),
+        checked:wordReview.orientation===direction,disabled:!wordReview.marked,run:()=>{
+          setWordPanels(true);
+          wordReview.setOrientation(wordReview.orientation===direction?undefined:direction);
+        }});
+      native(['显示文稿窗口面板','Show document panels'],panels,()=>setWordPanels(!panels),!!writing);
+      native(['状态栏','Status bar'],!host.hasAttribute('data-word-hide-status'),()=>{
+        host.toggleAttribute('data-word-hide-status');syncRibbon();
+      });
+      native(['标尺','Ruler'],show('ruler'),()=>toggle('ruler'));
+      native(['显示段落标记','Show paragraph marks'],show('marks'),()=>toggle('marks'));
+      const word=obj(snapshot.word);
+      const restricted=!!word.trackChanges||!!obj(obj(word.settings).documentProtection).enforcement;
+      const storyUnavailable=restricted||!wordEditable()||wordWebEditing||outlineTools.enabled()||paperInput.composing;
+      native(['页眉页脚','Header and footer'],!!wordStoryEdit,()=>{
+        if(wordStoryEdit)closeWordPageStory();
+        else openWordStory('header',false,true);
+      },storyUnavailable);
+      entries.push({section,label:local(['脚注','Footnote']),run:showWordFootnote,
+        disabled:storyUnavailable||!!wordStoryEdit});
+      native(['网格线','Gridlines'],host.hasAttribute('data-word-screen-grid'),()=>{
+        host.toggleAttribute('data-word-screen-grid');syncRibbon();
+      },wordWebEditing||outlineTools.enabled());
+      const markup=commands.find(item=>item.section===section&&item.label===local(['标记','Markup']));
+      if(markup) entries.push({...markup,group:undefined});
+      native(['全屏显示','Full screen'],window.document.fullscreenElement===host,()=>view.wordFullScreen?.());
+      // These commands are issued directly from the document menu, without
+      // switching away from the user's current ribbon tab.
+      const direct=new Set([local(['写作模式','Focus mode']),local(['页面视图','Print layout']),
+        local(['大纲视图','Outline view']),local(['网页布局','Web layout']),local(['标尺','Ruler']),
+        local(['护眼模式','Paper tint']),local(['显示格式标记','Show formatting marks'])]);
+      entries.push(...commands.filter(item=>!promoted.has(item)&&item!==markup&&(item.section!==section||!direct.has(item.label))));
+    }
     const keys=new Set<string>();
     return entries.filter(e=>{
-      const key=JSON.stringify([e.section,e.group,e.label]);
+      const key=JSON.stringify([e.section,e.group,e.subgroup,e.label]);
       if(!e.label||keys.has(key))return false;
       keys.add(key);return true;
     });
   }
-  let scheduleWordMenu:(()=>void)|undefined;
+  let scheduleWordMenu:((clipboardChanged?:boolean)=>void)|undefined;
   function publishWordCommands(){
     scheduleWordMenu??=wordNativeMenu(viewEvents.signal,()=>!disposed&&host.isConnected&&document?.format==='docx'&&
       app.activeEditorFile()?.resource===tab.resource,systemWordCommands,async()=>{
@@ -4481,7 +4663,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if ((native.kind==='word.insertSymbol' || native.kind==='word.editTextSelection' && native.placeCaretAfter)
         && document?.format==='docx' && wordEditable()) {
       const {placeCaretAfter,...command}=native;
-      const offset=native.kind==='word.insertSymbol'?number(native.offset)+1:number(native.startOffset)
+      const offset=native.kind==='word.insertSymbol'?number(native.offset)+(number(native.codePoint)>0xffff?2:1):number(native.startOffset)
         +(typeof placeCaretAfter==='number'?placeCaretAfter:text(native.text).length);
       return applyCommand({command},undefined,{after:wordParagraphSelection(text(native.paragraphId),offset,offset)});
     }
@@ -5326,17 +5508,18 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   host.append(writingReveal);
   status.insertBefore(tempRibbon,writingExit);
   function focusWritingCaret() {
-    const range=currentWordRange()??writing?.range;
-    if (range) placeWordRange?.(range,false);
-    else documentRoot.focus({preventScroll:true});
+    if(!writing||disposed)return;
+    const range=currentWordRange()??writing.range;
+    if (!range||!placeWordRange?.(range,true)) documentRoot.focus({preventScroll:true});
   }
   function beginWriting() {
     if (writing) {endWriting();return}
     if (document?.format!=='docx'||!wordEditable()) return;
     writing={scrollTop:documentRoot.scrollTop,scrollLeft:documentRoot.scrollLeft,ribbon:officeRibbon.snapshot(),range:currentWordRange()};
     host.dataset.wordWriting='paper';
+    statusViews.sync();scheduleWordMenu?.();
     writingExit.hidden=tempRibbon.hidden=false;
-    requestAnimationFrame(focusWritingCaret);
+    focusWritingCaret();
   }
   function toggleWritingRibbon() {
     if (!writing) return;
@@ -5344,7 +5527,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     host.dataset.wordWriting=reveal?'ribbon':'paper';
     if (reveal) officeRibbon.activate('home');
     tempRibbon.setAttribute('aria-pressed',String(reveal));
-    requestAnimationFrame(focusWritingCaret);
+    focusWritingCaret();
   }
   function endWriting() {
     if (!writing) return;
@@ -5353,13 +5536,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     writingExit.hidden=tempRibbon.hidden=true;
     tempRibbon.removeAttribute('aria-pressed');
     writing=undefined;
+    statusViews.sync();scheduleWordMenu?.();
     officeRibbon.restore(prior.ribbon);
     requestAnimationFrame(()=>{
       if (disposed || writing) return;
       if (wordEditable()) {
         const target=currentWordRange()??prior.range;
-        if (target) placeWordRange?.(target,false);
-        else documentRoot.focus({preventScroll:true});
+        if (!target||!placeWordRange?.(target,true)) documentRoot.focus({preventScroll:true});
       }
       documentRoot.scrollTo(prior.scrollLeft,prior.scrollTop);
     });
@@ -5906,7 +6089,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const revision = document?.revision ?? -1;
     if (navOrigin?.revision !== revision) navOrigin = {
       revision, range: currentWordRange(), story: wordFindStory,
-      format: wordFindFormatting(wordFindRuns(wordTarget.paragraph), wordTarget.start ?? 0, wordTarget.end ?? 0),
+      format: editorUI.get('docx').wordFindFormatting(wordFindRuns(wordTarget.paragraph), wordTarget.start ?? 0, wordTarget.end ?? 0),
     };
     return navOrigin;
   }
@@ -5916,12 +6099,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   function wordSearchSource(state?: WordFindState,live=false): Parameters<typeof openWordAdvancedFind>[3] {
     const origin = live ? undefined : state === navFindState ? searchOrigin()
       : { range:currentWordRange(), story:wordFindStory,
-        format:wordFindFormatting(wordFindRuns(wordTarget.paragraph),wordTarget.start??0,wordTarget.end??0) };
+        format:editorUI.get('docx').wordFindFormatting(wordFindRuns(wordTarget.paragraph),wordTarget.start??0,wordTarget.end??0) };
     const capturedSelection = origin ? origin.range : currentWordRange();
     const storyName = (selectedStory: typeof wordFindStory) => selectedStory?.name === 'header' ? local(['页眉','Header']) : selectedStory?.name === 'footer'
       ? local(['页脚','Footer']) : selectedStory?.name === 'footnote' ? local(['脚注','Footnote'])
       : selectedStory?.name === 'endnote' ? local(['尾注','Endnote']) : local(['正文','Main text']);
-    const selectedFormat = origin ? origin.format : wordFindFormatting(wordFindRuns(wordTarget.paragraph), wordTarget.start ?? 0, wordTarget.end ?? 0);
+    const selectedFormat = origin ? origin.format : editorUI.get('docx').wordFindFormatting(wordFindRuns(wordTarget.paragraph), wordTarget.start ?? 0, wordTarget.end ?? 0);
     return {
       revision:()=>document?.revision ?? -1,
       state, hasSelection: Boolean(capturedSelection && (capturedSelection.start.paragraphId !== capturedSelection.end.paragraphId || capturedSelection.start.offset !== capturedSelection.end.offset)),
@@ -5964,7 +6147,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           }
         }
         clearWordSearch();
-        let matches = wordFindMatches(groups, query, options);
+        let matches = editorUI.get('docx').wordFindMatches(groups, query, options);
         const selection = position ? position.range : capturedSelection;
         if (options.selection && !selection) matches = [];
         const order = new Map(groups.flatMap(group=>group.paragraphs).map((p,i)=>[p.id,i]));
@@ -6040,6 +6223,17 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       },
     };
   }
+  function openWordCount(anchor:HTMLElement) {
+    const input = window.document.activeElement;
+    const selection = input instanceof HTMLTextAreaElement && documentRoot.contains(input) && input.matches('.document-inline-input')
+      ? input.value.slice(input.selectionStart, input.selectionEnd)
+      : wordTarget.cellRange && wordTarget.table ? selectedCellText(wordTarget.table)
+      : plainWordSelection(documentRoot, window.getSelection());
+    const live=window.getSelection();
+    const pageOf=(node?:Node|null)=>Number(node?.parentElement?.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage) || 1;
+    const pages=selection ? Math.abs(pageOf(live?.focusNode)-pageOf(live?.anchorNode))+1 : wordPapers.length;
+    showWordCount(view.tools, anchor, selection, obj(snapshot.word), pages, selection ? wordQuickSelection()?.parts : undefined,wordFileReturn());
+  }
   function locateWordTarget(anchor:HTMLElement) {
     const original=currentWordRange(), revision=document?.revision;
     const point = original?.start;
@@ -6051,6 +6245,22 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         placeWordRange?.(wordParagraphSelection(target.id,target.offset,target.offset),true);
         if (target.comment) wordComments.select(target.comment);
       },()=>{ if(original && valid()) placeWordRange?.(original,true) });
+  }
+  let footnoteOrigin:{paragraphId:string;offset:number}|undefined;
+  function showWordFootnote(){
+    const current=currentWordRange()?.start??{paragraphId:text(wordTarget.paragraph?.id),offset:wordTarget.start??0};
+    const note=wordNoteParagraphs.get(current.paragraphId);
+    const fromNote=note?.noteType==='footnote';
+    const ref=currentWordFootnote(wordPapers,current,fromNote?note.noteId:undefined,footnoteOrigin);
+    const entry=ref && wordNoteParagraphId('footnote',ref.key.slice('footnote:'.length),0);
+    if(!ref || !entry || !wordNoteParagraphs.has(entry)){
+      app.alert(local(['当前文稿没有可定位的脚注。','No footnotes are available in this document.']));
+      return;
+    }
+    const {paragraphId,offset}=ref;
+    footnoteOrigin=fromNote?undefined:{paragraphId,offset};
+    wordWindow?.holdRange(ref.page,ref.page);
+    placeWordRange?.(fromNote?wordParagraphSelection(paragraphId,offset,offset):wordParagraphSelection(entry,0,0),true);
   }
   function stepWordNote(type:'footnote'|'endnote',direction:-1|1){
     const position=currentWordRange()?.start ?? {paragraphId:text(wordTarget.paragraph?.id),offset:wordTarget.start??0};
@@ -6106,7 +6316,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const source = wordSearchSource(state);
     let replacementRevision: number | undefined;
     let destination: {point:WordLocation; revision:number} | undefined;
-    const dialog = openWordAdvancedFind(app, host, replace, {
+    const dialog = editorUI.get('docx').openWordAdvancedFind(app, host, replace, {
       ...source,compact,startAtLocation,
       locate:()=>wordGoToPanel(tools,()=>{
         const previous = destination && destination.revision===document?.revision ? destination.point : undefined;
@@ -6172,7 +6382,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   function openSheetSearch(replace: boolean,restored?:SheetFindSnapshot,special=false): void {
     if (document?.format !== 'xlsx' || document.mode !== 'edit') return;
     sheetSearchDialog?.close();
-    const controller = openSheetFindReplace(app,host,replace,{
+    const controller = editorUI.get('xlsx').openSheetFindReplace(app,host,replace,{
       initial: find.value,
       special:(mode,type)=>sheetView?.selectCellsByCondition(mode,type,true),
       switchMode:openSheetSearch,
@@ -6283,6 +6493,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
   const stylesPane=wordStylePane(tools,workspace,wordPreferenceKey+':style-pane');
   const view: OfficeView = { wordStyles:stylesPane, tools, pageTools, show, toggle, file: chooseFile, files: chooseFiles, navigate: page => openPage?.(page),
+    openWordBookmark:name=>openWordBookmark?.(name),
     wordLinkLocation:()=>({path:document?.path,workspace:scope.workspace}),
     search: replace => searchForm(ribbon, replace), wordGoTo:()=>advancedWordSearch(false,true,true), wordStepNote:stepWordNote,
     wordNavigationPosition:()=>show('navigation')?wordNavSide:'hidden',
@@ -6305,10 +6516,21 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     },
     wordSwitchTab:id=>{
       app.popups.closeAll();
+      if(id==='tools' && officeRibbon.current()==='developer') {
+        const restore=wordFileReturn();
+        officeRibbon.closeTransient('developer');
+        officeRibbon.activate(id,false,restore);
+        return;
+      }
       if(id==='reference')officeRibbon.closeTransient('mailings');
       officeRibbon.activate(id,true);
     },
     wordPen:paperPen,
+    pickWordColor:window.mokrew?.wordClip?(apply,release)=>{
+      const id=document?.id,revision=document?.revision;
+      editorUI.get('docx').sampleWordColor(documentRoot,viewEvents.signal,tools,()=>wordEditable()&&document?.id===id&&
+        document?.revision===revision&&!!documentRoot.getClientRects().length,apply,release);
+    }:undefined,
     wordClip:window.mokrew?.wordClip?target=>clipWordPaper(documentRoot,viewEvents.signal,tools,target):undefined,
     wordTaskPane(name) {
       const range=currentWordRange();
@@ -6349,7 +6571,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         () => reveal(host.dataset.wordFullScreen !== 'ribbon'), 'chevron-down', 'word-full-trigger');
       toggle.addEventListener('pointerenter', () => reveal(true), {signal});
       host.append(toggle, overlay);
-      reveal(false);
+      reveal(false);statusViews.sync();scheduleWordMenu?.();
       const restore = () => {
         if (owner.fullscreenElement === host && !disposed) return;
         controller.abort();
@@ -6358,6 +6580,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         overlay.remove();
         toggle.remove();
         delete host.dataset.wordFullScreen;
+        statusViews.sync();scheduleWordMenu?.();
         const current = currentWordRange();
         const changed = revision !== document?.revision || current && JSON.stringify(current) !== JSON.stringify(selected);
         requestAnimationFrame(() => {
@@ -7377,7 +7600,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   function previewSlideObjectColor(kind: 'fill' | 'line', paint: SlideColor): (() => void) | undefined {
     const surface = currentSlideSurface();
     if (!surface) return;
-    const paintColor = slidePaletteCss(paint);
+    const paintColor = editorUI.get('pptx').slidePaletteCss(paint);
     const undo: (() => void)[] = [];
     const set = (node: HTMLElement | SVGElement, property: 'fill' | 'stroke' | 'background-color' | 'border-color') => {
       const original = node.style.getPropertyValue(property);
@@ -7413,7 +7636,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const pageChoice = slidePageChoice, selectionChoice = slideSelectionChoice;
     const signal = beginSlidePreview('merge', surface);
     const spec = { slideId: item.id, shapeIds: ids, operation };
-    openSlideShapeMerge(app, anchor, label, node.parentElement, frame, signal, async () => {
+    editorUI.get('pptx').openSlideShapeMerge(app, anchor, label, node.parentElement, frame, signal, async () => {
       await pendingMutation;
       signal.throwIfAborted();
       const { content } = await get({ view: 'presentation-shape-merge', ...spec }, signal);
@@ -7496,7 +7719,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const ranges=single?['A1:XFD1048576']:selection.ranges ?? [selection.range];
     const stale=()=>new Error(local(['工作簿已更改，请重新检查选区。','The workbook changed. Check the selection again.']));
     const book=document?.id;
-    openSheetSpelling(app,anchor,ranges,async (after,signal,all)=>{
+    editorUI.get('xlsx').openSheetSpelling(app,anchor,ranges,async (after,signal,all)=>{
       commitInput();
       await pendingMutation;
       signal.throwIfAborted();
@@ -7532,7 +7755,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const active = mode==='newNote' ? documentRoot.querySelector<HTMLElement>(
       '.worksheet-grid:not([hidden]) td.worksheet-active-cell[data-cell="'+CSS.escape(target.cell)+'"]') : undefined;
     const rect=active?.getBoundingClientRect();
-    openSheetReview(app, rect?.width ? rect : anchor.getBoundingClientRect(), target, mode, {
+    editorUI.get('xlsx').openSheetReview(app, rect?.width ? rect : anchor.getBoundingClientRect(), target, mode, {
       sheets, editable: () => document?.mode === 'edit',
       author: () => {
         const displayName = readWordFieldProfile().name?.slice(0, 255) || 'mokrew';
@@ -7545,7 +7768,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
 
   function showSheetRevisionHistory(anchor: Anchor): void {
     if (document?.format !== 'xlsx' || !obj(snapshot.workbook).revisionHistory) return;
-    openSheetRevisionHistory(app, anchor, sheetTarget, async (fields, signal) => {
+    editorUI.get('xlsx').openSheetRevisionHistory(app, anchor, sheetTarget, async (fields, signal) => {
       await pendingMutation;
       return (await get(fields, signal)).content;
     }, (sheet, start, end) => { sheetView?.locate(sheet, start, end) });
@@ -7592,6 +7815,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       selectWord(next, window.getSelection());
       flushWordRibbon();
     }
+  }, (paragraph, grip) => {
+    if (!disposed && document?.format === 'docx') editorUI.get('docx').reserveSelectionBand(paragraph, grip);
   });
   let beforeContents:WordHistorySelection|undefined;
   const outlineTools = createWordOutlineTools(documentRoot, tools, toggleOutline, anchor=>{
@@ -7611,6 +7836,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     app.popups.menu(anchor,tables.map((table,i)=>({label:local(['目录 ','Contents '])+(i+1)+' · '+text(table.instruction),run:()=>visit(table)})));
   });
   let wordWebEditing = false;
+  const statusViews=wordViewShortcuts(app,{
+    layout:switchWordEditLayout,writing:beginWriting,full:()=>view.wordFullScreen?.(),
+    tone:()=>{wordTone.click();syncRibbon()},
+    read:()=>({
+      mode:wordWebEditing?'web':outlineTools.enabled()?'outline':'pages',
+      warm:wordPaperTone,focus:!!writing,fullscreen:window.document.fullscreenElement===host,inStory:!!wordStoryEdit,
+    }),
+  });
   function toggleOutline() {
     switchWordEditLayout(outlineTools.enabled() ? 'pages' : 'outline');
   }
@@ -7628,12 +7861,21 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let hideStoryLayout=false;
   const wordNumbers:WordStorySurface={
     settings:target=>editPageStory(target.story,target),
-    current:()=>{
-      if(wordStoryEdit)return {...wordStoryEdit.target,page:wordStoryEdit.page};
-      const paper=wordFocusElement()?.closest<HTMLElement>('.office-page')??wordPapers[wordPage-1];
-      const footer=paper?.querySelector<HTMLElement>('[data-word-story="footer"]');
-      const target=footer&&wordPageStoryTarget(footer);
+    current:story=>{
+      if(wordStoryEdit&&(!story||story===wordStoryEdit.target.story))return {...wordStoryEdit.target,page:wordStoryEdit.page};
+      const paper=wordStoryEdit?wordPapers[wordStoryEdit.page-1]:
+        wordFocusElement()?.closest<HTMLElement>('.office-page')??wordPapers[wordPage-1];
+      const region=paper?.querySelector<HTMLElement>('[data-word-story="'+(story??'footer')+'"]');
+      const target=region&&wordPageStoryTarget(region);
       if(target&&paper)return {...target,page:Number(paper.dataset.documentPage)};
+    },
+    boundary:(page,sectionId)=>{
+      const sheet=wordPapers[page-1];
+      if(!sheet||sheet.dataset.wordSection!==sectionId)return;
+      if(wordPapers[page-2]?.dataset.wordSection!==sectionId)return [];
+      const start=sheet.querySelector<HTMLElement>(':scope > :is(p,table,.word-section-flow)');
+      const first=start?.matches('.word-section-flow')?start.querySelector<HTMLElement>('p[data-paragraph],table'):start;
+      if(first)return pageNumberBoundary(obj(snapshot.word),first,wordFragmentStart(first));
     },
     reveal:(story,sectionId,page,mirror)=>{
       if(!wordEditable())return;
@@ -7700,7 +7942,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
 
   function syncRibbon(sameWordRun=false): void {
-    if(document?.format==='docx')publishWordCommands();
+    if(document?.format==='docx'){publishWordCommands();statusViews.sync()}
     if (document?.format!=='docx' || !wordEditable()) stylesPane.close();
     slideSystem.sync();
     slideFinalBanner.hidden = document?.format !== 'pptx' || !finalPresentation(obj(snapshot.presentation));
@@ -7739,23 +7981,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       && paperRange.start.paragraphId === paperRange.end.paragraphId && paperRange.start.offset === paperRange.end.offset;
     const wordRibbonTarget = insertionPoint ? { ...wordTarget, typingFormat: wordTyping?.paragraphId === paperRange.start.paragraphId
       && wordTyping.offset === paperRange.start.offset ? wordTyping.format : {} } : wordTarget;
-    const tabs = document.format === 'docx' ? wordRibbon(view, obj(snapshot.word), wordWebEditing ? {...wordRibbonTarget, webLayout:true} : wordRibbonTarget, wordSection, wordReview, wordComments,
-      (story, focusPageNumber, onPaper) => {
-        const word = obj(snapshot.word);
-        if (onPaper && wordEditable() && !word.trackChanges && !obj(obj(word.settings).documentProtection).enforcement) {
-          // A short page may be visible next to the caret's page. Use the
-          // paragraph that owns the insertion point ahead of the scroll index.
-          const paper = wordFocusElement()?.closest<HTMLElement>('.office-page')
-            ?? wordPapers[wordPage - 1];
-          const region = paper?.querySelector<HTMLElement>('[data-word-story="' + story + '"]');
-          const target = region && wordPageStoryTarget(region);
-          if (region && target && target.sectionId === wordSection) {
-            enterWordPageStory(region, target);
-            return;
-          }
-        }
-        editPageStory(story, undefined, focusPageNumber);
-      }, locateWordReview, chooseWordComparison, selectedEquation ? {
+    const tabs = document.format === 'docx' ? wordRibbon(editorUI.get('docx'), view, obj(snapshot.word), wordWebEditing ? {...wordRibbonTarget, webLayout:true} : wordRibbonTarget, wordSection, wordReview, wordComments,
+      openWordStory, locateWordReview, {compare:chooseWordComparison, protect:wordDetails('protection')}, selectedEquation ? {
         linear: equationModes.linear(selectedEquation),
         address: selectedEquation,
         font: wordFormulaFont(obj(list(wordNodes.get(selectedEquation.paragraphId)?.runs)
@@ -7813,13 +8040,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         }),
       }, {
         special:(anchor, modes) => app.act(() => wordPasteSpecial(anchor, modes)),
-        clear: () => {
-          if (wordTarget.cellRange) return clearWordCells();
-          const selected = wordClipboardSelection();
-          if (selected && (selected.joins || selected.startOffset !== selected.endOffset)) {
-            app.act(() => deleteWordSelection(selected, selected.range, true));
-          }
-        },
+        clear: clearWordContents,
         available: Boolean(wordClipboardSelection()), mode:defaultWordPaste, cut: () => app.act(cutWord),
         copy: () => app.act(async () => {
           if (wordTarget.table && wordTarget.cellRange) {
@@ -7847,12 +8068,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           else if (sample) setWordFormatBrush({ ...sample, persistent: false });
         },
       }, wordEditable() ? {
-        scan: scanWordSpelling,language:chooseWordLanguage,
+        live:liveSpelling,scan: scanWordSpelling,language:chooseWordLanguage,
         canSuggest: Boolean(wordSuggestionTarget()), suggest: anchor => app.act(() => showWordSuggestions(anchor)),
         configure: anchor => openWordAutoCorrect(app, anchor, selectedWordLocale()),
       } : undefined, wordPair, wordMailMerge, {
         active: wordDesignMode,
         selectedControl: () => focusedWordControl?.isConnected ? focusedWordControl.dataset.wordControlId : undefined,
+        selectedControls: selectedWordControls,
+        selectedGroup: () => focusedWordGroup?.isConnected ? focusedWordGroup.dataset.wordGroupId : undefined,
         toggle: () => {
           wordDesignMode = !wordDesignMode;
           // Switching label visibility must not discard the caret, its owning
@@ -7866,22 +8089,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           syncRibbon();
         },
       }, {
-        count: anchor => {
-          const input = window.document.activeElement;
-          const selection = input instanceof HTMLTextAreaElement && documentRoot.contains(input) && input.matches('.document-inline-input')
-            ? input.value.slice(input.selectionStart, input.selectionEnd)
-            : wordTarget.cellRange && wordTarget.table ? selectedCellText(wordTarget.table)
-            : plainWordSelection(documentRoot, window.getSelection());
-          const live=window.getSelection();
-          const pageOf=(node?:Node|null)=>Number(node?.parentElement?.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage) || 1;
-          const pages=selection ? Math.abs(pageOf(live?.focusNode)-pageOf(live?.anchorNode))+1 : wordPapers.length;
-          showWordCount(view.tools, anchor, selection, obj(snapshot.word), pages, selection ? wordQuickSelection()?.parts : undefined);
-        },
+        count: openWordCount,
         select: selectWordScope,
         copy: wordCopySelection.open, collected: wordCopySelection.summary(),
         presentation: anchor => {
           const selection = currentWordRange();
-          showWordSelectionSlides(tools, anchor, selection ? wordSelectionSlides(list(obj(snapshot.word).blocks), selection) : []);
+          editorUI.get('docx').showWordSelectionSlides(tools, anchor, selection ? editorUI.get('docx').wordSelectionSlides(list(obj(snapshot.word).blocks), selection) : []);
         },
       }, { active: pictureCrop?.drawingId, sizes:pictureCrop?.editor.sizes, originals:originalPictures,
         start: startWordPictureCrop, apply: applyWordPictureCrop, cancel: () => {
@@ -7891,7 +8104,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         } },
       placeWordTextBox, previewWordColor, { pen:wordTablePen, mode: wordTableBorderMode,
         toggle: mode => setWordTableBorderMode(wordTableBorderMode === mode ? undefined : mode), preview: previewTableBorder },wordMarks(),wordNumbers)
-      : document.format === 'xlsx' ? sheetRibbon(view, sheets(), () => sheetTarget, selectedDrawing, obj(obj(snapshot.workbook).calculation),
+      : document.format === 'xlsx' ? sheetRibbon(editorUI.get('xlsx'), view, sheets(), () => sheetTarget, selectedDrawing, obj(obj(snapshot.workbook).calculation),
         list(obj(snapshot.workbook).namedStyles), obj(obj(snapshot.workbook).theme), {...obj(obj(snapshot.workbook).protection),
           final:list(obj(obj(snapshot.workbook).documentProperties).custom).some(c=>c.name==='_MarkAsFinal'&&c.value===true)},
         () => list(obj(snapshot.workbook).definedNameEntries), () => obj(snapshot.workbook).dateSystem === '1904' ? '1904' : '1900',
@@ -7926,7 +8139,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           if (tool==='appendSheets'||tool==='compareRanges') {
             const book=document?.id;
             const stale=()=>new Error(local(['工作簿已更改，请重新预览。','The workbook changed. Preview it again.']));
-            openRecordTools(app,tool==='compareRanges',sheets(),selection,change=>sheetView?.pickLocalRange(change),async(criteria,signal)=>{
+            editorUI.get('xlsx').openRecordTools(app,tool==='compareRanges',sheets(),selection,change=>sheetView?.pickLocalRange(change),async(criteria,signal)=>{
               await pendingMutation;
               const revision=document?.revision;
               const snapshot=await read(criteria,signal);
@@ -7937,7 +8150,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               await apply({kind:'document.batch',commands:plan.commands});
             },(sheet,ref)=>{if(book===document?.id)sheetView?.locate(sheet,ref)});
           } else if (tool === 'splitWorksheet') {
-            openSheetWorkbookSplit(app,anchor,selection,scope,async()=>{
+            editorUI.get('xlsx').openSheetWorkbookSplit(app,anchor,selection,scope,async()=>{
               commitInput();
               await pendingMutation;
               if(document?.id!==scope.id||document.mode!=='edit')throw new Error(local(['工作簿不可编辑','The workbook cannot be edited.']));
@@ -7950,7 +8163,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               if(version===undefined||revision()!==version)
                 throw new Error(local(['工作簿已更改，请重新预览。','Workbook changed. Preview again.']));
             };
-            openSheetWhatIf(app,anchor,tool,selection,read,apply,{
+            editorUI.get('xlsx').openSheetWhatIf(app,anchor,tool,selection,read,apply,{
               pick:change=>sheetView?.pickLocalRange(change),
               preview:async(fields,signal)=>{
                 await pendingMutation;
@@ -7966,7 +8179,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               }
             });
           }
-          else if (tool === 'solver') openSheetSolver(app,anchor,selection,async (criteria,signal)=>{
+          else if (tool === 'solver') editorUI.get('xlsx').openSheetSolver(app,anchor,selection,async (criteria,signal)=>{
             commitInput();
             await pendingMutation;
             signal.throwIfAborted();
@@ -7984,8 +8197,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             return document.revision!==plan.revision;
           });
           else if (tool === 'spelling') checkSheetSpelling(anchor,selection);
-          else if (tool === 'formulaSteps') openSheetFormulaSteps(app,anchor,selection,read);
-          else if (tool === 'freezeFormula') openSheetFormulaFreeze(app,anchor,selection.ranges ?? [selection.range],async signal=>{
+          else if (tool === 'formulaSteps') editorUI.get('xlsx').openSheetFormulaSteps(app,anchor,selection,read);
+          else if (tool === 'freezeFormula') editorUI.get('xlsx').openSheetFormulaFreeze(app,anchor,selection.ranges ?? [selection.range],async signal=>{
             commitInput();
             await pendingMutation;
             const current=document;
@@ -8001,9 +8214,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             await applyCommand({command:{kind:'document.batch',commands:plan.commands}});
             return document.revision!==plan.revision;
           });
-          else if (tool === 'formulaGroup') openSheetFormulaGroup(app,anchor,selection,read,apply);
+          else if (tool === 'formulaGroup') editorUI.get('xlsx').openSheetFormulaGroup(app,anchor,selection,read,apply);
           else if (tool === 'smartFill') showSheetSmartFill(selection);
-          else if (tool === 'records') openSheetRecordForm(app, anchor, selection.sheet, selection.range, read, apply, locate);
+          else if (tool === 'records') editorUI.get('xlsx').openSheetRecordForm(app, anchor, selection.sheet, selection.range, read, apply, locate);
           else if (tool === 'pivotFields' || tool==='pivotDock' || tool==='pivotDesign') {
             const mount=()=>{
               const wrapper=documentRoot.querySelector<HTMLElement>('.worksheet');
@@ -8016,7 +8229,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           }
           else if (tool === 'pivotFieldFilter') openSheetPivotFieldFilter(app,anchor,selection,read,apply);
           else if (tool === 'pivotSlicer') openPivotSlicerInsertion(app,anchor,selection,read,apply);
-          else if (tool === 'pivotDetails') openSheetPivotDetails(app, anchor, selection, read, (sheet, cell) => {
+          else if (tool === 'pivotDetails') editorUI.get('xlsx').openSheetPivotDetails(app, anchor, selection, read, (sheet, cell) => {
             sheetView?.locate(sheet, cell);
           });
           else if(tool==='tablePivot'){
@@ -8028,7 +8241,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             if(!table)return;
             const sources=sheets().map(s=>({id:text(s.id),name:text(s.name)}));
             const book=document?.id,revision=document?.revision;
-            openTableRecommendations(app,documentRoot,{sourceTableId:text(table.id),sourceSheetId:selection.sheet,range:selection.range},
+            editorUI.get('xlsx').openTableRecommendations(app,documentRoot,{sourceTableId:text(table.id),sourceSheetId:selection.sheet,range:selection.range},
               sources.map(s=>s.name),read,async(command,name)=>{
                 await pendingMutation;
                 if(disposed||document?.id!==book||document?.revision!==revision||document?.mode!=='edit')
@@ -8036,13 +8249,33 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
                 await apply(command);
                 const added=sheets().find(s=>s.name===name);
                 if(added)sheetView?.locate(text(added.id),'A1');
-              },()=>openSheetPivot(app,anchor,selection.sheet,selection.range,sources,read,apply,
+              },()=>editorUI.get('xlsx').openSheetPivot(app,anchor,selection.sheet,selection.range,sources,read,apply,
                 (sheet,cell)=>sheetView?.locate(sheet,cell)));
           }
           else if (tool === 'pivot' || tool === 'pivotChart') {
-            const sources = sheets().map(item => ({ id: text(item.id), name: text(item.name) }));
-            openSheetPivot(app, anchor, selection.sheet, selection.range, sources, read, apply,
-              (sheet,cell) => { sheetView?.locate(sheet,cell); },tool==='pivotChart');
+            const sources=sheets().map(item=>({id:text(item.id),name:text(item.name)}));
+            const current=sheets().find(item=>item.id===selection.sheet);
+            const table=!selection.range.includes(':')&&list(current?.tables).find(item=>{
+              const area=sheetRange(text(item.range));
+              return area&&item.headerRowCount===1&&selection.row>=area.start.row&&selection.row<=area.end.row
+                &&selection.column>=area.start.column&&selection.column<=area.end.column;
+            });
+            const bounds=table&&sheetRange(text(table.range));
+            const named=table&&bounds?{id:text(table.id),name:text(table.name),range:text(table.range).replace(/\d+$/u,
+              String(bounds.end.row-Number(table.totalsRowCount??0)))}:undefined;
+            const show=(range:string,source?:typeof named)=>{
+              editorUI.get('xlsx').openSheetPivot(app,anchor,selection.sheet,range,sources,read,apply,(target,cell)=>{
+                const id=target.startsWith('@new:')?sheets().find(s=>s.name===target.slice(5))?.id:target;
+                if(id)sheetView?.locate(text(id),cell);
+              },tool==='pivotChart',{table:source,consolidate:destination=>{
+                openSheetAnalysisTool(app,anchor,'consolidate',selection.sheet,destination,sources,read,apply,locate,{
+                  scope,editor:Boolean(tab.localFile),pick:change=>sheetView?.pickLocalRange(change,true),
+                  revision:()=>!disposed&&document?.id===scope.id&&document.mode==='edit'?document.revision:undefined,
+                  pivotSource:result=>show(result),
+                });
+              }});
+            };
+            show(named?.range??selection.range,named);
           } else if (tool === 'subtotal' || tool === 'consolidate' || tool === 'cleanup') {
             const sources = sheets().map(item => ({ id: text(item.id), name: text(item.name) }));
             openSheetAnalysisTool(app, anchor, tool, selection.sheet, selection.range, sources, read, apply, locate, {
@@ -8067,6 +8300,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               return applyCommand({command},undefined,undefined,at,undefined,before);
             },
             insert:(category,name)=>sheetView?.insertFunction(category,name),sum:fn=>sheetView?.autoSum(fn),names:anchor=>sheetView?.pickName(anchor),symbol:s=>sheetView?.insertSymbol(s),locate:(id,ref)=>sheetView?.locate(id,ref.split(':')[0]!,ref.split(':')[1]),pick:change=>sheetView?.pickLocalRange(change),
+            pickSheet:change=>sheetView?.pickLocalRange(change,true),selectAreas:refs=>sheetView?.selectAreas(refs),
             drawingGrid:()=>sheetView?.drawingGrid(),
             goTo:()=>openSheetSearch(false,undefined,true),
             selectObjects:()=>sheetView?.selectObjects(),
@@ -8074,10 +8308,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             groupedSheets:()=>sheetView?.groupedSheets()??[],openSheetMenu:a=>sheetView?.openSheetMenu(a),
             viewMode:mode=>sheetView?.viewMode(mode),showLines:()=>sheetView?.showLines()??false,
             read:async fields=>(await get(fields,request?.signal)).content,
-            pageHeadings:async fields=>(await get({...fields,view:'print-band-preview'},request?.signal)).content,pictureUrl},toggle=>{toggleSheetFilter=toggle})
+            pageHeadings:async fields=>(await get({...fields,view:'print-band-preview'},request?.signal)).content,pictureUrl},(toggle,extras)=>{toggleSheetFilter=toggle;sheetMenuExtras=extras})
       : document.format === 'pptx' ? slideMasterSelection ? slideMasterRibbon(view, obj(snapshot.presentation),
         slideMasterSelection, switchSlideMaster, part => exportSlideBackground(undefined, part), previewSlideTheme)
-        : slidesRibbon(view, obj(snapshot.presentation), { slide: current, shapes, shapeOrder: shapeIds, cellId: slideCell, cellEnd: slideCellEnd, sectionId: slideSection,
+        : slidesRibbon(editorUI.get('pptx'), view, obj(snapshot.presentation), { slide: current, shapes, shapeOrder: shapeIds, cellId: slideCell, cellEnd: slideCellEnd, sectionId: slideSection,
           chartElement: slideChartElement,
           textRange, placedText,
           textEditing: Boolean(slideEditor), editorParagraphs: slideEditor?.paragraphs(),
@@ -8088,7 +8322,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             if (preferPresenter && displayPicker && !displayPicker.disabled && displayPicker.isConnected) {
               const target=captureSlideOverlay(displayPicker);
               if (target) {
-                app.act(()=>selectSlideAudience(app,displayPicker!,audience=>presentSlides(route,
+                app.act(()=>editorUI.get('pptx').selectSlideAudience(app,displayPicker!,audience=>presentSlides(route,
                   {audience,restoreFocus:target.restoreFocus}),target,displayPicker?.value));
                 return;
               }
@@ -8174,7 +8408,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             selectChartElement: target => setSlideSelection([text(shapes[0]?.id)], currentSlideSurface(), undefined, undefined, target),
             trimMedia: (anchor, shape, save) => {
               const frame = selectedMediaFrame();
-              openSlideMediaTrim(view.tools, anchor, shape, signal => prepareSlidePreviewMedia(shape, signal),
+              editorUI.get('pptx').openSlideMediaTrim(view.tools, anchor, shape, signal => prepareSlidePreviewMedia(shape, signal),
                 frame?.querySelector<HTMLMediaElement>('video,audio') ?? undefined, save);
             },
             linkVideo: file => rememberLinkedVideo(file),
@@ -8322,7 +8556,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               const surface = currentSlideSurface(), revision = document?.revision, ids = [...shapeIds];
               if (!surface || !request || !document) return;
               const page = currentSlide();
-              const paint = await pickSlidePixel(app, surface, () => rasterSlide(obj(snapshot.presentation),page), request.signal);
+              const paint = await editorUI.get('pptx').pickSlidePixel(app, surface, () => rasterSlide(obj(snapshot.presentation),page), request.signal);
               if (currentSlideSurface() === surface && currentSlide().id === page.id && document?.revision === revision
                 && ids.length === shapeIds.length && ids.every((id,index) => id===shapeIds[index])) return paint;
             },
@@ -8336,9 +8570,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               for (const id of ids) slideNavigationView?.setCollapsed(id, hide);
               if (!hide) slideNavigationView?.sync(text(currentSlide().id), false);
             },
-            inspectTiming: () => openSlideTimingInspection(app, scope, text(current.id), viewEvents.signal),
-            preferPresenter,displayPicker: displayPicker ??= slideDisplayPicker(app, viewEvents.signal),
-            countdown: () => openSlideCountdown(app, viewEvents.signal, () => {
+            inspectTiming: () => editorUI.get('pptx').openSlideTimingInspection(app, scope, text(current.id), viewEvents.signal),
+            preferPresenter,displayPicker: displayPicker ??= editorUI.get('pptx').slideDisplayPicker(app, viewEvents.signal),
+            countdown: () => editorUI.get('pptx').openSlideCountdown(app, viewEvents.signal, () => {
               if (document?.format === 'pptx' && !ribbon.hidden) presentSlides('current');
             }),
             previewTheme: previewSlideTheme, chooseDesign: choosePresentationDesign,
@@ -8353,7 +8587,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             },
             presentOnDisplay: anchor => {
               const target = captureSlideOverlay(anchor);
-              if (target) app.act(() => selectSlideAudience(app, anchor, audience => presentSlides('beginning',
+              if (target) app.act(() => editorUI.get('pptx').selectSlideAudience(app, anchor, audience => presentSlides('beginning',
                 { audience, restoreFocus: target.restoreFocus }), target, displayPicker?.value));
             },
             chartData: editSlideChartData,
@@ -8363,7 +8597,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               return target && (() => requestAnimationFrame(() => target.restoreFocus(true, true)));
             },
             propertiesOpen: show('properties') && slideInspector === 'properties',
-            record: mode => openSlideRecording(app, mode, viewEvents.signal, () => {
+            record: mode => editorUI.get('pptx').openSlideRecording(app, mode, viewEvents.signal, () => {
               presentSlides('current', { recording: true });
               return slideshow;
             }, downloadOfficeAsset),
@@ -8890,8 +9124,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       wordReview.renderPane(workspace,center,list(word.revisions),locateWordReview);
       const viewTab = tabs.find(tab=>tab.id==='view');
       const reviewTab=tabs.find(tab=>tab.id==='review');
-      reviewTab?.groups.push(tools.group(['定稿','Finalize'],tools.action(wordFinal()?['继续编辑','Edit anyway']:['标记为定稿','Mark as final'],
-        'file-check',()=>finalPrompt(!wordFinal()),{disabled:!!tab.readOnly||wordReview.mode!=='markup',pressed:wordFinal()})));
+      const finalCaption = (mark:boolean):Caption => mark ? ['标记为定稿','Mark as final'] : ['继续编辑','Edit anyway'];
+      const locked = !!tab.readOnly || wordReview.mode!=='markup';
+      const finalControl=tools.action(finalCaption(!wordFinal()),'file-check',()=>finalPrompt(!wordFinal()),
+        {disabled:locked,pressed:wordFinal()});
+      const finalOptions=tools.menu(['文档定稿','Finalize document'],'chevron-down',locked?[]:
+        [true,false].map(mark=>({label:local(finalCaption(mark)),disabled:wordFinal()===mark,run:()=>finalPrompt(mark)})),true);
+      reviewTab?.groups.push(tools.group(['定稿','Finalize'],wordSplitButton(finalControl,finalOptions)));
       const focusMode=tools.action(['写作模式','Focus mode'],'pen-line',beginWriting,
         {pressed:!!writing,disabled:!wordEditable()||!!wordStoryEdit||outlineTools.enabled()});
       focusMode.dataset.wordPreserveTab='';
@@ -9083,7 +9322,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       app.act(() => applyCommand({ command: { kind: 'word.setImageProperties', drawingId, ...fields } },
         undefined, range && { before: range, after: range }));
     };
-    const list = wordObjectPane(items, current, {
+    const list = editorUI.get('docx').wordObjectPane(items, current, {
       label: local,
       grouped: grouping.ids(),
       children:item=>{
@@ -9130,7 +9369,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const numericField = (label: Caption, value: number, bounds: { min: number; max: number; precision: number },
       valid: () => boolean, plan: (value: number) => Fields) => {
       const restore = () => { if (range) placeWordRange?.(range, true) };
-      fields.append(wordInspectorNumber(label, value, bounds, local, next => {
+      fields.append(editorUI.get('docx').wordInspectorNumber(label, value, bounds, local, next => {
         if (!valid() || document?.revision !== revision) return;
         app.act(() => applyCommand({ command: plan(next) }, undefined, range && { before: range, after: range }));
       }, restore));
@@ -9381,7 +9620,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       for (const item of list(wordPackage.invalidExternalUris).slice(0, 5)) {
         property(['外部关系的 URI 无效', 'Invalid external relationship URI'], [item.part, item.id, item.target].map(text).filter(Boolean).join(' · '));
       }
-      wordAuxiliaryProperties(wordPackage, property, local);
+      editorUI.get('docx').wordAuxiliaryProperties(wordPackage, property, local);
       const editableRanges = list(obj(snapshot.word).editableRanges);
       for (const range of editableRanges) {
         const start = obj(range.start), end = obj(range.end);
@@ -9484,7 +9723,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           inspector.append(element('p', 'muted', local(['请选择要编辑的图示。', 'Select a SmartArt graphic to edit.'])));
           return;
         }
-        const nodes = slideDiagramNodes(diagramShape);
+        const nodes = editorUI.get('pptx').slideDiagramNodes(diagramShape);
         const prior = slideDiagramSelection && slideDiagramSelection.slideId === item.id && slideDiagramSelection.shapeId === diagramShape.id
           ? slideDiagramSelection.nodeId : undefined;
         const selected = nodes.find(node => node.id === prior) ?? nodes[0];
@@ -9495,7 +9734,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           await applyCommand({ command: { kind: 'presentation.' + kind, slideId: item.id, shapeId: diagramShape.id, ...values } });
           if (kind === 'insertDiagramNode' && slideDiagramPane && currentSlide().id === item.id &&
             slideDiagramPane.shape.id === diagramShape.id && slideInspector === 'diagram') {
-            const inserted = slideDiagramNodes(slideDiagramPane.shape).find(node => !nodes.some(old => old.id === node.id));
+            const inserted = editorUI.get('pptx').slideDiagramNodes(slideDiagramPane.shape).find(node => !nodes.some(old => old.id === node.id));
             if (inserted) {
               selectSlideDiagramNode(currentSlide(), slideDiagramPane.shape, text(inserted.id));
               const field = slideDiagramPane.pane.querySelector<HTMLInputElement>('[data-slide-diagram-focus="text"]');
@@ -9504,7 +9743,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             }
           }
         };
-        slideDiagramPane = mountSlideDiagramPane(app, inspector, diagramShape, nodeId =>
+        slideDiagramPane = editorUI.get('pptx').mountSlideDiagramPane(app, inspector, diagramShape, nodeId =>
           selectSlideDiagramNode(item, diagramShape, nodeId), command);
         if (selected) selectSlideDiagramNode(item, diagramShape, text(selected.id));
         const focus = focusedDiagramControl && slideDiagramPane.pane.querySelector<HTMLElement>(
@@ -9870,11 +10109,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
     return candidate;
   }
-  function copySheetToWorkbook(sheetId: string,anchor: HTMLElement): void {
+  function copySheetToWorkbook(sheetId: string,anchor: HTMLElement,move=false): void {
     const location = anchor.getBoundingClientRect();
     let destination: {path:string; source:View; target:View; names:Fields[]; sheetName:string} | undefined;
     openPathPicker(app, {
-      kind: 'file', title: local(['复制到工作簿', 'Copy to workbook']), workspace: scope.workspace, accept: app.tr('confirm'),
+      kind: 'file', title: local(move?['移动到工作簿','Move to workbook']:['复制到工作簿', 'Copy to workbook']), workspace: scope.workspace, accept: app.tr('confirm'),
       confirm: async ([path]) => {
         if (!/\.(?:xlsx|xlsm|xltx|xltm)$/iu.test(path)) throw new Error(local(['请选择 Excel 工作簿','Choose an Excel workbook']));
         if (!document || disposed) return;
@@ -9915,10 +10154,22 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           if (disposed || document?.id!==source.id || document.revision!==source.revision || latest.revision!==target.revision) {
             throw new Error(local(['工作簿已修改，请重新预览复制位置','A workbook changed. Open the copy preview again.']));
           }
-          await app.api('document.command',{...address,revision:latest.revision,editOnApply:true,command:{kind:'workbook.copyWorksheetFrom',
+          if (move && latest.dirty) throw new Error(local([
+            '目标工作簿有未保存的更改，请先保存后再移动。','Save pending changes in the destination before moving a sheet.',
+          ]));
+          const copied=await app.api<View>('document.command',{...address,revision:latest.revision,editOnApply:true,command:{kind:'workbook.copyWorksheetFrom',
             sourceId:source.id,sourceRevision:source.revision,sheetId,name,position:Number(values.position),state:values.state}});
+          if (move) {
+            // Never remove the source until the destination's exact revision has reached disk.
+            const saved=await app.api<View>('document.save',{...address,revision:copied.revision});
+            if (saved.dirty || disposed || document?.mode!=='edit' || document.id!==source.id ||
+                document.revision!==source.revision || sheetView?.hasDraft()) {
+              throw new Error(local(['目标已收到副本，工作簿已变化，未移除源表。','Sheet copied. The workbook changed, so the source was retained.']));
+            }
+            await applyCommand({command:{kind:'workbook.deleteSheet',sheetId}});
+          }
           if (!disposed) await app.openPath(path,tab.workspaceId,undefined,tab);
-        },local(['复制工作表','Copy worksheet']));
+        },local(move?['保存目标并移动工作表','Save destination and move worksheet']:['复制工作表','Copy worksheet']));
       },
     });
   }
@@ -10169,7 +10420,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           return { url, blob: asset.blob };
         },
         surface: page => mountSlideForExport(deck, page), signal, check });
-      const video = await exportSlideVideo(plan.pages, size.width / size.height, signal, Number(fps), plan.audio);
+      const video = await editorUI.get('pptx').exportSlideVideo(plan.pages, size.width / size.height, signal, Number(fps), plan.audio);
       check();
       if(output.trim()){
         const base64=await presentationOutputBase64(video);
@@ -10190,7 +10441,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       await pendingMutation;
       if (document?.id !== original.id || document.mode !== 'edit' || currentSlide().id !== page.id) return;
-      const { encodeSlideQr } = await import('./slide-qr-engine.js');
+      const { encodeSlideQr } = await editorUI.get('pptx').loadQrEncoder();
       const png = await encodeSlideQr(value);
       if (document?.id !== original.id || document.mode !== 'edit' || currentSlide().id !== page.id) return;
       const { width, height } = slideDimensions(obj(snapshot.presentation), page);
@@ -10247,7 +10498,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     await guard();
     const { width, height } = slideDimensions(deck, page);
     const name = safeFilename(slideTitle(page), 'slide') + '-capture.png';
-    await openSlideCapture(app, { signal, source, recognize: recognizeSlideImage, save: image => downloadOfficeAsset(image, name),
+    await editorUI.get('pptx').openSlideCapture(app, { signal, source, recognize: recognizeSlideImage, save: image => downloadOfficeAsset(image, name),
       insertText: async value => {
         await guard();
         await applyCommand({ command: { kind: 'presentation.addTextShape', slideId,
@@ -10299,7 +10550,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const result = await recognizeSlideImage(plain ? new Blob([original], { type: asset.mime })
       : await exportSlideObjectImage(node, surface), signal);
     await checkSource();
-    showSlideOcr(app, result, signal, document?.mode !== 'edit' ? undefined : async value => {
+    editorUI.get('pptx').showSlideOcr(app, result, signal, document?.mode !== 'edit' ? undefined : async value => {
       await checkSource();
       if (document?.mode !== 'edit') throw new Error(local(['文稿已变为只读。', 'The presentation is now read-only.']));
       const { width, height } = slideDimensions(obj(snapshot.presentation), currentSlide());
@@ -10310,19 +10561,19 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
 
   function copySlideReadingOrder(): void {
-    const value = slideReadingText(currentSlide());
+    const value = editorUI.get('pptx').slideReadingText(currentSlide());
     if (value) app.act(() => navigator.clipboard.writeText(value));
   }
 
   let proofingLanguage='';
   function checkCurrentSlideSpelling(settings=false): void {
     const page = currentSlide();
-    const value = slideReadingText(page);
+    const value = editorUI.get('pptx').slideReadingText(page);
     const language = slideTargets(list(page.elements)).flatMap(({ shape }) => list(obj(shape.textBody).paragraphs))
       .flatMap(paragraph => list(paragraph.runs)).map(run => text(run.language)).find(Boolean)
       || (/\p{Script=Han}/u.test(value) ? app.language : 'en-US');
     const revision=document?.revision;
-    app.act(() => slideSpelling(app,{
+    app.act(() => editorUI.get('pptx').slideSpelling(app,{
       pages:list(obj(snapshot.presentation).slides), current:slide, settings,
       surface:currentSlideSurface,choose:code=>{proofingLanguage=code},
       replace:async command=>{
@@ -10360,7 +10611,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (!selected.trim() || (document?.format !== 'pptx' && document?.format !== 'pdf')) return;
     const dialog = element('dialog', 'office-slide-language-assistance');
     dialog.setAttribute('aria-label', local(['所选文字的翻译建议', 'Translate selected text']));
-    const review = createWordReviewAssistance(app, scope.session, {
+    const review = editorUI.get('docx').createWordReviewAssistance(app, scope.session, {
       changed: () => { if (dialog.open && review.pane.hidden) dialog.close() },
       canWrite: expected => Boolean(replace && document?.mode==='edit' && document.revision===expected),
       replaceTranslation:replace,
@@ -10411,7 +10662,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (!resourceId) throw new Error(local(['图标没有内嵌的 SVG', 'The graphic has no embedded SVG']));
     const asset = await app.api<{ mime: string; base64: string }>('document.resource', { ...scope, resource: resourceId }, signal);
     const source = Uint8Array.from(atob(asset.base64), character => character.charCodeAt(0));
-    const targets = await slideSvgPaintTargets(source, paint, signal);
+    const targets = await editorUI.get('pptx').slideSvgPaintTargets(source, paint, signal);
     const command = { kind: 'presentation.setSvgPaint', slideId, shapeId: text(shape.id), resourceId, sourceHash: sha256Hex(source), paint, targets };
     const result = await get({ ...command, view: 'svg-paint' }, signal);
     const { mimeType, dataBase64 } = await slideSvgFile(text(result.content.svgBase64));
@@ -10462,7 +10713,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         } finally { image.close() }
         signal.throwIfAborted();
       }
-      openPictureLayout(app, size, shapes, images, signal, async (shapeIds, options) => {
+      editorUI.get('pptx').openPictureLayout(app, size, shapes, images, signal, async (shapeIds, options) => {
         const state = await app.api<View>('document.status', scope, signal);
         if (state.revision !== revision || state.mode !== 'edit' || currentSlide().id !== slideId || document?.revision !== revision) {
           throw new Error(local(['图片已变化，请重新排版', 'Pictures changed. Reopen the layout.']));
@@ -10526,7 +10777,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const sourceResource = slidePictureResources(shape).resource;
     const asset = await app.api<{ mime: string; base64: string }>('document.resource',{ ...scope,resource:sourceResource },signal);
     const sourceHash = sha256Hex(decodePictureData(asset.base64));
-    await openPptxPictureBackgroundPreview(app,asset,signal,async picture => {
+    await editorUI.get('pptx').openPptxPictureBackgroundPreview(app,asset,signal,async picture => {
       const state = await app.api<View>('document.status',scope,signal);
       if (state.revision !== revision || revision !== document?.revision || state.mode !== 'edit' || currentSlide().id !== slideId) {
         throw new Error(local(['图片已变化，请重新打开背景工具','The picture changed. Open the background tool again.']));
@@ -10552,7 +10803,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             {...scope,copy:'pptx-pictures',path,revision,picturePositions:positions,...settings,overwriteVersion},signal);
           const check=await save();
           if (check.existingVersion) {
-            if (!await confirmPresentationReplace(app,check.path)) throw new Error(local(['未替换文件，请更改名称或取消。','No file replaced. Choose another name or cancel.']));
+            if (!await editorUI.get('pptx').confirmPresentationReplace(app,check.path)) throw new Error(local(['未替换文件，请更改名称或取消。','No file replaced. Choose another name or cancel.']));
             await save(check.existingVersion);
           }
         },
@@ -10785,7 +11036,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     dialog.dataset.showMode = options.rehearsal ? 'rehearsal' : options.recording ? 'recording'
       : options.audience ? 'presenter' : text(settings.mode) || 'present';
     const version = text(snapshot.snapshot);
-    const showSource = slideShowSource(app, scope, version);
+    const showSource = editorUI.get('pptx').slideShowSource(app, scope, version);
     const stage = element('div', 'office-slideshow-stage');
     const showRevision = document!.revision;
     stage.dataset.snapshot = version;
@@ -10804,7 +11055,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const viewport = element('div', 'office-slideshow-viewport');
     stage.append(viewport);
     const audience = options.audience;
-    let presenter = audience ? mountSlidePresenter(app) : undefined;
+    let presenter = audience ? editorUI.get('pptx').mountSlidePresenter(app) : undefined;
     const allowsPresenter = !kiosk && !options.rehearsal && !options.recording;
     const focusTarget = () => presenter?.root ?? stage;
     const syncPresenter = () => {
@@ -10818,7 +11069,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const switchPresenter = (revealNotes:boolean) => {
       if (!allowsPresenter) return;
       if (!presenter) {
-        presenter=mountSlidePresenter(app);
+        presenter=editorUI.get('pptx').mountSlidePresenter(app);
         dialog.classList.add('office-slide-presenter-dialog');
         stage.hidden=true;
         dialog.insertBefore(presenter.root,controls);
@@ -10837,7 +11088,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     };
     const canKeepInk = !options.recording && !options.rehearsal && document?.mode === 'edit';
     let keepInk = canKeepInk && keepSlideInk;
-    const pens=showPens(stage,local,()=>text(slides[current]?.id),text(settings.penColor),refreshInk,text(settings.laserColor));
+    const pens=editorUI.get('pptx').showPens(stage,local,()=>text(slides[current]?.id),text(settings.penColor),refreshInk,text(settings.laserColor));
     let hideInk = false;
     let inkCanvas: ReturnType<typeof mountSlideInk> | undefined;
     let slideInkEvents: AbortController | undefined;
@@ -10942,13 +11193,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     pen.setAttribute('aria-pressed', 'false');
     focus.setAttribute('aria-pressed', 'false');
     hide.setAttribute('aria-pressed', 'false');
+    const { slideShowHistory, resumeSlideMedia } = editorUI.get('pptx');
     let history = slideShowHistory();
     let parentShow: {
       pages: Fields[]; index: number; history: ReturnType<typeof slideShowHistory>;
       navigation: ReturnType<ReturnType<typeof slideShowNavigation>['save']>; remaining?: number;
     } | undefined;
     const showAudio = slideShowAudio(stage);
-    const suspension = slideShowPause(stage,cueAudio,advanceClock);
+    const suspension = editorUI.get('pptx').slideShowPause(stage,cueAudio,advanceClock);
     let paused = false;
     const pause = (value: boolean) => {
       paused = value;
@@ -11118,7 +11370,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       viewport.replaceChildren(surface);
       const recording = obj(page.showRecording);
       if (useTimings && settings.showNarration === true && !recording.ambiguous && !options.recording && !reducedMotion) {
-        playSlideLaserRecording(surface, list(recording.points), width, height, text(settings.laserColor), slidePlayback.signal);
+        editorUI.get('pptx').playSlideLaserRecording(surface, list(recording.points), width, height, text(settings.laserColor), slidePlayback.signal);
       }
       stage.dataset.slideId = text(page.id);
       slideInkEvents?.abort();
@@ -11295,8 +11547,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       stage.focus({preventScroll:true});
     }
-    const timer = showTimer(app,viewEvents.signal,dialog);
-    const navigation = slideShowNavigation({
+    const timer = editorUI.get('pptx').showTimer(app,viewEvents.signal,dialog);
+    const navigation = editorUI.get('pptx').slideShowNavigation({
       timer:timer.entries,focusTarget,
       viewTools:()=>[
         {label:local(['演讲备注','Speaker notes']),split:true,disabled:!allowsPresenter,run:()=>switchPresenter(true),
@@ -11322,7 +11574,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }), 'image-down');
     controls.append(previous, currentLabel, hiddenLabel, forward, pagePicker, black, white, pen, focus, hide, undoInk, redoInk, saveFrame,
       button(app.tr('close'), closeShow, 'x'));
-    const disposeChrome = mountSlideshowChrome(dialog,controls);
+    const disposeChrome = editorUI.get('pptx').mountSlideshowChrome(dialog,controls);
     let rehearsalClock: number | undefined;
     if (saveRehearsal) {
       const elapsed = element('output','office-slide-rehearsal-time');
@@ -12033,8 +12285,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       && focus.getBoundingClientRect().top < documentRoot.getBoundingClientRect().bottom
       ? Number(focus.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage) : undefined;
     const output = <T>(view: 'word-print-pdf'|'word-print-images', base64: string, plan: unknown, signal: AbortSignal) =>
-      finishWordPrint(item, signal, () => app.api<View>('document.status', scope, signal),
+      editorUI.get('docx').finishWordPrint(item, signal, () => app.api<View>('document.status', scope, signal),
         revision => app.api<{content:T}>('document.preview', {...scope, view, revision, base64, plan}, signal));
+    const printViewId=paperViewId+'/print';
+    const clearPrintLayout=()=>{
+      if (disposed || merged || document?.revision!==item.revision) return;
+      void get({view:'word-paper-positions',viewId:printViewId,revision:item.revision,serial:nextPaperSerial(),
+        environment:'pending',purpose:'print',pages:[]}).catch(()=>{});
+    };
     const dialog = openWordPrintPreview(app, {
       directPrint, quickPrint:mode==='quick', selectionAvailable:Boolean(selectedWord), sectionIds:list(word.sections).map(s=>text(s.id)),
       fieldsAvailable:!merged && !hasRevisions && list(word.fields).some(f=>!f.locked),
@@ -12057,15 +12315,28 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       read: async (markup, signal, output) => {
         const mode = markup ? 'markup' : 'final';
         const same=merged || mode===currentMode || !hasRevisions;
+        clearPrintLayout();
+        const serial=nextPaperSerial();
+        const publish=(sheets:HTMLElement[], roots:readonly ParentNode[], root:HTMLElement)=>{
+          if (!same || merged || signal.aborted || document?.revision!==item.revision || output.selection ||
+              output.updateFields || output.includeHidden || measuredDuringFontLoad) return;
+          const pages=wordPaperAddresses(sheets,roots);
+          const range=wordPaperSelection(documentRoot);
+          const glyphs=selectedWordFonts(root,range,wordTypography);
+          void get({view:'word-paper-positions',viewId:printViewId,revision:item.revision,serial,complete:true,
+            environment:wordPaperEnvironment(),purpose:'print',profile:wordLayoutProfile.id, paperOverride:!!output.paper,
+            pages,selection:range,glyphs,missingFonts:!!missingWordFonts(wordTypography).length}).catch(()=>{});
+        };
         if (same && !output.paper && !output.includeHidden && !output.selection && !output.updateFields &&
           !(wordEditable()&&documentRoot.querySelector('[data-word-hidden-run]'))) {
+          publish(pages,stream?.roots()??pages,documentRoot);
           if (stream) return { ...stream.printSource(signal), comments: list(word.comments) };
           await Promise.allSettled(pictures.values());
           signal.throwIfAborted();
           return { pages, comments: list(word.comments) };
         }
         stream?.preserveFonts(signal);
-        const projection = output.updateFields ? await get({view:'word-field-layout',command:{kind:'word.refreshFields',
+        const projection = output.updateFields ? await get({view:'word-field-layout',viewId:paperViewId+'/print',command:{kind:'word.refreshFields',
           pagination:wordFieldPagination(pages,list(word.sections))}},signal) : same?undefined:
           await get({view:'workbench',reviewMode:mode}, signal);
         if (projection && projection.document.revision !== item.revision || document?.revision!==item.revision) {
@@ -12083,15 +12354,28 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           measuring.append(...projectedPages);
           await Promise.allSettled(pictures.values());
           signal.throwIfAborted();
-          wordReadingOrder(projectedPages, id + '-print', local);
+          editorUI.get('docx').wordReadingOrder(projectedPages, id + '-print', local);
+          publish(projectedPages,projectedPages,measuring);
           return { pages: projectedPages, comments: list(projectedWord.comments) };
         } finally { measuring.remove() }
       },
     });
     printPreview = dialog;
+    // The dialog's close event is queued. A new paper gesture can already
+    // be selecting text by the time it runs. Never replace that gesture
+    // (or a newer preview) with the pre-print range.
+    const returnToPaper = new AbortController();
+    const signal = AbortSignal.any([viewEvents.signal, returnToPaper.signal]);
+    const supersede = () => { if (!dialog.open) returnToPaper.abort() };
+    for (const type of ['pointerdown', 'keydown', 'beforeinput'] as const) {
+      window.addEventListener(type, supersede, { capture:true, signal });
+    }
     dialog.addEventListener('close', () => {
+      if (printPreview===dialog) clearPrintLayout();
+      const restore = !signal.aborted && printPreview === dialog;
+      returnToPaper.abort();
       if (printPreview === dialog) printPreview = undefined;
-      if (!disposed && selection && item.revision===document?.revision && wordEditable()) {
+      if (restore && !disposed && selection && item.revision===document?.revision && wordEditable()) {
         documentRoot.focus({preventScroll:true});
         placeWordRange?.(selection,false);
       }
@@ -12178,9 +12462,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       const presentation = obj(snapshot.presentation);
       const version = text(snapshot.snapshot);
+      const target=slideFitTarget && {...slideFitTarget,purpose:'print'};
       const dialog = openSlidePrintPreview(app, {
         renderPrintImage: async (slideId, signal) => {
-          const { content } = await get({ view: 'presentation-print-page', snapshot: version, slideId }, signal);
+          const { content } = await get({ view: 'presentation-print-page', snapshot: version, slideId, target }, signal);
           signal.throwIfAborted();
           if (content.snapshot !== version || content.slideId !== slideId || !content.base64) {
             throw new Error(local(['请重新打开打印预览', 'Reopen print preview']));
@@ -12484,7 +12769,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       text: string; color?: string; sample?: boolean;
     };
   function editSheetNumberFormat(anchor: HTMLElement, selection: SheetSelection): void {
-    openSheetNumberFormat(app, anchor, text(selection.style?.numberFormat) || 'General', cellFormatPreview(selection),
+    editorUI.get('xlsx').openSheetNumberFormat(app, anchor, text(selection.style?.numberFormat) || 'General', cellFormatPreview(selection),
       code => tools.dispatch({ kind: 'sheet.setRangeStyle', sheetId: selection.sheet, range: selection.range, style: { numberFormat: code } }));
   }
   function editSheetCellFormat(_anchor: HTMLElement, selection: SheetSelection, tab = 'number'): void {
@@ -12541,6 +12826,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
   function paintWordSaveStatus(): void {
     const saving = wordSaveCount > 0;
+    wordBackupStatus.hidden=document?.format!=='docx'||!document.path;
+    wordBackupStatus.disabled=saving;
     wordDirtyStatus.hidden = document?.format !== 'docx' || !document.dirty && !saving;
     const label = saving ? local(['正在保存…', 'Saving…']) : local(['未保存', 'Unsaved']);
     if (wordDirtyStatus.textContent !== label) wordDirtyStatus.textContent = label;
@@ -12602,6 +12889,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (document.format !== 'pptx') app.markTabDirty(tab, document.dirty);
     const word = document.format === 'docx';
     wordPageStatus.hidden = wordCountStatus.hidden = !word;
+    wordStatus.refresh();
     paintWordSaveStatus();
     const unsaved = local(['未保存', 'Unsaved']);
     sheetDirtyStatus.hidden = document.format !== 'xlsx' || !document.dirty;
@@ -13120,7 +13408,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           requestPlayback(false);
         });
       }
-      if (presenting) region.addEventListener(resumeSlideMedia, event => {
+      if (presenting) region.addEventListener(editorUI.get('pptx').resumeSlideMedia, event => {
         restored = (event as CustomEvent<SlideMediaPosition>).detail;
         requestPlayback(false, true);
       }, { signal: mounted, once: true });
@@ -13184,7 +13472,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     let failure: WordPaginationReport | undefined;
     const result = await settleWordPagination(command, initial, rebuild ? contentsRows : new Set(),
       rebuild ? [] : affectedFields.map(field => text(field.id)), async candidate => {
-        const reply = await get({ view: 'word-field-layout', command: candidate });
+        const reply = await get({ view: 'word-field-layout', viewId:paperViewId,command: candidate });
         if (disposed || reply.document.revision !== revision || document?.revision !== revision || !wordEditable()) {
           throw new Error(local(['文档已更改，请重新更新域', 'The Word document changed. Update its fields again']));
         }
@@ -13483,7 +13771,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           previousMerges = nextMerges;
         }
         appendReview(table.querySelector('p') ?? table.rows[0]?.cells[0] ?? null, block.reviewMarkers);
-        resolveWordTableBorders(table, block, cellBorders, !printing && !story);
+        editorUI.get('docx').resolveWordTableBorders(table, block, cellBorders, !printing && !story);
         constrainWordTableRows(table);
         return table;
       }
@@ -13610,7 +13898,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const instruction = text(run.field);
         const fieldCodeVisible = !!instruction && (wordFieldCodes || wordIndexMarks && /^XE(?:\s|$)/iu.test(instruction)) && document?.mode === 'edit' && !printing;
         if (fieldCodeVisible && run.fieldContinuation) continue;
-        const span = element('span', '', fieldCodeVisible ? '{ ' + (text(run.fieldCode) || instruction) + ' }' : text(run.text));
+        const intrinsic = !fieldCodeVisible && typeof run.fieldId==='string'
+          ? (render.intrinsicFields ??= new Map(list(word.fields).filter(item=>item.intrinsic)
+            .map(item=>[text(item.id),obj(item.intrinsic)]))).get(run.fieldId) : undefined;
+        const span = element('span', '', fieldCodeVisible ? '{ ' + (text(run.fieldCode) || instruction) + ' }'
+          : intrinsic ? run.fieldContinuation ? '' : text(intrinsic.text) : text(run.text));
+        if (intrinsic) {
+          span.dataset.wordInlineLength=String(text(run.text).length);
+          if (intrinsic.fixedLine) span.style.lineHeight='0';
+        }
         if (obj(run.storyReferenceMark).brackets) span.hidden=true;
         if (style.textAlignment && style.textAlignment !== 'auto') span.style.verticalAlign = 'var(--word-text-align)';
         const enclosure = !fieldCodeVisible && /^\s*EQ\s+\\o\\ac\(([○□△◇]),/iu.exec(instruction);
@@ -13664,6 +13960,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           span.dataset.wordFieldInstruction = instruction;
         }
         const appearance = { ...run, ...obj(run.style) };
+        if (intrinsic?.fontSize) appearance.fontSize=intrinsic.fontSize;
+        if (intrinsic?.fontFamily) appearance.symbol=intrinsic;
+        if (intrinsic?.direction==='ltr') appearance.rightToLeft=false;
         if(!printing){
           if(appearance.themeColor && !appearance.themeTint && !appearance.themeShade)span.dataset.wordThemeInk=text(appearance.themeColor);
           const fonts=obj(appearance.fontReferences);
@@ -13842,12 +14141,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const legacyDrawing = image.compatibilityMode === 'vml';
         const legacyShape = legacyDrawing && image.drawingKind === 'shape';
         const legacyPicture = legacyDrawing && !legacyShape;
-        const graphic = chartDrawing || diagramDrawing || textBoxDrawing || nativeShape || groupDrawing;
+        const graphic = chartDrawing || diagramDrawing || textBoxDrawing || nativeShape || groupDrawing || inkDrawing;
         const graphicId = graphic ? text(image.drawingId) : '';
-        const pictureId = image.inParagraph === true && !graphic && !inkDrawing && !groupDrawing && !legacyShape && !nativeShape ? text(image.drawingId) : '';
+        const pictureId = image.inParagraph === true && !graphic && !legacyShape ? text(image.drawingId) : '';
         const canEditPicture = pictureId && !legacyPicture && !story && !printing && wordEditable();
         const canEditGraphic = graphicId && !story && !printing && wordEditable();
-        const floatingId = pictureId || graphicId || (inkDrawing || groupDrawing || legacyShape || nativeShape ? text(image.drawingId) : '');
+        const floatingId = pictureId || graphicId || (legacyShape ? text(image.drawingId) : '');
         const float = !story && (printing || document?.mode === 'edit' || wordLayout === 'pages')
           && floatingId && image.placement === 'floating' && image.anchor ? floats : undefined;
         let rendered = chartDrawing ? renderWordChart(image, local(['无法渲染图表', 'Chart preview unavailable']),
@@ -13882,7 +14181,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               transform: !image.connector && (image.noResize !== true || image.noRotate !== true)
                 ? wordDrawingControls(image, graphicId, float, true) : undefined,
             } : undefined)
-          : legacyShape ? renderWordVmlShape(image, local(['旧图形', 'Legacy shape']))
+          : legacyShape ? renderWordVmlShape(image, local(['旧图形', 'Legacy shape']), !story && !printing && wordEditable())
           : resource && image.inParagraph === true
           ? renderWordPicture(image, picture(resource, undefined, undefined, text(image.fallbackResourceId)),
             canEditPicture && word.trackChanges !== true && obj(obj(word.settings).documentProtection).enforcement !== true ? {
@@ -13996,7 +14295,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (runChanges.length > (text(revision.id) ? 0 : 1)) {
           appendReview(paragraph, runChanges.slice(text(revision.id) ? 0 : 1), true);
         }
-        if (graphic || inkDrawing || groupDrawing || legacyShape || nativeShape || resource || math || span.dataset.wordPageField) rendered.dataset.wordInlineLength = String(text(run.text).length);
+        if (graphic || legacyShape || resource || math || span.dataset.wordPageField) rendered.dataset.wordInlineLength = String(text(run.text).length);
         const href = fieldCodeVisible ? '' : text(run.href);
         const external = officeLinkTarget(href);
         const relativeFile=/^\.\.?\//u.test(href);
@@ -14065,15 +14364,23 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         // hands focus to the paper after the first preedit and resets macOS Pinyin.
         if (ordinary && !block.wordSourceParagraph) paragraph.dataset.inlineEditable = '';
       }
+      if (!printing && document?.mode==='edit' && parentControl?.type==='group') {
+        paragraph.dataset.wordGroupId=text(parentControl.contentControlId);
+        paragraph.contentEditable='false';
+        delete paragraph.dataset.wordPaperText;
+        delete paragraph.dataset.inlineEditable;
+        for(const child of paragraph.querySelectorAll<HTMLElement>('[data-word-text-control]')) child.contentEditable='true';
+      }
       if (!printing && document?.mode==='edit' && parentControl && ['text','plain-text','rich-text'].includes(text(parentControl.type))
           && text(parentControl.text)===text(block.text) && typeof block.id==='string') {
         const label=text(parentControl.title)||text(parentControl.type);
         const controlId=text(parentControl.contentControlId);
         paragraph.dataset.wordControlId=controlId;
         if(wordDesignMode && wordEditable()) paragraph.dataset.wordControlDesign=label;
-        if(isWordFillControl(parentControl) && wordReview.mode==='markup' && !wordMailMerge?.previewing) {
+        if((editorUI.get('docx').isWordFillControl(parentControl)||editorUI.get('docx').isFormatOnlyControl(parentControl)) && wordReview.mode==='markup' && !wordMailMerge?.previewing) {
           paragraph.dataset.wordFocusedControlLabel=label;
-          paragraph.dataset.wordFillControl=controlId;
+          if(editorUI.get('docx').isFormatOnlyControl(parentControl)) paragraph.setAttribute('aria-readonly','true');
+          else paragraph.dataset.wordFillControl=controlId;
           paragraph.dataset.wordTextControl='';
           paragraph.dataset.wordPaperText='';
           paragraph.setAttribute('role','textbox');
@@ -14107,8 +14414,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         paragraph.insertBefore(current, part);
         const label = text(control.title) || text(control.type);
         if (wordDesignMode && wordEditable()) current.dataset.wordControlDesign = label;
-        if (document?.mode === 'edit' && wordReview.mode === 'markup' && !wordMailMerge?.previewing && isWordFillControl(control)) {
-          current.dataset.wordFillControl = id;
+        if (document?.mode === 'edit' && wordReview.mode === 'markup' && !wordMailMerge?.previewing && (editorUI.get('docx').isWordFillControl(control)||editorUI.get('docx').isFormatOnlyControl(control))) {
+          if (editorUI.get('docx').isFormatOnlyControl(control)) current.setAttribute('aria-readonly','true');
+          else current.dataset.wordFillControl = id;
           current.dataset.wordFocusedControlLabel = label;
           const textControl = ['text', 'plain-text', 'rich-text'].includes(text(control.type));
           if (!textControl || !wordEditable()) current.tabIndex = 0;
@@ -14135,14 +14443,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             const activate = (event: Event) => {
               event.preventDefault();
               event.stopPropagation();
-              activateWordPaperControl(view, anchor, control);
+              editorUI.get('docx').activateWordPaperControl(view, anchor, control);
             };
             anchor.addEventListener('click', activate);
             anchor.addEventListener('keydown', event => {
               if (!event.isComposing && !event.repeat && (event.key === 'Enter' || event.key === ' ')) activate(event);
             });
           }
-        } else if (!isWordFillControl(control)) {
+        } else if (!editorUI.get('docx').isWordFillControl(control)) {
           current.contentEditable = 'false';
           current.title = local(['此内容控件已锁定', 'This content control is locked']);
         }
@@ -14315,8 +14623,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (node !== documentRoot && documentRoot.contains(node)) {
       const control = node.closest<HTMLElement>('[data-word-control-id]')
         ?? (position && node.contains(position) ? position.closest<HTMLElement>('[data-word-control-id]') : null);
+      const previous=focusedWordControl, previousGroup=focusedWordGroup;
+      focusedWordGroup=node.closest<HTMLElement>('[data-word-group-id]')??undefined;
       focusedWordControl = control && (!selection || selection.isCollapsed ||
         control.contains(selection.anchorNode) && control.contains(selection.focusNode)) ? control : undefined;
+      if(previous!==focusedWordControl||previousGroup!==focusedWordGroup) scheduleRibbon();
     }
     const field = node.closest<HTMLElement>('[data-word-field-id]:not([hidden])')
       ?? (position && node.contains(position) ? position.closest<HTMLElement>('[data-word-field-id]:not([hidden])') : null) ?? undefined;
@@ -14325,8 +14636,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       focusedWordField = field;
       focusedWordField?.setAttribute('data-word-field-focused', '');
     }
-    const revision = node.closest<HTMLElement>('[data-word-revision-visible="true"]')?.dataset.wordRevision;
-    if (revision && revision !== wordReview.activeId) {
+    const visibleChange = node.closest<HTMLElement>('[data-word-revision-visible="true"]');
+    const revision = visibleChange?.dataset.wordRevision;
+    if (visibleChange && revision && revision !== wordReview.activeId) {
+      // Selecting another change on the paper must move the pane's location
+      // outline, but must not replace a caret or selection made by the user.
+      const located = documentRoot.querySelector('[data-word-revision-located]');
+      if (located && located !== visibleChange) {
+        located.removeAttribute('data-word-revision-located');
+        visibleChange.dataset.wordRevisionLocated = '';
+      }
       wordReview.select(revision);
       scheduleRibbon();
     }
@@ -14410,6 +14729,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       && wordTarget.revisionRange?.end.offset === revisionRange?.end.offset
       && wordTarget.listRange?.startParagraphId === listRange?.startParagraphId && wordTarget.listRange?.endParagraphId === listRange?.endParagraphId
       && wordTarget.cellRange?.startCellId === cellRange?.startCellId && wordTarget.cellRange?.endCellId === cellRange?.endCellId
+      && wordTarget.cellRange?.gridRowId === cellRange?.gridRowId && wordTarget.cellRange?.gridColumn === cellRange?.gridColumn
       && wordSection === section && (!activeObject || activeObject.hasAttribute('data-selected'))
       && (!selected || selected.classList.contains('office-active-object'))) return;
     wordSection = section;
@@ -14419,7 +14739,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       (wordTarget.paragraph !== block || wordTarget.start !== start || wordTarget.end !== end ||
        wordTarget.backward !== backward || wordTarget.listRange !== listRange);
     const rangeChanged = textSelectionChanged || wordTarget.cellRange?.startCellId !== cellRange?.startCellId ||
-      wordTarget.cellRange?.endCellId !== cellRange?.endCellId;
+      wordTarget.cellRange?.endCellId !== cellRange?.endCellId || wordTarget.cellRange?.gridRowId !== cellRange?.gridRowId ||
+      wordTarget.cellRange?.gridColumn !== cellRange?.gridColumn;
     const selectionText = selection && !selection.isCollapsed ? plainWordSelection(documentRoot, selection, 'count') : '';
     // Selecting the entire manuscript includes referenced notes and text
     // frames, which need not be descendants of the on-screen DOM range.
@@ -14685,6 +15006,22 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }, { once: true });
     }, { signal, capture: true });
   }
+  function openWordStory(story:WordPageStory['story'],focusPageNumber?:boolean,onPaper?:boolean) {
+    const word = obj(snapshot.word);
+    if (onPaper && wordEditable() && !word.trackChanges && !obj(obj(word.settings).documentProtection).enforcement) {
+      // A short page may be visible next to the caret's page. Use the
+      // paragraph that owns the insertion point ahead of the scroll index.
+      const paper = wordFocusElement()?.closest<HTMLElement>('.office-page')
+        ?? wordPapers[wordPage - 1];
+      const region = paper?.querySelector<HTMLElement>('[data-word-story="' + story + '"]');
+      const target = region && wordPageStoryTarget(region);
+      if (region && target && target.sectionId === wordSection) {
+        enterWordPageStory(region, target);
+        return;
+      }
+    }
+    editPageStory(story, undefined, focusPageNumber);
+  }
   function editPageStory(story: WordPageStory['story'], page?: WordPageStory, focusPageNumber?: boolean): void {
     if (!wordEditable()) return;
     const region = documentRoot.querySelector<HTMLElement>('.office-page[data-document-page="' + wordPage + '"] [data-word-story="' + story + '"]');
@@ -14764,7 +15101,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const sectionName = sectionIndex >= 0 ? local(['第 ' + (sectionIndex + 1) + ' 节', 'Section ' + (sectionIndex + 1)]) : '';
     const linked = sectionIndex > 0 && (!story || story.inherited === true);
     const inherited = linked ? local(['与上一节相同', 'Same as previous']) : '';
-    const label = element('span', 'word-story-editor-label', [name, sectionName, variant, inherited].filter(Boolean).join(' · '));
+    const linkedSections = story?.partPath && sections.flatMap((owner,i) =>
+      list(owner[target.story === 'header' ? 'headers' : 'footers']).some(s=>s.partPath===story.partPath) ? [i+1] : []);
+    const sharing = Array.isArray(linkedSections) && linkedSections.length>1
+      ? local(['将同步修改第 '+linkedSections.join('、')+' 节', 'Edits apply to sections '+linkedSections.join(', ')]) : '';
+    const label = element('span', 'word-story-editor-label', [name, sectionName, variant, inherited, sharing].filter(Boolean).join(' · '));
     label.contentEditable = 'false';
     const close = button(local(['关闭页眉页脚编辑', 'Close header and footer editing']), closeWordPageStory, 'x');
     close.contentEditable = 'false';
@@ -14831,12 +15172,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       margin.append(layout,menu);
       if (!hideStoryLayout) region.append(margin);
       if (!fields.length) {
-        const sheet=pages[editing.page-1]!;
-        const firstBlock=sheet.querySelector<HTMLElement>(':scope > :is(p,table,.word-section-flow)');
-        const start=firstBlock?.matches('.word-section-flow')?firstBlock.querySelector<HTMLElement>('p[data-paragraph],table'):firstBlock;
-        const first=pages[editing.page-2]?.dataset.wordSection!==target.sectionId;
-        const split=!first&&start?pageNumberBoundary(word,start,wordFragmentStart(start)):undefined;
-        const insert=paperPageNumbers(view.tools,word,wordNumbers,first,split);
+        const split=wordNumbers.boundary(editing.page,target.sectionId);
+        const insert=paperPageNumbers(view.tools,word,wordNumbers,split?.length===0,split);
         insert.contentEditable='false';
         region.append(insert);
       }
@@ -14960,6 +15297,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const paragraphId = range.start.paragraphId;
     const block = wordNodes.get(paragraphId);
     if (!block) return;
+    const protectedControl=wordControlParagraphs.get(paragraphId);
+    if(protectedControl && editorUI.get('docx').isFormatOnlyControl(protectedControl)) return;
     const sameOffset = range.start.paragraphId === range.end.paragraphId && range.start.offset === range.end.offset;
     if (!sameOffset) {
       const endId = range.end.paragraphId;
@@ -15153,7 +15492,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   // Accumulate only keys waiting behind an outstanding commit, at the same
   // collapsed caret. No timer, no speculative DOM. Seal before the AST edit.
   let waitingKeys: {input:WordPaperInput; tail:Promise<void>; interaction:number; revision:number} | undefined;
-  function applyWordPaperInput(input: WordPaperInput): void {
+  function applyWordPaperInput(input: WordPaperInput, overtype = false): void {
     // A cell selected from the inner edge has a native insertion anchor for
     // IME, while the replacement range comes from the logical cell contents.
     const selectedCell = wordTarget.cellRange;
@@ -15210,7 +15549,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         throw new Error(local(['排版已更新，请重新定位后输入。', 'The document changed. Place the cursor again to continue editing.']));
       }
       const before = confirmedRange ?? (original || unchanged ? input.range : previous?.range);
-      const edit = before && paperEdit(input, before, original ? input.targetRange : undefined);
+      let replacement=before;
+      if (overtype && before && input.type==='insertText' && before.start.paragraphId===before.end.paragraphId
+          && before.start.offset===before.end.offset && !before.start.inlinePicture && !before.end.inlinePicture
+          && !wordControlParagraphs.has(before.start.paragraphId) && !wordStoryEdit) {
+        const value=text(wordNodes.get(before.start.paragraphId)?.text);
+        const offset=wordOvertypeEnd(value,before.start.offset,input.text);
+        if (offset>before.start.offset) replacement={...before,end:{...before.end,offset}};
+      }
+      const edit = replacement && paperEdit(input, replacement, original ? input.targetRange : undefined);
       if (!edit || !before) return;
       return {
         command: edit.command, selection: { before, after: edit.after },
@@ -15268,7 +15615,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     });
   }
   const paperInput = bindWordPaperInput(documentRoot, viewEvents.signal, {
-    input: applyWordPaperInput,
+    input: key=>applyWordPaperInput(key,wordStatus.overtype()),
     restore: range => { placeWordRange?.(range) },
     history: direction => command({ direction }),
   });
@@ -15765,7 +16112,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     });
     const range = wordCellRange(selected[0], selected.at(-1), true);
     if (range) {
-      selectWordCells(cell, scope === 'column' ? { ...range, gridColumn: column } : range);
+      selectWordCells(cell, scope === 'column' ? { ...range, gridColumn: column }
+        : scope === 'row' && row ? { ...range, gridRowId: row } : range);
       showWordTableSelectionTools();
     }
   }
@@ -15995,7 +16343,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       range.setStart(original.startContainer, original.startOffset);
       range.setEnd(original.endContainer, original.endOffset);
     } else return;
-    restoreWordFontHover = paintWordFontHover(range, typeof format.fontFamily === 'string'
+    restoreWordFontHover = editorUI.get('docx').paintWordFontHover(range, typeof format.fontFamily === 'string'
       ? { ...format, fontFamily: wordFontFamily(format.fontFamily, wordTypography) } : format);
   }
 
@@ -16041,6 +16389,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (!wordEditable()) return [];
     const activeDrawing = wordFloatingObjectsAt(event.clientX, event.clientY).find(object => object.hasAttribute('data-selected'));
     if (activeDrawing) target = activeDrawing;
+    const legacy = target.closest('[data-word-vml-shape]');
+    if (legacy) {
+      const revision = document?.revision;
+      const resize = wordVmlResize(legacy,tools,host,()=>document?.revision===revision && wordEditable());
+      const word = obj(snapshot.word);
+      if (resize) return [{ label:local(['图形大小与旋转…','Shape size and rotation…']), icon:'scaling',
+        disabled:obj(obj(word.settings).documentProtection).enforcement===true || word.trackChanges===true,
+        run:resize }];
+    }
     const nextDrawing = nextWordFloatingObject(event.clientX, event.clientY);
     const picture = target.closest<HTMLElement>('[data-word-picture]');
     const selection = picture ? undefined : wordQuickSelection(event, true);
@@ -17273,7 +17630,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           placeWordRange?.(wordParagraphSelection(id, offset, offset), true);
         }
       }
+      const pointedChange = wordReview.orientation && simpleClick
+        ? event.target.closest<HTMLElement>('[data-word-revision-visible="true"]') : null;
       documentRoot.querySelector('[data-word-revision-located]')?.removeAttribute('data-word-revision-located');
+      if (pointedChange) pointedChange.dataset.wordRevisionLocated = '';
       const cells = wordCellRange(wordPointerCell, wordCell(event.target));
       wordPointerCell = undefined;
       const selection = window.getSelection();
@@ -18111,7 +18471,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             : local(['外部依赖未载入 · 暂无缓存','External dependency unavailable · No cached value']);
           items.unshift({label:message+' · '+sources,icon:'circle-alert',disabled:true,run:()=>{}});
         }
-        if (!items.length) items.push({ label: app.tr('noMatch'), icon: 'minus', disabled: true, run: () => {} });
+        if(!items.length)items.push({label:direction==='dependents'
+          ?local(['未发现引用活动单元格的公式','No formulas refer to the active cell'])
+          :direction==='precedents'?local(['活动单元格没有引用其他单元格','The active cell has no precedents']):app.tr('noMatch'),
+          icon:'minus',disabled:true,run:()=>{}});
         const visibleTrace = sheetTraces;
         // Changing sheets can replace the ribbon while the dependency graph is being read.
         const bounds=anchor.isConnected ? anchor.getBoundingClientRect() : fallbackAnchor;
@@ -18179,7 +18542,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       && sheetTarget?.sheet === selection.sheet && sheetTarget.range === selection.range && (sheetTarget.ranges?.length ?? 1) === 1;
     if (!current()) return;
     const { document: projected, content } = await get({ view:'selection-merge',sheet:selection.sheet,range:selection.range,variant,layout:'lines',
-      checkBelow:variant==='equal'&&mergePreference(app,'continue')==='ask' },request?.signal);
+      checkBelow:variant==='equal'&&editorUI.get('xlsx').mergePreference(app,'continue')==='ask' },request?.signal);
     if (!current() || projected.revision !== revision) return;
     const range = text(content.range);
     const keep = text(content.anchor);
@@ -18196,7 +18559,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         await tools.dispatch({kind:'document.batch',commands});
       };
       if(variant==='equal'&&content.extended){
-        askMerge(app,'continue',local(['下方还有相同的值','More matching cells below'])+' · '+text(content.extended),
+        editorUI.get('xlsx').askMerge(app,'continue',local(['下方还有相同的值','More matching cells below'])+' · '+text(content.extended),
           local(['仅合并选区','Selection only']),local(['一并合并','Include matching cells']),value=>app.act(()=>apply(value)),false);
         return;
       }
@@ -18236,7 +18599,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const bounds=sheetRange(range)!;
     const single=bounds.start.column===bounds.end.column;
     const key=single?'column':'columns';
-    const pref=mergePreference(app,key);
+    const pref=editorUI.get('xlsx').mergePreference(app,key);
     const alternate=single?'equal':'join';
     const decide=(useAlternate:boolean)=>{
       if(!current())return;
@@ -18244,7 +18607,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       else app.act(()=>merge(true));
     };
     if(pref==='normal'||pref===alternate){decide(pref===alternate);return}
-    askMerge(app,key,caption.join(' · '),local(['保留左上格并清空其他内容','Keep top-left and clear other content']),
+    editorUI.get('xlsx').askMerge(app,key,caption.join(' · '),local(['保留左上格并清空其他内容','Keep top-left and clear other content']),
       single?local(['合并相同单元格','Merge equal cells']):local(['合并内容','Merge contents']),decide);
   }
   async function applySheetPainter(selection: SheetSelection): Promise<void> {
@@ -18365,7 +18728,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const fillInteraction=gesture?.transaction?.id;
     if(gesture&&(gesture.sheet!==selection.sheet||gesture.range!==selection.range||gesture.transaction?.revision!==document.revision))return;
     smartFillDialog?.close();
-    smartFillDialog = openSheetSmartFill(app,host,{
+    smartFillDialog = editorUI.get('xlsx').openSheetSmartFill(app,host,{
       range:selection.range,
       async load(signal) {
         commitInput();
@@ -19113,7 +19476,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
                 }
                 if (!line.textContent) (line.firstElementChild ?? line).append(line.firstElementChild ? element('br') : text(paragraph.text) || element('br'));
                 line.style.whiteSpace = 'pre-wrap';
-                const arrangeTabs = prepareSlideTabs(line, paragraph, pointSize);
+                const arrangeTabs = editorUI.get('pptx').prepareSlideTabs(line, paragraph, pointSize);
                 if (arrangeTabs) tabs.push(arrangeTabs);
                 lines.push(line);
                 offset++;
@@ -19303,7 +19666,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (cached.length && number(view.width) && number(view.height)) {
           frame.dataset.diagramLayout = text(obj(diagram.layout).name);
           const byDrawing = new Map<string, Fields>();
-          if (interactive) for (const item of slideDiagramNodes(shape)) for (const id of Array.isArray(item.drawingIds) ? item.drawingIds : []) {
+          if (interactive) for (const item of editorUI.get('pptx').slideDiagramNodes(shape)) for (const id of Array.isArray(item.drawingIds) ? item.drawingIds : []) {
             byDrawing.set(text(id), item);
           }
           const controls: HTMLButtonElement[] = [];
@@ -19539,7 +19902,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           if (canEditText && runs.every(run => !run.text && !run.math)) {
             line.querySelector('[data-slide-text-offset]')?.append(element('br'));
           }
-          const arrangeTabs = prepareSlideTabs(line, paragraph, pointSize);
+          const arrangeTabs = editorUI.get('pptx').prepareSlideTabs(line, paragraph, pointSize);
           if (arrangeTabs) paragraphTabs.set(line, arrangeTabs);
           lines.push(line);
           textOffset++;
@@ -19790,16 +20153,25 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           }
           let command=textCommand(edited,slideId,shapeId);
           if (!command) return;
+          const priorTarget=slideFitTarget;
           if(reviewingFit(slideId,shapeId) && document && request) {
             const revision=document.revision,signal=request.signal;
             const plan=await get({view:'presentation-text-fit',command,revision},signal);
-            const choice=await confirmSlideTextFit(app,plan.content,signal);
+            const selection=await editorUI.get('pptx').confirmSlideTextFit(app,plan.content,signal,async target=>
+              (await get({view:'presentation-text-fit',command,revision,target},signal)).content);
+            const {choice}=selection;
             if(choice==='cancel')throw new Error(local(['保留了本次文字草稿。','The text draft was retained.']));
-            if(plan.document.revision!==revision || document?.revision!==revision)throw new Error(local(['文本框已变化，请重新核对。','Review the updated text frame.']));
-            if(choice==='adjust')command=obj(plan.content.combined);
+            if(plan.document.revision!==revision || selection.plan.revision!==plan.content.revision || document?.revision!==revision)throw new Error(local(['文本框已变化，请重新核对。','Review the updated text frame.']));
+            slideFitTarget=choice==='adjust'?selection.target:undefined;
+            if(choice==='adjust') command=slideFitTarget?{...command,fitTarget:slideFitTarget}:obj(selection.plan.combined);
             reviewSlideFit=undefined;
           }
-          await applyCommand({slideTextSource,command});
+          try {
+            await applyCommand({slideTextSource,command});
+          } catch(error) {
+            slideFitTarget=priorTarget;
+            throw error;
+          }
         };
         const select = ({ start, end }: { start: number; end: number }, showToolbar = true) => selectSlideTextRange(surface,
           { slideId, shapeId, start, end }, () => node.querySelector<HTMLElement>('[data-slide-inline-editor], .document-inline-input'), showToolbar);
@@ -19908,7 +20280,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (legacy.length) {
       const layer = paperLayer();
       for (const shape of legacy) {
-        const area = slideVmlClipRegion(shape, { host: layer, width, height, x: 0, y: 0 });
+        const area = editorUI.get('pptx').slideVmlClipRegion(shape, { host: layer, width, height, x: 0, y: 0 });
         addShape(shape, area.host, area.width, area.height, area.x, area.y, false, 'inherited');
       }
     }
@@ -20239,7 +20611,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         documentRoot.setAttribute('role', 'document');
         documentRoot.setAttribute('aria-label', document.name);
         documentRoot.dataset.wordReviewMode = wordReview.displayMode;
-        if (wordEditable()) wordPaperSelectionBand(documentRoot, controller.signal, {
+        if (wordEditable()) editorUI.get('docx').wordPaperSelectionBand(documentRoot, controller.signal, {
           enabled: () => wordEditable() && !wordStoryEdit && !wordBoxTool && !pictureCrop && !wordFormatBrush,
           selectParagraph: paragraphId => {
             const paragraph = wordNodes.get(paragraphId);
@@ -20287,8 +20659,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const previousText = text(wordTarget.paragraph?.text);
         const previousRange = { start: wordTarget.start ?? 0, end: wordTarget.end ?? previousText.length };
         const previousCells = wordTarget.cellRange;
-        const foldRanges = flowMode ? undefined : wordPaperHeadingRanges(word);
-        const foldedBlocks = foldRanges && foldedPaperHeadings.size ? hiddenWordPaperBlocks(foldRanges, foldedPaperHeadings) : undefined;
+        const foldRanges = flowMode ? undefined : editorUI.get('docx').wordPaperHeadingRanges(word);
+        const foldedBlocks = foldRanges && foldedPaperHeadings.size ? editorUI.get('docx').hiddenWordPaperBlocks(foldRanges, foldedPaperHeadings) : undefined;
         const initial=firstWordPass && !editable && !flowMode && wordPage===1 && !foldedBlocks;
         const boundary=initial ? initialDocxExtent(word) : undefined;
         firstWordPass=false;
@@ -20342,7 +20714,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           const fallback=window.setTimeout(()=>resume('idle'),1000);
           controller.signal.addEventListener('abort',()=>window.clearTimeout(fallback),{once:true});
         }
-        if (foldRanges?.size) mountWordPaperFolds(pages, foldRanges, foldedPaperHeadings, local, (heading, node) => {
+        if (foldRanges?.size) editorUI.get('docx').mountWordPaperFolds(pages, foldRanges, foldedPaperHeadings, local, (heading, node) => {
           if (paperInput.composing || !node.isConnected) return;
           const range = currentWordRange();
           const restoreButton = window.document.activeElement?.matches('[data-word-paper-heading-toggle]');
@@ -20366,7 +20738,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         }
         schedulePaperPositions();
         mountWordNoteParagraphs(pages, word);
-        const noteTarget = wordReadingOrder(pages, id, local, wordEditable());
+        const noteTarget = editorUI.get('docx').wordReadingOrder(pages, id, local, wordEditable());
         for (const region of pages.flatMap(page => [...page.querySelectorAll<HTMLElement>('[data-word-story]')])) {
           const header = region.dataset.wordStory === 'header';
           if (!wordEditable()) region.setAttribute('role', header ? 'doc-pageheader' : 'doc-pagefooter');
@@ -20789,13 +21161,18 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           }
           return mark;
         };
-        const bookmarks = list(word.bookmarks).filter(item => bodyParagraphs.has(text(item.startParagraphId)));
+        const bookmarks = list(word.bookmarks).filter(item => item.shadowedBy===undefined && bodyParagraphs.has(text(item.startParagraphId)));
         const jumpToBookmark = (bookmark: Fields) => {
           const source = fragmentAt(text(bookmark.startParagraphId), number(bookmark.startOffset));
           if (!source) return;
           const endBlock = fragmentAt(text(bookmark.endParagraphId), number(bookmark.endOffset), true);
           stream?.holdRange(pageOf(source), pageOf(endBlock ?? source));
           jumpToParagraph(source);
+          if (bookmark.columns && endBlock) {
+            const first = wordCell(source);
+            const cells = wordCellRange(first,wordCell(endBlock),true);
+            if (first && cells) { selectWordCells(first,cells); return }
+          }
           const start = wordTextPoint(source, number(bookmark.startOffset));
           const end = endBlock ? wordTextPoint(endBlock, number(bookmark.endOffset)) : start;
           const range = window.document.createRange();
@@ -20806,7 +21183,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           selection?.addRange(range);
         };
         openWordBookmark = name => {
-          const bookmark = bookmarks.find(item => item.name === name);
+          const bookmark = bookmarks.find(item => text(item.name).toLowerCase() === name.toLowerCase());
           if (bookmark) jumpToBookmark(bookmark);
         };
         const outline = list(word.outline).flatMap(entry => {
@@ -20864,7 +21241,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             return { id, title, level: Math.max(0, number(entry.level)), page: pageOf(node), control };
           });
           const canMove = wordEditable() && word.trackChanges !== true && obj(obj(word.settings).documentProtection).enforcement !== true;
-          const tree = wordHeadingTree(rows, collapsedNavigationHeadings, local, controller.signal, canMove ? {
+          const tree = editorUI.get('docx').wordHeadingTree(rows, collapsedNavigationHeadings, local, controller.signal, canMove ? {
             available: heading => Boolean(sourceAt(heading)),
             accepts: (source, target, side) => Boolean(plan(source, target, side)),
             commit: (source, target, side) => {
@@ -21004,7 +21381,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             localStorage.setItem(savedWord + ':nav-pane', mode);
             navigation.scrollTop = navScroll.get(mode) ?? 0;
           };
-          const findPane = wordNavigationFind(local,navFindState,wordSearchSource(navFindState,true),advancedWordSearch,()=>showTab('outline'));
+          const findPane = editorUI.get('docx').wordNavigationFind(local,navFindState,wordSearchSource(navFindState,true),advancedWordSearch,()=>showTab('outline'));
           refreshNavFind = findPane.refresh;
           navContent.append(types);
           const add = (id: WordNavMode, title: Caption, pane: HTMLElement) => {
@@ -21094,8 +21471,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           placeWordRange(wordHistorySelection, true);
         }
         if (wordEditable()) {
+          statusViews.mount(wordStatusTools);
           wordSpelling = mountWordSpelling(documentRoot, controller.signal, id => wordNodes.get(id), defaultWordLocale,
-            wordSpellingCache, obj(obj(word.settings).flags), ignored);
+            wordSpellingCache, obj(obj(word.settings).flags), ignored,liveSpelling);
         }
         wordHistorySelection = undefined;
         restoreWordSelection = false;
@@ -21113,6 +21491,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const sheetModeStorage = savedSheet + (editable ? ':edit' : ':read');
         const savedIndex = localStorage.getItem(savedSheet) ?? localStorage.getItem(sheetModeStorage);
         const source: Parameters<typeof createSheetCompanion>[3] = {
+          mountSheetChartViewport: editorUI.get('xlsx').mountSheetChartViewport,
           sheets: sheets() as unknown as Parameters<typeof mountSheetView>[3]['sheets'],
           referenceMode: obj(obj(snapshot.workbook).calculation).referenceMode === 'R1C1' ? 'R1C1' as const : 'A1' as const,
           definedNames: list(obj(snapshot.workbook).definedNames) as unknown as Parameters<typeof mountSheetView>[3]['definedNames'],
@@ -21171,7 +21550,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             sheetCellMenu(tools,anchor,selection,{...sheetProtection(selection.sheet),readOnly:!editable||finalized},sheetClipboard,
               () => editSheetCellFormat(cell,selection),sheetPalette(selection),reference ? {
                 label:app.tr('addToConversation'),icon:'link',run:() => app.act(() => addDocumentReference(reference)),
-              } : undefined,pictureMenu(selection.sheet,selection.ranges??[selection.range]));
+              } : undefined,pictureMenu(selection.sheet,selection.ranges??[selection.range]),
+              editable&&!finalized?sheetMenuExtras?.(cell,selection,()=>sheetView?.pickExistingText(cell)):undefined);
           },
 
           ...(editable && !finalized ? {
@@ -21188,7 +21568,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           commitValue: (sheetId, cell, value) => applyCommand({ command: { kind: 'sheet.setCell', sheet: sheetId, cell, value } }),
           selected: value => {
             sheetTarget = value; sheetPresence.notify(); scheduleRibbon();
-            if(editable&&!finalized)queryReportSelection(value);
+            if(editable&&!finalized)pivotReportSelection(value);
           },
           traces: editable ? sheetTraces : [], ...(editable ? {clearTrace:clearSheetTracing} : {}),
           openLocalLink: path => app.openPath(path, tab.workspaceId, undefined, tab),
@@ -21208,10 +21588,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             if (value) {
               const last=officeRibbon.current();
               syncRibbon();
+              const chart=value.chart&&ribbon.querySelector('[data-office-tab="chartDesign"]');
+              const keep=sameDrawing&&['chartDesign','drawing','chartText'].includes(last)&&ribbon.querySelector('[data-office-tab="'+last+'"]');
               officeRibbon.activate(value.slicer?'slicer':value.editingText?'drawingText':
-                sameDrawing&&value.chart&&['chartDesign','drawing','chartText'].includes(last)?last:'drawing');
-              if(panel&&value.chart&&value.partKind!=='axis'){
-                officeRibbon.activate('drawing');
+                chart?keep?last:'chartDesign':'drawing');
+              if(panel&&value.chart&&value.partKind!=='axis'&&value.partKind!=='grid'){
+                if(!ribbon.querySelector('[data-format-chart]'))officeRibbon.activate('drawing');
                 ribbon.querySelector<HTMLButtonElement>('[data-format-chart]')?.click();
               }
             } else if(sheetBeforeDrawing){
@@ -21269,7 +21651,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           try { await renderSlidePage(base, item, thumbnail, paper, signal, mounted.revision, astRevision) }
           finally { mounted.pending-- }
         };
-        if (editable) updateSlideRulers = mountSlideRulers(app, ruler, center, documentRoot, () => pages[slide], size,
+        if (editable) updateSlideRulers = editorUI.get('pptx').mountSlideRulers(app, ruler, center, documentRoot, () => pages[slide], size,
           () => shapeIds, controller.signal);
         const pagesView = mountDocumentPages(app, documentRoot, pageTools, pages, {
           initial: slide + 1, signal: controller.signal, modeKey: savedSlide + (editable ? ':edit-mode' : ':mode'), defaultMode: editable ? 'single' : 'continuous',
@@ -21855,7 +22237,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const merge = document?.format === 'docx' ? wordMailMerge?.request() : undefined;
       const markup = !merge && wordReview.mode === 'markup';
       const patch = markup && document?.format === 'docx' && wordMarkupRevision === document.revision && textUpdate?.paragraph
-        ? patchWordProjection(snapshot, id, document.revision, textUpdate.revision, textUpdate.paragraph, textUpdate.update.change)
+        ? editorUI.get('docx').patchWordProjection(snapshot, id, document.revision, textUpdate.revision, textUpdate.paragraph, textUpdate.update.change)
         : undefined;
       const fetched = patch && textUpdate
         ? { document: textUpdate.update, content: patch }
@@ -21871,6 +22253,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         });
       const value = document ? fetched : await validateOfficeDraft(fetched, controller.signal);
       if (!value || disposed || controller.signal.aborted || generation !== sequence) return;
+      if (value.document.format !== 'pdf') {
+        await editorUI.attach(value.document.format, controller.signal);
+        if (disposed || controller.signal.aborted || generation !== sequence) return;
+      }
       if (preservePdfTextDraft && value.document.format === 'pdf' && pdfReader?.hasTextEdit()) return;
       if (document?.format === 'docx' && value.document.revision < Math.max(document.revision, textUpdate?.revision ?? 0)) return;
       if (document?.format === 'xlsx' && value.document.revision < document.revision) return;
@@ -21942,7 +22328,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const canvasFocus = value.document.format === 'pptx' && window.document.activeElement instanceof HTMLElement
         && documentRoot.contains(window.document.activeElement) ? window.document.activeElement.dataset : undefined;
       if (value.document.format === 'pptx') {
-        if (value.document.path && document?.path!==value.document.path) rememberPresentation(app,tab,value.document.path);
+        if (value.document.path && document?.path!==value.document.path) editorUI.get('pptx').rememberPresentation(app,tab,value.document.path);
         const current = !document && value.document.path && localStorage.getItem(savedSlide) === null
           ? localStorage.getItem(slideBookmark(value.document.path)) : text(currentSlide().id);
         const slides = list(obj(value.content.presentation).slides);
@@ -22337,8 +22723,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         void pending.then(() => { if (documents.get(id) === pending) documents.delete(id) });
       }
       if(app.worksheetBeforeSave.get(id)===flushWorkbookZoom)app.worksheetBeforeSave.delete(id);
+      clearPaperPositions(true);
       disposed = true;
-      window.clearTimeout(paperPositionsTimer);
+      editorUI.detach();
       slideFormattingPopup?.dismiss();
       slideChartDataPopup?.dismiss();
       slideChartToolPopup?.dismiss();

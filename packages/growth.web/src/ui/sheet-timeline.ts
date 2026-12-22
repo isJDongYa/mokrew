@@ -1,5 +1,5 @@
-import { element,field,textButton } from './dom.js';
-import { object,stringValue } from './office-ribbon.js';
+import { element, field, textButton } from '@mokrew/workbench/ui/elements';
+import { object, stringValue } from '@mokrew/workbench/ui/values';
 
 type Fields=Record<string,unknown>;
 

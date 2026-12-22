@@ -233,12 +233,12 @@ test('PPTX-K-214/K-215 | A racing disk change after staging leaves the external 
     documents.files = {
       ...files,
       atomicWrite(target, bytes, mode, verify) {
-        return files.atomicWrite(target, bytes, mode, () => {
+        return files.atomicWrite(target, bytes, mode, (...args) => {
           if (target === path) {
             staged = pendingFiles().length === 1;
             writeFileSync(path, external);
           }
-          verify?.();
+          verify?.(...args);
         });
       },
     };

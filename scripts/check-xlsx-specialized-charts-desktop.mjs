@@ -36,7 +36,7 @@ export async function checkXlsxSpecializedCharts({ openOffice, reopenSavedOffice
   }
   async function format(title, action) {
     await hit('select the native drawing ' + title, objectSelector(title));
-    await hit('open Chart Format', '.document-ribbon [role=tab][aria-label="图表格式"]');
+    await hit('open Chart Format', '.document-ribbon [role=tab][data-office-tab="drawing"]');
     await begin(action);
   }
   async function painted(title) {

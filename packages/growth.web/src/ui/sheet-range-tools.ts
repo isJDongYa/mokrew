@@ -3,8 +3,9 @@ import type { RangePicker } from './sheet-page-setup.js';
 import { sheetTextTools } from './sheet-text-tools.js';
 import { sheetFillTools } from './sheet-fill-tools.js';
 import { sheetAddress,sheetColumn,sheetRange } from '@mokrew/document/sheet-layout';
-import { button,element,field,input,type MenuAction } from './dom.js';
-import { object,records,stringValue,type Caption,type Fields,type OfficeTools } from './office-ribbon.js';
+import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
+import { object, records, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import type { SheetSelection } from './office-workbench.js';
 
 type Read=(request:Fields)=>Promise<Fields>;

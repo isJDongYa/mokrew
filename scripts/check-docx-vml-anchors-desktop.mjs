@@ -47,7 +47,10 @@ export async function checkDocxVmlAnchors(context) {
       const node=${ui(paper)};
       return ['left','right','top','bottom'].map(side=>parseFloat(node.style.getPropertyValue('--page-'+side)));
     })()`);
-    assert.deepEqual(nativeMargins,[144,96,68,0]);
+    // A negative bottom margin sets a fixed body edge. Preserve the signed
+    // source value and check its absolute 6 pt distance at 96 px per inch.
+    assert.match(Buffer.from(original[main]).toString(),/<w:pgMar\b[^>]*w:bottom="-6pt"/u);
+    assert.deepEqual(nativeMargins,[144,96,68,8]);
     await shot(mark);
     const capture=await call('Page.captureScreenshot',{ format:'png' });
     const bitmap=await loadImage(Buffer.from(capture.data,'base64'));

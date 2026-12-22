@@ -1,4 +1,5 @@
 // Run using node_modules/.bin/electron scripts/check-xlsx-text-tools-desktop.mjs
+import { sheetDialogStyles } from './xlsx-dialog-styles.mjs';
 import { app, BrowserWindow } from 'electron';
 import { buildSync } from 'esbuild';
 import assert from 'node:assert/strict';
@@ -50,7 +51,7 @@ async function test() {
     };
   `},platform:'browser',bundle:true,write:false,format:'iife'}).outputFiles[0].text;
   await window.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent('<!doctype html><html lang="zh-CN"><body><button>文本处理</button></body></html>'));
-  for (const file of ['workbench','panels']) await window.webContents.insertCSS(readFileSync('packages/growth.web/assets/'+file+'.css','utf8'));
+  await window.webContents.insertCSS(await sheetDialogStyles());
   await run(script);
   const ref=i=>'A'+(i+1);
   const read=(doc,cell='A1')=>doc.readWorkbookView({view:'xlsx-agent-ast',selector:{scope:'cell',sheetId:sheet,cell}}).xlsx.cell;

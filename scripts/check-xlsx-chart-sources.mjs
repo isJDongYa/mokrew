@@ -73,6 +73,44 @@ for(const strict of [false,true]){
       assert.equal(chart(s).manualLayout,undefined);
     }finally{s.close()}
   });
+  test('S-45 '+mode+' layout double lexicals survive unrelated edits and targeted repair',()=>{
+    const base=setup(strict);
+    try {
+      base.apply(profile({...add,manualLayout:{x:0,y:0,w:1,h:1}}));
+      const parts=unzipSync(base.serialize()),part=drawing(base).chartPartPath;
+      const xml=strFromU8(parts[part]).replace('<c:x val="0"','<c:x val="0x1"')
+        .replace('<c:y val="0"','<c:y val="  -.1e+1 "')
+        .replace('<c:w val="1"','<c:w val="0b1"')
+        .replace('<c:h val="1"','<c:h val="&#160;0.25"');
+      const source=open(file,zipSync({...parts,[part]:strToU8(xml)}),options);
+      try {
+        const original={x:'0x1',y:-1,w:'0b1',h:'\u00a00.25',invalid:['x','w','h']};
+        const verify=(session,expected)=>{
+          assert.deepEqual(chart(session).manualLayout,expected);
+          assert.deepEqual(query(session).chart.manualLayout,expected);
+        };
+        verify(source,original);
+        edit(source,'setChartLegend',{position:'l'});
+        for(const mode of ['incremental','full']){
+          const bytes=source.compile({mode}).bytes;
+          const copy=open(file,bytes,options);
+          try {
+            verify(copy,original);
+            const text=strFromU8(unzipSync(bytes)[part]);
+            assert.match(text,/<c:x val="0x1"/u);
+            assert.match(text,/<c:w val="0b1"/u);
+          }finally{copy.close()}
+        }
+        reject(source,command(source,'setChartElements',{manualLayout:{w:'0x1'}}),/手工布局/u);
+        edit(source,'setChartElements',{manualLayout:{x:0,w:1,h:.25}});
+        const repaired={x:0,y:-1,w:1,h:.25};
+        verify(source,repaired);
+        assert.ok(source.undo());verify(source,original);
+        assert.ok(source.redo());verify(source,repaired);
+        round(source,'double lexicals repaired',copy=>verify(copy,repaired));
+      } finally {source.close()}
+    } finally {base.close()}
+  });
   test('C-100 '+mode+' scatter, cross-sheet predecessors, formula titles, stale and empty vectors',()=>{
     const s=setup(strict,true);
     try{

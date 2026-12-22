@@ -1,5 +1,6 @@
-import { numeric, object, records, stringValue } from './office-ribbon.js';
-import type { Fields, OfficeTools } from './office-ribbon.js';
+import { numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeTools } from './office-ribbon.js';
 
 export function pdfStructureControls(tools: OfficeTools, value: unknown): HTMLButtonElement[] {
   const structure = object(value);

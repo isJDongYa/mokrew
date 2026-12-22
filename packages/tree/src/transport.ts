@@ -3,14 +3,12 @@ import { readFileSync } from 'node:fs';
 import { createServer, request as httpRequest } from 'node:http';
 import { createServer as createSecureServer } from 'node:https';
 import type { Server } from 'node:http';
-import { join } from 'node:path';
 import { eventReader } from '@mokrew/contracts/entries';
 import type { EntryName, EventCursor } from '@mokrew/contracts/entries';
 import { record } from '@mokrew/contracts/schema';
 import type { ServerAddress, ServerOptions, ServerPlatform } from '@mokrew/contracts/server';
 import { dataDirectory, storagePaths } from '@mokrew/storage';
 import { RunningTree } from './startup.js';
-import { installDirectory } from './installation.js';
 export { dataDirectory, storagePaths } from '@mokrew/storage';
 
 // Only read-only callers may retry after a disconnect. A write can have succeeded
@@ -69,7 +67,7 @@ export class Host {
         desktopHostToken: options.browserHost && !options.activeDesktopHostToken ? options.desktopHostToken ?? randomUUID() : undefined };
       const { address, token } = await runtime.listen(listener, {
         listen,
-        material: name => runtime.includesMaterial(name) ? join(installDirectory, name) : undefined,
+        material: runtime.browserMaterial,
         runtimeInfo: options?.runtimeInfo,
         desktopHostToken: options?.activeDesktopHostToken,
         trackConnection: options?.trackConnection,

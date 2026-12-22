@@ -1,7 +1,7 @@
 import { isGenericOfficeFont, officeFontAvailable, officeFontList, officeFontSubstitutes, readOfficeTypography } from './word-typography.js';
 import type { WordTypography } from './word-typography.js';
-import { object } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { object } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 
 export type SlideTypography = WordTypography & { substitutions: Map<string,string> };
 

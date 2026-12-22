@@ -1,6 +1,6 @@
-import { app, BrowserWindow, ipcMain, Menu, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
+import { app, BrowserWindow, clipboard, ipcMain, Menu, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
 
-type Row = [section:string, group:string, label:string, enabled:boolean, checked:boolean|null];
+type Row = [section:string, group:string, label:string, enabled:boolean, checked:boolean|null, separated?:boolean, subgroup?:string];
 type MenuOwner = { token:string; version:number; menu:Menu };
 
 // These actions already have document keyboard bindings. Present the same
@@ -16,6 +16,13 @@ function accelerator(section:string,label:string):string|undefined {
     if(label==='另存为'||label==='Save as'||label==='Save As')return 'Command+Shift+S';
   }
   if(section==='编辑'||section==='Edit'){
+    if(label==='复制'||label==='Copy')return 'Command+C';
+    if(label==='剪切'||label==='Cut')return 'Command+X';
+    if(label==='粘贴'||label==='Paste')return 'Command+V';
+    if(label==='选择性粘贴…'||label==='Paste special…')return 'Control+Command+V';
+    if(label==='全选'||label==='Select all')return 'Command+A';
+    if(label==='查找…'||label==='Find…')return 'Command+F';
+    if(label==='定位…'||label==='Go to…')return 'Command+G';
     if(label==='撤销'||label==='Undo'||label==='无法撤销'||label==='Cannot undo')return 'Command+Z';
     if(label==='重做'||label==='Redo'||label==='无法重做'||label==='Cannot redo')return 'Command+Y';
   }
@@ -23,9 +30,10 @@ function accelerator(section:string,label:string):string|undefined {
 
 function menuRows(payload:unknown):Row[] {
   const label=(s:unknown)=>typeof s==='string' && s.length<=160 && !/[\u0000-\u001f\u007f]/u.test(s);
-  if (!Array.isArray(payload) || payload.length>1200 || payload.some(item=>!Array.isArray(item) || item.length!==5 ||
+  if (!Array.isArray(payload) || payload.length>1200 || payload.some(item=>!Array.isArray(item) || item.length<5 || item.length>7 ||
       !label(item[0]) || !item[0] || !label(item[1]) || !label(item[2]) || !item[2] ||
-      typeof item[3]!=='boolean' || item[4]!==null && typeof item[4]!=='boolean')) {
+      item.length===7 && (!item[1] || !label(item[6]) || !item[6]) ||
+      item.length>=6 && typeof item[5]!=='boolean' || typeof item[3]!=='boolean' || item[4]!==null && typeof item[4]!=='boolean')) {
     throw new Error('文稿菜单内容无效');
   }
   return payload;
@@ -65,12 +73,22 @@ export function bindWordMenu(authorize:(event:IpcMainInvokeEvent)=>BrowserWindow
       if(prior?.token===token)menus.delete(owner);
     }else {
       const sections=new Map<string,Map<string,MenuItemConstructorOptions[]>>();
-      rows.forEach(([section,group,label,enabled,checked],index)=>{
+      rows.forEach(([section,group,label,enabled,checked,separated,subgroup],index)=>{
         let contents=sections.get(section);
         if(!contents)sections.set(section,contents=new Map());
         let entries=contents.get(group);
         if(!entries)contents.set(group,entries=[]);
+        if(subgroup) {
+          const branch=entries.find(item=>item.label===subgroup&&Array.isArray(item.submenu));
+          if(branch&&Array.isArray(branch.submenu))entries=branch.submenu;
+          else {
+            const children:MenuItemConstructorOptions[]=[];
+            entries.push({label:subgroup,submenu:children});
+            entries=children;
+          }
+        }
         const shortcut=group?undefined:accelerator(section,label);
+        if(separated&&entries.length)entries.push({type:'separator'});
         entries.push({label,enabled,...(shortcut?{accelerator:shortcut}:{}),
           ...(checked===null?{}:{type:'checkbox',checked}),click:item=>{
           // Cocoa toggles checkboxes before invoking the handler. The next
@@ -95,7 +113,7 @@ export function bindWordMenu(authorize:(event:IpcMainInvokeEvent)=>BrowserWindow
           }
           else submenu.push({label:group,submenu:entries});
         }
-        if(label==='编辑'||label==='Edit') {
+        if((label==='编辑'||label==='Edit')&&!submenu.some(item=>item.accelerator==='Command+A')) {
           submenu.push({type:'separator'},{role:'cut'},{role:'copy'},{role:'paste'},{role:'selectAll'});
         }
         if(label==='帮助'||label==='Help')help={role:'help',label,submenu};
@@ -110,7 +128,29 @@ export function bindWordMenu(authorize:(event:IpcMainInvokeEvent)=>BrowserWindow
       application.push({role:'services'},{type:'separator'},{role:'hide'},{role:'hideOthers'},{role:'unhide'},
         {type:'separator'},{role:'quit'});
       template.push({role:'windowMenu'},help??{role:'help'});
-      menus.set(owner,{token,version,menu:Menu.buildFromTemplate(template)});
+      const menu=Menu.buildFromTemplate(template);
+      const edit=menu.items.find(item=>item.label==='编辑'||item.label==='Edit')?.submenu;
+      if (edit) {
+        // Availability depends both on the document target and on a clipboard
+        // format the DOCX editor accepts. Do not read the payload to test this.
+        const paste=edit.items.filter(item=>item.enabled && !item.role &&
+          (item.accelerator==='Command+V'||item.accelerator==='Control+Command+V'));
+        if (paste.length) {
+          let generation=0;
+          const refresh=()=>{
+            const query=++generation;
+            const formats=['text/plain','text/html','image/png','image/jpeg','image/gif'];
+            void Promise.all(formats.map(format=>clipboard.has(format))).then(status=>{
+              if (query===generation && !owner.isDestroyed()) {
+                for (const item of paste) item.enabled=status.some(Boolean);
+              }
+            }).catch(()=>{/* Unknown availability leaves the user command available. */});
+          };
+          edit.on('menu-will-show',refresh);
+          refresh();
+        }
+      }
+      menus.set(owner,{token,version,menu});
     }
     if(owner.isFocused())select(owner);
   });

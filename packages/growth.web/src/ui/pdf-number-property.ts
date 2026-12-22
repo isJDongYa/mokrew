@@ -1,5 +1,5 @@
-import { button, element, input } from './dom.js';
-import { officeLabel } from './office-ribbon.js';
+import { button, element, input } from '@mokrew/workbench/ui/elements';
+import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Workbench } from './web.js';
 
 export function pdfNumberProperty(app:Workbench,label:string,initial:string,write:(value:number)=>Promise<void>,

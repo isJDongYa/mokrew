@@ -1,13 +1,18 @@
+import {generatePivotReference,togglePivotReference} from './sheet-pivot-reference.js';
+import {gridPickButton} from './sheet-tool-controls.js';
+import type {RangePicker} from './sheet-page-setup.js';
+import {splitTool} from './sheet-style-actions.js';
 import { openFilterConnections } from './sheet-pivot-slicer-editor.js';
 import { sheetColumn,sheetRange } from '@mokrew/document/sheet-layout';
-import { button,element, type MenuAction } from './dom.js';
-import { object,records,stringValue,type Caption,type Fields,type OfficeTools,type OfficeField } from './office-ribbon.js';
+import { button, element, type MenuAction } from '@mokrew/workbench/ui/elements';
+import { object, records, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools, type OfficeField } from './office-ribbon.js';
 import type { SheetSelection } from './office-workbench.js';
 
 const enabled=new WeakMap<HTMLElement,boolean>();
 const colors=['#65798a','#3679af','#db753a','#7a7e85','#ce9a28','#4489b3','#56865b'];
 export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelection,
-  bridge:{read:(fields:Fields)=>Promise<Fields>;locate:(id:string,ref:string)=>void;drawingGrid:()=>HTMLElement|undefined}) {
+  bridge:{read:(fields:Fields)=>Promise<Fields>;locate:(id:string,ref:string)=>void;drawingGrid:()=>HTMLElement|undefined;pick:RangePicker;pickSheet:RangePicker;selectAreas:(refs:string[])=>void},sheets:Fields[]) {
   const table=records(sheet.pivotReports).find(report=>{
     const b=sheetRange(stringValue(report.reference));
     return b&&target.row>=b.start.row&&target.row<=b.end.row&&target.column>=b.start.column&&target.column<=b.end.column;
@@ -42,14 +47,29 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
     return p.layout&&v.layout!==p.layout?{kind:'document.batch',commands:[revise({layout:v.layout}),options]}:options;
   });
   const rename=tools.form(['透视表名称','PivotTable name'],'pencil',[text('name','报表名称','Report name',table.name)],v=>edit({name:v.name}));
-  const current=element('output','sheet-current-field',fieldName||stringValue(table.name));
+  const valueName=stringValue(table.valueCaption)||fieldName;
+  const current=element('output','sheet-current-field',value?valueName:fieldName||stringValue(table.name));
   current.title=label('活动字段','Active field')+' · '+target.cell;
   current.dataset.activePivotField=fieldName;
-  const fields=tools.form(value?['值字段设置','Value field settings']:['字段设置','Field settings'],'settings',value?
-    [{id:'subtotal',label:['汇总方式','Summarize values by'],value:stringValue(table.subtotal),type:'select',
-      options:[['sum',['求和','Sum']],['average',['平均值','Average']],['count',['计数','Count']],['max',['最大值','Max']],['min',['最小值','Min']]]}]
-    :[text('caption','自定义名称','Custom name',p.caption||fieldName),yesNo('all','无数据项','Items without data',p.showAll)],
-    value?v=>revise({},{subtotal:v.subtotal}):labels||target.column===b.start.column?v=>revise({caption:v.caption,showAll:v.all==='1'}):undefined);
+  const formats:OfficeField['options']=[['0',['常规','General']],...['0','0.00','#,##0','#,##0.00','0%','0.00%'].map((v,i)=>
+    [String([1,2,3,4,9,10][i]),[v,v]] as const)];
+  const outputFormats=formats.some(([n])=>n===String(p.numberFormatId))?formats:
+    [...formats,[String(p.numberFormatId),['原格式','Original format']] as const];
+  const fields=tools.form(value?['值字段设置','Value field settings']:['字段设置','Field settings'],'settings',value?[
+    {...text('source','源名称','Source name',fieldName),disabled:true},
+    text('caption','自定义名称','Custom name',valueName),
+    {id:'subtotal',label:['汇总方式','Summarize values by'],value:stringValue(table.subtotal),type:'select',
+      options:[['sum',['求和','Sum']],['average',['平均值','Average']],['count',['计数','Count']],['countNums',['数值计数','Count numbers']],
+        ['max',['最大值','Max']],['min',['最小值','Min']]]},
+    {id:'display',label:['值显示方式','Show values as'],value:stringValue(p.showDataAs),type:'select',
+      options:[['normal',['无计算','No calculation']],['percentOfTotal',['总计的百分比','% of grand total']],
+        ['percentOfRow',['行汇总的百分比','% of row total']],['percentOfCol',['列汇总的百分比','% of column total']],
+        ['index',['指数','Index']],...(['difference','percent','percentDiff','runTotal'].includes(stringValue(p.showDataAs))
+          ?[[stringValue(p.showDataAs),['保留基准字段','Keep base field']] as const]:[])]},
+    {id:'format',label:['数字格式','Number format'],value:String(p.numberFormatId),options:outputFormats},
+  ]:[text('caption','自定义名称','Custom name',p.caption||fieldName),yesNo('all','无数据项','Items without data',p.showAll)],
+    value?v=>revise({...(v.caption!==valueName?{valueCaption:v.caption?.trim()}:{}),showDataAs:v.display,numberFormatId:Number(v.format)},
+      {subtotal:v.subtotal}):labels||target.column===b.start.column?v=>revise({caption:v.caption,showAll:v.all==='1'}):undefined);
   const filters=(hide:boolean)=>tools.app.act(async()=>{
     const result=await bridge.read({view:'pivotFieldFilter',...base,cell:target.cell});
     if(result.error)throw new Error(String(result.error));
@@ -57,8 +77,10 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
       items:records(f.items).filter(item=>!hide||item.selected&&item.label!==target.value).map(i=>i.index)}));
     if(filters.length)await tools.dispatch({...base,kind:'sheet.filterPivotField',filters});
   });
-  const hide=tools.action(['隐藏当前项','Hide selected item'],'eye-off',()=>filters(true),{disabled:!labels||!target.value||
-    target.row===b.end.row&&p.columnGrandTotals!==false});
+  const hide=tools.action(['隐藏当前项','Hide selected item'],'eye-off',()=>{
+    if(value){tools.app.act(()=>{throw new Error(label('不能隐藏选定区域。请选择行标签。','Select a row label to hide an item.'))});return}
+    filters(true);
+  },{disabled:!value&&(!labels||!target.value||target.row===b.end.row&&p.columnGrandTotals!==false)});
   const confirm=(anchor:HTMLElement,remove:boolean)=>tools.app.form(anchor,[
     {id:'check',label:label(remove?'移除当前报表和结果区域？':'清空当前报表的字段和结果？',remove?'Remove this report and its output?':'Clear all fields and results?'),
       value:String(table.name),type:'text'}],async v=>{
@@ -67,22 +89,36 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
       });
   let clear:HTMLButtonElement;
   clear=tools.menu(['清除','Clear'],'eraser',[
-    {label:label('清除筛选','Clear filters'),disabled:!table.filtered,run:()=>filters(false)},
-    {label:label('全部清除','Clear all'),run:()=>confirm(clear,false)}]);
+    {label:label('全部清除','Clear all'),run:()=>confirm(clear,false)},
+    {label:label('清除筛选','Clear filters'),disabled:!table.filtered,run:()=>filters(false)}]);
   const grid=bridge.drawingGrid();
   const selectionEnabled=()=>grid?enabled.get(grid)!==false:true;
-  const choose=(zh:string,en:string,ref:string):MenuAction=>({label:label(zh,en),get disabled(){return !selectionEnabled()},run:()=>bridge.locate(target.sheet,ref)});
+  const full=String(table.reference);
+  const marks=(refs:readonly string[])=>refs.map(ref=>ref.replace(/^([A-Z]+[0-9]+):\1$/u,'$1')).sort().join(',');
+  const choose=(zh:string,en:string,refs:string[]):MenuAction=>({label:label(zh,en),
+    get disabled(){return !selectionEnabled()||!reportSelection},run:()=>bridge.selectAreas(refs)});
   const range=(r:number,c:number,y=b.end.row,x=b.end.column)=>sheetColumn(c)+r+':'+sheetColumn(x)+y;
+  const values=[range(row,col)];
+  const captions=[range(b.start.row,b.start.column,row-1,b.end.column),range(row,b.start.column,b.end.row,col-1)];
+  const selected=marks(target.ranges??[target.range]);
+  const reportSelection=[marks([full]),marks(values),marks(captions)].includes(selected);
   const select=tools.menu(['选择','Select'],'mouse-pointer-2',[
-    choose('标签和值','Labels and values',range(row,b.start.column)),
-    choose('仅值','Values only',range(row,col)),
-    choose('仅标签','Labels only',range(row,b.start.column,b.end.row,Math.max(b.start.column,col-1))),
-    choose('整个数据透视表','Entire PivotTable',String(table.reference)),
+    choose('标签和值','Labels and values',[full]),
+    choose('仅值','Values only',values),
+    choose('仅标签','Labels only',captions),
+    {label:label('整个数据透视表','Entire PivotTable'),run:()=>bridge.selectAreas([full])},
     {label:label('启用选定内容','Enable selection'),get checked(){return selectionEnabled()},run:()=>{
       if(grid)enabled.set(grid,!selectionEnabled());
       bridge.locate(target.sheet,target.cell);
     }}]);
-  const reportGroup=tools.group(['透视表','PivotTable'],tools.rows([rename],[options]));
+  const extra=tools.menu(['透视表选项菜单','PivotTable options menu'],'chevron-down',[
+    {label:label('选项','Options'),run:()=>options.click()},
+    {label:label('显示报表筛选页','Show report filter pages'),disabled:true,run:()=>{}},
+    {label:label('生成 GetPivotData','Generate GetPivotData'),toggle:true,get checked(){return generatePivotReference()},run:togglePivotReference},
+  ],true);
+  const title=element('output','sheet-current-field',stringValue(table.name));
+  title.dataset.pivotName=stringValue(table.name);
+  const reportGroup=tools.group(['透视表','PivotTable'],tools.rows([title],[rename]),splitTool(options,extra));
   const hierarchy=Array.isArray(table.hierarchy);
   const drill=(collapse:boolean)=>{
     const ready=group.index!==undefined&&group.collapsed===!collapse&&table.showDrill!==false;
@@ -98,7 +134,7 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
   const selectedRows=Array.isArray(table.rowLabels)&&selection&&selection.start.column===b.start.column&&selection.end.column===b.start.column?
     table.rowLabels.slice(Math.max(0,selection.start.row-row),selection.end.row-row+1).filter(x=>x!=null):[];
   const enabledGroup=labels&&!hierarchy&&!table.grouped&&!table.filtered;
-  const grouping=tools.menu(['组合','Group'],'group',[
+  const groupingItems:MenuAction[]=[
     {label:label('组合选定内容','Group selection'),disabled:!enabledGroup||selectedRows.length<2,run:()=>{
       tools.app.form(grouping,[{id:'name',label:label('组名称','Group name'),value:label('组合1','Group1')}],
         v=>tools.dispatch(revise({},{grouping:{field:table.rowField,unit:'selection',members:selectedRows.map(String),name:v.name}})));
@@ -108,18 +144,67 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
         v=>tools.dispatch(revise({},{grouping:{field:table.rowField,unit:'range',interval:Number(v.step)}})));
     }},
     tools.item(['取消组合','Ungroup'],table.grouped?revise({},{grouping:null}):undefined),
-  ]);
-  const fieldGroup=tools.group(['活动字段','Active field'],grouping,tools.rows([current],[fields,hide]),tools.rows([expand],[drill(true)]));
+  ];
+  const grouping=tools.menu(['组合','Group'],'group',groupingItems);
+  const combine=tools.action(['组合选择','Group selection'],'group',()=>groupingItems[0]!.run(),{disabled:groupingItems[0]!.disabled});
+  const separate=tools.command(['取消组合','Ungroup'],'ungroup',table.grouped?revise({},{grouping:null}):undefined);
+  const fieldGroup=tools.group(['活动字段','Active field'],tools.rows([current],[fields,hide]),tools.rows([expand],[drill(true)]),
+    tools.rows([combine],[separate]),grouping);
   const connections=records(table.connections);
   const connect=tools.action(['筛选器连接','Filter connections'],'link',anchor=>
     openFilterConnections(tools,anchor,target.sheet,table),{disabled:!connections.length});
-  const dataGroup=tools.group(['透视表数据','PivotTable data'],connect,tools.command(['刷新','Refresh'],'refresh-cw',refresh()),
-    tools.form(['更改数据源','Change data source'],'database',[text('reference','源区域','Source range',source.reference)],
-      source.reference?v=>refresh({sourceRange:v.reference,isolate:true}):undefined));
+  const one=tools.command(['刷新','Refresh'],'refresh-cw',refresh());
+  const all=new Map<unknown,Fields>();
+  for(const owner of sheets)for(const report of records(owner.pivotReports))
+    if(report.cacheId!=null&&!all.has(report.cacheId))
+      all.set(report.cacheId,{kind:'sheet.refreshPivotCache',sheetId:owner.id,pivotId:report.id});
+  const more=tools.menu(['刷新选项','Refresh options'],'chevron-down',[
+    tools.item(['刷新数据','Refresh data'],refresh()),
+    tools.item(['全部刷新','Refresh all'],all.size?{kind:'document.batch',commands:[...all.values()]}:undefined),
+  ],true);
+  const qualified=(name:unknown,ref:unknown)=>"'"+stringValue(name).replaceAll("'","''")+"'!"+stringValue(ref).replace(/([A-Z]+)(\d+)/gu,'$$$1$$$2');
+  const address=(value:string,defaultSheet:unknown)=>{
+    const match=/^(?:(?:'((?:[^']|'')+)'|([^!]+))!)?(\$?[A-Z]+\$?[0-9]+(?::\$?[A-Z]+\$?[0-9]+)?)$/iu.exec(value.trim());
+    if(!match)throw new Error(label('请填写工作表区域。','Enter a worksheet range.'));
+    return {sheetName:match[1]?.replaceAll("''","'")??match[2]??stringValue(defaultSheet),ref:match[3]!.replaceAll('$','').toUpperCase()};
+  };
+  const picker=(control:HTMLInputElement,single=false)=>{
+    const wrapper=element('div','sheet-sparkline-source');
+    wrapper.append(control,gridPickButton(tools.app,wrapper,control,change=>bridge.pickSheet(ref=>
+      change(ref.includes('!')?ref:qualified(sheet.name,ref))),single));return wrapper;
+  };
+  const dataGroup=tools.group(['透视表数据','PivotTable data'],connect,splitTool(one,more),
+    tools.form(['更改数据源','Change data source'],'database',[{...text('reference','源区域','Source range',qualified(source.sheetName,source.reference)),
+      decorateInput:picker}],source.reference?v=>{
+        const input=address(v.reference!,source.sheetName);
+        if(input.sheetName.toLowerCase()!==stringValue(source.sheetName).toLowerCase())
+          throw new Error(label('请在源工作表中选择完整区域。','Select a range in the source worksheet.'));
+        return refresh({sourceRange:input.ref,isolate:true});
+      }:undefined,'position'));
   const calculation=pivotCalculationMenu(tools,table,base,labels&&Array.isArray(table.rowLabels)&&table.rowLabels[target.row-row]!=null);
   const reportActions=tools.group(['操作','Actions'],clear,select,calculation,
-    tools.form(['移动透视表','Move PivotTable'],'move',[text('destination','目标首格','Destination',sheetColumn(b.start.column)+b.start.row)],
-      v=>revise({},{destination:v.destination})),
+    tools.form(['移动透视表','Move PivotTable'],'move',[
+      {id:'mode',label:['放置位置','Placement'],type:'select',value:'existing',options:[
+        ['new',['新工作表','New worksheet']],['existing',['现有工作表','Existing worksheet']]]},
+      {...text('destination','目标首格','Destination',qualified(sheet.name,sheetColumn(b.start.column)+b.start.row)),
+        enabledWhen:{id:'mode',value:'existing'},decorateInput:control=>picker(control,true)},
+    ],v=>{
+      if(v.mode==='new'){
+        let index=1;
+        while(sheets.some(s=>stringValue(s.name).toLowerCase()==='sheet'+index))index++;
+        const name='Sheet'+index;
+        return {kind:'document.batch',commands:[{kind:'workbook.addSheet',name},edit({destinationSheet:name,destination:'A3'})]};
+      }
+      const {ref,sheetName}=address(v.destination!,sheet.name);
+      const owner=sheets.find(s=>stringValue(s.name).toLowerCase()===sheetName.toLowerCase());
+      if(!owner||ref.includes(':'))throw new Error(label('请选择工作表及目标首格。','Choose a worksheet and one destination cell.'));
+      return owner.id===sheet.id?revise({},{destination:ref}):edit({destinationSheet:owner.name,destination:ref});
+    },'position',(form,read)=>{
+      const pick=form.querySelector<HTMLButtonElement>('.sheet-sparkline-source button');
+      const refresh=()=>{if(pick)pick.disabled=read().mode!=='existing'};
+      form.addEventListener('change',refresh);
+      return ()=>form.removeEventListener('change',refresh);
+    }),
     tools.action(['删除透视表','Delete PivotTable'],'trash-2',a=>confirm(a,true)));
   const show=tools.group(['显示','Show'],
     ...([['showDrill','加减按钮','Expand/collapse buttons','square-plus'],['showHeaders','字段标题','Field headers','list-filter']] as const)
@@ -136,17 +221,17 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
       choice('在组底部显示所有分类汇总','Subtotals at bottom',{summary:'auto',summaryTop:false},p.summary!=='none'&&!p.summaryTop),
       choice('在组顶部显示所有分类汇总','Subtotals at top',{summary:'auto',summaryTop:true,layout:p.layout==='tabular'?'outline':p.layout},p.summary!=='none'&&!!p.summaryTop)]),
     tools.menu(['总计','Grand totals'],'sigma',[
-      totals('对行和列禁用','Off for rows and columns',false,false),totals('对行和列启用','On for rows and columns',true,true),
+      totals('对行和列启用','On for rows and columns',true,true),totals('对行和列禁用','Off for rows and columns',false,false),
       totals('仅对行启用','On for rows only',true,false),totals('仅对列启用','On for columns only',false,true)]),
     tools.menu(['报表布局','Report layout'],'panels-top-left',[
       choice('以压缩形式显示','Compact form',{layout:'compact'},p.layout==='compact'),
       choice('以大纲形式显示','Outline form',{layout:'outline'},p.layout==='outline'),
       choice('以表格形式显示','Tabular form',{layout:'tabular'},p.layout==='tabular'),
       choice('重复所有项目标签','Repeat item labels',{repeatLabels:true},!!p.repeatLabels),
-      choice('不重复项目标签','Do not repeat item labels',{repeatLabels:false},!p.repeatLabels)]),
+      choice('不显示重复项目标签','Do not repeat item labels',{repeatLabels:false},!p.repeatLabels)]),
     tools.menu(['空行','Blank rows'],'rows-3',[
-      choice('每项后插入空行','Insert blank line after each item',{insertBlankRow:true},!!p.insertBlankRow),
-      choice('删除每项后的空行','Remove blank lines',{insertBlankRow:false},!p.insertBlankRow)]));
+      choice('在每个项目后插入空行','Insert blank line after each item',{insertBlankRow:true},!!p.insertBlankRow),
+      choice('删除每个项目后的空行','Remove blank lines',{insertBlankRow:false},!p.insertBlankRow)]));
   const styleChange=(patch:Fields)=>revise({style:{...style,...patch}});
   const switches=([['showRowHeaders','行标题','Row headers'],['showColumnHeaders','列标题','Column headers'],
     ['showRowStripes','镶边行','Banded rows'],['showColumnStripes','镶边列','Banded columns']] as const).map(([id,zh,en])=>
@@ -169,7 +254,9 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
     return control;
   };
   const gallery=element('div','sheet-pivot-styles');
-  for(let n=0;n<5;n++)gallery.append(tile('PivotStyleLight'+(15+n),n+14));
+  const match=stringValue(style.name).match(/^PivotStyle(Light|Medium|Dark)(\d+)$/u);
+  const first=Math.min(24,Math.max(1,Number(match?.[2]??16)-1));
+  for(let n=first;n<first+5;n++)gallery.append(tile('PivotStyle'+(match?.[1]??'Light')+n,n-1));
   gallery.append(tools.action(['透视表样式','PivotTable styles'],'chevron-down',anchor=>{
     const panel=element('div','menu pivot-style-gallery');
     for(const family of ['Light','Medium','Dark']){
@@ -197,8 +284,11 @@ function pivotCalculationMenu(tools:OfficeTools,table:Fields,base:Fields,onMembe
     const apply=button(tools.app.tr('confirm'),()=>tools.app.act(async()=>{
       apply.disabled=true;
       try{
-        await tools.dispatch({...base,kind:'sheet.setPivotCalculation',mode,
-          ...(mode==='order'?{order:ordered.map(v=>v.index)}:{name:name.value,formula:formula.value})});
+        const update={...base,kind:'sheet.setPivotCalculation',mode,
+          ...(mode==='order'?{order:ordered.map(v=>v.index)}:{name:name.value,formula:formula.value})};
+        await tools.dispatch(state.canIsolate?{kind:'document.batch',commands:[
+          {...base,kind:'sheet.refreshPivotCache',sourceRange:object(table.source).reference,isolate:true,separateCache:true},update,
+        ]}:update);
         close();
       }finally{apply.disabled=false}
     }),undefined,'primary-button');
@@ -217,7 +307,7 @@ function pivotCalculationMenu(tools:OfficeTools,table:Fields,base:Fields,onMembe
         panel.append(element('strong','',group));
         formulas.forEach((f,i)=>panel.append(element('div','pivot-expression',String(i+1)+'. '+f.name+' = '+f.formula)));
       }
-      if(!fields.length&&!items.length)panel.append(element('p','',stringValue(state.reason)||label('当前报表没有计算公式。','This report has no calculations.')));
+      if(!fields.length&&!items.length)panel.append(element('p','',!state.canIsolate&&stringValue(state.reason)||label('当前报表没有计算公式。','This report has no calculations.')));
     }else if(mode==='order'){
       select.size=Math.max(2,Math.min(8,items.length));
       const up=button(label('上移','Move up'),()=>move(-1)),down=button(label('下移','Move down'),()=>move(1));
@@ -238,10 +328,13 @@ function pivotCalculationMenu(tools:OfficeTools,table:Fields,base:Fields,onMembe
       }
       select.onchange=update;
       render(0);
+      apply.disabled=items.length<2;
       field(titles.order,select);
       const actions=element('div','pivot-calc-actions');
       actions.append(up,down);panel.append(actions);
     }else{
+      if(state.canIsolate)panel.append(element('small','',label('确定后会刷新并分离此报表的共享缓存。其他报表保持原状。',
+        'This report will refresh into an independent cache. Other reports will be unchanged.')));
       const existing=mode==='field'?fields:items;
       option(label('新建','New'),'');
       existing.forEach((f,i)=>option(String(f.name),String(i)));
@@ -274,8 +367,8 @@ function pivotCalculationMenu(tools:OfficeTools,table:Fields,base:Fields,onMembe
   anchor=tools.menu(['字段、项目和集','Fields, items & sets'],'calculator',([
     'field','item','order','list'] as const).map(mode=>({
       label:titles[mode],run:()=>show(mode),
-      disabled:mode!=='list'&&(!state.available||mode==='item'&&!onMember||mode==='order'&&!items.length),
+      disabled:mode!=='list'&&(!state.available&&!state.canIsolate||mode==='item'&&!onMember),
     })));
-  if(state.reason)anchor.title=String(state.reason);
+  if(state.reason&&!state.canIsolate)anchor.title=String(state.reason);
   return anchor;
 }

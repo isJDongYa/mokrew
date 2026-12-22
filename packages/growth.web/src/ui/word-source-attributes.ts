@@ -1,8 +1,8 @@
 import { appendWordSchemaNotes, schemaIssueLabel } from './word-schema-notes.js';
 import type { WordSourceAttribute, WordSourceAttributes } from '@mokrew/contracts/word-conformance';
-import { button, element, field, input, textButton } from './dom.js';
-import { numeric, object, officeLabel, records, stringValue } from './office-ribbon.js';
-import type { Caption, Fields } from './office-ribbon.js';
+import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
+import { numeric, object, officeLabel, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
 import type { Workbench } from './web.js';
 
 export function mountWordSourceAttributes(app: Workbench, scope: Fields, view: HTMLElement, parent: AbortSignal): void {

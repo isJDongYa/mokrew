@@ -1,5 +1,5 @@
-import { button, element, field, textButton } from './dom.js';
-import type { Fields } from './office-ribbon.js';
+import { button, element, field, textButton } from '@mokrew/workbench/ui/elements';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import type { SheetSelection } from './office-workbench.js';
 import type { Workbench } from './web.js';
 

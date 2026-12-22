@@ -1,7 +1,9 @@
 import { pptxEffectPreset,pptxEffectPresets } from '@mokrew/document/drawing/pptx-timeline';
-import { button, element } from './dom.js';
-import { numeric, object, OfficeTools, officeLabel, records, stringValue } from './office-ribbon.js';
-import type { Caption, Fields, OfficeField, OfficeOption } from './office-ribbon.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import { numeric, object, officeLabel, records, stringValue } from '@mokrew/workbench/ui/values';
+import { OfficeTools } from './office-ribbon.js';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeField, OfficeOption } from './office-ribbon.js';
 import { slideTargets, trackPointer } from './slide-canvas-controls.js';
 import { slideGestureReadout } from './slide-canvas-coordinates.js';
 import { slideAnimationMediaBookmark, slideAnimationTimeline, supportedSlideEffect } from './slide-animation-playback.js';

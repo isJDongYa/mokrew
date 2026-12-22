@@ -6,9 +6,40 @@
     "linux",
     "win32"
   ],
+  "profiles": {
+    "full": { "browser": true, "omit": [] },
+    "headless": {
+      "browser": false,
+      "omit": ["@mokrew/growth.web", "@mokrew/growth.desktop", "@mokrew/growth.tui", "@mokrew/growth.tui.framework", "@mokrew/sand.tty"]
+    }
+  },
   "choices": {
     "sand": {},
     "growth": {}
+  },
+  "access": {
+    "@mokrew/growth.account": ["storage"],
+    "@mokrew/growth.browser": ["storage"],
+    "@mokrew/growth.computer": ["storage"],
+    "@mokrew/growth.document.pdf": ["storage"],
+    "@mokrew/growth.documents": ["storage"],
+    "@mokrew/growth.drafts": ["storage"],
+    "@mokrew/growth.entry": ["storage", "inspect"],
+    "@mokrew/growth.environment": ["storage"],
+    "@mokrew/growth.extensions": ["storage", "extensions"],
+    "@mokrew/growth.files": ["storage"],
+    "@mokrew/growth.mcp": ["storage"],
+    "@mokrew/growth.models": ["storage"],
+    "@mokrew/growth.peers": ["storage", "peers"],
+    "@mokrew/growth.resources": ["storage"],
+    "@mokrew/growth.server": ["storage"],
+    "@mokrew/growth.sessions": ["storage"],
+    "@mokrew/growth.settings": ["storage"],
+    "@mokrew/growth.skills": ["storage"],
+    "@mokrew/growth.templates": ["storage"],
+    "@mokrew/growth.terminals": ["storage"],
+    "@mokrew/growth.tools": ["storage"],
+    "@mokrew/growth.workspaces": ["storage"]
   },
   "components": [
     "@mokrew/seed",

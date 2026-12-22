@@ -7,26 +7,29 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 
 export const sectionFieldFixtures=['docx-79-multipage-field-report.docx'];
 
-function attachFooter(source) {
+export function attachPageFields(source,kind='footer') {
+  assert.ok(['header','footer'].includes(kind));
+  const tag=kind==='header'?'hdr':'ftr';
   const parts=unzipSync(source);
   const rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
   const ns='http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-  assert.ok(!parts['word/footer1.xml']);
+  const path='word/'+kind+'1.xml';
+  assert.ok(!parts[path]);
   const rewrite=(part,pattern,value)=>{
     const xml=strFromU8(parts[part]);
     assert.match(xml,pattern);
     parts[part]=strToU8(xml.replace(pattern,value));
   };
   rewrite('word/_rels/document.xml.rels',/<\/Relationships>/u,
-    '<Relationship Id="rIdK181" Target="footer1.xml" Type="'+rel+'/footer"/></Relationships>');
+    '<Relationship Id="rIdK181" Target="'+kind+'1.xml" Type="'+rel+'/'+kind+'"/></Relationships>');
   rewrite('[Content_Types].xml',/<\/Types>/u,
-    '<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/></Types>');
+    '<Override PartName="/'+path+'" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.'+kind+'+xml"/></Types>');
   const fields=['PAGE','NUMPAGES','SECTION','SECTIONPAGES'].map(name=>
     '<w:fldSimple w:instr="'+name+'"><w:r><w:t>999</w:t></w:r></w:fldSimple>').join('<w:r><w:t>|</w:t></w:r>');
-  parts['word/footer1.xml']=strToU8('<w:ftr xmlns:w="'+ns+'"><w:p>'+fields+'</w:p></w:ftr>');
+  parts[path]=strToU8('<w:'+tag+' xmlns:w="'+ns+'"><w:p>'+fields+'</w:p></w:'+tag+'>');
   const layout=strFromU8(parts['word/document.xml']).match(/<w:sectPr\b[^>]*>([\s\S]*?)<\/w:sectPr>/u)[1];
   assert.match(layout,/w:start="8"/u);
-  const first='<w:sectPr><w:footerReference w:type="default" r:id="rIdK181"/>'+layout.replace('w:start="8"','w:start="1"')+'</w:sectPr>';
+  const first='<w:sectPr><w:'+kind+'Reference w:type="default" r:id="rIdK181"/>'+layout.replace('w:start="8"','w:start="1"')+'</w:sectPr>';
   rewrite('word/document.xml',/<w:body>/u,'<w:body><w:p><w:pPr>'+first+'</w:pPr><w:r><w:t>Front sheet</w:t></w:r></w:p>');
   return zipSync(parts);
 }
@@ -37,7 +40,7 @@ export async function checkSectionFields(context) {
     activeDocument,host,workspace,saveDocument,reopenSavedOffice}=context;
   const [name]=sectionFieldFixtures;
   const file=join(project,name);
-  const prepared=attachFooter(readFileSync(file));
+  const prepared=attachPageFields(readFileSync(file));
   writeFileSync(file,prepared);
   const write=(name,data)=>{if(out)writeFileSync(join(out,name),data)};
   write('two-sections.docx',prepared);

@@ -181,7 +181,9 @@ async function checkWorkbook(context, filename, sheets) {
         }
       }
       await select(cases[0].address);
-      await until(() => evaluate(ui(formulaBar) + '?.value === ' + JSON.stringify('=' + cases[0].formula)),
+      // The formula bar displays the callable spelling. Check the exact disk prefix separately below.
+      const readable = cases[0].formula.replace(/^_xlfn\.(?:_xlws\.)?(?=[A-Z][A-Z.]*\()/u, '');
+      await until(() => evaluate(ui(formulaBar) + '?.value === ' + JSON.stringify('=' + readable)),
         'formula bar still contains the authored formula in ' + name);
       await shot(filename.slice(0, 8) + '-' + stage + '-' + name.toLowerCase().replaceAll(' ', '-'));
     }
@@ -193,9 +195,41 @@ async function checkWorkbook(context, filename, sheets) {
   await hit('open the native edit ribbon', 'button.document-mode[aria-label="编辑"]');
   await hit('open the formula ribbon', '.document-ribbon [role=tab][aria-label="公式"]');
   const document = await activeDocument();
-  await hit('recalculate the workbook', '.document-ribbon button[aria-label="重新计算"]');
-  await until(async () => (await host.runtime.dispatch('document.status', { id: document })).dirty,
-    'recalculation creates an unsaved native workbook revision');
+  const status = () => host.runtime.dispatch('document.status', { id: document });
+  const first = expected[0].cases[0];
+  const access = async (scope, cell) => (await host.runtime.dispatch('document.preview', {
+    id: await activeDocument(), view: 'xlsx-agent-ast', selector: { scope, sheetId: expected[0].sheetId, cell },
+  })).content.xlsx;
+  const trace = () => access('calculation', first.address);
+  const initialStatus = await status();
+  const initialEpoch = (await trace()).evaluationEpoch;
+  await hit('recalculate the workbook', '.document-ribbon button[aria-label="计算工作簿"]:not(:disabled)');
+  await until(async () => (await trace()).evaluationEpoch > initialEpoch, 'explicit calculation executed');
+  const receipt = await trace();
+  assert.equal(receipt.reason, 'explicit');
+  const calculated = await status();
+  const companion = 'W128';
+  const mirror = async () => (await access('cell', companion)).cell;
+  if (!calculated.dirty) {
+    // Equal caches must leave history clean. Exercise an actual dependency edit before saving.
+    assert.equal(calculated.revision, initialStatus.revision);
+    assert.equal(calculated.cursor, initialStatus.cursor);
+    assert.deepEqual(readFileSync(path), original);
+    await selectSheet(expected[0].name);
+    assert.equal((await mirror()).present, false);
+    await select(companion);
+    await context.pressEnter(formulaBar, '=' + first.address);
+    const edited = async () => (await mirror()).formula?.text === first.address;
+    await until(edited, 'mirror formula applied');
+    const history = label => hit(label, '.office-quick-actions button[aria-label="' + label + '"]:not(:disabled)');
+    await history('撤销');
+    await until(async () => !(await mirror()).present, 'mirror formula undone');
+    await history('重做');
+    await until(edited, 'mirror formula redone');
+    assert.equal((await status()).dirty, true);
+  } else {
+    assert.ok(calculated.revision > initialStatus.revision);
+  }
   const beforeSave = await inspect('recalculated');
   await saveDocument();
 
@@ -213,10 +247,17 @@ async function checkWorkbook(context, filename, sheets) {
   await reopenSavedOffice(filename, grid);
   const afterReopen = await inspect('reopened');
   assert.deepEqual(afterReopen, beforeSave);
+  if (!calculated.dirty) {
+    const cell = await mirror();
+    assert.equal(cell.formula.text, first.address);
+    assert.equal(cell.value, (await access('cell', first.address)).cell.value);
+  }
+  reference.close();
+  reopened.close();
   if (savedChecklistSamples) {
     copyFileSync(path, join(savedChecklistSamples, filename));
     writeFileSync(join(savedChecklistSamples, filename.replace(/\.xlsx$/u, '.json')),
-      JSON.stringify({ filename, beforeSave, afterReopen }, null, 2) + '\n');
+      JSON.stringify({ filename, beforeSave, afterReopen, initialEpoch, receipt, changedCache: calculated.dirty }, null, 2) + '\n');
   }
   await toggleMax(false);
   await resize(1280, 900);

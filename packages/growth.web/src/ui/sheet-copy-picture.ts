@@ -1,4 +1,4 @@
-import {button,element} from './dom.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
 import {exportSlideObjectImage} from './slide-picture-resources.js';
 import {renderSheetCamera,type SheetCameraPage} from './sheet-camera.js';
 

@@ -4,8 +4,8 @@ import { Tree } from '@mokrew/growth';
 import type { Growth } from '@mokrew/growth';
 import { tty, tuiFramework } from '@mokrew/contracts/tui';
 import type { TuiFrontend } from '@mokrew/contracts/tui';
-import { definition } from '@mokrew/growth/module';
-import type { RootContext } from '@mokrew/growth/module';
+import { contextFor, definition } from '@mokrew/growth/module';
+import type { GrowthMaterial, RootContext } from '@mokrew/growth/module';
 import { receiptIssuer } from '@mokrew/trait';
 import type { Entry, ClientEntry } from '@mokrew/growth.entry';
 import type { EntryName, EventCursor } from '@mokrew/contracts/entries';
@@ -25,37 +25,52 @@ const load = createRequire(import.meta.url);
 export class RunningTree {
   readonly store: Store;
   readonly tree: Tree;
-  readonly includesMaterial: (path: string) => boolean;
+  readonly browserMaterial: (path: string) => string | undefined;
   private readonly entry: Entry & ServerEntry;
   private readiness?: Promise<void>;
+  private completeUpgrade?: () => void;
   private closing?: Promise<void>;
 
   constructor(directory?: string, browserHost?: BrowserHost) {
     const release = installation();
-    this.includesMaterial = release.includes;
-    this.store = new Store(directory);
+    this.browserMaterial = release.browserMaterial;
+    this.store = new Store(directory, complete => { this.completeUpgrade = complete });
     let tree: Tree | undefined;
     try {
       const { Soil: Environment } = load(release.soil.entry()) as { Soil: typeof Soil };
-      const sand = release.components.filter(part => part.kind === 'sand').map(part => ({
-        declaration: part.declaration,
-        open: (wiring: Parameters<Sand['open']>[0]) => {
-          const artifact = load(part.entry()) as { open(context: typeof wiring, vault: Store['vault'], host?: BrowserHost): object };
-          const host = part.declaration.provides.some(trait => trait.id === 'sand.window') ? browserHost : undefined;
-          return artifact.open(wiring, this.store.vault, host);
-        },
-      }));
+      const sand = release.components.filter(part => part.kind === 'sand').map((part): Sand => {
+        let artifact: { open(context: Parameters<Sand['open']>[0], vault: Store['vault'], host?: BrowserHost): object;
+          close?: Sand['close'] } | undefined;
+        return {
+          declaration: part.declaration,
+          open: wiring => {
+            artifact = load(part.entry()) as NonNullable<typeof artifact>;
+            const host = part.declaration.provides.some(trait => trait.id === 'sand.window') ? browserHost : undefined;
+            return artifact.open(wiring, this.store.vault, host);
+          },
+          close: provider => artifact?.close?.(provider),
+        };
+      });
       const soil = new Environment(sand, release.choices.sand);
       const { Seed: Authority, SeedJournal: Journal } = load(release.seed.entry()) as { Seed: typeof Seed; SeedJournal: typeof SeedJournal };
       const issuer = receiptIssuer();
       const seed = new Authority(this.store.read().treeId, release.evidence, issuer, new Journal(this.store.paths.seed),
         release.version + '/' + release.evidence, release.root.declaration.id);
-      this.tree = tree = new Tree({ seed, issuer, soil, root: release.root.declaration.id, choices: release.choices.growth });
-      const installed: RootContext['installed'] = release.components.filter(part => part.kind === 'growth')
-        .map(part => ({ declaration: part.declaration, load: () => load(part.entry()) }));
-      const context: RootContext = { store: this.store, tree, version: release.version, installed };
-      const root = installed.find(part => part.declaration.id === release.root.declaration.id)!;
-      this.entry = tree.start(tree.register(definition(root, context))) as Entry & ServerEntry;
+      const installed = new Set(release.components.filter(part => part.kind === 'growth')
+        .flatMap(part => part.plan.map(slot => slot.position)));
+      this.tree = tree = new Tree({ seed, issuer, soil, root: release.root.declaration.id,
+        choices: release.choices.growth, installed });
+      const material = (part: typeof release.root): GrowthMaterial => ({
+        declaration: part.declaration, load: entry => load(part.entry(entry)), readResource: part.readResource, readScript: part.readScript,
+      });
+      const runtime = tree;
+      const context: RootContext = { version: release.version, install: () => {
+        for (const part of release.components) {
+          if (part.kind === 'growth' && part !== release.root) runtime.register(definition(material(part),
+            contextFor(release.version, part.access, runtime, this.store)));
+        }
+      } };
+      this.entry = tree.start(tree.register(definition(material(release.root), Object.freeze(context)))) as Entry & ServerEntry;
     } catch (error) {
       if (tree) void tree.close().catch(() => {}).finally(() => this.store.close());
       else this.store.close();
@@ -67,7 +82,13 @@ export class RunningTree {
   get tools() { return this.tree.startById<ToolKit>('mokrew.tools') }
   get resources() { return this.tree.startById<Resources>('mokrew.resources') }
 
-  prepare(): Promise<void> { return this.readiness ??= this.entry.recover() }
+  prepare(): Promise<void> {
+    return this.readiness ??= this.entry.recover().then(() => {
+      if (this.closing) throw new Error('运行端正在退出');
+      this.completeUpgrade?.();
+      this.completeUpgrade = undefined;
+    });
+  }
   async listen(options: ServerOptions | undefined, platform: ServerPlatform) {
     await this.prepare();
     if (this.closing) throw new Error('运行端正在退出');

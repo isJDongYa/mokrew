@@ -2,9 +2,10 @@ import { pictureMask, pictureCropPresets } from './word-picture-crop-presets.js'
 import { rasterizeWordSvg } from './word-vector-icon.js';
 import { paintPictureStyle,pictureStyleTool } from './word-picture-style.js';
 import { cm, wordCentimeters } from './word-settings.js';
-import { element, icon } from './dom.js';
-import { numeric, object, stringValue } from './office-ribbon.js';
-import type { Fields, OfficeTab } from './office-ribbon.js';
+import { element, icon } from '@mokrew/workbench/ui/elements';
+import { numeric, object, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeTab } from './office-ribbon.js';
 import type { OfficeView } from './office-workbench.js';
 
 const pictureTypes = ['png', 'jpeg', 'jpg', 'gif'];

@@ -1,5 +1,6 @@
-import { type Caption, type Fields, type OfficeTools, numeric, records, stringValue } from './office-ribbon.js';
-import { button, element, input } from './dom.js';
+import { type Caption, type Fields, numeric, records, stringValue } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
+import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { openWordSettings, opt } from './word-settings.js';
 import { wordFragmentStart, wordSourceOffset } from './word/render/word-paragraph-flow.js';
 import { visibleLines } from './word/render/word-page-margins.js';
@@ -18,12 +19,17 @@ function destinations(word:Fields,pages:HTMLElement[],current:Point) {
   for(const [i,page] of pages.entries()) {
     const lines=[...page.querySelectorAll<HTMLElement>('p[data-paragraph]')].filter(p=>
       !p.closest('[hidden],.word-page-story,.word-page-notes,[data-word-repeated-header]'));
+    // The fragment immediately following a standalone page break is an
+    // editable position, but it is not the first text of the next page.
+    // Retain it for line navigation and as a fallback on a blank page.
+    const landing = lines.find(p=>p.dataset.wordHardBreakOrdinal===undefined ||
+      p.textContent || p.querySelector('img,[data-word-graphic],[data-word-equation-ordinal]')) ?? lines[0];
     for (const p of lines) {
       const id=p.dataset.paragraph!;
       const point={id,offset:wordFragmentStart(p),page:i+1,name:p.textContent?.slice(0,42)||String(i+1)};
       const fragments=positions.get(id);
       if(fragments) fragments.push(point); else positions.set(id,[point]);
-      if(p===lines[0]) items.page!.push(point);
+      if(p===landing) items.page!.push(point);
       for (const marker of p.querySelectorAll<HTMLElement>('[data-word-note-ref]')) {
         const kind=marker.dataset.wordNoteRef?.split(':')[0];
         if (kind==='footnote'||kind==='endnote') {

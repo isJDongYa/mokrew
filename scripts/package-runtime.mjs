@@ -62,8 +62,11 @@ const helpers = {
 
 export function verifyPlatformContents(program, target) {
   const modules = join(program, 'node_modules');
+  const { packages } = JSON.parse(readFileSync(join(program, 'tree-lock.json'), 'utf8'));
   for (const [path, platform] of Object.entries(helpers)) {
-    if (existsSync(join(modules, '@mokrew', path)) !== (target.platform === platform)) {
+    const owner = '@mokrew/' + path.split('/')[0];
+    const expected = target.platform === platform && Object.hasOwn(packages, owner);
+    if (existsSync(join(modules, '@mokrew', path)) !== expected) {
       throw new Error('安装包原生程序与当前平台不符 ' + path);
     }
   }

@@ -1,9 +1,12 @@
-import { button, element, field, input } from './dom.js';
-import type { Caption, OfficeTools } from './office-ribbon.js';
+import { wordMenuBranch } from './word-native-menu.js';
+import { button, element, field, input } from '@mokrew/workbench/ui/elements';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { OfficeTools } from './office-ribbon.js';
 
 type ZoomChoice = number | 'width' | 'page' | 'text';
 type PageZoom = {
   read: () => { mode: ZoomChoice | 'natural'; percent: number };
+  preview:(mode: ZoomChoice)=>number;
   apply: (mode: ZoomChoice, layout?:'single'|'spread') => void;
 };
 
@@ -35,8 +38,14 @@ export function wordZoomTools(tools:OfficeTools, root:HTMLElement) {
     dialog.setAttribute('aria-label',heading);
     const form=element('form');
     const options=element('div','word-zoom-options');
-    const entry=input(label(['百分比','Percent']),String(Math.min(400,Math.max(10,current.percent))),'number');
-    entry.min='10';entry.max='400';entry.step='1';entry.required=true;
+    const preview=element('div','word-zoom-preview');
+    const ratio=element('output');
+    const sample=element('span','',label(['正文示例 Aa','Sample Aa']));
+    const frame=element('div');
+    frame.append(sample);
+    preview.append(frame,ratio);
+    const entry=input(label(['百分比','Percent']),String(Math.min(500,Math.max(10,current.percent))),'number');
+    entry.min='10';entry.max='500';entry.step='1';entry.required=true;
     const choices: [ZoomChoice,Caption][]=[
       [200,['200%','200%']],[150,['150%','150%']],[125,['125%','125%']],[100,['100%','100%']],[75,['75%','75%']],
       ['width',['页宽','Page width']],['text',['文字宽度','Text width']],['page',['整页','Whole page']],
@@ -55,6 +64,11 @@ export function wordZoomTools(tools:OfficeTools, root:HTMLElement) {
       return radio;
     });
     function refresh() {
+      const valid=!manual||entry.checkValidity();
+      const percent=valid?zoom!.preview(choice):undefined;
+      sample.hidden=!valid;
+      sample.style.fontSize=(percent??100)*.16+'px';
+      ratio.value=valid?percent+'%':label(['请输入 10 到 500 的整数','Enter a whole number from 10 to 500']);
       buttons.forEach((b,i)=>{
         const checked=!manual && choices[i]![0]===choice;
         b.setAttribute('aria-checked',String(checked));
@@ -78,7 +92,7 @@ export function wordZoomTools(tools:OfficeTools, root:HTMLElement) {
     const ok=button(label(['确定','OK']),()=>{},undefined,'primary-button');
     ok.type='submit';
     footer.append(button(label(['取消','Cancel']),()=>dialog.close()),ok);
-    form.append(element('h2','',heading),options,field(label(['百分比（10–400）','Percent (10–400)']),entry),footer);
+    form.append(element('h2','',heading),options,field(label(['百分比（10–500）','Percent (10–500)']),entry),preview,footer);
     dialog.append(form);
     form.noValidate=true;
     form.onsubmit=e=>{
@@ -94,6 +108,125 @@ export function wordZoomTools(tools:OfficeTools, root:HTMLElement) {
     entry.select();
   },{disabled:!available});
   show.setAttribute('aria-haspopup','dialog');
+  wordMenuBranch(show,(section,activate)=>[{section,label:label(['显示比例…','Zoom…']),run:()=>activate(show)}]);
   return [tools.primary(show),tools.rows([action(['100%','100%'],'ratio',100),action(['单页','One page'],'maximize-2','page','single')],
     [action(['页宽','Page width'],'move-horizontal','width'),action(['多页','Multiple pages'],'book-open','page','spread')])];
+}
+
+// Keep the range's value in real percentage points for assistive technology
+// and keyboard input. A pointer gets equal space on either side of 100%.
+function wordZoomBar(slider:HTMLInputElement,change:(value:number)=>void) {
+  const rail=element('span','word-zoom-rail');
+  const thumb=element('span','word-zoom-thumb');
+  const low=Number(slider.min),high=Number(slider.max);
+  rail.append(slider,thumb);
+  const position=(percent:number)=>{
+    const delta=percent-100;
+    const ratio=Math.max(0,Math.min(1,.5+.5*delta/(delta<0?100-low:high-100)));
+    rail.style.setProperty('--word-zoom-fraction',String(ratio));
+  };
+  const move=(event:PointerEvent)=>{
+    const bounds=slider.getBoundingClientRect();
+    const radius=thumb.offsetWidth/2;
+    const x=event.clientX-bounds.left-bounds.width/2;
+    const fraction=Math.max(-1,Math.min(1,x/Math.max(1,bounds.width/2-radius)));
+    change(Math.abs(x)<1.5?100:Math.round(100+fraction*(x<0?100-low:high-100)));
+  };
+  slider.addEventListener('pointerdown',event=>{
+    if (!event.isPrimary || event.button!==0) return;
+    event.preventDefault();
+    slider.setPointerCapture(event.pointerId);
+    move(event);
+  });
+  slider.addEventListener('pointermove',event=>{if(slider.hasPointerCapture(event.pointerId))move(event)});
+  slider.addEventListener('pointerup',event=>{
+    if (!slider.hasPointerCapture(event.pointerId)) return;
+    move(event);
+    slider.releasePointerCapture(event.pointerId);
+  });
+  return {rail,position};
+}
+
+export function mountWordZoomStatus(app:OfficeTools['app'],tools:HTMLElement,toolbar:HTMLElement,
+  entry:HTMLInputElement,slider:HTMLInputElement,smaller:HTMLButtonElement,larger:HTMLButtonElement,
+  zoom:PageZoom,signal:AbortSignal) {
+  const label=(caption:Caption)=>caption[app.language.startsWith('zh')?0:1];
+  const fit=button(label(['最佳显示比例','Best fit']),()=>zoom.apply('width'),'scan');
+  const arrow=button(label(['显示比例菜单','Zoom menu']),()=>open(arrow),'chevron-down');
+  const picker=element('span','word-status-zoom');
+  const track=element('span','word-status-track');
+  const {rail,position}=wordZoomBar(slider,value=>zoom.apply(value));
+  for (const item of [fit,smaller,larger,arrow,entry]) {
+    item.addEventListener('mousedown',e=>{if (e instanceof MouseEvent && e.button===0) e.preventDefault()});
+  }
+  picker.append(fit,entry,arrow);
+  track.append(smaller,rail,larger);
+  tools.prepend(picker,track);
+  entry.setAttribute('aria-haspopup','dialog');
+  arrow.setAttribute('aria-haspopup','dialog');
+  entry.addEventListener('click',()=>open(entry));
+  entry.addEventListener('keydown',event=>{
+    if(event.altKey && event.key==='ArrowDown'){event.preventDefault();open(entry)}
+  });
+  let update:(()=>void)|undefined;
+  function open(owner:HTMLElement) {
+    if (signal.aborted || !toolbar.isConnected) return;
+    const panel=element('div','menu word-zoom-menu');
+    const title=label(['显示比例','Zoom']);
+    panel.setAttribute('role','dialog');panel.setAttribute('aria-label',title);
+    const list=element('div','word-zoom-presets');
+    list.setAttribute('role','radiogroup');list.setAttribute('aria-label',title);
+    const choices:[ZoomChoice,Caption][]=[
+      [200,['200%','200%']],[100,['100%','100%']],[75,['75%','75%']],
+      ['width',['页宽','Page width']],['text',['文字宽度','Text width']],['page',['整页','Whole page']],
+    ];
+    const radios=choices.map(([mode,name])=>{
+      const control=button(label(name),()=>zoom.apply(mode));
+      control.setAttribute('role','radio');
+      return control;
+    });
+    list.addEventListener('keydown',event=>{
+      const i=radios.indexOf(event.target as HTMLButtonElement);
+      if(i<0 || !['ArrowUp','ArrowRight','ArrowDown','ArrowLeft'].includes(event.key))return;
+      event.preventDefault();
+      const next=radios[(i+(event.key==='ArrowUp'||event.key==='ArrowLeft'?-1:1)+radios.length)%radios.length]!;
+      next.focus();next.click();
+    });
+    list.append(...radios);
+    const custom=input(label(['百分比','Percent']),'','number');
+    custom.min=slider.min;custom.max=slider.max;custom.step='1';custom.required=true;
+    const accept=()=>{
+      const valid=custom.checkValidity();
+      custom.setAttribute('aria-invalid',String(!valid));
+      if(valid)zoom.apply(custom.valueAsNumber);
+    };
+    custom.addEventListener('input',()=>custom.removeAttribute('aria-invalid'));
+    custom.addEventListener('keydown',e=>{
+      if (e.isComposing || e.key!=='Enter')return;
+      e.preventDefault();accept();
+    });
+    custom.addEventListener('change',accept);
+    panel.append(element('strong','',title),list,field(label(['百分比','Percent']),custom));
+    const paint=()=>{
+      const {mode,percent}=zoom.read();
+      const selected=choices.findIndex(([m])=>m===(mode==='natural'?percent:mode));
+      radios.forEach((radio,i)=>{
+        radio.setAttribute('aria-checked',String(selected===i));
+        radio.tabIndex=i===Math.max(0,selected)?0:-1;
+      });
+      custom.disabled=typeof mode==='string' && mode!=='natural';
+      custom.removeAttribute('aria-invalid');
+      custom.value=String(percent);
+    };
+    const close=app.popups.open(owner,panel,true,false,'bottom',()=>{
+      owner.setAttribute('aria-expanded','false');
+      signal.removeEventListener('abort',close);
+      if(update===paint)update=undefined;
+    });
+    signal.addEventListener('abort',close,{once:true});
+    owner.setAttribute('aria-expanded','true');
+    update=paint;paint();
+    radios.find(r=>r.tabIndex===0)?.focus({preventScroll:true});
+  }
+  return (percent:number)=>{position(percent);update?.()};
 }

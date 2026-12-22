@@ -1,5 +1,5 @@
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
-import { attr, children, flag, guid, text, xmlRoot, type Archive, type Graph, type Issue, type Element } from './linkedExtension.js';
+import { attr, children, flag, guid, validGuid, text, xmlRoot, type Archive, type Graph, type Issue, type Element } from './linkedExtension.js';
 import { cacheProperties } from './cacheTableExtensions.js';
 
 export const pivotRichNamespace = 'http://schemas.microsoft.com/office/spreadsheetml/2022/pivotRichData';
@@ -9,6 +9,7 @@ type RichInfo = Cache & {
   pivotCacheGuid: string; pivotIgnoreInvalidCache: boolean;
   recordsId?: string; recordsPart?: string; extensionCacheId?: number;
   binding: 'unresolved-id-types' | 'missing-cache-id';
+  revisionUidComparison?: 'same' | 'different' | 'invalid';
 };
 export type PivotRichInfo = {items: RichInfo[]; issues: Issue[]};
 
@@ -67,10 +68,15 @@ function readInfo(entries: Archive, graph: Graph, profile: Profile, cache: Cache
   }
   // [MS-XLSX] v20261118 §2.6.258 asks for a GUID equal to the preceding
   // x14 unsignedInt (§2.6.33). Preserve both identifiers without coercion.
+  // Revision UIDs share a lexical type with richInfo. Compare them for
+  // diagnostics only. A match cannot authorize rewriting private records.
+  const revisionUid = attr(root, 'uid', ns.spreadsheetRevision2014)?.trim();
   const prior = cacheProperties(root);
   const extensionCacheId = prior && prior.index < index ? prior.properties.extensionCacheId : undefined;
   return {partPath:cache.partPath, relationshipId:cache.relationshipId, cacheId:cache.cacheId, pivotCacheGuid,
     pivotIgnoreInvalidCache, ...(recordsId !== undefined && {recordsId, recordsPart}), extensionCacheId,
+    ...(revisionUid !== undefined && {revisionUidComparison: !validGuid(revisionUid)
+      ? 'invalid' : pivotCacheGuid === revisionUid ? 'same' : 'different'}),
     binding: extensionCacheId === undefined ? 'missing-cache-id' : 'unresolved-id-types'};
 }
 

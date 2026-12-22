@@ -1,7 +1,7 @@
-import {button,element} from './dom.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
 import {flag, openWordSettings, opt, unit} from './word-settings.js';
-import { records } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { records } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import type { OfficeView } from './office-workbench.js';
 
 const pictureTypes = ['png','jpeg','jpg','gif'];

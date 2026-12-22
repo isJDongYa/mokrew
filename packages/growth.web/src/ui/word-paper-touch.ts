@@ -1,6 +1,6 @@
-import { button, element } from './dom.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
 import { wordPaperPoint, type WordPaperRange } from './word-paper-input.js';
-import type { Caption } from './office-ribbon.js';
+import type { Caption } from '@mokrew/workbench/ui/values';
 
 type Point = { clientX: number; clientY: number };
 type End = 'start' | 'end';

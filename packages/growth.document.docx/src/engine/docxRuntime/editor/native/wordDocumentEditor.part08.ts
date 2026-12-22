@@ -468,7 +468,11 @@ function updateWordInk(entries, documentPartPath, context, command) {
         if (command.brush !== undefined || command.traces !== undefined || typeof command.traceId !== 'string')
             throw new TypeError('A DOCX ink trace edit takes one traceId and points');
         validateInkTraces([{id:command.traceId,points:command.points}]);
-    } else validateWordInkEdit(command.brush, command.traces);
+    } else {
+        validateWordInkEdit(command.brush, command.traces);
+        if (command.traces.some(trace=>trace.brush!==undefined))
+            throw new Error('Keep existing brush references when updating ink traces');
+    }
     const target = requireWordInkTarget(entries, documentPartPath, context, command.drawingId);
     const partChanges = context.partChanges;
     const document = partChanges?.read(target.partPath) ?? parseOoxmlXml(readArchiveText(entries, target.partPath), target.partPath);
@@ -602,7 +606,7 @@ function findWordInkTargets(entries, documentPartPath, context, drawingId) {
     });
 }
 
-function validateWordInkEdit(brush, traces) {
+function validateInkBrush(brush) {
     validatedDrawingColor(brush.color, 'ink color');
     if (!Number.isFinite(brush.width) || brush.width <= 0 || brush.width > 1_000
         || !Number.isFinite(brush.height) || brush.height <= 0 || brush.height > 1_000) {
@@ -610,7 +614,12 @@ function validateWordInkEdit(brush, traces) {
     }
     if (brush.tip !== 'ellipse' && brush.tip !== 'rectangle')
         throw new TypeError('DOCX ink brush tip is invalid');
+}
+
+function validateWordInkEdit(brush, traces) {
+    validateInkBrush(brush);
     validateInkTraces(traces);
+    for (const trace of traces) if (trace.brush !== undefined) validateInkBrush(trace.brush);
 }
 
 function validateInkTraces(traces) {
@@ -645,22 +654,49 @@ function validateInkTraces(traces) {
 function createInkMlPart(brush, traces, channels) {
     const ink = (name, attributes = [], children = []) => ooxmlElement(ooxmlName('', name, INKML_NAMESPACE), attributes, children);
     const id = value => attribute(ooxmlName('xml', 'id', OOXML_NAMESPACE.xml), value);
-    const properties = inkBrushProperties(brush).map(({ name, value, units }) => ink('brushProperty', [
-        unqualifiedAttribute('name', name), unqualifiedAttribute('value', value),
-        ...(units ? [unqualifiedAttribute('units', units)] : []),
-    ]));
+    // Keep each pen selection with the strokes drawn under it. All xml:id
+    // values share one namespace, including explicit user trace identifiers.
+    const taken = new Set(traces.map((trace,index)=>trace.id ?? 'trace'+(index+1)));
+    const freeId = name => {
+        let suffix=1;
+        while (taken.has(name+suffix)) suffix++;
+        taken.add(name+suffix);
+        return name+suffix;
+    };
+    const formatId=freeId('format'),contextId=freeId('ctx');
+    const ids=new Map(),brushes=[];
+    let nextBrush=1;
+    const brushId = pen => {
+        const fields=inkBrushProperties(pen);
+        const key=JSON.stringify(fields);
+        if (ids.has(key)) return ids.get(key);
+        while (taken.has('brush'+nextBrush)) nextBrush++;
+        const name='brush'+nextBrush++;
+        ids.set(key,name);
+        const properties=fields.map(({name,value,units})=>ink('brushProperty',[
+            unqualifiedAttribute('name',name),unqualifiedAttribute('value',value),
+            ...(units?[unqualifiedAttribute('units',units)]:[]),
+        ]));
+        brushes.push(ink('brush',[id(name)],properties));
+        return name;
+    };
+    const primary=brushId(brush);
     const channelNodes = channels.map(name => ink('channel', [
         unqualifiedAttribute('name', name), unqualifiedAttribute('type', 'decimal'),
         ...(name === 'F' ? [unqualifiedAttribute('min', '0'), unqualifiedAttribute('max', '1')] : []),
     ]));
-    const traceNodes = traces.map((trace, index) => ink('trace', [
-        id(trace.id ?? `trace${index + 1}`), unqualifiedAttribute('contextRef', '#ctx1'),
-    ], [textNode(inkTraceText(trace, channels))]));
+    const traceNodes = traces.map((trace,index) => {
+        const pen=trace.brush===undefined ? primary : brushId(trace.brush);
+        return ink('trace', [
+            id(trace.id ?? 'trace'+(index+1)), unqualifiedAttribute('contextRef','#'+contextId),
+            ...(pen===primary ? [] : [unqualifiedAttribute('brushRef','#'+pen)]),
+        ],[textNode(inkTraceText(trace,channels))]);
+    });
     return {
         kind: 'document', declaration: { version: '1.0', encoding: 'UTF-8', standalone: 'yes' },
         children: [ink('ink', [attribute(ooxmlName('', 'xmlns', OOXML_NAMESPACE.xmlns), INKML_NAMESPACE)], [
-            ink('definitions', [], [ink('traceFormat', [id('format1')], channelNodes), ink('brush', [id('brush1')], properties)]),
-            ink('context', [id('ctx1'), unqualifiedAttribute('traceFormatRef', '#format1'), unqualifiedAttribute('brushRef', '#brush1')]),
+            ink('definitions', [], [ink('traceFormat', [id(formatId)], channelNodes), ...brushes]),
+            ink('context', [id(contextId), unqualifiedAttribute('traceFormatRef', '#'+formatId), unqualifiedAttribute('brushRef', '#'+primary)]),
             ...traceNodes,
         ])],
     };

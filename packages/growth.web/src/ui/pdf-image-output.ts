@@ -1,6 +1,6 @@
-import { button,element,field,input,textButton } from './dom.js';
+import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { pdfPageRange } from './pdf-ocr-panel.js';
-import { officeLabel } from './office-ribbon.js';
+import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Workbench } from './web.js';
 import type { ScanExport } from './pdf-scan-panel.js';
 

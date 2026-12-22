@@ -92,8 +92,18 @@ export class ToolKit {
   output(context: ToolContext, channel: 'stdout' | 'stderr', chunk: Buffer): void { this.onOutput?.(context, channel, chunk) }
   capture(context: ToolContext, name: string) { return this.resources.capture(name, this.scope(context)) }
   register(value: Tool): void {
-    if (this.tools.has(value.name)) throw new Error('重复的工具 ' + value.name);
-    this.tools.set(value.name, value);
+    this.publish([value]);
+  }
+  publish(values: readonly Tool[]): () => void {
+    const batch = new Map<string, Tool>();
+    for (const value of values) {
+      if (this.tools.has(value.name) || batch.has(value.name)) throw new Error('重复的工具 ' + value.name);
+      batch.set(value.name, value);
+    }
+    for (const [name, tool] of batch) this.tools.set(name, tool);
+    return () => {
+      for (const [name, tool] of batch) if (this.tools.get(name) === tool) this.tools.delete(name);
+    };
   }
   registerSource(source: ToolSource): () => void {
     this.sources.add(source);

@@ -1,4 +1,5 @@
 // Run from a format's checkout: node <this script> <format> <417 fixture directory>
+import { fixtureEngine } from './document-service-fixture.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {copyFileSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,writeFileSync} from 'node:fs';
@@ -7,14 +8,13 @@ import {pathToFileURL} from 'node:url';
 
 const [format,folder]=process.argv.slice(2);
 const name={docx:'D417.docx',xlsx:'X417.xlsx',pptx:'P417.pptx',pdf:'R417.pdf'}[format];
-const tree=resolve('dist/tree');
+const tree=resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load=(pkg,module)=>import(pathToFileURL(join(tree,'node_modules/@mokrew',pkg,'dist',module+'.js')));
 const {RunningTree}=await load('tree','startup');
 const {documentEngine}=await load('contracts','document-engine');
 const {start,release}=await load('growth.document.'+format,'index');
 const contract=documentEngine(format), consumer='mokrew.documents';
-const lock=JSON.parse(readFileSync(join(tree,'tree-lock.json'),'utf8'));
-const installed=lock.components.find(p=>p.declaration.id==='mokrew.document.'+format).declaration;
+const installed=await fixtureEngine(format);
 const area=mkdtempSync(join(realpathSync('tmp/arch07'),'rebind-'));
 console.log(area);
 const project=join(area,'workspace'),path=join(project,name);
@@ -71,7 +71,7 @@ try {
   for (const incompatible of [true,false]) {
     const candidate='fixture.'+format+(incompatible?'.old':'.new');
     app.tree.register({
-      declaration:{...installed,id:candidate,provides:[contract]},
+      child:installed.child, declaration:{...installed.declaration,id:candidate,provides:[contract]},
       start(wiring) {
         const engine=start(wiring,{store:app.store});
         const serialize=engine.serialize.bind(engine);

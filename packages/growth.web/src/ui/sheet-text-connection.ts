@@ -1,4 +1,4 @@
-import {element,button,field,input} from './dom.js';
+import { element, button, field, input } from '@mokrew/workbench/ui/elements';
 import {fixedWidthPreview} from './sheet-split-preview.js';
 import {decodeQueryText,connectionRows,connectionMatrix,parseQuerySource,type QuerySource,type TextOptions,type TextColumn} from './sheet-query-source.js';
 import type {OfficeTools} from './office-ribbon.js';

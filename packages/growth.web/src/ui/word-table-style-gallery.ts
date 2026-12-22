@@ -1,5 +1,6 @@
-import { button, element, input } from './dom.js';
-import { type Fields, type OfficeTools, numeric, object, records, solidColor, stringValue } from './office-ribbon.js';
+import { button, element, input } from '@mokrew/workbench/ui/elements';
+import { type Fields, numeric, object, records, solidColor, stringValue } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 
 type Paint = { fill?: string; edge?: string };
 const child = (node:unknown, name:string) => records(object(node).children).find(n=>n.name===name);

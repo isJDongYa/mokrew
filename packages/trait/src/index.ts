@@ -9,6 +9,8 @@ export interface Trait<T extends object = object> {
   readonly interaction: Interaction;
   readonly operations: readonly string[];
   readonly schema?: string;
+  /** Public selection key for providers of the same contract, such as resource collections. */
+  readonly key?: string;
   readonly contract?: T;
 }
 export function trait<T extends object>(id: string, interaction: Interaction, ...operations: (keyof T & string)[]): Trait<T> {
@@ -21,7 +23,17 @@ export interface Need {
   readonly isolation?: Isolation;
   readonly delegate?: boolean;
 }
+export interface Child {
+  readonly when?: 'browser';
+  readonly name: string;
+  readonly declaration: Declaration;
+  /** Operations which may leave this slot. Its direct owner still needs its own declared Need. */
+  readonly expose?: readonly Trait[];
+}
 export interface Declaration {
+  readonly children?: readonly Child[];
+  readonly resources?: readonly string[];
+  readonly browser?: { readonly clientOnly?: true; readonly entries: readonly string[]; readonly assets: readonly string[] };
   readonly id: string;
   readonly version: string;
   readonly entry: string;
@@ -38,6 +50,8 @@ export interface Declaration {
   readonly tools?: readonly string[];
 }
 export interface Component {
+  readonly definition: string;
+  readonly parent?: string;
   readonly id: string;
   readonly instance: string;
   readonly kind: 'sand' | 'growth';
@@ -66,7 +80,7 @@ export interface Selection {
   readonly id: string;
   readonly candidates: readonly string[];
   readonly provider: string;
-  readonly reason: 'configured' | 'sole-candidate' | 'peer-agreement';
+  readonly reason: 'configured' | 'sole-candidate' | 'peer-agreement' | 'replacement' | 'restored';
   readonly receipt: string;
 }
 
@@ -75,9 +89,10 @@ export function digest(value: unknown): string {
     ? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : entry);
   return createHash('sha256').update(serialized).digest('hex');
 }
-export function compatible(need: Need, expression: Trait, provider: Component): boolean {
+export function compatible(need: Need, expression: Trait, provider: Pick<Component, 'id' | 'isolation'>): boolean {
   const demand = need.trait;
   return demand.id === expression.id && demand.version === expression.version && demand.interaction === expression.interaction
+    && (!demand.key || demand.key === expression.key)
     && (!demand.schema || demand.schema === expression.schema)
     && (!need.provider || need.provider === provider.id) && (!need.isolation || need.isolation === provider.isolation)
     && demand.operations.every(name => expression.operations.includes(name));
@@ -118,6 +133,7 @@ export function declarationCheck(declaration: Declaration): void {
     if (new Set(group.map(item => JSON.stringify([item.trait.id, item.provider]))).size !== group.length) throw new Error('重复声明 Trait ' + id);
     for (const { trait: item } of group) {
       if (!/^[a-z][a-z\d._-]+$/iu.test(item.id) || !Number.isSafeInteger(item.version) || item.version < 1
+        || item.key !== undefined && !/^[a-z][a-z0-9-]{0,63}$/u.test(item.key)
         || !['call', 'stream', 'mixed'].includes(item.interaction)
         || !item.operations.length || new Set(item.operations).size !== item.operations.length
         || item.operations.some(name => !/^[a-z][a-z\d._-]*$/iu.test(name)
@@ -125,7 +141,10 @@ export function declarationCheck(declaration: Declaration): void {
     }
   }
 }
-export function allowsImport(consumer: Declaration, need: Need, provider: Component): boolean {
+export function allowsImport(consumer: Declaration, need: Need, provider: Pick<Component, 'id' | 'isolation'>): boolean {
   return need.provider === provider.id && Boolean(consumer.imports?.some(rule =>
     provider.isolation === rule.isolation && need.trait.id.startsWith(rule.namespace)));
 }
+
+export { composition, visible, localProvider } from './composition.js';
+export type { Placement } from './composition.js';

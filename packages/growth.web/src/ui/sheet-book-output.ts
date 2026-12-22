@@ -1,7 +1,8 @@
 import type {PathListing} from '@mokrew/contracts/paths';
 import {sheetColumn,sheetLimits} from '@mokrew/document/sheet-layout';
-import {button,element,field,input} from './dom.js';
-import {object,records,type Fields,type OfficeTools} from './office-ribbon.js';
+import { button, element, field, input } from '@mokrew/workbench/ui/elements';
+import { object, records, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import {localPanel,selectField} from './sheet-local-panels.js';
 
 type Mode='split'|'append'|'same'|'combine'|'regroup';

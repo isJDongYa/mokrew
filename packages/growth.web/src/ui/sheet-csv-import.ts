@@ -1,7 +1,7 @@
 import { sheetAddress, sheetColumn } from '@mokrew/document/sheet-layout';
 import { xlsxSerialToDateTime } from '@mokrew/document/xlsx/date-serial';
-import { button, element, field, input, textButton } from './dom.js';
-import type { Caption } from './office-ribbon.js';
+import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
+import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeView, SheetSelection } from './office-workbench.js';
 import { parseSheetDateEntry } from './sheet-date-entry.js';
 

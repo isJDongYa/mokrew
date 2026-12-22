@@ -1,4 +1,4 @@
-import {button,element,field,type MenuAction} from './dom.js';
+import { button, element, field, type MenuAction } from '@mokrew/workbench/ui/elements';
 import type {Workbench} from './web.js';
 
 export type WordQuickAction = {

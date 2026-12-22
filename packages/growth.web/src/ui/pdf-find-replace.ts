@@ -1,6 +1,6 @@
-import { button, element, field, input, textButton } from './dom.js';
-import { officeLabel } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import type { Workbench } from './web.js';
 
 export type PdfReplacementMatch = {page:number; text:string; start:number; end:number; target?:Fields; notice?:string};

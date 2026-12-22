@@ -1,7 +1,8 @@
 import { canEmbedEditablePdfFont, inspectPdfFontEmbedding } from '@mokrew/contracts/pdf-font-embedding';
 import type { PdfFontEmbeddingPermission } from '@mokrew/contracts/pdf-font-embedding';
-import { button, element, field, textButton } from './dom.js';
-import type { Caption, Fields, OfficeTools } from './office-ribbon.js';
+import { button, element, field, textButton } from '@mokrew/workbench/ui/elements';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeTools } from './office-ribbon.js';
 import type { OfficeFile } from './office-workbench.js';
 
 const permissionText: Record<PdfFontEmbeddingPermission, Caption> = {

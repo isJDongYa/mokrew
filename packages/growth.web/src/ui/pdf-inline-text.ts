@@ -1,6 +1,6 @@
-import { button, element } from './dom.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
 import { pdfRunCaption, type PdfContext } from './pdf-context.js';
-import type { Caption } from './office-ribbon.js';
+import type { Caption } from '@mokrew/workbench/ui/values';
 import { pdfTextMarkupQuad } from './pdf-text-markup.js';
 
 type InlineTextRun = Record<string, unknown> & { text: string; editTarget: Record<string, unknown> };

@@ -1,8 +1,9 @@
 import { pptxChartTypes, pptxChartType, pptxChartRestriction, pptxChartPreview } from '@mokrew/document/drawing/pptx-chart-types';
 import type { PptxChartType, ChartTypeRestriction } from '@mokrew/document/drawing/pptx-chart-types';
-import { button, element } from './dom.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
 import { renderOfficeChart } from './office-chart.js';
-import type { Caption, Fields, OfficeTools } from './office-ribbon.js';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeTools } from './office-ribbon.js';
 
 const types: Record<PptxChartType, Caption> = {
   bar:['簇状柱形图','Clustered column'], horizontal:['簇状条形图','Clustered bar'], line:['折线图','Line'],

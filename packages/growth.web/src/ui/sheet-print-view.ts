@@ -1,7 +1,7 @@
 import { intersectsSheetMerge, sheetColumn } from '@mokrew/document/sheet-layout';
 import type { SheetMerge } from '@mokrew/document/sheet-layout';
 import { bindPageKeys, createPageControls, pageMode, pageNumber } from './document-pages.js';
-import { button, element, input } from './dom.js';
+import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { paintWorksheetPicture,paintWorksheetShape,worksheetGroupPicture,worksheetMemberImages } from './sheet-drawing-source.js';
 import { renderOfficeChart } from './sheet-chart-render.js';
 import { applySheetCell } from './sheet-cell.js';

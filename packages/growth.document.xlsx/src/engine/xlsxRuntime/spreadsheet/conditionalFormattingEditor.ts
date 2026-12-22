@@ -4,7 +4,8 @@ import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPa
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { missingConditionalType, parseXlsxWorksheetConditionalFormatting, validateXlsxConditionalFormattingRule } from './conditionalFormatting.js';
-import { parseXlsxSequenceOfReferences } from './cellReference.js';
+import { parseXlsxCellRangeReference, parseXlsxSequenceOfReferences } from './cellReference.js';
+import { translateXlsxFormulaA1References } from './formulaReferences.js';
 import { attachDataBar, linkedDataBars, dataBarBinding, detachDataBar, writeLinkedDataBar } from './linkedDataBars.js';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
@@ -27,7 +28,7 @@ export function applyXlsxSetConditionalFormattingRuleEdit(entries, edit, newStyl
         copy = { binding, previous: source.rule.visual, id: newXlsxObjectIdentity(entries) };
     }
     updateRuleTree(worksheet.root, context.spreadsheetNamespace, context.model, edit,
-        () => plannedUid ?? newXlsxObjectIdentity(entries), copy);
+        () => plannedUid ?? newXlsxObjectIdentity(entries), copy, source?.rule);
     writeXlsxPartTree(entries, context.sheet.partPath, worksheet.document);
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze(diffXlsxPartState(before, entries));
@@ -54,7 +55,7 @@ export function planXlsxConditionalFormattingEdit(sheet, edit, allocateObjectIde
     const planned = parseXlsxWorksheetConditionalFormatting(root, sheet.id, ns);
     return { ...planned, uid };
 }
-function updateRuleTree(root, ns, model, edit, allocateObjectIdentity, copy = undefined) {
+function updateRuleTree(root, ns, model, edit, allocateObjectIdentity, copy = undefined, sourceRule = undefined) {
     const existing = edit.ruleId === undefined ? undefined : model.conditionalFormattingRules.find(rule => rule.id === edit.ruleId);
     if (edit.ruleId !== undefined && !existing) throw new Error(`XLSX conditional formatting rule was not found: ${edit.ruleId}`);
     // Legacy rules without a type can survive unrelated edits. Reject
@@ -92,7 +93,20 @@ function updateRuleTree(root, ns, model, edit, allocateObjectIdentity, copy = un
         reorderPriorities(root, ns, slots);
         return;
     }
-    validateXlsxConditionalFormattingRule(edit);
+    const source = existing ?? sourceRule;
+    const importedFormulas = source?.visual && source.type === edit.type && source.formulas.length
+        ? source.formulas : undefined;
+    let retainedFormulas = importedFormulas;
+    if (importedFormulas && edit.ranges?.length && source.ranges[0] !== edit.ranges[0]) {
+        // Clipping or transferring a rule changes the base of relative
+        // references. Only the original or its exact translation may survive.
+        const from = parseXlsxCellRangeReference(source.ranges[0]).start;
+        const to = parseXlsxCellRangeReference(edit.ranges[0]).start;
+        const moved = importedFormulas.map(value => translateXlsxFormulaA1References(value, to.row - from.row, to.column - from.column));
+        if (!edit.formulas || edit.formulas.every((value, i) => value === moved[i])) retainedFormulas = moved;
+    }
+    if (retainedFormulas && edit.formulas === undefined) edit = { ...edit, formulas: retainedFormulas };
+    validateXlsxConditionalFormattingRule(edit, retainedFormulas);
     if (edit.pivot !== undefined && typeof edit.pivot !== 'boolean') throw new TypeError('XLSX conditional formatting pivot must be boolean');
     const ranges = parseXlsxSequenceOfReferences(edit.ranges.join(' '));
     const pivot = edit.pivot ?? existing?.pivot ?? false;
@@ -107,6 +121,11 @@ function updateRuleTree(root, ns, model, edit, allocateObjectIdentity, copy = un
         container = findMatchingContainer(root, ns, ranges, pivot) ?? createConditionalFormattingContainer(root, ns, ranges, pivot);
     }
     const rule = createRuleElement(container.name.prefix, ns, edit);
+    if (target && importedFormulas && edit.formulas?.length && edit.formulas.every((v, i) => v === importedFormulas[i])) {
+        // Keep xml:space and the original text nodes when editing the
+        // visual settings of a rule that came with helper formulas.
+        rule.children.splice(0, importedFormulas.length, ...childOoxmlElements(target.rule, ns, 'formula'));
+    }
     if (target) rule.children.push(...childOoxmlElements(target.rule, ns, 'extLst'));
     const uid = existing?.uid ?? allocateObjectIdentity();
     writeXlsxConditionalRuleIdentity(rule, uid);

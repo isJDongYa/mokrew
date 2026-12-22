@@ -1,7 +1,8 @@
-import { button, element, field } from './dom.js';
-import { object, officeLabel, records, stringValue } from './office-ribbon.js';
-import type { Anchor, MenuAction } from './dom.js';
-import type { Caption, Fields, OfficeTools } from './office-ribbon.js';
+import { button, element, field } from '@mokrew/workbench/ui/elements';
+import { object, officeLabel, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Anchor, MenuAction } from '@mokrew/workbench/ui/elements';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeTools } from './office-ribbon.js';
 import type { Workbench } from './web.js';
 import { readWordFieldProfile } from './word-field-profile.js';
 

@@ -1,5 +1,5 @@
 import type { ConversationReference } from '@mokrew/contracts/references';
-import { button, element, icon, input } from './dom.js';
+import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from './web.js';
 
 export const referenceTransfer = 'application/x-mokrew-reference';

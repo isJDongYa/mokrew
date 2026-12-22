@@ -1,6 +1,6 @@
-import { element } from './dom.js';
-import { numeric, object, officeLabel, records } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { element } from '@mokrew/workbench/ui/elements';
+import { numeric, object, officeLabel, records } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import { slideShapeBounds, suppressSlideGestureClick, trackPointer } from './slide-canvas-controls.js';
 import { slideGestureReadout, slidePointerCoordinates } from './slide-canvas-coordinates.js';
 import type { Workbench } from './web.js';

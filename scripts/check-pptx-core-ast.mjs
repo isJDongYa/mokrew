@@ -3237,8 +3237,8 @@ async function exitDuringSave(startup, area, point) {
   writeFileSync(join(area, 'evidence.json'), JSON.stringify({ id, key }));
   const docs = engine.tree.startById('mokrew.documents'), files = docs.files;
   docs.files = { ...files, atomicWrite(target, bytes, mode, before) {
-    files.atomicWrite(target, bytes, mode, () => {
-      before?.();
+    files.atomicWrite(target, bytes, mode, (...args) => {
+      before?.(...args);
       if (point === 'staged') process.exit(71);
     });
     process.exit(72);
@@ -3316,8 +3316,8 @@ test('K215/216 | disk full after partial staging, failed rename, lost publicatio
             };
             syncBuiltinESMExports();
           }
-          io.atomicWrite(file, payload, mode, () => {
-            verify();
+          io.atomicWrite(file, payload, mode, (...args) => {
+            verify(...args);
             if (stage === 'pre-rename') fail();
           });
           if (stage === 'after') fail();
@@ -7204,10 +7204,10 @@ if (process.env.MOKREW_PPTX_EXTERNAL_EDIT) test('AB-06 | External S1 wins before
       if (stage === 'before-save') competingWrite();
       else files.files = { ...io, atomicWrite(target, payload, mode, check) {
         if (target !== path) return io.atomicWrite(target, payload, mode, check);
-        io.atomicWrite(target, payload, mode, () => {
+        io.atomicWrite(target, payload, mode, (...args) => {
           assert.equal(typeof check, 'function');
           competingWrite();
-          check();
+          check(...args);
         });
       } };
       try { await assert.rejects(() => call('save'), { code:'pptx-save-conflict' }); }

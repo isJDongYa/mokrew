@@ -1,5 +1,5 @@
-import { element } from './dom.js';
-import type { Caption, Fields } from './office-ribbon.js';
+import { element } from '@mokrew/workbench/ui/elements';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
 
 type Axis = 'row' | 'column';
 

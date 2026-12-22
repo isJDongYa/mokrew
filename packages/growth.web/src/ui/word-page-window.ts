@@ -1,4 +1,4 @@
-import { button } from './dom.js';
+import { button } from '@mokrew/workbench/ui/elements';
 import { copyWordShapeGeometry } from './word-shape-connections.js';
 import { loadWordFace } from './word-typography.js';
 import type { WordFontPart, WordTypography } from './word-typography.js';

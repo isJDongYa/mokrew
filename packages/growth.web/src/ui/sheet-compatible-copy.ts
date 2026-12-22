@@ -1,5 +1,6 @@
-import { button, element, type MenuAction } from './dom.js';
-import type { Fields, OfficeTools } from './office-ribbon.js';
+import { button, element, type MenuAction } from '@mokrew/workbench/ui/elements';
+import type { Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeTools } from './office-ribbon.js';
 import { downloadSheetCopy } from './sheet-copy-download.js';
 
 type Read = (request:Fields) => Promise<Fields>;

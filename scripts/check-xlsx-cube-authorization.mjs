@@ -1,3 +1,4 @@
+import { fixtureFiles, fixtureTools } from './document-service-fixture.mjs';
 // 02 fn12. ECMA-376 Part 1 §§18.17.7.65–71 and MS-OI29500 §§2.1.914–916.
 // No server or add-in. Only the internal model and facts of sample 125 are used.
 import assert from 'node:assert/strict';
@@ -426,13 +427,13 @@ check('Agent edit, revoke mid-projection, deny later reads and writes, save and 
   const root=fs.mkdtempSync(join(tmpdir(),'xlsx-fn12-'));
   const path=join(root,active.file);
   fs.copyFileSync(join(dir,active.file),path);
-  const tools=new Map(),provider=create(),store=new Store(join(root,'store'));
+  const provider=create(),store=new Store(join(root,'store'));
   const context={callId:'fn12',session:{id:'owner',workspaceId:'book',turns:[]},signal:new AbortController().signal};
   const documents=new Documents(store,{},{
-    register:tool=>tools.set(tool.name,tool),
     path:(_,file)=>{assert.equal(file,path);return path},
     plan:(_context,_retry,execute)=>({execute}),
-  },{...fs,atomicWrite,atomicWriteNew},{},()=>provider,()=>context);
+  },fixtureFiles({...fs,atomicWrite,atomicWriteNew}),{},()=>provider,()=>context);
+  const tools = fixtureTools(documents, 'xlsx');
   try{
     const invoke=async(name,args)=>(await (await tools.get(name).prepare(args,context)).execute()).value;
     const {id}=await documents.open({path},context);

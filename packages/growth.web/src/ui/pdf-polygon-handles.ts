@@ -1,4 +1,4 @@
-import { button, element } from './dom.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
 
 type Point = { x:number; y:number };
 type Box = [number,number,number,number];

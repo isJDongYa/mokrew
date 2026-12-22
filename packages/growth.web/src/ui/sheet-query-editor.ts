@@ -1,5 +1,5 @@
 import {sheetColumn,sheetLimits,sheetRange} from '@mokrew/document/sheet-layout';
-import {button,element,field,icon,input,textButton} from './dom.js';
+import { button, element, field, icon, input, textButton } from '@mokrew/workbench/ui/elements';
 import type {OfficeTools} from './office-ribbon.js';
 import {queryPivot,transformQuery,type QueryMatrix,type QueryPivot,type QueryStep,type QueryType} from './sheet-query-plan.js';
 

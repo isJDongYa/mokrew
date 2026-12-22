@@ -48,7 +48,7 @@ function roundTrip(s,name,inspect) {
 }
 import {unzipSync,zipSync,strFromU8,strToU8} from 'fflate';
 import {createHash} from 'node:crypto';
-import {patchWordProjection} from '../dist/tree/node_modules/@mokrew/growth.web/dist/ui/word/word-paragraph-update.js';
+import {patchWordProjection} from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/ui/word/word-paragraph-update.js';
 const hash=obj=>createHash('sha256').update(JSON.stringify(obj)).digest('hex');
 const sections='docx-11-section-caret.docx';
 const reservoir='docx-20-reservoir-table-register.docx';

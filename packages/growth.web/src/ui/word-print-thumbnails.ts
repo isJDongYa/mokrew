@@ -1,4 +1,4 @@
-import { button, element } from './dom.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
 import type { WordPrintSide } from './word-print-layout.js';
 
 function thumbnailPaper(source: HTMLElement): HTMLElement {

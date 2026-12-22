@@ -1,6 +1,7 @@
-import { element } from './dom.js';
-import type { MenuAction } from './dom.js';
-import type { Caption, OfficeTools } from './office-ribbon.js';
+import { element } from '@mokrew/workbench/ui/elements';
+import type { MenuAction } from '@mokrew/workbench/ui/elements';
+import type { Caption } from '@mokrew/workbench/ui/values';
+import type { OfficeTools } from './office-ribbon.js';
 
 type Shape = readonly [preset: string, chinese: string, english: string];
 

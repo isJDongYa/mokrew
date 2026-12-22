@@ -1,11 +1,11 @@
-import { button, element } from './dom.js';
-import { officeLabel } from './office-ribbon.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import { officeLabel } from '@mokrew/workbench/ui/values';
 import { mountSheetView } from './sheet-view.js';
 import type { Workbench } from './web.js';
 
 type Mode = 'new' | 'compare';
 type Source = Pick<Parameters<typeof mountSheetView>[3], 'sheets' | 'definedNames' | 'referenceMode' | 'customViews'
-  | 'read' | 'picture' | 'pictureUrl' | 'signal' | 'revision'>;
+  | 'read' | 'picture' | 'pictureUrl' | 'signal' | 'revision' | 'mountSheetChartViewport'>;
 type Choices = Source & { current: () => number; comparisonChanged: () => void; focusPrimary():void };
 
 export function createSheetCompanion(app: Workbench, center: HTMLElement, key: string, options: Choices) {
@@ -84,6 +84,7 @@ export function createSheetCompanion(app: Workbench, center: HTMLElement, key: s
     center.append(panel);
     comparingIndex = kind === 'compare' ? index : undefined;
     view = mountSheetView(app,content,tools,{
+      mountSheetChartViewport: options.mountSheetChartViewport,
       sheets:options.sheets, definedNames:options.definedNames, customViews:options.customViews, referenceMode:options.referenceMode,
       signal:abort.signal, revision:options.revision, initial:index, statusTools, editable:false, storage:key + ':view',
       select: selected => {

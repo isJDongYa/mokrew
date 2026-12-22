@@ -1,4 +1,4 @@
-import { numeric as number, stringValue as text } from '../../office-ribbon.js';
+import { numeric as number, stringValue as text } from '@mokrew/workbench/ui/values';
 type Fields=Record<string,unknown>;
 const points=(v:unknown)=>typeof v==='number' && Number.isFinite(v) ? v+'pt' : '';
 

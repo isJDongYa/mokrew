@@ -1,3 +1,4 @@
+import { fixtureFiles } from './document-service-fixture.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {execFileSync} from 'node:child_process';
@@ -29,14 +30,14 @@ test('PDF-K-057 require a fresh companion grant after the main PDF changes and r
     atomicWrite(p,b,m,check){
       if(replace&&p===path){
         replace=false;
-        return files.atomicWrite(p,b,m,()=>{writeFileSync(side,Buffer.alloc(companion.length));check()});
+        return files.atomicWrite(p,b,m,(...args)=>{writeFileSync(side,Buffer.alloc(companion.length));check(...args)});
       }
       return files.atomicWrite(p,b,m,check);
     }};
   const start=()=>{
     const store=new Store(join(out,'application'));
     const driver=create({context:async()=>({createCanvas,DOMMatrix,Image})},files,{});
-    const docs=new Documents(store,{},{register(){},path:(_,p)=>p},fs,{},()=>driver,()=>context);
+    const docs=new Documents(store,{},{register(){},path:(_,p)=>p},fixtureFiles(fs),{},()=>driver,()=>context);
     return {store,driver,docs,async close(){await docs.close();await driver.release();store.close()}};
   };
   let app=start();

@@ -20,6 +20,7 @@ import { projectXlsxWorksheetOutline } from '../spreadsheet/worksheetOutline.js'
 import { editableXlsxFormula } from '@mokrew/document/xlsx/formula-entry';
 import { planAutoSum } from '../ast/autoSum.js';
 import { formulaSnapshot, formulaContextKey, formulaIssue, previewFormula, type FormulaIssue } from '../spreadsheet/formulaSnapshot.js';
+import { authorizedPreviewCell,formulaRestricted } from '../ast/protectionView.js';
 import { readXlsxFormulaAudit } from '../ast/formulaAudit.js';
 import { projectXlsxNumberFormatRows, readXlsxNumberFormatPreview, sheetNumberFormatRanges, xlsxNumberFormatSource } from '../ast/numberFormatView.js';
 import { projectImplicitXlsxRowHeights } from '../spreadsheet/layoutMetrics.js';
@@ -33,7 +34,7 @@ import { readXlsxFormulaGroup } from '../spreadsheet/formulaGroupEditor.js';
 import { searchXlsxWorkbook } from '../ast/searchView.js';
 import { readForeignClipboardSource } from '../ast/foreignClipboard.js';
 import { planXlsxWorksheetSplit } from '../ast/selectionSplit.js';
-import { xlsxPainterTargets, selectionRanges, copyXlsxSelection, locateXlsxSelection, planXlsxSelectionEdit, suggestXlsxSelectionRange, summarizeXlsxSelection, xlsxSelectionDataEdge,
+import { xlsxColumnEntries, xlsxPainterTargets, selectionRanges, copyXlsxSelection, locateXlsxSelection, planXlsxSelectionEdit, suggestXlsxSelectionRange, summarizeXlsxSelection, xlsxSelectionDataEdge,
   summarizeXlsxSelectionStyles, xlsxSelectionTransferConflicts } from '../ast/selectionView.js';
 import { xlsxFilterChoices, xlsxFilterRgb, xlsxFilterVisibility, xlsxSortPalette } from '../ast/worksheetFilters.js';
 import { offlineFormulaSources } from '../spreadsheet/offlineFormulaSources.js';
@@ -101,7 +102,8 @@ interface WorkbookAst {
     filter?:{reference:string;columns:{columnId:number;criteria?:unknown}[]}}[]; name?:string; properties?: { fitToPage?: boolean; autoPageBreaks?: boolean; summaryBelow?: boolean; summaryRight?: boolean }; columnRanges: SheetLayout['columns'];
     rows: { index: number; height?: number; hidden?: boolean; customFormat?:boolean; styleIndex?:number }[];
     cells: { reference: string; row: number; column: number; formula?: { kind: string; role?:string }; formulaMembership?: unknown; content?: {kind:string;value?:unknown} }[];
-    cellPresentations?: Map<string,{ effectiveStyleIndex:number; resolvedStyle?:{protection?:{locked?:boolean};numberFormat?:{code?:string}} }>; format?: SheetLayout; views?: SheetView[];
+    cellPresentations?: Map<string,{ effectiveStyleIndex:number; resolvedStyle?:{protection?:{locked?:boolean;hidden?:boolean};numberFormat?:{code?:string}} }>; format?: SheetLayout & { customHeight?:boolean }; views?: SheetView[];
+    layout?: {normalFont?:{name?:string;size?:number;bold?:boolean;italic?:boolean}};
     autoFilter?: DocumentFields & {reference?: string; columns: readonly {criteria?: {kind: string; differentialFormatId?: number; cellColor?: boolean}}[]};
     filterVisibility?: { manual: ReadonlySet<number>; excluded: ReadonlySet<number>; unattributed: ReadonlySet<number> };
     sortState?: DocumentFields; conditionalFormattingRules?: unknown[]; dataValidations?: unknown[]; dataValidationCollections?: DocumentFields; opaqueSource?: boolean;
@@ -303,7 +305,7 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
     for (const row of pages.rows) if(pages.hidden(row.index)) rowEntries.set(row.index,{row:row.index,hidden:true});
   }
   if(!pages) for (const row of model?.rows ?? []) rowEntries.set(row.index, {
-    row: row.index, height: row.height ?? model?.format?.defaultRowHeight, hidden: row.hidden,
+    row: row.index, height: row.height, hidden: row.hidden,
   });
   const layout: SheetLayout = {
     ...preview?.layout,
@@ -321,7 +323,7 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
   const view = model?.views?.[0];
   const visible = view?.showDataTypeIcons ?? true;
   let hasDataTypeIcons = false;
-  const displayRows = pages || (!formula && !ast.metadataCatalog?.richValues) ? paintedRows : paintedRows.map(row => {
+  const displayRows = pages || (!formula && !ast.metadataCatalog?.richValues && !model?.protection?.sheet) ? paintedRows : paintedRows.map(row => {
     const cells = row.cells.map(cell => {
       const dataType = cell.dataType;
       if (dataType?.icon) {
@@ -329,6 +331,7 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
         if (dataType.icon.visible !== visible)
           cell = { ...cell, dataType: { ...dataType, icon: { ...dataType.icon, visible } } };
       }
+      if (formulaRestricted(model,cell.ref))return authorizedPreviewCell(model,cell);
       if (!formula) return cell;
       const key = sheet.id + '!' + cell.ref;
       const target = formula.hyperlinks.get(key);
@@ -376,7 +379,11 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
     const live=model?.tables?.find(table=>table.id===previewTable.id);
     return live ? {...previewTable,filter:live.filter} : previewTable;
   });
+  const normal=model?.layout?.normalFont;
+  const ruler=(metrics as {gridRuler?:(face:typeof normal)=>unknown}|undefined)?.gridRuler?.(normal);
   const outline = { ...sheet, layout, maxRow, maxColumn, usedCell, merges, tables,
+    gridTypeface:normal ? {name:normal.name,size:normal.size,bold:normal.bold,italic:normal.italic,
+      fixedHeight:model?.format?.customHeight,ruler} : undefined,
     tabColor: preview?.tabColor, tabColorRgb: preview?.tabColorRgb, backgroundResourceId: preview?.backgroundResourceId,
     customProperties: model?.customProperties, customViews: model?.customViews,
     hasDataTypeIcons,
@@ -404,6 +411,7 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
   const names = ast.workbook.definedNames?.filter(value => value.scope.sheetId === sheet.id) ?? [];
   const area = names.find(value => value.type === 'printArea')?.formula;
   const titles = names.find(value => value.type === 'printTitles')?.formula;
+  const bottomTitles = names.find(value=>value.name==='Print_Bottom_Titles')?.formula;
   // Derive item breaks from the report on every projection. Worksheet breaks remain independent.
   const itemBreaks=new Set<number>();
   for (const pivot of ast.workbook.advancedData?.pivotTables??[]) {
@@ -423,9 +431,9 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
   const settings=itemBreaks.size ? {...prior,rowBreaks:{breaks:[...(prior?.rowBreaks?.breaks??[]),
     ...[...itemBreaks].map(position=>({position,manual:true}))]}} : prior;
   const printSource = {...outline,...(!area&&printExtent(axes,outline)),notes:preview?.review?.classicComments,rightToLeft:outline.view?.rightToLeft===true,printSettings:settings,
-    fitToPage:model?.properties?.fitToPage ?? false,autoPageBreaks:model?.properties?.autoPageBreaks ?? true,area,titles};
+    fitToPage:model?.properties?.fitToPage ?? false,autoPageBreaks:model?.properties?.autoPageBreaks ?? true,area,titles,bottomTitles};
   function print(selection?: string, image = false) {
-    const source = {...printSource,area:selection ?? area,titles:selection ? undefined : titles};
+    const source = {...printSource,area:selection ?? area,titles:selection ? undefined : titles,bottomTitles:selection?undefined:bottomTitles};
     if (image && selection) return createSheetSelectionImage(source, selection, outline.view?.showGridLines !== false);
     return createSheetPrintLayout(source);
   }
@@ -447,7 +455,7 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
   }
   let printLayout: ReturnType<typeof createSheetPrintLayout> | undefined;
   const columns = axes.columns;
-  return { outline: { ...outline, printArea: area, printTitles: titles, fitToPage: printSource.fitToPage, autoPageBreaks: printSource.autoPageBreaks },
+  return { outline: { ...outline, printArea: area, printTitles: titles, printBottomTitles:bottomTitles, fitToPage: printSource.fitToPage, autoPageBreaks: printSource.autoPageBreaks },
     rows, byIndex, ranges, axes, columns, printBreakPreview,
     print: (selection?: string, image = false) => selection ? print(selection, image) : (printLayout ??= print()) };
 }
@@ -467,7 +475,7 @@ function workbookFormulaProjection(ast: WorkbookAst, formulaEnvironment?: XlsxFo
   for (const [sheetId,worksheet] of ast.worksheets) {
     if('pages' in worksheet) continue;
     for (const cell of worksheet.cells) {
-      if (!cell.formula) continue;
+      if (!cell.formula || formulaRestricted(worksheet,cell.reference)) continue;
       const lexical = formulaText(cell) ?? '';
       if (lexical && cell.formula.role==='follower') shared.set(sheetId+'!'+cell.reference,lexical);
       const sources = offlineFormulaSources(lexical);
@@ -485,6 +493,8 @@ function workbookFormulaProjection(ast: WorkbookAst, formulaEnvironment?: XlsxFo
   const result = formulaSnapshot(ast,formulaEnvironment);
   const issues = new Map<string,FormulaIssue>();
   for (const key of result.unavailable) {
+    const [id,address]=String(key).split('!');
+    if(formulaRestricted(ast.worksheets.get(id!),address!))continue;
     const issue = formulaIssue(result,String(key),ast.worksheets);
     if (issue) issues.set(String(key),issue);
   }
@@ -530,7 +540,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     if (!address) throw new Error('请选择公式单元格');
     const reference = sheetColumn(address.column) + address.row;
     const cell = ast.worksheets.get(request.sheet)?.cells.find(item=>item.reference===reference);
-    const expression = cell?.formula && formulaText(cell);
+    const expression = cell?.formula && !formulaRestricted(ast.worksheets.get(request.sheet),reference) && formulaText(cell);
     if (!expression) throw new Error('所选单元格没有可计算的公式');
     const formulaTrace = {sheetId:request.sheet,reference,steps:[] as unknown[],limit:false};
     calculateXlsxModel(ast.workbook,ast.worksheets,ast.sharedStrings ?? [],{
@@ -824,6 +834,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
   }
   if (request.view === 'selection-sort' || request.view === 'selection-region') {
     const model = ast.worksheets.get(view.outline.id);
+    if (request.view==='selection-region' && request.columnEntries===true) return xlsxColumnEntries(view.rows,request,view.outline.tables);
     const authored: unknown[] = [...view.outline.tables.map(table => (table as { range?: string }).range), model?.autoFilter?.reference];
     if (request.view === 'selection-sort') {
       if(model && request.palette===true && typeof request.range==='string')

@@ -1,6 +1,6 @@
 import {sheetColumn,sheetRange} from '@mokrew/document/sheet-layout';
-import {button,element,field,input} from './dom.js';
-import {object,records,stringValue,type Fields} from './office-ribbon.js';
+import { button, element, field, input } from '@mokrew/workbench/ui/elements';
+import { object, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
 import type {OfficeView,SheetSelection} from './office-workbench.js';
 
 const palettes=[
@@ -16,15 +16,15 @@ const templates=[
 const spacing=[
   ['适中','Normal',18,14],['紧凑','Compact',15,11],['宽松','Relaxed',24,19],['适屏','Fit to width',19,0],
 ] as const;
-type Draft={palette:number;style:number;panel?:HTMLElement;sheet?:string;refresh?:()=>void};
+type Draft={palette:number;style:number;panel?:HTMLElement;sheet?:string;refresh?:(automatic?:boolean)=>void};
 const drafts=new WeakMap<HTMLElement,Draft>();
 type Area=NonNullable<ReturnType<typeof sheetRange>>;
 
 export function beautifySheet(view:OfficeView,sheet:Fields,selected:()=>SheetSelection|undefined,
-  read:(fields:Fields)=>Promise<Fields>,disabled:boolean){
+  read:(fields:Fields)=>Promise<Fields>,disabled:boolean,automatic=false){
   const {tools}=view;
   const t=(zh:string,en:string)=>tools.label([zh,en]);
-  return tools.action(['表格美化','Beautify range'],'palette',anchor=>{
+  return tools.action(automatic?['自动排版并打开','Autoformat and open']:['表格美化','Beautify range'],automatic?'wand-sparkles':'palette',anchor=>{
     const workspace=(anchor.closest('.document-pane')??document).querySelector<HTMLElement>('.office-workspace');
     const origin=selected();
     if(!workspace||!origin)return;
@@ -32,7 +32,7 @@ export function beautifySheet(view:OfficeView,sheet:Fields,selected:()=>SheetSel
     const draft:Draft=drafts.get(workspace)??{palette:1,style:0};
     drafts.set(workspace,draft);
     if(draft.panel?.isConnected&&draft.sheet===sheetId){
-      draft.refresh?.();
+      draft.refresh?.(automatic);
       draft.panel.focus();
       return;
     }
@@ -44,6 +44,9 @@ export function beautifySheet(view:OfficeView,sheet:Fields,selected:()=>SheetSel
     draft.sheet=sheetId;
     let request=0,busy=false,layout=-1,revision:number|undefined;
     let cells:string[][]=[];
+    // Explicit autoformat may include a single merged title spanning the same columns.
+    // A manually entered range always limits the edit to the entered cells.
+    let headingRow=0;
     const native=object(sheet.view);
     let gridlines=native.showGridLines!==false;
     const close=()=>{
@@ -111,7 +114,8 @@ export function beautifySheet(view:OfficeView,sheet:Fields,selected:()=>SheetSel
         for(const value of line){const td=tr.insertCell();td.textContent=value||' ';td.title=value}
       }
     }
-    async function load(active?:SheetSelection){
+    async function load(active?:SheetSelection,format=false){
+      headingRow=0;
       const serial=++request;
       revision=undefined;
       cells=[];
@@ -127,6 +131,18 @@ export function beautifySheet(view:OfficeView,sheet:Fields,selected:()=>SheetSel
           range.value=stringValue(suggested.expanded??suggested.range)||active.range;
         }
         const b=validArea();
+        if(format&&active&&!active.range.includes(':')&&b.start.row>1){
+          const heading=records(sheet.merges).find(m=>m.startColumn===b.start.column&&m.endColumn===b.end.column&&
+            m.startRow===m.endRow&&Number(m.startRow)<b.start.row&&Number(m.startRow)>=b.start.row-2);
+          if(heading){
+            const top=Number(heading.startRow);
+            const preceding=await read({view:'grid',sheet:sheetId,rowStart:top,columnStart:b.start.column,
+              rowCount:b.start.row-top,columnCount:b.end.column-b.start.column+1});
+            if(serial!==request)return;
+            const content=records(preceding.rows).flatMap(r=>records(r.cells)).filter(c=>c.formula||c.value!=null&&c.value!=='');
+            if(content.length===1&&content[0]?.ref===sheetColumn(b.start.column)+top&&typeof content[0].value==='string')headingRow=top;
+          }
+        }
         const source=await read({view:'grid',sheet:sheetId,rowStart:b.start.row,columnStart:b.start.column,
           rowCount:Math.min(6,b.end.row-b.start.row+1),columnCount:Math.min(4,b.end.column-b.start.column+1)});
         if(serial!==request)return;
@@ -136,6 +152,7 @@ export function beautifySheet(view:OfficeView,sheet:Fields,selected:()=>SheetSel
         previewStyle();
         status.textContent=t('预览','Preview')+' · '+range.value;
         apply.disabled=false;
+        if(format)await write();
       }catch(error){if(serial===request)status.textContent=error instanceof Error?error.message:String(error)}
     }
     function presentation(b:Area){
@@ -146,6 +163,7 @@ export function beautifySheet(view:OfficeView,sheet:Fields,selected:()=>SheetSel
         range:sheetColumn(b.start.column)+row+':'+sheetColumn(b.end.column)+last,style:{
           fill:{pattern:'solid',foreground:rgb(hex)},...(font?{font:{bold:true,color:rgb(font)}}:{})}});
       const commands:Fields[]=[style(b.start.row,b.start.row,header===0?accent:header===1?pale:'FFFFFF',header===0?'FFFFFF':accent)];
+      if(headingRow)commands.push(style(headingRow,headingRow,accent,'FFFFFF'));
       if(b.end.row>b.start.row)commands.push(style(b.start.row+1,b.end.row,'FFFFFF'));
       if(stripe.checked)for(let r=b.start.row+1;r<=b.end.row;r+=2)commands.push(style(r,r,pale));
       const size=spacing[layout];
@@ -168,7 +186,8 @@ export function beautifySheet(view:OfficeView,sheet:Fields,selected:()=>SheetSel
         await tools.dispatch({kind:'document.batch',commands:presentation(validArea())});
         gridlines=grid.checked;
         revision=check();
-        status.textContent=t('样式应用成功','Style applied')+' · '+range.value;
+        status.textContent=t('样式应用成功','Style applied')+' · '+range.value+
+          (headingRow?t('，含标题行 ',' with title row ')+headingRow:'');
       }catch(error){
         revision=undefined;
         status.textContent=error instanceof Error?error.message:String(error);
@@ -200,8 +219,12 @@ export function beautifySheet(view:OfficeView,sheet:Fields,selected:()=>SheetSel
     stripe.onchange=grid.onchange=previewStyle;
     range.oninput=()=>void load();
     panel.onkeydown=event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close()}};
-    draft.refresh=()=>{if(!busy&&revision!==view.localData.current()?.revision)void load()};
+    draft.refresh=format=>{
+      if(busy)return;
+      if(format)void load(selected(),true);
+      else if(revision!==view.localData.current()?.revision)void load();
+    };
     previewStyle();
-    void load(origin);
-  },{disabled});
+    void load(origin,automatic);
+  },{disabled,compact:automatic});
 }

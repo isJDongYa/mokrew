@@ -1,5 +1,6 @@
-import { button, element, input } from './dom.js';
-import { object, records, stringValue, type Fields, type OfficeField, type OfficeOption } from './office-ribbon.js';
+import { button, element, input } from '@mokrew/workbench/ui/elements';
+import { object, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeField, type OfficeOption } from './office-ribbon.js';
 import { openWordSettings } from './word-settings.js';
 import type { OfficeView } from './office-workbench.js';
 

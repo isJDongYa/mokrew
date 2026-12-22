@@ -1,7 +1,7 @@
 import type { Session } from '@mokrew/contracts/schema';
 import { answerLimit } from '@mokrew/contracts/questions';
 import { QuestionForms } from '@mokrew/workbench/question-ui';
-import { button, element, icon } from './dom.js';
+import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from './web.js';
 
 const drafts = new WeakMap<Workbench, Map<string, QuestionForms>>();

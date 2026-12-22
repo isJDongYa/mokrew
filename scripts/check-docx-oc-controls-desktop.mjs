@@ -44,8 +44,8 @@ async function limited(c,file,key){
   return {d,word:await d.word(),report,log,idle,click,wait,round};
 }
 export {start as controlDriver};
-async function start(c,file,key){
-  const t=await (file===guard?limited:open)(c,file,key),{click,idle,log,d}=t;
+async function start(c,file,key,prepare){
+  const t=await (file===guard?limited:open)(c,file,key,prepare),{click,idle,log,d}=t;
   log('before',{controls:model(t.word),blocks:t.word.blocks.map(b=>[b.id,b.type,b.text?.slice(0,42)])});
   const shot=label=>c.shot(key+'-'+label);
   const read=async(s,prop)=>c.evaluate(ui(s)+'?.'+prop);

@@ -1,8 +1,14 @@
-import { declarationCheck, digest } from '@mokrew/trait';
+import { composition, digest } from '@mokrew/trait';
 import type { Declaration } from '@mokrew/trait';
 
 type Exports = string | Readonly<Record<string, string | { default?: string }>>;
-export type PackageIdentity = { name: string; version: string; exports?: Exports; dependencies?: Record<string, string> };
+export type PackageIdentity = {
+  name: string;
+  version: string;
+  exports?: Exports;
+  dependencies?: Record<string, string>;
+  mokrew?: { document?: { format: string; selector: string } };
+};
 
 export function componentDeclaration(metadata: PackageIdentity, declaration: Declaration): Declaration {
   const exported = typeof metadata.exports === 'string' ? metadata.exports : metadata.exports?.['.'];
@@ -12,14 +18,50 @@ export function componentDeclaration(metadata: PackageIdentity, declaration: Dec
     || declaration.entry.split('/').slice(1).some(part => part === '.' || part === '..')) {
     throw new Error('组件包身份、版本或公开入口与声明不符 ' + declaration.id);
   }
-  declarationCheck(declaration);
-  for (const list of [declaration.dependencies, declaration.optionalDependencies]) {
-    if (!Array.isArray(list) || list.some(id => typeof id !== 'string' || !/^[a-z][a-z\d.-]+$/u.test(id))
-      || new Set(list).size !== list.length) throw new Error('组件包依赖声明无效 ' + declaration.id);
-  }
+  composition(declaration);
   return declaration;
 }
 
 export function packageEvidence(files: Iterable<readonly [string, string]>): string {
   return digest([...files].sort(([first], [second]) => first.localeCompare(second)));
+}
+
+/** The package export is the public entry. Private entries must have their own module directory. */
+export function componentEntries(declaration: Declaration, kind: string, files: readonly string[]) {
+  const plan = composition(declaration);
+  if (kind !== 'growth' && plan.length > 1) throw new Error('只有 Growth 能声明子项');
+  const entries = new Set<string>();
+  const resources = new Set<string>();
+  const owners = new Map<string, string>();
+  for (const slot of plan) {
+    const { entry, resources: assets = [] } = slot.declaration;
+    if (!/^\.\/dist\/(?:[a-z\d_-]+\/)*[a-z\d_.-]+\.js$/iu.test(entry)
+      || slot.parent && !/^\.\/dist\/(?:[a-z\d_-]+\/)+index\.js$/iu.test(entry)
+      || !files.includes(entry.slice(2))) throw new Error('组件入口未锁定 ' + slot.position);
+    const ui = slot.declaration.browser;
+    if (slot.parent && ui || ui?.clientOnly) {
+      const { provides, needs, environment, dependencies, optionalDependencies } = slot.declaration;
+      const capability = provides[0];
+      if (!slot.parent || !ui?.clientOnly || !entry.startsWith('./dist/ui/') || ui.entries?.length !== 1
+        || ui.entries[0] !== entry.slice(2) || ui.assets?.length !== 0 || assets.length
+        || provides.length !== 1 || capability?.id !== 'mokrew.web.module' || capability.version !== 1
+        || capability.interaction !== 'call' || capability.operations.length !== 1 || capability.operations[0] !== 'script'
+        || !/^[a-z][a-z0-9-]{0,63}$/u.test(capability.key ?? '') || needs.length || environment.length
+        || dependencies.length || optionalDependencies.length) {
+        throw new Error('浏览器子项仅能发布所声明的客户端模块 ' + slot.position);
+      }
+    }
+    const identity = slot.declaration.id + '@' + slot.declaration.version;
+    if (owners.has(entry) && owners.get(entry) !== identity) throw new Error('组件入口归属冲突 ' + entry);
+    entries.add(entry);
+    owners.set(entry, identity);
+    if (!Array.isArray(assets) || new Set(assets).size !== assets.length) throw new Error('组件材料声明无效');
+    for (const file of assets) {
+      if (!/^assets\/(?:[a-z\d_-]+\/)*[a-z\d_.-]+$/iu.test(file) || !files.includes(file)) {
+        throw new Error('组件材料未锁定 ' + file);
+      }
+      resources.add(file);
+    }
+  }
+  return { plan, entries, resources };
 }

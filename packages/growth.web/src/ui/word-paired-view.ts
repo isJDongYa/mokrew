@@ -1,8 +1,8 @@
 import type { Tab } from '@mokrew/workbench/workbench';
-import { button, element } from './dom.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
 import { mountDocumentPages } from './document-pages.js';
-import { officeLabel } from './office-ribbon.js';
-import type { Caption, Fields } from './office-ribbon.js';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
 import type { Workbench } from './web.js';
 import type { WordSettingsDraft, WordSettingsSwitch } from './word-settings.js';
 import { wordPageWindow } from './word-page-window.js';

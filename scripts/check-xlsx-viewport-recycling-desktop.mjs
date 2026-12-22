@@ -56,7 +56,7 @@ export async function checkRecycling({project,tree,host,openOffice,activeDocumen
   await hit('select formula ribbon','.document-ribbon [role=tab][aria-label="公式"]');
   const priorEpoch=(await query('calculation','D24')).evaluationEpoch;
   await evaluate('window.initialWorksheet='+ui(grid+' td[data-cell]')+';true');
-  await mouseClick('.document-ribbon button[aria-label="重新计算"]:not(:disabled)');
+  await mouseClick('.document-ribbon button[aria-label="计算工作簿"]:not(:disabled)');
   await until(async()=>(await query('calculation','D24')).evaluationEpoch>priorEpoch,'establish a full calculation receipt');
   await until(()=>evaluate('!window.initialWorksheet?.isConnected&&Boolean('+ui(grid+' td[data-cell]')+')'),
     'the recalculation publishes a fresh grid before address entry');

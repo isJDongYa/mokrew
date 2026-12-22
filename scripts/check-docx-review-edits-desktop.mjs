@@ -10,6 +10,7 @@ const comparisonSource = 'docx-28-auxiliary-relay-original.docx';
 const comparisonRevision = 'docx-28-auxiliary-relay-revised.docx';
 
 const plainReview='docx-01-operations-handbook.docx';
+export const comparisonPair=[comparisonSource,comparisonRevision];
 export const reviewEditFixtures = [reviewSource, batchSource, comparisonSource, comparisonRevision, plainReview];
 
 async function reopenReviewCopy({ host, workspace, project, savedChecklistSamples }, id, name, copyName) {
@@ -314,7 +315,7 @@ export async function checkDocxComparisonReport(context){
   return checkDocxComparison({...context,reportOnly:true});
 }
 
-export async function checkDocxComparison({ reportOnly=false, reopenSavedOffice, call, openOffice, activeDocument, saveDocument, evaluate, until, shot, passed, mouseClick,
+export async function checkDocxComparison({ nativeTool, reportOnly=false, reopenSavedOffice, call, openOffice, activeDocument, saveDocument, evaluate, until, shot, passed, mouseClick,
   hit, toggleMax, resize, project, savedChecklistSamples, host, ui, valueOf, workspace, waitForFolder, pickerRow,
   pickerButton }) {
   const source = comparisonSource;
@@ -334,7 +335,8 @@ export async function checkDocxComparison({ reportOnly=false, reopenSavedOffice,
   };
   const changes = () => evaluate(`Array.from(document.querySelectorAll('${dialog} [data-word-compare-change]'), item => item.dataset.kind)`);
   const choose = async (toolbar,cancel=false) => {
-    if(toolbar==='.office-ribbon-body'){
+    if(nativeTool)await nativeTool('比较…');
+    else if(toolbar==='.office-ribbon-body'){
       await ribbonMenu();
       await mouseClick(compareItem);
     }else await hit('open the Word comparison source picker', toolbar + ' ' + action('比对 DOCX'));
@@ -400,7 +402,10 @@ export async function checkDocxComparison({ reportOnly=false, reopenSavedOffice,
     await toggleMax(false);
   }
   await openOffice(source, '.office-page[data-document-page="2"]');
-  if (await evaluate('Boolean(' + ui('.document-mode[aria-label="只读"]') + ')')) await hit('show the original in the reader', '.document-mode[aria-label="只读"]');
+  if(nativeTool){
+    if(await evaluate('Boolean('+ui('.document-mode[aria-label="编辑"]')+')'))
+      await hit('edit the local source','.document-mode[aria-label="编辑"]');
+  }else if (await evaluate('Boolean(' + ui('.document-mode[aria-label="只读"]') + ')')) await hit('show the original in the reader', '.document-mode[aria-label="只读"]');
   if(!reportOnly)await choose('.document-reading-controls',true);
   await choose('.document-reading-controls');
   const id = await activeDocument();

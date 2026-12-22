@@ -1,6 +1,6 @@
 import { measureScaledWordText } from './word-typography-layout.js';
-import { numeric, object, records } from '../../office-ribbon.js';
-import type { Fields } from '../../office-ribbon.js';
+import { numeric, object, records } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 
 type Stop = { position: number; alignment: string; leader?: string };
 type TabLayout = { stops: Stop[]; distance: number; separator: string };

@@ -1,6 +1,7 @@
-import { button, cursor, element, field, icon, input, textButton } from './dom.js';
-import { object, officeLabel, OfficeTools, records, stringValue } from './office-ribbon.js';
-import type { Caption, Fields } from './office-ribbon.js';
+import { button, cursor, element, field, icon, input, textButton } from '@mokrew/workbench/ui/elements';
+import { object, officeLabel, records, stringValue } from '@mokrew/workbench/ui/values';
+import { OfficeTools } from './office-ribbon.js';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
 import { navigationItem } from './office-workbench.js';
 import type { Workbench } from './web.js';
 import { openSlideLayoutPicker } from './slide-insert-pickers.js';

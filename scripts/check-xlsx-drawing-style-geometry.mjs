@@ -154,6 +154,39 @@ for (const family of ['strict','transitional']) {
     });
   });
 
+  test('S-47 '+family+' retained body rotation and paragraph spacing survive unrelated edits',t=>{
+    const s=openFor(t,create(props('4','','',bodyPr({rot:2700000,spcFirstLastPara:true}))));
+    const verify=doc=>{
+      const shape=first(doc).tree.body,seen=agent(doc).shape.body;
+      for(const source of [shape,seen]){
+        assert.equal(source.rot,2700000);
+        assert.equal(source.spcFirstLastPara,true);
+      }
+    };
+    verify(s);
+    const original=unzipSync(s.serialize());
+    s.apply({kind:'sheet.setCell',sheet:port,cell:'Z99',value:47});
+    verify(s);assert.ok(s.undo());verify(s);assert.ok(s.redo());verify(s);
+    for(const mode of modes){
+      const {bytes}=s.compile({mode}),parts=unzipSync(bytes);
+      assert.deepEqual(canonical(parts,draw),canonical(original,draw));
+      const copy=open('retained-body.xlsx',bytes);
+      try{verify(copy)}finally{copy.close()}
+      const roots=[process.env.MOKREW_XLSX_SCHEMA_ROOT,process.env.MOKREW_XLSX_2026_SCHEMA_ROOT];
+      if(!roots.some(Boolean))continue;
+      for(const [index,root] of roots.entries()){
+        const path=resolve(root,strict?'schema1':'schema4','dml-spreadsheetDrawing.xsd');
+        const run=spawnSync('xmllint',['--nonet','--noout','--schema',path,'-'],{input:parts[draw]});
+        const diagnostics=run.stderr.toString();
+        if(strict||!index)assert.equal(run.status,0,diagnostics);
+        else {
+          assert.equal(run.status,3,diagnostics);
+          const rejected=[...diagnostics.matchAll(/attribute '([^']+)': The attribute/uig)].map(m=>m[1]);
+          assert.deepEqual(rejected.sort(),['rot','spcFirstLastPara']);
+        }
+      }
+    }
+  });
   test('S-47 '+family+' HSL hue in 60000ths of a degree and linear scRGB channels',async t=>{
     const shape = props('4','<a:solidFill><a:hslClr hue="7200000" sat="100%" lum="50%"/></a:solidFill>'+
       '<a:ln><a:solidFill><a:scrgbClr r="100%" g="0%" b="0%"/></a:solidFill></a:ln>');

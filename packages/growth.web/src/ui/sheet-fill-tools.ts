@@ -1,5 +1,6 @@
-import { button, element, field, input, type MenuAction } from './dom.js';
-import { records, type Fields, type OfficeTools } from './office-ribbon.js';
+import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
+import { records, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import type { SheetSelection } from './office-workbench.js';
 
 type Operation = 'add' | 'subtract' | 'multiply' | 'divide';

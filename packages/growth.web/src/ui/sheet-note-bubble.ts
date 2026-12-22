@@ -1,4 +1,4 @@
-import { button, element } from './dom.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
 
 export type NotePoint = { row:number; column:number; rowOffset:number; columnOffset:number };
 export type SheetNoteAnchor = { from:NotePoint; to:NotePoint };

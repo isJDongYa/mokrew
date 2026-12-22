@@ -7,6 +7,9 @@ import { buildSync, transformSync } from 'esbuild';
 import ts from 'typescript';
 import { bundleDocumentSkill } from './bundle-document-skill.mjs';
 import { nativeTarget } from './native-target.mjs';
+import { selectTree, selectedDeclaration, pruneOmittedModules, writeSelectedDeclaration } from './tree-selection.mjs';
+import { browserMaterials } from './browser-materials.mjs';
+import { growthBoundary } from './growth-boundaries.mjs';
 
 const target = nativeTarget();
 const base = fileURLToPath(new URL('..', import.meta.url));
@@ -14,7 +17,6 @@ const read = path => JSON.parse(readFileSync(path, 'utf8'));
 const hash = data => createHash('sha256').update(data).digest('hex');
 const slash = path => path.split(sep).join('/');
 const root = read(join(base, 'package.json'));
-const assembly = read(join(base, 'tree.json'));
 const source = join(base, 'packages');
 const dist = join(base, 'dist');
 const packageNames = new Map(readdirSync(source, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => {
@@ -23,6 +25,7 @@ const packageNames = new Map(readdirSync(source, { withFileTypes: true }).filter
   if (manifest.name !== '@mokrew/' + entry.name) throw new Error('包名称与目录不符 ' + entry.name);
   return [manifest.name, { manifest, directory }];
 }));
+const assembly = selectTree(read(join(base, 'tree.json')), packageNames, process.argv.slice(2));
 const kinds = ['sand', 'soil', 'seed', 'growth'];
 const platformAdapters = {
   '@mokrew/document': ['canvas/imageRecognition.js'],
@@ -95,12 +98,25 @@ function bundleMermaid(packageDirectory) {
   }
 }
 
+// CSS belongs to the same verified ESM graph and the same lifetime as its browser component.
+function bundleStyles(directory, name) {
+  if (!/^[a-z][a-z0-9-]*\.css$/u.test(name)) throw new Error('无效的样式入口 ' + name);
+  const path = join(directory, 'src', 'ui', name);
+  const css = readFileSync(path, 'utf8');
+  const { warnings } = transformSync(css, { loader: 'css', sourcefile: path });
+  if (warnings.length) throw new Error(warnings.map(item => item.text).join('\n'));
+  writeFileSync(join(directory, 'dist', 'ui', name + '.js'), 'export default ' + JSON.stringify(css) + ';\n', { flag: 'wx' });
+}
+
 function bundleWebEngine(directory, name) {
+  if (!/^[a-z][a-z0-9-]+$/u.test(name)) throw new Error('无效的客户端编译入口 ' + name);
   const outfile = join(directory, 'dist', 'ui', name + '.js');
   const { metafile } = buildSync({
-    absWorkingDir: base, entryPoints: [join(directory, 'src', 'ui', name + '.ts')],
+    absWorkingDir: base, entryPoints: [outfile], allowOverwrite: true,
     outfile, bundle: true, platform: 'browser', format: 'esm', target: 'es2024',
     minify: true, metafile: true, legalComments: 'eof',
+    // Only inline external libraries. Preserve the emitted links to workspace and sibling modules.
+    external: ['@mokrew/*', slash(join(directory, 'dist')) + '/*'],
   });
   rmSync(outfile + '.map', { force: true });
   const modules = new Set();
@@ -108,7 +124,10 @@ function bundleWebEngine(directory, name) {
   for (const input of Object.keys(metafile.inputs)) {
     const path = resolve(base, input);
     const index = path.lastIndexOf(nodeModules);
-    if (index < 0) continue;
+    if (index < 0) {
+      if (path !== outfile) throw new Error('浏览器打包不能嵌入其他工作区源码 ' + input);
+      continue;
+    }
     const prefix = path.slice(0, index + nodeModules.length);
     const parts = path.slice(prefix.length).split(sep);
     const name = parts.slice(0, parts[0].startsWith('@') ? 2 : 1).join(sep);
@@ -129,7 +148,7 @@ function bindPlatform(name, directory) {
     const source = readFileSync(path, 'utf8').replace(/\n\/\/# sourceMappingURL=.*$/u, '');
     // The Linux Wayland client is part of the desktop driver only on Linux.
     const code = name === '@mokrew/growth.computer'
-      ? buildSync({ stdin: { contents: source, sourcefile: entry, resolveDir: dirname(path) },
+      ? buildSync({ absWorkingDir: dirname(path), stdin: { contents: source, sourcefile: entry, resolveDir: dirname(path) },
         platform: 'node', packages: 'external', bundle: true, format: 'esm', target: 'node24',
         define, minifySyntax: true, write: false }).outputFiles[0].text
       : transformSync(source, { format: 'esm', target: 'node24', define, minifySyntax: true, treeShaking: true }).code;
@@ -159,15 +178,8 @@ function build(name) {
       '/out:' + join(directory, 'dist', 'ssh-askpass-windows.exe'), join(directory, 'native', 'ssh-askpass-windows.cs')],
     { stdio: 'inherit', windowsHide: true });
   }
-  if (name === '@mokrew/growth.web') {
-    bundleWebEngine(directory, 'markdown-engine');
-    bundleWebEngine(directory, 'tiff-engine');
-    bundleWebEngine(directory, 'pptx-picture-batch');
-    bundleWebEngine(directory, 'slide-qr-engine');
-    bundleWebEngine(directory, 'slide-chinese-engine');
-    bundleWebEngine(directory, 'office-print');
-    bundleWebEngine(directory, 'sheet-picture-processing');
-  }
+  for (const file of manifest.mokrew?.browserStyles ?? []) bundleStyles(directory, file);
+  for (const entry of manifest.mokrew?.browserBundles ?? []) bundleWebEngine(directory, entry);
   if (name === '@mokrew/document' && process.platform === 'darwin') {
     execFileSync('/usr/bin/xcrun', ['--sdk', 'macosx', 'clang', '-O2', '-fobjc-arc', '-mmacosx-version-min=12.0',
       '-framework', 'Foundation', '-framework', 'CoreGraphics', '-framework', 'Vision',
@@ -206,8 +218,12 @@ function build(name) {
   verifyImports(name, directory, manifest);
 }
 function verifyImports(name, directory, manifest) {
+  const descriptor = join(directory, 'growth.json');
+  const checkBoundary = existsSync(descriptor) ? growthBoundary(directory, read(descriptor), manifest.dependencies) : undefined;
   for (const file of files(join(directory, 'dist')).filter(path => path.endsWith('.js'))) {
-    const imports = ts.preProcessFile(readFileSync(file, 'utf8'), true, true).importedFiles;
+    const code = readFileSync(file, 'utf8');
+    checkBoundary?.(file, code);
+    const imports = ts.preProcessFile(code, true, true).importedFiles;
     for (const { fileName: specifier } of imports) {
       if (specifier.startsWith('node:')) continue;
       if (specifier.startsWith('.')) {
@@ -242,9 +258,9 @@ mkdirSync(dist, { recursive: true });
 const stage = mkdtempSync(join(dist, '.install-'));
 try {
   const write = (file, value) => writeFileSync(join(stage, file), value);
-  write('package.json', JSON.stringify({ name: root.name, version: root.version, private: true, type: 'module', main: 'desktop.js',
+  write('package.json', JSON.stringify({ name: root.name, version: root.version, private: true, type: 'module', main: assembly.launchers.desktop ? 'desktop.js' : 'cli.js',
     engines: root.engines, bin: Object.fromEntries(Object.entries(root.bin).map(([name, path]) => [name, './' + basename(path)])) }, null, 2) + '\n');
-  for (const name of ['cli', 'desktop']) {
+  for (const name of ['cli', 'desktop'].filter(name => assembly.launchers[name])) {
     write(name + '.js', [
       '#!/usr/bin/env node',
       "import { pathToFileURL } from 'node:url';",
@@ -259,6 +275,7 @@ try {
       '',
     ].join('\n'));
   }
+  const { componentDeclaration, componentEntries } = await import('@mokrew/growth/manifest');
   const components = [];
   for (const name of assembly.components) {
     const { manifest, directory } = packageNames.get(name);
@@ -269,9 +286,10 @@ try {
     if (declaration.version !== manifest.version || declaration.entry !== manifest.exports?.['.']?.default) {
       throw new Error('组件包入口或版本与声明不符 ' + name);
     }
-    components.push({ kind, package: name, declaration });
+    componentDeclaration(manifest, declaration);
+    components.push({ kind, package: name, declaration: selectedDeclaration(declaration, assembly.selection), access: assembly.access[name] ?? [] });
   }
-  const lock = { schema: 2, version: root.version, root: assembly.root, platforms: assembly.platforms, target, choices: assembly.choices,
+  const lock = { schema: 3, selection: assembly.selection, version: root.version, root: assembly.root, platforms: assembly.platforms, target, choices: assembly.choices,
     launchers: Object.fromEntries(Object.entries(assembly.launchers).map(([name, specifier]) => [name, entryOf(specifier)])),
     packages: {}, components, materials: {} };
   for (const name of [...compiled].sort()) {
@@ -282,7 +300,20 @@ try {
     for (const part of ['package.json', 'dist', 'assets', 'skills', ...kinds.map(kind => kind + '.json')]) {
       if (existsSync(join(directory, part))) cpSync(join(directory, part), join(destination, part), { recursive: true });
     }
-    if (name === '@mokrew/growth.skills') await bundleDocumentSkill(destination, packageNames, compiled);
+    const part = components.find(item => item.package === name);
+    if (manifest.mokrew?.browserDirectory && !assembly.selection.browser) {
+      if (part || manifest.mokrew.browserDirectory !== 'dist/ui') throw new Error('浏览器公共材料的目录无效 ' + name);
+      rmSync(join(destination, 'dist/ui'), { recursive: true });
+    }
+    if (part?.declaration.children && !assembly.selection.browser) {
+      const source = read(join(destination, part.kind + '.json'));
+      const paths = files(destination).map(file => slash(relative(destination, file)));
+      const original = componentEntries(source, part.kind, paths);
+      const selected = componentEntries(part.declaration, part.kind, paths);
+      pruneOmittedModules(destination, original, selected);
+      writeSelectedDeclaration(destination, part);
+    }
+    if (name === '@mokrew/growth.skills') await bundleDocumentSkill(destination, packageNames, new Set(assembly.components));
     if (name === '@mokrew/growth.web') {
       bundleFileIcons(destination);
       bundleMermaid(destination);
@@ -292,6 +323,7 @@ try {
       verifyImports(name, destination, manifest);
     }
     const fenced = files(destination).map(file => [slash(relative(destination, file)), hash(readFileSync(file))]).sort(([a], [b]) => a.localeCompare(b));
+    if (part) componentEntries(part.declaration, part.kind, fenced.map(([file]) => file));
     for (const [file, checksum] of fenced) lock.materials[relativeDirectory + '/' + file] = checksum;
     lock.packages[name] = { version: manifest.version, files: fenced.map(([file]) => file), evidence: hash(JSON.stringify(fenced)) };
   }
@@ -299,13 +331,14 @@ try {
     const file = slash(relative(stage, member));
     if (!Object.hasOwn(lock.materials, file)) lock.materials[file] = hash(readFileSync(member));
   }
+  lock.browser = browserMaterials(stage, lock);
   const payload = JSON.stringify(lock, null, 2) + '\n';
   write('tree-lock.json', payload);
   write('tree-lock.sha256', hash(payload) + '\n');
   // Exercise the installed layout and verify every package before publishing it.
   execFileSync(process.execPath, [join(stage, 'cli.js'), 'version', '--json'], { stdio: ['ignore', 'ignore', 'inherit'] });
 
-  const output = join(dist, 'tree');
+  const output = join(dist, assembly.output);
   const previous = mkdtempSync(join(dist, '.previous-'));
   try {
     if (existsSync(output)) renameSync(output, join(previous, 'tree'));
@@ -315,7 +348,7 @@ try {
       throw error;
     }
   } finally { rmSync(previous, { recursive: true, force: true, maxRetries: 5 }) }
-  writeFileSync(join(dist, 'cli.js'), "#!/usr/bin/env node\nimport './tree/cli.js';\n", { mode: 0o755 });
-  rmSync(join(dist, 'tui.js'), { force: true });
-  console.log('Built ' + compiled.size + ' packages and locked ' + components.length + ' components in dist/tree.');
+  if (assembly.output === 'tree') writeFileSync(join(dist, 'cli.js'), "#!/usr/bin/env node\nimport './tree/cli.js';\n", { mode: 0o755 });
+  if (assembly.output === 'tree') rmSync(join(dist, 'tui.js'), { force: true });
+  console.log('Built ' + compiled.size + ' packages and locked ' + components.length + ' components in dist/' + assembly.output + '.');
 } finally { if (existsSync(stage)) rmSync(stage, { recursive: true, force: true }) }

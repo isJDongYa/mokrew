@@ -6,7 +6,7 @@ import { managedCredential, net } from '@mokrew/contracts/environment-traits';
 import { operationsFor } from '@mokrew/contracts/operations';
 import type { Operations } from '@mokrew/contracts/operations';
 import type { Wiring } from '@mokrew/growth';
-import type { GrowthContext } from '@mokrew/growth/module';
+import type { StorageContext } from '@mokrew/growth/module';
 import type { Store } from '@mokrew/storage';
 import { AccountService, AccountServiceError } from './service.js';
 import type { AccountTokens, DeviceGrant } from './service.js';
@@ -294,7 +294,7 @@ const accountOperations = {
   'account.refresh': account => account.refresh(),
 } satisfies Operations<Account>;
 
-export function start(wiring: Wiring, { store }: GrowthContext) {
+export function start(wiring: Wiring, { store }: StorageContext) {
   const network = wiring.use(net);
   let origin: string | undefined;
   try { origin = accountSiteOrigin(process.env.MOKREW_ACCOUNT_ORIGIN ?? canonicalAccountOrigin) }

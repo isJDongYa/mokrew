@@ -1,5 +1,5 @@
-import { button,element } from './dom.js';
-import { officeLabel } from './office-ribbon.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Workbench } from './web.js';
 
 type Cleanup={removals:{category:string;name:string;pages:number[]}[];skipped:number};

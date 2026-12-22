@@ -1,11 +1,12 @@
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
+import { readXlsxXmlSpace } from './xmlSpace.js';
 
 type DataRef = {sheet?:string; ref?:string; name?:string; relationshipId?:string};
 export type DataConsolidation = {
   function:string; topLabels:boolean; startLabels:boolean; link:boolean;
-  refs:readonly DataRef[];
+  refs:readonly DataRef[]; xmlSpace?:'default'|'preserve';
 };
 type Element = { name:{prefix:string;localName:string;namespaceUri:string}; children:Node[] };
 type Node = Element & {kind:string};
@@ -25,6 +26,7 @@ export function readConsolidation(root:Element):DataConsolidation|undefined {
   const main=root.name.namespaceUri;
   const item=firstOoxmlElement(root,main,'dataConsolidate');
   if (!item) return;
+  const xmlSpace=readXlsxXmlSpace(item,'dataConsolidate');
   const list=firstOoxmlElement(item,main,'dataRefs');
   const refs=list ? childOoxmlElements(list,main,'dataRef').map((entry:Element)=>{
     const sheet=attr(entry,'sheet'),ref=attr(entry,'ref'),name=attr(entry,'name'),relationshipId=relationship(entry);
@@ -32,6 +34,7 @@ export function readConsolidation(root:Element):DataConsolidation|undefined {
       ...(name!==undefined && {name}),...(relationshipId!==undefined && {relationshipId})});
   }) : [];
   return Object.freeze({function:attr(item,'function')??'sum',topLabels:flag(attr(item,'topLabels')),
+    ...(xmlSpace!==undefined && {xmlSpace}),
     startLabels:flag(attr(item,'startLabels')??attr(item,'leftLabels')),link:flag(attr(item,'link')),refs:Object.freeze(refs)});
 }
 
@@ -50,6 +53,7 @@ export function writeConsolidation(root:Element,settings:DataConsolidation) {
     root.children.splice(next<0?root.children.length:next,0,item);
   }
   assign(item,'function',settings.function);
+  if (settings.xmlSpace!==undefined) setOoxmlAttribute(item,ooxmlName('xml','space',ns.xml),settings.xmlSpace);
   assign(item,'topLabels',settings.topLabels?'1':'0');
   assign(item,'link',settings.link?'1':'0');
   assign(item,'leftLabels',main===ns.spreadsheetml?(settings.startLabels?'1':'0'):undefined);

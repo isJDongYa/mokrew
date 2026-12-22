@@ -1,5 +1,5 @@
-import {button, element} from './dom.js';
-import type { Caption } from './office-ribbon.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import type { Caption } from '@mokrew/workbench/ui/values';
 
 export const borderStyles:readonly [string,Caption][]=[
   ['none',['无边框','No borders']],['hair',['发丝线','Hairline']],['dotted',['点线','Dotted']],

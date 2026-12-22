@@ -1,3 +1,4 @@
+import { formulaRestricted } from '../ast/protectionView.js';
 import { calculateXlsxModel } from './formulaCalculation.js';
 import type { XlsxFormulaEnvironment } from './formulaInformation.js';
 
@@ -54,7 +55,12 @@ export function formulaIssue(snapshot:Result, key:string, sheets:ReadonlyMap<str
     return (sheets.get(sheet)?.name ?? sheet)+address.slice(split);
   }
   const value=snapshot.results.get(key);
-  return {state:!value || value.kind==='blank' ? 'pending':'cached',name:detail.name ?? detail.code,
+  const restricted=[key,detail.source,detail.dependency].some(address=>{
+    if(!address)return false;
+    const at=address.lastIndexOf('!');
+    return formulaRestricted(sheets.get(address.slice(0,at)) as Parameters<typeof formulaRestricted>[0],address.slice(at+1));
+  });
+  return {state:!value || value.kind==='blank' ? 'pending':'cached',name:restricted?detail.code:detail.name ?? detail.code,
     code:detail.code,source:label(detail.source ?? key),...(detail.dependency?{dependency:label(detail.dependency)}:{})};
 }
 

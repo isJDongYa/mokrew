@@ -1,6 +1,6 @@
 import { sheetAddress, sheetAxes, sheetColumn, sheetLimits, sheetRange, sheetRangeAxis, type SheetLayout } from '@mokrew/document/sheet-layout';
-import { button, element, field, input, type MenuAction } from './dom.js';
-import { object, records, stringValue, type Fields } from './office-ribbon.js';
+import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
+import { object, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
 import type { OfficeView, OfficeFile, SheetSelection } from './office-workbench.js';
 import type { RangePicker } from './sheet-page-setup.js';
 import { captureSheetCamera, type SheetCameraPage } from './sheet-camera.js';

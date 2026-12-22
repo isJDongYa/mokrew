@@ -1,5 +1,6 @@
-import { element } from './dom.js';
-import { records, stringValue, type Caption, type Fields, type OfficeTools } from './office-ribbon.js';
+import { element } from '@mokrew/workbench/ui/elements';
+import { records, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import { wordPictureShapeNames } from './word-shape-menu.js';
 
 // Use the same DrawingML geometry as shape insertion. A scalable alpha mask

@@ -1,4 +1,4 @@
-import {cursor,element,type Anchor} from './dom.js';
+import { cursor, element, type Anchor } from '@mokrew/workbench/ui/elements';
 import type {Workbench} from './web.js';
 
 type Values=Record<string,unknown>;

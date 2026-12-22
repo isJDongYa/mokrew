@@ -7,7 +7,7 @@ import { updateOoxmlContentTypes } from './contentTypes.js';
 import { isOfficeHyperlink } from './packIri.js';
 import { OOXML_NAMESPACE } from './namespaces.js';
 import { parseOoxmlPackageModel, resolveOoxmlInternalRelationshipTarget, } from './packageModel.js';
-import { childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from './xmlAst.js';
+import { isXmlNcName, childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from './xmlAst.js';
 import type { OoxmlPartDrafts } from './xmlAst.js';
 export function inspectOoxmlRelationshipGraph(entries) {
     const model = parseOoxmlPackageModel(entries);
@@ -148,15 +148,11 @@ function normalizeMutation(sourcePart, mutation, syntax) {
     }
     return Object.freeze({ id, type, target, targetMode: mutation.targetMode });
 }
-// XML 1.0 (fifth edition), NameStartChar and NameChar excluding ':'.
 // Existing relationship IDs may be non-ASCII. Opt in when preserving
 // imported XML IDs, leaving the usual generated-ID contract unchanged.
-const ncStart = 'A-Z_a-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF'
-    + '\\u200C-\\u200D\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF\\uFDF0-\\uFFFD\\u{10000}-\\u{EFFFF}';
-const ncName = new RegExp('^['+ncStart+']['+ncStart+'0-9.\\u00B7\\u0300-\\u036F\\u203F-\\u2040-]*$', 'u');
 function validatedRelationshipId(id, syntax) {
     const value = id.trim();
-    if (syntax === 'ncname' ? !ncName.test(value) : !/^[A-Za-z_][A-Za-z0-9_.-]*$/u.test(value)) {
+    if (syntax === 'ncname' ? !isXmlNcName(value) : !/^[A-Za-z_][A-Za-z0-9_.-]*$/u.test(value)) {
         throw new TypeError(`OPC relationship Id is invalid: ${id}`);
     }
     return value;

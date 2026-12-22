@@ -1,4 +1,4 @@
-import { element } from './dom.js';
+import { element } from '@mokrew/workbench/ui/elements';
 
 // The two native buttons remain independent Tab stops, even when a group
 // moves to the compact ribbon. Never activate a disabled half via its sibling.

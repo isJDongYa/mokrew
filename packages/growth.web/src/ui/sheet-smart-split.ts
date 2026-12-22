@@ -1,4 +1,4 @@
-import {button,element,input} from './dom.js';
+import { button, element, input } from '@mokrew/workbench/ui/elements';
 import {detectSeparator,type SplitSourceRow} from './sheet-split-preview.js';
 type Label=(zh:string,en:string)=>string;
 type Choice=(label:string,name?:string,checked?:boolean)=>{control:HTMLInputElement;field:HTMLLabelElement};

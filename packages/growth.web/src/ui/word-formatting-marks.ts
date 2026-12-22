@@ -1,5 +1,5 @@
-import { element } from './dom.js';
-import { object, records, stringValue, type Caption, type Fields } from './office-ribbon.js';
+import { element } from '@mokrew/workbench/ui/elements';
+import { object, records, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
 import { wordPaperPoint, type WordPaperPoint } from './word-paper-input.js';
 import { wordFragmentEnd, wordFragmentStart, wordTextPoint } from './word/render/word-paragraph-flow.js';
 

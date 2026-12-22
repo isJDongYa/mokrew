@@ -1,7 +1,8 @@
 import type {PathEntry,PathListing} from '@mokrew/contracts/paths';
 import {sheetAddress,sheetColumn,sheetLimits,sheetRange} from '@mokrew/document/sheet-layout';
-import {button,element,field,input,type MenuAction} from './dom.js';
-import {object,records,type Fields,type OfficeTools} from './office-ribbon.js';
+import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
+import { object, records, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import type {SheetSelection} from './office-workbench.js';
 import {annotationObjects} from './sheet-annotation-tools.js';
 

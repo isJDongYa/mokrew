@@ -1,3 +1,4 @@
+import { fixtureFiles } from './document-service-fixture.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -103,7 +104,7 @@ async function checkBackend(grant) {
     const start = () => {
         const store = new Store(join(workspace, 'store'));
         const driver = create({ context: async () => ({ createCanvas, DOMMatrix, Image }) }, files, {});
-        const documents = new Documents(store, {}, toolkit, filesystem, {}, () => driver, () => context);
+        const documents = new Documents(store, {}, toolkit, fixtureFiles(filesystem), {}, () => driver, () => context);
         documents.recover();
         return { store, driver, documents };
     };

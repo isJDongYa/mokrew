@@ -1,7 +1,8 @@
-import { numeric, object, records, stringValue } from './office-ribbon.js';
-import { element } from './dom.js';
+import { numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
+import { element } from '@mokrew/workbench/ui/elements';
 import { pdfTableEditor } from './pdf-table.js';
-import type { Caption, Fields, OfficeField, OfficeOption, OfficeTab } from './office-ribbon.js';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeField, OfficeOption, OfficeTab } from './office-ribbon.js';
 import { officeViewTools } from './office-workbench.js';
 import type { OfficeView, PdfSelection } from './office-workbench.js';
 import { pdfTransitionChoices } from './pdf-presentation.js';

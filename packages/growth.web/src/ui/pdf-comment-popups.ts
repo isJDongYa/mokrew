@@ -1,6 +1,6 @@
-import { button, element } from './dom.js';
-import { officeLabel, stringValue } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import { officeLabel, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import type { Workbench } from './web.js';
 
 type Box=[number,number,number,number];

@@ -7,6 +7,8 @@ import {readFileSync,writeFileSync,mkdtempSync,mkdirSync,rmSync,realpathSync} fr
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {unzipSync,strFromU8} from 'fflate';
+import {compileDocxArchive} from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/compiler/package.js';
+import {readOoxmlArchive} from '../dist/tree/node_modules/@mokrew/document/dist/opc/opc/package.js';
 import {RunningTree} from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
 import {createDocxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
 
@@ -15,6 +17,7 @@ const fixtures={
     "docx-01-operations-handbook.docx",
     "07aca519153f"
   ],
+  "D009": ["docx-02-mixed-sections.docx","65aa9f687c30"],
   "D010": [
     "docx-03-repeated-table-headers.docx",
     "61b42412d548"
@@ -23,6 +26,8 @@ const fixtures={
     "docx-04-multilingual-formatting.docx",
     "629a721c6698"
   ],
+  "D012": ["docx-05-tracked-changes-comments.docx","fd9122f61300"],
+  "D013": ["docx-06-content-controls.docx","11de8aee09a6"],
   "D023": [
     "docx-12-footnotes-across-pages.docx",
     "9d52ea333e1d"
@@ -44,6 +49,7 @@ const fixtures={
     "docx-43-east-canal-shift-register.docx",
     "9d0919499897"
   ],
+  "D069": ["docx-45-pressure-trends-during-drawdown.docx","7979e6e6903c"],
   "D072": ["docx-47-bibliography-register.docx", "9a3a82329f85"],
   "D082": ["docx-51-heading-contents.docx", "2eef563838e1"],
   "D083": [
@@ -67,7 +73,16 @@ const fixtures={
     "bbe7a7fff9b3"
   ],
   "D114": ["docx-73-south-reach-theme-schemes.docx", "3f61bde2b971"],
+  "D119": ["docx-76-xml-control-mapping.docx","518e41906a90"],
   "D116": ["docx-75-gantry-word-group.docx", "8bfec9c385fb"],
+  "D088": ["docx-55-canal-operation-smartart.docx", "47e00f93372f"],
+  "D086": ["docx-54-inspection-register.docx", "d0e7a34e23b6"],
+  "D128": ["docx-83-native-cover-gallery.docx","493b109eebf1"],
+  "D126": ["docx-82-vml-anchor-survey.docx", "db76e0e6e9f1"],
+  "D139": ["docx-93-survey-presentation-and-ink.docx", "d614d845c8e0"],
+  "D140": ["docx-94-canal-shift-smartart-hierarchy.docx", "a49c12be6ebe"],
+  "D145": ["docx-97-basin-native-groups.docx", "670e30226c96"],
+  "D146": ["docx-98-pumping-station-wordart.docx", "7c5f4966f4b8"],
   "D136": [
     "docx-90-spillway-separate-stories.docx",
     "fe5ea3fba69c"
@@ -202,6 +217,17 @@ const select=(key,doc,label,prepare,fixture=bytes=>bytes)=>{
         assert.deepEqual(parts,[...receipt.change.changedParts].sort());
         if(plan.parts!==false)assert.deepEqual(parts,[...(plan.parts??[a.w.documentPart])].sort());
         const proof=await plan.inspect?.(disk,bytes);
+        let full;
+        if(plan.full){
+          const result=compileDocxArchive(b.ast,readOoxmlArchive(bytes),'full');
+          const target=join(out,[key,label,actor,'full'].join('-')+'.docx');
+          writeFileSync(target,result);
+          const snapshot=readFileSync(target),cold=open(target,snapshot);
+          try{
+            await plan.full(cold.ast(),b.value);await plan.inspect?.(snapshot,bytes,'full');
+            full=sha(snapshot);
+          }finally{cold.close()}
+        }
         await call('discard');id=undefined;await attach();
         const fresh=await inspect('cold');
         assert.notEqual(fresh.ast,b.ast);assert.equal(fresh.state.dirty,false);assert.equal(sha(service().serialize()),hash());
@@ -212,7 +238,7 @@ const select=(key,doc,label,prepare,fixture=bytes=>bytes)=>{
           writeFileSync(join(out,stem+'-input.docx'),bytes);
           writeFileSync(join(out,stem+'-saved.docx'),disk);
         }
-        report.edits.push({...slip,command,initial:sha(bytes),saved:hash(),parts,states,detail,proof});
+        report.edits.push({...slip,command,initial:sha(bytes),saved:hash(),parts,states,detail,proof,full});
         actors.push(detail);
       }finally{if(id)await call('discard')}
     }

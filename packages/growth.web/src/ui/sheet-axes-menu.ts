@@ -1,6 +1,7 @@
 import {sheetLimits,sheetRange,type SheetLayout} from '@mokrew/document/sheet-layout';
-import {button,element,icon,input,type MenuAction} from './dom.js';
-import type {Caption,Fields,OfficeTools} from './office-ribbon.js';
+import { button, element, icon, input, type MenuAction } from '@mokrew/workbench/ui/elements';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeTools } from './office-ribbon.js';
 import type {SheetSelection} from './office-workbench.js';
 import {sheetAxisFit,sheetAxisSizes,sheetAxisVisibility,sheetColumnFieldWidth,type SheetAxis} from './sheet-dimensions.js';
 import {sheetNumberField} from './sheet-number-field.js';

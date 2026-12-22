@@ -1,4 +1,4 @@
-import { button, element, field, input } from './dom.js';
+import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { openConsolidation, type ConsolidationContext } from './sheet-consolidate.js';
 import { openInPlaceSubtotal } from './sheet-subtotal.js';
 import type { Workbench } from './web.js';

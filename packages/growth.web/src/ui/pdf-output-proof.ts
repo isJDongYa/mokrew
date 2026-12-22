@@ -1,6 +1,6 @@
-import {button,element,input} from './dom.js';
-import {numeric,object,officeLabel,stringValue} from './office-ribbon.js';
-import type {Fields} from './office-ribbon.js';
+import { button, element, input } from '@mokrew/workbench/ui/elements';
+import { numeric, object, officeLabel, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import type {Workbench} from './web.js';
 
 const possibleChannels = new Map([['GRAY',1],['RGB',3],['CMYK',4]]);

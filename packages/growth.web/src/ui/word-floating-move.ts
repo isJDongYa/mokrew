@@ -1,5 +1,5 @@
-import { element } from './dom.js';
-import type { Fields } from './office-ribbon.js';
+import { element } from '@mokrew/workbench/ui/elements';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import { scrollWordPaperEdge } from './word-paper-edge-scroll.js';
 import { wordFloatingOffset, wordFloatingPlacement, type WordFloatingPlacement } from './word/render/word-floating-layout.js';
 import { wordFloatingWrapPreview } from './word-floating-wrap-preview.js';

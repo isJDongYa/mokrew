@@ -153,17 +153,23 @@ function resizeProposal(box: TextBox, slide: Props, page: Props, afterEdit = fal
 
 // The caller measures the candidate AST. Merely opening the presentation or
 // moving the caret cannot produce a persistent transform.
-export function candidateTextFit(source:Source, target:{slideId:string;shapeId:string}, signal?:AbortSignal) {
+export function candidateTextFit(source:Source, target:{slideId:string;shapeId:string}, signal?:AbortSignal, options?:Props) {
   const {slide}=selectPptxPage(source.ast.presentation,{slideId:target.slideId});
-  const raster=renderPage(source,slide,{width:640},signal);
+  const raster=renderPage(source,slide,{width:640,...options},signal);
   const matching=raster.boxes.filter(box=>!box.inherited && !box.cellId && box.shapeId===target.shapeId);
   const box=matching[0];
-  if (matching.length!==1 || !box || box.fit!=='shape-autofit') return;
+  if (matching.length!==1 || !box || !options && box.fit!=='shape-autofit') return;
+  const adjust=options && box.fit==='text-autofit' && ['measured-steps','joint-reflow'].includes(box.fitMethod)
+    ? {kind:'presentation.setTextBoxProperties',slideId:slide.id,shapeId:box.shapeId,
+      properties:{overflow:'text-autofit',fontScale:box.scale===1?null:Math.round(box.scale*100000)/1000,
+        lineSpaceReduction:box.lineSpaceReduction||null}} : undefined;
   const resize=resizeProposal(box,slide,raster.page,true);
   let scope=slide.elements;
   for (const id of box.groupPath) scope=scope.find((s:Props)=>s.id===id)?.children??[];
   const original=scope.find((s:Props)=>s.id===box.shapeId)?.bounds;
   return {original,resize,groupPath:box.groupPath,anchor:box.anchor,
+    ...(options && {adjust,scale:box.scale,lineSpaceReduction:box.lineSpaceReduction,fitMethod:box.fitMethod,
+      limitations:box.limitations,attempts:box.fitAttempts,uncontained:box.uncontainedRanges}),
     fontIds:box.fonts.map(f=>f.digest),temporary:box.fonts.some(f=>f.fallback || !f.digest),
     lineCount:box.lineCount,overflow:box.overflow,clipped:box.clippedRanges,
     lines:box.lines.slice(0,256).map(({start,end,bounds,baseline})=>({start,end,bounds,baseline}))};
@@ -185,7 +191,7 @@ export function inspectPage(current: Source, saved: Source, options: Props, fall
   const { slide, position } = selectPptxPage(current.ast.presentation, options, fallbackPage);
   if (scope === 'region') {
     const result: Props = readPptxAgentView(current.ast, options, fallbackPage).pptx;
-    const raster = renderPage(current, slide, { width: 1280, fitSteps: options.fitSteps, omitMasterDecoration: options.omitMasterDecoration }, signal);
+    const raster = renderPage(current, slide, { width: 1280, fitSteps: options.fitSteps, fitJoint:options.fitJoint, measuredFace:options.measuredFace, omitMasterDecoration: options.omitMasterDecoration }, signal);
     const items = result.hits.items.map((hit: Props) => {
       if (hit.type === 'chart') {
         const chart = raster.charts.find(c=>!c.inherited && c.shapeId===hit.shapeId &&

@@ -1,4 +1,4 @@
-import {button,element,icon} from './dom.js';
+import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import type {OfficeTools} from './office-ribbon.js';
 
 type Rows=(string|number|boolean|null)[][];

@@ -2,17 +2,20 @@ import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { digest } from '@mokrew/trait';
-import { componentDeclaration, packageEvidence } from '@mokrew/growth/manifest';
+import { digest, visible } from '@mokrew/trait';
+import { componentDeclaration, componentEntries, packageEvidence } from '@mokrew/growth/manifest';
 import type { PackageIdentity } from '@mokrew/growth/manifest';
 import type { Declaration } from '@mokrew/trait';
+import type { Access } from '@mokrew/growth/module';
 import type { EntryName } from '@mokrew/contracts/entries';
 
 export type Kind = 'sand' | 'soil' | 'seed' | 'growth';
 type Package = { readonly version: string; readonly files: readonly string[]; readonly evidence: string };
-type Member = { readonly kind: Kind; readonly package: string; readonly declaration: Declaration };
+type Member = { readonly kind: Kind; readonly package: string; readonly declaration: Declaration; readonly access?: readonly Access[] };
 type Release = {
-  readonly schema: 2;
+  readonly schema: 3;
+  readonly selection: { profile: 'full' | 'headless'; browser: boolean; formats: readonly string[] };
+  readonly browser: readonly string[];
   readonly version: string;
   readonly root: string;
   readonly platforms: string[];
@@ -53,7 +56,7 @@ export function installation(base = installDirectory) {
   const evidence = hash(lock);
   if (readFileSync(material(base, 'tree-lock.sha256'), 'utf8').trim() !== evidence) throw new Error('Tree 发行清单摘要不符');
   const release = JSON.parse(lock.toString('utf8')) as Release;
-  if (release.schema !== 2 || release.version !== installedVersion(base)
+  if (release.schema !== 3 || release.version !== installedVersion(base)
     || !Array.isArray(release.platforms) || !release.platforms.includes(process.platform)
     || release.target && (release.target.platform !== process.platform || release.target.arch !== process.arch)
     || Number(process.versions.node.split('.')[0]) < 24
@@ -110,14 +113,90 @@ export function installation(base = installDirectory) {
     const descriptor = kind + '.json';
     const declared = JSON.parse(readFileSync(material(base, rootOf(part.package) + descriptor), 'utf8'));
     if (!item.files.includes(descriptor) || digest(declared) !== digest(declaration)) throw new Error('组件声明与制品不符 ' + declaration.id);
+    const { plan, entries, resources } = componentEntries(declaration, kind, item.files);
+    const moduleRoots = new Map<string, string>();
+    for (const { declaration: child } of plan) {
+      if (!child.browser?.clientOnly) continue;
+      const directory = child.entry.slice(2, -'index.js'.length);
+      if ([...entries].some(entry => entry !== child.entry && entry.startsWith('./' + directory))) {
+        throw new Error('浏览器子项不能包含其他运行入口 ' + child.id);
+      }
+      moduleRoots.set(child.entry, directory);
+    }
+    const access = part.access ?? [];
+    if (!Array.isArray(access) || new Set(access).size !== access.length
+      || access.some(role => !['storage', 'inspect', 'peers', 'extensions'].includes(role))
+      || access.filter(role => role !== 'storage').length > 1
+      || access.length && (kind !== 'growth' || declaration.id === release.root)) throw new Error('组件运行权限无效');
     return {
-      ...part, declaration: { ...declaration, evidence: item.evidence },
-      entry(): string {
+      ...part, access, plan, moduleRoots, declaration: { ...declaration, evidence: item.evidence },
+      readScript(entry: string, file: string): Uint8Array | undefined {
+        const root = moduleRoots.get(entry);
+        if (!root || typeof file !== 'string' || !/^(?:[\w-]+\/)*[\w.-]+\.js$/u.test(file)) return;
+        const path = rootOf(part.package) + root + file;
+        if (scripts.has(path)) return readFileSync(verify(path));
+      },
+      entry(requested = declaration.entry): string {
+        if (moduleRoots.has(requested)) throw new Error('客户端脚本不能作为运行端入口');
+        if (!entries.has(requested)) throw new Error('未登记的组件入口');
         for (const file of item.files) verify(rootOf(part.package) + file);
-        return material(base, rootOf(part.package) + declaration.entry.slice(2));
+        return material(base, rootOf(part.package) + requested.slice(2));
+      },
+      readResource(file: string): Uint8Array {
+        if (!resources.has(file)) throw new Error('未登记的组件材料');
+        return readFileSync(verify(rootOf(part.package) + file));
       },
     };
   });
+  if (!Array.isArray(release.browser) || new Set(release.browser).size !== release.browser.length) throw new Error('浏览器材料清单无效');
+  const { selection } = release;
+  const installedFormats = new Set<string>();
+  for (const part of components) {
+    const document = manifests.get(part.package)!.mokrew?.document;
+    if (!document) continue;
+    if (part.kind !== 'growth' || !/^[a-z][a-z0-9]+$/u.test(document.format)
+      || !part.declaration.provides.some(item => item.id === 'mokrew.document.engine.' + document.format)) {
+      throw new Error('文档组件与声明不符 ' + part.package);
+    }
+    installedFormats.add(document.format);
+  }
+  if (!selection || !['full', 'headless'].includes(selection.profile)
+    || selection.browser !== (selection.profile === 'full') || selection.browser !== !!release.browser.length
+    || !Array.isArray(selection.formats) || new Set(selection.formats).size !== selection.formats.length
+    || selection.formats.length !== installedFormats.size || selection.formats.some(name => !installedFormats.has(name))) {
+    throw new Error('安装选择与发行材料不符');
+  }
+  const browser = new Set(release.browser);
+  const scripts = new Set<string>();
+  for (const part of components) for (const [entry, root] of part.moduleRoots) {
+    const prefix = rootOf(part.package);
+    if (part.kind !== 'growth' || !selection.browser || !browser.has(prefix + entry.slice(2))) {
+      throw new Error('浏览器子项入口未发布 ' + part.package);
+    }
+    for (const file of browser) if (file.startsWith(prefix + root) && file.endsWith('.js')) scripts.add(file);
+  }
+  for (const file of browser) {
+    const member = /^node_modules\/(@mokrew\/[a-z][a-z\d.-]*)\/(.+)$/u.exec(file);
+    if (!member || !verified.has(file)) throw new Error('浏览器材料未锁定 ' + file);
+    if (scripts.has(file)) continue;
+    const [, name, entry] = member;
+    const part = components.find(item => item.package === name);
+    const ui = part?.declaration.browser;
+    const allowed = entry!.startsWith('assets/')
+      ? ui?.assets.some(prefix => entry === prefix || prefix.endsWith('/') && entry!.startsWith(prefix))
+      : entry!.endsWith('.js') && (part ? !!ui && entry!.startsWith('dist/ui/') : entry!.startsWith('dist/'));
+    if (!allowed) throw new Error('浏览器材料越过公开边界 ' + file);
+  }
+  for (const part of components) {
+    const ui = part.declaration.browser;
+    if (!ui) continue;
+    if (part.kind !== 'growth' || !Array.isArray(ui.entries) || !ui.entries.length || !Array.isArray(ui.assets)
+      || ui.entries.some(entry => !browser.has(rootOf(part.package) + entry) || scripts.has(rootOf(part.package) + entry))
+      || ui.assets.some(prefix => !prefix.startsWith('assets/') || ![...browser].some(file =>
+        file === rootOf(part.package) + prefix || prefix.endsWith('/') && file.startsWith(rootOf(part.package) + prefix)))) {
+      throw new Error('浏览器入口或材料未发布 ' + part.package);
+    }
+  }
   const roots = components.filter(part => part.kind === 'growth' && part.declaration.id === release.root);
   if (roots.length !== 1) throw new Error('Tree 必须锁定唯一的首个 Growth');
   const one = (kind: 'soil' | 'seed') => {
@@ -129,14 +208,15 @@ export function installation(base = installDirectory) {
     const choices = release.choices[kind];
     if (!choices || typeof choices !== 'object' || Array.isArray(choices)) throw new Error('发行材料选配规则无效');
     for (const [id, provider] of Object.entries(choices)) {
-      const selected = components.find(part => part.kind === kind && part.declaration.id === provider);
-      if (!selected?.declaration.provides.some(contract => contract.id === id)) throw new Error('发行材料选配规则不存在或不兼容 ' + id);
+      const selected = components.filter(part => part.kind === kind).flatMap(part => part.plan).find(slot => slot.position === provider);
+      if (!selected?.declaration.provides.some(contract => contract.id === id && contract.operations.some(operation =>
+        visible(undefined, selected, { ...contract, operations: [operation] })))) throw new Error('发行材料选配规则不存在或不兼容 ' + id);
     }
   }
   return {
     directory: base, version: release.version, evidence, choices: release.choices, components,
     root: roots[0]!, seed: one('seed'), soil: one('soil'),
-    includes(path: string): boolean { return verified.has(path) },
+    browserMaterial(path: string): string | undefined { return browser.has(path) && !scripts.has(path) ? verify(path) : undefined },
     launcher(name: Exclude<EntryName, 'web'>): string {
       const selected = release.launchers[name];
       if (!selected || !components.some(part => part.kind === 'growth' && part.package === selected.package)

@@ -1,6 +1,6 @@
 import { maxSvgBytes, staticSvgSource, staticSvgElement, staticSvgAttribute } from '@mokrew/document/docx/static-svg';
 import { rasterizeOfficeSvg } from './office-svg-file.js';
-import type { Caption, Fields } from './office-ribbon.js';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
 import type { OfficeView } from './office-workbench.js';
 
 const library: Array<[string, Caption]> = [

@@ -1,7 +1,7 @@
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
-import { button, element } from './dom.js';
-import { numeric, object, records } from './office-ribbon.js';
-import type { Caption, Fields } from './office-ribbon.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import { numeric, object, records } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
 import { trackPointer } from './slide-canvas-controls.js';
 import { applyWordConnectedEndpoints, closestWordConnection, wordConnectedEndpoint } from './word-shape-connections.js';
 import type { WordConnection, WordConnectorEnd } from './word-shape-connections.js';

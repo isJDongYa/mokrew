@@ -3,7 +3,7 @@ import { xlsxFormulaReferences } from '@mokrew/document/xlsx/formula-entry';
 import { tokenizeXlsxFormula } from '@mokrew/document/xlsx/formula-language';
 import { caretBounds } from './sheet-formula-completion.js';
 import { functionName, functions, parameterName } from './sheet-function-catalog.js';
-import { button, element } from './dom.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
 import { readR1C1Formula, r1c1FormulaReferences } from './sheet-reference-notation.js';
 
 type FormulaReference = { reference: string; scope?: {sheet?:string;sheetEnd?:string;workbook?:string} };
@@ -174,7 +174,7 @@ export function sheetFormulaAssist(formula: HTMLElement, grid: HTMLElement, inpu
     const prefix = useR1C1 ? readR1C1Formula(value.slice(0,caret),origin) : value.slice(0,caret);
     const stack = markedFormula && (activeEditor===input||activeEditor?.classList.contains('worksheet-cell-input')) && currentFunction(prefix,prefix.length);
     const data = stack && fallback.get(stack.name);
-    const parameters = stack ? signatures[stack.name] ?? (zh && data ? data.fields.map((f,i)=>i<data.minimumArguments?f:'['+f+']') : fallbackParameters(data || undefined)) : undefined;
+    const parameters = stack ? zh && /^ROUND(?:UP|DOWN|BANK)?$/u.test(stack.name) ? ['数值','小数位数'] : signatures[stack.name] ?? (zh && data ? data.fields.map((f,i)=>i<data.minimumArguments?f:'['+f+']') : fallbackParameters(data || undefined)) : undefined;
     tip.hidden = !stack || !parameters;
     const active = stack && parameters ? Math.min(stack.argument,parameters.length-1) : -1;
     const nextTooltip = stack && parameters ? stack.name+'#'+active : '';
@@ -191,7 +191,7 @@ export function sheetFormulaAssist(formula: HTMLElement, grid: HTMLElement, inpu
       const optional=parameters[active]?.startsWith('[');
       more.textContent=(localized??parameters[active])+(optional?(zh?'（可选）':' (optional)'):'')+' · '+note;
       tip.replaceChildren(element('strong','',stack.name),document.createTextNode('('),...parts,document.createTextNode(')'),
-        element('b','',localized?' · '+localized:''),toggle,more);
+        element('b','',localized && localized!==parameters[active]?' · '+localized:''),toggle,more);
     }
     if (tip.hidden) { more.hidden=true;toggle.setAttribute('aria-expanded','false') }
     position();

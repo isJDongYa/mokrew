@@ -1,5 +1,6 @@
-import { button, element } from './dom.js';
-import { numeric, object, records, stringValue, type Fields, type OfficeOption, type OfficeTools } from './office-ribbon.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import { numeric, object, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeOption, type OfficeTools } from './office-ribbon.js';
 import { slideTableAppearance } from './slide-table-appearance.js';
 import { alignments } from './office-workbench.js';
 

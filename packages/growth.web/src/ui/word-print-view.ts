@@ -1,7 +1,7 @@
 import type { PrintedPage } from '@mokrew/contracts/document-engine';
-import { button, element, field, input, textButton } from './dom.js';
-import { officeLabel, stringValue, records as items, object } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
+import { officeLabel, stringValue, records as items, object } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import { exportWordPrintImages, exportWordPrintPdf, printOfficePages, printableClone, printWordPagesWithSettings } from './office-print.js';
 import type { PrintedWordImage, WordPrintSettings } from './office-print.js';
 import { wordPrintSides } from './word-print-layout.js';

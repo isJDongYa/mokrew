@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { isDeepStrictEqual } from 'node:util';
-import { Converter } from 'opencc-js';
+import { Converter, Locale } from 'opencc-js';
+import { wordPhraseConverter } from './wordPhrases.js';
 import { graphemeBoundary } from '../../ast/textPositions.js';
 import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { assertStableWordParagraphMark, splitWordChildrenAtOffset } from './wordDocumentEditor.part02.js';
@@ -181,9 +182,9 @@ function replacePayload(context, command, range) {
   if (runs.some(run => typeof run?.text !== 'string') || runs.reduce((count, run) => count + run.text.length, 0) > 1_000_000) {
     throw new TypeError('Word text must be at most 1,000,000 characters');
   }
-  return runs.filter(run => run.text).map(({ text, format, styleId, href }) => {
+  return runs.filter(run => run.text).map(({ text, format, styleId, href, symbol }) => {
     if (format !== undefined) validateWordRunFormat(format);
-    const wrapper = createEditableRunNode(context, { text: text.replace(/\r\n?/gu, '\n'), styleId, href });
+    const wrapper = createEditableRunNode(context, { text: text.replace(/\r\n?/gu, '\n'), styleId, href, symbol });
     const output = href ? directWordChild(wrapper, 'r') : wrapper;
     const direct = directWordChild(output, 'rPr');
     const properties = command.styleMode !== 'source' && base ? cloneOoxmlNode(base) : direct ?? wordElement(context, 'rPr');
@@ -457,11 +458,6 @@ function replaceTextAsRevision(context, first, command) {
 let simplified, traditional, simplifiedWords, traditionalWords;
 function chineseConverter(direction,unit) {
   const toTraditional=direction==='traditional';
-  if(unit==='word') {
-    const words=toTraditional ? (traditionalWords ??= Converter({from:'cn',to:'twp'}))
-      : (simplifiedWords ??= Converter({from:'twp',to:'cn'}));
-    return value=>words(value);
-  }
   if(unit!==undefined && unit!=='character')throw new TypeError('Invalid Chinese conversion unit');
   const basic=toTraditional ? (traditional ??= Converter({from:'cn',to:'t'}))
     : (simplified ??= Converter({from:'t',to:'cn'}));
@@ -515,7 +511,13 @@ function transformText(context, source, props, command) {
     });
     return;
   }
-  const convert = action === 'traditional' || action === 'simplified' ? chineseConverter(action,command.unit)
+  const chinese=action==='traditional' || action==='simplified';
+  const phrases = chinese && command.unit==='word'
+    ? action==='traditional'
+      ? traditionalWords ??= wordPhraseConverter(Locale.from.cn,Locale.to.twp)
+      : simplifiedWords ??= wordPhraseConverter(Locale.from.twp,Locale.to.cn)
+    : undefined;
+  const convert = phrases ? undefined : chinese ? chineseConverter(action,command.unit)
     : action === 'sentence' ? value=>value.toLowerCase().replace(/(^|[.!?。！？]\s*)(["'“‘(（\s]*)(\p{L})/gu,
         (_,separator,space,letter)=>separator+space+letter.toUpperCase())
     : action === 'upper' ? value => value.toUpperCase()
@@ -523,7 +525,7 @@ function transformText(context, source, props, command) {
     : action === 'fullWidth' ? value => value.replace(/[ -~]/gu, c => c === ' ' ? '\u3000' : String.fromCharCode(c.charCodeAt(0)+0xfee0))
     : action === 'halfWidth' ? value => value.replace(/[\u3000\uff01-\uff5e]/gu, c => c === '\u3000' ? ' ' : String.fromCharCode(c.charCodeAt(0)-0xfee0))
     : undefined;
-  if (!convert) throw new Error('不支持的文字转换方式。');
+  if (!convert && !phrases) throw new Error('不支持的文字转换方式。');
   let offset = 0, depth = 0;
   const slots = [];
   function walk(node) {
@@ -549,11 +551,14 @@ function transformText(context, source, props, command) {
     let j=i+1;
     while (j<slots.length && slots[j].from === slots[j-1].from + slots[j-1].value.length) j++;
     const group = slots.slice(i,j);
-    const input = group.map(s => s.value.slice(s.start,s.end)).join('');
-    const output = convert(input);
+    const parts = group.map(s => s.value.slice(s.start,s.end));
+    const converted = phrases?.(parts);
+    const input = parts.join('');
+    const output = converted ? undefined : convert(input);
     let index = 0;
-    for (const {node,value,start,end} of group) {
-      const replacement = output.length === input.length ? output.slice(index,index+end-start) : convert(value.slice(start,end));
+    for (const [position,{node,value,start,end}] of group.entries()) {
+      const replacement = converted ? converted[position] :
+        output.length === input.length ? output.slice(index,index+end-start) : convert(parts[position]);
       const next = value.slice(0,start) + replacement + value.slice(end);
       if (next !== value) node.children = [{kind:'text',value:next}];
       index += end-start;

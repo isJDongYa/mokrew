@@ -572,7 +572,15 @@ export function applyXlsxChartPresentationEdit(entries, edit) {
             if(refreshChartCaches(entries,chart,read,true))return;
         }
     }
-    else editChartPresentation(chart, edit);
+    else {
+        if(edit.kind==='sheet.setChartDataLabels'&&edit.pointIndex!==undefined){
+            const {area,ns}=chart;
+            const source=findOoxmlElements(area,ns,'ser').find(s=>Number(getOoxmlAttribute(firstOoxmlElement(s,ns,'idx'),'','val'))===edit.seriesIndex);
+            if(!Number.isInteger(edit.pointIndex)||edit.pointIndex<0||!source||edit.pointIndex>=chartPointCount(source,ns))
+                throw new Error('请选择有效的数据点。');
+        }
+        editChartPresentation(chart, edit);
+    }
     if(edit.kind==='sheet.setChartDisplay')projectChartPointIndices(entries,chart);
     writeChartPart(entries, chart.part, chart.document);
 }
@@ -750,13 +758,21 @@ export function applyXlsxUpdateChartSeriesEdit(entries, edit) {
     writeChartPart(entries, part, document);
 }
 
-const convertiblePlots = new Set(['barChart', 'lineChart', 'areaChart', 'pieChart', 'radarChart']);
+const convertiblePlots = new Set(['stockChart','pie3DChart','doughnutChart','ofPieChart','barChart', 'lineChart', 'areaChart', 'pieChart', 'radarChart']);
 const commonSeriesChildren = new Set(['idx', 'order', 'tx', 'spPr', 'dPt', 'dLbls', 'cat', 'val', 'extLst']);
 
 export function applyXlsxSetChartTypeEdit(entries, edit) {
     const { part, document, area, ns, prefix } = chartEditingContext(entries, edit);
     const plots = childOoxmlElements(area, ns).filter(element => element.name.localName.endsWith('Chart'));
     const next = CHART_TYPES.get(edit.chartType);
+    const count=plots.reduce((sum,p)=>sum+childOoxmlElements(p,ns,'ser').length,0);
+    if(next==='stockChart'&&count!==3)throw new Error('股价图需要最高、最低和收盘三个系列。');
+    if(edit.pieVariant!==undefined&&(next!=='pieChart'||!['standard','3d','ring','pie','bar'].includes(edit.pieVariant)))
+      throw new Error('饼图子类型无效。');
+    if(edit.grouping!==undefined&&(!['barChart','lineChart','areaChart'].includes(next)||
+        !['standard','clustered','stacked','percentStacked'].includes(edit.grouping)))
+      throw new Error('分组方式与图表类型不匹配。');
+    if(edit.markers!==undefined&&(next!=='lineChart'||typeof edit.markers!=='boolean'))throw new Error('折线标记设置无效。');
     const analysis = ['trendline', 'errBars'].flatMap(key => findOoxmlElements(area, ns, key));
     if (analysis.length && !['lineChart', 'areaChart', 'barChart', 'scatterChart'].includes(next))
         throw new Error('请先移除目标图表不支持的趋势线或误差线。');
@@ -788,7 +804,7 @@ export function applyXlsxSetChartTypeEdit(entries, edit) {
             return clone;
         });
         const added=edit.chartType==='combo'?[chartPlot(ns,prefix,'bar',updated.slice(0,1)),chartPlot(ns,prefix,'line',updated.slice(1))]:
-            [chartPlot(ns,prefix,edit.chartType,updated)];
+            [chartPlot(ns,prefix,edit.chartType,updated,undefined,edit)];
         const horizontal=edit.chartType==='horizontalBar';
         if(next!=='pieChart')added.push(axis(ns,scatter?'valAx':'catAx','100001','100002',horizontal?'l':'b',prefix),
           axis(ns,'valAx','100002','100001',horizontal?'b':'l',prefix));
@@ -804,7 +820,7 @@ export function applyXlsxSetChartTypeEdit(entries, edit) {
     const series = childOoxmlElements(source, ns, 'ser');
     if (next === 'pieChart' && series.length > 1) throw new Error('XLSX pie chart needs one data series');
     const retain = new Set(commonSeriesChildren);
-    if (next === 'lineChart' || next === 'radarChart') retain.add('marker');
+    if (next === 'lineChart' && edit.markers===undefined || ['stockChart','radarChart'].includes(next)) retain.add('marker');
     if (['lineChart', 'areaChart', 'barChart'].includes(next)) { retain.add('trendline'); retain.add('errBars'); }
     if (next === 'lineChart') retain.add('smooth');
     if (next === source.name.localName) for (const member of ['pictureOptions', 'invertIfNegative', 'shape', 'explosion']) retain.add(member);
@@ -812,8 +828,28 @@ export function applyXlsxSetChartTypeEdit(entries, edit) {
         || node.name.namespaceUri !== ns || retain.has(node.name.localName)) }));
     const axes = childOoxmlElements(area, ns).filter(element => ['catAx', 'dateAx', 'valAx', 'serAx'].includes(element.name.localName));
     const ids = childOoxmlElements(source, ns, 'axId').map(item => getOoxmlAttribute(item, '', 'val'));
-    const plot = chartPlot(ns, prefix, edit.chartType, changed, ids.length === 2 ? ids : undefined);
-    if (next === source.name.localName) {
+    const plot = chartPlot(ns, prefix, edit.chartType, changed, ids.length === 2 ? ids : undefined,edit);
+    if (plot.name.localName === source.name.localName) {
+        const grouping=firstOoxmlElement(source,ns,'grouping');
+        if(grouping&&edit.grouping)setOoxmlAttribute(grouping,ooxmlName('','val',''),edit.grouping);
+        if(next==='barChart'&&edit.grouping){
+            const overlap=firstOoxmlElement(source,ns,'overlap');
+            const stacked=edit.grouping!=='clustered';
+            if(overlap)setOoxmlAttribute(overlap,ooxmlName('','val',''),String(stacked?100:0)+(ns===OOXML_NAMESPACE.strictChart?'%':''));
+            else if(stacked){
+                const at=source.children.findIndex(n=>n.kind==='element'&&['serLines','axId','extLst'].includes(n.name.localName));
+                source.children.splice(at<0?source.children.length:at,0,firstOoxmlElement(plot,ns,'overlap'));
+            }
+        }
+        if(next==='lineChart'&&typeof edit.markers==='boolean'){
+            for(const [i,current] of series.entries())source.children.splice(source.children.indexOf(current),1,changed[i]);
+            const marker=firstOoxmlElement(source,ns,'marker');
+            if(marker)setOoxmlAttribute(marker,ooxmlName('','val',''),edit.markers?'1':'0');
+        }
+        if(plot.name.localName==='ofPieChart'&&edit.pieVariant){
+            const ofPie=firstOoxmlElement(source,ns,'ofPieType');
+            if(ofPie)setOoxmlAttribute(ofPie,ooxmlName('','val',''),edit.pieVariant);
+        }
         const direction = firstOoxmlElement(plot, ns, 'barDir');
         const existing = firstOoxmlElement(source, ns, 'barDir');
         if (direction && existing) setOoxmlAttribute(existing, ooxmlName('', 'val', ''), getOoxmlAttribute(direction, '', 'val'));
@@ -857,7 +893,7 @@ export function applyXlsxSetChartCategoryAxisEdit(entries, edit) {
 }
 
 export function applyXlsxSetChartTrendlineEdit(entries, edit) {
-    const { part, document, area, ns, prefix } = chartEditingContext(entries, edit);
+    const { context, part, document, area, ns, prefix } = chartEditingContext(entries, edit);
     if (edit.displayEquation !== undefined && typeof edit.displayEquation !== 'boolean') throw new Error('Invalid XLSX trendline equation visibility');
     const plotted = ['barChart', 'lineChart', 'areaChart', 'scatterChart'];
     const series = childOoxmlElements(area, ns).filter(element => plotted.includes(element.name.localName))
@@ -866,15 +902,38 @@ export function applyXlsxSetChartTrendlineEdit(entries, edit) {
     if (series.length !== 1) throw new Error('XLSX trendline requires one compatible data series');
     const node = (local, val, children = []) => ooxmlElement(ooxmlName(prefix, local, ns), val === undefined ? [] : [unqualified('val', val)], children);
     const [source] = series;
-    const lines = childOoxmlElements(source, ns, 'trendline').filter(item => getOoxmlAttribute(firstOoxmlElement(item, ns, 'trendlineType'), '', 'val') === 'linear');
-    if (lines.length > 1) throw new Error('XLSX trendline edit needs a unique linear trendline');
+    const type=edit.trendType??'linear';
+    if(!['linear','exp','movingAvg'].includes(type))throw new Error('不支持的趋势线类型。');
+    if(edit.forward!==undefined&&(!Number.isFinite(edit.forward)||edit.forward<0||edit.forward>1000||type!=='linear'))
+      throw new Error('请输入 0 到 1000 的预测周期。');
+    const period=edit.period??2;
+    if(type==='movingAvg'&&(!Number.isInteger(period)||period<2||period>255||period>chartPointCount(source,ns)))
+      throw new Error('移动平均周期必须在 2 至 255 之间且不大于数据点数量。');
+    if(type==='exp'){
+        const values=firstOoxmlElement(source,ns,'val')??firstOoxmlElement(source,ns,'yVal');
+        const formula=findOoxmlElements(values,ns,'f')[0]?.children.map(c=>c.value??'').join('');
+        const points=(formula&&chartReferenceReader(entries,context)(formula,true,true)?.filter(p=>p!=null))||
+          findOoxmlElements(values,ns,'v').map(n=>Number(n.children.map(c=>c.value??'').join('')));
+        if(points.length<2||points.some(p=>!Number.isFinite(p)||p<=0))throw new Error('指数趋势线需要至少两个正数。');
+    }
+    const lines = childOoxmlElements(source, ns, 'trendline').filter(item => getOoxmlAttribute(firstOoxmlElement(item, ns, 'trendlineType'), '', 'val') === type);
+    if (lines.length > 1) throw new Error('XLSX trendline edit needs a unique matching trendline');
     let [line] = lines;
     if (!line) {
-        line = node('trendline', undefined, [node('trendlineType', 'linear')]);
+        line = node('trendline', undefined, [node('trendlineType', type)]);
         const tail = new Set(['errBars', 'cat', 'val', 'xVal', 'yVal', 'smooth', 'shape', 'extLst']);
         const index = source.children.findIndex(element => element.kind === 'element' && element.name.namespaceUri === ns && tail.has(element.name.localName));
         source.children.splice(index < 0 ? source.children.length : index, 0, line);
     }
+    const parameter=(name,value)=>{
+        const current=firstOoxmlElement(line,ns,name);
+        if(current)line.children.splice(line.children.indexOf(current),1);
+        const after=['backward','intercept','dispRSqr','dispEq','trendlineLbl','extLst'];
+        const offset=line.children.findIndex(n=>n.kind==='element'&&after.includes(n.name.localName));
+        line.children.splice(offset<0?line.children.length:offset,0,node(name,value));
+    };
+    if(type==='movingAvg')parameter('period',period);
+    if(edit.forward!==undefined)parameter('forward',edit.forward);
     if (typeof edit.displayEquation === 'boolean') {
         const equation = node('dispEq', Number(edit.displayEquation));
         const existing = firstOoxmlElement(line, ns, 'dispEq');
@@ -954,7 +1013,7 @@ export function applyXlsxSetDrawingAnchorEdit(entries, edit) {
     parent.children.splice(parent.children.indexOf(anchor), 1, replacement);
     writeXlsxPartTree(entries, drawing.partPath, drawing.document);
     if (target.control || target.kind==='attachment')
-        moveXlsxBoundObject(entries, edit.sheetId, target, model, edit.anchor, marker);
+        moveXlsxBoundObject(entries, edit.sheetId, target, model, edit.anchor, marker, edit.columnDigitWidth);
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze(diffXlsxPartState(before, entries));
 }
@@ -1280,6 +1339,24 @@ export function applyXlsxDrawingAppearance(entries,edit) {
         if (!xfrm) shape.children.unshift(xfrm=make('xfrm'));
         set(xfrm,key,validate(patch[key],[true,false])?'1':undefined);
     }
+    if (patch.fromShape!==undefined) {
+        // Copy the local style tree so that scheme colours, transparency and
+        // multiple effects survive. Geometry, transforms and content stay local.
+        const sample=objectEditingContext(entries,{sheetId:edit.sheetId,drawingId:patch.fromShape});
+        if(sample.target.kind!=='shape'||target.kind!=='shape'||sample.drawing.partPath!==drawing.partPath||
+            sample.object.name.localName!=='sp'||object.name.localName!=='sp')throw new TypeError('请选择同一绘图中的两个形状。');
+        const original=firstOoxmlElement(sample.object,xdr,'spPr');
+        if(!original)throw new TypeError('没有可复制的形状格式。');
+        const keys=[...fills,'ln','effectLst','effectDag','scene3d','sp3d'];
+        const appearance=original.children.filter(node=>node.kind==='element'&&node.name.namespaceUri===art&&keys.includes(node.name.localName));
+        put(shape,keys,undefined);
+        for(const part of appearance)put(shape,[],cloneOoxmlNode(part),['extLst']);
+        const style=firstOoxmlElement(sample.object,xdr,'style');
+        const existing=firstOoxmlElement(object,xdr,'style');
+        if(existing)object.children.splice(object.children.indexOf(existing),1);
+        if(style)object.children.splice(object.children.indexOf(shape)+1,0,cloneOoxmlNode(style));
+    }
+    if(patch.resetBorder===true)put(shape,['ln'],undefined);
     if (patch.pictureShape!==undefined) {
         if(target.kind!=='image'||object.name.localName!=='pic'||typeof patch.pictureShape!=='string'||
             /(?:extBox|Connector|^line|^freeform$|^scribble$|^curve$)/u.test(patch.pictureShape))throw new TypeError('请选择图片裁剪形状');
@@ -1671,8 +1748,8 @@ function chartPlot(c, prefix, type, series, axisIds = ['100001', '100002'], opti
       for(const entry of series){
         const marker=node('marker');
         marker.children.push(node('symbol',options.markers?'circle':'none'));
-        const cat=firstOoxmlElement(entry,c,'cat')??firstOoxmlElement(entry,c,'val');
-        entry.children.splice(entry.children.indexOf(cat),0,marker);
+        const at=entry.children.findIndex(n=>n.kind==='element'&&!['idx','order','tx','spPr'].includes(n.name.localName));
+        entry.children.splice(at<0?entry.children.length:at,0,marker);
       }
     }
     if (tag === 'radarChart') plot.children.push(node('radarStyle', 'marker'));
@@ -2225,6 +2302,18 @@ function editChartElements({root,area,ns,prefix,context},edit){
         const [series]=matches;
         series.children=series.children.filter(n=>n.kind!=='element'||n.name.namespaceUri!==ns||n.name.localName!==edit.remove);
     }
+    if(typeof edit.smooth==='boolean'){
+        const series=plots.filter(p=>p.name.localName==='lineChart').flatMap(p=>childOoxmlElements(p,ns,'ser'))
+          .filter(s=>Number(getOoxmlAttribute(firstOoxmlElement(s,ns,'idx'),'','val'))===edit.seriesIndex);
+        if(series.length!==1)throw new Error('请选择一个折线系列。');
+        put(series[0],'smooth',make('smooth',Number(edit.smooth)),['extLst']);
+    }
+    if(typeof edit.titleOverlay==='boolean'){
+        const graph=firstOoxmlElement(root,ns,'chart');
+        const title=firstOoxmlElement(graph,ns,'title');
+        if(!title)throw new Error('请先添加图表标题。');
+        put(title,'overlay',make('overlay',Number(edit.titleOverlay)),['spPr','txPr','extLst']);
+    }
     const line=plots.find(n=>n.name.localName==='lineChart');
     const allAxes=childOoxmlElements(area,ns).filter(n=>['valAx','catAx','dateAx'].includes(n.name.localName));
     // Primary axis commands must not also reveal a hidden secondary category
@@ -2233,6 +2322,41 @@ function editChartElements({root,area,ns,prefix,context},edit){
     const crosses=left&&getOoxmlAttribute(firstOoxmlElement(left,ns,'crossAx'),'','val');
     const pair=crosses&&allAxes.find(axis=>getOoxmlAttribute(firstOoxmlElement(axis,ns,'axId'),'','val')===crosses);
     const axes=pair?[left,pair]:allAxes;
+    const side=allAxes.find(axis=>getOoxmlAttribute(firstOoxmlElement(axis,ns,'axPos'),'','val')==='r');
+    const crossId=side&&getOoxmlAttribute(firstOoxmlElement(side,ns,'crossAx'),'','val');
+    const second=crossId&&allAxes.find(axis=>getOoxmlAttribute(firstOoxmlElement(axis,ns,'axId'),'','val')===crossId);
+    for(const [target,key] of [[side,'secondaryVertical'],[second,'secondaryHorizontal']]){
+        if(typeof edit[key]!=='boolean'&&typeof edit[key+'Title']!=='string')continue;
+        if(!target)throw new Error('请先在次坐标轴上绘制系列。');
+        if(typeof edit[key]==='boolean')put(target,'delete',make('delete',edit[key]?0:1),['axPos','majorGridlines','minorGridlines','title']);
+        if(typeof edit[key+'Title']==='string'){
+            const caption=edit[key+'Title'],dml=context.inspection.profile.drawingml;
+            validateText(caption,'secondary axis title');
+            put(target,'title',caption?chartTitle(ns,dml,caption,prefix,ensureNamespace(root,'a',dml)):null,
+              ['numFmt','majorTickMark','minorTickMark','tickLblPos','spPr','txPr','crossAx','crosses','crossesAt','extLst']);
+        }
+    }
+    if(edit.axisLine!==undefined){
+        const axis=allAxes.find(a=>getOoxmlAttribute(firstOoxmlElement(a,ns,'axId'),'','val')===String(edit.axisId));
+        const owner=edit.grid&&axis?firstOoxmlElement(axis,ns,'majorGridlines'):axis;
+        if(!owner||edit.axisLine!==null&&!/^#[a-f0-9]{6}$/iu.test(edit.axisLine))throw new Error('请选择可见坐标轴或网格线及有效颜色。');
+        const dml=context.inspection.profile.drawingml;
+        const a=ensureNamespace(root,'a',dml);
+        const shape=firstOoxmlElement(owner,ns,'spPr')??make('spPr');
+        const stroke=firstOoxmlElement(shape,dml,'ln')??ooxmlElement(ooxmlName(a,'ln',dml));
+        if(!owner.children.includes(shape)&&edit.axisLine!==null)
+          put(owner,'spPr',shape,['txPr','crossAx','crosses','crossesAt','extLst']);
+        if(edit.axisLine===null)shape.children=shape.children.filter(n=>n!==stroke);
+        else{
+          if(!shape.children.includes(stroke)){
+            const i=shape.children.findIndex(n=>n.kind==='element'&&['effectLst','effectDag','scene3d','sp3d','extLst'].includes(n.name.localName));
+            shape.children.splice(i<0?shape.children.length:i,0,stroke);
+          }
+          stroke.children=stroke.children.filter(n=>n.kind!=='element'||!['noFill','solidFill','gradFill','pattFill'].includes(n.name.localName));
+          stroke.children.unshift(ooxmlElement(ooxmlName(a,'solidFill',dml),[],[
+            ooxmlElement(ooxmlName(a,'srgbClr',dml),[unqualified('val',edit.axisLine.slice(1).toUpperCase())])]));
+        }
+    }
     for(const target of ['horizontal','vertical']){
         if((edit[target]===true||edit[target+'Grid']===true||edit[target+'Title'])&&!axes.some(axis=>
             ['b','t'].includes(getOoxmlAttribute(firstOoxmlElement(axis,ns,'axPos'),'','val'))===(target==='horizontal')))
@@ -2244,6 +2368,7 @@ function editChartElements({root,area,ns,prefix,context},edit){
         const target=horizontal?'horizontal':'vertical';
         if(typeof edit[target]==='boolean')put(axis,'delete',make('delete',edit[target]?0:1),['axPos','majorGridlines','title',...tail]);
         if(typeof edit[target+'Grid']==='boolean')put(axis,'majorGridlines',edit[target+'Grid']?make('majorGridlines'):null,['minorGridlines','title',...tail]);
+        if(typeof edit[target+'MinorGrid']==='boolean')put(axis,'minorGridlines',edit[target+'MinorGrid']?make('minorGridlines'):null,['title',...tail]);
         const caption=edit[target+'Title'];
         if(typeof caption==='string'){
             validateText(caption,'axis title');
@@ -2252,15 +2377,26 @@ function editChartElements({root,area,ns,prefix,context},edit){
         }
     }
     if(typeof edit.dataTable==='boolean'){
-        const table=make('dTable');
-        table.children=['showHorzBorder','showVertBorder','showOutline','showKeys'].map(key=>make(key,1));
+        const old=firstOoxmlElement(area,ns,'dTable');
+        const table=old??make('dTable');
+        if(!old)table.children=['showHorzBorder','showVertBorder','showOutline'].map(key=>make(key,1));
+        if(!old||typeof edit.dataTableKeys==='boolean')put(table,'showKeys',make('showKeys',Number(edit.dataTableKeys!==false)),['spPr','txPr','extLst']);
         put(area,'dTable',edit.dataTable?table:null,['spPr','extLst']);
     }
     for(const [index,key] of ['dropLines','hiLowLines','upDownBars'].entries()){
         if(typeof edit[key]!=='boolean')continue;
         if(!line||edit[key]&&index>0&&childOoxmlElements(line,ns,'ser').length<2)throw new Error('请先选择符合系列数量要求的折线图。');
         const node=make(key);
-        if(key==='upDownBars')node.children=[make('gapWidth',ns===OOXML_NAMESPACE.strictChart?'150%':150),make('upBars'),make('downBars')];
+        if(key==='upDownBars'){
+            const gap=edit.barGap??150;
+            if(!Number.isInteger(gap)||gap<0||gap>500)throw new Error('涨跌柱线的间隙宽度应为 0 到 500 的整数。');
+            const existing=firstOoxmlElement(line,ns,key);
+            if(existing&&edit[key]){
+                if(edit.barGap!==undefined)put(existing,'gapWidth',make('gapWidth',ns===OOXML_NAMESPACE.strictChart?gap+'%':gap),['upBars','downBars','extLst']);
+                continue;
+            }
+            node.children=[make('gapWidth',ns===OOXML_NAMESPACE.strictChart?gap+'%':gap),make('upBars'),make('downBars')];
+        }
         put(line,key,edit[key]?node:null,[...['dropLines','hiLowLines','upDownBars'].slice(index+1),'marker','smooth','axId','extLst']);
     }
     if(edit.builtInStyle!==undefined){

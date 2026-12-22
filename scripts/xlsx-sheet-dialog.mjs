@@ -1,3 +1,4 @@
+import { sheetDialogStyles } from './xlsx-dialog-styles.mjs';
 import assert from 'node:assert/strict';
 
 export async function checkDialogs(module,run){
@@ -7,9 +8,13 @@ export async function checkDialogs(module,run){
   const {pathToFileURL}=await import('node:url');
   const {tmpdir}=await import('node:os');
   const {spawnSync}=await import('node:child_process');
-  const bundle=await build({entryPoints:['dist/tree/node_modules/@mokrew/growth.web/dist/ui/'+module+'.js'],
+  const root=process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree';
+  const {browser}=JSON.parse(readFileSync(join(root,'tree-lock.json'),'utf8'));
+  const owners=browser.filter(file=>file.endsWith('/dist/ui/'+module+'.js'));
+  assert.equal(owners.length,1,'Expected exactly one published browser module for '+module);
+  const bundle=await build({entryPoints:[join(root,owners[0])],
     globalName:'tools',format:'iife',platform:'browser',bundle:true,write:false});
-  const css=['workbench','panels'].map(k=>readFileSync('packages/growth.web/assets/'+k+'.css','utf8')).join('\n');
+  const css=await sheetDialogStyles();
   const folder=mkdtempSync(join(tmpdir(),'xlsx-sheet-dialog-'));
   try{
     const page=join(folder,'org.html');

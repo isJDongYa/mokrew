@@ -1,6 +1,6 @@
 import { zipSync } from 'fflate';
 import type { PrintedPage } from '@mokrew/contracts/document-engine';
-import { element } from './dom.js';
+import { element } from '@mokrew/workbench/ui/elements';
 
 const printableCss = `
   * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact }

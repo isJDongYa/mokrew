@@ -1,5 +1,5 @@
 import type { MediaBlock, MediaProgress, Session, ToolResult } from '@mokrew/contracts/schema';
-import { button, element, icon } from './dom.js';
+import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import { openPathPicker } from './path-picker.js';
 import type { Workbench } from './web.js';
 

@@ -11,6 +11,12 @@ export type OoxmlPartDrafts = {
     write(path: string, tree: ReturnType<typeof parseOoxmlXml>): void;
 };
 
+// XML 1.0 (fifth edition), NameStartChar and NameChar excluding ':'.
+const ncStart = 'A-Z_a-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF'
+    + '\\u200C-\\u200D\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF\\uFDF0-\\uFFFD\\u{10000}-\\u{EFFFF}';
+const ncName = new RegExp('^['+ncStart+']['+ncStart+'0-9.\\u00B7\\u0300-\\u036F\\u203F-\\u2040-]*$', 'u');
+export function isXmlNcName(value: string): boolean { return ncName.test(value); }
+
 const DEFAULT_XML_LIMITS = Object.freeze({
     maxSourceCharacters: 256 * 1024 * 1024,
     maxDepth: 512,
@@ -184,11 +190,12 @@ function assertXmlNameLength(name, budget, label) {
         throw new Error(`OOXML XML name size limit exceeded in ${label}: ${name.length} > ${budget.maxNameCharacters}`);
     }
 }
-export function serializeOoxmlXml(document) {
+export function serializeOoxmlXml(document, options?: { preserveTextCarriageReturns?: boolean }) {
     const declaration = document.declaration
         ? `<?xml version="${escapeAttribute(document.declaration.version)}"${document.declaration.encoding ? ` encoding="${escapeAttribute(document.declaration.encoding)}"` : ''}${document.declaration.standalone ? ` standalone="${escapeAttribute(document.declaration.standalone)}"` : ''}?>`
         : '';
-    return `${declaration}${document.children.map(serializeNode).join('')}`;
+    const preserve = options?.preserveTextCarriageReturns === true;
+    return `${declaration}${document.children.map(child => serializeNode(child, preserve)).join('')}`;
 }
 export function findOoxmlElements(parent, namespaceUri, localName) {
     const output = [];
@@ -281,9 +288,12 @@ function pushText(children, kind, value) {
     else
         children.push({ kind, value });
 }
-function serializeNode(node) {
-    if (node.kind === 'text')
-        return escapeText(node.value);
+function serializeNode(node, preserveTextCarriageReturns) {
+    if (node.kind === 'text') {
+        const text = escapeText(node.value);
+        // XML readers normalize literal CR and CRLF to LF on input.
+        return preserveTextCarriageReturns ? text.replaceAll('\r', '&#xD;') : text;
+    }
     if (node.kind === 'cdata')
         return `<![CDATA[${node.value.replaceAll(']]>', ']]]]><![CDATA[>')}]]>`;
     if (node.kind === 'comment')
@@ -295,7 +305,7 @@ function serializeNode(node) {
     const attributes = node.attributes.map((attribute) => ` ${attribute.name.qualifiedName}="${escapeAttribute(attribute.value)}"`).join('');
     if (node.children.length === 0)
         return `<${node.name.qualifiedName}${attributes}/>`;
-    return `<${node.name.qualifiedName}${attributes}>${node.children.map(serializeNode).join('')}</${node.name.qualifiedName}>`;
+    return `<${node.name.qualifiedName}${attributes}>${node.children.map(child => serializeNode(child, preserveTextCarriageReturns)).join('')}</${node.name.qualifiedName}>`;
 }
 function escapeText(value) {
     return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');

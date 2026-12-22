@@ -1,4 +1,4 @@
-import { element, resourceIcon } from './dom.js';
+import { element, resourceIcon } from '@mokrew/workbench/ui/elements';
 
 interface FileIconTheme {
   fallback: string;

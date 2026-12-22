@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { extname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import type { Readable } from 'node:stream';
-import { unzipSync } from 'fflate';
+import { browserModule, imageCollection } from '@mokrew/contracts/server';
 import { entryName } from '@mokrew/contracts/entries';
 import type { EntryName } from '@mokrew/contracts/entries';
 import { peerEntry, surfaceEntry } from '@mokrew/contracts/domain';
@@ -19,21 +19,21 @@ import { atomicWrite } from '@mokrew/storage';
 import type { Store } from '@mokrew/storage';
 import { themeCss } from '@mokrew/workbench/theme/theme';
 import type { Wiring } from '@mokrew/growth';
-import type { GrowthContext } from '@mokrew/growth/module';
+import type { StorageContext } from '@mokrew/growth/module';
 import type { ClientEntry, Entry } from '@mokrew/growth.entry';
 
 interface ServerEntries {
+  script(key: string, file: string): Uint8Array | undefined;
+  image(collection: string, name: string): Uint8Array | undefined;
   acceptPeer: Entry['acceptPeer'];
   client(name: EntryName): ClientEntry;
 }
 
 const webAssets = 'node_modules/@mokrew/growth.web/assets/';
 const vendor = createRequire(import.meta.url);
-const artBorderArchive = 'node_modules/@mokrew/growth.document.docx/assets/ooxml-art-borders/OfficeOpenXML-WordprocessingMLArtBorders.zip';
 const loopbackHosts = new Set(['127.0.0.1', '::1', 'localhost']);
 type WebScheme = 'http' | 'https';
 type OAuthRelays = Map<string, { relay: RuntimeRelay; expires: number }>;
-let wordArtBorders: Record<string, Uint8Array> | undefined;
 function matchesToken(value: string, token: string): boolean {
   const sent = Buffer.from(value);
   const expected = Buffer.from(token);
@@ -80,17 +80,24 @@ async function bodyOf(request: Readable, limit = 150 * 1024 * 1024): Promise<unk
   }
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
-function staticFile(path: string, response: ServerResponse, material: ServerPlatform['material']): boolean {
+function staticFile(path: string, response: ServerResponse, material: ServerPlatform['material'], entries: ServerEntries): boolean {
+  const scriptPath = /^\/_ui\/([a-z][a-z0-9-]{0,63})\/((?:[\w-]+\/)*[\w.-]+\.js)$/u.exec(path);
+  if (scriptPath) {
+    const body = entries.script(scriptPath[1]!, scriptPath[2]!);
+    if (!body) return false;
+    response.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8',
+      'x-content-type-options': 'nosniff', 'cache-control': 'no-cache' });
+    response.end(body);
+    return true;
+  }
   if (path === '/theme.css') {
     response.writeHead(200, { 'content-type': 'text/css; charset=utf-8', 'cache-control': 'no-cache' });
     response.end(themeCss());
     return true;
   }
-  const art = /^\/office-art-borders\/([A-Za-z0-9]+_(?:top|bottom|left|right|topLeft|topRight|bottomLeft|bottomRight)\.png)$/u.exec(path);
-  const archive = art && material(artBorderArchive);
-  if (art && archive) {
-    wordArtBorders ??= unzipSync(readFileSync(archive));
-    const body = wordArtBorders[art[1]!];
+  const png = /^\/([a-z][a-z0-9-]{0,63})\/([A-Za-z0-9_-]{1,160}\.png)$/u.exec(path);
+  if (png) {
+    const body = entries.image(png[1]!, png[2]!);
     if (!body) return false;
     response.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-cache' });
     response.end(body);
@@ -111,7 +118,7 @@ function staticFile(path: string, response: ServerResponse, material: ServerPlat
   }
   else if (/^\/preview-mermaid\/(?:mermaid\.esm\.min|chunks\/mermaid\.esm\.min\/[\w-]+)\.mjs$/u.test(path)) file = material(webAssets + path.slice(1));
   else if (path.startsWith('/_pkg/')) {
-    const match = path.match(/^\/_pkg\/(growth\.web|workbench|contracts|document)\/dist\/([\w./-]+)$/u);
+    const match = path.match(/^\/_pkg\/([a-z][a-z\d.-]*)\/dist\/([\w./-]+)$/u);
     if (!match || match[2]!.split('/').some(part => !part || part === '.' || part === '..')) return false;
     const source = match[2]!;
     file = material('node_modules/@mokrew/' + match[1] + '/dist/' + (source.endsWith('.js') ? source : source + '.js'));
@@ -157,7 +164,7 @@ function handle(entries: ServerEntries, token: string, httpEnabled: boolean, pla
     if (!ready()) { json(res, 503, { error: '服务端未就绪或正在退出' }); return }
     const url = new URL(req.url ?? '/', 'http://localhost');
     const path = url.pathname;
-    if (httpEnabled && req.method === 'GET' && !path.startsWith('/api/') && staticFile(path, res, platform.material)) return;
+    if (httpEnabled && req.method === 'GET' && !path.startsWith('/api/') && staticFile(path, res, platform.material, entries)) return;
     const cancellation = new AbortController();
     res.once('close', () => {
       if (!res.writableFinished) cancellation.abort(new Error('连接已断开'));
@@ -444,9 +451,11 @@ class RuntimeServer implements ServerEntry {
   }
 }
 
-export function start(wiring: Wiring, { store }: GrowthContext) {
+export function start(wiring: Wiring, { store }: StorageContext) {
   return new RuntimeServer({
     acceptPeer: wiring.use(peerEntry).acceptPeer,
+    script: (key, file) => wiring.select(browserModule, key)?.script(file),
+    image: (collection, name) => wiring.select(imageCollection, collection)?.image(name),
     client: name => wiring.use(surfaceEntry, 'mokrew.' + name),
   }, store);
 }

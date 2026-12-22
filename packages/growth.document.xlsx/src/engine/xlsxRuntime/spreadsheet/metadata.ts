@@ -15,7 +15,9 @@ export const XLSX_RICH_VALUE_NAMESPACE = 'http://schemas.microsoft.com/office/sp
 export const XLSX_RICH_VALUE_SUPPORT_NAMESPACE = 'http://schemas.microsoft.com/office/spreadsheetml/2017/richdata2';
 export const XLSX_SHOW_DATA_TYPE_ICONS_NAMESPACE = 'http://schemas.microsoft.com/office/spreadsheetml/2023/showDataTypeIcons';
 export const XLSX_RICH_VALUE_METADATA_NAME = 'XLRICHVALUE';
-export const XLSX_RICH_VALUE_METADATA_EXTENSION = '{3E2802C4-A4D2-4D8B-9148-E3BE6C30E623}';
+// The extension is a URI. Readers also accept legacy uppercase identifiers,
+// but publishing uppercase here can make a consumer discard the rich binding.
+export const XLSX_RICH_VALUE_METADATA_EXTENSION = '{3e2802c4-a4d2-4d8b-9148-e3be6c30e623}';
 export const XLSX_RICH_VALUE_RELATIONSHIP = 'http://schemas.microsoft.com/office/2017/06/relationships/rdRichValue';
 export const XLSX_RICH_VALUE_STRUCTURE_RELATIONSHIP = 'http://schemas.microsoft.com/office/2017/06/relationships/rdRichValueStructure';
 export const XLSX_RICH_VALUE_TYPES_RELATIONSHIP = 'http://schemas.microsoft.com/office/2017/06/relationships/rdRichValueTypes';
@@ -243,7 +245,7 @@ function parseFutureMetadata(element, namespaceUri) {
 function parseRichValueMetadataBlock(block, namespaceUri, index) {
     const list = directSingle(block, namespaceUri, 'extLst');
     const extensions = list ? childOoxmlElements(list, namespaceUri, 'ext').filter(extension =>
-        getOoxmlAttribute(extension, undefined, 'uri')?.toUpperCase() === XLSX_RICH_VALUE_METADATA_EXTENSION) : [];
+        getOoxmlAttribute(extension, undefined, 'uri')?.toLowerCase() === XLSX_RICH_VALUE_METADATA_EXTENSION) : [];
     const rvb = extensions.length === 1 ? childOoxmlElements(extensions[0], XLSX_RICH_VALUE_NAMESPACE, 'rvb') : [];
     if (rvb.length !== 1) throw new Error(`XLSX XLRICHVALUE future block ${index} requires one rich value binding`);
     if (childOoxmlElements(rvb[0]).length || directText(rvb[0]).trim())

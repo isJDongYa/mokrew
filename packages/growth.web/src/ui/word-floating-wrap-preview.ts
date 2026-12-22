@@ -1,4 +1,4 @@
-import { element } from './dom.js';
+import { element } from '@mokrew/workbench/ui/elements';
 import { wordFloatingPlacement, type WordFloatingPlacement } from './word/render/word-floating-layout.js';
 import { planWordWrappedParagraph } from './word/render/word-wrapped-paragraph.js';
 

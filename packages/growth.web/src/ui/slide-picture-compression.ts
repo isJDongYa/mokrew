@@ -1,8 +1,8 @@
 import { pictureExportNames } from '@mokrew/document/drawing/pptx-picture-export';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
-import { button, element, field, input } from './dom.js';
-import { numeric, object, officeLabel, records, stringValue, type Caption, type Fields } from './office-ribbon.js';
-import { decodePictureData, pictureBitmap, pictureSurface } from './pptx-picture-batch.js';
+import { button, element, field, input } from '@mokrew/workbench/ui/elements';
+import { numeric, object, officeLabel, records, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
+import { decodePictureData, pictureBitmap, pictureSurface } from '@mokrew/workbench/ui/picture';
 import { slideTargets } from './slide-canvas-controls.js';
 import { slidePictureResources } from './slide-picture-resources.js';
 import type { Workbench } from './web.js';

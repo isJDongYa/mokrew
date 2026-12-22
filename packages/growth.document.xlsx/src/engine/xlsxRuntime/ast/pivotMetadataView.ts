@@ -152,15 +152,22 @@ export function pivotCalculations(catalog:XlsxPivotMetadata|undefined,table:Pivo
       member,field,formula:item.formula};
   });
   const axis=table.rowAxis?.fields[0],measure=table.dataFields[0];
+  const shared=cache&&(catalog?.pivotTables?.filter(t=>usesCache(t,cache)).length??0)>1;
   const reason=!cache?.records?.rows?.length||cache.source.kind!=='worksheet'?'需要本地工作表和完整的缓存记录。':
-    catalog?.pivotTables?.filter(t=>usesCache(t,cache)).length!==1||cache.extensionCacheId!==undefined?
+    cache.extensionCacheId!==undefined?
       '请先分离共享缓存和切片器。':
     !table.location||!table.rowAxis?.items?.length||table.rowAxis.fields.length!==1||
       !table.columnAxis||table.columnAxis.fields.length>1||table.dataFields.length!==1||measure?.subtotal!=='sum'||
       measure.showDataAs!=='normal'||table.pageFields?.length||cache.fields.some(f=>f.group)||
       table.fields?.some(f=>f.items?.some(i=>i.hidden))?'需要单行字段、至多一个列字段、未筛选的求和透视表。':
     items.some(i=>i.field!==axis||!i.name||!i.formula)?'当前计算项的轴或作用区域不支持修改。':'';
-  return {fields,items,reason,available:!reason};
+  // An independent local cache can be created in the same AST transaction as
+  // the first calculation. A linked control or computed source must stay shared.
+  const canIsolate=!!shared&&!reason&&!items.length&&!fields.length&&!!cache?.source.reference&&
+    !cache.source.definedName&&(!cache.dynamicSource||cache.dynamicSource.kind==='empty')&&
+    ![...catalog?.pivotLinks?.slicers??[],...catalog?.pivotLinks?.timelines??[]]
+      .some(control=>control.references.some(ref=>sameName(ref.name,table.name)));
+  return {fields,items,reason:reason||(shared?'请先分离共享缓存和切片器。':''),available:!reason&&!shared,canIsolate};
 }
 
 export function xlsxPivotOutline(catalog: XlsxPivotMetadata | undefined, partPath: string | undefined) {
@@ -174,6 +181,13 @@ export function xlsxPivotOutline(catalog: XlsxPivotMetadata | undefined, partPat
         ...(cache?.source.kind==='external'&&table.pageFields?.length===1?{pageField:table.pageFields[0]?.field}:{}),
         calculations:pivotCalculations(catalog,table,cache),
         grouped:cache?.fields.some(f=>!!f.group),
+        measureCount:table.dataFields.length,valueCaption:measure?.name,
+        rowGrandIndex:table.rowAxis?.items?.findIndex(item=>item.kind==='grand'),
+        columnGrandIndex:table.columnAxis?.items?.findIndex(item=>item.kind==='grand'),
+        columnLabels:column===undefined?undefined:table.columnAxis?.items?.map(item=>{
+          const key=table.fields?.[column]?.items?.[item.indexes[0]!]?.cacheIndex;
+          return item.kind==='grand'||key===undefined?null:cache?.fields[column]?.sharedItems?.[key];
+        }),
         rowLabels:row===undefined?undefined:table.rowAxis?.items?.map(item=>{
           const cacheIndex=table.fields?.[row]?.items?.[item.indexes[0]!]?.cacheIndex;
           return item.kind==='grand'||cacheIndex===undefined?null:cache?.fields[row]?.sharedItems?.[cacheIndex];

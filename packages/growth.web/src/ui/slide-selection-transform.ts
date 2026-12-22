@@ -3,9 +3,9 @@ import type { DrawingBounds, DrawingFrame, DrawingTransform } from '@mokrew/docu
 import { fitDrawingLine, isStraightDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
 import { resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry-core';
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
-import { button, element } from './dom.js';
-import { numeric, object, officeLabel, records, stringValue } from './office-ribbon.js';
-import type { Caption, Fields } from './office-ribbon.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import { numeric, object, officeLabel, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
 import { resizeAxes, resizeDirections, resizePositions, slideParentGroup, slideSelectionRoots, slideShapeBounds,
   suppressSlideGestureClick, trackPointer } from './slide-canvas-controls.js';
 import type { SlideResizeDirection } from './slide-canvas-controls.js';

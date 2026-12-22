@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync,writeFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {unzipSync,zipSync} from 'fflate';
 import {createXlsxDocumentSession as open,createEmptyXlsxDocumentSession as blank} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
@@ -66,6 +66,140 @@ TIMEVALUE TINV TODAY TRANSPOSE TREND TRIM TRIMMEAN TRUE TRUNC TTEST TYPE UPPER U
 VARP VARPA VDB VLOOKUP WEEKDAY WEEKNUM WEIBULL WORKDAY WORKDAY.INTL XIRR XNPV YEAR YEARFRAC YIELD
 YIELDDISC YIELDMAT ZTEST
 `.trim().split(/\s+/u);
+
+test('S-00 locally evaluated standard calls reject too few or too many argument slots',()=>{
+  const local=new Map(xlsxFunctionInventory.filter(item=>item.support==='recalculate').map(item=>[item.name,item]));
+  const external=standardNames.filter(id=>!local.has(id));
+  assert.deepEqual(external,['CUBEKPIMEMBER','CUBEMEMBER','CUBEMEMBERPROPERTY','CUBERANKEDMEMBER','CUBESET','CUBESETCOUNT','CUBEVALUE','RTD']);
+  const cases=[];
+  for(const id of standardNames){
+    const item=local.get(id);
+    if(!item)continue;
+    const min=item.minimumArguments??1,max=item.maximumArguments;
+    for(const count of [min-1,max+1]){
+      if(count<0)continue;
+      const cell='B'+(cases.length+1);
+      cases.push({id,min,max,count,cell,expression:id+'('+Array(count).fill('1').join(',')+')'});
+    }
+  }
+  const s=blank(name,options);
+  try{
+    batch(s,...cases.map(({cell,expression})=>formula(cell,expression)));recalc(s);
+    const before=cases.map(({cell})=>read(s,cell).formula.text);
+    roundTrip(s,u=>{
+      for(const [i,row] of cases.entries()){
+        const value=read(u,row.cell);
+        assert.equal(value.value,'#VALUE!',row.expression);
+        assert.equal(value.formula.text,before[i]);
+      }
+    });
+    if(process.env.MOKREW_XLSX_ARITY_EVIDENCE)writeFileSync(process.env.MOKREW_XLSX_ARITY_EVIDENCE,JSON.stringify({
+      external,probes:cases.map(row=>({...row,observed:read(s,row.cell).value})),
+    },null,2)+'\n');
+  }finally{s.close()}
+});
+
+test('S-00 reference-valued calls propagate calculated errors and keep unavailable caches distinct',()=>{
+  const cases=[
+    'INDIRECT(#NAME?)','INDIRECT("A1",#NAME?)','INDIRECT(B1)','ROW(INDIRECT(#NAME?))',
+    'INDIRECT(IF(TRUE,#NAME?,"A1"))','INDEX(A1:A2,#NAME?)','OFFSET(A1,#NAME?,0)',
+    'COLUMN(OFFSET(A1,0,#NAME?))','ROW(CHOOSE(#NAME?,A1,A2))','SUM(A1:INDIRECT(#NAME?))',
+    'SUM(INDIRECT(#NAME?):A2)','INDEX(INDIRECT(#NAME?),1)','ROWS(INDIRECT(#NAME?))',
+    'INDIRECT(IF(TRUE,#NAME?,UNKNOWNLOCAL()))','INDIRECT(C1)','C1+1','RANDBETWEEN(C1,5)',
+  ];
+  for(const conformance of ['strict','transitional']){
+    const s=blank(name,options);
+    try{
+      s.apply({kind:'document.setConformance',conformance});
+      batch(s,set('A1',21),set('A2',42),formula('B1','#NAME?'),set('B2',false),
+        {kind:'sheet.setTypedCell',sheetId:sheet,cell:'C1',content:{kind:'error',code:'#NAME?'}},
+        ...cases.map((text,i)=>formula('D'+(i+1),text)),
+        formula('E1','ERROR.TYPE(INDIRECT(#NAME?))'),formula('E2','IFERROR(INDIRECT(#NAME?),17)'),
+        formula('E3','INDIRECT(IF(B2,UNKNOWNLOCAL(),"A1"))'),formula('E4','SUM(INDIRECT("A1"):A2)'),
+        formula('E5','INDIRECT(#DIV/0!,#NAME?)'),formula('E6','INDIRECT(IF(B2,#NAME?,"A2"))'),
+        formula('F1','IF(B2,#NAME?,TRANSPOSE({21,42}))',{kind:'array',range:'F1:F2'}));
+      recalc(s);
+      const check=(doc,changed)=>{
+        for(const [i,text] of cases.entries()){
+          const c=read(doc,'D'+(i+1));
+          assert.equal(c.value,'#NAME?',text);
+          assert.equal(c.valueKind,'error',text);
+          assert.equal(c.calculationIssue,undefined,text);
+        }
+        assert.deepEqual(values(doc,'E1 E2 E3 E4 E5 E6'),[5,17,21,63,'#DIV/0!',changed?'#NAME?':42]);
+        assert.equal(read(doc,'E3').calculationIssue?.code,changed?'#NAME?':undefined);
+        if(changed)assert.equal(read(doc,'E3').calculationIssue?.state,'cached');
+        assert.equal(read(doc,'E6').calculationIssue,undefined);
+        assert.deepEqual(values(doc,'F1 F2'),changed?['#NAME?','#NAME?']:[21,42]);
+      };
+      check(s,false);
+      s.apply(set('B2',true));check(s,true);
+      assert.ok(s.undo());check(s,false);
+      assert.ok(s.redo());check(s,true);
+      roundTrip(s,doc=>check(doc,true));
+    }finally{s.close()}
+  }
+});
+
+test('S-00 standard error literals through all locally calculated standard functions',()=>{
+  const errors=['#NULL!','#DIV/0!','#VALUE!','#REF!','#NAME?','#NUM!','#N/A'];
+  const items=xlsxFunctionInventory.filter(item=>item.support==='recalculate'&&standardNames.includes(item.name));
+  assert.equal(items.length,348);
+  const expected=(id,code)=>{
+    // For these four functions a broken reference is distinct from a non-reference operand.
+    if(['AREAS','COLUMN','OFFSET','ROW'].includes(id))return code==='#REF!'?code:'#VALUE!';
+    if(['FALSE','NA','NOW','RAND','TODAY','TRUE'].includes(id))return '#VALUE!';
+    if(id==='ERROR.TYPE')return errors.indexOf(code)+1;
+    if(['COUNT','COUNTBLANK'].includes(id))return 0;
+    if(['COUNTA','IFERROR'].includes(id))return 1;
+    if(id==='TYPE')return 16;
+    if(['ISERROR','ISNONTEXT'].includes(id))return true;
+    if(['ISBLANK','ISLOGICAL','ISNUMBER','ISREF','ISTEXT'].includes(id))return false;
+    if(id==='ISERR')return code!=='#N/A';
+    if(id==='ISNA')return code==='#N/A';
+    return code;
+  };
+  const records=[];
+  for(const code of errors){
+    const s=blank(name,options);
+    try{
+      const probes=items.map(({name:id,minimumArguments=1},j)=>{
+        const text=id+'('+[code,...Array(Math.max(0,minimumArguments-1)).fill('1')].join(',')+')';
+        return {id,text,cell:'D'+(j+1),expected:expected(id,code)};
+      });
+      batch(s,...probes.map(({cell,text})=>formula(cell,text)));recalc(s);
+      const initial=probes.map(({cell})=>read(s,cell));
+      roundTrip(s,doc=>{
+        for(const [j,{cell,text,expected}]of probes.entries()){
+          const c=read(doc,cell);
+          assert.equal(c.value,expected,text);
+          assert.equal(c.formula.text,initial[j].formula.text,text);
+          assert.equal(c.calculationIssue,undefined,text);
+          if(typeof expected==='string')assert.equal(c.valueKind,'error',text);
+        }
+      });
+      records.push({code,probes:probes.map((q,j)=>({...q,observed:initial[j].value}))});
+    }finally{s.close()}
+  }
+  if(process.env.MOKREW_XLSX_ERROR_EVIDENCE)writeFileSync(process.env.MOKREW_XLSX_ERROR_EVIDENCE,
+    JSON.stringify(records,null,2)+'\n');
+});
+
+test('S-00 COUNTA counts nonblank values independently of argument positions',()=>{
+  const s=blank(name,options);
+  try{
+    const many=count=>'COUNTA('+Array(count).fill('1').join(',')+')';
+    batch(s,{kind:'sheet.setRange',sheet,startCell:'A1',values:Array.from({length:300},(_,i)=>[i])},
+      formula('B1','COUNTA(A1:A300)'),formula('B2',many(255)),formula('B3',many(256)),
+      formula('B4','COUNTA()'),formula('B5','COUNTA("",1/0,FALSE,A301)'),formula('B6','COUNTA({1,2,3,4,5})'));
+    recalc(s);
+    const check=(u,first)=>assert.deepEqual(values(u,'B1 B2 B3 B4 B5 B6'),[first,255,'#VALUE!','#VALUE!',3,5]);
+    check(s,300);
+    s.apply(set('A299',null));check(s,299);
+    assert.ok(s.undo());check(s,300);assert.ok(s.redo());check(s,299);
+    roundTrip(s,u=>check(u,299));
+  }finally{s.close()}
+});
 
 test('S-44 standard names, unprefixed and qualified MS-XLSX names, scoped calls and unknowns',()=>{
   assert.equal(new Set(standardNames).size,356);

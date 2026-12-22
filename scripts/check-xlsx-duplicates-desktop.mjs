@@ -1,4 +1,5 @@
 // Run with node_modules/.bin/electron scripts/check-xlsx-duplicates-desktop.mjs
+import { sheetDialogStyles } from './xlsx-dialog-styles.mjs';
 import {app,BrowserWindow} from 'electron';
 import {buildSync} from 'esbuild';
 import assert from 'node:assert/strict';
@@ -28,7 +29,7 @@ const main=async()=>{
   const script=buildSync({stdin:{resolveDir:process.cwd(),contents:`
     import {rangeOperations} from './packages/growth.web/src/ui/sheet-range-tools.ts';
     import {OfficeTools} from './packages/growth.web/src/ui/office-ribbon.ts';
-    import {newWorksheetSelection} from './packages/growth.web/src/ui/document-view.ts';
+    import {newWorksheetSelection} from './packages/growth.document.xlsx/src/ui/worksheet-selection.ts';
     import {Popups} from './packages/growth.web/src/ui/dom.ts';
     const app={popups:new Popups(document.querySelector('#overlays')),language:'zh',tr:key=>key,
       act:fn=>{Promise.resolve(fn()).catch(error=>window.failure=String(error))}};
@@ -60,7 +61,7 @@ const main=async()=>{
     window.cancel=()=>panel().querySelector('.sheet-range-footer button').click();
   `},platform:'browser',bundle:true,write:false,format:'iife'}).outputFiles[0].text;
   await window.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent('<!doctype html><html lang="zh-CN"><body><section id="tools"></section><div id="overlays"></div></body></html>'));
-  for(const name of ['workbench','panels'])await window.webContents.insertCSS(readFileSync('packages/growth.web/assets/'+name+'.css','utf8'));
+  await window.webContents.insertCSS(await sheetDialogStyles());
   await run(script);
   const respond=async()=>{
     let request;

@@ -8,7 +8,7 @@ import {setup,save,sha,sample,read,parse} from './pdf-core-runtime.mjs';
 
 const file='pdf-34-calibration-packet-protection.pdf';
 const tree=resolve(process.env.MOKREW_DOCUMENT_TREE??'dist/tree');
-const {pdfReadSelectorSchema}=await import(pathToFileURL(join(tree,'node_modules/@mokrew/growth.documents/dist/pdf-read.js')));
+const {pdfReadSelectorSchema}=await import(pathToFileURL(join(tree,'node_modules/@mokrew/contracts/dist/document-tools.js')));
 const scopes=pdfReadSelectorSchema.properties.scope.enum.filter(scope=>scope!=='capabilities');
 
 test('PDF-KQ-020 the authenticated no-copy report lists static operations without inspecting content',()=>setup(async({send,query,project})=>{

@@ -224,7 +224,7 @@ export async function checkTabPositions(ctx){
     assert.deepEqual(names,[...before.split('|'),'移至最后']);
     const check=dialog+' input[type=checkbox]';
     await ctx.valueOf(books,'other');
-    assert.ok(await evaluate(ui(check)+'.checked&&'+ui(check)+'.disabled'));
+    assert.ok(await evaluate('!'+ui(check)+'.checked&&!'+ui(check)+'.disabled'));
     await ctx.valueOf(books,'here');
     if((await evaluate(ui(check)+'.checked'))!==copy)await click(check);
     await ctx.valueOf(list,String(index));
@@ -235,7 +235,7 @@ export async function checkTabPositions(ctx){
   const start='Review|Sheet1',moved='Sheet1|Review',copied='Sheet1 (2)|Review|Sheet1';
   await transfer(0,false,start,moved);await transfer(2,false,moved,start);await transfer(0,true,start,copied);
   assert.equal(await cell('Sheet1 (2)'),'917');
-  await prove('U-P09',{start,moved,copied,localCopy:await cell('Sheet1 (2)'),external:'copy-only'});
+  await prove('U-P09',{start,moved,copied,localCopy:await cell('Sheet1 (2)'),external:'move-or-copy'});
   const drag=async(from,to,before,after,right)=>{
     const start=await ctx.mousePoint(tab(from)),end=await measure(tab(to));
     const x=right?end.right-5:end.x+5;

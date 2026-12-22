@@ -15,6 +15,7 @@ export const wordGroupGeometryFixtures = [strict,group];
 export async function checkDocxGroupGeometry(context) {
   const { openOffice, reopenSavedOffice, saveDocument, evaluate, until, shot, hit, click, valueOf, toggleMax, project,
     savedChecklistSamples, ui, call, waitForForm, passed } = context;
+  await context.resize(1780,1000);
   const model = id => surface + ' [data-diagram-model="' + id + '"]';
   const within = (left,right) => Math.abs(left-right)<1.5;
   const shown = word => until(() => evaluate(ui(paper) + '?.innerText.includes(' + JSON.stringify(word) + ')'),'paint ' + word);
@@ -24,6 +25,7 @@ export async function checkDocxGroupGeometry(context) {
   ];
   async function verify(locked,label,shotName) {
     const source = model('104') + ' img';
+    await hit('Use actual size for the native quarter-turn geometry','.word-zoom-controls button[aria-label="原始大小"]');
     await until(() => evaluate(ui(source) + '?.naturalWidth === 64'),'draw the group child image at its native location');
     assert.equal(await evaluate(ui(surface) + '.hasAttribute("data-word-locked-canvas")'),locked);
     assert.equal(await evaluate(ui(surface) + '.getAttribute("aria-label")'),label + ' · source coordinate geometry');

@@ -1,4 +1,4 @@
-import { object, stringValue, type Fields } from './office-ribbon.js';
+import { object, stringValue, type Fields } from '@mokrew/workbench/ui/values';
 import { wordRunFormatting, type WordFormatRange } from './word-format-controls.js';
 
 export type WordFormatSample = { format: Fields; paragraph?: Fields };

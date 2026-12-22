@@ -7,7 +7,7 @@ import type { Resources } from '@mokrew/growth.resources/resources';
 import type { Store } from '@mokrew/storage';
 import type { Trait } from '@mokrew/trait';
 import type { Tree, Wiring } from '@mokrew/growth';
-import type { GrowthContext } from '@mokrew/growth/module';
+import type { EntryContext } from '@mokrew/growth/module';
 
 function sources(wiring: Wiring) {
   return {
@@ -19,7 +19,7 @@ function sources(wiring: Wiring) {
   };
 }
 type Sources = ReturnType<typeof sources>;
-function project(state: Sources, version: string, data: Store, tree: Tree, actions: string[], includeSessions = true, fileObserver?: unknown) {
+function project(state: Sources, version: string, data: Store, tree: Pick<Tree, 'instances' | 'declarations'>, actions: string[], includeSessions = true, fileObserver?: unknown) {
   const ready = new Set(tree.instances().map(instance => instance.id));
   const declarations = tree.declarations().filter(growth => ready.has(growth.id));
   return {
@@ -46,7 +46,7 @@ export interface Entry {
 }
 export type ClientEntry = Pick<Entry, 'dispatch' | 'cursor' | 'subscribe' | 'asset'>;
 
-export function start(wiring: Wiring, { tree, store, version }: GrowthContext): Entry & { release(): void } {
+export function start(wiring: Wiring, { tree, store, version }: EntryContext): Entry & { release(): void } {
   const owner = sources(wiring);
   let sequence = 0;
   const cursor = () => ({ tree: tree.seed.tree, boot: tree.seed.incarnation, sequence });

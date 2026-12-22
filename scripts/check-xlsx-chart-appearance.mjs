@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import {strFromU8,strToU8,unzipSync,zipSync} from 'fflate';
 import {open,first,second,file,options,sample,drawing,chart,series,query,set,command,edit,area,add,
   reject,round,setup,axes,profile,withChartAgent} from './xlsx-chart-test-helpers.mjs';
-import {renderOfficeChart} from '../dist/tree/node_modules/@mokrew/growth.web/dist/ui/office-chart.js';
+import {renderOfficeChart} from '../dist/tree/node_modules/@mokrew/growth.web/dist/ui/sheet-chart-render.js';
 import {sheetChartScale} from '../dist/tree/node_modules/@mokrew/growth.web/dist/ui/sheet-chart-scale.js';
 
 const combo='xlsx-88-chart-axes-and-elements.xlsx',dates='xlsx-84-specialized-charts-and-axes.xlsx';
@@ -325,6 +325,49 @@ test('C-101/C-102 Agent reads styles, references, axis bounds, error bars and tr
   });
 });
 
+test('S-45 forecast endpoints stay inside the plot and the fitted equation appears once',()=>{
+  const previous=globalThis.document,labels=[],paths=[];
+  let active=[];
+  const context=new Proxy({
+    measureText:text=>({width:text.length*7}),
+    fillText:text=>labels.push(text),
+    beginPath(){active=[]},
+    moveTo(x,y){active.push([x,y])},
+    lineTo(x,y){active.push([x,y])},
+    stroke(){if(this.strokeStyle==='#865363' && active.length===2)paths.push(active)}
+  },{get:(obj,key)=>obj[key]??(()=>{})});
+  globalThis.document={createElement:()=>({getContext:()=>context,dataset:{},
+    setAttribute(key,value){this[key]=value},getAttribute(key){return this[key]}})};
+  const file='xlsx-91-drawing-sources.xlsx',book=open(file,sample(file));
+  try{
+    const draw=book.readWorkbookView({view:'workbench'}).workbook.sheets[1].drawings[0];
+    const hits=[],canvas=renderOfficeChart(draw.chart,{},hits);
+    assert.equal(canvas.dataset.secondaryAxisBounds,'0:24');
+    assert.deepEqual(labels.filter(t=>t==='y = 4x + 0'),['y = 4x + 0']);
+    const [left,top,width,height]=hits.find(h=>h.kind==='plot').box;
+    const step=width/7;
+    const close=(value,expected)=>assert.ok(Math.abs(value-expected)<1e-8,JSON.stringify({value,expected}));
+    const path=paths.find(([[,y],[,end]])=>y===top+height&&end===top);
+    assert.ok(path,JSON.stringify(paths));
+    close(path[0][0],left+step/2);close(path[1][0],left+width-step/2);
+    const points=hits.filter(h=>h.kind==='point'&&h.seriesIndex===1);
+    assert.equal(points.length,4);
+    const right=[7,11,9,16];
+    for(const {pointIndex,box:[x,y,w,h]}of points){
+      close(x+w/2,left+(1.5+pointIndex)*step);
+      close(y+h/2,top+height*(1-right[pointIndex]/24));
+    }
+    const custom=structuredClone(draw.chart);
+    custom.plots[1].series[0].trendlines=[{type:'exp',displayEquation:true,equationLabel:'Authored fit'}];
+    labels.length=0;
+    renderOfficeChart(custom);
+    assert.deepEqual(labels.filter(t=>t==='Authored fit'),['Authored fit']);
+  }finally{
+    book.close();
+    if(previous===undefined)delete globalThis.document;
+    else globalThis.document=previous;
+  }
+});
 test('C-102 workbook projection plots logarithmic midpoint and omits nonpositive data in canvas hit targets',()=>{
   const previous=globalThis.document;
   // Only record renderer geometry. No browser or desktop is required for this test.

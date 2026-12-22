@@ -1,10 +1,10 @@
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
-import { element } from './dom.js';
+import { element } from '@mokrew/workbench/ui/elements';
 import { trackPointer } from './slide-canvas-controls.js';
-import { numeric, object, records, stringValue } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import { mountWordPathPoints, type WordPathPoint } from './word-path-points.js';
-import type { Caption } from './office-ribbon.js';
+import type { Caption } from '@mokrew/workbench/ui/values';
 import { rememberWordShape } from './word-shape-connections.js';
 import { mountWordDrawingControls, type WordDrawingControls } from './word-picture.js';
 

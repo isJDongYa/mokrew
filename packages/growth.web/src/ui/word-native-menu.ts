@@ -1,7 +1,21 @@
-import type { MenuAction } from './dom.js';
+import type { MenuAction } from '@mokrew/workbench/ui/elements';
 
-export type WordMenuEntry = MenuAction & { section:string; group?:string };
-type CommandRow = [string,string,string,boolean,boolean|null];
+export type WordMenuEntry = MenuAction & { section:string; group?:string; subgroup?:string };
+type CommandRow = [string,string,string,boolean,boolean|null,boolean?,string?];
+
+// Keep the original commands and their selection-bound state. An application
+// menu cannot click a popup whose tab may be hidden by the user.
+type Activate=(control:HTMLButtonElement)=>void;
+type Branch=(section:string,activate:Activate)=>WordMenuEntry[];
+const branches=new WeakMap<HTMLButtonElement,Branch>();
+export function wordMenuBranch(button:HTMLButtonElement,entries:Branch) {
+  branches.set(button,entries);
+  return button;
+}
+export function wordMenuChildren(button:HTMLButtonElement,section:string,activate:Activate) {
+  const actions=branches.get(button)?.(section,activate);
+  return actions?.map(entry=>({...entry,disabled:entry.disabled||button.disabled}));
+}
 
 // Selection-dependent commands are re-resolved on every publication, even if
 // their captions and availability did not change. Only the current document
@@ -26,9 +40,13 @@ export function wordNativeMenu(signal:AbortSignal,active:()=>boolean,
     frame=0;
     if(!allowed()){commands=[];send([]);return}
     commands=entries();
-    const rows:CommandRow[]=commands.map(({section,group,label,disabled,checked})=>[
-      section,group??'',label.replace(/[\u0000-\u001f\u007f]/gu,' ').slice(0,160),!disabled,checked??null,
-    ]);
+    const rows=commands.map(({section,group,subgroup,label,disabled,checked,separated})=>{
+      const row:CommandRow=[
+        section,group??'',label.replace(/[\u0000-\u001f\u007f]/gu,' ').slice(0,160),!disabled,checked??null,!!separated,
+      ];
+      if(subgroup)row[6]=subgroup;
+      return row;
+    });
     send(rows);
   }
   const schedule=()=>{if(!frame&&!signal.aborted)frame=requestAnimationFrame(sync)};
@@ -40,12 +58,16 @@ export function wordNativeMenu(signal:AbortSignal,active:()=>boolean,
       if(!ready||!allowed()||signal.aborted)return;
       // Resolve the target by the menu path again after composing or reflow.
       const current=entries().find(action=>action.section===command.section&&
-        action.group===command.group&&action.label===command.label);
+        action.group===command.group&&action.subgroup===command.subgroup&&action.label===command.label);
       if(current&&!current.disabled)current.run();
       schedule();
     });
   });
-  window.addEventListener('focus',schedule,{signal});
+  // Copying does not edit the document or move the selection. Refresh the
+  // desktop's format check after the clipboard commit and on returning to it.
+  const republish=()=>{if (active() && last) last='!';schedule()};
+  window.addEventListener('focus',republish,{signal});
+  window.addEventListener('copy',republish,{signal});
   window.addEventListener('focusin',schedule,{signal});
   window.addEventListener('focusout',schedule,{signal});
   signal.addEventListener('abort',()=>{
@@ -54,5 +76,5 @@ export function wordNativeMenu(signal:AbortSignal,active:()=>boolean,
     commands=[];
     send([]);
   },{once:true});
-  return schedule;
+  return (clipboardChanged=false)=>clipboardChanged?republish():schedule();
 }

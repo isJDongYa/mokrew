@@ -1,4 +1,4 @@
-import { button, element, input } from './dom.js';
+import { button, element, input } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from './web.js';
 
 type SheetTab = { control: HTMLButtonElement; id: string; name: string; index: number };

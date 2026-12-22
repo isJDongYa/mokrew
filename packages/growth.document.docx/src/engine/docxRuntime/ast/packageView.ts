@@ -1,3 +1,4 @@
+import { docxDefinitionView, type DefinitionWord } from './definitionView.js';
 import { docxDrawingDeclarations } from './drawingDeclarations.js';
 import { SUPPORTED_DOCX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { docxXmlPartLocations, type DocxXmlPart } from './xmlPart.js';
@@ -21,7 +22,7 @@ export function docxStandardProfile(profile: 'strict' | 'transitional') {
 }
 
 export type DocxPackageView = {
-  word?: { partDiagnostics?: readonly { part: string }[] };
+  word?: DefinitionWord & { partDiagnostics?: readonly { part: string }[] };
   source: {
     standard: ReturnType<typeof docxStandardProfile>;
     parts: readonly { path: string; contentType?: string; representation: 'xml-ast' | 'deferred-resource' | 'opaque-part' }[];
@@ -96,7 +97,7 @@ export function readDocxPackageView(ast: DocxPackageView, id: string | undefined
   const pictureFields=xml&&docxPictureFields(xml,offset,limit);
   const propertyValues = xml && docxPropertyView(xml,standard.profile,part.contentType,offset,limit);
   const relationshipFields=xml&&ast.container&&docxRelationshipFields(xml,ast.container.relationshipSets,offset,limit);
-  const detail = { ...describe(part), ...referenceReport(ast, part.path, xml),
+  const detail = { ...describe(part), ...docxDefinitionView(ast.word,part.path,offset,limit), ...referenceReport(ast, part.path, xml),
     ...(drawingDeclarations?{drawingDeclarations}:{}),
     ...(sharedValues?{sharedValues}:{}),
     ...(pictureFields?{pictureFields}:{}),

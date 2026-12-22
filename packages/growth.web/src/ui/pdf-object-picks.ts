@@ -1,4 +1,4 @@
-import type { Fields } from './office-ribbon.js';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import { pdfHitClips } from './pdf-path-hit.js';
 import type { PdfHitClip, PdfHitShape } from './pdf-path-hit.js';
 

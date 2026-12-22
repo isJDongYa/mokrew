@@ -1,4 +1,4 @@
-import { button, element } from './dom.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
 import type { ConsolidationContext } from './sheet-consolidate.js';
 import type { Workbench } from './web.js';
 

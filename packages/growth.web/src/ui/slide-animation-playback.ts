@@ -1,8 +1,8 @@
 import { motionAxes, parseMotionPath } from './slide-motion-coordinates.js';
 import { animateCounter,effectFrames,emphasize,revealEffect } from './slide-effect-frames.js';
 import { pptxEffectPlayback, pptxEffectPreset, pptxEffectTimeline, pptxEffectDuration, pptxLetterUnits } from '@mokrew/document/drawing/pptx-timeline';
-import { numeric, object, records, stringValue } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import { transitionStart } from './slide-transition-player.js';
 import { mountSlideMediaPlayback, observeSlideMediaBookmark } from './office-slide-media.js';
 

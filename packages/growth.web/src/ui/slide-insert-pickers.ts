@@ -1,10 +1,11 @@
 import { openSlideDiagramPicker } from './slide-diagram-picker.js';
 import { openSlideChartPicker } from './slide-chart-picker.js';
-import { button, element } from './dom.js';
-import type { Anchor } from './dom.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import type { Anchor } from '@mokrew/workbench/ui/elements';
 import type { PptxPlaceholderContent } from '@mokrew/document/drawing/pptx-placeholders';
-import { numeric, object, officeLabel, records, solidColor, stringValue } from './office-ribbon.js';
-import type { Caption, Fields, OfficeTools } from './office-ribbon.js';
+import { numeric, object, officeLabel, records, solidColor, stringValue } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeTools } from './office-ribbon.js';
 import { slideShapeBounds } from './slide-canvas-controls.js';
 import { mountSlideStyleGallery, slideStyleThumbnail } from './slide-style-gallery.js';
 import type { OfficeView } from './office-workbench.js';

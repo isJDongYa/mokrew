@@ -1,3 +1,4 @@
+import docxMenus from './docx-menu-scenarios.cjs';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -80,6 +81,7 @@ try {
   const pdfLegacyOnly = scope => checklist || pdfLegacyChecklist && ['1', scope].includes(pdfLegacyScope);
   const pdfLegacyLayerFixture = process.env.MOKREW_PDF_LEGACY_LAYER_FIXTURE;
   const checkpoint35 = process.env.MOKREW_DOCUMENT_CHECKLIST === '35';
+  const {utilityMenus,fileMenus,editMenus,viewMenus,pageMenus,tableMenus,textMenus,nativeMenus}=docxMenus;
   const docxSource = process.env.MOKREW_DOCUMENT_CHECKLIST === '36';
   const docxScenarios = [];
   const docxBatch = process.env.MOKREW_DOCUMENT_CHECKLIST;
@@ -257,6 +259,76 @@ try {
       storyPaperLayout: ['./check-docx-story-paper-desktop.mjs','mixed','paperLayout'],
       paragraphLayoutEnds: ['./check-docx-context-alignment-desktop.mjs','paragraphLayoutAlignmentFixtures','paragraphLayoutEnds'],
       storyMathDetails: ['./check-docx-math-details-desktop.mjs','fixtures','run'],
+      pointCell: ['./check-docx-chart-points-desktop.mjs','files','checkChartPoints'],
+      pointPie: ['./check-docx-chart-points-desktop.mjs','files','checkChartPoints'],
+      pointLevel: ['./check-docx-chart-points-desktop.mjs','files','checkChartPoints'],
+      pointGuid: ['./check-docx-chart-points-desktop.mjs','files','checkChartPoints'],
+      pointBubble: ['./check-docx-chart-points-desktop.mjs','files','checkChartPoints'],
+      domainProperty: ['./check-docx-domain-property-desktop.mjs','files','domainProperties'],
+      vmlSize: ['./check-docx-vml-resize-desktop.mjs','files','checkVmlResize'],
+      intrinsicFields: ['./check-docx-intrinsic-fields-desktop.mjs','files','checkIntrinsicFields'],
+      runningReference: ['./check-docx-running-reference-desktop.mjs','files','checkRunningReference'],
+      extendedSymbol: ['./check-docx-extended-symbol-desktop.mjs','files','checkExtendedSymbol'],
+      typeLigatures: ['./check-docx-ligature-desktop.mjs','files','checkLigatures'],
+      typeLegacy: ['./check-docx-ligature-desktop.mjs','files','checkLigatures'],
+      statusOvertype: ['./check-docx-status-reading-desktop.mjs','book','statusOvertype'],
+      statusCount: ['./check-docx-status-reading-desktop.mjs','book','statusCount'],
+      statusTrack: ['./check-docx-status-reading-desktop.mjs','book','statusTrack'],
+      statusPosition: ['./check-docx-status-reading-desktop.mjs','book','statusPosition'],
+      statusPages: ['./check-docx-status-reading-desktop.mjs','book','statusPages'],
+      statusSpelling: ['./check-docx-status-reading-desktop.mjs','spelling','statusSpelling'],
+      statusIgnored: ['./check-docx-status-reading-desktop.mjs','spelling','statusIgnored'],
+      statusTone: ['./check-docx-status-reading-desktop.mjs','themeBook','statusTone'],
+      statusModes: ['./check-docx-status-reading-desktop.mjs','book','statusModes'],
+      statusWriting: ['./check-docx-status-reading-desktop.mjs','book','statusWriting'],
+      statusScreen: ['./check-docx-status-reading-desktop.mjs','book','statusScreen'],
+      statusBackup: ['./check-docx-status-reading-desktop.mjs','book','statusBackup'],
+      statusNumbers: ['./check-docx-status-reading-desktop.mjs','labelled','statusNumbers'],
+      statusSections: ['./check-docx-status-reading-desktop.mjs','sections','statusSections'],
+      statusZoom: ['./check-docx-status-scale-desktop.mjs','book','statusZoom'],
+      statusSlider: ['./check-docx-status-scale-desktop.mjs','book','statusSlider'],
+      statusFit: ['./check-docx-status-scale-desktop.mjs','book','statusFit'],
+      statusOrientation: ['./check-docx-status-scale-desktop.mjs','book','statusOrientation'],
+      developer: ['./check-docx-developer-desktop.mjs','book','developer'],
+      designer: ['./check-docx-developer-desktop.mjs','files','designer'],
+      controlNoGroup: ['./check-docx-control-links-desktop.mjs','book','checkNoGroup'],
+      controlGroup: ['./check-docx-control-links-desktop.mjs','files','checkGroup'],
+      controlUngroup: ['./check-docx-control-links-desktop.mjs','existing','checkUngroup'],
+      controlFormat: ['./check-docx-control-links-desktop.mjs','lockFiles','formatControl'],
+      controlDigest: ['./check-docx-binding-checksum-desktop.mjs','files','checkBindingChecksum'],
+      controlCreated: ['./check-docx-control-links-desktop.mjs','files','checkCreated'],
+      controlLinked: ['./check-docx-control-links-desktop.mjs','files','checkLinked'],
+      controlProperties: ['./check-docx-control-links-desktop.mjs','files','checkControlProperties'],
+      commandHosts: ['./check-docx-command-hosts-desktop.mjs','files','checkDrawingHosts'],
+      linksProof: ['./check-docx-print-text-links-desktop.mjs','files','checkTextLinks'],
+      pointMap: ['./check-docx-chart-points-desktop.mjs','files','checkChartPoints'],
+      pointLabel: ['./check-docx-chart-points-desktop.mjs','files','checkChartPoints'],
+      pointExplode: ['./check-docx-chart-points-desktop.mjs','files','checkChartPoints'],
+      pointNegative: ['./check-docx-chart-points-desktop.mjs','files','checkChartPoints'],
+      pointMarker: ['./check-docx-chart-points-desktop.mjs','files','checkChartPoints'],
+      pointFill: ['./check-docx-chart-points-desktop.mjs','files','checkChartPoints'],
+      pointDisplay: ['./check-docx-chart-points-desktop.mjs','files','checkChartPoints'],
+      pointNumeric: ['./check-docx-chart-points-desktop.mjs','files','checkChartPoints'],
+      ...docxScenarioOnly&&Object.fromEntries(['Mixed','Plain','Auto','Transpose','TextTab','TextComma','TextParagraph'].map(key=>['ribbonGrid'+key,
+        ['./check-docx-grid-ribbon.mjs','ribbonFixtures','gridRibbon']])),
+      ...docxScenarioOnly&&Object.fromEntries(utilityMenus.map(name=>[name,
+        ['./check-docx-menu-utilities-desktop.mjs', ['nativeToolSpell','nativeToolLanguage'].includes(name)?'reviewProofing':
+          name==='nativeToolCompare'?'pair':name==='nativeToolTrack'?'changes':'book','checkNativeTool']])),
+      ...docxScenarioOnly&&Object.fromEntries(fileMenus.map(name=>[name,
+        ['./check-docx-menu-files-desktop.mjs',name==='nativeFileSetup'?'mixed':'book','checkNativeFile']])),
+      ...docxScenarioOnly&&Object.fromEntries(editMenus.map(name=>[name,
+        ['./check-docx-menu-edit-desktop.mjs','book','checkNativeEdit']])),
+      ...docxScenarioOnly&&Object.fromEntries(viewMenus.map(name=>[name,
+        ['./check-docx-menu-views-desktop.mjs',name==='nativeViewNoNote'?'mixed':name==='nativeViewFlow'?'webObjects':name==='nativeViewReview'||name==='nativeViewMarkup'?'changes':'book','checkNativeViews']])),
+      ...docxScenarioOnly&&Object.fromEntries(textMenus.map(name=>[name,
+        ['./check-docx-paragraph-ribbon-desktop.mjs','book','checkNativeParagraphs']])),
+      ...docxScenarioOnly&&Object.fromEntries(tableMenus.map(name=>[name,
+        ['./check-docx-menu-table-desktop.mjs','ribbonFixtures','checkNativeTable']])),
+      ...docxScenarioOnly&&Object.fromEntries(docxMenus.insertMenus.map(name=>[name,
+        ['./check-docx-menu-insert-desktop.mjs','book','checkNativeInsert']])),
+      ...docxScenarioOnly&&Object.fromEntries(pageMenus.map(name=>[name,
+        ['./check-docx-menu-pages-desktop.mjs','book','checkNativePages']])),
+      pointAxis: ['./check-docx-chart-points-desktop.mjs','files','checkChartPoints'],
       chartAxisRepair: ['./check-docx-chart-axes-desktop.mjs','chartFixtures','repairAxis'],
       fontPicker: ['./check-docx-font-picker-desktop.mjs','book','picker'],
       fontMissing: ['./check-docx-font-picker-desktop.mjs','book','missing'],
@@ -313,6 +385,12 @@ try {
       reviewRejectAll: ['./check-docx-review-ribbon-desktop.mjs','reviewChanges','checkReviewRejectAll'],
       reviewLanguage: ['./check-docx-review-ribbon-desktop.mjs','reviewProofing','checkReviewLanguage'],
       reviewSpelling: ['./check-docx-review-ribbon-desktop.mjs','reviewProofing','checkReviewSpelling'],
+      reviewBatchLayout: ['./check-docx-review-ribbon-desktop.mjs','batchFixtures','checkBatchLayout'],
+      reviewCorrection: ['./check-docx-review-targets-desktop.mjs','proofing','checkCorrection'],
+      ownedSettings: ['./check-docx-settings-owners-desktop.mjs','sample','checkSettingOwners'],
+      reviewFinalize: ['./check-docx-review-targets-desktop.mjs','finalDoc','checkFinalize'],
+      reviewInk: ['./check-docx-review-targets-desktop.mjs','ink','checkInk'],
+      reviewInkPages: ['./check-docx-review-targets-desktop.mjs','ink','checkInkPages'],
       reviewPaneLayout: ['./check-docx-review-ribbon-desktop.mjs','reviewChanges','checkReviewPaneLayout'],
       ribbonFilters: ['./check-docx-review-ribbon-desktop.mjs','displayFixtures','checkRibbonFilters'],
       fontCheckHidden: ['./check-docx-font-drafts-desktop.mjs','book','checkHidden'],
@@ -474,12 +552,14 @@ try {
       numberHeader: ['./check-docx-story-presets-desktop.mjs','book','numberHeader'],
       numberFooter: ['./check-docx-story-presets-desktop.mjs','book','numberFooter'],
       numberMirror: ['./check-docx-story-presets-desktop.mjs','book','numberMirror'],
+      facingNumbers: ['./check-docx-story-presets-desktop.mjs','facing','facingNumbers'],
       numberOptions: ['./check-docx-story-presets-desktop.mjs','book','numberOptions'],
       storyItems: ['./check-docx-story-presets-desktop.mjs','both','storyItems'],
       storyLinkOptions: ['./check-docx-story-presets-desktop.mjs','both','storyLinkOptions'],
       storyDeleteOptions: ['./check-docx-story-presets-desktop.mjs','both','storyDeleteOptions'],
       storyAutoText: ['./check-docx-story-presets-desktop.mjs','both','storyAutoText'],
       storyRuleOptions: ['./check-docx-story-presets-desktop.mjs','both','storyRuleOptions'],
+      storyRuleTidal: ['./check-docx-story-presets-desktop.mjs','tidal','storyRuleTidal'],
       storyPhoto: ['./check-docx-story-presets-desktop.mjs','photoFixtures','storyPhoto'],
       storyPageTab: ['./check-docx-story-presets-desktop.mjs','mixed','storyPageTab'],
       storyPageTarget: ['./check-docx-story-presets-desktop.mjs','tidal','storyPageTarget'],
@@ -535,6 +615,19 @@ try {
       imagePaperLocked: ['./check-docx-picture-paper-desktop.mjs','paperPictureFiles','checkLocked'],
       imagePaperBack: ['./check-docx-picture-paper-desktop.mjs','paperPictureFiles','checkBack'],
       imagePaperRatio: ['./check-docx-picture-paper-desktop.mjs','paperPictureFiles','checkRatio'],
+      chapterOrder: ['./check-docx-view-ribbon-desktop.mjs','chapter','chapterOrder'],
+      chapterHeading: ['./check-docx-view-ribbon-desktop.mjs','chapter','chapterHeading'],
+      chapterJump: ['./check-docx-view-ribbon-desktop.mjs','nav','chapterJump'],
+      chapterDisplay: ['./check-docx-view-ribbon-desktop.mjs','longBook','chapterDisplay'],
+      chapterSection: ['./check-docx-view-ribbon-desktop.mjs','mixed','chapterSection'],
+      continuousJoin: ['./check-docx-section-joins-desktop.mjs','mixed','continuousJoin'],
+      parityJoin: ['./check-docx-section-joins-desktop.mjs','mixed','parityJoin'],
+      chapterNumbers: ['./check-docx-chapter-numbers-desktop.mjs','mixed','chapterNumbers'],
+      columnFrames: ['./check-docx-column-frames-desktop.mjs','floatFixtures','columnFrames'],
+      columnTable: ['./check-docx-column-frames-desktop.mjs','book','columnTable'],
+      columnSpan: ['./check-docx-column-frames-desktop.mjs','book','columnSpan'],
+      turnSheets: ['./check-docx-page-navigation-desktop.mjs','labelled','turnSheets'],
+      paperEdges: ['./check-docx-page-navigation-desktop.mjs','edges','paperEdges'],
       outlineDisplay: ['./check-docx-view-ribbon-desktop.mjs','book','outlineDisplay'],
       outlineLevels: ['./check-docx-view-ribbon-desktop.mjs','book','outlineLevels'],
       outlineMoves: ['./check-docx-view-ribbon-desktop.mjs','book','outlineMoves'],
@@ -637,6 +730,10 @@ try {
       boxPaperMove: ['./check-docx-box-paper-desktop.mjs','boxPaperFiles','checkMove'],
       boxPaperTurn: ['./check-docx-box-paper-desktop.mjs','boxPaperFiles','checkTurn'],
       boxPaperLink: ['./check-docx-box-paper-desktop.mjs','boxPaperFiles','checkLink'],
+      boxNumbered: ['./check-docx-box-paper-desktop.mjs','boxPaperFiles','checkBoxNumbered'],
+      boxThree: ['./check-docx-box-paper-desktop.mjs','boxPaperFiles','checkBoxThree'],
+      boxInsets: ['./check-docx-box-paper-desktop.mjs','boxPaperFiles','checkBoxInsets'],
+      boxArt: ['./check-docx-box-paper-desktop.mjs','boxPaperFiles','checkBoxArt'],
       boxPaperVertical: ['./check-docx-box-paper-desktop.mjs','boxPaperFiles','checkVertical'],
       pwInitials: ['./check-docx-writing-layout-desktop.mjs','fixtures','pwInitials'],
       pwColumns: ['./check-docx-writing-layout-desktop.mjs','fixtures','pwColumns'],
@@ -887,6 +984,11 @@ try {
       goOverlay: ['./check-docx-t408-desktop.mjs','t408Fixtures','checkToolTheme'],
       fileDetails: ['./check-docx-file-safety-desktop.mjs','files','checkDetails'],
       fileHistory: ['./check-docx-file-safety-desktop.mjs','files','checkHistory'],
+      countHandbook: ['./check-docx-review-targets-desktop.mjs','book','checkSelectedCount'],
+      countDesk: ['./check-docx-review-targets-desktop.mjs','table','checkSelectedCount'],
+      countMarked: ['./check-docx-review-targets-desktop.mjs','changes','checkSelectedCount'],
+      reviewPassword: ['./check-docx-file-safety-desktop.mjs','files','checkReviewPassword'],
+      reviewPhrases: ['./check-docx-review-phrases-desktop.mjs','sample','checkPhrases'],
       filePassword: ['./check-docx-file-safety-desktop.mjs','files','checkPassword'],
       tableEdgeSources: ['./check-docx-table-constraints-desktop.mjs','constraintFiles','checkEdgeSources'],
       tableNestedWidths: ['./check-docx-table-constraints-desktop.mjs','constraintFiles','checkNestedWidths'],
@@ -1651,6 +1753,13 @@ try {
         fieldRevisions: ['./check-docx-field-revisions-desktop.mjs','fixtures','checkFieldRevisions'],
       } : {}),
       sourceAttributes: ['./check-docx-source-attributes-desktop.mjs', 'wordSourceAttributeFixtures', 'checkDocxSourceAttributes'],
+      legacyReception:['./check-document-legacy-review-desktop.mjs','docxLegacyFixtures','checkLegacyReception'],
+      ...(process.env.MOKREW_DOCX_SCENARIO==='ownerRoundtrip' ? {
+        ownerRoundtrip: ['./check-docx-owner-roundtrip-desktop.mjs', 'ownershipFiles', 'checkOwnerRoundtrip'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='interopReview' ? {
+        interopReview: ['./check-docx-interop-desktop.mjs', 'interopFixtures', 'checkInteropReview'],
+      } : {}),
       ...(process.env.MOKREW_DOCX_SCENARIO==='session417' ? {
         session417: ['./check-docx-session-desktop.mjs', 'sessionFixtures', 'checkSession417'],
       } : {}),
@@ -1695,6 +1804,9 @@ try {
   const xlsxScenarios = [];
   if (process.env.MOKREW_XLSX_SCENARIO) {
     const modules = {
+      ...(process.env.MOKREW_XLSX_SCENARIO==='workbookReviews' ? {
+        workbookReviews: ['./check-xlsx-workbook-reviews-desktop.mjs','reviewFixtures','checkWorkbookReviews'],
+      } : {}),
       styles: ['./check-xlsx-styles-desktop.mjs', 'xlsxStyleFixtures', 'checkXlsxStyles'],
       styleContext: ['./check-xlsx-styles-desktop.mjs', 'xlsxStyleFixtures', 'checkXlsxStyleContext'],
       cellPaint: ['./check-xlsx-cell-paint-desktop.mjs', 'cellPaintFixtures', 'checkCellPaint'],
@@ -1715,6 +1827,7 @@ try {
       packageOpc: ['./check-xlsx-package-desktop.mjs', 'xlsxPackageFixtures', 'checkXlsxPackage'],
       packageSecurity: ['./check-xlsx-package-security-desktop.mjs', 'xlsxPackageSecurityFixtures', 'checkXlsxPackageSecurity'],
       compatibility: ['./check-xlsx-compatibility-desktop.mjs', 'xlsxCompatibilityFixtures', 'checkXlsxCompatibility'],
+      mceChoice: ['./check-xlsx-compatibility-desktop.mjs', 'xlsxChoiceFixtures', 'checkXlsxChoice'],
       schema: ['./check-xlsx-schema-desktop.mjs', 'xlsxSchemaFixtures', 'checkXlsxSchema'],
       printing: ['./check-xlsx-print-desktop.mjs', 'xlsxPrintFixtures', 'checkXlsxPrint'],
       overflow: ['./check-xlsx-overflow-desktop.mjs', 'xlsxOverflowFixtures', 'checkXlsxOverflow'],
@@ -1799,6 +1912,7 @@ try {
       taskPane: ['./check-xlsx-task-pane-desktop.mjs','taskPaneFixtures','checkTaskPane'],
       zoomSelection: ['./check-xlsx-zoom-selection-desktop.mjs','selectionZoomFixtures','checkSelectionZoom'],
       queryRetarget: ['./check-xlsx-query-retarget-desktop.mjs','queryRetargetFixtures','checkQueryRetarget'],
+      querySnapshot: ['./check-xlsx-query-snapshot-desktop.mjs','importedQueryFixtures','checkImportedQuery'],
       queryOutputs: ['./check-xlsx-query-outputs-desktop.mjs','queryOutputsFixtures','checkQueryOutputs'],
       localQueries: ['./check-xlsx-local-queries-desktop.mjs','localQueryFixtures','checkLocalQueries'],
       subtotalUI: ['./check-xlsx-subtotal-desktop.mjs','subtotalFixtures','checkSubtotal'],
@@ -1810,6 +1924,11 @@ try {
       validAlerts: ['./check-xlsx-validity-desktop.mjs','validationFixtures','checkValidationAlerts'],
       validConditions: ['./check-xlsx-validity-desktop.mjs','validationFixtures','checkValidationConditions'],
       validCircles: ['./check-xlsx-validity-desktop.mjs','validationFixtures','checkValidationCircles'],
+      countArguments: ['./check-xlsx-standard-count-desktop.mjs','homeFixtures','checkCountArguments'],
+      visualFormulas: ['./check-xlsx-visual-formulas-desktop.mjs','visualFormulaFixtures','checkVisualFormulas'],
+      dynamicHosts: ['./check-xlsx-dynamic-filter-hosts-desktop.mjs','dynamicHostFixtures','checkDynamicHosts'],
+      dynamicImported: ['./check-xlsx-dynamic-filter-hosts-desktop.mjs','dynamicImportedFixtures','checkImportedDynamicFilters'],
+      quotedValidation: ['./check-xlsx-quoted-lists-desktop.mjs','quotedFixtures','checkQuotedValidation'],
       validLists: ['./check-xlsx-validity-desktop.mjs','validationFixtures','checkValidationLists'],
       validSource: ['./check-xlsx-validity-desktop.mjs','validationFixtures','checkValidationSource'],
       dateExchange: ['./check-xlsx-date-exchange-desktop.mjs', 'dateExchangeFixtures', 'checkDateExchange'],
@@ -1831,6 +1950,7 @@ try {
       paginationParity: ['./check-xlsx-pagination-parity-desktop.mjs', 'xlsxPaginationParityFixtures', 'checkXlsxPaginationParity'],
       pageBoundaries: ['./check-xlsx-page-boundaries-desktop.mjs', 'xlsxPageBoundaryFixtures', 'checkXlsxPageBoundaries'],
       nativeWriteback: ['./check-xlsx-native-writeback-desktop.mjs', 'xlsxNativeWritebackFixtures', 'checkXlsxNativeWriteback'],
+      legacyReception:['./check-document-legacy-review-desktop.mjs','xlsxLegacyFixtures','checkLegacyReception'],
       ...(process.env.MOKREW_XLSX_SCENARIO==='session417' ? {
         session417: ['./check-xlsx-session-desktop.mjs', 'sessionFixtures', 'checkSession417'],
       } : {}),
@@ -1881,6 +2001,11 @@ try {
       watermarks: ['./check-xlsx-watermarks-desktop.mjs','watermarkFixtures','checkWatermarks'],
       picturePlacement: ['./check-xlsx-picture-placement-desktop.mjs','placementFixtures','checkPicturePlacement'],
       tilePlacement: ['./check-xlsx-picture-placement-desktop.mjs','placementFixtures','checkSheetBackground'],
+      objectPicture: ['./check-xlsx-object-controls-desktop.mjs','objectFixtures','checkObjectPicture'],
+      objectBrush: ['./check-xlsx-object-controls-desktop.mjs','objectFixtures','checkObjectBrush'],
+      objectNodes: ['./check-xlsx-object-controls-desktop.mjs','objectFixtures','checkObjectNodes'],
+      objectStyle: ['./check-xlsx-object-controls-desktop.mjs','objectFixtures','checkObjectStyle'],
+      objectText: ['./check-xlsx-object-controls-desktop.mjs','objectFixtures','checkObjectText'],
       pictureGeometry: ['./check-xlsx-picture-geometry-desktop.mjs','pictureGeometryFixtures','checkPictureGeometry'],
       pictureCrop: ['./check-xlsx-picture-geometry-desktop.mjs','pictureGeometryFixtures','checkPictureCrop'],
       clearMenu: ['./check-xlsx-cell-strokes-desktop.mjs','strokeFixtures','checkClearMenu'],
@@ -1888,6 +2013,31 @@ try {
       clipboardSettings: ['./check-xlsx-clipboard-tools-desktop.mjs','clipboardToolFixtures','checkClipboardSettings'],
       clipboardPicture: ['./check-xlsx-clipboard-tools-desktop.mjs','clipboardToolFixtures','checkClipboardPicture'],
       painterOptions: ['./check-xlsx-painter-options-desktop.mjs','painterFixtures','checkPainterOptions'],
+      chartLayoutSource: ['./check-xlsx-chart-controls-desktop.mjs','chartLayoutSamples','checkChartLayoutSource'],
+      chartActions: ['./check-xlsx-chart-controls-desktop.mjs','chartFixtures','checkChartActions'],
+      chartElements: ['./check-xlsx-chart-controls-desktop.mjs','chartFixtures','checkChartElements'],
+      chartGrid: ['./check-xlsx-chart-controls-desktop.mjs','chartFixtures','checkChartGrid'],
+      chartStatistics: ['./check-xlsx-chart-controls-desktop.mjs','chartFixtures','checkChartStatistics'],
+      chartStrokes: ['./check-xlsx-chart-controls-desktop.mjs','chartFixtures','checkChartStrokes'],
+      chartDesigns: ['./check-xlsx-chart-controls-desktop.mjs','chartFixtures','checkChartDesigns'],
+      chartReshape: ['./check-xlsx-chart-controls-desktop.mjs','chartFixtures','checkChartReshape'],
+      chartSource: ['./check-xlsx-chart-controls-desktop.mjs','chartFixtures','checkChartSource'],
+      chartRelocation: ['./check-xlsx-chart-controls-desktop.mjs','chartFixtures','checkChartRelocation'],
+      chartProperty: ['./check-xlsx-chart-controls-desktop.mjs','chartFixtures','checkChartProperty'],
+      pivotMain: ['./check-xlsx-pivot-controls-desktop.mjs','reportFixtures','checkPivotMain'],
+      pivotValues: ['./check-xlsx-pivot-controls-desktop.mjs','reportFixtures','checkPivotValues'],
+      pivotDisplay: ['./check-xlsx-pivot-controls-desktop.mjs','reportFixtures','checkPivotDisplay'],
+      pivotDesign: ['./check-xlsx-pivot-controls-desktop.mjs','reportFixtures','checkPivotDesign'],
+      pivotTotals: ['./check-xlsx-pivot-controls-desktop.mjs','reportFixtures','checkPivotTotals'],
+      pivotFields: ['./check-xlsx-pivot-controls-desktop.mjs','reportFixtures','checkPivotFields'],
+      pivotActions: ['./check-xlsx-pivot-controls-desktop.mjs','reportFixtures','checkPivotActions'],
+      pivotCalculation: ['./check-xlsx-pivot-controls-desktop.mjs','reportFixtures','checkPivotCalculation'],
+      pivotRefresh: ['./check-xlsx-pivot-controls-desktop.mjs','reportFixtures','checkPivotRefresh'],
+      pivotChart: ['./check-xlsx-pivot-controls-desktop.mjs','reportFixtures','checkPivotChart'],
+      sparkData: ['./check-xlsx-sparkline-controls-desktop.mjs','sparkFixtures','checkSparkData'],
+      sparkStyle: ['./check-xlsx-sparkline-controls-desktop.mjs','sparkFixtures','checkSparkStyle'],
+      sparkGroups: ['./check-xlsx-sparkline-controls-desktop.mjs','sparkFixtures','checkSparkGroups'],
+      tabMove: ['./check-xlsx-worksheet-transfer-desktop.mjs','xlsxWorksheetTransferFixtures','checkTabMove'],
       tabTransfer: ['./check-xlsx-worksheet-transfer-desktop.mjs','xlsxWorksheetTransferFixtures','checkTabTransfer'],
       visibleClipboard: ['./check-xlsx-grid-fill-desktop.mjs','fillFixtures','checkVisibleClipboard'],
       fillHandles: ['./check-xlsx-grid-fill-desktop.mjs','fillFixtures','checkFillHandles'],
@@ -1942,6 +2092,8 @@ try {
       localTools: ['./check-xlsx-local-tools-desktop.mjs', 'localToolsFixtures', 'checkLocalTools'],
       ribbonFit: ['./check-xlsx-ribbon-fit-desktop.mjs', 'ribbonFitFixtures', 'checkRibbonFit'],
       fileTools: ['./check-xlsx-file-tools-desktop.mjs', 'fileToolsFixtures', 'checkFileTools'],
+      nativeWorkbookLocation: ['./check-xlsx-native-files-desktop.mjs','filePanelFixtures','checkNativeWorkbookLocation'],
+      nativeWorkbookPrint: ['./check-xlsx-native-files-desktop.mjs','filePanelFixtures','checkNativeWorkbookPrint'],
       filePanel: ['./check-xlsx-file-panel-desktop.mjs', 'filePanelFixtures', 'checkFilePanel'],
       astEditor: ['./check-xlsx-ast-editor-desktop.mjs', 'xlsxAstEditorFixtures', 'checkXlsxAstEditor'],
       historyCleanup: ['./check-xlsx-history-cleanup-desktop.mjs', 'xlsxHistoryCleanupFixtures', 'checkXlsxHistoryCleanup'],
@@ -1978,6 +2130,43 @@ try {
       retainedPictures: ['./check-xlsx-retained-pictures-desktop.mjs','retainedPictureFixtures','checkRetainedPictures'],
       retainedDrawings: ['./check-xlsx-retained-drawings-desktop.mjs','retainedDrawingFixtures','checkRetainedDrawings'],
       nativeShapes: ['./check-xlsx-native-shapes-desktop.mjs', 'nativeShapeFixtures', 'checkXlsxNativeShapes'],
+      insertLinks: ['./check-xlsx-insert-galleries-desktop.mjs','homeFixtures','checkInsertLinks'],
+      headerWhitespace: ['./check-xlsx-page-controls-desktop.mjs','headerSpaceFixtures','checkHeaderWhitespace'],
+      pageControls: ['./check-xlsx-page-controls-desktop.mjs','homeFixtures','checkPageControls'],
+      pageAreas: ['./check-xlsx-page-controls-desktop.mjs','homeFixtures','checkPageAreas'],
+      pageTitles: ['./check-xlsx-page-controls-desktop.mjs','homeFixtures','checkPageTitles'],
+      pageBreaks: ['./check-xlsx-page-controls-desktop.mjs','homeFixtures','checkPageBreaks'],
+      gridResize: ['./check-xlsx-grid-context-desktop.mjs','homeFixtures','checkGridResize'],
+      gridReveal: ['./check-xlsx-grid-context-desktop.mjs','homeFixtures','checkGridReveal'],
+      gridDrag: ['./check-xlsx-grid-context-desktop.mjs','homeFixtures','checkGridDrag'],
+      gridRuler: ['./check-xlsx-screen-measurements-desktop.mjs','rulerFixtures','checkSheetRuler'],
+      gridDensity: ['./check-xlsx-screen-density-desktop.mjs','homeFixtures','checkScreenDensity'],
+      gridPaint: ['./check-xlsx-grid-context-desktop.mjs','homeFixtures','checkGridPaint'],
+      gridFreeze: ['./check-xlsx-grid-context-desktop.mjs','homeFixtures','checkGridFreeze'],
+      gridSelection: ['./check-xlsx-grid-context-desktop.mjs','homeFixtures','checkGridSelection'],
+      gridMenu: ['./check-xlsx-grid-context-desktop.mjs','homeFixtures','checkGridMenu'],
+      gridAxes: ['./check-xlsx-grid-context-desktop.mjs','homeFixtures','checkGridAxes'],
+      gridShortcuts: ['./check-xlsx-grid-context-desktop.mjs','homeFixtures','checkGridShortcuts'],
+      textEntry: ['./check-xlsx-draft-controls-desktop.mjs','homeFixtures','checkTextEntry'],
+      candidateEntry: ['./check-xlsx-draft-controls-desktop.mjs','homeFixtures','checkCandidateEntry'],
+      referenceEntry: ['./check-xlsx-draft-controls-desktop.mjs','homeFixtures','checkReferenceEntry'],
+      functionNames: ['./check-xlsx-function-controls-desktop.mjs','homeFixtures','checkFunctionNames'],
+      functionAudit: ['./check-xlsx-function-controls-desktop.mjs','homeFixtures','checkFunctionAudit'],
+      functionErrors: ['./check-xlsx-function-controls-desktop.mjs','homeFixtures','checkFunctionErrors'],
+      functionCatalog: ['./check-xlsx-function-controls-desktop.mjs','homeFixtures','checkFunctionCatalog'],
+      functionGroups: ['./check-xlsx-function-controls-desktop.mjs','homeFixtures','checkFunctionGroups'],
+      functionCalculation: ['./check-xlsx-function-controls-desktop.mjs','homeFixtures','checkFunctionCalculation'],
+      pageBeauty: ['./check-xlsx-page-controls-desktop.mjs','homeFixtures','checkPageBeauty'],
+      pageThemes: ['./check-xlsx-page-controls-desktop.mjs','homeFixtures','checkPageThemes'],
+      insertGalleries: ['./check-xlsx-insert-galleries-desktop.mjs','homeFixtures','checkInsertGalleries'],
+      insertAttachments: ['./check-xlsx-insert-galleries-desktop.mjs','assetFixtures','checkInsertAttachments'],
+      numericTable: ['./check-xlsx-insert-galleries-desktop.mjs','homeFixtures','checkNumericTable'],
+      chartGalleries: ['./check-xlsx-insert-charts-desktop.mjs','homeFixtures','checkChartGalleries'],
+      dashboardSource: ['./check-xlsx-insert-charts-desktop.mjs','homeFixtures','checkDashboardSource'],
+      pivotNamed: ['./check-xlsx-pivot-sources-desktop.mjs','homeFixtures','checkPivotNamed'],
+      pivotNamedChart: ['./check-xlsx-pivot-sources-desktop.mjs','homeFixtures','checkPivotNamedChart'],
+      pivotMultiple: ['./check-xlsx-pivot-sources-desktop.mjs','homeFixtures','checkPivotMultiple'],
+      insertControls: ['./check-xlsx-insert-controls-desktop.mjs','homeFixtures','checkInsertControls'],
       formControls: ['./check-xlsx-form-controls-desktop.mjs', 'formCheckboxFixtures', 'checkXlsxFormControls'],
       camera: ['./check-xlsx-camera-desktop.mjs', 'cameraFixtures', 'checkXlsxCamera'],
       worksheetAttachments: ['./check-xlsx-worksheet-attachments-desktop.mjs', 'worksheetAttachmentFixtures', 'checkXlsxWorksheetAttachments'],
@@ -2279,8 +2468,13 @@ try {
       lifecycle: ['./check-pptx-lifecycle-desktop.mjs', 'pptxLifecycleFixtures', 'checkPptxLifecycleDesktop'],
       slideRoster: ['./check-pptx-slide-roster-desktop.mjs', 'pptxSlideRosterFixtures', 'checkPptxSlideRosterDesktop'],
       astRender: ['./check-pptx-ast-render-desktop.mjs', 'pptxAstRenderFixtures', 'checkPptxAstRenderDesktop'],
+      reviewPresentation:['./check-pptx-review-desktop.mjs','reviewSamples','checkReviewPresentation'],
+      interopFit:['./check-pptx-interop-desktop.mjs','interopFixtures','checkInteropFit'],
       ...(process.env.MOKREW_PPTX_SCENARIO==='textFitRevisions' ? {
         textFitRevisions: ['./check-pptx-fit-desktop.mjs','fitFixtures','checkFitRevisions'],
+      } : {}),
+      ...(process.env.MOKREW_PPTX_SCENARIO==='concurrentFit' ? {
+        concurrentFit: ['./check-pptx-concurrent-fit-desktop.mjs','interopFixtures','checkConcurrentFit'],
       } : {}),
       ...(process.env.MOKREW_PPTX_SCENARIO==='dragRevision' ? {
         dragRevision: ['./check-pptx-drag-revision-desktop.mjs','dragSamples','checkDragRevision'],
@@ -2309,6 +2503,7 @@ try {
       ...(process.env.MOKREW_PPTX_SCENARIO==='markerStages' ? {
         markerStages: ['./check-pptx-marker-desktop.mjs','markerFixtures','checkMarker'],
       } : {}),
+      legacyReception:['./check-document-legacy-review-desktop.mjs','pptxLegacyFixtures','checkLegacyReception'],
       ...(process.env.MOKREW_PPTX_SCENARIO==='session417' ? {
         session417: ['./check-pptx-session-desktop.mjs', 'sessionFixtures', 'checkSession417'],
       } : {}),
@@ -2597,6 +2792,8 @@ try {
         copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'pptx', name), join(project, basename(name)));
       }
       pptxScenarios.push(module[checkExport]);
+      if (scenario==='reviewPresentation') module.prepareReview(project);
+      if (scenario==='interopFit' || scenario==='concurrentFit') module.prepareInterop(project);
       if (scenario==='ownerRevisions') module.prepareOwnerCopies(project);
       if (scenario==='masterInheritance') module.preparePair(project);
       if (scenario==='workbookInputs'||scenario==='chartAlone') module.prepareDependent(project);
@@ -3318,7 +3515,7 @@ try {
     assert.ok(!bundled,'Print capture requires an isolated test launcher');
     environment.MOKREW_TEST_CAPTURE_ENTRY=pathToFileURL(join(tree,'desktop.js')).href;
     args.unshift(resolve('scripts/docx-capture-main.cjs'));
-  } else if (!bundled && docxScenarioOnly && ['nativeWordMenu','nativeWordLifecycle','nativeWordFiles','nativeWordCreate'].includes(process.env.MOKREW_DOCX_SCENARIO) && savedChecklistSamples) {
+  } else if (!bundled && docxScenarioOnly && nativeMenus.has(process.env.MOKREW_DOCX_SCENARIO) && savedChecklistSamples) {
     environment.MOKREW_TEST_CAPTURE_ENTRY=pathToFileURL(join(tree,'desktop.js')).href;
     args.unshift(resolve('scripts/docx-menu-driver.cjs'));
   } else if (!bundled && docxScenarioOnly && process.env.MOKREW_DOCX_SCENARIO === 'localScope' && savedChecklistSamples) {
@@ -3417,7 +3614,7 @@ try {
       'growth.documents/dist/documents.js'].map(name=>join(tree,'node_modules/@mokrew',name));
     recordDocx('launch',{program, tree, pid:child.pid, driverPid:process.pid, profile, project,
       input:docxPinyin?'macOS Pinyin via guarded native keyboard helper':
-        docxScenarioOnly&&['nativeWordMenu','nativeWordLifecycle','nativeWordFiles','nativeWordCreate'].includes(process.env.MOKREW_DOCX_SCENARIO)?'macOS application menu via accessibility and guarded Command shortcuts':
+        docxScenarioOnly&&nativeMenus.has(process.env.MOKREW_DOCX_SCENARIO)?'macOS application menu via accessibility and guarded Command shortcuts':
         'Electron CDP and workbench events, no physical keyboard or system IME',
       scenario:process.env.MOKREW_DOCX_SCENARIO, components:Object.fromEntries(built.filter(existsSync).map(p=>[p,sha256(p)]))});
   }
@@ -3625,8 +3822,9 @@ try {
   const selectChat = id => evaluate(`document.querySelector(${JSON.stringify('[data-session="' + id + '"] .tree-label')}).click()`);
   const rail = view => evaluate(`document.querySelector(${JSON.stringify('#activity [data-rail-view="' + view + '"]')}).click()`);
   const nativeDocxVoiceOver = nativeVoiceOver && process.env.MOKREW_DOCX_SCENARIO === 'voiceOver';
+    let peerCount=0;
     const openPeer=()=>{
-      const peerProfile=join(directory,'peer');
+      const peerProfile=join(directory,++peerCount===1?'peer':'peer-'+peerCount);
       const parameters=args.map(arg=>arg==='--user-data-dir='+profile?'--user-data-dir='+peerProfile:arg);
       assert.ok(parameters.includes('--headless'));
       const instance=spawn(program,parameters,{env:environment,stdio:'ignore'});
@@ -5814,14 +6012,14 @@ try {
     await pressEnter('.worksheet-formula-input', '50');
     await until(() => evaluate(ui('td[data-cell="B5"]') + '.textContent.trim() === "50"'), 'update the formula input');
     assert.equal(await gridValue('Calculations', 'C4'), '55');
-    await hit('calculate the visible worksheet', 'button[aria-label="重算当前工作表"]');
+    await hit('calculate the visible worksheet', 'button[aria-label="计算工作表"]');
     await until(() => evaluate(ui('td[data-cell="C4"]') + '.textContent.trim() === "77"'), 'current sheet recalculation publishes the fresh cache');
     passed('XLSX-E165');
     await gridValue('Inputs', 'B5');
     await pressEnter('.worksheet-formula > input:first-child', 'B5');
     await pressEnter('.worksheet-formula-input', '61');
     await until(() => evaluate(ui('td[data-cell="B5"]') + '.textContent.trim() === "61"'), 'second manual edit');
-    await hit('calculate all worksheets', 'button[aria-label="重新计算"]');
+    await hit('calculate all worksheets', 'button[aria-label="计算工作簿"]');
     await gridValue('Calculations', 'C4', '88');
     passed('XLSX-E164');
     await valueOf(calcSettings, 'auto');
@@ -5846,7 +6044,7 @@ try {
     assert.equal(await gridValue('Calendar cases', 'B4'), '');
     await click('button.document-mode[aria-label="编辑"]');
     await hit('calendar calculations in the Excel ribbon', '[role=tab][aria-label="公式"]');
-    await hit('calculate uncached calendar formulas', 'button[aria-label="重新计算"]');
+    await hit('calculate uncached calendar formulas', 'button[aria-label="计算工作簿"]');
     await gridValue('Calendar cases', 'B4', '1986');
     await gridValue('Calendar cases', 'B13', '21');
     await gridValue('Calendar cases', 'B14', '22');
@@ -5862,7 +6060,7 @@ try {
     await openOffice(auditWorkbook, '.worksheet-grid');
     await click('button.document-mode[aria-label="编辑"]');
     await hit('formula auditing ribbon', '[role=tab][aria-label="公式"]');
-    await hit('recalculate the workbook with the authored table', 'button[aria-label="重新计算"]');
+    await hit('recalculate the workbook with the authored table', 'button[aria-label="计算工作簿"]');
     await gridValue(auditSheet, 'B4', '17');
     await gridValue(auditSheet, 'B7', '91');
     const selectAuditCell = async address => {
@@ -5951,7 +6149,7 @@ try {
     await openOffice(criteriaWorkbook, '.worksheet-grid');
     await click('button.document-mode[aria-label="编辑"]');
     await hit('Excel formulas ribbon for the criteria workbook', '[role=tab][aria-label="公式"]');
-    await hit('recalculate criteria and arrays', 'button[aria-label="重新计算"]');
+    await hit('recalculate criteria and arrays', 'button[aria-label="计算工作簿"]');
     await gridValue('Averages', 'G2', '25');
     await gridValue('Quotas', 'G3', '2');
     await gridValue('Thresholds', 'G9', '27');
@@ -5975,7 +6173,7 @@ try {
     await openOffice(statisticsWorkbook, '.worksheet-grid');
     await click('button.document-mode[aria-label="编辑"]');
     await hit('statistical formulas ribbon', '[role=tab][aria-label="公式"]');
-    await hit('recalculate the statistical fixtures', 'button[aria-label="重新计算"]');
+    await hit('recalculate the statistical fixtures', 'button[aria-label="计算工作簿"]');
     await gridValue('Statistics', 'D3', '5.5');
     for (const [tab, address, expected] of [
       ['Statistics', 'D7', 6.906666667], ['Statistics', 'D9', 5.444454702],
@@ -6001,7 +6199,7 @@ try {
       await openOffice(name, '.worksheet-grid');
       await click('button.document-mode[aria-label="编辑"]');
       await hit('open formulas for rank and percentiles', '[role=tab][aria-label="公式"]');
-      await hit('calculate order statistics in the native workbook', 'button[aria-label="重新计算"]');
+      await hit('calculate order statistics in the native workbook', 'button[aria-label="计算工作簿"]');
       await until(async () => (await host.runtime.dispatch('document.status', { id: await activeDocument() })).dirty, 'statistical formula caches change');
       for (const [address, expected] of [['C5', 5], ['C7', 3], ['C9', 1.9], ['C11', .066], ['C13', 3.5], ['C14', 3]]) {
         await until(async () => Number(await gridValue('Distribution review', address)) === expected, 'grid displays ' + address + ' after calculation');
@@ -6022,7 +6220,7 @@ try {
       assert.equal(await gridValue('Statistics', 'D5'), '');
       await click('button.document-mode[aria-label="编辑"]');
       await hit('show statistical workbook calculation controls', '[role=tab][aria-label="公式"]');
-      await hit('calculate the uncached distribution and regression cases', 'button[aria-label="重新计算"]');
+      await hit('calculate the uncached distribution and regression cases', 'button[aria-label="计算工作簿"]');
       const checkNumber = (address, value) => until(async () => {
         const actual = await gridValue('Statistics', address);
         return actual !== '' && Math.abs(Number(actual) - value) < 1e-8;
@@ -6051,7 +6249,7 @@ try {
       assert.equal(await gridValue('Number systems', 'C10'), '');
       await click('button.document-mode[aria-label="编辑"]');
       await hit('show engineering workbook calculation controls', '[role=tab][aria-label="公式"]');
-      await hit('recalculate the engineering workbook', 'button[aria-label="重新计算"]');
+      await hit('recalculate the engineering workbook', 'button[aria-label="计算工作簿"]');
       await gridValue('Number systems', 'C10', '0001');
       await gridValue('Number systems', 'C13', 'FFFFFFFE00');
       await gridValue('Complex values', 'C5', '-3.5+19.6i');
@@ -6072,7 +6270,7 @@ try {
       assert.equal(await gridValue('Distributions', 'C5'), '');
       await click('button.document-mode[aria-label="编辑"]');
       await hit('show probability workbook calculation controls', '[role=tab][aria-label="公式"]');
-      await hit('recalculate the probability workbook', 'button[aria-label="重新计算"]');
+      await hit('recalculate the probability workbook', 'button[aria-label="计算工作簿"]');
       await gridValue('Distributions', 'C5', '0.75');
       await until(async () => Math.abs(Number(await gridValue('Significance tests', 'C5')) - .477878344488724) < 5e-8,
         'show the calculated chi-square right-tail probability');
@@ -6091,7 +6289,7 @@ try {
       assert.equal(await gridValue('Cash and rates', 'C5'), '');
       await click('button.document-mode[aria-label="编辑"]');
       await hit('show finance workbook calculation controls', '[role=tab][aria-label="公式"]');
-      await hit('recalculate the finance workbook', 'button[aria-label="重新计算"]');
+      await hit('recalculate the finance workbook', 'button[aria-label="计算工作簿"]');
       await gridValue('Cash and rates', 'C5', '-11135.23');
       await gridValue('Asset depreciation', 'C5', '186083.33');
       await gridValue('Coupon dates', 'C11', '2007-05-15');
@@ -6110,7 +6308,7 @@ try {
       assert.equal(await gridValue('Coupon bonds', 'C5'), '');
       await click('button.document-mode[aria-label="编辑"]');
       await hit('show the securities workbook calculation controls', '[role=tab][aria-label="公式"]');
-      await hit('recalculate the securities workbook', 'button[aria-label="重新计算"]');
+      await hit('recalculate the securities workbook', 'button[aria-label="计算工作簿"]');
       await gridValue('Coupon bonds', 'C5', '94.6344');
       await gridValue('Discount securities', 'C15', '9.4151%');
       await gridValue('Irregular coupons', 'C11', '99.8783');
@@ -6129,7 +6327,7 @@ try {
       assert.equal(await gridValue('Reference cases', 'C5'), '');
       await click('button.document-mode[aria-label="编辑"]');
       await hit('show database workbook calculation controls', '[role=tab][aria-label="公式"]');
-      await hit('recalculate the database workbook', 'button[aria-label="重新计算"]');
+      await hit('recalculate the database workbook', 'button[aria-label="计算工作簿"]');
       await gridValue('Reference cases', 'C5', '12');
       await gridValue('Filter behavior', 'C7', 'Pear?');
       await gridValue('Filter behavior', 'C24', '34');
@@ -6155,7 +6353,7 @@ try {
       assert.equal(await gridValue('Reference cases', 'C5'), '');
       await click('button.document-mode[aria-label="编辑"]');
       await hit('show the lookup workbook calculation controls', '[role=tab][aria-label="公式"]');
-      await hit('recalculate the lookup workbook', 'button[aria-label="重新计算"]');
+      await hit('recalculate the lookup workbook', 'button[aria-label="计算工作簿"]');
       await gridValue('Reference cases', 'C5', '$G$5');
       await gridValue('Lookup behavior', 'C5', '12');
       await gridValue('Lookup behavior', 'C13', '10');

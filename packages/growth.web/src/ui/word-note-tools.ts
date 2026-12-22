@@ -1,8 +1,9 @@
-import {button} from './dom.js';
+import { button } from '@mokrew/workbench/ui/elements';
 import {pageNumberText} from './word-page-number.js';
 import {defaultWordNoteFormat} from './word/render/word-footnote-numbering.js';
 import {wordFragmentStart,wordSourceOffset} from './word/render/word-paragraph-flow.js';
-import {object,records,stringValue,type OfficeTools,type Fields,type Caption} from './office-ribbon.js';
+import { object, records, stringValue, type Fields, type Caption } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import {changes,flag,openWordSettings,opt,unit,wordLauncher,type Field,type Values} from './word-settings.js';
 
 export function wordNoteTools(tools:OfficeTools,word:Fields,sectionId:string,paragraphId:string,offset:number,canInsert:boolean) {
@@ -128,8 +129,8 @@ export function wordNoteTools(tools:OfficeTools,word:Fields,sectionId:string,par
 
 // Use the story order of references, never note IDs or the visual order of
 // note fragments. A continued note and a repeated table header count once.
-export function adjacentWordNote(pages:HTMLElement[],type:'footnote'|'endnote',direction:-1|1,
-  current:{paragraphId:string;offset:number},activeKey?:string) {
+function wordNoteReferences(pages:HTMLElement[],type:'footnote'|'endnote',
+  current:{paragraphId:string;offset:number},includeDuplicates=false){
   const seen=new Set<string>();
   const references:{key:string;before:boolean;offset:number;paragraphId:string;marker:HTMLElement;page:number}[]=[];
   let before=true;
@@ -139,7 +140,7 @@ export function adjacentWordNote(pages:HTMLElement[],type:'footnote'|'endnote',d
     if(here && wordFragmentStart(p)<=current.offset)before=false;
     for(const marker of p.querySelectorAll<HTMLElement>('[data-word-note-ref]')) {
       const key=marker.dataset.wordNoteRef!;
-      if(seen.has(key))continue;
+      if(!includeDuplicates && seen.has(key))continue;
       seen.add(key);
       const parent=marker.parentNode!;
       const offset=wordSourceOffset(p,{node:parent,offset:Array.from(parent.childNodes).indexOf(marker)});
@@ -148,6 +149,26 @@ export function adjacentWordNote(pages:HTMLElement[],type:'footnote'|'endnote',d
     }
     if(here && wordFragmentStart(p)<=current.offset)before=false;
   }
+  return references;
+}
+
+// A second invocation in a footnote returns to its originating reference.
+// An ordinary paragraph opens the next note, or the last one at the end.
+export function currentWordFootnote(pages:HTMLElement[],current:{paragraphId:string;offset:number},
+  noteId?:string,origin?:{paragraphId:string;offset:number}){
+  const refs=wordNoteReferences(pages,'footnote',current,true);
+  if (noteId!==undefined) {
+    const matches=refs.filter(r=>r.key==='footnote:'+noteId);
+    return matches.find(r=>r.paragraphId===origin?.paragraphId&&r.offset===origin.offset) ?? matches[0];
+  }
+  const here=refs.filter(r=>r.paragraphId===current.paragraphId);
+  return here.find(r=>r.offset===current.offset||r.offset+1===current.offset)
+    ?? refs.find(r=>!r.before) ?? refs.at(-1);
+}
+
+export function adjacentWordNote(pages:HTMLElement[],type:'footnote'|'endnote',direction:-1|1,
+  current:{paragraphId:string;offset:number},activeKey?:string) {
+  const references=wordNoteReferences(pages,type,current);
   const at=references.findIndex(r=>activeKey?r.key===activeKey:type==='footnote'&&r.paragraphId===current.paragraphId&&r.offset===current.offset);
   const next=at>=0 ? references[at+direction] :
     direction<0 ? references.findLast(r=>r.before) : references.find(r=>!r.before);

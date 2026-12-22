@@ -1,5 +1,8 @@
-import { type Caption, type Fields, type OfficeTools, numeric, object, records, stringValue } from './office-ribbon.js';
+import { type Caption, type Fields, numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import { changes, openWordSettings, opt } from './word-settings.js';
+
+import { wordMenuBranch, type WordMenuEntry } from './word-native-menu.js';
 
 type Part = { paragraph?: Fields; start:number; end:number };
 const full = (paragraph:Fields): Part => ({paragraph,start:0,end:stringValue(paragraph.text).length});
@@ -49,15 +52,16 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
   const quick=(target:'traditional'|'simplified')=>tools.command(
     target==='traditional'?['简转繁','To traditional']:['繁转简','To simplified'],'languages',
     enabled && selected.length ? conversion(selected,target,'word') : undefined);
-  const openConversion = (anchor:HTMLElement,chinese=false)=>{
+  const changeCase:Caption=['更改大小写','Change case'];
+  const openConversion = (anchor:HTMLElement,chinese=false,letters=false)=>{
     const all = (blocks:Fields[]):Part[] => blocks.flatMap(block => block.type==='paragraph' ? [full(block)] :
       records(block.rows).flatMap(r=>records(r.cells).flatMap(c=>all(records(c.blocks)))));
-    const title:Caption=chinese ? ['中文简繁转换','Chinese conversion'] : convert;
+    const title:Caption=letters?changeCase:chinese ? ['中文简繁转换','Chinese conversion'] : convert;
     const choices=opt(['traditional','简体转繁体','Traditional Chinese'],['simplified','繁体转简体','Simplified Chinese']);
+    const letterModes=opt(['upper','全部大写','Uppercase'],['lower','全部小写','Lowercase'],['sentence','句首大写','Sentence case']);
     openWordSettings(tools,anchor,title,[{name:title,fields:[
-      {key:'action',title:chinese?['转换方向','Direction']:['转换方式','Conversion'],value:'traditional',options:chinese ? choices :
-        [...choices,...opt(['upper','全部大写','Uppercase'],['lower','全部小写','Lowercase'],['sentence','句首大写','Sentence case'],
-          ['fullWidth','半角转全角','Full width'],['halfWidth','全角转半角','Half width'])]},
+      {key:'action',title:chinese?['转换方向','Direction']:['转换方式','Conversion'],value:letters?'upper':'traditional',options:chinese ? choices : letters?letterModes:
+        [...choices,...letterModes,...opt(['fullWidth','半角转全角','Full width'],['halfWidth','全角转半角','Half width'])]},
       {key:'unit',title:['转换单位','Conversion unit'],value:chinese?'word':'default',
         visible:d=>d.action==='traditional'||d.action==='simplified',options:[
           ...(!chinese?opt(['default','标准转换','Standard']):[]),...opt(['character','按字转换','Characters'],['word','按词转换','Words'])]},
@@ -66,10 +70,30 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
     ]}],d=>{
       const source = d.scope==='body'?all(body):d.scope==='selection'?selected:aligned.map(full);
       return conversion(source,d.action!,['traditional','simplified'].includes(d.action!) && d.unit!=='default'?d.unit:undefined);
-    },(node,d)=>{node.textContent = tools.label(['保留格式与超链接，跳过对象、域和修订内容。','Keep formatting and links. Skip objects, fields and revisions.']) +
+    },(node,d)=>{
+      if(letters && d.action!=='sentence'){
+        const text=(d.scope==='selection'?value:d.scope==='paragraph'?stringValue(first?.paragraph?.text):stringValue(body.find(p=>p.text)?.text)).slice(0,65);
+        node.textContent=d.action==='upper'?text.toUpperCase():text.toLowerCase();
+        return;
+      }
+      node.textContent = tools.label(['保留格式与超链接，跳过对象、域和修订内容。','Keep formatting and links. Skip objects, fields and revisions.']) +
+      (chinese ? ' '+tools.label(['简繁异体字可能有多种写法。按词转换会参考本地词表，请复核人名和专名。',
+        'Chinese characters may have multiple variants. Word conversion uses a local dictionary. Check proper names.']) : '') +
       (d.scope==='body' ? '' : ' ' + (d.scope==='paragraph'?stringValue(first?.paragraph?.text):value).slice(0,65))});
   };
   const conversions=tools.action(convert,'case-upper',anchor=>openConversion(anchor),{disabled:!enabled || !first?.paragraph});
+  const toolsGroup=tools.label(['文字处理','Text tools']);
+  wordMenuBranch(conversions,(section,activate)=>[
+    {section,group:toolsGroup,label:tools.label(convert),run:()=>activate(conversions)},
+    {section,label:tools.label(['更改大小写…','Change case…']),run:()=>openConversion(conversions,false,true)},
+  ]);
+  wordMenuBranch(typography,(section,activate)=>[
+    {section,group:toolsGroup,label:tools.label(caption),run:()=>activate(typography)},
+    {section,group:tools.label(caption),label:tools.label(['带圈字符…','Enclose characters…']),
+      run:()=>openTypography(typography,'enclose',['带圈字符','Enclose characters'])},
+    {section,group:tools.label(caption),label:tools.label(['合并字符…','Combine characters…']),
+      run:()=>openTypography(typography,'combine',['合并字符','Combine characters'])},
+  ]);
 
   const clean:Caption = ['段落整理','Clean up paragraphs'];
   const openCleanup = (anchor:HTMLElement,initial='line')=>{
@@ -177,6 +201,16 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
       preset(['删除换行符','Remove manual breaks'],'removeLines'),
     ]},
   ];
+  wordMenuBranch(cleanup,(section,activate)=>{
+    const group=tools.label(['排版','Layout']);
+    const rows:WordMenuEntry[]=[{section,group,label:tools.label(clean),run:()=>activate(cleanup)}];
+    for(const item of paragraphItems){
+      if('children' in item){
+        for(const child of item.children)rows.push({...child,section,group,subgroup:item.label});
+      }else rows.push({...item,section,group});
+    }
+    return rows;
+  });
   return {group:tools.group(['文字处理','Text tools'],typography,tools.rows([conversions],[cleanup])),
     cleanup,paragraphItems,openTypography,disabledTypography,quick,openConversion:(anchor:HTMLElement)=>openConversion(anchor,true)};
 }

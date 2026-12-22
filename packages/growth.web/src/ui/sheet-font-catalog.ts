@@ -1,4 +1,5 @@
-import { object, stringValue, type Fields, type OfficeTools } from './office-ribbon.js';
+import { object, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 
 interface LocalFonts {
   queryLocalFonts?():Promise<{family:string}[]>;

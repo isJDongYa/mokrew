@@ -1,7 +1,7 @@
 import { functions, functionHint, functionName } from './sheet-function-catalog.js';
 import { tokenizeXlsxFormula } from '@mokrew/document/xlsx/formula-language';
 import { sheetAddress, sheetRange } from '@mokrew/document/sheet-layout';
-import { element, icon } from './dom.js';
+import { element, icon } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from './web.js';
 
 export type FormulaTable = { displayName: string; range: string; columns: {name:string}[] };
@@ -72,6 +72,11 @@ export function createSheetFormulaCompletion(app: Workbench, signal: AbortSignal
   panel.id = 'worksheet-functions-'+crypto.randomUUID();
   panel.setAttribute('role','listbox');
   panel.setAttribute('aria-label',local('工作表公式候选','Worksheet formula suggestions'));
+  const choices=element('div','worksheet-candidate-list');
+  choices.setAttribute('role','presentation');
+  const detail=element('div','worksheet-candidate-hint');
+  detail.setAttribute('aria-hidden','true');
+  panel.append(choices,detail);
   const tables = sheets.flatMap(sheet=>(sheet.tables ?? []).map(table=>({sheet,table})));
   let input: HTMLTextAreaElement | undefined;
   let prefix: Prefix | undefined;
@@ -128,30 +133,58 @@ export function createSheetFormulaCompletion(app: Workbench, signal: AbortSignal
     return resolved;
   }
 
-  function choose(candidate: Candidate): void {
+  // Track only right parentheses introduced by completion in this cell draft.
+  // A literal closing character in quoted text or a nested expression must remain literal.
+  const pairs:{head:string;tail:string}[]=[];
+  function typed(control:HTMLTextAreaElement,event:InputEvent) {
+    if (event.inputType!=='insertText' || !event.data?.endsWith(')')) return;
+    const {selectionStart:caret,value}=control;
+    if (value[caret]!==')') return;
+    const index=pairs.findLastIndex(pair=>value.startsWith(pair.head)&&value.slice(caret)===pair.tail);
+    if (index<0) return;
+    const content=value.slice(pairs[index]!.head.length,caret-1);
+    let depth=0,quote='';
+    for (const c of content) {
+      if (quote) { if(c===quote)quote=''; continue }
+      if (c==='"'||c==="'") quote=c;
+      else if (c==='(') depth++;
+      else if (c===')') depth--;
+    }
+    if (quote||depth!==0) return;
+    control.setRangeText('',caret,caret+1,'end');
+    pairs.splice(index,1);
+  }
+  function choose(candidate: Candidate, pair=false): void {
     if (!input || !prefix || document.activeElement !== input) return;
     const source = input;
     const {start,end} = prefix;
     const follower = candidate.kind==='function' ? '(' : candidate.kind==='table' ? '[' : '';
     const existingFollower = Boolean(follower && source.value[end]===follower);
+    const close=pair && candidate.kind==='function' && !existingFollower;
     const replacement = candidate.kind==='table' && existingFollower ? candidate.name
-      : candidate.insertion+(candidate.kind==='function' && !existingFollower?'(':'');
+      : candidate.insertion+(candidate.kind==='function' && !existingFollower?close?'()':'(':'');
     dismiss?.();
     source.setSelectionRange(start,end);
     if (!source.ownerDocument.execCommand('insertText',false,replacement)) {
       source.setRangeText(replacement,start,end,'end');
       source.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:replacement}));
     }
+    if (close) {
+      const caret=start+replacement.length-1;
+      pairs.push({head:source.value.slice(0,caret),tail:source.value.slice(caret)});
+      source.setSelectionRange(caret,caret);
+    }
     if (existingFollower) source.setSelectionRange(start+replacement.length+1,start+replacement.length+1);
   }
 
   function highlight(next: number): void {
     index = (matches.length+next)%matches.length;
-    for (const [offset,option] of [...panel.children].entries()) option.setAttribute('aria-selected',String(offset===index));
-    const active = panel.children[index];
+    for (const [offset,option] of [...choices.children].entries()) option.setAttribute('aria-selected',String(offset===index));
+    const active = choices.children[index];
     if (active) {
       input?.setAttribute('aria-activedescendant',active.id);
       active.scrollIntoView({block:'nearest'});
+      detail.textContent=matches[index]!.summary;
     }
   }
 
@@ -165,9 +198,9 @@ export function createSheetFormulaCompletion(app: Workbench, signal: AbortSignal
     input = control;
     prefix = word;
     key = next;
-    matches = candidates(word,origin).slice(0,8);
+    matches = candidates(word,origin);
     if (!matches.length) return;
-    panel.replaceChildren(...matches.map((candidate,offset) => {
+    choices.replaceChildren(...matches.map((candidate,offset) => {
       const entry = element('button','worksheet-function-candidate');
       entry.type = 'button';
       entry.tabIndex = -1;
@@ -175,7 +208,8 @@ export function createSheetFormulaCompletion(app: Workbench, signal: AbortSignal
       entry.setAttribute('role','option');
       entry.dataset.suggestionKind = candidate.kind;
       entry.setAttribute('aria-label',candidate.kind==='function' ? candidate.name : candidate.name+' · '+candidate.summary);
-      entry.append(icon(candidate.icon),element('strong','',candidate.name),element('span','',candidate.summary));
+      entry.setAttribute('aria-description',candidate.summary);
+      entry.append(icon(candidate.icon),element('strong','',candidate.name));
       entry.addEventListener('pointerdown',event=>event.preventDefault());
       entry.addEventListener('pointerenter',()=>highlight(offset));
       entry.addEventListener('click',()=>choose(candidate));
@@ -189,7 +223,7 @@ export function createSheetFormulaCompletion(app: Workbench, signal: AbortSignal
       control.removeAttribute('aria-controls');
       control.removeAttribute('aria-autocomplete');
       control.removeAttribute('aria-activedescendant');
-    },control);
+    },control,{consumeOwnerEscape:true});
     if (!panel.isConnected) { dismiss = undefined; return }
     highlight(0);
   }
@@ -200,7 +234,7 @@ export function createSheetFormulaCompletion(app: Workbench, signal: AbortSignal
     else if (event.key === 'Enter' || event.key === 'Tab') {
       const candidate = matches[index]!;
       if (event.key==='Enter' && candidate.kind==='name' && prefix?.name===fold(candidate.name)) return false;
-      choose(candidate);
+      choose(candidate,event.key==='Tab');
     }
     else return false;
     event.preventDefault();
@@ -209,5 +243,5 @@ export function createSheetFormulaCompletion(app: Workbench, signal: AbortSignal
   }
 
   signal.addEventListener('abort',()=>dismiss?.(),{once:true});
-  return {update,handleKey};
+  return {update,handleKey,typed,resetPairs:()=>{pairs.length=0}};
 }

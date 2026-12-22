@@ -1,4 +1,5 @@
 // Run with node_modules/.bin/electron scripts/check-xlsx-clear-desktop.mjs
+import { sheetDialogStyles } from './xlsx-dialog-styles.mjs';
 import {app,BrowserWindow} from 'electron';
 import {buildSync} from 'esbuild';
 import assert from 'node:assert/strict';
@@ -48,7 +49,7 @@ const main=async()=>{
     window.ok=()=>panel().querySelector('button[type=submit]');
   `},platform:'browser',bundle:true,write:false,format:'iife'}).outputFiles[0].text;
   await window.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent('<!doctype html><html lang="zh-CN"><body><div id="tools"></div><div id="overlays"></div></body></html>'));
-  for(const name of ['workbench','panels'])await window.webContents.insertCSS(readFileSync('packages/growth.web/assets/'+name+'.css','utf8'));
+  await window.webContents.insertCSS(await sheetDialogStyles());
   await run(script);
   const read=(range,book=doc)=>book.readWorkbookView({view:'foreign-clipboard',sheet,range}).content.cells;
   const values=(range,book)=>read(range,book).map(({content:c})=>c.code??c.value?.text??c.value??null);

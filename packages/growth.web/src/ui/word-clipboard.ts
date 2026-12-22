@@ -1,8 +1,8 @@
 import { allowedFormat, clipboardHref, clipboardList, serializeList, pasteLists, importedRuns, planWordFragment,
   type ClipboardList, type ClipboardRun, type Fragment, type SelectedWordRange, type WordClipboardStyle } from '@mokrew/document/docx/clipboard-paste';
 export type { WordClipboardStyle } from '@mokrew/document/docx/clipboard-paste';
-import type { Fields } from './office-ribbon.js';
-import { officeLabel, object } from './office-ribbon.js';
+import type { Fields } from '@mokrew/workbench/ui/values';
+import { officeLabel, object } from '@mokrew/workbench/ui/values';
 import { countWordText, plainWordRange } from './word-reading-tools.js';
 import type { Workbench } from './web.js';
 

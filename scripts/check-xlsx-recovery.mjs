@@ -1,3 +1,4 @@
+import { fixtureFiles, fixtureTools } from './document-service-fixture.mjs';
 import fsMutable from 'node:fs';
 import {syncBuiltinESMExports} from 'node:module';
 import {createXlsxDocumentSession,createXlsxDocumentSessionWithPassword} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
@@ -15,14 +16,14 @@ const localPassword='local-roundtrip-only';
 const sheet='workbook:sheet:2';
 function initialize(dir,intercept={}) {
   const store=new Store(join(dir,'profile'));
-  const tools=new Map(),native=create();
+  const native=create();
   const path=join(dir,'work.xlsx');
   const context={session:{id:'local',workspaceId:'xlsx-test',turns:[]},signal:new AbortController().signal};
   const docs=new Documents(store,{},{
     path:(_,target)=>{assert.equal(target,path);intercept.authorize?.();return path;},
-    register:tool=>tools.set(tool.name,tool),
     plan:(_,retry,execute)=>({execute}),
-  },{...fs,atomicWrite:intercept.write??atomicWrite,atomicWriteNew},store.vault,()=>native,()=>context);
+  },fixtureFiles({...fs,atomicWrite:intercept.write??atomicWrite,atomicWriteNew}),store.vault,()=>native,()=>context);
+  const tools = fixtureTools(docs, 'xlsx');
   const read=async id=>(await (await tools.get('document_read').prepare({id,xlsx:{scope:'cell',sheetId:sheet,cell:'B4'}},context)).execute()).value;
   return {path,context,store,docs,read,native,close:async()=>{await docs.close();store.close();}};
 }
@@ -230,16 +231,27 @@ async function initializeReader(path,bytes,encrypted=true){
 test('K3-030 an existing or replaced staging file is never removed',t=>{
  const dir=fs.mkdtempSync(join(tmpdir(),'mokrew-stage-test-'));
  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
- const stagingId='0d6c59bb-430f-4926-9ee5-4a3ffd67a6d4';
- const tmp=join(dir,'.'+stagingId+'.tmp'),dest=join(dir,'out.xlsx');
- fs.writeFileSync(tmp,'unrelated');
- assert.throws(()=>atomicWrite(dest,'new',0o600,{stagingId,beforePublish(){}}),{code:'EEXIST'});
+ const dest=join(dir,'out.xlsx');
+ const open=fsMutable.openSync;
+ let tmp;
+ try {
+   fsMutable.openSync=(file,flags,...args)=>{
+     if(flags==='wx' && !tmp) {
+       tmp=file;
+       fs.writeFileSync(tmp,'unrelated');
+     }
+     return open(file,flags,...args);
+   };
+   syncBuiltinESMExports();
+   assert.throws(()=>atomicWrite(dest,'new'),{code:'EEXIST'});
+ } finally { fsMutable.openSync=open; syncBuiltinESMExports() }
  assert.equal(fs.readFileSync(tmp,'utf8'),'unrelated');
  fs.unlinkSync(tmp);
- assert.throws(()=>atomicWrite(dest,'new',0o600,{stagingId,beforePublish(){
+ assert.throws(()=>atomicWrite(dest,'new',0o600,staged=>{
+   tmp=staged;
    fs.renameSync(tmp,tmp+'.moved');
    fs.writeFileSync(tmp,'replacement');
- }}),/Staged file changed/);
+ }),/Staged file changed/);
  assert.equal(fs.readFileSync(tmp,'utf8'),'replacement');assert.equal(fs.existsSync(dest),false);
 });
 
@@ -255,12 +267,12 @@ for(const fault of ['conflict','denied','ENOSPC']){
     authorize(){if(!permission)throw new Error('permission withdrawn');},
     write(path,bytes,mode,guard){
       if(!guard)return atomicWrite(path,bytes,mode);
-      return atomicWrite(path,bytes,mode,{...guard,beforePublish(identity){
+      return atomicWrite(path,bytes,mode,(staging, identity)=>{
         if(fault==='conflict')atomicWrite(path,external,mode);
         if(fault==='denied')permission=false;
         if(fault==='ENOSPC')throw Object.assign(new Error('ENOSPC'),{code:'ENOSPC'});
-        guard.beforePublish(identity);
-      }});
+        guard(staging,identity);
+      });
     }
   });
   try{

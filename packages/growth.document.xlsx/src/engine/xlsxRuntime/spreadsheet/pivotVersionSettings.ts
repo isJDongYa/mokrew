@@ -60,10 +60,11 @@ function uiSettings(e:Element) {
   structure(e,['sourceDataName','relNeededHidden'],['activeTabTopLevelEntity','extLst'],'activeTabTopLevelEntity');
   const entities=local(e,'activeTabTopLevelEntity').map(entity=>{
     structure(entity,['name','type'],[]);
-    // §2.6.94 requires an explicit type even though §5.3 declares a default.
-    const type=uint(entity,'type'),name=attr(entity,'name');
+    // The §5.3 schema defaults omitted types to dimension (0). Resolve
+    // that default against the report's own model before accepting it.
+    const type=uint(entity,'type','',0),name=attr(entity,'name');
     if(type>1||!name?.trim())fail('invalid field list entity type or name');
-    return {type,name};
+    return {type,name,...(attr(entity,'type')===undefined&&{typeDefaulted:true})};
   });
   const sourceDataName=attr(e,'sourceDataName')===undefined?undefined:string(e,'sourceDataName');
   return {sourceDataName,entities,relNeededHidden:flag(e,'relNeededHidden')};
@@ -200,6 +201,39 @@ export function unsupportedRefresh(report:Metadata){
     s.role==='ignorableAfterVersion'||s.role==='pivotVersionInfo'&&s.blocked)??false;
 }
 type Owner={cacheId?:number;name?:string;partPath:string;fieldExtensions?:readonly {role:string;[key:string]:unknown}[]};
+// Apply the schema default only when there is evidence for an actual
+// dimension in the bound cache. Do this during AST construction so an
+// unresolved default can never appear as a trusted name in an Agent read.
+export function validateDefaultedEntities(tables:readonly Owner[],caches:readonly (Owner&Cache)[],
+    load:(path:string)=>Element){
+  const namesByPart=new Map<string,Set<string>>();
+  function names(path:string){
+    const existing=namesByPart.get(path);
+    if(existing)return existing;
+    const cache=load(path),result=new Set<string>();
+    for(const list of local(cache,'dimensions'))for(const d of local(list,'dimension')){
+      const name=attr(d,'uniqueName');
+      if(name)result.add(name);
+    }
+    // A model table with measures need not have a separate dimension.
+    for(const list of local(cache,'measureGroups'))for(const group of local(list,'measureGroup')){
+      const name=attr(group,'name');
+      if(name)result.add('['+name.replaceAll(']',']]')+']');
+    }
+    namesByPart.set(path,result);
+    return result;
+  }
+  for(const table of tables)for(const item of table.fieldExtensions??[]){
+    if(item.role!=='pivotTableUISettings')continue;
+    for(const entity of item.entities as {name:string;typeDefaulted?:boolean}[]){
+      if(!entity.typeDefaulted)continue;
+      const bound=caches.filter(c=>c.cacheId===table.cacheId);
+      if(bound.length!==1||bound[0]?.source.kind!=='external'||!names(bound[0].partPath).has(entity.name))
+        fail('missing field list entity type without a matching model dimension');
+    }
+  }
+}
+
 export function validateVersionLinks(tables:readonly Owner[],caches:readonly (Owner&Cache)[],
     context:{connections:()=>Element|undefined;tableNames:()=>Set<string>;timelines:readonly {references:readonly {name?:string}[]}[]}){
   let names:Set<string>|undefined;

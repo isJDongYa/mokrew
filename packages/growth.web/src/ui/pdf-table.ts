@@ -1,5 +1,6 @@
-import {button, element, field, input} from './dom.js';
-import type {Caption, Fields, OfficeTools} from './office-ribbon.js';
+import { button, element, field, input } from '@mokrew/workbench/ui/elements';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeTools } from './office-ribbon.js';
 
 export function pdfTableEditor(tools:OfficeTools,pageNumber:number,box:number[],point:{x:number;y:number}) {
   const label=(caption:Caption)=>tools.label(caption);

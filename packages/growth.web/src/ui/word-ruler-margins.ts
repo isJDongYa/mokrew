@@ -1,4 +1,4 @@
-import { button, element } from './dom.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
 
 export type WordMarginSide = 'top' | 'right' | 'bottom' | 'left' | 'header' | 'footer';
 export type WordRulerMargin = { points: number; maximum: number; physical?: number; preview?: (points?: number) => void; commit: (points: number) => void };

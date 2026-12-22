@@ -109,9 +109,12 @@ async function exercise({openOffice,evaluate,ui,until,mouseClick,hit,activeDocum
   const anchored=async n=>{
     await wait(cell('A3'));
     const anchor=await evaluate('(()=>{const a='+ui(cell('A3'))+',box=a.getBoundingClientRect(),g='+ui(grid)+
-      '.getBoundingClientRect();return {left:box.left-g.left,top:box.top-g.top,width:box.width,height:box.height,text:a.textContent}})()');
+      '.getBoundingClientRect(),corner='+ui(grid+' .worksheet-corner')+'.getBoundingClientRect();'+
+      'return {hit:document.elementFromPoint(box.left+box.width/2,box.top+box.height/2)?.closest("td")?.dataset.cell,'+
+      'left:box.left-g.left,top:box.top-g.top,gutter:corner.right-g.left,heading:corner.bottom-g.top,width:box.width,height:box.height,text:a.textContent}})()');
     assert.match(anchor.text,/Record/);
-    assert.ok(anchor.left>=0&&anchor.left<=65*n/100+2&&anchor.top>=0&&anchor.top<=32*n/100+2
+    assert.equal(anchor.hit,'A3','the centre of A3 must remain clickable at '+n+'%');
+    assert.ok(anchor.gutter>0&&Math.abs(anchor.left-anchor.gutter)<1&&anchor.top>=0&&anchor.top<=anchor.heading+2&&anchor.top+anchor.height>anchor.heading
       &&anchor.width>0&&anchor.height>0,'A3 remains visible at '+n+'% '+JSON.stringify(anchor));
     trace.anchors.push({zoom:n,...anchor});
   };

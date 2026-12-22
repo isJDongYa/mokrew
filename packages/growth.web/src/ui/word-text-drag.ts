@@ -1,4 +1,4 @@
-import { element } from './dom.js';
+import { element } from '@mokrew/workbench/ui/elements';
 import type { WordPaperPoint, WordPaperRange } from './word-paper-input.js';
 import { wordSourceOffset } from './word/render/word-paragraph-flow.js';
 

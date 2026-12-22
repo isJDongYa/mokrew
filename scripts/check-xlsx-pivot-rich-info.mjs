@@ -109,6 +109,42 @@ test('S-G115 identifiers remain distinct when the ordinary timeline cache is ref
     });
   }finally{s.close()}
 });
+test('S-G115 compare revision UIDs without reinterpreting the numeric cache id',()=>{
+  const namespace='http://schemas.microsoft.com/office/spreadsheetml/2014/revision';
+  const other='{00000000-000A-0000-FFFF-FFFF01000000}';
+  report.revisionChecks=[];
+  for(const [uid,comparison] of [[guid,'same'],[other,'different'],['77','invalid']]){
+    const cache=change(sample,'<pivotCacheDefinition ','<pivotCacheDefinition xmlns:revision="'+namespace+'" revision:uid="'+uid+'" ');
+    const z=withInfo(info,cache),bytes=pack(z),s=open(file,bytes);
+    const check=doc=>{
+      verify(doc,false,false);
+      const name=ast(doc).extensions.pivotRich.items[0];
+      const row=read(doc,'extensions',{limit:100}).items.find(item=>item.kind==='pivot-rich-info');
+      assert.equal(row.revisionUidComparison,comparison);
+      assert.equal(name.revisionUidComparison,comparison);
+      assert.equal(name.binding,'unresolved-id-types');
+    };
+    try{
+      check(s);
+      assert.equal(sha(s.serialize()),sha(bytes));
+      set(s,'AZ99',41);check(s);
+      assert.ok(s.undo());check(s);assert.ok(s.redo());check(s);
+      const outputs=[];
+      for(const mode of ['incremental','full']){
+        const compiled=s.compile({mode}),out=unzipSync(compiled.bytes);
+        validate(out);
+        assert.deepEqual(out[part],z[part]);
+        const reopened=open(file,compiled.bytes);
+        try{
+          check(reopened);
+          assert.equal(read(reopened,'cell',{sheetId:source,cell:'AZ99'}).cell.value,41);
+          outputs.push({mode,sha256:sha(compiled.bytes)});
+        }finally{reopened.close()}
+      }
+      report.revisionChecks.push({uid,comparison,outputs});
+    }finally{s.close()}
+  }
+});
 test('S-G115 opaque secondary records survive unrelated writes and are protected from a row rewrite',()=>{
   const tagged=change(info,'/>',' r:id="rRich" pivotIgnoreInvalidCache="1"/>');
   // The spec names richPivotRecords but does not publish a role URI, media type

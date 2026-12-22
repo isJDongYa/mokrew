@@ -1,7 +1,7 @@
 import { array, integer, obj, str } from '@mokrew/contracts/json-values';
 import type { ToolCall, ToolResult } from '@mokrew/contracts/schema';
 import { describeTool, terminalShellStatus } from '@mokrew/workbench/tool-ui';
-import { button, element, icon, resourceIcon } from './dom.js';
+import { button, element, icon, resourceIcon } from '@mokrew/workbench/ui/elements';
 import { fileTarget, resultTarget, webTarget } from './conversation-tool-target.js';
 import type { ToolDisplay } from './conversation-tool-target.js';
 import { highlightSearch, searchHitRow, workspacePathLabel } from './file-search-hit.js';

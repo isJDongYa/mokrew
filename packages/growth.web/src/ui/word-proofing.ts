@@ -1,6 +1,6 @@
-import { button, element, field, input } from './dom.js';
-import { object, officeLabel, records, stringValue } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { button, element, field, input } from '@mokrew/workbench/ui/elements';
+import { object, officeLabel, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import type { Workbench } from './web.js';
 import { wordFragmentEnd, wordFragmentStart, wordTextPoint } from './word/render/word-paragraph-flow.js';
 
@@ -9,6 +9,7 @@ type WordSpellingTarget = WordRange & { paragraphId: string };
 type GrammarIssue = { start: number; length: number; description: string; suggestions: string[] };
 type AutoCorrectRule = { word: string; replacement: string };
 export type WordProofing = {
+  live: ReturnType<typeof wordLiveSpelling>;
   canSuggest: boolean;
   scan(anchor: HTMLElement): void;
   language(anchor: HTMLElement): void;
@@ -96,26 +97,34 @@ export function wordSpellingIgnores(app: Workbench) {
 }
 
 export function mountWordSpelling(root: HTMLElement, signal: AbortSignal, getParagraph: (id: string) => Fields | undefined,
-  fallbackLanguage: () => string, cached: Map<string, string[] | null>, flags: Fields, ignored:ReturnType<typeof wordSpellingIgnores>) {
+  fallbackLanguage: () => string, cached: Map<string, string[] | null>, flags: Fields, ignored:ReturnType<typeof wordSpellingIgnores>,
+  live: ReturnType<typeof wordLiveSpelling>) {
   const desktop = window.mokrew;
   if (!desktop?.checkSpelling || !CSS.highlights) return;
   const check = desktop.checkSpelling;
-  const name = 'word-spelling-error';
-  const highlight = new Highlight();
+  const name='word-spelling-error',skippedName='word-spelling-ignored';
+  const highlight=new Highlight(),skipped=new Highlight();
+  function clear() {
+    highlight.clear();skipped.clear();
+    if (CSS.highlights.get(name)===highlight)CSS.highlights.delete(name);
+    if (CSS.highlights.get(skippedName)===skipped)CSS.highlights.delete(skippedName);
+  }
   const grammar = flags.hideGrammaticalErrors === true ? undefined : mountWordGrammar(signal, getParagraph, fallbackLanguage);
   const pending = new Map<string, Promise<void>>();
   let timer = 0;
   let sequence = 0;
   const key = (locale: string, word: string) => locale + '\u0000' + word;
-  function pick(block: Fields, offset: number, word: string) {
+  function pick(block: Fields, offset: number, word: string, includeSkipped=false) {
     const locale = wordProofingLanguage(wordProofingLocale(block, offset, fallbackLanguage()));
     let cursor = 0;
     const run = records(block.runs).find(run => {
       cursor += stringValue(run.text).length;
       return offset < cursor;
     });
-    if (run?.noProof === true || object(run?.style).noProof === true || ignored.has(locale,word,stringValue(block.id),offset)) return;
-    return { locale, key: key(locale, word) };
+    if (run?.noProof === true || object(run?.style).noProof === true || ignored.dictionary(locale).has(word.normalize('NFC'))) return;
+    const skip=ignored.has(locale,word,stringValue(block.id),offset);
+    if(skip&&!includeSkipped)return;
+    return { locale, skip,key: key(locale, word) };
   }
   async function paint(ticket: number) {
     const viewport = root.getBoundingClientRect();
@@ -125,7 +134,8 @@ export function mountWordSpelling(root: HTMLElement, signal: AbortSignal, getPar
       return rect.bottom > viewport.top && rect.top < viewport.bottom;
     });
     grammar?.paint(visible);
-    if (flags.hideSpellingErrors === true) return;
+    const display=live.settings();
+    if (flags.hideSpellingErrors === true || !display.enabled) {clear();return}
     const words = new Map<string, Set<string>>();
     const marks = visible.flatMap(page => [...page.querySelectorAll<HTMLElement>('p[data-word-paper-text]')].flatMap(node => {
       const block = getParagraph(node.dataset.paragraph ?? '');
@@ -134,14 +144,14 @@ export function mountWordSpelling(root: HTMLElement, signal: AbortSignal, getPar
       return [...stringValue(block.text).matchAll(wordToken)].flatMap(match => {
         const start = match.index, end = start + match[0].length;
         if (start < fragment.start || end > fragment.end || match[0].length > 128) return [];
-        const term = pick(block, start, match[0]);
+        const term = pick(block, start, match[0],display.showIgnored);
         if (!term) return [];
         if (!cached.has(term.key) && !pending.has(term.key)) {
           const batch = words.get(term.locale) ?? new Set();
           batch.add(match[0]);
           words.set(term.locale, batch);
         }
-        return [{ node, start, end, word: match[0], key: term.key }];
+        return [{ node, start, end, word: match[0], key: term.key,skip:term.skip }];
       });
     }));
     for (const [locale, batch] of words) {
@@ -159,16 +169,18 @@ export function mountWordSpelling(root: HTMLElement, signal: AbortSignal, getPar
     }
     await Promise.all(new Set(marks.flatMap(mark => pending.get(mark.key) ?? [])));
     if (signal.aborted || ticket !== sequence || !root.getBoundingClientRect().height) return;
-    highlight.clear();
-    for (const { node, start, end, word, key } of marks) {
+    highlight.clear();skipped.clear();
+    for (const { node, start, end, word, key,skip } of marks) {
       if (!node.isConnected || !Array.isArray(cached.get(key))) continue;
       const first = wordTextPoint(node, start), last = wordTextPoint(node, end);
       const range = new Range();
       range.setStart(first.node, first.offset);
       range.setEnd(last.node, last.offset);
-      if (range.toString() === word) highlight.add(range);
+      if (range.toString() === word) (skip?skipped:highlight).add(range);
     }
     CSS.highlights.set(name, highlight);
+    if(skipped.size)CSS.highlights.set(skippedName,skipped);
+    else if(CSS.highlights.get(skippedName)===skipped)CSS.highlights.delete(skippedName);
   }
   const refresh = () => {
     window.clearTimeout(timer);
@@ -187,7 +199,7 @@ export function mountWordSpelling(root: HTMLElement, signal: AbortSignal, getPar
   signal.addEventListener('abort', () => {
     window.clearTimeout(timer);
     observer.disconnect();
-    if (CSS.highlights.get(name) === highlight) CSS.highlights.delete(name);
+    clear();
   }, { once: true });
   refresh();
   return { refresh, grammar: grammar?.choices, choices(target: WordSpellingTarget) {
@@ -579,4 +591,64 @@ export function openWordSpelling(app: Workbench, anchor: HTMLElement, word: Fiel
   }
   language.onchange=()=>{void scan()};
   void scan();
+}
+
+// These preferences only control live marks. A manual review remains usable,
+// and hiding the status-bar switch never changes the document or dictionary.
+export function wordLiveSpelling(app:Workbench,changed:()=>void) {
+  const key=app.storage(':word-spelling-display');
+  const label=(zh:string,en:string)=>officeLabel(app,[zh,en]);
+  const typed=label('输入时拼写检查','Check spelling as you type');
+  const skipped=label('显示拼写忽略单词','Show ignored spelling errors');
+  const available=!!window.mokrew?.checkSpelling && !!CSS.highlights;
+  const settings=()=>{
+    const saved=localStorage.getItem(key);
+    return {enabled:available&&saved!=='off'&&saved!=='off-show',showIgnored:saved==='show'||saved==='off-show'};
+  };
+  const apply=(active:boolean,show:boolean)=>{
+    localStorage.setItem(key,active?(show?'show':'on'):(show?'off-show':'off'));
+    window.dispatchEvent(new Event('word-spelling-display'));
+  };
+  function configure(owner:HTMLElement,back:()=>void) {
+    const panel=element('dialog','word-settings word-spelling-settings');
+    const title=label('拼写检查选项','Spelling options');
+    panel.setAttribute('aria-label',title);
+    panel.append(element('h2','',title));
+    const option=(caption:string,value:boolean)=>{
+      const entry=input(caption,'','checkbox');entry.checked=value;
+      const row=element('label');
+      row.append(entry,element('span','',caption));
+      panel.append(row);
+      return entry;
+    };
+    const current=settings();
+    const on=option(typed,current.enabled),show=option(skipped,current.showIgnored);
+    const controls=element('div','word-settings-footer');
+    const accept=button(label('确定','OK'),()=>{
+      apply(on.checked,show.checked);panel.close();
+    },undefined,'primary-button');
+    controls.append(button(label('取消','Cancel'),()=>panel.close()),accept);
+    panel.append(controls);
+    panel.onclose=()=>{panel.remove();back()};
+    (owner.closest('.document-pane')??document.body).append(panel);
+    panel.showModal();on.focus();
+  }
+  const toggle=()=>{
+    const {enabled,showIgnored}=settings();
+    if(available)apply(!enabled,showIgnored);
+  };
+  return {settings,available,toggle,
+    listen(signal:AbortSignal){
+      window.addEventListener('word-spelling-display',changed,{signal});
+      window.addEventListener('storage',event=>{if(event.key===key||event.key===null)changed()},{signal});
+    },
+    menu(owner:HTMLElement,back:()=>void) {
+      const {enabled,showIgnored}=settings();
+      app.popups.menu(owner,[
+        {label:typed,checked:enabled,checkbox:true,run:toggle},
+        {label:skipped,checked:showIgnored,checkbox:true,run:()=>apply(enabled,!showIgnored)},
+        {label:label('选项…','Options…'),run:()=>configure(owner,back)},
+      ],{word:true,preserveFocus:true,onClose:back});
+    },
+  };
 }

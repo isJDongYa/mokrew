@@ -1,7 +1,7 @@
 import { errorText } from '@mokrew/contracts/schema';
 import type { ManagedRuntimeInfo, RuntimeConnection, RuntimeMode, SshPrompt } from '@mokrew/contracts/server';
 import type { Label } from '@mokrew/workbench/workbench-ui';
-import { button, element, field, input, textButton } from './dom.js';
+import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
 

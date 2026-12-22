@@ -1,4 +1,4 @@
-import { button, element } from './dom.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
 import type { SheetPasteMode } from './sheet-clipboard.js';
 
 export type SpecialPasteMode = Exclude<SheetPasteMode, 'visible-values' | 'transpose'>;

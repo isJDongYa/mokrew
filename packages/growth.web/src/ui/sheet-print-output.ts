@@ -1,6 +1,6 @@
-import { button, element, field, input } from './dom.js';
+import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { exportSheetPrintPdf, officeArchive, printableClone, type PrintablePage } from './office-print.js';
-import { stringValue, type Fields } from './office-ribbon.js';
+import { stringValue, type Fields } from '@mokrew/workbench/ui/values';
 import { resolveSheetPaper } from './sheet-print-view.js';
 import { exportSlideObjectImage } from './slide-picture-resources.js';
 import { renderSheetCamera } from './sheet-camera.js';

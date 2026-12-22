@@ -1,6 +1,7 @@
 import { wordSplitButton } from './word-split-button.js';
-import { button, element, field, input } from './dom.js';
-import { numeric, object, records, solidColor, stringValue, type Caption, type Fields, type OfficeTools } from './office-ribbon.js';
+import { button, element, field, input } from '@mokrew/workbench/ui/elements';
+import { numeric, object, records, solidColor, stringValue, type Caption, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 
 const edges = [
   ['top', ['上边框', 'Top border']], ['right', ['右边框', 'Right border']],

@@ -1,3 +1,4 @@
+import {typeInSlideShape} from './check-pptx-text-input.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync,copyFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -78,5 +79,18 @@ export async function checkMasterInheritance(ctx){
     await g.edit();
     assert.deepEqual(await inspect('reopen-'+step,step),after);
     base=after;
+  }
+  if(process.env.MOKREW_PPTX_417_EDIT==='live-motion'){
+    await typeInSlideShape(ctx,surface,'2','Inherited heading'.length,'2');
+    await until(async()=>(await g.status()).dirty,'author title after changing inheritance');
+    const text=await invoke('document_read',{pptx:{scope:'shape',page:1,shapeId:'2',detail:true}});
+    assert.equal(text.content.pptx.shape.text,'Inherited heading2');
+    const lines=await invoke('document_read',{pptx:{scope:'layout',page:1,shapeId:'2',detail:true}});
+    assert.equal(lines.content.pptx.boxes.items[0].fonts[0].requested,'Georgia');
+    append('continued',{text,lines});
+    await shot('master-title-continued');
+    await g.history('撤销');
+    await until(async()=>!(await g.status()).dirty,'return to saved title');
+    assert.deepEqual(await inspect('restored-title',2),base);
   }
 }

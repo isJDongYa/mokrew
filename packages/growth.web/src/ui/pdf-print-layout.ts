@@ -1,9 +1,9 @@
 import { printSheet } from './pdf-print-regions.js';
-import { button, element, input } from './dom.js';
+import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { exportPdfPrintLayout, printOfficePages, printPdfPagesWithDevice } from './office-print.js';
 import type { PrintablePage } from './office-print.js';
-import { officeLabel } from './office-ribbon.js';
-import type { Caption } from './office-ribbon.js';
+import { officeLabel } from '@mokrew/workbench/ui/values';
+import type { Caption } from '@mokrew/workbench/ui/values';
 import { pdfPageRange } from './pdf-ocr-panel.js';
 import type { Workbench } from './web.js';
 

@@ -2,7 +2,7 @@ import { errorText } from '@mokrew/contracts/schema';
 import { extent } from '@mokrew/workbench/workbench';
 import { occupiedDocks } from '@mokrew/workbench/window-layout';
 import type { WindowLayout } from '@mokrew/workbench/window-layout';
-import { button, element, field, input, textButton } from './dom.js';
+import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from './web.js';
 
 export function createLayoutSettings(app: Workbench, host: HTMLElement): void {

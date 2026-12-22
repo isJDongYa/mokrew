@@ -1,4 +1,5 @@
 // Run with node_modules/.bin/electron scripts/check-xlsx-book-output-desktop.mjs.
+import { sheetDialogStyles } from './xlsx-dialog-styles.mjs';
 import {app,BrowserWindow} from 'electron';
 import {buildSync} from 'esbuild';
 import assert from 'node:assert/strict';
@@ -71,7 +72,7 @@ const main=async()=>{
     await window.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent('<!doctype html><html lang="zh"><body><button>分拆工作表</button><div id="overlays"></div></body></html>'));
     const {themeCss}=await import(pathToFileURL(join(tree,'workbench/dist/theme/theme.js')).href);
     await window.webContents.insertCSS(themeCss());
-    for(const name of ['workbench','panels','path-picker'])await window.webContents.insertCSS(readFileSync('packages/growth.web/assets/'+name+'.css','utf8'));
+    await window.webContents.insertCSS(await sheetDialogStyles(true));
     await run(bundle);
     const pump=async expr=>{
       await run(expr);

@@ -1,5 +1,5 @@
 import type { Tab } from '@mokrew/workbench/workbench';
-import { element, icon } from './dom.js';
+import { element, icon } from '@mokrew/workbench/ui/elements';
 import { invoke, output } from './panels.js';
 import type { Workbench } from './web.js';
 

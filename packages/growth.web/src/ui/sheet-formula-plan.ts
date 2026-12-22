@@ -1,7 +1,7 @@
 import { sheetColumn, sheetAddress, sheetRange, sheetLimits } from '@mokrew/document/sheet-layout';
 import { parseXlsxFormula, visitXlsxFormula } from '@mokrew/document/xlsx/formula-language';
 import { xlsxSerialToDateTime } from '@mokrew/document/xlsx/date-serial';
-import { object, records, stringValue, type Fields } from './office-ribbon.js';
+import { object, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
 import { parseSheetDateEntry } from './sheet-date-entry.js';
 
 type Read=(request:Fields)=>Promise<Fields>;

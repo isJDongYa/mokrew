@@ -314,7 +314,7 @@ export function* pivotFieldRows(data:unknown) {
           const name=typeof item==='string'?item:item.name;
           yield {kind:'pivot-version-item',partPath:part.partPath,cacheId:part.cacheId,readOnly:true,role:r.role,key,index,
             name:name.length>256?name.slice(0,256).replace(/[\uD800-\uDBFF]$/u,'')+'…':name,nameLength:name.length,
-            ...(key==='entities'&&{type:item.type})};
+            ...(key==='entities'&&{type:item.type,...(item.typeDefaulted&&{typeDefaulted:true})})};
         }
       }
     }

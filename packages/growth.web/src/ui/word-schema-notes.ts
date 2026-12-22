@@ -1,6 +1,6 @@
-import { element } from './dom.js';
-import { records, stringValue } from './office-ribbon.js';
-import type { Caption, Fields } from './office-ribbon.js';
+import { element } from '@mokrew/workbench/ui/elements';
+import { records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
 
 type Label = (caption:Caption)=>string;
 const features:Record<string,Caption>={

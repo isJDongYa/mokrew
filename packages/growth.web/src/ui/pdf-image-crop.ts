@@ -1,6 +1,6 @@
-import { button, element } from './dom.js';
-import { numeric, object } from './office-ribbon.js';
-import type { Caption, Fields } from './office-ribbon.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import { numeric, object } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
 
 const svg='http://www.w3.org/2000/svg';
 type Point={x:number;y:number};

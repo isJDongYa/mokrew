@@ -3,12 +3,13 @@ import {bookOutputMenu} from './sheet-book-output.js';
 import type {PathListing} from '@mokrew/contracts/paths';
 import type {WorkbookDataSourceRecord} from '@mokrew/contracts/spreadsheet-package';
 import {sheetColumn,sheetRange} from '@mokrew/document/sheet-layout';
-import {button,element,field,input} from './dom.js';
-import {object,records,stringValue,type Fields,type OfficeTools} from './office-ribbon.js';
+import { button, element, field, input } from '@mokrew/workbench/ui/elements';
+import { object, records, stringValue, type Fields } from '@mokrew/workbench/ui/values';
+import { type OfficeTools } from './office-ribbon.js';
 import type {OfficeFile,SheetSelection} from './office-workbench.js';
 import {gridValue,localPanel,selectField} from './sheet-local-panels.js';
 import {localQueries} from './sheet-local-queries.js';
-import type {MenuAction} from './dom.js';
+import type { MenuAction } from '@mokrew/workbench/ui/elements';
 import {openPathPicker} from './path-picker.js';
 import {invoke,output} from './panels.js';
 

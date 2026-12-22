@@ -1,7 +1,8 @@
 import { wordParagraphInsets } from './word/render/word-paragraph-width.js';
-import { button, element, input } from './dom.js';
-import { numeric, object, records, stringValue } from './office-ribbon.js';
-import type { Caption, Fields, OfficeTab, OfficeTools } from './office-ribbon.js';
+import { button, element, input } from '@mokrew/workbench/ui/elements';
+import { numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeTab, OfficeTools } from './office-ribbon.js';
 
 type LayoutState = { id: string; block: Fields; siblings: Fields[]; selected: Fields[]; word: Fields; grid: boolean;
   storyCommand?: Fields };
@@ -212,7 +213,8 @@ export function wordStyleStrip(tools: OfficeTools, word: Fields, current: string
 
 // The controls are siblings of the editor. They never become editable content, copied text or printed marks.
 export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, tools: OfficeTools, signal: AbortSignal,
-  refresh: (activate: boolean) => void, go: (id: string) => void) {
+  refresh: (activate: boolean) => void, go: (id: string) => void,
+  reserveSelectionBand: (paragraph: HTMLElement, grip: HTMLElement) => void) {
   const caption: Caption = ['段落布局', 'Paragraph layout'];
   const layer = element('div', 'word-paragraph-overlay');
   layer.hidden = true;
@@ -465,6 +467,7 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
       const outer = table ? table.getBoundingClientRect().right - view.left + 18 : right + 4;
       locate(grip, Math.min(root.clientWidth - 22, outer), y);
     }
+    if (!table && !grip.hidden) reserveSelectionBand(paragraph, grip);
     for (const item of [exit,band,...handles.values()]) item.hidden = !active;
     if (!active) return;
     locate(band,x,y);

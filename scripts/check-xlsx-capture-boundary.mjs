@@ -6,15 +6,17 @@ import {join,resolve} from 'node:path';
 import {test} from 'node:test';
 const root=resolve(process.env.MOKREW_DOCUMENT_TREE??'dist/tree','node_modules/@mokrew');
 const web=join(root,'growth.web/dist/ui'),desktop=join(root,'growth.desktop');
+const ui=join(root,'growth.document.xlsx/dist/ui');
+const worksheetFile=name=>join(existsSync(join(ui,name))?ui:web,name);
 const source=file=>readFileSync(file,'utf8');
 
 test('no desktop screenshot action in worksheet commands, menus or shortcuts',()=>{
-  const files=readdirSync(web).filter(file=>/^(?:office-sheet|sheet-.+)\.js$/u.test(file));
+  const files=[...readdirSync(web),...readdirSync(ui)].filter(file=>/^(?:office-sheet|sheet-.+)\.js$/u.test(file));
   for(const file of ['office-sheet.js','sheet-desktop.js','sheet-local-ocr.js','sheet-picture-ocr.js'])assert.ok(files.includes(file),file);
-  assert.ok(!existsSync(join(web,'sheet-capture-tools.js')));
-  for(const file of files)assert.doesNotMatch(source(join(web,file)),
+  assert.ok(!existsSync(worksheetFile('sheet-capture-tools.js')));
+  for(const file of files)assert.doesNotMatch(source(worksheetFile(file)),
     /sheetCapture|mokrew:sheet:capture-hide|getDisplayMedia|desktopCapturer|截图与取字|截屏工具窗口|区域截图|屏幕截图|截图取字|Hide window during capture/iu,file);
-  assert.match(source(join(web,'sheet-local-ocr.js')),/recognizeSheetImage[\s\S]*pngBase64/u);
+  assert.match(source(join(ui,'sheet-local-ocr.js')),/recognizeSheetImage[\s\S]*pngBase64/u);
   console.log('Checked worksheet modules',files.length);
 });
 

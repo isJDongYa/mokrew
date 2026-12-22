@@ -5,9 +5,9 @@ import {resolve,join} from 'node:path';
 import {unzipSync,zipSync} from 'fflate';
 import {createEmptyXlsxDocumentSession as blank,createXlsxDocumentSession as open}
   from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
-import {sheetObjectRemoval,objectRemovalPlan} from '../dist/tree/node_modules/@mokrew/growth.web/dist/ui/sheet-object-removal.js';
+import {sheetObjectRemoval,objectRemovalPlan} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/ui/sheet-object-removal.js';
 
-const root=resolve(process.argv[2]??'../../test_echo_code/test1/__echoink_document_fixtures__/xlsx');
+const root=resolve(process.argv[2]??resolve(process.env.MOKREW_TEST1_DIR ?? '../../test_echo_code/test1', '__echoink_document_fixtures__/xlsx'));
 const fixture=name=>readFileSync(join(root,name));
 const source=fixture('xlsx-97-native-worksheet-images.xlsx');
 const media=fixture('xlsx-97-new-cell.png').toString('base64');

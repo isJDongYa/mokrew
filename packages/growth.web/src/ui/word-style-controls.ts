@@ -1,6 +1,7 @@
-import {button,element} from './dom.js';
-import { object, records, stringValue } from './office-ribbon.js';
-import type { Caption, Fields, OfficeField, OfficeOption, OfficeTools } from './office-ribbon.js';
+import { button, element } from '@mokrew/workbench/ui/elements';
+import { object, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Caption, Fields } from '@mokrew/workbench/ui/values';
+import type { OfficeField, OfficeOption, OfficeTools } from './office-ribbon.js';
 import { alignments } from './office-workbench.js';
 
 const styleTypes: readonly OfficeOption[] = [

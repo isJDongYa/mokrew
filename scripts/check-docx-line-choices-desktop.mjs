@@ -29,6 +29,12 @@ async function scene(c,name){
     return state;
   };
   const choose=async(tag,expected,click,checked)=>{
+    if(c.nativeRail){
+      const flags=Object.fromEntries(Object.entries(checked??{}).map(([id,on])=>[captions[id],on]));
+      const expectedState={...flags,...Object.fromEntries(['off','continuous','newPage','newSection'].map(id=>[captions[id],id===expected]))};
+      await c.nativeRail('行号',click?captions[click]:'dismiss',expectedState);
+      d.note(tag+'-selected',{expectedState,action:click});await d.idle();return;
+    }
     await d.open('layout','行号',tag);
     const items=await read(c,s=>[...document.querySelectorAll(s+'button')].map(b=>({label:b.ariaLabel,role:b.getAttribute('role'),
       checked:b.getAttribute('aria-checked'),disabled:b.disabled})),menu);
@@ -68,6 +74,12 @@ export async function continuous(c){
   assert.equal(split.after.blocks.length,d.original.blocks.length+1);
   const current=through(await d.marks('after-split'),2);sequential(current);
   assert.equal(current.find(m=>m.source===tracked).line,begin+1);
+  if(c.nativeRail){
+    await d.travel('撤销',split.depth,split.before);
+    const restored=through(await d.marks('after-removal'),2);sequential(restored);
+    assert.equal(restored.find(m=>m.source===tracked).line,begin);
+    await d.travel('重做',split.depth+1,split.after);
+  }
   await d.save('L052',true);
   await d.choose(4,3);
   const {after,before}=await d.set('off','continuous','off');
@@ -125,7 +137,15 @@ async function options(c,d,tag,mode,values,apply){
 }
 export async function page(c){
   const d=await scene(c,'page');
-  await d.choose(4,3);await d.set('each','off','newPage');
+  const p=await d.choose(4,3),prior=(await d.pieces(p))[0];
+  const switched=await d.set('each','off','newPage');
+  if(c.nativeRail){
+    const rect=(await d.pieces(p))[0];
+    const start=(await d.marks('new-page'))[1].marks.find(m=>m.source===p.id);
+    d.note('selection-and-margin',{prior,rect,start,focus:switched.focus});
+    assert.deepEqual([switched.focus.point?.id,switched.focus.point?.offset],[p.id,3]);
+    assert.ok(start.x>0&&start.x<rect.x);assert.equal(prior.x,rect.x);
+  }
   await d.choose(4,3);
   await options(c,d,'start','newPage',{'起始行号':8,'行号重启位置':'newPage'},true);
   async function check(tag){

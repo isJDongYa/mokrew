@@ -1,6 +1,6 @@
-import { button, element, field, icon, input } from './dom.js';
-import { numeric, object, officeLabel, stringValue } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { button, element, field, icon, input } from '@mokrew/workbench/ui/elements';
+import { numeric, object, officeLabel, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import type { Workbench } from './web.js';
 import { pdfAnnotationColor, pdfAnnotationUpdateOperation, pdfEditableAnnotation } from './office-pdf-annotations.js';
 

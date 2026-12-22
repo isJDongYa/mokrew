@@ -1,10 +1,11 @@
-import { element } from './dom.js';
-import { numeric, object, records, stringValue } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import {seriesErrors,trendCurve,plotCurve} from './sheet-chart-statistics.js';
+import { element } from '@mokrew/workbench/ui/elements';
+import { numeric, object, records, stringValue } from '@mokrew/workbench/ui/values';
+import type { Fields } from '@mokrew/workbench/ui/values';
 import { renderOfficeChart as renderSlideChart } from './office-chart.js';
 import { chartDateAxis, paintChartEquationLabels, paintLinearTrendline, paintRadarChart, paintStockChart, readChartTrendlines } from './office-chart-special.js';
 import type { ChartSeries } from './office-chart-special.js';
-import { chartDataLabelOptions, chartValueScales, paintChartDataLabels, paintFixedErrorBars } from './office-chart-presentation.js';
+import { chartDataLabelOptions, chartValueScales, paintChartDataLabels } from './office-chart-presentation.js';
 import { chartCanvasHeight, chartCanvasWidth, chartPoint } from './office-chart-hit.js';
 import type { ChartHitList } from './office-chart-hit.js';
 import { sheetChartScale } from './sheet-chart-scale.js';
@@ -24,7 +25,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
   const ratio = appearance.plot ? 2 : 1;
   canvas.width = width * ratio;
   canvas.height = height * ratio;
-  const title = stringValue(chart.title) || stringValue(chart.name);
+  const title = stringValue(chart.title) || (chart.format==='classic'?'':stringValue(chart.name));
   canvas.setAttribute('role', 'img');
   canvas.setAttribute('aria-label', title || 'Chart');
   const context = canvas.getContext('2d');
@@ -65,6 +66,8 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
       pointColor:(n:number)=>stringValue(object(object(item.pointColors)[String(Array.isArray(item.sourceIndices)?item.sourceIndices[n]:n)]).fillColor),
       labels: dataPoints(item.categories ?? item.categoryValues ?? item.xValues).map(value => String(value ?? '')),
       mode: stringValue(item.mode),
+      smooth:item.smooth===true,
+      fits:records(item.trendlines),
       trendlines: readChartTrendlines(item.trendlines),
       axisIds: Array.isArray(item.axisIds) ? item.axisIds : [],
       errors: records(item.errorBars),
@@ -249,7 +252,9 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
   }
   const legendPosition = stringValue(object(chart.legend).position) || 'bottom';
   const left = legend && legendPosition === 'left' ? 148 : 58;
-  const top = legend && legendPosition === 'top' ? 69 : 45;
+  const side=records(chart.axes).find(a=>a.position==='right');
+  const across=side&&records(chart.axes).find(a=>a.id===side.crossesAxisId);
+  const top = (legend && legendPosition === 'top' ? 69 : chart.titleOverlay ? 12 : 45)+(across&&!across.hidden?across.title?35:19:0);
   const tableRows=chart.dataTable?Math.min(4,series.length):0;
   const bottom = height - (legend && legendPosition === 'bottom' ? 65 : 47)-tableRows*16;
   const axes=records(chart.axes),vertical=axes.find(a=>a.position==='left'),horizontal=axes.find(a=>a.position==='bottom');
@@ -267,31 +272,48 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
       });
     }
   }
-  const scales = chartValueScales(chart, series, top, bottom);
+  const deviations=series.map(item=>seriesErrors(item,item.errors));
+  const forecast=(fit?:Fields)=>Boolean(fit?.forward||fit?.backward);
+  const lines=series.map(item=>item.fits.filter(f=>f.type==='exp'||f.type==='movingAvg'||
+    f.type==='linear'&&forecast(f)).map(f=>({...trendCurve(item,f,i=>i+1),forecast:forecast(f)})));
+  const scaled=series.map((item,i)=>({...item,errors:[],values:[...item.values,
+    ...deviations[i]!.flatMap(v=>[v.low,v.high]),...lines[i]!.flatMap(line=>line.points.map(p=>p.y))]}));
+  const scales = chartValueScales(chart, scaled, top, bottom);
   for (const item of series) if (scales.forSeries(item).logarithmicBase)
     item.values.forEach((value, index) => { if (value <= 0) item.missing.add(index) });
-  const right = width - (legend && legendPosition === 'right' ? 115 : 23) - (scales.second ? 36 : 0);
+  const right = width - (legend && legendPosition === 'right' ? 115 : 23) - (scales.second ? side?.title?54:36 : 0);
   hits?.push({kind:'plot',box:[left,top,right-left,bottom-top]},
     {kind:'axis',box:[0,top,left,bottom-top],label:'value'},
     {kind:'axis',box:[left,bottom,right-left,29],label:'category'});
   if (scales.second) hits?.push({kind:'axis',box:[right,top,36,bottom-top],label:'secondary'});
   backdrop('plot',left,top,right-left,bottom-top);
   const count = Math.max(...series.map(item => item.values.length));
-  const step = (right - left) / Math.max(1, count);
+  const future=Math.max(0,...series.flatMap(s=>s.fits.map(f=>Math.min(1000,Number(f.forward)||0))));
+  const past=Math.max(0,...series.flatMap(s=>s.fits.map(f=>Math.min(1000,Number(f.backward)||0))));
+  const step = (right - left) / Math.max(1, count+past+future);
+  const firstCategory=left+(past+.5)*step;
   const dates = chartDateAxis(chart, series);
   canvas.dataset.categoryAxis = dates ? 'date' : 'category';
   canvas.dataset.valueAxisBounds = [scales.first.minimum, scales.first.maximum].join(':');
   if (scales.second) canvas.dataset.secondaryAxisBounds = [scales.second.minimum, scales.second.maximum].join(':');
   const xAt = (item: ChartSeries, index: number) => {
     const time = dates?.ratio(item.labels[index]);
-    return time === undefined ? left + step * (index + .5) : left + step / 2 + time * (right - left - step);
+    return firstCategory + step * (time === undefined ? index : time * (count-1));
   };
   context.font = '12px sans-serif';
   for (let index = 0; index <= 4; index++) {
     const { minimum, maximum } = scales.first;
     const tick = scales.first.tick?.(index / 4) ?? minimum + (maximum - minimum) * index / 4;
     const y = scales.first.number(tick);
-    context.strokeStyle = '#dbe2eb';
+    if(vertical?.minorGridlines&&index){
+      context.strokeStyle='#eef1f5';
+      for(let sub=1;sub<=4;sub++){
+        const fraction=(index-sub/5)/4;
+        const at=scales.first.number(scales.first.tick?.(fraction)??minimum+(maximum-minimum)*fraction);
+        context.beginPath();context.moveTo(left,at);context.lineTo(right,at);context.stroke();
+      }
+    }
+    context.strokeStyle = stringValue(vertical?.gridColor)||'#dbe2eb';
     if(vertical?.majorGridlines!==false){context.beginPath(); context.moveTo(left,y); context.lineTo(right,y); context.stroke();}
     context.fillStyle = '#5a6878'; context.textAlign = 'right';
     if(!vertical?.hidden)context.fillText(Number(tick.toPrecision(3)).toString(), left - 5, y + 4);
@@ -303,9 +325,24 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
       context.fillText(Number(alternate.toPrecision(3)).toString(), right + 8, side.number(alternate) + 4);
     }
   }
+  if(horizontal?.lineColor&&!horizontal.hidden)plotGridLine(context,left,bottom,right,bottom,stringValue(horizontal.lineColor));
+  if(vertical?.lineColor&&!vertical.hidden)plotGridLine(context,left,top,left,bottom,stringValue(vertical.lineColor));
+  for(let r=0;r<tableRows;r++){
+    const y=bottom+20+r*16;
+    const item=series[r]!;
+    if(chart.dataTableKeys){
+      context.fillStyle=item.lineColor||item.fillColor||palette[r%palette.length]!;
+      context.fillRect(left-53,y+5,8,7);
+    }
+    context.textAlign='right';context.fillStyle='#334155';context.fillText(item.label,left-3,y+12,40);
+  }
   for(let i=0;i<count;i++){
     const x=xAt(first,i);
-    if(horizontal?.majorGridlines)plotGridLine(context,x,top,x,bottom);
+    if(horizontal?.majorGridlines)plotGridLine(context,x,top,x,bottom,stringValue(horizontal.gridColor));
+    if(horizontal?.minorGridlines&&i>0){
+      const middle=(x+xAt(first,i-1))/2;
+      plotGridLine(context,middle,top,middle,bottom,'#eef1f5');
+    }
     const values=series.filter(s=>!s.missing.has(i)&&s.values[i]!==undefined).map(s=>scales.first.number(s.values[i]!));
     if(!values.length)continue;
     context.strokeStyle='#64748b';context.lineWidth=1;
@@ -314,7 +351,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
       context.lineTo(x,plot.dropLines?bottom:Math.max(...values));context.stroke();
     }
     if(plot.upDownBars&&values.length>=2){
-      const a=values[0]!,b=values.at(-1)!,w=Math.min(26,step*.35);
+      const a=values[0]!,b=values.at(-1)!,w=Math.min(48,step/(1+Number(plot.barGap??150)/100));
       context.fillStyle=b<a?'#f4fafb':'#62819c';context.fillRect(x-w/2,a,w,b-a);context.strokeRect(x-w/2,a,w,b-a);
     }
     for(let r=0;r<tableRows;r++){
@@ -323,10 +360,19 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
       context.textAlign='center';context.fillStyle='#334155';context.fillText(String(series[r]!.values[i]??''),x,y+12,step);
     }
   }
-  if(horizontal?.title){context.fillStyle='#475569';context.textAlign='center';context.fillText(String(horizontal.title),(left+right)/2,bottom+34)}
+  if(horizontal?.title){context.fillStyle='#475569';context.textAlign='center';context.fillText(String(horizontal.title),(left+right)/2,bottom+34+tableRows*16)}
   if(vertical?.title){
     context.save();context.translate(11,(top+bottom)/2);context.rotate(-Math.PI/2);context.fillStyle='#475569';context.textAlign='center';
     context.fillText(String(vertical.title),0,0);context.restore();
+  }
+  if(scales.second&&side?.title){
+    context.save();context.translate(right+47,(top+bottom)/2);context.rotate(Math.PI/2);
+    context.fillStyle='#475569';context.textAlign='center';context.fillText(String(side.title),0,0);context.restore();
+  }
+  if(across&&!across.hidden){
+    context.fillStyle='#475569';context.textAlign='center';
+    for(const [i,caption] of first.labels.entries())context.fillText(caption,xAt(first,i),top-5,step);
+    if(across.title)context.fillText(String(across.title),(left+right)/2,top-22);
   }
   const dataLabels: string[] = [];
   context.save();
@@ -361,10 +407,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
           context.restore();
         }
         context.lineWidth = 2.5;
-        context.beginPath();
-        context.moveTo(first.x,first.y);
-        for (const point of points.slice(1)) context.lineTo(point.x,point.y);
-        context.stroke();
+        plotCurve(context,points,item.smooth);
         for (const point of points) {
           if(plot.markers===false)continue;
           context.fillStyle=item.pointColor(point.index)||fill;
@@ -393,8 +436,26 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
     }
     const shift = mode.includes('line') || mode.includes('area') ? 0 : (line - (series.length - 1) / 2) * Math.min(30, step * .76 / series.length);
     const x = (index: number) => xAt(item, index) + shift;
-    paintFixedErrorBars(context, item, x, scale);
-    dataLabels.push(...paintChartDataLabels(context, item, x, scale, top, value => dates?.label(value) || value));
+    for(const error of deviations[line]!){
+      const at=x(error.index),a=mapY(error.low),b=mapY(error.high);
+      context.strokeStyle='#6b5260';context.lineWidth=1;
+      context.beginPath();context.moveTo(at,a);context.lineTo(at,b);
+      if(error.caps)for(const y of [a,b]){context.moveTo(at-4,y);context.lineTo(at+4,y)}
+      context.stroke();
+    }
+    context.save();context.strokeStyle='#865363';context.lineWidth=2;context.setLineDash([6,4]);
+    for(const path of lines[line]!)plotCurve(context,path.points.map(p=>({x:firstCategory+(p.x-1)*step,y:mapY(p.y)})));
+    context.restore();
+    const points=records(item.dataLabels.points);
+    const labels=points.length?{...item,dataLabels:{...item.dataLabels,points:points.map(point=>{
+      const sourceIndices=source[line]?.sourceIndices;
+      const i=Array.isArray(sourceIndices)?sourceIndices.indexOf(point.index):Number(point.index);
+      if(i<0||point.hidden||object(point.textSource).value||point.showValue===undefined&&point.showCategory===undefined)
+        return {...point,index:i};
+      const text=[point.showCategory&&item.labels[i],point.showValue&&String(item.values[i]??'')].filter(Boolean).join(' · ');
+      return {...point,index:i,textSource:{value:text},hidden:!text};
+    })}}:item;
+    dataLabels.push(...paintChartDataLabels(context,labels,x,scale,top,value=>dates?.label(value)||value));
   }
   context.restore();
   context.fillStyle = '#5a6878';
@@ -404,7 +465,14 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
   }
   if (legend) plainLegend(context, width, height, series, palette, legendPosition,hits);
   if (dataLabels.length) canvas.setAttribute('aria-description', [canvas.getAttribute('aria-description'), ...dataLabels].filter(Boolean).join(' · '));
-  equations(series.flatMap(item => paintLinearTrendline(context, item, index => index + 1, index => xAt(item, index), scales.forSeries(item).number)));
+  equations(series.flatMap((item,index) => {
+    // Forecast paths were painted above to include the extrapolated range.
+    // Only the remaining fits still need a line segment.
+    const trendlines=item.trendlines.filter((_,i)=>!forecast(item.fits[i]));
+    const current=paintLinearTrendline(context,{...item,trendlines},i=>i+1,i=>xAt(item,i),scales.forSeries(item).number);
+    const labels=lines[index]!.flatMap(line=>line.forecast&&line.equation?[line.equation]:[]);
+    return [...current,...labels];
+  }));
   return canvas;
 }
 
@@ -526,8 +594,8 @@ function scatterPlot(context: CanvasRenderingContext2D, width: number, height: n
   });
 }
 
-function plotGridLine(context: CanvasRenderingContext2D, x: number, y: number, endX: number, endY: number) {
-  context.strokeStyle = '#dbe2eb';
+function plotGridLine(context: CanvasRenderingContext2D, x: number, y: number, endX: number, endY: number,color='') {
+  context.strokeStyle = color||'#dbe2eb';
   context.beginPath();
   context.moveTo(x, y);
   context.lineTo(endX, endY);
