@@ -1,3 +1,4 @@
+import { fontEmbeddingRights } from '@mokrew/contracts/pdf-font-embedding';
 import { localFont } from './localFonts.js';
 import { embeddedCoverage } from './fontCoverage.js';
 import { createHash } from 'node:crypto';
@@ -22,9 +23,8 @@ function access(bytes: Buffer) {
     const start = bytes.readUInt32BE(i + 8), size = bytes.readUInt32BE(i + 12);
     if (size < 10 || start + size > bytes.length) return;
     const fsType = bytes.readUInt16BE(start + 8);
-    const preview = !(fsType & 0x202);
-    const editable = preview && !(fsType & 4);
-    return { fsType, preview, editable, noSubsetting: !!(fsType & 0x100), bitmapOnly: !!(fsType & 0x200),
+    const { preview, editable, noSubsetting, bitmapOnly } = fontEmbeddingRights(fsType,bytes.readUInt16BE(start));
+    return { fsType, preview, editable, noSubsetting, bitmapOnly,
       embedding: !preview ? 'restricted' : !editable ? 'preview-print' : fsType & 8 ? 'editable' : 'installable' };
   }
 }

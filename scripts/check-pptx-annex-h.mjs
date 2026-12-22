@@ -25,7 +25,7 @@ const canonical = value => Array.isArray(value) ? value.map(canonical)
   : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
 
 // The reference deck and the ECMA geometry attachment have the same 186
-// definitions. The consolidated runtime catalog also contains ISO upArrow.
+// definitions. The runtime derives upArrow by reflecting downArrow.
 const { upArrow } = drawingShapePresets;
 // Canonical digest of the ECMA-376 geometry attachment. It covers
 // adjustment values, formulas, change handles, connection sites, text rectangles, path sizes and operations.
@@ -33,7 +33,7 @@ const expectedDigest = '7e6d0f503eb20ffa4a35a7b4ec29da5af7c19c341680165d8a3236a6
 
 // The fixture is from the 2016 distribution. The current ISO table also
 // defines upArrow and changes circularArrow and the three wedge callouts.
-const currentDigest = 'a630d844fbeaf1660596c895ab19bd5f9ac3aa9a5dac701954989745ef24f6ff';
+const currentDigest = 'f913834c3b8cc57fd1c1543baa40327ed6a7658f44ce829521c3e64d5533512c';
 const originalNames=Object.keys(drawingShapePresets).filter(name=>name!=='upArrow').sort();
 test('PPTX-V007 keeps the 2016 basis and resolves all 187 current geometry definitions', () => {
   if (process.env.MOKREW_ECMA_GEOMETRIES) {

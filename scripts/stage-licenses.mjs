@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { attachments, digest, legalFiles, notice, packageNotices, policy, project, read, cleanRevision, root, sourceUrl, termsId, text } from './license-policy.mjs';
 import { collectDistribution, distributionFiles, noticeFile, noticesFile as thirdParty, readBundle,
@@ -17,6 +17,9 @@ export function bundleVendors(metafile, vendors) {
     const path = file.replaceAll('\\','/');
     if (path.startsWith('packages/') && path.endsWith('.js')) {
       const sidecar=join(root,path.slice(0,-3)+'.LICENSE.txt');
+      const entry=/^(packages\/[^/]+)\/dist\/ui\/([^/]+)\.js$/u.exec(path);
+      if (entry && read(join(root,entry[1],'package.json')).mokrew?.browserBundles?.includes(entry[2]) && !existsSync(sidecar))
+        throw new Error('缺少浏览器打包依赖声明，请重新构建 '+path);
       if (existsSync(sidecar)) readBundle(sidecar,vendors);
     }
     const match = /^(.*\bnode_modules\/(?:@[^/]+\/)?[^/]+)\//u.exec(path);
@@ -90,7 +93,11 @@ export function verifyLicenses(directory,packages) {
   if (record.status !== policy.status || record.licenseVersion !== policy.version || record.contact !== policy.contact
     || record.version !== read(join(directory,'package.json')).version || record.termsId !== termsId() || record.repository !== policy.repository || record.source !== sourceUrl(record.commit)
     || JSON.stringify(record.issuers) !== JSON.stringify(policy.issuers)) throw new Error('发行许可来源不符');
-  verifyDistribution(path=>text(join(directory,path)),record);
+  const inventory=verifyDistribution(path=>text(join(directory,path)),record);
+  for (const {owner,path,sha256} of inventory.resources) {
+    if (!packages.has(owner) || digest(readFileSync(join(packages.get(owner),path)))!==sha256)
+      throw new Error('组件资源校验失败 '+owner+'/'+path);
+  }
   const check = (dir,file) => {
     if (digest(text(join(dir,file))) !== digest(text(join(root,file)))) throw new Error('发行许可不一致 '+join(dir,file));
   };

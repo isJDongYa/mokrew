@@ -1,3 +1,4 @@
+import { fontEmbeddingRights } from '@mokrew/contracts/pdf-font-embedding';
 import { basename, extname } from 'node:path';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
@@ -24,7 +25,6 @@ const fontExtensions: Record<string,string> = { 'font/ttf':'.ttf','font/otf':'.o
 const decoder = new TextDecoder('utf-16be',{ fatal:true });
 const maxBundleBytes = 256 * 1024 * 1024;
 const maxNoticeLength = 16 * 1024;
-const noSubsettingFlag = 0x0100;
 const eotWebObject = 0x80;
 const eotSubset = 0x01;
 
@@ -78,7 +78,10 @@ function fontPermission(font: ReturnType<typeof readPptxEmbeddedFont>, source: U
   if (!font || !fontExtensions[font.mimeType]) return { status:'font-unsupported' as const };
   const faces = sfntFaces(font.bytes,font.mimeType);
   if (!faces.length || faces.some(face => (face?.get('OS/2')?.length ?? 0)<10)) return { status:'font-unsupported' as const };
-  const flags = faces.map(face => face!.get('OS/2')!.readUInt16BE(8));
+  const flags = faces.map(face => {
+    const os2=face!.get('OS/2')!;
+    return fontEmbeddingRights(os2.readUInt16BE(8),os2.readUInt16BE(0));
+  });
   const notices = faces.map(face => nameNotices(face?.get('name')));
   const notice = {
     copyright:[...new Set(notices.map(face => face.copyright).filter(Boolean))].join('\n') || undefined,
@@ -87,8 +90,8 @@ function fontPermission(font: ReturnType<typeof readPptxEmbeddedFont>, source: U
   };
   const wrapper = font.encoding === 'sfnt' ? undefined : Buffer.from(source.buffer,source.byteOffset,source.byteLength);
   const restrictions = wrapper?.readUInt32LE(12) ?? 0;
-  if (wrapper) flags.push(wrapper.readUInt16LE(32));
-  if (flags.some(permission => (permission & ~noSubsettingFlag)!==0) || (restrictions & eotWebObject)) {
+  if (wrapper) flags.push(fontEmbeddingRights(wrapper.readUInt16LE(32)));
+  if (flags.some(rights => !rights.extractCandidate) || (restrictions & eotWebObject)) {
     return { ...notice,status:'font-document-only' as const };
   }
   if (restrictions & eotSubset) return { ...notice,status:'font-subset' as const };

@@ -3,8 +3,9 @@
   "files": {
     "software/mermaid.json": "d87c6ee5c5758f2f1b8dcf87ef1eb9336e4f33a9a7bb73ca1466b0db6ad0c526",
     "native/canvas.json": "c3a8b3c0998503d94acbce08a279af9400ce6dd151376c245398646afb0006d2",
-    "sources/archives.json": "864683e3b797f4cb19bb6546c65cc98de3a079d0a6266a2daebe3820eeb3aaed",
-    "assets.json": "8256961b5564fb5e548daaaa1d3f565e845f4f14e17dee95d1b530b83eb37fa0"
+    "sources/archives.json": "1e6b40391f970d4a744043984a073a2de19fb226ea81c00053a9dedf943c777f",
+    "assets.json": "6a8093faff737f40af1d8cd1b73fa78de673ea6287bf09a1023d81808b506825",
+    "sources/README.txt": "daa9069a2ac62e3203f575ab71530adc9e4eacdacbc5c51b183d82fec1df2ec3"
   },
   "components": [
     {

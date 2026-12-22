@@ -1,12 +1,11 @@
 // DrawingML definitions from ECMA-376 Part 1 (December 2016).
 // OfficeOpenXML-DrawingMLGeometries.zip / presetShapeDefinitions.xml
 // SHA-256 2f7c868d857c1e3c4b5a6068759fe0e07d77ad58377a6618d1b02ba3507b6939
-// ISO/IEC 29500-1:2026 adds upArrow and revises circularArrow and the
-// three wedge callouts. All Office readers share these definitions.
-// 2026 XML SHA-256 a546e36a44aa44cfdde6cd9d28380081bb232505490c98d21fa39bb193051843
+// The compatibility adjustments below are computed by Mokrew. See
+// LICENSES/third-party/README.md for origins and interoperability tests.
 import type { GeometryDefinition } from './shape-geometry-core.js';
 
-export const drawingShapePresets: Record<string, GeometryDefinition> = {
+const presets: Record<string, GeometryDefinition> = {
   "accentBorderCallout1": {
     "connections": [{"angle": "0","position": {"x": "r","y": "vc"}},{"angle": "cd4","position": {"x": "hc","y": "b"}},{"angle": "cd2","position": {"x": "l","y": "vc"}},{"angle": "3cd4","position": {"x": "hc","y": "t"}}],
     "textRectangle": {"l": "l","t": "t","r": "r","b": "b"},
@@ -2952,7 +2951,7 @@ export const drawingShapePresets: Record<string, GeometryDefinition> = {
       {"name": "adj5", "formula": "val 12500"}
     ],
     "guides": [
-      {"name": "a5", "formula": "pin 2 adj5 25000"},
+      {"name": "a5", "formula": "pin 0 adj5 25000"},
       {"name": "maxAdj1", "formula": "*/ a5 2 1"},
       {"name": "a1", "formula": "pin 0 adj1 maxAdj1"},
       {"name": "enAng", "formula": "pin 1 adj3 21599999"},
@@ -11392,44 +11391,6 @@ export const drawingShapePresets: Record<string, GeometryDefinition> = {
       }
     ]
   },
-  // ISO/IEC 29500-1 Ed. 5, DrawingMLGeometries / presetShapeDefinitions.xml L18709.
-  // The 2016 annex omitted this preset. SHA-256 of Ed. 5 XML
-  // a546e36a44aa44cfdde6cd9d28380081bb232505490c98d21fa39bb193051843
-  "upArrow": {
-    "connections": [{"angle": "3cd4", "position": {"x": "hc", "y": "t"}}, {"angle": "cd2", "position": {"x": "l", "y": "y2"}}, {"angle": "cd4", "position": {"x": "hc", "y": "b"}}, {"angle": "0", "position": {"x": "r", "y": "y2"}}],
-    "textRectangle": {"l": "x1", "t": "y1", "r": "x2", "b": "b"},
-    "adjustments": [{"name": "adj1", "formula": "val 50000"}, {"name": "adj2", "formula": "val 50000"}],
-    "guides": [
-      {"name": "maxAdj2", "formula": "*/ 100000 h ss"},
-      {"name": "a1", "formula": "pin 0 adj1 100000"},
-      {"name": "a2", "formula": "pin 0 adj2 maxAdj2"},
-      {"name": "dy2", "formula": "*/ ss a2 100000"},
-      {"name": "y2", "formula": "+- t dy2 0"},
-      {"name": "dx1", "formula": "*/ w a1 200000"},
-      {"name": "x1", "formula": "+- hc 0 dx1"},
-      {"name": "x2", "formula": "+- hc dx1 0"},
-      {"name": "dy1", "formula": "*/ x1 dy2 wd2"},
-      {"name": "y1", "formula": "+- y2 0 dy1"}
-    ],
-    "handles": [
-      {"kind": "xy", "position": {"x": "x1", "y": "b"}, "limits": {"gdRefX": "adj1", "minX": "0", "maxX": "100000"}},
-      {"kind": "xy", "position": {"x": "l", "y": "y2"}, "limits": {"gdRefY": "adj2", "minY": "0", "maxY": "maxAdj2"}}
-    ],
-    "paths": [
-      {
-        "commands": [
-          {"kind": "moveTo", "points": [{"x": "l", "y": "y2"}]},
-          {"kind": "lnTo", "points": [{"x": "hc", "y": "t"}]},
-          {"kind": "lnTo", "points": [{"x": "r", "y": "y2"}]},
-          {"kind": "lnTo", "points": [{"x": "x2", "y": "y2"}]},
-          {"kind": "lnTo", "points": [{"x": "x2", "y": "b"}]},
-          {"kind": "lnTo", "points": [{"x": "x1", "y": "b"}]},
-          {"kind": "lnTo", "points": [{"x": "x1", "y": "y2"}]},
-          {"kind": "close", "points": []}
-        ]
-      }
-    ]
-  },
   "upArrowCallout": {
     "connections": [{"angle": "3cd4","position": {"x": "hc","y": "t"}},{"angle": "cd2","position": {"x": "l","y": "y2"}},{"angle": "cd4","position": {"x": "hc","y": "b"}},{"angle": "0","position": {"x": "r","y": "y2"}}],
     "textRectangle": {"l": "l","t": "y2","r": "r","b": "b"},
@@ -11879,13 +11840,7 @@ export const drawingShapePresets: Record<string, GeometryDefinition> = {
     ]
   },
   "wedgeEllipseCallout": {
-    "connections": [
-      {"angle": "0","position": {"x": "r","y": "vc"}},
-      {"angle": "cd4","position": {"x": "hc","y": "b"}},
-      {"angle": "pang","position": {"x": "xTip","y": "yTip"}},
-      {"angle": "cd2","position": {"x": "l","y": "vc"}},
-      {"angle": "3cd4","position": {"x": "hc","y": "t"}}
-    ],
+    "connections": [{"angle": "3cd4", "position": {"x": "hc", "y": "t"}}, {"angle": "3cd4", "position": {"x": "il", "y": "it"}}, {"angle": "cd4", "position": {"x": "il", "y": "ib"}}, {"angle": "cd4", "position": {"x": "hc", "y": "b"}}, {"angle": "cd4", "position": {"x": "ir", "y": "ib"}}, {"angle": "0", "position": {"x": "r", "y": "vc"}}, {"angle": "3cd4", "position": {"x": "ir", "y": "it"}}, {"angle": "pang", "position": {"x": "xPos", "y": "yPos"}}],
     "textRectangle": {"l": "il","t": "it","r": "ir","b": "ib"},
     "adjustments": [{"name": "adj1", "formula": "val -20833"}, {"name": "adj2", "formula": "val 62500"}],
     "guides": [
@@ -11902,15 +11857,6 @@ export const drawingShapePresets: Record<string, GeometryDefinition> = {
       {"name": "dy1", "formula": "sin hd2 stAng"},
       {"name": "x1", "formula": "+- hc dx1 0"},
       {"name": "y1", "formula": "+- vc dy1 0"},
-      {"name": "dxEdge", "formula": "cos wd2 pang"},
-      {"name": "dyEdge", "formula": "sin hd2 pang"},
-      {"name": "xEdge", "formula": "+- hc dxEdge 0"},
-      {"name": "yEdge", "formula": "+- vc dyEdge 0"},
-      {"name": "posMag", "formula": "mod dxPos dyPos 0"},
-      {"name": "edgeMag", "formula": "mod dxEdge dyEdge 0"},
-      {"name": "ahInside", "formula": "+- edgeMag 0 posMag"},
-      {"name": "xTip", "formula": "?: ahInside xEdge xPos"},
-      {"name": "yTip", "formula": "?: ahInside yEdge yPos"},
       {"name": "dx2", "formula": "cos wd2 enAng"},
       {"name": "dy2", "formula": "sin hd2 enAng"},
       {"name": "x2", "formula": "+- hc dx2 0"},
@@ -11944,7 +11890,7 @@ export const drawingShapePresets: Record<string, GeometryDefinition> = {
     "paths": [
       {
         "commands": [
-          {"kind": "moveTo", "points": [{"x": "xTip", "y": "yTip"}]},
+          {"kind": "moveTo", "points": [{"x": "xPos", "y": "yPos"}]},
           {"kind": "lnTo", "points": [{"x": "x1", "y": "y1"}]},
           {"kind": "arcTo", "points": [], "arc": {"wR": "wd2", "hR": "hd2", "stAng": "stAng1", "swAng": "swAng"}},
           {"kind": "close", "points": []}
@@ -11976,29 +11922,21 @@ export const drawingShapePresets: Record<string, GeometryDefinition> = {
       {"name": "y1", "formula": "*/ h yg1 12"},
       {"name": "y2", "formula": "*/ h yg2 12"},
       {"name": "t1", "formula": "?: dxPos l xPos"},
-      {"name": "xlprep", "formula": "?: dz l t1"},
-      {"name": "xlcomp", "formula": "+- xlprep 0 l"},
-      {"name": "xl", "formula": "?: xlcomp l xlprep"},
+      {"name": "xl", "formula": "?: dz l t1"},
       {"name": "t2", "formula": "?: dyPos x1 xPos"},
       {"name": "xt", "formula": "?: dz t2 x1"},
       {"name": "t3", "formula": "?: dxPos xPos r"},
-      {"name": "xrprep", "formula": "?: dz r t3"},
-      {"name": "xrcomp", "formula": "+- xrprep 0 r"},
-      {"name": "xr", "formula": "?: xrcomp xrprep r"},
+      {"name": "xr", "formula": "?: dz r t3"},
       {"name": "t4", "formula": "?: dyPos xPos x1"},
       {"name": "xb", "formula": "?: dz t4 x1"},
       {"name": "t5", "formula": "?: dxPos y1 yPos"},
       {"name": "yl", "formula": "?: dz y1 t5"},
       {"name": "t6", "formula": "?: dyPos t yPos"},
-      {"name": "ytprep", "formula": "?: dz t6 t"},
-      {"name": "ytcomp", "formula": "+- ytprep 0 t"},
-      {"name": "yt", "formula": "?: ytcomp t ytprep"},
+      {"name": "yt", "formula": "?: dz t6 t"},
       {"name": "t7", "formula": "?: dxPos yPos y1"},
       {"name": "yr", "formula": "?: dz y1 t7"},
       {"name": "t8", "formula": "?: dyPos yPos b"},
-      {"name": "ybprep", "formula": "?: dz t8 b"},
-      {"name": "ybcomp", "formula": "+- ybprep 0 b"},
-      {"name": "yb", "formula": "?: ybcomp ybprep b"}
+      {"name": "yb", "formula": "?: dz t8 b"},
     ],
     "handles": [
       {
@@ -12064,29 +12002,21 @@ export const drawingShapePresets: Record<string, GeometryDefinition> = {
       {"name": "y1", "formula": "*/ h yg1 12"},
       {"name": "y2", "formula": "*/ h yg2 12"},
       {"name": "t1", "formula": "?: dxPos l xPos"},
-      {"name": "xlprep", "formula": "?: dz l t1"},
-      {"name": "xlcomp", "formula": "+- xlprep 0 l"},
-      {"name": "xl", "formula": "?: xlcomp l xlprep"},
+      {"name": "xl", "formula": "?: dz l t1"},
       {"name": "t2", "formula": "?: dyPos x1 xPos"},
       {"name": "xt", "formula": "?: dz t2 x1"},
       {"name": "t3", "formula": "?: dxPos xPos r"},
-      {"name": "xrprep", "formula": "?: dz r t3"},
-      {"name": "xrcomp", "formula": "+- xrprep 0 r"},
-      {"name": "xr", "formula": "?: xrcomp xrprep r"},
+      {"name": "xr", "formula": "?: dz r t3"},
       {"name": "t4", "formula": "?: dyPos xPos x1"},
       {"name": "xb", "formula": "?: dz t4 x1"},
       {"name": "t5", "formula": "?: dxPos y1 yPos"},
       {"name": "yl", "formula": "?: dz y1 t5"},
       {"name": "t6", "formula": "?: dyPos t yPos"},
-      {"name": "ytprep", "formula": "?: dz t6 t"},
-      {"name": "ytcomp", "formula": "+- ytprep 0 t"},
-      {"name": "yt", "formula": "?: ytcomp t ytprep"},
+      {"name": "yt", "formula": "?: dz t6 t"},
       {"name": "t7", "formula": "?: dxPos yPos y1"},
       {"name": "yr", "formula": "?: dz y1 t7"},
       {"name": "t8", "formula": "?: dyPos yPos b"},
-      {"name": "ybprep", "formula": "?: dz t8 b"},
-      {"name": "ybcomp", "formula": "+- ybprep 0 b"},
-      {"name": "yb", "formula": "?: ybcomp ybprep b"},
+      {"name": "yb", "formula": "?: dz t8 b"},
       {"name": "u1", "formula": "*/ ss adj3 100000"},
       {"name": "u2", "formula": "+- r 0 u1"},
       {"name": "v2", "formula": "+- b 0 u1"},
@@ -12137,3 +12067,71 @@ export const drawingShapePresets: Record<string, GeometryDefinition> = {
     ]
   }
 };
+
+// Reflect the downward arrow's outline about mid-height. A reflection
+// reverses winding, so walk the perimeter backwards from the left shoulder.
+function upwardArrow(down: GeometryDefinition): GeometryDefinition {
+  const result = structuredClone(down);
+  const mirror = (y: string) => y === 'b' ? 't' : y === 't' ? 'b' : y === 'y1' ? 'y2' : y;
+  for (const handle of result.handles) handle.position.y = mirror(handle.position.y);
+  for (const site of result.connections ?? []) if (site.position.y === 'y1') site.position.y='y2';
+  // Preserve guide identifiers used by existing handles and connection sites.
+  result.guides = down.guides.map(guide=>{
+    if (guide.name==='y1') return {name:'y2',formula:'+- t dy1 0'};
+    if (guide.name==='y2') return {name:'y1',formula:'+- y2 0 dy2'};
+    return {...guide};
+  });
+  result.textRectangle = { l:'x1', t:'y1', r:'x2', b:'b' };
+  const commands = result.paths[0]!.commands;
+  const vertices = commands.flatMap(command=>command.points);
+  const reflected = [vertices[0]!, ...vertices.slice(1).reverse()];
+  for (const [i,point] of reflected.entries()) {
+    commands[i]!.points = [{x:point.x,y:mirror(point.y)}];
+  }
+  return result;
+}
+
+// A pointer dragged inside the body must stop at the appropriate edge.
+// The editable handle stays at its original position.
+function clipRectangularTip(shape: GeometryDefinition) {
+  shape.guides = shape.guides.flatMap(guide=>{
+    const edge = {xl:'l',xr:'r',yt:'t',yb:'b'}[guide.name];
+    if (!edge) return [guide];
+    const candidate = guide.name+'Candidate';
+    const bound = edge === 'l' || edge === 't' ? 'min' : 'max';
+    return [{name:candidate,formula:guide.formula}, {name:guide.name,formula:`${bound} ${edge} ${candidate}`}];
+  });
+}
+
+function clipEllipticalTip(shape: GeometryDefinition) {
+  // pang is the direction in unit-circle coordinates. Scale the circle
+  // point by the two radii and choose the more distant of it and the handle.
+  const guides = shape.guides;
+  for (const [name,formula] of [
+    ['rx','cos wd2 pang'],['ry','sin hd2 pang'],
+    ['rimDistance','mod rx ry 0'],['handleDistance','mod dxPos dyPos 0'],
+    ['inside','+- rimDistance 0 handleDistance'],
+    ['rimX','+- hc rx 0'],['rimY','+- vc ry 0'],
+    ['xTip','?: inside rimX xPos'],['yTip','?: inside rimY yPos'],
+  ] as const) guides.push({name,formula});
+  const tip={x:'xTip',y:'yTip'};
+  shape.paths[0]!.commands[0]!.points=[tip];
+  shape.connections = [
+    {angle:'0',position:{x:'r',y:'vc'}}, {angle:'cd4',position:{x:'hc',y:'b'}},
+    {angle:'pang',position:{...tip}}, {angle:'cd2',position:{x:'l',y:'vc'}},
+    {angle:'3cd4',position:{x:'hc',y:'t'}},
+  ];
+}
+
+
+clipRectangularTip(presets.wedgeRectCallout!);
+clipRectangularTip(presets.wedgeRoundRectCallout!);
+clipEllipticalTip(presets.wedgeEllipseCallout!);
+// Avoid a degenerate radius when the fifth adjustment reaches zero.
+presets.circularArrow!.guides.find(guide=>guide.name==='a5')!.formula='pin 2 adj5 25000';
+// Preserve the gallery order used by the document editors.
+export const drawingShapePresets: Record<string,GeometryDefinition> = {};
+for (const [name,shape] of Object.entries(presets)) {
+  if (name === 'upArrowCallout') drawingShapePresets.upArrow = upwardArrow(presets.downArrow!);
+  drawingShapePresets[name] = shape;
+}

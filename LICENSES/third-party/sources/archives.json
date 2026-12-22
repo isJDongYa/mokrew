@@ -35,13 +35,6 @@
     "size": 70602
   },
   {
-    "component": "canvas",
-    "file": "canvas.tar.gz",
-    "url": "https://codeload.github.com/Brooooooklyn/canvas/tar.gz/040880ce4d72e7353319657d816536878fd478f8",
-    "sha256": "bcb0e9a3d22dde2261015a5b04c764a99fe9beaf50e7ea29eacc6825343cbaf3",
-    "size": 35997748
-  },
-  {
     "component": "win-gcc",
     "file": "mingw-w64-gcc-16.2.0-4.src.tar.zst",
     "url": "https://repo.msys2.org/mingw/sources/mingw-w64-gcc-16.2.0-4.src.tar.zst",
@@ -50,10 +43,11 @@
   },
   {
     "component": "ffmpeg",
-    "file": "ffmpeg.tar.gz",
+    "file": "ffmpeg.tar",
     "url": "https://chromium.googlesource.com/chromium/third_party/ffmpeg/+archive/9db86ce5b5b454dfc96c435f9f0723012980c37f.tar.gz",
-    "sha256": "6bb44a439f00becee7c2011ba80f1686ba54f9d59e196d34109f3bcc00e1fda6",
-    "size": 18926157
+    "sha256": "8951b814b2e38524467a5004d225976befa73c26082ecda0ed86efbb416fc1fe",
+    "size": 106526720,
+    "normalize": "gitiles-tar"
   },
   {
     "component": "ffmpeg",
@@ -64,17 +58,19 @@
   },
   {
     "component": "ffmpeg",
-    "file": "chromium-build.tar.gz",
+    "file": "chromium-build.tar",
     "url": "https://chromium.googlesource.com/chromium/src/+archive/refs/tags/156.0.8078.80/build.tar.gz",
-    "sha256": "5c781c81542f0813714bb38254326b2a99762fb7c4e603b12b7793710bc64e6e",
-    "size": 1992734
+    "sha256": "1bcbcffcd3924d1e857dfbf5bcff4dc646aa2854e2b736f5a5fd93c7390fbf37",
+    "size": 9707520,
+    "normalize": "gitiles-tar"
   },
   {
     "component": "ffmpeg",
-    "file": "chromium-ffmpeg.tar.gz",
+    "file": "chromium-ffmpeg.tar",
     "url": "https://chromium.googlesource.com/chromium/src/+archive/refs/tags/156.0.8078.80/media/ffmpeg.tar.gz",
-    "sha256": "bf4fe7e95f278319edbf47f32ccb81bb4360723c520a500ca67b48aaeabfe104",
-    "size": 105235
+    "sha256": "8c85c2a415a2a62092c725497dc5cd52edb68567ac281fd876aca02b2cd9d195",
+    "size": 419840,
+    "normalize": "gitiles-tar"
   },
   {
     "component": "ffmpeg",
@@ -85,10 +81,11 @@
   },
   {
     "component": "ffmpeg",
-    "file": "electron.tar.gz",
+    "file": "electron-build.tar",
     "url": "https://codeload.github.com/electron/electron/tar.gz/refs/tags/v45.2.3",
-    "sha256": "09130d44c776444601de7a346b7747f59e503d68af95f88577f6337f585535d2",
-    "size": 20621869
+    "sha256": "11d0158d70f116bb6b14d93de6fd12cad23c5d4e672a8fe70a1f1b6f8bff59a1",
+    "size": 4853760,
+    "normalize": "electron-build"
   },
   {
     "component": "ffmpeg",

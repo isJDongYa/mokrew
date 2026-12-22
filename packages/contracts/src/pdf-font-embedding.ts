@@ -24,13 +24,25 @@ export function inspectPdfFontEmbedding(bytes: Uint8Array): PdfFontEmbeddingPerm
   const version = sfnt.getUint16(os2[0]);
   if (version > 5) return 'unknown';
   const flags = sfnt.getUint16(os2[0] + 8);
-  if (version >= 2 && (flags & 0x0200) !== 0) return 'bitmap-only';
-  const usage = flags & 0x000f;
-  if (usage === 0) return 'installable';
-  if (usage === 8) return 'editable';
-  if (usage === 4) return 'read-only';
-  if (usage === 2) return 'restricted';
-  return 'unknown';
+  return fontEmbeddingRights(flags,version).permission;
+}
+
+// OS/2.fsType governs embedded font programs, not the document or its
+// author. Reading an existing document never authorizes extraction of a
+// reusable font. The host still needs consent for a standalone export.
+export function fontEmbeddingRights(fsType: number, version = 5) {
+  const valid = Number.isInteger(fsType) && fsType >= 0 && fsType <= 0xffff &&
+    Number.isInteger(version) && version >= 0 && version <= 5;
+  const bitmapOnly = version >= 2 && !!(fsType & 0x0200);
+  const noSubsetting = version >= 2 && !!(fsType & 0x0100);
+  const usage = fsType & 0x000f;
+  const permission: PdfFontEmbeddingPermission = !valid ? 'unknown' : bitmapOnly ? 'bitmap-only'
+    : usage === 0 ? 'installable' : usage === 8 ? 'editable' : usage === 4 ? 'read-only'
+    : usage === 2 ? 'restricted' : 'unknown';
+  const editable = canEmbedEditablePdfFont(permission);
+  const preview = editable || permission === 'read-only';
+  return {fsType, permission, preview, editable, bitmapOnly, noSubsetting,
+    subset:preview && !noSubsetting, extractCandidate:permission === 'installable' && !(fsType & ~0x0100)};
 }
 
 export function canEmbedEditablePdfFont(permission: PdfFontEmbeddingPermission): boolean {

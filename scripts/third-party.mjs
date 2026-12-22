@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { digest, local, policy, project, read, root, text } from './license-policy.mjs';
+import { digest, local, read, root, text } from './license-policy.mjs';
 
 export const folder = 'LICENSES/third-party';
 export const noticesFile = folder + '/THIRD-PARTY-NOTICES.txt';
@@ -13,6 +13,7 @@ export const archives = read(file('sources/archives.json'));
 const lock = read(join(root,'package-lock.json')).packages;
 const mermaid = read(file('software/mermaid.json'));
 const canvas = read(file('native/canvas.json'));
+const assets = read(file('assets.json'));
 const legalName = /^(?:licen[cs]e|notice|copying|ofl|.*[-.]licen[cs]e|.*-ofl|.*notices)(?:-[\w-]+)?(?:\.(?:txt|md|rst|html|mit|apache|bsd))?$/iu;
 export const noticeFile = name => legalName.test(name) && !/\.(?:m?js|cjs|svg|css|ts|map|json)$/iu.test(name);
 const byId = id => registry.components.find(c=>c.id===id);
@@ -23,6 +24,34 @@ const header = 'Mokrew bundled npm inputs v1 ';
 const split = '\n\n--------------------\n\n';
 const approved = new Set(['MIT','Apache-2.0','BSD-3-Clause','BSD-2-Clause','ISC','BlueOak-1.0.0','(MIT AND Zlib)',
   'MIT AND Apache-2.0','0BSD','Zlib','Unlicense','CC0-1.0','Python-2.0','MIT-0','(MIT OR Apache-2.0)']);
+const assetOrigin = [
+  ['editor-fonts/FiraCode','Fira Code','OFL-1.1','https://github.com/tonsky/FiraCode'],
+  ['editor-fonts/Sarasa','Sarasa Gothic','OFL-1.1','https://github.com/be5invis/Sarasa-Gothic'],
+  ['standard-fonts/texgyre','TeX Gyre','LicenseRef-GUST','https://mirrors.ctan.org/fonts/tex-gyre.zip'],
+  ['adobe-pdf-cid/UniGB','Adobe CMap','BSD-3-Clause','https://github.com/adobe-type-tools/cmap-resources/tree/f5cf3bca7fdfeaceb77aa82847e974f2306c20b4'],
+  ['adobe-pdf-cid/Adobe-','Adobe PDF mapping','BSD-3-Clause','https://github.com/adobe-type-tools/mapping-resources-pdf/tree/2dd5e53fb74a01718b9dfd448a0d1cce6fff2aa5'],
+  ['ooxml-schemas/W3C-','W3C XML Schema','W3C-20230101','https://www.w3.org/2001/XMLSchema.xsd'],
+  ['ooxml-','ECMA-376','LicenseRef-Ecma-Default','https://ecma-international.org/publications-and-standards/standards/ecma-376/'],
+];
+function resourceInventory(packages) {
+  const resources=[];
+  for (const [path,sha256] of Object.entries(assets)) {
+    const match=/^packages\/([^/]+)\/(assets\/.+)$/u.exec(path);
+    if (!match || /\.(?:txt|md)$/iu.test(path)) continue;
+    const owner='@mokrew/'+match[1];
+    const directory=packages.get(owner);
+    if (!directory || !existsSync(join(directory,match[2]))) continue;
+    if (digest(readFileSync(join(directory,match[2])))!==sha256) throw new Error('发布资源发生改变 '+path);
+    const origin=assetOrigin.find(([part])=>path.includes(part));
+    if (!origin) {
+      if (!path.endsWith('.svg')) throw new Error('未分配权利来源 '+path);
+      continue;
+    }
+    const [,name,license,source]=origin;
+    resources.push({name:name+' / '+basename(path),version:sha256.slice(0,16),license,source,owner,path:match[2],sha256});
+  }
+  return resources;
+}
 const matches = (row,labels,platform) => (!row.platform || platform===row.platform) && row.usedBy.some(id=>labels.has(id));
 
 function checkFile(path,sha256) {
@@ -53,7 +82,6 @@ export function validateRegistry() {
       || !entry.url.startsWith('https://') || !entry.size) throw new Error('无效的源码记录 '+entry.file);
   }
   if (new Set(archives.map(a=>a.file)).size!==archives.length) throw new Error('重复的源码文件');
-  const assets=read(file('assets.json'));
   for (const [path,hash] of Object.entries(assets)) checkFile(path,hash);
   for (const directory of new Set(Object.keys(assets).filter(p=>p.includes('/assets/') && !p.endsWith('.svg')).map(p=>p.slice(0,p.lastIndexOf('/'))))) {
     for (const name of readdirSync(join(root,directory))) {
@@ -159,7 +187,7 @@ export function collectDistribution(output,vendors,packages,target,bundles) {
     const source=sources.filter(a=>a.component===item.id).map(a=>a.file+'  '+a.url+'  SHA-256 '+a.sha256).join('\n');
     output.set(id,[item.name+' '+item.version,item.license,item.source,source,normalized(text(file(item.notice)))].filter(Boolean).join('\n\n'));
   }
-  return { npm:[...deps.values()], supplements,sources };
+  return { npm:[...deps.values()], supplements,sources, resources:resourceInventory(packages) };
 }
 export function renderNotices(output) {
   return [text(join(root,noticesFile)),...[...output.keys()].sort().map(key=>key+'\n\n'+output.get(key))].join(split)+'\n';
@@ -169,7 +197,7 @@ function makeBom(release,inventory) {
   const push=(item,scope,kind) => {
     const ref=kind+':'+label(item);
     if (components.some(c=>c['bom-ref']===ref)) return;
-    components.push({type:'library','bom-ref':ref,name:item.name,version:item.version,scope,
+    components.push({type:kind==='resource'?'file':'library','bom-ref':ref,name:item.name,version:item.version,scope,
       licenses:[{license:{name:item.license}}],...(item.purl ? {purl:item.purl} : {}),
       ...(item.sha256 ? {hashes:[{alg:'SHA-256',content:item.sha256}]} : {}),
       ...(item.source ? {externalReferences:[{type:'distribution',url:item.source}]} : {}),
@@ -177,6 +205,7 @@ function makeBom(release,inventory) {
   };
   for (const c of [...release.components,...release.bundles]) push(c,'required','workspace');
   for (const item of inventory.npm) push(item,'required','npm');
+  for (const item of inventory.resources) push(item,'required','resource');
   for (const {sha256, ...item} of inventory.supplements) push(item,'required',item.category);
   if (inventory.supplements.some(c=>c.id==='mermaid')) for (const item of mermaid) push(item,'required','mermaid');
   // A supplier build graph is evidence, not a claim that every macro ships.
@@ -195,12 +224,21 @@ export function writeDistribution(directory,record,details,output) {
 export function verifyDistribution(get,record) {
   const inventory=JSON.parse(get(inventoryFile));
   const notices=get(noticesFile);
+  if (inventory.product!==record.product || inventory.version!==record.version ||
+      JSON.stringify(inventory.target)!==JSON.stringify(record.target) ||
+      JSON.stringify(Object.keys(inventory.notices).sort())!==JSON.stringify(record.notices)) throw new Error('第三方目录与发行身份不一致');
   const labels=new Set([...record.components,...record.bundles].map(c=>c.name));
   if (record.target) labels.add('runtime:qpdf');
   for (const item of inventory.npm) {
+    if (typeof item.path!=='string' || !Object.hasOwn(lock,item.path) || !lock[item.path].integrity) throw new Error('无效的 npm 路径');
     const {id,info,body}=vendor(join(root,item.path));
     if (JSON.stringify(item)!==JSON.stringify(info) || !notices.includes(id+'\n\n'+body)) throw new Error('缺少依赖声明 '+id);
     labels.add(id);
+  }
+  for (const resource of inventory.resources) {
+    if (typeof resource.owner!=='string' || !resource.owner.startsWith('@mokrew/') || !labels.has(resource.owner) ||
+      assets['packages/'+resource.owner.slice(8)+'/'+resource.path]!==resource.sha256)
+      throw new Error('未登记的发布资源 '+resource.name);
   }
   const expected=registry.components.filter(item=>matches(item,labels,record.target?.platform));
   if (JSON.stringify(expected)!==JSON.stringify(inventory.supplements) ||

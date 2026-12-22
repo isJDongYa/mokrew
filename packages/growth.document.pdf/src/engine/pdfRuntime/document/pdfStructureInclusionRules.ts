@@ -1,8 +1,7 @@
-// ISO 32000-2:2020 Annex L.2 and ISO/TS 32005:2023 Table 5, including July 2024 errata.
-// https://pdf-issues.pdfa.org/32000-2-2020/clauseAnnexL.html
-// https://pdf-issues.pdfa.org/32005-2023/clause07.html
-// Table entries follow the PDF Association's Tagging PDF School structure relationship data.
-// https://taggedpdfschool.pdfa.org/api/db/json/structureRelationships
+// Functional nesting checks for ISO 32000-2 Annex L and ISO/TS 32005.
+// Interoperability references and errata are recorded in the rights register.
+// Derive child sets by content model. The validator treats Part, Div and
+// NonStruct as transparent and checks ruby and table sequences separately.
 interface PdfStructureInclusionRow {
   allowed?: string;
   once?: string;
@@ -12,202 +11,70 @@ interface PdfStructureInclusionRow {
   sequence?: string;
 }
 
-export const pdfStructureInclusionRules: Readonly<Record<string, PdfStructureInclusionRow>> = {
-  StructTreeRoot: {
-    required: 'Document',
-  },
-  Annot: {
-    allowed: 'Annot Art Artifact BibEntry Code Div Em FENote Figure Formula Lbl Link NonStruct Note Private Quote Ruby Sect Span Strong Sub Warichu content-item',
-    grouped: 'Aside BlockQuote Caption DocumentFragment Form H Hn L P Part Reference Table Title',
-  },
-  Art: {
-    allowed: 'Annot Artifact Aside BlockQuote Code Div DocumentFragment FENote Figure Form Formula Hn Index L Lbl Link NonStruct Note P Part Private Sect TOC Table Title',
-    once: 'Caption H',
-  },
-  Artifact: {
-    allowed: 'Annot Art Artifact Aside BibEntry BlockQuote Code Div Document DocumentFragment Em FENote Figure Form Formula Hn Index L LBody LI Lbl Link NonStruct Note P Part Private Quote RB RP RT Reference Ruby Sect Span Strong Sub TBody TD TFoot TH THead TOC TOCI TR Table Title WP WT Warichu content-item',
-    once: 'Caption H',
-  },
-  Aside: {
-    allowed: 'Annot Art Artifact BlockQuote Code Div Document DocumentFragment FENote Figure Form Formula Hn Index L Lbl Link NonStruct Note P Part Private Reference Sect TOC Table content-item',
-    once: 'Caption H',
-  },
-  BibEntry: {
-    allowed: 'Annot Artifact Div Em FENote Figure Lbl Link NonStruct Note P Part Private Reference Span Strong content-item',
-  },
-  BlockQuote: {
-    allowed: 'Annot Art Artifact BlockQuote Code Div Document DocumentFragment FENote Figure Form Formula Hn Index L Lbl Link NonStruct Note P Part Private Reference Sect TOC Table content-item',
-    once: 'Caption H',
-  },
-  Caption: {
-    allowed: 'Annot Art Artifact Aside BibEntry BlockQuote Code Div Em FENote Figure Form Formula Hn Index L Lbl Link NonStruct Note P Part Private Quote Reference Ruby Sect Span Strong Sub Table Warichu content-item',
-    once: 'H',
-    grouped: 'DocumentFragment',
-  },
-  Code: {
-    allowed: 'Annot Art Artifact Aside BibEntry BlockQuote Code Div Em FENote Figure Form Formula Index L Lbl Link NonStruct Note P Part Private Quote Reference Ruby Sect Span Strong Sub Table Warichu content-item',
-    once: 'Caption',
-    grouped: 'DocumentFragment',
-  },
-  Div: {
-    special: 'Annot Art Artifact Aside BibEntry BlockQuote Caption Code Div Document DocumentFragment Em FENote Figure Form Formula H Hn Index L LBody LI Lbl Link NonStruct Note P Part Private Quote RB RP RT Reference Ruby Sect Span Strong Sub TBody TD TFoot TH THead TOC TOCI TR Table Title WP WT Warichu',
-  },
-  Document: {
-    allowed: 'Annot Art Artifact Aside BlockQuote Code Div Document DocumentFragment FENote Figure Form Formula Hn Index L Link NonStruct Note P Part Private Sect TOC Table Title',
-    once: 'H',
-  },
-  DocumentFragment: {
-    allowed: 'Annot Art Artifact Aside BlockQuote Code Div Document DocumentFragment FENote Figure Form Formula Hn Index L Link NonStruct Note P Part Private Sect TOC Table Title',
-    once: 'H',
-  },
-  Em: {
-    allowed: 'Annot Artifact BibEntry Code Em FENote Figure Form Formula Lbl Link NonStruct Note Private Quote Reference Ruby Span Strong Sub Warichu content-item',
-  },
-  FENote: {
-    allowed: 'Annot Art Artifact Aside BibEntry BlockQuote Code Div Em FENote Figure Form Formula Index L Lbl Link NonStruct Note P Part Private Quote Reference Ruby Sect Span Strong Sub Table Warichu content-item',
-    grouped: 'Caption DocumentFragment',
-  },
-  Figure: {
-    allowed: 'Annot Art Artifact Aside BibEntry BlockQuote Code Div Em FENote Figure Form Formula Hn Index L Lbl Link NonStruct Note P Part Private Quote Reference Ruby Sect Span Strong Table Warichu content-item',
-    once: 'Caption H',
-    grouped: 'Sub',
-  },
-  Form: {
-    allowed: 'Artifact BibEntry Div FENote Lbl NonStruct Note Private content-item',
-    once: 'Caption',
-    grouped: 'Code Figure Formula L Part Reference Table',
-  },
-  Formula: {
-    allowed: 'Annot Artifact Aside BibEntry BlockQuote Code Div Em FENote Figure Form Formula Hn Index L Lbl Link NonStruct Note P Part Private Quote Reference Ruby Span Strong Sub Table Warichu content-item',
-    once: 'Caption H',
-  },
-  H: {
-    allowed: 'Annot Artifact BibEntry Code Em FENote Figure Form Formula Lbl Link NonStruct Note Private Quote Reference Ruby Span Strong Sub Warichu content-item',
-    once: 'Sect',
-  },
-  Hn: {
-    allowed: 'Annot Artifact BibEntry Code Em FENote Figure Form Formula Lbl Link NonStruct Note Private Quote Reference Ruby Span Strong Sub Warichu content-item',
-    once: 'Sect',
-  },
-  Index: {
-    allowed: 'Annot Artifact Div FENote Figure Formula H Hn L NonStruct Note P Part Private Reference Sect Table',
-    once: 'Caption',
-  },
-  L: {
-    allowed: 'Artifact L LI NonStruct Private',
-    once: 'Caption',
-  },
-  Lbl: {
-    allowed: 'Annot Artifact BibEntry Code Em FENote Figure Form Formula Link NonStruct Note Private Quote Reference Ruby Span Strong Sub Warichu content-item',
-  },
-  LBody: {
-    allowed: 'Annot Art Artifact Aside BibEntry BlockQuote Code Div Em FENote Figure Form Formula Hn Index L Link NonStruct Note P Part Private Quote Reference Ruby Sect Span Strong Sub Table Warichu content-item',
-    once: 'Caption H',
-  },
-  LI: {
-    allowed: 'Artifact Div LBody Lbl NonStruct Private content-item',
-  },
-  Link: {
-    allowed: 'Annot Art Artifact BibEntry Code Div Em FENote Figure Formula Lbl NonStruct Note Private Quote Reference Ruby Sect Span Strong Sub Warichu content-item',
-    grouped: 'Aside BlockQuote Caption DocumentFragment Form H Hn L P Part Table Title',
-  },
-  NonStruct: {
-    special: 'Annot Art Artifact Aside BibEntry BlockQuote Caption Code Div Document DocumentFragment Em FENote Figure Form Formula H Hn Index L LBody LI Lbl Link NonStruct Note P Part Private Quote RB RP RT Reference Ruby Sect Span Strong Sub TBody TD TFoot TH THead TOC TOCI TR Table Title WP WT Warichu content-item',
-  },
-  Note: {
-    allowed: 'Annot Art Artifact Aside BibEntry BlockQuote Code Div Em FENote Figure Form Formula Index L Lbl Link NonStruct Note P Part Private Quote Reference Ruby Sect Span Strong Sub Table Warichu content-item',
-    once: 'Caption',
-    grouped: 'DocumentFragment',
-  },
-  P: {
-    allowed: 'Annot Artifact BibEntry Code Em FENote Figure Form Formula L Lbl Link NonStruct Note Private Quote Reference Ruby Span Strong Sub Table Warichu content-item',
-  },
-  Part: {
-    special: 'Annot Art Artifact Aside BibEntry BlockQuote Caption Code Div Document DocumentFragment FENote Figure Form Formula H Hn Index L Lbl Link NonStruct Note P Part Private Reference Sect Sub TOC TOCI Table Title',
-  },
-  Private: {
-    allowed: 'Annot Art Artifact Aside BibEntry BlockQuote Caption Code Div Document DocumentFragment Em FENote Figure Form Formula H Hn Index L LBody LI Lbl Link NonStruct Note P Part Private Quote RB RP RT Reference Ruby Sect Span Strong Sub TBody TD TFoot TH THead TOC TOCI TR Table Title WP WT Warichu content-item',
-  },
-  Quote: {
-    allowed: 'Annot Artifact BibEntry Code Em FENote Figure Form Formula Lbl Link NonStruct Note Private Quote Reference Ruby Span Strong Sub Warichu content-item',
-  },
-  RB: {
-    allowed: 'Annot Artifact Em Form Link NonStruct Private Quote Reference Span Strong Sub',
-    special: 'content-item',
-  },
-  Reference: {
-    allowed: 'Annot Artifact BibEntry Em FENote Figure Lbl Link NonStruct Note Private Span Strong content-item',
-  },
-  RP: {
-    allowed: 'Annot Artifact Em Form Link NonStruct Private Quote Reference Span Strong Sub',
-    special: 'content-item',
-  },
-  RT: {
-    allowed: 'Annot Artifact Em Form Link NonStruct Private Quote Reference Span Strong Sub',
-    special: 'content-item',
-  },
-  Ruby: {
-    allowed: 'NonStruct Private content-item',
-    sequence: 'RB RP RT',
-  },
-  Sect: {
-    allowed: 'Annot Art Artifact Aside BlockQuote Caption Code Div DocumentFragment FENote Figure Form Formula Hn Index L Lbl Link NonStruct Note P Part Private Sect TOC Table Title',
-    once: 'H',
-  },
-  Span: {
-    allowed: 'Annot Artifact BibEntry Code Em FENote Figure Form Formula Lbl Link NonStruct Note Private Quote Reference Ruby Span Strong Sub Warichu content-item',
-  },
-  Strong: {
-    allowed: 'Annot Artifact BibEntry Code Em FENote Figure Form Formula Lbl Link NonStruct Note Private Quote Reference Ruby Span Strong Sub Warichu content-item',
-  },
-  Sub: {
-    allowed: 'Annot Artifact BibEntry Code Em FENote Figure Form Formula L Lbl Link NonStruct Note Private Quote Reference Ruby Span Strong Warichu content-item',
-  },
-  Table: {
-    allowed: 'Artifact NonStruct Private TBody TR',
-    once: 'Caption TFoot THead',
-  },
-  TBody: {
-    allowed: 'Artifact NonStruct Private TR',
-  },
-  TD: {
-    allowed: 'Annot Art Artifact BibEntry Code Div Em FENote Figure Form Formula Hn Index L Lbl Link NonStruct Note P Private Quote Reference Ruby Sect Span Strong Table Warichu content-item',
-    once: 'H',
-  },
-  TFoot: {
-    allowed: 'Artifact NonStruct Private TR',
-  },
-  TH: {
-    allowed: 'Annot Art Artifact BibEntry Code Div Em FENote Figure Form Formula Hn Index L Lbl Link NonStruct Note P Private Quote Reference Ruby Sect Span Strong Table Warichu content-item',
-    once: 'H',
-  },
-  THead: {
-    allowed: 'Artifact NonStruct Private TR',
-  },
-  Title: {
-    allowed: 'Annot Artifact Aside BibEntry Code Div Em FENote Figure Form Formula L Lbl Link NonStruct Note P Part Private Quote Reference Ruby Span Strong Table Warichu content-item',
-    once: 'Caption',
-  },
-  TOC: {
-    allowed: 'Artifact NonStruct Part Private TOC TOCI',
-    once: 'Caption',
-  },
-  TOCI: {
-    allowed: 'Artifact Div Lbl NonStruct P Private Reference TOC',
-  },
-  TR: {
-    allowed: 'Artifact NonStruct Private TD TH',
-  },
-  Warichu: {
-    allowed: 'NonStruct Private content-item',
-    sequence: 'WP WT',
-  },
-  WP: {
-    allowed: 'Annot Artifact Em Figure Form Link NonStruct Private Quote Reference Span Strong Sub',
-    special: 'content-item',
-  },
-  WT: {
-    allowed: 'Annot Artifact Em Form Link NonStruct Private Quote Reference Span Strong Sub',
-    special: 'content-item',
-  },
-};
+const rows: Record<string,PdfStructureInclusionRow> = {};
+function roles(base:string, add='', remove='') {
+  const values=new Set((base+' '+add).trim().split(/\s+/u));
+  for (const role of remove.split(' ')) values.delete(role);
+  return [...values].sort().join(' ');
+}
+function allow(parents:string, allowed:string, once?:string, grouped?:string) {
+  for (const parent of parents.split(' ')) rows[parent]={allowed,...(once && {once}),...(grouped && {grouped})};
+}
+
+const neutral='Artifact NonStruct Private';
+const text=roles(neutral,'Annot Em Form Link Quote Reference Span Strong Sub');
+const inline=roles(text,'BibEntry Code FENote Figure Formula Lbl Note Ruby Warichu content-item');
+const article=roles(neutral,'Annot Aside BlockQuote Code Div DocumentFragment FENote Figure Form Formula Hn Index L Lbl Link Note P Part Sect TOC Table Title');
+const flow=roles(inline,'Art Aside BlockQuote Div Hn Index L P Part Sect Table','Lbl');
+const labeled=roles(flow,'Lbl');
+const outer='Aside BlockQuote Caption DocumentFragment Form H Hn L P Part Table Title';
+const citation=roles(neutral,'Annot Div Em FENote Figure Lbl Link Note P Part Reference Span Strong content-item');
+const withHeading='Caption H';
+
+rows.StructTreeRoot={required:'Document'};
+allow('Document DocumentFragment',roles(article,'Art Document','Lbl'),'H');
+allow('Sect',roles(article,'Art Caption'),'H');
+allow('Art',article,withHeading);
+allow('Aside BlockQuote',roles(article,'Art Document Reference content-item','Aside Title'),withHeading);
+allow('Caption',labeled,'H','DocumentFragment');
+allow('Title',roles(inline,'Aside Div L P Part Table','Sub'),'Caption');
+allow('H Hn',inline,'Sect');
+allow('P',roles(inline,'L Table'));
+allow('Em Quote Span Strong',inline);
+allow('Sub',roles(inline,'L','Sub'));
+allow('Lbl',roles(inline,'','Lbl'));
+allow('Annot',roles(inline,'Art Div Sect','Form Reference'),undefined,roles(outer,'Reference'));
+allow('Link',roles(inline,'Art Div Sect','Form Link'),undefined,outer);
+allow('BibEntry',citation);
+allow('Reference',roles(citation,'BibEntry','Div P Part Reference'));
+allow('Index',roles(citation,'Formula H Hn L Sect Table','Em Lbl Link Span Strong content-item'),'Caption');
+allow('Code Note',roles(labeled,'','Hn'),'Caption','DocumentFragment');
+allow('FENote',roles(labeled,'','Hn'),undefined,'Caption DocumentFragment');
+allow('Figure',roles(labeled,'','Sub'),withHeading,'Sub');
+allow('Formula',roles(labeled,'','Art Sect'),withHeading);
+allow('Form',roles(neutral,'BibEntry Div FENote Lbl Note content-item'),'Caption','Code Figure Formula L Part Reference Table');
+
+allow('L',roles(neutral,'L LI'),'Caption');
+allow('LI',roles(neutral,'Div LBody Lbl content-item'));
+allow('LBody',flow,withHeading);
+allow('TOC',roles(neutral,'Part TOC TOCI'),'Caption');
+allow('TOCI',roles(neutral,'Div Lbl P Reference TOC'));
+allow('Table',roles(neutral,'TBody TR'),'Caption TFoot THead');
+allow('TBody TFoot THead',roles(neutral,'TR'));
+allow('TR',roles(neutral,'TD TH'));
+allow('TD TH',roles(labeled,'','Aside BlockQuote Part Sub'),'H');
+
+const phonetic=roles(neutral,'content-item','Artifact');
+rows.Ruby={allowed:phonetic,sequence:'RB RP RT'};
+rows.Warichu={allowed:phonetic,sequence:'WP WT'};
+for (const role of ['RB','RP','RT','WP','WT']) {
+  rows[role]={allowed:role==='WP' ? roles(text,'Figure') : text,special:'content-item'};
+}
+rows.Part={special:roles(article,'Art BibEntry Caption Document H Reference Sub TOCI')};
+const any=roles(Object.keys(rows).join(' '),'Artifact Div NonStruct Private content-item','StructTreeRoot');
+rows.Div={special:roles(any,'','content-item')};
+rows.NonStruct={special:any};
+allow('Artifact',roles(any,'',withHeading),withHeading);
+allow('Private',any);
+
+export const pdfStructureInclusionRules: Readonly<Record<string,PdfStructureInclusionRow>> = rows;

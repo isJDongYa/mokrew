@@ -47,6 +47,8 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+// Mokrew converts the upstream tables to named TypeScript exports.
+// See LICENSES/third-party/datasets/pdf-tables.txt for the original terms.
 export const pdfPredefinedEncodingNames = {
     StandardEncoding: [
         "", "", "", "", "", "", "", "",

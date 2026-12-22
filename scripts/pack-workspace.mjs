@@ -30,5 +30,7 @@ try {
   for (const file of ['LICENSE','LICENSE.zh-CN','NOTICE','LICENSES/release.json','LICENSES/commercial/Commercial-Grants.txt']) {
     if (!files.has(file)) throw new Error('npm 归档遗漏 '+file);
   }
-  console.log(join(resolve(dest),archive.filename));
+  const file=join(resolve(dest),archive.filename);
+  execFileSync(process.execPath,[join(root,'scripts/license-audit.mjs'),'verify',file],{cwd:root});
+  console.log(file);
 } finally { rmSync(stage,{force:true,recursive:true}) }

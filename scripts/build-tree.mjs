@@ -17,6 +17,7 @@ import { metadata } from './license-policy.mjs';
 import { synchronize } from './sync-licenses.mjs';
 import { runtimeModules } from './runtime-modules.mjs';
 import { growthBoundary } from './growth-boundaries.mjs';
+import { fileTypeIcon } from './file-type-icons.mjs';
 import { iconPng } from './app-icons.mjs';
 
 const target = nativeTarget();
@@ -86,7 +87,11 @@ function bundleFileIcons(packageDirectory) {
   const icons = Object.fromEntries([...ids].map(id => [id, basename(iconDefinitions[id].iconPath)]));
   const directory = join(packageDirectory, 'assets', 'file-icons');
   mkdirSync(directory, { recursive: true });
-  for (const name of new Set(Object.values(icons))) cpSync(join(themeDirectory, 'icons', name), join(directory, name));
+  for (const name of new Set(Object.values(icons))) {
+    const replacement = fileTypeIcon(name);
+    if (replacement) writeFileSync(join(directory,name),replacement);
+    else cpSync(join(themeDirectory,'icons',name),join(directory,name));
+  }
   cpSync(join(themeDirectory, 'LICENSE'), join(directory, 'LICENSE'));
   writeFileSync(join(directory, 'theme.json'), JSON.stringify({ fallback, fileNames, fileExtensions, icons }));
 }

@@ -1,4 +1,6 @@
 // @ts-nocheck
+// Font metrics adapted into TypeScript from Mozilla PDF.js (Apache-2.0).
+// See LICENSES/third-party/datasets/pdf-tables.txt for the upstream notices.
 import { pdfArrayValue as arrayValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 const TIMES_ROMAN_WIDTHS = {
     space: 250,

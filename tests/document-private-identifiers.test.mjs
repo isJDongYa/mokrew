@@ -30,3 +30,19 @@ test('PowerPoint clipboard keeps separate paths for the two formats', async () =
   assert.equal(api.pptxShapeClipboardManifestPath,'mokrew/shape-clipboard.json');
   assert.equal(api.legacyClipboardManifestPath,'echoink/shape-clipboard.json');
 });
+
+test('font rights distinguish document preview, editing, subsetting and extraction', async () => {
+  const {fontEmbeddingRights: rights} = await installed('contracts/dist/pdf-font-embedding.js');
+  assert.equal(rights(0).extractCandidate,true);
+  assert.equal(rights(2).preview,false);
+  assert.equal(rights(4).preview,true);
+  assert.equal(rights(4).editable,false);
+  assert.equal(rights(8).editable,true);
+  assert.equal(rights(8).extractCandidate,false);
+  assert.equal(rights(0x108).subset,false);
+  assert.equal(rights(0x108).editable,true);
+  assert.equal(rights(0x200).preview,false);
+  assert.equal(rights(0x200,1).bitmapOnly,false);
+  assert.equal(rights(6).permission,'unknown');
+  assert.equal(rights(0,6).preview,false);
+});
