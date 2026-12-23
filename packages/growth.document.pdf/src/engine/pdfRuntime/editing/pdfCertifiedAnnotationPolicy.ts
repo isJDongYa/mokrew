@@ -13,11 +13,10 @@ const allowed = new Set([
     'pdf.updateTextMarkupAnnotation','pdf.updateStampAnnotation','pdf.updateCaretAnnotation',
     'pdf.setAnnotationFlags','pdf.setAnnotationState','pdf.updateAnnotationReviewMetadata','pdf.deleteAnnotation',
 ]);
-type Dict = { entries: Record<string, unknown> };
 
-function entries(model: PdfDocumentModel, key: unknown): Dict['entries'] | undefined {
+function entries(model: PdfDocumentModel, key: unknown) {
     const value: unknown = model.resolve(key);
-    return isPdfDict(value) ? (value as Dict).entries : undefined;
+    return isPdfDict(value) ? value.entries : undefined;
 }
 
 export async function verifiedPdfEditPolicy(model: PdfDocumentModel, trustAnchors?: readonly string[]) {
@@ -28,7 +27,7 @@ export async function verifiedPdfEditPolicy(model: PdfDocumentModel, trustAnchor
     if (candidates.length!==1) return false;
     const [certification]=candidates;
     if (!certification?.key || !certification.value || !certification.field?.key) return false;
-    const references: unknown = model.resolve(certification.value.entries.Reference);
+    const references = model.resolve(certification.value.entries.Reference);
     if (!Array.isArray(references) || references.length!==1) return false;
     const transform = entries(model,references[0]);
     if (!transform || (transform.Type !== undefined && pdfNameValue(model.resolve(transform.Type)) !== 'SigRef')
@@ -39,7 +38,7 @@ export async function verifiedPdfEditPolicy(model: PdfDocumentModel, trustAnchor
         || (parameters.Type !== undefined && pdfNameValue(model.resolve(parameters.Type)) !== 'TransformParams')
         || (permission!==2 && permission!==3) || pdfNameValue(model.resolve(parameters.V)) !== '1.2') return false;
     const field = model.objects.get(certification.field.key)?.value;
-    if (isPdfDict(field) && (field as Dict).entries.Lock!==undefined) return false;
+    if (isPdfDict(field) && field.entries.Lock!==undefined) return false;
     const inspected = await inspectPdfSignatures(model,{trustAnchors,includeValidationEvidence:false});
     const signed = inspected.entries.filter(row=>row.integrity!=='unsigned');
     if (signed.length!==1) return false;

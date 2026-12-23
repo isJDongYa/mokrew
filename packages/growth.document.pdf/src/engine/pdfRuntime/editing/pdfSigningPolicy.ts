@@ -179,8 +179,8 @@ export function signingTrailerEntries(model: PdfDocumentModel) {
 }
 
 function normalizedTrailer(model: PdfDocumentModel): Record<string, unknown> {
-  const entries: Record<string, unknown> = signingTrailerEntries(model);
-  if (Array.isArray(entries.ID)) entries.ID = entries.ID[0];
+  const entries = signingTrailerEntries(model);
+  if (Array.isArray(entries.ID)) return { ...entries, ID: entries.ID[0] };
   return entries;
 }
 

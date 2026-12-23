@@ -9,7 +9,7 @@ import { locatePdfSignatureFields, pdfSignatureRefKey } from '../document/pdfSig
 import { inspectPdfSignatures } from '../document/pdfSignatureInspection.js';
 import { maxTimestampReply } from '../document/pdfSignatureTimestamp.js';
 import { pdfStructureStringValue } from '../document/pdfDocumentStructureHelpers.js';
-import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
+import { isPdfDict, isPdfRef, type PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 import { preparePdfSigningDraft, signingByteRangePlaceholders } from './pdfSigningDraft.js';
 import { signingTrailerEntries } from './pdfSigningPolicy.js';
@@ -38,17 +38,20 @@ function timestampPlan(source: Uint8Array) {
   if (legacyArchive && !pades) {
     const groups = model.resolve(catalog.entries.Extensions);
     if (catalog.entries.Extensions !== undefined && (!isPdfDict(groups) || groups.entries.ESIC !== undefined)) return;
-    declaredExtension = pdfDict({ ...(groups as { entries: Record<string, any> })?.entries, ESIC: pdfDict({ BaseVersion: pdfName('1.7'), ExtensionLevel: 1 }) });
+    declaredExtension = pdfDict({ ...(isPdfDict(groups) ? groups.entries : {}), ESIC: pdfDict({ BaseVersion: pdfName('1.7'), ExtensionLevel: 1 }) });
   }
   const formRef = catalog.entries.AcroForm;
   const form = model.resolve(formRef);
   if (formRef !== undefined && (!isPdfDict(form) || form.entries.XFA != null && !legacyArchive)) return;
-  const formEntries: Record<string, unknown> = (form as { entries: Record<string, any> })?.entries ?? {};
+  const formEntries = isPdfDict(form) ? form.entries : {};
   const fields = formRef === undefined ? [] : model.resolve(formEntries.Fields);
   if (!Array.isArray(fields)) return;
   const flags = formEntries.SigFlags ?? 0;
   if (typeof flags !== 'number' || !Number.isSafeInteger(flags) || flags < 0 || flags > 0x7fffffff) return;
-  const names = new Set(fields.map(field => pdfStructureStringValue(model.resolve((model.resolve(field) as { entries: Record<string, any> })?.entries?.T))));
+  const names = new Set(fields.map(field => {
+    const resolved = model.resolve(field);
+    return pdfStructureStringValue(model.resolve(isPdfDict(resolved) ? resolved.entries.T : undefined));
+  }));
   return { model, catalogRef, formRef, formEntries, fields, flags, names, declaredExtension, usageRightsKey };
 }
 
@@ -83,9 +86,9 @@ export async function appendPdfDocumentTimestamp(source: Uint8Array, authority: 
     { ref: fieldRef, value: pdfDict({ FT: pdfName('Sig'), T: fieldName, V: signatureRef }) },
   ];
   const form = pdfDict({ ...formEntries, Fields: [...fields, fieldRef], SigFlags: flags | 3 });
-  const catalog = { ...model.catalog.entries, ...(declaredExtension ? { Extensions: declaredExtension } : {}) };
+  const catalog: PdfDictValue['entries'] = { ...model.catalog.entries, ...(declaredExtension ? { Extensions: declaredExtension } : {}) };
   if (isPdfRef(formRef)) objects.push({ ref: formRef, value: form });
-  else (catalog as typeof catalog & { AcroForm: any }).AcroForm = form;
+  else catalog.AcroForm = form;
   if (declaredExtension || !isPdfRef(formRef)) objects.push({ ref: catalogRef, value: pdfDict(catalog) });
   const { ID: _id, ...trailerEntries } = signingTrailerEntries(model);
   const base = createPdfDocumentAst(model, {repairPageTree:false});

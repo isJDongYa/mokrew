@@ -1,3 +1,4 @@
+import { cmsContent } from './pdfSignatureAsn1.js';
 import { fromBER } from 'asn1js';
 import { ContentInfo, EnvelopedData } from 'pkijs';
 import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -45,7 +46,7 @@ export function inspectPdfPublicKeyHandler(objects: Map<string, import('@mokrew/
       let recipientCount: number | undefined;
       if (cms?.contentType === ENVELOPED_DATA) {
         try {
-          recipientCount = new EnvelopedData({schema:cms.content}).recipientInfos.length;
+          recipientCount = new EnvelopedData({schema:cmsContent(cms)}).recipientInfos.length;
           format = 'CMS EnvelopedData';
         } catch {}
       }

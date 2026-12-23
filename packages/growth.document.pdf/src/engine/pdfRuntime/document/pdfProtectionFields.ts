@@ -1,14 +1,16 @@
+import type { PdfValue, PdfNameValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { pdfExtensionDeclarations } from './pdfDocumentHeader.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { isPdfDict,isPdfName,isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 
-type Entry = Record<string,any>;
+type Entry = Record<string,PdfValue>;
+type FieldTypes = {integer:number; name:PdfNameValue; string:string; boolean:boolean};
 type Problem = {field:string; reason:string};
-const name=(value:import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined)=>isPdfName(value)?value.value:undefined;
-const bytes=(v:any)=>typeof v==='string';
+const name=(value:PdfValue | undefined)=>isPdfName(value)?value.value:undefined;
+const bytes=(v:PdfValue | undefined)=>typeof v==='string';
 const validBits=(n:number)=>Number.isInteger(n) && n>=40 && n<=128 && n%8===0;
-const envelopeArray=(v:unknown)=>Array.isArray(v) && v.length>0 && v.every(entry=>bytes(entry) && entry.length>0);
+const envelopeArray=(v:PdfValue | undefined)=>Array.isArray(v) && v.length>0 && v.every(entry=>bytes(entry) && entry.length>0);
 
 // Report structural constraints separately from authentication. In particular a
 // parsed CMS envelope or a declared MAC is not proof of integrity.
@@ -22,7 +24,7 @@ export function inspectPdfProtectionFields(model:PdfDocumentModel) {
     const ignored:string[]=[];
     const deprecated:string[]=[];
     const fail=(field:string,reason:string)=>issues.push({field,reason});
-    const expected=(path:string,v:import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined,kind:string)=>{
+    const expected=<K extends keyof FieldTypes>(path:string,v:PdfValue | undefined,kind:K):v is FieldTypes[K]=>{
         if (v==null) fail(path,'missing-required');
         else if (kind==='integer'?!Number.isSafeInteger(v):kind==='name'?!isPdfName(v):typeof v!==kind) fail(path,'type');
         else return true;
@@ -54,7 +56,7 @@ export function inspectPdfProtectionFields(model:PdfDocumentModel) {
             fail('SubFilter','version');
     }
     if (e.Length!=null && expected('Length',e.Length,'integer')) {
-        if (!validBits(e.Length) && !(v>=5 && e.Length===256)) fail('Length','key-bits');
+        if (!validBits(e.Length) && !(typeof v==='number' && v>=5 && e.Length===256)) fail('Length','key-bits');
         if (v!==2 && v!==3) ignored.push('Length');
         if (version>=2) deprecated.push('Length');
     }
@@ -67,15 +69,16 @@ export function inspectPdfProtectionFields(model:PdfDocumentModel) {
             if (!envelopeArray(e.Recipients)) fail('Recipients',e.Recipients==null?'missing-required':'envelopes');
         } else if (e.Recipients!=null && !envelopeArray(e.Recipients)) fail('Recipients','envelopes');
     } else {
-        if (expected('R',r,'integer') && !(v<2 && r===2 || (v===2 || v===3) && r===3 ||
+        if (expected('R',r,'integer') && !(typeof v==='number' && v<2 && r===2 || (v===2 || v===3) && r===3 ||
             v===4 && r===4 || v===5 && (r===5 || r===6) || v===6 && r===7)) fail('R','revision');
-        if (r<=5 && version>=2) deprecated.push('R');
+        if (typeof r==='number' && r<=5 && version>=2) deprecated.push('R');
         for (const key of ['O','U','OE','UE','Perms']) {
-            const modern=r>=5;
+            const modern=typeof r==='number' && r>=5;
             const primary=key==='O' || key==='U';
             if (!primary && !modern && e[key]==null) continue;
             const required=primary?(modern?48:32):key==='Perms'?16:32;
-            if (expected(key,e[key],'string') && e[key].length!==required) fail(key,'byte-count');
+            const field=e[key];
+            if (expected(key,field,'string') && field.length!==required) fail(key,'byte-count');
         }
         if (expected('P',e.P,'integer')) {
             const reserved=mac?0xffffe000:0xfffff000;
@@ -94,7 +97,7 @@ export function inspectPdfProtectionFields(model:PdfDocumentModel) {
         if (selected!=='Identity' && !isPdfDict(map[selected!])) fail(k,'unknown-filter');
         if (k==='EFF' && version<1.6 && pub) fail(k,'version');
     }
-    const filters:Record<string,{method:string;event:string;lengthBytes?:number;metadata:boolean}>=Object.create(null);
+    const filters=new Map<string,{method:string;event:string;lengthBytes?:number;metadata:boolean}>();
     for (const [key,dict] of Object.entries(map)) {
         const path='CF/'+key;
         if (!isPdfDict(dict)) {fail(path,'type');continue;}
@@ -120,7 +123,7 @@ export function inspectPdfProtectionFields(model:PdfDocumentModel) {
         } else if (crypt && (key===streams || key===strings || key===embedded) &&
             (v===4 && !['V2','AESV2'].includes(method) || v===5 && method!=='AESV3' || v===6 && method!=='AESV4'))
             fail(path+'/CFM','method');
-        const lengthBits=entry.Length*(pub?1:8);
+        const lengthBits=typeof entry.Length==='number'?entry.Length*(pub?1:8):NaN;
         if ((method!=='None' || entry.Length!=null) && expected(path+'/Length',entry.Length,'integer')) {
             const bits=method==='AESV2'?128:method==='AESV3' || method==='AESV4'?256:undefined;
             if (bits?lengthBits!==bits:!validBits(lengthBits)) fail(path+'/Length',pub?'key-bits':'key-bytes');
@@ -131,8 +134,8 @@ export function inspectPdfProtectionFields(model:PdfDocumentModel) {
             else if (!(envelopeArray(entry.Recipients) || (key!==strings && key!==streams && bytes(entry.Recipients) && entry.Recipients.length>0)))
                 fail(path+'/Recipients','envelopes');
         }
-        filters[key]={method,event,metadata:entry.EncryptMetadata??true,
-            ...(entry.Length!=null?{lengthBytes:lengthBits/8}:{})};
+        filters.set(key,{method,event,metadata:typeof entry.EncryptMetadata==='boolean'?entry.EncryptMetadata:true,
+            ...(entry.Length!=null?{lengthBytes:lengthBits/8}:{})});
     }
     for (const envelope of model.security.publicKeyHandler?.recipientEnvelopes??[]) {
         if (envelope.format!=='CMS EnvelopedData' || !envelope.recipientCount)
@@ -152,17 +155,21 @@ export function inspectPdfProtectionFields(model:PdfDocumentModel) {
             if (loc==='Standalone') {
                 const range=a.ByteRange;
                 if (!Array.isArray(range)) fail('AuthCode/ByteRange',range==null?'missing-required':'type');
-                else if (range.length!==4 || !range.every(n=>Number.isSafeInteger(n) && (n! as number)>=0)
-                    || range[0]!==0 || (range[1]! as number)<=0 || range[2]!<=range[1]! || (range[2]! as number)+(range[3]! as number)!==model.originalBytes.length)
+                else if (range.length!==4 || !range.every((n):n is number=>typeof n==='number' && Number.isSafeInteger(n) && n>=0)
+                    || range[0]!==0 || range[1]!<=0 || range[2]!<=range[1]! || range[2]!+range[3]! !==model.originalBytes.length)
                     fail('AuthCode/ByteRange','coverage');
-                if (expected('AuthCode/MAC',a.MAC,'string') && (model.security.integrity as { tokenType?: string })?.tokenType!=='CMS AuthenticatedData')
+                if (expected('AuthCode/MAC',a.MAC,'string') && model.security.integrity?.tokenType!=='CMS AuthenticatedData')
                     fail('AuthCode/MAC','cms');
             } else if (loc==='AttachedToSig') {
                 if (!isPdfRef(a.SigObjRef)) fail('AuthCode/SigObjRef',a.SigObjRef==null?'missing-required':'indirect');
-                else if (!['Sig','DocTimeStamp'].includes(name((model.resolve(a.SigObjRef) as { entries: Record<string, any> })?.entries?.Type)!)) fail('AuthCode/SigObjRef','signature');
+                else {
+                    const signature=model.resolve(a.SigObjRef);
+                    if (!isPdfDict(signature) || !['Sig','DocTimeStamp'].includes(name(signature.entries.Type)??''))
+                        fail('AuthCode/SigObjRef','signature');
+                }
             }
         }
     }
-    return {handler,version,v,r,protocol,strings,streams,embedded,filters,metadata:crypt?e.EncryptMetadata??true:true,
+    return {handler,version,v,r,protocol,strings,streams,embedded,filters:Object.fromEntries(filters),metadata:crypt?e.EncryptMetadata??true:true,
         legacyKeyBits:v===2 || v===3?e.Length??40:undefined,ignored,deprecated,issues};
 }

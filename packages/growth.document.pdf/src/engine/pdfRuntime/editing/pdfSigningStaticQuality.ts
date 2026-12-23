@@ -7,7 +7,7 @@ import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { samePdfRef } from './pdfSessionMutationValues.js';
 import { pdfDict, pdfName, pdfRef } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
-type Entries = Record<string, unknown>;
+type Entries = import('@mokrew/document/pdf/syntax/pdfValues').PdfDictValue['entries'];
 type Ref = ReturnType<typeof pdfRef>;
 
 export const staticQualitySubFilter = 'adbe.pkcs7.detached';
@@ -21,7 +21,7 @@ export function staticSigningBuildProperties() {
 
 function entriesOf(value: unknown, allowed: string): Entries | undefined {
   if (!isPdfDict(value)) return undefined;
-  const { entries } = value as { entries: Entries };
+  const { entries } = value;
   const keys = allowed ? allowed.split(' ') : [];
   return Object.keys(entries).every(key => keys.includes(key)) ? entries : undefined;
 }
@@ -81,7 +81,7 @@ function checkStaticRevision(model: PdfDocumentModel, fieldRef: Ref, signatureRe
   const visited = new Set<string>();
   const take = (value: unknown): unknown => {
     if (!isPdfRef(value)) return;
-    const ref = value as Ref;
+    const ref = value;
     if (ref.generationNumber !== 0) return;
     const key = objectKey(ref.objectNumber, ref.generationNumber);
     if (visited.has(key)) return;
@@ -110,7 +110,7 @@ function checkStaticRevision(model: PdfDocumentModel, fieldRef: Ref, signatureRe
       || !entriesOf(page.Resources, '')) return false;
     const value = take(page.Contents);
     if (!isPdfStream(value)) return false;
-    const stream = value as { dict: unknown; data: Buffer };
+    const stream = value;
     if (entriesOf(stream.dict, 'Length')?.Length !== stream.data.length
       || !paintOnly(stream.data, page.MediaBox[2]!, page.MediaBox[3]!)) return false;
     if (samePdfRef(ref, widget.P as import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined)) {
@@ -130,12 +130,14 @@ function checkStaticRevision(model: PdfDocumentModel, fieldRef: Ref, signatureRe
 
 export function checkedStaticSigningSource(model: PdfDocumentModel, fieldRef: Ref): boolean {
   if (!checkStaticRevision(model, fieldRef)) return false;
+  const root = model.trailer.entries.Root;
+  if (!isPdfRef(root)) return false;
   const objects = [...model.objects.values()].map(object => ({
-    ref: { kind: 'ref', objectNumber: object.objectNumber, generationNumber: object.generationNumber }, value: object.value,
+    ref: { kind: 'ref' as const, objectNumber: object.objectNumber, generationNumber: object.generationNumber }, value: object.value,
   }));
   // The ordinary parser recovers certain ambiguous structures. Requiring an exact canonical byte roundtrip also
   // checks classic xref offsets, duplicate keys, unreferenced syntax and both file boundaries for this subset.
-  const canonical = writePdfWithFullCrossReference(objects as Parameters<typeof writePdfWithFullCrossReference>[0], { Root: model.trailer.entries.Root }, '1.7');
+  const canonical = writePdfWithFullCrossReference(objects, { Root: root }, '1.7');
   return canonical.equals(model.originalBytes);
 }
 

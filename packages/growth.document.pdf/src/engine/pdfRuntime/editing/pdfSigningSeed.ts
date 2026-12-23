@@ -1,3 +1,4 @@
+import { extensionValue } from '../document/pdfSignatureAsn1.js';
 import { createHash, X509Certificate } from 'node:crypto';
 import { BitString } from 'asn1js';
 import { CertificatePolicies, id_CertificatePolicies } from 'pkijs';
@@ -258,7 +259,7 @@ export function requirePdfSigningSeedCertificate(seed: PdfSigningSeed, fingerpri
   }
   if (constraints.policyOids) {
     const extensions = certificate.extensions?.filter(extension=>extension.extnID===id_CertificatePolicies) ?? [];
-    const policies = extensions[0]?.parsedValue;
+    const policies = extensionValue(extensions[0]);
     if (extensions.length !== 1 || !(policies instanceof CertificatePolicies) ||
       constraints.policyOids.some(oid=>!policies.certificatePolicies.some(policy=>policy.policyIdentifier===oid)))
       throw new Error('所选证书的证书策略不符合签名域要求。');
@@ -269,7 +270,7 @@ export function requirePdfSigningSeedCertificate(seed: PdfSigningSeed, fingerpri
   }))) throw new Error('所选证书的主题名称不符合签名域要求。');
   if (constraints.usages) {
     const extensions = certificate.extensions?.filter(extension=>extension.extnID==='2.5.29.15') ?? [];
-    const usage = extensions[0]?.parsedValue;
+    const usage = extensionValue(extensions[0]);
     if (extensions.length !== 1 || !(usage instanceof BitString) || usage.idBlock.isConstructed)
       throw new Error('所选证书缺少签名域要求的密钥用途。');
     const bytes = usage.valueBlock.valueHexView;

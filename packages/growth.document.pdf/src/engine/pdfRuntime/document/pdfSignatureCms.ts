@@ -1,3 +1,4 @@
+import { algorithmParameters, cmsContent, extensionValue } from './pdfSignatureAsn1.js';
 import { constants, createHash, publicDecrypt, X509Certificate } from 'node:crypto';
 import { BitString, fromBER, Null, ObjectIdentifier, OctetString, Sequence } from 'asn1js';
 import {
@@ -56,18 +57,19 @@ export function pdfSignatureScheme(subFilter: string | undefined): 'cms-detached
 
 function signatureAlgorithm(signer: SignerInfo, digest: string): 'ok' | 'invalid' | 'unsupported' {
   const algorithm = signer.signatureAlgorithm;
-  if (algorithm.algorithmId === rsa + '1') return algorithm.algorithmParams === undefined || algorithm.algorithmParams instanceof Null ? 'ok' : 'invalid';
+  const parameters = algorithmParameters(algorithm);
+  if (algorithm.algorithmId === rsa + '1') return parameters === undefined || parameters instanceof Null ? 'ok' : 'invalid';
   if (algorithm.algorithmId === rsa + '10') {
-    if (!(algorithm.algorithmParams instanceof Sequence)) return 'invalid';
-    const params = new RSASSAPSSParams({ schema: algorithm.algorithmParams });
+    if (!(parameters instanceof Sequence)) return 'invalid';
+    const params = new RSASSAPSSParams({ schema: parameters });
     if (params.maskGenAlgorithm.algorithmId !== rsa + '8' || params.trailerField !== 1
       || !Number.isSafeInteger(params.saltLength) || params.saltLength < 0) return 'unsupported';
-    const maskHash = new AlgorithmIdentifier({ schema: params.maskGenAlgorithm.algorithmParams });
+    const maskHash = new AlgorithmIdentifier({ schema: algorithmParameters(params.maskGenAlgorithm) });
     return digestNames.get(params.hashAlgorithm.algorithmId) === digest && maskHash.algorithmId === params.hashAlgorithm.algorithmId ? 'ok' : 'unsupported';
   }
   const algorithmDigest = signatureDigests.get(algorithm.algorithmId);
   if (!algorithmDigest) return 'unsupported';
-  if (algorithm.algorithmParams !== undefined && (!(algorithm.algorithmParams instanceof Null) || !algorithm.algorithmId.startsWith(rsa)))
+  if (parameters !== undefined && (!(parameters instanceof Null) || !algorithm.algorithmId.startsWith(rsa)))
     return 'invalid';
   return algorithmDigest === digest ? 'ok' : 'invalid';
 }
@@ -85,16 +87,16 @@ export function certificateAllowsDocumentSigning(certificate: Certificate, signe
     if (seen.has(extension.extnID)) return false;
     seen.add(extension.extnID);
     if (extension.critical) {
-      const parsed = extension.parsedValue;
+      const parsed = extensionValue(extension);
       if (!supportedCriticalExtensions.has(extension.extnID) || !parsed || 'parsingError' in parsed) return false;
     }
     if (signer && extension.extnID === id_KeyUsage) {
-      const usage = extension.parsedValue;
+      const usage = extensionValue(extension);
       if (!(usage instanceof BitString) || usage.idBlock.isConstructed
         || !((usage.valueBlock.valueHexView[0] ?? 0) & 0xc0)) return false;
     }
     if (extension.extnID === id_ExtKeyUsage) {
-      const usage = extension.parsedValue;
+      const usage = extensionValue(extension);
       if (!(usage instanceof ExtKeyUsage) || !usage.keyPurposes.some(purpose => signingPurposes.has(purpose))) return false;
     }
   }
@@ -180,7 +182,8 @@ async function verifyLegacyRsaSignature(contents: Buffer, parts: readonly Buffer
   if (result.valueBlock.value.length !== 2 || !(algorithm instanceof Sequence) || !(value instanceof OctetString)
     || value.idBlock.isConstructed) return { integrity: 'invalid' };
   const identifier = new AlgorithmIdentifier({ schema: algorithm });
-  if (identifier.algorithmParams !== undefined && !(identifier.algorithmParams instanceof Null)) return { integrity: 'invalid' };
+  const parameters = algorithmParameters(identifier);
+  if (parameters !== undefined && !(parameters instanceof Null)) return { integrity: 'invalid' };
   const expected = new Sequence({ value: [identifier.toSchema(), new OctetString({ valueHex: value.getValue() })] });
   if (!recovered.equals(Buffer.from(expected.toBER(false)))) return { integrity: 'invalid' };
   const digest = identifier.algorithmId === '1.3.36.3.2.1' ? 'ripemd160' : digestNames.get(identifier.algorithmId);
@@ -221,7 +224,7 @@ export async function verifyPdfSignatureCms(
         : { integrity: 'valid', digest: timestamp.digest, timestamp };
     }
     if (envelope.contentType !== signedDataOid) return { integrity: 'invalid' };
-    const signed = new SignedData({ schema: envelope.content });
+    const signed = new SignedData({ schema: cmsContent(envelope) });
     if (signed.encapContentInfo.eContentType !== dataOid) return { integrity: 'invalid' };
     const encapsulated = signed.encapContentInfo.eContent;
     if (subFilter === 'adbe.pkcs7.sha1') {

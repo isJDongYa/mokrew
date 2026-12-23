@@ -1,3 +1,4 @@
+import { cmsContent } from './pdfSignatureAsn1.js';
 import { createHash } from 'node:crypto';
 import { ContentInfo, SignedData } from 'pkijs';
 import { hasIndirectPdfSignatureMember, isPdfDocumentTimestamp } from './pdfSignatureMembers.js';
@@ -76,7 +77,7 @@ async function validationIndexTimestamp(token: ContentInfo, contents: Buffer, su
     const der = subFilter === 'adbe.pkcs7.detached' ? detachedPdfSignatureContents(contents) : derContents(contents);
     if (!der) return { report: { status: 'invalid' } as const };
     const envelope = ContentInfo.fromBER(der);
-    const cms = new SignedData({ schema: envelope.content });
+    const cms = new SignedData({ schema: cmsContent(envelope) });
     if (cms.signerInfos.length !== 1) return { report: { status: 'invalid' } as const };
     const value = new Uint8Array(cms.signerInfos[0]!.signature.getValue());
     const report = await verifyTimestampToken(token, value, roots, undefined, signer => { identity = signer });

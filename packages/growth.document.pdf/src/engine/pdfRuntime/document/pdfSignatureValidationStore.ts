@@ -1,3 +1,4 @@
+import { cmsContent } from './pdfSignatureAsn1.js';
 import { describePdfDate } from '../syntax/pdfDate.js';
 import { createHash } from 'node:crypto';
 import { fromBER } from 'asn1js';
@@ -39,7 +40,7 @@ function parseMaterial(kind: MaterialKind, input: Buffer) {
   }
   const timestamp = ContentInfo.fromBER(bytes);
   if (timestamp.contentType !== ContentInfo.SIGNED_DATA) throw new Error('Invalid DSS timestamp');
-  const cms=new SignedData({schema:timestamp.content});
+  const cms=new SignedData({schema:cmsContent(timestamp)});
   const token=cms.encapContentInfo;
   if (cms.signerInfos.length!==1 || token.eContentType!=='1.2.840.113549.1.9.16.1.4' || !token.eContent)
     throw new Error('Missing timestamp information in DSS');

@@ -105,7 +105,11 @@ async function detachedCms(material: SigningMaterial, parts: readonly Buffer[], 
       new Attribute({ type: signatureTimestampOid, values: [token.toSchema()] }),
     ] });
   }
-  return Buffer.from(new ContentInfo({ contentType: signedDataOid, content: signed.toSchema(true) }).toSchema().toBER(false));
+  const signedSchema: unknown = signed.toSchema(true);
+  if (!(signedSchema instanceof Sequence)) throw new TypeError('Invalid signed data');
+  const envelope: unknown = new ContentInfo({ contentType: signedDataOid, content: signedSchema }).toSchema();
+  if (!(envelope instanceof Sequence)) throw new TypeError('Expected a CMS sequence');
+  return Buffer.from(envelope.toBER(false));
 }
 
 function transform(method: string, details: Record<string, unknown>, data?: unknown) {

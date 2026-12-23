@@ -880,8 +880,9 @@ export interface PdfSecuritySnapshot {
     method?: Exclude<PdfStandardCryptMethod, 'Unsupported'>;
     keyLengthBits?: number;
   };
-  integrity?: { status: string; [key: string]: any };
-  publicKeyHandler?: Record<string, any>;
+  integrity?: import('./document/pdfSecurityExtensions.js').PdfMacDeclaration;
+  publicKeyHandler?: import('./document/pdfSecurityExtensions.js').PdfPublicKeyHandler;
+  extensionAlgorithms?: string[];
 }
 
 export interface PdfCryptFilterSnapshot {
@@ -2137,7 +2138,7 @@ export interface PdfStandardDecryptor {
   stringMethod: PdfStandardCryptMethod;
   streamMethod: PdfStandardCryptMethod;
   embeddedFileMethod: PdfStandardCryptMethod;
-  resolve?: (...args: any[]) => any;
+  resolve?: (value: PdfValue | undefined) => PdfValue | undefined;
   methodForFilter?: (name: string) => PdfStandardCryptMethod;
   cryptography?: typeof import('node:crypto');
 }

@@ -1,4 +1,4 @@
-import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import * as cryptography from 'node:crypto';
 import type { PdfAccessPermission, PdfPasswordProtectionSettings } from '@mokrew/contracts/document-engine';
 import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -8,14 +8,14 @@ import { pdfDict, pdfName, pdfRef } from '@mokrew/document/pdf/syntax/pdfObjectV
 import { createPdfDocumentAst } from './pdfDocumentAst.js';
 import { materializePdfDocumentAst } from './pdfDocumentCompiler.js';
 import { parsePdfDocumentModel } from './pdfDocumentModel.js';
-import { writePdfWithFullCrossReference } from '@mokrew/document/pdf/document/pdfIncrementalUpdate';
+import { writePdfWithFullCrossReference, type PdfHexBytes, type PdfOutputDict, type PdfOutputValue } from '@mokrew/document/pdf/document/pdfIncrementalUpdate';
 import { preparePdfPassword } from './pdfPasswordPreparation.js';
 import { buildPdfStandardAes256Entries } from './pdfStandardAes256Security.js';
 
 export const pdfCryptographyOptions = { environmentBonds: { requireById: (id: string) => id === 'mokrew.trait.environment.cryptography' ? cryptography : undefined } };
 const bits = { print: 3, content: 4, copy: 5, annotations: 6, form: 9, assembly: 11, printHigh: 12 } as const;
 const basePermissionBits = 0xFFFFF0C0 | (1 << 9);
-const hex = (data: Buffer) => ({ kind: 'hex-bytes', data });
+const hex = (data: Buffer): PdfHexBytes => ({ kind: 'hex-bytes', data });
 
 export function pdfPermissionBits(permissions: readonly PdfAccessPermission[]) {
   let value = basePermissionBits;
@@ -47,7 +47,7 @@ export function pdfProtectionSource(input: ProtectionSource, currentPassword?: s
     ? createPdfDocumentAst(authenticate(input),{repairPageTree:false}) : input;
   if(tree.source.ending?.incompleteAt!==undefined) throw new Error('未完成的 PDF 修订只允许读取。');
   const policy=tree.baseModel.security;
-  if (policy.integrity || (policy as Record<string, any>).extensionAlgorithms?.includes('AES-GCM'))
+  if (policy.integrity || policy.extensionAlgorithms?.includes('AES-GCM'))
     throw new Error('Changing protection would remove the PDF AES-GCM or document integrity protections.');
   if(countPdfSignatures(tree.baseModel)) throw new Error('Changing encryption would invalidate a digital signature.');
   // Verify the supplied current owner credential against the original security
@@ -69,7 +69,7 @@ function reachableCopyObjects(source: ReturnType<typeof parsePdfDocumentModel>) 
   const { Root, Info, Encrypt } = source.trailer.entries;
   const policyKey = isPdfRef(Encrypt) ? objectKey(Encrypt.objectNumber,Encrypt.generationNumber) : undefined;
   const remaining = [Root,Info];
-  const objects = new Map<string,{ ref:typeof Root; value:unknown }>();
+  const objects = new Map<string,{ ref:PdfRefValue; value:PdfValue }>();
   while (remaining.length) {
     const entry = remaining.pop();
     if (isPdfRef(entry)) {
@@ -98,21 +98,22 @@ export function removePdfPassword(tree: ReturnType<typeof createPdfDocumentAst>,
   if(!currentPassword)throw new Error('请输入当前所有者密码。');
   const source=pdfProtectionSource(tree,currentPassword);
   const {Root,Info}=source.trailer.entries;
+  if (!isPdfRef(Root)) throw new Error('Missing PDF root reference');
   const objects=[...reachableCopyObjects(source).values()];
   for(const {value} of objects){
     if(!isPdfStream(value))continue;
-    const {dict}=value as {dict:ReturnType<typeof pdfDict>};
+    const {dict}=value;
     const filters=source.resolve(dict.entries.Filter);
     if(dict.entries.F!==undefined || (Array.isArray(filters)?filters:[filters]).some(f=>pdfNameValue(source.resolve(f))==='Crypt'))
       throw new Error('文件包含外部数据或未解析的加密流，无法移除密码保护。');
   }
   let info=Info;
-  if(isPdfDict(info)){
-    info=pdfRef(objects.reduce((n,o)=>Math.max(n,(o.ref! as { objectNumber: number }).objectNumber),0)+1);
+  if(isPdfDict(Info)){
+    info=pdfRef(objects.reduce((n,o)=>Math.max(n,o.ref.objectNumber),0)+1);
     objects.push({ref:info,value:Info});
   }
   const id=hex(cryptography.randomBytes(16));
-  const bytes=writePdfWithFullCrossReference(objects as Parameters<typeof writePdfWithFullCrossReference>[0],{Root,...(isPdfRef(info)?{Info:info}:{}),ID:[id,id]},source.header.version);
+  const bytes=writePdfWithFullCrossReference(objects,{Root,...(isPdfRef(info)?{Info:info}:{}),ID:[id,id]},source.header.version);
   const reopened=parsePdfDocumentModel(bytes,pdfCryptographyOptions);
   if(reopened.security.encrypted || reopened.trailer.entries.Prev!==undefined || reopened.getPages().length!==source.getPages().length)
     throw new Error('无法校验移除密码保护后的副本。');
@@ -122,6 +123,7 @@ export function removePdfPassword(tree: ReturnType<typeof createPdfDocumentAst>,
 export function writePdfAes256ProtectedCopy(source: ReturnType<typeof parsePdfDocumentModel>, fileKey: Buffer, encryptMetadata: boolean,
   encryptionDictionary: ReturnType<typeof pdfDict>) {
   const { Root, Info } = source.trailer.entries;
+  if (!isPdfRef(Root)) throw new Error('Missing PDF root reference');
   const objects=reachableCopyObjects(source);
   const id = cryptography.randomBytes(16);
   const encrypt = (clear: Buffer) => {
@@ -129,34 +131,38 @@ export function writePdfAes256ProtectedCopy(source: ReturnType<typeof parsePdfDo
     const cipher = cryptography.createCipheriv('aes-256-cbc',fileKey,iv);
     return Buffer.concat([iv,cipher.update(clear),cipher.final()]);
   };
-  const protect = (value: any): unknown => {
+  const protectDictionary = (dict: ReturnType<typeof pdfDict>): PdfOutputDict => ({
+    kind: 'dict',
+    entries: Object.fromEntries(Object.entries(dict.entries).map(([key, item]) => [key, protect(item)])),
+  });
+  const protect = (value: PdfValue): PdfOutputValue => {
     if (typeof value === 'string') return hex(encrypt(Buffer.from(value,'latin1')));
     if (Array.isArray(value)) return value.map(protect);
     if (isPdfStream(value)) {
       const filters = source.resolve(value.dict.entries.Filter);
       if ((Array.isArray(filters) ? filters : [filters]).some(filter => pdfNameValue(source.resolve(filter)) === 'Crypt') || value.dict.entries.F !== undefined)
         throw new Error('This PDF stream has an explicit crypt filter or external source.');
-      const dict = protect(value.dict) as ReturnType<typeof pdfDict>;
+      const dict = protectDictionary(value.dict);
       if (!encryptMetadata && pdfNameValue(value.dict.entries.Type) === 'Metadata') {
-        const additional = (Array.isArray(filters) ? filters : [filters]).filter(Boolean);
+        const additional = (Array.isArray(filters) ? filters : [filters]).filter((item): item is PdfValue => Boolean(item));
         const rawParams = source.resolve(value.dict.entries.DecodeParms);
         const params = Array.isArray(rawParams) ? rawParams : additional.length ? [rawParams ?? null] : [];
-        dict.entries.Filter = [pdfName('Crypt'), ...additional as PdfValue[]];
+        dict.entries.Filter = [pdfName('Crypt'), ...additional];
         dict.entries.DecodeParms = [pdfDict({ Type: pdfName('CryptFilterDecodeParms'), Name: pdfName('Identity') }), ...params];
         return {...value,dict,data:value.data};
       }
       return {...value,dict,data:encrypt(value.data)};
     }
-    if (isPdfDict(value)) return pdfDict(Object.fromEntries(Object.entries(value.entries).map(([name,item]) => [name,protect(item)])));
+    if (isPdfDict(value)) return protectDictionary(value);
     return value;
   };
   const entries = [...objects.values()].map(({ref,value})=>({ref,value:protect(value)}));
-  const next = () => pdfRef(entries.reduce((last, entry) => Math.max(last, (entry.ref! as { objectNumber: number }).objectNumber), 0) + 1);
+  const next = () => pdfRef(entries.reduce((last, entry) => Math.max(last, entry.ref.objectNumber), 0) + 1);
   let info = Info;
   if (isPdfDict(Info)) { info = next(); entries.push({ref:info,value:protect(Info)}); }
   const encryption = next();
   entries.push({ref:encryption,value:encryptionDictionary});
-  return writePdfWithFullCrossReference(entries as Parameters<typeof writePdfWithFullCrossReference>[0], {Root,...(isPdfRef(info) ? {Info:info} : {}),Encrypt:encryption, ID:[hex(id),hex(id)]});
+  return writePdfWithFullCrossReference(entries, {Root,...(isPdfRef(info) ? {Info:info} : {}),Encrypt:encryption, ID:[hex(id),hex(id)]});
 }
 
 export function protectPdfPassword(input: ProtectionSource, plan: PdfPasswordProtectionSettings) {
@@ -169,7 +175,7 @@ export function protectPdfPassword(input: ProtectionSource, plan: PdfPasswordPro
     const encryption = pdfDict({ Filter:pdfName('Standard'), V:5, R:6, Length:256, EncryptMetadata:plan.encryptMetadata, P:permissions,
       CF:pdfDict({StdCF:pdfDict({CFM:pdfName('AESV3'),Length:32,AuthEvent:pdfName('DocOpen')})}),
       StmF:pdfName('StdCF'), StrF:pdfName('StdCF'), EFF:pdfName('StdCF'),
-      ...Object.fromEntries(Object.entries(secrets).map(([name,data])=>[name,hex(data as Buffer)])) });
+      ...Object.fromEntries(Object.entries(secrets).map(([name,data])=>[name,hex(data)])) });
     const result = writePdfAes256ProtectedCopy(source, fileKey, plan.encryptMetadata, encryption);
     const checked = parsePdfDocumentModel(result, { ...pdfCryptographyOptions, password:plan.ownerPassword });
     if (checked.security.decryption.status !== 'authenticated' || checked.security.decryption.authenticatedAs !== 'owner' || checked.security.permissions !== permissions

@@ -1,9 +1,9 @@
 import type {
-  PdfCrossReference, PdfDictValue, PdfDocumentMutation, PdfIndirectObject, PdfKeywordValue, PdfRefValue,
+  PdfCrossReference, PdfDictValue, PdfDocumentMutation, PdfIndirectObject, PdfKeywordValue, PdfNameValue, PdfRefValue,
   PdfValue,
 } from '../syntax/valueTypes.js';
 import { createHash } from 'node:crypto';
-import { isPdfDict, isPdfName, isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
+import { isPdfName } from '../syntax/pdfValues.js';
 import { encodePdfTextStringHex } from '../syntax/pdfTextString.js';
 import { serializePdfNumber } from '../syntax/pdfNumberSyntax.js';
 import { effectivePdfVersion } from './pdfVersion.js';
@@ -34,41 +34,50 @@ function serializePdfName(value: string) {
     return `/${value.replace(/[^A-Za-z0-9_.-]/g, (char) => `#${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`)}`;
 }
 export { serializePdfNumber } from '../syntax/pdfNumberSyntax.js';
-function serializePdfValue(value: PdfValue | { kind: 'hex-bytes'; data: Buffer }): string | Buffer {
+// Binary strings in newly written objects need a hexadecimal representation.
+// Keep this write-only form out of the parser's PdfValue union.
+export type PdfHexBytes = { kind: 'hex-bytes'; data: Buffer };
+export type PdfOutputDict = { kind: 'dict'; entries: Record<string, PdfOutputValue> };
+export type PdfOutputValue =
+    | null | boolean | number | string | PdfNameValue | PdfRefValue | PdfKeywordValue
+    | PdfHexBytes | PdfOutputDict | { kind: 'stream'; dict: PdfOutputDict; data: Buffer }
+    | PdfOutputValue[];
+
+function serializePdfValue(value: PdfOutputValue): string | Buffer {
     if (value === null)
         return 'null';
     if (typeof value === 'boolean')
         return value ? 'true' : 'false';
     if (typeof value === 'number')
         return serializePdfNumber(value);
-    if ((value as {kind?: string})?.kind === 'hex-bytes' && Buffer.isBuffer((value as {data: Buffer}).data))
-        return '<' + (value as {data: Buffer}).data.toString('hex') + '>';
     if (typeof value === 'string')
         return /[^\u0000-\u00ff]/u.test(value)
             ? `<${encodePdfTextStringHex(value)}>`
             : `(${escapePdfString(value)})`;
-    if (isPdfName(value))
-        return serializePdfName(value.value);
-    if (isPdfRef(value))
-        return `${value.objectNumber} ${value.generationNumber} R`;
     if (Array.isArray(value)) {
         return `[${value.map((entry) => serializePdfValue(entry).toString()).join(' ')}]`;
     }
-    if (isPdfDict(value)) {
+    if (value.kind === 'hex-bytes')
+        return '<' + value.data.toString('hex') + '>';
+    if (value.kind === 'name')
+        return serializePdfName(value.value);
+    if (value.kind === 'ref')
+        return `${value.objectNumber} ${value.generationNumber} R`;
+    if (value.kind === 'dict') {
         return `<< ${Object.entries(value.entries)
             .map(([key, entry]) => `${serializePdfName(key)} ${serializePdfValue(entry).toString()}`)
             .join(' ')} >>`;
     }
-    if (isPdfStream(value)) {
+    if (value.kind === 'stream') {
         const entries = { ...value.dict.entries, Length: value.data.byteLength };
         return Buffer.concat([
-            Buffer.from(serializePdfValue({ kind: 'dict', entries: entries as Record<string, PdfValue> }).toString(), 'latin1'),
+            Buffer.from(serializePdfValue({ kind: 'dict', entries }).toString(), 'latin1'),
             Buffer.from('\nstream\n', 'latin1'),
             value.data,
             Buffer.from('\nendstream', 'latin1'),
         ]);
     }
-    return (value as PdfKeywordValue).value;
+    return value.value;
 }
 function maxObjectNumber(document: IncrementalDocument, mutation: PdfDocumentMutation) {
     const size = document.trailer.entries.Size;
@@ -81,7 +90,7 @@ function maxObjectNumber(document: IncrementalDocument, mutation: PdfDocumentMut
     }
     return max;
 }
-export function writeObject(ref: PdfRefValue, value: PdfValue) {
+export function writeObject(ref: PdfRefValue, value: PdfOutputValue) {
     const serialized = serializePdfValue(value);
     return Buffer.concat([
         Buffer.from(`${ref.objectNumber} ${ref.generationNumber} obj\n`, 'latin1'),
@@ -89,14 +98,14 @@ export function writeObject(ref: PdfRefValue, value: PdfValue) {
         Buffer.from('\nendobj\n', 'latin1'),
     ]);
 }
-export function writeTrailerDict(entries: Record<string, PdfValue | { kind: string; data: Buffer }[]>) {
-    return serializePdfValue({ kind: 'dict', entries: entries as Record<string, PdfValue> }).toString();
+export function writeTrailerDict(entries: Record<string, PdfOutputValue>) {
+    return serializePdfValue({ kind: 'dict', entries }).toString();
 }
-export function fileIdentifiers(chunks: readonly Buffer[], previous: unknown) {
+export function fileIdentifiers(chunks: readonly Buffer[], previous: unknown): PdfHexBytes[] {
     const hash = createHash('sha256');
     for (const chunk of chunks) hash.update(chunk);
-    const revision = { kind:'hex-bytes', data:hash.digest().subarray(0,16) };
-    const permanent = typeof previous==='string' && previous.length
+    const revision: PdfHexBytes = { kind:'hex-bytes', data:hash.digest().subarray(0,16) };
+    const permanent: PdfHexBytes = typeof previous==='string' && previous.length
         ? { kind:'hex-bytes', data:Buffer.from(previous,'latin1') } : revision;
     return [permanent,revision];
 }
@@ -235,7 +244,7 @@ export function createPdfIncrementalUpdate(document: IncrementalDocument, mutati
     return Buffer.concat(chunks);
 }
 
-export function writePdfWithFullCrossReference(objects: PdfDocumentMutation['objects'], trailer: Record<string, PdfValue | readonly {kind: string; data: Buffer}[] | undefined>, version = '2.0') {
+export function writePdfWithFullCrossReference(objects: readonly {ref: PdfRefValue; value: PdfOutputValue}[], trailer: Record<string, PdfOutputValue>, version = '2.0') {
     if (!/^(?:1\.[0-7]|2\.0)$/u.test(version)) throw new Error('Unsupported PDF output version');
     const header = Buffer.from('%PDF-' + version + '\n%\xE2\xE3\xCF\xD3\n','latin1');
     const chunks = [header];

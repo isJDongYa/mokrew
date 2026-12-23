@@ -1,5 +1,6 @@
+import { algorithmParameters, extensionValue } from './pdfSignatureAsn1.js';
 import { createHash, X509Certificate } from 'node:crypto';
-import { BitString, Enumerated, GeneralizedTime, Null, OctetString, fromBER } from 'asn1js';
+import { BaseBlock, BitString, Constructed, Enumerated, GeneralizedTime, Null, OctetString, fromBER } from 'asn1js';
 import { CertID, Certificate, CertificateChainValidationEngine, ExtKeyUsage, RelativeDistinguishedNames, getCrypto } from 'pkijs';
 import type { BasicOCSPResponse, CertificateRevocationList, Extension, SingleResponse } from 'pkijs';
 import type { PdfDssNativeEvidence } from './pdfSignatureValidationStore.js';
@@ -28,7 +29,8 @@ const allowedExtensions = (extensions: Extension[] | undefined, supported: Set<s
 async function crlStatus(list: CertificateRevocationList, leaf: Certificate, issuer: Certificate, at: Date, observed: Date): Promise<EvidenceStatus | undefined> {
   if (!list.issuer.isEqual(issuer.subject)) return undefined;
   const usage = issuer.extensions?.find(extension => extension.extnID === crlSign);
-  if (usage && (!(usage.parsedValue instanceof BitString) || !((usage.parsedValue.valueBlock.valueHexView[0] ?? 0) & 2))) return 'unauthenticated';
+  const bits = extensionValue(usage);
+  if (usage && (!(bits instanceof BitString) || !((bits.valueBlock.valueHexView[0] ?? 0) & 2))) return 'unauthenticated';
   // Distribution-point and delta lists need their scope and base CRL interpreted before use.
   if (!allowedExtensions(list.crlExtensions?.extensions, onlyFullList)
     || !list.signature.isEqual(list.signatureAlgorithm)) return 'unsupported';
@@ -60,7 +62,7 @@ async function matchingOcsp(response: BasicOCSPResponse, leaf: Certificate, issu
   for (const single of response.tbsResponseData.responses) {
     const oid = single.certID.hashAlgorithm.algorithmId;
     const hashAlgorithm = digestNames.get(oid);
-    if (!hashAlgorithm || (single.certID.hashAlgorithm.algorithmParams !== undefined && !(single.certID.hashAlgorithm.algorithmParams instanceof Null))) continue;
+    if (!hashAlgorithm || (algorithmParameters(single.certID.hashAlgorithm) !== undefined && !(algorithmParameters(single.certID.hashAlgorithm) instanceof Null))) continue;
     if (!identifiers.has(oid)) identifiers.set(oid,await CertID.create(leaf,{issuerCertificate:issuer,hashAlgorithm}));
     if (single.certID.isEqual(identifiers.get(oid)!)) matches.push(single);
   }
@@ -68,7 +70,7 @@ async function matchingOcsp(response: BasicOCSPResponse, leaf: Certificate, issu
 }
 
 function isOcspResponderIdentity(response: BasicOCSPResponse, certificate: Certificate) {
-  const identity = response.tbsResponseData.responderID;
+  const identity: unknown = response.tbsResponseData.responderID;
   if (identity instanceof RelativeDistinguishedNames) return certificate.subject.isEqual(identity);
   if (!(identity instanceof OctetString) || identity.idBlock.isConstructed) return false;
   const key = certificate.subjectPublicKeyInfo.subjectPublicKey.valueBlock.valueHexView;
@@ -81,12 +83,16 @@ async function authorizedOcspResponder(candidate: Certificate, issuer: Certifica
   if (!within(candidate.notBefore.value, candidate.notAfter.value, responseTime)
     || new Set(relevant.map(extension => extension.extnID)).size !== relevant.length) return false;
   if (info(candidate).fingerprint256 === info(issuer).fingerprint256) return true;
-  const usage = relevant.find(extension => extension.extnID === '2.5.29.15')?.parsedValue;
-  const purposes = relevant.find(extension => extension.extnID === '2.5.29.37')?.parsedValue;
+  const usage = extensionValue(relevant.find(extension => extension.extnID === '2.5.29.15'));
+  const purposes = extensionValue(relevant.find(extension => extension.extnID === '2.5.29.37'));
   const isAuthorized = candidate.issuer.isEqual(issuer.subject) && purposes instanceof ExtKeyUsage
     && purposes.keyPurposes.includes('1.3.6.1.5.5.7.3.9')
     && (usage === undefined || usage instanceof BitString && Boolean((usage.valueBlock.valueHexView[0] ?? 0) & 128))
-    && relevant.every(extension => !extension.critical || extension.parsedValue && !('parsingError' in extension.parsedValue));
+    && relevant.every(extension => {
+      if (!extension.critical) return true;
+      const parsed = extensionValue(extension);
+      return parsed && !('parsingError' in parsed);
+    });
   if (!isAuthorized || !await candidate.verify(issuer).catch(() => false)) return false;
   const noCheck = relevant.find(extension => extension.extnID === '1.3.6.1.5.5.7.48.1.5');
   if (noCheck && fromBER(noCheck.extnValue.getValue()).result instanceof Null) return true;
@@ -116,10 +122,13 @@ async function ocspStatus(response: BasicOCSPResponse, leaf: Certificate, issuer
   if (!Number.isFinite(produced?.valueOf()) || produced > observed || produced < row.thisUpdate
     || !within(issuer.notBefore.value, issuer.notAfter.value, produced)) return 'unavailable-date';
   if (!await verifyOcspSigner(response, issuer, produced, observed, crls)) return 'unauthenticated';
-  const tag = row.certStatus?.idBlock;
+  const status: unknown = row.certStatus;
+  if (!(status instanceof BaseBlock)) return 'unsupported';
+  const tag = status.idBlock;
   if (tag?.tagClass !== 3) return 'unsupported';
   if (tag.isConstructed && tag.tagNumber === 1) {
-    const [date] = row.certStatus.valueBlock.value;
+    if (!(status instanceof Constructed)) return 'unsupported';
+    const [date] = status.valueBlock.value;
     if (!(date instanceof GeneralizedTime)) return 'unsupported';
     if (date.toDate() <= at) return 'revoked';
     return within(row.thisUpdate,row.nextUpdate,at) ? 'good' : 'unavailable-date';

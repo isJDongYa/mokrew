@@ -1,3 +1,4 @@
+import { algorithmParameters, cmsContent, extensionValue } from './pdfSignatureAsn1.js';
 import { constants, createDecipheriv, createHash, privateDecrypt, randomFillSync, X509Certificate } from 'node:crypto';
 import { BitString, fromBER, Null, OctetString, Sequence } from 'asn1js';
 import { AlgorithmIdentifier, Certificate, ContentInfo, EnvelopedData, IssuerAndSerialNumber, KeyTransRecipientInfo, RSAESOAEPParams } from 'pkijs';
@@ -59,7 +60,7 @@ function recipientCertificate(bytes: Uint8Array) {
   const certificate = Certificate.fromBER(material.raw);
   const keyUsage = certificate.extensions?.filter(extension => extension.extnID === '2.5.29.15') ?? [];
   if (keyUsage.length) {
-    const usage = keyUsage[0]?.parsedValue;
+    const usage = extensionValue(keyUsage[0]);
     if (keyUsage.length !== 1 || !(usage instanceof BitString) || usage.idBlock.isConstructed || !(usage.valueBlock.valueHexView[0]! & 0x20))
       throw new Error('The recipient certificate does not allow key encipherment.');
   }
@@ -114,32 +115,35 @@ function parseEnvelope(bytes: Buffer) {
     const parsed = fromBER(bytes, { maxDepth:32, maxNodes:16384 });
     if (parsed.offset !== bytes.length) return;
     const info = new ContentInfo({ schema:parsed.result });
-    if (info.contentType === envelopeOid) return new EnvelopedData({ schema:info.content });
+    if (info.contentType === envelopeOid) return new EnvelopedData({ schema:cmsContent(info) });
   } catch { /* A malformed envelope does not authorize any recipient. */ }
 }
 
 function matchesRecipient(recipient: KeyTransRecipientInfo, certificate: Certificate) {
   const { rid } = recipient;
   if (rid instanceof IssuerAndSerialNumber) return rid.issuer.isEqual(certificate.issuer) && rid.serialNumber.isEqual(certificate.serialNumber);
-  const keyId = certificate.extensions?.find(extension => extension.extnID === '2.5.29.14')?.parsedValue;
+  const keyId = extensionValue(certificate.extensions?.find(extension => extension.extnID === '2.5.29.14'));
   return rid instanceof OctetString && keyId instanceof OctetString && rid.isEqual(keyId);
 }
 
 function openCmsKey(recipient: KeyTransRecipientInfo, privateKey: PdfRecipientMaterial['privateKey']) {
-  const { algorithmId, algorithmParams } = recipient.keyEncryptionAlgorithm;
+  const { algorithmId } = recipient.keyEncryptionAlgorithm;
+  const algorithmParams = algorithmParameters(recipient.keyEncryptionAlgorithm);
   const encrypted = Buffer.from(recipient.encryptedKey.getValue());
   if (algorithmId === rsaOid && (!algorithmParams || algorithmParams instanceof Null))
     return privateDecrypt({ key:privateKey, padding:constants.RSA_PKCS1_PADDING }, encrypted);
   if (algorithmId !== oaepOid) return;
   const { hashAlgorithm, maskGenAlgorithm, pSourceAlgorithm } = new RSAESOAEPParams(algorithmParams ? { schema:algorithmParams } : {});
+  const maskParameters = algorithmParameters(maskGenAlgorithm);
+  const sourceParameters = algorithmParameters(pSourceAlgorithm);
   const oaepHash = hashes.get(hashAlgorithm.algorithmId);
   if (!oaepHash || maskGenAlgorithm.algorithmId !== mgf1Oid || pSourceAlgorithm.algorithmId !== pSpecifiedOid
-    || !maskGenAlgorithm.algorithmParams || !(pSourceAlgorithm.algorithmParams instanceof OctetString)) return;
-  const mask = new AlgorithmIdentifier({ schema:maskGenAlgorithm.algorithmParams });
+    || !maskParameters || !(sourceParameters instanceof OctetString)) return;
+  const mask = new AlgorithmIdentifier({ schema:maskParameters });
   if (mask.algorithmId !== hashAlgorithm.algorithmId) return;
   const explicitLabel = algorithmParams instanceof Sequence
     && algorithmParams.valueBlock.value.some(item => item.idBlock.tagClass === 3 && item.idBlock.tagNumber === 2);
-  const oaepLabel = explicitLabel ? Buffer.from(pSourceAlgorithm.algorithmParams.getValue()) : Buffer.alloc(0);
+  const oaepLabel = explicitLabel ? Buffer.from(sourceParameters.getValue()) : Buffer.alloc(0);
   return privateDecrypt({ key:privateKey, padding:constants.RSA_PKCS1_OAEP_PADDING, oaepHash, oaepLabel }, encrypted);
 }
 
@@ -218,7 +222,7 @@ export function recipientKeyForPdf(model: PdfDocumentModel, identities: readonly
   if (!method) return;
   const integrity = model.security.integrity;
   const pdf20 = effectivePdfVersion(model) === '2.0';
-  const canVerifyMac = method === 'AESV3' && pdf20 && (integrity as typeof integrity & { status: any })?.status === 'declared' && integrity!.location === 'Standalone';
+  const canVerifyMac = method === 'AESV3' && pdf20 && integrity?.status === 'declared' && integrity.location === 'Standalone';
   if (integrity && !canVerifyMac) return;
   const streamFilter = pdfNameValue(settings.entries.StmF) ?? 'Identity';
   const stringFilter = pdfNameValue(settings.entries.StrF) ?? 'Identity';

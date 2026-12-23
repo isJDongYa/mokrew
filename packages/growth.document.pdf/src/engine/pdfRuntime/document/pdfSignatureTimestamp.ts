@@ -1,3 +1,4 @@
+import { algorithmParameters, cmsContent, extensionValue } from './pdfSignatureAsn1.js';
 import { createHash, randomBytes, X509Certificate } from 'node:crypto';
 import { BitString, fromBER, Integer, Null, ObjectIdentifier, OctetString } from 'asn1js';
 import {
@@ -36,7 +37,7 @@ export function certificateAllowsTimestamp(certificate: Certificate, signer = fa
   for (const extension of certificate.extensions ?? []) {
     if (seen.has(extension.extnID)) return false;
     seen.add(extension.extnID);
-    const parsed = extension.parsedValue;
+    const parsed = extensionValue(extension);
     if (extension.critical && (!parsed || 'parsingError' in parsed)) return false;
     if (extension.extnID === ekuOid) {
       if (!(parsed instanceof ExtKeyUsage) || !parsed.keyPurposes.includes(timestampPurpose)) return false;
@@ -52,7 +53,7 @@ export interface PdfTimestampValidationIdentity { signer: Certificate; candidate
 export async function verifyTimestampToken(token: ContentInfo, data: Uint8Array<ArrayBuffer>, roots?: readonly string[], expected?: TimeStampReq,
   identityForValidation?: (value: PdfTimestampValidationIdentity) => void) {
   if (token.contentType !== ContentInfo.SIGNED_DATA) throw invalid();
-  const cms = new SignedData({ schema: token.content });
+  const cms = new SignedData({ schema: cmsContent(token) });
   if (cms.signerInfos.length !== 1 || cms.encapContentInfo.eContentType !== tstInfoOid
     || !cms.encapContentInfo.eContent) throw invalid();
   const encoded = cms.encapContentInfo.eContent.getValue();
@@ -62,7 +63,7 @@ export async function verifyTimestampToken(token: ContentInfo, data: Uint8Array<
   const imprintHash = imprint.hashAlgorithm.algorithmId;
   const digest = digestNames.get(imprintHash);
   if (stamp.version !== 1 || !digest || !stamp.policy || !Number.isFinite(stamp.genTime.valueOf())
-    || (imprint.hashAlgorithm.algorithmParams !== undefined && !(imprint.hashAlgorithm.algorithmParams instanceof Null))
+    || (algorithmParameters(imprint.hashAlgorithm) !== undefined && !(algorithmParameters(imprint.hashAlgorithm) instanceof Null))
     || !createHash(digest).update(data).digest().equals(Buffer.from(imprint.hashedMessage.getValue()))
     || stamp.extensions?.some(extension => extension.critical)) throw invalid();
   const expectedNonce = expected?.nonce;

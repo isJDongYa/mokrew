@@ -1,7 +1,7 @@
-import type { PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
-import { Constructed, Integer, ObjectIdentifier, OctetString, Sequence, Set as DerSet, fromBER } from 'asn1js';
+import { isPdfDict, type PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import { BaseBlock, Primitive, Constructed, Integer, ObjectIdentifier, OctetString, Sequence, Set as DerSet, fromBER } from 'asn1js';
 import { ContentInfo, SignedData } from 'pkijs';
-import { derContents, oneAttribute } from './pdfSignatureAsn1.js';
+import { cmsContent, derContents, oneAttribute } from './pdfSignatureAsn1.js';
 
 const AUTHENTICATED_DATA = '1.2.840.113549.1.9.16.1.2';
 const PDF_INTEGRITY_INFO = '1.0.32004.1.0';
@@ -27,28 +27,28 @@ const digestAlgorithms = new Map([
 function requirePdfMac(valid: unknown, message: string): asserts valid {
     if (!valid) throw new Error('PDF integrity MAC: ' + message);
 }
-function tag(value: Record<string, any>, number: number, tagClass = 1) {
+function tag(value: BaseBlock | undefined, number: number, tagClass = 1): value is BaseBlock {
     return value?.idBlock.tagClass === tagClass && value.idBlock.tagNumber === number;
 }
-function entries(value: Record<string, any>, number: number, tagClass = 1) {
-    requirePdfMac(tag(value, number, tagClass) && value.idBlock.isConstructed && !value.lenBlock.isIndefiniteForm, 'invalid ASN.1 container');
+function entries(value: BaseBlock | undefined, number: number, tagClass = 1) {
+    requirePdfMac(tag(value, number, tagClass) && value instanceof Constructed && value.idBlock.isConstructed && !value.lenBlock.isIndefiniteForm, 'invalid ASN.1 container');
     return value.valueBlock.value;
 }
-function oid(value: Record<string, any>) {
-    requirePdfMac(tag(value,6),'invalid algorithm or content identifier');
+function oid(value: BaseBlock | undefined) {
+    requirePdfMac(tag(value,6) && value instanceof ObjectIdentifier,'invalid algorithm or content identifier');
     return value.valueBlock.toString();
 }
-function algorithm(value: any, contextTag?: number) {
+function algorithm(value: BaseBlock | undefined, contextTag?: number) {
     const fields = contextTag === undefined ? entries(value,16) : entries(value,contextTag,3);
     requirePdfMac(fields.length === 1 || fields.length === 2 && tag(fields[1],5),'unexpected algorithm parameters');
     return oid(fields[0]);
 }
-function octets(value: OctetString, number = 4, tagClass = 1) {
-    requirePdfMac(tag(value,number,tagClass) && !value.idBlock.isConstructed && !value.lenBlock.isIndefiniteForm,'invalid byte string');
+function octets(value: BaseBlock | undefined, number = 4, tagClass = 1) {
+    requirePdfMac(tag(value,number,tagClass) && (value instanceof OctetString || value instanceof Primitive) && !value.idBlock.isConstructed && !value.lenBlock.isIndefiniteForm,'invalid byte string');
     return Buffer.from(value.valueBlock.valueHexView);
 }
-function versionZero(value: Record<string, any>) {
-    requirePdfMac(tag(value,2) && value.valueBlock.valueDec === 0,'unsupplied or unsupported version');
+function versionZero(value: BaseBlock | undefined) {
+    requirePdfMac(tag(value,2) && value instanceof Integer && value.valueBlock.valueDec === 0,'unsupplied or unsupported version');
 }
 function decodeDer(data: Uint8Array, maxNodes = 600) {
     const source = Uint8Array.from(data);
@@ -62,10 +62,10 @@ function equalBytes(left: Uint8Array,right: Uint8Array,cryptography: typeof impo
 function documentHash(cryptography: typeof import('node:crypto'), name: string | undefined) {
     return name === 'shake256' ? cryptography.createHash(name,{outputLength:64}) : cryptography.createHash(name!);
 }
-function authenticateToken(bytes: Uint8Array | undefined, fileKey: Buffer, salt: Buffer, cryptography: typeof import('node:crypto'), signatureValue?: any) {
-    const cms = new ContentInfo({schema:decodeDer(bytes!)});
+function authenticateToken(bytes: Uint8Array, fileKey: Buffer, salt: Buffer, cryptography: typeof import('node:crypto'), signatureValue?: Uint8Array) {
+    const cms = new ContentInfo({schema:decodeDer(bytes)});
     requirePdfMac(cms.contentType === AUTHENTICATED_DATA,'unexpected CMS content type');
-    const fields = entries(cms.content,16);
+    const fields = entries(cmsContent(cms),16);
     requirePdfMac(fields.length === 7,'incorrect AuthenticatedData fields');
     const [version,recipients,macAlgorithm,digestAlgorithm,content,attrs,mac] = fields;
     versionZero(version);
@@ -73,6 +73,7 @@ function authenticateToken(bytes: Uint8Array | undefined, fileKey: Buffer, salt:
     const digestOid = algorithm(digestAlgorithm,1);
     const digestName = digestAlgorithms.get(digestOid);
     requirePdfMac(digestName,'unsupported document digest');
+    requirePdfMac(attrs, 'missing authenticated attributes');
     const signedAttrs = entries(attrs,2,3);
     const recipientInfos = entries(recipients,17);
     requirePdfMac(recipientInfos.length === 1,'exactly one recipient is required');
@@ -106,7 +107,7 @@ function authenticateToken(bytes: Uint8Array | undefined, fileKey: Buffer, salt:
     requirePdfMac(wrapper.length === 1,'invalid integrity information content');
     const message = octets(wrapper[0]);
 
-    const claims = new Map();
+    const claims = new Map<string, BaseBlock[]>();
     for (const attr of signedAttrs) {
         const parts = entries(attr,16);
         requirePdfMac(parts.length === 2,'invalid signed attribute');
@@ -139,18 +140,22 @@ function authenticateToken(bytes: Uint8Array | undefined, fileKey: Buffer, salt:
 
 export function verifyPdfStandaloneMac(file: Buffer | undefined, encryption: PdfDictValue, trailer: PdfDictValue, fileKey: Buffer, cryptography: typeof import('node:crypto')) {
     const salt = encryption.entries.KDFSalt;
-    const entry = (trailer.entries.AuthCode as PdfDictValue)?.entries;
+    const auth = trailer.entries.AuthCode;
+    const entry = isPdfDict(auth) ? auth.entries : undefined;
     const bytes = typeof entry?.MAC === 'string' ? Buffer.from(entry.MAC,'latin1') : undefined;
-    const range = entry?.ByteRange as [number, number, number, number] | undefined;
-    requirePdfMac(typeof salt === 'string' && salt.length === 32 && bytes!?.length! > 0 && bytes!.length <= 16384,'missing salt or standalone token');
-    requirePdfMac(Array.isArray(range) && range.length === 4 && range.every(value=>Number.isSafeInteger(value) && value>=0) &&
-        range[0] === 0 && range[2] - range[1] === 2*bytes!.length + 2 && range[2] <= file!.length &&
-        range[3] === file!.length - range[2],'byte range must cover the full document outside the token');
-    const literal = file!.toString('ascii',(range as number[])[1],(range as number[])[2]);
-    requirePdfMac(/^<[0-9a-f]+>$/iu.test(literal) && equalBytes(Buffer.from(literal.slice(1,-1),'hex'),bytes!,cryptography),
+    const range = entry?.ByteRange;
+    requirePdfMac(typeof salt === 'string' && salt.length === 32 && bytes && bytes.length > 0 && bytes.length <= 16384,'missing salt or standalone token');
+    requirePdfMac(file && Array.isArray(range) && range.length === 4,'missing document or MAC byte range');
+    const [start, tokenStart, tokenEnd, tail] = range;
+    requirePdfMac(start === 0 && typeof tokenStart === 'number' && typeof tokenEnd === 'number' && typeof tail === 'number'
+        && [tokenStart, tokenEnd, tail].every(value=>Number.isSafeInteger(value) && value>=0)
+        && tokenEnd - tokenStart === 2*bytes.length + 2 && tokenEnd <= file.length && tail === file.length - tokenEnd,
+        'byte range must cover the full document outside the token');
+    const literal = file.toString('ascii',tokenStart,tokenEnd);
+    requirePdfMac(/^<[0-9a-f]+>$/iu.test(literal) && equalBytes(Buffer.from(literal.slice(1,-1),'hex'),bytes,cryptography),
         'byte range does not exclude the parsed MAC token');
     const { digestName, documentDigest } = authenticateToken(bytes,fileKey,Buffer.from(salt,'latin1'),cryptography);
-    const observed = documentHash(cryptography,digestName).update(file!.subarray(0,(range as number[])[1])).update(file!.subarray((range as number[])[2])).digest();
+    const observed = documentHash(cryptography,digestName).update(file.subarray(0,tokenStart)).update(file.subarray(tokenEnd)).digest();
     requirePdfMac(equalBytes(observed,documentDigest,cryptography),'document contents do not match');
     return digestName;
 }
@@ -166,7 +171,7 @@ export function verifyPdfAttachedMac(file: Buffer, encryption: PdfDictValue, cov
     requirePdfMac(der,'invalid signature envelope');
     const cms = new ContentInfo({schema:decodeDer(der,4096)});
     requirePdfMac(cms.contentType === SIGNED_DATA,'signature envelope must hold CMS SignedData');
-    const signed = new SignedData({schema:cms.content});
+    const signed = new SignedData({schema:cmsContent(cms)});
     requirePdfMac(signed.signerInfos.length === 1,'exactly one signer is required');
     const signer = signed.signerInfos[0]!;
     const value = octets(signer.signature);
@@ -189,13 +194,13 @@ function tokenEncoder(cryptography: typeof import('node:crypto'), fileKey: Buffe
     let kek;
     const oid = (value: string | undefined) => new ObjectIdentifier({ value });
     const zero = () => new Integer({value:0});
-    const bytes = (value: any) => new OctetString({valueHex:Uint8Array.from(value).buffer});
-    const sequence = (...value: any[]) => new Sequence({value});
-    const set = (...value: any[]) => new DerSet({value});
-    const tagged = (tagNumber: number, ...value: any[]) => new Constructed({idBlock:{tagClass:3,tagNumber},value});
-    const der = (box: Record<string, any>) => Buffer.from(box.toBER(false));
+    const bytes = (value: Uint8Array) => new OctetString({valueHex:Uint8Array.from(value).buffer});
+    const sequence = (...value: BaseBlock[]) => new Sequence({value});
+    const set = (...value: BaseBlock[]) => new DerSet({value});
+    const tagged = (tagNumber: number, ...value: BaseBlock[]) => new Constructed({idBlock:{tagClass:3,tagNumber},value});
+    const der = (box: BaseBlock) => Buffer.from(box.toBER(false));
     const algorithm = (value: string | undefined) => sequence(oid(value));
-    const attribute = (id: string, value: unknown) => sequence(oid(id),set(value));
+    const attribute = (id: string, value: BaseBlock) => sequence(oid(id),set(value));
     try {
         kek = Buffer.from(cryptography.hkdfSync('sha256',fileKey,salt,Buffer.from('PDFMAC'),32));
         const wrap = cryptography.createCipheriv('id-aes256-wrap',kek,Buffer.alloc(8,0xa6));

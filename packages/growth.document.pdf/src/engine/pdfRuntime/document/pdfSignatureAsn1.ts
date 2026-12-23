@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { getCACertificates } from 'node:tls';
-import { fromBER, Null, OctetString, Sequence } from 'asn1js';
-import { AlgorithmIdentifier, Certificate, IssuerSerial } from 'pkijs';
+import { BaseBlock, fromBER, Null, OctetString, Sequence } from 'asn1js';
+import { AlgorithmIdentifier, Certificate, IssuerSerial, RelativeDistinguishedNames } from 'pkijs';
 import type { Attribute } from 'pkijs';
 
 export const digestNames = new Map([
@@ -42,14 +42,38 @@ export function detachedPdfSignatureContents(contents: Buffer): Uint8Array<Array
   return bytes.subarray(0, envelope.offset);
 }
 
+// PKI.js leaves open ASN.1 fields untyped. Validate them where the decoder
+// hands them to the document layer, before reading a particular tag or value.
+export function cmsContent(envelope: {content: unknown}): BaseBlock {
+  if (!(envelope.content instanceof BaseBlock)) throw new TypeError('Invalid CMS content');
+  return envelope.content;
+}
+
+export function algorithmParameters(identifier: {algorithmParams?: unknown}): BaseBlock | undefined {
+  if (identifier.algorithmParams === undefined || identifier.algorithmParams instanceof BaseBlock) return identifier.algorithmParams;
+  throw new TypeError('Invalid ASN.1 algorithm parameters');
+}
+
+export function extensionValue(extension?: {parsedValue?: unknown}): object | undefined {
+  const value = extension?.parsedValue;
+  if (value === undefined || value === null) return;
+  if (typeof value !== 'object') throw new TypeError('Invalid certificate extension');
+  return value;
+}
+
+export function attributeValue(attribute?: {values: readonly unknown[]}): BaseBlock | undefined {
+  const value = attribute?.values[0];
+  return value instanceof BaseBlock ? value : undefined;
+}
+
 export function oneAttribute(attributes: Attribute[], kind: string) {
   const matches = attributes.filter(attribute => attribute.type === kind);
-  return matches.length === 1 && matches[0]?.values.length === 1 ? matches[0].values[0] : undefined;
+  return matches.length === 1 && matches[0]?.values.length === 1 ? attributeValue(matches[0]) : undefined;
 }
 
 export function certificateBinding(attribute: Attribute, certificate: Buffer) {
   if (attribute.values.length !== 1) return false;
-  const sequence = attribute.values[0];
+  const sequence = attributeValue(attribute);
   const certificates = sequence instanceof Sequence ? sequence.valueBlock.value[0] : undefined;
   const signer = certificates instanceof Sequence ? certificates.valueBlock.value[0] : undefined;
   if (!(signer instanceof Sequence)) return false;
@@ -59,7 +83,8 @@ export function certificateBinding(attribute: Attribute, certificate: Buffer) {
   let expected = first;
   if (v2 && first instanceof Sequence) {
     const algorithm = new AlgorithmIdentifier({ schema: first });
-    if (algorithm.algorithmParams !== undefined && !(algorithm.algorithmParams instanceof Null)) return false;
+    const parameters = algorithmParameters(algorithm);
+    if (parameters !== undefined && !(parameters instanceof Null)) return false;
     hash = digestNames.get(algorithm.algorithmId) ?? '';
     expected = signer.valueBlock.value[1];
   }
@@ -75,8 +100,9 @@ export function certificateBinding(attribute: Attribute, certificate: Buffer) {
   const declared = new IssuerSerial({ schema: identity });
   const names = declared.issuer.names;
   const actual = Certificate.fromBER(Uint8Array.from(certificate));
+  const issuer: unknown = names[0]?.value;
   return declared.serialNumber.isEqual(actual.serialNumber) && names.length === 1
-    && names[0]?.type === 4 && actual.issuer.isEqual(names[0].value);
+    && names[0]?.type === 4 && issuer instanceof RelativeDistinguishedNames && actual.issuer.isEqual(issuer);
 }
 
 export function platformTrustAnchors() {

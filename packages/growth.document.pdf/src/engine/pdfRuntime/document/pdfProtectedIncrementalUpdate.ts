@@ -1,3 +1,4 @@
+import type { PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import * as cryptography from 'node:crypto';
 import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfCryptParameterName } from './pdfCryptParameters.js';
@@ -15,12 +16,12 @@ type Reference = { objectNumber: number; generationNumber: number };
 type CryptSelection = { name: string; method: 'AESV2' | 'AESV3' | 'AESV4' | 'Identity' };
 type ExplicitCryptProtection = CryptSelection & { key: Buffer };
 
-function filterNames(model: PdfDocumentModel, dictionary: Record<string, unknown>) {
+function filterNames(model: PdfDocumentModel, dictionary: PdfDictValue['entries']) {
   const filter = model.resolve(dictionary.Filter);
   return Array.isArray(filter) ? filter : filter == null ? [] : [filter];
 }
 
-function existingCryptFilter(model: PdfDocumentModel, dictionary: Record<string, unknown>,
+function existingCryptFilter(model: PdfDocumentModel, dictionary: PdfDictValue['entries'],
   select: (name?: string) => string): CryptSelection | undefined {
   const filters = filterNames(model, dictionary);
   if (!filters.some(filter => pdfNameValue(model.resolve(filter)) === 'Crypt')) return;
@@ -34,7 +35,7 @@ function existingCryptFilter(model: PdfDocumentModel, dictionary: Record<string,
 }
 
 function streamWithExplicitCrypt(
-  model: PdfDocumentModel, entries: Record<string, unknown>, selection: CryptSelection,
+  model: PdfDocumentModel, entries: PdfDictValue['entries'], selection: CryptSelection,
 ) {
   const filters = filterNames(model, entries);
   const raw = model.resolve(entries.DecodeParms);
@@ -159,12 +160,12 @@ export function createPdfProtectedIncrementalUpdate(
     }
     if (Array.isArray(value)) return value.map(entry => protectValue(entry, model, key));
     if (isPdfDict(value)) {
-      const { entries } = value as { entries: Record<string, unknown> };
+      const { entries } = value;
       return { kind:'dict', entries:Object.fromEntries(Object.entries(entries)
         .map(([name, entry]) => [name,protectValue(entry, model, key)])) };
     }
     if (isPdfStream(value)) {
-      const { dict, data } = value as { dict: { entries: Record<string, unknown> }; data: Buffer };
+      const { dict, data } = value;
       const type = pdfNameValue(model.resolve(dict.entries.Type));
       if (type === 'XRef' || type === 'ObjStm' || dict.entries.F !== undefined
         || filterNames(model, dict.entries).some(filter => pdfNameValue(model.resolve(filter)) === 'Crypt')) {

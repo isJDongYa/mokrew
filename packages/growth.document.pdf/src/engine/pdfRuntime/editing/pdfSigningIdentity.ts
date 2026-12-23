@@ -1,3 +1,4 @@
+import { attributeValue } from '../document/pdfSignatureAsn1.js';
 import { createPrivateKey, createPublicKey, X509Certificate } from 'node:crypto';
 import type { KeyObject } from 'node:crypto';
 import { fromBER, OctetString } from 'asn1js';
@@ -20,7 +21,7 @@ type PdfSigningMaterial = { identity: PdfSigningIdentity; leaf: AttachedCertific
 function keyIdentifier(bag: SafeBag): string | undefined {
   const matches = bag.bagAttributes?.filter(attribute => attribute.type === localKeyIdOid) ?? [];
   if (!matches.length) return;
-  const value = matches[0]?.values[0];
+  const value = attributeValue(matches[0]);
   if (matches.length !== 1 || matches[0]?.values.length !== 1 || !(value instanceof OctetString))
     throw new Error('PKCS #12 contains an ambiguous key identifier.');
   return Buffer.from(value.getValue()).toString('hex');
@@ -43,9 +44,14 @@ async function signingBags(input: Uint8Array, password: ArrayBuffer): Promise<Ba
   if (!(safe instanceof AuthenticatedSafe) || safe.safeContents.some(item => ![dataOid, encryptedOid].includes(item.contentType)))
     throw new Error('The PKCS #12 file has an unsupported privacy mode.');
   await safe.parseInternalValues({ safeContents: safe.safeContents.map(() => ({ password })) });
-  const entries: { value: SafeContents }[] = safe.parsedValue?.safeContents ?? [];
-  return entries.flatMap(({ value }, index) =>
-    locateSafeBags(value, safe.safeContents[index]?.contentType === encryptedOid));
+  const decoded: unknown = safe.parsedValue;
+  if (!decoded || typeof decoded !== 'object' || !('safeContents' in decoded) || !Array.isArray(decoded.safeContents))
+    throw new Error('Missing PKCS #12 safe contents.');
+  const entries: readonly unknown[] = decoded.safeContents;
+  return entries.flatMap((entry, index) => {
+    if (!entry || typeof entry !== 'object' || !('value' in entry) || !(entry.value instanceof SafeContents)) throw new Error('Invalid PKCS #12 safe contents.');
+    return locateSafeBags(entry.value, safe.safeContents[index]?.contentType === encryptedOid);
+  });
 }
 
 function certificates(bags: readonly Bag[]): Map<string, AttachedCertificate> {
