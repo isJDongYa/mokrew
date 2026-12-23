@@ -110,7 +110,7 @@ export function captureXlsxPivotSource(ast: SpreadsheetReadView,command: Spreads
   if(command.sourceTableId!==undefined){
     const table=source.tables?.find((t: Record<string, any>)=>t.id===command.sourceTableId);
     const area=table&&parseXlsxCellRangeReference(table.range);
-    if(!table||!table.name||table.headerRowCount!==1||area.startCell!==range.startCell||
+    if(!table||!area||!table.name||table.headerRowCount!==1||area.startCell!==range.startCell||
        area.end.row-table.totalsRowCount!==range.end.row||area.end.column!==range.end.column||
        headers.some((label,i)=>label!==table.columns[i]?.name))throw Error('表格来源已更改，请重新选择带标题的表格。');
     tableName=table.name;
@@ -352,7 +352,7 @@ function tableRecommendations(ast: SpreadsheetSnapshot,request: Record<string, a
   const source=captureXlsxPivotSource(ast,request);
   const {headers,records}=source;
   const fields=headers.map((title,index)=>{
-    const body=records.map(row=>row[index]).filter(value=>value.kind!=='blank');
+    const body=records.map(row=>row[index]).filter(value=>value!==undefined).filter(value=>value.kind!=='blank');
     return {title,index,numeric:body.length>0&&body.every(value=>value.kind==='number'),
       distinct:new Set(body.map(key)).size,populated:body.length};
   }).filter(f=>f.populated);

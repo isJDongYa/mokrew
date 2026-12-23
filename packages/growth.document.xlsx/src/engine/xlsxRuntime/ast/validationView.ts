@@ -221,6 +221,48 @@ export function readXlsxValidationOptions(ast:Reader,request:Query, options: Cal
   return { options: choices.slice(offset, offset + count), total: choices.length };
 }
 
+
+function removalAreas(cuts:readonly Rectangle[]) {
+  const ref=(point: XlsxCellReference)=>formatXlsxCellReference(point);
+  const format=({start,end}:Rectangle)=>ref(start)===ref(end)?ref(start):ref(start)+':'+ref(end);
+  const outside=(areas: XlsxCellRangeReference[])=>cuts.reduce<Rectangle[]>((next,cut)=>next.flatMap((area)=>subtractXlsxRectangle(area,cut)),areas);
+  const same=(before: XlsxCellRangeReference[],after:Rectangle[])=>before.length===after.length&&before.every((v,i)=>format(v)===format(after[i]!));
+  return {ref,format,outside,same};
+}
+
+export function trimWorksheetRules(sheet: Pick<RemovalSheet,'id'|'dataValidations'|'conditionalFormattingRules'>,
+  cuts:readonly Rectangle[],scope:string|undefined) {
+  const sheetId=sheet.id,all=scope==='all';
+  const {format,outside,same}=removalAreas(cuts);
+  const commands=[];
+  if(all||scope==='validation'||scope==='duplicatesAllowed'){
+    for(const rule of sheet.dataValidations??[]){
+      if(scope==='duplicatesAllowed'&&!duplicateValidation(rule))continue;
+      const areas=rule.ranges.map(parseXlsxCellRangeReference);
+      const keep=outside(areas);
+      if(same(areas,keep))continue;
+      if(!keep.length){commands.push({kind:'sheet.deleteDataValidation' as const,sheetId,validationId:rule.id});continue}
+      commands.push(remainingValidation(sheetId, rule, areas[0]!.start, keep));
+    }
+  }
+  if(all||scope==='styles'||scope==='conditions'||scope==='sheetConditions'||scope==='duplicates'){
+    for(const rule of sheet.conditionalFormattingRules??[]){
+      if(scope==='duplicates'&&rule.type!=='duplicateValues'&&
+        !(rule.type==='expression'&&duplicateExpression(rule.formulas?.[0])))continue;
+      const areas=rule.ranges.map(parseXlsxCellRangeReference);
+      const keep=scope==='sheetConditions'?[]:outside(areas);
+      if(same(areas,keep))continue;
+      if(!keep.length)commands.push({kind:'sheet.deleteConditionalFormattingRule' as const,sheetId,ruleId:rule.id});
+      else{
+        const formulas=(rule.formulas??[]).map((formula)=>translateXlsxFormulaA1References(formula,
+          keep[0]!.start.row-areas[0]!.start.row,keep[0]!.start.column-areas[0]!.start.column));
+        commands.push({kind:'sheet.setConditionalFormattingRule' as const,sheetId,...rule,ruleId:rule.id,ranges:keep.map(format),formulas});
+      }
+    }
+  }
+  return commands;
+}
+
 /** Plan only. The caller submits the returned native edits in a single undo unit. */
 export function selectionRemovalPlan(ast:Reader<RemovalSheet>,request:RemovalRequest,environment?:CalculationContext) {
   const sheetId=request.sheet;
@@ -228,8 +270,7 @@ export function selectionRemovalPlan(ast:Reader<RemovalSheet>,request:RemovalReq
   const sheet=ast.worksheets.get(sheetId);
   if(!sheet||sheet.opaqueSource) throw new Error('Worksheet unavailable');
   const cuts=request.ranges.map(parseXlsxCellRangeReference);
-  const ref=(point: XlsxCellReference)=>formatXlsxCellReference(point);
-  const format=({start,end}:Rectangle)=>ref(start)===ref(end)?ref(start):ref(start)+':'+ref(end);
+  const {ref,format,outside,same}=removalAreas(cuts);
   const contains=(cell: string)=>cuts.some((area)=>rangeContains(format(area),parseXlsxCellReference(cell)));
   const scope=request.scope,all=scope==='all';
   const commands=[];
@@ -285,33 +326,7 @@ export function selectionRemovalPlan(ast:Reader<RemovalSheet>,request:RemovalReq
     for(const note of sheet.comments??[])if(!xlsxThreadPlaceholderId(note.author?.name??'')&&contains(note.reference??note.ref!))edit('deleteComment',{cell:note.reference??note.ref});
     for(const thread of sheet.reviewConversations??[])if(contains(thread.reference))edit('deleteThreadedComment',{commentId:thread.messages[0]!.id,deleteReplies:true});
   }
-  const outside=(areas: XlsxCellRangeReference[])=>cuts.reduce<Rectangle[]>((next,cut)=>next.flatMap((area)=>subtractXlsxRectangle(area,cut)),areas);
-  const same=(before: XlsxCellRangeReference[],after:Rectangle[])=>before.length===after.length&&before.every((v,i)=>format(v)===format(after[i]!));
-  if(all||scope==='validation'||scope==='duplicatesAllowed'){
-    for(const rule of sheet.dataValidations??[]){
-      if(scope==='duplicatesAllowed'&&!duplicateValidation(rule))continue;
-      const areas=rule.ranges.map(parseXlsxCellRangeReference);
-      const keep=outside(areas);
-      if(same(areas,keep))continue;
-      if(!keep.length){edit('deleteDataValidation',{validationId:rule.id});continue}
-      commands.push(remainingValidation(sheetId, rule, areas[0]!.start, keep));
-    }
-  }
-  if(all||scope==='styles'||scope==='conditions'||scope==='sheetConditions'||scope==='duplicates'){
-    for(const rule of sheet.conditionalFormattingRules??[]){
-      if(scope==='duplicates'&&rule.type!=='duplicateValues'&&
-        !(rule.type==='expression'&&duplicateExpression(rule.formulas?.[0])))continue;
-      const areas=rule.ranges.map(parseXlsxCellRangeReference);
-      const keep=scope==='sheetConditions'?[]:outside(areas);
-      if(same(areas,keep))continue;
-      if(!keep.length)edit('deleteConditionalFormattingRule',{ruleId:rule.id});
-      else{
-        const formulas=(rule.formulas??[]).map((formula)=>translateXlsxFormulaA1References(formula,
-          keep[0]!.start.row-areas[0]!.start.row,keep[0]!.start.column-areas[0]!.start.column));
-        edit('setConditionalFormattingRule',{...rule,ruleId:rule.id,ranges:keep.map(format),formulas});
-      }
-    }
-  }
+  commands.push(...trimWorksheetRules(sheet,cuts,scope));
   if(all||scope==='hyperlinks'){
     for(const link of sheet.hyperlinks??[]){
       const original=parseXlsxCellRangeReference(link.reference);

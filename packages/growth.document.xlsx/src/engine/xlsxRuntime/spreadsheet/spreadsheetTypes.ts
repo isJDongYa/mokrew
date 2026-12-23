@@ -155,6 +155,7 @@ export interface XlsxIgnoredErrorModel extends Readonly<Record<XlsxIgnoredErrorB
 export type XlsxIgnoredErrorBooleanField = typeof XLSX_IGNORED_ERROR_BOOLEAN_FIELDS[number];
 
 export interface XlsxAutoFilterModel {
+  readonly missingReference?:boolean;
   readonly id: string;
   readonly reference?: string;
   readonly columns: readonly XlsxFilterColumnModel[];
@@ -171,7 +172,7 @@ export interface XlsxFilterColumnModel {
 }
 
 export type XlsxFilterCriteria =
-  | Readonly<{kind:'rich'; family:string; [property:string]:any}>
+  | NonNullable<ReturnType<typeof import('./richFilterSort.js').readRichFilter>>
   | Readonly<{ readonly kind: 'values'; readonly values: readonly (string | undefined)[]; readonly dateGroups: readonly XlsxDateGroupItem[]; readonly blank: boolean; readonly calendarType?: XlsxCalendarType }>
   | Readonly<{ readonly kind: 'custom'; readonly and: boolean; readonly conditions: readonly Readonly<{ readonly operator: XlsxFilterOperator; readonly value?: string }>[] }>
   | Readonly<{ readonly kind: 'dynamic'; readonly type: XlsxDynamicFilterType; readonly value?: number; readonly valueIso?: string; readonly maximumValueIso?: string }>
@@ -206,12 +207,14 @@ export interface XlsxSortStateModel {
   readonly caseSensitive: boolean;
   readonly sortMethod: XlsxSortMethod;
   readonly conditions: readonly XlsxSortConditionModel[];
-  richConditions?: any;
+  readonly richConditions?: readonly XlsxSortConditionModel[];
 }
 
 export type XlsxSortMethod = 'stroke' | 'pinYin' | 'none';
 
 export interface XlsxSortConditionModel {
+  readonly extensionNamespace?:string;
+  readonly noIcon?:boolean;
   readonly id: string;
   readonly index: number;
   readonly reference: string;
@@ -2731,11 +2734,13 @@ export interface SpreadsheetReadView {
   readonly [field: string]: any;
 }
 
+type GridMeta = ReturnType<typeof import('@mokrew/document/metadata/metadata').createNodeMeta>;
+export type ToolSheet = XlsxWorksheetModel & {meta?:GridMeta;opaqueSource?:boolean;pages?:import('../ast/rowPages.js').XlsxRowPages};
 export interface SpreadsheetDataToolView {
-  readonly workbook: Record<string, any> & {properties: {dateSystem: '1900' | '1904'}; sheets: readonly XlsxWorkbookSheetModel[]};
-  readonly sharedStrings: readonly any[];
-  readonly worksheets: ReadonlyMap<string, any>;
-  readonly [field: string]: any;
+  readonly workbook: import('./calculationTypes.js').CalendarWorkbook;
+  readonly sharedStrings: import('./calculationTypes.js').StringTable;
+  readonly worksheets: ReadonlyMap<string, ToolSheet>;
+  readonly numberFormatRanges?: import('../ast/agentView.js').XlsxReadAst['numberFormatRanges'];
 }
 
 export interface SpreadsheetSnapshot {

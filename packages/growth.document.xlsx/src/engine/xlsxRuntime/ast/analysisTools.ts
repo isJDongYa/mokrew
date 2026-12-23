@@ -18,7 +18,7 @@ const intersects = (a: XlsxCellRangeReference,b: XlsxCellRangeReference) => a.st
 const occupied = (cell: XlsxWorksheetCellModel) => cell?.formula || cell?.content && (cell.content.kind as string | undefined)!=='blank' || cell?.metadata || cell?.phonetic;
 const display = (cell: Record<string, unknown>) => cell.kind==='error' ? cell.code : cell.value ?? null;
 const identity = (cell: Record<string, any>) => JSON.stringify([cell.kind,cell.kind==='text' ? cell.value.normalize('NFC').toLocaleLowerCase('und') : display(cell)]);
-const qualify = (sheet: XlsxWorkbookSheetModel,cell: string) => "'"+sheet.name.replaceAll("'","''")+"'!"+cell;
+const qualify = (sheet: Pick<XlsxWorkbookSheetModel,'name'>,cell: string) => "'"+sheet.name.replaceAll("'","''")+"'!"+cell;
 const typed = (result: Record<string, unknown>,formula: string) => result.kind === 'text' ? formula
   ? {kind:'formulaString',value:result.value} : {kind:'inlineString',value:{kind:'plain',text:result.value}} : result;
 
@@ -112,8 +112,8 @@ export function planCategorizedSubtotal(ast: SpreadsheetSnapshot, query: Record<
   for(let row=range.start.row+1;row<=range.end.row;row+=1) {
     const values=headers.map((_,index)=>value(ref(row,range.start.column+index)));
     if (values.every(item=>item.kind==='blank')) continue;
-    const valueIdentity=identity(values[groupColumn-1]);
-    if (!groups.has(valueIdentity)) groups.set(valueIdentity,{label:display(values[groupColumn-1]),entries:[]});
+    const valueIdentity=identity(values[groupColumn-1]!);
+    if (!groups.has(valueIdentity)) groups.set(valueIdentity,{label:display(values[groupColumn-1]!),entries:[]});
     const owner=groups.get(valueIdentity);
     if (owner!==prior && owner.entries.length) contiguous=false;
     prior=owner;
@@ -126,8 +126,8 @@ export function planCategorizedSubtotal(ast: SpreadsheetSnapshot, query: Record<
   if (outputHeight*width>maximumCells || point.row+outputHeight-1>MAX_XLSX_ROW || point.column+width-1>MAX_XLSX_COLUMN)
     throw new RangeError('The subtotal report extends beyond the worksheet or operation size');
   const filtered=xlsxFilterEffectRows(sheet,ast.sharedStrings,undefined,ast.workbook.properties.dateSystem);
-  const hidden=new Set(sheet.rows.filter((row: Record<string, unknown>)=>row.hidden).map((row: Record<string, unknown>)=>row.index));
-  const hasFilter=[sheet.autoFilter,...sheet.tables.map((table: any[])=>table.filter)].some(filter=>filter?.reference
+  const hidden=new Set(sheet.rows.filter(row=>row.hidden).map(row=>row.index));
+  const hasFilter=[sheet.autoFilter,...sheet.tables.map(table=>table.filter)].some(filter=>filter?.reference
     && intersects(parseXlsxCellRangeReference(filter.reference),range));
   const nested=new Set();
   for (const {row} of details) for (const column of columns) {
@@ -305,8 +305,8 @@ export function planCleanupPreview(ast: SpreadsheetSnapshot,query: Record<string
     if (columns && !columns.includes(i+1)) continue;
     const cell=ref(row,range.start.column+i);
     const candidate=value(cell);
-    if ((cells.get(cell) as Record<string, any>)?.formula || candidate.kind!=='text') continue;
-    let after=candidate.value;
+    if (cells.get(cell)?.formula || candidate.kind!=='text') continue;
+    let after:string|number=candidate.value;
     for (const rule of rules) {
       if (typeof after!=='string') break;
       if (rule.kind==='trim') after=after.trim();

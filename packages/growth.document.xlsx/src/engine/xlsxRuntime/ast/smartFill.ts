@@ -89,7 +89,7 @@ function previewXlsxSmartFill(byIndex: ReadonlyMap<number, { cells: readonly Gri
 
 // Preview and acceptance share the same bounded AST read. A previously
 // suggested target that is occupied now must not become a new example.
-export function planXlsxSmartFill(ast:Parameters<typeof formattedXlsxValue>[0],request:DocumentFields,
+export function planXlsxSmartFill(ast:Omit<import('./agentView.js').XlsxReadAst,'kind'>,request:DocumentFields,
   locator:(sheetId:string,cell:string)=>string) {
   const area=typeof request.range==='string'?sheetRange(request.range):undefined;
   const id=request.sheet;

@@ -5,6 +5,7 @@ import { xlsxCalendarSystem, xlsxIsoDateSerial } from './dateSerial.js';
 import { XLSX_ICON_SET_TYPES } from './filter.js';
 import { filterIconReader } from '../ast/filterRefresh.js';
 import { applyXlsxWorksheetRowPropertiesEdit } from './worksheetDimensionEditor.js';
+import { missingConditionalType } from './conditionalFormatting.js';
 import { parseXlsxStylesModel } from './styles.js';
 import { appendXlsxConditionalStyle, applyXlsxRangeStyleEdit } from './styleEditor.js';
 import { planTextToColumns } from '../ast/dataToolsView.js';
@@ -258,12 +259,19 @@ export function applyXlsxRemoveDuplicatesEdit(entries: Map<string, Uint8Array>, 
     const changed=new Set([sheet!.partPath]);
     if(plan.edit.tablePart)changed.add(plan.edit.tablePart);
     for(const rule of edits){
-        const apply=(rule as { kind: string }).kind==='sheet.deleteConditionalFormattingRule'?applyXlsxDeleteConditionalFormattingRuleEdit:
-            (rule as { kind: string }).kind==='sheet.deleteDataValidation'?applyXlsxDeleteDataValidationEdit:
-            (rule as { ruleId: any }).ruleId?applyXlsxSetConditionalFormattingRuleEdit:applyXlsxSetDataValidationEdit;
-        for(const path of (apply as (entries: Map<string, Uint8Array>, edit: typeof rule) => readonly string[])(entries,rule))changed.add(path);
+        let paths;
+        if (rule.kind==='sheet.deleteConditionalFormattingRule') paths=applyXlsxDeleteConditionalFormattingRuleEdit(entries,rule);
+        else if (rule.kind==='sheet.deleteDataValidation') paths=applyXlsxDeleteDataValidationEdit(entries,rule);
+        else if (rule.kind==='sheet.setConditionalFormattingRule') {
+            if (!rule.type) {
+                const issue=missingConditionalType(rule,plan.sheet);
+                throw Object.assign(new Error(issue.message),issue);
+            }
+            paths=applyXlsxSetConditionalFormattingRuleEdit(entries,{...rule,type:rule.type});
+        } else paths=applyXlsxSetDataValidationEdit(entries,rule);
+        for(const path of paths)changed.add(path);
     }
-    if (plan.active.some((cell: Record<string, any>) => cell.content?.kind === 'sharedString' && !plan.targetOf.has(cell.row))) {
+    if (plan.active.some((cell) => cell.content?.kind === 'sharedString' && !plan.targetOf.has(cell.row))) {
         synchronizeSharedStringCounts(entries);
         changed.add(inspectXlsxPackage(entries).parts.sharedStrings!);
     }

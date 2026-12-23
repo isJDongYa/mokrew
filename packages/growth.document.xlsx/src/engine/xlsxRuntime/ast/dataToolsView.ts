@@ -1,5 +1,5 @@
 import type {
-  CalculationContext, SpreadsheetDataToolView, SpreadsheetEdit, SpreadsheetReadView,
+  CalculationContext, SpreadsheetDataToolView,
   SpreadsheetSnapshot, XlsxWorksheetCellModel,
 } from '../spreadsheet/spreadsheetTypes.js';
 import type { XlsxCellReference } from '@mokrew/document/opc/ooxml/index';
@@ -13,24 +13,44 @@ import { delimitedTarget } from './delimitedTarget.js';
 import { xlsxDateTimeToSerial } from '../spreadsheet/dateSerial.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference, MAX_XLSX_COLUMN, MAX_XLSX_ROW } from '../spreadsheet/cellReference.js';
 
+import {isList} from '../spreadsheet/array.js';
+import type { FormulaValue } from '../spreadsheet/calculationTypes.js';
+export type RangeInput = {kind?:string;sheetId?:string;range?:string};
+export type SplitInput = RangeInput & {
+  delimiter?:string;delimiters?:readonly string[];breaks?:readonly number[];smart?:Parameters<typeof smartSplitter>[0];qualifier?:string;
+  columns?:readonly string[];dateOrders?:readonly string[];joinAfter?:readonly number[];collapse?:boolean;destination?:string;
+  defaultType?:string;allowLineBreaks?:boolean;trailingMinus?:boolean;reviewFormatted?:boolean;detectDates?:boolean;
+  targetDigest?:string;allowOverwrite?:boolean;
+};
+export type DuplicateRows = RangeInput & {tableId?:string;columns?:readonly number[];caseSensitive?:boolean;hasHeader?:boolean};
+type DuplicateCells = RangeInput & {includeBlank?:boolean;caseSensitive?:boolean;action?:string;exact?:boolean;english?:boolean};
+type DataRequest =
+  | ({view?:'textToColumns';previewSource?:boolean}&SplitInput)
+  | ({view:'duplicateRows'}&DuplicateRows)
+  | ({view:'duplicateCells'}&DuplicateCells)
+  | ({view:'delimitedTarget'}&Parameters<typeof delimitedTarget>[1]);
+type SplitValue = {kind:'blank'} | {kind:'date';iso:string} | {kind:'number';value:number} |
+  {kind:'inlineString';value:{kind:'plain';text:string}} | {kind:'boolean';value:boolean};
 const limit = 1_000_000;
 const address = (row: number, column: number) => formatXlsxCellReference({ row, column });
 const supportedTypes = new Set(['auto', 'text', 'number', 'date', 'logical', 'skip']);
 
-export function dataToolContext(ast: SpreadsheetReadView, edit: SpreadsheetEdit) {
+export function dataToolContext(ast: Pick<SpreadsheetDataToolView,'workbook'|'worksheets'> & Partial<Pick<SpreadsheetDataToolView,'sharedStrings'>>, edit: RangeInput) {
+  if(typeof edit.sheetId!=='string' || typeof edit.range!=='string')throw new Error('Select a valid worksheet range');
   const sheet = ast.worksheets.get(edit.sheetId);
   if (!sheet || sheet.opaqueSource) throw new Error(`XLSX worksheet is unavailable: ${edit.sheetId}`);
+  const owner=sheet.id;
   const range = parseXlsxCellRangeReference(edit.range);
   const width = range.end.column - range.start.column + 1;
   const height = range.end.row - range.start.row + 1;
   if (width * height > limit) throw new RangeError(`XLSX data tool range exceeds ${limit} cells`);
   const cells = new Map(sheet.cells.map((cell: XlsxWorksheetCellModel) => [cell.reference, cell]));
-  let calculation;
-  function value(ref: string) {
-    const cell = cells.get(ref) as Record<string, any>;
+  let calculation: ReturnType<typeof calculateXlsxModel>|undefined;
+  function value(ref: string): FormulaValue {
+    const cell = cells.get(ref) ;
     if (!cell?.content && !cell?.formula) return { kind: 'blank' };
-    calculation ??= calculateXlsxModel(ast.workbook, ast.worksheets, ast.sharedStrings, { references: [] });
-    return calculation.readAt(sheet.id, ref);
+    calculation ??= calculateXlsxModel(ast.workbook, ast.worksheets, ast.sharedStrings ?? [], { references: [] });
+    return calculation.readAt(owner, ref);
   }
   return { sheet, range, cells, width, height, value };
 }
@@ -38,17 +58,17 @@ export function dataToolContext(ast: SpreadsheetReadView, edit: SpreadsheetEdit)
 import {fixedWidthColumns} from './columnBreaks.js';
 import {smartSplitter} from './smartSplit.js';
 
-export function planTextToColumns(ast: SpreadsheetDataToolView | undefined, edit: SpreadsheetEdit, formulaEnvironment?: CalculationContext) {
-  const { sheet, range, cells, width } = dataToolContext(ast!, edit);
+export function planTextToColumns(ast: SpreadsheetDataToolView, edit: SplitInput, formulaEnvironment?: CalculationContext) {
+  const { sheet, range, cells, width } = dataToolContext(ast, edit);
   if (width !== 1) throw new Error('XLSX text-to-columns source must contain exactly one column');
-  assertXlsxPasteValues(ast!,sheet.id,range,formulaEnvironment);
-  if (edit.columns!==undefined && (!Array.isArray(edit.columns) || edit.columns.some(type=>!supportedTypes.has(type))))
+  assertXlsxPasteValues(ast,sheet.id,range,formulaEnvironment);
+  if (edit.columns!==undefined && (!isList(edit.columns) || edit.columns.some(type=>!supportedTypes.has(type))))
     throw new Error('Unknown XLSX text-to-columns column type');
   if (edit.collapse!==undefined && typeof edit.collapse!=='boolean') throw new TypeError('Invalid delimiter collapse option');
   const fixed = edit.smart!==undefined?smartSplitter(edit.smart):edit.breaks===undefined?undefined:fixedWidthColumns(edit.breaks);
   const qualifier = edit.qualifier === 'none' ? undefined : (edit.qualifier ?? '"');
   const delimiters = edit.delimiters ?? [edit.delimiter];
-  if (!fixed && (!Array.isArray(delimiters) || delimiters.length>64 || !delimiters.length ||
+  if (!fixed && (!isList(delimiters) || delimiters.length>64 || !delimiters.length ||
       delimiters.some(c=>typeof c!=='string'||Array.from(c).length!==1||(edit.allowLineBreaks?c==='\r':/[\r\n]/u.test(c))||c===qualifier)
       || qualifier !== undefined && !['"', "'"].includes(qualifier))) {
     throw new TypeError('Invalid XLSX field delimiter or qualifier');
@@ -56,12 +76,12 @@ export function planTextToColumns(ast: SpreadsheetDataToolView | undefined, edit
   const separators = fixed ? undefined : new Set(delimiters);
   if(edit.defaultType!==undefined&&!['auto','text'].includes(edit.defaultType))
     throw new TypeError('Invalid default split column type');
-  for(const key of ['detectDates','trailingMinus','reviewFormatted','allowLineBreaks'])
+  for(const key of ['detectDates','trailingMinus','reviewFormatted','allowLineBreaks'] as const)
     if(edit[key]!==undefined&&typeof edit[key]!=='boolean')throw new TypeError('Invalid split option '+key);
-  if(edit.dateOrders!==undefined&&(!Array.isArray(edit.dateOrders)||edit.dateOrders.length>MAX_XLSX_COLUMN||
+  if(edit.dateOrders!==undefined&&(!isList(edit.dateOrders)||edit.dateOrders.length>MAX_XLSX_COLUMN||
       edit.dateOrders.some(order=>!['YMD','YDM','MDY','MYD','DMY','DYM'].includes(order))))
     throw new TypeError('Invalid XLSX split date order');
-  if(edit.joinAfter!==undefined&&(!Array.isArray(edit.joinAfter)||edit.joinAfter.length>16383||
+  if(edit.joinAfter!==undefined&&(!isList(edit.joinAfter)||edit.joinAfter.length>16383||
       edit.joinAfter.some(n=>!Number.isSafeInteger(n)||n<1||n>16383)||fixed||delimiters.length!==1))
     throw new Error('Invalid joined delimiters');
   const joined=new Set(edit.joinAfter);
@@ -72,11 +92,11 @@ export function planTextToColumns(ast: SpreadsheetDataToolView | undefined, edit
     const ref = address(row, range.start.column);
     let tokens;
     const cell=cells.get(ref);
-    const text=cell?String(scalarValue(cell as Parameters<typeof scalarValue>[0],ast!.sharedStrings)??''):'';
+    const text=cell?String(scalarValue(cell,ast.sharedStrings)??''):'';
     try {
       // In the wizard, a row without the selected separator is a single field.
       // A quoted comma list must remain readable while only Tab is selected.
-      tokens=fixed?fixed(text):edit.delimiters&&!delimiters.some((c: any)=>text.includes(c))
+      tokens=fixed?fixed(text):edit.delimiters&&!delimiters.some((c)=>c!==undefined && text.includes(c))
         ? [text] : tokenize(text,separators,qualifier,edit.collapse===true);
     }
     catch (error) { throw new Error(ref + ' · ' + (error as Error).message) }
@@ -97,7 +117,7 @@ export function planTextToColumns(ast: SpreadsheetDataToolView | undefined, edit
   if (target.row + rowCount - 1 > MAX_XLSX_ROW || target.column + widthOutput - 1 > MAX_XLSX_COLUMN
       || rowCount * widthOutput > limit) throw new RangeError('XLSX text-to-columns output exceeds the worksheet or operation size');
   const destination=address(target.row,target.column);
-  const review=delimitedTarget(ast!,{sheetId:sheet.id,startCell:destination,rowCount,columnCount:widthOutput},
+  const review=delimitedTarget(ast,{sheetId:sheet.id,startCell:destination,rowCount,columnCount:widthOutput},
     {inPlace:destination===range.startCell,input:[range.reference,types,raw,edit.dateOrders,edit.trailingMinus,edit.detectDates]});
   let hasFormattedTarget=false;
   const rows = raw.map(({ref,tokens}, row) => {
@@ -105,8 +125,8 @@ export function planTextToColumns(ast: SpreadsheetDataToolView | undefined, edit
       const slot = address(target.row + row, target.column + column);
       const token=tokens[index] ?? '';
       try {
-        const type=types[index],dateSystem=ast!.workbook.properties.dateSystem;
-        const existing=cells.get(slot) as Record<string, any>;
+        const type=types[index]!,dateSystem=ast.workbook.properties.dateSystem;
+        const existing=cells.get(slot) ;
         if(edit.reviewFormatted&&existing?.styleIndex&&slot!==ref)hasFormattedTarget=true;
         let value=type==='date'&&token&&edit.dateOrders?.[index]?orderedDate(token,edit.dateOrders[index]):token;
         if(edit.trailingMinus&&(type==='number'||type==='auto')&&/^\s*\d+(?:\.\d+)?-\s*$/u.test(value))
@@ -116,7 +136,7 @@ export function planTextToColumns(ast: SpreadsheetDataToolView | undefined, edit
           if(match){
             try{
               const serial=xlsxDateTimeToSerial({year:+match[1]!,month:+match[3]!,day:+match[4]!},dateSystem);
-              return {cell:slot,token,content:{kind:'number',value:serial},date:true};
+              return {cell:slot,token,content:{kind:'number' as const,value:serial},date:true};
             }catch{ /* An unrecognized calendar date stays text in General. */ }
           }
         }
@@ -149,7 +169,7 @@ export function planTextToColumns(ast: SpreadsheetDataToolView | undefined, edit
   return { sheet, range, rows, ...review, types, outputIndexes, destination, dateRanges, textRanges, hasFormattedTarget };
 }
 
-function tokenize(value: string, separators: Set<unknown> | undefined, qualifier: any, collapse: boolean) {
+function tokenize(value: string, separators: ReadonlySet<string|undefined> | undefined, qualifier: string|undefined, collapse: boolean) {
   const characters = Array.from(value);
   const tokens = [];
   let current = '';
@@ -194,7 +214,7 @@ function orderedDate(token: string, order: string) {
   return [y,m,d].join('-');
 }
 
-export function splitContent(token: string, type: string, dateSystem: '1900' | '1904' | 'strict1900' | undefined=undefined) {
+export function splitContent(token: string, type: string, dateSystem: '1900' | '1904' | 'strict1900' | undefined=undefined):SplitValue {
   if (token === '') return { kind:'blank' };
   const numeric = token.trim();
   const isNumber = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/iu.test(numeric) && Number.isFinite(Number(numeric));
@@ -226,14 +246,14 @@ export function splitContent(token: string, type: string, dateSystem: '1900' | '
   return { kind:'inlineString', value:{kind:'plain',text:token} };
 }
 
-function cellValue(value: Record<string, any>) {
+function cellValue(value: FormulaValue) {
   return value.kind === 'error' ? value.code : value.kind === 'blank' ? null : value.value;
 }
 
-function identity(value: Record<string, any>, caseSensitive: any) {
-  if (value.kind === 'blank' || value.kind === 'text' && value.value === '') return ['blank'];
+function identity(value: FormulaValue, caseSensitive?: boolean) {
+  if (value.kind === 'blank' || value.kind === 'text' && value.value === '') return ['blank'] as const;
   const result = cellValue(value);
-  return [value.kind, value.kind === 'text' && !caseSensitive ? result.toLocaleLowerCase('und') : result];
+  return [value.kind, value.kind === 'text' && !caseSensitive ? value.value.toLocaleLowerCase('und') : result] as const;
 }
 
 export function containsSubtotal(cell: XlsxWorksheetCellModel) {
@@ -247,25 +267,25 @@ export function containsSubtotal(cell: XlsxWorksheetCellModel) {
   return found;
 }
 
-export function planDuplicateRows(ast: SpreadsheetDataToolView, edit: SpreadsheetEdit, options: Record<string, any> = {}) {
+export function planDuplicateRows(ast: SpreadsheetDataToolView, edit: DuplicateRows, options: {verified?:boolean;formulaEnvironment?:CalculationContext} = {}) {
   const { sheet, range, width, cells } = dataToolContext(ast, edit);
   const columns = edit.columns ?? Array.from({length:width}, (_, index) => index + 1);
-  const owners=(sheet.tables??[]).filter((item: Record<string, any>)=>{
+  const owners=(sheet.tables??[]).filter((item)=>{
     const box=parseXlsxCellRangeReference(item.range);
     return box.start.row<=range.end.row&&box.end.row>=range.start.row&&
       box.start.column<=range.end.column&&box.end.column>=range.start.column;
   });
   const table=owners[0];
   const box=table&&parseXlsxCellRangeReference(table.range);
-  const last=box?box.end.row-table.totalsRowCount:range.end.row;
-  const tableHeader=box&&range.start.row===box.start.row&&table.headerRowCount>0;
+  const last=box&&table?box.end.row-table.totalsRowCount:range.end.row;
+  const tableHeader=box&&table&&range.start.row===box.start.row&&table.headerRowCount>0;
   if(edit.tableId!==undefined && edit.tableId!==table?.id)
     throw Object.assign(new Error('选中的表格已经改变，请重新选择。'),{code:'XLSX_TABLE_DUPLICATES_RANGE'});
-  if(table&&(owners.length!==1||range.start.column!==box.start.column||range.end.column!==box.end.column||
+  if(table&&box&&(owners.length!==1||range.start.column!==box.start.column||range.end.column!==box.end.column||
     ![box.start.row,box.start.row+table.headerRowCount].includes(range.start.row)||
     ![last,box.end.row].includes(range.end.row)||(range.start.row!==box.start.row&&range.end.row!==last)))
     throw Object.assign(new Error('请选择完整表格或其全部数据行。'),{code:'XLSX_TABLE_DUPLICATES_RANGE'});
-  if (!Array.isArray(columns) || !columns.length || columns.some(column => !Number.isSafeInteger(column) || column < 1 || column > width)
+  if (!isList(columns) || !columns.length || columns.some(column => !Number.isSafeInteger(column) || column < 1 || column > width)
       || columns.length !== new Set(columns).size) throw new RangeError(`XLSX duplicate columns must be unique and within 1:${width}`);
   if (edit.caseSensitive !== undefined && typeof edit.caseSensitive !== 'boolean'
     || edit.hasHeader !== undefined && typeof edit.hasHeader !== 'boolean') throw new TypeError('Invalid XLSX duplicate options');
@@ -275,32 +295,32 @@ export function planDuplicateRows(ast: SpreadsheetDataToolView, edit: Spreadshee
   const first = range.start.row + Number((edit.hasHeader??tableHeader)===true);
   const selected = (cell: XlsxCellReference) => cell.row >= first && cell.row <= last
     && cell.column >= range.start.column && cell.column <= range.end.column;
-  if (sheet.rows.some((row: Record<string, any>) => row.index >= first && row.index <= last && row.outlineLevel > 0)
-    || sheet.cells.some((cell: any) => selected(cell) && containsSubtotal(cell))) {
+  if (sheet.rows.some((row) => row.index >= first && row.index <= last && row.outlineLevel > 0)
+    || sheet.cells.some((cell) => selected(cell) && containsSubtotal(cell))) {
     throw Object.assign(new Error('请先取消所选数据的分级显示和分类汇总。'), {code:'XLSX_OUTLINED_DATA'});
   }
-  const groups = new Map();
+  const groups = new Map<string,{rows:number[];values:string[]}>();
   for (let row = first; row <= last; row += 1) {
     // Compare displayed results within each scalar family. A text identifier
     // "17" stays distinct from a number 17, even if both look alike. A text
     // formula, a shared string and an inline string have the same family.
     const entries = columns.map(column => {
-      const cell = cells.get(address(row,range.start.column + column - 1)) as Record<string, any>;
-      const raw = cell ? scalarValue(cell as Parameters<typeof scalarValue>[0],ast.sharedStrings) : null;
-      const text = cell ? formattedXlsxValue(ast as Parameters<typeof formattedXlsxValue>[0],sheet,cell as Parameters<typeof formattedXlsxValue>[2],raw) : '';
+      const cell = cells.get(address(row,range.start.column + column - 1)) ;
+      const raw = cell ? scalarValue(cell,ast.sharedStrings) : null;
+      const text = cell ? formattedXlsxValue(ast,sheet,cell,raw) : '';
       const kind = raw === null || raw === '' ? 'blank' :
-        cell.content?.kind === 'error' ? 'error' : cell.content?.kind === 'date' ? 'date' : typeof raw;
-      return [kind,text];
+        cell?.content?.kind === 'error' ? 'error' : cell?.content?.kind === 'date' ? 'date' : typeof raw;
+      return [kind,text] as const;
     });
     const key = JSON.stringify(edit.caseSensitive ? entries : entries.map(([kind,text]) => [kind,text!.toLocaleLowerCase('und')]));
     const group = groups.get(key);
     if (group) group.rows.push(row);
     else groups.set(key,{ values:entries.map(([,text])=>text), rows:[row] });
   }
-  const retained = [...groups.values()].map(group => group.rows[0]);
+  const retained = [...groups.values()].map(group => group.rows[0]!);
   const duplicates = [...groups.values()].filter(group => group.rows.length > 1);
   if (duplicates.length) {
-    if (sheet.mergedRanges?.some((merge: Record<string, any>) => {
+    if (sheet.mergedRanges?.some((merge) => {
       const box = parseXlsxCellRangeReference(merge.reference);
       return box.start.row <= range.end.row && box.end.row >= first
         && box.start.column <= range.end.column && box.end.column >= range.start.column;
@@ -311,13 +331,13 @@ export function planDuplicateRows(ast: SpreadsheetDataToolView, edit: Spreadshee
   return { sheet, range, first, selected, table, last, retained, duplicates, columns,
     headers:Array.from({length:width}, (_, i) => {
       const cell = cells.get(address(range.start.row,range.start.column+i));
-      return cell ? scalarValue(cell as Parameters<typeof scalarValue>[0],ast.sharedStrings) : null;
+      return cell ? scalarValue(cell,ast.sharedStrings) : null;
     }) };
 }
 
-export function inspectDuplicateCells(ast: SpreadsheetSnapshot, edit: SpreadsheetEdit) {
+export function inspectDuplicateCells(ast: SpreadsheetSnapshot, edit: DuplicateCells) {
   const { range, value } = dataToolContext(ast, edit);
-  const groups = new Map();
+  const groups = new Map<string,{value:ReturnType<typeof cellValue>;kind:string;cells:string[]}>();
   for (let row = range.start.row; row <= range.end.row; row += 1) {
     for (let column = range.start.column; column <= range.end.column; column += 1) {
       const cell = address(row,column);
@@ -336,9 +356,10 @@ export function inspectDuplicateCells(ast: SpreadsheetSnapshot, edit: Spreadshee
 // Build the same native edits for both ribbon and selection commands.
 // Existing validations outside the replacement area keep their source,
 // relative formulas and identity.
-function duplicatePlan(ast: SpreadsheetSnapshot,edit: SpreadsheetEdit,environment: any) {
-  const {action,exact,sheetId}=edit;
+function duplicatePlan(ast: SpreadsheetSnapshot,edit: DuplicateCells,environment: CalculationContext) {
+  const {action,exact}=edit;
   const {sheet,range}=dataToolContext(ast,edit);
+  const sheetId=sheet.id;
   if(sheet.pages)throw new Error('请先完整加载工作表。');
   const ranges=[range.reference];
   const abs=(point: XlsxCellReference)=>formatXlsxCellReference(point).replace(/^([A-Z]+)(\d+)$/u,'$$$1$$$2');
@@ -357,19 +378,20 @@ function duplicatePlan(ast: SpreadsheetSnapshot,edit: SpreadsheetEdit,environmen
     }]};
   }
   if(action==='highlight'){
-    const priority=sheet.conditionalFormattingRules.reduce((last: any,r: Record<string, any>)=>Math.max(last,r.priority??0),0)+1;
+    const priority=sheet.conditionalFormattingRules.reduce((last,r)=>Math.max(last,r.priority??0),0)+1;
     const formula='AND(SUMPRODUCT(IFERROR(1*(('+area+'&"x")=('+cell+'&"x")),0))>1,NOT(ISBLANK('+cell+')))';
     return {commands:[{kind:'sheet.setConditionalFormattingRule',sheetId,ranges,priority,
       type:exact?'expression':'duplicateValues',formulas:exact?[formula]:[],stopIfTrue:false,format:{fill:'#FF9900'}}]};
   }
   if(action!=='count')throw new RangeError('Unknown duplicate operation');
   assertXlsxPasteValues(ast,sheetId,range,environment);
-  const groups=new Map();
+  const groups=new Map<string,[NonNullable<ReturnType<typeof scalarValue>>,number]>();
   for(const c of sheet.cells){
     if(c.row<range.start.row||c.row>range.end.row||c.column<range.start.column||c.column>range.end.column)continue;
     const value=scalarValue(c,ast.sharedStrings);
     if(value===null||value===undefined||value==='')continue;
     const key=exact?duplicateKey(value):JSON.stringify([typeof value,duplicateKey(value)]);
+    if(key===undefined)continue;
     const item=groups.get(key);
     if(item)item[1]++;
     else groups.set(key,[value,1]);
@@ -378,16 +400,17 @@ function duplicatePlan(ast: SpreadsheetSnapshot,edit: SpreadsheetEdit,environmen
   return {values};
 }
 
-export function readXlsxDataTool(ast: SpreadsheetSnapshot, request: Record<string, any>, formulaEnvironment: CalculationContext) {
-  const { view, ...edit } = request;
-  if (view === 'delimitedTarget') return delimitedTarget(ast,edit as Parameters<typeof delimitedTarget>[1]);
-  if (view === 'duplicateCells'&&edit.action)return duplicatePlan(ast,edit,formulaEnvironment);
+export function readXlsxDataTool(ast: SpreadsheetSnapshot, request: DataRequest, formulaEnvironment: CalculationContext) {
+  const {view}=request;
+  const edit=request;
+  if (view === 'delimitedTarget') return delimitedTarget(ast,request);
+  if (view === 'duplicateCells'&&request.action)return duplicatePlan(ast,request,formulaEnvironment);
   if (view === 'duplicateCells') {
-    const groups = inspectDuplicateCells(ast, edit);
+    const groups = inspectDuplicateCells(ast,request);
     return { total:groups.length, groups:groups.slice(0,120).map(({cells,...group}) => ({...group, cells:cells.slice(0,400), count:cells.length})) };
   }
   if (view === 'duplicateRows') {
-    const { duplicates,retained,columns,headers } = planDuplicateRows(ast, edit, {formulaEnvironment});
+    const { duplicates,retained,columns,headers } = planDuplicateRows(ast, request, {formulaEnvironment});
     return { retained:retained.length, removed:duplicates.reduce((total, group)=>total+group.rows.length-1,0),
       groups:duplicates.slice(0,120),columns,headers };
   }
@@ -397,13 +420,13 @@ export function readXlsxDataTool(ast: SpreadsheetSnapshot, request: Record<strin
     assertXlsxPasteValues(ast,sheet.id,range,formulaEnvironment);
     const rows=Array.from({length:Math.min(height,80)},(_,i)=>{
       const ref=address(range.start.row+i,range.start.column),cell=cells.get(ref);
-      return {ref,text:cell?String(scalarValue(cell as Parameters<typeof scalarValue>[0],ast.sharedStrings)??''):''};
+      return {ref,text:cell?String(scalarValue(cell,ast.sharedStrings)??''):''};
     });
     return {rows,rowCount:height};
   }
-  const { rows, types, outputIndexes, collisions, destination, targetDigest, collisionCount, hasFormattedTarget } = planTextToColumns(ast, edit, formulaEnvironment);
+  const { rows, types, outputIndexes, collisions, destination, targetDigest, collisionCount, hasFormattedTarget } = planTextToColumns(ast, request, formulaEnvironment);
   return { types, outputIndexes, destination, rowCount:rows.length, collisionCount, collisions, targetDigest, hasFormattedTarget,
     rows:rows.slice(0,80).map(({ref,fields}) => ({ref, fields:fields.map(({cell, token, content}) => ({
-      cell, token, type:content.kind, value:content.kind === 'inlineString' ? (content.value! as {kind: string; [property: string]: any}).text : content.value ?? content.iso ?? null,
+      cell, token, type:content.kind, value:content.kind === 'inlineString' ? content.value.text : content.kind==='date'?content.iso:'value' in content?content.value:null,
     }))})) };
 }

@@ -2,9 +2,9 @@ import { evaluateXlsxNumberFormat } from '../spreadsheet/numberFormat.js';
 import { xlsxCalendarSystem, xlsxIsoDateSerial } from '../spreadsheet/dateSerial.js';
 import { conditionalNumberCode } from './conditionalView.js';
 
-import type { Cell, Scalar, Worksheet, XlsxReadAst } from './agentView.js';
+import type { Cell, Scalar, XlsxReadAst } from './agentView.js';
 
-export function scalarValue(cell: Cell, sharedStrings: XlsxReadAst['sharedStrings']): Scalar {
+export function scalarValue(cell: Pick<Cell,'content'>, sharedStrings: XlsxReadAst['sharedStrings']): Scalar {
   const value = cell.content;
   if (!value || value.kind === 'blank') return null;
   switch (value.kind) {
@@ -16,7 +16,14 @@ export function scalarValue(cell: Cell, sharedStrings: XlsxReadAst['sharedString
   }
 }
 
-export function formattedXlsxValue(ast: Omit<XlsxReadAst, "kind">, sheet: Worksheet, cell: Cell, value = scalarValue(cell,ast.sharedStrings), inheritedCode?:string) {
+type Reader = Parameters<typeof conditionalNumberCode>[0] & Pick<XlsxReadAst,'numberFormatRanges'|'sharedStrings'> & {
+  workbook:import('../spreadsheet/calculationTypes.js').CalendarWorkbook;
+};
+type RenderSheet = Parameters<typeof conditionalNumberCode>[1] & {
+  id:string;
+  cellPresentations?: ReadonlyMap<string,{resolvedStyle?:{numberFormat?:{code?:string}}}>;
+};
+export function formattedXlsxValue(ast: Reader, sheet: RenderSheet, cell: Pick<Cell,'content'|'row'|'column'|'reference'>, value = scalarValue(cell,ast.sharedStrings), inheritedCode?:string) {
   if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE';
   if (value === null) return '';
   const pending = ast.numberFormatRanges?.findLast(rule => rule.sheetId === sheet.id && cell.row >= rule.range.start.row

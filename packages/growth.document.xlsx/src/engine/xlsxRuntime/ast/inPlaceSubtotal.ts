@@ -162,14 +162,15 @@ export function planInPlaceSubtotal(ast: SpreadsheetSnapshot,query: Record<strin
     const touches=(first: number,last=first)=>first===last ? deleted.has(first) : summaries.some(r=>r.row>=first && r.row<=last);
     for (const objects of [sheet.comments,sheet.reviewConversations,sheet.hyperlinks,sheet.tables,sheet.mergedRanges]) {
       for (const object of objects??[]) {
-        const reference=object.reference??object.range;
+        const reference='reference' in object ? object.reference : object.range;
         if (!reference) throw conflict();
         const bounds=parseXlsxCellRangeReference(reference);
         if (touches(bounds.start.row,bounds.end.row)) throw conflict();
       }
     }
     for (const shape of sheet.drawings??[]) {
-      const {from,to}=shape.anchor??{};
+      const from='from' in shape.anchor?shape.anchor.from:undefined;
+      const to='to' in shape.anchor?shape.anchor.to:undefined;
       if (from && touches(from.row,to?.row??from.row)) throw conflict();
     }
   }
@@ -200,9 +201,9 @@ export function planInPlaceSubtotal(ast: SpreadsheetSnapshot,query: Record<strin
   const breaks=sheet.rowBreaks?.breaks??[];
   const boundaries=new Set(summaries.map(s=>settings.summaryBelow ? s.row : s.row-1));
   boundaries.add(end.row);
-  const oldBreaks=breaks.filter((b: Record<string, unknown>)=>b.manual && b.min===0 && b.max===16383 && summaries.length && boundaries.has(b.position));
-  const retained=breaks.filter((b: unknown)=>!oldBreaks.includes(b));
-  const asBreak=(b: Record<string, unknown>)=>({id:b.position,min:b.min,max:b.max,manual:b.manual,pivotCreated:b.pivotCreated});
+  const oldBreaks=breaks.filter(b=>b.manual && b.min===0 && b.max===16383 && summaries.length && boundaries.has(b.position));
+  const retained=breaks.filter(b=>!oldBreaks.includes(b));
+  const asBreak=(b:typeof breaks[number])=>({id:b.position,min:b.min,max:b.max,manual:b.manual,pivotCreated:b.pivotCreated});
   // Let the ordinary axis rewriter move unrelated breaks and all dependent
   // references. Only the breaks at former subtotal boundaries are retired.
   if(oldBreaks.length) add('setPrintSettings',{rowBreaks:retained.length?retained.map(asBreak):null});
@@ -263,7 +264,7 @@ export function planInPlaceSubtotal(ast: SpreadsheetSnapshot,query: Record<strin
   }
   if (bold.length) add('setRangeStyle',{range:bold[0],additionalRanges:bold.slice(1),style:{font:{bold:true}}});
   if(!remove && query.pageBreaks){
-    const updated=retained.map((b: Record<string, any>)=>{
+    const updated: {id:number;min?:number;max?:number;manual?:boolean;pivotCreated?:boolean}[]=retained.map((b)=>{
       let id=b.position;
       for(const cmd of commands){
         if(cmd.kind==='sheet.deleteRows' && id>=cmd.startRow) id=Math.max(cmd.startRow-1,id-cmd.count);
@@ -276,7 +277,7 @@ export function planInPlaceSubtotal(ast: SpreadsheetSnapshot,query: Record<strin
     for(const id of ids) if (!updated.some((b: Record<string, unknown>)=>b.id===id)) updated.push({id,min:0,max:16383,manual:true});
     add('setPrintSettings',{rowBreaks:updated.sort((a: Record<string, any>,b: Record<string, any>)=>a.id-b.id)});
   }
-  const view=sheet.views.find((v: Record<string, unknown>)=>v.workbookViewId===0);
+  const view=sheet.views.find(v=>v.workbookViewId===0);
   if(!view?.pane && (view?.selections?.length??0)<=1)
     add('setViewState',{workbookViewId:0,selections:[{ranges:[resultRange],activeCell:ref(start.row,start.column)}]});
   return {commands,range:resultRange,groups:segments.length,settings};

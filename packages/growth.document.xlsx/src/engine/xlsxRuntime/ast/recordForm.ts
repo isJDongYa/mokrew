@@ -1,9 +1,12 @@
-import type { SpreadsheetEdit, SpreadsheetReadView, SpreadsheetSnapshot, XlsxWorksheetCellModel } from '../spreadsheet/spreadsheetTypes.js';
+import type { OfficeSpreadsheetRow, SpreadsheetSnapshot, XlsxWorksheetCellModel } from '../spreadsheet/spreadsheetTypes.js';
 import type { XlsxCellRangeReference, XlsxCellReference } from '@mokrew/document/opc/ooxml/index';
 import { createNodeMeta } from "@mokrew/document/metadata/metadata";
 import { translateXlsxFormulaA1References } from "../spreadsheet/formulaReferences.js";
 
-import { dataToolContext, splitContent } from './dataToolsView.js';
+import {isList} from '../spreadsheet/array.js';
+import type { RangeInput } from './dataToolsView.js';
+import type { SpreadsheetReadView } from '../spreadsheet/spreadsheetTypes.js';
+import {dataToolContext, splitContent } from './dataToolsView.js';
 import { formatXlsxCellReference, MAX_XLSX_ROW, parseXlsxCellRangeReference } from '../spreadsheet/cellReference.js';
 import { xlsxDateTimeToSerial, xlsxSerialToDateTime } from '../spreadsheet/dateSerial.js';
 import { parseXlsxNumberFormat } from '../spreadsheet/numberFormat.js';
@@ -12,14 +15,14 @@ const address = (row: number, column: number) => formatXlsxCellReference({row,co
 const intersects = (a: XlsxCellRangeReference,b: XlsxCellRangeReference) => a.start.row <= b.end.row && a.end.row >= b.start.row
   && a.start.column <= b.end.column && a.end.column >= b.start.column;
 
-export function planXlsxRecordForm(ast: SpreadsheetReadView, command: SpreadsheetEdit) {
+export function planXlsxRecordForm(ast: SpreadsheetReadView, command: RangeInput) {
   const selected = dataToolContext(ast,command);
-  const matched = selected.sheet.tables.filter((table: Record<string, any>) => intersects(parseXlsxCellRangeReference(table.range),selected.range));
+  const matched = selected.sheet.tables.filter((table) => intersects(parseXlsxCellRangeReference(table.range),selected.range));
   if (matched.length > 1) throw new Error('Select only one table for the data form');
   const table = matched[0];
   const context = table ? dataToolContext(ast,{...command,range:table.range}) : selected;
   const {sheet,range,cells,value,width} = context;
-  if (table && (table.headerRowCount !== 1 || table.columns.some((column: Record<string, any>) => column.calculatedColumnFormula?.array))) {
+  if (table && (table.headerRowCount !== 1 || table.columns.some((column) => column.calculatedColumnFormula?.array))) {
     throw new Error('The data form requires one header row and scalar calculated columns');
   }
   const bodyEnd = range.end.row - (table?.totalsRowCount ?? 0);
@@ -29,22 +32,22 @@ export function planXlsxRecordForm(ast: SpreadsheetReadView, command: Spreadshee
   const destination = address(Math.min(row,MAX_XLSX_ROW),range.start.column);
   const moving = (cell: XlsxCellReference) => cell.column >= range.start.column && cell.column <= range.end.column
     && cell.row >= row && cell.row <= range.end.row;
-  const typed = (cell: XlsxWorksheetCellModel) => cell && (cell.formula || cell.content && (cell.content.kind as string | undefined) !== 'blank' || cell.metadata || cell.phonetic);
+  const typed = (cell: XlsxWorksheetCellModel|undefined) => cell && (cell.formula || cell.content || cell.metadata || cell.phonetic);
   const blockers = [];
   if (expansion > MAX_XLSX_ROW) blockers.push('The range already reaches the last worksheet row');
   else {
     const affected = parseXlsxCellRangeReference(`${destination}:${address(expansion,range.end.column)}`);
-    if (sheet.mergedRanges?.some((merge: Record<string, any>) => intersects(parseXlsxCellRangeReference(merge.reference),affected))) {
+    if (sheet.mergedRanges?.some((merge) => intersects(parseXlsxCellRangeReference(merge.reference),affected))) {
       blockers.push('The record destination intersects a merged range');
     }
-    if (sheet.tables.some((candidate: Record<string, any>) => candidate !== table && intersects(parseXlsxCellRangeReference(candidate.range),affected))) {
+    if (sheet.tables.some((candidate) => candidate !== table && intersects(parseXlsxCellRangeReference(candidate.range),affected))) {
       blockers.push('The record destination intersects another table');
     }
     if (sheet.cells.some((cell: XlsxWorksheetCellModel) => (moving(cell) || cell.row === expansion && cell.column >= range.start.column
       && cell.column <= range.end.column) && (cell.formulaMembership || cell.formula && cell.formula.kind !== 'normal'))) {
       blockers.push('The record destination intersects a grouped formula');
     }
-    const occupied = Array.from({length:width},(_,i) => address(expansion,range.start.column+i)).filter(ref => typed(cells.get(ref) as XlsxWorksheetCellModel));
+    const occupied = Array.from({length:width},(_,i) => address(expansion,range.start.column+i)).filter(ref => typed(cells.get(ref)));
     if (occupied.length) blockers.push('Worksheet cells below the source are occupied: '+occupied.join(', '));
   }
   if (sheet.protection?.sheet) blockers.push('The worksheet is protected');
@@ -55,7 +58,7 @@ export function planXlsxRecordForm(ast: SpreadsheetReadView, command: Spreadshee
     const header = columnModel?.name ?? value(address(range.start.row,column)).value;
     if (header === undefined || String(header).trim() === '') throw new Error('All data-form fields need a header: '+address(range.start.row,column));
     const from = address(bodyEnd,column);
-    const previous = cells.get(from) as Record<string, any>;
+    const previous = cells.get(from);
     const presentation = bodyEnd > range.start.row ? sheet.cellPresentations.get(from) : undefined;
     const code = presentation?.resolvedStyle.numberFormat.code ?? 'General';
     const tokens = parseXlsxNumberFormat(code).sections[0]!.tokens;
@@ -85,7 +88,7 @@ export function planXlsxRecordForm(ast: SpreadsheetReadView, command: Spreadshee
   return { sheet, range, table, fields, records, row, expansion, destination, next, blockers, moving, dateSystem };
 }
 
-export function readXlsxRecordForm(ast: SpreadsheetSnapshot, request: Record<string, unknown>) {
+export function readXlsxRecordForm(ast: SpreadsheetSnapshot, request: RangeInput) {
   const form = planXlsxRecordForm(ast,request);
   const {table,range,fields,records,destination,blockers} = form;
   return { range:range.reference, table:table && {name:table.displayName,range:table.range,
@@ -93,38 +96,39 @@ export function readXlsxRecordForm(ast: SpreadsheetSnapshot, request: Record<str
     fields:fields.map(({index,header,type,formula})=>({index,header,type,formula})), records, destination, blockers };
 }
 
-export function xlsxRecordInputs(form: Record<string, any>, values: any[]) {
-  const editable = form.fields.filter((field: Record<string, any>) => field.type !== 'calculated');
-  if (!Array.isArray(values) || values.length !== editable.length || values.some(value => typeof value !== 'string')) {
+type Form = ReturnType<typeof planXlsxRecordForm>;
+export function xlsxRecordInputs(form: Form, values: readonly string[]) {
+  const editable = form.fields.filter((field) => field.type !== 'calculated');
+  if (!isList(values) || values.length !== editable.length || values.some(value => typeof value !== 'string')) {
     throw new TypeError('Supply one text input for each editable record field');
   }
   if (!values.some(value => value !== '')) throw new Error('Enter at least one value for the new record');
   let offset=0;
-  return form.fields.map((field: Record<string, any>) => {
+  return form.fields.map((field) => {
     const cell = address(form.row,field.column);
     if (field.formula) return {cell,content:{kind:'blank'},formula:{kind:'normal',text:translateXlsxFormulaA1References(
-      field.formula.replace(/^=/u,''),form.row-form.range.start.row-form.table.headerRowCount,0)}};
+      field.formula.replace(/^=/u,''),form.row-form.range.start.row-form.table!.headerRowCount,0)}};
     try {
-      const content = splitContent(values[offset++],field.type);
+      const content = splitContent(values[offset++]!,field.type);
       if (field.calendar && content.kind === 'date') {
         const [year,month,day] = content.iso!.slice(0,10).split('-').map(Number);
         return {cell,content:{kind:'number',value:xlsxDateTimeToSerial({year:year!,month:month!,day:day!},form.dateSystem)}};
       }
       return {cell,content};
     } catch (error) {
-      throw new Error(field.header + ' · ' + cell + ' · ' + (error as Error).message);
+      throw new Error(field.header + ' · ' + cell + ' · ' + (error instanceof Error ? error.message : String(error)));
     }
   });
 }
 
-export function prepareXlsxRecordAppend(ast: SpreadsheetSnapshot, form: any) {
+export function prepareXlsxRecordAppend(ast: SpreadsheetSnapshot, form: Form) {
   const {sheet,range,table,row,expansion,fields,moving} = form;
   const selected = (cell: XlsxCellReference) => cell.column >= range.start.column && cell.column <= range.end.column && cell.row >= row && cell.row <= expansion;
   const presentations = new Map(sheet.cellPresentations);
-  const cells = sheet.cells.filter((cell: any) => !selected(cell));
+  const cells = sheet.cells.filter((cell) => !selected(cell));
   const moved = sheet.cells.filter(moving);
   const changes = [];
-  const references = new Set();
+  const references = new Set<string>();
   for (const cell of sheet.cells.filter(selected)) {
     presentations.delete(cell.reference);
     references.add(cell.reference);
@@ -142,7 +146,7 @@ export function prepareXlsxRecordAppend(ast: SpreadsheetSnapshot, form: any) {
     changes.push(Object.freeze({kind:'replace',nodeId,before:cell,after}));
     references.add(ref);
   }
-  const styles: Record<string, any> = {};
+  const styles: Record<string, number> = {};
   for (const field of fields) {
     const ref = address(row,field.column);
     const position = {reference:ref,row,column:field.column};
@@ -150,7 +154,7 @@ export function prepareXlsxRecordAppend(ast: SpreadsheetSnapshot, form: any) {
     const styleIndex = field.styleIndex ?? (!table ? existing?.styleIndex : undefined);
     if (styleIndex !== undefined) {
       styles[ref] = styleIndex;
-      cells.push(Object.freeze({id:`${sheet.id}:cell:${ref}`,...position,styleIndex,storageType:'n'}));
+      cells.push(Object.freeze({id:`${sheet.id}:cell:${ref}`,...position,styleIndex,storageType:'n',phonetic:false}));
     }
     const presentation = field.presentation ?? (!table ? sheet.cellPresentations.get(ref) : undefined);
     if (presentation) presentations.set(ref,Object.freeze({...presentation,...position}));
@@ -158,24 +162,24 @@ export function prepareXlsxRecordAppend(ast: SpreadsheetSnapshot, form: any) {
   }
   const nextRange = table ? `${range.startCell}:${address(expansion,range.end.column)}` : undefined;
   const filterRange = table ? range.startCell+':'+address(row,range.end.column) : undefined;
-  const expandTable = (item: Record<string, any>) => {
+  const expandTable = (item: typeof sheet.tables[number]) => {
     if (!item.filter) return Object.freeze({...item,range:nextRange});
     const {missingReference,...filter} = item.filter;
     return Object.freeze({...item,range:nextRange,filter:Object.freeze({...filter,reference:filterRange})});
   };
-  const tables = !table ? sheet.tables : Object.freeze(sheet.tables.map((item: any) => item === table ? expandTable(item) : item));
+  const tables = !table ? sheet.tables : Object.freeze(sheet.tables.map((item) => item === table ? expandTable(item) : item));
   if (table) changes.push(Object.freeze({kind:'property',nodeId:`xlsx:table:${table.id}`,property:'range',before:table.range,after:nextRange}));
   const worksheets = new Map(ast.worksheets);
   const meta = createNodeMeta({...ast.meta,dirtyState:'modified'});
-  worksheets.set(sheet.id,Object.freeze({...sheet,cells:Object.freeze(cells.sort((a: Record<string, any>,b: Record<string, any>)=>a.row-b.row || a.column-b.column)),
+  worksheets.set(sheet.id,Object.freeze({...sheet,cells:Object.freeze(cells.sort((a,b)=>a.row-b.row || a.column-b.column)),
     cellPresentations:presentations,tables,meta:createNodeMeta({...sheet.meta,dirtyState:'modified'})}));
-  const workbook = ast.preview.workbook;
-  const projected = workbook.sheets.map((item: Record<string, any>) => {
+  const workbook:{sheets:readonly {id:string;rows:OfficeSpreadsheetRow[];tables?:typeof sheet.tables}[]} = ast.preview.workbook;
+  const projected = workbook.sheets.map((item) => {
     if (item.id !== sheet.id) return item;
-    const rows = new Map<number, Record<string, any>>(item.rows.map((sourceRow: Record<string, any>)=>[sourceRow.index,{...sourceRow,cells:sourceRow.cells.filter((cell: any)=>!selected(cell))}]));
+    const rows = new Map<number, OfficeSpreadsheetRow>(item.rows.map((sourceRow)=>[sourceRow.index,{...sourceRow,cells:sourceRow.cells.filter((cell)=>!selected(cell))}]));
     for (const source of item.rows) {
       if (source.index < row || source.index >= expansion) continue;
-      const target = (rows.get(source.index+1) ?? {index:source.index+1,cells:[]});
+      const target:OfficeSpreadsheetRow = (rows.get(source.index+1) ?? {index:source.index+1,cells:[]});
       for (const cell of source.cells.filter(moving)) {
         const ref = address(cell.row+1,cell.column);
         const formula = cell.formula && translateXlsxFormulaA1References(cell.formula,1,0);
@@ -184,17 +188,17 @@ export function prepareXlsxRecordAppend(ast: SpreadsheetSnapshot, form: any) {
       rows.set(target.index,target);
     }
     return Object.freeze({...item,
-      rows:Object.freeze([...rows.values()].sort((a: Record<string, any>,b: Record<string, any>)=>a.index-b.index).map((entry: Record<string, any>)=>
-        Object.freeze({...entry,cells:Object.freeze(entry.cells.sort((a: Record<string, any>,b: Record<string, any>)=>a.column-b.column))}))),
+      rows:Object.freeze([...rows.values()].sort((a,b)=>a.index-b.index).map((entry)=>
+        Object.freeze({...entry,cells:Object.freeze(entry.cells.sort((a,b)=>a.column-b.column))}))),
       // An AST-only session omits the optional table presentation. The
       // worksheet table above is the binding used for record creation.
-      tables:!table || !item.tables ? item.tables : Object.freeze(item.tables.map((candidate: Record<string, any>) =>
+      tables:!table || !item.tables ? item.tables : Object.freeze(item.tables.map((candidate) =>
         candidate.id === table.id || candidate.name === table.displayName || candidate.name === table.name
           ? expandTable(candidate) : candidate)),
     });
   });
   const edit = Object.freeze({kind:'sheet.appendRecordGrid',sheetId:sheet.id,row,expansion,startColumn:range.start.column,
-    endColumn:range.end.column,styles:Object.freeze(styles),movedStyles:Object.freeze(Object.fromEntries(moved.flatMap((cell: Record<string, any>)=>{
+    endColumn:range.end.column,styles:Object.freeze(styles),movedStyles:Object.freeze(Object.fromEntries(moved.flatMap((cell)=>{
       const style = cell.styleIndex ?? sheet.cellPresentations.get(cell.reference)?.effectiveStyleIndex;
       return style === undefined ? [] : [[address(cell.row+1,cell.column),style]];
     }))),
@@ -204,7 +208,7 @@ export function prepareXlsxRecordAppend(ast: SpreadsheetSnapshot, form: any) {
   const changedNodeIds = Object.freeze([...references].map(ref => `xlsx:cell:${sheet.id}:${ref}`));
   return {changes,changedNodeIds,ast:Object.freeze({...ast,meta,workbook:Object.freeze({...ast.workbook,meta}),worksheets,
     gridEdits:Object.freeze([...ast.gridEdits,edit]),
-    formulaCacheEdits:Object.freeze(ast.formulaCacheEdits.filter((entry: Record<string, unknown>)=>entry.sheetId!==sheet.id || !references.has(entry.reference))),
+    formulaCacheEdits:Object.freeze(ast.formulaCacheEdits.filter((entry: {sheetId:string;reference:string})=>entry.sheetId!==sheet.id || !references.has(entry.reference))),
     dirtyNodeIds:Object.freeze([...new Set([...ast.dirtyNodeIds,...changedNodeIds])]),
     preview:Object.freeze({...ast.preview,workbook:Object.freeze({...workbook,sheets:Object.freeze(projected)})}),
   })};

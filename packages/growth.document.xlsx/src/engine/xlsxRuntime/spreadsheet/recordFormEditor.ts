@@ -1,4 +1,4 @@
-import type { SpreadsheetEdit } from './spreadsheetTypes.js';
+import type { SpreadsheetEdit, XlsxSortStateModel } from './spreadsheetTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -72,14 +72,14 @@ export function resizeRecordTable(entries: Map<string, Uint8Array>,edit: Spreads
   const children=(parent: OoxmlXmlElement | undefined,name: string)=>childOoxmlElements(parent!).filter(n=>n.name.namespaceUri===ns&&n.name.localName===name);
   const [filter] = children(table,'autoFilter');
   if (filter) setOoxmlAttribute(filter,attr('ref'),edit.filterRange);
-  function resizeSort(parent: OoxmlXmlElement | undefined,state: Record<string, any>) {
+  function resizeSort(parent: OoxmlXmlElement | undefined,state: XlsxSortStateModel | undefined) {
     if (!state) return;
     const sort=parent&&children(parent,'sortState')[0];
     const keys=sort&&children(sort,'sortCondition');
     if(!keys||keys.length!==state.conditions.length)
       throw new Error('无法安全缩短含备用内容的表格排序。');
     setOoxmlAttribute(sort,attr('ref'),state.reference);
-    keys.forEach((key,i)=>setOoxmlAttribute(key,attr('ref'),state.conditions[i].reference));
+    keys.forEach((key,i)=>setOoxmlAttribute(key,attr('ref'),state.conditions[i]!.reference));
   }
   resizeSort(table,edit.tableSort);
   resizeSort(filter,edit.filterSort);
