@@ -1663,6 +1663,8 @@ type PdfTextOrigin = {
 type PdfTextSelection = PdfAstSelection & {textOperandIndex:number;start:number;end:number};
 type PdfDecorations = {underline?:boolean; strike?:boolean};
 export interface PdfTextItemSnapshot extends PdfPageTextItemLike {
+  /** Paint order before text grouping, retained for slide conversion. */
+  paintIndex?: number;
   writingMode?:number;
   readingBaseline?:number[];
   readingRegion?:'side-column'|'vertical';

@@ -750,7 +750,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         if(request.slideObjects===true){
           const {slideObjects}=await import('./slide-objects.js');
           const cancel=signal??new AbortController().signal;
-          const paper=record(result.pages[0]);
+          const paper=outputPage;
           const projected=await slideObjects(paper,cancel,async renderOps=>{
             const {canvas,createCanvas,width,height}=await raster({...result,pages:[{...paper,renderOps}]},async id=>{
               const image=await document.readImageResourceBuffer(id);

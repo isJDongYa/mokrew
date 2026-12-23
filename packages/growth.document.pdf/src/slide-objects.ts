@@ -1,8 +1,22 @@
-type Fields=Record<string,any>;
-type Matrix=[number,number,number,number,number,number];
+import type {
+  PdfMatrix as Matrix, PdfPreviewPageSnapshot, PdfRenderOpSnapshot, PdfTextItemSnapshot,
+} from './engine/pdfRuntime/pdfTypes.js';
 type Box={x:number;y:number;width:number;height:number};
 type Graphic={matrix:Matrix;fill:string;stroke:string;lineWidth:number;dash:boolean;effect?:string};
-type Item={index:number;kind:string;bounds:Box;reason?:string;[key:string]:unknown};
+type Stroke = { color: string; width: number };
+type Item = { index: number; bounds: Box } & (
+  | { kind: 'text'; text: string; color: string; font?: string; fontSize: number; selection?: PdfTextItemSnapshot['astSelection'] }
+  | { kind: 'picture'; resourceId: string }
+  | { kind: 'rectangle'; fill: { kind: 'none' } | { color: string }; line: { kind: 'none' } | Stroke }
+  | { kind: 'line'; line: Stroke; flipHorizontal: boolean; flipVertical: boolean }
+  | { kind: 'raster'; end: number; reason: string; base64?: string }
+  | { kind: 'page'; reason: string }
+);
+type Omitted = { index: number; end: number; reason: 'no-visible-pixels' };
+type SlideObjects = { objects: Item[]; omitted: Omitted[] };
+function isMatrix(value: number[] | undefined): value is Matrix {
+  return value?.length === 6 && value.every(Number.isFinite);
+}
 const paints=new Set(['fill','stroke','fillStroke','showGlyphRun','paintShading','drawImage','drawImageMask','drawInlineImage']);
 const colour=(value:number[])=>'#'+value.map(v=>Math.round(Math.max(0,Math.min(1,v))*255).toString(16).padStart(2,'0')).join('');
 const axis=([a,b,c,d]:Matrix)=>a>0&&d>0&&Math.abs(b)+Math.abs(c)<1e-6;
@@ -12,19 +26,23 @@ function multiply([a,b,c,d,e,f]:Matrix,[g,h,i,j,k,l]:Matrix):Matrix {
 
 // Paint indices are produced during AST interpretation before logical reading
 // order or text joining. Sharing a physical resource never joins its placements.
-export async function slideObjects(page:Fields,signal:AbortSignal,render:(ops:Fields[])=>Promise<{bounds:Box;base64:string}|undefined>){
-  const ops:Fields[]=page.renderOps;
-  const labels=new Map<number,Fields>();
-  for(const text of page.textItems)if(Number.isInteger(text.paintIndex))labels.set(text.paintIndex,text);
-  const objects:Item[]=[],omitted:Fields[]=[];
+export async function slideObjects(
+  page: Pick<PdfPreviewPageSnapshot, 'renderOps' | 'textItems' | 'width' | 'height'>,
+  signal: AbortSignal,
+  render: (ops: PdfRenderOpSnapshot[]) => Promise<{ bounds: Box; base64: string } | undefined>,
+): Promise<SlideObjects> {
+  const ops=page.renderOps;
+  const labels=new Map<number,PdfTextItemSnapshot>();
+  for(const text of page.textItems)if(text.paintIndex!==undefined&&Number.isInteger(text.paintIndex))labels.set(text.paintIndex,text);
+  const objects:Item[]=[],omitted:Omitted[]=[];
   const width=page.width,height=page.height;
   const paper={x:0,y:0,width,height};
-  const whole=(reason:string)=>({objects:[{kind:'page',index:0,bounds:paper,reason}],omitted:[]});
+  const whole=(reason:string):SlideObjects=>({objects:[{kind:'page',index:0,bounds:paper,reason}],omitted:[]});
   if(ops.some(op=>['setGraphicsBlendMode','beginTransparencyGroup','setSoftMask'].includes(op.type)||
     op.type==='showGlyphRun'&&op.renderingMode>=4))return whole('dependent-compositing');
   let state:Graphic={matrix:[1,0,0,1,0,0],fill:'#000000',stroke:'#000000',lineWidth:1,dash:false};
   const stack:Graphic[]=[];
-  let path:Fields[]=[];
+  let path:PdfRenderOpSnapshot[]=[];
   const point=(x:number,y:number)=>{
     const [a,b,c,d,e,f]=state.matrix;
     return {x:a*x+c*y+e,y:height-(b*x+d*y+f)};
@@ -39,7 +57,10 @@ export async function slideObjects(page:Fields,signal:AbortSignal,render:(ops:Fi
     switch(kind){
       case 'save':stack.push({...state});continue;
       case 'restore':state=stack.pop()??state;continue;
-      case 'transform':state.matrix=multiply(state.matrix,op.matrix);continue;
+      case 'transform':
+        if (!isMatrix(op.matrix)) return whole('invalid-transform');
+        state.matrix=multiply(state.matrix,op.matrix);
+        continue;
       case 'beginPath':case 'endPath':path=[];continue;
       case 'setFillColor':state.fill=colour(op.color);continue;
       case 'setStrokeColor':state.stroke=colour(op.color);continue;
@@ -54,7 +75,7 @@ export async function slideObjects(page:Fields,signal:AbortSignal,render:(ops:Fi
     let item:Item|undefined;
     const stroke={color:state.stroke,width:Math.max(.1,state.lineWidth*Math.hypot(state.matrix[0],state.matrix[1]))};
     if(!state.effect){
-      if(kind==='showGlyphRun'&&op.renderingMode===0&&run&&run.text.trim()&&axis(run.transform)&&run.width>0&&run.height>0){
+      if(kind==='showGlyphRun'&&op.renderingMode===0&&run&&run.text.trim()&&isMatrix(run.transform)&&axis(run.transform)&&run.width>0&&run.height>0){
         item={index,kind:'text',bounds:{x:run.x,y:height-run.y-run.height,width:run.width,height:run.height},
           text:run.text,color:state.fill,font:run.fontName,fontSize:run.height,selection:run.astSelection};
       }else if(kind==='drawImage'&&axis(state.matrix)&&op.resourceId){
@@ -92,7 +113,7 @@ export async function slideObjects(page:Fields,signal:AbortSignal,render:(ops:Fi
     if(item.kind!=='raster'){resolved.push(item);continue}
     // Replay state and clipping, painting only the contiguous unsupported group.
     // Never take a crop of the composite page, which would duplicate nearby text.
-    const opsForLayer=ops.filter((op,i)=>!paints.has(op.type)||i>=item.index&&i<=Number(item.end));
+    const opsForLayer=ops.filter((op,i)=>!paints.has(op.type)||i>=item.index&&i<=item.end);
     const layer=await render(opsForLayer);
     signal.throwIfAborted();
     if(!layer){omitted.push({index:item.index,end:item.end,reason:'no-visible-pixels'});continue}

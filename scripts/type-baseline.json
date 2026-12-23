@@ -90,7 +90,6 @@
   "packages/growth.document.pdf/src/pdf-display.ts": {"unsafe-value":3},
   "packages/growth.document.pdf/src/pptx-layers.ts": {"unsafe-value":2},
   "packages/growth.document.pdf/src/scan-pages.ts": {"unsafe-value":6},
-  "packages/growth.document.pdf/src/slide-objects.ts": {"explicit-any":1,"unsafe-value":52},
   "packages/growth.document.pdf/src/ui/office-pdf-annotations.ts": {"unsafe-value":8},
   "packages/growth.document.pdf/src/ui/office-pdf-catalog.ts": {"unsafe-value":4},
   "packages/growth.document.pdf/src/ui/office-pdf-redaction.ts": {"unsafe-value":10},
