@@ -607,8 +607,11 @@ test('K049 local variables, nested closures and worksheet renaming do not captur
   s.apply({kind:'workbook.renameSheet',sheetId,name:'rate'});
   s.apply(set('B2',10));
   assert.equal(read(s,'A2').value,63);
-  assert.equal(read(open('named.xlsx',s.serialize()),'A2').value,63);
-  assert.match(read(s,'A2').formula.text,/rate,50,fn\(/u);
+  const reopened=open('named.xlsx',s.serialize());
+  assert.equal(read(reopened,'A2').value,63);
+  const stored="_xlfn.LET(_xlpm.rate,3,_xlpm.fn,_xlfn.LAMBDA(_xlpm.v,_xlpm.v+_xlpm.rate),_xlfn.LET(_xlpm.rate,50,_xlpm.fn('rate'!B2)+_xlpm.rate))";
+  assert.equal(read(s,'A2').formula.text,stored);
+  assert.equal(read(reopened,'A2').formula.text,stored);
 });
 
 test('K039 K089 differential number format uses current cross-sheet values for grid, CSV, print and Agent',()=>{

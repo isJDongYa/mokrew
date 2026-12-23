@@ -1,8 +1,7 @@
 import { childOoxmlElements, getOoxmlAttribute } from './xmlAst.js';
 import { OOXML_NAMESPACE } from './namespaces.js';
 
-import type { OoxmlXmlElement as Element } from './types.js';
-type Variant = { valueType: string; value: unknown };
+import type { OoxmlXmlElement as Element, OoxmlPropertyVariant, OoxmlCustomProperty } from './types.js';
 type Diagnostic = { partPath: string; field: string; message: string };
 const dc = 'http://purl.org/dc/elements/1.1/';
 const terms = 'http://purl.org/dc/terms/';
@@ -74,27 +73,26 @@ export function checkPropertyScalar(kind: 'core' | 'extended', name: string, raw
     return raw;
 }
 
-function readValue(element: Element, namespace: string, depth = 0): Variant {
+function readValue(element: Element, namespace: string, depth = 0): OoxmlPropertyVariant {
     const type = element.name.localName;
     if (element.name.namespaceUri !== namespace || depth > 64) fail('variant namespace or depth');
     const nodes = childOoxmlElements(element, undefined, undefined);
     const raw = text(element);
-    let value: unknown = raw;
+    let value: OoxmlPropertyVariant['value'] = raw;
     if (type === 'variant') {
         if (nodes.length !== 1 || raw.trim()) fail('variant cardinality');
         return readValue(nodes[0]!, namespace, depth + 1);
     }
     if (type === 'vector' || type === 'array') {
         const baseType = getOoxmlAttribute(element, '', 'baseType');
-        if (!(type === 'vector' ? vectorTypes : arrayTypes).has(baseType!) || raw.trim()
+        if (baseType === undefined || !(type === 'vector' ? vectorTypes : arrayTypes).has(baseType) || raw.trim()
             || nodes.some(node => node.name.localName !== baseType)) fail(type + ' baseType');
-        const limits: Record<string, number> = {};
-        if (type === 'array') {
-            limits.lBounds = Number(integer('i4', getOoxmlAttribute(element, '', 'lBounds') ?? ''));
-            limits.uBounds = Number(integer('i4', getOoxmlAttribute(element, '', 'uBounds') ?? ''));
-        }
-        const size = type === 'vector' ? Number(integer('ui4', getOoxmlAttribute(element, '', 'size') ?? ''))
-            : limits.uBounds! - limits.lBounds! + 1;
+        const limits = type === 'array' ? {
+            lBounds: Number(integer('i4', getOoxmlAttribute(element, '', 'lBounds') ?? '')),
+            uBounds: Number(integer('i4', getOoxmlAttribute(element, '', 'uBounds') ?? '')),
+        } : undefined;
+        const size = limits ? limits.uBounds - limits.lBounds + 1
+            : Number(integer('ui4', getOoxmlAttribute(element, '', 'size') ?? ''));
         if (nodes.length !== size) fail(type + ' size');
         const items = Object.freeze(nodes.map(node => readValue(node, namespace, depth + 1)));
         value = Object.freeze({ baseType, size, ...limits, items });
@@ -159,7 +157,7 @@ function extendedValue(element: Element) {
 export function readOoxmlPackageProperties(parts: Record<string, string>, readPart: (path: string) => import('./types.js').OoxmlXmlDocument, projectCustom?: import('./types.js').OoxmlPackageModelLimits['projectCustomProperties']) {
     const diagnostics: Diagnostic[] = [];
     const core = new Map<string, unknown>(), extended = new Map<string, unknown>();
-    const custom: Record<string, unknown>[] = [];
+    const custom: OoxmlCustomProperty[] = [];
     const names = new Set<string>(), ids = new Set<string>();
     for (const kind of ['core', 'extended', 'custom']) {
         const partPath = parts[kind];
@@ -192,7 +190,7 @@ export function readOoxmlPackageProperties(parts: Record<string, string>, readPa
                 const name = getOoxmlAttribute(element, '', 'name') ?? '';
                 const formatId = getOoxmlAttribute(element, '', 'fmtid') ?? '';
                 if (!/^\{[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\}$/iu.test(formatId)) fail('fmtid');
-                const propertyId = integer('i4', getOoxmlAttribute(element, '', 'pid') ?? '');
+                const propertyId = Number(integer('i4', getOoxmlAttribute(element, '', 'pid') ?? ''));
                 const id = formatId.toUpperCase() + '#' + propertyId;
                 if (ids.has(id)) fail('duplicate pid ' + id);
                 if (name && names.has(name)) fail('duplicate name ' + name);

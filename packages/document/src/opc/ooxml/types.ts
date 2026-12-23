@@ -108,7 +108,7 @@ export interface OoxmlPackageModelLimits {
   readonly allowEquivalentDefaults?: boolean;
   readonly allowUnnamedCustomProperties?: boolean;
   readonly packIri?: boolean;
-  readonly projectCustomProperties?: (document: OoxmlXmlDocument) => readonly Record<string, unknown>[];
+  readonly projectCustomProperties?: (document: OoxmlXmlDocument) => readonly OoxmlCustomProperty[];
   readonly maxRelationshipParts?: number;
   readonly maxRelationshipsPerPart?: number;
   readonly maxTotalRelationships?: number;
@@ -127,7 +127,7 @@ export interface OoxmlPackageModel {
   readonly properties: {
     readonly core: Readonly<Record<string, unknown>>;
     readonly extended: Readonly<Record<string, unknown>>;
-    readonly custom: readonly (OoxmlCustomProperty | Record<string, unknown>)[];
+    readonly custom: readonly OoxmlCustomProperty[];
   };
   readonly specialParts: {
     readonly macros: readonly string[];
@@ -139,6 +139,7 @@ export interface OoxmlPackageModel {
 }
 
 export interface OoxmlContentTypesModel {
+  readonly diagnostics?: readonly { readonly code: 'duplicate-default'; readonly extension: string; readonly contentType: string }[];
   readonly defaults: Readonly<Record<string, string>>;
   readonly overrides: Readonly<Record<string, string>>;
   packIri?: boolean;
@@ -162,12 +163,22 @@ export interface OoxmlPackageRelationship {
 
 export type OoxmlPropertyValue = string | number | boolean;
 
-export interface OoxmlCustomProperty {
+export interface OoxmlPropertyVariant {
+  readonly valueType: string;
+  readonly value: OoxmlPropertyValue | null | {
+    readonly baseType: string;
+    readonly size: number;
+    readonly lBounds?: number;
+    readonly uBounds?: number;
+    readonly items: readonly OoxmlPropertyVariant[];
+  };
+}
+
+export interface OoxmlCustomProperty extends OoxmlPropertyVariant {
   readonly name: string;
   readonly propertyId: number;
   readonly formatId: string;
-  readonly valueType: string;
-  readonly value: OoxmlPropertyValue;
+  readonly linkTarget?: string;
 }
 
 export type ResolvedOoxmlPackageModelLimits = Required<Pick<OoxmlPackageModelLimits, `max${string}` & keyof OoxmlPackageModelLimits>>;
