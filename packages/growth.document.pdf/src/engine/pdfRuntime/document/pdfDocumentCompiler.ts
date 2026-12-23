@@ -11,7 +11,7 @@ import type { createPdfProtectedIncrementalUpdate } from './pdfProtectedIncremen
 
 type PdfCompileOptions = {
   mode?: 'incremental' | 'full';
-  protection?: ReturnType<typeof createPdfProtectedIncrementalUpdate>;
+  protection?: ReturnType<typeof createPdfProtectedIncrementalUpdate> | ReturnType<typeof import('../editing/pdfLegacyPageReorder.js').openPdfLegacyPageReorder>;
   preservePageTree?: boolean;
   linearized?: boolean;
   filter?: Parameters<typeof rewritePdfDocument>[1];

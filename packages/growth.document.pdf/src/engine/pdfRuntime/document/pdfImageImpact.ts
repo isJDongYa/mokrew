@@ -3,7 +3,7 @@ import { readPdfAstContentStream, type createPdfDocumentAst } from './pdfDocumen
 import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 
 type Ast=ReturnType<typeof createPdfDocumentAst>;
-type ImageCommand={kind:string;pageNumber:number;target?:{transformOperatorIndex?:number;nested?:unknown}};
+type ImageCommand={kind?:string;pageNumber?:number;target?:{transformOperatorIndex?:number;nested?:unknown}};
 type Rect=readonly [number,number,number,number];
 function matrixValues(value:readonly unknown[]):value is readonly [number,number,number,number,number,number] {
   return value.length===6 && value.every(Number.isFinite);
@@ -56,10 +56,11 @@ function visibleImage(ast:Ast,pageNumber:number,index:number) {
 }
 
 export function imageImpact(before:Ast,after:Ast,command?:ImageCommand) {
-  if(!command || command.target?.nested || !['pdf.setImagePlacement','pdf.replaceImageOccurrence','pdf.setImageCrop','pdf.setImageOpacity'].includes(command.kind))return;
+  if(!command?.kind || command.target?.nested || !['pdf.setImagePlacement','pdf.replaceImageOccurrence','pdf.setImageCrop','pdf.setImageOpacity'].includes(command.kind))return;
   const index=command.target?.transformOperatorIndex;
   if(index===undefined || !Number.isSafeInteger(index) || index<1)return;
   const page=command.pageNumber;
+  if (page===undefined) return;
   const old=visibleImage(before,page,index),next=visibleImage(after,page,index);
   if(!old || !next)return;
   const change={page,before:old,after:next,paddingPixels:2};

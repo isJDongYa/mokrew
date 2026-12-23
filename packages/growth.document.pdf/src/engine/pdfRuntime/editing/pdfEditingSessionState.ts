@@ -2,7 +2,7 @@ type EditingState = {
     sessionId: string;
     filePath: string;
     sourceDigest: string;
-    documentAst: {revision: number};
+    documentAst: {revision: number} | undefined;
     cursor: number;
     cleanCursor: number;
     history: readonly unknown[];
@@ -11,7 +11,7 @@ type EditingState = {
 };
 
 export function pdfEditingSessionState(session: EditingState) {
-    if (!session.model) throw new Error('PDF document session is closed');
+    if (!session.model || !session.documentAst) throw new Error('PDF document session is closed');
     return Object.freeze({
         id: session.sessionId,
         filePath: session.filePath,

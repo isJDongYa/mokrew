@@ -1,4 +1,4 @@
-import type { PdfEditParameters, PdfFormFieldSnapshot, PdfTextState } from '../pdfTypes.js';
+import type { PdfFormFieldSnapshot, PdfTextState } from '../pdfTypes.js';
 import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { taggedFormAppearances } from './pdfTaggedFormFont.js';
@@ -39,13 +39,13 @@ export function writePdfAppendedTextFont({ nextRef, addObject, completeMetrics }
     return reference;
 }
 
-export function pdfAppendedTextOperations(command: PdfEditParameters, fontName = 'MokrewHelvetica', alphaName: string, encodedText=command.text) {
+export function pdfAppendedTextOperations(command: import('./pdfPageDecorations.js').AppendedText, fontName = 'MokrewHelvetica', alphaName: string | undefined, encodedText=command.text) {
     const color = command.color ?? [0, 0, 0];
     const fontSize = command.fontSize ?? 12;
     const radians = (command.rotationDegrees ?? 0) * Math.PI / 180;
     const cos = Math.cos(radians), sin = Math.sin(radians);
     const matrix = [cos, sin, -sin, cos, command.x, command.y].map(value => Number(formatNumber(value)));
-    const operation = (operator: string, operands: any[] = []) => ({ operator, operands });
+    const operation = (operator: string, operands: PdfValue[] = []) => ({ operator, operands });
     const shows = [operation('Tm',matrix),operation('Tj',[encodedText])];
     if (command.boxWidth!==undefined || /[\r\n]/u.test(command.text)) {
         const text=command.text.replace(/\r\n?/gu,'\n').replace(/\t/gu,'    ');

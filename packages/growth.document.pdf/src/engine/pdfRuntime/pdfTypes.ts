@@ -2064,6 +2064,31 @@ type PdfEditorCommandKind =
   | 'pdf.writeContentsPage' | 'pdf.writeOcrEditableBlocks' | 'pdf.writeOcrTextLayer';
 
 interface PdfEditorInputs {
+  'pdf.removePageWatermark': Parameters<typeof import('./editing/pdfPageDecorations.js').selectedPdfDecoration>[2] & {pageNumber: number};
+  'pdf.removePageDecoration': Parameters<typeof import('./editing/pdfPageDecorations.js').selectedPdfDecoration>[2] & {pageNumber: number};
+  'pdf.duplicatePage': {pageNumber: number; position: number; preserveSourceLabel?: boolean};
+  'pdf.keepPages': {pageNumbers: number[]};
+  'pdf.movePage': {pageNumber: number; position: number};
+  'pdf.deletePage': {pageNumber: number};
+  'pdf.insertBlankPage': {position: number; width: number; height: number};
+  'pdf.stitchPages': Parameters<typeof import('./editing/pdfPageStitch.js').planPdfPageStitch>[1];
+  'pdf.replaceImageDefinition': Parameters<typeof import('./editing/pdfImageDefinition.js').planPdfImageDefinition>[1];
+  'pdf.deleteVectorPath': Parameters<typeof import('./editing/pdfPageVectorEditing.js').planPdfDeleteVectorPath>[1];
+  'pdf.setVectorOutline': Parameters<typeof import('./editing/pdfPageVectorEditing.js').planPdfVectorOutline>[1];
+  'pdf.setVectorVertices': Parameters<typeof import('./editing/pdfPageVectorEditing.js').planPdfVectorVertices>[1];
+  'pdf.orderVectorShape': Parameters<typeof import('./editing/pdfPageVectorEditing.js').planPdfVectorOrder>[1];
+  'pdf.moveVectorShape': Parameters<typeof import('./editing/pdfPageVectorEditing.js').planPdfVectorMove>[1];
+  'pdf.transformVectorShape': Parameters<typeof import('./editing/pdfPageVectorEditing.js').planPdfTransformVectorShape>[1];
+  'pdf.groupVectorShapes': Parameters<typeof import('./editing/pdfPageVectorEditing.js').planPdfVectorGroup>[1];
+  'pdf.ungroupVectorShapes': Parameters<typeof import('./editing/pdfPageVectorEditing.js').planPdfVectorGroup>[1];
+  'pdf.useDefaultProcessScreen': Parameters<typeof import('./editing/pdfProcessScreenEditing.js').planPdfProcessScreenDefault>[1];
+  'pdf.setProcessScreenOrigin': Parameters<typeof import('./editing/pdfProcessScreenEditing.js').planPdfProcessScreenOrigin>[1];
+  'pdf.setLegacyProcessCurve': Parameters<typeof import('./editing/pdfProcessScreenEditing.js').planPdfLegacyProcessCurve>[1];
+  'pdf.writeContentsPage': Parameters<typeof import('./editing/pdfContentsPages.js').buildPdfContentsPage>[1];
+  'pdf.setTextStyle': Parameters<typeof import('./editing/pdfTextStyleEditing.js').planPdfTextStyle>[1];
+  'pdf.replaceTextWithFont': Parameters<typeof import('./editing/pdfTextStyleEditing.js').planPdfTextStyle>[1];
+  'pdf.reflowTextBlock': Parameters<typeof import('./editing/pdfTextStyleEditing.js').planPdfTextStyle>[1];
+  'pdf.clearTextStyle': Parameters<typeof import('./editing/pdfTextStyleEditing.js').planPdfTextStyle>[1];
   'pdf.addRedactAnnotation': import('./editing/pdfRedactAnnotationEditing.js').RedactionCommand & {
     pageNumber:number; x:number; y:number; width:number; height:number;
   };
@@ -2085,7 +2110,7 @@ interface PdfEditorInputs {
   'pdf.setSignatureAppearance': Parameters<typeof import('./editing/pdfSignatureAppearance.js').pdfSignatureAppearancePlan>[1];
   'pdf.transformPageContent': Parameters<typeof import('./editing/pdfPageContentTransform.js').validatePdfContentTransform>[0];
   'pdf.addVectorShape': Parameters<typeof import('./editing/pdfPageVectorEditing.js').validatePdfVectorShape>[0];
-  'pdf.appendText': Parameters<typeof import('./editing/pdfPageDecorations.js').validatePdfDecoration>[0];
+  'pdf.appendText': import('./editing/pdfPageDecorations.js').AppendedText & {pageNumber:number};
 }
 type PdfEditorCommand = {
   [K in PdfEditorCommandKind]: { readonly kind: K; readonly [field: string]: any }
@@ -2370,5 +2395,6 @@ export interface PdfImageResourceBuffer {
 }
 
 export interface PdfEditParameters {
+  readonly kind?: string;
   readonly [field: string]: any;
 }

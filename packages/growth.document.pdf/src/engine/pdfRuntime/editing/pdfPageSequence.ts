@@ -25,22 +25,28 @@ export function validatePagePosition(position: number, maximum: number, operatio
     }
 }
 
-export function effectiveVirtualPages(originalPages: any[], commands: any[]) {
-    const pages = originalPages.map((page) => ({ ...page }));
+export function effectiveVirtualPages(originalPages: PdfPageModel[], commands: readonly import('../pdfTypes.js').Pdf2DocumentEditCommand[]) {
+    const pages: ((PdfPageModel & {duplicated?: boolean}) | {blank: true; pageRef?: undefined; duplicated?: boolean})[] = originalPages.map((page) => ({ ...page }));
     for (const command of commands) {
         if (command.kind === 'pdf.insertBlankPage') pages.splice(command.position - 1, 0, { blank: true });
         else if (command.kind === 'pdf.duplicatePage') {
             const source = pages[command.pageNumber - 1];
+            if (!source) throw new RangeError('Invalid PDF page to duplicate');
             pages.splice(command.position - 1, 0, { ...source, duplicated: true });
         }
         else if (command.kind === 'pdf.deletePage') pages.splice(command.pageNumber - 1, 1);
         else if (command.kind === 'pdf.movePage') {
             const [page] = pages.splice(command.pageNumber - 1, 1);
+            if (!page) throw new RangeError('Invalid PDF page to move');
             pages.splice(command.position - 1, 0, page);
         }
         else if (command.kind === 'pdf.keepPages') {
             const current = [...pages];
-            pages.splice(0, pages.length, ...command.pageNumbers.map((pageNumber: number) => current[pageNumber - 1]));
+            pages.splice(0, pages.length, ...command.pageNumbers.map(pageNumber => {
+                const page = current[pageNumber - 1];
+                if (!page) throw new RangeError('Invalid PDF page selection');
+                return page;
+            }));
         }
     }
     return pages;

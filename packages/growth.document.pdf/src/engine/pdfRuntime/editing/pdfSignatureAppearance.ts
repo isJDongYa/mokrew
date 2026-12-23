@@ -30,7 +30,7 @@ export function pdfSignatureAppearancePlan(document: PdfDocumentModel, command: 
 }
 
 export function writePdfSignatureAppearance(
-  document: PdfDocumentModel, command: Command, nextRef: () => Ref, addObject: (ref: Ref, value: unknown) => void,
+  document: PdfDocumentModel, command: Command, nextRef: () => Ref, addObject: (ref: Ref, value: import('@mokrew/document/pdf/syntax/pdfValues').PdfValue) => void,
 ) {
   const { ref, annotation, width, height, image } = pdfSignatureAppearancePlan(document, command);
   const resource = addPdfImageObjects(image, nextRef, addObject);

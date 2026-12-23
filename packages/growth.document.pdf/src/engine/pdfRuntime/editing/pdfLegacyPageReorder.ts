@@ -1,3 +1,4 @@
+import type { Pdf2DocumentEditCommand } from '../pdfTypes.js';
 import type { PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { randomBytes } from 'node:crypto';
@@ -59,14 +60,14 @@ export function openPdfLegacyPageReorder(locked: PdfDocumentModel, authenticated
 
   let open = true;
   return {
-    buildMutation(model: PdfDocumentModel, commands: any[]) {
+    buildMutation(model: PdfDocumentModel, commands: readonly Pdf2DocumentEditCommand[]) {
       const current = model.getPages();
       if (commands.some(command => command.kind !== 'pdf.movePage'
         && (command.kind !== 'pdf.keepPages' || command.pageNumbers.length !== current.length))) {
         throw new Error('此旧版加密 PDF 只允许移动页面。');
       }
       const reordered = effectiveVirtualPages(current, commands).map(({ pageRef }) => pageRef);
-      return { objects: [{ ref: tree.rootRef, value: { kind: 'dict', entries: { ...tree.root.entries, Kids: reordered } } }] };
+      return { objects: [{ ref: tree.rootRef, value: { kind: 'dict' as const, entries: { ...tree.root.entries, Kids: reordered } } }] };
     },
     matches(model: PdfDocumentModel) { return open && model === authenticated; },
     protectObject(_model: unknown, ref: PdfRefValue, value: PdfValue) {

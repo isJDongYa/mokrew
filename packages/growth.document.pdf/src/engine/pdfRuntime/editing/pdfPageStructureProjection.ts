@@ -12,11 +12,10 @@ type Page=ReturnType<Model['getPages']>[number];
 type Entries=Record<string,unknown>;
 type Ref=ReturnType<typeof pdfRef>;
 type Dictionary=ReturnType<typeof pdfDict>;
-type Write=(ref:Ref,value:unknown)=>void;
+type Write=(ref:Ref,value:PdfValue)=>void;
 function key(ref:unknown) {
     if(!isPdfRef(ref))throw new Error('结构标签的关联对象必须可定位。');
-    const r=ref as Ref;
-    return objectKey(r.objectNumber,r.generationNumber);
+    return objectKey(ref.objectNumber,ref.generationNumber);
 }
 function dict(model:Model,ref:unknown) {
     const value=model.resolve(ref);

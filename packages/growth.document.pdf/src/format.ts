@@ -1310,7 +1310,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           }
           const { resolvePdfEditorSelection }=await import('./engine/pdfRuntime/editing/pdfDocumentEditor.js');
           const resolved=resolvePdfEditorSelection(ast,{...command,operation:'replaceTextWithFont'});
-          const measured=planPdfTextStyle(model,resolved as Parameters<typeof planPdfTextStyle>[1],engineOptions.environmentBonds,'replacement').replacement;
+          const measured=planPdfTextStyle(model,resolved,engineOptions.environmentBonds,'replacement').replacement;
           if (measured?.fits && command.replacement?.missingOnly) {
             const {previewPdfDocumentAstCommand}=await import('./engine/pdfRuntime/editing/pdfDocumentSession.js');
             previewPdfDocumentAstCommand(ast,{...command,operation:'replaceTextWithFont'});

@@ -34,7 +34,7 @@ import { validatePdfAttachmentCommand, writePdfAttachments } from './pdfAttachme
 import { addPdfEmbeddedMediaAnnotation, validatePdfEmbeddedMediaCommand } from './pdfEmbeddedMediaEditing.js';
 import { validatePdfFileAttachmentAnnotationCommand } from './pdfFileAttachmentAnnotationEditing.js';
 import { addPdfFileAttachmentAnnotation, updatePdfFileAttachmentAnnotation } from './pdfFileAttachmentAnnotationMutation.js';
-import { createPdfDocumentSessionClass } from './pdfDocumentSessionLifecycle.js';
+import { type PdfSessionOptions, createPdfDocumentSessionClass } from './pdfDocumentSessionLifecycle.js';
 import { editPdfDocumentAst } from './pdfDocumentEditor.js';
 import { planPdfPageStitch } from './pdfPageStitch.js';
 import { planPdfContentTransform, validatePdfContentTransform } from './pdfPageContentTransform.js';
@@ -88,41 +88,44 @@ export const Pdf2DocumentSession = createPdfDocumentSessionClass({
     validateCommand: validatePdfCommand,
 });
 
-const graphicObjectPlanners = {
-    'pdf.stitchPages':planPdfPageStitch,
-    'pdf.replaceImageDefinition': planPdfImageDefinition,
-    'pdf.addReusableForm': planPdfAddReusableForm,
-    'pdf.placeReusableForm': planPdfPlaceReusableForm,
-    'pdf.detachFormInstance': planPdfDetachFormInstance,
-    'pdf.deleteFormInstance': planPdfDeleteFormInstance,
-    'pdf.deleteVectorPath': planPdfDeleteVectorPath,
-    'pdf.setFormInstanceFill': planPdfSetFormInstanceFill,
-    'pdf.setVectorOutline': planPdfVectorOutline,
-    'pdf.setVectorVertices': planPdfVectorVertices,
-    'pdf.orderVectorShape': planPdfVectorOrder,
-    'pdf.moveVectorShape': planPdfVectorMove,
-    'pdf.transformFormInstance': planPdfTransformFormInstance,
-    'pdf.transformVectorShape': planPdfTransformVectorShape,
-    'pdf.groupVectorShapes': planPdfVectorGroup,
-    'pdf.ungroupVectorShapes': planPdfVectorGroup,
-    'pdf.useDefaultProcessScreen': planPdfProcessScreenDefault,
-    'pdf.setProcessScreenOrigin': planPdfProcessScreenOrigin,
-    'pdf.setLegacyProcessCurve': planPdfLegacyProcessCurve,
-};
+function planGraphicObject(model: PdfDocumentModel, command: Pdf2DocumentEditCommand) {
+    switch (command.kind) {
+        case 'pdf.stitchPages': return planPdfPageStitch(model, command);
+        case 'pdf.replaceImageDefinition': return planPdfImageDefinition(model, command);
+        case 'pdf.addReusableForm': return planPdfAddReusableForm(model, command);
+        case 'pdf.placeReusableForm': return planPdfPlaceReusableForm(model, command);
+        case 'pdf.detachFormInstance': return planPdfDetachFormInstance(model, command);
+        case 'pdf.deleteFormInstance': return planPdfDeleteFormInstance(model, command);
+        case 'pdf.deleteVectorPath': return planPdfDeleteVectorPath(model, command);
+        case 'pdf.setFormInstanceFill': return planPdfSetFormInstanceFill(model, command);
+        case 'pdf.setVectorOutline': return planPdfVectorOutline(model, command);
+        case 'pdf.setVectorVertices': return planPdfVectorVertices(model, command);
+        case 'pdf.orderVectorShape': return planPdfVectorOrder(model, command);
+        case 'pdf.moveVectorShape': return planPdfVectorMove(model, command);
+        case 'pdf.transformFormInstance': return planPdfTransformFormInstance(model, command);
+        case 'pdf.transformVectorShape': return planPdfTransformVectorShape(model, command);
+        case 'pdf.groupVectorShapes': return planPdfVectorGroup(model, command);
+        case 'pdf.ungroupVectorShapes': return planPdfVectorGroup(model, command);
+        case 'pdf.useDefaultProcessScreen': return planPdfProcessScreenDefault(model, command);
+        case 'pdf.setProcessScreenOrigin': return planPdfProcessScreenOrigin(model, command);
+        case 'pdf.setLegacyProcessCurve': return planPdfLegacyProcessCurve(model, command);
+        default: return undefined;
+    }
+}
 
-export function createPdf2DocumentSession(filePath: string, input: Uint8Array, options: Record<string, any> = {}): InstanceType<typeof Pdf2DocumentSession> {
+export function createPdf2DocumentSession(filePath: string, input: Uint8Array, options: PdfSessionOptions = {}): InstanceType<typeof Pdf2DocumentSession> {
     return new Pdf2DocumentSession(filePath, Buffer.from(input), options);
 }
 
-export function openPdf2CertifiedAnnotationSession(filePath: string, input: any, options: Record<string, any> = {}) {
+export function openPdf2CertifiedAnnotationSession(filePath: string, input: Uint8Array, options: PdfSessionOptions = {}) {
     return Pdf2DocumentSession.openCertified(filePath,input,options,true);
 }
 
-export function openPdf2CertifiedSession(filePath: string, input: Uint8Array, options: Record<string, any> = {}) {
+export function openPdf2CertifiedSession(filePath: string, input: Uint8Array, options: PdfSessionOptions = {}) {
     return Pdf2DocumentSession.openCertified(filePath,input,options);
 }
 
-export function openPdf2CertificateProtectedSession(filePath: string, input: Uint8Array, identity: { bundle: Uint8Array; password: string; }, options: Record<string, any> = {}) {
+export function openPdf2CertificateProtectedSession(filePath: string, input: Uint8Array, identity: { bundle: Uint8Array; password: string; }, options: PdfSessionOptions = {}) {
     return Pdf2DocumentSession.openCertificateProtected(filePath, input, identity, options);
 }
 
@@ -133,22 +136,25 @@ export function previewPdfDocumentCommand(model: PdfDocumentModel, command: PdfE
 
 export function previewPdfDocumentAstCommand(ast: import('../document/pdfDocumentAst.js').PdfDocumentAst, command: PdfEditParameters, environmentBonds?: PdfEnvironment) {
     return editPdfDocumentAst(ast, command, { environmentBonds, validateCommand: validatePdfCommand,
-        buildMutation:(model: PdfDocumentModel,commands: any[])=>buildPdfMutation(model,commands,environmentBonds) } as Parameters<typeof editPdfDocumentAst>[2]).ast;
+        buildMutation:(model,commands)=>buildPdfMutation(model,commands,environmentBonds) }).ast;
 }
 
 // A replacement suggestion has two real annotations. Only bind the precise
 // same-page Caret/StrikeOut pair. Ordinary replies still block deletion.
-function suggestionGroup(model: PdfDocumentModel, page: PdfPageModel, annotation: Record<string, any>) {
-    const entries = annotation.object.value.entries;
-    const strike = (item: Record<string, PdfValue> | undefined) => (item?.Subtype as { value?: string })?.value === 'StrikeOut' && (item!.IT as { value?: string })?.value === 'StrikeOutTextEdit' && (item!.RT as { value?: string })?.value === 'Group';
+type Annotation = ReturnType<typeof existingAnnotationContext>;
+function suggestionGroup(model: PdfDocumentModel, page: PdfPageModel, annotation: Annotation) {
+    const entries = annotation.entries;
+    const is = (value: PdfValue | undefined, name: string) => isPdfName(value) && value.value === name;
+    const strike = (item: Record<string, PdfValue> | undefined) =>
+        is(item?.Subtype, 'StrikeOut') && is(item?.IT, 'StrikeOutTextEdit') && is(item?.RT, 'Group');
     const parent = strike(entries) ? entries.IRT : annotation.ref;
-    const isCaret = (item: Record<string, PdfValue> | undefined) => (item?.Subtype as { value?: string })?.value === 'Caret' && (item!.IT as { value?: string })?.value === 'Replace';
+    const isCaret = (item: Record<string, PdfValue> | undefined) => is(item?.Subtype, 'Caret') && is(item?.IT, 'Replace');
     if (!isPdfRef(parent) || !isCaret(resolvedDict(model, parent)?.entries)) return [annotation];
     const refs = resolveArray(model, page.dict.entries.Annots).filter(isPdfRef);
     if (!refs.some(value => sameRef(value, parent))) return [annotation];
     const children = refs.filter(value => {
         const child = resolvedDict(model, value)?.entries;
-        return strike(child) && sameRef(child!.IRT, parent);
+        return strike(child) && sameRef(child?.IRT, parent);
     });
     if (children.length !== 1) throw new Error('替换批注的关联标记不完整，无法安全删除。');
     return [parent, ...children].map(value => writablePdfAnnotationContext(model, page, {
@@ -158,7 +164,7 @@ function suggestionGroup(model: PdfDocumentModel, page: PdfPageModel, annotation
 
 // Bind only reciprocal, same-page popup pairs. Every live inbound edge must be
 // either a page-list entry or an exact relationship we remove in this edit.
-function deletionGroup(model: PdfDocumentModel, page: PdfPageModel, annotation: Record<string, any>) {
+function deletionGroup(model: PdfDocumentModel, page: PdfPageModel, annotation: Annotation) {
     const pageKey = pageObjectKey(page);
     const list = page.dict.entries.Annots;
     const indirect = isPdfRef(list);
@@ -169,8 +175,8 @@ function deletionGroup(model: PdfDocumentModel, page: PdfPageModel, annotation: 
     // An incremental save keeps the old reply and its reciprocal popup
     // in xref even after both leave Annots. Only ignore references from an
     // island with no path back to the live page or any trailer entry.
-    const detached = new Set();
-    function liveSource(key: string) {
+    const detached = new Set<string>();
+    function liveSource(key: string | null) {
         if (key === null || key === owner || key === pageKey) return true;
         if (detached.has(key)) return false;
         const sources = new Set([key]);
@@ -184,59 +190,62 @@ function deletionGroup(model: PdfDocumentModel, page: PdfPageModel, annotation: 
         return false;
     }
     if (indirect && incoming(owner).some(edge => (edge.fromKey !== pageKey ||
-        edge.path.length !== 1 || edge.path[0] !== 'Annots') && liveSource(edge.fromKey!))) blocked();
-    const writable = (value: Record<string, any>) => writablePdfAnnotationContext(model, page, {
+        edge.path.length !== 1 || edge.path[0] !== 'Annots') && liveSource(edge.fromKey))) blocked();
+    const writable = (value: PdfRefValue) => writablePdfAnnotationContext(model, page, {
         kind:'pdf.deleteAnnotation', annotationId:value.objectNumber + ':' + value.generationNumber,
     });
     const members = suggestionGroup(model, page, annotation);
-    const links = new Map();
-    const link = (from: Record<string, any>, field: string, to: Record<string, any>) => {
+    const links = new Map<string, {fromKey: string; field: string}[]>();
+    const link = (from: Annotation, field: string, to: Annotation) => {
         const edges = links.get(to.key) ?? [];
         edges.push({ fromKey: from.key, field });
         links.set(to.key, edges);
     };
-    if (members.length === 2) link(members[1]!, 'IRT', members[0]!);
+    if (members.length === 2 && members[1] && members[0]) link(members[1], 'IRT', members[0]);
     for (const parent of [...members]) {
-        const entries = parent.object.value.entries;
-        if (entries.Subtype?.value === 'Popup') {
+        const entries = parent.entries;
+        if (isPdfName(entries.Subtype) && entries.Subtype.value === 'Popup') {
             // Selecting just the window preserves the annotation and clears
             // its /Popup pointer. The parent must allow that change.
             if (isPdfRef(entries.Parent)) {
                 const source = writable(entries.Parent);
-                if (sameRef((source.object.value! as PdfDictValue).entries.Popup, parent.ref)) link(source, 'Popup', parent);
+                if (sameRef(source.entries.Popup, parent.ref)) link(source, 'Popup', parent);
             }
             continue;
         }
         if (entries.Popup == null) continue;
-        if (!isPdfRef(entries.Popup)) blocked();
+        if (!isPdfRef(entries.Popup)) return blocked();
         const popup = writable(entries.Popup);
-        const window = (popup.object.value! as PdfDictValue).entries;
-        if ((window.Subtype as { value?: string })?.value !== 'Popup' || !sameRef(window.Parent, parent.ref)
+        const window = popup.entries;
+        if (!isPdfName(window.Subtype) || window.Subtype.value !== 'Popup' || !sameRef(window.Parent, parent.ref)
             || members.some(item => item.key === popup.key)) blocked();
         members.push(popup);
         link(parent, 'Popup', popup);
         link(popup, 'Parent', parent);
     }
     for (const member of members) {
-        const location = member.object.value.entries.P;
-        if (location != null && !sameRef(location, page.pageRef!)) blocked();
+        const location = member.entries.P;
+        if (location != null && (!page.pageRef || !sameRef(location, page.pageRef))) blocked();
         let occurrences = 0;
         for (const edge of incoming(member.key)) {
             const { fromKey, path } = edge;
             if (fromKey === owner && (indirect ? path.length === 1 : path.length === 2 && path[0] === 'Annots')
-                && /^\d+$/u.test(path.at(-1)!)) {
+                && /^\d+$/u.test(path.at(-1) ?? '')) {
                 occurrences++;
                 continue;
             }
-            if ((path.length !== 1 || !links.get(member.key)?.some((link: Record<string, any>) =>
-                link.fromKey === fromKey && link.field === path[0])) && liveSource(fromKey!)) blocked();
+            if ((path.length !== 1 || !links.get(member.key)?.some(link =>
+                link.fromKey === fromKey && link.field === path[0])) && liveSource(fromKey)) blocked();
         }
         if (occurrences !== 1) blocked();
     }
     return members;
 }
 
-const textStyleCommands = new Set(['pdf.setTextStyle', 'pdf.replaceTextWithFont', 'pdf.reflowTextBlock', 'pdf.clearTextStyle']);
+function isTextStyleCommand(command: Pdf2DocumentEditCommand) {
+    return command.kind === 'pdf.setTextStyle' || command.kind === 'pdf.replaceTextWithFont'
+        || command.kind === 'pdf.reflowTextBlock' || command.kind === 'pdf.clearTextStyle';
+}
 
 function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCommand): void {
     if (!command || typeof command.kind !== 'string') {
@@ -246,59 +255,56 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         planPdfNestedImageReplacement(model,command);
         return;
     }
-    if (Object.hasOwn(graphicObjectPlanners, command.kind)) {
-        (graphicObjectPlanners[command.kind as keyof typeof graphicObjectPlanners] as (model: PdfDocumentModel, command: PdfEditParameters) => unknown)(model, command);
-        return;
-    }
+    if (planGraphicObject(model, command)) return;
     if (command.kind === 'pdf.setAttachmentCollectionValues') {
-        planPdfAttachmentCollectionValues(model, command as Parameters<typeof planPdfAttachmentCollectionValues>[1]);
+        planPdfAttachmentCollectionValues(model, command);
         return;
     }
     if (command.kind === 'pdf.setAttachmentThumbnail') {
-        planPdfAttachmentThumbnail(model, command as Parameters<typeof planPdfAttachmentThumbnail>[1]);
+        planPdfAttachmentThumbnail(model, command);
         return;
     }
     if (command.kind === 'pdf.setCollectionFolderValues') {
-        planPdfCollectionFolderValues(model,command as Parameters<typeof planPdfCollectionFolderValues>[1]);
+        planPdfCollectionFolderValues(model,command);
         return;
     }
     if (command.kind === 'pdf.setCollectionFolderThumbnail') {
-        planPdfCollectionFolderThumbnail(model,command as Parameters<typeof planPdfCollectionFolderThumbnail>[1]);
+        planPdfCollectionFolderThumbnail(model,command);
         return;
     }
     if (command.kind === 'pdf.setRequirementPenalty') {
-        planPdfRequirementPenalty(model,command as Parameters<typeof planPdfRequirementPenalty>[1]);
+        planPdfRequirementPenalty(model,command);
         return;
     }
     if (command.kind === 'pdf.setModelMeasurementCaption') {
-        planPdfModelMeasurementCaption(model,command as Parameters<typeof planPdfModelMeasurementCaption>[1]);
+        planPdfModelMeasurementCaption(model,command);
         return;
     }
     if (command.kind === 'pdf.setModelAnimationSpeed') {
-        planPdfModelAnimationSpeed(model,command as Parameters<typeof planPdfModelAnimationSpeed>[1]);
+        planPdfModelAnimationSpeed(model,command);
         return;
     }
     if (command.kind === 'pdf.setRichMediaInitialView') {
-        planPdfRichMediaInitialView(model,command as Parameters<typeof planPdfRichMediaInitialView>[1]);
+        planPdfRichMediaInitialView(model,command);
         return;
     }
     if (command.kind === 'pdf.setClassic3dPlacement') {
-        planPdfClassic3dPlacement(model,command as Parameters<typeof planPdfClassic3dPlacement>[1]);
+        planPdfClassic3dPlacement(model,command);
         return;
     }
     if (command.kind === 'pdf.setClassic3dNodeVisibility') {
-        planPdfClassic3dNodeVisibility(model,command as Parameters<typeof planPdfClassic3dNodeVisibility>[1]);
+        planPdfClassic3dNodeVisibility(model,command);
         return;
     }
     if (command.kind === 'pdf.importPages') {
-        planPdfPageImport(model,command as Parameters<typeof planPdfPageImport>[1]);
+        planPdfPageImport(model,command);
         return;
     }
     // The typography planner validates and constructs the mutation in one pass.
     // A second pass here would measure text without the session's font resources.
-    if (textStyleCommands.has(command.kind)) return;
+    if (isTextStyleCommand(command)) return;
     if (command.kind === 'pdf.setTextBlockGeometry') {
-        validatePdfTextBlockGeometry(command as Parameters<typeof validatePdfTextBlockGeometry>[0]);
+        validatePdfTextBlockGeometry(command);
         return;
     }
     if (command.kind === 'pdf.setMetadata') {
@@ -342,7 +348,7 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         return;
     }
     if (command.kind === 'pdf.setSignatureAppearance') {
-        pdfSignatureAppearancePlan(model, command as Parameters<typeof pdfSignatureAppearancePlan>[1]);
+        pdfSignatureAppearancePlan(model, command);
         return;
     }
 
@@ -381,7 +387,7 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         return;
     }
     if (command.kind === 'pdf.writeContentsPage') {
-        buildPdfContentsPage(model,command as Parameters<typeof buildPdfContentsPage>[1]);
+        buildPdfContentsPage(model,command);
         return;
     }
     const originalPages = model.getPages();
@@ -418,12 +424,12 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
     }
     validateCurrentPageNumber(command.pageNumber, pageCount);
     if (command.kind==='pdf.removePageWatermark'||command.kind==='pdf.removePageDecoration') {
-        selectedPdfDecoration(model,pdfPageAt(model.getPages(), command.pageNumber),command as Parameters<typeof selectedPdfDecoration>[2]);
+        selectedPdfDecoration(model,pdfPageAt(model.getPages(), command.pageNumber),command);
         return;
     }
-    if (command.kind === 'pdf.transformPageContent') return validatePdfContentTransform(command as Parameters<typeof validatePdfContentTransform>[0]);
+    if (command.kind === 'pdf.transformPageContent') return validatePdfContentTransform(command);
     if (command.kind === 'pdf.addVectorShape') {
-        validatePdfVectorShape(command as Parameters<typeof validatePdfVectorShape>[0]);
+        validatePdfVectorShape(command);
         return;
     }
     if (command.kind === 'pdf.setPageBackground' || command.kind === 'pdf.addImageWatermark') {
@@ -490,8 +496,8 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         const currentPages = originalPages;
         const page = pdfPageAt(currentPages, command.pageNumber);
         const annotation = writablePdfAnnotationContext(model, page, command);
-        if (!isPdfName((annotation.object.value! as PdfDictValue).entries.Subtype)
-            || ((annotation.object.value! as PdfDictValue).entries.Subtype as { value?: string }).value !== 'Link') {
+        if (!isPdfName(annotation.entries.Subtype)
+            || annotation.entries.Subtype.value !== 'Link') {
             throw new Error('PDF Link update requires a Link annotation');
         }
         validatePdfLinkAnnotationCommand(command, {
@@ -521,11 +527,11 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         const currentModel = model;
         const page = pdfPageAt(currentModel.getPages(), command.pageNumber);
         const annotation = writablePdfAnnotationContext(currentModel, page, command);
-        if (!isPdfName((annotation.object.value! as PdfDictValue).entries.Subtype)
-            || ((annotation.object.value! as PdfDictValue).entries.Subtype as { value?: string }).value !== 'FileAttachment') {
+        if (!isPdfName(annotation.entries.Subtype)
+            || annotation.entries.Subtype.value !== 'FileAttachment') {
             throw new Error('PDF FileAttachment update requires a FileAttachment annotation');
         }
-        if (!extractPdfFileAttachmentAnnotation(currentModel, (annotation.object.value! as PdfDictValue).entries.FS, command.annotationId)) {
+        if (!extractPdfFileAttachmentAnnotation(currentModel, annotation.entries.FS, command.annotationId)) {
             throw new Error('PDF FileAttachment annotation has no readable embedded file specification');
         }
         validatePdfFileAttachmentAnnotationCommand(command, { update: true });
@@ -534,13 +540,13 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
     if (command.kind === 'pdf.setAnnotationState') {
         const page = pdfPageAt(originalPages, command.pageNumber);
         const annotation = writablePdfAnnotationContext(model, page, command);
-        validatePdfAnnotationStateCommand(command, (annotation.object.value! as PdfDictValue).entries);
+        validatePdfAnnotationStateCommand(command, annotation.entries);
         return;
     }
     if (command.kind === 'pdf.updateAnnotationReviewMetadata') {
         const page = pdfPageAt(originalPages, command.pageNumber);
         const annotation = writablePdfAnnotationContext(model, page, command);
-        validatePdfAnnotationReviewMetadataCommand(command, (annotation.object.value! as PdfDictValue).entries);
+        validatePdfAnnotationReviewMetadataCommand(command, annotation.entries);
         return;
     }
     if (command.kind === 'pdf.setAnnotationFlags') {
@@ -559,8 +565,8 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
             deletionGroup(model, page, annotation);
             return;
         }
-        if (!isPdfName((annotation.object.value! as PdfDictValue).entries.Subtype)
-            || ((annotation.object.value! as PdfDictValue).entries.Subtype as { value?: string }).value !== 'Text') {
+        if (!isPdfName(annotation.entries.Subtype)
+            || annotation.entries.Subtype.value !== 'Text') {
             throw new Error('PDF annotation update currently supports Text annotations only');
         }
         validatePdfTextAnnotationCommand(command, { update: true });
@@ -570,8 +576,8 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         const currentPages = model.getPages();
         const page = pdfPageAt(currentPages, command.pageNumber);
         const annotation = writablePdfAnnotationContext(model, page, command);
-        if (!isPdfName((annotation.object.value! as PdfDictValue).entries.Subtype)
-            || !['Highlight', 'Underline', 'StrikeOut', 'Squiggly'].includes(((annotation.object.value! as PdfDictValue).entries.Subtype as { value?: string }).value!)) {
+        if (!isPdfName(annotation.entries.Subtype)
+            || !['Highlight', 'Underline', 'StrikeOut', 'Squiggly'].includes(annotation.entries.Subtype.value)) {
             throw new Error('PDF text-markup update requires a Highlight, Underline, StrikeOut, or Squiggly annotation');
         }
         if (command.quadPoints === undefined && command.text === undefined
@@ -590,14 +596,14 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
     if (command.kind === 'pdf.updateFreeTextAnnotation') {
         const page = pdfPageAt(model.getPages(), command.pageNumber);
         const annotation = writablePdfAnnotationContext(model, page, command);
-        if (!isPdfName((annotation.object.value! as PdfDictValue).entries.Subtype) || ((annotation.object.value! as PdfDictValue).entries.Subtype as { value?: string }).value !== 'FreeText') throw new Error('PDF FreeText update requires a FreeText annotation');
+        if (!isPdfName(annotation.entries.Subtype) || annotation.entries.Subtype.value !== 'FreeText') throw new Error('PDF FreeText update requires a FreeText annotation');
         validatePdfFreeTextCommand(command, { update: true });
         return;
     }
     if (command.kind === 'pdf.updateInkAnnotation') {
         const page = pdfPageAt(model.getPages(), command.pageNumber);
         const annotation = writablePdfAnnotationContext(model, page, command);
-        if (!isPdfName((annotation.object.value! as PdfDictValue).entries.Subtype) || ((annotation.object.value! as PdfDictValue).entries.Subtype as { value?: string }).value !== 'Ink') throw new Error('PDF Ink update requires an Ink annotation');
+        if (!isPdfName(annotation.entries.Subtype) || annotation.entries.Subtype.value !== 'Ink') throw new Error('PDF Ink update requires an Ink annotation');
         validatePdfInkCommand(command, { update: true });
         if (command.text !== undefined) validatePdfTextString(command.text);
         return;
@@ -605,7 +611,7 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
     if (command.kind === 'pdf.updateShapeAnnotation') {
         const page = pdfPageAt(model.getPages(), command.pageNumber);
         const annotation = writablePdfAnnotationContext(model, page, command);
-        const subtype = isPdfName((annotation.object.value! as PdfDictValue).entries.Subtype) ? ((annotation.object.value! as PdfDictValue).entries.Subtype as { value?: string }).value : undefined;
+        const subtype = isPdfName(annotation.entries.Subtype) ? annotation.entries.Subtype.value : undefined;
         if (!PDF_SHAPE_ANNOTATION_TYPES.includes(subtype!)) throw new Error(`PDF shape update requires a ${PDF_SHAPE_ANNOTATION_TYPES.join(', ')}, annotation`);
         validatePdfShapeAnnotationCommand({ ...command, shapeType: subtype }, { update: true });
         if (command.text !== undefined) validatePdfTextString(command.text);
@@ -631,7 +637,7 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         return;
     }
     if (command.kind === 'pdf.appendText') {
-        if(command.decoration!==undefined) validatePdfDecoration(command as Parameters<typeof validatePdfDecoration>[0]);
+        if(command.decoration!==undefined) validatePdfDecoration(command);
         for (const [property, value] of Object.entries({ x: command.x, y: command.y })) {
             if (!Number.isFinite(value)) throw new TypeError(`PDF appended text ${property} must be finite`);
         }
@@ -737,44 +743,55 @@ function buildPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Docume
     return stagePdfAuthoredContentDrafts(model, planPdfMutation(model, commands, environmentBonds));
 }
 
-function planPdfMutation(model: PdfDocumentModel, commands: readonly any[], environmentBonds: PdfEnvironment | undefined) {
-    const separately = { 'pdf.transformPageContent': planPdfContentTransform, 'pdf.importAnnotations': buildPdfAnnotationImport, 'pdf.importPages': planPdfPageImport,
-        'pdf.setRequirementPenalty': planPdfRequirementPenalty,
-        'pdf.setAttachmentCollectionValues': planPdfAttachmentCollectionValues,
-        'pdf.setAttachmentThumbnail': planPdfAttachmentThumbnail,
-        'pdf.setCollectionFolderValues': planPdfCollectionFolderValues,
-        'pdf.setCollectionFolderThumbnail': planPdfCollectionFolderThumbnail,
-        'pdf.setModelMeasurementCaption': planPdfModelMeasurementCaption,
-        'pdf.setModelAnimationSpeed': planPdfModelAnimationSpeed,
-        'pdf.setRichMediaInitialView': planPdfRichMediaInitialView,
-        'pdf.setClassic3dPlacement': planPdfClassic3dPlacement,
-        'pdf.setClassic3dNodeVisibility': planPdfClassic3dNodeVisibility,
-        'pdf.writeOcrTextLayer': buildPdfOcrLayers,
-        'pdf.writeOcrEditableBlocks': buildPdfOcrLayers, 'pdf.editOcrBlock': buildPdfOcrLayers,
-        'pdf.setStructureElement': planPdfStructureMutation, 'pdf.setStructureOrder': planPdfStructureMutation,
-        'pdf.setStructureTableHeaders': planPdfStructureMutation, 'pdf.tagContent': planPdfContentTag,
-        'pdf.writeContentsPage': buildPdfContentsPage, ...graphicObjectPlanners };
+type Edit<K extends string> = Extract<Pdf2DocumentEditCommand, {kind: K}>;
+
+function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2DocumentEditCommand[], environmentBonds: PdfEnvironment | undefined) {
     const [operation] = commands;
-    if (textStyleCommands.has(operation.kind)) return planPdfTextStyle(model, operation, environmentBonds);
+    if (!operation) throw new RangeError('PDF mutation requires a command');
+    if (isTextStyleCommand(operation)) return planPdfTextStyle(model, operation, environmentBonds);
     if (operation.kind === 'pdf.setTextBlockGeometry') return planPdfTextBlockGeometry(model, operation, environmentBonds);
     if (operation.kind==='pdf.replaceImageOccurrence' && operation.target?.nested) return planPdfNestedImageReplacement(model,operation);
     if (operation.kind==='pdf.replaceText' && operation.target?.formText)
         return planPdfFormTextReplacement(model,operation,environmentBonds!);
-    if (Object.hasOwn(separately, operation.kind)) return separately[operation.kind as keyof typeof separately](model, operation);
+    switch (operation.kind) {
+        case 'pdf.transformPageContent': return planPdfContentTransform(model, operation);
+        case 'pdf.importAnnotations': return buildPdfAnnotationImport(model, operation);
+        case 'pdf.importPages': return planPdfPageImport(model, operation);
+        case 'pdf.setRequirementPenalty': return planPdfRequirementPenalty(model, operation);
+        case 'pdf.setAttachmentCollectionValues': return planPdfAttachmentCollectionValues(model, operation);
+        case 'pdf.setAttachmentThumbnail': return planPdfAttachmentThumbnail(model, operation);
+        case 'pdf.setCollectionFolderValues': return planPdfCollectionFolderValues(model, operation);
+        case 'pdf.setCollectionFolderThumbnail': return planPdfCollectionFolderThumbnail(model, operation);
+        case 'pdf.setModelMeasurementCaption': return planPdfModelMeasurementCaption(model, operation);
+        case 'pdf.setModelAnimationSpeed': return planPdfModelAnimationSpeed(model, operation);
+        case 'pdf.setRichMediaInitialView': return planPdfRichMediaInitialView(model, operation);
+        case 'pdf.setClassic3dPlacement': return planPdfClassic3dPlacement(model, operation);
+        case 'pdf.setClassic3dNodeVisibility': return planPdfClassic3dNodeVisibility(model, operation);
+        case 'pdf.writeOcrTextLayer': return buildPdfOcrLayers(model, operation);
+        case 'pdf.writeOcrEditableBlocks': return buildPdfOcrLayers(model, operation);
+        case 'pdf.editOcrBlock': return buildPdfOcrLayers(model, operation);
+        case 'pdf.setStructureElement': return planPdfStructureMutation(model, operation);
+        case 'pdf.setStructureOrder': return planPdfStructureMutation(model, operation);
+        case 'pdf.setStructureTableHeaders': return planPdfStructureMutation(model, operation);
+        case 'pdf.tagContent': return planPdfContentTag(model, operation);
+        case 'pdf.writeContentsPage': return buildPdfContentsPage(model, operation);
+    }
+    const graphic = planGraphicObject(model, operation);
+    if (graphic) return graphic;
     const metadata = {};
     const catalogMetadata: Record<string, any> = {};
     let documentPartRanges;
     const viewerPreferences = {};
     const optionalContentMutation = createPdfOptionalContentMutation();
     const annotations = new Map();
-    const pageGeometry = new Map();
+    const pageGeometry = new Map<string, Edit<'pdf.setPageGeometry'>>();
     const pageSurfaces = new Map();
-    const pagePresentation = new Map();
+    const pagePresentation = new Map<string, ReturnType<typeof pdfPagePresentationValues>>();
     let openView;
-    const pageText = new Map();
-    const decorationDeletes = new Map();
-    const pageVectors = new Map();
-    const pageTextReplacements = new Map();
+    const pageText = new Map<string, import('./pdfPageDecorations.js').AppendedText[]>();
+    const decorationDeletes = new Map<string, Edit<'pdf.removePageDecoration' | 'pdf.removePageWatermark'>[]>();
+    const pageVectors = new Map<string, Edit<'pdf.addVectorShape'>[]>();
+    const pageTextReplacements = new Map<string, Edit<'pdf.replaceText'>[]>();
     const contentStreams = [];
     const pageImageReplacements = new Set();
     const pageImageAdditions = new Map();
@@ -782,27 +799,30 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly any[], envi
     const pageTabOrders = new Map();
     const formValues = new Map();
     const formIndexes = new Map();
-    const annotationUpdates = new Map();
-    const annotationStates = new Map();
-    const annotationReviewMetadata = new Map();
-    const annotationFlags = new Map();
-    const annotationDeletes = new Map();
+    const annotationUpdates = new Map<string, Annotation & {command: Edit<`pdf.update${string}Annotation`>}>();
+    const annotationStates = new Map<string, Annotation & {command: Edit<'pdf.setAnnotationState'>}>();
+    const annotationReviewMetadata = new Map<string, Annotation & {command: Edit<'pdf.updateAnnotationReviewMetadata'>}>();
+    const annotationFlags = new Map<string, Annotation & {command: Edit<'pdf.setAnnotationFlags'>}>();
+    const annotationDeletes = new Map<string, Set<string>>();
     const popupParentUpdates = new Map();
     const popupParentDeletes = new Map();
-    const objects = new Map();
-    const trailerEntries: Record<string, any> = {};
+    const objects = new Map<string, PdfDocumentMutation['objects'][number]>();
+    const trailerEntries: Record<string, PdfValue> = {};
     let nextObjectNumber = maxObjectNumber(model) + 1;
-    const addObject = (objectRef: Record<string, any>, value: any) => objects.set(objectKey(objectRef.objectNumber, objectRef.generationNumber), { ref: objectRef, value });
-    const addContentStream = (reference: PdfRefValue, ast: Record<string, any>) => contentStreams.push({ ref: reference, ast });
+    const addObject = (objectRef: PdfRefValue, value: PdfValue) => objects.set(objectKey(objectRef.objectNumber, objectRef.generationNumber), { ref: objectRef, value });
+    const addContentStream = (reference: PdfRefValue, ast: import('../document/pdfDocumentContentAst.js').ContentAst) => contentStreams.push({ ref: reference, ast });
     const pendingValue = (objectRef: PdfRefValue) => objects.get(objectKey(objectRef.objectNumber, objectRef.generationNumber))?.value ?? model.objects.get(objectKey(objectRef.objectNumber, objectRef.generationNumber))?.value;
     const pendingDict = (objectRef: PdfRefValue) => {
         const value = pendingValue(objectRef);
         return isPdfDict(value) ? value : null;
     };
-    const pendingResolvedDict = (value: any) => isPdfDict(value)
+    const pendingResolvedDict = (value: PdfValue | undefined) => isPdfDict(value)
         ? value
         : isPdfRef(value) ? pendingDict(value) : null;
-    const replaceEntries = (objectRef: PdfRefValue | null, entries: Record<string, PdfValue>) => addObject(objectRef!, dict(entries));
+    const replaceEntries = (objectRef: PdfRefValue | null, entries: Record<string, PdfValue>) => {
+        if (!objectRef) throw new Error('Cannot update a direct PDF dictionary');
+        addObject(objectRef, dict(entries));
+    };
     const originalPages = model.getPages();
     const virtualPages = originalPages.map((page: any) => ({ ...page }));
     const detachedPages = [];
@@ -928,7 +948,10 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly any[], envi
             const annotation = existingAnnotationContext(model, page, command.annotationId);
             annotationFlags.set(annotation.key, { ...annotation, command });
         }
-        else if (['pdf.updateTextAnnotation', 'pdf.updateLinkAnnotation', 'pdf.updateStampAnnotation', 'pdf.updateCaretAnnotation', 'pdf.updateRedactAnnotation', 'pdf.updatePopupAnnotation', 'pdf.updateFileAttachmentAnnotation', 'pdf.updateTextMarkupAnnotation', 'pdf.updateFreeTextAnnotation', 'pdf.updateInkAnnotation', 'pdf.updateShapeAnnotation'].includes(command.kind)) {
+        else if (command.kind === 'pdf.updateTextAnnotation' || command.kind === 'pdf.updateLinkAnnotation' || command.kind === 'pdf.updateStampAnnotation' ||
+            command.kind === 'pdf.updateCaretAnnotation' || command.kind === 'pdf.updateRedactAnnotation' || command.kind === 'pdf.updatePopupAnnotation' ||
+            command.kind === 'pdf.updateFileAttachmentAnnotation' || command.kind === 'pdf.updateTextMarkupAnnotation' || command.kind === 'pdf.updateFreeTextAnnotation' ||
+            command.kind === 'pdf.updateInkAnnotation' || command.kind === 'pdf.updateShapeAnnotation') {
             const page = virtualPages[command.pageNumber - 1];
             const annotation = existingAnnotationContext(model, page, command.annotationId);
             annotationUpdates.set(annotation.key, { ...annotation, command });
@@ -937,7 +960,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly any[], envi
             const page = virtualPages[command.pageNumber - 1];
             const annotation = existingAnnotationContext(model, page, command.annotationId);
             const key = pageObjectKey(page);
-            const deleted = annotationDeletes.get(key) ?? new Set();
+            const deleted = annotationDeletes.get(key) ?? new Set<string>();
             for (const member of deletionGroup(model, page, annotation)) {
                 deleted.add(member.key);
                 annotationUpdates.delete(member.key);
@@ -946,8 +969,8 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly any[], envi
                 annotationFlags.delete(member.key);
             }
             annotationDeletes.set(key, deleted);
-            const parentRef = (annotation.object.value! as PdfDictValue).entries.Parent;
-            if (isPdfName((annotation.object.value! as PdfDictValue).entries.Subtype) && ((annotation.object.value! as PdfDictValue).entries.Subtype as { value?: string }).value === 'Popup' && isPdfRef(parentRef)) {
+            const parentRef = annotation.entries.Parent;
+            if (isPdfName(annotation.entries.Subtype) && annotation.entries.Subtype.value === 'Popup' && isPdfRef(parentRef)) {
                 popupParentDeletes.set(objectKey(parentRef.objectNumber, parentRef.generationNumber), { parentRef, popupRef: annotation.ref });
             }
         }
@@ -974,7 +997,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly any[], envi
         else if (command.kind==='pdf.removePageWatermark'||command.kind==='pdf.removePageDecoration') {
             const key=pageObjectKey(virtualPages[command.pageNumber-1]);
             const list=decorationDeletes.get(key)??[];
-            if(list.some((item: Record<string, any>)=>item.nodeId===command.nodeId))throw new Error('同一装饰不能重复移除。');
+            if(list.some(item=>item.nodeId===command.nodeId))throw new Error('同一装饰不能重复移除。');
             list.push(command);
             decorationDeletes.set(key,list);
         }
@@ -1088,7 +1111,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly any[], envi
         const current = model.resolve(catalog.entries.Version);
         if (!(isPdfName(current) && Number(current.value) >= 2)) replaceEntries(catalogRef, { ...catalog.entries, Version: name('2.0') });
     }
-    if(pageTreeChanged)reflowPdfFolios(model,originalPages,virtualPages,pageText,pageObjectKey as Parameters<typeof reflowPdfFolios>[4]);
+    if(pageTreeChanged)reflowPdfFolios(model,originalPages,virtualPages,pageText,pageObjectKey);
     const siblingOrder = pageTreeChanged && commands.every(command=>command.kind==='pdf.movePage')
         ? pdfSiblingPageOrder(model,pageTree!,originalPages,virtualPages) : undefined;
     const rebuildPageTree = pageTreeChanged && !siblingOrder;
@@ -1117,7 +1140,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly any[], envi
         if (presentation) writePdfPagePresentation(entries, presentation, model);
         if (page.resourceOverride) entries.Resources = page.resourceOverride;
         const additions = annotations.get(pageKey) ?? [];
-        const deletedAnnotations = annotationDeletes.get(pageKey) ?? new Set();
+        const deletedAnnotations = annotationDeletes.get(pageKey) ?? new Set<string>();
         if (additions.length > 0 || deletedAnnotations.size > 0) {
             const existingAnnots = resolveArray(model, page.dict.entries.Annots)
                 .filter((value) => !isPdfRef(value)
@@ -1261,7 +1284,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly any[], envi
             });
         }
         if (textAdditions.length > 0) {
-            const needsHelvetica=textAdditions.some((c: Record<string, any>)=>!c.watermarkGlyphs);
+            const needsHelvetica=textAdditions.some(c=>!c.watermarkGlyphs);
             if (needsHelvetica && !appendedTextFontRef) {
                 const catalogVersion = catalogRef ? pendingDict(catalogRef)?.entries.Version : undefined;
                 const pendingVersion = isPdfRef(catalogVersion) ? pendingValue(catalogVersion) : catalogVersion;
@@ -1278,8 +1301,8 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly any[], envi
             for (let suffix = 2; Object.hasOwn(existingFonts, fontName); suffix += 1) fontName = 'MokrewHelvetica' + suffix;
             if (needsHelvetica) existingFonts[fontName]=appendedTextFontRef;
             const states = { ...pendingResolvedDict(resourceEntries.ExtGState)?.entries };
-            const usedOpacity = new Map();
-            function textOpacityName(opacity: number) {
+            const usedOpacity = new Map<number, string>();
+            function textOpacityName(opacity?: number) {
                 if (opacity===undefined || opacity===1) return undefined;
                 const cached=usedOpacity.get(opacity);
                 if (cached) return cached;
@@ -1289,27 +1312,32 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly any[], envi
                 usedOpacity.set(opacity,stateName);
                 return stateName;
             }
-            const groups=textAdditions.some((c: Record<string, any>)=>c.decoration)?textAdditions.map((c: any)=>[c]):[textAdditions];
+            const groups=textAdditions.some(c=>c.decoration)?textAdditions.map(c=>[c]):[textAdditions];
             for(const group of groups){
                 const contentRef = ref(nextObjectNumber++);
                 const first=group[0];
-                addObject(contentRef, stream(Buffer.alloc(0),first.decoration?pdfDecorationMetadata(first):{}));
-                const operations=group.flatMap((command: Record<string, any>)=>{
+                if (!first) continue;
+                addObject(contentRef, stream(Buffer.alloc(0),first.decoration?pdfDecorationMetadata(first.decoration):{}));
+                const operations=group.flatMap(command=>{
                     const alpha=textOpacityName(command.opacity);
                     if(!command.watermarkGlyphs)return pdfAppendedTextOperations(command,fontName,alpha);
                     let prefix='MokrewWatermark';
                     for(let i=2;Object.hasOwn(existingFonts,prefix+'1');i++)prefix='MokrewWatermark'+i;
-                    const {codes,fonts}=buildPdfOutlineFonts({runs:[command as typeof command & {text:string}],glyphs:command.watermarkGlyphs},value=>{
+                    const {codes,fonts}=buildPdfOutlineFonts({runs:[command],glyphs:command.watermarkGlyphs},value=>{
                         const id=ref(nextObjectNumber++);
                         addObject(id,value);
                         return id;
                     },prefix);
                     Object.assign(existingFonts,fonts);
-                    const encoded=Array.from(command.text,char=>String.fromCharCode(parseInt(codes.get(char as string)!.hex,16))).join('');
+                    const encoded=Array.from(command.text,char=>{
+                        const code=codes.get(char);
+                        if (!code) throw new Error('Missing PDF watermark glyph');
+                        return String.fromCharCode(parseInt(code.hex,16));
+                    }).join('');
                     return pdfAppendedTextOperations(command,prefix+'1',alpha,encoded);
                 });
                 addContentStream(contentRef,createPdfAuthoredContentStreamAst(model, contentRef,
-                    first.decoration?pdfDecorationOperations(first,operations):operations));
+                    first.decoration?pdfDecorationOperations(first.decoration,operations):operations));
                 entries.Contents = appendPdfPageContent(model, entries.Contents, contentRef);
             }
             entries.Resources = dict({
@@ -1343,7 +1371,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly any[], envi
     }
     for (const update of annotationUpdates.values()) {
         const command = update.command;
-        const entries = { ...update.object.value.entries };
+        const entries = { ...update.entries };
         if (command.modifiedAt) entries.M = command.modifiedAt;
         if (command.kind === 'pdf.updatePopupAnnotation') {
             addObject(update.ref, dict(updatePdfPopupAnnotationEntries(entries, command)));

@@ -38,7 +38,8 @@ export function updatePdfAnnotationReviewMetadataEntries(entries: Record<string,
     return next;
 }
 
-export function withPdfAnnotationTimestamps(command: PdfEditParameters, clock: { now(): Date } | undefined) {
+export function withPdfAnnotationTimestamps<T extends PdfEditParameters>(command: T, clock: { now(): Date } | undefined) {
+    if (!command.kind) return command;
     if (!PDF_MARKUP_ANNOTATION_ADDITIONS.has(command.kind)
         && !PDF_MARKUP_ANNOTATION_UPDATES.has(command.kind)) return command;
     const adding = PDF_MARKUP_ANNOTATION_ADDITIONS.has(command.kind);

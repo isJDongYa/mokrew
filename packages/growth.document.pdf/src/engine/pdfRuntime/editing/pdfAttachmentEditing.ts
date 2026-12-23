@@ -11,7 +11,7 @@ import { editPdfNameTree, pdfNameTreeTextKey } from './pdfNameTreeEditing.js';
 
 export const PDF_ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024;
 
-export function withPdfAttachmentTimestamp(command: PdfEditParameters, clock: { now(): Date } | undefined) {
+export function withPdfAttachmentTimestamp<T extends PdfEditParameters>(command: T, clock: { now(): Date } | undefined) {
     if (command.kind === 'pdf.addAttachment' || command.kind === 'pdf.updateAttachment' && command.dataBase64 !== undefined) {
         return {...command,modifiedAt:pdfDateString(clock?.now?.() ?? new Date())};
     }

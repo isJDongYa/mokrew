@@ -11,7 +11,7 @@ export function resolvePdfArray(model: PdfDocumentModel, value: PdfValue | undef
     return Array.isArray(resolved) ? [...resolved] : [];
 }
 
-export function appendPdfPageContent(model: PdfDocumentModel, contents: any[], streamRef: PdfRefValue) {
+export function appendPdfPageContent(model: PdfDocumentModel, contents: PdfValue | undefined, streamRef: PdfRefValue) {
     if (contents === undefined || contents === null) return streamRef;
     const resolved = model.resolve(contents);
     return Array.isArray(resolved) ? [...resolved, streamRef] : [contents, streamRef];

@@ -3,8 +3,8 @@ import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { pdfTextMarkupLine } from '@mokrew/document/canvas/pdfMarkupGeometry';
 export const PDF_TEXT_MARKUP_TYPES = Object.freeze(['Highlight', 'Underline', 'StrikeOut', 'Squiggly']);
 
-export function validatePdfTextMarkupType(value: string) {
-    if (!PDF_TEXT_MARKUP_TYPES.includes(value)) {
+export function validatePdfTextMarkupType(value: string | undefined): asserts value is string {
+    if (typeof value !== 'string' || !PDF_TEXT_MARKUP_TYPES.includes(value)) {
         throw new RangeError(`PDF text-markup type must be one of ${PDF_TEXT_MARKUP_TYPES.join(', ')}`);
     }
 }

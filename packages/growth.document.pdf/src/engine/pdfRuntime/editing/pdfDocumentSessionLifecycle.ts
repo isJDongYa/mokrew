@@ -1,16 +1,17 @@
-import type { PdfEditParameters } from '../pdfTypes.js';
+import type { Pdf2DocumentEditCommand, PdfEditParameters, PdfEnvironment } from '../pdfTypes.js';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { randomUUID } from 'node:crypto';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { parsePdfDocumentModel } from '../document/pdfDocumentModel.js';
 import {
+  type PdfDocumentAst,
   createPdfDocumentAst,
   pdfAstHistoryCheckpoint,
   serializePdfDocumentAst,
 } from '../document/pdfDocumentAst.js';
 import { readPdfAttachmentResource } from '../document/pdfAttachmentStructure.js';
 import { readPdfEmbeddedMediaResource } from '../document/pdfSpecialAnnotationStructure.js';
-import { editPdfDocumentAst } from './pdfDocumentEditor.js';
+import { editPdfDocumentAst, type PdfMutationBuilder } from './pdfDocumentEditor.js';
 import { pdfEditingSessionState } from './pdfEditingSessionState.js';
 import { countPdfSignatures } from './pdfSignatureEditingPolicy.js';
 import { openPdfLegacyPageReorder } from './pdfLegacyPageReorder.js';
@@ -28,16 +29,52 @@ import { pdfAffectedPages, pdfChangeLinks } from '../document/pdfChangeImpact.js
 const verifiedCertification = Symbol('verified PDF certification');
 const verifiedRecipient = Symbol('verified PDF recipient');
 
-export function createPdfDocumentSessionClass({ buildMutation, validateCommand }: Record<string, any>) {
-  return class Pdf2DocumentSession {
-    model: PdfDocumentModel | undefined; documentAst; history = [] as { before: any; after: any; [key: string]: any }[]; cursor = 0; cleanCursor = 0;
-    sessionId; sourceDigest; signatureCount; filePath; clock; environmentBonds;
-    #protection;
-    #initialAst;
-    #legacyPageReorder;
-    #certification;
+export interface PdfSessionOptions {
+  documentId?: string;
+  clock?: { now(): Date };
+  environmentBonds?: PdfEnvironment;
+  password?: string;
+  trustAnchors?: readonly string[];
+  externalXrefFiles?: ReadonlyMap<string, Uint8Array>;
+}
 
-    static async openCertified(filePath: string,input: Uint8Array,options: Record<string, any>={},annotationsOnly=false) {
+type Certification = {
+  model: PdfDocumentModel;
+  policy: Exclude<Awaited<ReturnType<typeof verifiedPdfEditPolicy>>, false | undefined | null>;
+};
+type LegacyReorder = ReturnType<typeof openPdfLegacyPageReorder>;
+type VerifiedOptions = PdfSessionOptions & {
+  [verifiedCertification]?: Certification;
+  [verifiedRecipient]?: {
+    model: PdfDocumentModel;
+    locked: PdfDocumentModel;
+    material: import('../document/pdfPublicKeyProtection.js').PdfRecipientKey;
+    legacyPageReorder: LegacyReorder;
+  };
+};
+type HistoryItem = {
+  before: () => PdfDocumentAst;
+  after: () => PdfDocumentAst;
+  command: ReturnType<typeof editPdfDocumentAst>['replayCommand'];
+};
+
+export function createPdfDocumentSessionClass({ buildMutation, validateCommand }: {
+  buildMutation: PdfMutationBuilder;
+  validateCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCommand): void;
+}) {
+  return class Pdf2DocumentSession {
+    model: PdfDocumentModel | undefined;
+    documentAst: PdfDocumentAst | undefined;
+    history: HistoryItem[] = [];
+    cursor = 0;
+    cleanCursor = 0;
+    sessionId; sourceDigest; signatureCount; filePath; clock; environmentBonds;
+    #protection: Parameters<typeof serializePdfDocumentAst>[1];
+    #initialAst: PdfDocumentAst | undefined;
+    #legacyPageReorder: LegacyReorder;
+    #certification: Certification | undefined;
+
+    static async openCertified(filePath: string,input: Uint8Array,options: PdfSessionOptions={},annotationsOnly=false) {
       const bytes=Buffer.from(input);
       const model=parsePdfDocumentModel(bytes);
       const policy=await verifiedPdfEditPolicy(model,options.trustAnchors);
@@ -45,7 +82,7 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
       return new this(filePath,bytes,{...options,[verifiedCertification]:{model,policy}});
     }
 
-    static async openCertificateProtected(filePath: string, input: Uint8Array, identity: any, options: Record<string, any> = {}) {
+    static async openCertificateProtected(filePath: string, input: Uint8Array, identity: Parameters<typeof withCertificateProtectedPdf>[1], options: PdfSessionOptions = {}) {
       return withCertificateProtectedPdf(input, identity, (model, locked, material) => {
         const signed = countPdfSignatures(model) > 0;
         const owner = !signed && model.security.decryption.authenticatedAs === 'owner';
@@ -61,7 +98,7 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
     get certifiedAnnotationsOnly() { return this.#certification?.policy.permission===3; }
     get legacyPageReorderOnly() { return this.#legacyPageReorder !== undefined; }
 
-    constructor(filePath: string, input: Buffer, options: Record<PropertyKey, any> = {}) {
+    constructor(filePath: string, input: Buffer, options: VerifiedOptions = {}) {
       this.sessionId = options.documentId ?? 'pdf:session:' + randomUUID();
       this.filePath = filePath;
       this.clock = options.clock;
@@ -74,12 +111,12 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
         new Error('PDF 完整修订末尾存在未确认的附加数据或未完成修订，只允许读取。'),
         {code:'PDF_UNVERIFIED_TAIL',stage:'open-edit',at:original.xref.ending.incompleteAt,recovery:'read-only'});
       const encrypted = original.trailer.entries.Encrypt !== undefined;
-      if (encrypted && original.xref.sections.some((section: Record<string, any>) => section.externalFile !== undefined)) {
+      if (encrypted && original.xref.sections.some(section => section.externalFile !== undefined)) {
         throw new Error('Encrypted PDF editing with an external cross-reference stream is unavailable');
       }
       const model = recipient?.model ?? (encrypted && typeof options.password === 'string'
         ? authenticatePdfForReading(original, options.password) : original);
-      if (encrypted && model?.security.decryption.authenticatedAs !== 'owner') {
+      if (!model || (encrypted && model.security.decryption.authenticatedAs !== 'owner')) {
         throw new Error('Encrypted PDF editing is unavailable without an explicit writable security context');
       }
       this.signatureCount = countPdfSignatures(model);
@@ -91,7 +128,9 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
       this.documentAst = createPdfDocumentAst(model, { documentId: this.sessionId });
       this.#initialAst = this.documentAst;
       if (encrypted) {
-        this.#protection = createPdfProtectedIncrementalUpdate(original, model, recipient?.material ?? options.password);
+        const credential = recipient?.material ?? options.password;
+        if (credential === undefined) throw new Error('Missing PDF editing credential');
+        this.#protection = createPdfProtectedIncrementalUpdate(original, model, credential);
         if (!this.#protection && this.signatureCount === 0) {
           this.#legacyPageReorder = recipient?.legacyPageReorder ?? openPdfLegacyPageReorder(original, model);
           this.#protection = this.#legacyPageReorder;
@@ -104,20 +143,21 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
     state() { return pdfEditingSessionState(this); }
 
     stage(command: PdfEditParameters, replay = false) {
-      const before = this.documentAst;
+      const before = this.requireAst();
+      const certification = this.#certification;
       const result = editPdfDocumentAst(before, command, {
         clock: this.clock, replay,
         environmentBonds:this.environmentBonds,
         validateCommand,
-        buildMutation: this.#legacyPageReorder?.buildMutation ?? ((model: PdfDocumentModel, commands: any) => buildMutation(model, commands, this.environmentBonds)),
-        ...(this.#certification ? {
-          preflight: (commands: any[])=>requireCertifiedCommands(this.#certification.policy,commands),
-          validateResult: (candidate: Record<string, any>) => requirePermittedCertifiedChange(this.#certification.model, candidate.model, this.#certification.policy.permission),
+        buildMutation: this.#legacyPageReorder?.buildMutation ?? ((model, commands) => buildMutation(model, commands, this.environmentBonds)),
+        ...(certification ? {
+          preflight: commands => requireCertifiedCommands(certification.policy,commands),
+          validateResult: candidate => requirePermittedCertifiedChange(certification.model, candidate.model, certification.policy.permission),
         } : {}),
       });
       const {ast:after, structuralChanges}=result;
-      const affectedPages=before===after?Object.freeze([]):pdfAffectedPages(before,after as Parameters<typeof pdfAffectedPages>[1],structuralChanges,result.replayCommand as Parameters<typeof pdfAffectedPages>[3]);
-      return {...result, affectedPages, changes:pdfChangeLinks(before,after as Parameters<typeof pdfChangeLinks>[1],structuralChanges)};
+      const affectedPages=before===after?Object.freeze([]):pdfAffectedPages(before,after,structuralChanges,result.replayCommand);
+      return {...result, affectedPages, changes:pdfChangeLinks(before,after,structuralChanges)};
     }
 
     // A stored command already owns its original timestamps, including the
@@ -125,19 +165,21 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
     replay(command: PdfEditParameters) { return this.apply(command, true); }
 
     apply(command: PdfEditParameters, replay = false) {
-      const before = this.documentAst;
+      const before = this.requireAst();
       const {ast:after,replayCommand,structuralChanges,affectedPages,changes,pageRelations}=this.stage(command, replay);
       if (before === after) return Object.freeze({ changed: false, revision: before.revision });
+      const initial = this.#initialAst;
+      if (!initial) throw new Error('PDF document session is closed');
       if (this.cleanCursor > this.cursor) this.cleanCursor = -1;
       this.history.splice(this.cursor);
       this.history.push(Object.freeze({
-        before: pdfAstHistoryCheckpoint(this.#initialAst, before),
-        after: pdfAstHistoryCheckpoint(this.#initialAst, after),
+        before: pdfAstHistoryCheckpoint(initial, before),
+        after: pdfAstHistoryCheckpoint(initial, after),
         command: replayCommand,
       }));
       clearOcrCandidates(before);
       attachmentResources.retire(before);
-      this.documentAst = after as typeof this.documentAst;
+      this.documentAst = after;
       this.model = after.model;
       this.cursor += 1;
       return Object.freeze({
@@ -154,13 +196,13 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
 
     applyDerived(command: PdfEditParameters) {
       const historyBefore = [...this.history];
-      const astBefore = this.documentAst;
+      const astBefore = this.requireAst();
       const restoreSuggestions = captureOcrRollback(astBefore);
       const restoreAttachments = attachmentResources.captureRollback(astBefore);
       const cursorBefore = this.cursor;
       const cleanCursorBefore = this.cleanCursor;
       const result = this.apply(command);
-      const astAfter = this.documentAst;
+      const astAfter = this.requireAst();
       let active = true;
       return Object.freeze({
         ...result,
@@ -183,9 +225,12 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
 
     undo() {
       if (this.cursor === 0) return false;
-      const prior = this.history[this.cursor - 1]!.before();
-      clearOcrCandidates(this.documentAst);
-      attachmentResources.retire(this.documentAst);
+      const entry = this.history[this.cursor - 1];
+      if (!entry) return false;
+      const prior = entry.before();
+      const previous = this.requireAst();
+      clearOcrCandidates(previous);
+      attachmentResources.retire(previous);
       this.cursor -= 1;
       this.documentAst = prior;
       this.model = this.documentAst.model;
@@ -194,9 +239,12 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
 
     redo() {
       if (this.cursor >= this.history.length) return false;
-      const next = this.history[this.cursor]!.after();
-      clearOcrCandidates(this.documentAst);
-      attachmentResources.retire(this.documentAst);
+      const entry = this.history[this.cursor];
+      if (!entry) return false;
+      const next = entry.after();
+      const previous = this.requireAst();
+      clearOcrCandidates(previous);
+      attachmentResources.retire(previous);
       this.documentAst = next;
       this.model = this.documentAst.model;
       this.cursor += 1;
@@ -209,8 +257,8 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
       return output;
     }
 
-    serialize(snapshot = this.documentAst) {
-      if (snapshot.documentId !== this.documentAst.documentId) throw new Error('Cannot save a PDF snapshot from another document');
+    serialize(snapshot = this.requireAst()) {
+      if (snapshot.documentId !== this.requireAst().documentId) throw new Error('Cannot save a PDF snapshot from another document');
       const output=serializePdfDocumentAst(snapshot,this.#protection);
       if (this.#certification) {
         const {model,policy}=this.#certification;
@@ -220,10 +268,14 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
       }
       return output;
     }
+    private requireAst() {
+      if (!this.documentAst) throw new Error('PDF document session is closed');
+      return this.documentAst;
+    }
     ast() { return this.documentAst; }
     readPreviewResource(resourceId: string) {
-      if (resourceId.startsWith('embedded-media:')) return readPdfEmbeddedMediaResource(this.documentAst.model,resourceId);
-      return readPdfAttachmentResource(this.documentAst.model, resourceId, this.filePath);
+      if (resourceId.startsWith('embedded-media:')) return readPdfEmbeddedMediaResource(this.requireAst().model,resourceId);
+      return readPdfAttachmentResource(this.requireAst().model, resourceId, this.filePath);
     }
     outputReceipt() { return this.cursor; }
     restoreCleanCursor() { this.cleanCursor = this.cursor; }
@@ -237,7 +289,7 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
     resourceUsage() {
       const snapshot=this.documentAst;
       const history=this.history;
-      const checkpoints=new Set();
+      const checkpoints=new Set<HistoryItem['before']>();
       let replayBytes=0;
       for(const change of history) {
         checkpoints.add(change.before);
@@ -266,8 +318,8 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
       }
       this.#protection?.close();
       this.history.splice(0);
-      this.documentAst = undefined!;
-      this.#initialAst = undefined!;
+      this.documentAst = undefined;
+      this.#initialAst = undefined;
       this.model = undefined;
       this.cursor = 0;
       this.cleanCursor = 0;

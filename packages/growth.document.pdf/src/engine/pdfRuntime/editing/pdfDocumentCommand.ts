@@ -2,7 +2,7 @@ import type { PdfEditParameters } from '../pdfTypes.js';
 import { withPdfAnnotationTimestamps } from './pdfAnnotationReviewEditing.js';
 import { withPdfAttachmentTimestamp } from './pdfAttachmentEditing.js';
 
-export function preparePdfDocumentOperation(command: PdfEditParameters, clock: { now(): Date } | undefined) {
+export function preparePdfDocumentOperation<T extends PdfEditParameters>(command: T, clock: { now(): Date } | undefined) {
     return withPdfAttachmentTimestamp(withPdfAnnotationTimestamps(command, clock), clock);
 }
 
@@ -66,7 +66,7 @@ export function freezePdfDocumentCommand(command: PdfEditParameters) {
     if (command.kind === 'pdf.setAttachmentCollectionValues' || command.kind === 'pdf.setCollectionFolderValues') {
         return Object.freeze({ ...command, values: Object.freeze(command.values.map((value: any) => Object.freeze({ ...value }))) });
     }
-    if (['pdf.writeOcrTextLayer', 'pdf.writeOcrEditableBlocks', 'pdf.editOcrBlock'].includes(command.kind)) {
+    if (command.kind && ['pdf.writeOcrTextLayer', 'pdf.writeOcrEditableBlocks', 'pdf.editOcrBlock'].includes(command.kind)) {
         const pages = command.pages?.map((page: Record<string, any>) => Object.freeze({ ...page, ...(page.region ? { region: Object.freeze([...page.region]) } : {}),
             runs: Object.freeze(page.runs.map((run: Record<string, any>) => Object.freeze({ ...run, rect: Object.freeze([...run.rect]),
                 ...(run.background ? { background: Object.freeze([...run.background]) } : {}),

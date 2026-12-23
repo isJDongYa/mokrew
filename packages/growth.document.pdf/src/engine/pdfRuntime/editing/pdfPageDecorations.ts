@@ -1,3 +1,4 @@
+import type { PdfPageModel } from '../pdfTypes.js';
 import {readPdfDocumentContentStreamAst} from '../document/pdfDocumentContentAst.js';
 import {parsePdfToUnicodeCMap} from '../font/pdfToUnicodeCmap.js';
 import {pdfSystemGlyphs} from '../font/pdfSystemGlyphs.js';
@@ -10,6 +11,12 @@ type Role='watermark'|'header'|'footer'|'page-number'|'bates';
 type Grid=[number,number,number,number];
 type Group={role:Role;face?:string;grid?:Grid;id:string;policy?:'sequence'|'fixed';start?:number;prefix?:string};
 type Placement={decoration:Group;text:string;x:number;y:number;rotationDegrees?:number;fontSize?:number;opacity?:number;color?:number[]};
+export type AppendedText = Omit<Placement,'decoration'> & {
+    decoration?: Group;
+    boxWidth?: number;
+    boxHeight?: number;
+    watermarkGlyphs?: ReturnType<typeof pdfSystemGlyphs>;
+};
 type RecordValue=Record<string,any>;
 const subtypes={watermark:'Watermark',header:'Header',footer:'Footer','page-number':'Footer',bates:'Footer'};
 const series=(g:Group)=>g.role+':'+g.id;
@@ -32,7 +39,7 @@ function validGrid(grid:unknown):grid is Grid {
     return [across,down].every(n=>Number.isSafeInteger(n)&&n>=0)&&
         (2*across+1)*(2*down+1)<=225&&[dx,dy].every(n=>Number.isFinite(n)&&n>0&&n<=14400);
 }
-export function validatePdfDecoration(c:Placement) {
+export function validatePdfDecoration(c:AppendedText) {
     const g=c.decoration;
     if (!g || typeof g!=='object'||typeof g.role!=='string'||!Object.hasOwn(subtypes,g.role)||typeof g.id!=='string'||
         !/^[A-Za-z0-9_-]{1,48}$/u.test(g.id)||typeof c.text!=='string'||!c.text||c.text.length>540||
@@ -50,26 +57,29 @@ export function validatePdfDecoration(c:Placement) {
         /[^\x20-\xff]/u.test(g.prefix)||!c.text.startsWith(g.prefix)||!/^\d+$/u.test(c.text.slice(g.prefix.length))))
         throw new Error('连续纸面编号需要前缀和有效起始值');
 }
-export function pdfDecorationMetadata(c:Placement) {
-    const g=c.decoration;
+export function pdfDecorationMetadata(g:Group) {
     return {MokrewDecoration:pdfDict({V:1,Role:pdfName(g.role),Group:pdfName(g.id),
         ...(g.face?{Face:pdfName(g.face)}:{}),...(g.grid?{Grid:g.grid}:{}),
         Policy:pdfName(g.policy??'fixed'),...(g.policy==='sequence'?{Start:g.start,Prefix:g.prefix}:{})})};
 }
-export function pdfDecorationOperations(c:Placement,ops:unknown[]) {
-    if(c.decoration.grid){
-        const operators=ops as RecordValue[];
+export function pdfDecorationOperations(group:Group, ops: ReturnType<typeof import('./pdfTextAppearanceEditing.js').pdfAppendedTextOperations>) {
+    if(group.grid){
+        const operators=ops;
         const index=operators.findIndex(op=>op.operator==='Tm');
-        const tm=operators[index]!,show=operators[index+1]!;
+        const tm=operators[index],show=operators[index+1];
+        if (!tm || !show) throw new Error('Missing text matrix or glyph sequence in a tiled PDF decoration');
         const [a,b,u,v,x,y]=tm.operands;
-        const tiles=tileOffsets(c.decoration.grid).slice(1).flatMap(([dx,dy])=>[
+        if (typeof x !== 'number' || typeof y !== 'number' || typeof a !== 'number' ||
+            typeof b !== 'number' || typeof u !== 'number' || typeof v !== 'number')
+            throw new Error('Invalid text matrix for a tiled PDF decoration');
+        const tiles=tileOffsets(group.grid).slice(1).flatMap(([dx,dy])=>[
             {operator:'Tm',operands:[a,b,u,v,x+dx,y+dy]},
             {operator:'Tj',operands:[...show.operands]},
         ]);
         ops=[...ops.slice(0,index+2),...tiles,...ops.slice(index+2)];
     }
     return [{operator:'BDC',operands:[pdfName('Artifact'),pdfDict({Type:pdfName('Pagination'),
-        Subtype:pdfName(subtypes[c.decoration.role]),MokrewGroup:pdfName(c.decoration.id)})]},
+        Subtype:pdfName(subtypes[group.role]),MokrewGroup:pdfName(group.id)})]},
         ...ops,{operator:'EMC',operands:[]}];
 }
 
@@ -250,7 +260,7 @@ export function removePdfDecoration(model:RecordValue,page:RecordValue,entries:R
     else delete entries.Contents;
 }
 
-export function replacePdfDecorations(model:RecordValue,page:RecordValue,entries:RecordValue,commands:Placement[]) {
+export function replacePdfDecorations(model:RecordValue,page:RecordValue,entries:RecordValue,commands:AppendedText[]) {
     const groups=new Set<string>();
     for(const c of commands){
         if(!c.decoration)continue;
@@ -275,9 +285,9 @@ export function replacePdfDecorations(model:RecordValue,page:RecordValue,entries
 
 // Only whole-document folios opt into renumbering. Bates stamps and partial
 // runs remain attached to the original sheets, independent of PageLabels.
-export function reflowPdfFolios(model:RecordValue,original:RecordValue[],pages:RecordValue[],
-    pending:Map<string,Placement[]>,pageKey:(page:RecordValue)=>string) {
-    const plans=new Map<string,{sample:Placement;count:number;page:RecordValue}>();
+export function reflowPdfFolios(model:RecordValue,original:PdfPageModel[],pages:PdfPageModel[],
+    pending:Map<string,AppendedText[]>,pageKey:(page:PdfPageModel)=>string) {
+    const plans=new Map<string,{sample:Placement;count:number;page:PdfPageModel}>();
     for (const page of original) {
         const found=new Set<string>();
         for (const p of readPdfPageDecorations(model,page)) {
@@ -294,15 +304,15 @@ export function reflowPdfFolios(model:RecordValue,original:RecordValue[],pages:R
     for(const [key,{sample,count,page:source}] of plans){
         if(count!==original.length)continue;
         const g=sample.decoration;
-        const [sx,sy]=transform(pdfPageUserSpaceTransform(source as Parameters<typeof pdfPageUserSpaceTransform>[0]),sample.x,sample.y);
-        const right=pdfPageViewportSize(source as Parameters<typeof pdfPageViewportSize>[0]).width-sx;
+        const [sx,sy]=transform(pdfPageUserSpaceTransform(source),sample.x,sample.y);
+        const right=pdfPageViewportSize(source).width-sx;
         for(const [index,page] of pages.entries()){
             const id=pageKey(page),text=g.prefix!+String(g.start!+index);
             const list=pending.get(id)??[];
             if(list.some(c=>c.decoration&&series(c.decoration)===key))continue;
             const existing=readPdfPageDecorations(model,page).find(p=>series(p.decoration)===key);
             if(existing?.text===text)continue;
-            const [x,y]=transform(pdfPageToUserTransform(page as Parameters<typeof pdfPageToUserTransform>[0]),pdfPageViewportSize(page as Parameters<typeof pdfPageViewportSize>[0]).width-right,sy);
+            const [x,y]=transform(pdfPageToUserTransform(page),pdfPageViewportSize(page).width-right,sy);
             const placement=existing??{...sample,x,y,fontSize:sample.fontSize!*(source.userUnit||1)/(page.userUnit||1),
                 rotationDegrees:((sample.rotationDegrees??0)-(source.rotation||0)+(page.rotation||0))%360};
             list.push({...placement,text});
