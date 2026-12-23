@@ -591,10 +591,14 @@ export interface XlsxWorksheetCellModel {
   readonly valueMetadataIndex?: number;
   readonly metadata?: XlsxResolvedCellMetadataModel;
   readonly phonetic: boolean;
-  readonly storageType: XlsxCellStorageType;
+  readonly storageType?: XlsxCellStorageType;
   readonly content?: XlsxCellContentModel;
   readonly formula?: XlsxCellFormulaModel;
   readonly formulaMembership?: XlsxFormulaMembershipModel;
+  readonly styleDiagnostic?: XlsxCellPresentation['styleDiagnostic'];
+  readonly formulaResultSource?: 'calculated'|'edited-cache'|'derived-on-open';
+  readonly preserveOnSpillClear?: true;
+  readonly opaqueValue?: true;
   displayImage?: import('../compatibility/displayImages.js').DisplayImageBinding;
   missingArray?: true;
 }
@@ -709,7 +713,8 @@ export type XlsxCellContentModel =
   | Readonly<{ kind: 'sharedString'; index: number }>
   | Readonly<{ kind: 'inlineString'; value: XlsxRichStringModel }>
   | Readonly<{ kind: 'boolean'; value: boolean }>
-  | Readonly<{ kind: 'error'; code: XlsxCellErrorCode }>
+  | Readonly<{ kind: 'error'; code: XlsxCellErrorCode; fallbackCode?:string; errorType?:number;
+      propagated?:boolean; propagatedPresent?:boolean; subType?:number; spill?:{rows:number;columns:number} }>
   | Readonly<{ kind: 'formulaString'; value: string }>
   | Readonly<{ kind: 'date'; iso: string }>;
 
@@ -848,7 +853,7 @@ export interface XlsxDynamicArrayFormulaModel extends XlsxFormulaCommonModel {
   readonly kind: 'dynamicArray';
   readonly range: XlsxCellRangeReference;
   readonly alwaysCalculateArray: boolean;
-  readonly dynamicMetadata: XlsxDynamicArrayMetadataModel;
+  readonly dynamicMetadata?: XlsxDynamicArrayMetadataModel;
 }
 
 export interface XlsxDynamicArrayMetadataModel {
@@ -1162,7 +1167,8 @@ export type XlsxTypedCellContentEdit =
   | Readonly<{ kind: 'sharedString'; index: number }>
   | Readonly<{ kind: 'inlineString'; value: XlsxRichStringEdit }>
   | Readonly<{ kind: 'boolean'; value: boolean }>
-  | Readonly<{ kind: 'error'; code: XlsxCellErrorCode }>
+  | Readonly<{ kind: 'error'; code: XlsxCellErrorCode; fallbackCode?:string; errorType?:number;
+      propagated?:boolean; propagatedPresent?:boolean; subType?:number; spill?:{rows:number;columns:number} }>
   | Readonly<{ kind: 'formulaString'; value: string }>
   | Readonly<{ kind: 'date'; iso: string }>
   | Readonly<{ kind: 'serialDateTime'; value: XlsxLocalDateTime }>

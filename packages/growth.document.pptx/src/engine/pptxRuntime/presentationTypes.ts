@@ -40,8 +40,45 @@ export interface PresentationTheme {
   }[];
 }
 
-export type EditParagraph = Partial<Omit<import('./presentation/drawingModel.js').PresentationParagraph, 'runs'>> & {
-  runs: readonly (Partial<Omit<import('./presentation/drawingModel.js').PresentationRun, 'break'>> & {text:string; break?:boolean})[];
+type TextSpacing = {kind:string;value:number};
+type TextImage = {
+  resourceId?:string; dataBase64?:string; mimeType?:string; relationshipId?:string; partPath?:string;
+};
+export type TextBullet = TextImage & {
+  kind:string;
+  character?: string; type?:string; startAt?:number;
+};
+export type TextSettings = {
+  anchor?:string; columns?:number; columnSpacing?:number; rightToLeftColumns?:boolean;
+  overflow?:string | null; fontScale?:number | null; lineSpaceReduction?:number | null; vertical?:string; wrap?:string;
+  verticalOverflow?:string; horizontalOverflow?:string; topInset?:number; rightInset?:number; bottomInset?:number; leftInset?:number;
+  textWarp?:PresentationEdit['textWarp']; textFormat3d?:TextScene | null; textRotation3d?:TextScene | null;
+  level?:number; alignment?:string; fontAlignment?:string; marginLeft?:number; marginRight?:number; indent?:number;
+  defaultTabSize?:number; rightToLeft?:boolean; eastAsianLineBreak?:boolean; latinLineBreak?:boolean; hangingPunctuation?:boolean;
+  lineSpacing?:TextSpacing; spaceBefore?:TextSpacing; spaceAfter?:TextSpacing;
+  tabStops?: readonly {position?:number; alignment?:string}[];
+  bullet?:TextBullet;
+};
+type TextBevel = {preset:string; width:number; height:number};
+export type TextScene = {
+  camera?:string; x?:number; y?:number; z?:number; fieldOfView?:number;
+  material?:string; depth?:number; contour?:number; topBevel?:TextBevel; bottomBevel?:TextBevel;
+  extrusionColor?:string; contourColor?:string;
+};
+type NativeTextRun = import('./presentation/drawingModel.js').PresentationRun;
+export type TextPaint = Exclude<NativeTextRun['textPaint'], {kind:'image'}> | (TextImage & {kind:'image'}) | {kind:'inherit'};
+export type TextStyle = Partial<Omit<NativeTextRun, 'fontSize' | 'textPaint' | 'textOutline' | 'hyperlink'>> & {
+  textPaint?: TextPaint;
+  textOutline?: (NonNullable<NativeTextRun['textOutline']> & {kind?:string}) | {kind:'none'; width?:number} | null;
+  hyperlink?:{kind:string;target?:string;relationshipId?:string;targetSlideId?:string};
+  fontSize?:number | null; textEffect?: {kind:string; settings?:PresentationEdit['settings']};
+};
+export type EditParagraph = Partial<Omit<import('./presentation/drawingModel.js').PresentationParagraph, 'runs' | 'tabStops' | 'bullet'>> & {
+  tabStops?:TextSettings['tabStops'];
+  bullet?:TextBullet;
+  runs: readonly (Partial<Omit<NativeTextRun, 'break' | 'textPaint' | 'hyperlink'>> & {
+    text:string; break?:boolean; textPaint?:TextPaint; hyperlink?:{kind:string;target?:string;relationshipId?:string;targetSlideId?:string};
+  })[];
 };
 type WorkbookCellChange = {sheet:string; cell:string; value:string|number; expected?:string|number|null};
 type ChartSeriesInput = {
@@ -260,14 +297,12 @@ export type PresentationEdit = import('./ast/tableStructure.js').TableGridMarkup
   range?: {start: number; end: number};
   paragraphSlice?: {start:number; end:number; expectedCount:number; number?:number};
   paragraphs?: readonly EditParagraph[];
-  style?: Partial<import('./presentation/drawingModel.js').PresentationRun> | import('@mokrew/pptx-shared/pptx-picture-effects').PictureCarouselOptions['style'];
-  replacements?: readonly {paragraphIndex: number; runIndex: number; expected: string; text: string}[];
+  style?: TextStyle | import('@mokrew/pptx-shared/pptx-picture-effects').PictureCarouselOptions['style'];
+  replacements?: readonly {paragraphIndex: number; runIndex: number; expected: string; text: string; afterField?:string; paragraphProperties?:TextSettings}[];
   expectedLinks?: readonly string[];
-  hyperlink?: {target:string; tooltip?:string; targetSlideId?: string} | null;
+  hyperlink?: {kind?:string; relationshipId?:string; target:string; tooltip?:string; targetSlideId?: string} | null;
   textWarp?: {preset:string; adjustments?:readonly number[]};
-  properties?: NonNullable<PresentationDrawing['textBody']>['properties'] & {
-    bullet?: {kind:string; resourceId?:string; dataBase64?:string; mimeType?:string};
-  };
+  properties?: TextSettings;
   from?: string;
   to?: string;
   effect?: string;
@@ -385,7 +420,9 @@ export type PresentationEdit = import('./ast/tableStructure.js').TableGridMarkup
   host?: string;
   dirty?: readonly string[];
   commandKind?: string;
-  token?: {kind:string; text?:string};
+  token?: {kind:string; text?:string; paragraph?:number; equation?:number; left?:string; right?:string};
+  equation?:number;
+  address?:string;
   remove?: boolean;
   command?: PresentationEdit;
   commands?: readonly PresentationEdit[];

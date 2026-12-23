@@ -139,7 +139,7 @@ export function recalculateXlsxAst(ast: SpreadsheetSnapshot, selection: Record<s
     const vacated = new Set();
     let bindings;
     const whatIfEdits=whatIfTables.get(sheetId);
-    const followerEdits = new Map<string,import('../spreadsheet/calculationTypes.js').FormulaValue>([...(whatIfEdits ?? []),...(arraysBySheet.get(sheetId) ?? []).map(entry => [entry.reference, entry.result])]);
+    const followerEdits = new Map<string,import('../spreadsheet/calculationTypes.js').FormulaValue>([...(whatIfEdits ?? []),...(arraysBySheet.get(sheetId) ?? []).map(entry => [entry.reference, entry.result] as const)]);
     const subset = targeted?.get(sheetId);
     if (targeted && !subset) continue;
     const originals = sheet.cells.slice();

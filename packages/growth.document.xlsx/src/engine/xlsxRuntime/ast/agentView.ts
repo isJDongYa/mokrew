@@ -63,7 +63,7 @@ export type Cell = CellAddress & {
   missingArray?: true;
   displayImage?: import('../compatibility/displayImages.js').DisplayImageBinding;
   metadata?: import('../spreadsheet/spreadsheetTypes.js').XlsxResolvedCellMetadataModel;
-  styleDiagnostic?: { code:string; value:string|number; message?:string; attribute?:string; collection?:string; index?:number };
+  styleDiagnostic?: { code:string; value?:string|number; message?:string; attribute?:string; collection?:string; index?:number };
   id: string; storageType?: string; content?: CellContent; formula?: CellFormula;
   formulaMembership?: { kind: string; masterCell: string; range: string };
   formulaResultSource?: 'calculated' | 'edited-cache' | 'derived-on-open';

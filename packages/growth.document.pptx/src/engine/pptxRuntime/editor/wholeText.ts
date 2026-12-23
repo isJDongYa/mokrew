@@ -1,5 +1,5 @@
-import type { PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
-import type { OoxmlArchiveEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+import type { TextBullet, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
+import type { OoxmlArchiveEntries, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { pptxTextLinks } from './textHyperlinks.js';
 import { validateParagraphs, replaceTextBodyParagraphs, createTextBody } from '../presentation/editorXmlSupport.js';
@@ -13,23 +13,24 @@ export function planWholeText(ast: PresentationSnapshot, slide: PresentationSlid
   const part = ast.textBodiesBySlide[slide.id]?.sourcePart ?? slide.partPath;
   const { linkFor, links } = pptxTextLinks(ast, slide, part, profile);
   let assets = ast.textPictureAssets;
-  function imageFor(image: any) {
+  function imageFor<K extends string>(image: TextBullet & {kind: K}) {
     const { kind, resourceId, partPath, ...input } = image;
     if (input.relationshipId && input.dataBase64 === undefined) delete input.mimeType;
     const result = preparePptxTextPictures({ ...ast, textPictureAssets: assets }, slide, part, entries,
       { ...input, kind: 'image' }, profile);
     assets = result.assets;
-    const { relationshipId } = result.prepared as Record<string, any>;
+    if (result.prepared?.kind !== 'image' || !result.prepared.relationshipId) throw new Error('Missing PPTX text image relationship');
+    const { relationshipId } = result.prepared;
     const path = result.relationshipMap.get(relationshipId)?.resolvedTarget;
     if ((resourceId && path !== resourceId) || (partPath && path !== partPath)) {
       throw new Error('PPTX text image relationship is stale or mismatched');
     }
     return { ...result.prepared, kind, resourceId: path, partPath: path };
   }
-  const paragraphs = validateParagraphs(input as Parameters<typeof validateParagraphs>[0]).map(paragraph => ({
+  const paragraphs = validateParagraphs(input).map(paragraph => ({
     ...paragraph,
     ...(paragraph.bullet?.kind === 'picture' ? { bullet: imageFor(paragraph.bullet) } : {}),
-    runs: paragraph.runs.map((run: Record<string, any>) => ({
+    runs: paragraph.runs.map((run) => ({
       ...run,
       ...(run.hyperlink != null ? { hyperlink: linkFor(run.hyperlink) } : {}),
       ...(run.hyperlink?.kind === 'internal' && run.action == null ? { action: 'ppaction://hlinksldjump' } : {}),
@@ -60,17 +61,17 @@ export function replaceDrawingText(ast: PresentationSnapshot, slide: Presentatio
     // Keep the original syntax of each retained paragraph, including local
     // list overrides, soft breaks, run formatting and link relationships.
     return editPptxAstTextRange(ast, command, entries, (body, profile) => {
-      const named = (node: OoxmlXmlElement, name: string) => node.kind === 'element' && node.name.localName === name && node.name.namespaceUri === profile.drawingml;
-      const paragraphs = body.children.filter((n: any) => named(n, 'p'));
+      const named = (node: OoxmlXmlNode, name: string): node is OoxmlXmlElement => node.kind === 'element' && node.name.localName === name && node.name.namespaceUri === profile.drawingml;
+      const paragraphs = body.children.filter((n) => named(n, 'p'));
       if (paragraphs.length !== expectedCount) throw new Error('PPTX paragraph count changed');
       if (number !== undefined) {
-        const properties = paragraphs[start].children.find((n: any) => named(n, 'pPr'));
-        const marker = properties?.children.find((n: any) => named(n, 'buAutoNum'));
+        const properties = paragraphs[start]?.children.find((n) => named(n, 'pPr'));
+        const marker = properties?.children.find((n) => named(n, 'buAutoNum'));
         if (!marker || !Number.isSafeInteger(number) || number < 1 || number > 32767) throw new Error('Cannot preserve automatic list numbering');
         setOoxmlAttribute(marker, ooxmlName('', 'startAt', ''), String(number));
       }
       const keep = new Set(paragraphs.slice(start, end));
-      body.children = body.children.filter((n: any) => !named(n, 'p') || keep.has(n));
+      body.children = body.children.filter((n) => !named(n, 'p') || keep.has(n));
     });
   }
   const { pending, paragraphs } = planWholeText(ast, slide, command.paragraphs, entries!);

@@ -35,11 +35,11 @@ export function allocateXlsxPartPath(entries: { has(name: string): boolean }, di
     return partPath;
 }
 // The same allocator is used when materializing a newly authored error cache.
-export function xlsxErrorCacheParts(ast: Record<string, any>) {
+export function xlsxErrorCacheParts(ast: {source:import('../ast/packageSource.js').XlsxPackageSource;metadataCatalog?:import('./spreadsheetTypes.js').XlsxMetadataModel}) {
     const prior = ast.metadataCatalog;
     const workbook = ast.source.workbookPart;
     const base = path.posix.dirname(workbook);
-    const entries = new Set(ast.source.parts.map((part: Record<string, any>) => part.path));
+    const entries = new Set(ast.source.parts.map((part) => part.path));
     const rels = (part: string) => path.posix.join(path.posix.dirname(part), '_rels', path.posix.basename(part)+'.rels');
     const metadata = prior?.partPath ?? allocateXlsxPartPath(entries,path.posix.join(base,'metadata'),'rich-values');
     const catalog = prior?.richValues?.parts;

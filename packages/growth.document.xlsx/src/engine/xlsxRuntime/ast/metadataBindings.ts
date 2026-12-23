@@ -9,7 +9,7 @@ type Kind = typeof kinds[number];
 type Records = readonly XlsxMetadataRecordModel[];
 type Bindings = Record<Kind,Records>;
 type MetadataCell = Pick<XlsxWorksheetCellModel,'reference'|'id'|'row'|'column'|'cellMetadataIndex'|'valueMetadataIndex'|'metadata'>;
-type PlannerInput = {metadataCatalog?:XlsxMetadataModel;worksheets:ReadonlyMap<string, {cells:readonly XlsxWorksheetCellModel[]}>;
+type PlannerInput = {metadataCatalog?:XlsxMetadataModel;worksheets:ReadonlyMap<string, {cells:readonly (MetadataCell & {content?:{kind:string}})[]}>;
     workbook:{sheets:readonly {id:string;name:string}[]}};
 type MetadataPlan = import('../spreadsheet/metadataEditor.js').MetadataPlan;
 const signature = (records: Records) => records.map(({ typeIndex, valueIndex }) => `${typeIndex}:${valueIndex}`).join('/');

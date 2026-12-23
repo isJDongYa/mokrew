@@ -13,7 +13,7 @@ export function editPptxShapeGroups(ast: PresentationSnapshot, command: Presenta
   if (!slide) throw new Error('PPTX slide was not found: ' + command.slideId);
   const planned = command.kind === 'presentation.groupShapes' ? groupDrawings(ast, slide, command)
     : ungroupDrawings(ast, slide, command);
-  const { id, children, parentId, position, remap, edit, wrappers } = planned as Record<string, any>;
+  const { id, children, parentId, position, remap, edit, wrappers } = planned;
   const grouping = edit.kind === 'groupDrawing';
   const nodeKey = (shapeId: string) => 'pptx:shape:' + slide.id + ':' + shapeId;
   const slideKey = 'pptx:slide:' + slide.id;
@@ -29,18 +29,22 @@ export function editPptxShapeGroups(ast: PresentationSnapshot, command: Presenta
   const dirtyFields = { ...ast.dirtyFields };
   dirtyFields[slideKey] = Object.freeze([...new Set([...(dirtyFields[slideKey] ?? []), 'shapeTree'])]);
   if (!grouping) delete dirtyFields[groupKey];
-  const added = [...(wrappers?.values() ?? [])];
+  const added = [...wrappers.values()];
+  const destination = (id: string) => {
+    const wrapper = wrappers.get(id);
+    return grouping ? groupKey : wrapper ? nodeKey(wrapper.id) : parentKey;
+  };
   const changedNodeIds = Object.freeze([...new Set([slideKey, parentKey, groupKey,
-    ...children.map((item: Record<string, any>) => nodeKey(item.id)), ...added.map(item => nodeKey(item.id))])]);
+    ...children.map((item) => nodeKey(item.id)), ...added.map(item => nodeKey(item.id))])]);
   const dirtyNodeIds = Object.freeze([...new Set([...ast.dirtyNodeIds.filter((key: string) => grouping || key !== groupKey), slideKey])]);
   const structuralChanges = [
     { kind: grouping ? 'insert' : 'delete', nodeId: groupKey, parentNodeId: parentKey, position },
     ...added.map(wrapper => ({ kind: 'insert', nodeId: nodeKey(wrapper.id), parentNodeId: parentKey,
-      position: position + children.findIndex((child: Record<string, unknown>) => wrappers.get(child.id) === wrapper) })),
-    ...children.map((child: Record<string, any>) => ({
-      kind: 'move', nodeId: nodeKey(child.id), parentNodeId: grouping ? groupKey : wrappers?.has(child.id) ? nodeKey(wrappers.get(child.id).id) : parentKey,
+      position: position + children.findIndex((child) => wrappers.get(child.id) === wrapper) })),
+    ...children.map((child) => ({
+      kind: 'move', nodeId: nodeKey(child.id), parentNodeId: destination(child.id),
       before: Object.freeze({ parentNodeId: grouping ? parentKey : groupKey }),
-      after: Object.freeze({ parentNodeId: grouping ? groupKey : wrappers?.has(child.id) ? nodeKey(wrappers.get(child.id).id) : parentKey }),
+      after: Object.freeze({ parentNodeId: destination(child.id) }),
     })),
   ];
   return Object.freeze({
@@ -63,11 +67,11 @@ export function editPptxShapeGroups(ast: PresentationSnapshot, command: Presenta
 function groupDrawings(ast: PresentationSnapshot, slide: PresentationSlide, command: PresentationEdit) {
   const requested = command.shapeIds;
   if (!Array.isArray(requested) || requested.length < 2) throw new TypeError('PPTX grouping requires at least two shape identities');
-  const ids = new Set(requested.map(value => drawingId(value)));
+  const ids = new Set(requested.map((value: string) => drawingId(value)));
   if (ids.size !== requested.length) throw new TypeError('PPTX grouping shape identities must be unique');
   const first = locate(slide.elements, ids.values().next().value);
-  const chosen = first?.siblings.filter((shape: Record<string, any>) => ids.has(shape.id));
-  if (!chosen || chosen.length !== ids.size) throw new Error('PPTX grouping requires objects from the same drawing parent');
+  const chosen = first?.siblings.filter((shape) => ids.has(shape.id));
+  if (!first || !chosen || chosen.length !== ids.size) throw new Error('PPTX grouping requires objects from the same drawing parent');
   for (const shape of chosen) {
     if (shape.locks?.noGrp) throw new Error('PPTX grouping is locked for shape ' + shape.id + ' (noGrp)');
     if (shape.type === 'ink' || !shape.bounds || !validBounds(shape.bounds)) {
@@ -80,10 +84,12 @@ function groupDrawings(ast: PresentationSnapshot, slide: PresentationSlide, comm
   const bounds = drawingEnvelope(chosen);
   if (!validBounds(bounds)) throw new RangeError('PPTX drawing group bounds are outside the native coordinate range');
   const transform = { bounds, childBounds: bounds, rotation: 0, flipHorizontal: false, flipVertical: false, transformExplicit: true };
-  const inheritedTransforms = new Map(chosen.filter((shape: Record<string, unknown>) => !shape.transformExplicit).map((shape: PresentationDrawing) => [shape.id, shapeTransform(shape)]));
-  const top = chosen.at(-1).id;
+  const inheritedTransforms = new Map(chosen.filter((shape) => !shape.transformExplicit).map((shape: PresentationDrawing) => [shape.id, shapeTransform(shape)]));
+  const last = chosen.at(-1);
+  if (!last) throw new Error('No PPTX objects selected');
+  const top = last.id;
   const groupBase = { type: 'group', id, name, ...transform };
-  const remap = (siblings: any[], withMeta: boolean) => {
+  const remap = (siblings: readonly PresentationDrawing[], withMeta: boolean) => {
     const children = Object.freeze(siblings.filter(shape => ids.has(shape.id))
       .map(child => inheritedTransforms.has(child.id) ? updateTransform(child, inheritedTransforms.get(child.id), withMeta) : child));
     const group = Object.freeze({ ...groupBase, children,
@@ -91,13 +97,13 @@ function groupDrawings(ast: PresentationSnapshot, slide: PresentationSlide, comm
     return Object.freeze(siblings.flatMap(node => node.id === top ? [group] : ids.has(node.id) ? [] : [node]));
   };
   const edit = {
-    kind: 'groupDrawing', slideId: slide.id, parentId: first!.parentId, shapeId: id, name, bounds,
-    memberIds: Object.freeze(chosen.map((shape: Record<string, unknown>) => shape.id)),
-    transforms: Object.freeze([...inheritedTransforms].map(([shapeId, target]) => Object.freeze({ shapeId, ...(target as Record<string, any>) }))),
+    kind: 'groupDrawing' as const, slideId: slide.id, parentId: first.parentId, shapeId: id, name, bounds,
+    memberIds: Object.freeze(chosen.map((shape) => shape.id)),
+    transforms: Object.freeze([...inheritedTransforms].map(([shapeId, target]) => Object.freeze({ shapeId, ...target }))),
   };
   return {
-    id, children: chosen, parentId: first!.parentId,
-    position: first!.siblings.indexOf(chosen.at(-1)) - chosen.length + 1, remap, edit,
+    id, children: chosen, parentId: first.parentId,
+    position: first.siblings.indexOf(last) - chosen.length + 1, remap, edit, wrappers: new Map<string, PresentationDrawing>(),
   };
 }
 
@@ -126,10 +132,10 @@ function ungroupDrawings(ast: PresentationSnapshot, slide: PresentationSlide, co
     throw new Error('PPTX group transform contains invalid coordinate extents');
   }
   const frame = childDrawingFrame(pageFrame, id, group, childBounds);
-  const transforms = new Map();
-  const wrappers = new Map();
+  const transforms = new Map<string, ReturnType<typeof shapeTransform>>();
+  const wrappers = new Map<string, PresentationDrawing>();
   const reserved = [...(ast.authoredShapeIdsBySlide?.[slide.id] ?? [])];
-  const reasons = new Map(group.children.map((child: Record<string, unknown>) => [child.id, pptxGroupCompensationReason(group, child)]));
+  const reasons = new Map(group.children.map((child) => [child.id, pptxGroupCompensationReason(group, child)]));
   const preserveFrame = group.children.length === 1 || [...reasons.values()].includes('shear');
   for (const child of group.children) {
     if (!child.transformExplicit || !child.bounds || !validBounds(child.bounds)) {
@@ -150,24 +156,24 @@ function ungroupDrawings(ast: PresentationSnapshot, slide: PresentationSlide, co
       ...shapeTransform(group), childBounds, transformExplicit: true,
     }));
   }
-  const remap = (siblings: any[], withMeta: boolean) => Object.freeze(siblings.flatMap(shape => shape.id !== id ? [shape]
-    : shape.children.map((child: PresentationDrawing) => {
+  const remap = (siblings: readonly PresentationDrawing[], withMeta: boolean) => Object.freeze(siblings.flatMap(shape => shape.id !== id ? [shape]
+    : (shape.children ?? []).map((child: PresentationDrawing) => {
       const wrapper = wrappers.get(child.id);
       if (!wrapper) return updateTransform(child, transforms.get(child.id), withMeta);
       return Object.freeze({ ...wrapper, children: Object.freeze([child]),
         ...(withMeta ? { meta: createNodeMeta({ nodeId: 'pptx:shape:' + slide.id + ':' + wrapper.id, dirtyState: 'created' }) } : {}) });
     })));
   const edit = {
-    kind: 'ungroupDrawing', slideId: slide.id, parentId: source!.parentId, shapeId: id,
+    kind: 'ungroupDrawing' as const, slideId: slide.id, parentId: source!.parentId, shapeId: id,
     transforms: Object.freeze([...transforms].map(([shapeId, target]) => Object.freeze({ shapeId, ...target }))),
     wrappers: Object.freeze([...wrappers].map(([memberId, wrapper]) => Object.freeze({ memberId, ...wrapper }))),
   };
   return { id, children: group.children, parentId: source!.parentId, position: source!.index, remap, edit, wrappers };
 }
 
-function ungroupedTransform(group: Record<string, any>, child: Record<string, any>, frame: Record<string, any>) {
+function ungroupedTransform(group: PresentationDrawing, child: PresentationDrawing, frame: ReturnType<typeof childDrawingFrame>) {
   const { bounds } = child;
-  const project = (x: number, y: number) => convertDrawingPoint(pointInParent(child as Parameters<typeof pointInParent>[0], { x, y }), frame, pageFrame);
+  const project = (x: number, y: number) => convertDrawingPoint(pointInParent(child, { x, y }), frame, pageFrame);
   const center = project(bounds.width / 2, bounds.height / 2);
   if (!center || !frame.toPage) throw new Error('PPTX group transform contains invalid coordinate extents');
   const [gx, gy, hx, hy] = frame.toPage;
@@ -195,24 +201,25 @@ function shapeTransform(shape: PresentationDrawing) {
     flipHorizontal: Boolean(shape.flipHorizontal), flipVertical: Boolean(shape.flipVertical) };
 }
 
-function updateTransform(shape: PresentationDrawing, transform: any, withMeta: boolean) {
+function updateTransform(shape: PresentationDrawing, transform: ReturnType<typeof shapeTransform> | undefined, withMeta: boolean) {
+  if (!transform) throw new Error('Missing group transform for PPTX shape ' + shape.id);
   const { bounds } = transform;
   const geometry = shape.geometry && resolveDrawingShapeGeometry(shape.geometry, bounds.width, bounds.height);
   return Object.freeze({ ...shape, ...transform, transformExplicit: true, ...(geometry ? { geometry } : {}),
     ...(withMeta ? { meta: modified(shape.meta!) } : {}) });
 }
 
-function drawingEnvelope(items: any[]) {
+function drawingEnvelope(items: readonly PresentationDrawing[]) {
   const points = items.flatMap(shape => {
     const { width, height } = shape.bounds;
-    return [[0, 0], [width, 0], [0, height], [width, height]].map(([x, y]) => pointInParent(shape, { x, y }));
+    return ([[0, 0], [width, 0], [0, height], [width, height]] as const).map(([x, y]) => pointInParent(shape, { x, y }));
   });
   const x = Math.floor(Math.min(...points.map(point => point.x))), y = Math.floor(Math.min(...points.map(point => point.y)));
   return Object.freeze({ x, y, width: Math.max(1, Math.ceil(Math.max(...points.map(point => point.x))) - x),
     height: Math.max(1, Math.ceil(Math.max(...points.map(point => point.y))) - y) });
 }
 
-function validBounds({ x, y, width, height }: Record<string, any>) {
+function validBounds({ x, y, width, height }: PresentationDrawing['bounds']) {
   const min = -27273042329600, max = 27273042316900;
   return [x, y, width, height].every(value => Number.isSafeInteger(value) && value >= min && value <= max)
     && width >= 0 && height >= 0;
@@ -223,7 +230,9 @@ function drawingId(value: string | undefined) {
   return value.trim();
 }
 
-function locate(items: Record<string, any>, id: string | undefined, parentId?: string): Record<string, any> | undefined {
+function locate(items: readonly PresentationDrawing[], id: string | undefined, parentId?: string): {
+  shape: PresentationDrawing; parentId?:string; siblings:readonly PresentationDrawing[]; index:number;
+} | undefined {
   for (const [index, shape] of items.entries()) {
     if (shape.id === id) return { shape, parentId, siblings: items, index };
     const child = shape.children && locate(shape.children, id, shape.id);
@@ -231,7 +240,7 @@ function locate(items: Record<string, any>, id: string | undefined, parentId?: s
   }
 }
 
-function updateSiblings(elements: readonly PresentationDrawing[], parentId: string, remap: (...args: any[]) => any, withMeta = true): readonly PresentationDrawing[] {
+function updateSiblings(elements: readonly PresentationDrawing[], parentId: string | undefined, remap: (siblings: readonly PresentationDrawing[], withMeta: boolean) => readonly PresentationDrawing[], withMeta = true): readonly PresentationDrawing[] {
   if (!parentId) return remap(elements, withMeta);
   let changed = false;
   const next = elements.map(shape => {
@@ -249,7 +258,7 @@ function drawings(items: readonly PresentationDrawing[]): PresentationDrawing[] 
   return items.flatMap(item => [item, ...drawings(item.children ?? [])]);
 }
 
-function drawingGroupIdentities(ast: PresentationSnapshot, slide: PresentationSlide, { id, children, wrappers }: Record<string, any>, grouping: boolean) {
+function drawingGroupIdentities(ast: PresentationSnapshot, slide: PresentationSlide, { id, children, wrappers }: ReturnType<typeof groupDrawings | typeof ungroupDrawings>, grouping: boolean) {
   const previous = ast.authoredGroupShapeIdsBySlide ?? {};
   const groups = { ...previous[slide.id] };
   if (grouping) {
@@ -262,7 +271,8 @@ function drawingGroupIdentities(ast: PresentationSnapshot, slide: PresentationSl
         ? [...wrappers.values()].map(wrapper => wrapper.id) : [shapeId]));
     }
     for (const [memberId, wrapper] of wrappers) {
-      const member = children.find((child: Record<string, unknown>) => child.id === memberId);
+      const member = children.find((child) => child.id === memberId);
+      if (!member) throw new Error('Unknown PPTX group member ' + memberId);
       groups[wrapper.id] = Object.freeze([...new Set([wrapper.id,
         ...drawings([member]).flatMap(item => [item.id, ...(groups[item.id] ?? [])])])]);
     }

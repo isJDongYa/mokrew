@@ -12,7 +12,7 @@ export function usesAlternateGrid(node: OoxmlXmlElement | undefined): boolean {
         || node!.attributes.some(({ name }) => name.namespaceUri === namespace && name.localName === 'ProcessContent')
         || node!.children.some(child => child.kind === 'element' && usesAlternateGrid(child));
 }
-type ProjectedGrid = {
+export type ProjectedGrid = {
     root: OoxmlXmlElement;
     data: OoxmlXmlElement;
     originalData: OoxmlXmlElement;

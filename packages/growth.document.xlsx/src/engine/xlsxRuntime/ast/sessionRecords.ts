@@ -40,10 +40,11 @@ export function changeLog(){
   };
 }
 
-type Execution={solverReports?:ReadonlyMap<string,Readonly<Record<string,number|string>>>;order:readonly string[];targets:readonly string[];unavailable:readonly string[];
-  metrics:{reusedBindings:boolean;evaluatedFormulas:number}};
-type Selection={automatic?:boolean;references?:unknown;sheetId?:string};
-type State={diagnostic?:Readonly<Record<string,number|string>>;solver?:Readonly<Record<string,number|string>>;execution:string;reason:string;pass:number};
+type SolverReport=import('../spreadsheet/calculationTypes.js').SolverReport;
+type Execution={solverReports?:ReadonlyMap<string,SolverReport>;order:readonly string[];targets:readonly string[];unavailable:readonly string[];
+  metrics:{reusedBindings?:boolean;evaluatedFormulas:number}};
+type Selection={automatic?:boolean;references?:readonly import('../spreadsheet/calculationTypes.js').Address[];sheetId?:string};
+type State={diagnostic?:SolverReport;solver?:SolverReport;execution:string;reason:string;pass:number};
 // Transaction-local until commit. Do not let preflight or failed drafts publish
 // diagnostics. Equal cached values do not require dirtying a package part.
 export function createCalculationRecord(){

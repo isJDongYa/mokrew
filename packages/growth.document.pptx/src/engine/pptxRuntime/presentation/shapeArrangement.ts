@@ -1,14 +1,16 @@
+import type { PresentationEdit } from '../presentationTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 
+type SelectedShape = {shape: OoxmlXmlElement; bounds: ReturnType<typeof shapeBounds>};
 const ALIGNMENTS = new Set(['left', 'center', 'right', 'top', 'middle', 'bottom']);
 const DIRECTIONS = new Set(['horizontal', 'vertical']);
 
-export function arrangeTopLevelPptxShapes({ shapes, command }: Record<string, any>) {
+export function arrangeTopLevelPptxShapes({ shapes, command }: {shapes: readonly OoxmlXmlElement[]; command: PresentationEdit}) {
   const minimum = command.kind === 'presentation.distributeShapes' ? 3 : 2;
   const ids = shapeIds(command.shapeIds, minimum);
   const selected = ids.map((id) => {
-    const shape = shapes.find((candidate: any) => shapeIdentity(candidate) === id);
+    const shape = shapes.find((candidate) => shapeIdentity(candidate) === id);
     if (!shape) throw new Error(`PPTX top-level shape was not found: ${id}`);
     return { shape, bounds: shapeBounds(shape) };
   });
@@ -20,7 +22,7 @@ export function arrangeTopLevelPptxShapes({ shapes, command }: Record<string, an
   else throw new Error(`Unsupported PPTX shape arrangement command: ${command.kind}`);
 }
 
-function translateShapes(selected: any[], deltaX: number, deltaY: number) {
+function translateShapes(selected: readonly SelectedShape[], deltaX: number | undefined, deltaY: number | undefined) {
   const x = safeInteger(deltaX, 'translation deltaX');
   const y = safeInteger(deltaY, 'translation deltaY');
   if (x === 0 && y === 0) throw new RangeError('PPTX shape translation must move at least one axis');
@@ -33,7 +35,7 @@ function translateShapes(selected: any[], deltaX: number, deltaY: number) {
   }
 }
 
-function scaleShapes(selected: any[], target: Record<string, any>) {
+function scaleShapes(selected: readonly SelectedShape[], target: PresentationEdit['bounds']) {
   const source = selectionBounds(selected);
   const bounds = {
     x: safeInteger(target?.x, 'selection x'),
@@ -54,7 +56,7 @@ function scaleShapes(selected: any[], target: Record<string, any>) {
   }
 }
 
-function rotateShapes(selected: any[], deltaDegrees: any) {
+function rotateShapes(selected: readonly SelectedShape[], deltaDegrees: number | undefined) {
   const delta = Number(deltaDegrees);
   if (!Number.isFinite(delta)) throw new TypeError('PPTX shape rotation deltaDegrees must be finite');
   if (delta === 0 || delta % 360 === 0) throw new RangeError('PPTX shape rotation must change the selection');
@@ -80,7 +82,7 @@ function rotateShapes(selected: any[], deltaDegrees: any) {
   }
 }
 
-function selectionBounds(selected: any[]) {
+function selectionBounds(selected: readonly SelectedShape[]) {
   const x = Math.min(...selected.map(({ bounds }) => bounds.x));
   const y = Math.min(...selected.map(({ bounds }) => bounds.y));
   const right = Math.max(...selected.map(({ bounds }) => bounds.x + bounds.width));
@@ -92,8 +94,8 @@ function scaleCoordinate(value: number, sourceStart: number, sourceSize: number,
   return safeInteger(targetStart + Math.round((value - sourceStart) * targetSize / sourceSize), 'scaled coordinate');
 }
 
-function alignShapes(selected: any[], alignment: string) {
-  if (!ALIGNMENTS.has(alignment)) throw new TypeError(`PPTX shape alignment is unsupported: ${alignment}`);
+function alignShapes(selected: readonly SelectedShape[], alignment: string | undefined) {
+  if (!alignment || !ALIGNMENTS.has(alignment)) throw new TypeError(`PPTX shape alignment is unsupported: ${alignment}`);
   const left = Math.min(...selected.map(({ bounds }) => bounds.x));
   const right = Math.max(...selected.map(({ bounds }) => bounds.x + bounds.width));
   const top = Math.min(...selected.map(({ bounds }) => bounds.y));
@@ -110,14 +112,16 @@ function alignShapes(selected: any[], alignment: string) {
   }
 }
 
-function distributeShapes(selected: any[], direction: string) {
-  if (!DIRECTIONS.has(direction)) throw new TypeError(`PPTX shape distribution direction is unsupported: ${direction}`);
+function distributeShapes(selected: readonly SelectedShape[], direction: string | undefined) {
+  if (!direction || !DIRECTIONS.has(direction)) throw new TypeError(`PPTX shape distribution direction is unsupported: ${direction}`);
   const horizontal = direction === 'horizontal';
-  const position = ({ bounds }: Record<string, any>) => horizontal ? bounds.x : bounds.y;
-  const size = ({ bounds }: Record<string, any>) => horizontal ? bounds.width : bounds.height;
+  const position = ({ bounds }: SelectedShape) => horizontal ? bounds.x : bounds.y;
+  const size = ({ bounds }: SelectedShape) => horizontal ? bounds.width : bounds.height;
   const ordered = [...selected].sort((left, right) => position(left) - position(right));
-  const start = position(ordered[0]);
-  const end = position(ordered.at(-1)) + size(ordered.at(-1));
+  const first = ordered[0], last = ordered.at(-1);
+  if (!first || !last) throw new Error('No PPTX shapes to distribute');
+  const start = position(first);
+  const end = position(last) + size(last);
   const gap = (end - start - ordered.reduce((sum, item) => sum + size(item), 0)) / (ordered.length - 1);
   let cursor = start;
   for (const [index, item] of ordered.entries()) {
@@ -167,7 +171,7 @@ function normalizedDegrees(value: number) {
   return Math.round(normalized * 10) / 10;
 }
 
-function shapeIds(value: any[], minimum: number) {
+function shapeIds(value: PresentationEdit['shapeIds'], minimum: number): readonly string[] {
   if (!Array.isArray(value) || value.length < minimum || new Set(value).size !== value.length
     || value.some((id) => typeof id !== 'string' || id.length === 0)) {
     throw new TypeError(`PPTX shapeIds must contain at least ${minimum} unique identities`);
@@ -206,7 +210,7 @@ function safeInteger(value: string | number | undefined, name: string) {
   return number;
 }
 
-function positiveInteger(value: string | undefined, name: string) {
+function positiveInteger(value: string | number | undefined, name: string) {
   const number = safeInteger(value, name);
   if (number <= 0) throw new TypeError(`PPTX shape ${name} must be positive`);
   return number;

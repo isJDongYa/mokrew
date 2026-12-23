@@ -1,10 +1,15 @@
-import type { OoxmlQualifiedName, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+import type { PresentationEdit, PresentationNamespaces } from '../presentationTypes.js';
+import type { OoxmlQualifiedName, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 
 const SHAPE_NAMES = new Set(['sp', 'pic', 'graphicFrame', 'grpSp', 'cxnSp']);
 
-export function groupTopLevelPptxShapes({ slideRoot, shapeTree, shapes, profile, command, allocateShapeId }: Record<string, any>) {
+export function groupTopLevelPptxShapes({ slideRoot, shapeTree, shapes, profile, command, allocateShapeId }: {
+    slideRoot: OoxmlXmlElement; shapeTree: OoxmlXmlElement; shapes: readonly OoxmlXmlElement[];
+    profile: Pick<PresentationNamespaces, 'presentationml' | 'drawingml'>;
+    command: PresentationEdit; allocateShapeId: (root: OoxmlXmlElement) => string;
+}) {
     if (!Array.isArray(command.shapeIds) || command.shapeIds.length < 2) {
         throw new TypeError('PPTX grouping requires at least two shape identities');
     }
@@ -12,15 +17,15 @@ export function groupTopLevelPptxShapes({ slideRoot, shapeTree, shapes, profile,
     if (new Set(requested).size !== requested.length) {
         throw new TypeError('PPTX grouping shape identities must be unique');
     }
-    const selected = shapes.filter((shape: any) => requested.includes(shapeIdentity(shape)));
+    const selected = shapes.filter((shape) => requested.includes(shapeIdentity(shape)));
     if (selected.length !== requested.length) {
         throw new Error('PPTX grouping requires every shape to be a top-level slide object');
     }
     const bounds = selected.map(shapeTransformBounds);
-    const x = Math.min(...bounds.map((value: Record<string, any>) => value.x));
-    const y = Math.min(...bounds.map((value: Record<string, any>) => value.y));
-    const right = Math.max(...bounds.map((value: Record<string, any>) => value.x + value.width));
-    const bottom = Math.max(...bounds.map((value: Record<string, any>) => value.y + value.height));
+    const x = Math.min(...bounds.map((value) => value.x));
+    const y = Math.min(...bounds.map((value) => value.y));
+    const right = Math.max(...bounds.map((value) => value.x + value.width));
+    const bottom = Math.max(...bounds.map((value) => value.y + value.height));
     const width = Math.max(1, right - x);
     const height = Math.max(1, bottom - y);
     const groupId = allocateShapeId(slideRoot);
@@ -47,17 +52,20 @@ export function groupTopLevelPptxShapes({ slideRoot, shapeTree, shapes, profile,
         ooxmlElement(ooxmlName('p', 'grpSpPr', p), [], [transform]),
         ...selected,
     ]);
-    const highestSelectedIndex = Math.max(...selected.map((shape: any) => shapes.indexOf(shape)));
-    const successor = shapes.slice(highestSelectedIndex + 1).find((shape: any) => !selected.includes(shape));
+    const highestSelectedIndex = Math.max(...selected.map((shape) => shapes.indexOf(shape)));
+    const successor = shapes.slice(highestSelectedIndex + 1).find((shape) => !selected.includes(shape));
     for (const shape of selected) removeNode(shapeTree, shape);
     if (successor) shapeTree.children.splice(shapeTree.children.indexOf(successor), 0, group);
     else {
-        const extensionIndex = shapeTree.children.findIndex((child: any) => isElement(child, 'extLst'));
+        const extensionIndex = shapeTree.children.findIndex((child) => isElement(child, 'extLst'));
         shapeTree.children.splice(extensionIndex < 0 ? shapeTree.children.length : extensionIndex, 0, group);
     }
 }
 
-export function ungroupTopLevelPptxShape({ slideRoot, shapeTree, group, removeAnimationsForShape }: Record<string, any>) {
+export function ungroupTopLevelPptxShape({ slideRoot, shapeTree, group, removeAnimationsForShape }: {
+    slideRoot: OoxmlXmlElement; shapeTree: OoxmlXmlElement; group: OoxmlXmlElement;
+    removeAnimationsForShape: (root: OoxmlXmlElement, id: string) => void;
+}) {
     if (!isElement(group, 'grpSp')) throw new Error(`PPTX object is not a group: ${shapeIdentity(group)}`);
     const groupId = shapeIdentity(group);
     const descendantsOfGroup = new Set(allDescendants(group));
@@ -192,7 +200,7 @@ function removeNode(parent: OoxmlXmlElement, child: OoxmlXmlElement) {
     if (index >= 0) parent.children.splice(index, 1);
 }
 
-function isElement(node: OoxmlXmlElement, localName: string) {
+function isElement(node: OoxmlXmlNode, localName: string) {
     return node?.kind === 'element' && node.name.localName === localName;
 }
 

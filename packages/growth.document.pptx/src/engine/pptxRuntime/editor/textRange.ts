@@ -1,6 +1,6 @@
 import type {
   PresentationDrawing, PresentationEdit, PresentationNamespaces, PresentationSlide,
-  PresentationSnapshot, PresentationTheme,
+  PresentationSnapshot, PresentationTheme, TextStyle, TextSettings, TextBullet,
 } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlAttribute, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { createHash } from 'node:crypto';
@@ -52,7 +52,15 @@ const boxSettings = new Set([...Object.keys(boxAttributes),
 const bullets = ['buNone', 'buAutoNum', 'buChar', 'buBlip'];
 const afterBullet = ['tabLst', 'defRPr', 'extLst'];
 const numbering = /^(?:(?:alpha|roman)[LU]c(?:ParenBoth|ParenR|Period)|arabic(?:ParenBoth|ParenR|Period|Plain|DbPeriod|DbPlain|1Minus|2Minus)|circleNum(?:DbPlain|WdBlackPlain|WdWhitePlain)|ea1(?:Chs|Cht|JpnKor)(?:Period|Plain)|ea1JpnChsDbPeriod|hebrew2Minus|thai(?:Alpha|Num)(?:Period|ParenBoth|ParenR)|hindiAlpha(?:Period|1Period)|hindiNum(?:Period|ParenR))$/u;
-const plain = (name: string | number | undefined) => ooxmlName('', name as string, '');
+type TextMap = ReturnType<typeof textMap>;
+type Range = NonNullable<PresentationEdit['range']>;
+type TextRun = TextMap['paragraphs'][number]['runs'][number];
+type Profile = Pick<PresentationNamespaces,'drawingml' | 'presentationml' | 'relationshipAttributes'>;
+type TextContext = {
+  inspection:{profile:Profile}; body:OoxmlXmlElement; partPath?:string; slideNumber?:string; inlineFormula?:OoxmlXmlElement;
+};
+type NativeSlide = Pick<import('../presentation/presentationModel.js').SlideTextSource,'rootName' | 'scope' | 'sourcePart'>;
+const plain = (name: string) => ooxmlName('', name, '');
 const ns = (node: OoxmlXmlElement, profile: Pick<PresentationNamespaces, 'drawingml'>) => setOoxmlAttribute(node, ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), profile.drawingml);
 
 function textMap(body: OoxmlXmlElement, profile: Pick<PresentationNamespaces, 'drawingml'>) {
@@ -73,7 +81,7 @@ function textMap(body: OoxmlXmlElement, profile: Pick<PresentationNamespaces, 'd
   return { paragraphs, end, text: paragraphs.map(({ runs }) => runs.map(run => run.content).join('')).join('\n') };
 }
 
-function checkedRange(range: PresentationEdit['range'], map: Record<string, any>, append: boolean) {
+function checkedRange(range: PresentationEdit['range'], map: TextMap, append: boolean) {
   const { start, end } = range ?? { start: append ? map.end : 0, end: map.end };
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || end > map.end) {
     throw new RangeError('PPTX text selection is out of range');
@@ -105,7 +113,7 @@ function replaceChildStyle(properties: OoxmlXmlElement, replacement: OoxmlXmlEle
   insertBeforeNamedChildren(properties, replacement, childOrder.slice(order + 1));
 }
 
-function formatProperties(run: OoxmlXmlElement, provided: OoxmlXmlElement | undefined, change: Record<string, any>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
+function formatProperties(run: OoxmlXmlElement, provided: OoxmlXmlElement | undefined, change: TextStyle, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   let properties = firstChild(run, 'rPr');
   if (!properties) {
     properties = ooxmlElement(ooxmlName('a', 'rPr', profile.drawingml));
@@ -113,16 +121,16 @@ function formatProperties(run: OoxmlXmlElement, provided: OoxmlXmlElement | unde
     insertBeforeNamedChildren(run, properties, ['pPr', 't']);
   }
   for (const { name, value } of provided?.attributes ?? []) setOoxmlAttribute(properties, name, value);
-  const children = provided?.children ?? [];
-  if ('textPaint' in change) replaceChildStyle(properties, textPaintElement(change.textPaint, profile) as OoxmlXmlElement | undefined, fillNames, profile);
-  else if ('color' in change) replaceChildStyle(properties, cloneOoxmlNode(children.find(node => (node as OoxmlXmlElement).name.localName === 'solidFill')!) as OoxmlXmlElement, fillNames, profile);
-  if ('textOutline' in change) replaceChildStyle(properties, textOutlineElement(change.textOutline, profile) as OoxmlXmlElement | undefined, ['ln'], profile);
+  const children = elementChildren(provided);
+  if ('textPaint' in change) replaceChildStyle(properties, textPaintElement(change.textPaint, profile), fillNames, profile);
+  else if ('color' in change) replaceChildStyle(properties, cloneOoxmlNode(children.find(node => node.name.localName === 'solidFill')!), fillNames, profile);
+  if ('textOutline' in change) replaceChildStyle(properties, textOutlineElement(change.textOutline, profile), ['ln'], profile);
   if ('textEffect' in change) patchPptxTextEffect(properties, change.textEffect, profile, childOrder.slice(childOrder.indexOf('effectDag') + 1));
   if ('highlight' in change) {
-    const highlight = children.find(node => (node as OoxmlXmlElement).name.localName === 'highlight');
-    replaceChildStyle(properties, (highlight && cloneOoxmlNode(highlight)) as OoxmlXmlElement | undefined, ['highlight'], profile);
+    const highlight = children.find(node => node.name.localName === 'highlight');
+    replaceChildStyle(properties, (highlight && cloneOoxmlNode(highlight)), ['highlight'], profile);
   }
-  if ('fontFamily' in change) {
+  if (change.fontFamily !== undefined) {
     for (const family of ['latin', 'ea', 'cs']) {
       const existing = firstChild(properties, family);
       if (existing) setOoxmlAttribute(existing, plain('typeface'), change.fontFamily);
@@ -134,25 +142,26 @@ function formatProperties(run: OoxmlXmlElement, provided: OoxmlXmlElement | unde
   }
 }
 
-function runSlice(run: Record<string, any>, text: string) {
+function runSlice(run: OoxmlXmlElement, text: string) {
   const slice = cloneOoxmlNode(run);
-  setElementText(firstChild(slice as OoxmlXmlElement | undefined, 't')!, text);
+  setElementText(firstChild(slice, 't')!, text);
   return slice;
 }
 
 // An explicit replacement is distinct from typing into a protected run. Only
 // touch ordinary text in a single paragraph, retaining the native markup of
 // both ends. A mixed selection must not turn new plain text into a link.
-function replaceTextRange(map: Record<string, any>, range: Record<string, any>, command: PresentationEdit, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
+function replaceTextRange(map: TextMap, range: Range, command: PresentationEdit, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   if (!command.range || range.start===range.end || typeof command.text!=='string'
       || /[\r\n\v]/u.test(command.text) || command.expected!==map.text.slice(range.start,range.end))
     throw new RangeError('Select the current text within one PPTX paragraph');
   assertPptxUnicode(command.text);
-  const row=map.paragraphs.find((p: Record<string, any>)=>range.start>=p.start && range.end<=p.end);
+  const row=map.paragraphs.find((p) =>range.start>=p.start && range.end<=p.end);
   if (!row) throw new RangeError('PPTX replacement cannot cross paragraph boundaries');
-  const selected=row.runs.filter((run: Record<string, any>)=>run.end>range.start && run.start<range.end);
+  const selected=row.runs.filter((run) =>run.end>range.start && run.start<range.end);
   const first=selected[0], last=selected.at(-1);
-  const links=selected.map(({node}: Record<string, any>)=>{
+  if (!first || !last) throw new RangeError('Select text inside a PPTX paragraph');
+  const links=selected.map(({node}) =>{
     const props=firstChild(node,'rPr');
     const click=firstChild(props,'hlinkClick');
     if (node.name.localName!=='r' || !firstChild(node,'t') || firstChild(props,'hlinkMouseOver')
@@ -168,23 +177,23 @@ function replaceTextRange(map: Record<string, any>, range: Record<string, any>, 
   if (!isDeepStrictEqual(command.expectedLinks,links)) throw new Error('The selected PPTX text links have changed');
   const native=row.paragraph.children;
   const from=native.indexOf(first.node), to=native.indexOf(last.node);
-  if (native.slice(from,to+1).some((child: Record<string, unknown>)=>child.kind==='element' && !selected.some((run: Record<string, unknown>)=>run.node===child)))
+  if (native.slice(from,to+1).some(child=>child.kind==='element' && !selected.some(run=>run.node===child)))
     throw new Error('PPTX selection contains protected markup');
   if (command.expected===command.text) return;
   const replacement=[];
   if (range.start>first.start) replacement.push(runSlice(first.node,first.content.slice(0,range.start-first.start)));
   if (command.text) {
     const inserted=runSlice(first.node,command.text);
-    const props=firstChild(inserted as OoxmlXmlElement | undefined,'rPr');
-    if (props && !links.every((id: string)=>id===links[0]))
-      props.children=props.children.filter(child=>(child as OoxmlXmlElement).name?.localName!=='hlinkClick');
+    const props=firstChild(inserted,'rPr');
+    if (props && !links.every(id=>id===links[0]))
+      props.children=props.children.filter(child=>child.kind !== 'element' || child.name.localName!=='hlinkClick');
     replacement.push(inserted);
   }
   if (range.end<last.end) replacement.push(runSlice(last.node,last.content.slice(range.end-last.start)));
   native.splice(from,to-from+1,...replacement);
 }
 
-function applyToRuns(map: Record<string, any>, range: Record<string, any>, patch: (...args: any[]) => any, { breaks = false }: Record<string, any> = {}) {
+function applyToRuns(map: TextMap, range: Range, patch: (run: OoxmlXmlElement) => boolean, { breaks = false } = {}) {
   let edited = false;
   for (const { paragraph, runs } of map.paragraphs) for (const run of runs) {
     if (range.start === range.end || run.end <= range.start || run.start >= range.end || !run.content
@@ -206,7 +215,7 @@ function applyToRuns(map: Record<string, any>, range: Record<string, any>, patch
   return edited;
 }
 
-function applyHyperlink(body: OoxmlXmlElement, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, command: PresentationEdit, linkFor: (...args: any[]) => any) {
+function applyHyperlink(body: OoxmlXmlElement, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, command: PresentationEdit, linkFor: ReturnType<typeof pptxTextLinks>['linkFor']) {
   if (!command.range || command.range.start === command.range.end) throw new Error('Select text to change a hyperlink');
   const map = textMap(body, profile);
   const range = checkedRange(command.range, map, false);
@@ -226,7 +235,7 @@ function applyHyperlink(body: OoxmlXmlElement, profile: Pick<PresentationNamespa
   });
 }
 
-function applyFormatting(map: any, range: Record<string, any>, change: Record<string, any>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
+function applyFormatting(map: TextMap, range: Range, change: TextStyle, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   assertChanges(change, allowedStyles, 'text character settings');
   if (change.fontSize !== undefined && change.fontSize !== null && !(change.fontSize >= 1 && change.fontSize <= 4000)) throw new RangeError('PPTX font size is out of range');
   if (change.spacing !== undefined && Math.abs(change.spacing) > 4000) throw new RangeError('PPTX character spacing is out of range');
@@ -252,7 +261,7 @@ function assertChanges(change: unknown, allowed: Set<string>, label: string) {
     || Object.keys(change).some(key => !allowed.has(key))) throw new TypeError(`PPTX ${label} are invalid`);
 }
 
-function clearFormatting(map: any, range: Record<string, any>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
+function clearFormatting(map: TextMap, range: Range, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   return applyToRuns(map, range, run => {
     const properties = firstOoxmlElement(run, profile.drawingml, 'rPr');
     if (!properties) return false;
@@ -266,23 +275,24 @@ function clearFormatting(map: any, range: Record<string, any>, profile: Pick<Pre
   }, { breaks: true });
 }
 
-function lengthInEmus(value: number, min: number, max: number, label: string) {
+function lengthInEmus(value: number | undefined, min: number, max: number, label: string) {
+  if (value === undefined) throw new RangeError('Missing PPTX ' + label);
   const emu = Math.round(value * 12_700);
   if (!Number.isFinite(value) || emu < min || emu > max) throw new RangeError(`PPTX ${label} is out of range`);
   return String(emu);
 }
 
-function setTextBoxProperties(body: OoxmlXmlElement, change: Record<string, any>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
+function setTextBoxProperties(body: OoxmlXmlElement, change: TextSettings, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   assertChanges(change, boxSettings, 'text box settings');
-  const attributes = [];
-  const enumAttribute = (key: string, name: string, choices: Record<string, unknown>) => {
+  const attributes: [string,string][] = [];
+  const enumAttribute = (key: keyof TextSettings, name: string, choices: Record<string, string>) => {
     if (!(key in change)) return;
     const value = change[key];
     if (typeof value !== 'string' || !Object.hasOwn(choices, value)) throw new TypeError('Unsupported PPTX ' + key);
-    attributes.push([name, choices[value]]);
+    attributes.push([name, choices[value]!]);
   };
-  for (const [key,name] of Object.entries(boxAttributes)) {
-    if (key in change) attributes.push([name, lengthInEmus(change[key], 0, 2_147_483_647, key)]);
+  for (const key of ['topInset','rightInset','bottomInset','leftInset'] as const) {
+    if (key in change) attributes.push([boxAttributes[key], lengthInEmus(change[key], 0, 2_147_483_647, key)]);
   }
   enumAttribute('anchor','anchor', anchors);
   enumAttribute('vertical','vert', textDirections);
@@ -290,7 +300,7 @@ function setTextBoxProperties(body: OoxmlXmlElement, change: Record<string, any>
   enumAttribute('verticalOverflow','vertOverflow', { overflow: 'overflow', clip: 'clip', ellipsis: 'ellipsis' });
   enumAttribute('horizontalOverflow','horzOverflow', { overflow: 'overflow', clip: 'clip' });
   if ('columns' in change) {
-    if (!Number.isInteger(change.columns) || change.columns < 1 || change.columns > 16) throw new RangeError('PPTX text columns must be 1 to 16');
+    if (change.columns === undefined || !Number.isInteger(change.columns) || change.columns < 1 || change.columns > 16) throw new RangeError('PPTX text columns must be 1 to 16');
     attributes.push(['numCol', String(change.columns)]);
   }
   if ('columnSpacing' in change) {
@@ -300,7 +310,7 @@ function setTextBoxProperties(body: OoxmlXmlElement, change: Record<string, any>
     if (typeof change.rightToLeftColumns !== 'boolean') throw new TypeError('PPTX column direction must be a boolean');
     attributes.push(['rtlCol', change.rightToLeftColumns ? '1' : '0']);
   }
-  if ('overflow' in change && change.overflow!==null && !Object.hasOwn(autofitModes, change.overflow)) throw new TypeError('Unsupported PPTX text autofit');
+  if ('overflow' in change && change.overflow!==null && (!change.overflow || !Object.hasOwn(autofitModes, change.overflow))) throw new TypeError('Unsupported PPTX text autofit');
   let layout = firstOoxmlElement(body, profile.drawingml, 'bodyPr');
   if (!layout) {
     layout = ooxmlElement(ooxmlName('a', 'bodyPr', profile.drawingml));
@@ -308,7 +318,7 @@ function setTextBoxProperties(body: OoxmlXmlElement, change: Record<string, any>
     body.children.unshift(layout);
   }
   let changed = 'textWarp' in change && setPptxTextWarp(layout, change.textWarp, profile);
-  for (const field of ['textFormat3d', 'textRotation3d']) {
+  for (const field of ['textFormat3d', 'textRotation3d'] as const) {
     if (field in change && patchPptxTextScene(layout, field, change[field], profile)) changed = true;
   }
   for (const [key, value] of attributes) {
@@ -317,14 +327,14 @@ function setTextBoxProperties(body: OoxmlXmlElement, change: Record<string, any>
     changed = true;
   }
   const fit = elementChildren(layout).find(({ name }) => name.namespaceUri === profile.drawingml && autofitNames.has(name.localName));
-  const fitName = 'overflow' in change ? autofitModes[change.overflow as keyof typeof autofitModes] : fit?.name.localName;
-  const fitAttrs = [];
-  for (const [name, attribute, min, max] of [['fontScale', 'fontScale', 1, 100], ['lineSpaceReduction', 'lnSpcReduction', 0, 100]]) {
+  const fitName = 'overflow' in change ? Object.entries(autofitModes).find(([key]) => key === change.overflow)?.[1] : fit?.name.localName;
+  const fitAttrs: [string,string | undefined][] = [];
+  for (const [name, attribute, min, max] of [['fontScale', 'fontScale', 1, 100], ['lineSpaceReduction', 'lnSpcReduction', 0, 100]] as const) {
     if (!(name! in change)) continue;
     if (fitName !== 'normAutofit') throw new TypeError('PPTX ' + name + ' applies to text autofit only');
     const percent = change[name!];
     if (percent === null) { fitAttrs.push([attribute,undefined]); continue }
-    if (!Number.isFinite(percent) || percent < min! || percent > max!) throw new RangeError('PPTX ' + name + ' is out of range');
+    if (percent === undefined || !Number.isFinite(percent) || percent < min! || percent > max!) throw new RangeError('PPTX ' + name + ' is out of range');
     fitAttrs.push([attribute, String(Math.round(percent * 1000))]);
   }
   if (change.overflow===null && fit) {
@@ -340,8 +350,8 @@ function setTextBoxProperties(body: OoxmlXmlElement, change: Record<string, any>
     changed = true;
   }
   for (const [key,value] of fitAttrs) {
-    if (getOoxmlAttribute(next, '', key as string) === value) continue;
-    setOoxmlAttribute(next!, plain(key as string), value as string | undefined);
+    if (getOoxmlAttribute(next, '', key) === value) continue;
+    setOoxmlAttribute(next!, plain(key), value);
     changed = true;
   }
   return changed;
@@ -354,53 +364,53 @@ function replaceParagraphChoice(properties: OoxmlXmlElement, next: OoxmlXmlEleme
   insertBeforeNamedChildren(properties, next, following);
 }
 
-function setParagraphProperties(map: Record<string, any>, range: Record<string, any> | undefined, change: Record<string, any>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, preparedBullet: Record<string, any> | undefined = undefined) {
+function setParagraphProperties(map: Pick<TextMap, 'paragraphs'>, range: Range | undefined, change: TextSettings, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, preparedBullet: TextBullet | undefined = undefined) {
   assertChanges(change, new Set(['alignment', 'fontAlignment', 'marginLeft', 'marginRight', 'indent', 'lineSpacing', 'spaceBefore',
     'spaceAfter', 'bullet', 'level', 'tabStops', 'defaultTabSize', 'rightToLeft', 'eastAsianLineBreak', 'latinLineBreak', 'hangingPunctuation']), 'paragraph settings');
-  const attrs = [];
+  const attrs: [string,string][] = [];
   if ('level' in change) {
-    if (!Number.isInteger(change.level) || change.level < 0 || change.level > 8) throw new RangeError('PPTX paragraph level must be between 0 and 8');
+    if (change.level === undefined || !Number.isInteger(change.level) || change.level < 0 || change.level > 8) throw new RangeError('PPTX paragraph level must be between 0 and 8');
     attrs.push(['lvl', String(change.level)]);
   }
   if ('alignment' in change) attrs.push(['algn', paragraphAlignment(change.alignment)]);
   if ('fontAlignment' in change) {
-    if (!['auto','base','t','ctr','b'].includes(change.fontAlignment)) throw new TypeError('Unsupported PPTX paragraph font alignment');
+    if (!change.fontAlignment || !['auto','base','t','ctr','b'].includes(change.fontAlignment)) throw new TypeError('Unsupported PPTX paragraph font alignment');
     attrs.push(['fontAlgn', change.fontAlignment]);
   }
   if ('marginLeft' in change) attrs.push(['marL', lengthInEmus(change.marginLeft, 0, 51_206_400, 'paragraph margin')]);
   if ('marginRight' in change) attrs.push(['marR', lengthInEmus(change.marginRight, 0, 51_206_400, 'paragraph right margin')]);
   if ('defaultTabSize' in change) attrs.push(['defTabSz', lengthInEmus(change.defaultTabSize, 1, 2_147_483_647, 'default tab size')]);
-  for (const [key, name] of [['rightToLeft', 'rtl'], ['eastAsianLineBreak', 'eaLnBrk'], ['latinLineBreak', 'latinLnBrk'], ['hangingPunctuation', 'hangingPunct']]) {
+  for (const [key, name] of [['rightToLeft', 'rtl'], ['eastAsianLineBreak', 'eaLnBrk'], ['latinLineBreak', 'latinLnBrk'], ['hangingPunctuation', 'hangingPunct']] as const) {
     if (!(key! in change)) continue;
     if (typeof change[key!] !== 'boolean') throw new TypeError('PPTX paragraph ' + key + ' must be a boolean');
     attrs.push([name, change[key!] ? '1' : '0']);
   }
   let tabs;
   if ('tabStops' in change) {
-    tabs = validateParagraphs([{ runs: [], tabStops: change.tabStops }])[0].tabStops;
-    if (!tabs || tabs.some((tab: Record<string, unknown>) => tab.position === undefined) ||
-      new Set(tabs.map((tab: Record<string, any>) => Math.round(tab.position * 12700))).size !== tabs.length) {
+    tabs = validateParagraphs([{ runs: [], tabStops: change.tabStops }])[0]?.tabStops;
+    if (!tabs || tabs.some((tab) => tab.position === undefined) ||
+      new Set(tabs.map((tab) => Math.round((tab.position ?? 0) * 12700))).size !== tabs.length) {
       throw new TypeError('PPTX requires distinct tab stop positions');
     }
   }
-  for (const field of ['spaceBefore', 'spaceAfter']) if (field in change) {
+  for (const field of ['spaceBefore', 'spaceAfter'] as const) if (field in change) {
     const spec = change[field];
-    if (!Number.isFinite(spec?.value) || spec.value < 0 || (spec.kind === 'points' ? spec.value > 1584
+    if (!spec || !Number.isFinite(spec.value) || spec.value < 0 || (spec.kind === 'points' ? spec.value > 1584
       : spec.kind !== 'percent' || spec.value > 1000)) throw new RangeError('PPTX paragraph spacing is out of range');
   }
   if ('indent' in change) attrs.push(['indent', lengthInEmus(change.indent, -51_206_400, 51_206_400, 'first-line indent')]);
   const spacing = change.lineSpacing;
-  if ('lineSpacing' in change && (!Number.isFinite(spacing?.value)
+  if ('lineSpacing' in change && (!spacing || !Number.isFinite(spacing.value)
     || (spacing.kind === 'points' ? spacing.value < 0 || spacing.value > 1584
       : spacing.kind !== 'percent' || spacing.value < 0.001 || spacing.value > 1000))) throw new RangeError('PPTX line spacing is out of range');
   const bullet = preparedBullet ?? change.bullet;
-  if ('bullet' in change && !preparedBullet && !['none', 'number', 'character'].includes(bullet?.kind)) throw new TypeError('Unsupported PPTX paragraph bullet');
+  if ('bullet' in change && !preparedBullet && !['none', 'number', 'character'].includes(bullet?.kind ?? '')) throw new TypeError('Unsupported PPTX paragraph bullet');
   if (bullet?.kind === 'character' && (typeof bullet.character !== 'string' || [...bullet.character].length !== 1
     || /[\p{Cc}\p{Cs}\s]/u.test(bullet.character))) throw new TypeError('PPTX bullet must be one visible character');
   if (bullet?.kind === 'number' && (typeof bullet.type !== 'string' || !numbering.test(bullet.type))) {
     throw new TypeError('Unsupported PPTX bullet numbering format');
   }
-  const selected = !range ? map.paragraphs : map.paragraphs.filter(({ start, end }: Record<string, any>) => range.start === range.end
+  const selected = !range ? map.paragraphs : map.paragraphs.filter(({ start, end }) => range.start === range.end
     ? range.start >= start && range.start <= end : start < range.end && end >= range.start);
   let changed = false;
   for (const [index, { paragraph }] of selected.entries()) {
@@ -429,7 +439,7 @@ function setParagraphProperties(map: Record<string, any>, range: Record<string, 
   return changed;
 }
 
-function textToken(command: PresentationEdit, context: Record<string, any>, template: Record<string, any>) {
+function textToken(command: PresentationEdit, context: TextContext, template?: TextRun) {
   const profile = context.inspection.profile;
   const values = command.token?.kind === 'slideNumber'
     ? {kind:'slideNumber',text:context.slideNumber} : command.token;
@@ -451,13 +461,13 @@ function textToken(command: PresentationEdit, context: Record<string, any>, temp
   return textSibling(template?.node, attributes, values.text, profile);
 }
 
-function textSibling(template: OoxmlXmlElement, attributes: OoxmlXmlAttribute[], value: string, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
+function textSibling(template: OoxmlXmlElement | undefined, attributes: OoxmlXmlAttribute[], value: string, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   const properties = template && firstChild(template, 'rPr');
   const cloned = properties ? cloneOoxmlNode(properties) : undefined;
   if (cloned) {
-    cloned.children = cloned.children.filter(item => !['hlinkClick', 'hlinkMouseOver'].includes((item as OoxmlXmlElement).name?.localName));
+    cloned.children = cloned.children.filter(item => item.kind !== 'element' || !['hlinkClick', 'hlinkMouseOver'].includes(item.name.localName));
     // A copied style can have had its namespace declarations on the old run.
-    for (const { name, value } of template.attributes) {
+    for (const { name, value } of template?.attributes ?? []) {
       if (name.namespaceUri === OOXML_NAMESPACE.xmlns && attribute(cloned, name.localName) === undefined) setOoxmlAttribute(cloned, name, value);
     }
   }
@@ -469,18 +479,18 @@ function textSibling(template: OoxmlXmlElement, attributes: OoxmlXmlAttribute[],
 
 // Splitting a paragraph duplicates its layout properties, never a field or
 // a restart number. Joining keeps the leading paragraph's list style.
-function paragraphBoundary(map: Record<string, any>, range: Record<string, any>, command: PresentationEdit, context: Record<string, any>) {
+function paragraphBoundary(map: TextMap, range: Range, command: PresentationEdit, context: TextContext) {
   const {body,inspection:{profile}} = context;
   const split = command.token?.kind === 'paragraphBreak';
-  const index = map.paragraphs.findIndex((row: Record<string, any>)=>range.start >= row.start && range.start <= row.end);
+  const index = map.paragraphs.findIndex((row) =>range.start >= row.start && range.start <= row.end);
   const row = map.paragraphs[index], following = map.paragraphs[index+1];
   if (!row || (split ? range.start !== range.end : range.start !== row.end || following?.start !== range.end)) {
     throw new RangeError('Choose a caret to split or exactly one paragraph boundary to join');
   }
   const parent = row.paragraph;
   const known = new Set(['r','br','fld','pPr','endParaRPr']);
-  for (const item of split ? [parent] : [parent,following.paragraph]) {
-    if (item.attributes.some((attr: OoxmlXmlAttribute) => attr.name.namespaceUri !== OOXML_NAMESPACE.xmlns)
+  for (const item of split ? [parent] : [parent,following?.paragraph]) {
+    if (!item || item.attributes.some((attr: OoxmlXmlAttribute) => attr.name.namespaceUri !== OOXML_NAMESPACE.xmlns)
       || elementChildren(item).some(n=>n.name.namespaceUri !== profile.drawingml || !known.has(n.name.localName))
       || firstChild(firstChild(item,'pPr'),'extLst') || firstChild(firstChild(item,'endParaRPr'),'extLst')) {
       throw new Error('PPTX paragraph contains protected markup');
@@ -503,10 +513,11 @@ function paragraphBoundary(map: Record<string, any>, range: Record<string, any>,
     const properties = firstChild(next,'pPr');
     const numbering = firstChild(properties,'buAutoNum');
     if (numbering) setOoxmlAttribute(numbering,plain('startAt'),undefined);
-    next.children = [properties,...last,firstChild(next,'endParaRPr')].filter(Boolean);
-    parent.children = [pPr,...first,end].filter(Boolean);
+    next.children = [properties,...last,firstChild(next,'endParaRPr')].filter(item=>item !== undefined);
+    parent.children = [pPr,...first,end].filter(item=>item !== undefined);
     body.children.splice(body.children.indexOf(parent)+1,0,next);
   } else {
+    if (!following) throw new Error('Missing paragraph after selection');
     const tail = following.paragraph;
     for (const item of tail.attributes) {
       if (item.name.namespaceUri !== OOXML_NAMESPACE.xmlns) throw new Error('PPTX paragraph has private attributes');
@@ -515,21 +526,21 @@ function paragraphBoundary(map: Record<string, any>, range: Record<string, any>,
       }
       setOoxmlAttribute(parent,item.name,item.value);
     }
-    parent.children = [pPr,...first,...following.runs.map((r: Record<string, unknown>)=>r.node),firstChild(tail,'endParaRPr') ?? end].filter(Boolean);
+    parent.children = [pPr,...first,...following.runs.map(r=>r.node),firstChild(tail,'endParaRPr') ?? end].filter(item=>item !== undefined);
     body.children.splice(body.children.indexOf(tail),1);
   }
 }
 
 // A pair of native formula runs is an address independent of the layout's
 // linear display text. Never split an Office Math node or an MC branch.
-function insertBetweenEquations(body: OoxmlXmlElement, element: PresentationDrawing, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, token: any) {
+function insertBetweenEquations(body: OoxmlXmlElement, element: PresentationDrawing, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, token: NonNullable<PresentationEdit['token']>) {
   const { paragraph, equation, text, left, right } = token;
-  if (![paragraph,equation].every(v=>Number.isSafeInteger(v) && v>=0) ||
+  if (paragraph === undefined || equation === undefined || ![paragraph,equation].every(v=>Number.isSafeInteger(v) && v>=0) ||
       typeof text !== 'string' || !text.length || text.length > 4096 || /[\p{Cc}\p{Cs}]/u.test(text))
     throw new TypeError('PPTX text between equations is invalid');
   assertPptxUnicode(text);
   const runs = (element.textBody!?.paragraphs![paragraph])?.runs ?? [];
-  const index = runs.findIndex((r: Record<string, any>) => r.math?.ordinal === equation);
+  const index = runs.findIndex((r) => r.math?.ordinal === equation);
   if (index < 0 || !runs[index+1]?.math || runs[index]?.text !== left || runs[index+1]?.text !== right)
     throw new Error('PPTX adjacent equations have changed');
   const parent = elementChildren(body,'p')[paragraph]!;
@@ -543,17 +554,17 @@ function insertBetweenEquations(body: OoxmlXmlElement, element: PresentationDraw
   parent.children.splice(parent.children.indexOf(b),0,node);
 }
 
-function insertToken(map: Record<string, any>, range: Record<string, any>, command: PresentationEdit, context: Record<string, any>) {
+function insertToken(map: TextMap, range: Range, command: PresentationEdit, context: TextContext) {
   if (['paragraphBreak','joinParagraph'].includes(command.token?.kind ?? '')) return paragraphBoundary(map,range,command,context);
-  const info = map.paragraphs.find((item: Record<string, any>) => range.start >= item.start && range.end <= item.end);
+  const info = map.paragraphs.find((item) => range.start >= item.start && range.end <= item.end);
   if (!info) throw new RangeError('PPTX insert a symbol or date in one paragraph');
   const { paragraph, runs } = info;
-  const overlap = runs.filter((run: Record<string, any>) => range.start < run.end && range.end > run.start);
-  if (overlap.some((run: Record<string, any>) => run.node.name.localName === 'fld' && (range.start > run.start || range.end < run.end))) {
+  const overlap = runs.filter((run) => range.start < run.end && range.end > run.start);
+  if (overlap.some((run) => run.node.name.localName === 'fld' && (range.start > run.start || range.end < run.end))) {
     throw new RangeError('PPTX cannot split a native field');
   }
-  const template = runs.find((run: Record<string, any>) => run.node.name.localName === 'r' && run.start < range.start && run.end >= range.start)
-    ?? runs.find((run: Record<string, any>) => run.node.name.localName === 'r');
+  const template = runs.find((run) => run.node.name.localName === 'r' && run.start < range.start && run.end >= range.start)
+    ?? runs.find((run) => run.node.name.localName === 'r');
   const insert = context.inlineFormula ?? textToken(command, context, template);
   const first = overlap[0];
   const last = overlap.at(-1);
@@ -562,10 +573,10 @@ function insertToken(map: Record<string, any>, range: Record<string, any>, comma
     const end = paragraph.children.indexOf(last.node);
     const prefix = range.start > first.start ? [runSlice(first.node, first.content.slice(0, range.start - first.start))] : [];
     const suffix = range.end < last.end ? [runSlice(last.node, last.content.slice(range.end - last.start))] : [];
-    const unrecognized = paragraph.children.slice(start, end + 1).filter((node: OoxmlXmlElement): node is OoxmlXmlElement => node.kind === 'element' && !tokenNames.has(node.name.localName));
+    const unrecognized = paragraph.children.slice(start, end + 1).filter((node): node is OoxmlXmlElement => node.kind === 'element' && !tokenNames.has(node.name.localName));
     paragraph.children.splice(start, end - start + 1, ...prefix, insert, ...suffix, ...unrecognized);
   } else {
-    const next = runs.find((run: Record<string, any>) => run.start >= range.start);
+    const next = runs.find((run) => run.start >= range.start);
     if (next) paragraph.children.splice(paragraph.children.indexOf(next.node), 0, insert);
     else insertBeforeNamedChildren(paragraph, insert, ['endParaRPr']);
   }
@@ -587,7 +598,7 @@ export function writePptxCellTextRange(body: OoxmlXmlElement, command: Presentat
   if (!pptxCellTextRangeCommands.has(command.kind!) || (typeof command.style === 'object' && command.style.textPaint?.kind === 'image')) {
     throw new TypeError('Unsupported PPTX table-cell text format');
   }
-  mutatePptxTextMarkup(body, { inspection: { profile } }, command, command.style);
+  mutatePptxTextMarkup(body, { body, inspection: { profile } }, command, typeof command.style === 'object' ? command.style : undefined);
 }
 
 export function projectPptxCellTextRange(ast: PresentationSnapshot, paragraphs: readonly import('../presentation/drawingModel.js').PresentationParagraph[], theme: PresentationTheme | undefined, command: PresentationEdit) {
@@ -607,14 +618,14 @@ export function projectPptxCellTextRange(ast: PresentationSnapshot, paragraphs: 
 function editableTextMarkup(native: {syntax?: OoxmlXmlElement} | undefined, element: PresentationDrawing, pending: Set<unknown>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   if (!native?.syntax && !pending.has('textBody')) throw new Error('PPTX object has no text body');
   const body = native?.syntax ? cloneOoxmlNode(native.syntax) : createTextBody([], profile);
-  if (pending.has('textBody')) replaceTextBodyParagraphs(body, element.textBody!.paragraphs as Parameters<typeof replaceTextBodyParagraphs>[1], profile);
-  else if (pending.has('textCharacters')) replaceTextBodyCharacters(body, element.textBody!.paragraphs as Parameters<typeof replaceTextBodyCharacters>[1]);
+  if (pending.has('textBody')) replaceTextBodyParagraphs(body, element.textBody!.paragraphs, profile);
+  else if (pending.has('textCharacters')) replaceTextBodyCharacters(body, element.textBody!.paragraphs);
   return body;
 }
 
 export function copyPptxTextBodies(ast: PresentationSnapshot, slide: PresentationSlide, elements = slide.elements) {
   const original = ast.textBodiesBySlide?.[slide.id];
-  let boxes;
+  let boxes: Record<string, import('../presentation/presentationModel.js').SlideTextSource['boxes'][string]> | undefined;
   const profile = textMarkupProfile(ast);
   const visit = (shapes: readonly PresentationDrawing[]) => {
     for (const shape of shapes) {
@@ -632,7 +643,7 @@ export function copyPptxTextBodies(ast: PresentationSnapshot, slide: Presentatio
   return boxes ? Object.freeze({ sourcePart: slide.partPath, ...original, boxes: Object.freeze(boxes) }) : original;
 }
 
-export function editPptxAstTextRange(ast: PresentationSnapshot, command: PresentationEdit, resourceEntries: OoxmlArchiveEntries | undefined, updateSyntax?: (...args: any[]) => any) {
+export function editPptxAstTextRange(ast: PresentationSnapshot, command: PresentationEdit, resourceEntries: OoxmlArchiveEntries | undefined, updateSyntax?: (body:OoxmlXmlElement,profile:Profile) => void) {
   const inlineMath = command.kind === 'presentation.insertMath' && command.range !== undefined;
   if (!updateSyntax && !inlineMath && !pptxTextRangeCommands.has(command.kind!)) return undefined;
   const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === command.slideId);
@@ -653,7 +664,7 @@ export function editPptxAstTextRange(ast: PresentationSnapshot, command: Present
     slideNumber:String((ast.presentation.properties.firstSlideNumber ?? 1)+slideIndex) };
   let links;
   if (command.kind === 'presentation.setTextHyperlink') {
-    if (element.textBody!?.paragraphs!.some((p) => p.runs.some((run: Record<string, any>) => run.math || run.fieldType || run.fieldId))) {
+    if (element.textBody!?.paragraphs!.some((p) => p.runs.some((run) => run.math || run.fieldType || run.fieldId))) {
       throw new Error('Select ordinary text without equations or fields to change a hyperlink');
     }
     const plan = pptxTextLinks(ast, slide, nativeSlide?.sourcePart ?? slide.partPath, profile);
@@ -664,7 +675,7 @@ export function editPptxAstTextRange(ast: PresentationSnapshot, command: Present
   }
   const style = typeof command.style === 'object' ? command.style : undefined;
   const pictureBullet = command.kind === 'presentation.setParagraphProperties' && command.properties?.bullet?.kind === 'picture';
-  const paint = pictureBullet ? {...command.properties?.bullet,kind:'image'}
+  const paint = pictureBullet ? {...command.properties?.bullet,kind:'image' as const}
     : command.kind === 'presentation.formatTextRange' ? style?.textPaint : undefined;
   const picture = preparePptxTextPictures(links ? { ...ast, textLinks: links } : ast, slide, nativeSlide?.sourcePart ?? slide.partPath,
     resourceEntries!, paint, profile);
@@ -673,13 +684,16 @@ export function editPptxAstTextRange(ast: PresentationSnapshot, command: Present
   let mathFallback;
   let changedParagraphs = false;
   if (mathEdit) {
-    const sourceNodes = new WeakMap();
+    const {paragraph,equation,address,expected,text} = command;
+    if (paragraph === undefined || equation === undefined || address === undefined || expected === undefined || text === undefined)
+      throw new TypeError('Missing native equation address or replacement');
+    const sourceNodes = new WeakMap<OoxmlXmlElement, OoxmlXmlElement>();
     const effective = projectTextBodyMarkup(body, nativeSlide, sourceNodes);
-    mathFallback = editPptxMathSlot(effective!, sourceNodes, native?.mathFallback, profile, command as Parameters<typeof editPptxMathSlot>[4]);
+    mathFallback = editPptxMathSlot(effective!, sourceNodes, native?.mathFallback, profile, {paragraph,equation,address,expected,text});
   } else if (inlineMath) {
     if (!command.range || command.bounds || typeof command.text !== 'string' || !command.text.trim())
       throw new TypeError('Inline Office Math requires a text range and a formula, without drawing bounds');
-    if (element.textBody!?.paragraphs!.some((p)=>p.runs.some((run: Record<string, any>)=>run.math))
+    if (element.textBody!?.paragraphs!.some((p)=>p.runs.some((run) =>run.math))
         || elementChildren(body,'p').some(p=>firstChild(p,'AlternateContent')))
       throw new Error('Use the native equation editor for a text range containing formulas or alternate runs');
     const mapping = textMap(body,profile);
@@ -694,12 +708,12 @@ export function editPptxAstTextRange(ast: PresentationSnapshot, command: Present
     changedParagraphs = replaceEditableCharacters(body, nativeSlide, profile, command.replacements, true);
   } else if (updateSyntax) updateSyntax(body, profile);
   else if (command.kind !== 'presentation.setTextHyperlink') mutatePptxTextMarkup(body, context, command, formatting,
-    pictureBullet ? {kind:'picture',relationshipId:picture.prepared!.relationshipId} : undefined);
+    pictureBullet ? {kind:'picture',relationshipId:picture.prepared?.kind === 'image' ? picture.prepared.relationshipId : undefined} : undefined);
   if (isDeepStrictEqual(body, beforeMarkup)) {
     return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
   }
 
-  const inactive = hasPptxTextOwners(beforeMarkup) ? new WeakSet() : undefined;
+  const inactive = hasPptxTextOwners(beforeMarkup) ? new WeakSet<object>() : undefined;
   const effective = projectTextBodyMarkup(body, nativeSlide, undefined, inactive);
   if (inactive) {
     projectTextBodyMarkup(beforeMarkup, nativeSlide, undefined, inactive);
@@ -726,7 +740,7 @@ export function editPptxAstTextRange(ast: PresentationSnapshot, command: Present
   slides[slideIndex] = Object.freeze({
     ...slide,
     elements: updateTextShape(slide.elements, element.id, current => Object.freeze({
-      ...current, text: textBody.text, textBody, meta: dirtyMeta(current.meta),
+      ...current, text: textBody.text, textBody, meta: dirtyMeta(current.meta!),
     })),
     directElements: updateTextShape(slide.directElements, element.id, current => Object.freeze({
       ...current, text: direct.text, textBody: direct,
@@ -773,7 +787,7 @@ export function editPptxAstTextRange(ast: PresentationSnapshot, command: Present
 }
 
 export function projectPptxLayoutMarkup(ast: PresentationSnapshot, slide: { readonly id?: string; readonly partPath: string },
-  nativeSlide: Record<string, any> | undefined, theme: PresentationTheme | undefined, resourceEntries: OoxmlArchiveEntries,
+  nativeSlide: NativeSlide | undefined, theme: PresentationTheme | undefined, resourceEntries: OoxmlArchiveEntries,
   addResource: (part: string, mime?: string) => string) {
   const { entries, relationshipMap, contentTypes } = preparePptxTextPictures(ast, slide,
     nativeSlide?.sourcePart ?? slide.partPath, resourceEntries, undefined, textMarkupProfile(ast));
@@ -788,23 +802,23 @@ export function projectPptxLayoutMarkup(ast: PresentationSnapshot, slide: { read
   };
 }
 
-function projectTextBodyMarkup(body: OoxmlXmlElement, nativeSlide: Record<string, any> | undefined, sourceNodes?: WeakMap<object, any>, inactive?: any) {
-  if (!nativeSlide?.scope?.length) return body;
-  const root = ooxmlElement(nativeSlide.rootName, nativeSlide.scope, [body]);
+function projectTextBodyMarkup(body: OoxmlXmlElement, nativeSlide: Partial<NativeSlide> | undefined, sourceNodes?: WeakMap<OoxmlXmlElement, OoxmlXmlElement>, inactive?: WeakSet<object>) {
+  if (!nativeSlide?.scope?.length || !nativeSlide.rootName) return body;
+  const root = ooxmlElement(nativeSlide.rootName, [...nativeSlide.scope], [body]);
   const projected = processMarkupCompatibility({ kind: 'document', children: [root] }, SUPPORTED_PPTX_NAMESPACES,
-    { onElement: sourceNodes && ((source: Record<string, any>, effective: any) => { sourceNodes.set(effective, source); }),
+    { onElement: sourceNodes && ((source, effective) => { sourceNodes.set(effective, source); }),
       onAlternate: inactive && inactivePptxBranches(inactive) });
   return firstOoxmlElement(projected.children[0]!, body.name.namespaceUri, 'txBody');
 }
 
-export function replaceEditableCharacters(body: OoxmlXmlElement, nativeSlide: any, profile: Pick<PresentationNamespaces, 'drawingml'>, replacements: PresentationEdit['replacements'], shapeText = false) {
+export function replaceEditableCharacters(body: OoxmlXmlElement, nativeSlide: Partial<NativeSlide> | undefined, profile: Profile, replacements: PresentationEdit['replacements'], shapeText = false) {
   if (!Array.isArray(replacements) || !replacements.length) throw new TypeError('PPTX text replacements must be an array');
-  const sourceNodes = new WeakMap();
+  const sourceNodes = new WeakMap<OoxmlXmlElement, OoxmlXmlElement>();
   const effective = projectTextBodyMarkup(body, nativeSlide, sourceNodes);
   const map = textMap(effective!, profile);
-  const updated = new Set();
-  const paragraphEdits = new Map();
-  for (const replacement of replacements) {
+  const updated = new Set<OoxmlXmlElement>();
+  const paragraphEdits = new Map<OoxmlXmlElement,{row:TextMap['paragraphs'][number]; properties:TextSettings}>();
+  for (const replacement of Array.from<NonNullable<PresentationEdit['replacements']>[number]>(replacements)) {
     const { paragraphIndex, runIndex, expected, text } = replacement;
     if (!Number.isSafeInteger(paragraphIndex) || paragraphIndex < 0 || !Number.isSafeInteger(runIndex) || runIndex < 0
       || typeof expected !== 'string' || typeof text !== 'string' || /[\r\n]/u.test(text)) {
@@ -834,7 +848,7 @@ export function replaceEditableCharacters(body: OoxmlXmlElement, nativeSlide: an
         throw new Error('PPTX insertion requires the unchanged final page number or date field');
       }
       updated.add(run);
-      paragraph.children.splice(paragraph.children.indexOf(run) + 1, 0, textSibling(run, [], text, profile as Parameters<typeof textSibling>[3]));
+      paragraph.children.splice(paragraph.children.indexOf(run) + 1, 0, textSibling(run, [], text, profile));
       continue;
     }
     if (run?.name.localName !== 'r' || !value || firstChild(properties, 'hlinkClick') || firstChild(properties, 'hlinkMouseOver')) {
@@ -854,11 +868,11 @@ export function replaceEditableCharacters(body: OoxmlXmlElement, nativeSlide: an
         && sourceNodes.get(properties) !== firstOoxmlElement(paragraph, profile.drawingml, 'pPr')) {
         throw new Error('PPTX paragraph properties belong to a compatibility branch');
       }
-      paragraphEdits.set(paragraph, replacement.paragraphProperties);
+      paragraphEdits.set(paragraph, {row:{...map.paragraphs[paragraphIndex]!,paragraph},properties:replacement.paragraphProperties});
     }
   }
-  for (const [paragraph, properties] of paragraphEdits) {
-    setParagraphProperties({ paragraphs: [{ paragraph }] }, undefined, properties, profile as Parameters<typeof setParagraphProperties>[3]);
+  for (const {row,properties} of paragraphEdits.values()) {
+    setParagraphProperties({ paragraphs: [row] }, undefined, properties, profile);
   }
   return paragraphEdits.size > 0;
 }
@@ -871,7 +885,7 @@ function findTextShape(elements: readonly PresentationDrawing[], id: string | un
   }
 }
 
-function updateTextShape(elements: readonly PresentationDrawing[], id: string, update: (...args: any[]) => any): readonly PresentationDrawing[] {
+function updateTextShape(elements: readonly PresentationDrawing[], id: string, update: (element:PresentationDrawing) => PresentationDrawing): readonly PresentationDrawing[] {
   if (!elements) return elements;
   const next = elements.map(element => {
     if (element.id === id) return update(element);
@@ -885,7 +899,7 @@ function dirtyMeta(meta: ReturnType<typeof createNodeMeta>) {
   return meta.dirtyState === 'modified' ? meta : createNodeMeta({ ...meta, dirtyState: 'modified' });
 }
 
-function mutatePptxTextMarkup(body: OoxmlXmlElement, context: Record<string, any>, command: PresentationEdit, formatting: any, preparedBullet: Record<string, any> | undefined = undefined) {
+function mutatePptxTextMarkup(body: OoxmlXmlElement, context: TextContext, command: PresentationEdit, formatting:TextStyle | undefined, preparedBullet: TextBullet | undefined = undefined) {
   const { profile } = context.inspection;
   const boxChange = command.kind === 'presentation.setTextBoxProperties';
   const paragraphChange = command.kind === 'presentation.setParagraphProperties';
@@ -895,20 +909,26 @@ function mutatePptxTextMarkup(body: OoxmlXmlElement, context: Record<string, any
       .some(node => node.name.namespaceUri === OOXML_NAMESPACE.drawing2010))) {
     throw new Error('Use the native equation editor for a text range containing formulas');
   }
-  const map = boxChange ? undefined : textMap(body, profile);
-  const range = boxChange || (paragraphChange && command.range === undefined) ? undefined : checkedRange(command.range, map!, insertion);
+  if (boxChange) {
+    if (!command.properties) throw new TypeError('PPTX text properties are required');
+    return setTextBoxProperties(body, command.properties, profile);
+  }
+  const map = textMap(body, profile);
+  if (paragraphChange) {
+    const range = command.range === undefined ? undefined : checkedRange(command.range, map, false);
+    if (!command.properties) throw new TypeError('PPTX text properties are required');
+    return setParagraphProperties(map, range, command.properties, profile, preparedBullet);
+  }
+  const range = checkedRange(command.range, map, insertion);
   if (command.kind==='presentation.replaceTextRange') {
     if (elementChildren(body).some(node=>node.name.localName==='AlternateContent') ||
-        map!.paragraphs.some(p=>elementChildren(p.paragraph).some(child=>child.name.localName==='AlternateContent')))
+        map.paragraphs.some(p=>elementChildren(p.paragraph).some(child=>child.name.localName==='AlternateContent')))
       throw new Error('The PPTX selection contains alternate markup');
-    return replaceTextRange(map!,range!,command,profile);
+    return replaceTextRange(map,range,command,profile);
   }
-  if ((boxChange || paragraphChange) && !command.properties) throw new TypeError('PPTX text properties are required');
-  return boxChange ? setTextBoxProperties(body, command.properties ?? {}, profile)
-    : paragraphChange ? setParagraphProperties(map!, range, command.properties ?? {}, profile, preparedBullet)
-      : insertion ? insertToken(map!, range!, command, context)
-        : command.kind === 'presentation.clearTextFormatting' ? clearFormatting(map, range!, profile)
-          : applyFormatting(map, range!, formatting, profile);
+  if (insertion) return insertToken(map, range, command, context);
+  if (command.kind === 'presentation.clearTextFormatting') return clearFormatting(map, range, profile);
+  return applyFormatting(map, range, formatting ?? {}, profile);
 }
 
 // Recalculate cached slide numbers at the transaction boundary. Native field

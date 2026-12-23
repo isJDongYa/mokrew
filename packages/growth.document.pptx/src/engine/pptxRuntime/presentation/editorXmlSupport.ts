@@ -1,3 +1,4 @@
+import type { EditParagraph, TextStyle, TextSettings } from '../presentationTypes.js';
 import type { PresentationEdit, PresentationNamespaces, PresentationSlide } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { pairedModelBranch } from '../ast/slideAlternatives.js';
@@ -80,7 +81,7 @@ function drawingLockContext(shape: OoxmlXmlElement) {
   return { definition, container, locks: firstChild(container, definition.element) };
 }
 
-function setShapeLocks(shape: OoxmlXmlElement | undefined, value: any, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
+function setShapeLocks(shape: OoxmlXmlElement | undefined, value: PresentationEdit['locks'], profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('PPTX locks must be an object');
   const { definition, container, locks: authored } = drawingLockContext(shape!);
   if (!definition || !container) throw new Error(`PPTX shape type does not expose DrawingML locks: ${shape?.name?.localName ?? 'unknown'}`);
@@ -166,7 +167,7 @@ function explicitShapeTransform(shape: OoxmlXmlElement) {
   };
 }
 
-function assertShapeTransformUnlocked(shape: OoxmlXmlElement, bounds: Record<string, any>, requestedRotation: unknown) {
+function assertShapeTransformUnlocked(shape: OoxmlXmlElement, bounds: NonNullable<PresentationEdit['bounds']>, requestedRotation: PresentationEdit['rotation']) {
   const source = explicitShapeTransform(shape);
   const moved = bounds.x !== source.x || bounds.y !== source.y;
   const resized = bounds.width !== source.width || bounds.height !== source.height;
@@ -174,7 +175,7 @@ function assertShapeTransformUnlocked(shape: OoxmlXmlElement, bounds: Record<str
   if (resized) {
     assertShapeUnlocked(shape, 'noResize', 'resize');
     if (shapeLockEnabled(shape, 'noChangeAspect')
-      && !pptxAspectRatioMatches(source, bounds as Parameters<typeof pptxAspectRatioMatches>[1])) {
+      && !pptxAspectRatioMatches(source, bounds)) {
       throw new Error(`PPTX aspect-ratio change is locked for shape ${shapeIdentity(shape)} (noChangeAspect)`);
     }
   }
@@ -230,11 +231,12 @@ function assertShapeArrangementUnlocked(shapes: readonly OoxmlXmlElement[], comm
   }
 }
 
-function projectedArrangementBounds(sources: any[], command: PresentationEdit) {
+type ArrangementSource = { shape: OoxmlXmlElement; bounds: ReturnType<typeof explicitShapeTransform> };
+function projectedArrangementBounds(sources: readonly ArrangementSource[], command: PresentationEdit) {
   const output = new Map(sources.map(({ shape, bounds }) => [shape, { ...bounds }]));
   if (command.kind === 'presentation.translateShapes') {
     for (const { shape, bounds } of sources) output.set(shape, {
-      ...bounds, x: bounds.x + command.deltaX, y: bounds.y + command.deltaY,
+      ...bounds, x: bounds.x + safeInteger(command.deltaX, 'translation deltaX'), y: bounds.y + safeInteger(command.deltaY, 'translation deltaY'),
     });
     return output;
   }
@@ -257,11 +259,13 @@ function projectedArrangementBounds(sources: any[], command: PresentationEdit) {
   }
   if (command.kind === 'presentation.distributeShapes') {
     const horizontal = command.direction === 'horizontal';
-    const position = ({ bounds }: Record<string, any>) => horizontal ? bounds.x : bounds.y;
-    const size = ({ bounds }: Record<string, any>) => horizontal ? bounds.width : bounds.height;
+    const position = ({ bounds }: Pick<ArrangementSource, 'bounds'>) => horizontal ? bounds.x : bounds.y;
+    const size = ({ bounds }: Pick<ArrangementSource, 'bounds'>) => horizontal ? bounds.width : bounds.height;
     const ordered = [...sources].sort((a, b) => position(a) - position(b));
-    const start = position(ordered[0]);
-    const end = position(ordered.at(-1)) + size(ordered.at(-1));
+    const first = ordered[0], last = ordered.at(-1);
+    if (!first || !last) throw new Error('No PPTX shapes to distribute');
+    const start = position(first);
+    const end = position(last) + size(last);
     const gap = (end - start - ordered.reduce((sum, item) => sum + size(item), 0)) / (ordered.length - 1);
     let cursor = start;
     for (const [index, { shape, bounds }] of ordered.entries()) {
@@ -312,7 +316,7 @@ function ensureTextBody(shape: OoxmlXmlElement, profile: Pick<PresentationNamesp
   return created;
 }
 
-function createTextBody(paragraphs: readonly import('../presentationTypes.js').EditParagraph[], profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
+function createTextBody(paragraphs: readonly EditParagraph[], profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   return ooxmlElement(ooxmlName('p', 'txBody', profile.presentationml), [
     { name: ooxmlName('xmlns', 'p', OOXML_NAMESPACE.xmlns), value: profile.presentationml },
     { name: ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), value: profile.drawingml },
@@ -323,15 +327,16 @@ function createTextBody(paragraphs: readonly import('../presentationTypes.js').E
   ]);
 }
 
-function replaceTextBodyParagraphs(textBody: OoxmlXmlElement, paragraphs: readonly import('../presentationTypes.js').EditParagraph[], profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, paragraphOrigins?: any) {
+function replaceTextBodyParagraphs(textBody: OoxmlXmlElement, paragraphs: readonly EditParagraph[], profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, paragraphOrigins?: PresentationEdit['paragraphOrigins']) {
   const authored = paragraphOrigins ? elementChildrenInNamespace(textBody, 'p', profile.drawingml) : [];
   textBody.children = textBody.children.filter((child) => child.kind !== 'element' || child.name.localName !== 'p');
   const extensionIndex = textBody.children.findIndex((child) => child.kind === 'element' && child.name.localName === 'extLst');
   const insertion = paragraphs.map((paragraph, index: number) => {
-    const preserved = authored[paragraphOrigins?.[index]];
+    const origin = paragraphOrigins?.[index];
+    const preserved = origin == null ? undefined : authored[origin];
     if (preserved) {
       // The native paragraph is still the owner of its fields, hyperlinks and formatting.
-      replaceTextBodyCharacters({ children: [preserved] } as OoxmlXmlElement, [paragraph]);
+      replaceTextBodyCharacters({ children: [preserved] }, [paragraph]);
       return preserved;
     }
     const node = paragraphElement(paragraph, profile);
@@ -343,11 +348,11 @@ function replaceTextBodyParagraphs(textBody: OoxmlXmlElement, paragraphs: readon
   else textBody.children.splice(extensionIndex, 0, ...insertion);
 }
 
-function paragraphElement(paragraph: Record<string, any>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
+function paragraphElement(paragraph: EditParagraph, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   const properties = [];
   if (paragraph.alignment !== undefined) properties.push({ name: ooxmlName('', 'algn', ''), value: paragraphAlignment(paragraph.alignment) });
   if (paragraph.level !== undefined) properties.push({ name: ooxmlName('', 'lvl', ''), value: String(nonnegativeInteger(paragraph.level, 'paragraph level')) });
-  for (const [field, attributeName] of [['marginLeft', 'marL'], ['marginRight', 'marR'], ['indent', 'indent'], ['defaultTabSize', 'defTabSz']]) {
+  for (const [field, attributeName] of [['marginLeft', 'marL'], ['marginRight', 'marR'], ['indent', 'indent'], ['defaultTabSize', 'defTabSz']] as const) {
     if (paragraph[field!] !== undefined) properties.push({ name: ooxmlName('', attributeName!, ''), value: String(Math.round(finite(paragraph[field!], `paragraph ${field}`) * 12_700)) });
   }
   if (paragraph.rightToLeft !== undefined) properties.push({ name: ooxmlName('', 'rtl', ''), value: requiredBoolean(paragraph.rightToLeft, 'paragraph rightToLeft') ? '1' : '0' });
@@ -360,7 +365,7 @@ function paragraphElement(paragraph: Record<string, any>, profile: Pick<Presenta
     ['eastAsianLineBreak', 'eaLnBrk'],
     ['latinLineBreak', 'latinLnBrk'],
     ['hangingPunctuation', 'hangingPunct'],
-  ]) {
+  ] as const) {
     if (paragraph[field!] !== undefined) properties.push({
       name: ooxmlName('', attributeName!, ''),
       value: requiredBoolean(paragraph[field!], `paragraph ${field}`) ? '1' : '0',
@@ -376,9 +381,9 @@ function paragraphElement(paragraph: Record<string, any>, profile: Pick<Presenta
     bulletElement(paragraph.bullet, profile),
     tabStopListElement(paragraph.tabStops, profile),
     textCharacterPropertiesElement('defRPr', explicitParagraphFonts(paragraph), profile),
-  ].filter(Boolean);
+  ].filter(node => node !== undefined);
   const children = [];
-  if (properties.length > 0 || paragraphPropertyChildren.length > 0) children.push(ooxmlElement(ooxmlName('a', 'pPr', profile.drawingml), properties, paragraphPropertyChildren as OoxmlXmlNode[]));
+  if (properties.length > 0 || paragraphPropertyChildren.length > 0) children.push(ooxmlElement(ooxmlName('a', 'pPr', profile.drawingml), properties, paragraphPropertyChildren));
   for (const run of paragraph.runs) {
     if (run.break === true) {
       if (run.text!=='\n'||run.hyperlink||run.field||run.math) throw new TypeError('PPTX soft break requires a single line break');
@@ -392,11 +397,12 @@ function paragraphElement(paragraph: Record<string, any>, profile: Pick<Presenta
       textElement(run.text, profile),
     ]));
   }
-  children.push(textCharacterPropertiesElement('endParaRPr', paragraph.endParagraphRunProperties ?? {}, profile, { always: true }));
-  return ooxmlElement(ooxmlName('a', 'p', profile.drawingml), [], children as OoxmlXmlNode[]);
+  const end = textCharacterPropertiesElement('endParaRPr', paragraph.endParagraphRunProperties ?? {}, profile, { always: true });
+  if (end) children.push(end);
+  return ooxmlElement(ooxmlName('a', 'p', profile.drawingml), [], children);
 }
 
-function explicitParagraphFonts({ defaultRunProperties: style, defaultRunSources: origins }: Record<string, any>) {
+function explicitParagraphFonts({ defaultRunProperties: style, defaultRunSources: origins }: EditParagraph) {
   if (!origins || !style?.fontRoles) return style;
   // A paragraph default is the effective cascade for the renderer. Rebuilding
   // it must not freeze a layout or text body typeface into a direct override.
@@ -406,7 +412,7 @@ function explicitParagraphFonts({ defaultRunProperties: style, defaultRunSources
   return { ...style, fontRoles, fontFamily: direct('fontFamily') ? style.fontFamily : undefined };
 }
 
-function textCharacterPropertiesElement(localName: string, value: Record<string, any>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, { always = false, hyperlink = false } = {}) {
+function textCharacterPropertiesElement(localName: string, value: TextStyle | undefined, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, { always = false, hyperlink = false } = {}) {
   if (value === undefined) return undefined;
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError(`PPTX ${localName} must be an object`);
   const attributes = [];
@@ -443,7 +449,7 @@ function textCharacterPropertiesElement(localName: string, value: Record<string,
   const primary = roles?.latin ?? roles?.eastAsian ?? roles?.complexScript;
   const override = value.fontFamily !== undefined && value.fontFamily !== primary
     ? nonemptyString(value.fontFamily, `${localName}.fontFamily`) : undefined;
-  for (const [role, tag] of [['latin','latin'], ['eastAsian','ea'], ['complexScript','cs'], ['symbol','sym']]) {
+  for (const [role, tag] of [['latin','latin'], ['eastAsian','ea'], ['complexScript','cs'], ['symbol','sym']] as const) {
     const typeface = role === 'latin' && override !== undefined ? override : roles?.[role!];
     if (typeface === undefined) continue;
     children.push(ooxmlElement(ooxmlName('a', tag!, profile.drawingml), [
@@ -457,7 +463,8 @@ function textCharacterPropertiesElement(localName: string, value: Record<string,
     : undefined;
 }
 
-export function textPaintElement(fill: Record<string, any>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
+export function textPaintElement(fill: import('../presentationTypes.js').TextPaint |
+  Extract<import('./tablePaint.js').TableCellPatch['fill'], {kind:'gradient' | 'pattern'}>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   if (fill === undefined) return;
   if (fill?.kind === 'inherit') return;
   if (fill?.kind === 'image') {
@@ -476,12 +483,12 @@ export function textPaintElement(fill: Record<string, any>, profile: Pick<Presen
     return solidFillElement('#000000', fill.transparency, profile, fill.scheme);
   }
   if (fill?.kind === 'solid' && fill.color === undefined) return;
-  const run: Pick<OoxmlXmlElement, "children"> = { children: [] };
-  setShapePaint(run as OoxmlXmlElement, fill, profile);
-  return run.children[0];
+  const run = ooxmlElement(ooxmlName('a', 'rPr', profile.drawingml));
+  setShapePaint(run, fill, profile);
+  return elementChildren(run)[0];
 }
 
-export function textOutlineElement(line: Record<string, any> | null, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
+export function textOutlineElement(line: TextStyle['textOutline'] | null, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   if (line === undefined || line === null) return;
   if (!line || typeof line !== 'object' || Array.isArray(line)) throw new TypeError('Invalid PPTX text outline');
   if (line.kind === 'none') return ooxmlElement(ooxmlName('a', 'ln', profile.drawingml), [], [
@@ -490,12 +497,12 @@ export function textOutlineElement(line: Record<string, any> | null, profile: Pi
   if (line.width !== undefined && (!Number.isFinite(line.width) || line.width < 0 || line.width > 1584)) {
     throw new RangeError('PPTX text outline width is out of range');
   }
-  const run: Pick<OoxmlXmlElement, "children"> = { children: [] };
-  setLine(run as OoxmlXmlElement, line, profile);
-  return run.children[0];
+  const run = ooxmlElement(ooxmlName('a', 'rPr', profile.drawingml));
+  setLine(run, line, profile);
+  return elementChildren(run)[0];
 }
 
-function tabStopListElement(tabStops: any[], profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
+function tabStopListElement(tabStops: TextSettings['tabStops'], profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   if (tabStops === undefined) return undefined;
   const alignments = { left: 'l', center: 'ctr', right: 'r', decimal: 'dec' };
   const sorted = [...tabStops].sort((left, right) => (left.position ?? 0) - (right.position ?? 0));
@@ -522,7 +529,7 @@ function highlightElement(color: string, profile: Pick<PresentationNamespaces, '
   ]);
 }
 
-function runHyperlinkElement(run: Record<string, any>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
+function runHyperlinkElement(run: TextStyle, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   const hyperlinkRelationshipId = run.hyperlink?.relationshipId;
   if (hyperlinkRelationshipId == null && run.action == null && run.tooltip == null) return undefined;
   const attributes = [];
@@ -536,7 +543,7 @@ function runHyperlinkElement(run: Record<string, any>, profile: Pick<Presentatio
   return ooxmlElement(ooxmlName('a', 'hlinkClick', profile.drawingml), attributes);
 }
 
-function textSpacingElement(name: string, spacing: Record<string, any>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
+function textSpacingElement(name: string, spacing: TextSettings['lineSpacing'], profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   if (spacing === undefined) return undefined;
   if (!spacing || typeof spacing !== 'object' || Array.isArray(spacing)) throw new TypeError(`PPTX ${name} must be an object`);
   if (spacing.kind === 'points') {
@@ -554,7 +561,7 @@ function textSpacingElement(name: string, spacing: Record<string, any>, profile:
   throw new TypeError(`Unsupported PPTX ${name} spacing kind: ${spacing.kind}`);
 }
 
-function bulletElement(bullet: Record<string, any>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
+function bulletElement(bullet: TextSettings['bullet'], profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   if (bullet === undefined) return undefined;
   if (!bullet || typeof bullet !== 'object' || Array.isArray(bullet)) throw new TypeError('PPTX bullet must be an object');
   if (bullet.kind === 'none') return ooxmlElement(ooxmlName('a', 'buNone', profile.drawingml));
@@ -615,7 +622,7 @@ function ensureTransform(shape: OoxmlXmlElement, profile: Pick<PresentationNames
   return created;
 }
 
-function transformElement(bounds: Record<string, any>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, prefix = 'a', namespace = profile.drawingml) {
+function transformElement(bounds: NonNullable<PresentationEdit['bounds']>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, prefix = 'a', namespace = profile.drawingml) {
   return ooxmlElement(ooxmlName(prefix, 'xfrm', namespace), [], [
     ooxmlElement(ooxmlName('a', 'off', profile.drawingml), [
       { name: ooxmlName('', 'x', ''), value: String(bounds.x) }, { name: ooxmlName('', 'y', ''), value: String(bounds.y) },
@@ -636,7 +643,15 @@ function ensureShapeProperties(shape: OoxmlXmlElement, profile: Pick<Presentatio
   return created;
 }
 
-function setSolidFill(container: OoxmlXmlElement, fill: Record<string, any> | null, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
+type FillColor = { color?:string; transparency?:number; scheme?:string; kind?:string };
+type RelativeRectangle = { l?:number; t?:number; r?:number; b?:number };
+type ColorStop = FillColor & {position:number};
+type ShapePaint = FillColor & {
+  angle?: number; scaled?:boolean; flip?:string; rotateWithShape?:boolean;
+  stops?:readonly ColorStop[]; path?:{type?:string; bounds?: RelativeRectangle}; tileBounds?:RelativeRectangle;
+  preset?:string; foreground?:FillColor; background?:FillColor;
+};
+function setSolidFill(container: OoxmlXmlElement, fill: FillColor | null, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   const replacement = fill === null || fill.kind === 'none'
     ? ooxmlElement(ooxmlName('a', 'noFill', profile.drawingml))
     : solidFillElement(fill.scheme ? '#000000' : validateColor(fill.color), fill.transparency, profile, fill.scheme);
@@ -658,24 +673,24 @@ export function setPaintElement(container: OoxmlXmlElement, replacement: OoxmlXm
   ]);
 }
 
-export function setShapePaint(container: OoxmlXmlElement, fill: Record<string, any>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
+export function setShapePaint(container: OoxmlXmlElement, fill: ShapePaint | null, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   const node = (name: string, attributes = {}, children: OoxmlXmlNode[] = []) => ooxmlElement(ooxmlName('a', name, profile.drawingml),
     Object.entries(attributes).map(([key, value]) => ({ name: ooxmlName('', key, ''), value: String(value) })), children);
-  const color = (item: Record<string, any>) => solidFillElement(validateColor(item.color), item.transparency, profile).children[0];
+  const color = (item: FillColor | undefined) => solidFillElement(validateColor(item?.color), item?.transparency, profile).children[0];
   if (fill?.kind === 'gradient') {
     if (!Array.isArray(fill.stops) || fill.stops.length < 2 || fill.stops.length > 256) {
       throw new TypeError('PPTX gradient requires 2 to 256 color stops');
     }
     const strict = profile.drawingml === OOXML_NAMESPACE.strictDrawingml;
-    const relativeRectangle = (name: string, bounds: Record<string, any>) => node(name, Object.fromEntries(
-      ['l', 't', 'r', 'b'].flatMap(key => {
+    const relativeRectangle = (name: string, bounds: RelativeRectangle) => node(name, Object.fromEntries(
+      (['l', 't', 'r', 'b'] as const).flatMap(key => {
         if (bounds[key] === undefined) return [];
         const offset = Math.round(finite(bounds[key], key) * 1000);
         if (offset < -2_147_483_648 || offset > 2_147_483_647) throw new RangeError('DrawingML rectangle offset is outside ST_Percentage');
         return [[key, strict ? offset / 1000 + '%' : offset]];
       }),
     ));
-    const stops = fill.stops.map(item => ({
+    const stops = fill.stops.map((item: ColorStop) => ({
       item, position: Math.round(percentageNumber(item.position, 'position') * 1000),
     })).sort((a, b) => a.position - b.position);
     const children = [
@@ -714,7 +729,7 @@ export function setShapePaint(container: OoxmlXmlElement, fill: Record<string, a
   }
 }
 
-function solidFillElement(color: string, transparency: any, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, scheme?: string) {
+function solidFillElement(color: string, transparency: number | undefined, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, scheme?: string) {
   if (scheme !== undefined && !/^(?:(?:bg|dk|lt|tx)[12]|accent[1-6]|hlink|folHlink|phClr)$/u.test(scheme)) {
     throw new TypeError('Invalid DrawingML theme color');
   }
@@ -733,8 +748,9 @@ function solidFillElement(color: string, transparency: any, profile: Pick<Presen
   ]);
 }
 
-function setLine(shapeProperties: OoxmlXmlElement | undefined, line: Record<string, any> | null, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
+function setLine(shapeProperties: OoxmlXmlElement | undefined, line: PresentationEdit['line'], profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   const existing = firstChild(shapeProperties, 'ln');
+  if (line === undefined) throw new TypeError('Missing PPTX shape outline');
   if (line === null) {
     if (existing) removeNode(shapeProperties, existing);
     return;
@@ -770,7 +786,7 @@ function setLine(shapeProperties: OoxmlXmlElement | undefined, line: Record<stri
       insertBeforeNamedChildren(target,join,['headEnd','tailEnd','extLst']);
     }
   }
-  for (const key of ['headEnd','tailEnd']) {
+  for (const key of ['headEnd','tailEnd'] as const) {
     const end = line[key];
     if (!end) continue;
     let marker = firstChild(target,key);
@@ -778,7 +794,7 @@ function setLine(shapeProperties: OoxmlXmlElement | undefined, line: Record<stri
       marker = ooxmlElement(ooxmlName('a',key,profile.drawingml));
       insertBeforeNamedChildren(target,marker,key === 'headEnd' ? ['tailEnd','extLst'] : ['extLst']);
     }
-    for (const [field,value,implicit] of [['type',end.type,'none'],['w',end.width,'med'],['len',end.length,'med']]) {
+    for (const [field,value,implicit] of [['type',end.type,'none'],['w',end.width,'med'],['len',end.length,'med']] as const) {
       if (value !== undefined && (attribute(marker,field) ?? implicit) !== value) {
         setOoxmlAttribute(marker,ooxmlName('',field,''),value);
       }
@@ -790,7 +806,7 @@ function removeFillChildren(container: OoxmlXmlElement) {
   container.children = container.children.filter((child) => child.kind !== 'element' || !fillNames.includes(child.name.localName));
 }
 
-function replaceOrderedChildren(container: OoxmlXmlElement, names: any[], replacement: OoxmlXmlNode, afterName: string) {
+function replaceOrderedChildren(container: OoxmlXmlElement, names: readonly string[], replacement: OoxmlXmlNode, afterName: string) {
   const indexes = container.children.flatMap((child, index: number) => child.kind === 'element' && names.includes(child.name.localName) ? [index] : []);
   const insertion = indexes[0] ?? Math.max(0, container.children.findIndex((child) => child.kind === 'element' && child.name.localName === afterName) + 1);
   container.children = container.children.filter((child) => child.kind !== 'element' || !names.includes(child.name.localName));
@@ -816,17 +832,17 @@ function replaceString(value: string, search: string, replacement: string, comma
   return { count, value: count === 0 ? value : output + value.slice(offset) };
 }
 
-function distributeText(elements: OoxmlXmlElement[], value: string, originalValues: any) {
+function distributeText(elements: OoxmlXmlElement[], value: string, originalValues: readonly string[]) {
   if (elements.length === 0) return;
   let offset = 0;
   for (let index = 0; index < elements.length; index += 1) {
-    const take = index === elements.length - 1 ? value.length - offset : Math.min(originalValues[index].length, value.length - offset);
+    const take = index === elements.length - 1 ? value.length - offset : Math.min((originalValues[index] ?? '').length, value.length - offset);
     setElementText(elements[index]!, value.slice(offset, offset + Math.max(0, take)));
     offset += Math.max(0, take);
   }
 }
 
-export function replaceTextBodyCharacters(body: OoxmlXmlElement, paragraphs: PresentationEdit['paragraphs']) {
+export function replaceTextBodyCharacters(body: Pick<OoxmlXmlElement, 'children'>, paragraphs: PresentationEdit['paragraphs']) {
   const source = elementChildren(body, 'p');
   if (!paragraphs || source.length !== paragraphs.length) throw new Error('PPTX paragraph structure has changed');
   for (const [index, paragraph] of source.entries()) {
@@ -854,12 +870,12 @@ function setElementText(element: OoxmlXmlElement, value: string): void {
 
 function validateParagraphs(value: PresentationEdit['paragraphs']) {
   if (!Array.isArray(value) || value.length === 0) throw new TypeError('PPTX paragraphs must be a non-empty array');
-  return value.map((paragraph, paragraphIndex) => {
+  return value.map((paragraph:EditParagraph, paragraphIndex) => {
     if (!paragraph || typeof paragraph !== 'object' || Array.isArray(paragraph)) throw new TypeError(`PPTX paragraph ${paragraphIndex} must be an object`);
     if (!Array.isArray(paragraph.runs)) throw new TypeError(`PPTX paragraph ${paragraphIndex} runs must be an array`);
-    const runs = paragraph.runs.map((run: Record<string, any>, runIndex: number) => {
+    const runs = paragraph.runs.map((run: EditParagraph['runs'][number], runIndex: number) => {
       if (!run || typeof run !== 'object' || Array.isArray(run)) throw new TypeError(`PPTX run ${paragraphIndex}:${runIndex} must be an object`);
-      const validated: Record<string, any> = { ...run, text: string(run.text, `paragraphs[${paragraphIndex}].runs[${runIndex}].text`) };
+      const validated = { ...run, text: string(run.text, `paragraphs[${paragraphIndex}].runs[${runIndex}].text`) };
       if (validated.action !== undefined && validated.action !== null) {
         const action = nonemptyString(validated.action, `paragraphs[${paragraphIndex}].runs[${runIndex}].action`);
         if (!SAFE_PPTX_TEXT_ACTIONS.has(action)) throw new TypeError(`Unsupported or unsafe PPTX text action: ${action}`);
@@ -870,14 +886,14 @@ function validateParagraphs(value: PresentationEdit['paragraphs']) {
       }
       return validated;
     });
-    for (const field of ['eastAsianLineBreak', 'latinLineBreak', 'hangingPunctuation']) {
+    for (const field of ['eastAsianLineBreak', 'latinLineBreak', 'hangingPunctuation'] as const) {
       if (paragraph[field] !== undefined) requiredBoolean(paragraph[field], `paragraph ${field}`);
     }
     let tabStops;
     if (paragraph.tabStops !== undefined) {
       if (!Array.isArray(paragraph.tabStops)) throw new TypeError(`PPTX paragraph ${paragraphIndex} tab stops must be an array`);
       if (paragraph.tabStops.length > 32) throw new RangeError(`PPTX paragraph ${paragraphIndex} cannot contain more than 32 tab stops`);
-      tabStops = paragraph.tabStops.map((tab: Record<string, any>, tabIndex: number) => {
+      tabStops = paragraph.tabStops.map((tab: {position?:number;alignment?:string}, tabIndex: number) => {
         if (!tab || typeof tab !== 'object' || Array.isArray(tab)) throw new TypeError(`PPTX paragraph ${paragraphIndex} tab stop ${tabIndex} must be an object`);
         const alignment = tab.alignment;
         if (alignment !== undefined && !['left', 'center', 'right', 'decimal'].includes(alignment)) {
@@ -1002,7 +1018,7 @@ function root(document: OoxmlXmlDocument) {
   return document.children.find((node): node is OoxmlXmlElement => node.kind === 'element')!;
 }
 
-function elementChildren(node: OoxmlXmlElement | undefined, localName?: string) {
+function elementChildren(node: Pick<OoxmlXmlElement, 'children'> | undefined, localName?: string) {
   const children = node?.children?.filter((child): child is OoxmlXmlElement => child.kind === 'element') ?? [];
   return localName ? children.filter(({ name }) => name.localName === localName) : children;
 }
@@ -1057,10 +1073,11 @@ function elementText(node: OoxmlXmlElement | undefined): string {
   return node.children.map((child) => child.kind === 'text' || child.kind === 'cdata' ? child.value : child.kind === 'element' ? elementText(child) : '').join('');
 }
 
-function paragraphAlignment(value: any) {
-  const codes = { left: 'l', center: 'ctr', right: 'r', justify: 'just', 'justify-low': 'justLow', distributed: 'dist', 'thai-distributed': 'thaiDist' };
-  if (!Object.hasOwn(codes, value)) throw new TypeError(`PPTX paragraph alignment is invalid: ${value}`);
-  return codes[value as keyof typeof codes];
+function paragraphAlignment(value: string | undefined) {
+  const codes: Record<string,string> = { left: 'l', center: 'ctr', right: 'r', justify: 'just', 'justify-low': 'justLow', distributed: 'dist', 'thai-distributed': 'thaiDist' };
+  const code = value && Object.hasOwn(codes, value) ? codes[value] : undefined;
+  if (!code) throw new TypeError(`PPTX paragraph alignment is invalid: ${value}`);
+  return code;
 }
 
 function validateColor(value: string | undefined) {

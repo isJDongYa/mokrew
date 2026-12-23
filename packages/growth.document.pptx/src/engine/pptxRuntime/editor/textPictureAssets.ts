@@ -1,4 +1,4 @@
-import type { PresentationNamespaces, PresentationSnapshot } from '../presentationTypes.js';
+import type { PresentationNamespaces, PresentationSnapshot, TextPaint } from '../presentationTypes.js';
 import type { PptxTextPictureAsset } from '../ast/textPictureAssets.js';
 import type { OoxmlArchiveEntries, OoxmlPackageRelationship } from '@mokrew/document/opc/ooxml/index';
 import { readPptxResourceBytes } from '../ast/resourceBytes.js';
@@ -9,7 +9,7 @@ import { IMAGE_FORMATS } from '../presentation/editorConstants.js';
 import { imageBytes } from '../presentation/editorSlideLifecycle.js';
 import { pptxNaturalPictureSize } from '../presentation/pictureResources.js';
 
-export function preparePptxTextPictures(ast: PresentationSnapshot, slide: {readonly id?: string}, sourcePart: string, resourceEntries: OoxmlArchiveEntries | undefined, paint: Record<string, any> | undefined, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
+export function preparePptxTextPictures(ast: PresentationSnapshot, slide: {readonly id?: string}, sourcePart: string, resourceEntries: OoxmlArchiveEntries | undefined, paint: TextPaint, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   const authored: readonly OoxmlPackageRelationship[] = ast.importedRelationships?.[sourcePart]
     ?? ast.source.relationshipSets.find((set) => set.sourcePart === sourcePart)?.relationships ?? [];
   const relationships = new Map(authored.map(relation => [relation.id, relation]));
@@ -41,7 +41,7 @@ export function preparePptxTextPictures(ast: PresentationSnapshot, slide: {reado
       prepared = { ...properties, relationshipId };
     } else {
       const bytes = imageBytes({ mimeType, dataBase64 });
-      if (!pptxNaturalPictureSize(bytes, mimeType)) throw new TypeError('PPTX text fill picture cannot be decoded');
+      if (!mimeType || !pptxNaturalPictureSize(bytes, mimeType)) throw new TypeError('PPTX text fill picture cannot be decoded');
       const base64 = Buffer.from(bytes).toString('base64');
       const reused = Object.values(staged ?? {}).find((asset) => asset.slideIds.includes(slideId) && asset.mimeType === mimeType && asset.dataBase64 === base64);
       if (reused) {
@@ -51,7 +51,7 @@ export function preparePptxTextPictures(ast: PresentationSnapshot, slide: {reado
         const id = freeIdentifier('rIdMokrewText' + digest, '', candidate => relationships.has(candidate));
         const folder = posix.join(posix.dirname(ast.presentation.partPath), 'media');
         const stem = posix.join(folder, 'mokrew-text-' + slide.id + '-' + digest);
-        const part = freeIdentifier(stem, '.' + IMAGE_FORMATS[mimeType as keyof typeof IMAGE_FORMATS], candidate => resourceEntries?.has(candidate) || ast.resourcePaths.includes(candidate) || Object.hasOwn(staged ?? {}, candidate));
+        const part = freeIdentifier(stem, '.' + Object.entries(IMAGE_FORMATS).find(([key]) => key === mimeType)?.[1], candidate => resourceEntries?.has(candidate) || ast.resourcePaths.includes(candidate) || Object.hasOwn(staged ?? {}, candidate));
         const asset = Object.freeze({ slideIds: Object.freeze([slideId]), relationshipId: id, mimeType, dataBase64: base64 });
         relate(part, asset);
         assets = Object.freeze({ ...staged, [part]: asset });
@@ -60,17 +60,20 @@ export function preparePptxTextPictures(ast: PresentationSnapshot, slide: {reado
     }
   }
 
-  const entries = (assets || ast.importedRelationships?.[sourcePart] ? new Map(resourceEntries) : resourceEntries ?? new Map()) as Map<string, Uint8Array>;
+  const additional = assets || ast.importedRelationships?.[sourcePart] ? new Map(resourceEntries) : undefined;
+  const entries = additional ?? resourceEntries ?? new Map<string, Uint8Array>();
   const overrides: Record<string, string> = { ...ast.source.contentTypes.overrides };
   for (const relation of authored) {
     const part = relation.resolvedTarget;
     if (relation.type !== imageType || !ast.importedSlideAssets?.[part]) continue;
-    entries.set(part, readPptxResourceBytes(ast, resourceEntries as ReadonlyMap<string, Uint8Array<ArrayBufferLike>> | undefined, part)!);
+    const bytes = readPptxResourceBytes(ast, resourceEntries, part);
+    if (!bytes) throw new Error('Missing PPTX text image bytes');
+    additional?.set(part, bytes);
     if (ast.resourceMimeTypes[part]) overrides['/' + part] = ast.resourceMimeTypes[part];
   }
   for (const [part, asset] of Object.entries(assets ?? {})) {
     if (!slide.id || !asset.slideIds.includes(slide.id)) continue;
-    entries.set(part, Buffer.from(asset.dataBase64, 'base64'));
+    additional?.set(part, Buffer.from(asset.dataBase64, 'base64'));
     overrides['/' + part] = asset.mimeType;
   }
   return {

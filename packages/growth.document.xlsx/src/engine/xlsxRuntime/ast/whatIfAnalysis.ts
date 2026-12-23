@@ -1,7 +1,9 @@
 import type {
-  CalculationContext, SpreadsheetEdit, SpreadsheetReadView, SpreadsheetSnapshot, XlsxWorkbookSheetModel,
-  XlsxWorksheetCellModel,
+  CalculationContext, SpreadsheetDataToolView, XlsxScenarioCollectionModel, XlsxTypedCellContentEdit,
 } from '../spreadsheet/spreadsheetTypes.js';
+import type { CalculationCell, CalculationSheet, CalculationOptions, StringTable } from '../spreadsheet/calculationTypes.js';
+import type { ScalarLiteral } from '../spreadsheet/formulaDynamicArrays.js';
+import { isList } from '../spreadsheet/array.js';
 import { groupedFormulas } from '../ast/gridIndex.js';
 import { calculateXlsxModel } from '../spreadsheet/formulaCalculation.js';
 import { formatXlsxCellReference as address, parseXlsxCellReference, parseXlsxCellRangeReference } from '../spreadsheet/cellReference.js';
@@ -9,30 +11,43 @@ import { applyXlsxNativeReportCellWrites } from '../spreadsheet/analysisReportEd
 import { applyXlsxSetScenariosEdit } from '../spreadsheet/worksheetReviewEditor.js';
 import { invalidateXlsxCalculationChain } from '../spreadsheet/calculationChain.js';
 
+type TrialSheet = CalculationSheet & {id?:string;scenarios?:XlsxScenarioCollectionModel};
+type TrialReader = {workbook:SpreadsheetDataToolView['workbook'];sharedStrings?:StringTable;worksheets:ReadonlyMap<string,TrialSheet>};
+type Variable = readonly [string,number];
+type NumberInput = number|string;
+type TableRequest = {range?: string;orientation?: string;input1?: string;input2?: string};
+type GoalRequest = {action?:string;input?:string;target?:string;goal?:NumberInput;minimum?:NumberInput;maximum?:NumberInput};
+type Request = TableRequest & GoalRequest & {
+  kind?:string;sheetId?:string;visible?:readonly string[];proposed?:number;
+  name?:string;comment?:string;inputs?:readonly {reference:string;value:string|number|boolean}[];
+};
+
 const numericText = /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?$/iu;
 const coordinate = (row: number,column: number) => address({row,column});
 const normalizeCell = (ref: string) => address(parseXlsxCellReference(ref));
 const maximumResults = 400;
 
-export function readXlsxWhatIf(ast: SpreadsheetReadView, request: Record<string, any>, formulaEnvironment: CalculationContext) {
-  const sheet = ast.worksheets.get(request.sheetId);
-  if (!sheet || sheet.opaqueSource) throw new Error('找不到模拟分析工作表');
+export function readXlsxWhatIf(ast: TrialReader, request: Request, formulaEnvironment: CalculationContext | undefined) {
+  const sheet = request.sheetId && ast.worksheets.get(request.sheetId);
+  if (!sheet || sheet.opaqueSource || !sheet.id) throw new Error('找不到模拟分析工作表');
   if (request.action === 'scenarios') return sheet.scenarios ?? {items:[],summaryRanges:[]};
   if (request.action === 'table') {
     const plan = planXlsxTable(ast,sheet,request,formulaEnvironment);
-    return {range:plan.range.reference, rows:plan.rows.map(row => row.map(cell=>cell.content.value ?? cell.content.code ?? ''))};
+    return {range:plan.range.reference, rows:plan.rows.map(row => row.map(cell=>'value' in cell.content ? cell.content.value : cell.content.kind==='error' ? cell.content.code : ''))};
   }
   if (request.action === 'seek') {
-    const solution: Record<string, any>=seek(ast,sheet,request,formulaEnvironment);
-    if (solution.found && Array.isArray(request.visible)) {
+    const solution=seek(ast,sheet,request,formulaEnvironment);
+    const sheetId=sheet.id;
+    if (solution.found && isList(request.visible)) {
       const visible=new Set(request.visible);
-      const refs=sheet.cells.filter((cell: XlsxWorksheetCellModel)=>cell.formula && visible.has(cell.reference)).map((cell: Record<string, unknown>)=>cell.reference);
+      const refs=sheet.cells.filter((cell)=>cell.formula && visible.has(cell.reference)).map((cell)=>cell.reference);
       if (refs.length) {
         const model=trial(ast,sheet,refs,[[solution.input,solution.proposed]],formulaEnvironment);
-        solution.preview=refs.flatMap((ref: string)=>{
-          const value=model.value(sheet.id,ref);
+        const preview=refs.flatMap((ref)=>{
+          const value=model.value(sheetId,ref);
           return value?.kind==='number'?[{ref,value:value.value}]:[];
         });
+        return {...solution,preview};
       }
     }
     return solution;
@@ -40,9 +55,9 @@ export function readXlsxWhatIf(ast: SpreadsheetReadView, request: Record<string,
   throw new Error('无效的模拟分析命令');
 }
 
-export function applyXlsxWhatIf(entries: Map<string, Uint8Array>, command: SpreadsheetEdit, ast: SpreadsheetSnapshot, formulaEnvironment: CalculationContext) {
-  const sheet = ast.worksheets.get(command.sheetId);
-  if (!sheet || sheet.opaqueSource) throw new Error('找不到模拟分析工作表');
+export function applyXlsxWhatIf(entries: Map<string, Uint8Array>, command: Request, ast: SpreadsheetDataToolView, formulaEnvironment: CalculationContext | undefined) {
+  const sheet = command.sheetId && ast.worksheets.get(command.sheetId);
+  if (!sheet || sheet.opaqueSource || !sheet.id) throw new Error('找不到模拟分析工作表');
   if (command.kind === 'sheet.createWhatIfTable') {
     const plan = planXlsxTable(ast,sheet,command,formulaEnvironment);
     applyXlsxNativeReportCellWrites(entries,{ sheetId:sheet.id,writes:plan.rows.flat() });
@@ -50,7 +65,7 @@ export function applyXlsxWhatIf(entries: Map<string, Uint8Array>, command: Sprea
     return;
   }
   if (command.kind === 'sheet.applyGoalSeek') {
-    const expected: Record<string, any> = seek(ast,sheet,command,formulaEnvironment);
+    const expected = seek(ast,sheet,command,formulaEnvironment);
     if (!expected.found || expected.proposed !== command.proposed) throw new Error('目标或输入已变化，请重新预览单变量求解');
     applyXlsxNativeReportCellWrites(entries,{ sheetId:sheet.id,writes:[{cell:expected.input,content:{kind:'number',value:expected.proposed}}] });
     invalidateXlsxCalculationChain(entries);
@@ -59,16 +74,16 @@ export function applyXlsxWhatIf(entries: Map<string, Uint8Array>, command: Sprea
   const scenarios = sheet.scenarios ?? { items:[],summaryRanges:[] };
   if (command.kind === 'sheet.saveWhatIfScenario') {
     const name=String(command.name ?? '').trim();
-    if (!name || name.length>255 || !Array.isArray(command.inputs) || !command.inputs.length || command.inputs.length>32)
+    if (!name || name.length>255 || !isList(command.inputs) || !command.inputs.length || command.inputs.length>32)
       throw new Error('请输入方案名称和 1 到 32 个变量');
-    if (scenarios.items.some((item: Record<string, any>)=>item.name.toLocaleLowerCase('und')===name.toLocaleLowerCase('und')))
+    if (scenarios.items.some((item)=>item.name.toLocaleLowerCase('und')===name.toLocaleLowerCase('und')))
       throw new Error('此工作表已有同名方案');
     const index = cellIndex(sheet);
     const inputs = command.inputs.map(({reference,value})=>{
       const cell = normalizeCell(reference);
-      assertVariable(index.get(cell) as XlsxWorksheetCellModel,cell);
+      assertVariable(index.get(cell),cell);
       const lexical = String(value);
-      scenarioValue(lexical,(index.get(cell) as Record<string, any>)?.content);
+      scenarioValue(lexical,index.get(cell)?.content);
       const numberFormatId=sheet.cellPresentations.get(cell)?.resolvedStyle.numberFormat.id;
       return {reference:cell,value:lexical,...(numberFormatId ? {numberFormatId} : {})};
     });
@@ -77,12 +92,12 @@ export function applyXlsxWhatIf(entries: Map<string, Uint8Array>, command: Sprea
     return;
   }
   if (command.kind === 'sheet.applyWhatIfScenario') {
-    const active=scenarios.items.findIndex((item: Record<string, unknown>)=>item.name===command.name);
+    const active=scenarios.items.findIndex((item)=>item.name===command.name);
     if (active<0) throw new Error('请选择此工作表内已保存的方案');
     const index = cellIndex(sheet);
-    const writes=scenarios.items[active].inputs.filter((input: Record<string, unknown>)=>!input.deleted && !input.undone).map((input: Record<string, any>)=>{
-      assertVariable(index.get(input.reference) as XlsxWorksheetCellModel,input.reference);
-      return {cell:input.reference,content:scenarioValue(input.value,(index.get(input.reference) as Record<string, any>)?.content)};
+    const writes=scenarios.items[active]!.inputs.filter((input)=>!input.deleted && !input.undone).map((input)=>{
+      assertVariable(index.get(input.reference),input.reference);
+      return {cell:input.reference,content:scenarioValue(input.value,index.get(input.reference)?.content)};
     });
     if (!writes.length) throw new Error('该方案没有可以应用的变量');
     applyXlsxSetScenariosEdit(entries,{sheetId:sheet.id,scenarios:{...scenarios,current:active,show:active}});
@@ -93,7 +108,7 @@ export function applyXlsxWhatIf(entries: Map<string, Uint8Array>, command: Sprea
   throw new Error('无效的模拟分析操作');
 }
 
-function scenarioValue(value: string,previous: Record<string, any>) {
+function scenarioValue(value:string,previous:CalculationCell['content']):XlsxTypedCellContentEdit {
   const trimmed=value.trim();
   if (previous?.kind==='boolean') {
     if (!/^(true|false)$/iu.test(trimmed)) throw new Error('布尔变量须为 TRUE 或 FALSE');
@@ -103,45 +118,52 @@ function scenarioValue(value: string,previous: Record<string, any>) {
     return {kind:'number',value:finite(trimmed,'方案数字')};
   }
   if (!value) return {kind:'blank'};
-  if (['date','serialDateTime','time','duration','error'].includes(previous?.kind)) {
+  if (previous && ['date','serialDateTime','time','duration','error'].includes(previous.kind)) {
     throw new Error('请先将方案变量改为数值、布尔值或文本');
   }
   return {kind:'inlineString',value:{kind:'plain',text:value}};
 }
 
-function assertVariable(cell: XlsxWorksheetCellModel,reference: string | undefined) {
+function assertVariable(cell: CalculationCell | undefined,reference: string | undefined) {
   if (cell?.formula || cell?.formulaMembership || cell?.metadata)
     throw new Error('模拟输入不能替换公式或元数据所在单元格：'+reference);
 }
-function cellIndex(sheet: Record<string, any>) { return new Map(sheet.cells.map((cell: XlsxWorksheetCellModel)=>[cell.reference,cell])); }
-function finite(value: string,label: string) {
+function cellIndex(sheet: TrialSheet) { return new Map(sheet.cells.map((cell)=>[cell.reference,cell])); }
+function inputNumber(cell:CalculationCell|undefined) {
+  const value=cell?.content;
+  if(value && 'value' in value && (typeof value.value==='string'||typeof value.value==='number'))return value.value;
+}
+function finite(value: NumberInput|undefined,label: string) {
   const number = typeof value==='number' ? value : typeof value==='string' && numericText.test(value.trim()) ? Number(value) : NaN;
   if (!Number.isFinite(number)) throw new RangeError(label+'必须是有限数值');
   return number;
 }
 
-function trial(ast: SpreadsheetReadView,sheet: Record<string, any>,targets: any[],variables: any[],formulaEnvironment: CalculationContext) {
+function trial(ast: TrialReader,sheet: TrialSheet,targets: readonly string[],variables: readonly Variable[],formulaEnvironment: CalculationContext | undefined) {
+  const sheetId=sheet.id;
+  if(!sheetId)throw new Error('找不到模拟分析工作表');
   const updates=new Map(variables);
-  const cells=sheet.cells.filter((cell: XlsxWorksheetCellModel)=>!updates.has(cell.reference));
-  for (const [reference,value] of updates) cells.push({reference,...parseXlsxCellReference(reference as string),content:{kind:'number',value}});
-  const modeled=new Map(ast.worksheets);
-  modeled.set(sheet.id,{...sheet,cells});
-  return calculateXlsxModel(ast.workbook,modeled,ast.sharedStrings,{
-    references:targets.map(target=>[sheet.id,target]),preserveUnavailable:false,skipDataTables:true,formulaEnvironment,
+  const cells:CalculationCell[]=sheet.cells.filter((cell)=>!updates.has(cell.reference));
+  for (const [reference,value] of updates) cells.push({reference,...parseXlsxCellReference(reference),content:{kind:'number',value}});
+  const modeled=new Map<string,CalculationSheet>(ast.worksheets);
+  modeled.set(sheetId,{...sheet,cells});
+  return calculateXlsxModel(ast.workbook,modeled,ast.sharedStrings??[],{
+    references:targets.map(target=>[sheetId,target]),preserveUnavailable:false,skipDataTables:true,formulaEnvironment,
   });
 }
 
-function evaluate(ast: SpreadsheetReadView,sheet: XlsxWorkbookSheetModel,target: string,variables: any[],formulaEnvironment: CalculationContext) {
+function evaluate(ast: TrialReader,sheet: TrialSheet,target: string,variables: readonly Variable[],formulaEnvironment: CalculationContext | undefined) {
+  if(!sheet.id)throw new Error('找不到模拟分析工作表');
   return trial(ast,sheet,[target],variables,formulaEnvironment).value(sheet.id,target);
 }
 
-export function recalculateXlsxWhatIfTables(ast: SpreadsheetSnapshot,selection: Record<string, any>,options: Record<string, any>) {
-  const updated=new Map();
+export function recalculateXlsxWhatIfTables(ast: SpreadsheetDataToolView,selection: CalculationOptions,options: CalculationOptions) {
+  const updated=new Map<string,Map<string,ScalarLiteral>>();
   if (selection.references!==undefined && ast.workbook.calculation?.mode==='autoNoTable') return updated;
   for (const [sheetId,sheet] of ast.worksheets) {
-    if (selection.sheetId && selection.sheetId!==sheetId) continue;
+    if (sheet.opaqueSource || selection.sheetId && selection.sheetId!==sheetId) continue;
     for (const cell of groupedFormulas(sheet.cells)) {
-      const formula: Record<string, any>=cell.formula!;
+      const formula=cell.formula;
       if (formula?.kind!=='dataTable' || formula.text || !formula.inputCell1 || formula.input1Deleted || formula.input2Deleted) continue;
       const {start,end}=formula.range;
       if (start.row<2 || start.column<2) continue;
@@ -156,10 +178,10 @@ export function recalculateXlsxWhatIfTables(ast: SpreadsheetSnapshot,selection: 
         // Preserve native saved values when this authored table has an unsupported input shape.
         continue;
       }
-      const stored=updated.get(sheetId) ?? new Map();
+      const stored=updated.get(sheetId) ?? new Map<string,ScalarLiteral>();
       for (const item of result.rows.flat()) {
         if (item.content.kind==='error' && ['#NAME?','#BLOCKED!','#CALC!'].includes(item.content.code)) continue;
-        const value=item.content.kind==='formulaString' ? {kind:'text',value:item.content.value}
+        const value:ScalarLiteral=item.content.kind==='formulaString' ? {kind:'text',value:item.content.value}
           : item.content.kind==='inlineString' ? {kind:'text',value:item.content.value.text} : item.content;
         stored.set(item.cell,value);
       }
@@ -169,9 +191,9 @@ export function recalculateXlsxWhatIfTables(ast: SpreadsheetSnapshot,selection: 
   return updated;
 }
 
-function planXlsxTable(ast: SpreadsheetReadView,sheet: XlsxWorkbookSheetModel,request: Record<string, any>,formulaEnvironment: CalculationContext,refresh=false) {
+function planXlsxTable(ast: TrialReader,sheet: TrialSheet,request: Request,formulaEnvironment: CalculationContext | undefined,refresh=false) {
   const orientation=request.orientation;
-  if (!['column','row','two'].includes(orientation)) throw new Error('请选择行、列或双变量数据表');
+  if (!orientation || !['column','row','two'].includes(orientation) || !request.range || !request.input1 || orientation==='two' && !request.input2) throw new Error('请选择行、列或双变量数据表');
   const range=parseXlsxCellRangeReference(request.range);
   const {start,end}=range;
   const rowCount=end.row-start.row;
@@ -179,15 +201,15 @@ function planXlsxTable(ast: SpreadsheetReadView,sheet: XlsxWorkbookSheetModel,re
   if (!rowCount || !columnCount || rowCount*columnCount>maximumResults) throw new RangeError('数据表结果范围须包含 1 到 '+maximumResults+' 格');
   const index=cellIndex(sheet);
   const input1=normalizeCell(request.input1);
-  const input2=orientation==='two' ? normalizeCell(request.input2) : undefined;
+  const input2=orientation==='two' ? normalizeCell(request.input2!) : undefined;
   if (input1===input2) throw new Error('双变量必须采用两个不同的输入单元格');
-  for (const reference of [input1,input2].filter(Boolean)) {
-    const cell=parseXlsxCellReference(reference!);
+  for (const reference of [input1,input2].filter(input=>input!==undefined)) {
+    const cell=parseXlsxCellReference(reference);
     if (cell.row>=start.row && cell.row<=end.row && cell.column>=start.column && cell.column<=end.column)
       throw new Error('输入变量须在模拟表区域之外：'+reference);
-    assertVariable(index.get(reference) as XlsxWorksheetCellModel,reference);
+    assertVariable(index.get(reference),reference);
   }
-  for (const item of (sheet as Record<string, any>).mergedRanges ?? []) {
+  for (const item of sheet.mergedRanges ?? []) {
     const merged=parseXlsxCellRangeReference(item.reference);
     if (merged.start.row<=end.row && merged.end.row>=start.row && merged.start.column<=end.column && merged.end.column>=start.column)
       throw new Error('模拟数据表区域不能与合并单元格相交');
@@ -198,22 +220,24 @@ function planXlsxTable(ast: SpreadsheetReadView,sheet: XlsxWorkbookSheetModel,re
     const line=[];
     for (let column=start.column+1;column<=end.column;column++) {
       const cell=coordinate(row,column);
-      const occupied=index.get(cell) as Record<string, any>;
-      if (!refresh && (occupied?.content && occupied.content.kind!=='blank' || occupied?.formula || occupied?.formulaMembership || occupied?.metadata))
+      const occupied=index.get(cell);
+      if (!refresh && (occupied?.content || occupied?.formula || occupied?.formulaMembership || occupied?.metadata))
         throw new Error('模拟表生成区域已有内容：'+cell);
       const target=orientation==='two' ? coordinate(start.row,start.column)
         : orientation==='column' ? coordinate(start.row,column) : coordinate(row,start.column);
-      if (!(index.get(target) as Record<string, any>)?.formula || (index.get(target) as Record<string, any>).formula.kind==='dataTable')
+      const targetFormula=index.get(target)?.formula;
+      if (!targetFormula || targetFormula.kind==='dataTable')
         throw new Error('找不到模拟表结果公式：'+target);
       const header=orientation==='column' ? coordinate(row,start.column) : coordinate(start.row,column);
-      const numberAt=(ref: string)=>finite((index.get(ref) as Record<string, any>)?.content?.value,ref+' 的变量');
-      const vars=[[input1,numberAt(header)],...(input2 ? [[input2,numberAt(coordinate(row,start.column))]] : [])];
+      const numberAt=(ref: string)=>finite(inputNumber(index.get(ref)),ref+' 的变量');
+      const vars:Variable[]=[[input1,numberAt(header)]];
+      if(input2)vars.push([input2,numberAt(coordinate(row,start.column))]);
       const result=evaluate(ast,sheet,target,vars,formulaEnvironment);
-      if (!['number','boolean','text','error','blank'].includes(result?.kind))
+      if (result.kind!=='number' && result.kind!=='boolean' && result.kind!=='text' && result.kind!=='error' && result.kind!=='blank')
         throw new Error('该结果公式不能生成一个标量值：'+target);
       const content=result.kind==='text' ? {kind:'formulaString' as const,value:result.value} : result;
       const formula=cell===output.startCell ? {
-        kind:'dataTable',range:output.reference,twoDimensional:orientation==='two',rowInput:orientation==='row',
+        kind:'dataTable' as const,range:output.reference,twoDimensional:orientation==='two',rowInput:orientation==='row',
         inputCell1:input1,...(input2 ? {inputCell2:input2} : {}),
       } : undefined;
       // Text result cells without a formula are proper inline strings instead of untyped formula caches.
@@ -225,13 +249,14 @@ function planXlsxTable(ast: SpreadsheetReadView,sheet: XlsxWorkbookSheetModel,re
   return {range:output,rows};
 }
 
-function seek(ast: SpreadsheetReadView,sheet: XlsxWorkbookSheetModel,request: Record<string, any>,formulaEnvironment: CalculationContext) {
+function seek(ast: TrialReader,sheet: TrialSheet,request: Request,formulaEnvironment: CalculationContext | undefined) {
+  if (!request.input || !request.target) throw new Error('求解目标必须是另一格中的结果公式');
   const input=normalizeCell(request.input);
   const target=normalizeCell(request.target);
   const index=cellIndex(sheet);
-  assertVariable(index.get(input) as XlsxWorksheetCellModel,input);
-  if (!(index.get(target) as Record<string, any>)?.formula || target===input) throw new Error('求解目标必须是另一格中的结果公式');
-  const current=finite((index.get(input) as Record<string, any>)?.content?.value,'当前输入');
+  assertVariable(index.get(input),input);
+  if (!index.get(target)?.formula || target===input) throw new Error('求解目标必须是另一格中的结果公式');
+  const current=finite(inputNumber(index.get(input)),'当前输入');
   const goal=finite(request.goal,'目标值');
   const automatic=request.minimum===undefined && request.maximum===undefined && request.action==='seek';
   let min,max;
@@ -239,9 +264,9 @@ function seek(ast: SpreadsheetReadView,sheet: XlsxWorkbookSheetModel,request: Re
     min=finite(request.minimum,'下界');max=finite(request.maximum,'上界');
     if(min>=max)throw new RangeError('求解下界须小于上界');
   }
-  function at(value: number | undefined): number;
-  function at(value: number | undefined, probe: true): number | undefined;
-  function at(value: number | undefined,probe=false) {
+  function at(value: number): number;
+  function at(value: number, probe: true): number | undefined;
+  function at(value: number,probe=false) {
     const result=evaluate(ast,sheet,target,[[input,value]],formulaEnvironment);
     if (probe && (result?.kind!=='number'||!Number.isFinite(result.value)))return;
     if (result?.kind!=='number') throw new Error('此输入区间存在非数值结果：'+value);
@@ -273,21 +298,21 @@ function seek(ast: SpreadsheetReadView,sheet: XlsxWorkbookSheetModel,request: Re
         }
       }
     }
-    if(min===undefined)return {found:false,input,target,current,baseline,goal};
   }
+  if(min===undefined||max===undefined)return {found:false as const,input,target,current,baseline,goal};
   const minimum=min,maximum=max;
-  const success=(proposed: number | undefined,result: number)=>({found:true,input,target,current,baseline,goal,...(automatic?{minimum,maximum}:{}),proposed,result,residual:result-goal});
+  const success=(proposed: number,result: number)=>({found:true as const,input,target,current,baseline,goal,...(automatic?{minimum,maximum}:{}),proposed,result,residual:result-goal});
   let low=at(min), high=at(max);
   if (Math.abs(low-goal)<=tolerance) return success(min,low);
   if (Math.abs(high-goal)<=tolerance) return success(max,high);
-  if (Math.sign(low-goal)===Math.sign(high-goal)) return {found:false,input,target,current,baseline,goal};
+  if (Math.sign(low-goal)===Math.sign(high-goal)) return {found:false as const,input,target,current,baseline,goal};
   for (let iteration=0;iteration<65;iteration++) {
-    const mean: number=min!/2+max!/2;
+    const mean: number=min/2+max/2;
     if (mean===min || mean===max) break;
     const result=at(mean);
     if (Math.abs(result-goal)<=tolerance) return success(mean,result);
     if (Math.sign(result-goal)===Math.sign(low-goal)) {min=mean;low=result}
     else {max=mean;high=result}
   }
-  return {found:false,input,target,current,baseline,goal};
+  return {found:false as const,input,target,current,baseline,goal};
 }

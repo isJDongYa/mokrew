@@ -226,7 +226,7 @@ function prepareWorksheetFilters(worksheet: Record<string, any>,autoFilter: any,
     .flatMap(filter=>prepareFilter(worksheet,filter,sharedStrings,styles,dateSystem,richValues!,ast!) ?? []);
 }
 
-export function editXlsxManualRowVisibility(worksheet: Record<string, any>, command: SpreadsheetEdit, visibility: Record<string, any>, sharedStrings: readonly any[], styles: readonly any[], dateSystem: '1900' | '1904' | 'strict1900') {
+export function editXlsxManualRowVisibility(worksheet: Record<string, any>, command: SpreadsheetEdit, visibility: FilterVisibility, sharedStrings: readonly any[], styles: readonly any[], dateSystem: '1900' | '1904' | 'strict1900') {
   const manual = new Set(visibility.manual);
   const excluded = new Set(visibility.excluded);
   const unattributed = new Set(visibility.unattributed);

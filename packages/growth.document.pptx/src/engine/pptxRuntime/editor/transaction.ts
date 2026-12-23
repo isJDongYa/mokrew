@@ -377,14 +377,15 @@ function validateDocumentBatch(command: PresentationEdit): readonly Presentation
   if (!Array.isArray(command.commands)) throw new TypeError('Document batch commands must be an array');
   if (command.commands.length === 0) throw new RangeError('Document batch commands must not be empty');
   if (command.commands.length > 1_000) throw new RangeError('Document batch cannot contain more than 1,000 commands');
-  for (const [index, nested] of command.commands.entries()) {
+  const nestedCommands: readonly PresentationEdit[] = command.commands;
+  for (const [index, nested] of nestedCommands.entries()) {
     if (!nested || typeof nested !== 'object' || Array.isArray(nested) || typeof nested.kind !== 'string') {
       throw new TypeError(`Document batch command ${index} must be an edit command object`);
     }
     if (nested.kind === 'document.batch') throw new TypeError('Nested document batches are not supported');
     if (nested.kind === 'document.removeDigitalSignatures') throw new TypeError('Digital signature removal must be an explicit standalone command');
   }
-  return command.commands;
+  return nestedCommands;
 }
 
 function mergeChangeResults(command: PresentationEdit, results: readonly Change[]) {

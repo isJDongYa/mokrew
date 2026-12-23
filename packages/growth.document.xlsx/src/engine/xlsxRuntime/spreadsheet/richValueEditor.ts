@@ -141,7 +141,7 @@ export function applyXlsxWorksheetRichValueEdit(entries: Map<string, Uint8Array>
     const target = worksheetCell(entries, sheet.partPath, inspection.profile.spreadsheetml, cellReference.row, edit.cell);
     const existingVm = unsignedCellAttribute(target.cell, 'vm');
     const originalRecords = xlsxMetadataBlock(metadata.valueMetadata, existingVm)?.records ?? [];
-    const retainedRecords = originalRecords.filter(({ typeIndex }: Record<string, any>) => typeIndex !== metadataType.index);
+    const retainedRecords = originalRecords.filter(({ typeIndex }) => typeIndex !== metadataType.index);
     if (edit.richValue === null) {
         if (retainedRecords.length === originalRecords.length)
             return Object.freeze([]);
@@ -195,69 +195,72 @@ export function applyXlsxWorksheetRichValueEdit(entries: Map<string, Uint8Array>
 }
 // MS-XLSX §2.3.6.1.3.6. Assign an error to the changed formula cache,
 // without compacting imported rich values or discarding other vm records.
-export function prepareFieldErrorCaches(entries: Map<string, Uint8Array>, inspection: XlsxPackageInspection, errors: any[]) {
+type FieldError = {field:string;propagated:boolean};
+export function prepareFieldErrorCaches(entries: Map<string, Uint8Array>, inspection: XlsxPackageInspection, errors: readonly FieldError[]) {
     if (!errors.length) return;
-    const definitions = new Map();
-    const identity = ({field,propagated}: Record<string, any>) => (propagated ? '1' : '0') + field;
+    const definitions = new Map<string,XlsxRichValueEdit>();
+    const identity = ({field,propagated}: FieldError) => (propagated ? '1' : '0') + field;
     for (const detail of errors) {
         const id = identity(detail);
         if (definitions.has(id)) continue;
         definitions.set(id,{type:'_error', entries:[
             {key:'errorType',valueType:'integer',value:12},
             {key:'field',valueType:'string',value:detail.field},
-            ...(detail.propagated ? [{key:'propagated',valueType:'boolean',value:true}] : []),
+            ...(detail.propagated ? [{key:'propagated',valueType:'boolean' as const,value:true}] : []),
         ]});
     }
-    let metadata: any;
+    let catalog:XlsxMetadataModel|undefined;
     const shapes = new Map([...definitions.values()].map(edit => [edit.entries.length,edit]));
-    for (const edit of shapes.values()) metadata = ensureRichValueCatalog(entries,inspection,edit);
-    const type = metadata.types.find((type: any) => type.name === XLSX_RICH_VALUE_METADATA_NAME);
+    for (const edit of shapes.values()) catalog = ensureRichValueCatalog(entries,inspection,edit);
+    if (!catalog?.richValues) throw new Error('XLSX rich value catalog is missing');
+    const metadata=catalog, values=catalog.richValues;
+    const type = metadata.types.find((type) => type.name === XLSX_RICH_VALUE_METADATA_NAME);
     if (!type) throw new Error('XLSX rich error metadata type is missing');
     const {document,root} = metadataDocument(entries,metadata);
     const future = ensureRichValueFutureMetadata(root);
-    const path = metadata.richValues.parts.data;
+    const path = values.parts.data;
     const rich = readXlsxPartTree(entries,path);
     const data = rootElement(rich,XLSX_RICH_VALUE_NAMESPACE,'rvData',path);
-    let index = metadata.richValues.values.length;
+    let index = values.values.length;
     let count = childOoxmlElements(future,root.name.namespaceUri,'bk').length;
-    const records = new Map();
+    const records = new Map<string,import('./spreadsheetTypes.js').XlsxMetadataRecordModel>();
     // A later edit may need a previously generated field. Reuse only an
     // exact typed binding, never an opaque extension or another error type.
-    const existing = metadata.futureMetadata.find((section: any)=>section.name===type.name)?.blocks ?? [];
+    const existing = metadata.futureMetadata.find((section)=>section.name===type.name)?.blocks ?? [];
     for (const [valueIndex,block] of existing.entries()) {
-        const value = metadata.richValues.values[block.richValueIndex];
+        const value = block.richValueIndex===undefined ? undefined : values.values[block.richValueIndex];
         if (value?.type !== '_error' || value.fallback) continue;
         const [error,field,flag] = value.entries;
-        if (error?.value !== 12 || field?.key !== 'field') continue;
+        if (error?.value !== 12 || field?.key !== 'field' || typeof field.value!=='string') continue;
         const key = identity({field:field.value,propagated:flag?.value===true});
         const edit = definitions.get(key);
-        if (edit && edit.entries.length===value.entries.length && edit.entries.every((entry: Record<string, any>,i: number)=>{
-            const prior = value.entries[i];
+        if (edit && edit.entries.length===value.entries.length && edit.entries.every((entry,i)=>{
+            const prior = value.entries[i]!;
             return entry.key===prior.key && entry.valueType===prior.valueType && entry.value===prior.value;
-        })) records.set(key,{typeIndex:type.index,valueIndex});
+        })) records.set(key,{type,typeIndex:type.index,valueIndex});
     }
     for (const [key,edit] of definitions) {
         if (records.has(key)) continue;
         const structure = validateRichValueEdit(edit,metadata);
         data.children.splice(extensionInsertionIndex(data),0,createRichValueElement(data,structure.index,edit));
         future.children.push(createRichValueBinding(root,index++));
-        records.set(key,{typeIndex:type.index,valueIndex:count++});
+        records.set(key,{type,typeIndex:type.index,valueIndex:count++});
     }
     let bound = 0;
     return {
-        bind(cell: OoxmlXmlElement,detail: any) {
+        bind(cell: OoxmlXmlElement,detail: FieldError) {
             bound++;
             const vm = unsignedCellAttribute(cell,'vm');
             const block = xlsxMetadataBlock(metadata.valueMetadata,vm);
-            if (vm !== undefined && (!block || block.records.some((record: Record<string, any>)=>record.typeIndex===type.index)))
+            if (vm !== undefined && (!block || block.records.some((record)=>record.typeIndex===type.index)))
                 throw new Error('Cannot replace unrelated XLSX value metadata with a field error');
-            const merged = [...(block?.records ?? []),records.get(identity(detail))];
+            const merged = [...(block?.records ?? []),records.get(identity(detail))!];
             const next = internXlsxMetadataBlock(root,'valueMetadata',metadata.valueMetadata,merged,metadata.indexBase);
             setOoxmlAttribute(cell,ooxmlName('','vm',''),String(next));
         },
         finish() {
             if (bound !== errors.length) throw new Error('XLSX field error target missing from worksheet');
-            if (index !== metadata.richValues.values.length) {
+            if (index !== values.values.length) {
                 setOoxmlAttribute(data,ooxmlName('','count',''),String(index));
                 setOoxmlAttribute(future,ooxmlName('','count',''),String(count));
                 writeXlsxPartTree(entries,path,rich);

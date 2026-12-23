@@ -8,8 +8,8 @@ export function pptxTextLinks(ast: PresentationSnapshot, slide: PresentationSlid
   const source = ast.importedRelationships?.[part] ?? ast.source.relationshipSets.find((set) => set.sourcePart === part)?.relationships ?? [];
   const links = { ...ast.textLinks?.[slide.id] };
   const byId = new Map([...source, ...Object.values(links)].map(link => [link.id, link]));
-  function linkFor(value: { kind: string; target?: string; relationshipId?: string; targetSlideId?: string }) {
-    if (!value || typeof value !== 'object' || !['internal', 'external'].includes(value.kind)) {
+  function linkFor(value: { kind?: string; target?: string; relationshipId?: string; targetSlideId?: string } | undefined) {
+    if (!value || typeof value !== 'object' || !value.kind || !['internal', 'external'].includes(value.kind)) {
       throw new TypeError('Invalid PPTX text hyperlink');
     }
     const { kind, relationshipId } = value;

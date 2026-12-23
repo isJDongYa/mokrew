@@ -45,7 +45,7 @@ export function makePptxDiagramTextBox(shape: PresentationDrawing, profile: Pick
     const level = above ? (levels.get(above.id) ?? -1) + 1 : 0;
     if (level > 8) throw new Error('The SmartArt outline exceeds the supported indentation depth');
     levels.set(id,level);
-    const runs = node.text.split('\n').flatMap((text: string,i: number) => [...(i ? [{ break:true }] : []), {text,fontSize}]);
+    const runs = node.text.split('\n').flatMap((text: string,i: number) => [...(i ? [{ break:true, text:'\n' }] : []), {text,fontSize}]);
     return paragraphElement({ level, marginLeft:18*level, alignment:'left', runs }, profile);
   });
   const p = (name: string, attrs: OoxmlXmlAttribute[] = [], children: OoxmlXmlElement[] = []) => ooxmlElement(ooxmlName('p', name, profile.presentationml),attrs,children);
