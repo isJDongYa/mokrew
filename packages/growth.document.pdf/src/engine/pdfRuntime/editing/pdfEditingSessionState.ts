@@ -6,11 +6,12 @@ type EditingState = {
     cursor: number;
     cleanCursor: number;
     history: readonly unknown[];
-    model: {security: {encrypted: boolean}};
+    model: {security: {encrypted: boolean}} | undefined;
     signatureCount: number;
 };
 
 export function pdfEditingSessionState(session: EditingState) {
+    if (!session.model) throw new Error('PDF document session is closed');
     return Object.freeze({
         id: session.sessionId,
         filePath: session.filePath,

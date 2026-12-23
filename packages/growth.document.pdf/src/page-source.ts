@@ -1,3 +1,5 @@
+import { pdfPageAt, pdfBoxCoordinates } from '@mokrew/document/pdf/document/pdfPageTree';
+import { type PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type {CanvasEnvironment} from '@mokrew/contracts/environment';
 import {record} from '@mokrew/contracts/schema';
 import {createBlankPdfAst} from './blank-pdf.js';
@@ -23,7 +25,7 @@ function textPages(data:Buffer,environment:Environment,signal:AbortSignal) {
   }
   const size=12,leading=19,margin=52;
   const blank=createBlankPdfAst();
-  const width=blank.pages[0].mediaBox[2],height=blank.pages[0].mediaBox[3];
+  const [,,width,height]=pdfBoxCoordinates(pdfPageAt(blank.pages,1).mediaBox);
   const pageLines=Math.floor((height-2*margin)/leading);
   const rows:string[]=[];
   for(const line of lines){
@@ -37,9 +39,9 @@ function textPages(data:Buffer,environment:Environment,signal:AbortSignal) {
     rows.push(run);
     if(rows.length>pageLines*200)throw new RangeError('文本导入一次最多 200 页。');
   }
-  const objects:{ref:ReturnType<typeof pdfRef>;value:unknown}[]=[];
+  const objects:{ref:ReturnType<typeof pdfRef>;value:PdfValue}[]=[];
   let last=3;
-  const add=(value:unknown)=>{
+  const add=(value:PdfValue)=>{
     const ref=pdfRef(++last);
     objects.push({ref,value});
     return ref;

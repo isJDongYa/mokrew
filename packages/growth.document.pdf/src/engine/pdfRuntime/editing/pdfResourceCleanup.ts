@@ -1,7 +1,7 @@
 import { decodePdfStreamDataWithDiagnostics } from '../filters/pdfFilters.js';
 import { parsePdfContentStreamAst } from '../content/pdfContentStream.js';
 import { applyPdfDocumentAstMutation, compilePdfDocumentAst, createPdfDocumentAst, materializePdfDocumentAst,
-  parsePdfDocumentAst, PDF_DOCUMENT_AST_KIND } from '../document/pdfDocumentAst.js';
+  parsePdfDocumentAst } from '../document/pdfDocumentAst.js';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfDict,isPdfRef,isPdfStream,objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { countPdfSignatures } from './pdfSignatureEditingPolicy.js';
@@ -15,7 +15,7 @@ const operators={
 const devices=new Set(['DeviceGray','DeviceRGB','DeviceCMYK','Pattern','G','RGB','CMYK']);
 const defaults=['DefaultGray','DefaultRGB','DefaultCMYK'];
 type Category=typeof categories[number];
-type Dictionary={kind:'dict'; entries:Record<string,unknown>};
+type Dictionary=import('@mokrew/document/pdf/syntax/pdfValues').PdfDictValue;
 type Stream={dict:Dictionary;data:Buffer};
 type Ref={objectNumber:number;generationNumber:number};
 type Scope={
@@ -307,8 +307,8 @@ function scanResources(model:PdfDocumentModel,signal?:AbortSignal): Usage {
 type CleanupSource = PdfDocumentModel | ReturnType<typeof createPdfDocumentAst>;
 
 function cleanupModel(source:CleanupSource) {
-  const ast = (source as {kind?: string}).kind===PDF_DOCUMENT_AST_KIND ? source : createPdfDocumentAst(source as PdfDocumentModel,{repairPageTree:false});
-  return materializePdfDocumentAst(ast) as PdfDocumentModel;
+  const ast = 'kind' in source ? source : createPdfDocumentAst(source,{repairPageTree:false});
+  return materializePdfDocumentAst(ast);
 }
 
 export function inspectPdfResourceCleanup(source:CleanupSource,signal?:AbortSignal) {
@@ -327,13 +327,15 @@ export function createPdfResourceCleanupCopy(source:CleanupSource,signal?:AbortS
   const objects=[];
   for (const {objectNumber,generationNumber,value} of model.objects.values()) {
     signal?.throwIfAborted();
-    const owner=(isPdfStream(value) ? value.dict : value) as Dictionary;
+    const owner=isPdfStream(value) ? value.dict : value;
     if (!isPdfDict(owner)) continue;
     const replacement=plan.replacements.get(owner);
-    const nested=plan.replacements.get(owner.entries.Resources as Dictionary);
-    if (!replacement && !nested) continue;
-    const dict=replacement ?? {...owner,entries:{...owner.entries,Resources:nested}};
-    objects.push({ref:{kind:'ref',objectNumber,generationNumber},value:isPdfStream(value)?{...value,dict}:dict});
+    const resources=owner.entries.Resources;
+    const nested=isPdfDict(resources) ? plan.replacements.get(resources) : undefined;
+    const dict=replacement ?? (nested && {...owner,entries:{...owner.entries,Resources:nested}});
+    if (!dict) continue;
+    const ref: import('@mokrew/document/pdf/syntax/pdfValues').PdfRefValue={kind:'ref',objectNumber,generationNumber};
+    objects.push({ref,value:isPdfStream(value)?{...value,dict}:dict});
   }
   const fork=createPdfDocumentAst(model,{repairPageTree:false});
   const changed=applyPdfDocumentAstMutation(fork,{objects});

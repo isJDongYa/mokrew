@@ -1121,7 +1121,7 @@ export interface PdfContentAstNode {
 export interface PdfInlineImageOperation {
   dict: PdfDictValue;
   data: Buffer;
-  spans: Record<string, any>;
+  spans: Record<string, {start: number; end: number}>;
 }
 
 export type PdfContentOperatorCategory =
@@ -1472,7 +1472,7 @@ export interface PdfImageResourceSnapshot {
   paintOrder?: number;
   hitClips?: any;
   occurrenceId?: string;
-  layerSources?: any;
+  layerSources?: PdfLayerSource[];
   editablePlacement?: Record<string, any>;
   renderingIntent?: string;
   jbig2Globals?: {byteLength: number; ref?: string};
@@ -1488,15 +1488,24 @@ export interface PdfOptionalContentState {
   groupStates: Map<string, boolean>;
 }
 
+export interface PdfLayerSource {
+  type: 'OCG' | 'OCMD';
+  id?: string;
+  policy?: string;
+  property?: string;
+  visible: boolean;
+  visibleByDefault: boolean;
+}
+
 export interface PdfOptionalContentVisibilityContext {
   beginMarkedContent(operands: PdfValue[], resources: PdfDictValue): void;
   endMarkedContent(): void;
   isVisible(): boolean;
   isOptionalContentVisible(value: PdfValue | undefined, resources: PdfDictValue | undefined): boolean;
-  sources?: (...args: any[]) => any;
+  sources?: (value?: PdfValue, resources?: PdfDictValue) => PdfLayerSource[] | undefined;
   version?: number;
   usage?: string;
-  groupVisibility?: (...args: any[]) => any;
+  groupVisibility?: () => Record<string, boolean>;
 }
 
 export interface PdfPageFontResolver {
@@ -1561,7 +1570,7 @@ export interface PdfTextItemSnapshot {
   semanticTag?: Record<string, any>;
   contentSource?: Record<string, any>;
   source?: string;
-  layerSources?: any[];
+  layerSources?: PdfLayerSource[];
   paintsVisibleInk?: boolean;
   sourceCodes?: { hex?: string; unicode?: string; mapping?: string; conflict?: boolean; glyphName?: string; outlineSource?: string; gid?: number }[];
   glyphPositions?: {origin: number[]; baseline: number[]; endPoint: number[]; widthEnd: number[]; emTop: number[]; nativeAdvance: number;
@@ -1916,6 +1925,7 @@ export interface PdfAnnotationSnapshotContext {
 }
 
 export interface PdfDocumentParseOptions extends PdfSecurityOptions {
+  signal?: Pick<AbortSignal, 'throwIfAborted'>;
   parseBudget?: import('@mokrew/document/pdf/document/pdfParseBudget').PdfParseBudget;
   strictSyntax?: boolean;
   externalXrefFiles?: ReadonlyMap<string, Uint8Array>;
@@ -1927,7 +1937,7 @@ export interface PdfSecurityOptions {
   recipient?: import('./document/pdfPublicKeyProtection.js').PdfRecipientKey;
   originalBytes?: Uint8Array;
   environmentBonds?: PdfEnvironment;
-  attachedMacCoverage?: (...args: any[]) => any;
+  attachedMacCoverage?: (reference: string | undefined) => import('./document/pdfSignatureCoverage.js').PdfSignatureCoverage | undefined;
 }
 
 export interface PdfNameTreeTraversal {

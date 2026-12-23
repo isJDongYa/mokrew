@@ -1,3 +1,4 @@
+import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import { imageRegions,reviewCharacters,type imagePlacements } from './pdfOcrGeometry.js';
 import { randomUUID } from 'node:crypto';
 import type { OcrLine } from '@mokrew/document/canvas/image-recognition';
@@ -36,7 +37,7 @@ function freeze<T>(value:T):T {
 }
 
 export function attachOcrCandidates(tree:Tree,page:number,lines:OcrLine[],details:Details) {
-  const pageId=tree.pages[page-1]?.meta.nodeId;
+  const pageId=pdfPageAt(tree.pages,page)?.meta.nodeId;
   if(!pageId) throw new Error('找不到识别来源页');
   const candidateId=randomUUID();
   const items=lines.map((line,lineId)=>{
@@ -68,13 +69,13 @@ export function attachOcrCandidates(tree:Tree,page:number,lines:OcrLine[],detail
 // the branch invalidates all older cursors and write proposals, but keeps
 // each surviving line's original id for recognition provenance.
 export function dropOcrCandidate(tree:Tree,page:unknown,candidateId:unknown,lineId:unknown) {
-  if (typeof page!=='number' || !Number.isSafeInteger(page) || page<1 || !tree.pages[page-1] ||
+  if (typeof page!=='number' || !Number.isSafeInteger(page) || page<1 || !pdfPageAt(tree.pages,page) ||
       !Number.isSafeInteger(lineId) || typeof candidateId!=='string')
     throw new Error('请选择当前页的识别候选。');
   const pages=current(tree);
   const before=pages.get(page);
   if (!before || before.candidateId!==candidateId || before.documentId!==tree.documentId ||
-      before.revision!==tree.revision || before.pageId!==tree.pages[page-1].meta.nodeId)
+      before.revision!==tree.revision || before.pageId!==pdfPageAt(tree.pages,page).meta.nodeId)
     throw new Error('识别建议已变更，请重新查询该页。');
   const items=before.items.filter(row=>row.lineId!==lineId);
   if (items.length===before.items.length) throw new Error('未找到这条识别候选。');
@@ -139,7 +140,7 @@ export function resolveOcrCandidates(base:Tree,staged:Tree,pages:InputPage[],cha
     const {pageNumber,region}=entry;
     const candidate=current(base).get(pageNumber);
     if(staged!==base || !candidate || candidate.candidateId!==entry.candidateId
-        || candidate.pageId!==staged.pages[pageNumber-1]?.meta.nodeId
+        || candidate.pageId!==pdfPageAt(staged.pages,pageNumber)?.meta.nodeId
         || region && JSON.stringify(region)!==JSON.stringify(candidate.details.region))
       throw new Error('识别建议已失效，请重新识别原页');
     const rows=new Map(candidate.items.map(row=>[row.lineId,row]));

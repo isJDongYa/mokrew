@@ -1,3 +1,4 @@
+import { pdfBoxCoordinates } from '@mokrew/document/pdf/document/pdfPageTree';
 import { readPdfAstContentStream, type createPdfDocumentAst } from './pdfDocumentAst.js';
 import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 
@@ -48,7 +49,7 @@ function visibleImage(ast:Ast,pageNumber:number,index:number) {
   if(w<=0 || h<=0)return;
   const u=[Math.max(0,x),Math.min(1,x+w)], v=[Math.max(0,y),Math.min(1,y+h)];
   const xs=u.flatMap(i=>v.map(k=>a*i+c*k+e)),ys=u.flatMap(i=>v.map(k=>b*i+d*k+f));
-  const [l,bottom,r,top]=page.cropBox;
+  const [l,bottom,r,top]=pdfBoxCoordinates(page.cropBox);
   const box=[Math.max(l,Math.min(...xs)),Math.max(bottom,Math.min(...ys)),
     Math.min(r,Math.max(...xs)),Math.min(top,Math.max(...ys))];
   if(rectangle(box)&&box[0]<box[2]&&box[1]<box[3])return Object.freeze(box);

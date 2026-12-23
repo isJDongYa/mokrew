@@ -147,7 +147,19 @@ test('A portfolio reconstructed from the archived predecessor preserves the navi
   const dir = prefix + 'historical-portfolio/', manifest = JSON.parse(sample(dir + 'manifest.json'));
   const file = dir + manifest.filename, bytes = sample(file);
   assert.equal(sha(bytes), manifest.sha256);
-  assert.deepEqual(portfolio(bytes, manifest), bytes);
+  // The archived writer used literal strings for both identifiers. The
+  // current writer preserves the file ID and hashes the new revision up to
+  // the xref table. Check every other byte against the original archive.
+  const { model } = parse(bytes);
+  const permanent = Buffer.from(model.trailer.entries.ID[0], 'latin1').toString('hex');
+  const xref = model.xref.revisions[0].startOffset;
+  const revision = sha(bytes.subarray(0, xref)).slice(0, 32);
+  const start = bytes.lastIndexOf('/ID [');
+  const end = bytes.indexOf('] >>', start);
+  assert.ok(start > xref && end > start);
+  assert.deepEqual(portfolio(bytes, manifest), Buffer.concat([
+    bytes.subarray(0, start), Buffer.from('/ID [<' + permanent + '> <' + revision + '>'), bytes.subarray(end),
+  ]));
   const Title = 'Acrobat 9 portfolio archive review';
   const { after } = await roundtrip('portfolio', join(fixtures, file), 76, ({ model }, preview) => {
     assert.equal(preview.catalogResources.collection.view, 'C');

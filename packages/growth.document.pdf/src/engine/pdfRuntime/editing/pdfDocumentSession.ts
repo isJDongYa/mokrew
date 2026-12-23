@@ -131,7 +131,7 @@ export function previewPdfDocumentCommand(model: PdfDocumentModel, command: PdfE
     return previewPdfDocumentAstCommand(ast, command).model;
 }
 
-export function previewPdfDocumentAstCommand(ast: Record<string, any>, command: PdfEditParameters, environmentBonds?: PdfEnvironment) {
+export function previewPdfDocumentAstCommand(ast: import('../document/pdfDocumentAst.js').PdfDocumentAst, command: PdfEditParameters, environmentBonds?: PdfEnvironment) {
     return editPdfDocumentAst(ast, command, { environmentBonds, validateCommand: validatePdfCommand,
         buildMutation:(model: PdfDocumentModel,commands: any[])=>buildPdfMutation(model,commands,environmentBonds) } as Parameters<typeof editPdfDocumentAst>[2]).ast;
 }

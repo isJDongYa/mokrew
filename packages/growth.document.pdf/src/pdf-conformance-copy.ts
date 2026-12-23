@@ -35,15 +35,16 @@ export function pdfA4ConformanceCandidate(input:Uint8Array|PdfTree,selected:Flav
     throw new Error('请使用可读取且未签名的 PDF 生成归档副本。');
   }
   const catalog={...source.catalog.entries};
-  const old=source.resolve(catalog.Metadata);
-  if(catalog.Metadata!==undefined&&!isPdfStream(old)) throw new Error('PDF Catalog metadata is not a stream');
+  const resolved=source.resolve(catalog.Metadata);
+  const old=isPdfStream(resolved)?resolved:undefined;
+  if(catalog.Metadata!==undefined&&!old) throw new Error('PDF Catalog metadata is not a stream');
   const packet=old?decodePdfStreamData(old.data,old.dict):undefined;
   const declarations=packet?readPdfXmpPacket(packet).declarations:[];
   if(declarations.some(value=>value.label==='PDF/A-'+selected&&'revision' in value&&value.revision==='2020')) {
     return compilePdfDocumentAst(ast);
   }
   const metadata=pdfRef(maxPdfObjectNumber(source)+1);
-  const entries={...old?.dict.entries,Type:pdfName('Metadata'),Subtype:pdfName('XML')};
+  const entries: import('@mokrew/document/pdf/syntax/pdfValues').PdfDictValue['entries']={...old?.dict.entries,Type:pdfName('Metadata'),Subtype:pdfName('XML')};
   for(const key of ['Filter','DecodeParms','DL','Length']) delete entries[key];
   return compilePdfDocumentAst(applyPdfDocumentAstMutation(ast,{objects:[
     {ref:metadata,value:pdfStream(writePdfa4Identification(packet,selected),entries)},

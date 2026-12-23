@@ -1,3 +1,4 @@
+import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfDict, pdfName, pdfRef } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -22,7 +23,7 @@ export function createBlankPdfAst() {
 
 function describePdfStart(ast: ReturnType<typeof createAuthoredPdfAst>) {
   const root = ast.model.trailer.entries.Root;
-  if (root?.kind !== 'ref' || !ast.pages.length) throw new Error('PDF 模板缺少目录或页面');
+  if (!isPdfRef(root) || !ast.pages.length) throw new Error('PDF 模板缺少目录或页面');
   return {
     root: [root.objectNumber, root.generationNumber, 'R'].join(' '),
     pages: ast.pages.map((page: { mediaBox: number[]; cropBox: number[]; rotation: number; userUnit: number; resources?: { entries: object } }) => ({

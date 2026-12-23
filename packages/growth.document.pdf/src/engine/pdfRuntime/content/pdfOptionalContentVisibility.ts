@@ -1,4 +1,5 @@
-import type { ParsedPdfDocument, PdfOptionalContentState, PdfOptionalContentVisibilityContext } from '../pdfTypes.js';
+type VisibilityDocument = ParsedPdfDocument | import('../document/pdfDocumentModel.js').PdfDocumentModel;
+import type { ParsedPdfDocument, PdfLayerSource, PdfOptionalContentState, PdfOptionalContentVisibilityContext } from '../pdfTypes.js';
 import type { PdfDictValue, PdfIndirectObject, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfArrayValue, pdfDictFromValue, pdfDictValue, pdfNameValue, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfName, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -7,17 +8,17 @@ import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 function refStateKey(ref: PdfRefValue): string {
     return 'ocg:' + pdfStructureRefKey(ref);
 }
-function catalogOptionalContentProperties(document: ParsedPdfDocument): PdfDictValue | null {
+function catalogOptionalContentProperties(document: VisibilityDocument): PdfDictValue | null {
     return pdfDictFromValue(resolvePdfValue(document.objects, document.catalog.entries.OCProperties));
 }
-function optionalContentDefaultConfig(document: ParsedPdfDocument, ocProperties: PdfDictValue | null): PdfDictValue | null {
+function optionalContentDefaultConfig(document: VisibilityDocument, ocProperties: PdfDictValue | null): PdfDictValue | null {
     return pdfDictFromValue(ocProperties ? pdfDictValue(document.objects, ocProperties, 'D') : undefined);
 }
 function collectRefs(objects: Map<string, PdfIndirectObject>, value: PdfValue | undefined): PdfRefValue[] {
     const resolved = resolvePdfValue(objects, value);
     return Array.isArray(resolved) ? resolved.filter(isPdfRef) : isPdfRef(value) ? [value] : [];
 }
-function createOptionalContentState(document: ParsedPdfDocument, { usage = 'View', visibility }: { usage?: string; visibility?: Record<string, boolean> } = {}): PdfOptionalContentState {
+function createOptionalContentState(document: VisibilityDocument, { usage = 'View', visibility }: { usage?: string; visibility?: Record<string, boolean> } = {}): PdfOptionalContentState {
     const ocProperties = catalogOptionalContentProperties(document);
     const config = optionalContentDefaultConfig(document, ocProperties);
     const baseState = pdfNameValue(config?.entries.BaseState);
@@ -135,17 +136,18 @@ function optionalContentVisible(objects: Map<string, PdfIndirectObject>, state: 
     }
     return optionalContentVisible(objects, state, resources, dict.entries.OC, depth + 1);
 }
-export function createPdfOptionalContentVisibilityContext(document: ParsedPdfDocument, options: Record<string, any> | undefined, includeHidden = false): PdfOptionalContentVisibilityContext {
+export function createPdfOptionalContentVisibilityContext(document: VisibilityDocument, options: Parameters<typeof createOptionalContentState>[1], includeHidden = false): PdfOptionalContentVisibilityContext {
     const state = createOptionalContentState(document, options);
     const stack: boolean[] = [];
-    const sources: (Record<string, any> | undefined)[] | undefined = document.inspectLayerGeometry ? [] : undefined;
+    const sources: (PdfLayerSource | undefined)[] | undefined = 'inspectLayerGeometry' in document && document.inspectLayerGeometry ? [] : undefined;
     const base = sources && createOptionalContentState(document,{usage:'View'});
     // Keep the actual OCG / OCMD reference and both evaluations. All-content
     // inspection must never mean turning all switches on (e.g. AllOff, Not).
-    function describe(value: PdfValue | undefined,resources: PdfDictValue | undefined) {
+    function describe(value: PdfValue | undefined,resources: PdfDictValue | undefined): PdfLayerSource | undefined {
         if (!sources || value===undefined) return;
         const raw=propertyListValue(document.objects,resources!,value);
-        const dict=resolvedDict(document.objects,raw)!;
+        const dict=resolvedDict(document.objects,raw);
+        if (!dict) return;
         const type=pdfNameValue(dict?.entries.Type);
         if (type!=='OCG' && type!=='OCMD') return;
         const id=isPdfRef(raw)?(type==='OCG'?refStateKey(raw):'ocmd:'+pdfStructureRefKey(raw)):undefined;
@@ -158,12 +160,12 @@ export function createPdfOptionalContentVisibilityContext(document: ParsedPdfDoc
         sources(value=undefined,resources=undefined) {
             if (!sources) return;
             const last=describe(value,resources);
-            const matching=sources.filter(Boolean);
+            const matching=sources.filter(item=>item!==undefined);
             if (last) matching.push(last);
             if (matching.length>128) throw new Error('PDF 图层条件层级过深');
             return matching.length ? matching : undefined;
         },
-        version: Number(document.version ?? effectivePdfVersion(document as typeof document & Parameters<typeof effectivePdfVersion>[0])),
+        version: Number('version' in document && document.version != null ? document.version : 'header' in document ? effectivePdfVersion(document) : undefined),
         usage: options?.usage ?? 'View',
         beginMarkedContent(operands, resources) {
             stack.push(optionalContentVisible(document.objects, state, resources, operands[1]));

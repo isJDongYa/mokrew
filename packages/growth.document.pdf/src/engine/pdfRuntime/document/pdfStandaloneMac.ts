@@ -156,7 +156,7 @@ export function verifyPdfStandaloneMac(file: Buffer | undefined, encryption: Pdf
 }
 
 /** Authenticate the current revision and signer value through the file key. Certificate trust is checked separately. */
-export function verifyPdfAttachedMac(file: Buffer, encryption: PdfDictValue, coverage: Record<string, any>, fileKey: Buffer, cryptography: typeof import('node:crypto')) {
+export function verifyPdfAttachedMac(file: Buffer, encryption: PdfDictValue, coverage: import('./pdfSignatureCoverage.js').PdfSignatureCoverage | undefined, fileKey: Buffer, cryptography: typeof import('node:crypto')) {
     const salt = encryption.entries.KDFSalt;
     requirePdfMac(typeof salt === 'string' && salt.length === 32 && coverage?.end === file.length
         && coverage.laterRevisions === 0 && coverage.contents.length <= 1024 * 1024,'signature byte range must cover the full document');

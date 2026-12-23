@@ -46,6 +46,7 @@ export async function compressedPdfCopy(ast:Ast,quality:unknown,drawing:CanvasEn
     const chain=(Array.isArray(filter)?filter:filter?[filter]:[]).map(pdfNameValue);
     const jpeg=chain.at(-1)==='DCTDecode';
     if(pdfNameValue(e.ColorSpace)!=='DeviceRGB'||e.BitsPerComponent!==8||Object.keys(e).some(k=>!allowed.has(k))
+      ||typeof width!=="number"||typeof height!=="number"
       ||!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<1||height<1||width*height>30_000_000
       || (jpeg?chain.slice(0,-1):chain).some(f=>!filters.has(f??'')) || jpeg&&e.DecodeParms!==undefined){
       skipped++;

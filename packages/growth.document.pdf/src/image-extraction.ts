@@ -1,3 +1,4 @@
+import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import { createHash } from 'node:crypto';
 import type { CanvasEnvironment } from '@mokrew/contracts/environment';
 import { record } from '@mokrew/contracts/schema';
@@ -36,7 +37,7 @@ export async function extractPdfImage(ast:Tree, filename:string, options:Options
     throw new Error('原始和解码图像保留固有分辨率，不能套用纸面背景');
   const reader=createPdfPreviewDocumentSourceFromAst(filename,ast,options,!options.readOnly);
   let rect=request.rect;
-  const meta:Fields={mode,page,pageId:ast.pages[page-1].meta.nodeId};
+  const meta:Fields={mode,page,pageId:pdfPageAt(ast.pages,page).meta.nodeId};
   if (mode!=='page') {
     const result=record(readPdfAgentAst(ast,{scope:'objects',page,imageResource:resource,imageInstance:occurrenceId,limit:1},options));
     const match=record(Array.isArray(result.items)?result.items[0]:undefined,'当前 PDF 图像实例');

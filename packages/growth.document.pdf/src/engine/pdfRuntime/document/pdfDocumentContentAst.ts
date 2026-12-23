@@ -31,7 +31,7 @@ type OperationInput = Pick<Operation, 'operator' | 'operands'>
   & Partial<Omit<Operation, 'operator' | 'operands'>>
   & { nodeId?: string; meta?: Pick<NodeMeta, 'nodeId'> };
 
-type ContentAst = Readonly<{
+export type ContentAst = Readonly<{
   kind: 'content-stream';
   ref?: PdfRef;
   meta: NodeMeta;
@@ -332,10 +332,10 @@ function continuedPageStreams(page:number,first:number,head:ContentAst,depth:num
           const {inlineImage}=operation;
           if(start<part.start || !inlineImage.spans.ei)return new Map<number,ContentAst>();
           const spans=Object.fromEntries(Object.entries(inlineImage.spans).map(([name,value])=>{
-            const span=value as Span;
+            const span=value;
             return [name,{start:span.start-part.start,end:span.end-part.start}];
           }));
-          (input={...operation,inlineImage:{...inlineImage,spans}}) as OperationInput;
+          input={...operation,inlineImage:{...inlineImage,spans}};
         }
         const fragments=Object.freeze(parts.filter(piece=>piece.end>start && piece.start<end && piece.start<piece.end)
           .map(piece=>Object.freeze({streamIndex:piece.streamIndex,ref:piece.ref,sourceSpan:Object.freeze({

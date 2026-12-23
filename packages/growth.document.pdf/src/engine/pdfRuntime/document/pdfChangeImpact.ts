@@ -1,3 +1,4 @@
+import { pdfBoxCoordinates } from '@mokrew/document/pdf/document/pdfPageTree';
 import { imageImpact } from './pdfImageImpact.js';
 import type { createPdfDocumentAst } from './pdfDocumentAst.js';
 import { isPdfDict, isPdfRef, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -52,7 +53,7 @@ export function pdfChangeLinks(before:Ast,after:Ast,changes:(Change & {nodeId:st
     if(!ast.objectNodes.has(id)) return undefined;
     const edges=(incoming:boolean)=>{
       const {incoming:parents,outgoing:children}=ast.model.objectReferences;
-      return Object.freeze(((incoming?parents:children).get(id)??[]).map((edge:{fromKey?:string;toKey:string;path:readonly string[]})=>Object.freeze({
+      return Object.freeze(((incoming?parents:children).get(id)??[]).map(edge=>Object.freeze({
         ref:incoming?edge.fromKey:edge.toKey, path:Object.freeze([...edge.path]),
       })));
     };
@@ -91,9 +92,11 @@ function splitLinks(ast:Ast,page:number,crop:readonly number[]) {
     const link=model.resolve(ref);
     if(!isPdfDict(link)||(link.entries.Subtype as { value?: string })?.value!=='Link')return [];
     const rect=model.resolve(link.entries.Rect);
-    if(!Array.isArray(rect)||rect.length!==4||!rect.every(Number.isFinite))return [];
-    const visible=[Math.max(crop[0]!,Math.min(rect[0],rect[2])),Math.max(crop[1]!,Math.min(rect[1],rect[3])),
-      Math.min(crop[2]!,Math.max(rect[0],rect[2])),Math.min(crop[3]!,Math.max(rect[1],rect[3]))];
+    if(!Array.isArray(rect)||rect.length!==4||!rect.every((x): x is number=>typeof x==='number'&&Number.isFinite(x)))return [];
+    const [x0,y0,x1,y1]=pdfBoxCoordinates(rect);
+    const [left,bottom,right,top]=pdfBoxCoordinates(crop);
+    const visible=[Math.max(left,Math.min(x0,x1)),Math.max(bottom,Math.min(y0,y1)),
+      Math.min(right,Math.max(x0,x1)),Math.min(top,Math.max(y0,y1))];
     if(visible[0]!>=visible[2]!||visible[1]!>=visible[3]!)return [];
     return [Object.freeze({id:isPdfRef(ref)?key(ref):'direct:'+index,rect:Object.freeze(visible),clipped:visible.some((x,i)=>x!==rect[i])})];
   });

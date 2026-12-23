@@ -41,7 +41,7 @@ function cmap(chars:string[]) {
     'endcmap','CMapName currentdict /CMap defineresource pop','end','end',''].join('\n'));
 }
 
-export function buildPdfOutlineFonts(source:TextSource,add:(value:unknown)=>ReturnType<typeof pdfRef>,prefix:string) {
+export function buildPdfOutlineFonts(source:TextSource,add:(value:import('@mokrew/document/pdf/syntax/pdfValues').PdfValue)=>ReturnType<typeof pdfRef>,prefix:string) {
   const prepared=prepareGlyphs(source);
   const codes=new Map<string,{font:string;hex:string}>();
   const fonts:Record<string,ReturnType<typeof pdfRef>>={};

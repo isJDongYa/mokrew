@@ -161,7 +161,7 @@ export function collectPdfPages(objects: Map<string, PdfIndirectObject>, catalog
             const pageMediaBox = mediaBox ?? defaultMediaBox;
             const pageCropBox = cropBox ?? {value:pageMediaBox.value,
                 source:{...pageMediaBox.source,defaultFrom:'MediaBox'}};
-            const boxSource=(key: string)=>hasPdfDictEntry(node,key) && pdfNumberArray(pdfDictValue(objects,node,key))
+            const boxSource=(key: string): PdfPageInheritedAttributeSource=>hasPdfDictEntry(node,key) && pdfNumberArray(pdfDictValue(objects,node,key))
                 ? {...source} : {...defaultPageAttributeSource(),defaultFrom:'CropBox'};
             const pageBleedBox = hasPdfDictEntry(node, 'BleedBox')
                 ? pdfNumberArray(pdfDictValue(objects, node, 'BleedBox')) ?? pageCropBox.value
@@ -181,8 +181,12 @@ export function collectPdfPages(objects: Map<string, PdfIndirectObject>, catalog
                 value: normalizePdfRotation(rotation?.value ?? 0),
                 source: rotation?.source ?? defaultPageAttributeSource(),
             };
-            const inheritance=pageInheritance(inherited.ancestors,pageResources,pageMediaBox,pageCropBox,pageRotation);
-            for (const key of ['BleedBox','TrimBox','ArtBox']) (inheritance.attributes as Record<string, unknown>)[key]=boxSource(key);
+            const inheritedPage=pageInheritance(inherited.ancestors,pageResources,pageMediaBox,pageCropBox,pageRotation);
+            const inheritance={
+                ...inheritedPage,
+                attributes:{...inheritedPage.attributes, BleedBox:boxSource('BleedBox'),
+                    TrimBox:boxSource('TrimBox'), ArtBox:boxSource('ArtBox')},
+            };
             pages.push({
                 pageNumber: pages.length + 1,
                 pageRef: nodeRef,

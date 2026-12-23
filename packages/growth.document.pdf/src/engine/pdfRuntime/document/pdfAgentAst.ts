@@ -177,7 +177,7 @@ function inspectPage(ast: PdfAst, page: number) {
       pageToUser:pdfPageToUserTransform(entry)},
     handle:{documentId:ast.documentId,revision:ast.revision,nodeId:entry.meta.nodeId},
     boxes:Object.fromEntries((['mediaBox','cropBox','bleedBox','trimBox','artBox'] as const).map(key=>{
-      const name=key[0]!.toUpperCase()+key.slice(1);
+      const name=({mediaBox:'MediaBox',cropBox:'CropBox',bleedBox:'BleedBox',trimBox:'TrimBox',artBox:'ArtBox'} as const)[key];
       const source=entry.inheritance.attributes[name];
       const kind=source.defaultFrom || source.objectType==='default' ? 'default' : source.inherited ? 'inherited':'explicit';
       return [name,{rect:entry[key],kind,source}];

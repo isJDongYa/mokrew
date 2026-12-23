@@ -30,7 +30,7 @@ const verifiedRecipient = Symbol('verified PDF recipient');
 
 export function createPdfDocumentSessionClass({ buildMutation, validateCommand }: Record<string, any>) {
   return class Pdf2DocumentSession {
-    model; documentAst; history = [] as { before: any; after: any; [key: string]: any }[]; cursor = 0; cleanCursor = 0;
+    model: PdfDocumentModel | undefined; documentAst; history = [] as { before: any; after: any; [key: string]: any }[]; cursor = 0; cleanCursor = 0;
     sessionId; sourceDigest; signatureCount; filePath; clock; environmentBonds;
     #protection;
     #initialAst;

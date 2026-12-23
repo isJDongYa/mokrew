@@ -1,3 +1,4 @@
+import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import { nonNativeChoices } from './pdfTextSource.js';
 import type { createPdfDocumentAst } from './pdfDocumentAst.js';
 import { inspectPdfVectorTarget } from '../editing/pdfPageVectorEditing.js';
@@ -34,7 +35,7 @@ export function pdfEditHints(ast:Tree,scope:string,readOnly:boolean,fields:reado
       return {actions:[choice('setFormFieldValue',{fieldName:entry.name,objectHandle:entry.handle},['value'])],
         constraints:{required:!!(flags&2),type:entry.type,maxLength:entry.maxLength,choices:entry.options}};
     }
-    if (!ast.pages[pageNumber-1]) return denied('missing-page');
+    if (!pdfPageAt(ast.pages,pageNumber)) return denied('missing-page');
     if (scope==='annotations') {
       const data=entry.annotation as Fields;
       if (!entry.handle || !data.id || data.subtype==='Widget') return denied('use-field-or-structure');
@@ -68,7 +69,7 @@ export function pdfEditHints(ast:Tree,scope:string,readOnly:boolean,fields:reado
         const anchor={imageName:item.name,target};
         const actions=[choice('replaceImageOccurrence',anchor,['mimeType','dataBase64'])];
         if (item.editTarget) {
-          validatePdfImageOccurrenceCommand(ast.model,ast.pages[pageNumber-1],{kind:'pdf.deleteImage',...anchor});
+          validatePdfImageOccurrenceCommand(ast.model,pdfPageAt(ast.pages,pageNumber),{kind:'pdf.deleteImage',...anchor});
           actions.push(choice('deleteImage',anchor),choice('setImageCrop',anchor,['left','right','top','bottom']),
             choice('setImageOpacity',anchor,['opacity']));
           if (item.editablePlacement) actions.push(choice('setImagePlacement',anchor,['x','y','width','height']),transform(target));

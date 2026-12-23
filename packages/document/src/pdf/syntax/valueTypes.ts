@@ -128,6 +128,9 @@ export interface PdfObjectReference {
 }
 
 export interface ParsedPdfPage extends PdfPageModel {
+  inheritance: PdfPageInheritanceModel & {
+    attributes: Record<'BleedBox'|'TrimBox'|'ArtBox', PdfPageInheritedAttributeSource>;
+  };
   pageRef: PdfRefValue;
   bleedBox: number[];
   trimBox: number[];
@@ -143,6 +146,7 @@ export interface PdfPageInheritanceModel {
 export type PdfPageInheritedAttributeName = 'Resources' | 'MediaBox' | 'CropBox' | 'Rotate';
 
 export interface PdfPageInheritedAttributeSource {
+  defaultFrom?: 'CropBox' | 'MediaBox';
   objectType: 'Page' | 'Pages' | 'default';
   objectRef: PdfRefValue | null;
   inherited: boolean;

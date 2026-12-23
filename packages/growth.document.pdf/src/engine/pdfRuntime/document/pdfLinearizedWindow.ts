@@ -43,7 +43,7 @@ export function planPdfLinearizedFirstWindow(prefix:Buffer,totalLength:number,
             if (e.kind==='compressed' || e.kind==='in-use' && !(e.offset>0 && e.offset<E)) return fallback('out-of-window');
         }
         const graph=parsePdfObjectGraphFromXref(bytes,{entries},budget);
-        const byOffset=new Map<number,any>();
+        const byOffset=new Map<number,import('@mokrew/document/pdf/syntax/pdfValues').PdfInUseObjectSource>();
         let pageKey:string|undefined;
         for (const [key,source] of graph.objectSources) {
             if (source.duplicateKeys?.length || byOffset.has(source.offset)) return fallback('ambiguous');
@@ -52,7 +52,7 @@ export function planPdfLinearizedFirstWindow(prefix:Buffer,totalLength:number,
         }
         const page = pageKey ? graph.objects.get(pageKey)?.value : undefined;
         if (!pageKey || !isPdfDict(page) || pdfNameValue(page.entries.Type)!=='Page') return fallback('page');
-        const hints=readLinearizedHints({...graph,originalBytes:bytes} as Parameters<typeof readLinearizedHints>[0],byOffset,H,N,Size);
+        const hints=readLinearizedHints({...graph,originalBytes:bytes},byOffset,H,N,Size);
         const pageOffset=graph.objectSources.get(pageKey)?.offset;
         if (pageOffset === undefined) return fallback('page');
         const size=hints.pageHints.pages[0]?.byteLength;

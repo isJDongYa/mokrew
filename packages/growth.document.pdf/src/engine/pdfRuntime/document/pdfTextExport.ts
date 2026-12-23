@@ -1,3 +1,4 @@
+import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import { paragraphRegions } from './pdfParagraphRegions.js';
 import { readPdfSemanticAst } from './pdfSemanticAst.js';
 
@@ -28,7 +29,7 @@ export async function exportPdfText(ast:Ast,selection:unknown,format:unknown,opt
     const data=rows(result.items)[0];
     const area=result.coverage?.[0];
     if(!data||!result.complete){
-      skipped.push({page,pageId:ast.pages[page-1].meta.nodeId,area,reason:result.errors?.[0]?.reason??'page-incomplete'});
+      skipped.push({page,pageId:pdfPageAt(ast.pages,page).meta.nodeId,area,reason:result.errors?.[0]?.reason??'page-incomplete'});
       continue;
     }
     const issues:Fields[]=[];

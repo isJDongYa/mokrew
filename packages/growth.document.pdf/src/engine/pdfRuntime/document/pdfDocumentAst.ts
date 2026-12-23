@@ -1,4 +1,5 @@
-import type { ParsedPdfPage, PdfDictValue, PdfDocumentMutation, PdfPageModel, PdfRefValue, PdfStreamValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import type { PdfValue, ParsedPdfPage, PdfDocumentMutation, PdfRefValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { checkPdfBatesChanges } from './pdfPaginationArtifact.js';
 import { checkPdfPrintResources, type PdfPrintResource } from './pdfPrintResourceFields.js';
@@ -20,15 +21,44 @@ import { applyPdfMutationToDocumentModel, createAuthoredPdfModel, parsePdfDocume
 import { capturePdfContentHistory, createPdfPageContentSequence, readEditedPdfContentStreams, readPdfDocumentContentStreamAst } from './pdfDocumentContentAst.js';
 import { extractPdfSyntax } from './pdfDocumentHeader.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
-import { isPdfRef, isPdfStream, markPdfStreamDataFrozen, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
+import { isPdfDict, isPdfRef, isPdfStream, markPdfStreamDataFrozen, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { recoverPdfPageTree } from '@mokrew/document/pdf/document/pdfPageTree';
 
 export { createPdfAuthoredContentStreamAst, readPdfDocumentContentStreamAst, replacePdfContentStreamAstNodes } from './pdfDocumentContentAst.js';
 export { compilePdfDocumentAst, materializePdfDocumentAst, pdfAstCompilationChanges, serializePdfDocumentAst } from './pdfDocumentCompiler.js';
 
 export const PDF_DOCUMENT_AST_KIND = 'pdf.document-ast';
-const lineages = new WeakMap();
-const touchedObjects = new WeakMap();
+type PdfChange = PdfDocumentMutation['objects'][number] & {maintenance?: string};
+type PdfObjectNode = ReturnType<typeof pdfObjectNode>;
+type PdfSource = ReturnType<typeof extractPdfSyntax> & {
+  format: 'pdf'; digest: string; containerIssues: ReturnType<typeof inspectPdfContainerFields>;
+};
+export type AstMutation = Partial<PdfDocumentMutation> & {
+  contentStreams?: readonly {ref: PdfRefValue; ast: import('./pdfDocumentContentAst.js').ContentAst}[];
+};
+type PdfAstState = {
+  kind: typeof PDF_DOCUMENT_AST_KIND;
+  model: PdfDocumentModel;
+  baseModel: PdfDocumentModel;
+  documentId: string;
+  revision: number;
+  source: PdfSource;
+  strictPageFields?: boolean;
+  strictFormFields?: boolean;
+  fieldRules?: readonly PdfFieldRule[];
+  printChecks?: readonly PdfPrintResource[];
+  fontChecks?: readonly unknown[];
+  imageChecks?: readonly unknown[];
+  objectNodes: Map<string, PdfObjectNode>;
+  pageTreeRepairs: ReturnType<PdfDocumentModel['getPageTree']>['repairs'];
+  repairObjects?: readonly PdfChange[];
+  pendingObjects: ReadonlyMap<string, PdfChange>;
+  trailerEntries: Readonly<Record<string, PdfValue>>;
+  meta: ReturnType<typeof createNodeMeta>;
+};
+export type PdfDocumentAst = ReturnType<typeof freezeAst>;
+const lineages = new WeakMap<object, {lastRevision: number}>();
+const touchedObjects = new WeakMap<object, Set<string>>();
 
 export function createAuthoredPdfAst(objects: PdfDocumentMutation['objects'], root: PdfRefValue, info?: PdfRefValue) {
   const model = createAuthoredPdfModel(objects, root, info);
@@ -36,9 +66,9 @@ export function createAuthoredPdfAst(objects: PdfDocumentMutation['objects'], ro
   return createPdfDocumentAst(model, { documentId: 'pdf:new:' + randomUUID(), repairPageTree: false });
 }
 
-export function parsePdfDocumentAst(input: Uint8Array, options: NonNullable<Parameters<typeof createPdfDocumentAst>[1]> & { strictPageTree?: boolean; [key: string]: any } = {}) {
+export function parsePdfDocumentAst(input: Uint8Array, options: NonNullable<Parameters<typeof createPdfDocumentAst>[1]> & import('../pdfTypes.js').PdfDocumentParseOptions & { strictPageTree?: boolean; strictContainers?: boolean; strictLinearization?: boolean; strictFields?: boolean } = {}) {
   const { documentId, repairPageTree, strictPageTree, fieldRules, strictFields, strictLinearization, strictContainers, strictPageFields, strictFormFields, fontChecks, imageChecks, printChecks, ...parserOptions } = options;
-  const parseBudget = new PdfParseBudget(input.byteLength ?? input.length, options as ConstructorParameters<typeof PdfParseBudget>[1]);
+  const parseBudget = new PdfParseBudget(input.byteLength ?? input.length, options);
   const model = parsePdfDocumentModel(Buffer.from(input), { ...parserOptions, parseBudget });
   parseBudget.check('page-tree','Root');
   if (strictPageTree) model.pageTree = recoverPdfPageTree(model.objects, model.catalog, true);
@@ -53,7 +83,7 @@ export function parsePdfDocumentAst(input: Uint8Array, options: NonNullable<Para
   }
   if (strictFields) {
     const diagnostic=ast.diagnostics.find(d=>d.code.startsWith('pdf-field.'));
-    if (diagnostic) throw Object.assign(new Error('Invalid PDF field '+JSON.stringify(diagnostic.detail)), {
+    if (diagnostic && 'detail' in diagnostic) throw Object.assign(new Error('Invalid PDF field '+JSON.stringify(diagnostic.detail)), {
       code:diagnostic.code, detail:diagnostic.detail,
     });
   }
@@ -62,16 +92,19 @@ export function parsePdfDocumentAst(input: Uint8Array, options: NonNullable<Para
 }
 
 function pageTreeRepairObjects(model: PdfDocumentModel) {
-  return model.getPageTree().repairs.flatMap(repair=>{
+  return model.getPageTree().repairs.flatMap<PdfChange & {diagnostic: PdfAstState["pageTreeRepairs"][number]["diagnostic"]}>(repair=>{
     const {ref,value,diagnostic}=repair;
-    const original=model.resolve(ref) as PdfDictValue;
+    const original=model.resolve(ref);
+    if (!isPdfDict(original)) throw new Error('PDF page tree requires a dictionary');
     const kids=original.entries.Kids;
     if (!diagnostic.omitted.length || !isPdfRef(kids)) return [repair];
     // Preserve an unshared indirect Kids array. Replacing only its owner
     // would leave an obsolete incoming edge that blocks subsequent editing.
     const owners=model.objectReferences.incoming.get(refKey(kids)) ?? [];
     if (owners.length!==1 || owners[0]!.fromKey!==refKey(ref) || owners[0]!.path.join('/')!=='Kids') return [repair];
-    const changes=[{ref:kids,value:value.entries.Kids,diagnostic}];
+    const children=value.entries.Kids;
+    if (!children) return [repair];
+    const changes: (PdfChange & {diagnostic: typeof diagnostic})[]=[{ref:kids,value:children,diagnostic}];
     if (diagnostic.declaredCount!==diagnostic.recoveredCount)
       changes.push({ref,value:{kind:'dict',entries:{...original.entries,Count:diagnostic.recoveredCount}},diagnostic});
     return changes;
@@ -82,7 +115,7 @@ export function createPdfDocumentAst(model: PdfDocumentModel, { documentId, repa
   documentId?: string; repairPageTree?: boolean; strictPageFields?: boolean; strictFormFields?: boolean; fontChecks?: readonly unknown[]; imageChecks?: readonly unknown[]; printChecks?: readonly PdfPrintResource[]; fieldRules?: readonly PdfFieldRule[];
 } = {}) {
   const pageTreeRepairs = model.getPageTree().repairs;
-  const repairObjects = pageTreeRepairs.length ? pageTreeRepairObjects(model) : pageTreeRepairs;
+  const repairObjects = pageTreeRepairs.length ? pageTreeRepairObjects(model) : [];
   const editable = repairPageTree && pageTreeRepairs.length
     ? applyPdfMutationToDocumentModel(model, { objects: repairObjects }) : model;
   if (editable !== model) editable.sourcePageTreeRepairs = pageTreeRepairs.map(repair => repair.diagnostic);
@@ -109,7 +142,7 @@ export function createPdfDocumentAst(model: PdfDocumentModel, { documentId, repa
     objectNodes: createObjectNodes(editable),
     pageTreeRepairs,
     ...(repairObjects.length ? {repairObjects:freezePdfStructure(repairObjects)} : {}),
-    pendingObjects: new Map(),
+    pendingObjects: new Map<string, PdfChange>(),
     trailerEntries: Object.freeze({}),
     meta: createNodeMeta({
       nodeId: 'pdf:document',
@@ -126,19 +159,22 @@ export function createPdfDocumentAst(model: PdfDocumentModel, { documentId, repa
 // Materialize that same default on the first real edit, as an inherited
 // dictionary. Do not rewrite individual pages, override named resources,
 // touch signed revisions or make an unchanged document dirty.
-function missingPageResources(ast: Record<string, any>, replacements: ReadonlyMap<string, unknown>) {
+function missingPageResources(ast: PdfDocumentAst, replacements: ReadonlyMap<string, unknown>) {
   const {model}=ast;
   if (ast.revision || model.security.encrypted || !model.originalBytes.length || ast.pageTreeRepairs.length) return;
   const ref=model.catalog?.entries.Pages;
-  if (ref?.kind!=='ref' || replacements.has(refKey(ref))) return;
+  if (!isPdfRef(ref) || replacements.has(refKey(ref))) return;
   const root=model.resolve(ref);
-  if (root?.kind!=='dict' || Object.hasOwn(root.entries,'Resources')) return;
-  const affected=model.getPages().filter((page: Record<string, any>)=>page.inheritance.attributes.Resources.objectType==='default');
+  if (!isPdfDict(root) || Object.hasOwn(root.entries,'Resources')) return;
+  const affected=model.getPages().filter(page=>page.inheritance.attributes.Resources.objectType==='default');
   if (!affected.length || countPdfSignatures(model)>0) return;
   // A malformed explicit dictionary or dangling reference is a separate
   // recovery decision. Never conceal it with an inherited value.
-  if (affected.some((page: Record<string, any>)=>Object.hasOwn(page.dict.entries,'Resources') ||
-      page.inheritance.ancestors.some((parent: any)=>Object.hasOwn(model.resolve(parent).entries,'Resources')))) return;
+  if (affected.some(page=>Object.hasOwn(page.dict.entries,'Resources') ||
+      page.inheritance.ancestors.some(parent=>{
+        const ancestor=model.resolve(parent);
+        return isPdfDict(ancestor) && Object.hasOwn(ancestor.entries,'Resources');
+      }))) return;
   return {ref,value:{kind:'dict' as const,entries:{...root.entries,Resources:{kind:'dict' as const,entries:{}}}},
     maintenance:'supply-inherited-empty-resources'};
 }
@@ -146,10 +182,10 @@ function missingPageResources(ast: Record<string, any>, replacements: ReadonlyMa
 // Publication must keep a catalogue with piece information bound to dated
 // metadata. Repair an absent date on the first real edit of a legacy input.
 // Never change an untouched file or silently override an explicit deletion.
-function prepareTrailerMetadata(ast: Record<string, any>,objects: PdfDocumentMutation['objects'][number][],trailer: Record<string, any>) {
+function prepareTrailerMetadata(ast: PdfDocumentAst,objects: PdfDocumentMutation['objects'][number][],trailer: Record<string, PdfValue>) {
   const {model}=ast;
   const target=(ref: PdfRefValue)=>objects.find((item)=>refKey(item.ref)===refKey(ref));
-  const resolve=(value: any)=>isPdfRef(value)?(target(value)??model.objects.get(refKey(value)))?.value:value;
+  const resolve=(value: PdfValue | undefined)=>isPdfRef(value)?(target(value)??model.objects.get(refKey(value)))?.value:value;
   const fail=(field: string,reason: string)=>{
     throw Object.assign(new Error('Invalid PDF trailer /'+field+' ('+reason+')'),
       {code:'pdf-container.'+reason,field});
@@ -158,7 +194,7 @@ function prepareTrailerMetadata(ast: Record<string, any>,objects: PdfDocumentMut
   const catalog=resolve(root);
   if (Object.hasOwn(trailer,'Root') || isPdfRef(root) && target(root)) {
     if (!isPdfRef(root)) fail('Root','indirect');
-    if (catalog?.kind!=='dict' || resolve(catalog.entries.Type)?.value!=='Catalog') fail('Root','catalog');
+    if (!isPdfDict(catalog) || pdfNameValue(resolve(catalog.entries.Type))!=='Catalog') fail('Root','catalog');
   }
   const explicit=Object.hasOwn(trailer,'Info');
   const reference=explicit?trailer.Info:model.trailer.entries.Info;
@@ -166,37 +202,37 @@ function prepareTrailerMetadata(ast: Record<string, any>,objects: PdfDocumentMut
   const version=Number(effectivePdfVersion(model));
   if (explicit || isPdfRef(reference) && target(reference)) {
     if (reference!=null && version<2 && !isPdfRef(reference)) fail('Info','indirect');
-    if (reference!=null && value?.kind!=='dict') fail('Info','type');
+    if (reference!=null && !isPdfDict(value)) fail('Info','type');
   }
-  if (catalog?.entries?.PieceInfo==null || version<1.4 || value?.entries?.ModDate!=null) return;
+  if (!isPdfDict(catalog) || catalog.entries.PieceInfo==null || version<1.4 || isPdfDict(value) && value.entries.ModDate!=null) return;
   const previous=model.resolve(model.trailer.entries.Info);
-  if (previous?.entries?.ModDate!=null || explicit && reference==null) fail('Info','missing-modification-date');
+  if (isPdfDict(previous) && previous.entries.ModDate!=null || explicit && reference==null) fail('Info','missing-modification-date');
   if (model.security.encrypted || countPdfSignatures(model)>0) return;
-  if (reference!=null && value?.kind!=='dict') fail('Info','type');
+  if (reference!=null && !isPdfDict(value)) fail('Info','type');
   let ref=reference;
   if (!isPdfRef(ref)) {
     let largest=maxPdfObjectNumber(model);
-    for (const item of objects) largest=Math.max(largest,((item)).ref.objectNumber);
+    for (const item of objects) largest=Math.max(largest,item.ref.objectNumber);
     ref={kind:'ref',objectNumber:largest+1,generationNumber:0};
     trailer.Info=ref;
   }
   const ModDate='D:'+new Date().toISOString().slice(0,19).replace(/\D/g,'')+'Z';
-  const change={ref,value:{kind:'dict' as const,entries:{...value?.entries,ModDate}},maintenance:'supply-piece-date'};
+  const change={ref,value:{kind:'dict' as const,entries:{...(isPdfDict(value) ? value.entries : {}),ModDate}},maintenance:'supply-piece-date'};
   const i=objects.findIndex((item)=>refKey(item.ref)===refKey(ref));
   if (i<0) objects.push(change);
   else objects[i]=change;
 }
 
-export function applyPdfDocumentAstMutation(ast: Record<string, any>, mutation: Record<string, any>, constraints?: readonly PdfFieldRule[]) {
+export function applyPdfDocumentAstMutation(ast: PdfDocumentAst, mutation: AstMutation, constraints?: readonly PdfFieldRule[]) {
   assertPdfDocumentAst(ast);
   const fieldRules=constraints?.length && ast.fieldRules ? [...ast.fieldRules,...constraints] : constraints?.length ? constraints : ast.fieldRules;
-  const replacements = new Map<string, PdfDocumentMutation['objects'][number]>((mutation.objects ?? []).map((object: Record<string, any>) => [refKey(object.ref), object]));
+  const replacements = new Map<string, PdfDocumentMutation['objects'][number]>((mutation.objects ?? []).map((object) => [refKey(object.ref), object]));
   const objects = [...replacements.values()].filter((object) => !isDeepStrictEqual(ast.model.objects.get(refKey(object.ref))?.value, object.value));
-  const contentStreams = (mutation.contentStreams ?? []).filter((change: Record<string, any>) => readPdfAstContentStream(ast, change.ref) !== change.ast);
+  const contentStreams = (mutation.contentStreams ?? []).filter((change) => readPdfAstContentStream(ast, change.ref) !== change.ast);
   const changedTrailerEntries = Object.fromEntries(Object.entries(mutation.trailerEntries ?? {})
     .filter(([key, value]) => !isDeepStrictEqual(ast.model.trailer.entries[key], value)));
   if (objects.length === 0 && contentStreams.length === 0 && Object.keys(changedTrailerEntries).length === 0) {
-    if (fieldRules?.length) validatePdfAstFields(ast as Parameters<typeof validatePdfAstFields>[0],fieldRules,true);
+    if (fieldRules?.length) validatePdfAstFields(ast,fieldRules,true);
     return ast;
   }
   // A body edit targets the member object. The compiler owns offsets,
@@ -209,7 +245,7 @@ export function applyPdfDocumentAstMutation(ast: Record<string, any>, mutation: 
   for (const {ref,value} of objects) {
     const key=refKey(ref);
     for (const stream of [ast.objectNodes.get(key)?.value,value]) if (isPdfStream(stream) &&
-        ['ObjStm','XRef'].includes(ast.model.resolve(stream.dict.entries.Type)?.value))
+        ['ObjStm','XRef'].includes(pdfNameValue(ast.model.resolve(stream.dict.entries.Type)) ?? ''))
       throw Object.assign(new Error('不能直接编辑 PDF 物理容器 '+key),{code:'pdf-container.managed',objectRef:key});
   }
   for (const key of ['Size','Prev','XRefStm','Encrypt','ID','AuthCode','AdditionalStreams','DocChecksum']) {
@@ -227,10 +263,14 @@ export function applyPdfDocumentAstMutation(ast: Record<string, any>, mutation: 
   const model = applyPdfMutationToDocumentModel(ast.model, { objects, contentStreams, trailerEntries: changedTrailerEntries },
     {shareFrozenIndex:true});
   for(const change of contentStreams) {
-    checkPdfBatesChanges(model,change.ast.nodes,()=>readPdfAstContentStream(ast,change.ref)!.nodes);
+    checkPdfBatesChanges(model,change.ast.nodes,()=>{
+      const prior=readPdfAstContentStream(ast,change.ref);
+      if (!prior) throw new Error('Missing original PDF content stream');
+      return prior.nodes;
+    });
   }
   const pendingObjects = new Map(ast.pendingObjects);
-  const objectNodes = new Map<string, any>(ast.objectNodes);
+  const objectNodes = new Map(ast.objectNodes);
   const repairs = ast.revision === 0 ? ast.repairObjects ?? [] : [];
   for (const object of [...repairs, ...objects]) {
     const key = refKey(object.ref);
@@ -241,11 +281,12 @@ export function applyPdfDocumentAstMutation(ast: Record<string, any>, mutation: 
   for (const {ref} of contentStreams) {
     const key = refKey(ref);
     const object = model.objects.get(key);
+    if (!object) throw new Error('Missing changed PDF stream');
     objectNodes.set(key, pdfObjectNode(model, key, ref, object.value, ast.baseModel.objects.has(key) ? 'modified' : 'created'));
   }
   // Check the complete draft, including referenced values, before allocating
   // a revision or publishing it to undo history.
-  if (fieldRules?.length) validatePdfAstFields({model,objectNodes},fieldRules,true,ast as Parameters<typeof validatePdfAstFields>[3]);
+  if (fieldRules?.length) validatePdfAstFields({model,objectNodes},fieldRules,true,ast);
   if (ast.strictPageFields) checkPdfPageFields(model);
   if (ast.strictFormFields) checkPdfFormConstraints(model);
   if (ast.fontChecks) checkPdfFontFields(model,ast.fontChecks);
@@ -258,11 +299,12 @@ export function applyPdfDocumentAstMutation(ast: Record<string, any>, mutation: 
       // Legacy sources can still be opened and repaired. Publishing a
       // revision must not introduce invalid dates or versioned text.
       if (detail.code!=='pdf-field.version' && detail.code!=='pdf-field.date') continue;
-      if (!ast.diagnostics.some((d: Record<string, unknown>)=>d.code===detail.code && isDeepStrictEqual(d.detail,detail)))
+      if (!ast.diagnostics.some(d=>'detail' in d && d.code===detail.code && isDeepStrictEqual(d.detail,detail)))
         throw Object.assign(new Error('Invalid PDF field '+JSON.stringify(detail)),{code:detail.code,detail});
     }
   }
   const lineage = lineages.get(ast);
+  if (!lineage) throw new TypeError('PDF revision lineage missing');
   const keys = new Set(touchedObjects.get(ast));
   for (const change of [...repairs,...objects,...contentStreams]) keys.add(refKey(change.ref));
   const next = freezeAst({
@@ -279,13 +321,13 @@ export function applyPdfDocumentAstMutation(ast: Record<string, any>, mutation: 
   return next;
 }
 
-export function readPdfAstContentStream(ast: Record<string, any>, ref: PdfRefValue, { compatibilityDepth = 0 }: Record<string, any> = {}) {
+export function readPdfAstContentStream(ast: PdfDocumentAst, ref: PdfRefValue, { compatibilityDepth = 0 }: {compatibilityDepth?: number} = {}) {
   assertPdfDocumentAst(ast);
   const stream = ast.model.objects.get(refKey(ref))?.value;
   return isPdfStream(stream) ? readPdfDocumentContentStreamAst(ast.model, stream, { ref, compatibilityDepth }) : undefined;
 }
 
-export function readPdfPageContentMember(ast: Record<string, any>,pageNumber:number,streamIndex:number,signal?:Pick<AbortSignal,'throwIfAborted'>) {
+export function readPdfPageContentMember(ast: PdfDocumentAst,pageNumber:number,streamIndex:number,signal?:Pick<AbortSignal,'throwIfAborted'>) {
   assertPdfDocumentAst(ast);
   const page=ast.pages[pageNumber-1];
   if(!page)return;
@@ -301,15 +343,16 @@ export function readPdfPageContentMember(ast: Record<string, any>,pageNumber:num
   let depth=0;
   for(let index=0;index<=streamIndex;index++) {
     const stream=member(index,depth);
-    if(!stream)return;
-    const view=next(stream,index,depth,refs[index]);
+    const ref=refs[index];
+    if(!stream || !isPdfRef(ref))return;
+    const view=next(stream,index,depth,ref);
     if(index===streamIndex)return view;
     if(view.opaque)throw new Error('无法确定前置内容流的兼容范围');
     depth=view.compatibilityDepth;
   }
 }
 
-export function readPdfAstOperation(ast: Record<string, unknown>, nodeId: string,signal?:Pick<AbortSignal,'throwIfAborted'>) {
+export function readPdfAstOperation(ast: PdfDocumentAst, nodeId: string,signal?:Pick<AbortSignal,'throwIfAborted'>) {
   const source = /^pdf:content:(\d+):(\d+):\d+:(?:page:(\d+):(\d+):)?(?:op|new):\d+$/u.exec(nodeId);
   if (!source) return undefined;
   const ref = Object.freeze({ kind: 'ref', objectNumber: Number(source[1]), generationNumber: Number(source[2]) });
@@ -318,11 +361,12 @@ export function readPdfAstOperation(ast: Record<string, unknown>, nodeId: string
   if (!contentAst) return undefined;
   const operatorIndex = contentAst.nodes.findIndex(operation => operation.nodeId === nodeId);
   if (operatorIndex < 0) return undefined;
-  return Object.freeze({ contentAst, operation: contentAst.nodes[operatorIndex], operatorIndex, ref });
+  const operation=contentAst.nodes[operatorIndex];
+  return operation && Object.freeze({ contentAst, operation, operatorIndex, ref });
 }
 
-export function assertPdfDocumentAst(ast: Record<string, unknown>) {
-  if (!ast || ast.kind !== PDF_DOCUMENT_AST_KIND || !lineages.has(ast)) {
+export function assertPdfDocumentAst(ast: unknown): asserts ast is PdfDocumentAst {
+  if (!ast || typeof ast!=='object' || !('kind' in ast) || ast.kind !== PDF_DOCUMENT_AST_KIND || !lineages.has(ast)) {
     throw new TypeError('PDF document AST is invalid');
   }
 }
@@ -331,20 +375,27 @@ function refKey(ref: PdfRefValue) {
   return objectKey(ref.objectNumber, ref.generationNumber);
 }
 
-const frozenMaps = new WeakSet();
-const frozenMapCopies = new WeakMap();
-function readonlyMap<K, V>(map: Map<K,V>): ReadonlyMap<K,V> {
+const frozenMaps = new WeakSet<object>();
+const frozenMapCopies = new WeakMap<object, ReadonlyMap<unknown, unknown>>();
+// Only readonlyMap writes the cache. A snapshot is a proxy over this exact map.
+function isSnapshot<K, V>(source: ReadonlyMap<K,V>, copy: ReadonlyMap<unknown,unknown> | undefined): copy is ReadonlyMap<K,V> {
+  return copy !== undefined && frozenMapCopies.get(source) === copy;
+}
+function readonlyMap<K, V>(map: ReadonlyMap<K,V>): ReadonlyMap<K,V> {
   if (frozenMaps.has(map)) return map;
-  if (frozenMapCopies.has(map)) return frozenMapCopies.get(map);
+  const existing = frozenMapCopies.get(map);
+  if (isSnapshot(map, existing)) return existing;
   // Map iterators and get need the actual receiver, while mutations must never reach the snapshot.
-  const snapshot = new Proxy(map, {
+  const snapshot: ReadonlyMap<K,V> = new Proxy(map, {
     get(target, key: string | symbol) {
       if (key === 'set' || key === 'delete' || key === 'clear') return () => { throw new TypeError('PDF AST snapshot is read-only'); };
-      if (key === 'forEach') return (callback: (...args: any[]) => any, owner: Record<string, unknown>) => target.forEach((value, name) => callback.call(owner, value, name, snapshot));
+      if (key === 'forEach') return (callback: (value: V, key: K, map: ReadonlyMap<K,V>) => void, owner?: unknown) => target.forEach((value, name) => callback.call(owner, value, name, snapshot));
       if (key === 'size') return target.size;
       if (key === 'entries' || key === 'values' || key === 'keys' || key === 'has'
-          || key === 'get' || key === Symbol.iterator) return (target as Record<PropertyKey, any>)[key].bind(target);
-      return Reflect.get(target, key, snapshot);
+          || key === 'get') return target[key].bind(target);
+      if (key === Symbol.iterator) return target[Symbol.iterator].bind(target);
+      const property: unknown = Reflect.get(target, key, snapshot);
+      return property;
     },
   });
   frozenMaps.add(snapshot);
@@ -359,35 +410,37 @@ function createObjectNodes(model: PdfDocumentModel) {
   ]));
 }
 
-const immutableValues = new WeakSet();
-function freezePdfStructure<T>(value: T): T;
+const immutableValues = new WeakSet<object>();
+function freezeMapContents<K,V>(map: ReadonlyMap<K,V>) {
+  for (const entry of map.values()) freezePdfStructure(entry);
+}
 function freezePdfStructure<T>(value: T): T {
   if (!value || typeof value !== 'object' || ArrayBuffer.isView(value) || immutableValues.has(value)) return value;
   immutableValues.add(value);
   if (value instanceof Map) {
     if (frozenMaps.has(value)) return value;
-    for (const entry of value.values()) freezePdfStructure(entry);
-    return readonlyMap(value) as T;
+    freezeMapContents(value);
+    return value;
   }
   for (const key of Object.keys(value)) {
     const descriptor=Object.getOwnPropertyDescriptor(value,key);
     if (!descriptor || !('value' in descriptor)) continue;
-    const property=descriptor.value;
+    const property: unknown=descriptor.value;
     if (Buffer.isBuffer(property) && descriptor.configurable) {
       // Node cannot freeze a non-empty typed array. Own the original once and
       // return detached bytes to callers. Revisions reuse these accessors.
+      if (key==='data' && isPdfStream(value)) markPdfStreamDataFrozen(value);
       const bytes=Buffer.from(property);
       Object.defineProperty(value,key,{enumerable:true,get:()=>Buffer.from(bytes)});
-      if ((value as {kind?: string}).kind==='stream' && key==='data') markPdfStreamDataFrozen(value as T & PdfStreamValue);
     } else if (property instanceof Map && descriptor.writable) {
       freezePdfStructure(property);
-      (value as Record<string, unknown>)[key]=readonlyMap(property);
+      Object.defineProperty(value,key,{...descriptor,value:readonlyMap(property)});
     } else if (property && typeof property==='object') freezePdfStructure(property);
   }
   return Object.freeze(value);
 }
 
-function pdfObjectNode(model: PdfDocumentModel, key: string, {objectNumber, generationNumber}: Record<string, any>, value: unknown, dirtyState: string) {
+function pdfObjectNode(model: PdfDocumentModel, key: string, {objectNumber, generationNumber}: Pick<PdfRefValue, 'objectNumber'|'generationNumber'>, value: PdfValue, dirtyState: string) {
   // Both the native graph and the node index refer to the same frozen object.
   const source = freezePdfStructure(model.objectSources.get(key));
   freezePdfStructure(model.objects.get(key));
@@ -421,21 +474,21 @@ function unresolvedDiagnostics(model: PdfDocumentModel) {
   }));
 }
 
-function syntaxDiagnostics(source: Record<string, any>) {
+function syntaxDiagnostics(source: PdfSource) {
   return [
-    ...(source.containerIssues ?? []).map((detail: Record<string, any>)=>Object.freeze({severity:'warning',code:detail.code,detail})),
-    ...(source.dictionaryConflicts ?? []).map((detail: any)=>Object.freeze({severity:'error',code:'pdf-dictionary.duplicate-key',detail})),
-    ...(source.crossReferenceRepairs ?? []).map((detail: any)=>Object.freeze({severity:'warning',code:'pdf-xref.recovered',detail})),
-    ...(source.pageTreeRepairs ?? []).map((detail: any)=>Object.freeze({severity:'warning',code:'pdf-pages.recovered',detail})),
+    ...(source.containerIssues ?? []).map(detail=>Object.freeze({severity:'warning',code:detail.code,detail})),
+    ...(source.dictionaryConflicts ?? []).map(detail=>Object.freeze({severity:'error',code:'pdf-dictionary.duplicate-key',detail})),
+    ...(source.crossReferenceRepairs ?? []).map(detail=>Object.freeze({severity:'warning',code:'pdf-xref.recovered',detail})),
+    ...(source.pageTreeRepairs ?? []).map(detail=>Object.freeze({severity:'warning',code:'pdf-pages.recovered',detail})),
     ...(source.ending?.incompleteAt!==undefined ? [Object.freeze({severity:'error',code:'pdf-xref.incomplete-revision',
       offset:source.ending.incompleteAt,message:'最后一个完整修订后仍有未确认的数据，只允许检查已解析的修订。'})] : []),
   ];
 }
 
-function fieldDiagnostics(ast: Record<string, any>) {
-  const issues=catalogFieldDiagnostics(ast as Parameters<typeof catalogFieldDiagnostics>[0]);
+function fieldDiagnostics(ast: PdfAstState) {
+  const issues=catalogFieldDiagnostics(ast);
   for (const observation of restrictedPdfFields(ast.model).values()) issues.push(observation.detail);
-  if (ast.fieldRules) issues.push(...validatePdfAstFields(ast as Parameters<typeof validatePdfAstFields>[0],ast.fieldRules));
+  if (ast.fieldRules) issues.push(...validatePdfAstFields(ast,ast.fieldRules));
   const seen=new Set();
   return issues.flatMap(detail=>{
     const id=JSON.stringify(detail);
@@ -445,7 +498,7 @@ function fieldDiagnostics(ast: Record<string, any>) {
   });
 }
 
-function freezeAst<T extends Record<string, any>>(value: T, sharedPages: readonly ParsedPdfPage[] | undefined = undefined) {
+function freezeAst(value: PdfAstState, sharedPages: readonly (ParsedPdfPage & {meta: PdfAstState["meta"]})[] | undefined = undefined) {
   // Resolve the lazy page tree before sealing the graph. Revisions can reuse
   // immutable indexes while retaining separate content programs.
   value.model.getPageTree();
@@ -460,13 +513,13 @@ function freezeAst<T extends Record<string, any>>(value: T, sharedPages: readonl
     pendingObjects: readonlyMap(value.pendingObjects),
     contentStreams: readonlyMap(readEditedPdfContentStreams(value.model)),
     diagnostics: Object.freeze([...syntaxDiagnostics(value.source),...unresolvedDiagnostics(value.model),...fieldDiagnostics(value)]),
-    pages: sharedPages ?? Object.freeze(value.model.getPages().map((page: PdfPageModel) => {
-      const objectMeta = value.objectNodes.get(refKey(page.pageRef!))?.meta;
+    pages: sharedPages ?? Object.freeze(value.model.getPages().map(page => {
+      const objectMeta = value.objectNodes.get(refKey(page.pageRef))?.meta;
       return Object.freeze({
         ...page,
         meta: createNodeMeta({
           ...objectMeta,
-          nodeId: `pdf:page:${page.pageRef!.objectNumber}:${page.pageRef!.generationNumber}`,
+          nodeId: `pdf:page:${page.pageRef.objectNumber}:${page.pageRef.generationNumber}`,
           dirtyState: objectMeta?.dirtyState ?? 'clean',
         }),
       });
@@ -474,28 +527,28 @@ function freezeAst<T extends Record<string, any>>(value: T, sharedPages: readonl
   });
 }
 
-const historyCheckpoints = new WeakMap();
+const historyCheckpoints = new WeakMap<PdfDocumentAst, () => PdfDocumentAst>();
 
 // A live reader keeps the exact AST. Once collected, reconstruct only the
 // derived maps from immutable changed nodes and the same base document.
-export function pdfAstHistoryCheckpoint(initial: Record<string, any>, current: Record<string, any>) {
+export function pdfAstHistoryCheckpoint(initial: PdfDocumentAst, current: PdfDocumentAst) {
   assertPdfDocumentAst(initial);
   assertPdfDocumentAst(current);
   const lineage = lineages.get(current);
-  if (initial.revision !== 0 || lineage !== lineages.get(initial)) throw new Error('PDF 历史不属于当前文档');
+  if (!lineage || initial.revision !== 0 || lineage !== lineages.get(initial)) throw new Error('PDF 历史不属于当前文档');
   if (current === initial) return () => initial;
   const existing = historyCheckpoints.get(current);
   if (existing) return existing;
   const { revision, meta, pendingObjects, trailerEntries } = current;
-  const nodes = new Map();
-  const keys = touchedObjects.get(current);
+  const nodes = new Map<string, PdfObjectNode>();
+  const keys = touchedObjects.get(current) ?? new Set<string>();
   for (const key of keys) {
     const node=current.objectNodes.get(key);
     if (node && node !== initial.objectNodes.get(key)) nodes.set(key,node);
   }
   const attach = capturePdfContentHistory(current.model);
   let weak = new WeakRef(current);
-  function restore() {
+  const restore = () => {
     const active = weak.deref();
     if (active) return active;
     const model = applyPdfMutationToDocumentModel(initial.model, {

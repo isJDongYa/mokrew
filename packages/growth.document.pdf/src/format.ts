@@ -776,7 +776,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           import('./engine/pdfRuntime/editing/pdfPageImportForm.js'),import('./engine/pdfRuntime/document/pdfDocumentStructure.js'),
         ]);
         const cancel=signal ?? new AbortController().signal;
-        let candidate: Record<string, any>=ast;
+        let candidate=ast;
         const summaries=[];
         const positions:{source:number;label:string;destination:number;file:string}[]=[];
         for (const entry of request.sources) {

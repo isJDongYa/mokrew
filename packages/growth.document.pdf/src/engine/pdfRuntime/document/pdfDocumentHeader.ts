@@ -7,7 +7,11 @@ import { effectivePdfVersion, pdfVersionDeclarations, versionParts, versionIsHig
 
 
 // PDF Association, publicly documented developer extensions as of December 2026.
-const publishedExtensions = {
+type PublishedExtension = {
+    name: string; publication?: number; revision?: string;
+    support?: 'read-supported' | 'standalone-read-supported' | 'implemented';
+};
+const publishedExtensions: Readonly<Record<string, PublishedExtension>> = {
     'ISO_/2.0/32001': { name: 'ISO/TS 32001', publication: 45874, revision: ':2022' },
     'ISO_/2.0/32002': { name: 'ISO/TS 32002', publication: 45875, revision: ':2022' },
     'ISO_/2.0/32003': { name: 'ISO/TS 32003', publication: 45876, revision: ':2023', support: 'read-supported' },
@@ -26,16 +30,16 @@ const publishedExtensions = {
 
 // Strict ISO_ field checks are opt-in. Unknown declarations are retained by
 // the general parser and never imply support for an extension.
-export function validPdfIsoDeclaration(entry: Record<string, any>,version: number) {
+export function validPdfIsoDeclaration(entry: import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined,version: number) {
     if (!isPdfDict(entry)) return false;
     const {Type, BaseVersion, ExtensionLevel, URL, ExtensionRevision} = entry.entries;
     if (pdfNameValue(Type)!=='DeveloperExtensions' || pdfNameValue(BaseVersion)!=='2.0' ||
-        !Number.isSafeInteger(ExtensionLevel)) return false;
-    const spec=publishedExtensions[('ISO_/2.0/'+ExtensionLevel) as keyof typeof publishedExtensions];
+        typeof ExtensionLevel!=='number' || !Number.isSafeInteger(ExtensionLevel)) return false;
+    const spec=publishedExtensions[('ISO_/2.0/'+ExtensionLevel)];
     if (!spec) return false;
     if (version<2) return URL==null && ExtensionRevision==null;
-    return URL==='https://www.iso.org/standard/'+(spec as typeof spec & { publication: any }).publication+'.html' &&
-        typeof ExtensionRevision==='string' && decodePdfTextString(ExtensionRevision)===(spec as typeof spec & { revision: string }).revision;
+    return URL==='https://www.iso.org/standard/'+spec.publication+'.html' &&
+        typeof ExtensionRevision==='string' && decodePdfTextString(ExtensionRevision)===spec.revision;
 }
 export function pdfExtensionDeclarations(document: PdfDocumentModel, effectiveVersion = effectivePdfVersion(document)) {
     const declarations = document.catalog.entries.Extensions;
@@ -47,11 +51,11 @@ export function pdfExtensionDeclarations(document: PdfDocumentModel, effectiveVe
                 if (!isPdfDict(entry)) continue;
                 const baseVersion = pdfNameValue(entry.entries.BaseVersion);
                 const level = entry.entries.ExtensionLevel;
-                if (!versionParts(baseVersion) || !Number.isSafeInteger(level)) continue;
-                const published = publishedExtensions[(prefix + '/' + baseVersion + '/' + level) as keyof typeof publishedExtensions];
+                if (!versionParts(baseVersion) || typeof level!=='number' || !Number.isSafeInteger(level)) continue;
+                const published = publishedExtensions[(prefix + '/' + baseVersion + '/' + level)];
                 const revision = decodePdfTextString(entry.entries.ExtensionRevision);
                 const versionMatches = !versionIsHigher(baseVersion, effectiveVersion!);
-                const revisionMatches = (published as typeof published & { revision: string | undefined })?.revision === revision || (published as typeof published & { revision: number })?.revision === undefined;
+                const revisionMatches = published?.revision === revision || published?.revision === undefined;
                 extensions.push({
                     prefix, baseVersion, level,
                     revision,
@@ -59,7 +63,7 @@ export function pdfExtensionDeclarations(document: PdfDocumentModel, effectiveVe
                     standard: published?.name,
                     versionMatches,
                     revisionMatches: published ? revisionMatches : undefined,
-                    support: versionMatches && revisionMatches ? (published as typeof published & { support: any })?.support ?? 'unimplemented' : 'unimplemented',
+                    support: versionMatches && revisionMatches ? published?.support ?? 'unimplemented' : 'unimplemented',
                 });
             }
         }
@@ -76,7 +80,7 @@ export function extractPdfSyntax(document: PdfDocumentModel) {
         extensions,
         ...(document.dictionaryConflicts?.length ? {dictionaryConflicts:document.dictionaryConflicts} : {}),
         crossReferenceRepairs: document.xref.repairs,
-        pageTreeRepairs: document.sourcePageTreeRepairs ?? document.getPageTree().repairs.map((repair: Record<string, any>) => repair.diagnostic),
+        pageTreeRepairs: document.sourcePageTreeRepairs ?? document.getPageTree().repairs.map(repair => repair.diagnostic),
         linearization: inspectPdfLinearization(document),
     };
 }

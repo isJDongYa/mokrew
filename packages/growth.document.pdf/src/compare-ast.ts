@@ -1,3 +1,4 @@
+import { isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { createHash } from 'node:crypto';
 import { readPdfAgentAst } from './engine/pdfRuntime/document/pdfAgentAst.js';
 import { readPdfAstContentStream } from './engine/pdfRuntime/document/pdfDocumentAst.js';
@@ -59,7 +60,7 @@ export async function pdfComparisonPlan(ast:Ast, options:Parameters<typeof readP
       const match=typeof item.resourceId==='string' && /^pdf-image:(\d+):(\d+):/u.exec(item.resourceId);
       const image=match && ast.model.objects.get(match[1]+' '+match[2])?.value;
       return {nodeId:strings(item.source as Row)??strings(item.editTarget as Row)??handle.nodeId,
-        key:hash([r.type,shape(item),image?.data?digest(image.data):undefined])};
+        key:hash([r.type,shape(item),isPdfStream(image)?digest(image.data):undefined])};
     });
     for(const r of collect('annotations'))objects.push({nodeId:strings(r.handle as Row)??handle.nodeId,key:hash(shape(r.annotation))});
     const programs=[];
@@ -70,8 +71,8 @@ export async function pdfComparisonPlan(ast:Ast, options:Parameters<typeof readP
     for(const ref of (Array.isArray(resolved)?resolved:[raw])){
       if(!ref)continue;
       const stream=ast.model.resolve(ref);
-      if(stream?.data)streams.push(digest(stream.data));
-      if(ref.kind!=='ref')continue;
+      if(isPdfStream(stream))streams.push(digest(stream.data));
+      if(!isPdfRef(ref))continue;
       const decoded=readPdfAstContentStream(ast,ref,{compatibilityDepth:depth});
       if(!decoded)continue;
       depth=decoded.compatibilityDepth??0;

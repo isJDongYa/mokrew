@@ -3,9 +3,9 @@ import { createPdfAuthoredContentStreamAst } from '../document/pdfDocumentAst.js
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 
-type EntryDictionary = Record<string, unknown>;
+type EntryDictionary = import('@mokrew/document/pdf/syntax/pdfValues').PdfDictValue['entries'];
 type Reference = { objectNumber: number; generationNumber: number };
-type StreamDraft = { kind: 'stream'; dict: { kind: string; entries: EntryDictionary }; data: Buffer };
+type StreamDraft = import('@mokrew/document/pdf/syntax/pdfValues').PdfStreamValue;
 type ContentAst = ReturnType<typeof createPdfAuthoredContentStreamAst>;
 type Operations = Parameters<typeof createPdfAuthoredContentStreamAst>[2];
 type Mutation = {
@@ -36,7 +36,7 @@ export function wrapPdfAuthoredContentDraft(
 }
 
 export function copyPdfContentDraft(stream: StreamDraft, entries: EntryDictionary): StreamDraft {
-    const draft = { ...stream, dict: { kind: 'dict', entries } };
+    const draft: StreamDraft = { ...stream, dict: { kind: 'dict', entries } };
     const operations = authoredDrafts.get(stream);
     if (operations) authoredDrafts.set(draft, operations);
     return draft;

@@ -62,7 +62,7 @@ export function writePdfPageSurfaces({ page, entries, background, watermarks, im
     const rotation=resolveValue(entries.Rotate) ?? page.rotation;
     const resourceEntries = resolveDictionary(entries.Resources)?.entries ?? page.resources.entries;
     const xObjects = { ...resolveDictionary(resourceEntries.XObject)?.entries };
-    const makeStream = (program: string, metadata?: Record<string, unknown>) => {
+    const makeStream = (program: string, metadata?: Record<string, PdfValue>) => {
         const reference = nextRef();
         addObject(reference, pdfAuthoredContentDraft(program, metadata));
         return reference;

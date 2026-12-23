@@ -1,3 +1,4 @@
+import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import { unlabelledOutlines } from './pdfTextSource.js';
 import {bindPdfAttachment,bindPdfFileAnnotation,type AttachmentBinding} from './pdfAttachmentResources.js';
@@ -74,7 +75,7 @@ export function selectPdfPages(ast:Ast, labels: {label:string}[], request:Reques
     if (request.page !== undefined || request.lastPage !== undefined ||
         (request.pageId !== undefined && request.label !== undefined)) throw new Error('请选择一种 PDF 页定位方式');
     const hits = pages.filter(page=>request.pageId !== undefined
-      ? ast.pages[page-1].meta.nodeId===request.pageId : (labels[page-1]?.label ?? String(page))===request.label);
+      ? pdfPageAt(ast.pages,page).meta.nodeId===request.pageId : (labels[page-1]?.label ?? String(page))===request.label);
     if (!hits.length) throw new Error('未找到 PDF 页');
     return hits;
   }
@@ -592,10 +593,11 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
     const regions=request.regions!==undefined ? paragraphRegions<Paragraph>(request.regions==='body',include,outlineHeadings(structure.outline)) : undefined;
     pageLoop: for (const page of pages) {
       options.signal?.throwIfAborted();
-      const meta = {page,pageId:ast.pages[page-1].meta.nodeId,label:structure.pageLabels![page-1]?.label ?? String(page)};
+      const pageNode = pdfPageAt(ast.pages,page);
+      const meta = {page,pageId:pageNode.meta.nodeId,label:structure.pageLabels![page-1]?.label ?? String(page)};
       const annotations = structure.pageAnnotations.get(page) ?? [];
       visited.push(page);
-      const selected=doc.pages[page-1]!;
+      const selected=pdfPageAt(doc.pages,page)!;
       const matrix=pdfPageUserSpaceTransform(selected);
       const toUser=pdfPageToUserTransform(selected);
       const rect=request.rect!==undefined && request.space==='user'
@@ -651,8 +653,11 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
         unreadable.push(page);
         continue;
       }
+      const contents=pageNode.dict.entries.Contents;
+      const hasContents=Array.isArray(contents)||typeof contents==='string' ? contents.length>0
+        : contents!==null && typeof contents==='object';
       if (!result.textItems.length && !result.images?.length && !result.operations?.length && !annotations.length
-        && !ast.pages[page-1].dict.entries.Contents?.length && !(ast.pages[page-1].dict.entries.Contents?.kind)) emptyPages.push(page);
+        && !hasContents) emptyPages.push(page);
       const ordered=orderPdfPageText(selected,result.textItems,structure.logicalStructure,result.operations as Parameters<typeof orderPdfPageText>[3],request.order==='geometry');
       const textItem=(run:Run)=>{
         const box=bounds(run);

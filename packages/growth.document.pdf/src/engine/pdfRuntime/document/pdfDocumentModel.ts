@@ -1,5 +1,5 @@
 import type {
-  PdfCrossReference, PdfDocumentHeader, PdfDocumentParseOptions, PdfInUseObjectSource,
+  PdfCrossReference, PdfDocumentHeader, PdfDocumentParseOptions,
   PdfIndirectObjectSource, PdfObjectReferenceIndex, PdfSecuritySnapshot,
 } from '../pdfTypes.js';
 import type { PdfDictValue, PdfIndirectObject, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -28,12 +28,12 @@ export function parsePdfZeroOffsetRecoveryModel(buffer: Buffer<ArrayBuffer>) {
 }
 
 function recoveryGraph(xref: PdfCrossReference) {
-    const section = xref.sections[0]!;
-    if (xref.sections.length !== 1 || section.kind !== 'table' || xref.repairs!.length
-        || xref.ending!.incompleteAt !== undefined || xref.trailer.entries.Encrypt !== undefined) {
+    const section = xref.sections[0];
+    if (xref.sections.length !== 1 || section?.kind !== 'table' || xref.repairs?.length
+        || xref.ending?.incompleteAt !== undefined || xref.trailer.entries.Encrypt !== undefined) {
         throw new Error('零偏移恢复只支持完整、未加密的单次经典交叉引用表。');
     }
-    const entries = new Map();
+    const entries: PdfCrossReference['entries'] = new Map();
     let isolated = 0;
     for (const [key, entry] of xref.entries) {
         if (entry.kind === 'in-use' && entry.offset === 0) isolated++;
@@ -47,6 +47,14 @@ function recoveryGraph(xref: PdfCrossReference) {
     return { ...xref, entries };
 }
 
+type ConflictSource = PdfIndirectObjectSource | PdfCrossReference['sections'][number];
+type DictionaryConflict = NonNullable<ConflictSource['duplicateKeys']>[number] & {
+    owner: string; objectStream?: number;
+};
+type PageTreeRepair = ReturnType<typeof recoverPdfPageTree>['repairs'][number]['diagnostic'];
+type ModelSeed = Pick<PdfDocumentModel, 'originalBytes' | 'header' | 'xref' | 'trailer' | 'objects' |
+    'objectSources' | 'security' | 'catalog' | 'objectReferences' | 'dictionaryConflicts' | 'sourcePageTreeRepairs'>;
+
 export class PdfDocumentModel {
     originalBytes: Buffer;
     header: PdfDocumentHeader;
@@ -58,12 +66,28 @@ export class PdfDocumentModel {
     security: PdfSecuritySnapshot;
     catalog: PdfDictValue;
     pageTree?: ReturnType<typeof recoverPdfPageTree>;
-    sourcePageTreeRepairs?: any[];
-    dictionaryConflicts: Record<string, any>[] = [];
-    constructor(buffer: Buffer, options: PdfDocumentParseOptions & { [isolateZeroOffsets]?: boolean } = {}) {
-        const budget = options.parseBudget ?? new PdfParseBudget(buffer.byteLength,options as ConstructorParameters<typeof PdfParseBudget>[1]);
+    sourcePageTreeRepairs?: PageTreeRepair[];
+    dictionaryConflicts: DictionaryConflict[] = [];
+    constructor(buffer: Buffer | ModelSeed, options: PdfDocumentParseOptions & { [isolateZeroOffsets]?: boolean } = {}) {
+        if (!Buffer.isBuffer(buffer)) {
+            const original=Object.getOwnPropertyDescriptor(buffer,'originalBytes');
+            this.originalBytes=original?.get ? Buffer.alloc(0) : buffer.originalBytes;
+            if (original?.get) Object.defineProperty(this,'originalBytes',original);
+            this.header=buffer.header;
+            this.xref=buffer.xref;
+            this.trailer=buffer.trailer;
+            this.objects=buffer.objects;
+            this.objectSources=buffer.objectSources;
+            this.security=buffer.security;
+            this.catalog=buffer.catalog;
+            this.objectReferences=buffer.objectReferences;
+            this.dictionaryConflicts=buffer.dictionaryConflicts;
+            this.sourcePageTreeRepairs=buffer.sourcePageTreeRepairs;
+            return;
+        }
+        const budget = options.parseBudget ?? new PdfParseBudget(buffer.byteLength, options);
         this.originalBytes = buffer;
-        this.header = parsePdfDocumentHeader(buffer) as PdfDocumentHeader;
+        this.header = parsePdfDocumentHeader(buffer);
         this.xref = parsePdfCrossReference(buffer, {...options,parseBudget:budget});
         this.trailer = this.xref.trailer;
         if (this.xref.sections.length === 0 || this.xref.entries.size === 0) {
@@ -77,8 +101,9 @@ export class PdfDocumentModel {
         this.objects = objectGraph.objects;
         this.objectSources = objectGraph.objectSources;
         const securityContext = createPdfSecurityContext(this.objects, this.trailer, {
-            ...options, originalBytes:buffer, attachedMacCoverage: (reference: Record<string, any>) => {
-                const key = reference?.replace(':', ' ');
+            ...options, originalBytes:buffer, attachedMacCoverage: reference => {
+                if (reference===undefined) return;
+                const key = reference.replace(':', ' ');
                 const signature = this.objects.get(key)?.value;
                 if (!isPdfDict(signature) || !isPdfName(signature.entries.Type) || signature.entries.Type.value !== 'Sig') return;
                 return pdfSignatureCoverage(this, key, signature.entries.ByteRange);
@@ -97,14 +122,14 @@ export class PdfDocumentModel {
                 if (!isPdfName(subtype) || subtype.value !== 'Image') continue;
                 const width = pdfNumericValue(this.resolve(entries.Width));
                 const height = pdfNumericValue(this.resolve(entries.Height));
-                if (width! > 0 && height! > 0) budget.add('imagePixels',width!*height!,'image',key+' R');
+                if (width!==null && height!==null && width>0 && height>0) budget.add('imagePixels',width*height,'image',key+' R');
             }
         }
         budget.check('references','trailer');
         const root = this.trailer.entries.Root;
         // Preserve otherwise ambiguous keys on read-only opens. Compressed
         // offsets are in the decoded object stream, not file coordinates.
-        const recordConflicts = (source: Record<string, any>, owner: string) => {
+        const recordConflicts = (source: ConflictSource, owner: string) => {
             for (const duplicate of source.duplicateKeys ?? []) {
                 const issue = {...duplicate,owner,
                     ...(source.kind==='compressed' ? {objectStream:source.objectStreamNumber} : {})};
@@ -117,7 +142,7 @@ export class PdfDocumentModel {
             }
         };
         for (const section of this.xref.sections) if (section.duplicateKeys) recordConflicts(section,'trailer');
-        for (const [key,source] of this.objectSources) if (source.duplicateKeys && source.sectionStartOffset !== (source as PdfInUseObjectSource).offset) {
+        for (const [key,source] of this.objectSources) if (source.duplicateKeys && (source.kind==='compressed' || source.sectionStartOffset !== source.offset)) {
             recordConflicts(source,key);
         }
         const rootEntry = isPdfRef(root) ? this.xref.entries.get(objectKey(root.objectNumber,root.generationNumber)) : undefined;
@@ -148,8 +173,9 @@ export class PdfDocumentModel {
         let objectStreamRef;
         if (source.kind === 'compressed') {
             const objStreamKey = objectKey(source.objectStreamNumber, source.objectStreamGenerationNumber);
-            const stream = this.objects.get(objStreamKey)!.value;
-            bytes = decodePdfEmbeddedStreamData(this.objects,stream as Parameters<typeof decodePdfEmbeddedStreamData>[1]);
+            const stream = this.objects.get(objStreamKey)?.value;
+            if (!isPdfStream(stream)) throw new Error('Missing PDF object stream '+objStreamKey);
+            bytes = decodePdfEmbeddedStreamData(this.objects,stream);
             space = 'decoded-object-stream';
             objectStreamRef = objStreamKey.replace(' ', ':');
         }
@@ -167,26 +193,25 @@ export class PdfDocumentModel {
     }
 }
 // A newly authored document has no input bytes, xref offsets, or earlier revision.
-export function createAuthoredPdfModel(objects: Iterable<{ref: PdfRefValue; value: PdfValue}>, root: any, info: any) {
-    const model = Object.create(PdfDocumentModel.prototype);
-    model.originalBytes = Buffer.alloc(0);
-    model.header = { version: '1.7' };
-    model.objects = new Map();
-    model.objectSources = new Map();
+export function createAuthoredPdfModel(objects: Iterable<{ref: PdfRefValue; value: PdfValue}>, root: PdfRefValue, info?: PdfRefValue) {
+    const graph = new Map<string, PdfIndirectObject>();
     let size = 1;
     for (const {ref,value} of objects) {
         if (!isPdfRef(ref) || !Number.isSafeInteger(ref.objectNumber) || ref.objectNumber <= 0
             || ref.generationNumber !== 0) throw new Error('新建 PDF 的对象引用无效');
         const key = objectKey(ref.objectNumber, 0);
-        if (model.objects.has(key)) throw new Error('新建 PDF 存在重复对象');
-        model.objects.set(key, {objectNumber:ref.objectNumber, generationNumber:0, value});
+        if (graph.has(key)) throw new Error('新建 PDF 存在重复对象');
+        graph.set(key, {objectNumber:ref.objectNumber, generationNumber:0, value});
         size = Math.max(size, ref.objectNumber + 1);
     }
-    model.trailer = { kind:'dict' as const, entries:{ Root:root, ...(info ? { Info:info } : {}), Size:size } };
-    model.xref = { trailer:model.trailer, entries:new Map(), sections:[], revisions:[], repairs:[] };
-    model.security = createPdfSecurityContext(model.objects, model.trailer).snapshot;
-    model.catalog = findPdfCatalog(model.objects, model.trailer);
-    model.objectReferences = indexPdfObjectReferences(model.objects, model.trailer);
+    const trailer: PdfDictValue = {kind:'dict', entries:{Root:root,...(info ? {Info:info} : {}),Size:size}};
+    const model = new PdfDocumentModel({
+        originalBytes:Buffer.alloc(0),header:{version:'1.7'},objects:graph,objectSources:new Map(),
+        trailer,xref:{trailer,entries:new Map(),sections:[],revisions:[],repairs:[]},
+        security:createPdfSecurityContext(graph,trailer).snapshot,
+        catalog:findPdfCatalog(graph,trailer),objectReferences:indexPdfObjectReferences(graph,trailer),
+        dictionaryConflicts:[],
+    });
     if (!model.getPages().length || model.getPageTree().repairs.length) throw new Error('新建 PDF 页树不完整');
     return model;
 }
@@ -195,38 +220,36 @@ export function parsePdfDocumentModel(buffer: Buffer, options: PdfDocumentParseO
     return new PdfDocumentModel(buffer, options);
 }
 
-export function applyPdfMutationToDocumentModel(model: PdfDocumentModel, mutation: Record<string, any>, { retainContentLineage = true, shareFrozenIndex = false } = {}) {
+export function applyPdfMutationToDocumentModel(model: PdfDocumentModel, mutation: import('./pdfDocumentAst.js').AstMutation, { retainContentLineage = true, shareFrozenIndex = false } = {}) {
     if (shareFrozenIndex && Object.isFrozen(model) && !mutation.objects?.length && !Object.keys(mutation.trailerEntries ?? {}).length) {
         // A content program is stored separately per model. No object, page-tree
         // entry or incoming reference changed. Preserve read-only descriptors.
-        const next = Object.create(PdfDocumentModel.prototype, Object.getOwnPropertyDescriptors(model));
+        const next = new PdfDocumentModel(model);
+        Object.defineProperties(next, Object.getOwnPropertyDescriptors(model));
         if (retainContentLineage) inheritPdfDocumentContentStreams(model, next, mutation);
         return next;
     }
-    const next = Object.create(PdfDocumentModel.prototype);
-    const original=Object.getOwnPropertyDescriptor(model,'originalBytes');
-    if (original?.get) Object.defineProperty(next,'originalBytes',original);
-    else next.originalBytes = model.originalBytes;
-    next.header = model.header;
-    next.xref = model.xref;
-    next.objects = new Map(model.objects);
-    next.objectSources = new Map(model.objectSources);
+    const objects = new Map(model.objects);
     for (const object of mutation.objects ?? []) {
-        next.objects.set(objectKey(object.ref.objectNumber, object.ref.generationNumber), {
+        objects.set(objectKey(object.ref.objectNumber, object.ref.generationNumber), {
             objectNumber: object.ref.objectNumber,
             generationNumber: object.ref.generationNumber,
             value: object.value,
         });
     }
-    next.trailer = {
+    const trailer = {
         ...model.trailer,
         entries: { ...model.trailer.entries, ...(mutation.trailerEntries ?? {}) },
     };
-    next.security = model.security;
-    next.catalog = findPdfCatalog(next.objects, next.trailer);
-    next.sourcePageTreeRepairs = model.sourcePageTreeRepairs;
-    next.dictionaryConflicts = model.dictionaryConflicts;
-    next.objectReferences = indexPdfObjectReferences(next.objects, next.trailer);
+    const original=Object.getOwnPropertyDescriptor(model,'originalBytes');
+    const next = new PdfDocumentModel({
+        originalBytes:original?.get ? Buffer.alloc(0) : model.originalBytes,
+        header:model.header,xref:model.xref,trailer,objects,objectSources:new Map(model.objectSources),
+        security:model.security,catalog:findPdfCatalog(objects,trailer),
+        objectReferences:indexPdfObjectReferences(objects,trailer),dictionaryConflicts:model.dictionaryConflicts,
+        sourcePageTreeRepairs:model.sourcePageTreeRepairs,
+    });
+    if (original?.get) Object.defineProperty(next,'originalBytes',original);
     if (retainContentLineage) inheritPdfDocumentContentStreams(model, next, mutation);
     return next;
 }

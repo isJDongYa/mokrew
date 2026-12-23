@@ -1,3 +1,5 @@
+import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
+import { isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import { interpretPdfPage } from '../content/pdfPageInterpreter.js';
 import { createParsedPdfDocumentFromModel } from '../document/pdfParsedDocument.js';
@@ -52,7 +54,7 @@ function extent(shape:Shape) {
   return rect([l-pad,b-pad,r+pad,t+pad],shape.matrix);
 }
 function projection(ast:Ast,number:number,environmentBonds: PdfEnvironment | undefined) {
-  const page=ast.model.getPages()[number-1];
+  const page=pdfPageAt(ast.model.getPages(),number);
   const doc={...createParsedPdfDocumentFromModel(ast.model),inspectLayerGeometry:true,agentReading:true,glyphDetails:true,measureInk:true};
   const result=interpretPdfPage('clearance.pdf',doc,page,undefined,environmentBonds,undefined,'hit',undefined);
   if (!('textItems' in result) || result.unreadableContent)throw new Error('无法核对页面内容与可用空间。');
@@ -136,8 +138,10 @@ export function verifyPdfTextClearance(before:Ast,after:Ast,cmd:Command,environm
   }
   const annotations=after.model.resolve(page.dict.entries.Annots);
   if(Array.isArray(annotations))for(const [index,ref] of annotations.entries()) {
-    const box=after.model.resolve(after.model.resolve(ref)?.entries?.Rect);
-    if(Array.isArray(box)&&box.length===4&&box.every(Number.isFinite))
+    const annotation=after.model.resolve(ref);
+    if(!isPdfDict(annotation))continue;
+    const box=after.model.resolve(annotation.entries.Rect);
+    if(Array.isArray(box)&&box.length===4&&box.every((x):x is number=>typeof x==='number'&&Number.isFinite(x)))
       obstacles.push({kind:'批注或表单域',index,quad:rect(box,pdfPageUserSpaceTransform(page))});
   }
   let offset=0,checks=0;

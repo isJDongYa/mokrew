@@ -1,11 +1,11 @@
 import { createPdfOptionalContentVisibilityContext } from '../content/pdfOptionalContentVisibility.js';
 import { applyPdfDocumentAstMutation, readPdfAstContentStream, replacePdfContentStreamAstNodes } from '../document/pdfDocumentAst.js';
 import { inspectReachablePdfValues } from '../document/pdfFullRewrite.js';
-import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
-import { isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
+import { pdfNameValue, pdfDictFromValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { type PdfValue, isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 
 type Model=ReturnType<typeof import('../document/pdfDocumentAst.js').parsePdfDocumentAst>['model'];
-type Dictionary={entries:Record<string,any>};
+type Dictionary=import('@mokrew/document/pdf/syntax/pdfValues').PdfDictValue;
 export const cleanScopes=['hiddenLayers','discussion','javascript','formValues'] as const;
 const fieldKeys=['V','DV','RV','I','TI','AS','AP','Contents'];
 const discussionTypes=new Set(['Text','FreeText','Line','Square','Circle','Polygon','PolyLine','Highlight',
@@ -13,10 +13,10 @@ const discussionTypes=new Set(['Text','FreeText','Line','Square','Circle','Polyg
 const unsafeLayers='无法单独移除使用共享资源、嵌套内容或图形状态的隐藏图层，未生成副本。';
 
 export function inspectCleanScope(model:Model, values=inspectReachablePdfValues(model)) {
-    const dicts=values.filter(isPdfDict) as Dictionary[];
-    const resolve=(v:unknown)=>model.resolve(v);
-    const form=resolve(model.catalog.entries.AcroForm);
-    const names=resolve(model.catalog.entries.Names);
+    const dicts=values.filter(isPdfDict);
+    const resolve=(v:PdfValue | undefined)=>model.resolve(v);
+    const form=pdfDictFromValue(resolve(model.catalog.entries.AcroForm));
+    const names=pdfDictFromValue(resolve(model.catalog.entries.Names));
     const scripts=new Set(dicts.filter(d=>pdfNameValue(resolve(d.entries.S))==='JavaScript'||d.entries.JS!==undefined));
     const notes=new Set<Dictionary>();
     const fields=new Set<Dictionary>();
@@ -28,7 +28,10 @@ export function inspectCleanScope(model:Model, values=inspectReachablePdfValues(
         if((d.entries.Rect!==undefined||pdfNameValue(d.entries.Type)==='Annot') &&
             (discussionTypes.has(type!)||d.entries.IRT!==undefined)) notes.add(d);
     }
-    for(const d of dicts) if(pdfNameValue(resolve(d.entries.Subtype))==='Popup'&&notes.has(resolve(d.entries.Parent))) notes.add(d);
+    for(const d of dicts) if(pdfNameValue(resolve(d.entries.Subtype))==='Popup'){
+        const parent=resolve(d.entries.Parent);
+        if(isPdfDict(parent)&&notes.has(parent)) notes.add(d);
+    }
     let invalidField=form?.entries?.Fields!==undefined&&!Array.isArray(roots);
     while(stack.length){
         const field=resolve(stack.pop());
@@ -39,12 +42,13 @@ export function inspectCleanScope(model:Model, values=inspectReachablePdfValues(
         if(Array.isArray(kids))for(const child of kids)stack.push(child);
         else if(field.entries.Kids!==undefined)invalidField=true;
     }
-    const layers=resolve(model.catalog.entries.OCProperties);
+    const layers=pdfDictFromValue(resolve(model.catalog.entries.OCProperties));
     const refs=resolve(layers?.entries?.OCGs);
     const context=createPdfOptionalContentVisibilityContext(model,{usage:'View'});
     const hidden=new Set<Dictionary>();
     if(Array.isArray(refs)) for(const ref of refs) {
-        if(!context.isOptionalContentVisible(ref,undefined))hidden.add(resolve(ref));
+        const group=resolve(ref);
+        if(isPdfDict(group)&&!context.isOptionalContentVisible(ref,undefined))hidden.add(group);
     }
     const counts={
         hiddenLayers:hidden.size,discussion:notes.size,
@@ -61,7 +65,7 @@ export function stripHiddenSections(ast:Parameters<typeof readPdfAstContentStrea
     const {hidden,dicts,layers,refs}=inspectCleanScope(model);
     const config=model.resolve(layers?.entries?.D);
     if(!Array.isArray(refs)||!isPdfDict(config)||pdfNameValue(config.entries.BaseState)==='Unchanged'||model.catalog.entries.StructTreeRoot!==undefined||
-        refs.some((ref:any)=>!isPdfRef(ref)||pdfNameValue(model.resolve(ref)?.entries?.Type)!=='OCG')||
+        refs.some(ref=>!isPdfRef(ref)||pdfNameValue(pdfDictFromValue(model.resolve(ref))?.entries.Type)!=='OCG')||
         dicts.some(d=>d.entries.OC!==undefined||pdfNameValue(d.entries.Type)==='OCMD'||
             pdfNameValue(d.entries.S)==='SetOCGState')||
         valuesHaveNestedContent(ast))throw new Error(unsafeLayers);
@@ -71,8 +75,8 @@ export function stripHiddenSections(ast:Parameters<typeof readPdfAstContentStrea
         const raw=page.dict.entries.Contents;
         if(raw===undefined) continue;
         const items=model.resolve(raw);
-        const resources=model.resolve(page.resources);
-        const properties=model.resolve(resources?.entries.Properties);
+        const resources=pdfDictFromValue(model.resolve(page.resources));
+        const properties=pdfDictFromValue(model.resolve(resources?.entries.Properties));
         for(const ref of Array.isArray(items)?items:[raw]){
             if(!isPdfRef(ref)||seen.has(ref.objectNumber+':'+ref.generationNumber))throw new Error(unsafeLayers);
             seen.add(ref.objectNumber+':'+ref.generationNumber);
@@ -89,7 +93,7 @@ export function stripHiddenSections(ast:Parameters<typeof readPdfAstContentStrea
                     if(pdfNameValue(operands[0])==='OC'){
                         const ref=properties?.entries[pdfNameValue(operands[1])!];
                         const group=model.resolve(ref);
-                        if(!isPdfRef(ref)||!refs.some((entry:any)=>model.resolve(entry)===group))throw new Error(unsafeLayers);
+                        if(!isPdfRef(ref)||!isPdfDict(group)||!refs.some(entry=>model.resolve(entry)===group))throw new Error(unsafeLayers);
                         if(hidden.has(group)){
                             if(text||path)throw new Error(unsafeLayers);
                             removing=true;
@@ -125,7 +129,7 @@ function valuesHaveNestedContent(ast:Parameters<typeof readPdfAstContentStream>[
     const {model}=ast;
     const reachable=new Set(inspectReachablePdfValues(model));
     for(const {value,objectNumber,generationNumber} of model.objects.values()){
-        if(!reachable.has(value))continue;
+        if(!value||typeof value!=='object'||!reachable.has(value))continue;
         if(isPdfDict(value)&&value.entries.CharProcs!==undefined)return true;
         if(!isPdfStream(value)||pdfNameValue(value.dict.entries.Subtype)!=='Form'&&value.dict.entries.PatternType===undefined)continue;
         const source=readPdfAstContentStream(ast,{kind:'ref',objectNumber,generationNumber});
@@ -181,15 +185,15 @@ export function cleanPolicy(model:Model, values:unknown[], selected:Set<string>,
     }
     // Values and appearances may have another incoming edge. Abort instead of
     // discarding an unrelated field or leaving a second copy of the old value.
-    for(const d of [...privateValues] as Dictionary[])if(isPdfDict(d)){
+    for(const d of [...privateValues])if(isPdfDict(d)){
         for(const key of ['N','R','D']){
             const target=model.resolve(d.entries[key]);
             protect(target);
             if(isPdfDict(target)) for(const ref of Object.values(target.entries))protect(ref);
         }
     }
-    return {counts,project(value:any){
+    return {counts,project(value:PdfValue){
         if(privateValues.has(value))throw new Error('要清理的数据仍被其他对象引用，未生成副本。');
-        return edits.get(value);
+        return isPdfDict(value) ? edits.get(value) : undefined;
     }};
 }

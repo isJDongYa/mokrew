@@ -10,10 +10,7 @@ type Tree = ReturnType<typeof createPdfDocumentAst>;
 type Span = { startOffset:number; endOffset:number };
 type Ref = { kind:'ref'; objectNumber:number; generationNumber:number };
 type Missing = { from:Ref; fromKey:string; toKey:string; path:string[] };
-type Value = string | number | boolean | null | Value[] | Ref
-    | {kind:'dict';entries:Record<string, Value>}
-    | {kind:'stream';data:Uint8Array;dict:{entries:Record<string, Value>}}
-    | {kind:'name'|'keyword';value:string};
+type Value = import('@mokrew/document/pdf/syntax/pdfValues').PdfValue;
 
 // Full copies renumber references and replace stream Length with a direct
 // length. Number objects by first encounter, including shared or cyclic refs,
@@ -47,10 +44,12 @@ function graphIdentity(tree:Tree) {
         }
     }
     const {Root,Info,ID} = model.trailer.entries;
-    digest.update(JSON.stringify([model.header.version,encode(Root),encode(Info??null),
-        Array.isArray(ID) && ID.length ? encode(ID[0]) : null]));
+    digest.update(JSON.stringify([model.header.version,encode(Root??null),encode(Info??null),
+        Array.isArray(ID) && ID.length ? encode(ID[0]??null) : null]));
     for (let i=0; i<queue.length; ++i) {
-        const object = model.objects.get(queue[i]);
+        const key = queue[i];
+        if (key===undefined) break;
+        const object = model.objects.get(key);
         if (!object) throw new Error('恢复计划中存在无法解析的间接引用。');
         digest.update('\n').update(JSON.stringify(encode(object.value)));
     }
@@ -85,7 +84,7 @@ export function preparePdfZeroOffsetRecovery(source:Uint8Array) {
         || model.resolve(model.trailer.entries.Root)!==model.catalog)
         throw new Error('目录或页面树不完整，无法安全生成恢复副本。');
     const detached:{object:string;field:string;target:string}[] = [];
-    const objects = [];
+    const objects: {ref:Ref;value:Value}[] = [];
     for (const edge of model.objectReferences.unresolved as Missing[]) {
         const parent = model.objects.get(edge.fromKey)?.value;
         // Popup.Parent is optional. Do not invent an owner based on position,
@@ -99,7 +98,7 @@ export function preparePdfZeroOffsetRecovery(source:Uint8Array) {
         detached.push({object:edge.fromKey,field:'Parent',target:edge.toKey});
     }
     const ast = applyPdfDocumentAstMutation(original,{objects});
-    const expected = graphIdentity(ast as Parameters<typeof graphIdentity>[0]);
+    const expected = graphIdentity(ast);
     const retained = new Set(expected.keys);
     const unreachable = [...model.objects.keys()].filter(key=>!retained.has(key));
     const recovery = {
@@ -111,7 +110,7 @@ export function preparePdfZeroOffsetRecovery(source:Uint8Array) {
             ...(unreachable.length ? ['未被目录或文件信息引用的对象不写入恢复副本。'] : [])],
     };
     function verify(reopened:Tree) {
-        if (reopened.model.xref.repairs.length || reopened.model.xref.revisions.length!==1
+        if (reopened.model.xref.repairs?.length || reopened.model.xref.revisions.length!==1
             || reopened.pageTreeRepairs.length || reopened.model.objectReferences.unresolved.length
             || reopened.model.objects.size!==expected.keys.length || graphIdentity(reopened).digest!==expected.digest)
             throw new Error('严格重开后，恢复副本与已确认的对象、引用或内容流不符。');

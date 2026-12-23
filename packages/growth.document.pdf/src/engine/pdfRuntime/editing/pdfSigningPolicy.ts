@@ -173,13 +173,13 @@ function earlierRestrictions(model: PdfDocumentModel, row: PriorSignature, field
 
 const tableKeys = new Set(['Size', 'Prev', 'XRefStm']);
 const streamKeys = new Set([...tableKeys, 'Type', 'W', 'Index', 'Length', 'Filter', 'DecodeParms']);
-export function signingTrailerEntries(model: PdfDocumentModel): Record<string, unknown> {
+export function signingTrailerEntries(model: PdfDocumentModel) {
   const keys = model.xref.sections[0]?.kind === 'stream' ? streamKeys : tableKeys;
   return Object.fromEntries(Object.entries(model.trailer.entries).filter(([key]) => !keys.has(key)));
 }
 
 function normalizedTrailer(model: PdfDocumentModel): Record<string, unknown> {
-  const entries = signingTrailerEntries(model);
+  const entries: Record<string, unknown> = signingTrailerEntries(model);
   if (Array.isArray(entries.ID)) entries.ID = entries.ID[0];
   return entries;
 }
