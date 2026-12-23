@@ -1,4 +1,4 @@
-import type { WordAstContext, WordCommand } from '../../wordTypes.js';
+import type { WordAstContext, WordCommand, WordPartChanges } from '../../wordTypes.js';
 import type { OoxmlDraftEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { bandDefaults } from '../../compatibility/tableBands.js';
 import { newWordPart } from '../../ast/wordNodes.js';
@@ -86,10 +86,15 @@ export function editWordStyles(entries: OoxmlDraftEntries, context: WordAstConte
             const partner = part.nodes.get(linked);
             if (partner && childValue(partner, 'link') === id) patchStyleValue(part.context, partner, 'link', null);
         }
-        if (typeof command.link === 'string') patchStyleValue(part.context, part.nodes.get(command.link), 'link', id);
+        if (typeof command.link === 'string') {
+            const partner = part.nodes.get(command.link);
+            if (partner) patchStyleValue(part.context, partner, 'link', id);
+        }
         if (!previous || JSON.stringify(source) !== original || command.link !== undefined) commitStylePart(part);
     }
 }
+
+type StylePart = NonNullable<ReturnType<typeof openStyles>>;
 
 function openStyles(context: WordAstContext, companion: boolean, create: boolean) {
     const changes = context.partChanges;
@@ -117,7 +122,7 @@ function openStyles(context: WordAstContext, companion: boolean, create: boolean
 }
 
 function styleIndex(root: OoxmlXmlElement) {
-    const nodes = new Map(), duplicates = new Set();
+    const nodes = new Map<string, OoxmlXmlElement>(), duplicates = new Set<string>();
     for (const node of childOoxmlElements(root)) {
         if (!isWord(node, 'style')) continue;
         const id = value(node, 'styleId');
@@ -128,13 +133,13 @@ function styleIndex(root: OoxmlXmlElement) {
     return {nodes, duplicates};
 }
 
-function tableStylePath(part: Record<string, any>, key: string) {
-    const parents = new Set();
+function tableStylePath(part: ReturnType<typeof styleIndex>, key: string | undefined) {
+    const parents = new Set<OoxmlXmlElement>();
     while (key) {
         const node = part.nodes.get(key);
         if (!node || part.duplicates.has(key) || value(node,'type') !== 'table' || parents.has(node)) return;
         parents.add(node);
-        key = childValue(node,'basedOn') as string;
+        key = childValue(node,'basedOn');
     }
     return [...parents];
 }
@@ -149,7 +154,7 @@ export function tableStyleDefinitions(context: WordAstContext, table: OoxmlXmlEl
     if (root) return tableStylePath(styleIndex(root),id);
 }
 
-function commitStylePart(part: Record<string, any>) {
+function commitStylePart(part: StylePart) {
     if (!part.root.name.prefix) ensureNamespace(part.root, part.context.wordPrefix, part.context.wordNamespace);
     part.context.partChanges.write(part.partPath, part.document);
 }
@@ -169,7 +174,7 @@ function validateId(value: unknown) {
     return value;
 }
 
-function allocateStyleId(name: string, parts: any[]) {
+function allocateStyleId(name: string, parts: readonly StylePart[]) {
     const occupied = new Set(parts.flatMap(part => [...part.nodes.keys()].map(fold)));
     const base = name.normalize('NFKC').replace(/[^\p{L}\p{N}_-]/gu, '').slice(0, 200) || 'Style';
     let suffix = 1;
@@ -178,11 +183,11 @@ function allocateStyleId(name: string, parts: any[]) {
     return id;
 }
 
-function checkRelations(nodes: Map<string, any>, styles: Map<string, any>, id: string, type: string, command: WordCommand<'word.createStyle' | 'word.updateStyle' | 'word.deleteStyle'>) {
+function checkRelations(nodes: ReadonlyMap<string, OoxmlXmlElement>, styles: Parameters<typeof effectiveWordStyleParent>[0], id: string, type: string, command: WordCommand<'word.createStyle' | 'word.updateStyle' | 'word.deleteStyle'>) {
     if (command.basedOn !== undefined && command.basedOn !== null) {
         if (!effectiveWordStyleParent(styles, id)) throw new TypeError('A DOCX parent style must have the same type');
         const visited = new Set();
-        for (let cursor = id; cursor !== undefined; cursor = effectiveWordStyleParent(styles, cursor) as string) {
+        for (let cursor: string | undefined = id; cursor !== undefined; cursor = effectiveWordStyleParent(styles, cursor)) {
             if (visited.has(cursor)) throw new Error('DOCX style inheritance cycle');
             visited.add(cursor);
         }
@@ -213,14 +218,14 @@ function validateFormat(type: string, command: WordCommand<'word.createStyle' | 
         for (const [key, value] of Object.entries(command.paragraphFormat)) {
             if (!paragraphKeys.has(key)) throw new TypeError(`Unsupported DOCX style paragraph property: ${key}`);
             if (value === null) continue;
-            if (key === 'alignment' && ['left', 'right', 'center', 'justify', 'distribute', 'start', 'end'].includes(value as string)) continue;
-            if (key === 'lineRule' && ['auto', 'exact', 'atLeast'].includes(value as string)) continue;
+            if (key === 'alignment' && typeof value==='string' && ['left', 'right', 'center', 'justify', 'distribute', 'start', 'end'].includes(value)) continue;
+            if (key === 'lineRule' && typeof value==='string' && ['auto', 'exact', 'atLeast'].includes(value)) continue;
             if (key === 'outlineLevel') {
-                if (Number.isInteger(value) && (value! as number) >= 0 && (value! as number) <= 9) continue;
+                if (typeof value==='number' && Number.isInteger(value) && value >= 0 && value <= 9) continue;
                 throw new TypeError('DOCX style outline level must be an integer from 0 to 9');
             }
             if (booleans.has(key) && typeof value === 'boolean') continue;
-            if (!booleans.has(key) && key !== 'alignment' && key !== 'lineRule' && Number.isFinite(value) && Math.abs(value as number) <= 1584) continue;
+            if (!booleans.has(key) && key !== 'alignment' && key !== 'lineRule' && typeof value==='number' && Number.isFinite(value) && Math.abs(value) <= 1584) continue;
             throw new TypeError(`Invalid DOCX style paragraph property: ${key}`);
         }
     }
@@ -262,10 +267,9 @@ function patchStyle(context: WordAstContext, style: OoxmlXmlElement, command: Wo
     if (command.runFormat && Object.keys(command.runFormat).length) {
         const previous = directWordChild(style, 'rPr');
         const node = previous ?? ensureWordChild(context, style, 'rPr');
-        const filtered: Record<string, any> = {};
+        const filtered = Object.fromEntries(Object.entries(command.runFormat).filter(([key, value]) => value !== null || !runKeys.has(key)));
         for (const [key, value] of Object.entries(command.runFormat)) {
-            if (value === null && runKeys.has(key)) for (const name of runKeys.get(key)!) removeDirectWordChild(node, name);
-            else filtered[key] = value;
+            if (value === null) for (const name of runKeys.get(key) ?? []) removeDirectWordChild(node, name);
         }
         patchRunProperties(context, node, filtered);
         // A fontSize write sets both sizes. A style may deliberately leave
@@ -293,11 +297,13 @@ function reorderStyleChild(style: OoxmlXmlElement, name: string | undefined) {
     style.children.splice(style.children.indexOf(following), 0, node);
 }
 
-function copyStyleInto(part: Record<string, any>, source: OoxmlXmlElement) {
+function copyStyleInto(part: StylePart, source: OoxmlXmlElement | undefined) {
     const id = value(source, 'styleId');
-    if (part.nodes.has(id)) return part.nodes.get(id);
+    if (!id || !source) throw new Error('DOCX style definition was not found');
+    const existing = part.nodes.get(id);
+    if (existing) return existing;
     const clone = cloneOoxmlNode(source);
-    const prefixes = new Map();
+    const prefixes = new Map<string, string>();
     const collect = (element: OoxmlXmlElement) => {
         for (const name of [element.name, ...element.attributes.map(attribute => attribute.name)]) {
             if (name.prefix && !['xml', 'xmlns'].includes(name.prefix)) prefixes.set(name.prefix, name.namespaceUri);
@@ -326,10 +332,11 @@ export function ensureTableStyleBands(context: WordAstContext, table: OoxmlXmlEl
     const pending = [];
     for (const part of parts) {
         const style = part.nodes.get(id);
+        if (!style) return;
         if (value(style, 'default') && !['0','off','false'].includes(value(style, 'default')!)) return;
         const parents = tableStylePath(part,id);
         if (!parents) return;
-        for (const item of defaults(parents as readonly OoxmlXmlElement[])) pending.push({part,style,...item});
+        for (const item of defaults(parents)) pending.push({part,style,...item});
     }
     if (!pending.length) return;
     // An explicit band selection may make the implicit one-row/column
@@ -344,11 +351,11 @@ export function ensureTableStyleBands(context: WordAstContext, table: OoxmlXmlEl
     for (const part of new Set(pending.map(item=>item.part))) commitStylePart(part);
 }
 
-function styleReference(entries: OoxmlDraftEntries, changes: Record<string, any>, parts: any[], id: string, name: string | undefined, owner?: Record<string, any>) {
+function styleReference(entries: OoxmlDraftEntries, changes: WordPartChanges, parts: readonly StylePart[], id: string, name: string | undefined, owner?: Pick<WordAstContext,'document'|'partPath'> & {ref?:OoxmlXmlElement}) {
     const parsed = new Map(parts.map(part => [part.partPath, part]));
     for (const partPath of changes.keys()) {
         const current = parsed.get(partPath);
-        let document = partPath === owner?.partPath ? owner!.document : current?.document ?? changes.peek(partPath);
+        let document = partPath === owner?.partPath ? owner.document : current?.document ?? changes.peek(partPath);
         if (!document) {
             if (!/\.xml$/iu.test(partPath)) continue;
             const source = decodeOoxmlXmlSource(entries.get(partPath)!);

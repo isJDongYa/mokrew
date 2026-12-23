@@ -1224,7 +1224,7 @@ function removeWordCommentAnchors(parent: OoxmlXmlParent, wordNamespace: string,
     }
 }
 
-function findRelatedWordPart(partChanges: WordPartChanges, sourcePartPath: string, relationshipType: RegExp): string | undefined {
+function findRelatedWordPart(partChanges: WordPartChanges, sourcePartPath: string, relationshipType: Pick<RegExp, 'test'>): string | undefined {
     const resolvePart = createOoxmlPartLookup(partChanges);
     const relationshipsPath = resolvePart(relationshipPartPath(sourcePartPath));
     if (!relationshipsPath)

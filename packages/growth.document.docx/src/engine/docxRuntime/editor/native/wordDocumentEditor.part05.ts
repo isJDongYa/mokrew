@@ -212,9 +212,7 @@ function revisionRuns(nodes: readonly OoxmlXmlNode[]): OoxmlXmlElement[] {
 }
 
 function deletedWordRun(context: WordAstContext, run: OoxmlXmlElement): OoxmlXmlElement {
-    const convert = (node: OoxmlXmlNode): OoxmlXmlNode => {
-        if (node.kind !== 'element')
-            return { ...node };
+    const convert = (node: OoxmlXmlElement): OoxmlXmlElement => {
         const localName = isWord(node, 't')
             ? 'delText'
             : isWord(node, 'instrText')
@@ -226,10 +224,10 @@ function deletedWordRun(context: WordAstContext, run: OoxmlXmlElement): OoxmlXml
                 ? node.name
                 : ooxmlName(node.name.prefix || context.wordPrefix, localName, context.wordNamespace),
             attributes: node.attributes.map(({ name, value }) => ({ name, value })),
-            children: node.children.map(convert),
+            children: node.children.map(child => child.kind === 'element' ? convert(child) : { ...child }),
         };
     };
-    return convert(run) as OoxmlXmlElement;
+    return convert(run);
 }
 
 function usedWordRevisionIds(context: WordAstContext): Set<string> {
@@ -396,9 +394,10 @@ function patchTabStops(context: WordAstContext, properties: OoxmlXmlElement, tab
     if (!tabStops.length) return;
     const alignments = new Set(['left', 'start', 'center', 'right', 'end', 'decimal', 'bar', 'num', 'clear']);
     const leaders = new Set(['none', 'dot', 'hyphen', 'underscore', 'heavy', 'middleDot']);
-    const positions = new Set();
+    const positions = new Set<number>();
     const tabs = wordElement(context, 'tabs');
-    for (const stop of [...tabStops].sort((left, right) => left.position - right.position)) {
+    const sorted: WordTabStopEdit[] = [...tabStops];
+    for (const stop of sorted.sort((left, right) => left.position - right.position)) {
         const position = Math.round(stop?.position * 20);
         if (!Number.isFinite(stop?.position) || Math.abs(position) > 31680 || positions.has(position)
             || !alignments.has(stop.alignment) || stop.leader !== undefined && !leaders.has(stop.leader)) {
@@ -478,7 +477,7 @@ function ensureWordListDefinitions(documentPartPath: string, context: WordAstCon
     const related = partChanges.definitionPart('numbering', conventional);
     const numberingPath = related ?? conventional;
     const numberingDocument = openWordNumberingDraft(context, numberingPath);
-    const root = numberingDocument.children.find((node: OoxmlXmlElement): node is OoxmlXmlElement => node.kind === 'element' && node.name.localName === 'numbering');
+    const root = numberingDocument.children.find((node): node is OoxmlXmlElement => node.kind === 'element' && node.name.localName === 'numbering');
     if (!root)
         throw new Error(`DOCX numbering root is missing: ${numberingPath}`);
     const usedAbstractIds = new Set(childOoxmlElements(root)
@@ -523,7 +522,7 @@ function ensureWordCustomListDefinition(context: WordAstContext, definition: Wor
     const related = partChanges.definitionPart('numbering', conventional);
     const numberingPath = related ?? conventional;
     const numberingDocument = openWordNumberingDraft(context, numberingPath);
-    const root = numberingDocument.children.find((node: OoxmlXmlElement): node is OoxmlXmlElement => node.kind === 'element' && node.name.localName === 'numbering');
+    const root = numberingDocument.children.find((node): node is OoxmlXmlElement => node.kind === 'element' && node.name.localName === 'numbering');
     if (!root)
         throw new Error(`DOCX numbering root is missing: ${numberingPath}`);
     const existing = definition.kind === 'picture'
@@ -590,11 +589,11 @@ function ensureWordCustomListDefinition(context: WordAstContext, definition: Wor
     return numId;
 }
 
-function openWordNumberingDraft({ partChanges, wordNamespace }: Record<string, any>, path: string) {
+function openWordNumberingDraft({ partChanges, wordNamespace }: WordAstContext, path: string): OoxmlXmlDocument {
     return partChanges.has(path) ? partChanges.read(path) : newWordPart(wordNamespace, 'numbering');
 }
 
-function insertWordNumberingChild(root: OoxmlXmlElement, child: OoxmlXmlElement, ...following: any[]) {
+function insertWordNumberingChild(root: OoxmlXmlElement, child: OoxmlXmlElement, ...following: string[]) {
     const index = root.children.findIndex(node => node.kind === 'element' && following.includes(node.name.localName));
     root.children.splice(index < 0 ? root.children.length : index, 0, child);
 }
@@ -732,7 +731,7 @@ function pruneGeneratedWordListDefinitions(context: WordAstContext): void {
     if (!numberingPath || !partChanges.has(numberingPath))
         return;
     const document = openWordNumberingDraft(context, numberingPath);
-    const root = document.children.find((node: OoxmlXmlElement): node is OoxmlXmlElement => node.kind === 'element' && node.name.localName === 'numbering');
+    const root = document.children.find((node): node is OoxmlXmlElement => node.kind === 'element' && node.name.localName === 'numbering');
     if (!root)
         throw new Error(`DOCX numbering root is missing: ${numberingPath}`);
     const numbers = childOoxmlElements(root).filter(node => node.name.localName === 'num'
@@ -754,7 +753,7 @@ function pruneGeneratedWordListDefinitions(context: WordAstContext): void {
     }));
     if (removedNumbers.size === 0)
         return;
-    root.children = root.children.filter((node: OoxmlXmlElement) => !(node.kind === 'element' && removedNumbers.has(node)));
+    root.children = root.children.filter(node => !(node.kind === 'element' && removedNumbers.has(node)));
     const referencedAbstractIds = new Set(childOoxmlElements(root)
         .filter(({ name }) => name.localName === 'num')
         .flatMap((number) => {
@@ -775,7 +774,7 @@ function pruneGeneratedWordListDefinitions(context: WordAstContext): void {
         }
         return true;
     }));
-    root.children = root.children.filter((node: OoxmlXmlElement) => !(node.kind === 'element' && removedAbstracts.has(node)));
+    root.children = root.children.filter(node => !(node.kind === 'element' && removedAbstracts.has(node)));
     const retainedPictureIds = new Set(findOoxmlElements(root, context.wordNamespace, 'lvlPicBulletId')
         .flatMap((picture) => {
         const id = getOoxmlAttribute(picture, context.wordNamespace, 'val');
@@ -791,7 +790,7 @@ function pruneGeneratedWordListDefinitions(context: WordAstContext): void {
         collectPictureRelationshipIds(picture, removedRelationshipIds);
         return true;
     }));
-    root.children = root.children.filter((node: OoxmlXmlElement) => !(node.kind === 'element' && removedPictures.has(node)));
+    root.children = root.children.filter(node => !(node.kind === 'element' && removedPictures.has(node)));
     const retainedRelationshipIds = new Set<string>();
     for (const picture of childOoxmlElements(root).filter(({ name }) => name.localName === 'numPicBullet')) {
         collectPictureRelationshipIds(picture, retainedRelationshipIds);

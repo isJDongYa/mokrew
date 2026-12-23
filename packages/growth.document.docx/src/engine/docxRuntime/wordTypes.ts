@@ -233,6 +233,9 @@ type WordCoreCommand =
     }>
   | Readonly<{
       readonly kind: 'word.splitTableCell';
+      readonly rows?: number;
+      readonly columns?: number;
+      readonly columnRatio?: number;
       readonly tableId: string;
       readonly cellId: string;
     }>
@@ -665,7 +668,9 @@ export interface WordTextRunEdit extends RunProperties {
     readonly source: 'br' | 'cr';
     readonly clear?: 'none' | 'left' | 'right' | 'all';
   }>;
+  readonly ligatures?: string;
   readonly symbol?: Readonly<{
+    readonly extended?: boolean;
     readonly codePoint: number;
     readonly fontFamily?: string;
   }>;

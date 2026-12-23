@@ -1,4 +1,4 @@
-type StyleBase = { type: string; basedOn?: string };
+type StyleBase = { type: string|undefined; basedOn?: string };
 
 export function effectiveWordStyleParent(styles: ReadonlyMap<string, StyleBase>, id: string): string | undefined {
   const style = styles.get(id);

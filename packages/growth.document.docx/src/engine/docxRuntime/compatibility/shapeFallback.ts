@@ -5,7 +5,7 @@ import { advanceWordTextVersion } from '../editor/native/wordNativeVersions.js';
 import { nativeWordIdentifier } from '../wordIdentifiers.js';
 
 export type Context = {root:Element; wordNamespace:string};
-type Selection = {selected:number|'fallback'|null; choices:readonly {requires?:readonly {namespace:string}[]}[]};
+type Selection = {selected:number|'fallback'|null; choices:readonly {requires?:readonly {namespace:string|undefined}[]}[]};
 export type Navigation = {
     findAncestor(root:Element, node:Element, predicate:(parent:Element)=>boolean):Element|undefined;
     activeWordElements(context:Context, onAlternate:(selection:Selection, node:Element)=>void):ReadonlySet<Element>;

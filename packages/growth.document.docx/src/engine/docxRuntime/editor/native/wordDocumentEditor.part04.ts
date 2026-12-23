@@ -71,7 +71,7 @@ function resolveWordRevision(context: WordAstContext, revisionId: string, resolu
     }
     const targetRevisionIds = new Set([normalizedId]);
     let matches = 0;
-    const resolveChildren = (parent: OoxmlXmlParent, ancestors: any[] = []) => {
+    const resolveChildren = (parent: OoxmlXmlParent, ancestors: OoxmlXmlParent[] = []) => {
         for (let index = 0; index < parent.children.length; index += 1) {
             const child = parent.children[index]!;
             if (child.kind !== 'element')
@@ -95,7 +95,8 @@ function resolveWordRevision(context: WordAstContext, revisionId: string, resolu
                     ? revisionKind === 'ins' || revisionKind === 'moveTo'
                     : revisionKind === 'del' || revisionKind === 'moveFrom';
                 const [paragraph, properties] = ancestors.slice(-2);
-                if (paragraph && properties && isWord(paragraph, 'p') && isWord(properties, 'pPr') && isWord(parent as OoxmlXmlElement, 'rPr')
+                if (paragraph?.kind === 'element' && properties?.kind === 'element' && parent.kind === 'element'
+                    && isWord(paragraph, 'p') && isWord(properties, 'pPr') && isWord(parent, 'rPr')
                     && (revisionKind === 'ins' || revisionKind === 'del')) {
                     if (!keepsContents) mergeWordParagraphMark(paragraph, properties, ancestors.at(-3));
                     parent.children.splice(index--, 1);
@@ -124,11 +125,11 @@ function resolveWordRevision(context: WordAstContext, revisionId: string, resolu
         throw new Error(`DOCX revision was not found: ${normalizedId}`);
 }
 
-function mergeWordParagraphMark(paragraph: OoxmlXmlElement, properties: OoxmlXmlElement, container: OoxmlXmlElement | undefined) {
+function mergeWordParagraphMark(paragraph: OoxmlXmlElement, properties: OoxmlXmlElement, container: OoxmlXmlParent | undefined) {
     if (!container) return;
     const currentIndex = container.children.indexOf(paragraph);
-    const following = container.children.slice(currentIndex + 1).find(node =>
-        node.kind === 'element' && ['p', 'tbl', 'sdt', 'altChunk', 'sectPr'].includes(node.name.localName)) as OoxmlXmlElement;
+    const following = container.children.slice(currentIndex + 1).find((node): node is OoxmlXmlElement =>
+        node.kind === 'element' && ['p', 'tbl', 'sdt', 'altChunk', 'sectPr'].includes(node.name.localName));
     if (!following || !isWord(following, 'p')) return;
     const followingProperties = childOoxmlElements(following).find(node => isWord(node, 'pPr'));
     const followingIndex = container.children.indexOf(following);
@@ -137,7 +138,7 @@ function mergeWordParagraphMark(paragraph: OoxmlXmlElement, properties: OoxmlXml
         ...(followingProperties ? [followingProperties] : []),
         ...paragraph.children.filter(node => node !== properties),
         ...container.children.slice(currentIndex + 1, followingIndex),
-        ...(following.children as OoxmlXmlElement[]).filter((node: OoxmlXmlElement) => node !== followingProperties),
+        ...following.children.filter(node => node !== followingProperties),
     ];
     container.children.splice(currentIndex + 1, followingIndex - currentIndex);
 }
@@ -265,7 +266,9 @@ function unwrapWordMoveRevisions(context: WordAstContext, parent: OoxmlXmlParent
 }
 
 function retainedWordMoveChildren(context: WordAstContext, member: OoxmlXmlElement | undefined) {
-    return member!.children.map((node: OoxmlXmlNode) => restoreRejectedDeletionText(context, cloneOoxmlNode(node), member!.name.localName as Parameters<typeof restoreRejectedDeletionText>[2], true));
+    const kind = member && wordRevisionContainerKind(member);
+    if (!member || !kind) throw new Error('Missing DOCX move revision');
+    return member.children.map(node => restoreRejectedDeletionText(context, cloneOoxmlNode(node), kind, true));
 }
 
 function resolveWordCrossParagraphMove(context: WordAstContext, range: WordMoveRange, removesRange: boolean) {
@@ -422,7 +425,7 @@ function wordSettingsContext(context: WordAstContext, root: OoxmlXmlElement) {
     return { ...context, wordPrefix: prefix };
 }
 
-function writeWordSettingsPart(context: WordAstContext, { partPath, document }: Record<string, any>) {
+function writeWordSettingsPart(context: WordAstContext, { partPath, document }: WordSettingsPart) {
     context.partChanges.write(partPath, document);
 }
 
@@ -431,7 +434,7 @@ function wordSettingsPartPath(parts: WordPartChanges, documentPartPath: string) 
     return findRelatedWordPart(parts, documentPartPath, {
         test: type => type === OOXML_NAMESPACE.relationshipAttributes + '/settings'
             || type === OOXML_NAMESPACE.strictRelationshipAttributes + '/settings',
-    } as Parameters<typeof findRelatedWordPart>[2]);
+    });
 }
 
 function openWordSettingsPart(documentPartPath: string, context: WordAstContext): WordSettingsPart | undefined {
@@ -439,20 +442,20 @@ function openWordSettingsPart(documentPartPath: string, context: WordAstContext)
     if (!partPath)
         return undefined;
     const document = context.partChanges.read(partPath);
-    const root = document.children.find((node) => (node.kind === 'element'
+    const root = document.children.find((node): node is OoxmlXmlElement => (node.kind === 'element'
         && node.name.namespaceUri === context.wordNamespace
         && node.name.localName === 'settings'));
     if (!root)
         throw new Error(`DOCX settings root is missing: ${partPath}`);
-    return { partPath, document, root: root as OoxmlXmlElement };
+    return { partPath, document, root };
 }
 
 function ensureWordSettingsPart(documentPartPath: string, context: WordAstContext): WordSettingsPart {
     const existing = openWordSettingsPart(documentPartPath, context);
     const partPath = existing?.partPath
         ?? uniquePartPath(context.partChanges, path.posix.dirname(documentPartPath), 'settings.xml');
-    const document = existing?.document ?? newWordPart(context.wordNamespace, 'settings', context.wordPrefix);
-    const root = existing?.root ?? document.children.find((node) => (node.kind === 'element'
+    const document: OoxmlXmlDocument = existing?.document ?? newWordPart(context.wordNamespace, 'settings', context.wordPrefix);
+    const root = existing?.root ?? document.children.find((node): node is OoxmlXmlElement => (node.kind === 'element'
         && node.name.namespaceUri === context.wordNamespace
         && node.name.localName === 'settings'));
     if (!root)
@@ -463,7 +466,7 @@ function ensureWordSettingsPart(documentPartPath: string, context: WordAstContex
         ? 'http://purl.oclc.org/ooxml/officeDocument/relationships/settings'
         : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings', path.posix.relative(path.posix.dirname(documentPartPath), partPath), undefined);
     ensureContentTypeOverride(context.partChanges, `/${partPath}`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml');
-    return { partPath, document, root: root as OoxmlXmlElement };
+    return { partPath, document, root };
 }
 
 function wordRevisionContainerKind(element: OoxmlXmlElement): 'ins' | 'del' | 'moveFrom' | 'moveTo' | undefined {
@@ -518,7 +521,7 @@ function wordParagraphs(context: WordAstContext): OoxmlXmlElement[] {
     return findOoxmlElements(context.document, context.wordNamespace, 'p');
 }
 
-export function activeWordElements(context: WordAstContext, onAlternate: ((...args: any[]) => void) | undefined = undefined) {
+export function activeWordElements(context: WordAstContext, onAlternate?: NonNullable<Parameters<typeof processMarkupCompatibility>[2]>['onAlternate']) {
     const elements = new Set<OoxmlXmlElement>();
     const locked: OoxmlXmlElement[] = [];
     processMarkupCompatibility(context.document, new Set([...SUPPORTED_DOCX_NAMESPACES,...modelNamespaces]), {
@@ -855,28 +858,28 @@ function replaceEditableParagraphContent(context: WordAstContext, paragraph: Oox
 
 // Range boundaries and standalone comment references are not text runs.
 // Keep them between their original neighbors during a tracked rewrite.
-function trackedAnchor(node: OoxmlXmlElement) {
+function trackedAnchor(node: OoxmlXmlNode) {
     if (node.kind !== 'element') return false;
     if (['commentRangeStart','commentRangeEnd','bookmarkStart','bookmarkEnd','proofErr'].some(name=>isWord(node,name))) return true;
     return isWord(node,'r') && !!directWordChild(node,'commentReference')
         && childOoxmlElements(node).every(child=>isWord(child,'rPr') || isWord(child,'commentReference'));
 }
 
-function trackedAnchors(paragraph: OoxmlXmlElement, oldNodes: Iterable<unknown>) {
-    const markers: Record<string, any>[] = [];
-    if (!(paragraph.children as OoxmlXmlElement[]).some(trackedAnchor)) return markers;
+function trackedAnchors(paragraph: OoxmlXmlElement, oldNodes: Iterable<OoxmlXmlNode>) {
+    const markers: {node:OoxmlXmlElement;offset:number}[] = [];
+    if (!paragraph.children.some(trackedAnchor)) return markers;
     const content = new Set(oldNodes);
     let offset = 0;
     for (const node of paragraph.children) {
         if (content.has(node)) offset += wordVisibleTextValue(node).length;
-        else if (trackedAnchor(node as OoxmlXmlElement)) markers.push({offset,node});
+        else if (node.kind==='element' && trackedAnchor(node)) markers.push({offset,node});
     }
     return markers;
 }
 
 // Split the source before wrapping deleted text. Splitting a finished
 // w:del or w:ins would duplicate its revision ID and swallow inner anchors.
-function anchoredSegments(context: WordAstContext, nodes: OoxmlXmlNode[], markers: any[], start: number, wrap = (segment: OoxmlXmlNode[]) => segment) {
+function anchoredSegments(context: WordAstContext, nodes: OoxmlXmlNode[], markers: ReturnType<typeof trackedAnchors>, start: number, wrap = (segment: OoxmlXmlNode[]) => segment) {
     const result = [];
     for (const {offset,node} of markers) {
         const split = splitWordChildrenAtOffset(context, nodes, offset - start);
@@ -890,7 +893,7 @@ function anchoredSegments(context: WordAstContext, nodes: OoxmlXmlNode[], marker
 // Preserve earlier authors' native revision wrappers when typing beside them.
 // Only the unmarked interval may be changed. In particular, never split a
 // prior change into two elements with the same revision ID.
-function editBesideTrackedText(context: WordAstContext, paragraph: OoxmlXmlElement, runs: WordTextRunEdit[], metadata: Record<string, any>) {
+function editBesideTrackedText(context: WordAstContext, paragraph: OoxmlXmlElement, runs: readonly WordTextRunEdit[], metadata: {author?:string; date?:string; adjacentInsertionId?:string}) {
     const properties = directWordChild(paragraph, 'pPr');
     const nodes = childOoxmlElements(paragraph).filter(node => node !== properties);
     const marked = (node: OoxmlXmlElement) => isWord(node,'ins') || isWord(node,'del');
@@ -912,19 +915,19 @@ function editBesideTrackedText(context: WordAstContext, paragraph: OoxmlXmlEleme
     }
     const {before,after} = splitWordChildrenAtOffset(context,nodes,prefix);
     const tail = splitWordChildrenAtOffset(context,after,end-prefix);
-    if ((tail.before as OoxmlXmlElement[]).some(marked) || (tail.before as OoxmlXmlElement[]).some(trackedAnchor)) return false;
+    if (tail.before.some(node => node.kind==='element' && marked(node)) || tail.before.some(trackedAnchor)) return false;
     const {author,date} = validatedRevisionMetadata(metadata);
     const used = usedWordRevisionIds(context);
     const output = [...(properties ? [properties] : []), ...before];
-    const record = (kind: string,content: OoxmlXmlElement[]) => {
+    const record = (kind: 'ins'|'del',content: OoxmlXmlElement[]) => {
         if (!content.length) return;
         const id = nextNumericId(used,0);
         used.add(id);
-        output.push(wordRevisionElement(context,kind as Parameters<typeof wordRevisionElement>[1],id,author,date,content));
+        output.push(wordRevisionElement(context,kind,id,author,date,content));
     };
     const inserted = sliceWordTextRunEdits(runs,prefix,target.length-suffix).map(run=>createEditableRunNode(context,run));
-    const prior = before.at(-1) as OoxmlXmlElement;
-    if (prefix === end && inserted.length && metadata.adjacentInsertionId && prior && isWord(prior, 'ins')
+    const prior = before.at(-1);
+    if (prefix === end && inserted.length && metadata.adjacentInsertionId && prior?.kind==='element' && isWord(prior, 'ins')
         && getOoxmlAttribute(prior, context.wordNamespace, 'id') === metadata.adjacentInsertionId
         && getOoxmlAttribute(prior, context.wordNamespace, 'author') === author) {
         // Keep author, timestamp and revision identity, but retain separate
@@ -1085,7 +1088,7 @@ function replaceEditableParagraphNodes(context: WordAstContext, paragraph: Ooxml
             continue;
         }
         if (isEditableTextContainer(child)
-            || ((options as typeof options & { replaceAnchors: boolean }).replaceAnchors && trackedAnchor(child as OoxmlXmlElement))
+            || (options.replaceAnchors && trackedAnchor(child))
             || (options.replaceNoteReferences && isWordNoteReferenceContainer(context, child))
             || (options.replaceDynamicBlocks && isWordDynamicBlockContainer(child))
             || (options.replaceLastRenderedPageBreaks

@@ -1262,7 +1262,7 @@ function checkedControlDate(value: string) {
 // The Agent addresses a block control by the visible offsets of its story.
 // A paragraph owns its runs and pPr. Never give its surrounding sdtContent
 // (or a neighbouring control) to the run editor as if it were a paragraph.
-function controlRangeOwner(content: OoxmlXmlElement | undefined, multiline: boolean, range: Record<string, any>) {
+function controlRangeOwner(content: OoxmlXmlElement | undefined, multiline: boolean, range: NonNullable<WordCommand<'word.updateContentControl'>['range']>) {
     const nodes = childOoxmlElements(content!);
     if (!nodes.some(node=>isWord(node,'p'))) return { owner:content, current:wordVisibleTextValue(content!), range };
     if (!nodes.every(node=>isWord(node,'p'))) throw new Error('Select a paragraph inside the content control');
@@ -1431,7 +1431,8 @@ function updateWordContentControlValue(entries: OoxmlDraftEntries, pkg: OfficePa
     if (showPlaceholder) displayValue=fallback;
     if (edit && !showPlaceholder) {
         const { startOffset, endOffset, text } = selection!.range;
-        if (edit.runs && (type!=='rich-text' || !Array.isArray(edit.runs) || edit.runs.map((run: Record<string, any>)=>run.text).join('')!==text)) {
+        if (typeof text !== 'string') throw new TypeError('Invalid content control text range');
+        if (edit.runs && (type!=='rich-text' || !Array.isArray(edit.runs) || edit.runs.map(run=>run.text).join('')!==text)) {
             throw new Error('The content control does not accept this formatted text');
         }
         const style = edit.runs ? {runs:edit.runs,styleMode:edit.styleMode}

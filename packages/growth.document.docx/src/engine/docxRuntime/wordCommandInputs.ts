@@ -16,9 +16,14 @@ type TextRange=Range & {paragraphId:string;endParagraphId?:string};
 type Insertion={afterParagraphId?:string};
 type StyleEdit={styleId:string;name?:string;styleType?:string;basedOn?:string;next?:string;link?:string;
   quickFormat?:boolean|null;hidden?:boolean|null;semiHidden?:boolean|null;priority?:number|null;paragraphFormat?:WordParagraphFormatEdit;runFormat?:WordRunPatch};
-export type WordRunPatch = { [K in keyof RunProperties]?: RunProperties[K]|null } & {
-  styleId?:string|null;bold?:boolean|null;italic?:boolean|null;underline?:boolean|null;strike?:boolean|null;
+type NullableRunKey = 'color'|'themeColor'|'border'|'shading'|'fitWidth'|'glyphFill'|'glyphOutline';
+export type WordDirectRunPatch = Omit<RunProperties, NullableRunKey> & {
+  [K in NullableRunKey]?: RunProperties[K]|null;
+} & {
+  styleId?:string|null; clear?:boolean; latinFontTheme?:string; eastAsiaFontTheme?:string; ligatures?:string;
 };
+// Named styles additionally allow clearing an inherited property with null.
+export type WordRunPatch = { [K in keyof WordDirectRunPatch]?: WordDirectRunPatch[K]|null };
 type InlineEdit={text?:string;runs?:readonly WordTextRunEdit[];format?:WordRunPatch;formatOnly?:boolean;split?:boolean};
 type TextEdit=TextRange & InlineEdit & {paragraphFormat?:WordParagraphFormatEdit;beforeInlinePictureId?:string;styleMode?:string;keepEmptyFormat?:boolean};
 type PhoneticGuide={remove?:boolean;guide?:string;language?:string;alignment?:string;fontSize?:number;raise?:number;baseFontSize?:number};

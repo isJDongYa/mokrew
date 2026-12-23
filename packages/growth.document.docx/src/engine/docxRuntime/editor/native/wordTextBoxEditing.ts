@@ -233,11 +233,11 @@ function validatedWordArtText(value: string) {
 // Fit whole line boxes inside the authored text rectangle, without using
 // device fonts or guessing how many characters fit. Only the first label
 // gets an explicit pitch. Subsequent edits retain the source paragraph.
-function newCaptionPitch(surface: any, body: OoxmlXmlElement, placement: OoxmlXmlElement, size: number) {
+function newCaptionPitch(surface: OoxmlXmlElement | undefined, body: OoxmlXmlElement, placement: OoxmlXmlElement, size: number) {
     const natural = Math.round(docxParagraphLeading({},size)*20);
     const extent = childOoxmlElements(placement,placement.name.namespaceUri,'extent')[0];
     const geometry = extent && readWordShapeGeometry(surface,Number(attribute(extent,'cx')),Number(attribute(extent,'cy')));
-    const bounds = (geometry as Record<string, any>)?.textBounds;
+    const bounds = geometry && 'textBounds' in geometry ? geometry.textBounds : undefined;
     if (!bounds || attribute(body,'wrap')==='none') return natural/20;
     const { top, bottom } = wordShapeInsets(body);
     const available = Math.floor((bounds.bottom-bounds.top-Math.round((top+bottom)*12700))/635);
@@ -398,6 +398,7 @@ function insertTextBox(context: WordAstContext, command: WordCommand<'word.inser
         : storyParagraphs(context, command.text ?? '');
     if (effects) {
         const runProperties = findOoxmlElements(paragraph,context.wordNamespace,'rPr')[0];
+        if (!runProperties) throw new Error('Missing DOCX WordArt run properties');
         patchRunProperties(context,runProperties,effects);
     }
     insertBodyBlock(context, command.afterParagraphId, paragraph);
