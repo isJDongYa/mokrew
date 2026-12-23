@@ -1,10 +1,11 @@
 export { pdfSystemGlyphs as editableOcrGlyphs } from './engine/pdfRuntime/font/pdfSystemGlyphs.js';
 
+type Box = [number, number, number, number];
 type Color = [number, number, number];
 type Raster = { width: number; height: number; data: Uint8ClampedArray };
 
-export function editableOcrColors(image: Raster, rect: number[], width: number, height: number,
-  region:number[]=[0,0,width,height], adjacent:{rect:number[]}[]=[]): { background: Color; color: Color; cover:number[] } {
+export function editableOcrColors(image: Raster, rect: Box, width: number, height: number,
+  region:number[]=[0,0,width,height], adjacent:{rect:number[]}[]=[]): { background: Color; color: Color; cover:Box } {
   const left = Math.max(0, Math.floor(rect[0]! / width * image.width));
   const right = Math.min(image.width - 1, Math.ceil(rect[2]! / width * image.width) - 1);
   const top = Math.max(0, Math.floor((1 - rect[3]! / height) * image.height));
@@ -52,7 +53,7 @@ export function editableOcrColors(image: Raster, rect: number[], width: number, 
   // The recognizer can return a box through the antialiased edge of ink.
   // Only extend the background across ink connected to that edge. Preserve
   // the actual text metrics, the user's clipping region and adjacent lines.
-  const cover=[...rect];
+  const cover:Box=[...rect];
   const extend=(side:number,axis:number,index:number,from:number,to:number,step:number,unit:number)=>{
     const sign=side<2?-1:1;
     const cap=Math.min(2,(rect[3]!-rect[1]!)*.15);

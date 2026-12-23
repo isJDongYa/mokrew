@@ -1,5 +1,5 @@
 import type { PdfEnvironment } from '../pdfTypes.js';
-import type { PdfFormEdge, PdfMatrix, PdfNestedImagePath, PdfImageEdit, PdfTextEditTarget } from '../pdfTypes.js';
+import type { PdfFormLocation, PdfFormEdge, PdfMatrix, PdfNestedImagePath, PdfImageEdit, PdfTextEditTarget } from '../pdfTypes.js';
 import type { PdfRefValue, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { privateValue } from '../privateEntries.js';
@@ -25,7 +25,7 @@ type Selection={pageNumber:number;target:FormTarget};
 type Transform={pageNumber:number;target:FormTarget & {formPath?:{calls:PdfFormEdge[]; leaf:FormTarget}};pageTransform:PdfMatrix};
 export type ImageReplacement={
     pageNumber:number; imageName:string; dataBase64:string; mimeType:string; fit?:'preserve'|'contain'|'cover';
-    target:(PdfImageEdit['target'] & {nested?:undefined}) | (PdfFormEdge & {nested:PdfNestedImagePath});
+    target:(PdfImageEdit['target'] & {nested?:undefined}) | (PdfFormLocation & {nested:PdfNestedImagePath});
 };
 type Program=ReturnType<typeof readPdfDocumentContentStreamAst>;
 type Commands=Parameters<typeof createPdfAuthoredContentStreamAst>[2];

@@ -1,3 +1,4 @@
+import type { Pdf2DocumentEditCommand } from './engine/pdfRuntime/pdfTypes.js';
 import { displayGeometry,displayRequest,PdfDisplayCache,pdfDisplayProfiles,type PdfDisplayProfile,type Tile } from './pdf-display.js';
 import { pdfTextImpact } from './engine/pdfRuntime/editing/pdfTextClearance.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -1322,6 +1323,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           }
           const { resolvePdfEditorSelection }=await import('./engine/pdfRuntime/editing/pdfDocumentEditor.js');
           const resolved=resolvePdfEditorSelection(ast,{...command,operation:'replaceTextWithFont'});
+          if (resolved.kind!=='pdf.replaceTextWithFont') throw new TypeError('Expected a PDF font replacement');
           const measured=planPdfTextStyle(model,resolved,engineOptions.environmentBonds,'replacement').replacement;
           if (measured?.fits && command.replacement?.missingOnly) {
             const {previewPdfDocumentAstCommand}=await import('./engine/pdfRuntime/editing/pdfDocumentSession.js');
@@ -1386,9 +1388,9 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           if (typeof page !== 'number' || typeof request.blockRef !== 'string' || typeof request.text !== 'string') {
             throw new RangeError('Invalid PDF OCR block edit');
           }
-          const command = { kind: 'pdf.editOcrBlock', pageNumber: page, blockRef: request.blockRef, text: request.text };
+          const command = { kind: 'pdf.editOcrBlock' as const, pageNumber: page, blockRef: request.blockRef, text: request.text };
           const plan = planPdfOcrBlockEdit(model, command);
-          const prepared = { ...command, glyphs: editableOcrGlyphs(plan.runs.map(run => run.text), engineOptions.environmentBonds) };
+          const prepared: Pdf2DocumentEditCommand = { ...command, glyphs: editableOcrGlyphs(plan.runs.map(run => run.text), engineOptions.environmentBonds) };
           return { command: prepared, edit: pdfEditorIntent(prepared) };
         }
         const plan = planPdfOcrPages(model, request.pages);
@@ -1405,7 +1407,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           const image = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
           pages.push({ pageNumber, region, ...(candidateId?{candidateId}:{}), runs: runs.map(run => ({ ...run, ...editableOcrColors(image, run.rect, width, height,region,runs) })) });
         }
-        const prepared = { kind: 'pdf.writeOcrEditableBlocks', pages, glyphs };
+        const prepared: Pdf2DocumentEditCommand = { kind: 'pdf.writeOcrEditableBlocks', pages, glyphs };
         return { command: prepared, edit: pdfEditorIntent(prepared) };
       }
       if (request.view === 'ocr') {

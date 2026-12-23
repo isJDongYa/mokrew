@@ -12,7 +12,7 @@ import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef, pdfStream } from '@mokrew
 
 type AttachmentCommand = {attachmentId:string};
 type FolderCommand = {folderId:number};
-type CollectionChanges = {values:{key:string;value:unknown}[]};
+type CollectionChanges = {values:{key:string;value:string | number | null}[]};
 type ThumbnailChange = {dataBase64:string|null};
 type CollectionField = ReturnType<typeof pdfCollectionFields>[number];
 const pngByteLimit = 2 * 1024 * 1024;
@@ -28,7 +28,7 @@ function pdfCollectionDate(value: unknown) {
   const parts = typeof value === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/u.exec(value) : null;
   if (!parts) throw new TypeError('集合日期请使用 YYYY-MM-DD 格式。');
   const [, year, month, day] = parts;
-  const date = new Date(value as string);
+  const date = new Date(parts[0]);
   if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0,10) !== value || year === '0000') {
     throw new RangeError('集合日期无效。');
   }

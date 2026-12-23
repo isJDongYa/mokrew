@@ -101,8 +101,7 @@ export function readOcrCandidates(tree:Tree,page:number,candidateId:unknown,offs
     ...(offset+limit<items.length?{nextOffset:offset+limit}:{})};
 }
 
-type InputRun=OcrLine & {lineId?:number;confirmed?:boolean};
-type InputPage={pageNumber:number;region?:number[];candidateId?:string;runs:InputRun[]};
+type InputPage=import('../editing/pdfOcrTextLayer.js').LayerRequest['pages'][number];
 
 type BatchDecision={lineId:number;text:string;confirmed:true};
 type BatchProposal={pageNumber:number;candidateId:string;decisions:BatchDecision[]};
@@ -153,8 +152,7 @@ export function resolveOcrCandidates(base:Tree,staged:Tree,pages:InputPage[],cha
       const corrected=source.text!==run.text;
       if (source.sensitive && !corrected && run.confirmed!==true)throw new Error('请单独核对识别建议中的金额或编号后再确认。');
       const {text,rect,confidence}=run;
-      const colors=run as {background?:number[];color?:number[];cover?:number[]};
-      return {text,rect,confidence,corrected,...(colors.background?{background:colors.background,color:colors.color,cover:colors.cover}:{}),
+      return {text,rect,confidence,corrected,...(run.background?{background:run.background,color:run.color,cover:run.cover}:{}),
         recognition:{channel,revision:candidate.details.engineRevision,pageRevision:candidate.revision,
           line:source.lineId,input:candidate.details.inputSha256,languages:candidate.details.languages.join(',')||'auto',
           reviewed:source.review.length,confirmed:run.confirmed===true||corrected}};

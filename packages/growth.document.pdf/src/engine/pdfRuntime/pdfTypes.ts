@@ -32,12 +32,6 @@ export interface PdfEnvironment {
 
 export type PdfAstSelection = { continued?: boolean; nodeId: string; documentId?: string; revision?: number };
 
-export interface PdfOperation {
-  readonly operation?: string;
-  readonly pageNumber?: number;
-  readonly [property: string]: any;
-}
-
 export interface PdfCcittDecodeParams {
   columns: number;
   rows: number;
@@ -1472,7 +1466,9 @@ export interface PdfStreamLocation {
   streamGenerationNumber: number;
   operatorIndex: number;
 }
-export interface PdfFormEdge extends PdfStreamLocation, PdfAstSelection {
+// The editor resolves an outer node ID to the current page and operator.
+// Nested calls still carry IDs so branch selection can verify every edge.
+export interface PdfFormLocation extends PdfStreamLocation, Partial<PdfAstSelection> {
   streamIndex: number;
   start: number;
   end: number;
@@ -1482,6 +1478,7 @@ export interface PdfFormEdge extends PdfStreamLocation, PdfAstSelection {
   bbox: number[];
   matrix: number[];
 }
+export type PdfFormEdge = PdfFormLocation & PdfAstSelection;
 export interface PdfFormInvocation {
   edge: PdfFormEdge;
   clip: PdfHitClip;
@@ -1654,7 +1651,7 @@ export type PdfSemanticTag = {language?:string; artifact?:boolean; mcid?:number;
 export type PdfTextAnchor = PdfStreamLocation & Partial<PdfAstSelection> & {textOperandIndex:number};
 export type PdfTextEditTarget = PdfTextAnchor & (
   | { formText?:undefined }
-  | (PdfFormEdge & { formText:{calls:PdfFormEdge[]; leaf:PdfTextAnchor} })
+  | (PdfFormLocation & { formText:{calls:PdfFormEdge[]; leaf:PdfTextAnchor} })
 );
 type PdfTextOrigin = {
   formPath?:{calls:PdfFormEdge[]};
@@ -2543,9 +2540,4 @@ export interface PdfImageResourceBuffer {
     pageNumber: number;
     name: string;
   };
-}
-
-export interface PdfEditParameters {
-  readonly kind?: string;
-  readonly [field: string]: any;
 }

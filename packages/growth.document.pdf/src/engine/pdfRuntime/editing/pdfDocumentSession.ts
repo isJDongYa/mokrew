@@ -1,7 +1,8 @@
+import type { PdfEditInput } from './pdfDocumentEditor.js';
 import { finiteArray, rgb } from './pdfAnnotationCommands.js';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
-import type { Pdf2DocumentEditCommand, PdfDocumentMutation, PdfEditParameters, PdfPageModel } from '../pdfTypes.js';
+import type { Pdf2DocumentEditCommand, PdfDocumentMutation, PdfPageModel } from '../pdfTypes.js';
 import type { PdfDictValue, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { isPdfDict, isPdfName, isPdfRef, objectKey, } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -133,12 +134,12 @@ export function openPdf2CertificateProtectedSession(filePath: string, input: Uin
     return Pdf2DocumentSession.openCertificateProtected(filePath, input, identity, options);
 }
 
-export function previewPdfDocumentCommand(model: PdfDocumentModel, command: PdfEditParameters) {
+export function previewPdfDocumentCommand(model: PdfDocumentModel, command: PdfEditInput) {
     const ast = createPdfDocumentAst(model, { repairPageTree:false });
     return previewPdfDocumentAstCommand(ast, command).model;
 }
 
-export function previewPdfDocumentAstCommand(ast: import('../document/pdfDocumentAst.js').PdfDocumentAst, command: PdfEditParameters, environmentBonds?: PdfEnvironment) {
+export function previewPdfDocumentAstCommand(ast: import('../document/pdfDocumentAst.js').PdfDocumentAst, command: PdfEditInput, environmentBonds?: PdfEnvironment) {
     return editPdfDocumentAst(ast, command, { environmentBonds, validateCommand: validatePdfCommand,
         buildMutation:(model,commands)=>buildPdfMutation(model,commands,environmentBonds) }).ast;
 }

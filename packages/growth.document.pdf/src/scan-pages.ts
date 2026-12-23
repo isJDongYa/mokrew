@@ -1,3 +1,4 @@
+import type { Pdf2DocumentEditCommand } from './engine/pdfRuntime/pdfTypes.js';
 import type { CanvasEnvironment } from '@mokrew/contracts/environment';
 import { record } from '@mokrew/contracts/schema';
 import { crc32 } from 'node:zlib';
@@ -6,7 +7,7 @@ import type { createPdfPreviewDocumentSourceFromModel } from './engine/pdfRuntim
 import { pdfPageUserSpaceTransform } from './engine/pdfRuntime/geometry/pdfPageGeometry.js';
 import { transformPdfOcrBox } from './engine/pdfRuntime/editing/pdfOcrTextLayer.js';
 import { parsePdfImageResourceId, parsePdfInlineImageResourceId } from './engine/pdfRuntime/document/pdfResourceIds.js';
-import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
+import { isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { resourceUrl } from '@mokrew/document/native';
 import { adjustScan, editsScanPixels } from './scan-filters.js';
@@ -61,7 +62,7 @@ function scopeInImage(region: unknown, page: Record<string,unknown>, matrix: num
 export async function scanCommands(source:ScanSource, canvas:CanvasEnvironment, page:number, options:ScanFilter, imageSelection:unknown,
   region:unknown, signal:AbortSignal) {
   const {view,images,snapshot}=await scanPage(source,page);
-  const commands:Record<string,unknown>[]=[];
+  const commands:Extract<Pdf2DocumentEditCommand,{kind:'pdf.replaceImage'|'pdf.setPageGeometry'}>[]=[];
   let originalBytes=0, outputBytes=0, removed=0;
   if (editsScanPixels(options)) {
     const rawPage=source.document.pages[page-1];
@@ -91,7 +92,7 @@ export async function scanCommands(source:ScanSource, canvas:CanvasEnvironment, 
     if (!input.mimeType.startsWith('image/')) throw new Error('The selected scan does not have a readable raster format');
     const ref=isPdfDict(table)?table.entries[image.name]:undefined;
     const stream=resolvePdfValue(source.document.objects,ref);
-    const masked=!!((stream as {dict?: {entries:Record<string,unknown>}} | undefined)?.dict?.entries.Mask || (stream as {dict?: {entries:Record<string,unknown>}} | undefined)?.dict?.entries.SMask);
+    const masked=isPdfStream(stream) && !!(stream.dict.entries.Mask || stream.dict.entries.SMask);
     const hidden=Array.isArray(view.textItems) && view.textItems.some(raw=>{
       const item=record(raw);
       return item.source==='ocr'||item.paintsVisibleInk===false||item.glyphOutlineStatus==='not-painted';
@@ -105,7 +106,11 @@ export async function scanCommands(source:ScanSource, canvas:CanvasEnvironment, 
     commands.push({kind:'pdf.replaceImage',pageNumber:page,imageName:image.name,resourceId:image.resourceId,
       mimeType:replacement.mimeType,dataBase64:Buffer.from(replacement.bytes).toString('base64')});
   }
-  if (options.turn) commands.push({kind:'pdf.setPageGeometry',pageNumber:page,rotation:(Number(view.rotation)+options.turn)%360});
+  if (options.turn) {
+    const rotation=(Number(view.rotation)+options.turn)%360;
+    if (rotation!==0 && rotation!==90 && rotation!==180 && rotation!==270) throw new RangeError('Invalid scan page rotation');
+    commands.push({kind:'pdf.setPageGeometry',pageNumber:page,rotation});
+  }
   return {commands,snapshot,originalBytes,outputBytes,removed};
 }
 

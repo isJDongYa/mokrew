@@ -35,7 +35,7 @@ export function pdfAffectedPages(before:Ast,after:Ast,changes:Change[],command?:
   for(const [id,page] of current) if(prior.get(id)?.page!==page.page) ids.add(id);
   return Object.freeze([...ids].map(pageId=>{
     const from=prior.get(pageId),to=current.get(pageId);
-    const image=ids.size===1 && from && to && from.page===command?.pageNumber && to.page===from.page
+    const image=ids.size===1 && from && to && command && 'pageNumber' in command && from.page===command.pageNumber && to.page===from.page
       ? imageImpact(before,after,command) : undefined;
     return Object.freeze({pageId,before:from?.page,after:to?.page,
       region:image ?? Object.freeze({space:'user',extent:'crop',before:from?.bounds,after:to?.bounds})});
@@ -108,7 +108,7 @@ export function pageLineage(base:Ast) {
   const stitched=new Map<string,string>();
   const origins=new Map<string,PageOrigin>();
   return {
-    step(before:Ast,after:Ast,command:{kind:string;pageNumber:number;position:number;pageNumbers?:number[]},imports?:PageOrigin[]) {
+    step(before:Ast,after:Ast,command:import('../pdfTypes.js').Pdf2DocumentEditCommand,imports?:PageOrigin[]) {
       if(command.kind==='pdf.duplicatePage') {
         const source=address(before,command.pageNumber);
         const target=after.pages[command.position-1]!.meta.nodeId;

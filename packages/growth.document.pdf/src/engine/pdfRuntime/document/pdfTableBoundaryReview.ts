@@ -1,3 +1,4 @@
+import { isPdfCommand } from '../editing/pdfCommandInputs.js';
 import { readPdfSemanticAst } from './pdfSemanticAst.js';
 
 type Ast=Parameters<typeof readPdfSemanticAst>[0];
@@ -119,11 +120,13 @@ export function planPdfTableColumns(review:ReturnType<typeof pdfTableBoundaryRev
       throw new Error('第 '+cell.row+' 行第 '+cell.column+' 列无法容纳原文字，请放宽边界。');
     // Shift only the frame edges. Preserve the gutter, text, and MCID associations.
     const factor=(moved[2]-moved[0])/(r-x);
-    commands.push({kind:'pdf.transformVectorShape',target:cell.target,pageNumber:review.page,
-      pageTransform:[factor,0,0,1,moved[0]-factor*x,0]});
+    const command={kind:'pdf.transformVectorShape',target:cell.target,pageNumber:review.page,
+      pageTransform:[factor,0,0,1,moved[0]-factor*x,0]};
+    if(!isPdfCommand(command)) throw new Error('无法定位表格的原生色块。');
+    commands.push(command);
   }
   if(!commands.length)throw new Error('请先移动一条列线。');
-  return {kind:'document.batch',commands};
+  return {kind:'document.batch' as const,commands};
 }
 
 export function approvedPdfTableBounds(review:ReturnType<typeof pdfTableBoundaryReview>,

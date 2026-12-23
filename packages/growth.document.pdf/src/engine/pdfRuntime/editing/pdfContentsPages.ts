@@ -98,9 +98,9 @@ export function planPdfContentsPages(model:PdfDocumentModel, request:Record<stri
   const index=new Map<number,number>();
   for(let n=1;n<=model.getPages().length;n++) if(!removed.has(n))index.set(n,retained.push(n));
   if(!retained.length)throw new Error('至少需要保留一页正文。');
-  const removal=removed.size?[{kind:'pdf.keepPages',pageNumbers:retained}]:[];
+  const removal=removed.size?[{kind:'pdf.keepPages' as const,pageNumbers:retained}]:[];
   if(action==='remove')return {page:Math.min(current.pages[0]!,retained.length),count:0,rows:0,
-    command:{kind:'document.batch',commands:removal}};
+    command:{kind:'document.batch' as const,commands:removal}};
   const title=cleaned(request.title??current.title);
   const topLevel=request.topLevel??current.topLevel;
   const position=request.position??current.pages[0];
@@ -145,8 +145,8 @@ export function planPdfContentsPages(model:PdfDocumentModel, request:Record<stri
     baseline-=5;
   }
   const created=plans.length;
-  const insertions=plans.map((_,i)=>({kind:'pdf.insertBlankPage',position:position+i,width,height}));
-  const writes=plans.map((plan,i)=>{
+  const insertions=plans.map((_,i)=>({kind:'pdf.insertBlankPage' as const,position:position+i,width,height}));
+  const writes=plans.map<ContentsPage>((plan,i)=>{
     const links:ContentsLink[]=[];
     for(const {x,y,width:span,height:lineHeight,right,row} of plan.entries) {
       const pageNumber=row.pageNumber+(row.pageNumber>=position?created:0);
@@ -158,7 +158,7 @@ export function planPdfContentsPages(model:PdfDocumentModel, request:Record<stri
     return {kind:'pdf.writeContentsPage',title,topLevel,timestamp,pageNumber:position+i,runs:plan.content,links,
       glyphs:Object.fromEntries([...characters].map(char=>[char,glyphs[char]!]))};
   });
-  return {page:position,count:created,rows:entries.length,command:{kind:'document.batch',commands:[...removal,...insertions,...writes]}};
+  return {page:position,count:created,rows:entries.length,command:{kind:'document.batch' as const,commands:[...removal,...insertions,...writes]}};
 }
 
 export function buildPdfContentsPage(model:PdfDocumentModel,command:ContentsPage) {

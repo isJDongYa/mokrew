@@ -1,4 +1,5 @@
-import type { Pdf2DocumentEditCommand, PdfEditParameters, PdfEnvironment } from '../pdfTypes.js';
+import type { PdfEditInput } from './pdfDocumentEditor.js';
+import type { Pdf2DocumentEditCommand, PdfEnvironment } from '../pdfTypes.js';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { randomUUID } from 'node:crypto';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
@@ -142,7 +143,7 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
 
     state() { return pdfEditingSessionState(this); }
 
-    stage(command: PdfEditParameters, replay = false) {
+    stage(command: PdfEditInput, replay = false) {
       const before = this.requireAst();
       const certification = this.#certification;
       const result = editPdfDocumentAst(before, command, {
@@ -162,11 +163,11 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
 
     // A stored command already owns its original timestamps, including the
     // absence of a timestamp on older commands. Never consult today's clock.
-    replay(command: PdfEditParameters) { return this.#apply(command, true); }
+    replay(command: PdfEditInput) { return this.#apply(command, true); }
 
-    apply(command: PdfEditParameters) { return this.#apply(command, false); }
+    apply(command: PdfEditInput) { return this.#apply(command, false); }
 
-    #apply(command: PdfEditParameters, replay: boolean) {
+    #apply(command: PdfEditInput, replay: boolean) {
       const before = this.requireAst();
       const {ast:after,replayCommand,structuralChanges,affectedPages,changes,pageRelations}=this.stage(command, replay);
       if (before === after) return Object.freeze({ changed: false, revision: before.revision });
@@ -196,7 +197,7 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
       });
     }
 
-    applyDerived(command: PdfEditParameters) {
+    applyDerived(command: PdfEditInput) {
       const historyBefore = [...this.history];
       const astBefore = this.requireAst();
       const restoreSuggestions = captureOcrRollback(astBefore);
