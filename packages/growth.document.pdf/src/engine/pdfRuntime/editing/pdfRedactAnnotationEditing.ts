@@ -1,5 +1,6 @@
-import type { PdfEditParameters } from '../pdfTypes.js';
-import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import { normalizedBox } from './pdfRedactionCoverage.js';
+import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
+import type { PdfDictValue, PdfValue, PdfRefValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { setPdfNormalAppearance } from './pdfSessionMutationValues.js';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { validatePdfTextString } from './pdfEditingValidation.js';
@@ -7,14 +8,27 @@ import { pdfRedactionPath, pdfRedactionPolygons } from '../geometry/pdfRedaction
 import { encodeFormValue } from './pdfTextAppearanceEditing.js';
 import { pdfAnnotationTimestampEntries } from './pdfAnnotationReviewEditing.js';
 
-export function validatePdfRedactAnnotationCommand(command: PdfEditParameters, { update = false } = {}) {
-    const geometryKeys = ['x', 'y', 'width', 'height'];
+export type RedactionCommand = {
+    x?:number; y?:number; width?:number; height?:number;
+    text?:string; color?:number[]; fillColor?:number[]; opacity?:number;
+    quadPoints?:number[]|null; overlayText?:string|null; repeatOverlayText?:boolean;
+    defaultAppearance?:string|null; justification?:number|null;
+    createdAt?:string; modifiedAt?:string;
+};
+type WriteContext = {
+    command:RedactionCommand; annotationRef:PdfRefValue;
+    nextRef:()=>PdfRefValue; addObject:(ref:PdfRefValue,value:PdfValue)=>void;
+};
+type Rect = [number,number,number,number];
+
+export function validatePdfRedactAnnotationCommand(command: RedactionCommand, { update = false } = {}) {
+    const geometryKeys = ['x', 'y', 'width', 'height'] as const;
     const hasGeometry = geometryKeys.some((key) => command[key] !== undefined);
     if (!update || hasGeometry) {
         if (geometryKeys.some((key) => !Number.isFinite(command[key]))) {
             throw new TypeError('PDF Redact annotation geometry requires finite x, y, width, and height');
         }
-        if (command.width <= 0 || command.height <= 0) {
+        if (command.width===undefined || command.height===undefined || command.width <= 0 || command.height <= 0) {
             throw new RangeError('PDF Redact annotation size must be positive');
         }
     }
@@ -55,11 +69,16 @@ export function validatePdfRedactAnnotationCommand(command: PdfEditParameters, {
     }
 }
 
-export function pdfRedactAnnotationStyle(command: PdfEditParameters, entries: Record<string, any> = {}) {
+export function pdfRedactAnnotationStyle(command: RedactionCommand, entries: Record<string, PdfValue> = {}) {
+    const {x,y,width,height}=command;
+    let rect:Rect;
+    if(x===undefined) rect=normalizedRect(entries.Rect);
+    else {
+        if(y===undefined||width===undefined||height===undefined) throw new TypeError('Incomplete PDF redaction geometry');
+        rect=[x,y,x+width,y+height];
+    }
     return Object.freeze({
-        rect: command.x === undefined
-            ? normalizedRect(entries.Rect)
-            : [command.x, command.y, command.x + command.width, command.y + command.height],
+        rect,
         text: command.text ?? (typeof entries.Contents === 'string' ? entries.Contents : ''),
         color: command.color ?? rgb(entries.C, [0.85, 0.1, 0.1]),
         fillColor: command.fillColor ?? rgb(entries.IC, [0, 0, 0]),
@@ -78,7 +97,7 @@ export function pdfRedactAnnotationStyle(command: PdfEditParameters, entries: Re
             : (typeof entries.DA === 'string' ? entries.DA : undefined),
         justification: command.justification !== undefined
             ? command.justification
-            : (Number.isSafeInteger(entries.Q) ? entries.Q : undefined),
+            : (typeof entries.Q==='number' && Number.isSafeInteger(entries.Q) ? entries.Q : undefined),
     });
 }
 
@@ -86,7 +105,7 @@ export function pdfRedactAnnotationStyle(command: PdfEditParameters, entries: Re
  * Draws an unapplied redaction mark. The stored interior color belongs to the
  * future apply-redactions operation and is intentionally not painted here.
  */
-export function createPdfRedactAnnotationAppearanceStream(style: Record<string, any>) {
+export function createPdfRedactAnnotationAppearanceStream(style: ReturnType<typeof pdfRedactAnnotationStyle>) {
     const width = style.rect[2] - style.rect[0];
     const height = style.rect[3] - style.rect[1];
     const color = style.color.map(formatNumber).join(' ');
@@ -104,7 +123,7 @@ export function createPdfRedactAnnotationAppearanceStream(style: Record<string, 
     });
 }
 
-export function addPdfRedactAnnotation({ command, annotationRef, pageRef, nextRef, addObject }: Record<string, any>) {
+export function addPdfRedactAnnotation({ command, annotationRef, pageRef, nextRef, addObject }: WriteContext & {pageRef:PdfRefValue}) {
     const style = pdfRedactAnnotationStyle(command);
     const appearanceRef = nextRef();
     addObject(appearanceRef, createPdfRedactAnnotationAppearanceStream(style));
@@ -112,7 +131,7 @@ export function addPdfRedactAnnotation({ command, annotationRef, pageRef, nextRe
         Type: name('Annot'), Subtype: name('Redact'), Rect: style.rect,
         ...(style.text ? { Contents: encodeFormValue(style.text) } : {}), F: 4,
         C: [...style.color], IC: [...style.fillColor], CA: style.opacity,
-        ...(style.quadPoints ? { QuadPoints: pdfRedactionPolygons(style.rect!, style.quadPoints).flat(2) } : {}),
+        ...(style.quadPoints ? { QuadPoints: pdfRedactionPolygons(style.rect, style.quadPoints).flat(2) } : {}),
         ...(style.overlayText ? { OverlayText: encodeFormValue(style.overlayText) } : {}),
         ...(typeof style.repeatOverlayText === 'boolean' ? { Repeat: style.repeatOverlayText } : {}),
         ...(style.defaultAppearance ? { DA: style.defaultAppearance } : {}),
@@ -121,7 +140,7 @@ export function addPdfRedactAnnotation({ command, annotationRef, pageRef, nextRe
     }));
 }
 
-export function updatePdfRedactAnnotation({ model, command, entries, annotationRef, nextRef, addObject }: Record<string, any>) {
+export function updatePdfRedactAnnotation({ model, command, entries, annotationRef, nextRef, addObject }: WriteContext & {model:PdfDocumentModel; entries:PdfDictValue['entries']}) {
     const style = pdfRedactAnnotationStyle(command, entries);
     Object.assign(entries, { Rect: style.rect, C: [...style.color], IC: [...style.fillColor], CA: style.opacity });
     if (command.text !== undefined) {
@@ -139,15 +158,15 @@ export function updatePdfRedactAnnotation({ model, command, entries, annotationR
     addObject(annotationRef, dict(entries));
 }
 
-function validateRedactQuadPoints(value: any[]) {
+function validateRedactQuadPoints(value: readonly number[]) {
     if (!Array.isArray(value) || value.length === 0 || value.length % 8 !== 0
         || value.some((item) => !Number.isFinite(item))) {
         throw new TypeError('PDF Redact annotation QuadPoints must contain one or more groups of eight finite coordinates');
     }
     for (let index = 0; index < value.length; index += 8) {
         const points = value.slice(index, index + 8);
-        const xs = [points[0], points[2], points[4], points[6]];
-        const ys = [points[1], points[3], points[5], points[7]];
+        const xs = points.filter((_,i)=>i%2===0);
+        const ys = points.filter((_,i)=>i%2===1);
         if (Math.max(...xs) <= Math.min(...xs) || Math.max(...ys) <= Math.min(...ys)) {
             throw new RangeError('PDF Redact annotation QuadPoints must have positive width and height');
         }
@@ -160,7 +179,7 @@ function validateDefaultAppearance(value: string) {
     }
 }
 
-function cloneOptionalArray(value: any[]) {
+function cloneOptionalArray(value: PdfValue | undefined) {
     return Array.isArray(value) ? [...value] : undefined;
 }
 
@@ -169,25 +188,21 @@ function assignOptionalEntry(entries: Record<string, PdfValue>, key: string, val
     else entries[key] = Array.isArray(value) ? [...value] : value;
 }
 
-function normalizedRect(value: any[]): number[] | null {
-    if (!Array.isArray(value) || value.length !== 4 || value.some((item) => !Number.isFinite(item))) {
-        throw new Error('PDF Redact annotation has no editable Rect');
-    }
-    return [
-        Math.min(value[0], value[2]), Math.min(value[1], value[3]),
-        Math.max(value[0], value[2]), Math.max(value[1], value[3]),
-    ];
+function normalizedRect(value: PdfValue | undefined): Rect {
+    const rect=normalizedBox(value);
+    if (!rect) throw new Error('PDF Redact annotation has no editable Rect');
+    return rect;
 }
 
-function validateRgb(value: any[], label: string) {
+function validateRgb(value: readonly number[], label: string) {
     if (!Array.isArray(value) || value.length !== 3
         || value.some((item) => !Number.isFinite(item) || item < 0 || item > 1)) {
         throw new TypeError(`PDF Redact annotation ${label} must contain three numbers from 0 through 1`);
     }
 }
 
-function rgb(value: any[], fallback: number[]) {
-    return Array.isArray(value) && value.length === 3 && value.every(Number.isFinite)
+function rgb(value: PdfValue | undefined, fallback: number[]) {
+    return Array.isArray(value) && value.length === 3 && value.every((c): c is number=>typeof c==="number"&&Number.isFinite(c))
         ? [...value]
         : [...fallback];
 }

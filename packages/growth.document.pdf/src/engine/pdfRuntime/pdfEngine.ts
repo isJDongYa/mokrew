@@ -319,7 +319,7 @@ class ParsedPdfPreviewDocumentSource {
         const snapshot = createDocumentSnapshot(this.filePath, this.document, viewOptions, this.glyphResources);
         return createPdfPreviewSnapshotFromDocumentSnapshot(snapshot, this.filePath, imageUrlBuilder, this.glyphResources.snapshotSince(renderResourceVersion), viewOptions);
     }
-    comparisonSnapshot(page: number, imageUrlBuilder: any) {
+    comparisonSnapshot(page: number, imageUrlBuilder: (_path: string, id: string) => string) {
         const options = { ...this.options, pageOffset: page - 1, pageLimit: 1, textGeometry: true };
         const snapshot = createDocumentSnapshot(this.filePath, this.document, options as ReadPdfOptions, this.glyphResources);
         return {

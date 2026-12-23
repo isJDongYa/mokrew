@@ -17,7 +17,7 @@ export function pdfInfoXmpChanges(command: PdfEditParameters) {
   return Object.keys(result).length ? result : undefined;
 }
 
-export function validatePdfMetadataCommand(command: PdfEditParameters, validateTextString: (...args: any[]) => any) {
+export function validatePdfMetadataCommand(command: PdfEditParameters, validateTextString: (value: string) => void) {
   if (!command.values || typeof command.values !== 'object' || Object.keys(command.values).length === 0) {
     throw new TypeError('PDF metadata edit must include at least one value');
   }

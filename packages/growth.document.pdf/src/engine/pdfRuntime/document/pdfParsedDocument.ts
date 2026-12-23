@@ -21,7 +21,7 @@ export function createParsedPdfDocumentFromModel(document: PdfDocumentModel) {
         capabilities: analyzePdfDocumentCapabilities(document),
         structure: extractPdfDocumentStructure(document),
         security: document.security,
-        pages: pages.map((page: Record<string, any>) => ({
+        pages: pages.map((page) => ({
             pageNumber: page.pageNumber,
             pageRef: page.pageRef,
             dict: page.dict,

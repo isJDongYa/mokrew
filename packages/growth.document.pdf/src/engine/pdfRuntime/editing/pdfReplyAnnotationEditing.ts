@@ -51,7 +51,7 @@ export function validatePdfAnnotationStateCommand(command: PdfEditParameters, en
     }
 }
 
-export function createPdfReplyAnnotationEntries(command: PdfEditParameters, parentRef: any, pageRef: PdfRefValue) {
+export function createPdfReplyAnnotationEntries(command: PdfEditParameters, parentRef: PdfRefValue, pageRef: PdfRefValue) {
     return {
         Type: name('Annot'), Subtype: name('Text'),
         Rect: [command.x, command.y, command.x + command.width, command.y + command.height],

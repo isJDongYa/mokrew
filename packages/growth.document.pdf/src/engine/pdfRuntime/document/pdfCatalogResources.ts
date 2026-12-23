@@ -1,3 +1,4 @@
+import { pdfBoxCoordinates } from '@mokrew/document/pdf/document/pdfPageTree';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
@@ -164,7 +165,7 @@ function documentRequirements(document: PdfDocumentModel) {
     });
 }
 
-function articleThreads(document: PdfDocumentModel, pages: any[]) {
+function articleThreads(document: PdfDocumentModel, pages: import('@mokrew/document/pdf/syntax/pdfValues').ParsedPdfPage[]) {
     const byRef = new Map(pages.map(page => [reference(page.pageRef), page]));
     return pdfStructureResolvedArray(document, document.catalog.entries.Threads).flatMap(value => {
         const thread = pdfStructureResolvedDict(document,value);
@@ -197,7 +198,7 @@ function articleThreads(document: PdfDocumentModel, pages: any[]) {
     });
 }
 
-function rasterPageStrips(document: PdfDocumentModel, pages: any[]) {
+function rasterPageStrips(document: PdfDocumentModel, pages: import('@mokrew/document/pdf/syntax/pdfValues').ParsedPdfPage[]) {
     return pages.map(page => {
         const resources = pdfStructureResolvedDict(document,page.resources?.entries.XObject);
         const images = Object.entries(resources?.entries ?? {}).flatMap(([name,value]) => {
@@ -218,11 +219,12 @@ function rasterPageStrips(document: PdfDocumentModel, pages: any[]) {
         const consistent = Boolean(width && strips.every((strip,index) => strip.name === 'strip' + index && strip.width === width
             && strip.height! > 0 && strip.colorSpace === strips[0]!.colorSpace && strip.profileRef === strips[0]!.profileRef
             && strip.bitsPerComponent === strips[0]!.bitsPerComponent));
+        const [left,bottom,right,top] = pdfBoxCoordinates(page.mediaBox);
         const height = consistent ? strips.reduce((sum, strip) => sum + strip.height!,0) : undefined;
         return { pageNumber:page.pageNumber, strips, unspecifiedImages:images.filter(image => !strips.includes(image)).map(image => image.name),
             ...(consistent ? { width, height, pixelsPerInch: [
-                Math.round(720 * width! / (page.mediaBox[2] - page.mediaBox[0])) / 10,
-                Math.round(720 * height! / (page.mediaBox[3] - page.mediaBox[1])) / 10,
+                Math.round(720 * width! / (right - left)) / 10,
+                Math.round(720 * height! / (top - bottom)) / 10,
             ] } : {}) };
     });
 }

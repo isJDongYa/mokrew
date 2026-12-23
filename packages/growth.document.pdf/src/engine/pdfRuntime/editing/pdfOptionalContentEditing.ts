@@ -47,7 +47,7 @@ function alternateConfigValue(model: PdfDocumentModel, properties: Record<string
   return indexMatch ? entries[Number(indexMatch[1])] : undefined;
 }
 
-function replaceRefState(refs: PdfRefValue[], target: Record<string, any>, include: boolean) {
+function replaceRefState(refs: PdfRefValue[], target: PdfRefValue, include: boolean) {
   const next = refs.filter((entry) => !sameRef(entry, target as PdfValue | undefined));
   if (include) next.push(target as PdfRefValue);
   return next;

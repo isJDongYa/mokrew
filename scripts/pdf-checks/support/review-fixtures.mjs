@@ -18,7 +18,7 @@ function objectsFor(version) {
   };
   const add = value => set(reserve(), value);
   // Preserve the authored object numbers and the requested file header for the inputs.
-  const finish = (root, info) => createPdfFile(objects, root, info, version);
+  const finish = (root, info, permanentId) => createPdfFile(objects, root, info, version, permanentId);
   return { add, set, reserve, finish };
 }
 
@@ -197,8 +197,8 @@ export function createReview(version) {
 
   const original = finish(root, info);
   const fileId = Buffer.from(sha(original).slice(0, 32), 'hex').toString('latin1');
-  const ast = parse(original);
-  const bytes = compile(apply(ast, { trailerEntries: { ID: [fileId, fileId] } }));
+  // File identifiers belong to the writer, including when authoring the 1.7 fixture.
+  const bytes = finish(root, info, fileId);
   return { bytes, annotations: inventory };
 }
 

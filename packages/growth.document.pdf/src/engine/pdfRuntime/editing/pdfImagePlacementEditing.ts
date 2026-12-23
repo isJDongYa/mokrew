@@ -178,7 +178,7 @@ function isPageOwnedStream(model: PdfDocumentModel, pageRef: PdfRefValue, conten
     return (incoming.get(key) ?? []).every(owner => owners.has(owner.fromKey!));
 }
 
-function pageContentSources(model: PdfDocumentModel, rawContents: any, resolveValue: (...args: any[]) => any) {
+function pageContentSources(model: PdfDocumentModel, rawContents: import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined, resolveValue: (...args: any[]) => any) {
     return contentEntries(rawContents, resolveValue(rawContents)).flatMap((entry) => {
         if (!isPdfRef(entry)) return [];
         const value = resolveValue(entry);

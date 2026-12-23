@@ -18,7 +18,7 @@ export function inspectPdfPageTransparency(document: PdfDocumentModel,page: PdfP
     const stack=new Set();
     let unresolved=false;
     let operationBudget=1_000_000;
-    const resources=(pool: any,kind: string,name: string | null)=>entry(dict(entry(pool,kind)),name!);
+    const resources=(pool: PdfDictValue,kind: string,name: string | null)=>entry(dict(entry(pool,kind)),name!);
 
     function nonNormal(value: Record<string, any>) {
         const name=names(Array.isArray(value) ? value[0] : value);
@@ -41,7 +41,7 @@ export function inspectPdfPageTransparency(document: PdfDocumentModel,page: PdfP
         if (fill && graphics.fill<1) reasons.add('nonstroke-alpha');
         if (stroke && graphics.stroke<1) reasons.add('stroke-alpha');
     }
-    function image(row: PdfDictValue,pool: any,reference: string | null) {
+    function image(row: PdfDictValue,pool: PdfDictValue,reference: string | null) {
         if (inspectImage) {
             const space=names(entry(row,'ColorSpace')??entry(row,'CS'));
             const device=({G:'DeviceGray',RGB:'DeviceRGB',CMYK:'DeviceCMYK'})[space!]??space;
@@ -74,7 +74,7 @@ export function inspectPdfPageTransparency(document: PdfDocumentModel,page: PdfP
             unresolved=true;
         } finally { stack.delete(item); }
     }
-    function pattern(value: Record<string, any>,pool: any,graphics: Record<string, any>,depth: number) {
+    function pattern(value: Record<string, any>,pool: PdfDictValue,graphics: Record<string, any>,depth: number) {
         if (isPdfStream(value) && entry(value.dict,'PatternType')===1) stream(value,pool,graphics,depth);
         else {
             const row=dict(value);
@@ -130,7 +130,7 @@ export function inspectPdfPageTransparency(document: PdfDocumentModel,page: PdfP
             if (!fill && !stroke) continue;
             draw(state,fill,stroke);
             if (inspectPaint) {
-                const observe=(kind: string,space: any,origin=pool,object?: any)=>inspectPaint({node,index,stream:streamSource,kind,space,pool:origin,object});
+                const observe=(kind: string,space: PdfValue | undefined,origin=pool,object?: PdfValue | undefined)=>inspectPaint({node,index,stream:streamSource,kind,space,pool:origin,object});
                 const paint=(kind: string,selection: Record<string, any>)=>observe(kind,selection?.space ?? {kind:'name',value:'DeviceGray'},selection?.pool);
                 if (operator==='Do' || operator==='BI') {
                     const object=operator==='BI' ? node.inlineImage : resources(pool,'XObject',name);

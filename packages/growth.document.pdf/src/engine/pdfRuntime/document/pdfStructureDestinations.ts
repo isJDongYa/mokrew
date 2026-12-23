@@ -24,7 +24,7 @@ function tag(document: PdfDocumentModel,value: PdfValue | undefined) {
     return dict && (type==='StructElem' || type===null && pdfNameValue(pdfStructureResolvedValue(document,dict.entries.S))) ? dict : undefined;
 }
 
-function elementPage(document: PdfDocumentModel,element: PdfDictValue,pageNumbers: Map<string, any>) {
+function elementPage(document: PdfDocumentModel,element: PdfDictValue,pageNumbers: ReadonlyMap<string, number>) {
     const seen=new Set();
     const firstPage=(node: PdfDictValue | null)=>{
         const ref=node?.entries.Pg;
@@ -57,7 +57,7 @@ function elementPage(document: PdfDocumentModel,element: PdfDictValue,pageNumber
     }
 }
 
-export function snapshotPdfStructureDestination(document: PdfDocumentModel,value: unknown,pageNumbers: ReadonlyMap<string, any> | undefined,remote=false) {
+export function snapshotPdfStructureDestination(document: PdfDocumentModel,value: unknown,pageNumbers: ReadonlyMap<string, number> | undefined,remote=false) {
     const array=pdfStructureResolvedValue(document,value);
     if (!Array.isArray(array)) return undefined;
     const fit=pdfNameValue(pdfStructureResolvedValue(document,array[1]));
@@ -74,5 +74,5 @@ export function snapshotPdfStructureDestination(document: PdfDocumentModel,value
     const elementId=id ?? pdfStructureStringValue(pdfStructureResolvedValue(document,element?.entries.ID));
     const role=pdfNameValue(pdfStructureResolvedValue(document,element?.entries.S));
     return {fit,parameters,...(ref ? {elementRef:ref} : {}),...(elementId ? {elementId} : {}),...(role ? {role} : {}),
-        ...(element && pageNumbers ? elementPage(document,element,pageNumbers as Parameters<typeof elementPage>[2]) : {})};
+        ...(element && pageNumbers ? elementPage(document,element,pageNumbers) : {})};
 }

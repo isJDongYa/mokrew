@@ -33,7 +33,7 @@ function sampledPdfTransferFunction(objects: Map<string, PdfIndirectObject>, val
         ...(sourceSnapshot(value) ? { source: sourceSnapshot(value) } : {}),
     };
 }
-function transferCurve(objects: Map<string, PdfIndirectObject>, value: PdfValue, resolved: any, options: Record<string, any>) {
+function transferCurve(objects: Map<string, PdfIndirectObject>, value: PdfValue, resolved: any, options: { allowDefault?: boolean; minimum?: number; }) {
     const name = pdfNameValue(resolved);
     if (name === 'Identity') {
         return { kind: 'identity' as const };

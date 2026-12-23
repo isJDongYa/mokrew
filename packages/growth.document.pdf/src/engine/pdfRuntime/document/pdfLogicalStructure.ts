@@ -181,7 +181,7 @@ function structureAttributeValue(document: PdfDocumentModel, value: PdfValue | u
 // For standard scalar and array attributes the logical value may itself
 // be indirect. Preserve reference identities in the raw attribute snapshot.
 // Never project a referenced dictionary, stream, or cyclic array as text.
-function attributeOperand(document: PdfDocumentModel, value: PdfValue | undefined, budget: Record<string, any>, depth=0): any {
+function attributeOperand(document: PdfDocumentModel, value: PdfValue | undefined, budget: { left: number; }, depth=0): any {
     if (depth>5 || --budget.left<0) return;
     const resolved=resolvePdfValue(document.objects,value);
     if (Array.isArray(resolved)) {

@@ -1,15 +1,17 @@
+import { pdfBoxCoordinates } from '@mokrew/document/pdf/document/pdfPageTree';
 type Point = [number, number];
 
 export function pdfRedactionPolygons(rect: number[], coordinates: unknown): Point[][] {
-  const [left, bottom, right, top] = rect as [number, number, number, number];
+  const [left, bottom, right, top] = pdfBoxCoordinates(rect);
   const rectangle: Point[] = [[left, bottom], [right, bottom], [right, top], [left, top]];
   if (!Array.isArray(coordinates) || !coordinates.length || coordinates.length % 8 !== 0) return [rectangle];
+  if (!coordinates.every((value: unknown):value is number => typeof value==='number' && Number.isFinite(value))) return [rectangle];
   const polygons: Point[][] = [];
   for (let offset = 0; offset < coordinates.length; offset += 8) {
     const points: Point[] = [];
     for (let index = offset; index < offset + 8; index += 2) {
       const x = coordinates[index], y = coordinates[index + 1];
-      if (!Number.isFinite(x) || !Number.isFinite(y) || x < left - .001 || x > right + .001 || y < bottom - .001 || y > top + .001) {
+      if (x===undefined || y===undefined || x < left - .001 || x > right + .001 || y < bottom - .001 || y > top + .001) {
         return [rectangle];
       }
       points.push([x, y]);

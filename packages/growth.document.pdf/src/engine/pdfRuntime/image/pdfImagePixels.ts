@@ -29,7 +29,7 @@ export function decodePdfImagePixels(context: PdfImageEncodingContext, stream: P
     // A subsidiary soft mask takes precedence over both forms of /Mask.
     const colorKeyMask = embeddedMask || alpha ? null : numberArray(context.resolveValues!(stream.dict.entries.Mask));
     const colorChannels=jpx?.colorChannels ?? Array.from({length:sampleComponents},(_,index)=>index).filter(index=>index!==jpx?.alphaChannel);
-    const matteSpace = colorSpace.kind === 'Indexed' ? (colorSpace as typeof colorSpace & { baseSpace: any }).baseSpace : colorSpace;
+    const matteSpace = colorSpace.kind === 'Indexed' ? (colorSpace).baseSpace : colorSpace;
     const matte = matteSpace && (alpha as typeof alpha & { matte: any[] })?.matte?.length === pdfImageComponentCount(matteSpace) ? (alpha as typeof alpha & { matte: any }).matte : null;
     const renderingIntent = nameValue(context.resolve!(stream.dict.entries.Intent)) ?? context.colorContext.renderingIntent;
     const colorContext = { ...context.colorContext, renderingIntent };
@@ -39,7 +39,7 @@ export function decodePdfImagePixels(context: PdfImageEncodingContext, stream: P
             const pixel = y * width + x;
             const rawSamples = readPdfImageRawSamples(data, width, sampleComponents, bitsPerComponent, x, y);
             const colorSamples = colorChannels.map((channel: number)=>rawSamples[channel]);
-            const opacity = (alpha as typeof alpha & { opacityAt: (...args: any[]) => any })?.opacityAt(x, y) ?? (embeddedMask
+            const opacity = (alpha)?.opacityAt(x, y) ?? (embeddedMask
                 ? clampUnit(decodePdfImageSample(rawSamples[jpx!.alphaChannel] ?? 0, bitsPerComponent, [0, 1], 0))
                 : 1);
             // Convert associated JPEG 2000 samples back to straight colour before PNG applies opacity.

@@ -190,14 +190,14 @@ export function writePdfFormDefinition(model: PdfDocumentModel, command: PdfOper
 }
 // Field defaults live on the terminal field. Visibility and border paint are
 // widget-local. Never overwrite an appearance stream shared by another widget.
-function updateFieldSettings(model: PdfDocumentModel,field: PdfFormFieldSnapshot,current: Record<string, any>,settings: Record<string, any>,changes: any[],appearances: any[],nextRef: (...args: any[]) => any){
+function updateFieldSettings(model: PdfDocumentModel,field: PdfFormFieldSnapshot,current: { ref: import('@mokrew/document/pdf/syntax/pdfValues').PdfRefValue | null; entries: { [x: string]: PdfValue; }; },settings: Record<string, any>,changes: any[],appearances: any[],nextRef: (...args: any[]) => any){
     if(!settings || typeof settings!=='object' || !['Tx','Ch','Btn'].includes(field.type!))throw new Error('请选择可修改的表单字段。');
     const entries=current.entries;
     const selected=field.widgets?.find(item=>item.id===settings.widgetId);
     if(!selected?.ref || (selected.flags??0)&(64|128|512))throw new Error('所选控件已锁定或发生变化。');
     const updated={...field};
     const widgets=new Map([[field.ref,current]]);
-    function dictionary(widget: Record<string, any>){
+    function dictionary(widget: import('../pdfTypes.js').PdfAnnotationSnapshot){
         if(!widgets.has(widget.ref)){
             const obj=fieldObject(model,widget.ref);
             widgets.set(widget.ref,obj);

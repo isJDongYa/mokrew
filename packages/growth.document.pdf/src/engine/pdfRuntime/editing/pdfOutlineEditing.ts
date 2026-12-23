@@ -90,7 +90,7 @@ function validateOutlineView(command: PdfEditParameters) {
     }
 }
 
-export function validatePdfOutlineCommand(model: PdfDocumentModel, command: PdfEditParameters, pageCount: unknown, validatePageNumber: (...args: any[]) => any) {
+export function validatePdfOutlineCommand(model: PdfDocumentModel, command: PdfEditParameters, pageCount: number, validatePageNumber: (pageNumber: number, pageCount: number) => void) {
     const allowMissingRoot = command.kind === 'pdf.addOutlineItem' && command.parentOutlineId == null;
     const root = editableOutlineRootContext(model, allowMissingRoot);
     if (command.kind === 'pdf.addOutlineItem') {
@@ -191,7 +191,7 @@ function replaceLink(context: Record<string, any>, itemRef: PdfRefValue, key: st
     context.replaceEntries(itemRef, entries);
 }
 
-function detachOutlineItem(context: Record<string, any>, itemRef: any) {
+function detachOutlineItem(context: Record<string, any>, itemRef: PdfRefValue) {
     const item = context.pendingDict(itemRef);
     if (!item || !isPdfRef(item.entries.Parent)) throw new Error('PDF outline item has no editable Parent');
     const parentRef = item.entries.Parent;
@@ -219,7 +219,7 @@ function detachOutlineItem(context: Record<string, any>, itemRef: any) {
     context.replaceEntries(itemRef, detachedEntries);
 }
 
-function attachOutlineItem(context: Record<string, any>, itemRef: any, parentRef: any, position: number) {
+function attachOutlineItem(context: Record<string, any>, itemRef: PdfRefValue, parentRef: any, position: number) {
     const children = pendingChildRefs(context, parentRef);
     const insertionIndex = position === undefined ? children.length : position - 1;
     const previousRef = children[insertionIndex - 1] ?? null;

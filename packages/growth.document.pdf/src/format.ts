@@ -954,7 +954,14 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
       }
       // Compare the planned, already sanitized model to a fresh parse of the downloaded file.
       // Only digests and page coordinates leave this process. Object references change on full rewrite.
-      async function redactionChecks(model:PdfDocumentModel,ranges:{page:number;polygons:unknown[]}[]) {
+      type SelectionRanges=Parameters<typeof verifyRedactedPage>[2];
+      function validRange(value:unknown):value is SelectionRanges[number] {
+        if (!value || typeof value!=='object' || !('page' in value) || !Number.isSafeInteger(value.page)
+          || !('polygons' in value) || !Array.isArray(value.polygons) || !value.polygons.length) return false;
+        return value.polygons.every((polygon:unknown)=>Array.isArray(polygon) && polygon.length===4 &&
+          polygon.every((point:unknown)=>Array.isArray(point) && point.length===2 && point.every(Number.isFinite)));
+      }
+      async function redactionChecks(model:PdfDocumentModel,ranges:SelectionRanges) {
         const reader=pdf.createPdfPreviewDocumentSourceFromModel('redaction.pdf',model,engineOptions);
         const digest=(data:unknown)=>createHash('sha256').update(JSON.stringify(data,(_,value)=>
           typeof value==='number' ? Math.round(value*1e5)/1e5 : value)).digest('hex');
@@ -998,10 +1005,8 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         const result={matches:true,revisions:parsed.xref.revisions.length,pages:parsed.getPages().length,pendingMarks:pending.length};
         const expected=request.checks;
         if (!Array.isArray(expected) || !expected.length || expected.length>250) return {...result,contentMatches:false};
-        const ranges=expected.flatMap(entry=>entry.regions);
-        if (ranges.length>250 || ranges.some(range=>!Number.isSafeInteger(range.page) || !Array.isArray(range.polygons)
-          || !range.polygons.length || range.polygons.some((polygon:unknown)=>!Array.isArray(polygon) || polygon.length!==4
-            || polygon.some(point=>!Array.isArray(point) || point.length!==2 || !point.every(Number.isFinite))))) {
+        const ranges=expected.flatMap(entry=>record(entry,'PDF 脱敏核验').regions);
+        if (ranges.length>250 || !ranges.every(validRange)) {
           throw new Error('请选择有效的脱敏核验范围。');
         }
         const actual=await redactionChecks(parsed,ranges);

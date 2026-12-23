@@ -43,7 +43,7 @@ function algorithm(value: any, contextTag?: number) {
     requirePdfMac(fields.length === 1 || fields.length === 2 && tag(fields[1],5),'unexpected algorithm parameters');
     return oid(fields[0]);
 }
-function octets(value: Record<string, any>, number = 4, tagClass = 1) {
+function octets(value: OctetString, number = 4, tagClass = 1) {
     requirePdfMac(tag(value,number,tagClass) && !value.idBlock.isConstructed && !value.lenBlock.isIndefiniteForm,'invalid byte string');
     return Buffer.from(value.valueBlock.valueHexView);
 }
@@ -182,7 +182,7 @@ export function verifyPdfAttachedMac(file: Buffer, encryption: PdfDictValue, cov
     return digestName;
 }
 
-function tokenEncoder(cryptography: typeof import('node:crypto'), fileKey: Buffer, salt: any, digestName: string) {
+function tokenEncoder(cryptography: typeof import('node:crypto'), fileKey: Buffer, salt: Buffer<ArrayBuffer>, digestName: string) {
     const digestOid = [...digestAlgorithms].find(([, name]) => name === digestName)?.[0];
     requirePdfMac(digestOid, 'invalid digest algorithm for incremental save');
     const key = cryptography.randomBytes(32);
@@ -200,7 +200,7 @@ function tokenEncoder(cryptography: typeof import('node:crypto'), fileKey: Buffe
         kek = Buffer.from(cryptography.hkdfSync('sha256',fileKey,salt,Buffer.from('PDFMAC'),32));
         const wrap = cryptography.createCipheriv('id-aes256-wrap',kek,Buffer.alloc(8,0xa6));
         const wrappedKey = Buffer.concat([wrap.update(key),wrap.final()]);
-        function encode(documentDigest: any) {
+        function encode(documentDigest: NonSharedBuffer) {
             const integrity = der(sequence(zero(),bytes(documentDigest)));
             const integrityDigest = documentHash(cryptography,digestName).update(integrity).digest();
             const attrs = [

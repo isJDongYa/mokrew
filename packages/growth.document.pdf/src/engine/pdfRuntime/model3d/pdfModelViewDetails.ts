@@ -151,14 +151,14 @@ function modelMarkupTarget(document:ReaderDocument,source:ReturnType<typeof entr
     return {artwork:actualArtwork,selected};
 }
 
-export function pdfModelMarkupIsVisible(document:ReaderDocument,raw:ReaderObject,page?:{dict:{entries:Record<string,any>}}) {
+export function pdfModelMarkupIsVisible(document:ReaderDocument,raw:ReaderObject,page?:import('@mokrew/document/pdf/syntax/pdfValues').ParsedPdfPage) {
     const source=entries(document,raw);
     if (source.name('Subtype')!=='Markup3D') return true;
     const target=modelMarkupTarget(document,source,page);
     return !!target?.selected && target.selected===source.get('3DV');
 }
 
-export function pdfModelExternalMarkup(document:ReaderDocument,raw:ReaderObject,page?:{dict:{entries:Record<string,any>}}) {
+export function pdfModelExternalMarkup(document:ReaderDocument,raw:ReaderObject,page?:import('@mokrew/document/pdf/syntax/pdfValues').ParsedPdfPage | undefined) {
     const source=entries(document,raw);
     if (source.name('Subtype')!=='Markup3D') return undefined;
     const view=source.get('3DV');

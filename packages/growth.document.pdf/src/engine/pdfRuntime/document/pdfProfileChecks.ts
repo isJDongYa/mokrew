@@ -8,7 +8,7 @@ function requiredAppearance(annotation: Record<string, any>) {
     return (!Array.isArray(rect) || rect[0] !== rect[2] || rect[1] !== rect[3]) && ['3D','RichMedia'].includes(annotation.subtype);
 }
 
-export function pdfDeclaredProfileChecks(document: PdfDocumentModel, declarations: any[], logicalStructure: PdfLogicalStructureSnapshot | undefined, pageAnnotations: Record<string, any>) {
+export function pdfDeclaredProfileChecks(document: PdfDocumentModel, declarations: any[], logicalStructure: PdfLogicalStructureSnapshot | undefined, pageAnnotations: Map<number, import('../pdfTypes.js').PdfAnnotationSnapshot[]>) {
     return declarations.flatMap(({ label }) => {
         if (label === 'PDF/A-4f') {
             const names = pdfStructureResolvedDict(document,document.catalog.entries.Names);

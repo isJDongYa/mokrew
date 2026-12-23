@@ -52,7 +52,7 @@ export function pdfAnnotationAppearanceValue(objects: Map<string, PdfIndirectObj
     if (candidates.length===1) return candidates[0];
     return null;
 }
-export function normalPdfAnnotationAppearanceValue(objects: Map<string, PdfIndirectObject>,annotation: Record<string, any>) {
+export function normalPdfAnnotationAppearanceValue(objects: Map<string, PdfIndirectObject>,annotation: PdfDictValue) {
     return pdfAnnotationAppearanceValue(objects,annotation);
 }
 export function pdfAnnotationAppearanceStream(objects: Map<string, PdfIndirectObject>,annotation: PdfDictValue,phase: string) {

@@ -152,6 +152,7 @@ export class PdfDocumentModel {
         }
         this.objectReferences = indexPdfObjectReferences(this.objects, this.trailer);
     }
+    resolve(value: PdfValue, depth?: number): PdfValue;
     resolve(value: PdfValue | undefined, depth?: number): PdfValue | undefined;
     resolve(value: unknown, depth?: number): unknown;
     resolve(value: unknown, depth = 0): unknown {

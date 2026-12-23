@@ -34,12 +34,18 @@ const textFields = [['name', 'NM'], ['title', 'T'], ['subject', 'Subj'], ['conte
 const numberFields = [['flags', 'F'], ['opacity', 'CA'], ['justification', 'Q']];
 const booleanFields = [['open', 'Open'], ['repeat', 'Repeat']];
 const nameFields = [['iconName', 'Name'], ['symbol', 'Sy'], ['intent', 'IT'], ['replyType', 'RT']];
-const rgb = (value: number[], fallback?: number[]) => value?.length === 3 ? value : value?.length === 1 ? [value[0], value[0], value[0]]
-  : value?.length === 4 ? value.slice(0, 3).map((channel: number) => (1 - channel) * (1 - value[3]!)) : fallback;
+function rgb(value: number[] | undefined, fallback?: number[]) {
+  if (!value) return fallback;
+  if (value.length===3) return value;
+  const [gray,,,black]=value;
+  if (value.length===1 && gray!==undefined) return [gray,gray,gray];
+  if (value.length===4 && black!==undefined) return value.slice(0,3).map(channel=>(1-channel)*(1-black));
+  return fallback;
+}
 const resolve = (document: Pick<PdfDocumentModel, "objects">, value: PdfValue | undefined) => resolvePdfValue(document.objects, value);
 const comparisons = (value: unknown) => JSON.stringify(value, (_key, item) => typeof item === 'number' ? Number(item.toFixed(6)) : item);
 
-function pageAnnotations(document: Pick<PdfDocumentModel, "objects">, pages: any[]) {
+function pageAnnotations(document: Pick<PdfDocumentModel, "objects">, pages: import('@mokrew/document/pdf/syntax/pdfValues').ParsedPdfPage[]) {
   const byPage = new Map();
   for (const page of pages) {
     const array = resolve(document, page.dict.entries.Annots);

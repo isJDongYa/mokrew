@@ -14,7 +14,7 @@ function pdfBooleanPair(value: unknown): [boolean, boolean] {
         typeof values[1] === 'boolean' ? values[1] : false,
     ];
 }
-function functionShading(objects: Map<string, PdfIndirectObject>, dict: PdfDictValue, functionValue: any, resources: PdfDictValue | null, metadata: Record<string, any>, environmentBonds: PdfEnvironment | undefined, renderingIntent: string | undefined) {
+function functionShading(objects: Map<string, PdfIndirectObject>, dict: PdfDictValue, functionValue: PdfValue, resources: PdfDictValue | null, metadata: Record<string, any>, environmentBonds: PdfEnvironment | undefined, renderingIntent: string | undefined) {
     const space = resolvePdfShadingColorSpace(objects, pdfDictValue(objects, dict, 'ColorSpace'), resources!, environmentBonds, renderingIntent);
     const domain = pdfNumberArray(pdfDictValue(objects, dict, 'Domain')) ?? [0, 1, 0, 1];
     const matrix = pdfNumberArray(pdfDictValue(objects, dict, 'Matrix')) ?? [1, 0, 0, 1, 0, 0];

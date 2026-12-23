@@ -195,7 +195,7 @@ function pdfStreamDecodeLimits(value: Record<string, any> = {}) {
     return limits;
 }
 
-function assertPdfStreamOutputBudget(length: number, outputLimit: Record<string, any>, limits: Record<string, any>) {
+function assertPdfStreamOutputBudget(length: number, outputLimit: { maximum: number; reason: string; }, limits: Record<string, any>) {
     if (length <= outputLimit.maximum) return;
     if (outputLimit.reason === 'expansion ratio') {
         throw new RangeError(`PDF stream expansion ratio exceeds the resource budget (${length} bytes; ratio ${limits.maxExpansionRatio})`);
@@ -203,7 +203,7 @@ function assertPdfStreamOutputBudget(length: number, outputLimit: Record<string,
     throw new RangeError(`PDF stream decoded bytes exceed the resource budget (${length} > ${limits.maxDecodedBytes})`);
 }
 
-function decodePdfCompressed(data: Buffer, outputLimit: Record<string, any>, name: string, decompress: (...args: any[]) => any, params?: Record<string, any>) {
+function decodePdfCompressed(data: Buffer, outputLimit: { maximum: number; reason: string; }, name: string, decompress: (...args: any[]) => any, params?: Record<string, any>) {
     try {
         const { buffer, engine } = decompress(data, {
             info: true, maxOutputLength: outputLimit.maximum,

@@ -20,7 +20,7 @@ export function pdfButtonWidgetAppearanceState(field: PdfFormFieldSnapshot | und
     return pdfButtonWidgetOnStates(field, widget).includes(value) ? value : 'Off';
 }
 
-export function isPdfRadioField(field: Record<string, any>) {
+export function isPdfRadioField(field: PdfFormFieldSnapshot) {
     return ((field.flags ?? 0) & PDF_FIELD_FLAG_RADIO) !== 0;
 }
 

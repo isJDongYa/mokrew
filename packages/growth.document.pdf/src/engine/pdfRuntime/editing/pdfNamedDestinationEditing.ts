@@ -135,7 +135,7 @@ function destinationArray(entry: Record<string, any>, pages: any[], name: string
     return [page.pageRef, { kind: 'name' as const, value: entry.fit }, ...entry.parameters];
 }
 
-function rewriteValue(resolve: (...args: any[]) => any, value: PdfValue, from: string, to: PdfValue, visited = new Map()) {
+function rewriteValue(resolve: (value: PdfValue) => PdfValue | undefined, value: PdfValue, from: string, to: PdfValue, visited = new Map()) {
     if (!value || typeof value !== 'object' || isPdfRef(value)) return { value, changed: false };
     if (visited.has(value)) return visited.get(value);
     if (Array.isArray(value)) {

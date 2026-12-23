@@ -23,7 +23,7 @@ export function inspectPdfFormConstraints(model:PdfDocumentModel) {
     const ignored:{owner:string;field:string}[]=[];
     const references:ReturnType<typeof inspectPdfSignatureReference>[]=[];
     const fail=(owner:string,field:string,reason:string)=>issues.push({owner,field,reason});
-    function lock(owner:string,e:any,prefix:string) {
+    function lock(owner:string,e:Record<string, import('@mokrew/document/pdf/syntax/pdfValues').PdfValue>,prefix:string) {
         const action=name(resolve(e.Action));
         const fields=resolve(e.Fields);
         if (action!=='All' && action!=='Include' && action!=='Exclude') fail(owner,prefix+'Action','action');

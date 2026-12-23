@@ -31,7 +31,7 @@ export function writablePdfAnnotationContext(model: PdfDocumentModel, page: Reco
     return annotation;
 }
 
-export function validateExistingPdfAnnotationUpdate(model: PdfDocumentModel, page: unknown, command: PdfEditParameters, subtype: string, validate: (...args: any[]) => any) {
+export function validateExistingPdfAnnotationUpdate(model: PdfDocumentModel, page: unknown, command: PdfEditParameters, subtype: string, validate: (command: PdfEditParameters, { update }?: { update?: boolean | undefined; }) => void) {
     const annotation = writablePdfAnnotationContext(model, page as Record<string, unknown>, command);
     if (!isPdfName((annotation.object.value! as PdfDictValue).entries.Subtype)
         || ((annotation.object.value! as PdfDictValue).entries.Subtype as { value?: string }).value !== subtype) {

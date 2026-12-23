@@ -32,7 +32,7 @@ export function validatePdfLinkAnnotationCommand(command: PdfEditParameters, { p
     }
 }
 
-export function createPdfLinkAnnotationEntries(command: PdfEditParameters, pageRef: PdfRefValue, pages: any[]) {
+export function createPdfLinkAnnotationEntries(command: PdfEditParameters, pageRef: PdfRefValue, pages: import('@mokrew/document/pdf/syntax/pdfValues').ParsedPdfPage[]) {
     return {
         Type: name('Annot'),
         Subtype: name('Link'),

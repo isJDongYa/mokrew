@@ -125,7 +125,7 @@ export function interpretPdfPage(filePath: string, document: ParsedPdfDocument, 
         return stream && isPdfRef(ref) ? readContentAst(stream,ref) : undefined;
     });
     let unreadableContent;
-    const readContentAst = (content: PdfStreamValue, reference: PdfRefValue, compatibilityDepth = 0) => {
+    const readContentAst = (content: PdfStreamValue | string, reference: PdfRefValue | undefined, compatibilityDepth = 0) => {
         if (isPdfStream(content)) {
             return document.readContentStreamAst?.(content, reference, compatibilityDepth)
                 ?? parsePdfContentStreamAst(decodePdfStream(content, document.objects), compatibilityDepth);
@@ -137,7 +137,7 @@ export function interpretPdfPage(filePath: string, document: ParsedPdfDocument, 
         return nodeId && document.astRevision ? { ...document.astRevision, nodeId,
             ...(operation.fragments ? {continued:true} : {}) } : undefined;
     };
-    const recordOperation = (operation: PdfContentAstNode, resources: PdfDictValue, resourceScope: any, source?: Record<string, any>) => {
+    const recordOperation = (operation: PdfContentAstNode, resources: PdfDictValue, resourceScope: any, source?: PdfRefValue) => {
         const record=createPdfContentOperationSnapshot(operation, {
             pageNumber: page.pageNumber,
             resources: resourceScope,
@@ -336,7 +336,7 @@ export function interpretPdfPage(filePath: string, document: ParsedPdfDocument, 
                     scope.kind==='generated-annotation-appearance')?.kind,
                 astSelection,
             },
-            traceText: analysis && ((run: any) => analysis.text({ ...run, stream: activeContentSource,
+            traceText: analysis && ((run: import('../pdfTypes.js').PdfTextTrace) => analysis.text({ ...run, stream: activeContentSource,
                 operatorIndex: activeOperatorIndex, ctm: [...graphicsState.ctm], lineWidth: graphicsState.lineWidth,
                 miterLimit: graphicsState.miterLimit, textLineMatrix:textOperationState.textLineMatrix })),
             observeText: textBlockObserver && activeContentSource && !activeResourceScope.length && !activeOcr
@@ -434,7 +434,7 @@ export function interpretPdfPage(filePath: string, document: ParsedPdfDocument, 
         }
     };
     const stencilGlyphs = new WeakSet();
-    const processContent = (content: PdfStreamValue | string, source: PdfRefValue | undefined, nestedScope?: Record<string, any>, resourceRef?: any, invocation?: Record<string, any>, glyphWidth?: any) => {
+    const processContent = (content: PdfStreamValue | string, source: PdfRefValue | undefined, nestedScope?: Record<string, any>, resourceRef?: PdfRefValue, invocation?: Record<string, any>, glyphWidth?: any) => {
         document.querySignal?.throwIfAborted();
         const ref = source ?? resourceRef;
         const at = ref?.objectNumber != null ? ref.objectNumber+' '+ref.generationNumber+' R' : 'page '+page.pageNumber;
@@ -465,7 +465,7 @@ export function interpretPdfPage(filePath: string, document: ParsedPdfDocument, 
             patternBaseCtm = graphicsState.ctm;
         }
         activeContentSource = source;
-        const local = readContentAst(content as PdfStreamValue, source ?? resourceRef, pageStream ? pageCompatibilityDepth : 0);
+        const local = readContentAst(content, source ?? resourceRef, pageStream ? pageCompatibilityDepth : 0);
         const ast = pageStream ? nextPageStream(local,activeStreamIndex,pageCompatibilityDepth,source) : local;
         remainingOperations -= ast.nodes.length;
         if (remainingOperations<0) throw Object.assign(new RangeError('PDF page operation limit at '+at),

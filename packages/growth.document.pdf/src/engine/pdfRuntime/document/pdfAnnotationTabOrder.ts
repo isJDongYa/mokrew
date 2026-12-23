@@ -47,8 +47,8 @@ function geometricOrder(items: any[], rotation: number, byRow: boolean, rightToL
     const across = 1 - axis;
     const direction = !byRow && rightToLeft ? -1 : 1;
     const aligned = byRow && rightToLeft ? -1 : 1;
-    const start = (rect: number[], axis: any, direction: number) => direction * rect[axis + (direction === -1 ? 2 : 0)]!;
-    const stop = (rect: number[], axis: any, direction: number) => direction * rect[axis + (direction === -1 ? 0 : 2)]!;
+    const start = (rect: number[], axis: number, direction: number) => direction * rect[axis + (direction === -1 ? 2 : 0)]!;
+    const stop = (rect: number[], axis: number, direction: number) => direction * rect[axis + (direction === -1 ? 0 : 2)]!;
     bounds.sort((a, b) => start(a.rect, axis, direction) - start(b.rect, axis, direction));
     const bands: {start: number; end: number; items: typeof bounds}[] = [];
     for (const item of bounds) {
@@ -67,7 +67,7 @@ function geometricOrder(items: any[], rotation: number, byRow: boolean, rightToL
     return [...ordered, ...items.filter(annotation => !found.has(annotation))];
 }
 
-export function extractPdfAnnotationTabOrders(document: PdfDocumentModel, pageAnnotations: Map<number, any>, rightToLeft = false) {
+export function extractPdfAnnotationTabOrders(document: PdfDocumentModel, pageAnnotations: Map<number, import('../pdfTypes.js').PdfAnnotationSnapshot[]>, rightToLeft = false) {
     let tags: any;
     const result = [];
     for (const { pageNumber, dict, rotation } of document.getPages()) {

@@ -11,7 +11,7 @@ type Report = (key:string,reason:string)=>void;
 const natural=(v:any)=>Number.isSafeInteger(v)&&v>=0;
 const filters=new Set(['ASCIIHexDecode','ASCII85Decode','LZWDecode','FlateDecode','RunLengthDecode','Crypt']);
 
-function filterFields(model:PdfDocumentModel,e:any,external:boolean,xref:boolean,report:Report) {
+function filterFields(model:PdfDocumentModel,e:Record<string, import('@mokrew/document/pdf/syntax/pdfValues').PdfValue>,external:boolean,xref:boolean,report:Report) {
     const key=external?'FFilter':'Filter';
     const parms=external?'FDecodeParms':'DecodeParms';
     if (e[key]==null && e[parms]==null) return;
@@ -34,7 +34,7 @@ function filterFields(model:PdfDocumentModel,e:any,external:boolean,xref:boolean
     } else if (!isPdfDict(params)) report(parms,'type');
 }
 
-function extendsProblems(model:PdfDocumentModel,entry:any,checked:Set<string>,report:Report) {
+function extendsProblems(model:PdfDocumentModel,entry:import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined,checked:Set<string>,report:Report) {
     const active=new Set<string>();
     while (entry!=null) {
         if (!isPdfRef(entry)) return report('Extends','indirect');
@@ -158,7 +158,7 @@ export function inspectPdfContainerFields(model:PdfDocumentModel) {
     }
     if (current.kind==='table' && e.AdditionalStreams!=null) {
         const pairs=e.AdditionalStreams;
-        if (!Array.isArray(pairs) || !pairs.length || pairs.length%2!==0 || pairs.some((v:any,i:number)=>i%2===0 ?
+        if (!Array.isArray(pairs) || !pairs.length || pairs.length%2!==0 || pairs.some((v,i:number)=>i%2===0 ?
             !isPdfName(v) : !isPdfRef(v) || !isPdfStream(model.resolve(v)))) fail('AdditionalStreams','mime-pairs');
     }
     if (current.kind==='table' && e.DocChecksum!=null) {

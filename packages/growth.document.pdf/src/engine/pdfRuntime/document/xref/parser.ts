@@ -32,7 +32,7 @@ const externalRowLimit = 1_000_000;
 const externalXrefFilters = new Set(['ASCIIHexDecode', 'ASCII85Decode', 'FlateDecode', 'LZWDecode', 'RunLengthDecode']);
 const predictorKeys = new Set(['Predictor', 'Colors', 'BitsPerComponent', 'Columns']);
 
-function decodeExternalXref(buffer: Buffer, dictionary: PdfDictValue, indexArray: any[], entryWidth: number, options: Record<string, any>, offset: number) {
+function decodeExternalXref(buffer: Buffer, dictionary: PdfDictValue, indexArray: any[], entryWidth: number, options: PdfXrefOptions, offset: number) {
     if (!/^1\.[5-7]$/u.test(parsePdfDocumentHeader(buffer).version!)) {
         throw new PdfSyntaxError('External cross-reference streams require a PDF 1.5 to 1.7 header', offset);
     }

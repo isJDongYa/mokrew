@@ -72,13 +72,13 @@ function identifyPrefix(data: Buffer) {
     if (magic.startsWith('FLV') && data[3]===1) return 'FLV';
     return undefined;
 }
-export function pdfPlayableMediaType(data: Record<string, any>, explicitMime: string) {
-    const format=identifyPrefix(data as Buffer);
+export function pdfPlayableMediaType(data: Buffer, explicitMime?: string) {
+    const format=identifyPrefix(data);
     if (format==='WebM') return explicitMime==='audio/webm' ? 'audio/webm' : 'video/webm';
     if (format==='MP4') return explicitMime==='audio/mp4' ? 'audio/mp4' : 'video/mp4';
     return mapped({WAV:'audio/wav',MP3:'audio/mpeg',FLAC:'audio/flac'},format);
 }
-function streamMedia(document: PdfDocumentModel, value: PdfValue | undefined, declaredMime?: any, filename?: string) {
+function streamMedia(document: PdfDocumentModel, value: PdfValue | undefined, declaredMime?: string | undefined, filename?: string) {
     const stream=pdfStructureResolvedValue(document,value);
     if (!isPdfStream(stream)) return undefined;
     const type=reader(document,value).name('Subtype');

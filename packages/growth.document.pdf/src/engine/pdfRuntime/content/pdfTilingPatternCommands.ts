@@ -46,7 +46,7 @@ function interpretPdfTilingPatternCommands(context: PdfTilingPatternCommandConte
     }
     const currentResources = () => resourceStack[resourceStack.length - 1] ?? patternResources;
     let resourceScope = [patternScope];
-    const processContent = (content: PdfStreamValue, _source: unknown, nestedScope: Record<string, any> | undefined, contentRef: any) => {
+    const processContent = (content: PdfStreamValue, _source: unknown, nestedScope: Record<string, any> | undefined, contentRef: PdfRefValue | undefined) => {
         const previousScope = resourceScope;
         if (nestedScope) resourceScope = [...resourceScope, nestedScope];
         const contentAst = context.readContentAst!(content, contentRef);

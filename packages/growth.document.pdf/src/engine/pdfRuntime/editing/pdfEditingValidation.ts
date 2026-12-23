@@ -11,7 +11,7 @@ export function validatePageBox(value: any[], label: string) {
     }
 }
 
-export function validateRgb(value: any[]) {
+export function validateRgb(value: number[]) {
     if (!Array.isArray(value) || value.length !== 3 || value.some((item) => !Number.isFinite(item) || item < 0 || item > 1)) {
         throw new RangeError('PDF color must contain three numbers from 0 through 1');
     }

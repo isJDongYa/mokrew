@@ -157,7 +157,7 @@ export function colorFromOperandsForColorSpace(context: PdfColorContext, resourc
 export function pdfSpaceUsesProfile(space: Record<string, any>): any {
     return Boolean(space && (space.transform || pdfSpaceUsesProfile(space.alternate ?? space.baseSpace)));
 }
-export function colorFromPdfPaintingSpace(context: Record<string, any>, colorSpace: Record<string, any>, numbers: number[]) {
+export function colorFromPdfPaintingSpace(context: PdfColorContext, colorSpace: Record<string, any>, numbers: number[]) {
     if (colorSpace.kind === 'Pattern') {
         return colorFromAlternateComponents(colorSpace.base, numbers, context.renderingIntent);
     }

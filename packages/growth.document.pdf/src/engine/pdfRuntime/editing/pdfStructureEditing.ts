@@ -17,13 +17,13 @@ export function isPdfStructureMutation(kind: string) {
     return ['pdf.setStructureElement', 'pdf.setStructureOrder', 'pdf.setStructureTableHeaders'].includes(kind);
 }
 
-function referenceForElement(structure: Record<string, any>, id: string) {
+function referenceForElement(structure: PdfLogicalStructureSnapshot, id: string) {
     const item = structure.elements.find((item: Record<string, any>) => item.id === id);
     if (!item?.ref || item.mismatchedParent) throw new Error('PDF structure edit requires a reachable indirect structure element');
     return { item, ref:parseRefSnapshot(item.ref) };
 }
 
-function structureRoleAllowed(role: any, item: Record<string, any>, structure: Record<string, any>) {
+function structureRoleAllowed(role: any, item: Record<string, any>, structure: PdfLogicalStructureSnapshot) {
     if (typeof role !== 'string' || !/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/u.test(role)) return false;
     if (!item.namespace) return isStandardPdfStructureRole(role,'PDF1.7') || Object.hasOwn(structure.roleMap, role);
     if (item.namespace.standard?.startsWith('PDF')) return isStandardPdfStructureRole(role,item.namespace.standard);
@@ -77,7 +77,7 @@ function editStructureReadingOrder(model: PdfDocumentModel, command: PdfOperatio
     return { ref:parentRef, value:pdfDict({ ...(parent! as PdfDictValue).entries, K:children }) };
 }
 
-function ancestorTable(structure: Record<string, any>, item: Record<string, any>) {
+function ancestorTable(structure: PdfLogicalStructureSnapshot, item: Record<string, any>) {
     const parents = new Map(structure.elements.map((element: Record<string, any>) => [element.ref, element]));
     const seen = new Set();
     let parent = parents.get(item.parentRef) as Record<string, any>;
@@ -89,7 +89,7 @@ function ancestorTable(structure: Record<string, any>, item: Record<string, any>
     return undefined;
 }
 
-function tableHeaderAttributes(model: PdfDocumentModel, current: PdfValue, keys: any[]) {
+function tableHeaderAttributes(model: PdfDocumentModel, current: PdfValue, keys: string[]) {
     const resolved = model.resolve(current);
     const entries = Array.isArray(resolved) ? [...resolved] : current === undefined ? [] : [current];
     let updated = false;
@@ -110,7 +110,7 @@ function tableHeaderAttributes(model: PdfDocumentModel, current: PdfValue, keys:
 function editTableCellHeaders(model: PdfDocumentModel, command: PdfOperation, structure: PdfLogicalStructureSnapshot) {
     const { ref:cellRef, item:cell } = referenceForElement(structure,command.elementId);
     const tableRef = ancestorTable(structure,cell);
-    if (!tableRef || !['TD','TH'].includes(cell.effectiveRole.role)) throw new Error('PDF header links require a table cell');
+    if (!tableRef || !cell.effectiveRole || !['TD','TH'].includes(cell.effectiveRole.role)) throw new Error('PDF header links require a table cell');
     if (!Array.isArray(command.headerIds) || command.headerIds.length > 128 || new Set(command.headerIds).size !== command.headerIds.length) {
         throw new TypeError('PDF table header links require distinct structure element IDs');
     }
@@ -127,7 +127,7 @@ function editTableCellHeaders(model: PdfDocumentModel, command: PdfOperation, st
     let objectNumber = maxPdfObjectNumber(model);
     const keys = command.headerIds.map(id => {
         const { ref, item } = referenceForElement(structure,id);
-        if (item.effectiveRole.role !== 'TH' || item.id === cell.id || ancestorTable(structure,item) !== tableRef) {
+        if (item.effectiveRole?.role !== 'TH' || item.id === cell.id || ancestorTable(structure,item) !== tableRef) {
             throw new Error('PDF header links must identify different header cells in the same table');
         }
         const header = model.resolve(ref);

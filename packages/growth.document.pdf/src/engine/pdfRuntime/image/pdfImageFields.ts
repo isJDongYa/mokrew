@@ -12,7 +12,7 @@ import { isPdfImageBitsPerComponent } from './pdfImageSamples.js';
 type Problem = { field: string; reason: string };
 type Role = 'image' | 'stencil' | 'softMask';
 
-function findParents(model:PdfDocumentModel,stream:any) {
+function findParents(model:PdfDocumentModel,stream:import('@mokrew/document/pdf/syntax/pdfValues').PdfStreamValue) {
     const parents:{edge:'Mask'|'SMask';entries:Record<string,any>}[]=[];
     for (const {value} of model.objects.values()) {
         if (!isPdfStream(value) || stream===value) continue;

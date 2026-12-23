@@ -54,7 +54,7 @@ export function withPdfAnnotationTimestamps(command: PdfEditParameters, clock: {
         : { ...command, modifiedAt:timestamp };
 }
 
-export function pdfAnnotationTimestampEntries(command: PdfEditParameters) {
+export function pdfAnnotationTimestampEntries(command: {createdAt?:string; modifiedAt?:string}) {
     return {
         ...(command.createdAt ? { CreationDate: command.createdAt } : {}),
         ...(command.modifiedAt ? { M: command.modifiedAt } : {}),

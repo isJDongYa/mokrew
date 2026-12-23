@@ -101,7 +101,7 @@ export function inspectPdfPageFields(model:PdfDocumentModel) {
     const templates=templateEntries(model);
     const structure=model.catalog.entries.StructTreeRoot!=null?extractPdfLogicalStructure(model):undefined;
     let associated=version>=2?true:undefined;
-    const inspectAssets=(entries:any,fail:Fail)=>{
+    const inspectAssets=(entries:Record<string, import('@mokrew/document/pdf/syntax/pdfValues').PdfValue>,fail:Fail)=>{
         if (entries.PieceInfo!=null) {
             if (!isPdfDict(read(entries.PieceInfo))) fail('PieceInfo','type');
             if (describePdfDate(read(entries.LastModified)).state!=='valid') fail('PieceInfo','last-modified');

@@ -144,7 +144,7 @@ function separatePngSamples(source: Buffer<ArrayBuffer>, width: number, height: 
     return { colorSpace: colorChannels === 1 ? 'DeviceGray' : 'DeviceRGB', samples, alpha };
 }
 
-function pngPalette(chunks: any[], colorType: number) {
+function pngPalette(chunks: { type: string; data: Buffer; }[], colorType: number) {
     const palette = chunks.find(({ type }) => type === 'PLTE')?.data;
     if (colorType !== 3) return palette;
     if (!palette || palette.byteLength === 0 || palette.byteLength > 768 || palette.byteLength % 3 !== 0) {

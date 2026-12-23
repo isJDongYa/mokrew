@@ -1,5 +1,5 @@
 import type { PdfOperation } from '../pdfTypes.js';
-import type { PdfPageModel, PdfRefValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfPageModel, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { pdfAnnotationTabModes } from '../document/pdfAnnotationTabOrder.js';
 import { pdfStructureRefKey } from '../document/pdfDocumentStructureHelpers.js';
@@ -8,11 +8,11 @@ import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { resolvePdfArray, resolvedPdfDict } from './pdfSessionMutationValues.js';
 import { pdfName } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
-function widgetsOnPage(model: PdfDocumentModel, values: any[]) {
+function widgetsOnPage(model: PdfDocumentModel, values: readonly PdfValue[]) {
     return values.filter(value => pdfNameValue(resolvedPdfDict(model, value)?.entries.Subtype) === 'Widget');
 }
 
-const widgetId = (value: PdfRefValue) => isPdfRef(value) ? 'annot:' + pdfStructureRefKey(value) : undefined;
+const widgetId = (value: PdfValue) => isPdfRef(value) ? 'annot:' + pdfStructureRefKey(value) : undefined;
 
 export function validatePdfTabOrder(model: PdfDocumentModel, page: PdfPageModel, command: PdfOperation) {
     if (command.mode !== null && !pdfAnnotationTabModes.has(command.mode)) throw new RangeError('Invalid PDF annotation tab order');
@@ -27,14 +27,24 @@ export function validatePdfTabOrder(model: PdfDocumentModel, page: PdfPageModel,
     }
 }
 
-export function writePdfTabOrder(model: PdfDocumentModel, entries: Record<string, any>, command: PdfOperation) {
+export function writePdfTabOrder(model: PdfDocumentModel, entries: Record<string, PdfValue>, command: PdfOperation) {
     if (command.mode === null) delete entries.Tabs;
     else entries.Tabs = pdfName(command.mode);
     if (!command.widgetIds) return;
     const annotations = resolvePdfArray(model, entries.Annots);
     const widgets = new Map(widgetsOnPage(model, annotations).map(value => [widgetId(value), value]));
-    const ordered = command.widgetIds.filter((id: string) => widgets.has(id)).map((id: string) => widgets.get(id));
+    const ids: string[]=command.widgetIds;
+    const ordered=ids.flatMap(id=>{
+        const widget=widgets.get(id);
+        return widget===undefined ? [] : [widget];
+    });
     if (ordered.length !== widgets.size) throw new Error('PDF widget order no longer matches the page');
     let index = 0;
-    entries.Annots = annotations.map(value => widgets.has(widgetId(value)) ? ordered[index++] : value);
+    entries.Annots = annotations.map(value => {
+        const id=widgetId(value);
+        if (!id || !widgets.has(id)) return value;
+        const replacement=ordered[index++];
+        if (!replacement) throw new Error('PDF widget order no longer matches the page');
+        return replacement;
+    });
 }

@@ -43,7 +43,7 @@ export function parseStreamCMap(stream: PdfStreamValue,objects: unknown): PdfCMa
     const writingMode=ordinary?.writingMode ?? (text.match(/\/WMode\s+([01])\s+def/)?.[1]==='1' ? 1 : writingModeFromCMapName(name));
     let bfCharCount = 0;
     let bfRangeCount = 0;
-    let maxCodeBytes = Math.max(1,...(ordinary?.spaces.map((range: Record<string, any>)=>range.bytes) ?? []));
+    let maxCodeBytes = Math.max(1,...(ordinary?.spaces.map((range)=>range.bytes) ?? []));
     for (const block of text.matchAll(/beginbfchar([\s\S]*?)endbfchar/g)) {
         const counted = countHexSources(block[1] ?? '');
         bfCharCount += Math.floor(counted.count / 2);

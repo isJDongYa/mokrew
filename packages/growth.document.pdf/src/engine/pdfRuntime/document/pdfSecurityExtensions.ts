@@ -25,7 +25,7 @@ export type PdfPublicKeyHandler = {
   truncated: boolean;
 };
 
-export function inspectPdfPublicKeyHandler(objects: Map<string, import('@mokrew/document/pdf/syntax/pdfValues').PdfIndirectObject>, encryption: any, filter?: string, protocol?: string): PdfPublicKeyHandler | undefined {
+export function inspectPdfPublicKeyHandler(objects: Map<string, import('@mokrew/document/pdf/syntax/pdfValues').PdfIndirectObject>, encryption: import('@mokrew/document/pdf/syntax/pdfValues').PdfDictValue, filter?: string, protocol?: string): PdfPublicKeyHandler | undefined {
   if (!PUBLIC_KEY_FILTERS.has(filter ?? '') && (filter === 'Standard' || !PUBLIC_KEY_PROTOCOLS.has(protocol ?? ''))) return undefined;
   const candidates: [string, unknown][] = [['Encrypt', encryption.entries.Recipients]];
   const cryptFilters = pdfSecurityResolvedDict(objects,encryption.entries.CF);
@@ -65,7 +65,7 @@ export type PdfMacDeclaration = {
   status: 'declared' | 'malformed' | 'validated';
 };
 
-export function inspectPdfMacDeclaration(encryption: any, trailer: any): PdfMacDeclaration | undefined {
+export function inspectPdfMacDeclaration(encryption: import('@mokrew/document/pdf/syntax/pdfValues').PdfDictValue, trailer: import('@mokrew/document/pdf/syntax/pdfValues').PdfDictValue): PdfMacDeclaration | undefined {
   const salt = encryption.entries.KDFSalt;
   const authCode = trailer.entries.AuthCode;
   if (salt === undefined && authCode === undefined) return undefined;

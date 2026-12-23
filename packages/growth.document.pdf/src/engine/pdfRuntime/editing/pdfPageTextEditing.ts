@@ -187,7 +187,7 @@ export function isolatedFormTextNodes(model: PdfDocumentModel,page: PdfPageModel
     return changes[0]?.ast.nodes;
 }
 
-function textProgramChanges(model: PdfDocumentModel,page: ParsedPdfPage,commands: any[],environmentBonds: PdfEnvironment | undefined,sources: any[]) {
+function textProgramChanges(model: PdfDocumentModel,page: ParsedPdfPage,commands: any[],environmentBonds: PdfEnvironment | undefined,sources: { index: number; ref: PdfRefValue; key: string; arrayKey: string | undefined; stream: PdfStreamValue; }[]) {
     const drafts = new Map();
     let lookup;
     const stateFor = (source: Record<string, any>) => {
@@ -247,7 +247,7 @@ function textProgramChanges(model: PdfDocumentModel,page: ParsedPdfPage,commands
     }));
 }
 
-export function assertPageOwnedContentStream(model: PdfDocumentModel, page: ParsedPdfPage, source: Record<string, any>) {
+export function assertPageOwnedContentStream(model: PdfDocumentModel, page: ParsedPdfPage, source: { index: number; ref: PdfRefValue; key: string; arrayKey: string | undefined; stream: PdfStreamValue; }) {
     if (!isPdfRef(page.pageRef))
         throw new Error('PDF existing text editing requires an indirect page object');
     const pageKey = objectKey(page.pageRef.objectNumber, page.pageRef.generationNumber);

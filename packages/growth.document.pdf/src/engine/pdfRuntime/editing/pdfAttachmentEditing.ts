@@ -133,7 +133,7 @@ function samePdfValue(left: PdfValue | undefined, right: PdfValue) {
         && left.generationNumber === right.generationNumber);
 }
 
-function uniquePdfValues(values: any[]) {
+function uniquePdfValues(values: PdfValue[]) {
     return values.filter((value, index: number) => values.findIndex((candidate) => samePdfValue(candidate, value)) === index);
 }
 

@@ -17,7 +17,7 @@ export const PDF_AF_RELATIONSHIPS = Object.freeze([
 const attachmentContexts = new WeakMap();
 const attachmentVariants = ['UF', 'F', 'DOS', 'Mac', 'Unix'];
 
-function readAttachmentCompanions(document: PdfDocumentModel, fileSpec: PdfDictValue, embedded: Record<string, any>, params: PdfDictValue | null) {
+function readAttachmentCompanions(document: PdfDocumentModel, fileSpec: PdfDictValue, embedded: { key: string; stream: import('@mokrew/document/pdf/syntax/pdfValues').PdfStreamValue; }, params: PdfDictValue | null) {
     const related = pdfStructureResolvedDict(document, fileSpec.entries.RF);
     const relatedFiles = [];
     const streams = [];
@@ -60,7 +60,7 @@ function readAttachmentCompanions(document: PdfDocumentModel, fileSpec: PdfDictV
 function listAssociatedFiles(document: PdfDocumentModel) {
     const catalogRef = document.trailer.entries.Root;
     const roots = new Map();
-    const pageNumbers = new Map(document.getPages().map((page: Record<string, any>) => [pdfStructureRefKey(page.pageRef), page.pageNumber]));
+    const pageNumbers = new Map(document.getPages().map((page) => [pdfStructureRefKey(page.pageRef), page.pageNumber]));
     const visited = new Set();
     const pending: { value: PdfValue; path: string; ref?: string }[] = [{ value: catalogRef ?? document.catalog, path: 'Catalog' }];
     let inspected = 0;
@@ -245,7 +245,7 @@ export function readPdfAttachmentThumbnail(document: PdfDocumentModel, resourceI
         ? readPdfThumbnail(document,source,environmentBonds,undefined,true) : undefined;
 }
 
-export function readPdfAttachmentResource(document: Record<string, any>, resourceId: string, filePath = '') {
+export function readPdfAttachmentResource(document: PdfDocumentModel, resourceId: string, filePath = '') {
     const attachments = [...collectPdfAttachmentContexts(document as PdfDocumentModel), ...collectPdfFileAttachmentAnnotationContexts(document as PdfDocumentModel)];
     const attachment = attachments.find(({ id }) => id === resourceId);
     const resource = attachment?.embedded ? { ...attachment, stream: attachment.embedded.stream }

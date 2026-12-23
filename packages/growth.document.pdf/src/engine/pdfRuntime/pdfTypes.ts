@@ -780,6 +780,7 @@ export interface PdfStructureAttributeSnapshot {
 }
 
 export interface PdfStructureElementSnapshot {
+  mismatchedParent?: boolean;
   effectiveLanguage?: string;
   id: string;
   ref?: string;
@@ -1202,7 +1203,7 @@ export interface PdfExtGStateContext {
 
 export interface PdfOutlineGlyphPaintingParams extends PdfGlyphPaintingParams {
   outline(glyph: PdfDecodedGlyph): { path: PdfGlyphPathCommand[]; source: PdfOutlineGlyphSource; sourceKey: string; glyphIndex: number } | null;
-  traceOutline?: any;
+  traceOutline?: PdfOutlineTrace;
 }
 
 export interface PdfGlyphPaintingParams {
@@ -1218,7 +1219,7 @@ export interface PdfGlyphPaintingParams {
     unitsPerEm: number;
     path: PdfGlyphPathCommand[];
   }): number;
-  traceOutline?: any;
+  traceOutline?: PdfOutlineTrace;
 }
 
 export interface PdfFontDefinition {
@@ -1598,6 +1599,13 @@ export interface PdfImageEncodingContext {
   resources?: PdfDictValue;
 }
 
+export interface PdfTextTrace {
+  rawText:string; font:PdfFontDefinition; decoded:PdfDecodedTextRun;
+  textState:PdfTextState; textMatrix:PdfMatrix; textOperandIndex:number;
+  outlines: ({path:PdfGlyphPathCommand[]; transform:PdfMatrix; sourceKey:string} | undefined)[];
+}
+
+type PdfOutlineTrace = (index:number, path:PdfGlyphPathCommand[], transform:PdfMatrix, sourceKey:string, gid:number) => void;
 export interface PdfTextShowingContext {
   renderOps: PdfRenderOpSnapshot[];
   textItems: PdfTextItemSnapshot[];
@@ -1606,7 +1614,7 @@ export interface PdfTextShowingContext {
   currentFont(): PdfFontDefinition;
   appendType3Glyphs(font: PdfFontDefinition, decoded: PdfDecodedTextRun, options?: unknown): { handled: boolean; painted: boolean };
   addGlyphPathResource(params: PdfGlyphPathResourceRegistration): number;
-  traceText?: (...args: any[]) => void;
+  traceText?: (run: PdfTextTrace) => void;
   observeText?: (...args: any[]) => any;
   textSource: Record<string, any>;
   diagnostics?: (Partial<PdfDisplayDiagnosticSnapshot> & { textOperandIndex?: number; streamReference?: number[]; fontResource?: string | null; byteOffset?: number; sourceHex?: string; glyphName?: string })[];
@@ -2056,6 +2064,12 @@ type PdfEditorCommandKind =
   | 'pdf.writeContentsPage' | 'pdf.writeOcrEditableBlocks' | 'pdf.writeOcrTextLayer';
 
 interface PdfEditorInputs {
+  'pdf.addRedactAnnotation': import('./editing/pdfRedactAnnotationEditing.js').RedactionCommand & {
+    pageNumber:number; x:number; y:number; width:number; height:number;
+  };
+  'pdf.updateRedactAnnotation': import('./editing/pdfRedactAnnotationEditing.js').RedactionCommand & {
+    pageNumber:number; annotationId:string;
+  };
   'pdf.setAttachmentCollectionValues': Parameters<typeof import('./editing/pdfAttachmentPresentationEditing.js').planPdfAttachmentCollectionValues>[1];
   'pdf.setAttachmentThumbnail': Parameters<typeof import('./editing/pdfAttachmentPresentationEditing.js').planPdfAttachmentThumbnail>[1];
   'pdf.setCollectionFolderValues': Parameters<typeof import('./editing/pdfAttachmentPresentationEditing.js').planPdfCollectionFolderValues>[1];

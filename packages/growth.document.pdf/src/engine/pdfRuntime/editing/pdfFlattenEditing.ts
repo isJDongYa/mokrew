@@ -114,7 +114,7 @@ function removeFormFields(model: PdfDocumentModel, form: PdfDictValue | null, fi
         return kept;
     }
     const entries: Record<string, any> = { ...form!.entries, Fields: prune(array(model, form!.entries.Fields)) };
-    if (entries.CO !== undefined) entries.CO = array(model, entries.CO).filter(value => !removed.has(pdfStructureRefKey(value)!));
+    if (entries.CO !== undefined) entries.CO = array(model, entries.CO).filter(value => !isPdfRef(value) || !removed.has(pdfStructureRefKey(value)!));
     const ref = model.catalog.entries.AcroForm;
     if (isPdfRef(ref)) put(ref, dict(entries));
     else put(model.trailer.entries.Root, dict({ ...model.catalog.entries, AcroForm: dict(entries) }));
@@ -144,7 +144,7 @@ function updateReferences(model: PdfDocumentModel, source: PdfValue, tags: Map<s
         const action = pdfNameValue(model.resolve(entries.S));
         if (entries.Fields !== undefined && ['ResetForm', 'SubmitForm'].includes(action!)) {
             const old = array(model, entries.Fields);
-            const kept = old.filter(item => !fieldRefs.has(pdfStructureRefKey(item)) && !fieldNames.has(pdfStructureStringValue(model.resolve(item))));
+            const kept = old.filter(item => (!isPdfRef(item) || !fieldRefs.has(pdfStructureRefKey(item))) && !fieldNames.has(pdfStructureStringValue(model.resolve(item))));
             if (kept.length !== old.length) { entries.Fields = kept; changed = true; }
         }
         return changed ? dict(entries) : value;

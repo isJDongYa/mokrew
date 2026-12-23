@@ -137,7 +137,7 @@ export function planPdfPlaceReusableForm(model: PdfDocumentModel, command: PdfOp
     return native.changes;
 }
 
-function resourceCopy(model: PdfDocumentModel, value: PdfStreamValue, native: Record<string, any>, copies: Map<string, any>, depth = 0): any {
+function resourceCopy(model: PdfDocumentModel, value: PdfStreamValue, native: Record<string, any>, copies: Map<string, PdfRefValue>, depth = 0): any {
     if (depth > 96 || copies.size > 20_000) throw new RangeError('PDF Form resource graph exceeds editing limits');
     if (isPdfRef(value)) {
         const key = objectKey((value as Record<string, any>).objectNumber, (value as Record<string, any>).generationNumber);

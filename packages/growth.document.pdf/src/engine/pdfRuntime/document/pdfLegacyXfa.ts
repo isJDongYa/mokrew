@@ -28,7 +28,7 @@ export function snapshotPdfLegacyXfa(document: PdfDocumentModel,value: PdfValue 
     } else return undefined;
     const needsRendering=pdfBooleanValue(pdfStructureResolvedValue(document,document.catalog.entries.NeedsRendering))===true;
     // A dynamic XFA shell may contain a static compatibility message, not the form pages.
-    const staticPages=needsRendering ? [] : document.getPages().filter(page=>page.contents.some((stream: Record<string, any>)=>stream.data.length))
+    const staticPages=needsRendering ? [] : document.getPages().filter(page=>page.contents.some((stream)=>stream.data.length))
         .map(page=>page.pageNumber);
     return {mode,packets,needsRendering,staticPages};
 }

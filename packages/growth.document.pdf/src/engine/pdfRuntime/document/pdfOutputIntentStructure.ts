@@ -59,7 +59,7 @@ function externalProfileSnapshot(document: PdfDocumentModel, value: PdfValue | u
 }
 
 export function extractPdfOutputIntents(document: PdfDocumentModel): PdfOutputIntentSnapshot[] {
-    const scopes: { entries: Record<string, PdfValue>; pageNumber?: number }[] = [{ entries: document.catalog.entries }, ...document.getPages().map((page: Record<string, any>) => ({
+    const scopes: { entries: Record<string, PdfValue>; pageNumber?: number }[] = [{ entries: document.catalog.entries }, ...document.getPages().map((page) => ({
         pageNumber: page.pageNumber, entries: page.dict.entries,
     }))];
     return scopes.flatMap(({ entries, pageNumber }) => pdfStructureResolvedArray(document, entries.OutputIntents).flatMap((value, index) => {

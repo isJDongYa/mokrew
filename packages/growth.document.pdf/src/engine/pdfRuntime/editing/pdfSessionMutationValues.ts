@@ -5,7 +5,7 @@ import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfDict, pdfName } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
-export function resolvePdfArray(model: PdfDocumentModel, value: unknown) {
+export function resolvePdfArray(model: PdfDocumentModel, value: PdfValue | undefined): PdfValue[] {
     if (value === undefined) return [];
     const resolved = model.resolve(value);
     return Array.isArray(resolved) ? [...resolved] : [];

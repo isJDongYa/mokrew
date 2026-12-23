@@ -155,7 +155,7 @@ export function createPdfImageResourceSnapshot({ filePath, pageNumber, name, str
     };
 }
 
-export function pdfImageEditContext(source: Record<string, any>, operatorIndex: number, nodes: any[], imageName: string, astSelection?: any) {
+export function pdfImageEditContext(source: PdfRefValue, operatorIndex: number, nodes: any[], imageName: string, astSelection?: any) {
     if (!source || !Number.isSafeInteger(operatorIndex)) return undefined;
     const propertiesIndex = operatorIndex - (pdfImageOpacityResource(nodes[operatorIndex - 1]) ? 1 : 0);
     const crop = pdfImageClipBeforeDraw(nodes, propertiesIndex);

@@ -113,7 +113,7 @@ function textTargets(ast:PdfAst,ref:PdfRef,options:Options) {
     if (!allowed) {
       allowed=new Map();
       if (options.readOnly) return undefined;
-      const pages=ast.pages.flatMap((entry:any,index:number)=>{
+      const pages=ast.pages.flatMap((entry,index:number)=>{
         const raw=entry.dict.entries.Contents;
         const value=ast.model.resolve(raw);
         return (Array.isArray(value) ? value : [raw]).filter(r=>isPdfRef(r) &&

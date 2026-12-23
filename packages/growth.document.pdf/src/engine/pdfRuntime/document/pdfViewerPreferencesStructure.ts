@@ -20,12 +20,12 @@ const PDF_NON_FULL_SCREEN_PAGE_MODES = new Set(['UseNone', 'UseOutlines', 'UseTh
 const PDF_PAGE_BOUNDARIES = new Set(['MediaBox', 'CropBox', 'BleedBox', 'TrimBox', 'ArtBox']);
 const PDF_DUPLEX_MODES = new Set(['Simplex', 'DuplexFlipShortEdge', 'DuplexFlipLongEdge']);
 
-function pageBoundary(value: any) {
+function pageBoundary(value: import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined) {
     const declared = pdfNameValue(value);
     return PDF_PAGE_BOUNDARIES.has(declared!) ? declared : 'CropBox';
 }
 
-function printPageRange(value: any) {
+function printPageRange(value: (import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined)[] | undefined) {
     const range = pdfNumberArray(value);
     if (!range || range.length % 2 !== 0 || range.some((entry) => !Number.isSafeInteger(entry) || entry < 1)) return [];
     for (let index = 0; index < range.length; index += 2) if (range[index]! > range[index + 1]!) return [];

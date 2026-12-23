@@ -1,6 +1,6 @@
 import type {
   PdfDecodedGlyph, PdfDecodedTextRun, PdfFontDefinition, PdfGlyphPathCommand, PdfMatrix,
-  PdfTextItemSnapshot, PdfTextShowingContext, PdfTextState,
+  PdfTextItemSnapshot, PdfTextShowingContext, PdfTextTrace, PdfTextState,
 } from '../pdfTypes.js';
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { decodeAndMeasurePdfText, pdfNativeTextEditRestriction, pdfTextRenderingModePaints, } from '../font/pdfTextRun.js';
@@ -136,14 +136,14 @@ function appendPdfTextItem(context: PdfTextShowingContext, rawText: string, text
         } } : {}),
     });
     const hasVisibleGlyphs = decoded.glyphs.some((glyph) => glyph.text.trim().length > 0);
-    const outlines: any[] = [];
+    const outlines: PdfTextTrace['outlines'] = [];
     const angled = reverse || matrix[0] <= 0 || matrix[3] <= 0 || Math.abs(matrix[1])+Math.abs(matrix[2])>.0001;
     const hitGeometry=context.textGeometry === 'hit' && !context.ocr && (font.subtype==='Type3' || angled);
     const glyphHits: ReturnType<typeof outlinePdfGlyphHit>[] | undefined = hitGeometry || context.inspectGlyphs && font.subtype==='Type3' ? [] : undefined;
     const fillOutline = textState.renderingMode===0 || textState.renderingMode===4;
     const clip=paintMode>=4 && context.collectTextClip;
     let contributesToClip=false;
-    const traceOutline = context.traceText || context.glyphDetails || clip || glyphHits && fillOutline ? (index: number, path: PdfGlyphPathCommand[], transform: PdfMatrix, sourceKey: any, gid: any) => {
+    const traceOutline = context.traceText || context.glyphDetails || clip || glyphHits && fillOutline ? (index: number, path: PdfGlyphPathCommand[], transform: PdfMatrix, sourceKey: string, gid: number) => {
         if (context.glyphDetails && context.textItems[itemIndex]!.sourceCodes)
             Object.assign(context.textItems[itemIndex]!.sourceCodes[index]!,{outlineSource:sourceKey,gid});
         if (context.measureInk) {
@@ -179,7 +179,7 @@ function appendPdfTextItem(context: PdfTextShowingContext, rawText: string, text
     let glyphOutlineStatus: PdfTextItemSnapshot['glyphOutlineStatus'] = 'missing';
     if (font.subtype === 'Type3') {
         const type3 = hasVisibleGlyphs ? context.appendType3Glyphs(font, decoded, glyphHits) : null;
-        if ((type3 as typeof type3 & { handled: any })?.handled) {
+        if ((type3)?.handled) {
             glyphOutlineStatus = type3!.painted ? 'rendered' : 'not-painted';
         }
         else if (!hasVisibleGlyphs || paintOutlines()) {

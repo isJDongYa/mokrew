@@ -213,14 +213,14 @@ function retainedMask(source: PdfStreamValue,model: PdfDocumentModel | undefined
         if(raw.length!==size)throw new Error('颜色键蒙版缺少原图样本。');
         opacity=(x: number,y: number)=>pdfImageSamplesAreColorKeyed(readPdfImageRawSamples(raw,width,n,bitsPerComponent,
             Math.floor(x*width/image.width),Math.floor(y*height/image.height)),mask)?0:1;
-    } else opacity=(pdfImageAlphaMask(context,source,image.width,image.height) as { opacityAt?: any })?.opacityAt;
+    } else opacity=(pdfImageAlphaMask(context,source,image.width,image.height))?.opacityAt;
     if(!opacity)throw new Error('无法合成原图和新图的透明度。');
     const combined=alpha??Buffer.alloc(pixels,255);
     for(let i=0;i<pixels;i++)combined[i]=Math.round(combined[i]!*opacity(i%image.width,Math.floor(i/image.width)));
     return {alpha:compressPdfImageSamples(combined)};
 }
 
-export function addPdfImageObjects(image: Record<string, any>, nextRef: (...args: any[]) => any, addObject: (...args: any[]) => any, source?:unknown,model?:import('../document/pdfDocumentModel.js').PdfDocumentModel) {
+export function addPdfImageObjects(image: Record<string, any>, nextRef: (...args: any[]) => any, addObject: (ref: import('@mokrew/document/pdf/syntax/pdfValues').PdfRefValue, value: import('@mokrew/document/pdf/syntax/pdfValues').PdfDictValue | PdfStreamValue) => void, source?:unknown,model?:import('../document/pdfDocumentModel.js').PdfDocumentModel) {
     const {alpha:combined,...mask}=retainedMask(source as PdfStreamValue,model,image);
     const alpha=combined??(mask.SMask||mask.Mask?undefined:image.alpha);
     const softMaskRef = alpha ? nextRef() : undefined;

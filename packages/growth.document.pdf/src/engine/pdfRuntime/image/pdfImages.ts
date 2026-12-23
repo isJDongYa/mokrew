@@ -7,7 +7,7 @@ import { decodeJpxImageStream } from './pdfImagePixelInfo.js';
 function booleanValue(value: unknown): boolean {
     return pdfBooleanValue(value) === true;
 }
-function imageMaskOpaqueBit(decodeValue: any): 0 | 1 {
+function imageMaskOpaqueBit(decodeValue: import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined): 0 | 1 {
     const decode = numberArray(decodeValue);
     if (!decode || decode.length < 2) {
         return 0;

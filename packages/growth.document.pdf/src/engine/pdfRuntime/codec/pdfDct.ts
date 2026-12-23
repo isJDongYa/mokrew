@@ -36,7 +36,7 @@ function jpegFrame(data: Buffer | Uint8Array) {
 export function decodePdfDctData(data: Buffer, maxOutputBytes = 256 * 1024 * 1024, colorTransform: number | null): Buffer {
     const { samples, components, adobeMarker } = jpegFrame(data);
     if (samples > maxOutputBytes) throw new RangeError('PDF JPEG raster exceeds the resource budget');
-    const decoder = new (UTIF as typeof UTIF & { JpegDecoder: any }).JpegDecoder();
+    const decoder = new UTIF.JpegDecoder();
     const defaultTransform = components === 3 ? 1 : 0;
     if (!adobeMarker && (colorTransform === 0 || colorTransform === 1) && colorTransform !== defaultTransform && [3, 4].includes(components)) {
         // Supply the authored transform to the JPEG decoder without changing the stored PDF stream.

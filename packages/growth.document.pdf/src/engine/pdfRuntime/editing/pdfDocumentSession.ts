@@ -122,7 +122,7 @@ export function openPdf2CertifiedSession(filePath: string, input: Uint8Array, op
     return Pdf2DocumentSession.openCertified(filePath,input,options);
 }
 
-export function openPdf2CertificateProtectedSession(filePath: string, input: Uint8Array, identity: any, options: Record<string, any> = {}) {
+export function openPdf2CertificateProtectedSession(filePath: string, input: Uint8Array, identity: { bundle: Uint8Array; password: string; }, options: Record<string, any> = {}) {
     return Pdf2DocumentSession.openCertificateProtected(filePath, input, identity, options);
 }
 
@@ -411,7 +411,7 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         validatePdfPageSelection(command.pageNumbers, currentPages.length);
         const pageTree = editablePageTreeContext(currentModel, currentPages);
         const selected = new Set(command.pageNumbers);
-        currentPages.forEach((page: any, index: number) => {
+        currentPages.forEach((page, index: number) => {
             if (!selected.has(index + 1)) assertPageCanBeDetached(currentModel, pageTree, page);
         });
         return;

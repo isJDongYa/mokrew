@@ -61,7 +61,7 @@ export function rgbColor(value: PdfValue | undefined): [number, number, number] 
 }
 import { appendGeneratedAnnotationAppearance } from './pdfGeneratedAnnotationAppearances.js';
 import { pdfStructureRefKey } from '../document/pdfDocumentStructureHelpers.js';
-function appendEmbeddedPoster(context: PdfAnnotationAppearanceCommandContext, value: any, subtype: string, rect: number[]) {
+function appendEmbeddedPoster(context: PdfAnnotationAppearanceCommandContext, value: PdfValue, subtype: string, rect: number[]) {
     const stream=pdfAnnotationEmbeddedPoster(context.document,value,subtype);
     if (!isPdfStream(stream) || pdfNameValue(pdfDictValue(context.document.objects,stream.dict,'Subtype'))!=='Image') return false;
     const width=pdfNumericValue(pdfDictValue(context.document.objects,stream.dict,'Width'));

@@ -1,7 +1,7 @@
 function isPdfWhitespace(char: string): boolean {
     return char === '\u0000' || char === '\t' || char === '\n' || char === '\f' || char === '\r' || char === ' ';
 }
-export function decodePdfAsciiHex(data: Buffer, report: (...args: any[]) => any): Buffer {
+export function decodePdfAsciiHex(data: Buffer, report: (reason: string, offset: number) => void): Buffer {
     let ended=false;
     let hex = '';
     for (const char of data.toString('latin1')) {
@@ -20,7 +20,7 @@ export function decodePdfAsciiHex(data: Buffer, report: (...args: any[]) => any)
     }
     return Buffer.from(hex, 'hex');
 }
-export function decodePdfAscii85(data: Buffer, maxOutputLength = Number.POSITIVE_INFINITY, report: (...args: any[]) => any): Buffer {
+export function decodePdfAscii85(data: Buffer, maxOutputLength = Number.POSITIVE_INFINITY, report: (reason: string, offset: number) => void): Buffer {
     let ended=false;
     if (data[0]===60 && data[1]===126) report?.('unexpected-prefix',0);
     const bytes: number[] = [];
@@ -73,7 +73,7 @@ export function decodePdfAscii85(data: Buffer, maxOutputLength = Number.POSITIVE
     }
     return Buffer.from(bytes);
 }
-export function decodePdfRunLength(data: Buffer, maxOutputLength = Number.POSITIVE_INFINITY, report: (...args: any[]) => any): Buffer {
+export function decodePdfRunLength(data: Buffer, maxOutputLength = Number.POSITIVE_INFINITY, report: (reason: string, offset: number) => void): Buffer {
     let ended=false;
     const output: number[] = [];
     for (let index = 0; index < data.length; index += 1) {

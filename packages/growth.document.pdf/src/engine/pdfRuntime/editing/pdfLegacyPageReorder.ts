@@ -13,25 +13,26 @@ const supportedVersions = new Set(['1.4', '1.5', '1.6', '1.7']);
 function isStructuralValue(value: PdfValue): boolean {
   if (value === null || typeof value === 'boolean' || Number.isFinite(value)) return true;
   if (isPdfName(value)) return true;
-  if (isPdfRef(value)) return Number.isSafeInteger((value as Record<string, any>).objectNumber) && Number.isSafeInteger((value as Record<string, any>).generationNumber);
+  if (isPdfRef(value)) return Number.isSafeInteger(value.objectNumber) && Number.isSafeInteger(value.generationNumber);
   if (Array.isArray(value)) return value.every(isStructuralValue);
   return isPdfDict(value) && Object.values(value.entries).every(isStructuralValue);
 }
 
 /** An RC4 increment may reorder a flat page tree without encrypting any new bytes. */
-export function openPdfLegacyPageReorder(locked: Record<string, any>, authenticated: Record<string, any>) {
+export function openPdfLegacyPageReorder(locked: PdfDocumentModel, authenticated: PdfDocumentModel) {
   const { security, catalog } = authenticated;
   const { Encrypt, ID, AuthCode } = locked.trailer.entries;
   const encryption = locked.resolve(Encrypt);
-  const bits = encryption?.entries?.Length ?? 40;
+  if (!isPdfDict(encryption)) return;
+  const bits = encryption.entries.Length ?? 40;
   const { method, keyLengthBits, authenticatedAs } = security.decryption;
   const passwordProtected = security.filter === 'Standard' && security.revision === 3;
   const certificateProtected = security.filter === 'Adobe.PubSec' && security.subFilter === 'adbe.pkcs7.s4';
   if (!(passwordProtected || certificateProtected) || security.version !== 2
     || method !== 'RC4' || authenticatedAs !== 'owner' || bits !== keyLengthBits
     || !Number.isInteger(bits) || bits < 40 || bits > 128 || bits % 8 !== 0
-    || !supportedVersions.has(effectivePdfVersion(authenticated as Parameters<typeof effectivePdfVersion>[0])!)
-    || !isPdfRef(Encrypt) || !isPdfDict(encryption) || !Array.isArray(ID) || ID.length !== 2
+    || !supportedVersions.has(effectivePdfVersion(authenticated) ?? '')
+    || !isPdfRef(Encrypt) || !Array.isArray(ID) || ID.length !== 2
     || typeof ID[0] !== 'string' || !ID[0].length || typeof ID[1] !== 'string'
     || encryption.entries.CF !== undefined || encryption.entries.StmF !== undefined
     || encryption.entries.StrF !== undefined || encryption.entries.EFF !== undefined
@@ -39,9 +40,10 @@ export function openPdfLegacyPageReorder(locked: Record<string, any>, authentica
     || security.integrity || AuthCode !== undefined
     || catalog.entries.PageLabels !== undefined || catalog.entries.StructTreeRoot !== undefined
     || catalog.entries.Perms !== undefined || catalog.entries.Collection !== undefined
-    || authenticated.getPageTree().repairs.length || inspectPdfLinearization(authenticated as PdfDocumentModel)) return;
+    || authenticated.getPageTree().repairs.length || inspectPdfLinearization(authenticated)) return;
   if (locked.originalBytes !== authenticated.originalBytes && !locked.originalBytes.equals(authenticated.originalBytes)) return;
 
+  const permanentId=ID[0];
   const pages = authenticated.getPages();
   if (pages.length < 2) return;
   let tree;
@@ -82,7 +84,7 @@ export function openPdfLegacyPageReorder(locked: Record<string, any>, authentica
     trailer() {
       return {
         Encrypt,
-        ID: [{ kind: 'hex-bytes', data: Buffer.from(ID[0], 'latin1') }, { kind: 'hex-bytes', data: randomBytes(16) }],
+        ID: [{ kind: 'hex-bytes', data: Buffer.from(permanentId, 'latin1') }, { kind: 'hex-bytes', data: randomBytes(16) }],
       };
     },
     close() { open = false; },

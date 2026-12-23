@@ -5,7 +5,7 @@ import { isPdfDict,isPdfName,isPdfRef } from '@mokrew/document/pdf/syntax/pdfVal
 
 type Entry = Record<string,any>;
 type Problem = {field:string; reason:string};
-const name=(value:any)=>isPdfName(value)?value.value:undefined;
+const name=(value:import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined)=>isPdfName(value)?value.value:undefined;
 const bytes=(v:any)=>typeof v==='string';
 const validBits=(n:number)=>Number.isInteger(n) && n>=40 && n<=128 && n%8===0;
 const envelopeArray=(v:unknown)=>Array.isArray(v) && v.length>0 && v.every(entry=>bytes(entry) && entry.length>0);
@@ -22,7 +22,7 @@ export function inspectPdfProtectionFields(model:PdfDocumentModel) {
     const ignored:string[]=[];
     const deprecated:string[]=[];
     const fail=(field:string,reason:string)=>issues.push({field,reason});
-    const expected=(path:string,v:any,kind:string)=>{
+    const expected=(path:string,v:import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined,kind:string)=>{
         if (v==null) fail(path,'missing-required');
         else if (kind==='integer'?!Number.isSafeInteger(v):kind==='name'?!isPdfName(v):typeof v!==kind) fail(path,'type');
         else return true;
@@ -95,7 +95,7 @@ export function inspectPdfProtectionFields(model:PdfDocumentModel) {
         if (k==='EFF' && version<1.6 && pub) fail(k,'version');
     }
     const filters:Record<string,{method:string;event:string;lengthBytes?:number;metadata:boolean}>=Object.create(null);
-    for (const [key,dict] of Object.entries(map) as [string,any][]) {
+    for (const [key,dict] of Object.entries(map)) {
         const path='CF/'+key;
         if (!isPdfDict(dict)) {fail(path,'type');continue;}
         const entry:Entry=dict.entries;

@@ -33,7 +33,7 @@ export function planPdfAnnotationMove(model: PdfDocumentModel, page: ReturnType<
         if (!matrix.every(Number.isFinite)) throw new RangeError('PDF watermark position is outside representable page coordinates');
         entries.FixedPrint = { kind:'dict',entries:{...watermark.fixed.entries,Matrix:matrix as number[]} };
     }
-    const translate = (points: any[]) => {
+    const translate = (points: PdfValue[]) => {
         const values = pdfNumberArray(model.resolve(points));
         if (!values || values.length % 2 !== 0) throw new TypeError('The PDF annotation has malformed coordinate pairs');
         const moved = values.map((value, index) => value + (index % 2 === 0 ? dx : dy));
