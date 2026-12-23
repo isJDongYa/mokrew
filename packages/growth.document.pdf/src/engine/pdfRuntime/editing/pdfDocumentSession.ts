@@ -15,7 +15,7 @@ import { clonePdfPageForDuplication, validateDuplicatablePdfPage } from './pdfPa
 import { assertPageCanBeDetached, editablePageTreeContext, materializePdfPageTreeLeafEntries, pdfPageObjectKey as pageObjectKey, pdfSiblingPageOrder, validateCurrentPageNumber, validatePagePosition, validatePdfPageSelection } from './pdfPageSequence.js';
 import { createPdfLinkAnnotationEntries, updatePdfLinkAnnotationEntries, validatePdfLinkAnnotationCommand } from './pdfLinkAnnotationEditing.js';
 import { validatePageBox, validatePdfTextString, validateRgb } from './pdfEditingValidation.js';
-import { validatePdfOutlineCommand, writePdfOutlineCommand } from './pdfOutlineEditing.js';
+import { isOutlineCommand, validatePdfOutlineCommand, writePdfOutlineCommand } from './pdfOutlineEditing.js';
 import { createPdfStampAnnotationAppearanceStream, pdfStampAnnotationStyle, validatePdfStampAnnotationCommand } from './pdfStampAnnotationEditing.js';
 import { createPdfNoteAppearance, validatePdfTextAnnotationCommand } from './pdfTextAnnotationEditing.js';
 import { planPdfAnnotationMove } from './pdfAnnotationPlacementEditing.js';
@@ -43,7 +43,7 @@ import { stagePdfAuthoredContentDrafts } from './pdfAuthoredContentDraft.js';
 import { appendPdfPageContent, resolvePdfArray as resolveArray, resolvedPdfDict as resolvedDict, samePdfRef as sameRef, setPdfNormalAppearance } from './pdfSessionMutationValues.js';
 import { maxPdfObjectNumber as maxObjectNumber, pdfDict as dict, pdfName as name, pdfRef as ref, pdfStream as stream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 import { collectPdfNamedDestinationContexts } from '../document/pdfDestinationStructure.js';
-import { validatePdfNamedDestinationCommand, writePdfNamedDestinations } from './pdfNamedDestinationEditing.js';
+import { isDestinationCommand, validatePdfNamedDestinationCommand, writePdfNamedDestinations } from './pdfNamedDestinationEditing.js';
 import { addPdfImageObjects, pdfImportedImage, applyPdfPageImageCommand, appendPdfPageImageContent } from './pdfImageReplacement.js';
 import { validatePdfPageSurfaceCommand, writePdfPageSurfaces } from './pdfPageSurfaceEditing.js';
 import { planPdfDeleteVectorPath, planPdfVectorGroup, planPdfVectorMove, planPdfTransformVectorShape, planPdfVectorOrder, planPdfVectorOutline, planPdfVectorVertices, validatePdfVectorShape, writePdfPageVectors } from './pdfPageVectorEditing.js';
@@ -334,7 +334,7 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         validatePdfViewerPreferencesCommand(command);
         return;
     }
-    if (isPdfOptionalContentCommand(command.kind)) {
+    if (isPdfOptionalContentCommand(command)) {
         validatePdfOptionalContentCommand(model, command);
         return;
     }
@@ -342,7 +342,7 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         validatePdfAttachmentCommand(model, command);
         return;
     }
-    if (['pdf.addNamedDestination', 'pdf.updateNamedDestination', 'pdf.deleteNamedDestination'].includes(command.kind)) {
+    if (isDestinationCommand(command)) {
         validatePdfNamedDestinationCommand(model, command);
         return;
     }
@@ -383,7 +383,7 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         planPdfFlatten(model, command);
         return;
     }
-    if (['pdf.addOutlineItem', 'pdf.updateOutlineItem', 'pdf.setOutlineItemOpen', 'pdf.moveOutlineItem', 'pdf.deleteOutlineItem'].includes(command.kind)) {
+    if (isOutlineCommand(command)) {
         const currentModel = model;
         const pages = currentModel.getPages();
         validatePdfOutlineCommand(currentModel, command, pages.length, validateCurrentPageNumber);
@@ -781,10 +781,10 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
     }
     const graphic = planGraphicObject(model, operation);
     if (graphic) return graphic;
-    const metadata = {};
-    const catalogMetadata: Record<string, any> = {};
+    const metadata:Record<string,string|null> = {};
+    const catalogMetadata: import('./pdfMetadataEditing.js').CatalogMetadata = {};
     let documentPartRanges;
-    const viewerPreferences = {};
+    const viewerPreferences: import('./pdfViewerPreferencesEditing.js').ViewerPreferences = {};
     const optionalContentMutation = createPdfOptionalContentMutation();
     const annotations = new Map<string, Edit<`pdf.add${string}Annotation` | 'pdf.addEmbeddedMedia'>[]>();
     const pageGeometry = new Map<string, Edit<'pdf.setPageGeometry'>>();
@@ -865,7 +865,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
         else if (command.kind === 'pdf.setOpenView') {
             openView = { pageRef: virtualPages[command.pageNumber - 1]?.pageRef, zoom: pdfOpenViewZoom(command) };
         }
-        else if (isPdfOptionalContentCommand(command.kind)) optionalContentMutation.apply(command);
+        else if (isPdfOptionalContentCommand(command)) optionalContentMutation.apply(command);
         else if (command.kind === 'pdf.insertBlankPage') {
             const pageRef = ref(nextObjectNumber++);
             virtualPages.splice(command.position - 1, 0, {
@@ -1068,7 +1068,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
         else if (['pdf.setFormFieldValue', 'pdf.resetForm', 'pdf.executeFormAction'].includes(command.kind)) {
             applyPdfFormCommandValues(model, command, formValues, formIndexes);
         }
-        else if (['pdf.addOutlineItem', 'pdf.updateOutlineItem', 'pdf.setOutlineItemOpen', 'pdf.moveOutlineItem', 'pdf.deleteOutlineItem'].includes(command.kind)) {
+        else if (isOutlineCommand(command)) {
             writePdfOutlineCommand({
                 getRootRef: () => outlineRootRef,
                 createRoot: () => {

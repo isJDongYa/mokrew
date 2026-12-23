@@ -1,5 +1,5 @@
-import type { PdfEditParameters, PdfOptionalContentConfigSnapshot } from '../pdfTypes.js';
-import type { PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { Pdf2DocumentEditCommand, PdfOptionalContentConfigSnapshot } from '../pdfTypes.js';
+import type { PdfDictValue, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { extractPdfOptionalContent } from '../document/pdfOptionalContentStructure.js';
 import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -26,17 +26,17 @@ function groupRefFromId(groupId: string) {
   } : null;
 }
 
-function resolvedRefArray(model: PdfDocumentModel, value: PdfValue) {
+function resolvedRefArray(model: PdfDocumentModel, value: PdfValue | undefined) {
   const resolved = isPdfRef(value) ? model.resolve(value) : value;
   return Array.isArray(resolved) ? resolved.filter(isPdfRef) : [];
 }
 
-function resolvedArray(model: PdfDocumentModel, value: PdfValue) {
+function resolvedArray(model: PdfDocumentModel, value: PdfValue | undefined) {
   const resolved = isPdfRef(value) ? model.resolve(value) : value;
   return Array.isArray(resolved) ? resolved : [];
 }
 
-function alternateConfigValue(model: PdfDocumentModel, properties: Record<string, any>, configId: string) {
+function alternateConfigValue(model: PdfDocumentModel, properties: PdfDictValue, configId: string) {
   const entries = resolvedArray(model, properties.entries.Configs);
   const refMatch = /^occonfig:(\d+):(\d+)$/u.exec(configId ?? '');
   if (refMatch) {
@@ -48,8 +48,8 @@ function alternateConfigValue(model: PdfDocumentModel, properties: Record<string
 }
 
 function replaceRefState(refs: PdfRefValue[], target: PdfRefValue, include: boolean) {
-  const next = refs.filter((entry) => !sameRef(entry, target as PdfValue | undefined));
-  if (include) next.push(target as PdfRefValue);
+  const next = refs.filter((entry) => !sameRef(entry, target));
+  if (include) next.push(target);
   return next;
 }
 
@@ -59,11 +59,16 @@ function snapshotGroupVisible(config: PdfOptionalContentConfigSnapshot | undefin
   return config?.baseState !== 'OFF';
 }
 
-export function isPdfOptionalContentCommand(kind: string) {
-  return OPTIONAL_CONTENT_COMMAND_KINDS.has(kind);
+function commandName(command:{kind:string}) { return command.kind; }
+
+type OptionalCommand = Extract<Pdf2DocumentEditCommand,{kind:'pdf.setOptionalContentGroupVisibility'|'pdf.setOptionalContentGroupLocked'|'pdf.setOptionalContentBaseState'|'pdf.applyOptionalContentConfiguration'}>;
+type Configuration = {visibility:Map<string,boolean>;lockedState:Map<string,boolean>;baseState?:string;configId?:string};
+
+export function isPdfOptionalContentCommand(command: Pdf2DocumentEditCommand):command is OptionalCommand {
+  return OPTIONAL_CONTENT_COMMAND_KINDS.has(command.kind);
 }
 
-export function validatePdfOptionalContentGroupVisibilityCommand(model: PdfDocumentModel, command: PdfEditParameters) {
+export function validatePdfOptionalContentGroupVisibilityCommand(model: PdfDocumentModel, command: Extract<OptionalCommand,{kind:'pdf.setOptionalContentGroupVisibility'}>) {
   if (typeof command.groupId !== 'string' || !groupRefFromId(command.groupId)) {
     throw new TypeError('PDF optional-content groupId must identify an indirect OCG');
   }
@@ -94,7 +99,7 @@ export function validatePdfOptionalContentGroupVisibilityCommand(model: PdfDocum
   }
 }
 
-export function validatePdfOptionalContentBaseStateCommand(model: PdfDocumentModel, command: PdfEditParameters) {
+export function validatePdfOptionalContentBaseStateCommand(model: PdfDocumentModel, command: Extract<OptionalCommand,{kind:'pdf.setOptionalContentBaseState'}>) {
   if (!OPTIONAL_CONTENT_BASE_STATES.has(command.baseState)) {
     throw new TypeError('PDF optional-content base state must be ON, OFF, or Unchanged');
   }
@@ -113,7 +118,7 @@ export function validatePdfOptionalContentBaseStateCommand(model: PdfDocumentMod
   }
 }
 
-export function validatePdfOptionalContentGroupLockedCommand(model: PdfDocumentModel, command: PdfEditParameters) {
+export function validatePdfOptionalContentGroupLockedCommand(model: PdfDocumentModel, command: Extract<OptionalCommand,{kind:'pdf.setOptionalContentGroupLocked'}>) {
   if (typeof command.groupId !== 'string' || !groupRefFromId(command.groupId)) {
     throw new TypeError('PDF optional-content groupId must identify an indirect OCG');
   }
@@ -126,14 +131,14 @@ export function validatePdfOptionalContentGroupLockedCommand(model: PdfDocumentM
   }
 }
 
-export function validatePdfApplyOptionalContentConfigurationCommand(model: PdfDocumentModel, command: PdfEditParameters) {
+export function validatePdfApplyOptionalContentConfigurationCommand(model: PdfDocumentModel, command: Extract<OptionalCommand,{kind:'pdf.applyOptionalContentConfiguration'}>) {
   if (typeof command.configId !== 'string' || !command.configId) {
     throw new TypeError('PDF optional-content configuration id must be a non-empty string');
   }
   const optionalContent = extractPdfOptionalContent(model);
   const candidate = optionalContent?.alternateConfigs?.find(({ id }) => id === command.configId);
   if (!candidate) throw new RangeError(`PDF optional-content configuration was not found: ${command.configId}`);
-  const current = optionalContent!.defaultConfig;
+  const current = optionalContent?.defaultConfig;
   for (const groupId of current?.locked ?? []) {
     if (snapshotGroupVisible(current, groupId) !== snapshotGroupVisible(candidate, groupId)) {
       throw new Error(`PDF optional-content configuration cannot change locked group: ${groupId}`);
@@ -141,7 +146,7 @@ export function validatePdfApplyOptionalContentConfigurationCommand(model: PdfDo
   }
 }
 
-export function validatePdfOptionalContentCommand(model: PdfDocumentModel, command: PdfEditParameters) {
+export function validatePdfOptionalContentCommand(model: PdfDocumentModel, command: OptionalCommand) {
   if (command.kind === 'pdf.setOptionalContentGroupVisibility') {
     return validatePdfOptionalContentGroupVisibilityCommand(model, command);
   }
@@ -154,12 +159,12 @@ export function validatePdfOptionalContentCommand(model: PdfDocumentModel, comma
   if (command.kind === 'pdf.applyOptionalContentConfiguration') {
     return validatePdfApplyOptionalContentConfigurationCommand(model, command);
   }
-  throw new TypeError(`Unsupported PDF optional-content command: ${command.kind}`);
+  throw new TypeError(`Unsupported PDF optional-content command: ${commandName(command)}`);
 }
 
 export function writePdfOptionalContentConfiguration(
-  { model, pendingDict, replaceEntries }: Record<string, any>,
-  { visibility, lockedState, baseState, configId }: Record<string, any>,
+  { model, pendingDict, replaceEntries }: import("./pdfCatalogWriter.js").CatalogWriter,
+  { visibility, lockedState, baseState, configId }: Configuration,
 ) {
   if (visibility.size === 0 && lockedState.size === 0 && baseState === undefined && configId === undefined) return;
   const catalogRef = isPdfRef(model.trailer.entries.Root) ? model.trailer.entries.Root : null;
@@ -236,20 +241,21 @@ export function writePdfOptionalContentConfiguration(
 }
 
 export function createPdfOptionalContentMutation() {
-  const visibility = new Map();
-  const lockedState = new Map();
-  let baseState: any; let configId: any;
+  const visibility = new Map<string,boolean>();
+  const lockedState = new Map<string,boolean>();
+  let baseState:string | undefined;
+  let configId:string | undefined;
   return {
-    apply(command: PdfEditParameters) {
+    apply(command: OptionalCommand) {
       if (command.kind === 'pdf.setOptionalContentGroupVisibility') visibility.set(command.groupId, command.visible);
       else if (command.kind === 'pdf.setOptionalContentGroupLocked') lockedState.set(command.groupId, command.locked);
       else if (command.kind === 'pdf.setOptionalContentBaseState') baseState = command.baseState;
       else if (command.kind === 'pdf.applyOptionalContentConfiguration') {
         configId = command.configId; visibility.clear(); lockedState.clear(); baseState = undefined;
       }
-      else throw new TypeError(`Unsupported PDF optional-content command: ${command.kind}`);
+      else throw new TypeError(`Unsupported PDF optional-content command: ${commandName(command)}`);
     },
-    write(context: Record<string, any>) {
+    write(context: import("./pdfCatalogWriter.js").CatalogWriter) {
       writePdfOptionalContentConfiguration(context, { visibility, lockedState, baseState, configId });
     },
   };

@@ -4,6 +4,7 @@ import { pdfDictValue, pdfIntegerValue, pdfNameValue } from '@mokrew/document/pd
 import { collectPdfNumberTree } from './pdfCatalogResources.js';
 import { pdfStructureResolvedDict, pdfStructureStringValue } from './pdfDocumentStructureHelpers.js';
 
+export type LabelRange = {pageNumber:number; pageIndex:number; style:string|null; prefix?:string; start:number; sourceNodeRef?:string};
 const PAGE_LABEL_STYLES = new Set(['D', 'R', 'r', 'A', 'a']);
 
 export function extractPdfPageLabels(document: PdfDocumentModel) {
@@ -18,7 +19,7 @@ export function extractPdfPageLabels(document: PdfDocumentModel) {
 }
 
 export function collectPdfPageLabelRanges(document: PdfDocumentModel, rootValue: PdfValue | undefined) {
-    const unique = new Map();
+    const unique = new Map<number,LabelRange>();
     for (const { key:pageIndex, value, sourceNodeRef } of collectPdfNumberTree(document,rootValue).entries) {
         const label = pdfStructureResolvedDict(document, value);
         if (pageIndex < 0 || !label) continue;
@@ -33,14 +34,14 @@ export function collectPdfPageLabelRanges(document: PdfDocumentModel, rootValue:
     return [...unique.values()];
 }
 
-function resolvePdfPageLabels(ranges: any[], pageCount: number) {
+function resolvePdfPageLabels(ranges: LabelRange[], pageCount: number) {
     const labels = [];
     let rangeIndex = 0;
     for (let pageIndex = 0; pageIndex < pageCount; pageIndex += 1) {
-        while (ranges[rangeIndex + 1]?.pageIndex <= pageIndex) rangeIndex += 1;
-        const range = ranges[rangeIndex]?.pageIndex <= pageIndex
-            ? ranges[rangeIndex]
-            : { pageIndex: 0, pageNumber: 1, style: 'D', start: 1 };
+        while ((ranges[rangeIndex + 1]?.pageIndex ?? Infinity) <= pageIndex) rangeIndex += 1;
+        const current = ranges[rangeIndex];
+        const range:LabelRange = current && current.pageIndex<=pageIndex ? current
+            : {pageIndex:0,pageNumber:1,style:'D',start:1};
         const number = range.start + pageIndex - range.pageIndex;
         const prefix = range.prefix ?? '';
         labels.push({
@@ -55,7 +56,7 @@ function resolvePdfPageLabels(ranges: any[], pageCount: number) {
     return labels;
 }
 
-function formatPageLabelNumber(style: string, value: number) {
+function formatPageLabelNumber(style: string | null, value: number) {
     if (style === null) return '';
     if (style === 'D') return String(value);
     if (style === 'R' || style === 'r') {
@@ -67,11 +68,11 @@ function formatPageLabelNumber(style: string, value: number) {
 }
 
 function romanNumeral(value: number) {
-    const parts = [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']];
+    const parts = [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']] as const;
     let remaining = value;
     let output = '';
     for (const [amount, token] of parts) {
-        while (remaining >= (amount! as number)) { output += token; remaining -= amount! as number; }
+        while (remaining >= amount) { output += token; remaining -= amount; }
     }
     return output;
 }

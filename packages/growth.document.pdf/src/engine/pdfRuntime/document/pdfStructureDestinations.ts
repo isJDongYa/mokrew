@@ -25,14 +25,14 @@ function tag(document: PdfDocumentModel,value: PdfValue | undefined) {
 }
 
 function elementPage(document: PdfDocumentModel,element: PdfDictValue,pageNumbers: ReadonlyMap<string, number>) {
-    const seen=new Set();
+    const seen=new Set<PdfDictValue>();
     const firstPage=(node: PdfDictValue | null)=>{
         const ref=node?.entries.Pg;
         const key=isPdfRef(ref) ? pdfStructureRefKey(ref) : undefined;
         const pageNumber=key ? pageNumbers.get(key) : undefined;
-        return pageNumber ? {pageRef:key,pageNumber} : undefined;
+        return pageNumber && key ? {pageRef:key,pageNumber} : undefined;
     };
-    function children(node: PdfDictValue | undefined, depth: number): any {
+    function children(node: PdfDictValue | undefined, depth: number): ReturnType<typeof firstPage> {
         if (!node || seen.has(node) || depth>40 || seen.size>=4_096) return undefined;
         seen.add(node);
         const found=firstPage(node);
@@ -57,13 +57,15 @@ function elementPage(document: PdfDocumentModel,element: PdfDictValue,pageNumber
     }
 }
 
-export function snapshotPdfStructureDestination(document: PdfDocumentModel,value: unknown,pageNumbers: ReadonlyMap<string, number> | undefined,remote=false) {
+export function snapshotPdfStructureDestination(document: PdfDocumentModel,value: unknown,pageNumbers: ReadonlyMap<string, number> | undefined,remote=false):{elementId?:string;fit:string;parameters:(number|null)[];elementRef?:string;role?:string;pageRef?:string;pageNumber?:number}|undefined {
     const array=pdfStructureResolvedValue(document,value);
     if (!Array.isArray(array)) return undefined;
     const fit=pdfNameValue(pdfStructureResolvedValue(document,array[1]));
-    if (!fitArity.has(fit!) || array.length!==2+fitArity.get(fit!)!) return undefined;
+    if (!fit) return undefined;
+    const arity=fitArity.get(fit);
+    if (arity===undefined || array.length!==2+arity) return undefined;
     const parameters=array.slice(2).map(entry=>pdfStructureResolvedValue(document,entry));
-    if (!parameters.every(entry=>entry===null || typeof entry==='number' && Number.isFinite(entry))) return undefined;
+    if (!parameters.every((entry):entry is number|null=>entry===null || typeof entry==='number' && Number.isFinite(entry))) return undefined;
     const head=pdfStructureResolvedValue(document,array[0]);
     const id=pdfStructureStringValue(head) ?? pdfNameValue(head);
     if (remote) return id ? {elementId:id,fit,parameters} : undefined;

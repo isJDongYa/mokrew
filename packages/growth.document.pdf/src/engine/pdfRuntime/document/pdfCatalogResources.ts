@@ -19,18 +19,18 @@ import {
 
 const reference = (value: PdfValue | undefined) => isPdfRef(value) ? pdfStructureRefSnapshot(value) : undefined;
 
-export function collectPdfNumberTree(document: PdfDocumentModel, root: PdfValue | undefined, {strict=false}: Record<string, any>={}) {
-    const diagnostics: any[]=[];
-    const issue=(reason: string,ref: string | undefined,depth: number,detail: Record<string, unknown>={})=>{
+export function collectPdfNumberTree(document: PdfDocumentModel, root: PdfValue | undefined, {strict=false}: {strict?:boolean}={}) {
+    const diagnostics: {code:string;ref?:string;depth:number;index?:number;key?:number;previous?:number;previousRef?:string;expected?:number[]}[]=[];
+    const issue=(reason: string,ref: string | undefined,depth: number,detail:Pick<typeof diagnostics[number],"index"|"key"|"previous"|"previousRef"|"expected">={})=>{
         const diagnostic={code:'pdf-number-tree.'+reason,ref,depth,...detail};
         if (strict) throw Object.assign(new Error('Invalid PDF number tree at '+(ref??'direct dictionary')+' ('+reason+')'),
             {code:diagnostic.code,detail:diagnostic});
         if (diagnostics.length<256) diagnostics.push(diagnostic);
     };
-    const nodes: any[] = [];
-    const entries: any[] = [];
-    const visited = new Set();
-    function visit(value: PdfValue, depth: number) {
+    const nodes: {ref?:string;depth:number;entryCount:number;kidCount:number;limits?:number[]}[] = [];
+    const entries: {key:number;value:PdfValue;sourceNodeRef?:string;depth:number}[] = [];
+    const visited = new Set<string>();
+    function visit(value: PdfValue | undefined, depth: number) {
         if (value === undefined) return;
         const ref = reference(value);
         if (depth>40) return issue('depth',ref,depth);
@@ -43,24 +43,28 @@ export function collectPdfNumberTree(document: PdfDocumentModel, root: PdfValue 
         const kids = pdfStructureResolvedArray(document, node.entries.Kids);
         const limits = pdfStructureResolvedArray(document, node.entries.Limits);
         nodes.push({ ref, depth, entryCount:Math.floor(numbers.length / 2), kidCount:kids.length,
-            ...(limits.length === 2 && limits.every(Number.isSafeInteger) ? { limits } : {}), });
+            ...(limits.length === 2 && limits.every((item):item is number=>typeof item==="number" && Number.isSafeInteger(item)) ? { limits } : {}), });
         if (Object.hasOwn(node.entries,'Nums')===Object.hasOwn(node.entries,'Kids')) issue('node-kind',ref,depth);
         if (numbers.length%2) issue('incomplete-pair',ref,depth,{index:numbers.length-1});
         for (let index = 0; index + 1 < numbers.length; index += 2) {
-            if (!Number.isSafeInteger(numbers[index])) {
+            const key=numbers[index];
+            const entryValue=numbers[index+1];
+            if (entryValue===undefined || typeof key!=="number" || !Number.isSafeInteger(key)) {
                 issue('non-integer',ref,depth,{index});
                 continue;
             }
             const previous=entries.at(-1);
-            if (previous && numbers[index]!<=previous.key) issue('order',ref,depth,
-                {index,key:numbers[index],previous:previous.key,previousRef:previous.sourceNodeRef});
-            entries.push({ key:numbers[index], value:numbers[index + 1], sourceNodeRef:ref, depth });
+            if (previous && key<=previous.key) issue('order',ref,depth,
+                {index,key,previous:previous.key,previousRef:previous.sourceNodeRef});
+            entries.push({ key, value:entryValue, sourceNodeRef:ref, depth });
         }
         for (const kid of kids) visit(kid, depth + 1);
-        if (depth && entries.length>start && (limits.length!==2 || limits[0]!==entries[start].key ||
-            limits[1]!==entries.at(-1).key)) issue('limits',ref,depth,{expected:[entries[start].key,entries.at(-1).key]});
+        const first=entries[start], last=entries.at(-1);
+        if (depth && first && last && (limits.length!==2 || limits[0]!==first.key || limits[1]!==last.key)) {
+            issue('limits',ref,depth,{expected:[first.key,last.key]});
+        }
     }
-    visit(root!, 0);
+    visit(root, 0);
     return { rootRef:reference(root), nodes, entries, ...(diagnostics.length ? {diagnostics} : {}) };
 }
 
@@ -77,7 +81,7 @@ function numberTreeSnapshot(document: PdfDocumentModel, source: PdfValue | undef
 function namedStreams(document: PdfDocumentModel,tree: PdfValue | undefined) {
     return collectPdfNameTree(document,tree).entries.flatMap(({name,value}) => {
         const stream=pdfStructureResolvedValue(document,value);
-        return isPdfStream(stream) ? [{name,ref:reference(value as PdfValue | undefined),storedBytes:stream.data.length}] : [];
+        return isPdfStream(stream) ? [{name,ref:reference(value),storedBytes:stream.data.length}] : [];
     });
 }
 function legacyCollectionNavigator(document: PdfDocumentModel,collection: PdfDictValue,navigator: PdfDictValue | null) {
@@ -116,9 +120,10 @@ function catalogCollection(document: PdfDocumentModel) {
     const folders = describePdfCollectionFolders(document);
     const fields = pdfCollectionFields(document);
     const payloads=pdfWrapperFiles(document);
+    const initial=get('D');
     return {
         ...(payloads.length?{encryptedWrapper:{count:payloads.length,
-            initialPayload:payloads.includes(get('D') as string),hidden:pdfNameValue(get('View'))==='H'}}:{}),
+            initialPayload:typeof initial==='string' && payloads.includes(initial),hidden:pdfNameValue(get('View'))==='H'}}:{}),
         ref:reference(value), view:pdfNameValue(get('View')) ?? 'D', initialDocument:pdfStructureStringValue(get('D')),
         sort:(Array.isArray(sortValues) ? sortValues : sortValues ? [sortValues] : []).flatMap((value,index) => {
             const key = pdfNameValue(value);
@@ -138,26 +143,27 @@ function documentRequirements(document: PdfDocumentModel) {
         const entry=pdfStructureResolvedDict(document,raw);
         const get=(key: string)=>pdfStructureResolvedValue(document,entry?.entries[key]);
         const type=pdfNameValue(get('S'));
-        if (!type) return [];
+        if (!entry || !type) return [];
         const version=get('V');
         const declaredHandlers=get('RH');
         const handlers=(Array.isArray(declaredHandlers) ? declaredHandlers : declaredHandlers ? [declaredHandlers] : []).flatMap(rawHandler => {
             const handler=pdfStructureResolvedDict(document,rawHandler);
-            const mode=pdfNameValue(pdfStructureResolvedValue(document,handler?.entries.S));
-            const script=mode==='JS' ? pdfStructureStringValue(pdfStructureResolvedValue(document,handler!.entries.Script)) : undefined;
-            return mode ? [{ mode, ref:reference(rawHandler), scriptDeclared:handler!.entries.Script!==undefined,
+            if (!handler) return [];
+            const mode=pdfNameValue(pdfStructureResolvedValue(document,handler.entries.S));
+            const script=mode==='JS' ? pdfStructureStringValue(pdfStructureResolvedValue(document,handler.entries.Script)) : undefined;
+            return mode ? [{ mode, ref:reference(rawHandler), scriptDeclared:handler.entries.Script!==undefined,
                 ...(script===undefined ? {} : {script}) }] : [];
         });
         const penalty=pdfIntegerValue(get('Penalty'));
-        const signing=pdfStructureResolvedDict(document,entry!.entries.DigSig);
+        const signing=pdfStructureResolvedDict(document,entry.entries.DigSig);
         const signature=signing && ['DigSig','DigSigMDP','DigSigValidation'].includes(type) ? {
-            ref:reference(entry!.entries.DigSig),
+            ref:reference(entry.entries.DigSig),
             filter:pdfNameValue(pdfStructureResolvedValue(document,signing.entries.Filter)) ?? undefined,
             subFilter:pdfNameValue(pdfStructureResolvedValue(document,signing.entries.SubFilter)) ?? undefined,
         } : undefined;
         return [{
             index, type, ref:reference(raw),
-            ...('Penalty' in entry!.entries ? { penalty } : {}),
+            ...('Penalty' in entry.entries ? { penalty } : {}),
             ...(version===undefined ? {} : {version:pdfNameValue(version) ?? pdfStructureValueType(version)}),
             ...(signature ? {signature} : {}),
             handlers,
@@ -173,7 +179,7 @@ function articleThreads(document: PdfDocumentModel, pages: import('@mokrew/docum
         const firstRef = reference(thread.entries.F);
         const threadRef = reference(value);
         const info = pdfStructureResolvedDict(document,thread.entries.I);
-        const beads: any[] = [];
+        const beads: {ref?:string;pageRef?:string;pageNumber?:number;readingOrder?:number;rect:ReturnType<typeof pdfStructureNormalizedRect>;previousRef?:string;nextRef?:string}[] = [];
         const seen = new Set();
         let bead = thread.entries.F;
         while (reference(bead) && !seen.has(reference(bead)) && seen.size < 100_000) {
@@ -191,7 +197,7 @@ function articleThreads(document: PdfDocumentModel, pages: import('@mokrew/docum
             bead = dict.entries.N;
         }
         const closed = Boolean(firstRef && reference(bead) === firstRef && beads.every((entry,index) =>
-            entry.previousRef === beads[(index + beads.length - 1) % beads.length].ref));
+            entry.previousRef === beads[(index + beads.length - 1) % beads.length]?.ref));
         const metadata=thread.entries.Metadata===undefined ? undefined : readPdfMetadataEntry(document,thread.entries.Metadata);
         return [{ ref:threadRef, firstRef, title:pdfStructureStringValue(info?.entries.Title), closed, beads,
             ...(metadata ? { metadata } : {}) }];

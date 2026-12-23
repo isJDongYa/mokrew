@@ -96,11 +96,11 @@ function attachStructureTag(model: PdfDocumentModel, page: PdfPageModel, command
     const rawParents = root.ParentTree;
     const parentEntries = new Map(collectPdfNumberTree(model,rawParents).entries.map(item => [item.key,item.value]));
     const pageKey = page.dict.entries.StructParents;
-    let key = Number.isSafeInteger(pageKey) && (pageKey! as number) >= 0 ? pageKey : 0;
+    let key = typeof pageKey==="number" && Number.isSafeInteger(pageKey) && pageKey >= 0 ? pageKey : 0;
     if (key !== pageKey) {
         if (mcids.size) throw new Error('PDF page has marked content without a parent number tree key');
-        const reserved = Number.isSafeInteger(root.ParentTreeNextKey) ? root.ParentTreeNextKey : 0;
-        key = Math.max(reserved as number, ...[...parentEntries.keys()].map(value => value + 1));
+        const reserved = typeof root.ParentTreeNextKey==="number" && Number.isSafeInteger(root.ParentTreeNextKey) ? root.ParentTreeNextKey : 0;
+        key = Math.max(reserved, ...[...parentEntries.keys()].map(value => value + 1));
         put(page.pageRef!,{ ...page.dict.entries, StructParents:key });
     }
     const previous = model.resolve(parentEntries.get(key));

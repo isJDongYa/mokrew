@@ -1,4 +1,4 @@
-import type { PdfEditParameters, PdfPageModel } from '../pdfTypes.js';
+import type { Pdf2DocumentEditCommand, PdfPageModel } from '../pdfTypes.js';
 import type { PdfDictValue, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { isPdfDict, isPdfRef, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -10,26 +10,52 @@ import {
     validateOutlineTitle,
 } from './pdfEditingValidation.js';
 
-function refKey(value: PdfRefValue | null): string | null {
+import type { PendingWriter, CatalogBuilders } from './pdfCatalogWriter.js';
+
+type View={x:number|null; y:number|null; zoom:number|null};
+type Placement={parentOutlineId?:string|null; position?:number};
+export type NewBookmark=Placement & {title:string; pageNumber:number; view?:View};
+export type MovedBookmark=Placement & {outlineId:string};
+export type BookmarkChanges={outlineId:string; title?:string; pageNumber?:number; view?:View};
+type OutlineCommand=Extract<Pdf2DocumentEditCommand,{kind:'pdf.addOutlineItem'|'pdf.updateOutlineItem'|'pdf.moveOutlineItem'|'pdf.deleteOutlineItem'|'pdf.setOutlineItemOpen'}>;
+
+interface OutlineWriter extends PendingWriter, Pick<CatalogBuilders,'name'> {
+    getRootRef(): PdfRefValue | null;
+    createRoot():PdfRefValue;
+    nextRef():PdfRefValue;
+    virtualPages:PdfPageModel[];
+    sameRef(left:PdfRefValue,right:PdfRefValue):boolean;
+}
+
+export function isOutlineCommand(command:Pdf2DocumentEditCommand):command is OutlineCommand {
+    return command.kind==='pdf.addOutlineItem' || command.kind==='pdf.updateOutlineItem' ||
+        command.kind==='pdf.moveOutlineItem' || command.kind==='pdf.deleteOutlineItem' || command.kind==='pdf.setOutlineItemOpen';
+}
+
+function unsupported(command:{kind:string}):never {
+    throw new TypeError(`Unsupported PDF outline edit: ${command.kind}`);
+}
+
+function refKey(value: PdfValue | undefined): string | null {
     return isPdfRef(value) ? objectKey(value.objectNumber, value.generationNumber) : null;
 }
 
-function modelDict(model: PdfDocumentModel, value: PdfRefValue, label: string) {
+function modelDict(model: PdfDocumentModel, value: PdfValue | undefined, label: string) {
     if (!isPdfRef(value)) throw new Error(`PDF ${label} must be an indirect dictionary`);
     const object = model.objects.get(refKey(value)!);
     if (!isPdfDict(object?.value)) throw new Error(`PDF ${label} is not an editable indirect dictionary`);
     return object.value;
 }
 
-function sameRef(left: PdfValue | undefined, right: Record<string, any>) {
+function sameRef(left: PdfValue | undefined, right: PdfValue | undefined) {
     return isPdfRef(left) && isPdfRef(right)
         && left.objectNumber === right.objectNumber
         && left.generationNumber === right.generationNumber;
 }
 
-function assertOutlineMember(model: PdfDocumentModel, item: Record<string, any>, rootRef: PdfRefValue) {
+function assertOutlineMember(model: PdfDocumentModel, item: ReturnType<typeof editableOutlineItemContext>, rootRef: PdfRefValue) {
     const visited = new Set();
-    let current = item.object.value;
+    let current = item.dict;
     while (true) {
         const parentRef = current.entries.Parent;
         if (sameRef(parentRef, rootRef)) return;
@@ -59,7 +85,7 @@ function outlineChildRefs(model: PdfDocumentModel, containerRef: PdfRefValue) {
     return children;
 }
 
-function collectOutlineSubtreeKeys(model: PdfDocumentModel, itemRef: PdfRefValue, keys = new Set()) {
+function collectOutlineSubtreeKeys(model: PdfDocumentModel, itemRef: PdfRefValue, keys = new Set<string>()) {
     const key = refKey(itemRef);
     if (!key || keys.has(key)) throw new Error('PDF outline subtree contains a cycle');
     keys.add(key);
@@ -67,30 +93,30 @@ function collectOutlineSubtreeKeys(model: PdfDocumentModel, itemRef: PdfRefValue
     return keys;
 }
 
-function validatedOutlineParent(model: PdfDocumentModel, parentOutlineId: string, rootRef: PdfRefValue) {
+function validatedOutlineParent(model: PdfDocumentModel, parentOutlineId: string | undefined | null, rootRef: PdfRefValue) {
     if (parentOutlineId === undefined || parentOutlineId === null) return { ref: rootRef, item: null };
     const item = editableOutlineItemContext(model, parentOutlineId);
     assertOutlineMember(model, item, rootRef);
     return { ref: item.ref, item };
 }
 
-function validatePosition(value: number, maximum: number) {
+function validatePosition(value: number | undefined, maximum: number) {
     if (value === undefined) return;
     if (!Number.isSafeInteger(value) || value < 1 || value > maximum) {
         throw new RangeError(`PDF outline position must be from 1 through ${maximum}`);
     }
 }
 
-function validateOutlineView(command: PdfEditParameters) {
+function validateOutlineView(command: NewBookmark | BookmarkChanges) {
     if (command.view === undefined) return;
-    const { x, y, zoom } = command.view ?? {};
+    const { x, y, zoom } = command.view;
     if (command.pageNumber === undefined || ![x, y, zoom].every(value => value === null || Number.isFinite(value))
         || (zoom !== null && zoom <= 0)) {
         throw new RangeError('PDF bookmark view requires a page, finite coordinates and a positive zoom, or null for unchanged values');
     }
 }
 
-export function validatePdfOutlineCommand(model: PdfDocumentModel, command: PdfEditParameters, pageCount: number, validatePageNumber: (pageNumber: number, pageCount: number) => void) {
+export function validatePdfOutlineCommand(model: PdfDocumentModel, command: OutlineCommand, pageCount: number, validatePageNumber: (pageNumber: number, pageCount: number) => void) {
     const allowMissingRoot = command.kind === 'pdf.addOutlineItem' && command.parentOutlineId == null;
     const root = editableOutlineRootContext(model, allowMissingRoot);
     if (command.kind === 'pdf.addOutlineItem') {
@@ -128,35 +154,35 @@ export function validatePdfOutlineCommand(model: PdfDocumentModel, command: PdfE
         const parent = validatedOutlineParent(model, command.parentOutlineId, root.rootRef);
         if (sameRef(parent.ref, item.ref)) throw new Error('PDF outline item cannot parent itself');
         if (parent.item) {
-            let current = parent.item.object.value;
+            let current = parent.item.dict;
             const visited = new Set();
             while (true) {
-                const parentRef = (current! as PdfDictValue).entries.Parent;
+                const parentRef = current.entries.Parent;
                 if (sameRef(parentRef, item.ref)) throw new Error('PDF outline item cannot move below its descendant');
                 if (sameRef(parentRef, root.rootRef)) break;
-                const key = refKey(parentRef as PdfRefValue);
+                const key = refKey(parentRef);
                 if (!key || visited.has(key)) throw new Error('PDF outline ancestor chain is invalid');
                 visited.add(key);
-                current = modelDict(model, parentRef as PdfRefValue, 'outline ancestor');
+                current = modelDict(model, parentRef, 'outline ancestor');
             }
         }
-        const oldParentRef = (item.object.value! as PdfDictValue).entries.Parent;
+        const oldParentRef = item.dict.entries.Parent;
         const targetCount = outlineChildRefs(model, parent.ref)
             .filter((childRef) => !sameRef(childRef, item.ref) || !sameRef(oldParentRef, parent.ref))
             .length;
         validatePosition(command.position, targetCount + 1);
         return;
     }
-    if (command.kind !== 'pdf.deleteOutlineItem') throw new TypeError(`Unsupported PDF outline edit: ${command.kind}`);
+    if (command.kind !== 'pdf.deleteOutlineItem') unsupported(command);
     const subtreeKeys = collectOutlineSubtreeKeys(model, item.ref);
     const allowedReferences = new Set([
         ...subtreeKeys,
-        ...[(item.object.value! as PdfDictValue).entries.Parent, (item.object.value! as PdfDictValue).entries.Prev, (item.object.value! as PdfDictValue).entries.Next]
-            .map(refKey as (value: PdfValue | undefined) => ReturnType<typeof refKey>)
+        ...[item.dict.entries.Parent, item.dict.entries.Prev, item.dict.entries.Next]
+            .map(refKey)
             .filter(Boolean),
     ]);
     for (const key of subtreeKeys) {
-        const external = (model.objectReferences.incoming.get(key as string) ?? [])
+        const external = (model.objectReferences.incoming.get(key) ?? [])
             .filter(({ fromKey }) => !allowedReferences.has(fromKey));
         if (external.length > 0) {
             throw new Error('PDF outline deletion is blocked because the bookmark branch has external references');
@@ -164,7 +190,7 @@ export function validatePdfOutlineCommand(model: PdfDocumentModel, command: PdfE
     }
 }
 
-function pendingChildRefs(context: Record<string, any>, containerRef: PdfRefValue) {
+function pendingChildRefs(context: OutlineWriter, containerRef: PdfRefValue) {
     const container = context.pendingDict(containerRef);
     if (!container) throw new Error('PDF outline container is not an editable indirect dictionary');
     const children = [];
@@ -182,7 +208,7 @@ function pendingChildRefs(context: Record<string, any>, containerRef: PdfRefValu
     return children;
 }
 
-function replaceLink(context: Record<string, any>, itemRef: PdfRefValue, key: string, value: PdfRefValue | null) {
+function replaceLink(context: OutlineWriter, itemRef: PdfRefValue, key: string, value: PdfRefValue | null) {
     const item = context.pendingDict(itemRef);
     if (!item) throw new Error('PDF outline item is not an editable indirect dictionary');
     const entries = { ...item.entries };
@@ -191,7 +217,7 @@ function replaceLink(context: Record<string, any>, itemRef: PdfRefValue, key: st
     context.replaceEntries(itemRef, entries);
 }
 
-function detachOutlineItem(context: Record<string, any>, itemRef: PdfRefValue) {
+function detachOutlineItem(context: OutlineWriter, itemRef: PdfRefValue) {
     const item = context.pendingDict(itemRef);
     if (!item || !isPdfRef(item.entries.Parent)) throw new Error('PDF outline item has no editable Parent');
     const parentRef = item.entries.Parent;
@@ -203,6 +229,7 @@ function detachOutlineItem(context: Record<string, any>, itemRef: PdfRefValue) {
     if (previousRef) replaceLink(context, previousRef, 'Next', nextRef);
     if (nextRef) replaceLink(context, nextRef, 'Prev', previousRef);
     const parent = context.pendingDict(parentRef);
+    if (!parent) throw new Error('PDF outline item has no editable Parent');
     const parentEntries = { ...parent.entries };
     if (index === 0) {
         if (nextRef) parentEntries.First = nextRef;
@@ -219,14 +246,14 @@ function detachOutlineItem(context: Record<string, any>, itemRef: PdfRefValue) {
     context.replaceEntries(itemRef, detachedEntries);
 }
 
-function attachOutlineItem(context: Record<string, any>, itemRef: PdfRefValue, parentRef: any, position: number) {
+function attachOutlineItem(context: OutlineWriter, itemRef: PdfRefValue, parentRef: PdfRefValue, position: number | undefined) {
     const children = pendingChildRefs(context, parentRef);
     const insertionIndex = position === undefined ? children.length : position - 1;
     const previousRef = children[insertionIndex - 1] ?? null;
     const nextRef = children[insertionIndex] ?? null;
     const item = context.pendingDict(itemRef);
     if (!item) throw new Error('PDF outline item is not an editable indirect dictionary');
-    const entries = { ...item.entries, Parent: parentRef };
+    const entries:PdfDictValue['entries'] = { ...item.entries, Parent: parentRef };
     if (previousRef) entries.Prev = previousRef;
     else delete entries.Prev;
     if (nextRef) entries.Next = nextRef;
@@ -235,17 +262,18 @@ function attachOutlineItem(context: Record<string, any>, itemRef: PdfRefValue, p
     if (previousRef) replaceLink(context, previousRef, 'Next', itemRef);
     if (nextRef) replaceLink(context, nextRef, 'Prev', itemRef);
     const parent = context.pendingDict(parentRef);
+    if (!parent) throw new Error('PDF outline item has no editable Parent');
     const parentEntries = { ...parent.entries };
     if (!previousRef) parentEntries.First = itemRef;
     if (!nextRef) parentEntries.Last = itemRef;
     context.replaceEntries(parentRef, parentEntries);
 }
 
-function recomputeOutlineCounts(context: Record<string, any>) {
+function recomputeOutlineCounts(context: OutlineWriter) {
     const rootRef = context.getRootRef();
     if (!rootRef) return;
     const visited = new Set();
-    const visit = (itemRef: PdfRefValue): any => {
+    const visit = (itemRef: PdfRefValue): {visible:number} => {
         const key = refKey(itemRef);
         if (!key || visited.has(key)) throw new Error('PDF outline tree contains a cycle');
         visited.add(key);
@@ -253,7 +281,7 @@ function recomputeOutlineCounts(context: Record<string, any>) {
         if (!item) throw new Error('PDF outline item is not an editable indirect dictionary');
         const childMetrics = pendingChildRefs(context, itemRef).map(visit);
         // Count describes what expanding this item reveals. Descendants of a closed child stay hidden.
-        const descendants = childMetrics.reduce((sum: any, child: Record<string, any>) => sum + child.visible, 0);
+        const descendants = childMetrics.reduce((sum, child) => sum + child.visible, 0);
         const wasClosed = typeof item.entries.Count === 'number' && item.entries.Count < 0;
         const entries = { ...item.entries };
         if (descendants > 0) entries.Count = (wasClosed ? -1 : 1) * descendants;
@@ -268,9 +296,9 @@ function recomputeOutlineCounts(context: Record<string, any>) {
     context.replaceEntries(rootRef, { ...root.entries, Count: visible });
 }
 
-export function writePdfOutlineCommand(context: Record<string, any>, command: PdfEditParameters) {
+export function writePdfOutlineCommand(context: OutlineWriter, command: OutlineCommand) {
     let rootRef = context.getRootRef();
-    const destination = (page: PdfPageModel) => command.view ? [page.pageRef,context.name('XYZ'),command.view.x,command.view.y,command.view.zoom]
+    const destination = (page: PdfPageModel) => (command.kind==='pdf.addOutlineItem' || command.kind==='pdf.updateOutlineItem') && command.view ? [page.pageRef,context.name('XYZ'),command.view.x,command.view.y,command.view.zoom]
         : [page.pageRef,context.name('Fit')];
     if (command.kind === 'pdf.addOutlineItem') {
         if (!rootRef) rootRef = context.createRoot();
@@ -323,7 +351,7 @@ export function writePdfOutlineCommand(context: Record<string, any>, command: Pd
         detachOutlineItem(context, itemRef);
     }
     else {
-        throw new TypeError(`Unsupported PDF outline edit: ${command.kind}`);
+        unsupported(command);
     }
     recomputeOutlineCounts(context);
 }

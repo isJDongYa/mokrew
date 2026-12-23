@@ -2174,6 +2174,22 @@ type PdfEditorCommandKind =
   | 'pdf.writeContentsPage' | 'pdf.writeOcrEditableBlocks' | 'pdf.writeOcrTextLayer';
 
 interface PdfEditorInputs extends PdfAnnotationInputs {
+  'pdf.addNamedDestination': import('./editing/pdfNamedDestinationEditing.js').DestinationView & {name:string;pageNumber:number};
+  'pdf.updateNamedDestination': import('./editing/pdfNamedDestinationEditing.js').DestinationView & {destinationName:string;name?:string;pageNumber?:number};
+  'pdf.deleteNamedDestination': {destinationName:string};
+  'pdf.setOptionalContentGroupVisibility': {groupId:string;visible:boolean};
+  'pdf.setOptionalContentGroupLocked': {groupId:string;locked:boolean};
+  'pdf.setOptionalContentBaseState': {baseState:'ON'|'OFF'|'Unchanged'};
+  'pdf.applyOptionalContentConfiguration': {configId:string};
+  'pdf.setViewerPreferences': import('./editing/pdfViewerPreferencesEditing.js').ViewerPreferences;
+  'pdf.setCatalogMetadata': import('./editing/pdfMetadataEditing.js').CatalogMetadata;
+  'pdf.setPageLabelRange': import('./editing/pdfPageLabelEditing.js').PageLabel;
+  'pdf.deletePageLabelRange': {pageNumber:number};
+  'pdf.addOutlineItem': import('./editing/pdfOutlineEditing.js').NewBookmark;
+  'pdf.moveOutlineItem': import('./editing/pdfOutlineEditing.js').MovedBookmark;
+  'pdf.updateOutlineItem': import('./editing/pdfOutlineEditing.js').BookmarkChanges;
+  'pdf.setOutlineItemOpen': {outlineId:string;open:boolean};
+  'pdf.deleteOutlineItem': {outlineId:string};
   'pdf.addAttachment': import('./editing/pdfAttachmentEditing.js').AttachmentChanges & {filename:string; dataBase64:string};
   'pdf.updateAttachment': import('./editing/pdfAttachmentEditing.js').AttachmentChanges & {attachmentId:string};
   'pdf.deleteAttachment': {attachmentId:string};
@@ -2248,6 +2264,7 @@ export type Pdf2DocumentEditCommand =
   | Readonly<{
       readonly kind: 'pdf.setMetadata';
       readonly values: Readonly<Record<string, string | null>>;
+      readonly syncXmp?:boolean;
     }>;
 
 export interface PdfFilterDict {

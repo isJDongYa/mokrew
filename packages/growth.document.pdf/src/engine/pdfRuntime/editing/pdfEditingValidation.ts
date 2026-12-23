@@ -57,5 +57,5 @@ export function editableOutlineItemContext(model: PdfDocumentModel, outlineId: s
     const key = objectKey(itemRef.objectNumber, itemRef.generationNumber);
     const object = model.objects.get(key);
     if (!isPdfDict(object?.value)) throw new RangeError(`PDF outline item was not found: ${outlineId}`);
-    return { key, ref: itemRef, object };
+    return { key, ref: itemRef, object, dict:object.value };
 }
