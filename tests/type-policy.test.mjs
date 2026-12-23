@@ -1,7 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import { inspectTypes, regressions, summarize } from '../scripts/check-types.mjs'
+import { workspacePackages } from '../scripts/workspace-packages.mjs'
+
+const root = fileURLToPath(new URL('../', import.meta.url))
+const checker = resolve(root, 'scripts/check-types.mjs')
 
 function check(text) {
   const file = 'fixture.ts'
@@ -48,4 +57,51 @@ test('type debt cannot be transferred between files or between rules', () => {
   assert.equal(regressions(check('let b: any; let c: any'), budget).length, 1)
   assert.equal(regressions(check('let b: Function'), budget).length, 1)
   assert.equal(regressions([{...prior[0], file:'another.ts'}], budget).length, 1)
+})
+
+test('all independent packages and private libraries resolve and check their dependencies', () => {
+  for (const { manifest, directory } of workspacePackages(join(root, 'packages')).values()) {
+    const config = ts.getParsedCommandLineOfConfigFile(join(directory, 'tsconfig.json'), {}, {
+      ...ts.sys, onUnRecoverableConfigFileDiagnostic: d => assert.fail(String(d.messageText)),
+    })
+    assert.deepEqual(config.errors, [], manifest.name)
+    assert.equal(config.options.strict, true, manifest.name)
+    assert.equal(config.options.noEmitOnError, true, manifest.name)
+    assert.ok(!config.options.noCheck && !config.options.noResolve && !config.options.noEmit, manifest.name)
+    const [runtime, script, mode] = manifest.scripts.build.split(' ')
+    assert.equal(runtime, 'node')
+    assert.equal(resolve(directory, script), checker)
+    assert.equal(mode, '--build-package')
+  }
+})
+
+test('a local build rejects incorrect imports and new any types before changing the last good output', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'mokrew-local-build-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  mkdirSync(join(cwd, 'src'))
+  writeFileSync(join(cwd, 'tsconfig.json'), JSON.stringify({
+    compilerOptions: {
+      strict: true, noEmitOnError: true, rootDir: 'src', outDir: 'dist', types: [], skipLibCheck: true,
+    },
+    include: ['src/**/*.ts'],
+  }))
+  const source = join(cwd, 'src/page.ts')
+  const output = join(cwd, 'dist/page.js')
+  const build = () => spawnSync(process.execPath, [checker, '--build-package'], { cwd, encoding: 'utf8' })
+  writeFileSync(source, 'export const page = 2')
+  writeFileSync(join(cwd, 'src/index.ts'), "import { page } from './page'; export const selected: number = page")
+  const success = build()
+  assert.equal(success.status, 0, success.stderr)
+  const original = readFileSync(output, 'utf8')
+  for (const [code, expected] of [
+    ["export const page = '2'", /TS2322/],
+    ['export const page: any = 3', /explicit-any/],
+  ]) {
+    writeFileSync(source, code)
+    const rejected = build()
+    assert.notEqual(rejected.status, 0)
+    assert.match(rejected.stderr, expected)
+    assert.equal(readFileSync(output, 'utf8'), original)
+    assert.ok(existsSync(join(cwd, 'dist/index.js')))
+  }
 })

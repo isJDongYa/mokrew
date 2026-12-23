@@ -15,6 +15,13 @@
     "types": [
       "node"
     ],
-    "sourceMap": true
-  }
+    "sourceMap": true,
+    "noEmitOnError": true,
+    "noUnusedLocals": true
+  },
+  "files": [
+    "types/utif.d.ts",
+    "types/opencc.d.ts",
+    "types/pdfjs-codec.d.ts"
+  ]
 }

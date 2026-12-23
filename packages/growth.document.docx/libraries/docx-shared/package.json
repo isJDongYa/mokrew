@@ -10,6 +10,9 @@
     "directory": "packages/growth.document.docx/libraries/docx-shared"
   },
   "type": "module",
+  "scripts": {
+    "build": "node ../../../../scripts/check-types.mjs --build-package"
+  },
   "mokrew": {
     "linkedExports": true
   },

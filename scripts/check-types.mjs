@@ -89,34 +89,60 @@ export function regressions(findings, baseline) {
   })
 }
 
-function main() {
+const host = { getCanonicalFileName: name => name, getCurrentDirectory: () => root, getNewLine: () => '\n' }
+
+function requireClean(diagnostics) {
+  if (diagnostics.length) throw new Error(ts.formatDiagnostics(diagnostics, host).trimEnd())
+}
+
+export function checkProject(directory, { emit = false, workspaceOutput, reduce = false } = {}) {
   const diagnostics = []
-  const config = ts.getParsedCommandLineOfConfigFile(resolve(root, 'tsconfig.json'), {}, {
+  const options = workspaceOutput
+    ? { noEmit: false, sourceMap: false, rootDir: resolve(root, 'packages'), outDir: workspaceOutput }
+    : {}
+  const config = ts.getParsedCommandLineOfConfigFile(resolve(directory, 'tsconfig.json'), options, {
     ...ts.sys, onUnRecoverableConfigFileDiagnostic: d => diagnostics.push(d),
   })
-  const host = { getCanonicalFileName: name => name, getCurrentDirectory: () => root, getNewLine: () => '\n' }
-  if (!config) throw new Error(ts.formatDiagnostics(diagnostics, host))
-  const program = ts.createProgram(config.fileNames, config.options)
-  const errors = [...config.errors, ...ts.getPreEmitDiagnostics(program)]
-  if (errors.length) {
-    console.error(ts.formatDiagnostics(errors, host))
-    process.exitCode = 1
-    return
+  requireClean(diagnostics)
+  if (!config) throw new Error('Missing TypeScript project in ' + directory)
+  requireClean(config.errors)
+  const { strict, noCheck, noResolve, noEmitOnError, noEmit } = config.options
+  if (!strict || noCheck || noResolve || !noEmitOnError || (emit && noEmit)) {
+    throw new Error('TypeScript project must check types and dependencies before emitting ' + directory)
   }
+  const program = ts.createProgram(config.fileNames, config.options)
+  requireClean(ts.getPreEmitDiagnostics(program))
   const findings = inspectTypes(program)
   const baseline = JSON.parse(readFileSync(baselinePath, 'utf8'))
   const failures = regressions(findings, baseline)
   if (failures.length) {
     for (const {file,line,column,rule} of failures.slice(0,60)) console.error(file + '(' + line + ',' + column + ') ' + rule)
-    console.error('New type violations: ' + failures.length)
-    process.exitCode = 1
-    return
+    throw new Error('New type violations: ' + failures.length)
   }
-  if (process.argv.includes('--reduce')) {
-    const totals = summarize(findings)
-    writeFileSync(baselinePath, serializeBaseline(totals))
+  if (reduce) {
+    if (resolve(directory) !== resolve(root)) throw new Error('Only the root project can update the type baseline')
+    writeFileSync(baselinePath, serializeBaseline(summarize(findings)))
+  }
+  if (emit) {
+    const result = program.emit()
+    requireClean(result.diagnostics)
+    if (result.emitSkipped) throw new Error('TypeScript skipped output in ' + directory)
   }
   console.log('Checked ' + config.fileNames.length + ' TypeScript files. No new type violations.')
+}
+
+function main() {
+  const buildPackage = process.argv.includes('--build-package')
+  const workspaceOutput = process.argv[2] === '--build-tree' ? process.argv[3] : undefined
+  try {
+    checkProject(buildPackage ? process.cwd() : root, {
+      emit: buildPackage || Boolean(workspaceOutput), workspaceOutput,
+      reduce: process.argv.includes('--reduce'),
+    })
+  } catch (error) {
+    console.error(error.message)
+    process.exitCode = 1
+  }
 }
 
 export function serializeBaseline(counts) {

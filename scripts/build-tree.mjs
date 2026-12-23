@@ -46,28 +46,14 @@ const platformAdapters = {
   '@mokrew/sand.window': ['chrome-extension.js', 'windows.js'],
   '@mokrew/tree': ['ssh-transport.js', 'runtime-service.js'],
 };
-const diagnostics = result => {
-  if (!result.length) return;
-  throw new Error(ts.formatDiagnosticsWithColorAndContext(result, {
-    getCurrentDirectory: () => base, getCanonicalFileName: path => path, getNewLine: () => '\n',
-  }));
-};
-
-function compile(directory) {
-  const path = join(directory, 'tsconfig.json');
-  const config = ts.readConfigFile(path, ts.sys.readFile);
-  if (config.error) diagnostics([config.error]);
-  const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, directory);
-  diagnostics(parsed.errors);
-  const temporary = mkdtempSync(join(directory, '.compile-'));
-  try {
-    const program = ts.createProgram(parsed.fileNames, { ...parsed.options, sourceMap: false, outDir: temporary });
-    diagnostics(program.getSyntacticDiagnostics());
-    diagnostics(program.emit().diagnostics);
-    const output = join(directory, 'dist');
-    if (existsSync(output)) rmSync(output, { recursive: true, force: true });
-    renameSync(temporary, output);
-  } finally { if (existsSync(temporary)) rmSync(temporary, { recursive: true, force: true }) }
+// Emit the checked workspace program once. Install only the packages selected
+// by the assembly, preserving the same per-package dist layout as a local build.
+function installCompiledPackage(directory) {
+  const compiledSource = join(compilation, relative(source, directory), 'src');
+  if (!existsSync(compiledSource)) throw new Error('缺少已检查的 TypeScript 编译产物 ' + directory);
+  const output = join(directory, 'dist');
+  if (existsSync(output)) rmSync(output, { recursive: true, force: true });
+  renameSync(compiledSource, output);
 }
 
 function files(directory) {
@@ -182,7 +168,7 @@ function build(name) {
     if (packageNames.get(dependency)?.manifest.version !== range) throw new Error('组件包依赖版本不符 ' + name + ' ' + dependency);
     build(dependency);
   }
-  compile(directory);
+  installCompiledPackage(directory);
   if (name === '@mokrew/tree' && process.platform === 'win32') {
     const compiler = join(process.env.SystemRoot || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
     execFileSync(compiler, ['/nologo', '/target:exe', '/platform:x64', '/optimize+',
@@ -269,8 +255,13 @@ function entryOf(specifier) {
   return { package: packageName, path };
 }
 
-execFileSync(process.execPath, [join(base, 'scripts/check-types.mjs')], { stdio: 'inherit' });
-for (const name of ['@mokrew/tree', ...assembly.components]) build(name);
+const compilation = mkdtempSync(join(base, '.compile-'));
+try {
+  execFileSync(process.execPath, [join(base, 'scripts/check-types.mjs'), '--build-tree', compilation], { stdio: 'inherit' });
+  for (const name of ['@mokrew/tree', ...assembly.components]) build(name);
+} finally {
+  rmSync(compilation, { recursive: true, force: true });
+}
 
 mkdirSync(dist, { recursive: true });
 const stage = mkdtempSync(join(dist, '.install-'));

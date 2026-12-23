@@ -11,7 +11,7 @@
   },
   "type": "module",
   "scripts": {
-    "build": "tsc -p tsconfig.json"
+    "build": "node ../../scripts/check-types.mjs --build-package"
   },
   "mokrew": { "panelStyles": "panels.css", "documentWorkspace": true },
   "exports": {

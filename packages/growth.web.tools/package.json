@@ -10,7 +10,7 @@
     "directory": "packages/growth.web.tools"
   },
   "type": "module",
-  "scripts": { "build": "tsc -p tsconfig.json" },
+  "scripts": { "build": "node ../../scripts/check-types.mjs --build-package" },
   "exports": { ".": { "types": "./src/index.ts", "default": "./dist/index.js" } },
   "dependencies": {
     "@mokrew/contracts": "0.5.0",
