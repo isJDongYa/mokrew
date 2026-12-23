@@ -18,13 +18,13 @@ const STYLE_CHILD_ORDER = new Map([
 ]);
 const BORDER_SIDES = Object.freeze(['start', 'end', 'left', 'right', 'top', 'bottom', 'diagonal', 'vertical', 'horizontal'] as const);
 type Theme = import('./theme.js').Theme;
-export type Color = ReturnType<typeof parseColor>;
+export type Color = ReturnType<typeof parseColor> & {rgb?:string};
 export type StyleResources = {styles: StylesModel;theme?:Theme};
 type Colors = ReturnType<typeof parseColors>;
 export type Side = typeof BORDER_SIDES[number];
 type Edge = {style?:string;color?:Color};
 export type Border = {diagonalUp:boolean;diagonalDown:boolean;outline:boolean}&Partial<Record<Side,Edge>>;
-export type Font = ReturnType<typeof parseFont> & Partial<Record<'bold'|'italic'|'strike'|'outline'|'shadow'|'condense'|'extend',boolean>>;
+export type Font = ReturnType<typeof parseFont> & {color?:Color} & Partial<Record<'bold'|'italic'|'strike'|'outline'|'shadow'|'condense'|'extend',boolean>>;
 export type Fill = {kind:'pattern'|'gradient';pattern?:string;foreground?:Color;background?:Color;type?:string;
     degree?:number;left?:number;right?:number;top?:number;bottom?:number;stops?:readonly {position:number;color:Color}[]};
 type Inheritance = {applyNumberFormat?:boolean;applyFont?:boolean;applyFill?:boolean;

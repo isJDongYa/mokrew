@@ -155,17 +155,17 @@ function parseWorksheet(pkg: OfficePackage, worksheetPartPath: string, options: 
     const semanticHyperlinks = options.worksheetModel?.hyperlinks ?? [];
     const hyperlinks: OfficeSpreadsheetHyperlink[] = projectWorksheetHyperlinks(semanticHyperlinks);
     const threadIds = new Set((options.worksheetModel?.reviewConversations ?? [])
-        .map(conversation => conversation.messages[0].id.toUpperCase()));
+        .map(conversation => conversation.messages[0]!.id.toUpperCase()));
     const threadLayouts = new Map();
     for (const note of options.worksheetModel?.comments ?? []) {
         const rootId = xlsxThreadPlaceholderId(note.author.name);
-        if (!threadIds.has(rootId) || threadLayouts.has(rootId)) continue;
+        if (!rootId || !threadIds.has(rootId) || threadLayouts.has(rootId)) continue;
         threadLayouts.set(rootId, { id: note.id, ref: note.reference,
             visible: note.presentation.kind === 'vml-note' && note.presentation.visible,
             ...(note.presentation.kind === 'vml-note' ? {anchor: note.presentation.anchor} : {}) });
     }
     const comments: OfficeSpreadsheetComment[] = (options.worksheetModel?.comments ?? [])
-        .filter(comment => !threadIds.has(xlsxThreadPlaceholderId(comment.author.name))).map((comment) => ({
+        .filter(comment => !threadIds.has(xlsxThreadPlaceholderId(comment.author.name) ?? '')).map((comment) => ({
         id: comment.id,
         ref: comment.reference,
         ...(xlsxThreadPlaceholderId(comment.author.name)
@@ -437,8 +437,8 @@ function parseWorksheet(pkg: OfficePackage, worksheetPartPath: string, options: 
             classicComments: comments,
             conversations: (options.worksheetModel?.reviewConversations ?? []).map((conversation) => ({
                 id: conversation.id, reference: conversation.reference, done: conversation.done,
-                ...(threadLayouts.has(conversation.messages[0].id.toUpperCase())
-                    ? {noteLayout: threadLayouts.get(conversation.messages[0].id.toUpperCase())} : {}),
+                ...(threadLayouts.has(conversation.messages[0]!.id.toUpperCase())
+                    ? {noteLayout: threadLayouts.get(conversation.messages[0]!.id.toUpperCase())} : {}),
                 messages: conversation.messages.map((message: Record<string, any>) => ({
                     id: message.id, text: message.text, done: message.done,
                     ...(message.parentId ? { parentId: message.parentId } : {}),

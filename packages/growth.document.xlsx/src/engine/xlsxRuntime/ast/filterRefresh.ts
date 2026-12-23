@@ -8,8 +8,7 @@ type Criteria = {kind:string;type?:string;top?:boolean;percent?:boolean;value?:n
 type Column = {columnId:number;criteria?:Criteria};
 type Filter = {reference:string;columns:readonly Column[]};
 type Cell = {row:number;column:number;content?:{kind:string;value?:unknown;iso?:string};formula?:unknown};
-type Rule = {type?:string;priority:number;ranges:readonly string[];stopIfTrue?:boolean;
-  visual?:{kind:string;iconSet?:string;thresholds:readonly {type?:string}[]}};
+type Rule = import('../spreadsheet/cellPresentation.js').Rule;
 type Sheet = {cells:readonly Cell[];conditionalFormattingRules?:readonly Rule[]};
 type Threshold = {columnId:number;kind:'top10'|'dynamic';criteria:Criteria};
 
@@ -104,14 +103,14 @@ export function refreshedFilter(sheet:Sheet,filter:Filter,asOf:string,system:str
 // Match the renderer's rule order, stopIfTrue and complete visual range.
 // Read-only aggregate callers have no workbook AST. Never start a nested
 // formula calculation from that path.
-export function filterIconReader(sheet:Sheet,system:string,ast?:unknown) {
+export function filterIconReader(sheet:Sheet,system:string,ast?:Parameters<typeof conditionalMatches>[0]) {
   if(!ast&&sheet.conditionalFormattingRules?.some(rule=>rule.stopIfTrue||rule.visual?.thresholds?.some(t=>t.type==='formula')))
     return ()=>undefined;
   const context=ast??{sharedStrings:[]};
   return (cell:Cell)=>{
     const value=numeric(cell,system);
     if(value===undefined)return !cell.content&&cell.formula?undefined:null;
-    const rules=conditionalMatches(context as Parameters<typeof conditionalMatches>[0],sheet,cell,value);
+    const rules=conditionalMatches(context,sheet,cell,value);
     for(const {activeVisual:visual} of rules)
       if(visual?.kind==='iconSet')return visual.iconSet+':'+visual.iconIndex;
     return null;

@@ -142,8 +142,8 @@ export function applyXlsxAddAttachmentEdit(entries: Map<string, Uint8Array>, edi
     parseXlsxWorksheetModel(entries,edit.sheetId);
 }
 
-export function applyXlsxAddCheckboxEdit(entries: OoxmlArchiveEntries, edit: Record<string, any>) {
-    insertXlsxCheckbox(entries as Map<string, Uint8Array<ArrayBufferLike>>,edit,(archive: any,context: Record<string, any>,command: Record<string, any>,anchor: any,shapeId: string)=>{
+export function applyXlsxAddCheckboxEdit(entries: Map<string,Uint8Array>, edit: import('./worksheetFormControls.js').AddControl) {
+    insertXlsxCheckbox(entries,edit,(archive,context,command,anchor,shapeId)=>{
         const drawing=ensureDrawing(archive,{inspection:context.pack,sheet:context.sheet});
         const id=String(shapeId);
         const xdr=drawing.root.name.namespaceUri;
@@ -365,7 +365,7 @@ export function applyXlsxCopyChartEdit(entries: Map<string, Uint8Array>, edit: S
     const source = drawingContext(entries,edit.sourceSheetId,true);
     const destination = drawingContext(entries,edit.sheetId);
     const target = chartOwnerDrawings(entries,source).find(item=>item.id===edit.drawingId);
-    if (!target?.chartPartPath) throw new Error('要复制的图表已不存在。');
+    if (!target || !('chartPartPath' in target) || !target.chartPartPath) throw new Error('要复制的图表已不存在。');
     const sourceDrawing = openDrawing(entries,source,target.drawingPartPath);
     const anchor = drawingAnchorById(sourceDrawing.root,target.numericId);
     const frame = worksheetDrawingObject(anchor);
@@ -520,7 +520,7 @@ function chartOwnerDrawings(entries: OoxmlArchiveEntries,{sheet,inspection}: Rec
 function chartEditingContext(entries: OoxmlArchiveEntries, edit: SpreadsheetEdit, context = drawingContext(entries, edit.sheetId),
     drawings = chartOwnerDrawings(entries,context)) {
     const drawing = drawings.find(item => item.id === edit.drawingId && item.kind === 'chart');
-    if (!drawing?.chartPartPath) throw new Error('XLSX chart was not found in the worksheet');
+    if (!drawing || !('chartPartPath' in drawing) || !drawing.chartPartPath) throw new Error('XLSX chart was not found in the worksheet');
     const part = drawing.chartPartPath;
     const document = readXlsxPartTree(entries, part);
     const root = document.children.find(element => element.kind === 'element')!;
@@ -1031,7 +1031,7 @@ export function applyXlsxSetDrawingAnchorEdit(entries: Map<string, Uint8Array>, 
     if (replacement.name.localName === anchor.name.localName) replacement.attributes = [...anchor.attributes] as OoxmlXmlAttribute[];
     const client = firstOoxmlElement(anchor, anchor.name.namespaceUri, 'clientData');
     if (client) replacement.children[replacement.children.length - 1] = client;
-    if(pair)moveCameraPair(entries,pair,model as Parameters<typeof moveCameraPair>[2],edit.anchor);
+    if(pair)moveCameraPair(entries,pair,model,edit.anchor);
     (parent!.children as OoxmlXmlNode[]).splice((parent!.children as OoxmlXmlNode[]).indexOf(anchor as OoxmlXmlElement), 1, replacement);
     writeXlsxPartTree(entries, drawing.partPath, drawing.document);
     if (target.control || target.kind==='attachment')
@@ -1046,16 +1046,17 @@ export function applyXlsxGroupDrawings(entries: Map<string, Uint8Array>, edit: S
     const ids=edit.drawingIds;
     if (!Array.isArray(ids) || !ids.length || new Set(ids).size!==ids.length) throw new TypeError('请选择不同的绘图对象');
     const items=model.drawings.filter(o=>ids.includes(o.id));
-    if (items.length!==ids.length || new Set(items.map(o=>o.drawingPartPath)).size!==1)
+    const firstItem=items[0];
+    if (!firstItem || items.length!==ids.length || new Set(items.map(o=>o.drawingPartPath)).size!==1)
         throw new Error('请选择同一工作表的绘图对象');
-    const drawing=openDrawing(entries,drawingContext(entries,edit.sheetId),items[0].drawingPartPath);
+    const drawing=openDrawing(entries,drawingContext(entries,edit.sheetId),firstItem.drawingPartPath);
     const ns=drawing.root.name.namespaceUri;
     const art=ns===strictSpreadsheetDrawing?OOXML_NAMESPACE.strictDrawingml:OOXML_NAMESPACE.drawingml;
     const prefix=ensureNamespace(drawing.root,'a',art);
     const a=(name: string,attrs: OoxmlXmlAttribute[]=[],children: OoxmlXmlNode[]=[])=>ooxmlElement(ooxmlName(prefix,name,art),attrs,children);
     const xdr=(name: string,attrs: OoxmlXmlAttribute[]=[],children: OoxmlXmlNode[]=[])=>ooxmlElement(ooxmlName(drawing.root.name.prefix,name,ns),attrs,children);
     const axes=sheetAxes({rows:model.rows.map(row=>({row:row.index,hidden:row.hidden,height:row.height})),columns:model.columnRanges});
-    const flags=items[0].anchorSource;
+    const flags=firstItem.anchorSource;
     if (items.some(item=>item.anchorSource.printsWithSheet!==flags.printsWithSheet || item.anchorSource.locksWithSheet!==flags.locksWithSheet))
         throw new Error('所选对象的打印或锁定属性不同，请先统一属性');
     const makeAnchor=({x,y,width,height}: Record<string, any>,node: OoxmlXmlElement)=>{
@@ -1075,18 +1076,18 @@ export function applyXlsxGroupDrawings(entries: Map<string, Uint8Array>, edit: S
     const anchors=items.map(item=>drawingAnchorById(drawing.root,item.numericId));
     const root=drawing.root.children;
     const pos=root.indexOf(anchors[0]!);
-    if (ids.length===1 && items[0].kind==='group') {
-        const info=items[0].tree.transform;
-        const parent=box(items[0]);
+    if (ids.length===1 && firstItem.kind==='group') {
+        const info=firstItem.tree?.transform;
+        const parent=box(firstItem);
         const original=worksheetDrawingObject(anchors[0]!);
         if (!info?.childWidth || !info.childHeight || info.rotation || info.flipX || info.flipY) throw new Error('请先还原组合的旋转和翻转');
         const sx=parent.width/info.childWidth,sy=parent.height/info.childHeight;
         const children=childOoxmlElements(original!,ns).filter(node=>!['nvGrpSpPr','grpSpPr'].includes(node.name.localName));
         if (!children.length||children.some(node=>!['sp','cxnSp','pic'].includes(node.name.localName))) throw new Error('该组合包含不支持拆分的对象');
         const result=children.map((node,i)=>{
-            const t=items[0].tree.children[i].transform;
-            if (!t || !(t.width>0&&t.height>0)) throw new Error('组合子项缺少有效的位置尺寸');
-            return makeAnchor({x:parent.x+(t.x-info.childX)*sx,y:parent.y+(t.y-info.childY)*sy,
+            const t=firstItem.tree?.children?.[i]?.transform;
+            if (!t?.width || !t.height || t.width<0 || t.height<0) throw new Error('组合子项缺少有效的位置尺寸');
+            return makeAnchor({x:parent.x+((t.x??0)-(info.childX??0))*sx,y:parent.y+((t.y??0)-(info.childY??0))*sy,
                 width:t.width*sx,height:t.height*sy},node);
         });
         root.splice(pos,1,...result);
@@ -1528,12 +1529,12 @@ export function applyXlsxMoveChartToSheetEdit(entries: Map<string, Uint8Array>,e
     const before = snapshotXlsxPartState(entries);
     const context=drawingContext(entries,edit.sheetId);
     const target=parseXlsxWorksheetModel(entries,edit.sheetId).drawings.find(item=>item.id===edit.drawingId);
-    if (!target?.chartPartPath) throw new Error('请选择工作表里的图表。');
+    if (!target || !('chartPartPath' in target) || !target.chartPartPath) throw new Error('请选择工作表里的图表。');
     if(edit.targetSheetId){
         const destination=parseXlsxWorksheetModel(entries,edit.targetSheetId);
         if(destination.protection?.sheet||edit.targetSheetId===edit.sheetId)throw new Error('请选择其他未受保护的工作表。');
         const start=edit.anchor?.from;
-        if(!start||destination.drawings.some(d=>d.anchor?.from?.row===start.row&&d.anchor.from.column===start.column))
+        if(!start||destination.drawings.some(d=>'from' in d.anchor && d.anchor.from.row===start.row&&d.anchor.from.column===start.column))
             throw new Error('目标位置已有对象，请选择其他位置。');
         applyXlsxCopyChartEdit(entries,{sourceSheetId:edit.sheetId,sheetId:edit.targetSheetId,drawingId:edit.drawingId,anchor:edit.anchor});
         applyXlsxDeleteDrawingEdit(entries,edit);

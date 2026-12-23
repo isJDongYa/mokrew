@@ -7,7 +7,7 @@ import type {worksheetDrawingObject} from './worksheetDrawingSource.js';
 
 export type Element=Parameters<typeof worksheetDrawingObject>[0];
 export type Link={id:string;type:string;targetMode:string;resolvedTarget:string};
-export type Source={entries:Map<string,Uint8Array>;model:ReturnType<typeof parseOoxmlPackageModel>;
+export type Source={entries:import('@mokrew/document/opc/ooxml/index').OoxmlArchiveEntries;model:ReturnType<typeof parseOoxmlPackageModel>;
   pkg:Parameters<typeof parseWordDiagramContent>[0];owner:string;relationships:string;relAttr:string;art:string;diagram:string};
 const vendor='http://schemas.microsoft.com/office/drawing/2008/diagram';
 const drawingRel='http://schemas.microsoft.com/office/2007/relationships/diagramDrawing';

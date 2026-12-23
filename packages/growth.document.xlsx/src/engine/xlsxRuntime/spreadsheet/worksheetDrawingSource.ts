@@ -2,17 +2,17 @@ import { resolveShapeStyle,textBodyStyle,type DrawingTheme } from './drawingThem
 import { readDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 
-type Element = { kind: 'element'; name: { namespaceUri: string; localName: string }; children: { kind: string; value?: string }[] };
+import type {OoxmlXmlElement as Element} from '@mokrew/document/opc/ooxml/index';
 const supported = new Set(['sp', 'cxnSp', 'pic', 'graphicFrame', 'grpSp']);
 const drawingml = new Set(['http://schemas.openxmlformats.org/drawingml/2006/main', 'http://purl.oclc.org/ooxml/drawingml/main']);
 const ratio = 9525;
 
 function children(owner: Element | undefined, namespace?: string, local?: string): Element[] {
-  return owner ? childOoxmlElements(owner, namespace, local) as Element[] : [];
+  return owner ? childOoxmlElements(owner, namespace, local) : [];
 }
 function child(owner: Element | undefined, local: string): Element | undefined {
   if (owner?.name.localName==='lockedCanvas')return art(owner,local);
-  return owner && firstOoxmlElement(owner, owner.name.namespaceUri, local) as Element | undefined;
+  return owner && firstOoxmlElement(owner, owner.name.namespaceUri, local);
 }
 function art(owner: Element | undefined, local: string) {
   return children(owner).find(child => child.name.localName === local && drawingml.has(child.name.namespaceUri));
@@ -113,7 +113,9 @@ function transform(body: Element | undefined) {
   const original = { x: offsetValue(offset,'x'), y: offsetValue(offset,'y'), width: integer(attr(extent, 'cx')),
     height: integer(attr(extent, 'cy')), childX: offsetValue(childOffset,'x'), childY: offsetValue(childOffset,'y'),
     childWidth: integer(attr(childExtent, 'cx')), childHeight: integer(attr(childExtent, 'cy')), rotation: integer(attr(xfrm, 'rot')) };
-  return { ...Object.fromEntries(Object.entries(original).map(([key, value]) => [key, key === 'rotation' ? (value ?? 0) / 60000 : emu(value)])),
+  return { x:emu(original.x), y:emu(original.y), width:emu(original.width), height:emu(original.height),
+    childX:emu(original.childX), childY:emu(original.childY), childWidth:emu(original.childWidth), childHeight:emu(original.childHeight),
+    rotation:(original.rotation ?? 0) / 60000,
     flipX: on(attr(xfrm, 'flipH')), flipY: on(attr(xfrm, 'flipV')), emu: original };
 }
 
@@ -227,7 +229,9 @@ function readPictureSettings(owner:Element){
   return Object.keys(settings).length?settings:undefined;
 }
 
-export type DrawingSourceTree = { picture?:ReturnType<typeof readPictureSettings>;id?: string; name?: string; alt?: string; title?: string; storage: string;
+export type DrawingSourceTree = {
+  image?:ReturnType<typeof import('./spreadsheetDrawing.js').imageResource> & {crop?:ReturnType<typeof readWorksheetCrop>};
+  picture?:ReturnType<typeof readPictureSettings>;id?: string; name?: string; alt?: string; title?: string; storage: string;
   appearance?:ReturnType<typeof resolveShapeStyle>['fmt'];body?:ReturnType<typeof textBodyStyle>;
   adjustments?:{name:string;formula:string}[];matrix?:Affine;
   transform?: ReturnType<typeof transform>; shape?: string; fill?: string; stroke?: string; text?: string;

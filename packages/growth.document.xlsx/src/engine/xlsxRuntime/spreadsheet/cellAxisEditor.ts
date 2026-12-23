@@ -107,8 +107,8 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
     modelChanged = true;
   }
   for (const thread of model.reviewConversations) {
-    if (addressAfter(shift,parseXlsxCellReference(thread.reference))) continue;
-    applyXlsxDeleteThreadedCommentEdit(entries,{sheetId:sheet.id,commentId:thread.messages[0].id,deleteReplies:true});
+    if (!thread.reference || addressAfter(shift,parseXlsxCellReference(thread.reference))) continue;
+    applyXlsxDeleteThreadedCommentEdit(entries,{sheetId:sheet.id,commentId:thread.messages[0]!.id,deleteReplies:true});
     modelChanged = true;
   }
   const remaining = modelChanged ? parseXlsxWorksheetModel(entries,sheet.id,undefined) : model;

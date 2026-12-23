@@ -61,7 +61,7 @@ export function sparseXlsxRangeCells(origin:Worksheet,target:Worksheet,transfer:
     };
     for (const cell of model.cells) add(cell);
     if (!associated) return;
-    for (const entry of [...model.comments,...model.reviewConversations]) add(parseXlsxCellReference(entry.reference));
+    for (const entry of [...model.comments,...model.reviewConversations]) if(entry.reference) add(parseXlsxCellReference(entry.reference));
     for (const sparkline of model.sparklines) add(parseXlsxCellReference(sparkline.targetCell));
     for (const link of model.hyperlinks) {
       const range:Rectangle = parseXlsxCellRangeReference(link.reference);

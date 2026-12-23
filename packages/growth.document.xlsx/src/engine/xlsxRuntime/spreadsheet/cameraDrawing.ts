@@ -13,7 +13,7 @@ export function readWorksheetCamera(picture:Element) {
     const art=ns===OOXML_NAMESPACE.spreadsheetDrawing ? OOXML_NAMESPACE.drawingml : OOXML_NAMESPACE.strictDrawingml;
     const nonvisual=firstOoxmlElement(firstOoxmlElement(picture,ns,'nvPicPr')!,ns,'cNvPicPr');
     const extensions=firstOoxmlElement(nonvisual!,art,'extLst');
-    for (const item of (extensions?.children ?? []) as Element[]) {
+    for (const item of extensions?.children ?? []) {
         if(item.kind!=='element' || item.name.namespaceUri!==art || item.name.localName!=='ext') continue;
         const uri=getOoxmlAttribute(item,'','uri')?.replaceAll(/[{}]/gu,'').toUpperCase();
         if(uri!==cameraExtensionUri.slice(1,-1).toUpperCase()) continue;
@@ -33,14 +33,14 @@ export function readWorksheetCamera(picture:Element) {
 export function cameraChoice(root:Element,owner:Element,editing=false) {
     const mc=OOXML_NAMESPACE.markupCompatibility;
     if(owner.name.namespaceUri!==mc || owner.name.localName!=='AlternateContent')return;
-    const branches=childOoxmlElements(owner,undefined,undefined) as Element[];
+    const branches=childOoxmlElements(owner,undefined,undefined);
     const [choice,fallback]=branches;
     if(choice?.name.namespaceUri!==mc||choice.name.localName!=='Choice')return;
     const requires=getOoxmlAttribute(choice,'','Requires')?.trim();
     if(!requires||/\s/u.test(requires))return;
     const ns=[choice,owner,root].map(node=>getOoxmlAttribute(node,OOXML_NAMESPACE.xmlns,requires)).find(value=>value!==undefined);
     if(ns!==OOXML_NAMESPACE.drawing2010)return;
-    const anchors=childOoxmlElements(choice,undefined,undefined) as Element[];
+    const anchors=childOoxmlElements(choice,undefined,undefined);
     const anchor=anchors[0];
     if(anchors.length!==1||anchor?.name.namespaceUri!==root.name.namespaceUri)return;
     const picture=firstOoxmlElement(anchor,root.name.namespaceUri,'pic');

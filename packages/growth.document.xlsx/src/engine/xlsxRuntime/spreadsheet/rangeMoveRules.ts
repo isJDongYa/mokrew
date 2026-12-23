@@ -169,7 +169,7 @@ function conditionalUsesFormula(group: Element): boolean {
   });
   return present;
 }
-export function retainXlsxRuleIdentities(root: Element, model: { conditionalFormattingRules: readonly unknown[];
+export function retainXlsxRuleIdentities(root: Element, model: { conditionalFormattingRules: readonly import('./spreadsheetTypes.js').XlsxConditionalFormattingRuleModel[];
   dataValidations: readonly {index: number; uid?: string; source: string}[]; sparklineGroups: readonly {index:number; uid?:string}[] }): void {
   const namespace = root.name.namespaceUri;
   retainXlsxConditionalRuleIdentities(root, namespace, model.conditionalFormattingRules);

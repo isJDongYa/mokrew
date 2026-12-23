@@ -34,7 +34,7 @@ function extent(anchor:Element){
 
 // c:userShapes in chartSpace points to a separate c:userShapes root.
 // Resolve its relationship on the chart part, never on the sheet drawing.
-export function readChartShapes(entries:Map<string,Uint8Array>,model:Model,context:Context,chartPart:string){
+export function readChartShapes(entries:import('@mokrew/document/opc/ooxml/index').OoxmlArchiveEntries,model:Model,context:Context,chartPart:string){
   function root(path:string){
     const e=inspectXlsxPartTree(entries,path).children.find((n:{kind:string})=>n.kind==='element') as Element|undefined;
     if(!e)throw new Error('Missing XLSX chart root: '+path);

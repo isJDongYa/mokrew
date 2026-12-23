@@ -25,7 +25,7 @@ export function worksheetSelection(selection: Selection, reading = false) {
   if (!selection || typeof selection !== 'object' || Array.isArray(selection))
     throw new TypeError('XLSX selection must be an object');
   const {pane = 'topLeft', activeCellId: index = 0, ranges = ['A1']} = selection;
-  if (!['topLeft','topRight','bottomLeft','bottomRight'].includes(pane))
+  if (pane!=='topLeft' && pane!=='topRight' && pane!=='bottomLeft' && pane!=='bottomRight')
     throw new TypeError(`XLSX selection pane is invalid: ${pane}`);
   if (!isList(ranges) || !ranges.length) throw new TypeError('XLSX selection ranges must not be empty');
   if (!Number.isSafeInteger(index) || index < 0 || index > 0xFFFFFFFF)

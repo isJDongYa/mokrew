@@ -59,7 +59,7 @@ export function applyXlsxGridAxisMutationEdit(entries: Map<string, Uint8Array>, 
     if (edit.mutation === 'move') assertReorderScope(model,edit);
     assertInsertionDoesNotOverflow(model, edit);
     const refs=referenceTransform(edit,sheet.name);
-    rebaseXlsxFormControls(entries,workbook,(value: any,owner: Record<string, any>)=>refs.formula(value,{transformUnqualified:owner.id===sheet.id}),model);
+    rebaseXlsxFormControls(entries,workbook,(value,owner)=>refs.formula(value,{transformUnqualified:owner.id===sheet.id}),model);
     shiftVolatileDependencies(entries,workbook,sheet,edit as Parameters<typeof shiftVolatileDependencies>[3]);
     rewriteXlsxAxisPivots(entries,workbook.advancedData,model,edit as Parameters<typeof rewriteXlsxAxisPivots>[3],inspection.profile.spreadsheetml);
     removeSemanticsDeletedWithAxis(entries, edit, model);
@@ -120,7 +120,7 @@ function assertReorderScope(model: XlsxWorksheetModel,edit: XlsxGridAxisMutation
         const objects = [...model.comments, ...model.reviewConversations, ...model.hyperlinks];
         const scopes = [...model.dataValidations,...model.conditionalFormattingRules].flatMap(rule=>rule.ranges);
         for (const ref of [...objects.map(object=>object.reference), ...scopes]) {
-            if (!translatedAxisRange(ref,edit as Parameters<typeof translatedAxisRange>[1])) throw Object.assign(new Error('覆盖目标包含批注、链接或规则。'),
+            if (!ref || !translatedAxisRange(ref,edit as Parameters<typeof translatedAxisRange>[1])) throw Object.assign(new Error('覆盖目标包含批注、链接或规则。'),
                 {code:'XLSX_BOUND_OBJECT',range:ref});
         }
     }
@@ -681,8 +681,8 @@ export function rewriteDrawingAnchors(entries: Map<string, Uint8Array>, model: X
         let updatedModel;
         for (const owner of childOoxmlElements(root)) {
             const form=controlChoice(root,owner,controls);
-            const choice=!form && cameraChoice(root,owner);
-            const anchor=form ?? (choice as typeof choice & { anchor: any })?.anchor ?? owner;
+            const choice=form ? undefined : cameraChoice(root,owner);
+            const anchor=form ?? choice?.anchor ?? owner;
             if(anchor.name.namespaceUri!==namespace)continue;
             const kind = anchor.name.localName;
             const behavior = getOoxmlAttribute(anchor, undefined, 'editAs');
@@ -713,7 +713,7 @@ export function rewriteDrawingAnchors(entries: Map<string, Uint8Array>, model: X
                 if (transformZeroBasedAnchor(last,edit) - last !== updated - first)
                     throw new Error('行列重排会拆分绘图锚点。');
             }
-            const points: Record<string, any>={};
+            const points: Partial<Record<'from'|'to',number>>={};
             let moved=false;
             for (const marker of [from, to]) {
                 if (!marker) continue;
@@ -728,15 +728,17 @@ export function rewriteDrawingAnchors(entries: Map<string, Uint8Array>, model: X
                 const control=controls.get(id!);
                 if (!choice && !control) continue;
                 const target=control??model.drawings.find(d=>d.drawingPartPath===part && d.numericId===Number(id));
+                if (!target || !('from' in target.anchor)) throw Error('绘图对象缺少可移动的锚点。');
                 const changed={...target.anchor};
-                for (const [point,number] of Object.entries(points)) changed[point]={...target.anchor[point],[edit.axis]:number};
+                if (points.from!==undefined) changed.from={...target.anchor.from,[edit.axis]:points.from};
+                if (points.to!==undefined && 'to' in changed) changed.to={...changed.to,[edit.axis]:points.to};
                 updatedModel??=parseXlsxWorksheetModel(entries,model.id);
                 if (control) {
-                    if (control.hidden || control.control.readOnly) throw Error('隐藏或只读控件不能随行列移动。');
+                    if (control.hidden || control.control?.readOnly) throw Error('隐藏或只读控件不能随行列移动。');
                     moveXlsxBoundObject(entries,model.id,control,updatedModel,changed,undefined,control.anchorSource);
                 } else {
-                    const pair=cameraPair(entries,part,root as Parameters<typeof cameraPair>[2],Number(id));
-                    moveCameraPair(entries,pair,updatedModel as Parameters<typeof moveCameraPair>[2],changed);
+                    const pair=cameraPair(entries,part,root,Number(id));
+                    moveCameraPair(entries,pair,updatedModel,changed);
                 }
             }
         }

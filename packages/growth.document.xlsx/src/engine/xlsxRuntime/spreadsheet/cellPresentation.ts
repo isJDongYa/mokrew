@@ -9,11 +9,31 @@ import { evaluateXlsxConditionalFormatting } from './dataSemantics.js';
 import { localHyperlink } from './localHyperlink.js';
 import { XLSX_INDEXED_COLORS } from './styleColor.js';
 import { defaultXlsxStylesModel, resolveDifferentialFont, resolveFont } from './styles.js';
-export function previewConditionalVisual(visual: Record<string, any>) {
+import type {Visual,Threshold,VisualColor} from './linkedDataBars.js';
+import type {Scalar} from './dataSemantics.js';
+import type {Fill,Font,Border,StyleResources} from './styles.js';
+import type {OfficeSpreadsheetCell, XlsxRichStringModel, XlsxWorksheetHyperlinkModel} from './spreadsheetTypes.js';
+
+export type Rule = Omit<OfficeSpreadsheetConditionalFormattingRule,'ranges'|'formulas'> & {
+    ranges:readonly string[];formulas:readonly string[];
+};
+type ConditionalCell = Pick<OfficeSpreadsheetCell,'row'|'column'|'ref'|'textKind'> & {value?:unknown;rawValue?:unknown} & {
+    conditionalFormatting?:Partial<ConditionalResult>;
+};
+type Differential = Record<string, string|number|boolean|undefined>;
+type ConditionalResult = {
+    ruleIds:string[];matchedRuleIds:string[];style:Differential;
+    visuals:NonNullable<ReturnType<typeof conditionalVisualPresentation>>[];
+};
+type Formula = (expression:string)=>Scalar;
+type TextStyle = ReturnType<typeof import('./styles.js').resolveXlsxStyle>;
+type StylePatch = {font?:Font;fill?:Fill;alignment?:TextStyle['alignment']|Partial<TextStyle['alignment']>;border?:Partial<Border>};
+
+export function previewConditionalVisual(visual:Visual) {
     return {
         ...visual,
-        thresholds: visual.thresholds.map((threshold: any) => ({ ...threshold })),
-        ...(visual.colors ? { colors: visual.colors.map((color: any) => ({ ...color })) } : {}),
+        thresholds: visual.thresholds.map((threshold) => ({ ...threshold })),
+        ...(visual.colors ? { colors: visual.colors.map((color) => ({ ...color })) } : {}),
         ...(visual.color ? { color: { ...visual.color } } : {}),
     };
 }
@@ -22,37 +42,39 @@ export function conditionalCalendar(dateSystem: '1900' | '1904' | 'strict1900', 
         hour:0,minute:0,second:0,nanosecond:0},dateSystem);
     return {todaySerial,dateSystem};
 }
-export function applyConditionalFormattingToCells(rows: any[], rules: OfficeSpreadsheetConditionalFormattingRule[], formula?: (...args: any[]) => any, valueList?: (...args: any[]) => any, cellValue = conditionalCellValue, dateSystem='1900') {
+export function applyConditionalFormattingToCells(rows: readonly {cells: readonly ConditionalCell[]}[], rules: readonly Rule[],
+  formula?: (rule:Rule,cell:ConditionalCell,expression:string)=>Scalar, valueList?: (rule: Rule)=>readonly Scalar[],
+  cellValue:(cell:ConditionalCell)=>Scalar = conditionalCellValue, dateSystem:import('./spreadsheetTypes.js').XlsxDateSystem='1900') {
     if (!rules.length) return;
     const cells = rows.flatMap(({ cells: rowCells }) => rowCells);
-    const calendar=rules.some(rule=>rule.type==='timePeriod')?conditionalCalendar(dateSystem as Parameters<typeof conditionalCalendar>[0]):undefined;
-    const stopped = new Set();
-    const presentations = new Map();
+    const calendar=rules.some(rule=>rule.type==='timePeriod')?conditionalCalendar(dateSystem):undefined;
+    const stopped = new Set<string>();
+    const presentations = new Map<string,ConditionalResult>();
     for (const rule of rules) {
         if (!rule.type) continue;
         const ranges = rule.ranges.map(parseSpreadsheetRange).filter(Boolean);
         const covered = cells.filter(cell => ranges.some(range => cell.row >= range!.startRow && cell.row <= range!.endRow
             && cell.column >= range!.startColumn && cell.column <= range!.endColumn));
-        const values = valueList && ((rule as OfficeSpreadsheetConditionalFormattingRule & Record<string, any>).visual || ['top10','aboveAverage','uniqueValues','duplicateValues'].includes(rule.type))
+        const values = valueList && (rule.visual || ['top10','aboveAverage','uniqueValues','duplicateValues'].includes(rule.type))
             ? valueList(rule) : covered.map(cellValue);
-        const visualValues = (rule as OfficeSpreadsheetConditionalFormattingRule & Record<string, any>).visual ? orderedVisualValues(values) : undefined;
+        const visualValues = rule.visual ? orderedVisualValues(values) : undefined;
         for (const cell of covered) {
             const value = cellValue(cell);
             const evaluateFormula = formula ? (expression: string) => formula(rule, cell, expression) : undefined;
-            const visual = (rule as OfficeSpreadsheetConditionalFormattingRule & Record<string, any>).visual ? conditionalVisualPresentation((rule as OfficeSpreadsheetConditionalFormattingRule & Record<string, any>).visual, value, visualValues, evaluateFormula) : undefined;
+            const visual = rule.visual ? conditionalVisualPresentation(rule.visual, value, visualValues, evaluateFormula) : undefined;
             const matches = visual !== undefined || evaluateXlsxConditionalFormatting(rule, value, { ...calendar, values, evaluateFormula });
             if (!matches) continue;
-            const presentation = presentations.get(cell.ref) ?? { ruleIds: [], matchedRuleIds: [], style: {}, visuals: [] };
+            const presentation:ConditionalResult = presentations.get(cell.ref) ?? { ruleIds: [], matchedRuleIds: [], style: {}, visuals: [] };
             presentation.matchedRuleIds.push(rule.id);
             presentations.set(cell.ref, presentation);
             if (stopped.has(cell.ref)) continue;
             presentation.ruleIds.push(rule.id);
-            const incoming = (rule as OfficeSpreadsheetConditionalFormattingRule & Record<string, any>).differentialStyle ? previewDifferentialStyle((rule as OfficeSpreadsheetConditionalFormattingRule & Record<string, any>).differentialStyle) : {};
+            const incoming:Differential = rule.differentialStyle ? previewDifferentialStyle(rule.differentialStyle) : {};
             if (visual?.kind === 'colorScale') incoming.backgroundColor = visual.color;
             for (const [property, value] of Object.entries(incoming)) {
                 if (!Object.hasOwn(presentation.style, property)) presentation.style[property] = value;
             }
-            if (visual && !presentation.visuals.some((item: Record<string, any>) => item.kind === visual.kind)) presentation.visuals.push(visual);
+            if (visual && !presentation.visuals.some((item) => item.kind === visual.kind)) presentation.visuals.push(visual);
             if (rule.stopIfTrue) stopped.add(cell.ref);
         }
     }
@@ -67,66 +89,67 @@ export function applyConditionalFormattingToCells(rows: any[], rules: OfficeSpre
         };
     }
 }
-function conditionalCellValue(cell: Record<string, any>) {
+function conditionalCellValue(cell: ConditionalCell) {
     const value = cell.rawValue ?? cell.value;
     if (typeof value === 'number') return value;
     if ((cell.textKind === 'number' || cell.textKind === 'date') && typeof value === 'string' && value.trim() && Number.isFinite(Number(value))) {
         return Number(value);
     }
-    return value;
+    if (typeof value==='string'||typeof value==='boolean'||value==null)return value;
+    if (typeof value==='object'&&'kind' in value&&value.kind==='error')return {kind:'error'} as const;
 }
-export function orderedVisualValues(values: number[]) {
-    return values.filter(Number.isFinite).sort((left, right) => left - right);
+export function orderedVisualValues(values: readonly Scalar[]) {
+    return values.filter((v):v is number=>typeof v==='number'&&Number.isFinite(v)).sort((left, right) => left - right);
 }
 
-export function conditionalVisualPresentation(visual: Record<string, any>, candidate: number, sorted: any, evaluateFormula: ((expression: any) => any) | undefined) {
-    if (!Number.isFinite(candidate) || !sorted.length)
+export function conditionalVisualPresentation(visual:Visual, candidate:Scalar, sorted:number[]|undefined, evaluateFormula:Formula|undefined) {
+    if (typeof candidate!=='number' || !Number.isFinite(candidate) || !sorted?.length)
         return undefined;
-    const minimum = sorted[0];
-    const maximum = sorted.at(-1);
+    const minimum = sorted[0]!;
+    const maximum = sorted.at(-1)!;
     if (visual.kind === 'colorScale') {
-        const thresholds = visual.thresholds.map((threshold: any) => conditionalThreshold(threshold, sorted, minimum, maximum, evaluateFormula));
-        const colors = visual.colors.map(conditionalColor);
-        if (thresholds.some((threshold: any) => threshold === undefined) || colors.some((color: any) => !color))
+        const thresholds = visual.thresholds.map((threshold) => conditionalThreshold(threshold, sorted, minimum, maximum, evaluateFormula));
+        const colors = visual.colors!.map(conditionalColor);
+        if (!thresholds.every(threshold=>threshold!==undefined) || !colors.every(color=>color!==undefined))
             return undefined;
         const color = interpolatedConditionalColor(candidate, thresholds, colors);
-        return color ? { kind: 'colorScale', color } : undefined;
+        return color ? { kind: 'colorScale' as const, color } : undefined;
     }
     if (visual.kind === 'dataBar') {
-        const low = conditionalThreshold(visual.thresholds[0], sorted, minimum, maximum, evaluateFormula);
-        const high = conditionalThreshold(visual.thresholds[1], sorted, minimum, maximum, evaluateFormula);
+        const low = conditionalThreshold(visual.thresholds[0]!, sorted, minimum, maximum, evaluateFormula);
+        const high = conditionalThreshold(visual.thresholds[1]!, sorted, minimum, maximum, evaluateFormula);
         if (low === undefined || high === undefined)
             return undefined;
         const ratio = high === low ? 1 : clamp((candidate - low) / (high - low), 0, 1);
         const minLength = visual.minLength ?? 10;
         const maxLength = visual.maxLength ?? 90;
         return {
-            kind: 'dataBar', ...(visual.gradient===false&&{gradient:false}), percentage: round(minLength + ratio * (maxLength - minLength)),
+            kind: 'dataBar' as const, ...(visual.gradient===false&&{gradient:false}), percentage: round(minLength + ratio * (maxLength - minLength)),
             color: conditionalColor(visual.color) ?? '#4472C4', showValue: visual.showValue !== false,
         };
     }
-    const thresholds = visual.thresholds.map((threshold: any) => conditionalThreshold(threshold, sorted, minimum, maximum, evaluateFormula));
-    if (thresholds.some((threshold: any) => threshold === undefined))
+    const thresholds = visual.thresholds.map((threshold) => conditionalThreshold(threshold, sorted, minimum, maximum, evaluateFormula));
+    if (!thresholds.every(threshold=>threshold!==undefined))
         return undefined;
     let iconIndex = 0;
     for (let index = 0; index < thresholds.length; index += 1) {
-        const inclusive = visual.thresholds[index].greaterThanOrEqual !== false;
-        if (inclusive ? candidate >= thresholds[index] : candidate > thresholds[index])
+        const inclusive = visual.thresholds[index]!.greaterThanOrEqual !== false;
+        if (inclusive ? candidate >= thresholds[index]! : candidate > thresholds[index]!)
             iconIndex = index;
     }
     if (visual.reverse)
         iconIndex = thresholds.length - iconIndex - 1;
     return {
-        kind: 'iconSet', iconSet: visual.iconSet, iconIndex, iconCount: thresholds.length,
+        kind: 'iconSet' as const, iconSet: visual.iconSet, iconIndex, iconCount: thresholds.length,
         showValue: visual.showValue !== false,
     };
 }
-function conditionalThreshold(threshold: Record<string, any>, sorted: number[], minimum: number, maximum: number, evaluateFormula: ((expression: any) => any) | undefined) {
+function conditionalThreshold(threshold:Threshold, sorted: number[], minimum: number, maximum: number, evaluateFormula:Formula|undefined) {
     if (threshold.type === 'min')
         return minimum;
     if (threshold.type === 'max')
         return maximum;
-    const value = threshold.type === 'formula' ? Number(evaluateFormula?.(threshold.value) ?? threshold.value) : Number(threshold.value);
+    const value = threshold.type === 'formula' ? Number(evaluateFormula?.(threshold.value!) ?? threshold.value) : Number(threshold.value);
     if (!Number.isFinite(value))
         return undefined;
     if (threshold.type === 'num' || threshold.type === 'formula')
@@ -141,22 +164,22 @@ function conditionalThreshold(threshold: Record<string, any>, sorted: number[], 
     }
     return undefined;
 }
-function conditionalColor(color: Record<string, any>) {
+function conditionalColor(color: VisualColor|undefined) {
     const rgb = color?.resolvedRgb ?? color?.rgb;
     if (rgb && /^[0-9A-F]{8}$/iu.test(rgb))
         return cssColor(rgb.toUpperCase());
     return undefined;
 }
-function interpolatedConditionalColor(value: number, thresholds: any[], colors: any[]) {
-    if (value <= thresholds[0])
+function interpolatedConditionalColor(value: number, thresholds:number[], colors:string[]) {
+    if (value <= thresholds[0]!)
         return colors[0];
-    if (value >= thresholds.at(-1))
+    if (value >= thresholds.at(-1)!)
         return colors.at(-1);
     for (let index = 1; index < thresholds.length; index += 1) {
-        if (value <= thresholds[index]) {
-            const span = thresholds[index] - thresholds[index - 1];
-            const ratio = span === 0 ? 1 : (value - thresholds[index - 1]) / span;
-            return mixCssColors(colors[index - 1], colors[index], ratio);
+        if (value <= thresholds[index]!) {
+            const span = thresholds[index]! - thresholds[index - 1]!;
+            const ratio = span === 0 ? 1 : (value - thresholds[index - 1]!) / span;
+            return mixCssColors(colors[index - 1]!, colors[index]!, ratio);
         }
     }
     return colors.at(-1);
@@ -179,8 +202,8 @@ function cssColorComponents(value: string) {
     const rgba = /^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/u.exec(value);
     return rgba ? [Number(rgba[1]), Number(rgba[2]), Number(rgba[3]), Number(rgba[4])] : undefined;
 }
-export function previewDifferentialStyle(style: Record<string, any>) {
-    const output: Record<string, any> = {};
+export function previewDifferentialStyle(style:StylePatch) {
+    const output:Differential = {};
     if (style.font) {
         if (style.font.name !== undefined)
             output.fontFamily = style.font.name;
@@ -200,12 +223,12 @@ export function previewDifferentialStyle(style: Record<string, any>) {
     }
     const fill = style.fill?.foreground ?? style.fill?.background;
     if (style.fill?.kind === 'pattern') {
-        if (['solid', 'none'].includes(style.fill.pattern) && fill?.rgb) {
+        if ((style.fill.pattern==='solid'||style.fill.pattern==='none') && fill?.rgb) {
             output.backgroundColor = cssColor(fill.rgb);
             output.backgroundImage = 'none';
         } else Object.assign(output, previewPattern(style.fill));
     }
-    if (style.fill?.kind === 'gradient' && style.fill.stops.length) output.backgroundImage = previewGradient(style.fill);
+    if (style.fill?.kind === 'gradient' && style.fill.stops?.length) output.backgroundImage = previewGradient(style.fill);
     if (style.alignment?.horizontal)
         output.textAlign = alignmentToCss(style.alignment.horizontal);
     if (style.alignment?.vertical)
@@ -227,9 +250,9 @@ function round(value: number, digits = 2) {
     const factor = 10 ** digits;
     return Math.round(value * factor) / factor;
 }
-export function previewTextDetails(cell: XlsxWorksheetCellModel | undefined, sharedStrings: Record<string, any>, phoneticProperties: XlsxPhoneticProperties | undefined, { styles, theme }: Record<string, any> = { styles: defaultXlsxStylesModel() }) {
+export function previewTextDetails(cell: (Omit<XlsxWorksheetCellModel,'content'> & {content?:XlsxWorksheetCellModel['content']|{kind:'blank'}}) | undefined, sharedStrings:readonly XlsxRichStringModel[], phoneticProperties: XlsxPhoneticProperties | undefined, {styles,theme}:StyleResources = { styles: defaultXlsxStylesModel() }) {
     const content = cell?.content;
-    if (!content || (content.kind as string | undefined) === 'blank') return { occupied: !!cell?.formula };
+    if (!content || content.kind === 'blank') return { occupied: !!cell?.formula };
     const isText = ['inlineString', 'sharedString', 'formulaString'].includes(content.kind);
     const rich = content.kind === 'inlineString' ? content.value
         : content.kind === 'sharedString' ? sharedStrings[content.index] : undefined;
@@ -238,27 +261,27 @@ export function previewTextDetails(cell: XlsxWorksheetCellModel | undefined, sha
     const data = cell.metadata?.richValue;
     const displaysText = content.kind === 'error' && content.code === '#VALUE!' && data && data.type !== '_error' &&
         (data.displayText !== undefined || typeof data.fallback?.value === 'string');
-    const result: Record<string, any> = { occupied: true, textKind: isText || displaysText ? 'text' : content.kind };
+    const result = { occupied: true, textKind: isText || displaysText ? 'text' : content.kind };
     if (!rich) return result;
     const phonetic = rich.phoneticProperties ?? phoneticProperties;
     const font = phonetic && styles.fonts[phonetic.fontId];
     const readingStyle = font ? previewTextFont(resolveFont(font, theme, styles.colors)) : { fontSize: 6 };
-    const pronunciations = cell.phonetic ? rich.phoneticRuns?.map(({ start, end, text }: Record<string, any>) => ({
+    const pronunciations = cell.phonetic ? rich.phoneticRuns?.map(({ start, end, text }) => ({
         start, end, text, style: readingStyle, alignment: phonetic?.alignment, type: phonetic?.type,
     })) : undefined;
     if (rich.kind === 'rich' || pronunciations?.length) {
-        const runs = rich.kind === 'rich' ? rich.runs.map(({ text, properties }: Record<string, any>) => ({
+        const runs = rich.kind === 'rich' ? rich.runs.map(({ text, properties }) => ({
             text, ...(properties ? { style: previewTextFont(resolveDifferentialFont({
                 ...properties, name: properties.font, size: properties.fontSize,
                 color: properties.color?.kind === 'rgb' ? { ...properties.color, rgb: properties.color.argb } : properties.color,
             }, theme, styles.colors)) } : {}),
         })) : [{ text: rich.text }];
-        result.richText = { runs, ...(pronunciations?.length ? { pronunciations } : {}) };
+        return {...result,richText:{ runs,...(pronunciations?.length ? {pronunciations}:{}) }};
     }
     return result;
 }
 
-function previewTextFont(font: Record<string, any>) {
+function previewTextFont(font:Font) {
     return {
         ...(font.name ? { fontFamily: font.name } : {}),
         ...(font.size ? { fontSize: font.size } : {}),
@@ -273,10 +296,10 @@ function previewTextFont(font: Record<string, any>) {
     };
 }
 
-export function previewCellStyle(style: Record<string, any>, numberFormatEvaluation?: Record<string, any>) {
+export function previewCellStyle(style:TextStyle, numberFormatEvaluation?:{color?:string;kind?:string}) {
     const fill = style.fill.kind === 'pattern' && style.fill.pattern === 'solid'
         ? style.fill.foreground?.rgb : undefined;
-    const gradient = style.fill.kind === 'gradient' && style.fill.stops.length > 0
+    const gradient = style.fill.kind === 'gradient' && (style.fill.stops?.length??0) > 0
         ? previewGradient(style.fill) : undefined;
     const pattern = style.fill.kind === 'pattern' ? previewPattern(style.fill) : undefined;
     const rightToLeft = style.alignment.readingOrder === 2;
@@ -321,39 +344,41 @@ export function previewCellStyle(style: Record<string, any>, numberFormatEvaluat
         } : {}),
     };
 }
-function previewPattern(fill: Record<string, any>) {
-    if (fill.pattern === 'none' || fill.pattern === 'solid') return undefined;
+function previewPattern(fill:Fill) {
+    if (!fill.pattern || fill.pattern === 'none' || fill.pattern === 'solid') return undefined;
     const ink = cssColor(fill.foreground?.rgb ?? 'FF000000');
     const backgroundColor = cssColor(fill.background?.rgb ?? 'FFFFFFFF');
-    const stipple = ({
+    const patterns:Record<string,[number,string]> = {
         mediumGray: [2, 'M0 0h1v1H0zM1 1h1v1H1z'], darkGray: [2, 'M0 0h2v1H1v1H0z'],
         lightGray: [2, 'M0 0h1v1H0z'], gray125: [4, 'M0 0h1v1H0zM2 2h1v1H2z'], gray0625: [4, 'M0 0h1v1H0z'],
-    } as Record<string, any>)[fill.pattern];
+    };
+    const stipple = patterns[fill.pattern];
     if (stipple) {
         const [size, path] = stipple;
         const tile = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}"><path fill="${ink}" d="${path}"/></svg>`;
         return { backgroundColor, backgroundImage: `url("data:image/svg+xml,${encodeURIComponent(tile)}")` };
     }
     const orientation = fill.pattern.replace(/^(dark|light)/u, '');
-    const angles = ({ Horizontal: [0], Vertical: [90], Down: [45], Up: [-45], Grid: [0, 90], Trellis: [45, -45] } as Record<string, any>)[orientation];
+    const orientations:Record<string,number[]> = { Horizontal: [0], Vertical: [90], Down: [45], Up: [-45], Grid: [0, 90], Trellis: [45, -45] };
+    const angles = orientations[orientation];
     if (!angles) return undefined;
     const width = fill.pattern.startsWith('dark') ? 2 : 1;
     return { backgroundColor, backgroundImage: angles.map((angle: number) =>
         `repeating-linear-gradient(${angle}deg, ${ink} 0 ${width}px, transparent ${width}px 5px)`).join(', ') };
 }
 // Color1 through Color56 use the legacy indexed palette at offsets 8 through 63.
-function numberFormatColor(color: string) {
+function numberFormatColor(color: string|undefined) {
     if (!color) return;
     const name = color.toLowerCase();
-    const rgb = name.startsWith('color') ? XLSX_INDEXED_COLORS[Number(name.slice(5)) + 7]?.slice(-6) : NUMBER_FORMAT_COLORS[name as keyof typeof NUMBER_FORMAT_COLORS];
+    const rgb = name.startsWith('color') ? XLSX_INDEXED_COLORS[Number(name.slice(5)) + 7]?.slice(-6) : NUMBER_FORMAT_COLORS[name];
     return rgb ? `FF${rgb}` : undefined;
 }
-export function previewNumberFormatColor(color: any) {
+export function previewNumberFormatColor(color: string|undefined) {
     const rgb = numberFormatColor(color);
     return rgb ? cssColor(rgb) : undefined;
 }
-function previewGradient(fill: Record<string, any>) {
-    const stops = fill.stops.map(({ position, color }: Record<string, any>) => `${cssColor(color.rgb)} ${Math.round(position * 10000) / 100}%`).join(', ');
+function previewGradient(fill:Fill) {
+    const stops = fill.stops!.map(({ position, color }) => `${cssColor(color.rgb!)} ${Math.round(position * 10000) / 100}%`).join(', ');
     if (fill.type === 'path')
         return `radial-gradient(ellipse at center, ${stops})`;
     const cssDegrees = ((90 - (fill.degree ?? 0)) % 360 + 360) % 360;
@@ -363,9 +388,9 @@ function borderWidth(style: string) {
     return ['medium', 'mediumDashed', 'mediumDashDot', 'mediumDashDotDot', 'slantDashDot'].includes(style) ? 2
         : ['thick', 'double'].includes(style) ? 3 : 1;
 }
-function previewBorder(border: Record<string, any>) {
-    const width = border.style === 'none' ? 0 : borderWidth(border.style);
-    const kind = border.style === 'dashed' || border.style.includes('Dash') ? 'dashed'
+function previewBorder(border:NonNullable<Border['left']>) {
+    const width = border.style === 'none' ? 0 : borderWidth(border.style!);
+    const kind = border.style === 'dashed' || border.style?.includes('Dash') ? 'dashed'
         : border.style === 'dotted' || border.style === 'hair' ? 'dotted'
             : border.style === 'double' ? 'double' : 'solid';
     return `${width}px ${kind} ${cssColor(border.color?.rgb ?? 'FF000000')}`;
@@ -380,7 +405,7 @@ function cssColor(argb: string) {
     return `rgba(${red}, ${green}, ${blue}, ${Math.round(alpha / 255 * 1000) / 1000})`;
 }
 
-const NUMBER_FORMAT_COLORS = Object.freeze({
+const NUMBER_FORMAT_COLORS:Readonly<Record<string,string>> = Object.freeze({
     black: '000000', blue: '0000FF', cyan: '00FFFF', green: '008000',
     magenta: 'FF00FF', red: 'FF0000', white: 'FFFFFF', yellow: 'FFFF00',
 });
@@ -392,7 +417,7 @@ function alignmentToCss(value: string) {
     return value;
 }
 export function previewDataType(richValue: XlsxRichValueModel, showDataTypeIcons: boolean) {
-    const cardFields = richValue.entries.flatMap((entry) => entry.visibility.showInCardView && isPreviewScalar(entry.value as string | number | boolean)
+    const cardFields = richValue.entries.flatMap((entry) => entry.visibility.showInCardView && isPreviewScalar(entry.value)
         ? [{ key: entry.key, valueType: entry.valueType, value: entry.value }]
         : []);
     return {
@@ -413,7 +438,7 @@ export function fallbackText(richValue: XlsxRichValueModel) {
         return undefined;
     return typeof value === 'object' ? value.code : String(value);
 }
-function isPreviewScalar(value: string | number | boolean) {
+function isPreviewScalar(value:unknown):value is string|number|boolean {
     return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
 }
 export function parseSpreadsheetMerge(ref: string) {
@@ -451,7 +476,7 @@ function spreadsheetColumnNameToNumber(name: string) {
     return value;
 }
 
-export function projectWorksheetHyperlinks(semanticHyperlinks: readonly any[]) {
+export function projectWorksheetHyperlinks(semanticHyperlinks: readonly XlsxWorksheetHyperlinkModel[]) {
     return semanticHyperlinks.flatMap((hyperlink) => {
         const range = parseSpreadsheetRange(hyperlink.reference);
         const localPath = hyperlink.kind==='external' && hyperlink.activation==='confirmation-required'

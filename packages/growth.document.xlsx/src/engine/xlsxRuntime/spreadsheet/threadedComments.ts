@@ -27,7 +27,12 @@ function reviewTarget(entries: OoxmlArchiveEntries, model: OoxmlPackageModel, re
     return path;
 }
 
-export function parseXlsxThreadedReview(entries: OoxmlArchiveEntries, context: Record<string, any>) {
+export function parseXlsxThreadedReview(entries: OoxmlArchiveEntries, context: {
+    stableSheetId:string;
+    workbookPart:string;
+    worksheetPart:string;
+    legacyComments?:readonly import('./spreadsheetTypes.js').XlsxWorksheetCommentModel[];
+}) {
     const model = readXlsxPackageGraph(entries);
     const personRelationships = model.relationshipSets.find(({ sourcePart }) => sourcePart === context.workbookPart)?.relationships
         .filter(({ type }) => type === XLSX_PERSON_RELATIONSHIP) ?? [];
@@ -46,9 +51,9 @@ export function parseXlsxThreadedReview(entries: OoxmlArchiveEntries, context: R
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== XLSX_THREADED_COMMENTS_NAMESPACE || root.name.localName !== 'ThreadedComments')
         throw new Error(`XLSX threaded-comments root is invalid: ${partPath}`);
-    const ids = new Set();
+    const ids = new Set<string>();
     reviewOrder(root, ['threadedComment','extLst'], 'threadedComment');
-    const mentionIds = new Set();
+    const mentionIds = new Set<string>();
     const comments = childOoxmlElements(root, XLSX_THREADED_COMMENTS_NAMESPACE, 'threadedComment').map((element) => {
         const id = requiredGuid(element, 'id');
         if (ids.has(id.toUpperCase())) throw new Error(`Duplicate XLSX threaded comment id: ${id}`);
@@ -94,19 +99,19 @@ export function parseXlsxThreadedReview(entries: OoxmlArchiveEntries, context: R
         if (comment.parentId && !ids.has(comment.parentId.toUpperCase()))
             throw new Error(`XLSX threaded comment parent does not exist: ${comment.parentId}`);
     }
-    const children = new Map();
+    const children = new Map<string, typeof comments>();
     for (const comment of comments) {
         if (!comment.parentId) continue;
         const values = children.get(comment.parentId.toUpperCase()) ?? [];
         values.push(comment);
         children.set(comment.parentId.toUpperCase(), values);
     }
-    const placements = new Map();
+    const placements = new Map<string,string>();
     for (const note of context.legacyComments ?? []) {
         const thread = xlsxThreadPlaceholderId(note.author.name);
         if (thread && !placements.has(thread)) placements.set(thread, note.reference);
     }
-    const seen = new Set();
+    const seen = new Set<string>();
     const conversations = comments.filter(({ parentId }) => !parentId).map(rootComment => {
         const stack = [rootComment];
         const messages = [];
@@ -115,7 +120,7 @@ export function parseXlsxThreadedReview(entries: OoxmlArchiveEntries, context: R
             seen.add(item.id.toUpperCase());
             messages.push(item);
             const replies = children.get(item.id.toUpperCase()) ?? [];
-            for (let i = replies.length - 1; i >= 0; i--) stack.push(replies[i]);
+            for (let i = replies.length - 1; i >= 0; i--) stack.push(replies[i]!);
         }
         return Object.freeze({ id: context.stableSheetId + ':conversation:' + rootComment.id,
             reference: placements.get(rootComment.id.toUpperCase()) ?? rootComment.reference, done: rootComment.done,
@@ -130,7 +135,7 @@ function parsePersons(entries: OoxmlArchiveEntries, partPath: string) {
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== XLSX_THREADED_COMMENTS_NAMESPACE || root.name.localName !== 'personList')
         throw new Error(`XLSX persons root is invalid: ${partPath}`);
-    const ids = new Set();
+    const ids = new Set<string>();
     reviewOrder(root,['person','extLst'],'person');
     return childOoxmlElements(root, XLSX_THREADED_COMMENTS_NAMESPACE, 'person').map((element) => {
         reviewOrder(element,['extLst']);

@@ -123,10 +123,10 @@ export type Worksheet = {
   comments?: readonly { id: string; reference: string; author: { name: string }; text: { text: string } }[];
   reviewConversations?: readonly { reference: string; done: boolean;
     messages: readonly ReviewMessage[] }[];
-  dataValidations?: readonly Structure[];
+  dataValidations?: readonly (Structure & import('../spreadsheet/spreadsheetTypes.js').XlsxDataValidationModel)[];
   dataConsolidate?: import('../spreadsheet/consolidation.js').DataConsolidation;
   dataValidationCollections?: Readonly<Record<string,Fields>>;
-  conditionalFormattingRules?: readonly Structure[];
+  conditionalFormattingRules?: readonly (Structure & import('../spreadsheet/spreadsheetTypes.js').XlsxConditionalFormattingRuleModel)[];
   sparklineGroups?: readonly Structure[];
   sparklines?: readonly Structure[];
   extensions?: readonly Structure[];
@@ -893,7 +893,7 @@ function objectDetails(ast:XlsxReadAst,worksheet:Worksheet,id:string,offset:numb
     return readDrawing(drawing,offset,limit);
   }
   const item=[...(worksheet.dataValidations??[]),...(worksheet.conditionalFormattingRules??[])].find(v=>v.id===id);
-  if(item)return {id,kind:worksheet.dataValidations?.includes(item)?'dataValidation':'conditionalFormattingRule',...(typeof item.source==='string' && worksheet.dataValidationCollections?.[item.source] ?
+  if(item)return {id,kind:worksheet.dataValidations?.some(rule=>rule===item)?'dataValidation':'conditionalFormattingRule',...(typeof item.source==='string' && worksheet.dataValidationCollections?.[item.source] ?
         {collection:descriptor(worksheet.dataValidationCollections[item.source]!)} : {}),
       rule:descriptor(pick(item,['type','source','priority','formula1','formula2','listText','formulas','operator','allowBlank',
       'stopIfTrue','dxfId','linkedDataBarId','differentialStyle','visual','rank','percent','bottom','showErrorMessage','showInputMessage','showDropDown','errorStyle'])),
@@ -923,7 +923,7 @@ function cellDetails(ast:XlsxReadAst,sheet:Worksheet,point:CellAddress,cell:Cell
   const access=cellAccess(ast,sheet,point,style?.protection?.locked!==false);
   const value=cell?scalarValue(cell,ast.sharedStrings):null;
   const matches=conditionalMatches(ast,sheet,cell??point,value);
-  const validations:{rule:Fields;verdict:string;reason?:string;enforced:boolean}[] =
+  const validations =
     currentValidationVerdicts(ast,sheet.id,point.reference,environment);
   const invalid=validations.some(v=>v.verdict==='invalid');
   const validation=!validations.length?'unconstrained':invalid?'invalid':
@@ -946,7 +946,7 @@ function cellDetails(ast:XlsxReadAst,sheet:Worksheet,point:CellAddress,cell:Cell
   }
   const rules=[
     ...validations.map(({rule,verdict,reason,enforced})=>({kind:'validation',verdict,reason,enforced,
-      ...pick(rule,['id','source','type','formula1','formula2','listText','operator','allowBlank','showErrorMessage','errorStyle'])})),
+      ...pick({...rule},['id','source','type','formula1','formula2','listText','operator','allowBlank','showErrorMessage','errorStyle'])})),
     ...matches.map((rule:Fields)=>({kind:'conditional',...pick(rule,['id','priority','type','formulas','stopIfTrue','dxfId','differentialStyle','activeVisual'])})),
   ];
   const merge = sheet.mergedRanges?.find(range=>insideRange(point,parseXlsxCellRangeReference(range.reference)));

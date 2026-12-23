@@ -118,8 +118,8 @@ export function readDrawingExtension(s:Source,choice:Choice,image:ImageReader){
     return {...native,...(compatibility&&{compatibility:{...compatibility,selected:'choice'}}),
       ...(fallbackProblem&&{resourceDiagnostic:fallbackProblem})};
   }catch(e){
-    const usable=fallback?.chart||fallback?.kind==='image';
-    return {...(usable?fallback:{kind:'unknown'}),resourceDiagnostic:issue(e),
+    const usable=fallback && (fallback.chart||fallback.kind==='image');
+    return {...(fallback&&usable?fallback:{kind:'unknown'}),resourceDiagnostic:issue(e),
       ...(compatibility&&{compatibility:{...compatibility,selected:usable?'fallback':'unavailable'}})};
   }
 }

@@ -6,13 +6,13 @@ import type { XmlElement as Node } from './xmlMappedFields.js';
 
 const linkUri = '{B025F937-C7B1-47D3-B67F-A62EFF666E3E}';
 const collectionUri = '{78C0D931-6437-407D-A8EE-F0AAD7539E65}';
-const attr = (element:Node,key:string) => getOoxmlAttribute(element,undefined,key) as string|undefined;
+const attr = (element:Node,key:string) => getOoxmlAttribute(element,undefined,key);
 const set = (element:Node,key:string,value?:string) => setOoxmlAttribute(element,ooxmlName('',key,''),value);
-const children = (node:Node,ns:string,key:string) => childOoxmlElements(node,ns,key) as Node[];
-const child = (node:Node,ns:string,key:string) => firstOoxmlElement(node,ns,key) as Node|undefined;
+const children = (node:Node,ns:string,key:string) => childOoxmlElements(node,ns,key);
+const child = (node:Node,ns:string,key:string) => firstOoxmlElement(node,ns,key);
 const remove = (parent:Node,node:Node) => parent.children.splice(parent.children.indexOf(node),1);
 const text = (node:Node) => node.children.map(item=>item.kind==='element'?'':item.value).join('').trim();
-const element = (prefix:string,ns:string,key:string) => ooxmlElement(ooxmlName(prefix,key,ns)) as Node;
+const element = (prefix:string,ns:string,key:string) => ooxmlElement(ooxmlName(prefix,key,ns));
 function extension(owner:Node,uri:string) {
     const ns = owner.name.namespaceUri;
     const list = child(owner,ns,'extLst');
@@ -30,8 +30,11 @@ function ensureExtension(owner:Node,uri:string) {
     return ext;
 }
 type Binding = {id:string;list:Node;ext:Node;container:Node;group:Node;rule:Node;bar:Node;scope:Node;root:Node};
-type Threshold = {type:string; value?:string};
-export type Visual = {kind:string;gradient?:boolean;minLength?:number;maxLength?:number;showValue?:boolean;thresholds:readonly Threshold[]};
+export type Threshold = {type:string; value?:string;greaterThanOrEqual?:boolean};
+export type VisualColor = import('./styles.js').Color & {resolvedRgb?:string;rgb?:string};
+export type Visual = {kind:string;gradient?:boolean;minLength?:number;maxLength?:number;showValue?:boolean;
+    thresholds:readonly Threshold[];colors?:readonly VisualColor[];color?:VisualColor;
+    iconSet?:string;percent?:boolean;reverse?:boolean};
 
 // MS-XLSX §2.6.27. Only a priority-less data bar is an extension of a
 // standard rule. A stand-alone x14 rule can use the same id independently.
@@ -79,14 +82,14 @@ export function effectiveDataBar(binding:Binding,visual:Visual) {
     });
     // A malformed extension must not replace the usable fallback.
     if (!Number.isInteger(minLength) || !Number.isInteger(maxLength) || minLength<0 || maxLength>100 || minLength>maxLength
-        || thresholds.length!==2 || thresholds.some(t=>!t)) return visual;
+        || thresholds.length!==2 || !thresholds.every(t=>t!==undefined)) return visual;
     const solid=['0','false','off'].includes(attr(bar,'gradient')??'1');
     return Object.freeze({...visual,minLength,maxLength,...(solid&&{gradient:false}),showValue:!['0','false','off'].includes(attr(bar,'showValue')??'1'),
-        thresholds:Object.freeze(thresholds as Threshold[])});
+        thresholds:Object.freeze(thresholds)});
 }
 
 function duplicateGroup(binding:Binding) {
-    const copy=cloneOoxmlNode(binding.group) as Node;
+    const copy=cloneOoxmlNode(binding.group);
     for (const node of children(copy,x14,'cfRule')) {
         if (attr(node,'priority')!==undefined || attr(node,'id')?.toUpperCase()!==binding.id) remove(copy,node);
     }
@@ -111,7 +114,7 @@ export function detachDataBar(binding:Binding,base:Node) {
     if (link.list && link.ext) remove(link.list,link.ext);
 }
 
-export function writeLinkedDataBar(binding:Binding,root:Node,base:Node,ranges:string[],previous:Visual,
+export function writeLinkedDataBar(binding:Binding,root:Node,base:Node,ranges:readonly string[],previous:Visual,
     visual:Visual,copyId?:string) {
     let {group,rule,scope,bar}=binding;
     if (copyId || text(scope)!==ranges.join(' ') && children(group,x14,'cfRule').length>1) {
@@ -173,7 +176,7 @@ function linkBase(base:Node,id:string) {
 
 // A solid fill needs a linked extension. Readers without extension support
 // still get a complete base rule with the same color, thresholds and range.
-export function attachDataBar(root:Node,base:Node,ranges:string[],visual:Visual,id:string) {
+export function attachDataBar(root:Node,base:Node,ranges:readonly string[],visual:Visual,id:string) {
     const ext=ensureExtension(root,collectionUri);
     const container=child(ext,x14,'conditionalFormattings')??element('x14',x14,'conditionalFormattings');
     if(!ext.children.includes(container))ext.children.push(container);

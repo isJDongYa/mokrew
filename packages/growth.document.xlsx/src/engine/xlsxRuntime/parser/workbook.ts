@@ -1,4 +1,4 @@
-import type { SpreadsheetSnapshot, XlsxSharedStringItemModel, XlsxWorkbookSheetModel, XlsxWorksheetModel } from '../spreadsheet/spreadsheetTypes.js';
+import type { SpreadsheetSnapshot, XlsxSharedStringItemModel, XlsxWorkbookSheetModel } from '../spreadsheet/spreadsheetTypes.js';
 import { missingArrayDiagnostic, missingArrayProblem } from '../spreadsheet/missingArray.js';
 import { XLSX_WORKBOOK_AST_KIND, createXlsxNodeMeta, freezeXlsxTree } from '../ast/workbookAst.js';
 import { calculateXlsxModel } from '../spreadsheet/formulaCalculation.js';
@@ -114,11 +114,11 @@ function bindWorkbook(resources: Map<string, any>, filePath: string, options: Re
         worksheet = parseXlsxWorksheetModel(entries, sheet.id, metadataCatalog, {
           workbook: workbookModel, readXmlPart, inspectMissingArray: !previous,
         });
-        for (const address of (worksheet as XlsxWorksheetModel & Record<string, any>).missingArrays ?? [])
+        for (const address of worksheet.missingArrays ?? [])
           parseDiagnostics.push(missingArrayDiagnostic(sheet as Parameters<typeof missingArrayDiagnostic>[0],address));
-        if ((worksheet as XlsxWorksheetModel & Record<string, any>).background?.resourceDiagnostic) {
-          const issue = (worksheet as XlsxWorksheetModel & Record<string, any>).background.resourceDiagnostic;
-          parseDiagnostics.push(Object.freeze({ ...issue, sourceNodeId: (worksheet as XlsxWorksheetModel & Record<string, any>).background.id,
+        if (worksheet.background?.resourceDiagnostic) {
+          const issue = worksheet.background.resourceDiagnostic;
+          parseDiagnostics.push(Object.freeze({ ...issue, sourceNodeId: worksheet.background.id,
             partPath: issue.partPath ?? sheet.partPath }));
         }
         for (const drawing of worksheet.drawings ?? []) {

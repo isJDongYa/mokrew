@@ -1,12 +1,11 @@
-import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE as ns, SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { sheetRange, sheetColumn } from '@mokrew/document/sheet-layout';
 
-type Element = {kind:'element';name:{namespaceUri:string;localName:string};children:{kind:string;value?:string}[]};
-const children=(node:Element|undefined,uri?:string,name?:string)=>node?childOoxmlElements(node,uri,name) as Element[]:[];
-const first=(node:Element|undefined,uri:string,name:string)=>node&&firstOoxmlElement(node,uri,name) as Element|undefined;
+import type {OoxmlXmlElement as Element} from '@mokrew/document/opc/ooxml/index';
+const children=(node:Element|undefined,uri?:string,name?:string)=>node?childOoxmlElements(node,uri,name):[];
+const first=(node:Element|undefined,uri:string,name:string)=>node&&firstOoxmlElement(node,uri,name);
 const attr=(node:Element|undefined,name:string,uri='')=>getOoxmlAttribute(node,uri,name) as string|undefined;
 export { type Element as ControlElement, children as controlChildren, first as firstControl, attr as controlAttribute };
 export const propertyNamespace=ns.spreadsheet2010DataValidation;
@@ -20,10 +19,10 @@ export function controlSources(root:Element){
   if(!direct&&!children(root,ns.markupCompatibility,'AlternateContent').length)return {group:undefined,records:[],wrapped:false};
   if(direct&&!children(direct,ns.markupCompatibility).length)return {group:direct,records:children(direct,uri,'control'),wrapped:false};
   const originals=new Map<Element,Element>();
-  const projected=processMarkupCompatibility({kind:'document',children:[root as OoxmlXmlNode]},SUPPORTED_XLSX_NAMESPACES,{
+  const projected=processMarkupCompatibility({kind:'document',children:[root]},SUPPORTED_XLSX_NAMESPACES,{
     onElement(source:Element,copy:Element){originals.set(copy,source)},
   });
-  const group=first(childOoxmlElements(projected,uri,'worksheet')[0] as Element|undefined,uri,'controls');
+  const group=first(childOoxmlElements(projected,uri,'worksheet')[0],uri,'controls');
   const records=children(group,uri,'control').flatMap(c=>originals.get(c)??[]);
   return {group:group&&originals.get(group),records,wrapped:true};
 }

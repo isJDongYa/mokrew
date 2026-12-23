@@ -50,7 +50,7 @@ export function visibleVmlControls(entries:ReadonlyMap<string,Uint8Array>,part:s
     if(!kind||first(client,uri,'FmlaMacro'))continue;
     const flags=children(client,uri,'Visible');
     if(flags.length>1||flags[0]&&children(flags[0]).length)continue;
-    const flag=flags[0]?.children.map(c=>c.value??'').join('').trim().toLowerCase();
+    const flag=flags[0]?.children.map(c=>'value' in c ? c.value : '').join('').trim().toLowerCase();
     if(flag!==undefined&&!['','t','true','1'].includes(flag))continue;
     const visibility=xlsxVmlVisibility(attr(shape,'style'),flag);
     if(visibility===undefined||visibility.toLowerCase()==='visible')visible.set(id,{kind:kind.toLowerCase(),shape,client});
@@ -65,7 +65,7 @@ export function listWindow(options:{page?:unknown;val?:unknown},client?:Element)
     if(!client||attr(client,'ObjectType')?.toLowerCase()!=='list')return;
     const nodes=children(client,client.name.namespaceUri,name);
     if(nodes.length!==1||children(nodes[0]).length)return;
-    const raw=nodes[0]!.children.map(v=>v.value??'').join('').trim();
+    const raw=nodes[0]!.children.map(v=>'value' in v ? v.value : '').join('').trim();
     if(/^\+?\d+$/u.test(raw)&&Number(raw)<=30000)return Number(raw);
   };
   const page=Number(options.page??legacy('Page'));
@@ -97,7 +97,7 @@ function sameEdge(axis:Axis,a:number,x:number,b:number,y:number):boolean {
 function hostPoints(host:VisibleHost,a:NonNullable<Form['anchor']>,twips:boolean) {
   const anchors=children(host.client,host.client.name.namespaceUri,'Anchor');
   if(anchors.length!==1 || children(anchors[0]).length)return;
-  const raw=anchors[0]!.children.map(n=>n.value??'').join('').split(',').map(t=>t.trim());
+  const raw=anchors[0]!.children.map(n=>'value' in n ? n.value : '').join('').split(',').map(t=>t.trim());
   const point=(n:number)=>twips?Math.floor(n/12700):n/12700;
   const expected=[a.from,a.to].flatMap(p=>[p.column,point(p.columnOffset),p.row,point(p.rowOffset)]);
   if(raw.length!==8 || !raw.every((v,i)=>/^\d+$/u.test(v)&&Number(v)===expected[i]))return;

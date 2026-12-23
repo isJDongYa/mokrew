@@ -1,4 +1,4 @@
-import type { OoxmlContentTypesModel, OoxmlElementSource, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlContentTypesModel, OoxmlElementSource, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { parseXlsxObjectAnchor, xlsxObjectFlag } from './objectAnchor.js';
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
@@ -104,11 +104,11 @@ export function xlsxVmlVisibility(style:string|undefined, visible:string|undefin
 
 // Select the editable source shapes while leaving unknown Choice branches
 // intact. Returning projected copies here would discard edits on serialization.
-export function selectedXlsxVmlShapes(root: Element) {
-    const shapes: Element[] = [];
-    processMarkupCompatibility({kind:'document', children:[root as OoxmlXmlNode]}, supported, {
+export function selectedXlsxVmlShapes(root: OoxmlXmlElement) {
+    const shapes: OoxmlXmlElement[] = [];
+    processMarkupCompatibility({kind:'document', children:[root]}, supported, {
         ignorePreservation: true,
-        onElement(source: Element) {
+        onElement(source) {
             if (source.name.namespaceUri === OOXML_NAMESPACE.vml && source.name.localName === 'shape')
                 shapes.push(source);
         },

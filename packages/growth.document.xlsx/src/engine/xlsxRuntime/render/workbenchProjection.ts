@@ -105,7 +105,7 @@ interface WorkbookAst {
     layout?: {normalFont?:{name?:string;size?:number;bold?:boolean;italic?:boolean}};
     autoFilter?: DocumentFields & {reference?: string; columns: readonly {criteria?: {kind: string; differentialFormatId?: number; cellColor?: boolean}}[]};
     filterVisibility?: { manual: ReadonlySet<number>; excluded: ReadonlySet<number>; unattributed: ReadonlySet<number> };
-    sortState?: DocumentFields; conditionalFormattingRules?: unknown[]; dataValidations?: unknown[]; dataValidationCollections?: DocumentFields; opaqueSource?: boolean;
+    sortState?: DocumentFields; conditionalFormattingRules?: import('../spreadsheet/cellPresentation.js').Rule[]; dataValidations?: unknown[]; dataValidationCollections?: DocumentFields; opaqueSource?: boolean;
     customProperties?: DocumentFields[]; customViews?: DocumentFields[]; protection?: DocumentFields; protectedRanges?: SheetProtectionRanges;
     mergedRanges?: { reference: string; topLeftCell: string; rowCount: number; columnCount: number }[] }>;
   preview: { title?: string; workbook: { sheets: PreviewSheet[] } };
@@ -625,7 +625,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
       identity: ast.workbook.identity, revisionHistory: xlsxRevisionSummary(ast.workbook.revisionHistory), views: ast.workbook.views, documentProperties: ast.workbook.documentProperties,
       protection: ast.workbook.security?.protection,
       customWorkbookViews: ast.workbook.customWorkbookViews, namedStyles: availableXlsxCellStyles(ast.textResources?.styles!,theme!)
-        .map(({preview,...style}: {preview:object;[key:string]:unknown})=>({...style,preview:previewCellStyle(preview,undefined)})),
+        .map(({preview,...style})=>({...style,preview:previewCellStyle(preview,undefined)})),
       theme: { name: theme?.colorSchemeName,fonts:theme?.fonts,fontScheme:theme?.fontSchemeName,effect:theme?.formatScheme.name, colors: theme && Object.fromEntries(Object.entries(theme.colors)
         .map(([role, color]) => [role, '#' + color.rgb.slice(-6)])), palette:xlsxThemePalette(theme!) } } };
   }

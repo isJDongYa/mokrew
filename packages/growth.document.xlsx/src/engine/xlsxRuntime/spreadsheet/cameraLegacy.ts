@@ -1,4 +1,4 @@
-import type { OoxmlElementSource } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlElementSource, OoxmlXmlElement as Node } from '@mokrew/document/opc/ooxml/index';
 import {posix} from 'node:path';
 import {sheetAxes,sheetDrawingBox,type SheetLayout} from '@mokrew/document/sheet-layout';
 import {OOXML_NAMESPACE as ns} from '@mokrew/document/opc/ooxml/namespaces';
@@ -9,21 +9,19 @@ import {inspectXlsxPartTree,readXlsxPackageGraph,readXlsxPartTree,writeXlsxPartT
 import {cameraChoice,readWorksheetCamera} from './cameraDrawing.js';
 
 type Entries=Map<string,Uint8Array>;
-type Node={kind:'element';name:{namespaceUri:string;localName:string};children:Node[];
-    attributes:{name:{namespaceUri:string;localName:string};value:string}[]};
 type Edge={id:string;type:string;resolvedTarget:string;targetMode:string};
 type Links={sourcePart:string;relationships:readonly Edge[]};
 type Marker={column?:number;row?:number;columnOffset?:number;rowOffset?:number};
-type Model={layout:Omit<SheetLayout,'rows'> & {rows:Map<number,NonNullable<SheetLayout['rows']>[number]>};columnRanges:SheetLayout['columns']};
+type Model={layout:Omit<SheetLayout,'rows'|'columns'> & {rows:Map<number,NonNullable<SheetLayout['rows']>[number]>};columnRanges:SheetLayout['columns']};
 const excel='urn:schemas-microsoft-com:office:excel';
-const children=(node:unknown,uri?:string,name?:string)=>childOoxmlElements(node as OoxmlElementSource,uri,name) as Node[];
-const attr=(node:Node,name:string,uri='')=>getOoxmlAttribute(node,uri,name) as string|undefined;
+const children=(node:OoxmlElementSource,uri?:string,name?:string)=>childOoxmlElements(node,uri,name);
+const attr=(node:Node,name:string,uri='')=>getOoxmlAttribute(node,uri,name);
 const assign=(node:Node,name:string,value:string)=>setOoxmlAttribute(node,ooxmlName('',name,''),value);
 function invalid():never{throw new Error('照相机的图形、兼容对象或图片关系不唯一，无法安全更改。')}
 function one<T>(items:T[]):T {return items.length===1?items[0]!:invalid()}
 const child=(node:Node,uri:string,name:string)=>one(children(node,uri,name));
 function text(node:Node){
-    const item=one(node.children) as unknown as {kind:string;value:string};
+    const item=one(node.children);
     if(item.kind!=='text'&&item.kind!=='cdata')invalid();
     return item;
 }
@@ -32,16 +30,16 @@ function text(node:Node){
 // spaces. Only cameraTool/@spid binds the two, within one owning sheet.
 export function cameraPair(entries:Entries,part:string,root:Node,id:number){
     const xdr=root.name.namespaceUri;
-    const owner=one(children(root).filter(node=>(findOoxmlElements(node,xdr,'cNvPr') as Node[])
+    const owner=one(children(root).filter(node=>(findOoxmlElements(node,xdr,'cNvPr'))
         .some((n:Node)=>Number(attr(n,'id'))===id)));
     const selected=cameraChoice(root,owner,true);
     if(!selected || xdr!==ns.spreadsheetDrawing)invalid();
-    const anchor=selected.anchor as Node;
+    const anchor=selected.anchor;
     const picture=child(anchor,xdr,'pic');
     const camera=readWorksheetCamera(picture);
     const spid=camera?.legacyShapeId;
     if(!camera||!/^_x0000_s\d+$/u.test(spid??''))invalid();
-    const all=findOoxmlElements(root,ns.drawing2010,'cameraTool') as Node[];
+    const all=findOoxmlElements(root,ns.drawing2010,'cameraTool');
     one(all.filter(n=>attr(n,'spid')===spid));
     const sets=readXlsxPackageGraph(entries).relationshipSets as readonly Links[];
     const links=(path:string)=>sets.find(s=>s.sourcePart===path)?.relationships??[];
@@ -58,7 +56,7 @@ export function cameraPair(entries:Entries,part:string,root:Node,id:number){
     if(incoming(vml).from!==sheetPart)invalid();
     const document=readXlsxPartTree(entries,vml);
     const xml=one(children(document,'','xml'));
-    const shape=one((findOoxmlElements(xml,ns.vml,'shape') as Node[]).filter(n=>attr(n,'id')===spid||attr(n,'spid',ns.officeVml)===spid));
+    const shape=one((findOoxmlElements(xml,ns.vml,'shape')).filter(n=>attr(n,'id')===spid||attr(n,'spid',ns.officeVml)===spid));
     if(!xml.children.includes(shape))invalid();
     const client=child(shape,excel,'ClientData');
     const formula=text(child(client,excel,'FmlaPict'));
@@ -68,7 +66,7 @@ export function cameraPair(entries:Entries,part:string,root:Node,id:number){
     const embed=attr(child(child(picture,xdr,'blipFill'),ns.drawingml,'blip'),'embed',r);
     const target=(path:string,id:string|undefined)=>one(links(path).filter(edge=>edge.id===id&&edge.type===r+'/image'&&edge.targetMode==='Internal')).resolvedTarget;
     if(target(vml,rid)!==target(part,embed)||!entries.has(target(vml,rid)))invalid();
-    return {owner,parent:selected.choice as Node,anchor,picture,camera,formula,client,shape,xml,vml,document,rid,links,
+    return {owner,parent:selected.choice,anchor,picture,camera,formula,client,shape,xml,vml,document,rid,links,
         worksheet,sheet,sheetPart,legacy,link,part};
 }
 type Pair=ReturnType<typeof cameraPair>;
@@ -129,13 +127,13 @@ export function moveCameraPair(entries:Entries,pair:Pair,model:Model,anchor:Para
 // Call before publishing a changed drawing tree. Use its previous source
 // for the identity check, so an already inconsistent pair cannot be healed
 // by overwriting a different picture's VML formula.
-export function syncCameraReferences(entries:Entries,part:string,document:unknown){
+export function syncCameraReferences(entries:Entries,part:string,document:OoxmlElementSource){
     const root=children(document,ns.spreadsheetDrawing,'wsDr')[0];
     if(!root)return;
     for(const owner of children(root,ns.markupCompatibility,'AlternateContent')){
         const selected=cameraChoice(root,owner);
         if(!selected)continue;
-        const picture=child(selected.anchor as Node,ns.spreadsheetDrawing,'pic');
+        const picture=child(selected.anchor,ns.spreadsheetDrawing,'pic');
         const next=readWorksheetCamera(picture)!;
         const id=Number(attr(child(child(picture,ns.spreadsheetDrawing,'nvPicPr'),ns.spreadsheetDrawing,'cNvPr'),'id'));
         const oldRoot=one(children(inspectXlsxPartTree(entries,part),ns.spreadsheetDrawing,'wsDr'));

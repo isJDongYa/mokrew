@@ -1,9 +1,10 @@
-import type { SpreadsheetEdit, XlsxWorkbookSheetModel, XlsxWorksheetModel } from './spreadsheetTypes.js';
+import type { XlsxWorkbookSheetModel, XlsxWorksheetModel, XlsxWorksheetDrawing } from './spreadsheetTypes.js';
 import type {
   OoxmlArchiveEntries, OoxmlEntrySource, OoxmlPackageModel, OoxmlXmlDocument, OoxmlXmlElement,
   OoxmlXmlNode,
 } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
+import { isList } from './array.js';
 import { isDeepStrictEqual } from 'node:util';
 import { posix } from 'node:path';
 import { sheetAxes, sheetDrawingBox, sheetAddress, sheetColumn, sheetLimits, sheetRange } from '@mokrew/document/sheet-layout';
@@ -28,7 +29,26 @@ import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
 import { assertWorkbookProtection } from './protection.js';
 
-const byLink = (rel: Record<string, any>, role: string, owner: string) => rel?.targetMode === 'Internal' && rel.type === owner + '/' + role;
+type Point = Parameters<typeof xlsxMarkerValues>[0];
+export type DrawingAnchor = {kind:'twoCell';from:Point;to:Point} | {kind:'oneCell';from:Point;width:number;height:number} |
+    {kind:'absolute';x:number;y:number;width:number;height:number};
+type FormContext = ReturnType<typeof contextOf>;
+type ControlKey = {sheetId:string;controlId:string};
+export type AddControl = {
+    kind?:string; sheetId:string; cell:string; name:string; controlType?:keyof typeof formTypes;
+    anchor?:Exclude<DrawingAnchor,{kind:'absolute'}>; columnDigitWidth?:number;
+};
+export type ControlEdit = ControlKey & {
+    kind?:string; name?:string; checked?:boolean; disabled?:boolean;
+    value?:number; min?:number; max?:number; step?:number;
+    items?:readonly string[]; inputRange?:string|null; linkedCell?:string;
+};
+type ControlCell = {
+    kind:'sheet.setTypedCell'; sheetId:string; cell:string;
+    content:{kind:'boolean';value:boolean}|{kind:'number';value:number};
+};
+
+const byLink = (rel: {targetMode:string;type:string} | undefined, role: string, owner: string) => rel?.targetMode === 'Internal' && rel.type === owner + '/' + role;
 const attrs = (fields: Record<string, unknown>) => Object.entries(fields).map(([name,value])=>({name:ooxmlName('',name,''),value:String(value)}));
 const element = (prefix: string,ns: string,local: string,fields: Record<string, unknown>={},children: OoxmlXmlNode[]=[])=>ooxmlElement(ooxmlName(prefix,local,ns),attrs(fields),children);
 const text = (value: number | string | undefined | null) => [{kind:'text' as const,value:String(value)}];
@@ -45,19 +65,24 @@ const numericControl=(type: string | undefined)=>type==='scroll'||type==='spin';
 // The list or numeric selector owns its display. Its accessible name lives on the
 // control and non-visual drawing properties, not in text over the value or arrows.
 export const hasXlsxControlCaption=(type: string | undefined)=>!choices(type)&&!numericControl(type);
-const vmlItems=(prefix: string,items: any[])=>items.map(val=>element(prefix,excel,'ListItem',{},text(val)));
+const vmlItems=(prefix: string,items: readonly (string|undefined)[])=>items.map(val=>element(prefix,excel,'ListItem',{},text(val)));
 const bounded=(value: unknown,low: number,high: number)=>{
     const n=Number(value);
     if(!Number.isInteger(n)||n<low||n>high)throw Error('控件的数值或范围无效。');
     return n;
 };
-export function readXlsxWorksheetControls(entries: OoxmlArchiveEntries, root: OoxmlXmlElement | undefined, context: Record<string, any>, model: OoxmlPackageModel) {
+export type WorksheetControl = Parameters<typeof projectRadioGroups>[0][number] & Partial<ReturnType<typeof controlSettings>> & {
+    name:string; relationshipId:string; propertyPartPath:string; contentType?:string;
+    disabled:boolean; shared?:boolean;
+    resourceDiagnostic?:{code:string;partPath:string;relationshipId:string;message:string};
+};
+export function readXlsxWorksheetControls(entries: OoxmlArchiveEntries, root: OoxmlXmlElement | undefined, context: Pick<import('./spreadsheetDrawing.js').DrawingContext,'spreadsheetNamespace'|'worksheetPart'|'relationshipAttributeNamespace'|'documentRelationshipNamespace'>, model: OoxmlPackageModel) {
     const { spreadsheetNamespace: ns, worksheetPart: part, relationshipAttributeNamespace: r, documentRelationshipNamespace: owner } = context;
     const records = firstOoxmlElement(root!,ns,'controls');
-    if (!records) return new Map();
+    if (!records) return new Map<string,WorksheetControl>();
     const rels=new Map(outgoing(model,part).map(item=>[item.id,item]));
     const controls=childOoxmlElements(records,ns,'control');
-    const references=new Map(),owners=new Map();
+    const references=new Map<string|undefined,number>(),owners=new Map<string,number>();
     for (const node of controls) {
         const id=attr(node,'id',r);
         references.set(id,(references.get(id)??0)+1);
@@ -66,7 +91,7 @@ export function readXlsxWorksheetControls(entries: OoxmlArchiveEntries, root: Oo
         const target=link.resolvedTarget;
         if(target) owners.set(target,(owners.get(target)??0)+1);
     }
-    const result=new Map(controls.flatMap<any>(record => {
+    const result=new Map(controls.flatMap<[string,WorksheetControl]>(record => {
         const id = attr(record,'shapeId'), rel = rels.get(attr(record,'id',r)!)!;
         if (!id || !byLink(rel,'ctrlProp',owner) || !entries.has(rel.resolvedTarget)) return [];
         const control = firstOoxmlElement(record,ns,'controlPr');
@@ -81,10 +106,10 @@ export function readXlsxWorksheetControls(entries: OoxmlArchiveEntries, root: Oo
             return [[id,{...common,...settings,...(shared&&{readOnly:true,shared:true})}]];
         } catch(error) {
             return [[id,{...common,kind:'unknown',readOnly:true,resourceDiagnostic:{
-                code:'XLSX_CONTROL_PROPERTY',partPath:rel.resolvedTarget,relationshipId:rel.id,message:(error as Error).message}}]];
+                code:'XLSX_CONTROL_PROPERTY',partPath:rel.resolvedTarget,relationshipId:rel.id,message:error instanceof Error ? error.message : String(error)}}]];
         }
     }));
-    projectRadioGroups([...result.values()] as Parameters<typeof projectRadioGroups>[0]);
+    projectRadioGroups([...result.values()]);
     return result;
 }
 function contextOf(entries: Map<string, Uint8Array>, id: string) {
@@ -93,23 +118,24 @@ function contextOf(entries: Map<string, Uint8Array>, id: string) {
     if (sheet?.kind!=='worksheet') throw Error('Choose a worksheet for the form control');
     const ns=pack.profile.spreadsheetml, r=pack.profile.relationshipAttributes, owner=pack.profile.documentRelationships;
     const sheetPart=sheet.partPath, document=read(entries,sheetPart), root=rootOf(document);
+    if(!root)throw Error("Missing worksheet root");
     const model=readXlsxPackageGraph(entries);
     return {pack,workbook,sheet,ns,r,owner,sheetPart,document,root,rels:outgoing(model,sheetPart)};
 }
-function worksheetElement(ctx: Record<string, any>, local: string) {
+function worksheetElement(ctx: FormContext, local: string) {
     const current=firstOoxmlElement(ctx.root,ctx.ns,local);
     if(current) return current;
     const node=element(ctx.root.name.prefix,ctx.ns,local);
-    const next=ctx.root.children.findIndex((item: OoxmlXmlElement)=>item.kind==='element' && item.name.namespaceUri===ctx.ns
+    const next=ctx.root.children.findIndex((item)=>item.kind==='element' && item.name.namespaceUri===ctx.ns
         && (xlsxWorksheetChildOrder(item.name.localName) ?? Infinity)>xlsxWorksheetChildOrder(local)!);
     ctx.root.children.splice(next<0 ? ctx.root.children.length : next,0,node);
     return node;
 }
-function openVml(entries: Map<string, Uint8Array>,ctx: Record<string, any>, create: boolean) {
+function openVml(entries: Map<string, Uint8Array>,ctx: FormContext, create: boolean) {
     const link=firstOoxmlElement(ctx.root,ctx.ns,'legacyDrawing');
     if(link) {
-        const rel=ctx.rels.find((rel: Record<string, any>)=>rel.id===attr(link,'id',ctx.r));
-        if(!byLink(rel,'vmlDrawing',ctx.owner) || !entries.has(rel.resolvedTarget)) throw Error('Worksheet legacy drawing relationship is unavailable');
+        const rel=ctx.rels.find(rel=>rel.id===attr(link,'id',ctx.r));
+        if(!rel || !byLink(rel,'vmlDrawing',ctx.owner) || !entries.has(rel.resolvedTarget)) throw Error('Worksheet legacy drawing relationship is unavailable');
         const doc=read(entries,rel.resolvedTarget);
         return {part:rel.resolvedTarget,doc,root:rootOf(doc)};
     }
@@ -123,7 +149,7 @@ function openVml(entries: Map<string, Uint8Array>,ctx: Record<string, any>, crea
     const doc=parseOoxmlXml(`<xml xmlns:v="${vml}" xmlns:o="${office}" xmlns:x="${excel}"/>`,part);
     writeXlsxPartTree(entries, part, doc);
     updateOoxmlContentTypes(entries,{overrides:{[part]:'application/vnd.openxmlformats-officedocument.vmlDrawing'}}, xlsxPartDrafts(entries));
-    const id=allocateXlsxRelationshipId(ctx.rels.map((rel: Record<string, any>)=>rel.id),'rIdFormVml');
+    const id=allocateXlsxRelationshipId(ctx.rels.map(rel=>rel.id),'rIdFormVml');
     updateOoxmlRelationships(entries,ctx.sheetPart,{upsert:[{id,type:ctx.owner+'/vmlDrawing',target:posix.relative(posix.dirname(ctx.sheetPart),part),targetMode:'Internal'}]}, xlsxPartDrafts(entries));
     setOoxmlAttribute(worksheetElement(ctx,'legacyDrawing'),ooxmlName(scopedPrefix(ctx.root,ctx.r,'r'),'id',ctx.r),id);
     return {part,doc,root:rootOf(doc)};
@@ -131,7 +157,7 @@ function openVml(entries: Map<string, Uint8Array>,ctx: Record<string, any>, crea
 
 // Controls and file attachments use the same worksheet marker representation.
 // Keep the worksheet's EMUs and the legacy shape's pixel offsets in sync.
-export function moveXlsxBoundObject(entries: Map<string, Uint8Array>, sheetId: string, target: Record<string, any>, model: XlsxWorksheetModel, anchor: Record<string, any>, columnDigitWidth: any, offsets?: Record<string, any>) {
+export function moveXlsxBoundObject(entries: Map<string, Uint8Array>, sheetId: string, target: XlsxWorksheetDrawing, model: XlsxWorksheetModel, anchor: DrawingAnchor, columnDigitWidth: number|undefined, offsets?: XlsxWorksheetDrawing['anchorSource']) {
     const attachment=target.kind==='attachment', id=String(target.numericId);
     const binding=attachment ? undefined : formBinding(entries,{sheetId,controlId:id});
     const ctx=binding?.ctx??contextOf(entries,sheetId);
@@ -158,7 +184,7 @@ export function moveXlsxBoundObject(entries: Map<string, Uint8Array>, sheetId: s
     if (presentation) {
         const source=firstOoxmlElement(presentation,ctx.ns,'anchor')!;
         const xdr=ctx.ns===OOXML_NAMESPACE.strictSpreadsheetml?OOXML_NAMESPACE.strictSpreadsheetDrawing:OOXML_NAMESPACE.spreadsheetDrawing;
-        for (const [name,position] of [['from',from],['to',to]]) {
+        for (const [name,position] of [['from',from],['to',to]] as const) {
             const original=firstOoxmlElement(source,xdr,name) ?? (!attachment && firstOoxmlElement(source,controlMarkerNamespace(ctx.ns,xdr),name));
             const column=original && firstOoxmlElement(original,xdr,'col');
             if (!column) throw Error('控件或附件的定位标记不完整，未移动。');
@@ -170,10 +196,10 @@ export function moveXlsxBoundObject(entries: Map<string, Uint8Array>, sheetId: s
         }
         writeXlsxPartTree(entries,ctx.sheetPart,ctx.document);
     }
-    if (attachment) return;
-    const {legacy,shape,client}=binding as Record<string, any>;
-    if (!client) return;
-    const coords=(position: Record<string, any>)=>[position.column-1,Math.round(position.columnOffset??0),position.row-1,Math.round(position.rowOffset??0)];
+    if (!binding) return;
+    const {legacy,shape,client}=binding;
+    if (!client || !legacy || !shape) return;
+    const coords=(position: Point)=>[position.column-1,Math.round(position.columnOffset??0),position.row-1,Math.round(position.rowOffset??0)];
     let box=firstOoxmlElement(client,excel,'Anchor');
     if (!box) {
         box=element(client.name.prefix,excel,'Anchor');
@@ -189,18 +215,19 @@ export function moveXlsxBoundObject(entries: Map<string, Uint8Array>, sheetId: s
 
 // The three representations of a native control share one pair of markers.
 // Convert the pointer rectangle once, using the sheet's actual row and column sizes.
-function controlBounds(entries: OoxmlArchiveEntries, edit: SpreadsheetEdit, start: Record<string, any>, rows: number) {
+function controlBounds(entries: OoxmlArchiveEntries, edit: AddControl, start: Point, rows: number) {
     if (!edit.anchor) return {
         origin:{row:start.row,column:start.column},end:{row:start.row+rows,column:start.column+2},
         style:'position:absolute;width:100pt;height:15pt',wide:true,
     };
-    const {kind,from,to}=edit.anchor;
+    const {kind,from}=edit.anchor;
+    const to=kind==='twoCell'?edit.anchor.to:undefined;
     const offset=(value: number)=>Number.isSafeInteger(value)&&value>=0&&value<=1_000_000;
-    const point=(p: Record<string, any>)=>Number.isSafeInteger(p?.row)&&p.row>0&&p.row<=sheetLimits.rows&&
+    const point=(p: Point)=>Number.isSafeInteger(p?.row)&&p.row>0&&p.row<=sheetLimits.rows&&
         Number.isSafeInteger(p.column)&&p.column>0&&p.column<=sheetLimits.columns&&
         offset(p.columnOffset??0)&&offset(p.rowOffset??0);
     if(edit.kind!=='sheet.addFormControl'||!point(from)||from.column!==start.column||from.row!==start.row||
-        !(kind==='oneCell'||kind==='twoCell'&&point(to)&&to.column>=from.column&&to.row>=from.row))
+        !(kind==='oneCell'||kind==='twoCell'&&to&&point(to)&&to.column>=from.column&&to.row>=from.row))
         throw Error('请选择有效的控件区域。');
     const model=parseXlsxWorksheetModel(entries,edit.sheetId);
     const axes=sheetAxes({...model.layout,...model.format,rows:[...model.layout.rows.values()],columns:model.columnRanges,columnDigitWidth:edit.columnDigitWidth});
@@ -216,7 +243,7 @@ function controlBounds(entries: OoxmlArchiveEntries, edit: SpreadsheetEdit, star
     };
     // Screen placement already supplied the exact endpoints. A one-cell
     // command instead specifies dimensions on the workbook's own axes.
-    const origin=kind==='twoCell'?from:marker(x,y),end=kind==='twoCell'?to:marker(x+width,y+height);
+    const origin=kind==='twoCell'?from:marker(x,y),end=kind==='twoCell'?edit.anchor.to:marker(x+width,y+height);
     if(origin.column!==start.column||origin.row!==start.row)throw Error('控件起点超出指定单元格。');
     const style='position:absolute;margin-left:'+x*.75+'pt;margin-top:'+y*.75+'pt;width:'+width*.75+'pt;height:'+height*.75+'pt';
     return {origin,end,style,wide:width>=height};
@@ -260,13 +287,15 @@ function containsVmlData(root: OoxmlXmlElement) {
     return items.length>0 && (items.length!==1 || !isDeepStrictEqual(items[0],hostType('v','o')));
 }
 
-export function insertXlsxCheckbox(entries: Map<string, Uint8Array>,edit: SpreadsheetEdit, addDrawing: (...args: any[]) => any) {
+export function insertXlsxCheckbox(entries: Map<string, Uint8Array>,edit: AddControl, addDrawing: (
+    entries:Map<string,Uint8Array>,ctx:FormContext,command:AddControl,anchor:DrawingAnchor,shapeId:number
+)=>string) {
     const ctx=contextOf(entries,edit.sheetId);
     if (ctx.ns!==OOXML_NAMESPACE.spreadsheetml) throw Error('Native legacy form controls require Transitional OOXML');
     const start=typeof edit.cell==='string' && sheetAddress(edit.cell);
     const name=edit.name;
     const type=edit.kind==='sheet.addFormControl'?edit.controlType:'checkbox';
-    if(!Object.hasOwn(formTypes,type))throw Error('请选择控件类型。');
+    if(!type || !Object.hasOwn(formTypes,type))throw Error('请选择控件类型。');
     if (!start || start.row>=1_048_576 || start.column>16_382) throw Error('Choose a cell with room for the checkbox');
     if(typeof name!=='string' || !name.trim() || name.length>80 || /[\x00-\x1F]/u.test(name)) throw Error('Enter a valid checkbox caption');
 
@@ -278,7 +307,7 @@ export function insertXlsxCheckbox(entries: Map<string, Uint8Array>,edit: Spread
     const horizontal=type==='scroll' && wide;
     const listBox=type==='list'?listHostDefaults:undefined;
     if(end.row>1048576)throw Error('控件超出工作表。');
-    const anchor={kind:'twoCell',from:origin,to:end};
+    const anchor:DrawingAnchor={kind:'twoCell',from:origin,to:end};
     const legacy=openVml(entries,ctx,true);
     const existingControls=controlSources(ctx.root!);
     if(existingControls.group&&existingControls.wrapped)throw Error('此表的控件使用兼容分支，未追加新控件。');
@@ -287,10 +316,10 @@ export function insertXlsxCheckbox(entries: Map<string, Uint8Array>,edit: Spread
     const shapeId=addDrawing(entries,ctx,edit,anchor,id);
     const legacyId='_x0000_s'+shapeId;
     const vp=scopedPrefix(legacy!.root!,vml,'v'), xp=scopedPrefix(legacy!.root!,excel,'x');
-    const coords=(p: Record<string, any>)=>[p.column-1,p.columnOffset??0,p.row-1,p.rowOffset??0];
+    const coords=(p: Point)=>[p.column-1,p.columnOffset??0,p.row-1,p.rowOffset??0];
     const checkbox=element(vp,vml,'shape',{id:legacyId,type:formShapeType(legacy!.root!,vp),style,filled:'f',stroked:'f'},[
         ...(hasXlsxControlCaption(type)?[element(vp,vml,'textbox',{},[element('','','div',{},text(name))])]:[]),
-        element(xp,excel,'ClientData',{ObjectType:type==='checkbox'?'Checkbox':formTypes[type as keyof typeof formTypes]},[
+        element(xp,excel,'ClientData',{ObjectType:type==='checkbox'?'Checkbox':formTypes[type]},[
             element(xp,excel,'MoveWithCells'),element(xp,excel,'Anchor',{},text([...coords(origin),...coords(end)].join(', '))),
             element(xp,excel,'TextHAlign',{},text('Left')),
             ...(type==='group'?[]:[element(xp,excel,'TextVAlign',{},text('Center'))]),
@@ -317,14 +346,14 @@ export function insertXlsxCheckbox(entries: Map<string, Uint8Array>,edit: Spread
         : listBox ? `page="${listBox.rows}" dx="${listBox.scrollWidth}" sel="1"`
         : type==='combo' ? 'sel="1"' : '';
     const list=choices(type)?'<itemLst><item val="1"/><item val="2"/></itemLst>':'';
-    writeXlsxTemplatePart(entries,ctrlPart,`<formControlPr xmlns="${controlsNamespace}" objectType="${formTypes[type as keyof typeof formTypes]}" ${config} noThreeD="1">${list}</formControlPr>`);
+    writeXlsxTemplatePart(entries,ctrlPart,`<formControlPr xmlns="${controlsNamespace}" objectType="${formTypes[type]}" ${config} noThreeD="1">${list}</formControlPr>`);
     updateOoxmlContentTypes(entries,{overrides:{[ctrlPart]:controlsContentType}}, xlsxPartDrafts(entries));
     const rel=allocateXlsxRelationshipId(outgoing(readXlsxPackageGraph(entries),ctx.sheetPart).map(item=>item.id),'rIdFormControl');
     updateOoxmlRelationships(entries,ctx.sheetPart,{upsert:[{id:rel,type:ctx.owner+'/ctrlProp',target:posix.relative(posix.dirname(ctx.sheetPart),ctrlPart),targetMode:'Internal'}]}, xlsxPartDrafts(entries));
     const xdr=OOXML_NAMESPACE.spreadsheetDrawing, prefix=scopedPrefix(ctx.root!,xdr,'xdr');
     const sp=ctx.root!.name.prefix;
     const endpoints=controlMarkerNamespace(ctx.ns,xdr);
-    const marker=(local: string,point: Record<string, any>)=>element(endpoints===xdr?prefix:sp,endpoints,local,{},[
+    const marker=(local: string,point: Point)=>element(endpoints===xdr?prefix:sp,endpoints,local,{},[
         element(prefix,xdr,'col',{},text(point.column-1)),element(prefix,xdr,'colOff',{},text((point.columnOffset??0)*9525)),
         element(prefix,xdr,'row',{},text(point.row-1)),element(prefix,xdr,'rowOff',{},text((point.rowOffset??0)*9525)),
     ]);
@@ -348,11 +377,11 @@ export function insertXlsxCheckbox(entries: Map<string, Uint8Array>,edit: Spread
     parseXlsxWorksheetModel(entries,edit.sheetId);
 }
 
-function linkedTarget(ctx: Record<string, any>, address: string) {
+function linkedTarget(ctx: FormContext, address: string) {
     if(typeof address!=='string') return;
     const range=sheetRange(address);
     if(!range || range.start.row!==range.end.row || range.start.column!==range.end.column) return;
-    const sheet=range.sheet===undefined ? ctx.sheet : ctx.workbook.sheets.find((item: Record<string, any>)=>item.name.toLowerCase()===range.sheet!.toLowerCase());
+    const sheet=range.sheet===undefined ? ctx.sheet : ctx.workbook.sheets.find(item=>item.name.toLowerCase()===range.sheet!.toLowerCase());
     if(sheet?.kind!=='worksheet') return;
     const cell=sheetColumn(range.start.column)+range.start.row;
     const qualified=sheet.id===ctx.sheet.id ? '' : "'" + sheet.name.replaceAll("'","''") + "'!";
@@ -365,12 +394,12 @@ function linkedTarget(ctx: Record<string, any>, address: string) {
 const referenceFields=[
     ['linkedCell','fmlaLink','linkedCell'],['inputRange','fmlaRange','listFillRange'],
     ['groupLink','fmlaGroup'],['textSource','fmlaTxbx'],
-];
-export function rebaseXlsxFormControls(entries: Map<string, Uint8Array>, workbook: Record<string, any>, rewrite: (...args: any[]) => any, current?: XlsxWorksheetModel) {
+] as const;
+export function rebaseXlsxFormControls(entries: Map<string, Uint8Array>, workbook: Pick<ReturnType<typeof parseXlsxWorkbookModel>, "sheets">, rewrite: (address:string,sheet:XlsxWorkbookSheetModel) => string, current?: XlsxWorksheetModel) {
     const graph=readXlsxPackageGraph(entries);
     for (const sheet of workbook.sheets) {
         if (sheet.kind!=='worksheet' || !outgoing(graph,sheet.partPath).some(rel=>rel.type.endsWith('/ctrlProp'))) continue;
-        const model: Record<string, any>=(sheet.id===current?.id ? current : parseXlsxWorksheetModel(entries,sheet.id))!;
+        const model=(sheet.id===current?.id ? current : parseXlsxWorksheetModel(entries,sheet.id))!;
         for (const {control} of [...model.drawings,...(model.standaloneControls??[])]) {
             if (!control) continue;
             const edits=[];
@@ -423,14 +452,14 @@ export function rebaseXlsxFormControls(entries: Map<string, Uint8Array>, workboo
     }
 }
 
-function formBinding(entries: Map<string, Uint8Array>,edit: SpreadsheetEdit,remove=false) {
+function formBinding(entries: Map<string, Uint8Array>,edit: ControlKey,remove=false) {
     const ctx=contextOf(entries,edit.sheetId);
     const id=String(edit.controlId);
     const {group,records:all,wrapped}=controlSources(ctx.root!);
-    const records=all.filter(node=>attr(node as OoxmlXmlElement,'shapeId')===id);
+    const records=all.filter(node=>attr(node,'shapeId')===id);
     if(records?.length!==1) throw Error('请选择工作表上唯一的表单控件。');
     const record=records[0]!;
-    const rel=ctx.rels.find(item=>item.id===attr(record as OoxmlXmlElement,'id',ctx.r))!;
+    const rel=ctx.rels.find(item=>item.id===attr(record,'id',ctx.r))!;
     const graph=readXlsxPackageGraph(entries);
     if(!byLink(rel,'ctrlProp',ctx.owner) || !entries.has(rel.resolvedTarget) ||
         ooxmlContentTypeForPart(graph.contentTypes,rel.resolvedTarget)?.toLowerCase()!==controlsContentType)
@@ -445,7 +474,7 @@ function formBinding(entries: Map<string, Uint8Array>,edit: SpreadsheetEdit,remo
        !parseXlsxWorksheetModel(entries,edit.sheetId).drawings.some(item=>item.control?.id===id))
         throw Error('未绑定绘图的表单控件仅能读取。');
     const edges=graph.relationshipSets.flatMap(set=>set.relationships).filter(item=>item.resolvedTarget===part);
-    const shared=all.some(node=>node!==record && attr(node as OoxmlXmlElement,'id',ctx.r)===rel.id);
+    const shared=all.some(node=>node!==record && attr(node,'id',ctx.r)===rel.id);
     if(remove && wrapped && (shared || edges.length!==1 ||
         findOoxmlElements(ctx.root!,ctx.ns,'control').length!==all.length))
         throw Error('控件有其他兼容引用，不能安全删除。');
@@ -453,7 +482,7 @@ function formBinding(entries: Map<string, Uint8Array>,edit: SpreadsheetEdit,remo
     const legacy=openVml(entries,ctx,false);
     if(legacy && graph.relationshipSets.flatMap(set=>set.relationships).filter(item=>item.resolvedTarget===legacy.part).length!==1)
         throw Error('旧式图形由多个对象共用，未更改。');
-    const shapes=legacy && selectedXlsxVmlShapes(legacy.root!).filter(item=>getXlsxVmlShapeId(item as OoxmlXmlElement)==='_x0000_s'+id);
+    const shapes=legacy && selectedXlsxVmlShapes(legacy.root!).filter(item=>getXlsxVmlShapeId(item)==='_x0000_s'+id);
     const shape=shapes?.[0], client=shape && firstOoxmlElement(shape,excel,'ClientData');
     if (shapes!?.length!>1 || shape && (!client || attr(client,'ObjectType')?.toLowerCase()!==formTypes[kindFor(props)! as keyof typeof formTypes].toLowerCase()
         || firstOoxmlElement(client,excel,'FmlaMacro'))) throw Error('控件与旧式图形的绑定不明确，已保留。');
@@ -461,7 +490,7 @@ function formBinding(entries: Map<string, Uint8Array>,edit: SpreadsheetEdit,remo
 }
 
 // Keep existing run properties, wrapper elements and unrecognized extensions.
-function replaceRunText(nodes: any[],name: string) {
+function replaceRunText(nodes: {value:string}[],name: string) {
     const chars=Array.from(name);
     for(const [index,node] of nodes.entries()) {
         const count=index===nodes.length-1?chars.length:Array.from(node.value).length;
@@ -477,13 +506,13 @@ function renameVmlControl(root: OoxmlXmlElement,shape: OoxmlXmlElement,previous:
         const key=(value: string | undefined)=>value?.normalize('NFC').toLowerCase();
         const next=key(name);
         if(/^_x0000_[st]\d+$/iu.test(name) || selectedXlsxVmlShapes(root).some(other=>
-            other!==shape && [attr(other as OoxmlXmlElement,'id'),getXlsxVmlShapeId(other as OoxmlXmlElement)].some(id=>key(id)===next)))
+            other!==shape && [attr(other,'id'),getXlsxVmlShapeId(other)].some(id=>key(id)===next)))
             throw Error('控件名称与已有图形标识冲突。');
         setOoxmlAttribute(shape,ooxmlName('','id',''),name);
     }
     const label=caption && firstOoxmlElement(shape,vml,'textbox');
     if(!label)return;
-    const nodes: any[]=[];
+    const nodes: {value:string}[]=[];
     function collect(parent: OoxmlXmlElement) {
         for(const node of parent.children) {
             if(node.kind==='text' && node.value.trim())nodes.push(node);
@@ -496,10 +525,10 @@ function renameVmlControl(root: OoxmlXmlElement,shape: OoxmlXmlElement,previous:
     else if(!label.children.length)label.children=[element('','','div',{},text(name))];
 }
 
-function renameShape(entries: Map<string, Uint8Array>,ctx: Record<string, any>,id: string,name: string,caption: boolean) {
+function renameShape(entries: Map<string, Uint8Array>,ctx: FormContext,id: string,name: string,caption: boolean) {
     const link=firstOoxmlElement(ctx.root,ctx.ns,'drawing');
-    const rel=link && ctx.rels.find((item: Record<string, any>)=>item.id===attr(link,'id',ctx.r));
-    if (!byLink(rel,'drawing',ctx.owner)) return;
+    const rel=link && ctx.rels.find(item=>item.id===attr(link,'id',ctx.r));
+    if (!rel || !byLink(rel,'drawing',ctx.owner)) return;
     const document=read(entries,rel.resolvedTarget), root=rootOf(document)!;
     const shapes=findOoxmlElements(root,root.name.namespaceUri,'sp').filter(shape=>
         attr(findOoxmlElements(shape,root.name.namespaceUri,'cNvPr')[0],'id')===id);
@@ -518,9 +547,9 @@ function renameShape(entries: Map<string, Uint8Array>,ctx: Record<string, any>,i
 
 // The return value is a one-based rank, not the shape ID. Removing a
 // member must never select its successor or leave the group's link orphaned.
-function reconcileRemovedControl(entries: Map<string, Uint8Array>,ctx: Record<string, any>,model: XlsxWorksheetModel,removed: Record<string, any>) {
+function reconcileRemovedControl(entries: Map<string, Uint8Array>,ctx: FormContext,model: XlsxWorksheetModel,removed: WorksheetControl) {
     if(removed.kind!=='radio' && removed.kind!=='group')return;
-    const radios=(sheet: XlsxWorksheetModel)=>sheet.drawings.map(d=>d.control).filter(c=>c?.kind==='radio');
+    const radios=(sheet: XlsxWorksheetModel)=>sheet.drawings.map(d=>d.control).filter(c=>c!==undefined).filter(c=>c.kind==='radio');
     const before=radios(model);
     if(removed.kind==='group') {
         const after=new Map(radios(parseXlsxWorksheetModel(entries,ctx.sheet.id)).map(c=>[c.id,c]));
@@ -541,9 +570,9 @@ function reconcileRemovedControl(entries: Map<string, Uint8Array>,ctx: Record<st
     if(!target)throw Error('无法确定选项按钮的返回值单元格。');
     const sheetModel=(sheet: XlsxWorkbookSheetModel)=>sheet.id===ctx.sheet.id ? model : parseXlsxWorksheetModel(entries,sheet.id);
     const stored=sheetModel(target.sheet).cells.find(c=>c.reference===target.cell);
-    const current=(stored?.content as Record<string, any>)?.value;
+    const current=stored?.content?.kind==='number' ? stored.content.value : undefined;
     const transfer=removed.radioLinkId===removed.id;
-    const shift=Number.isInteger(current) && current>=removed.radioIndex && current<=members.length;
+    const shift=current!==undefined && Number.isInteger(current) && current>=removed.radioIndex && current<=members.length;
     if(!transfer && !shift)return;
     if(shift) {
         for(const sheet of ctx.workbook.sheets) {
@@ -557,6 +586,7 @@ function reconcileRemovedControl(entries: Map<string, Uint8Array>,ctx: Record<st
         }
     }
     const keep=members.find(c=>c.id!==removed.id);
+    if(!keep)throw Error('无法确定选项按钮的分组。');
     // Resolve the surviving owner from the new group. The ordinary binding
     // path checks protection, formula cells, disabled peers and cached values.
     const value=shift ? current===removed.radioIndex ? 0 : current-1 : undefined;
@@ -564,17 +594,19 @@ function reconcileRemovedControl(entries: Map<string, Uint8Array>,ctx: Record<st
         controlId:keep.id,linkedCell:removed.linkedCell},false,{value});
 }
 
-export function deleteXlsxFormControl(entries: Map<string, Uint8Array>,edit: SpreadsheetEdit,removeDrawing: (...args: any[]) => any) {
+export function deleteXlsxFormControl(entries: Map<string, Uint8Array>,edit: ControlKey,removeDrawing: (
+    entries:Map<string,Uint8Array>, edit:{sheetId:string;drawingId:string}, target:XlsxWorksheetDrawing
+)=>void) {
     const {ctx,id,record,group,rel,part,presentation,legacy,shape,shared,edges}=formBinding(entries,edit,true);
     const model=parseXlsxWorksheetModel(entries,edit.sheetId);
     const drawings=model.drawings.filter(item=>item.control?.id===id);
     if (drawings.length!==1 || model.protection?.sheet && model.protection.objects || attr(presentation,'id',ctx.r) ||
-        (legacy && (!shape || !legacy.root!.children.includes(shape as OoxmlXmlElement)))) throw Error('控件有保护或附加引用，不能安全删除。');
+        (legacy && (!shape || !legacy.root!.children.includes(shape)))) throw Error('控件有保护或附加引用，不能安全删除。');
     const container=controlRemovalOwner(ctx.root!,group!),item=controlRemovalOwner(group!,record);
     group!.children.splice(group!.children.indexOf(item),1);
-    if(!childOoxmlElements(group!).length) ctx.root!.children.splice(ctx.root!.children.indexOf(container as OoxmlXmlElement),1);
+    if(!childOoxmlElements(group!).length) ctx.root!.children.splice(ctx.root!.children.indexOf(container),1);
     if (shape) {
-        legacy!.root!.children.splice(legacy!.root!.children.indexOf(shape as OoxmlXmlElement),1);
+        legacy!.root!.children.splice(legacy!.root!.children.indexOf(shape),1);
         const graph=readXlsxPackageGraph(entries);
         if (containsVmlData(legacy!.root!) ||
             graph.relationshipSets.some(set=>set.sourcePart===legacy!.part)) {
@@ -597,11 +629,11 @@ export function deleteXlsxFormControl(entries: Map<string, Uint8Array>,edit: Spr
     }
     // The generic drawing remover still rejects all live controls and groups
     // with embedded children. Only this verified, detached shape may be removed.
-    removeDrawing(entries,{sheetId:edit.sheetId,drawingId:drawings[0].id},drawings[0]);
-    return reconcileRemovedControl(entries,ctx,model,drawings[0].control);
+    removeDrawing(entries,{sheetId:edit.sheetId,drawingId:drawings[0]!.id},drawings[0]!);
+    return reconcileRemovedControl(entries,ctx,model,drawings[0]!.control!);
 }
 
-export function editXlsxCheckbox(entries: Map<string, Uint8Array>,edit: SpreadsheetEdit,fromWorksheet=false,reindex: {value?: number} | undefined=undefined) {
+export function editXlsxCheckbox(entries: Map<string, Uint8Array>,edit: ControlEdit,fromWorksheet=false,reindex: {value?: number} | undefined=undefined): ControlCell | undefined {
     const {ctx,id,record,part,document,props,presentation,legacy,shape,client}=formBinding(entries,edit);
     const type=kindFor(props),configure=edit.kind==='sheet.setFormControlProperties';
     const flag=type==='checkbox'||type==='radio', numeric=numericControl(type), list=choices(type);
@@ -613,19 +645,20 @@ export function editXlsxCheckbox(entries: Map<string, Uint8Array>,edit: Spreadsh
         ['1','true'].includes(attr(presentation,'disabled')!))) throw Error('此控件不能更改状态。');
     if ((edit.items!==undefined || edit.inputRange!==undefined) && !list) throw Error('请选择列表或下拉控件。');
     if (bind && typeof edit.linkedCell!=='string') throw Error('Select one local return-value cell');
-    let radio: any, members;
+    let radio: WorksheetControl|undefined, members: WorksheetControl[]=[];
     if(type==='radio'&&!fromWorksheet) {
         // Resolve against the current worksheet, including earlier commands of
         // the same transaction. Never trust group or peer IDs from the caller.
         const model=parseXlsxWorksheetModel(entries,edit.sheetId);
-        const controls=model.drawings.map(d=>d.control).filter(c=>c?.kind==='radio');
+        const controls=model.drawings.map(d=>d.control).filter(c=>c!==undefined).filter(c=>c.kind==='radio');
         radio=controls.find(c=>c.id===id);
         if(!radio?.radioIndex || radio.readOnly)throw Error(radio?.groupIssue??'无法确定选项按钮的分组。');
-        members=controls.filter(c=>c.radioIndex && c.groupControlId===radio.groupControlId);
-        if(bind && radio.radioLinkId!==id)
+        const group=radio.groupControlId;
+        members=controls.filter(c=>c.radioIndex && c.groupControlId===group);
+        if(bind && radio.radioLinkId && radio.radioLinkId!==id)
             return editXlsxCheckbox(entries,{...edit,controlId:radio.radioLinkId},false,reindex);
     }
-    const updates: Record<string, any>={};
+    const updates: Record<string, string|number|undefined>={};
     function set(field: string,value: number | string | undefined) {
         setOoxmlAttribute(props,ooxmlName('',field,''),value===undefined ? undefined : String(value));
         updates[field[0]!.toUpperCase()+field.slice(1)]=value;
@@ -633,10 +666,10 @@ export function editXlsxCheckbox(entries: Map<string, Uint8Array>,edit: Spreadsh
     if(configure) {
         if(edit.name!==undefined) {
             if(typeof edit.name!=='string'||!edit.name.trim()||edit.name.length>80||/[\x00-\x1F]/u.test(edit.name))throw Error('请填写有效控件名称。');
-            const previous=attr(record as OoxmlXmlElement,'name');
+            const previous=attr(record,'name');
             if(previous!==edit.name) {
                 const caption=hasXlsxControlCaption(type);
-                if(shape)renameVmlControl(legacy!.root!,shape as OoxmlXmlElement,previous,edit.name,caption);
+                if(shape)renameVmlControl(legacy!.root!,shape,previous,edit.name,caption);
                 renameShape(entries,ctx,id,edit.name,caption);
                 setOoxmlAttribute(record,ooxmlName('','name',''),edit.name);
             }
@@ -659,7 +692,7 @@ export function editXlsxCheckbox(entries: Map<string, Uint8Array>,edit: Spreadsh
         }
     }
     if(list && (configure || fromWorksheet) && edit.items!==undefined) {
-        if(!Array.isArray(edit.items)||!edit.items.length||edit.items.length>256||edit.items.some(s=>typeof s!=='string'||s.length>32767||/[\x00-\x08\x0b\x0c\x0e-\x1F]/u.test(s)))
+        if(!isList(edit.items)||!edit.items.length||edit.items.length>256||edit.items.some(s=>typeof s!=='string'||s.length>32767||/[\x00-\x08\x0b\x0c\x0e-\x1F]/u.test(s)))
             throw Error('请填写有效列表项。');
         const old=firstOoxmlElement(props,controlsNamespace,'itemLst');
         const next=element(props.name.prefix,controlsNamespace,'itemLst',{},edit.items.map(val=>element(props.name.prefix,controlsNamespace,'item',{val})));
@@ -668,9 +701,9 @@ export function editXlsxCheckbox(entries: Map<string, Uint8Array>,edit: Spreadsh
             props.children.splice(props.children.indexOf(old),1,next);
         } else props.children.unshift(next);
     }
-    const raw=bind ? edit.linkedCell.trim() : radio?.linkedCell ?? attr(props,'fmlaLink') ?? attr(presentation,'linkedCell');
+    const raw=bind ? edit.linkedCell!.trim() : radio?.linkedCell ?? attr(props,'fmlaLink') ?? attr(presentation,'linkedCell');
     const target=raw ? linkedTarget(ctx,raw) : undefined;
-    const write=!fromWorksheet && (!reindex || (reindex as Record<string, any>).value!==undefined) && (bind || !configure || (flag ? edit.checked!==undefined : edit.value!==undefined));
+    const write=!fromWorksheet && (!reindex || reindex.value!==undefined) && (bind || !configure || (flag ? edit.checked!==undefined : edit.value!==undefined));
     if(raw && !target && write) throw Error('The form control return value requires one cell of this workbook');
     let current, checked=edit.checked, value=bind&&radio ? undefined : edit.value;
     const booleanLink=type==='checkbox';
@@ -678,15 +711,15 @@ export function editXlsxCheckbox(entries: Map<string, Uint8Array>,edit: Spreadsh
         const model=parseXlsxWorksheetModel(entries,target.sheet.id);
         const stored=model.cells.find(item=>item.reference===target.cell);
         if(stored?.formula || stored?.formulaMembership) throw Error('The checkbox return value cannot overwrite a formula');
-        assertWorkbookProtection({workbook:ctx.workbook,worksheets:new Map([[target.sheet.id,model]])} as Parameters<typeof assertWorkbookProtection>[0],entries,
+        assertWorkbookProtection({workbook:ctx.workbook,worksheets:new Map([[target.sheet.id,model]])},entries,
             {kind:'sheet.setTypedCell',sheetId:target.sheet.id,cell:target.cell});
         const content=stored?.content;
         if(stored?.metadata || content && !['blank',booleanLink?'boolean':'number'].includes(content.kind))
             throw Error('控件不能覆盖返回值单元格中的其他数据。');
-        if(content?.kind===(booleanLink?'boolean':'number')) {
+        if((booleanLink && content?.kind==='boolean') || (!booleanLink && content?.kind==='number')) {
             current=content.value;
             if(bind) {
-                if(booleanLink) checked=current;
+                if(typeof current==='boolean') checked=current;
                 else value=current;
             }
         }
@@ -745,7 +778,7 @@ export function editXlsxCheckbox(entries: Map<string, Uint8Array>,edit: Spreadsh
             // ISO 29500-4 §19.4.2.36. Keep ordered duplicates only for inline
             // choices. Range-backed controls must read their source cells.
             const old=new Set(childOoxmlElements(client,excel,'ListItem'));
-            client.children=client.children.filter(child=>!old.has(child as OoxmlXmlElement));
+            client.children=client.children.filter(child=>child.kind!=='element'||!old.has(child));
             if(!attr(props,'fmlaRange') && !attr(presentation,'listFillRange')) {
                 const items=firstOoxmlElement(props,controlsNamespace,'itemLst');
                 if(items)client.children.push(...vmlItems(client.name.prefix,
@@ -770,7 +803,8 @@ export function editXlsxCheckbox(entries: Map<string, Uint8Array>,edit: Spreadsh
     // Binding to an existing value needs no cell write or recalculation.
     for(const peer of peers)editXlsxCheckbox(entries,peer,true);
     if(target && write) {
-        const content=booleanLink ? {kind:'boolean',value:checked??attr(props,'checked')==='Checked'} : {kind:'number',value};
+        if (!booleanLink && value===undefined)throw Error('控件缺少返回值。');
+        const content:ControlCell['content']=booleanLink ? {kind:'boolean',value:checked??attr(props,'checked')==='Checked'} : {kind:'number',value:value!};
         if(content.value!==current)return {kind:'sheet.setTypedCell',sheetId:target.sheet.id,cell:target.cell,content};
     }
 }

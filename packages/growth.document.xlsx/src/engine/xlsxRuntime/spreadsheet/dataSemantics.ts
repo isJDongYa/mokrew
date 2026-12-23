@@ -5,12 +5,21 @@ import { xlsxQuotedItems } from '@mokrew/xlsx-shared/validation-list';
 import { xlsxSerialToDateTime } from './dateSerial.js';
 import { parseXlsxCellRangeReference, parseXlsxCellReference } from './cellReference.js';
 
+export type Scalar = import('./spreadsheetTypes.js').XlsxDurationInput | import('./spreadsheetTypes.js').XlsxTimeOfDayInput | string | number | boolean | null | undefined | {kind:'error';code?:string};
+type Rule = import('./spreadsheetTypes.js').XlsxDataValidationModel;
+type Condition = Partial<import('./spreadsheetTypes.js').XlsxConditionalFormattingRuleModel>;
+type DatePoint = {year:number;month:number;day:number};
+type Context = {evaluateFormula?:(expression:string,value?:Scalar)=>Scalar;resolveList?:(expression:string)=>readonly Scalar[]|undefined;
+    weekStartsOn?:number;todaySerial?:number;dateSystem?:XlsxDateSystem;values?:readonly Scalar[]};
+type Verdict = Readonly<{valid:true;reason?:undefined}|{valid:false;reason:string}>;
+const numeric = (value:Scalar):value is number=>typeof value==='number'&&Number.isFinite(value);
+
 export class XlsxDataValidationInputError extends Error {
     declare readonly cell: string;
     declare readonly reason: string;
     declare readonly validationId: string;
     declare readonly errorStyle: string;
-    constructor({ cell, reason, rule }: Record<string, any>) {
+    constructor({ cell, reason, rule }: {cell:string;reason:string;rule:Rule}) {
         const title = rule.errorTitle?.trim();
         const detail = rule.error?.trim();
         super([title || 'XLSX data validation rejected the input', detail, `Cell ${cell}`].filter(Boolean).join(': '));
@@ -23,10 +32,10 @@ export class XlsxDataValidationInputError extends Error {
 }
 
 /** Enforces rules whose persisted error policy is a blocking stop dialog. */
-export function enforceXlsxDataValidationInputs(worksheet: XlsxWorksheetModel, inputs: any[], context: Record<string, any> = {}) {
+export function enforceXlsxDataValidationInputs(worksheet: XlsxWorksheetModel, inputs: readonly {formula?:{kind:string};reference:XlsxCellReference|string;value:Scalar}[], context: Context = {}) {
     if (!worksheet || !isList(worksheet.dataValidations))
         throw new TypeError('XLSX worksheet validation requires a parsed worksheet model');
-    if (!Array.isArray(inputs))
+    if (!isList(inputs))
         throw new TypeError('XLSX worksheet validation inputs must be an array');
     for (const input of inputs) {
         if (input.formula)
@@ -36,7 +45,7 @@ export function enforceXlsxDataValidationInputs(worksheet: XlsxWorksheetModel, i
         const cell = cellAddress(coordinate);
         for (const rule of worksheet.dataValidations) {
             if (!rule.showErrorMessage || (rule.errorStyle ?? 'stop') !== 'stop'
-                || !rule.ranges.some((range: any) => rangeContains(range, coordinate))) {
+                || !rule.ranges.some((range) => rangeContains(range, coordinate))) {
                 continue;
             }
             const result = evaluateXlsxDataValidation(rule, input.value, context);
@@ -47,7 +56,7 @@ export function enforceXlsxDataValidationInputs(worksheet: XlsxWorksheetModel, i
 }
 
 /** Evaluates a persisted validation rule against one proposed scalar value. */
-export function evaluateXlsxDataValidation(rule: Record<string, any>, value: string | number, context: Record<string, any> = {}) {
+export function evaluateXlsxDataValidation(rule: Partial<Rule>, value: Scalar, context: Context = {}):Verdict {
     if (!rule || typeof rule !== 'object')
         throw new TypeError('XLSX validation rule must be an object');
     if (rule.type === 'none') return Object.freeze({ valid: true });
@@ -58,12 +67,12 @@ export function evaluateXlsxDataValidation(rule: Record<string, any>, value: str
         const allowed = validationList(rule, context);
         if (!allowed)
             return Object.freeze({ valid: false, reason: 'list-source-unavailable' });
-        return verdict(allowed.some((candidate: any) => String(candidate).toLocaleLowerCase('und') === String(value).toLocaleLowerCase('und')), 'not-in-list');
+        return verdict(allowed.some((candidate) => String(candidate).toLocaleLowerCase('und') === String(value).toLocaleLowerCase('und')), 'not-in-list');
     }
     if (rule.type === 'custom') {
         if (typeof context.evaluateFormula !== 'function')
             return Object.freeze({ valid: false, reason: 'formula-not-calculated' });
-        const result = context.evaluateFormula(rule.formula1 ?? rule.listText, value);
+        const result = context.evaluateFormula((rule.formula1 ?? rule.listText)!, value);
         return result === undefined ? verdict(false, 'formula-not-calculated') : verdict(Boolean(result), 'custom-formula-false');
     }
     let candidate;
@@ -86,14 +95,14 @@ export function evaluateXlsxDataValidation(rule: Record<string, any>, value: str
 }
 
 /** Evaluates the standard scalar conditional-format families used by the grid. */
-export function evaluateXlsxConditionalFormatting(rule: Record<string, any>, value: string | number, context: Record<string, any> = {}) {
+export function evaluateXlsxConditionalFormatting(rule: Condition, value: Scalar, context: Context = {}) {
     if (!rule || typeof rule !== 'object')
         throw new TypeError('XLSX conditional-format rule must be an object');
     const values = context.values ?? [];
     if (rule.type === 'duplicateValues')
-        return values.filter((candidate: any) => equal(candidate, value)).length > 1;
+        return values.filter((candidate) => equal(candidate, value)).length > 1;
     if (rule.type === 'uniqueValues')
-        return values.filter((candidate: any) => equal(candidate, value)).length === 1;
+        return values.filter((candidate) => equal(candidate, value)).length === 1;
     if (rule.type === 'containsBlanks')
         return value === null || value === undefined || value === '';
     if (rule.type === 'notContainsBlanks')
@@ -113,12 +122,12 @@ export function evaluateXlsxConditionalFormatting(rule: Record<string, any>, val
     if (rule.type === 'cellIs') {
         const first = formulaScalar(rule.formulas?.[0], context);
         const second = formulaScalar(rule.formulas?.[1], context);
-        const candidate = value as number;
-        return Number.isFinite(candidate) && Number.isFinite(first)
+        const candidate = value;
+        return numeric(candidate) && Number.isFinite(first)
             && compareValidation(candidate, first, second, rule.operator ?? 'equal');
     }
     if (rule.type === 'expression') {
-        const result = context.evaluateFormula?.(rule.formulas?.[0], value);
+        const result = context.evaluateFormula?.(rule.formulas?.[0]!, value);
         return result === true || typeof result === 'number' && result !== 0;
     }
     if (rule.type === 'aboveAverage')
@@ -129,19 +138,19 @@ export function evaluateXlsxConditionalFormatting(rule: Record<string, any>, val
         // CT_CfRule defaults rank to zero. An absent rank does not select
         // ten cells implicitly. Only numeric cells participate in ranking.
         const rank = rule.rank ?? 0;
-        if (!rank || !Number.isFinite(value)) return false;
-        const numbers = values.filter(Number.isFinite).sort((left: number, right: number) => left - right);
+        if (!rank || !numeric(value)) return false;
+        const numbers = values.filter(numeric).sort((left: number, right: number) => left - right);
         if (!numbers.length) return false;
         const count = Math.min(numbers.length, rule.percent ? Math.ceil(numbers.length * rank / 100) : rank);
-        return rule.bottom ? value <= numbers[count - 1] : value >= numbers[numbers.length - count];
+        return rule.bottom ? value <= numbers[count - 1]! : value >= numbers[numbers.length - count]!;
     }
     return false;
 }
 
-function evaluateAverageRule(rule: Record<string, any>, value: string | number, values: any[]) {
-    const numbers = values.filter(Number.isFinite);
-    const candidate = value as number;
-    if (numbers.length === 0 || !Number.isFinite(candidate))
+function evaluateAverageRule(rule: Condition, value: Scalar, values:readonly Scalar[]) {
+    const numbers = values.filter(numeric);
+    const candidate = value;
+    if (numbers.length === 0 || !numeric(candidate))
         return false;
     const average = numbers.reduce((total, item) => total + item, 0) / numbers.length;
     const variance = numbers.reduce((total, item: number) => total + ((item - average) ** 2), 0) / numbers.length;
@@ -152,7 +161,7 @@ function evaluateAverageRule(rule: Record<string, any>, value: string | number, 
         : (rule.equalAverage ? candidate >= threshold : candidate > threshold);
 }
 
-function evaluateTimePeriod(period: string, value: string | number, context: Record<string, any>) {
+function evaluateTimePeriod(period: string|undefined, value: Scalar, context: Context) {
     const candidate = Number(value);
     const today = Number(context.todaySerial);
     if (!Number.isFinite(candidate) || !Number.isFinite(today))
@@ -183,17 +192,15 @@ function serialCalendarDate(serial: number, dateSystem: XlsxDateSystem) {
     const value = xlsxSerialToDateTime(serial, dateSystem);
     if (!value || value.kind === 'timeOnly')
         return undefined;
-    if ((value.kind as string) === 'excelLeapDay')
-        return { year: 1900, month: 2, day: 29 };
     return value;
 }
 
-function sameMonth(candidate: Record<string, any>, today: Record<string, any>, offset: number) {
+function sameMonth(candidate:DatePoint, today:DatePoint, offset: number) {
     const target = new Date(Date.UTC(today.year, today.month - 1 + offset, 1));
     return candidate.year === target.getUTCFullYear() && candidate.month === target.getUTCMonth() + 1;
 }
 
-function startOfWeek(date: Record<string, any>, weekStartsOn: number) {
+function startOfWeek(date:DatePoint, weekStartsOn: number) {
     if (!Number.isSafeInteger(weekStartsOn) || weekStartsOn < 0 || weekStartsOn > 6)
         throw new RangeError(`XLSX conditional-format weekStartsOn is outside 0:6: ${weekStartsOn}`);
     const time = Date.UTC(date.year, date.month - 1, date.day);
@@ -201,13 +208,13 @@ function startOfWeek(date: Record<string, any>, weekStartsOn: number) {
     return time - ((weekday - weekStartsOn + 7) % 7) * 86_400_000;
 }
 
-function isSpreadsheetError(value: string | number | Record<string, any>) {
-    if (value && typeof value === 'object' && value.kind === 'error')
+function isSpreadsheetError(value:Scalar) {
+    if (value && typeof value === 'object' && 'kind' in value && value.kind === 'error')
         return true;
     return typeof value === 'string' && /^#(?:NULL!|DIV\/0!|VALUE!|REF!|NAME\?|NUM!|N\/A|GETTING_DATA|SPILL!|CALC!|FIELD!|BLOCKED!|UNKNOWN!|CONNECT!)$/iu.test(value);
 }
 
-export function validationList(rule: Record<string, any>, context: Record<string, any>) {
+export function validationList(rule: Pick<Rule,'listText'|'formula1'>, context: Context) {
     const source = rule.listText ?? rule.formula1;
     if (typeof source !== 'string')
         return undefined;
@@ -216,7 +223,7 @@ export function validationList(rule: Record<string, any>, context: Record<string
         return source.slice(1, -1).replaceAll('""', '"').split(',');
     return typeof context.resolveList === 'function' ? context.resolveList(source) : undefined;
 }
-function formulaScalar(source: any, context: Record<string, any>) {
+function formulaScalar(source: string|undefined, context: Context) {
     if (source === undefined)
         return undefined;
     const direct = Number(source);
@@ -236,10 +243,10 @@ function compareValidation(value: number, first: number | undefined, second: num
     if (operator === 'greaterThanOrEqual') return value >= first!;
     return false;
 }
-function verdict(valid: boolean, reason: string) {
+function verdict(valid: boolean, reason: string): Verdict {
     return Object.freeze(valid ? { valid: true } : { valid: false, reason });
 }
-function equal(left: string | number, right: string | number) {
+function equal(left: Scalar,right: Scalar) {
     return String(left).toLocaleLowerCase('und') === String(right).toLocaleLowerCase('und');
 }
 
@@ -249,7 +256,7 @@ export function rangeContains(reference: string, cell: XlsxCellReference) {
         && cell.column >= range.start.column && cell.column <= range.end.column;
 }
 
-function cellAddress({ row, column }: Record<string, any>) {
+function cellAddress({ row, column }: XlsxCellReference) {
     let value = column;
     let label = '';
     while (value > 0) {

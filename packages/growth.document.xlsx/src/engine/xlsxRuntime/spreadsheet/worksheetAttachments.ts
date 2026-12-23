@@ -18,7 +18,7 @@ const attr = (el:Element|undefined,key:string,ns=''):string|undefined => getOoxm
 
 // P1 §15.2.10–11, §18.3.1.56/.59. Read only the owning relationship and its
 // original bytes. Do not open embedded packages, resolve links or load OLE.
-export function bindXlsxWorksheetAttachments(entries:Entries, root:Element, context:Context, drawings:readonly Drawing[]) {
+export function bindXlsxWorksheetAttachments<T extends Drawing>(entries:Entries, root:Element, context:Context, drawings:readonly T[]) {
     const {spreadsheetNamespace:ns,documentRelationshipNamespace:office,relationshipAttributeNamespace:r,worksheetPart} = context;
     const groups:Element[] = childOoxmlElements(root,ns,'oleObjects');
     if (!groups.length) return {drawings};

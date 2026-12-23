@@ -13,7 +13,7 @@ type Element = { kind: 'element'; name: { namespaceUri: string; localName: strin
 type Relationship = { id:string;type: string; targetMode: string; resolvedTarget?: string };
 type Package = ReturnType<typeof parseOoxmlPackageModel>;
 
-function root(entries: Map<string, Uint8Array>, part: string): Element | undefined {
+function root(entries: import('@mokrew/document/opc/ooxml/index').OoxmlArchiveEntries, part: string): Element | undefined {
   if (!entries.has(part)) return;
   try { return inspectXlsxPartTree(entries, part).children.find((node: { kind: string }) => node.kind === 'element') as Element | undefined }
   catch { return undefined }
@@ -53,7 +53,7 @@ export function readChartStyleChoice(space:Element) {
   }
 }
 
-export function readXlsxChartStyles(entries: Map<string, Uint8Array>, model: Package, path: string) {
+export function readXlsxChartStyles(entries: import('@mokrew/document/opc/ooxml/index').OoxmlArchiveEntries, model: Package, path: string) {
   const relationships: readonly Relationship[] = model.relationshipSets.find(({ sourcePart }: { sourcePart: string }) => sourcePart === path)?.relationships ?? [];
   const diagnostics:string[]=[];
   function resolve(kind: keyof typeof typeByRelation, tag: string) {

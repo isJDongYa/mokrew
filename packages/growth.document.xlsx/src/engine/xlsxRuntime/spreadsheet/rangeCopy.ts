@@ -63,7 +63,7 @@ export function applyXlsxRangeCopy(entries: Map<string,Uint8Array>, command: Rec
     // immutable worksheet snapshots preserve the original source during overlaps.
     const notes=new Set<string>();
     for(const item of [...origin.comments,...origin.reviewConversations]){
-      if(contains(source,parseXlsxCellReference(item.reference)))notes.add(item.reference);
+      if(item.reference && contains(source,parseXlsxCellReference(item.reference)))notes.add(item.reference);
     }
     if(notes.size>1000)throw new RangeError('单次最多复制 1000 条批注。');
     for(const sourceCell of notes){

@@ -1,3 +1,4 @@
+import { isList } from '../spreadsheet/array.js';
 import { cellAt, cellOffset, rowOffset } from './gridIndex.js';
 import { manualCalculationPending, formulaIssue, formulaSnapshot } from '../spreadsheet/formulaSnapshot.js';
 import type { XlsxFormulaEnvironment } from '../spreadsheet/formulaInformation.js';
@@ -93,7 +94,10 @@ export function xlsxPortableCellStyle(resolved: DocumentFields): DocumentFields 
   };
 }
 
-function pasteIssue(ast:Workbook,sheetId:string,cell:SemanticCell,environment?:XlsxFormulaEnvironment) {
+type PasteWorkbook = Pick<Workbook,'workbook'|'sharedStrings'> & {
+  worksheets:ReadonlyMap<string,import('../spreadsheet/calculationTypes.js').CalculationSheet & {name?:string}>;
+};
+function pasteIssue(ast:PasteWorkbook,sheetId:string,cell:SemanticCell,environment?:XlsxFormulaEnvironment) {
   if (!cell.formula && !cell.formulaMembership) return;
   const calculation = ast.workbook.calculation;
   if (manualCalculationPending(ast,calculation,sheetId)) return 'manual';
@@ -122,7 +126,7 @@ function unavailableValue(reference:string,reason:string) {
   const message=reason==='stale-cache' ? '公式缓存与当前计算结果不一致，请先重新计算' : '公式尚无可用的计算结果';
   return Object.assign(new Error(message+' · '+reference),{code:'XLSX_VALUE_UNAVAILABLE',cell:reference,reason});
 }
-export function assertXlsxPasteValues(ast:Workbook,sheetId:string,area:Rectangle,environment?:XlsxFormulaEnvironment) {
+export function assertXlsxPasteValues(ast:PasteWorkbook,sheetId:string,area:Rectangle,environment?:XlsxFormulaEnvironment) {
   const sheet=ast.worksheets.get(sheetId);
   if (!sheet || !area) return;
   for (let i=cellOffset(sheet.cells,area.start);i<sheet.cells.length;i++) {
@@ -275,11 +279,11 @@ export function planForeignClipboardPaste(dateSystem: DateSystem,request: Docume
   }
   const destinations = (axis: 'rows'|'columns', value: unknown, count: number): number[] | undefined => {
     if (value === undefined) return;
-    if (mode !== 'values' || transpose || !Array.isArray(value) || value.length !== count || value.some((index,offset) =>
-      !Number.isSafeInteger(index) || index < 1 || index > sheetLimits[axis] || offset>0 && index<=value[offset-1])) {
+    if (mode !== 'values' || transpose || !isList(value) || value.length !== count || !value.every(index=>typeof index==='number') || value.some((index,offset) =>
+      !Number.isSafeInteger(index) || index < 1 || index > sheetLimits[axis] || offset>0 && index<=value[offset-1]!)) {
       throw new RangeError('Invalid visible clipboard destination');
     }
-    return value;
+    return [...value];
   };
   const rows = destinations('rows',request.rows,copied.height);
   const columns = destinations('columns',request.columns,copied.width);

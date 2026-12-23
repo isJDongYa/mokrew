@@ -51,7 +51,7 @@ export function parseXlsxWorksheetComments(entries: OoxmlArchiveEntries, context
     const legacyRelationship = xlsxLegacyDrawingRelationship(entries, packageModel, context, relationshipSet?.relationships ?? []);
     const presentations = legacyRelationship
         ? parseVmlNotePresentations(entries, legacyRelationship.resolvedTarget)
-        : new Map();
+        : new Map<string,XlsxCommentPresentationModel>();
     const commentsRelationship = commentRelationships[0];
     if (!commentsRelationship) {
         if (presentations.size > 0)

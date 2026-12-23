@@ -1,12 +1,12 @@
 import type {
   XlsxCellContentModel, XlsxDynamicArrayMetadataModel, XlsxMergedCellRangeModel, XlsxMetadataModel,
-  XlsxWorksheetCellModel, XlsxWorksheetChildKind, XlsxWorksheetChildModel,
+  XlsxWorksheetCellModel, XlsxWorksheetRowModel, XlsxWorksheetChildKind, XlsxWorksheetChildModel,
   XlsxWorksheetColumnRangeModel, XlsxWorksheetColumnSpanModel, XlsxWorksheetDimensionModel,
   XlsxWorksheetFormatModel, XlsxWorksheetModel, XlsxWorksheetPaneModel, XlsxWorksheetPanePosition,
   XlsxWorksheetPaneState, XlsxWorksheetPropertiesModel,
   XlsxWorksheetSelectionModel, XlsxWorksheetViewKind, XlsxWorksheetViewModel,
 } from './spreadsheetTypes.js';
-import type { OoxmlArchiveEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlArchiveEntries, OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { sheetAxes } from '@mokrew/document/sheet-layout';
 import { pivotSubtotalSettings } from './pivotSubtotalSettings.js';
 import { parseXlsxFormula } from './formulaLanguage.js';
@@ -62,22 +62,28 @@ const REPEATABLE_WORKSHEET_CHILDREN: ReadonlySet<XlsxWorksheetChildKind> = new S
     'cols',
     'conditionalFormatting',
 ]);
-export function parseXlsxWorksheetModel(entries: OoxmlArchiveEntries, stableSheetId: string, sharedMetadata?: XlsxMetadataModel, options: Record<string, any> = {}): XlsxWorksheetModel {
+export function parseXlsxWorksheetModel(entries: OoxmlArchiveEntries, stableSheetId: string, sharedMetadata?: XlsxMetadataModel, options: {
+    workbook?: ReturnType<typeof parseXlsxWorkbookModel>;
+    readXmlPart?: (path: string) => OoxmlXmlDocument;
+    validateLayout?: boolean;
+    inspectMissingArray?: boolean;
+} = {}): XlsxWorksheetModel {
     const inspection = inspectXlsxPackage(entries, undefined, options.readXmlPart);
-    const workbook = options.workbook ?? parseXlsxWorkbookModel(entries as Map<string, Uint8Array<ArrayBufferLike>>, options);
+    const workbook = options.workbook ?? parseXlsxWorkbookModel(entries, options);
     const sheet = workbook.sheets.find(({ id }: { id: string }) => id === stableSheetId);
     if (!sheet)
         throw new Error(`XLSX worksheet was not found: ${stableSheetId}`);
     if (sheet.kind !== 'worksheet')
         throw new Error(`XLSX ${sheet.kind} does not have worksheet child grammar: ${sheet.name}`);
     const sourceDocument = options.readXmlPart?.(sheet.partPath) ?? inspectXlsxPartTree(entries, sheet.partPath);
-    const sourceRoot = sourceDocument.children.find((node: OoxmlXmlElement) => node.kind === 'element');
+    const sourceRoot = sourceDocument.children.find((node) => node.kind === 'element');
+    if (!sourceRoot) throw new Error('Missing XLSX worksheet root: ' + sheet.partPath);
     const opaqueValues = new WeakSet();
     const document = processMarkupCompatibility(sourceDocument, SUPPORTED_XLSX_NAMESPACES, {
         ...(options.validateLayout && { onExtensionAttribute: onLayoutAttribute }),
-        onElement(original: Record<string, any>, projected: any) {
+        onElement(original, projected) {
             if (original.name.localName === 'c' && original.name.namespaceUri === inspection.profile.spreadsheetml
-                && hasOpaqueValue(original as Parameters<typeof hasOpaqueValue>[0])) opaqueValues.add(projected);
+                && hasOpaqueValue(original)) opaqueValues.add(projected);
         },
     });
     const root = document.children.find((node) => node.kind === 'element');
@@ -145,7 +151,7 @@ export function parseXlsxWorksheetModel(entries: OoxmlArchiveEntries, stableShee
         worksheetPart: sheet.partPath,
         relationshipAttributeNamespace: inspection.profile.relationshipAttributes,
         documentRelationshipNamespace: inspection.profile.documentRelationships,
-        workbookViewGuids: new Set(workbook.customWorkbookViews.map(({ guid }: Record<string, any>) => guid.toUpperCase())),
+        workbookViewGuids: new Set(workbook.customWorkbookViews.map(({ guid }) => guid.toUpperCase())),
     });
     const customProperties = parseXlsxWorksheetCustomProperties(entries, firstOoxmlElement(root, inspection.profile.spreadsheetml, 'customProperties'), {
         stableSheetId,
@@ -229,7 +235,7 @@ export function parseXlsxWorksheetModel(entries: OoxmlArchiveEntries, stableShee
         relationshipAttributeNamespace: inspection.profile.relationshipAttributes,
         documentRelationshipNamespace: inspection.profile.documentRelationships,
     });
-    const drawingContext: Record<string, any> = {
+    const drawingContext: import('./spreadsheetDrawing.js').DrawingContext = {
         stableSheetId, theme,
         spreadsheetNamespace: inspection.profile.spreadsheetml,
         worksheetPart: sheet.partPath,
@@ -240,16 +246,16 @@ export function parseXlsxWorksheetModel(entries: OoxmlArchiveEntries, stableShee
         drawingContext.formControls=readXlsxWorksheetControls(entries,root,drawingContext,readXlsxPackageGraph(entries));
         // Identity must use the same intrinsic grid when loading and editing,
         // independent of UI zoom and the current device's font substitution.
-        let controlGrid;
+        let controlGrid: ReturnType<typeof sheetAxes> | undefined;
         if (!format?.zeroHeight) drawingContext.controlGrid=()=>controlGrid??=sheetAxes({
             ...format,rows:[...layout.rows.values()],columns:columnRanges,
         });
     }
     const drawings = parseXlsxWorksheetDrawings(entries, root, drawingContext);
-    const attachedControls=new Set(drawings.map(d=>(d as typeof d & { control: Record<string, any> }).control?.id));
+    const attachedControls=new Set(drawings.map(d=>'control' in d ? d.control?.id : undefined));
     const standaloneControls=Array.from(drawingContext.formControls?.values()??[])
-        .filter(control=>!attachedControls.has((control as { id: string }).id)).map(control=>({
-            id:stableSheetId+':control:'+(control as { id: string }).id,kind:'control',name:(control as { name: string }).name,control:{...control as Record<string, any>,readOnly:true},
+        .filter(control=>!attachedControls.has(control.id)).map(control=>({
+            id:stableSheetId+':control:'+control.id,kind:'control',name:control.name,control:{...control,readOnly:true},
         }));
     const paperDrawings = parseXlsxWorksheetDrawings(entries, root, drawingContext, 'drawingHF');
     const background = readXlsxWorksheetBackground(entries, root, drawingContext);
@@ -260,7 +266,7 @@ export function parseXlsxWorksheetModel(entries: OoxmlArchiveEntries, stableShee
         legacyComments: comments.comments,
     });
     const filterVisibility = readXlsxRowVisibilitySource(sourceRoot, grid.rows, autoFilter, tables);
-    const dataConsolidate = readConsolidation(root as Parameters<typeof readConsolidation>[0]);
+    const dataConsolidate = readConsolidation(root);
     return Object.freeze({
         id: sheet.id,
         sheetId: sheet.sheetId,
@@ -312,7 +318,7 @@ export function parseXlsxWorksheetModel(entries: OoxmlArchiveEntries, stableShee
         sparklineGroups: sparklines.groups,
         sparklines: sparklines.sparklines,
         tables,
-        ...bindXlsxWorksheetAttachments(entries,root,drawingContext as Parameters<typeof bindXlsxWorksheetAttachments>[2],drawings as Parameters<typeof bindXlsxWorksheetAttachments>[3]),
+        ...bindXlsxWorksheetAttachments(entries,root,drawingContext,drawings),
         ...(standaloneControls.length&&{standaloneControls}),
         ...(children.some(item => item.kind === 'drawing' || item.kind === 'drawingHF') && {
             drawingReferences: childOoxmlElements(root, inspection.profile.spreadsheetml)
@@ -481,8 +487,8 @@ export function parseWorksheetView(element: OoxmlXmlElement, stableSheetId: stri
         showOutlineSymbols: booleanAttribute(element, 'showOutlineSymbols', true),
         defaultGridColor: booleanAttribute(element, 'defaultGridColor', true),
         showWhiteSpace: booleanAttribute(element, 'showWhiteSpace', true),
-        showDataTypeIcons: readDataTypeIcons(element as Parameters<typeof readDataTypeIcons>[0]),
-        ...pivotSubtotalSettings(element as Parameters<typeof pivotSubtotalSettings>[0]),
+        showDataTypeIcons: readDataTypeIcons(element),
+        ...pivotSubtotalSettings(element),
         view,
         ...(topLeftCell ? { topLeftCell } : {}),
         ...(colorId !== undefined ? { colorId } : {}),
@@ -521,8 +527,8 @@ export function parseXlsxWorksheetSelection(element: OoxmlXmlElement): XlsxWorks
         pane: getOoxmlAttribute(element, undefined, 'pane'),
         activeCell, activeCellId, ranges: sqref?.trim().split(/\s+/u),
     }, true);
-    if (!sqref?.includes('$') && !activeCell?.includes('$')) return normalized as XlsxWorksheetSelectionModel;
-    return Object.freeze({ ...normalized as XlsxWorksheetSelectionModel, rawSqref: sqref ?? 'A1', rawActiveCell: activeCell });
+    if (!sqref?.includes('$') && !activeCell?.includes('$')) return normalized;
+    return Object.freeze({ ...normalized, rawSqref: sqref ?? 'A1', rawActiveCell: activeCell });
 }
 export function parseWorksheetFormat(element: OoxmlXmlElement | undefined): XlsxWorksheetFormatModel | undefined {
     if (!element)
@@ -564,7 +570,15 @@ function parseColumnRange(element: OoxmlXmlElement, stableSheetId: string, index
         collapsed: booleanAttribute(element, 'collapsed', false),
     });
 }
-function parseRows(sheetData: OoxmlXmlElement, stableSheetId: string, namespaceUri: string, sharedStringCount: number, dynamicArrayMetadata: ReadonlyMap<number, XlsxDynamicArrayMetadataModel>, metadata: XlsxMetadataModel | undefined, styleContext: Record<string, any>) {
+function parseRows(sheetData: OoxmlXmlElement, stableSheetId: string, namespaceUri: string, sharedStringCount: number, dynamicArrayMetadata: ReadonlyMap<number, XlsxDynamicArrayMetadataModel>, metadata: XlsxMetadataModel | undefined, styleContext: {
+    styles: import('./styles.js').StylesModel;
+    theme: ReturnType<typeof parseXlsxThemeModel> | undefined;
+    opaqueValues: WeakSet<OoxmlXmlElement>;
+    dateSystem: ReturnType<typeof xlsxCalendarSystem>;
+    inspectMissingArray?: boolean;
+    displayImages?: Parameters<typeof displayImageBinding>[0];
+    columnRanges: readonly XlsxWorksheetColumnRangeModel[];
+}) {
     const cells: XlsxWorksheetCellModel[] = [], missingArrays: string[] = [];
     const presentations = new Map<string, import('./spreadsheetTypes.js').XlsxCellPresentation>();
     const rows = resolveXlsxRows(sheetData, namespaceUri).map(({ element, index }) => {
@@ -629,7 +643,7 @@ function parseRows(sheetData: OoxmlXmlElement, stableSheetId: string, namespaceU
                       !['r','s','t','cm','vm','ph'].includes(name.localName)) ||
                     childOoxmlElements(cell.element).some(e=>e.name.namespaceUri!==namespaceUri ||
                       !['v','f','is'].includes(e.name.localName)) ? {preserveOnSpillClear:true} : {}),
-                ...(content ? { content: content as XlsxCellContentModel } : {}),
+                ...(content ? {content} : {}),
                 ...(parsedContent.formula ? { formula: parsedContent.formula } : {}),
             }));
         }
@@ -682,28 +696,29 @@ function worksheetStyleReference(element: OoxmlXmlElement, attribute: string, st
         : { styleIndex };
 }
 
-function columnStyleIndex(ranges: Record<string, any>, column: number) {
-    return ranges.findLast(({ min, max }: Record<string, any>) => column >= min && column <= max)?.styleIndex;
+function columnStyleIndex(ranges: readonly XlsxWorksheetColumnRangeModel[], column: number) {
+    return ranges.findLast(({ min, max }) => column >= min && column <= max)?.styleIndex;
 }
 
 // Numeric caches intentionally contain no number format. Recover a preferred
 // format from a literal or a cached text reference without recalculating the
 // workbook (in particular, without evaluating volatile or external calls).
-export function bindXlsxPreferredFormats(workbook: ReturnType<typeof parseXlsxWorkbookModel>, worksheets: Map<string, any>, sharedStrings: Record<string, any>, reuse: Map<string, any>) {
-    const bySheet = new Map();
+export function bindXlsxPreferredFormats(workbook: ReturnType<typeof parseXlsxWorkbookModel>, worksheets: Map<string, XlsxWorksheetModel & {pages?:object}>, sharedStrings: readonly {text?:string}[], reuse: Pick<Map<string, object>, 'delete'>) {
+    const bySheet = new Map<string, Map<string, XlsxCellContentModel | undefined>>();
     const textAt = (sheet: string, ref: string) => {
         const model = worksheets.get(sheet);
         if (!model || model.pages) return;
-        if (!bySheet.has(sheet)) bySheet.set(sheet, new Map(model.cells.map((cell: Record<string, any>) => [cell.reference,cell.content])));
-        const content = bySheet.get(sheet).get(ref.replaceAll('$','').toUpperCase());
+        if (!bySheet.has(sheet)) bySheet.set(sheet, new Map(model.cells.map((cell) => [cell.reference,cell.content])));
+        const content = bySheet.get(sheet)?.get(ref.replaceAll('$','').toUpperCase());
         if (content?.kind === 'sharedString') return sharedStrings[content.index]?.text;
-        if (content?.kind === 'inlineString') return content.value.text ?? content.value.runs?.map((run: Record<string, any>) => run.text).join('');
+        if (content?.kind === 'inlineString') return content.value.text ?? content.value.runs?.map((run) => run.text).join('');
         if (content?.kind === 'formulaString') return content.value;
     };
-    const bindings = new Map();
+    type FormatSource = (cell: XlsxWorksheetCellModel) => string | undefined;
+    const bindings = new Map<string, Map<string, FormatSource>>();
     for (const [id,model] of worksheets) {
         if (model.pages || !model.cellPresentations) continue;
-        const codes = new Map();
+        const codes = new Map<string, FormatSource>();
         for (const cell of model.cells) {
             const source = cell.formula?.text;
             if (!source || !/\b(?:FORMATNUMBER|SETNUMBERFORMAT)\s*\(/iu.test(source)) continue;
@@ -720,14 +735,14 @@ export function bindXlsxPreferredFormats(workbook: ReturnType<typeof parseXlsxWo
                 };
                 if (format.kind === 'array') {
                     const rows = format.rows.map(row => row.map(arg => arg.kind === 'text' ? validated(arg.value) : undefined));
-                    codes.set(cell.reference,(point: Record<string, any>) => {
+                    codes.set(cell.reference,(point) => {
                         const line = rows[rows.length === 1 ? 0 : point.row-cell.row];
                         return line?.[line.length === 1 ? 0 : point.column-cell.column];
                     });
                 } else if (format.kind === 'range' && format.start.kind === 'reference' && format.end.kind === 'reference' && !format.start.workbook && !format.end.workbook) {
                     const a = parseXlsxCellReference(format.start.reference.replaceAll('$',''));
                     const b = parseXlsxCellReference(format.end.reference.replaceAll('$',''));
-                    codes.set(cell.reference,(point: Record<string, any>) => {
+                    codes.set(cell.reference,(point) => {
                         const row = a.row === b.row ? a.row : a.row + point.row - cell.row;
                         const column = a.column === b.column ? a.column : a.column + point.column - cell.column;
                         if (row <= b.row && column <= b.column) return validated(textAt(sheet!,formatXlsxCellReference({row,column})));
@@ -743,15 +758,16 @@ export function bindXlsxPreferredFormats(workbook: ReturnType<typeof parseXlsxWo
     if (!bindings.size) return;
     // Follow only plain cell references. Arithmetic intentionally discards
     // the preference. Traversing edges once also bounds cycles.
-    const subscribers = new Map(), queue = [];
+    const subscribers = new Map<string, [string, string][]>(), queue: [string, string, string|undefined][] = [];
     for (const [id,model] of worksheets) {
         if (model.pages || !model.cellPresentations) continue;
         const codes = bindings.get(id);
         for (const cell of model.cells) {
             if (cell.content?.kind !== 'number') continue;
             const master = cell.formulaMembership?.masterCell ?? cell.reference;
-            if (codes?.has(master)) {
-                queue.push([id,cell.reference,codes.get(master)(cell)]);
+            const getCode = codes?.get(master);
+            if (getCode) {
+                queue.push([id,cell.reference,getCode(cell)]);
                 continue;
             }
             const source = cell.formula?.text;
@@ -762,31 +778,31 @@ export function bindXlsxPreferredFormats(workbook: ReturnType<typeof parseXlsxWo
                 const owner = node.sheet ? workbook.sheets.find((s) => s.name.toLowerCase() === node.sheet?.toLowerCase())?.id : id;
                 const key = owner+'!'+node.reference.replaceAll('$','').toUpperCase();
                 if (!subscribers.has(key)) subscribers.set(key,[]);
-                subscribers.get(key).push([id,cell.reference]);
+                subscribers.get(key)!.push([id,cell.reference]);
             } catch { /* leave unsupported formulas untouched */ }
         }
     }
-    bindings.clear();
+    const formats = new Map<string, Map<string, string | undefined>>();
     for (const [id,ref,code] of queue) {
-        if (!bindings.has(id)) bindings.set(id,new Map());
-        bindings.get(id).set(ref,code);
+        if (!formats.has(id)) formats.set(id,new Map());
+        formats.get(id)!.set(ref,code);
         const key = id+'!'+ref;
         for (const [target,dest] of subscribers.get(key) ?? []) {
             queue.push([target,dest,code]);
         }
         subscribers.delete(key);
     }
-    for (const [id,codes] of bindings) {
-        const model = worksheets.get(id);
+    for (const [id,codes] of formats) {
+        const model = worksheets.get(id)!;
         const presentations = new Map(model.cellPresentations);
-        const cells = model.cells.map((cell: Record<string, any>) => {
+        const cells = model.cells.map((cell) => {
             if (cell.content?.kind !== 'number' || !codes.has(cell.reference)) return cell;
             const preferredFormat = codes.get(cell.reference);
             const content = Object.freeze({ kind:'number', value:cell.content.value, ...(preferredFormat !== undefined && {preferredFormat}) });
             const original = presentations.get(cell.reference);
             if (original) {
-                const {temporal, ...style} = original as Record<string, any>;
-                const display = xlsxCellDisplayPresentation(content,(style as { resolvedStyle: any }).resolvedStyle.numberFormat.code,xlsxCalendarSystem(workbook));
+                const {temporal, ...style} = original;
+                const display = xlsxCellDisplayPresentation(content,style.resolvedStyle.numberFormat.code,xlsxCalendarSystem(workbook));
                 presentations.set(cell.reference,Object.freeze({...style,...display}));
             }
             return Object.freeze({...cell,content});
@@ -842,8 +858,8 @@ export function xlsxCellDisplayPresentation(content: {kind:string;value?:unknown
     return {};
 }
 
-function createWorksheetLayout(format: XlsxWorksheetFormatModel | undefined, columnRanges: XlsxWorksheetColumnRangeModel[], rows: readonly any[], normalFont: any) {
-    const columns = new Map();
+export function createWorksheetLayout(format: XlsxWorksheetFormatModel | undefined, columnRanges: XlsxWorksheetColumnRangeModel[], rows: readonly XlsxWorksheetRowModel[], normalFont: ReturnType<typeof resolveXlsxNormalFont>) {
+    const columns = new Map<number, XlsxWorksheetColumnRangeModel & {column:number}>();
     for (const range of columnRanges) {
         for (let column = range.min; column <= range.max; column += 1)
             columns.set(column, Object.freeze({ ...range, column }));

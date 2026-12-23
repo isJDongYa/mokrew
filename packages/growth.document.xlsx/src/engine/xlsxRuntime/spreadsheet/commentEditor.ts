@@ -91,8 +91,8 @@ export function applyXlsxSetCommentEdit(entries: Map<string, Uint8Array>, edit: 
         ? readXlsxPartTree(entries, vmlPart)
         : createVmlDocument(vmlPart);
     const vmlRoot = requiredVmlRoot(vmlDocument, vmlPart);
-    let allocate;
-    const nextId=()=> (allocate ??= legacyIds(entries,context.sheet.partPath,vmlPart,vmlRoot as Parameters<typeof legacyIds>[3]))();
+    let allocate: ReturnType<typeof legacyIds> | undefined;
+    const nextId=()=> (allocate ??= legacyIds(entries,context.sheet.partPath,vmlPart,vmlRoot))();
     if (!legacyDrawing) {
         for (const existing of context.model.comments) {
             if (findVmlNoteShape(vmlRoot, existing.reference))
@@ -289,7 +289,7 @@ function createVmlDocument(partPath: string): OoxmlXmlDocument {
     <v:shapetype id="_x0000_t202" coordsize="21600,21600" o:spt="202" path="m,l,21600r21600,l21600,xe"><v:stroke joinstyle="miter"/><v:path gradientshapeok="t" o:connecttype="rect"/></v:shapetype>
   </xml>`, partPath);
 }
-function createVmlNoteShape(root: OoxmlXmlElement, id: string, cell: string, anchor: XlsxCommentAnchorEdit, visible: boolean, moveWithCells: boolean, sizeWithCells: boolean): OoxmlXmlElement {
+function createVmlNoteShape(root: OoxmlXmlElement, id: number, cell: string, anchor: XlsxCommentAnchorEdit, visible: boolean, moveWithCells: boolean, sizeWithCells: boolean): OoxmlXmlElement {
     const shapeId = '_x0000_s'+id;
     const vmlPrefix = ensureNamespace(root, 'v', VML_NAMESPACE);
     const officePrefix = ensureNamespace(root, 'o', OFFICE_VML_NAMESPACE);
@@ -399,7 +399,7 @@ function findVmlNoteShape(root: OoxmlXmlElement, cell: string): OoxmlXmlElement 
     });
 }
 function allVmlNoteShapes(root: OoxmlXmlElement): OoxmlXmlElement[] {
-    return selectedXlsxVmlShapes(root).filter((shape) => Boolean(noteClientData(shape as OoxmlXmlElement))) as OoxmlXmlElement[];
+    return selectedXlsxVmlShapes(root).filter((shape) => Boolean(noteClientData(shape)));
 }
 function noteClientData(shape: OoxmlXmlElement): OoxmlXmlElement | undefined {
     return findXlsxVmlNoteClients(shape)[0];

@@ -386,14 +386,41 @@ export interface XlsxWebPublishItemModel {
 
 export type XlsxWebSourceType = typeof XLSX_WEB_SOURCE_TYPES[number];
 
-export type XlsxCellPresentation = ReturnType<typeof import('./worksheetModel.js').xlsxCellDisplayPresentation> & {
+export type XlsxCellPresentation = {
+  readonly displayValue?: string;
+  readonly temporal?: ReturnType<typeof import('./worksheetModel.js').xlsxCellDisplayPresentation>['temporal'];
+  readonly numberFormatEvaluation?: ReturnType<typeof import('./numberFormat.js').evaluateXlsxNumberFormat>;
   readonly effectiveStyleIndex:number;
   readonly styleSource:{kind:string;cell?:number;row?:number;column?:number};
   readonly resolvedStyle: ReturnType<typeof import('./styles.js').resolveXlsxStyle>;
-  readonly styleDiagnostic?: {code:string;value?:string;styleCount?:number;fallback?:number};
+  readonly styleDiagnostic?: {code:string;value?:string|number;styleCount?:number;fallback?:number};
 };
 
+type ThreadedReview = ReturnType<typeof import('./threadedComments.js').parseXlsxThreadedReview>;
+type AttachmentBinding = Extract<ReturnType<typeof import('./worksheetAttachments.js').bindXlsxWorksheetAttachments>, {embeddedObjects:object}>;
+type ParsedDrawing = ReturnType<typeof import('./spreadsheetDrawing.js').parseXlsxWorksheetDrawings>[number];
+export type XlsxWorksheetDrawing = ParsedDrawing & {
+  readonly tree?: import('./worksheetDrawingSource.js').DrawingSourceTree;
+  readonly chartPartPath?: string;
+  readonly chart?: Extract<ParsedDrawing, {chart: object|undefined}>['chart'] & {pivotSource?:string};
+  readonly camera?: ReturnType<typeof import('./cameraDrawing.js').readWorksheetCamera>;
+  readonly indirectObject?: boolean;
+  readonly lockedCanvas?: boolean;
+  readonly external?: boolean;
+  readonly resourcePartPath?: string;
+  readonly control?: import('./worksheetFormControls.js').WorksheetControl;
+  readonly attachment?: AttachmentBinding['embeddedObjects'][number];
+  readonly resourceDiagnostic?: {code:string;message:string;partPath?:string;relationshipId?:string};
+};
 export interface XlsxWorksheetModel {
+  readonly missingArrays?: readonly string[];
+  readonly drawingReferences?: readonly (string|undefined)[];
+  readonly persons: ThreadedReview['persons'];
+  readonly background?: NonNullable<ReturnType<typeof import('./spreadsheetDrawing.js').readXlsxWorksheetBackground>> & {
+    resourceDiagnostic?: {code:string;message:string;relationshipId?:string;partPath?:string};
+  };
+  readonly standaloneControls?: readonly {id:string;kind:string;name:string;control:import('./worksheetFormControls.js').WorksheetControl}[];
+  readonly paperDrawings?: readonly XlsxWorksheetDrawing[];
   readonly id: string;
   readonly sheetId: number;
   readonly name: string;
@@ -440,14 +467,15 @@ export interface XlsxWorksheetModel {
   readonly sparklineGroups: readonly XlsxSparklineGroupModel[];
   readonly sparklines: readonly XlsxSparklineModel[];
   readonly children: readonly XlsxWorksheetChildModel[];
-  layout: Record<string, any> & { rows: Map<number, { row: number; height?: number; hidden?: boolean }> };
+  layout: ReturnType<typeof import('./worksheetModel.js').createWorksheetLayout>;
   readonly tables: readonly import('./table.js').WorksheetTable[];
-  reviewConversations: readonly any[];
+  reviewConversations: ThreadedReview['conversations'];
   cellPresentations: ReadonlyMap<string, XlsxCellPresentation>;
   conditionalFormattingExtensionPriorities?: readonly number[];
-  threadedComments: readonly any[];
-  drawings: readonly any[];
-  embeddedObjects?: readonly any[];
+  threadedComments: ThreadedReview['comments'];
+  drawings: readonly XlsxWorksheetDrawing[];
+  embeddedObjects?: AttachmentBinding['embeddedObjects'];
+  embeddedDiagnostics?: AttachmentBinding['embeddedDiagnostics'];
 }
 
 export interface XlsxWorksheetPropertiesModel {
@@ -669,7 +697,7 @@ export interface XlsxRichValueVisibility {
 export type XlsxCellStorageType = 'n' | 's' | 'inlineStr' | 'b' | 'e' | 'str' | 'd';
 
 export type XlsxCellContentModel =
-  | Readonly<{ kind: 'number'; value: number; lexical: string }>
+  | Readonly<{ kind: 'number'; value: number; lexical?: string; preferredFormat?: string }>
   | Readonly<{ kind: 'sharedString'; index: number }>
   | Readonly<{ kind: 'inlineString'; value: XlsxRichStringModel }>
   | Readonly<{ kind: 'boolean'; value: boolean }>
@@ -1023,8 +1051,8 @@ export interface XlsxConditionalFormattingRuleModel {
   readonly equalAverage: boolean;
   readonly formulas: readonly string[];
   readonly visualRuleKind?: XlsxConditionalFormattingVisualRuleKind;
-  visual?: import('./linkedDataBars.js').Visual & Record<string, any>;
-  differentialStyle?: Record<string, any>;
+  visual?: import('./linkedDataBars.js').Visual;
+  differentialStyle?: ReturnType<typeof import('./styles.js').resolveXlsxDifferentialFormat>;
   linkedDataBarId?: string;
   uid?: string;
 }
@@ -1385,7 +1413,7 @@ export interface XlsxWorksheetCommentsModel {
 export interface XlsxWorksheetConditionalFormattingModel {
   readonly formattings: readonly XlsxConditionalFormattingModel[];
   readonly rules: readonly XlsxConditionalFormattingRuleModel[];
-  reservedPriorities?: any;
+  reservedPriorities?: readonly number[];
 }
 
 export interface XlsxSetConditionalFormattingRuleEdit {
@@ -1408,7 +1436,7 @@ export interface XlsxSetConditionalFormattingRuleEdit {
   readonly equalAverage?: boolean;
   readonly formulas?: readonly string[];
   kind?: string;
-  visual?: import('./linkedDataBars.js').Visual & Record<string, any>;
+  visual?: import('./linkedDataBars.js').Visual;
 }
 
 export interface XlsxDeleteConditionalFormattingRuleEdit {
@@ -1602,10 +1630,10 @@ export interface WorksheetContext {
   readonly sheet: ReturnType<typeof parseXlsxWorkbookModel>['sheets'][number];
   readonly model: ReturnType<typeof parseXlsxWorksheetModel>;
   readonly spreadsheetNamespace: string;
-  root?: Record<string, any>;
+  root?: OoxmlXmlElement;
   namespaceUri?: string;
   partPath?: string;
-  document?: any;
+  document?: OoxmlXmlDocument;
 }
 
 export interface OpenWorksheet {
@@ -1707,7 +1735,7 @@ export interface XlsxPackageInspection {
     readonly calcChain?: string;
     readonly metadata?: string;
   };
-  displayImages?: { partPath?: string; [field: string]: any };
+  displayImages?: ReturnType<typeof import('../compatibility/displayImages.js').readDisplayImages>;
   identity: import('@mokrew/contracts/spreadsheet-package').WorkbookPackageIdentity;
   contentType: string;
 }
@@ -2679,6 +2707,8 @@ export interface OfficeSpreadsheetConditionalFormattingRule {
   equalAverage: boolean;
   formulas: string[];
   visualRuleKind?: 'colorScale' | 'dataBar' | 'iconSet';
+  visual?: import('./linkedDataBars.js').Visual;
+  differentialStyle?: ReturnType<typeof import('./styles.js').resolveXlsxDifferentialFormat>;
 }
 
 export interface OfficeSpreadsheetSparklineGroup {

@@ -681,13 +681,13 @@ export function applyXlsxTransaction(initial: Record<string, any>, command: Spre
       {code:'XLSX_VALIDATION',severity:confirmation.severity,cell:confirmation.cell,sheetId:confirmation.sheet});
   }
   const updates=working.ast!==initial.ast && changedXlsxFormControls(initial.ast,working.ast);
-  if ((updates as Exclude<typeof updates, "" | false | 0>)?.length) {
+  if (updates && updates.length) {
     const {changedParts,...next}=stageSourceEdit(working,filePath,options,entries=>{
-      for (const update of updates as Record<string, any>[]) editXlsxCheckbox(entries,update,true);
+      for (const update of updates) editXlsxCheckbox(entries,update,true);
     },allocateObjectIdentity);
     if (changedParts.length) {
       working={...working,...next};
-      const nodes=(updates as Exclude<typeof updates, "" | false | 0>).map((item)=>'xlsx:worksheet:'+item.sheetId+':control:'+item.controlId);
+      const nodes=updates.map((item)=>'xlsx:worksheet:'+item.sheetId+':control:'+item.controlId);
       results.push({changed:true,changedParts,changedNodeIds:nodes,
         structuralChanges:nodes.map((nodeId)=>Object.freeze({kind:'property',nodeId,property:'control'}))});
     }

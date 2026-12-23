@@ -1,3 +1,4 @@
+import { isList } from './array.js';
 import { sheetCellWritable } from '@mokrew/document/sheet-layout';
 import type { SheetProtectionRanges } from '@mokrew/document/sheet-layout';
 import { parseXlsxCellReference, parseXlsxCellRangeReference, formatXlsxCellReference } from '@mokrew/document/xlsx/cell-reference';
@@ -21,7 +22,8 @@ const objectEdits = [
   'addFormControl','addFormCheckbox','deleteFormControl','setFormControlProperties','setFormControlLink',
   'setFormControlValue','setFormCheckboxState',
 ];
-const permissionFields = new Map([
+type SheetProtection = Partial<import('./spreadsheetTypes.js').XlsxWorksheetProtectionModel>;
+const permissionFields = new Map<string,keyof SheetProtection>([
   ['sheet.setRangeStyle', 'formatCells'], ['sheet.setAutoFilterColumn', 'autoFilter'], ['sheet.setSortState', 'sort'], ['sheet.sortRange', 'sort'],
   ['sheet.setColumnProperties', 'formatColumns'], ['sheet.setRowProperties', 'formatRows'],
   ['sheet.autoFitColumns','formatColumns'], ['sheet.autoFitRows','formatRows'],
@@ -48,14 +50,14 @@ export function protectedSheetCommand(protection:Record<string,unknown>|undefine
   return !field || protection[field]!==false;
 }
 
-type Worksheet = { name: string; protection?: Record<string, unknown>; protectedRanges?: SheetProtectionRanges;
+type Worksheet = { name: string; protection?: SheetProtection; protectedRanges?: SheetProtectionRanges;
   autoFilter?: {reference?:string};
   tables?: readonly {id:string;filter?:{reference?:string}}[];
   cellPresentations?: ReadonlyMap<string, { resolvedStyle: { protection: { locked: boolean } } }>;
   rows: readonly { index: number; customFormat?: boolean; styleIndex?: number }[];
   columnRanges?: readonly { min: number; max: number; styleIndex?: number }[] };
-type ProtectionAst = { workbook: { security: { protection: { lockStructure: boolean; lockWindows: boolean;
-  lockRevision: boolean; workbookVerifier?: unknown; revisionsVerifier?: unknown } } }; worksheets: ReadonlyMap<string, Worksheet> };
+type ProtectionAst = { workbook: { security: { protection: { lockStructure?: boolean; lockWindows?: boolean;
+  lockRevision?: boolean; workbookVerifier?: unknown; revisionsVerifier?: unknown } } }; worksheets: ReadonlyMap<string, Worksheet> };
 
 export function assertWorkbookProtection(ast: ProtectionAst, entries: ReadonlyMap<string, Uint8Array>, command: Record<string, unknown>, unlock = false): void {
   const kind = command.kind;
@@ -129,7 +131,7 @@ export function assertWorkbookProtection(ast: ProtectionAst, entries: ReadonlyMa
     const range = kind === 'sheet.setRange';
     const cell = sorting ? command.range : range ? command.startCell : command.cell;
     const values = range ? command.values : [[null]];
-    if (typeof cell !== 'string' || !Array.isArray(values) || values.some(row => !Array.isArray(row))) {
+    if (typeof cell !== 'string' || !isList(values) || !values.every(isList)) {
       throw new Error('请输入有效的工作表单元格或区域。');
     }
     const bounds=sorting ? parseXlsxCellRangeReference(String(command.range)) : undefined;
@@ -139,7 +141,7 @@ export function assertWorkbookProtection(ast: ProtectionAst, entries: ReadonlyMa
     if (width && width*height>1_000_000) throw new Error('排序区域过大。');
     let styles;
     for (let r=sorting&&command.hasHeader===true?1:0;r<height;r++) {
-      const count=width ?? values[r].length;
+      const count=width ?? values[r]!.length;
       for (let c=0;c<count;c++) {
         const targetRow = row + r, targetColumn = column + c;
         const ref = formatXlsxCellReference({ row: targetRow, column: targetColumn });

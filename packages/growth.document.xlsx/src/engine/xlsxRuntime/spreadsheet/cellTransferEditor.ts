@@ -137,7 +137,7 @@ export function applyAssociatedCommentTransfer(entries: Map<string, Uint8Array>,
     const destinationThread = destinationModel.reviewConversations.find(({ reference }) => reference === edit.destinationCell);
     if (destinationThread) {
         applyXlsxDeleteThreadedCommentEdit(entries, { sheetId: edit.destinationSheetId,
-            commentId: destinationThread.messages[0].id, deleteReplies: true });
+            commentId: destinationThread.messages[0]!.id, deleteReplies: true });
     }
     if (sourceThread) {
         if (destination && !destinationThread) applyXlsxDeleteCommentEdit(entries, { sheetId: edit.destinationSheetId, cell: edit.destinationCell });
@@ -145,7 +145,7 @@ export function applyAssociatedCommentTransfer(entries: Map<string, Uint8Array>,
             source: sourceThread, sourceNote: source, destinationSheetId: edit.destinationSheetId, destinationCell: edit.destinationCell,
         });
         if (edit.kind === 'move') applyXlsxDeleteThreadedCommentEdit(entries, { sheetId: edit.sourceSheetId,
-            commentId: sourceThread.messages[0].id, deleteReplies: true });
+            commentId: sourceThread.messages[0]!.id, deleteReplies: true });
         return;
     }
     if (edit.kind === 'move' && source) {
