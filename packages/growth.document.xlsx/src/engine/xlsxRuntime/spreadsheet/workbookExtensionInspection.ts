@@ -17,8 +17,8 @@ type Catalog = { parts: { data: string }; values: readonly RichValue[] };
 type Table = { partPath?:string; displayName?:string; range?:string; altText?:string; altTextSummary?:string };
 export type WorkbookExtensionWorksheet = { tables?:readonly Table[]; name: string; partPath?: string; cells?: readonly { reference: string; formula?: { text: string } }[] };
 export type WorkbookExtensionAst = {
-  workbook?: unknown;
-  worksheets: ReadonlyMap<string,WorkbookExtensionWorksheet>;
+  workbook?: import('./calculationTypes.js').CalendarWorkbook;
+  worksheets: ReadonlyMap<string,WorkbookExtensionWorksheet & import('./calculationTypes.js').CalculationSheet>;
   metadataCatalog?: { richValues?: Catalog };
 };
 type Profile = { spreadsheetml: string; relationshipAttributes: string; documentRelationships: string };
@@ -101,7 +101,7 @@ export function inspectWorkbookAuthoredExtensions(entries: Entries, relationship
   const surveys=(ast.workbook as {extensions?:{surveys?:SurveyBindings}}|undefined)?.extensions?.surveys?.items;
 
   const tableParts=new Map<string,Table>();
-  const calculation = ast.workbook ? formulaSnapshot(ast) : undefined;
+  const calculation = ast.workbook ? formulaSnapshot({...ast,workbook:ast.workbook}) : undefined;
   for (const [sheetId,sheet] of ast.worksheets) {
     if (!sheet.partPath) continue;
     for (const table of sheet.tables??[]) if(table.partPath)tableParts.set(table.partPath,table);

@@ -211,13 +211,13 @@ function planXlsxTable(ast: SpreadsheetReadView,sheet: XlsxWorkbookSheetModel,re
       const result=evaluate(ast,sheet,target,vars,formulaEnvironment);
       if (!['number','boolean','text','error','blank'].includes(result?.kind))
         throw new Error('该结果公式不能生成一个标量值：'+target);
-      const content=result.kind==='text' ? {kind:'formulaString',value:result.value} : result;
+      const content=result.kind==='text' ? {kind:'formulaString' as const,value:result.value} : result;
       const formula=cell===output.startCell ? {
         kind:'dataTable',range:output.reference,twoDimensional:orientation==='two',rowInput:orientation==='row',
         inputCell1:input1,...(input2 ? {inputCell2:input2} : {}),
       } : undefined;
       // Text result cells without a formula are proper inline strings instead of untyped formula caches.
-      const scalar=!formula && content.kind==='formulaString' ? {kind:'inlineString',value:{kind:'plain',text:content.value}} : content;
+      const scalar=!formula && content.kind==='formulaString' ? {kind:'inlineString' as const, value:{kind:'plain' as const,text:content.value}} : content;
       line.push({cell,content:scalar,...(formula ? {formula} : {})});
     }
     rows.push(line);
@@ -239,7 +239,9 @@ function seek(ast: SpreadsheetReadView,sheet: XlsxWorkbookSheetModel,request: Re
     min=finite(request.minimum,'下界');max=finite(request.maximum,'上界');
     if(min>=max)throw new RangeError('求解下界须小于上界');
   }
-  const at=(value: number | undefined,probe=false)=>{
+  function at(value: number | undefined): number;
+  function at(value: number | undefined, probe: true): number | undefined;
+  function at(value: number | undefined,probe=false) {
     const result=evaluate(ast,sheet,target,[[input,value]],formulaEnvironment);
     if (probe && (result?.kind!=='number'||!Number.isFinite(result.value)))return;
     if (result?.kind!=='number') throw new Error('此输入区间存在非数值结果：'+value);

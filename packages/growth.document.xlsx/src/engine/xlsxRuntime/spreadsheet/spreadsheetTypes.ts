@@ -552,8 +552,8 @@ export interface XlsxWorksheetCellModel {
   readonly content?: XlsxCellContentModel;
   readonly formula?: XlsxCellFormulaModel;
   readonly formulaMembership?: XlsxFormulaMembershipModel;
-  displayImage?: Record<string, any>;
-  missingArray?: boolean;
+  displayImage?: import('../compatibility/displayImages.js').DisplayImageBinding;
+  missingArray?: true;
 }
 
 export interface XlsxResolvedCellMetadataModel {
@@ -2708,13 +2708,13 @@ export interface OfficeWorkbookPreview {
 // Extension fields are supplied by the active formula provider or workbook editor.
 // Internal editing helpers also accept the payload after dispatch has consumed the command kind.
 export interface SpreadsheetReadView {
-  readonly workbook: Record<string, any> & {properties: {dateSystem: '1900' | '1904'}};
+  readonly workbook: Record<string, any> & {properties: {dateSystem: '1900' | '1904'}; sheets: readonly XlsxWorkbookSheetModel[]};
   readonly worksheets: ReadonlyMap<string, any>;
   readonly [field: string]: any;
 }
 
 export interface SpreadsheetDataToolView {
-  readonly workbook: Record<string, any> & {properties: {dateSystem: '1900' | '1904'}};
+  readonly workbook: Record<string, any> & {properties: {dateSystem: '1900' | '1904'}; sheets: readonly XlsxWorkbookSheetModel[]};
   readonly sharedStrings: readonly any[];
   readonly worksheets: ReadonlyMap<string, any>;
   readonly [field: string]: any;
@@ -2748,8 +2748,6 @@ export interface SpreadsheetEdit {
   readonly [field: string]: any;
 }
 
-export interface CalculationContext {
-  readonly [field: string]: any;
-}
+export type CalculationContext = import('./formulaInformation.js').XlsxFormulaEnvironment;
 
 export type { FormulaExpression } from './formulaLanguage.js';

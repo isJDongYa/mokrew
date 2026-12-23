@@ -10,7 +10,7 @@ import type { RtdReader } from './realTimeFeed.js';
 
 export type XlsxFormulaEnvironment = { externalVersion?:string|number;clockVersion?:string|number;randomVersion?:string|number;locale?: string; documentPath?: string; openWorksheetCount?: () => number; release?: string; rtd?: RtdReader };
 type CellDetails = {
-  row: number; column: number; value: () => Value; hasFormula: boolean; columnWidth: number;
+  row: number; column: number; value: () => import('./calculationTypes.js').FormulaValue; hasFormula: boolean; columnWidth: number;
   worksheet: string; path?: string;
   style?: { numberFormat?: { code: string }; alignment?: { horizontal?: string }; protection?: { locked?: boolean } };
 };
@@ -94,7 +94,7 @@ function absoluteAddress(row: number, column: number): string {
   return formatXlsxCellReference({ row, column }).replace(/^([A-Z]+)([0-9]+)$/u, (_, letters, digits) => '$' + letters + '$' + digits);
 }
 
-export function xlsxCellInformation(category: string, cell: CellDetails): Value {
+export function xlsxCellInformation(category: string, cell: CellDetails): import('./calculationTypes.js').FormulaValue {
   const key = categoryNames.get(category.toLowerCase().normalize());
   if (key === 'address') return text(absoluteAddress(cell.row, cell.column));
   if (key === 'col') return number(cell.column);

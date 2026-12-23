@@ -16,8 +16,8 @@ import type { WorkbookExtensionAst, WorkbookExtensionWorksheet } from './workboo
 
 const pageSize = 40;
 type Entries = ReadonlyMap<string, Uint8Array>;
-type ProtectionAst = Pick<WorkbookExtensionAst,'metadataCatalog'> & { workbook: { volatileDependencies?: VolatileDependencies; localCubes?: readonly LocalCubeDefinition[]; extensions?: { activeContent: WorkbookCompatibilityResource[]; media?: XlsxMedia }; security: { protection: { lockStructure: boolean; lockWindows: boolean; lockRevision: boolean; workbookVerifier?: { kind: WorkbookPasswordVerifier } } } };
-  worksheets: ReadonlyMap<string, WorkbookExtensionWorksheet & { protection?: { sheet: boolean; objects: boolean; scenarios: boolean; verifier?: { kind: WorkbookPasswordVerifier } };
+type ProtectionAst = Pick<WorkbookExtensionAst,'metadataCatalog'> & { workbook: import('./calculationTypes.js').CalendarWorkbook & { volatileDependencies?: VolatileDependencies; localCubes?: readonly LocalCubeDefinition[]; extensions?: { activeContent: WorkbookCompatibilityResource[]; media?: XlsxMedia }; security: { protection: { lockStructure: boolean; lockWindows: boolean; lockRevision: boolean; workbookVerifier?: { kind: WorkbookPasswordVerifier } } } };
+  worksheets: ReadonlyMap<string, WorkbookExtensionWorksheet & import('./calculationTypes.js').CalculationSheet & { protection?: { sheet: boolean; objects: boolean; scenarios: boolean; verifier?: { kind: WorkbookPasswordVerifier } };
     protectedRanges?: readonly { name: string; ranges: string[]; verifier?: { kind: WorkbookPasswordVerifier }; securityDescriptors: string[] }[] }> };
 
 type OpcRelationship = { id: string; type: string; target: string; resolvedTarget: string;
@@ -31,7 +31,7 @@ function protectionOf(ast: ProtectionAst): WorkbookProtection {
   const active = ast.workbook.security.protection;
   const sheets = [...ast.worksheets.values()].filter(item => item.protection || item.protectedRanges?.length).map(item => ({
     name: item.name, sheet: Boolean(item.protection?.sheet), objects: Boolean(item.protection?.objects), scenarios: Boolean(item.protection?.scenarios), password: item.protection?.verifier?.kind,
-    ranges: (item.protectedRanges ?? []).map(range => ({ name: range.name, ranges: range.ranges,
+    ranges: (item.protectedRanges ?? []).map(range => ({ name: range.name, ranges: [...range.ranges],
       password: range.verifier?.kind, descriptors: range.securityDescriptors.length })),
   }));
   return { structure: active.lockStructure, windows: active.lockWindows, revisions: active.lockRevision, workbookPassword: active.workbookVerifier?.kind, sheets };

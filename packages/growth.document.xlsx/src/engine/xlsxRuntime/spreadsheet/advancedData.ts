@@ -250,7 +250,7 @@ function parsePivotCacheRecords(entries: OoxmlArchiveEntries, inspection: Record
         })
     ));
     assertCount(root, rows.length, 'pivot cache records');
-    return Object.freeze({ partPath: relationship.resolvedTarget, count: rows.length, rows: Object.freeze(rows.map(Object.freeze)) });
+    return Object.freeze({ partPath: relationship.resolvedTarget, count: rows.length, rows: Object.freeze(rows.map(row=>Object.freeze(row))) });
 }
 
 // Pivot filter column ordinals belong to a report, not to the visible grid.

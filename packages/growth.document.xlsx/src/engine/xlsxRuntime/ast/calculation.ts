@@ -17,7 +17,7 @@ import { applyXlsxNumberFormatToPreviewCell } from './numberFormatView.js';
 /** Recover modern spill errors when SpreadsheetML omitted their legacy-incompatible caches. */
 export function deriveUncachedXlsxSpillErrors(ast: SpreadsheetSnapshot) {
   if (independentPages(ast) || !ast.workbook.calculation?.forceFullCalculation) return ast;
-  const references = [];
+  const references: [string,string][] = [];
   const uncached = new Map();
   for (const [sheetId, sheet] of ast.worksheets) {
     for (const cell of sheet.cells) {
@@ -139,7 +139,7 @@ export function recalculateXlsxAst(ast: SpreadsheetSnapshot, selection: Record<s
     const vacated = new Set();
     let bindings;
     const whatIfEdits=whatIfTables.get(sheetId);
-    const followerEdits = new Map([...(whatIfEdits ?? []),...(arraysBySheet.get(sheetId) ?? []).map(entry => [entry.reference, entry.result])]);
+    const followerEdits = new Map<string,import('../spreadsheet/calculationTypes.js').FormulaValue>([...(whatIfEdits ?? []),...(arraysBySheet.get(sheetId) ?? []).map(entry => [entry.reference, entry.result])]);
     const subset = targeted?.get(sheetId);
     if (targeted && !subset) continue;
     const originals = sheet.cells.slice();
@@ -172,8 +172,9 @@ export function recalculateXlsxAst(ast: SpreadsheetSnapshot, selection: Record<s
         }
         continue;
       }
-      const result = follower ? followerEdits.get(cell.reference) : calculation.results.get(key);
-      const content = result.kind === 'text' ? { kind: 'formulaString', value: result.value } : result;
+      const result = follower ? followerEdits.get(cell.reference)! : calculation.results.get(key)!;
+      const content:{kind:string;value?:string|number|boolean;code?:string;preferredFormat?:string} =
+        result.kind === 'text' ? { kind: 'formulaString', value: result.value } : result;
       const oldRange = cell.formula?.range?.reference;
       const range = dynamicRange && dynamicRange !== oldRange ? parseXlsxCellRangeReference(dynamicRange) : undefined;
       const original = cell.formula?.range;

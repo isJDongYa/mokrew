@@ -197,7 +197,7 @@ export function writeXlsxFormulaCaches(entries: Map<string, Uint8Array>, workboo
     });
 }
 
-function cacheEncoding(result: Record<string, any>) {
+function cacheEncoding(result: import('./calculationTypes.js').FormulaValue) {
     if (result.kind === 'number')
         return { value: serializeXlsxNumberLiteral(result.value) };
     if (result.kind === 'boolean')

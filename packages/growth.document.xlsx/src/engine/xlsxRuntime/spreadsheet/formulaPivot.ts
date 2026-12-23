@@ -30,7 +30,7 @@ function findTable(catalog: Catalog, sheets: Iterable<Sheet>, areas: readonly Ar
   }
 }
 
-function decodeAxis(axis: Axis | undefined, fields: TableField[], cache: CacheField[], dateSystem: DataSystem): Coordinate[] | undefined {
+function decodeAxis(axis: Axis | undefined, fields: readonly TableField[], cache: readonly CacheField[], dateSystem: DataSystem): Coordinate[] | undefined {
   if (!axis) return;
   const dimensions = axis.fields;
   if (!axis.items.length) return dimensions.length ? undefined : [{ position: 0, values: new Map() }];
@@ -73,7 +73,7 @@ export function hasLocalPivotSnapshots(catalog: Catalog | undefined): boolean {
   if (!caches?.length || !tables?.length) return false;
   const local = new Map<number, string>();
   for (const cache of caches) {
-    if (cache.source?.kind !== 'worksheet' || cache.source.relationshipId !== undefined ||
+    if (cache.cacheId === undefined || cache.source?.kind !== 'worksheet' || cache.source.relationshipId !== undefined ||
         cache.invalid || cache.refreshOnLoad || !cache.saveData || !cache.recordCount ||
         cache.records?.rows.length !== cache.recordCount || local.has(cache.cacheId)) return false;
     local.set(cache.cacheId, cache.partPath);

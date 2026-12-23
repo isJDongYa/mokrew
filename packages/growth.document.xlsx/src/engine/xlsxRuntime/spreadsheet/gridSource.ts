@@ -211,7 +211,8 @@ export class PlainGridSource {
       if (!m) break;
       pos=cell.lastIndex;
       const reference=m[1]+String(row);
-      const content=m[3]==='inlineStr' ? {kind:'inlineString',value:Object.freeze({kind:'plain',text:decodeSpreadsheetText(decode(m[6]!))})}
+      const content: {kind:'inlineString';value:{kind:'plain';text:string}} | {kind:'boolean';value:boolean}
+        | {kind:'number';value:number;lexical?:string}=m[3]==='inlineStr' ? {kind:'inlineString',value:Object.freeze({kind:'plain',text:decodeSpreadsheetText(decode(m[6]!))})}
         :m[3]==='b' ? {kind:'boolean', value:m[5]==='1'}
         :{kind:'number',value:parseXlsxNumberLiteral(m[5]!),lexical:m[5]};
       values.push(Object.freeze({row,column:column(m[1]!),reference,id:id+':cell:'+reference,

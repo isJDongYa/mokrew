@@ -1,5 +1,10 @@
 import type { ReferenceArea, ReferenceResult } from './formulaAreas.js';
-import type { CalculationContext, FormulaExpression, XlsxWorksheetModel, XlsxWorkbookSheetModel } from './spreadsheetTypes.js';
+import type { ArrayMember, Blocker, CalculationCell, CalendarWorkbook, CalculationContext, CalculationIssue, CalculationOptions, CalculationSheet,
+    CellContent, DependencyAreas, Follower, FormulaBinding, FormulaLocation, FormulaValue, Graph, Pending,
+    ReferenceSheet, ResolvedAreas, SolverReport, SpillSource, StringTable, Versions, WideRanges } from './calculationTypes.js';
+import type { XlsxFormulaEnvironment } from './formulaInformation.js';
+import type { LocalCube, LocalCubeDefinition } from './localCubeModel.js';
+import type { FormulaExpression, XlsxDateSystem } from './spreadsheetTypes.js';
 import type { XlsxCellRangeReference, XlsxCellReference } from '@mokrew/document/opc/ooxml/index';
 import { cellFormulaBar } from './formulaPresentation.js';
 import { aggregateFunctions, scalarFormulaContext, textAggregates } from './formulaResult.js';
@@ -55,7 +60,6 @@ import { hasLocalPivotSnapshots, resolveXlsxPivotResult } from './formulaPivot.j
 import { localizedText,evaluateLocalizedText } from './formulaLocalizedText.js';
 import { dynamicXlsxFunctions, evaluateXlsxDynamicArray, valueRows } from './formulaDynamicArrays.js';
 
-type ReferenceSheet = {sheet: XlsxWorkbookSheetModel; model: XlsxWorksheetModel};
 const MAX_DENSE_CELLS = 1_000_000;
 const evaluatedErrors = new WeakSet();
 const pairedSquares = new Map([
@@ -103,7 +107,7 @@ const ERRORS = new Map([
     ['#BLOCKED!', error('#BLOCKED!')], ['#UNKNOWN!', error('#UNKNOWN!')],
 ]);
 
-export function requiresSpillRecalculation(result: Record<string, any>) {
+export function requiresSpillRecalculation(result: {kind:string;code?:string}) {
     return result.kind === 'error' && result.code === '#SPILL!';
 }
 
@@ -112,19 +116,22 @@ function readCalculationInputs(input: Uint8Array | Map<string, Uint8Array>) {
     const workbook = parseXlsxWorkbookModel(entries);
     const sharedStrings = parseXlsxSharedStringTable(entries)?.items ?? [];
     const models = new Map(workbook.sheets.filter(({ kind }: { kind: string }) => kind === 'worksheet')
-        .map((sheet: Record<string, any>) => [sheet.id, parseXlsxWorksheetModel(entries, sheet.id, undefined, { workbook })]));
+        .map(sheet => [sheet.id, parseXlsxWorksheetModel(entries, sheet.id, undefined, { workbook })]));
     return {workbook, models, sharedStrings};
 }
 
-export function calculateXlsxWorkbook(input: Map<string, Uint8Array>, options: Record<string, any> = {}) {
+export function calculateXlsxWorkbook(input: Map<string, Uint8Array>, options: CalculationOptions = {}) {
     const {workbook, models, sharedStrings} = readCalculationInputs(input);
     return calculateXlsxModel(workbook, models, sharedStrings, options);
 }
 
 // A reusable plan stores only expression trees, coordinates and edges. Rebind
 // each consulted formula to this revision instead of retaining old workbooks.
-function bindFormulaPlan(plan: Map<string, any>, sheetById: Map<any, any>) {
-    const bound = new Map();
+function isFormulaCell(cell:CalculationCell|undefined):cell is FormulaBinding['cell'] {
+    return cell?.formula !== undefined;
+}
+function bindFormulaPlan(plan: Map<string, FormulaLocation>, sheetById: Map<string, ReferenceSheet>) {
+    const bound = new Map<string,FormulaBinding>();
     return {
         has: (key: string) => plan.has(key),
         get(key: string) {
@@ -132,7 +139,8 @@ function bindFormulaPlan(plan: Map<string, any>, sheetById: Map<any, any>) {
             const binding = plan.get(key);
             if (!binding) return;
             const item = sheetById.get(binding.sheetId);
-            const cell = cellAt(item.model.cells,binding);
+            const cell = item && cellAt(item.model.cells,binding);
+            if (!item || !isFormulaCell(cell)) throw new Error('Missing bound XLSX formula at ' + key);
             const formula = { item,cell,text:binding.text,ast:binding.ast,error:binding.error };
             bound.set(key,formula);
             return formula;
@@ -142,19 +150,19 @@ function bindFormulaPlan(plan: Map<string, any>, sheetById: Map<any, any>) {
 
 // Version tokens are supplied by the host. Looking up a cached graph must
 // never sample a clock, generate randomness or contact a data provider.
-const contextCalls=new Map([
+const contextCalls=new Map<keyof Versions,Set<string>>([
     ['locale',new Set(['NUMBERVALUE','DOLLAR','RMB','USDOLLAR','TEXT','VALUE','FIXED','DATEVALUE'])],
     ['file',new Set(['CELL','INFO'])],
     ['clock',new Set(['TODAY','NOW','DATEVALUE','VALUE'])],
     ['random',new Set(['RAND','RANDBETWEEN','RANDARRAY'])],
     ['external',new Set(['RTD',...localCubeFunctions])],
 ]);
-function dependencyContext(environment: Record<string, any>={}) {
+function dependencyContext(environment: XlsxFormulaEnvironment={}) {
     return {locale:environment.locale, file:JSON.stringify([environment.documentPath,environment.release,environment.openWorksheetCount?.()]),
         clock:environment.clockVersion,random:environment.randomVersion,external:environment.externalVersion};
 }
 
-function indexReferenceAreas(key: string, areas: ReferenceArea[], dependencies: Record<string, any>, sheetById: Map<any, any>, wideRanges: Map<string, any>) {
+function indexReferenceAreas(key: string, areas: Iterable<ReferenceArea>, dependencies: Set<string>, sheetById: Map<string, ReferenceSheet>, wideRanges: WideRanges) {
     for (const area of areas) {
         if (xlsxAreaSize(area) <= 256) {
             for (let row = area.top; row <= area.bottom; row++) {
@@ -166,7 +174,7 @@ function indexReferenceAreas(key: string, areas: ReferenceArea[], dependencies: 
             const ranges = wideRanges.get(area.sheetId) ?? [];
             ranges.push({ key, area });
             wideRanges.set(area.sheetId, ranges);
-            for (const candidate of sheetById.get(area.sheetId).model.cells) {
+            for (const candidate of sheetById.get(area.sheetId)!.model.cells) {
                 if (xlsxAreaContains(area, candidate.row, candidate.column)) dependencies.add(cellKey(area.sheetId, candidate.reference));
             }
         }
@@ -175,21 +183,21 @@ function indexReferenceAreas(key: string, areas: ReferenceArea[], dependencies: 
 
 // Runtime addresses belong to the evaluated AST alone. Never write these
 // edges into the reusable binding plan or evaluate a skipped branch for them.
-function indexResolvedAddresses(resolved: any[], dependencyAreas: Map<string, any>, sheetById: any, wideRanges: any, graph: Map<string, any>, reverseGraph: Map<string, any>) {
-    const added = new Map();
+function indexResolvedAddresses(resolved: ResolvedAreas, dependencyAreas: DependencyAreas, sheetById: Map<string, ReferenceSheet>, wideRanges: WideRanges, graph: Graph, reverseGraph: Graph) {
+    const added = new Map<string,Set<string>>();
     for (const [key, targets] of resolved) {
         const areas = dependencyAreas.get(key) ?? [];
         for (const area of areas) targets.delete(areaKey(area));
         if (!targets.size) continue;
         dependencyAreas.set(key, Object.freeze([...areas, ...targets.values()]));
-        const dependencies = new Set();
+        const dependencies = new Set<string>();
         indexReferenceAreas(key, targets.values(), dependencies, sheetById, wideRanges);
         for (const dependency of dependencies) {
-            const dependents = added.get(dependency) ?? new Set(reverseGraph.get(dependency as string));
+            const dependents = added.get(dependency) ?? new Set(reverseGraph.get(dependency));
             dependents.add(key);
             added.set(dependency, dependents);
         }
-        graph.set(key, Object.freeze([...new Set([...graph.get(key), ...dependencies])].sort()));
+        graph.set(key, Object.freeze([...new Set([...graph.get(key) ?? [], ...dependencies])].sort()));
     }
     for (const [address, dependents] of added) reverseGraph.set(address, Object.freeze([...dependents].sort()));
 }
@@ -198,49 +206,50 @@ function areaKey({sheetId, top, bottom, left, right}: ReferenceArea) {
     return [sheetId, top, bottom, left, right].join('!');
 }
 
-function indexXlsxModel(workbook: ReturnType<typeof parseXlsxWorkbookModel>, models: Map<any, any>, sharedStrings: Record<string, any>, options: Record<string, any>) {
+function indexXlsxModel(workbook: CalendarWorkbook, models: ReadonlyMap<string, CalculationSheet>, sharedStrings: StringTable, options: CalculationOptions) {
     const { signal, onProgress } = options;
     signal?.throwIfAborted();
     const progress = (phase: string,completed: number,total?: number) => {
         onProgress?.({phase,completed,total});
         signal?.throwIfAborted();
     };
-    const sheets = workbook.sheets.flatMap((sheet) => {
+    const sheets: ReferenceSheet[] = workbook.sheets.flatMap((sheet) => {
         const model = models.get(sheet.id);
         return model && !model.opaqueSource ? [{ sheet, model }] : [];
     });
-    const sheetById = new Map(sheets.map((item: Record<string, any>) => [item.sheet.id, item]));
+    const sheetById = new Map(sheets.map((item) => [item.sheet.id, item]));
     const referenceContext = createXlsxReferenceContext(workbook, sheets);
-    const cells = new Map();
+    const cells = new Map<string,FormulaValue>();
     const reuse = options.references && options.bindingPlan;
     // Reused plans only implement has/get. The guarded build and enumeration paths below
     // operate on the new map when no reusable plan is supplied.
-    const formulas = reuse ? bindFormulaPlan(reuse.formulas,sheetById) : new Map<string, any>();
-    const graph = reuse?.graph ?? new Map();
-    const dependencyAreas = reuse?.dependencyAreas ?? new Map();
-    const wideRanges = reuse?.wideRanges ?? new Map();
+    const parsed = new Map<string,FormulaBinding>();
+    const formulas = reuse ? bindFormulaPlan(reuse.formulas,sheetById) : parsed;
+    const graph: Graph = reuse?.graph ?? new Map();
+    const dependencyAreas: DependencyAreas = reuse?.dependencyAreas ?? new Map();
+    const wideRanges: WideRanges = reuse?.wideRanges ?? new Map();
     const volatileReferences = reuse?.volatileReferences ?? [];
     let volatileInputs = reuse?.volatileInputs ?? false;
     const versions=dependencyContext(options.formulaEnvironment);
-    const sensitive=reuse?.sensitive ?? new Map([...contextCalls.keys()].map(k=>[k,[]]));
-    const diagnostics = reuse ? [...reuse.diagnostics] : [];
+    const sensitive: Map<keyof Versions,import('./calculationTypes.js').Address[]> = reuse?.sensitive ?? new Map([...contextCalls.keys()].map(k=>[k,[]]));
+    const diagnostics: CalculationIssue[] = reuse ? [...reuse.diagnostics] : [];
     let parsedFormulas = 0;
     let scalarOnly = !workbook.localCubes?.length && !workbook.calculation?.iterate;
     // Formula-free row pages are already an ordered sparse index. Leave
     // them visible to cross-sheet references and fetch only requested cells.
-    const lazySheets=new Set(sheets.filter((item: Record<string, any>)=>item.model.pages?.formulas===0).map((item: Record<string, any>)=>item.sheet.id));
+    const lazySheets=new Set(sheets.filter((item)=>item.model.pages?.formulas===0).map(item=>item.sheet.id));
     if (!reuse) for (const item of sheets) {
         if (lazySheets.has(item.sheet.id)) continue;
         for (const cell of item.model.cells) {
             if ((cells.size & 1023) === 0) progress('index',cells.size);
             const key = cellKey(item.sheet.id, cell.reference);
             cells.set(key, contentValue(cell.content, sharedStrings, xlsxCalendarSystem(workbook)));
-            if (!cell.formula)
+            if (!isFormulaCell(cell))
                 continue;
             if (cell.formula.kind !== 'normal') scalarOnly = false;
             const text = formulaText(cell);
             if (text === undefined) {
-                (formulas as Map<string, any>).set(key, { item, cell, error: error('#BLOCKED!') });
+                parsed.set(key, { item, cell, error: error('#BLOCKED!') });
                 graph.set(key, Object.freeze([]));
                 continue;
             }
@@ -248,28 +257,28 @@ function indexXlsxModel(workbook: ReturnType<typeof parseXlsxWorkbookModel>, mod
                 parsedFormulas++;
                 const ast = parseXlsxFormula(text);
                 if (options.captureBindings) {
-                    const tags=new Set();
+                    const tags=new Set<keyof Versions>();
                     visitXlsxFormula(ast,node=>{
                         if (node.kind==='call') for(const [topic,calls] of contextCalls) if(calls.has(node.name)) tags.add(topic);
                         if ('scope' in node && node.scope && typeof node.scope === 'object' && 'workbook' in node.scope && node.scope.workbook) tags.add('external');
                         return true;
                     });
-                    for(const topic of tags) sensitive.get(topic).push([item.sheet.id,cell.reference]);
+                    for(const topic of tags) sensitive.get(topic)!.push([item.sheet.id,cell.reference]);
                 }
                 let volatile = false;
-                const areas = collectXlsxReferenceAreas(ast as Parameters<typeof collectXlsxReferenceAreas>[0], item, cell, referenceContext, (name: string) => {
+                const areas = collectXlsxReferenceAreas(ast, item, cell, referenceContext, (name: string) => {
                     volatile = true;
                     if (name !== 'GETPIVOTDATA') volatileInputs = true;
                 });
                 if (volatile) volatileReferences.push([item.sheet.id, cell.reference]);
                 dependencyAreas.set(key, areas);
-                const dependencies = new Set();
+                const dependencies = new Set<string>();
                 indexReferenceAreas(key, areas, dependencies, sheetById, wideRanges);
-                (formulas as Map<string, any>).set(key, { item, cell, text, ast });
+                parsed.set(key, { item, cell, text, ast });
                 graph.set(key, Object.freeze([...dependencies].sort()));
             }
             catch (reason) {
-                (formulas as Map<string, any>).set(key, { item, cell, error: error('#CALC!') });
+                parsed.set(key, { item, cell, error: error('#CALC!') });
                 graph.set(key, Object.freeze([]));
                 diagnostics.push(Object.freeze({ kind: 'parse-error', sheetId: item.sheet.id, cell: cell.reference, formula: text, message: reason instanceof Error ? reason.message : String(reason) }));
             }
@@ -282,18 +291,18 @@ function indexXlsxModel(workbook: ReturnType<typeof parseXlsxWorkbookModel>, mod
         if (results.has(key)) return results.get(key);
         const split = key.lastIndexOf('!');
         if (!reuse && !lazySheets.has(key.slice(0,split))) return;
-        const item = sheetById.get(key.slice(0,split)) as Record<string, any> | undefined;
+        const item = sheetById.get(key.slice(0,split));
         if (!item) return;
         const cell = cellAt(item.model.cells,parseXlsxCellReference(key.slice(split+1)));
         if (!cell) return;
-        const value = contentValue((cell as typeof cell & { content: any }).content,sharedStrings,xlsxCalendarSystem(workbook));
+        const value = contentValue(cell.content,sharedStrings,xlsxCalendarSystem(workbook));
         results.set(key,value);
         return value;
     };
     // Collect explicit, unambiguous references to spill anchors.
     const requestedSpills = new Set();
-    if (!reuse) for (const {item,cell,ast,text} of (formulas as Map<string, any>).values()) {
-        if (!ast || !/(?:ANCHORARRAY|#)/iu.test(text)) continue;
+    if (!reuse) for (const {item,cell,ast,text} of parsed.values()) {
+        if (!ast || !text || !/(?:ANCHORARRAY|#)/iu.test(text)) continue;
         visitXlsxFormula(ast,node=>{
             const operand = node.kind==='spill' ? node.operand :
                 node.kind==='call' && node.name==='ANCHORARRAY' && node.arguments.length===1 ? node.arguments[0] : undefined;
@@ -307,19 +316,21 @@ function indexXlsxModel(workbook: ReturnType<typeof parseXlsxWorkbookModel>, mod
             return true;
         });
     }
-    const legacyArrayMembers = new Map();
-    const legacyArrays = new Map();
-    const dynamicArrays = new Map();
-    const dynamicRanges = new Map();
-    const spillBlockers = new Map();
-    const spillSources = new Map();
-    const arrayFollowers = new Map();
-    if (!reuse) for (const [key, formula] of formulas as Map<string, any>) {
+    const legacyArrayMembers = new Map<string,string>();
+    const legacyArrays = new Map<string,ArrayMember[]>();
+    const dynamicArrays = new Map<string,ArrayMember[]>();
+    const dynamicRanges = new Map<string,string>();
+    const spillBlockers = new Map<string,string[]>();
+    const spillSources = new Map<string,SpillSource>();
+    const arrayFollowers = new Map<string,Follower>();
+    if (!reuse) for (const [key, formula] of parsed) {
         const dynamic = formula.cell.formula.kind === 'dynamicArray' ||
-            requestedSpills.has(key) && hasSpillExpression(formula.cell.formula.kind,formula.ast,dynamicXlsxFunctions);
+            requestedSpills.has(key) && formula.ast?.kind === 'call' && hasSpillExpression(formula.cell.formula.kind,formula.ast,dynamicXlsxFunctions);
         const legacy = formula.cell.formula.kind === 'array' && fixedMatrixExpression(formula.ast);
         if (!dynamic && !legacy) continue;
+        if (!('range' in formula.cell.formula)) continue;
         const sourceRange = formula.cell.formula.range;
+        if (!sourceRange) continue;
         const { start, end } = typeof sourceRange === 'string' ? parseXlsxCellRangeReference(sourceRange) : sourceRange;
         const rows = end.row - start.row + 1;
         const columns = end.column - start.column + 1;
@@ -344,7 +355,7 @@ function indexXlsxModel(workbook: ReturnType<typeof parseXlsxWorkbookModel>, mod
             graph.set(member.key, [key]);
         }
     }
-    return {signal, progress, sheets, sheetById, referenceContext, cells, reuse, formulas, graph, dependencyAreas,
+    return {signal, progress, sheets, sheetById, referenceContext, cells, reuse, parsed, formulas, graph, dependencyAreas,
         wideRanges, volatileReferences, volatileInputs, versions, sensitive, diagnostics, parsedFormulas, scalarOnly, results, storedValue,
         legacyArrayMembers, legacyArrays, dynamicArrays, dynamicRanges, spillBlockers, spillSources, arrayFollowers};
 }
@@ -353,10 +364,10 @@ function indexXlsxModel(workbook: ReturnType<typeof parseXlsxWorkbookModel>, mod
 // or changing any cached result in a manually calculated workbook.
 export function planXlsxCalculationChain(input: Map<string, Uint8Array>) {
     const {workbook, models, sharedStrings} = readCalculationInputs(input);
-    const {formulas, legacyArrayMembers, graph} = indexXlsxModel(workbook, models, sharedStrings, {});
-    const ordered = executionOrder([...(formulas as Map<string, any>).keys(), ...legacyArrayMembers.keys()], graph);
+    const {parsed, formulas, legacyArrayMembers, graph} = indexXlsxModel(workbook, models, sharedStrings, {});
+    const ordered = executionOrder([...parsed.keys(), ...legacyArrayMembers.keys()], graph);
     return ordered.filter(key => formulas.has(key)).map(key => {
-        const {item,cell} = formulas.get(key);
+        const {item,cell} = formulas.get(key)!;
         const {sheetId,name} = item.sheet;
         if (sheetId > 0x7fff_ffff)
             throw new Error(`XLSX calculation chain cannot represent sheet id ${sheetId} for ${name}`);
@@ -364,23 +375,23 @@ export function planXlsxCalculationChain(input: Map<string, Uint8Array>) {
     });
 }
 
-export function calculateXlsxModel(workbook: Record<string, any>, models: any, sharedStrings: Record<string, any>, options: Record<string, any> = {}) {
-    const {signal, progress, sheets, sheetById, referenceContext, cells, reuse, formulas, graph, dependencyAreas,
+export function calculateXlsxModel(workbook: CalendarWorkbook, models: ReadonlyMap<string,CalculationSheet>, sharedStrings: StringTable, options: CalculationOptions = {}) {
+    const {signal, progress, sheets, sheetById, referenceContext, cells, reuse, parsed, formulas, graph, dependencyAreas,
         wideRanges, volatileReferences, volatileInputs, versions, sensitive, diagnostics, parsedFormulas, scalarOnly, results, storedValue,
         legacyArrayMembers, legacyArrays, dynamicArrays, dynamicRanges, spillBlockers, spillSources, arrayFollowers} =
-        indexXlsxModel(workbook as Parameters<typeof indexXlsxModel>[0], models, sharedStrings, options);
+        indexXlsxModel(workbook, models, sharedStrings, options);
     const reverseGraph = reuse?.reverseGraph ?? reverseDependencies(graph, signal);
     // Report completed phases separately. A sorted address is not evidence
     // of evaluation. Only a cache miss entering readCalculatedCell is claimed.
     const observe=options.observeCalculation;
-    observe?.({stage:'bound',formulas:(formulas as Map<string, any>).size,parsed:parsedFormulas,reverseKeys:reverseGraph.size});
+    observe?.({stage:'bound',formulas:reuse?.formulas.size ?? parsed.size,parsed:parsedFormulas,reverseKeys:reverseGraph.size});
     const bindingDiagnostics = options.captureBindings ? diagnostics.slice() : undefined;
-    const state = new Map();
-    const order: any[] = [];
-    let calculationTime;
-    const clock = typeof options.clock?.now === 'function' ? { now: () => calculationTime ??= options.clock.now() } : undefined;
-    const hyperlinkTargets = new Map();
-    const context: Record<string, any> = {
+    const state = new Map<string,'visiting'|'done'>();
+    const order: string[] = [];
+    let calculationTime: Date | undefined;
+    const clock = typeof options.clock?.now === 'function' ? { now: () => calculationTime ??= options.clock!.now() } : undefined;
+    const hyperlinkTargets = new Map<string,string>();
+    const context: CalculationContext = {
         workbook, sharedStrings, formulas, graph, results, storedValue, state, order, diagnostics, sheetById, referenceContext, solverReports:new Map(), observe,
         resolvedAddresses: options.snapshot && !reuse && !options.captureBindings ? new Map() : undefined,
         fieldErrors:new WeakMap(), forecastCache:{}, snapshot: options.snapshot, clock, legacyArrays, legacyArrayMembers, dynamicArrays, dynamicRanges, spillBlockers, spillSources, arrayFollowers, preserveUnavailable: options.preserveUnavailable,
@@ -397,18 +408,18 @@ export function calculateXlsxModel(workbook: Record<string, any>, models: any, s
         context.unavailable.add(key);
         context.unavailableDetails.set(key, { ...missingArrayCause, source:key });
     }
-    const localCubeSources = new Map<string, Record<string, any>>((workbook.localCubes ?? []).flatMap((definition: Record<string, any>) => {
-        const source = sheets.find(({sheet}: Record<string, any>) => sheet.name === definition.sheetName);
+    const localCubeSources = new Map<string, {definition: LocalCubeDefinition; source: ReferenceSheet}>((workbook.localCubes ?? []).flatMap((definition: LocalCubeDefinition) => {
+        const source = sheets.find(({sheet}) => sheet.name === definition.sheetName);
         return source ? [[cubeKey(definition.connectionName), {definition, source}]] : [];
     }));
-    const localCubes = new Map();
+    const localCubes = new Map<string,LocalCube|undefined>();
     if (localCubeSources.size) context.unavailableCubeInputs = new WeakSet();
     context.localCube = localCubeSources.size ? createXlsxLocalCubeEvaluator(connection => {
         const key = cubeKey(connection);
         if (!localCubes.has(key)) {
-            const binding: Record<string, any> | undefined = localCubeSources.get(key);
-            const cube = binding && !binding.source.model.cells.some((cell: Record<string, any>) =>
-                (cell.formula || cell.content?.kind === 'error') && containsSourceCell(binding.definition.source, cell as XlsxCellReference))
+            const binding = localCubeSources.get(key);
+            const cube = binding && !binding.source.model.cells.some((cell) =>
+                (cell.formula || cell.content?.kind === 'error') && containsSourceCell(binding.definition.source, cell))
                 ? loadLocalCubeFacts(binding.definition, reference => storedValue(cellKey(binding.source.sheet.id, reference))?.value)
                 : undefined;
             localCubes.set(key, cube);
@@ -416,13 +427,13 @@ export function calculateXlsxModel(workbook: Record<string, any>, models: any, s
         return localCubes.get(key);
     }) : undefined;
     const changed = options.references === undefined ? undefined : [...options.references, ...volatileReferences];
-    if (changed) {
+    if (changed && options.references) {
         if (reuse?.versions) for(const [topic,cells] of sensitive)
-            if (versions[topic as keyof typeof versions]!==reuse.versions[topic]) for (const address of cells) changed.push(address);
-        const touchesCube = [...localCubeSources.values()].some(({definition, source}) => options.references
-            .some(([sheetId, reference]: any[]) => sheetId === source.sheet.id && containsSourceCell(definition.source, parseXlsxCellReference(reference))));
+            if (versions[topic]!==reuse.versions[topic]) for (const address of cells) changed.push(address);
+        const touchesCube = [...localCubeSources.values()].some(({definition, source}) => options.references!
+            .some(([sheetId, reference]) => sheetId === source.sheet.id && containsSourceCell(definition.source, parseXlsxCellReference(reference))));
         if (touchesCube) {
-            for (const {item, cell, ast} of (formulas as Map<string, any>).values()) {
+            for (const {item, cell, ast} of parsed.values()) {
                 if (!ast || !/CUBE/i.test(formulaText(cell) ?? '')) continue;
                 let usesCube = false;
                 visitXlsxFormula(ast, node => {
@@ -432,27 +443,27 @@ export function calculateXlsxModel(workbook: Record<string, any>, models: any, s
                 if (usesCube) changed.push([item.sheet.id, cell.reference]);
             }
         }
-        const touchedSheets = new Set(options.references.map(([sheet]: any[]) => sheet));
-        if (!reuse) for (const { item, cell } of (formulas as Map<string, any>).values()) {
-            if (cell.content?.code === '#SPILL!' && touchedSheets.has(item.sheet.id)
+        const touchedSheets = new Set(options.references.map(([sheet]) => sheet));
+        if (!reuse) for (const { item, cell } of parsed.values()) {
+            if (cell.content?.kind === 'error' && cell.content.code === '#SPILL!' && touchedSheets.has(item.sheet.id)
                 && dynamicArrays.has(cellKey(item.sheet.id, cell.reference))) {
                 changed.push([item.sheet.id, cell.reference]);
             }
         }
     }
-    const targets = changed === undefined ? [...(formulas as Map<string, any>).keys()].filter(key => !options.sheetId || formulas.get(key).item.sheet.id === options.sheetId)
+    const targets = changed === undefined ? [...parsed.keys()].filter(key => !options.sheetId || formulas.get(key)!.item.sheet.id === options.sheetId)
         : [...new Set([...changed.map(([sheetId, reference]) => cellKey(sheetId, canonicalCell(reference))),
             ...affectedFormulaCells(changed, reverseGraph, wideRanges, signal)])].filter(key => formulas.has(key));
-    const active = targets.filter(key => !options.skipDataTables || formulas.get(key).cell.formula.kind !== 'dataTable');
+    const active = targets.filter(key => !options.skipDataTables || formulas.get(key)!.cell.formula.kind !== 'dataTable');
     observe?.({stage:'propagated',roots:changed?.length,targets:active.length});
-    calculateXlsxNumericIterations(workbook.calculation,active,graph,reverseGraph,formulas,cells,(key: string,iterationGuesses: any)=>{
-        const formula=formulas.get(key);
-        return evaluateAst(formula.ast,formula.item,{...context,formulaTrace:undefined,cell:formula.cell,iterationGuesses});
-    },(key: string,result: any)=>{
+    calculateXlsxNumericIterations(workbook.calculation,active,graph,reverseGraph,formulas,cells,(key,iterationGuesses)=>{
+        const formula=formulas.get(key)!;
+        return evaluateAst(formula.ast!,formula.item,{...context,formulaTrace:undefined,cell:formula.cell,iterationGuesses});
+    },(key,result)=>{
         context.results.set(key,result);
         context.state.set(key,'done');
         context.order.push(key);
-    },(issue: any)=>context.diagnostics.push(Object.freeze(issue)),signal);
+    },issue=>context.diagnostics.push(Object.freeze(issue)),signal);
     progress('calculate',0,active.length);
     const schedule = active.length < 64 ? active : executionOrder(active,graph,signal);
     for (const key of schedule) if (dynamicArrays.has(key)) evaluateCell(key, context);
@@ -473,26 +484,26 @@ export function calculateXlsxModel(workbook: Record<string, any>, models: any, s
         !context.unavailable.size && !volatileInputs && !workbook.calculation?.iterate &&
         // Report lookups are always rescheduled. A complete pass over local, saved
         // snapshots has no outstanding calculation to request on the next open.
-        (!volatileReferences.length || (order.length === (reuse?.formulas ?? formulas).size &&
+        (!volatileReferences.length || (order.length === (reuse?.formulas ?? parsed).size &&
             hasLocalPivotSnapshots(workbook.advancedData))) &&
-        !workbook.localCubes?.length && sensitive.values().every((group: any) => !group.length) &&
-        (reuse ? reuse.scalarCaches : ((formulas as Map<string, any>).values() as MapIterator<any> & { every(test: (item: Record<string, any>) => boolean): boolean }).every(({cell,ast,error}: Record<string, any>) =>
+        !workbook.localCubes?.length && [...sensitive.values()].every(group => !group.length) &&
+        (reuse ? reuse.scalarCaches : Array.from(parsed.values()).every(({cell,ast,error}) =>
             ast && !error && (cell.formula.kind === 'normal' || cell.formula.kind === 'shared') &&
-            cell.content && cell.content.kind !== 'blank')));
+            cell.content && cell.content.kind!=='blank')));
     // Publish a complete binding plan only after evaluation and cancellation checks.
     if (reuse && options.captureBindings) options.captureBindings({...reuse,versions,sensitive});
     if (!reuse && scalarOnly && options.captureBindings) {
-        const bindings = new Map();
-        for (const [key,{item,cell,text,ast,error}] of formulas as Map<string, any>) {
+        const bindings = new Map<string,FormulaLocation>();
+        for (const [key,{item,cell,text,ast,error}] of parsed) {
             bindings.set(key,{sheetId:item.sheet.id,row:cell.row,column:cell.column,text,ast,error});
         }
         options.captureBindings({formulas:bindings,versions,sensitive,scalarCaches,graph,reverseGraph,dependencyAreas,wideRanges,volatileReferences,volatileInputs,
-            diagnostics:bindingDiagnostics});
+            diagnostics:bindingDiagnostics ?? []});
     }
 
     return Object.freeze({
         results,
-        fieldError(key: string, result: any) {
+        fieldError(key: string, result: FormulaValue) {
             const origin = context.fieldErrors.get(result);
             if (origin) return Object.freeze({field:origin.field,propagated:origin.owner !== key});
         },
@@ -517,8 +528,8 @@ export function calculateXlsxModel(workbook: Record<string, any>, models: any, s
             const item = sheetById.get(sheetId);
             if (!item) return {value:error('#REF!')};
             const cell = { ...parseXlsxCellReference(reference), reference };
-            const pending: Record<string, any> = {};
-            const value = evaluateCellExpression(parseXlsxFormula(formula) as FormulaExpression, item as Parameters<typeof evaluateCellExpression>[1], { ...context, cell, pending, previewing:true,
+            const pending: Pending = {};
+            const value = evaluateCellExpression(parseXlsxFormula(formula), item, { ...context, cell, pending, previewing:true,
                 hyperlinkTargets:new Map(), diagnostics:[], formulaTrace:undefined }, asCell);
             return {value, pending:pending.reason};
         },
@@ -528,29 +539,30 @@ export function calculateXlsxModel(workbook: Record<string, any>, models: any, s
             if (!item) return error('#REF!');
             const cell = { ...parseXlsxCellReference(reference), reference };
             try {
-                return evaluateAst(parseXlsxFormula(formula) as FormulaExpression, item as Parameters<typeof evaluateAst>[1], { ...context, cell });
+                return evaluateAst(parseXlsxFormula(formula), item, { ...context, cell });
             } catch {
                 return error('#CALC!');
             }
         },
         readAt: (sheetId: string, reference: string) => evaluateCell(cellKey(sheetId, canonicalCell(reference)), context),
-        value: (sheetId: string, reference: string) => storedValue(cellKey(sheetId, canonicalCell(reference))) ?? blank(),
+        value: (sheetId: string, reference: string): FormulaValue => storedValue(cellKey(sheetId, canonicalCell(reference))) ?? blank(),
         dependencies: (sheetId: string, reference: string) => graph.get(cellKey(sheetId, canonicalCell(reference))) ?? Object.freeze([]),
         dependents: (sheetId: string | undefined, reference: string) => formulaDependents(cellKey(sheetId!, canonicalCell(reference)), reverseGraph, wideRanges),
         affectedBy: (references: (readonly [string, string])[]) => affectedFormulaCells(references, reverseGraph, wideRanges),
     });
 }
 
-function containsSourceCell(range: Record<string, any>, cell: XlsxCellReference) {
+function containsSourceCell(range: Pick<XlsxCellRangeReference,'start'|'end'>, cell: XlsxCellReference) {
     return !!cell && cell.row >= range.start.row && cell.row <= range.end.row
         && cell.column >= range.start.column && cell.column <= range.end.column;
 }
 
-export function formulaText(cell: Record<string, any>) {
+export function formulaText(cell: Partial<XlsxCellReference> & {formula?: {kind:string; text?:string; role?:string; masterCell?:string; masterText?:string}}) {
     const formula = cell.formula;
-    if (formula.kind === 'shared' && formula.role === 'follower') {
+    if (!formula) return;
+    if (formula.kind === 'shared' && formula.role === 'follower' && formula.masterCell && formula.masterText !== undefined) {
         const master = parseXlsxCellReference(formula.masterCell);
-        return translateXlsxFormulaA1References(formula.masterText, cell.row - master.row, cell.column - master.column);
+        return translateXlsxFormulaA1References(formula.masterText, cell.row! - master.row, cell.column! - master.column);
     }
     if (formula.kind === 'dataTable')
         return formula.text || undefined;
@@ -559,7 +571,7 @@ export function formulaText(cell: Record<string, any>) {
 
 // Track reads on the branch actually taken. A saved value is for display only.
 // The caller must not consume it (even through a range, IFERROR or ISERROR).
-function evaluateCell(key: string, context: CalculationContext) {
+function evaluateCell(key: string, context: CalculationContext): FormulaValue {
     const display = readCalculatedCell(key, context);
     const result = context.entityResults.get(key) ?? display;
     const reason = context.unavailableDetails.get(key);
@@ -582,7 +594,7 @@ function unconditionalScalar(key: string, context: CalculationContext) {
     return safe;
 }
 
-function readCalculatedCell(key: string, context: CalculationContext) {
+function readCalculatedCell(key: string, context: CalculationContext): FormulaValue {
     const iterationValue = context.iterationGuesses?.get(key);
     if (iterationValue) return iterationValue;
     if (!context.formulas.has(key)) {
@@ -591,42 +603,42 @@ function readCalculatedCell(key: string, context: CalculationContext) {
         return context.storedValue(key) ?? blank();
     }
     if (context.state.get(key) === 'done')
-        return context.results.get(key);
+        return context.results.get(key)!;
     if (context.state.get(key) === 'visiting') {
         context.diagnostics.push(Object.freeze({ kind: 'circular-reference', cell: key }));
         return error('#NUM!');
     }
-    if (context.callDepth >= 16 && !context.iterationGuesses && !context.draining && context.graph) {
+    if ((context.callDepth ?? 0) >= 16 && !context.iterationGuesses && !context.draining && context.graph) {
         const order = demandedPredecessors(key, context.graph, context.state,
             address => unconditionalScalar(address, context), context.signal);
         if (order.length) {
             const isolated = { ...context, draining:true, pending:undefined, callDepth:0 };
             for (const address of order) readCalculatedCell(address, isolated);
-            return context.results.get(key);
+            return context.results.get(key)!;
         }
     }
-    if (context.callDepth >= 96) {
+    if ((context.callDepth ?? 0) >= 96) {
         context.diagnostics.push(Object.freeze({kind:'depth-limit',cell:key}));
         return error('#CALC!');
     }
     if (context.observe) {
-        const ready=(context.graph.get(key) ?? []).every((predecessor: any)=>
+        const ready=(context.graph.get(key) ?? []).every((predecessor)=>
             !context.formulas.has(predecessor) || context.state.get(predecessor)==='done');
         context.observe({stage:'claimed',key,ready});
     }
     context.state.set(key, 'visiting');
-    const formula = context.formulas.get(key);
-    let result;
-    const pending: Record<string, any> = {};
+    const formula = context.formulas.get(key)!;
+    let result: FormulaValue;
+    const pending: Pending = {};
     // A fixed formula evaluates its operands as arrays even when a
     // reduction returns only one cell. Spill ownership stays independent.
     const local = { ...context, ownerKey:key, callDepth:(context.callDepth ?? 0)+1, pending, cell:formula.cell,
         arrayMode:context.dynamicArrays.has(key) || formula.cell.formula.kind==='array' };
     const displayBinding=formula.cell.displayImage;
     if (displayBinding?.picture && !displayBinding.derived) result = text(displayImageValue(displayBinding));
-    else if (displayBinding?.issue==='mode' && formula.ast?.arguments?.length===2 && formula.ast.arguments[1]?.kind==='number') result = error('#VALUE!');
+    else if (displayBinding?.issue==='mode' && formula.ast?.kind==='call' && formula.ast.arguments.length===2 && formula.ast.arguments[1]?.kind==='number') result = error('#VALUE!');
     else if (formula.error) result = formula.error;
-    else result = evaluateCellExpression(formula.ast, formula.item, local,
+    else result = evaluateCellExpression(formula.ast!, formula.item, local,
         formula.cell.formula.kind === 'normal' || formula.cell.formula.kind === 'shared');
     if (pending.volatile) result = context.storedValue(key) ?? blank();
     if (pending.reason) result = error(pending.reason.code);
@@ -649,7 +661,7 @@ function readCalculatedCell(key: string, context: CalculationContext) {
         result = evaluateCell(result.key, local);
     // A blank item in the anchor position has the same numeric result
     // as a blank follower. It is not an absent calculation cache.
-    if (result.kind === 'blank' && (formula.ast?.kind === 'reference' || formula.ast?.name === 'FIELDVALUE' || context.dynamicArrays.has(key)))
+    if (result.kind === 'blank' && (formula.ast?.kind === 'reference' || formula.ast?.kind === 'call' && formula.ast.name === 'FIELDVALUE' || context.dynamicArrays.has(key)))
         result = number(0);
     result=memberDisplay(result,key,context);
     if (result.kind === 'error' && (result as typeof result & { code: string }).code === '#NUM!' && context.state.get(key) === 'visiting') {
@@ -684,23 +696,23 @@ function unavailableError(value: Record<string, any>) {
     return value.kind === 'error' && !evaluatedErrors.has(value) && ['#NAME?', '#BLOCKED!', '#CALC!'].includes(value.code);
 }
 
-function stageDynamicSpill(anchor: string, formula: Record<string, any>, value: Record<string, any>, context: CalculationContext) {
+function stageDynamicSpill(anchor: string, formula: FormulaBinding, value: FormulaValue, context: CalculationContext) {
     const { row, column, reference } = formula.cell;
     const { item } = formula;
     const sheetId = item.sheet.id;
-    const previous = context.dynamicArrays.get(anchor);
+    const previous = context.dynamicArrays.get(anchor) ?? [];
     const rows = value.kind === 'array' ? value.rows : [[value]];
     const end = { row: row + rows.length - 1, column: column + (rows[0]?.length ?? 0) - 1 };
-    const next = new Map();
-    let blocker: {kind:string; cell?:string; owner?:string; edge?:string; overflowRows?:number; overflowColumns?:number} | undefined = end.row > MAX_XLSX_ROW || end.column > MAX_XLSX_COLUMN ? { kind: 'worksheet-boundary', cell:reference,
+    const next = new Map<string,Follower>();
+    let blocker: Blocker | undefined = end.row > MAX_XLSX_ROW || end.column > MAX_XLSX_COLUMN ? { kind: 'worksheet-boundary', cell:reference,
         edge:formatXlsxCellReference({row:Math.min(end.row,MAX_XLSX_ROW),column:Math.min(end.column,MAX_XLSX_COLUMN)}),
         overflowRows:Math.max(0,end.row-MAX_XLSX_ROW),overflowColumns:Math.max(0,end.column-MAX_XLSX_COLUMN) }
         : !rows[0]?.length ? { kind: 'empty-array' } : undefined;
-    if (!blocker && (rows.length > 1 || rows[0].length > 1)) {
+    if (!blocker && (rows.length > 1 || rows[0]!.length > 1)) {
         const intersects = (range: XlsxCellRangeReference) => row <= range.end.row && end.row >= range.start.row
             && column <= range.end.column && end.column >= range.start.column;
-        const obstacles = [...(item.model.mergedRanges ?? []).map((merge: Record<string, any>) => ({ kind: 'merged-range', range: merge.reference, id: merge.id })),
-            ...(item.model.tables ?? []).map((table: Record<string, any>) => ({ kind: 'table', range: table.range, id: table.id }))];
+        const obstacles = [...(item.model.mergedRanges ?? []).map(merge => ({ kind: 'merged-range', range: merge.reference, id: merge.id })),
+            ...(item.model.tables ?? []).map((table) => ({ kind: 'table', range: table.range, id: table.id }))];
         for (const obstacle of obstacles) {
             const area = parseXlsxCellRangeReference(obstacle.range);
             if (!intersects(area)) continue;
@@ -755,7 +767,7 @@ function readReferenceAreas(areas: ReferenceArea[], context: CalculationContext,
     // a million blanks, but retain the shape for array operations and any
     // cells which can be produced by dynamic or legacy array calculations.
     const sparse = sparseAggregate && !context.dynamicArrays.size && !context.legacyArrayMembers.size
-        && xlsxAreaSize(area)>4096 && xlsxAreaSize(area)>context.sheetById.get(area.sheetId).model.cells.length*2;
+        && xlsxAreaSize(area)>4096 && xlsxAreaSize(area)>context.sheetById.get(area.sheetId)!.model.cells.length*2;
     if (!sparse && areas.length === 1 && xlsxAreaSize(area) <= MAX_DENSE_CELLS) {
         return array(Array.from({ length: area.bottom - area.top + 1 }, (_, row) =>
             Array.from({ length: area.right - area.left + 1 }, (_, column) => read(area, area.top + row, area.left + column))));
@@ -764,7 +776,7 @@ function readReferenceAreas(areas: ReferenceArea[], context: CalculationContext,
     let capacity = 0;
     for (const bounds of areas) {
         capacity += xlsxAreaSize(bounds);
-        for (const cell of context.sheetById.get(bounds.sheetId).model.cells) {
+        for (const cell of context.sheetById.get(bounds.sheetId)!.model.cells) {
             if (xlsxAreaContains(bounds, cell.row, cell.column)) values.push(evaluateCell(cellKey(bounds.sheetId, cell.reference), context));
         }
     }
@@ -779,8 +791,8 @@ function referenceResult(result: ReferenceResult) {
 
 function calculationReference(node: FormulaExpression, current: ReferenceSheet, context: CalculationContext, names?: Set<string>): Exclude<ReferenceResult,string> {
     const result = resolveXlsxReference(node, current, context.cell, context.referenceContext, names,
-        (call, sheet, cell, scopedNames) => {
-            const nested = { ...context, cell };
+        (call, sheet, _cell, scopedNames) => {
+            const nested = { ...context, cell:context.cell };
             if (call.kind === 'spill') return spillReference(call.operand, sheet, nested, scopedNames);
             if (call.name === 'ANCHORARRAY') return call.arguments.length === 1
                 ? spillReference(call.arguments[0]!, sheet, nested, scopedNames) : '#VALUE!';
@@ -799,7 +811,8 @@ function spillReference(operand: FormulaExpression, current: ReferenceSheet, con
     if (anchor?.kind !== 'dynamicArray' && !context.dynamicArrays.has(key)) return '#REF!';
     const result = evaluateCell(key, context);
     if (result.kind === 'error') return result.code === '#SPILL!' ? '#REF!' : result;
-    const range = context.dynamicRanges.get(key) ?? anchor.range;
+    const range = context.dynamicRanges.get(key) ?? (anchor && 'range' in anchor ? anchor.range : undefined);
+    if (!range) return '#REF!';
     const { start, end } = typeof range === 'string' ? parseXlsxCellRangeReference(range) : range;
     if (start.row !== area.top || start.column !== area.left) return '#REF!';
     return [{ ...area, bottom: end.row, right: end.column }];
@@ -816,8 +829,8 @@ function implicitIntersection(operand: FormulaExpression, current: ReferenceShee
     if (!areas?.length) return scalar(evaluateAst(operand, current, context));
     if (areas.length !== 1) return error('#VALUE!');
     const area = areas[0]!;
-    const row = area.top === area.bottom ? area.top : context.cell.row;
-    const column = area.left === area.right ? area.left : context.cell.column;
+    const row = area.top === area.bottom ? area.top : context.cell!.row;
+    const column = area.left === area.right ? area.left : context.cell!.column;
     if (!xlsxAreaContains(area, row, column)) return error('#VALUE!');
     return evaluateCell(cellKey(area.sheetId, formatXlsxCellReference({ row, column })), context);
 }
@@ -871,7 +884,7 @@ function evaluateAstNode(ast: FormulaExpression, current: ReferenceSheet, contex
             if (sheet) {
                 const cell=cellAt(sheet.cells,parseXlsxCellReference(canonicalCell(ast.reference)));
                 if (!cell) return number(0);
-                if ((cell as typeof cell & { content: any }).content) return contentValue((cell as typeof cell & { content: any }).content,source.sharedStrings,xlsxCalendarSystem(context.workbook));
+                if (cell.content) return contentValue(cell.content,source.sharedStrings,xlsxCalendarSystem(context.workbook));
             }
         }
         const areas = calculationReference(ast, current, context);
@@ -1017,9 +1030,9 @@ function createFormulaArray({name,arguments:args}: FormulaCall,current: Referenc
 }
 
 const seriesNames=new Set(['FORECAST.ETS','FORECAST.ETS.CONFINT','FORECAST.ETS.STAT','FORECAST.ETS.SEASONALITY']);
-function recordSolver(current: ReferenceSheet,context: CalculationContext,details: any) {
+function recordSolver(current: ReferenceSheet,context: CalculationContext,details: SolverReport) {
     if(context.solverReports?.size<65536 && context.cell?.reference)
-        context.solverReports.set(cellKey(current.sheet.id,context.cell.reference),Object.freeze(details));
+        context.solverReports.set(cellKey(current.sheet.id,context.cell!.reference),Object.freeze(details));
 }
 function calculateSeries(ast: FormulaCall,current: ReferenceSheet,context: CalculationContext) {
     const stat=ast.name==='FORECAST.ETS.STAT', period=ast.name==='FORECAST.ETS.SEASONALITY';
@@ -1192,7 +1205,7 @@ function evaluateDecision({name, arguments:args}: FormulaCall, current: Referenc
 
 // Keep rich values in the calculation graph. Only the display scalar is
 // eligible for the cell cache, including follower cells of a spilled result.
-function memberDisplay(value: Record<string, any>,key: string,context: CalculationContext) {
+function memberDisplay(value: FormulaValue,key: string,context: CalculationContext) {
     if (value.kind!=='entity' && !value.fields && value.iconIndex===undefined) return value;
     context.entityResults.set(key,value);
     if (value.kind==='entity') return text(value.value);
@@ -1211,7 +1224,7 @@ function evaluateMember(ast: FormulaCall,current: ReferenceSheet,context: Calcul
     if(source.kind==='reference' && !target.fields && target.kind!=='error') {
         const areas=calculationReference(source,current,context);
         if (Array.isArray(areas) && areas.length===1) {
-            const area=areas[0]!, model: XlsxWorksheetModel | undefined=context.sheetById.get(area.sheetId)?.model;
+            const area=areas[0]!, model: CalculationSheet | undefined=context.sheetById.get(area.sheetId)?.model;
             const cell=model && cellAt(model.cells,{row:area.top,column:area.left});
             const rich=cell?.metadata?.richValue;
             if (rich && !cell.formula) {
@@ -1238,7 +1251,7 @@ function evaluateEntity(args: readonly FormulaExpression[],current: ReferenceShe
 }
 
 function euroFormula(args: readonly FormulaExpression[],current: ReferenceSheet,context: CalculationContext): any {
-    if (args.length<3 || args.length>5 || ['array','dynamicArray'].includes(context.cell?.formula?.kind)) return error('#VALUE!');
+    if (args.length<3 || args.length>5 || ['array','dynamicArray'].includes(context.cell?.formula?.kind ?? '')) return error('#VALUE!');
     const values=args.map(node=>lookupArgument(node,current,context));
     const issue=values.find((v: Record<string, any>)=>v?.kind==='error');
     if (issue) return issue;
@@ -1310,7 +1323,7 @@ function evaluateCall(ast: FormulaCall, current: ReferenceSheet, context: Calcul
         if(areas?.kind==='error')return fieldResult(areas,'invalid-reference');
         if(areas && areas.length!==1)return fieldResult(missingField(),'not-one-reference');
         const area=areas?.[0];
-        const model: XlsxWorksheetModel | undefined=area && context.sheetById.get(area.sheetId)?.model;
+        const model: CalculationSheet | undefined=area && context.sheetById.get(area.sheetId)?.model;
         if(area && !model)return fieldResult(error('#REF!'),'missing-sheet');
         const cell=area && model && cellAt(model.cells,{row:area.top,column:area.left});
         if(!area || cell?.formula) {
@@ -1342,7 +1355,7 @@ function evaluateCall(ast: FormulaCall, current: ReferenceSheet, context: Calcul
     }
     if ((ast.name === 'NOW' || ast.name === 'TODAY' || ast.name === 'RAND') && ast.arguments.length) return error('#VALUE!');
     if (context.previewing && ['NOW','TODAY','RAND','RANDBETWEEN','RANDARRAY','RTD'].includes(ast.name)) {
-        context.pending.reason ??= {code:'#BLOCKED!', name:ast.name, volatile:true};
+        context.pending!.reason ??= {code:'#BLOCKED!', name:ast.name, volatile:true};
         return error('#BLOCKED!');
     }
     // Reading a workbook or a wizard argument must not resample time or randomness.
@@ -1421,13 +1434,13 @@ function evaluateCall(ast: FormulaCall, current: ReferenceSheet, context: Calcul
         if (!match) return error('#BLOCKED!');
         const { value } = match;
         if (value === undefined) return error('#N/A');
-        const cell = (value: boolean | number | string) => value === null ? blank() : typeof value === 'boolean' ? boolean(value)
+        const cell = (value: boolean | number | string | null) => value === null ? blank() : typeof value === 'boolean' ? boolean(value)
             : typeof value === 'number' ? number(value) : text(value);
         return Array.isArray(value) ? array(value.map(row => row.map(cell))) : cell(value);
     }
     if (context.localCube && localCubeFunctions.has(ast.name)) {
         const args = ast.arguments.map((argument: any) => evaluateAst(argument, current, context));
-        if (args.some((value: any) => containsUnavailableCubeInput(value, context.unavailableCubeInputs))) return error('#BLOCKED!');
+        if (args.some((value: any) => containsUnavailableCubeInput(value, context.unavailableCubeInputs!))) return error('#BLOCKED!');
         return context.localCube(ast.name, args) ?? error('#BLOCKED!');
     }
     if (offlineProviderFunctions.has(ast.name)) return error('#BLOCKED!');
@@ -1566,7 +1579,7 @@ function evaluateCall(ast: FormulaCall, current: ReferenceSheet, context: Calcul
         return eastAsianTextFunctions.has(ast.name) ? evaluateXlsxEastAsianText(ast.name, scalars, wildcardSearchExpression)
             : evaluateAdditionalXlsxText(ast.name, scalars, xlsxCalendarSystem(context.workbook),
                 () => (context.clock?.now?.() ?? new Date()).getFullYear(),
-                context.formulaEnvironment?.locale ?? (/^[（(\s-]*[￥¥]/u.test(context.cell?.content?.value ?? '') ? 'zh-CN' : undefined));
+                context.formulaEnvironment?.locale ?? (/^[（(\s-]*[￥¥]/u.test(String(context.cell?.content && 'value' in context.cell.content ? context.cell.content.value : '')) ? 'zh-CN' : undefined));
     }
     if (isProbabilityFunction(ast.name) || isFinanceFunction(ast.name) || isBondFunction(ast.name) || isSecurityFunction(ast.name)) {
         const parameters = numbers.map((value: any, index: number) => formulaArgument(ast.arguments, index).kind === 'missing' ? undefined : value);
@@ -1622,9 +1635,10 @@ function evaluatePivotFormula(args: readonly FormulaExpression[], current: Refer
     }
     const result = resolveXlsxPivotResult(context.workbook.advancedData, context.sheetById.values(), areas,
         name.value, fields, xlsxCalendarSystem(context.workbook), (sheetId,row,column) => {
-            const cell=cellAt(context.sheetById.get(sheetId).model.cells,{row,column});
-            if (!(cell as typeof cell & { content: any })?.content || (cell as typeof cell & { formula: string }).formula || !['number','inlineString','sharedString'].includes((cell as typeof cell & { content: Record<string, any> }).content.kind)) return;
-            return (contentValue((cell as typeof cell & { content: any }).content,context.sharedStrings,xlsxCalendarSystem(context.workbook)) as { value: any }).value;
+            const cell=cellAt(context.sheetById.get(sheetId)!.model.cells,{row,column});
+            if (!cell?.content || cell.formula || !['number','inlineString','sharedString'].includes(cell.content.kind)) return;
+            const value=contentValue(cell.content,context.sharedStrings,xlsxCalendarSystem(context.workbook)).value;
+            if (typeof value === 'string' || typeof value === 'number') return value;
         });
     return result ? evaluateCell(cellKey(result.sheetId, formatXlsxCellReference(result)), context) : error('#REF!');
 }
@@ -1637,25 +1651,26 @@ function evaluateMetadataFormula({ name, arguments: args }: FormulaCall, current
     if (name === 'HYPERLINK') {
         const friendly = lookupArgument(args[1], current, context);
         if (friendly?.kind === 'error') return friendly;
-        if (key.value) context.hyperlinkTargets.set(cellKey(current.sheet.id, context.cell.reference), key.value);
+        if (key.value) context.hyperlinkTargets.set(cellKey(current.sheet.id, context.cell!.reference), key.value);
         return friendly?.kind === 'blank' ? number(0) : friendly ?? key;
     }
     if (name === 'INFO') {
-        const selectedSheet = context.sheetById.get(context.visibleCell?.sheetId)
-            ?? context.sheetById.get(context.workbook.sheets[context.workbook.views?.[0]?.activeTab]?.id) ?? current;
+        const active = context.workbook.views?.[0]?.activeSheet;
+        const selectedSheet = context.sheetById.get(context.visibleCell?.sheetId ?? '')
+            ?? context.sheetById.get(active === undefined ? '' : context.workbook.sheets[active]?.id ?? '') ?? current;
         const view = selectedSheet.model.views?.[0];
         const pane = view?.pane;
         const savedOrigin = parseXlsxCellReference(pane?.topLeftCell ?? view?.topLeftCell ?? 'A1');
         const frozen = pane?.state === 'frozen' || pane?.state === 'frozenSplit';
         const origin = context.visibleCell?.reference ?? formatXlsxCellReference({
-            row: frozen && pane.ySplit > 0 ? 1 : savedOrigin.row,
-            column: frozen && pane.xSplit > 0 ? 1 : savedOrigin.column,
+            row: frozen && (pane.ySplit ?? 0) > 0 ? 1 : savedOrigin.row,
+            column: frozen && (pane.xSplit ?? 0) > 0 ? 1 : savedOrigin.column,
         });
         return xlsxEnvironmentInformation(key.value, context.formulaEnvironment, {
             sheets: context.sheetById.size, mode: context.workbook.calculation?.mode, origin,
         });
     }
-    let sheet = current;
+    let sheet:ReferenceSheet | undefined = current;
     let coordinate;
     if (args[1] && args[1].kind !== 'missing') {
         const areas = calculationReference(args[1], current, context);
@@ -1666,11 +1681,11 @@ function evaluateMetadataFormula({ name, arguments: args }: FormulaCall, current
         coordinate = { row: area.top, column: area.left };
     } else {
         const [sheetId, reference] = context.recentCell ?? [];
-        sheet = context.sheetById.get(sheetId) ?? current;
+        sheet = context.sheetById.get(sheetId ?? '') ?? current;
         const view = sheet.model.views?.[0];
         const selection = view?.selections?.find((item) =>
             (item.pane ?? 'topLeft') === (view.pane?.activePane ?? 'topLeft')) ?? view?.selections?.[0];
-        coordinate = parseXlsxCellReference(reference ?? selection?.activeCell ?? context.cell.reference);
+        coordinate = parseXlsxCellReference(reference ?? selection?.activeCell ?? context.cell!.reference);
     }
     if (!sheet) return error('#REF!');
     const { row, column } = coordinate;
@@ -1729,8 +1744,8 @@ function evaluateReferenceFunction(ast: FormulaCall, current: ReferenceSheet, co
     const { name, arguments: args } = ast;
     if (args.length > 1) return error('#VALUE!');
     if (!args.length) {
-        if (name === 'ROW') return number(context.cell.row);
-        if (name === 'COLUMN') return number(context.cell.column);
+        if (name === 'ROW') return number(context.cell!.row);
+        if (name === 'COLUMN') return number(context.cell!.column);
         return error('#VALUE!');
     }
     const areas = calculationReference(formulaArgument(args, 0), current, context);
@@ -1807,7 +1822,7 @@ function resolveLookupReference({ name, arguments: args }: FormulaCall, current:
         const source = toText(input).trim();
         if (!source || source.startsWith('=')) return '#REF!';
         const a1 = args.length===1 && context.trialRules?.indirect==='R1C1' ? false : referenceFlag(mode);
-        const translated = a1 ? source : xlsxR1C1ToA1(source, context.cell);
+        const translated = a1 ? source : xlsxR1C1ToA1(source, context.cell!);
         let reference;
         try { reference = parseXlsxFormula(translated ?? source); } catch { return '#REF!'; }
         if (!translated && reference.kind !== 'name') return '#REF!';
@@ -1955,7 +1970,7 @@ function evaluateSubtotal([selection, ...operands]: readonly FormulaExpression[]
         if (value.kind === 'number') values.push(value.value);
         if (value.kind === 'error' && operation !== 'COUNT' && operation !== 'COUNTA') return value;
     };
-    const hasSubtotal = (node: FormulaExpression): any => !!node && (node.kind === 'call' && (node.name === 'SUBTOTAL' || node.name === 'AGGREGATE')
+    const hasSubtotal = (node: FormulaExpression | undefined): boolean => !!node && (node.kind === 'call' && (node.name === 'SUBTOTAL' || node.name === 'AGGREGATE')
         || Object.values(node).some(child => typeof child === 'object'
             && (Array.isArray(child) ? child.flat().some(hasSubtotal) : hasSubtotal(child))));
     const visibility = new Map();
@@ -2018,7 +2033,7 @@ export function evaluateNumericAggregate(operation: string | undefined, numbers:
     if (operation === 'MEDIAN') {
         numbers.sort((left: number, right: number) => left - right);
         const middle = Math.floor(count / 2);
-        return number(count % 2 ? numbers[middle] : numbers[middle - 1]! / 2 + numbers[middle]! / 2);
+        return number(count % 2 ? numbers[middle]! : numbers[middle - 1]! / 2 + numbers[middle]! / 2);
     }
     if (operation === 'AVERAGE') return finiteNumber(sum()/count);
     if (operation === 'DEVSQ') {
@@ -2251,7 +2266,7 @@ function evaluatePhonetic(arguments_: any, current: ReferenceSheet, context: Cal
     }
     const { sheetId, top, left } = areas[0]!;
     const reference = formatXlsxCellReference({ row: top, column: left });
-    const cell = context.sheetById.get(sheetId).model.cells.find((item: Record<string, any>) => item.reference === reference);
+    const cell = context.sheetById.get(sheetId)!.model.cells.find((item) => item.reference === reference);
     const content = cell?.content;
     const string = content?.kind === 'sharedString' ? context.sharedStrings[content.index]
         : content?.kind === 'inlineString' ? content.value : undefined;
@@ -2485,7 +2500,7 @@ function formulaGrid(node: FormulaExpression, current: ReferenceSheet, context: 
         const rows = area.bottom - area.top + 1;
         const columns = area.right - area.left + 1;
         const values = new Map();
-        const model = context.sheetById.get(area.sheetId).model;
+        const model = context.sheetById.get(area.sheetId)!.model;
         const read = (row: number, column: number, ref: string) => {
             const value = evaluateCell(cellKey(area.sheetId, ref), context);
             if (value.kind !== 'blank') values.set((row - area.top) * columns + column - area.left, value);
@@ -2535,9 +2550,10 @@ function databaseFormulaCriterion(criteria: Record<string, any>, index: number, 
     if (!area) return;
     const reference = formatXlsxCellReference({ row: area.top + Math.floor(index / criteria.columns), column: area.left + index % criteria.columns });
     const formula = context.formulas.get(cellKey(area.sheetId, reference));
-    if (!formula?.ast) return;
+    if (!formula?.ast || formula.text === undefined) return;
+    const {ast: syntax, text} = formula;
     return (row: number) => {
-        const ast = row === 1 ? formula.ast : parseXlsxFormula(translateXlsxFormulaA1References(formula.text, row - 1, 0));
+        const ast = row === 1 ? syntax : parseXlsxFormula(translateXlsxFormulaA1References(text, row - 1, 0));
         const value = scalar(evaluateAst(ast, formula.item, { ...context, cell: formula.cell }));
         return value.kind === 'boolean' && value.value;
     };
@@ -2899,7 +2915,7 @@ function invokeLambda(closure: Record<string, any>, values: any[], context: Calc
     if (closure.kind !== 'lambda' || values.length !== closure.params.length) return evaluatedError('#VALUE!');
     const depth = (context.lambdaDepth ?? 0) + 1;
     if (depth > 128) return evaluatedError('#NUM!');
-    const lexical = new Map(closure.lexical);
+    const lexical = new Map<string,FormulaValue>(closure.lexical);
     closure.params.forEach((name: string,index: number) => lexical.set(name,values[index]));
     return evaluateAst(closure.body,closure.sheet,{ ...context,lexical,lambdaDepth:depth });
 }
@@ -2960,15 +2976,15 @@ function evaluateName(node: {name:string; sheet?:string}, current: ReferenceShee
         context.namesInProgress.delete(name.definition.id);
     }
 }
-function contentValue(content: Record<string, any>, sharedStrings: Record<string, any>, dateSystem: any) {
+function contentValue(content: CellContent | undefined, sharedStrings: StringTable, dateSystem: XlsxDateSystem): FormulaValue {
     if (!content) return blank();
-    if (content.kind === 'number') return content.preferredFormat !== undefined ? content : number(content.value);
+    if (content.kind === 'number') return 'preferredFormat' in content && typeof content.preferredFormat === 'string' ? { ...content, preferredFormat:content.preferredFormat } : number(content.value);
     if (content.kind === 'boolean') return boolean(content.value);
     // A cell with t="e" carries an error value. Unresolved dependencies
     // are tracked separately by evaluateCell, even if a display cache exists.
     if (content.kind === 'error') return evaluatedError(content.code);
     if (content.kind === 'formulaString') return text(content.value);
-    if (content.kind === 'inlineString') return text(content.value.text ?? content.value.runs?.map(({ text: value }: Record<string, any>) => value).join('') ?? '');
+    if (content.kind === 'inlineString') return text('text' in content.value ? content.value.text : content.value.runs.map(run => run.text).join(''));
     if (content.kind === 'sharedString') return text(sharedStrings[content.index]?.text ?? '');
     if (content.kind === 'date') {
         try { return number(xlsxIsoDateSerial(content.iso, dateSystem)); }
@@ -3096,7 +3112,7 @@ function withPreferredFormat(value: Record<string, any>, format: Record<string, 
     };
     return value.kind === 'array' ? array(value.rows.map((row: any[]) => row.map(apply))) : apply(value);
 }
-function number(value: any) { return Object.freeze({ kind: 'number', value }); }
+function number(value: number) { return Object.freeze({ kind: 'number', value }); }
 function text(value: string) { return Object.freeze({ kind: 'text', value }); }
 function boolean(value: boolean) { return Object.freeze({ kind: 'boolean', value }); }
 function error(code: string) { return Object.freeze({ kind: 'error', code }); }

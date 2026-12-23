@@ -61,7 +61,7 @@ export function calculateTrial(ast:WorkbookSnapshot,request:WorkbookTrial,signal
       dependencies:deps.slice(0,limit),dependencyCount:deps.length};
   });
   signal?.throwIfAborted();
-  const diagnostics=result.diagnostics.filter((d:{sheetId:string;cell:string})=>!hidden(d.sheetId,d.cell));
+  const diagnostics=result.diagnostics.filter(d=>!d.sheetId || !hidden(d.sheetId,d.cell));
   return structuredClone({target,policy,metrics:result.metrics,cells:output,rulesVersion:profileVersion,
     calculation:{mode:ast.workbook.calculation?.mode??'auto',locale:target.language,
       dateSystem:ast.workbook.properties.dateSystem,isolated:true},

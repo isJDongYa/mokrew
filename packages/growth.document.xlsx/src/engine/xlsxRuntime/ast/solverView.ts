@@ -14,8 +14,10 @@ type Sheet = { id: string; name: string };
 type Model = { cells: readonly Cell[]; opaqueSource?: boolean; mergedRanges?: { reference: string }[];
   protectedRanges?: SheetProtectionRanges; protection?: DocumentFields;
   cellPresentations?: ReadonlyMap<string, { resolvedStyle?: { protection?: { locked?: boolean } } }> };
-type Workbook = { workbook: { sheets: Sheet[] }; worksheets: ReadonlyMap<string, Model>; sharedStrings?: unknown };
-type SheetContext = { sheet: Sheet; model: Model; cells: Map<string, Cell> };
+type Workbook = { workbook: import('../spreadsheet/calculationTypes.js').CalendarWorkbook;
+  worksheets: ReadonlyMap<string, Model & import('../spreadsheet/calculationTypes.js').CalculationSheet>;
+  sharedStrings?: import('../spreadsheet/calculationTypes.js').StringTable };
+type SheetContext = { sheet: Sheet; model: Model & import('../spreadsheet/calculationTypes.js').CalculationSheet; cells: Map<string, Cell> };
 type Coordinate = { row: number; column: number };
 type Ref = { sheetId: string; cell: string };
 type Area = { sheetId: string; top: number; left: number; bottom: number; right: number };
@@ -140,9 +142,15 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
   if (result.status!=='optimal') return {status:result.status};
 
   // Independently check the proposed vector with the workbook formula engine before enabling writes.
-  const updates = new Map(variables.map((cell,index)=>[cell,result.values[index]]));
+  const updates = new Map<string,number>();
+  for (const [index,cell] of variables.entries()) {
+    const value=result.values[index];
+    if (value===undefined || !Number.isFinite(value)) return {status:'unverified'};
+    updates.set(cell,value);
+  }
   const modeled = new Map(ast.worksheets);
-  const cells = current.model.cells.filter(cell=>!updates.has(cell.reference));
+  const sourceSheet: import('../spreadsheet/calculationTypes.js').CalculationSheet = current.model;
+  const cells = sourceSheet.cells.filter(cell=>!updates.has(cell.reference));
   for (const [reference,value] of updates) cells.push({reference,...parseXlsxCellReference(reference),content:{kind:'number',value}});
   modeled.set(current.sheet.id,{...current.model,cells});
   const references = new Map<string,[string,string]>();

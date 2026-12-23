@@ -20,7 +20,7 @@ type FillSheet = {
   cellPresentations?:ReadonlyMap<string,{effectiveStyleIndex:number;resolvedStyle?:{numberFormat?:{code?:string}}}>;
 };
 type FillWorkbook = {
-  worksheets:ReadonlyMap<string,FillSheet>; workbook:{properties:{dateSystem:'1900'|'1904'}};
+  worksheets:ReadonlyMap<string,FillSheet>; workbook:{sheets: readonly import('../spreadsheet/spreadsheetTypes.js').XlsxWorkbookSheetModel[];properties:{dateSystem:'1900'|'1904'}};
   sharedStrings?:readonly {text?:string}[]; columnDigitWidth:number;
 };
 type Axis = { size(index: number): number };

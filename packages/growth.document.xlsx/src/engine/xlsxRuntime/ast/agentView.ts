@@ -156,8 +156,9 @@ type Workbook = WorkbookAccess & import('./queryRefresh.js').DataSources & {
 };
 export type XlsxReadAst = {
   kind: 'xlsx.workbook-ast';
-  workbook: Workbook;
-  worksheets: ReadonlyMap<string, Worksheet>;
+  workbook: Workbook & import('../spreadsheet/calculationTypes.js').CalendarWorkbook;
+  worksheets: ReadonlyMap<string, Worksheet & Omit<import('../spreadsheet/calculationTypes.js').CalculationSheet, 'cells'> &
+    {cells:readonly (Cell & import('../spreadsheet/calculationTypes.js').CalculationCell)[]}>;
   sharedStrings: readonly { text?: string; referenceCount?: number }[];
   numberFormatRanges?:readonly {sheetId:string;range:Range;format:{source:string}}[];
   textResources?: {styles:unknown; theme?:unknown};
@@ -307,7 +308,7 @@ function cellView(cell: Cell, ast: XlsxReadAst, sheet: Worksheet, environment?: 
     ...(cell.missingArray ? {valueEditBlocked:'missing-array-formula'} : {}),
     storageType: cell.storageType, valueKind: cell.content?.kind ?? (cell.missingArray?'unavailable':'blank'), value,
     ...(richResult?.fields ? {valueFields:{kind:richResult.kind,count:richResult.fields.size,
-      names:Array.from(richResult.fieldNames.values() as Iterable<string>).slice(0,256)}} : {}),
+      names:Array.from(richResult.fieldNames?.values() ?? []).slice(0,256)}} : {}),
     ...(richResult?.iconIndex!==undefined ? {iconIndex:richResult.iconIndex} : {}),
     ...(cell.content?.kind==='number' && cell.content.preferredFormat!==undefined ? {preferredFormat:cell.content.preferredFormat} : {}),
     formattedValue:displayImage?.issue==='missing-id' ? '#REF!' : clipped(formattedXlsxValue(ast,sheet,cell,scalar),maxValue),
@@ -993,7 +994,7 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
   }
   const sheet = sheetId === undefined ? undefined : workbook.sheets.find(item => item.id === sheetId);
   if (sheetId !== undefined && !sheet) throw new Error('当前 XLSX AST 中没有工作表 ' + sheetId);
-  const worksheet = sheet ? ast.worksheets.get(sheet.id) : undefined;
+  const worksheet:Worksheet|undefined = sheet ? ast.worksheets.get(sheet.id) : undefined;
   const part=sheet&&ast.source?.xmlParts.get(sheet.partPath);
   if (worksheet?.opaqueSource && scope !== 'sheet' && scope !== 'names' && scope !== 'diagnostics') {
     throw Object.assign(new Error('当前 XLSX 工作表无法解析，不能将不可读数据作为空白返回'),{code:'XLSX_OPAQUE_SHEET',state:gridSourceState(part,worksheet)});
@@ -1068,8 +1069,8 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
     }
     if (sheet && !worksheet) throw new Error('当前 XLSX 工作表没有可读取的单元格网格');
     const unreadable = sheet ? [] : workbook.sheets.filter(item => !ast.worksheets.has(item.id) || ast.worksheets.get(item.id)?.opaqueSource);
-    const sheets=sheet?[sheet]:workbook.sheets;
-    const large=sheets.reduce((count,s)=>count+(ast.worksheets.get(s.id)?.cells.length??0),0)>scanBudget;
+    const sheets:readonly Sheet[]=sheet?[sheet]:workbook.sheets;
+    const large=sheets.reduce<number>((count,s)=>count+(ast.worksheets.get(s.id)?.cells.length??0),0)>scanBudget;
     return { ...(unreadable.length ? { incomplete: true, unreadableSheetCount: unreadable.length,
       unreadableSheetIds:unreadable.slice(0,100).map(item=>item.id) } : {}),
       ...(large || budget!==undefined ? windowPage(sheets,ast,offset,limit,environment,undefined,query!.toLowerCase(),target,budget) :
@@ -1182,12 +1183,12 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
     // and each terminal instead of materializing millions of cells.
     let graphSource=ast;
     if(worksheet.pages && [...ast.worksheets.values()].every(s=>s.pages)){
-      const worksheets=new Map<string,Worksheet>();
+      const worksheets=new Map(ast.worksheets);
       for (const [id,sheet] of ast.worksheets) {
         const pages=sheet.pages!;
         const subset=id===sheetId ? [...pages.read(range.start.row)] : [];
         if(pages.terminal && !subset.includes(pages.terminal))subset.push(pages.terminal);
-        worksheets.set(id,{...sheet,rows:[],cells:subset as unknown as Cell[]});
+        worksheets.set(id,{...sheet,rows:[],cells:subset});
       }
       graphSource={...ast,worksheets};
     }

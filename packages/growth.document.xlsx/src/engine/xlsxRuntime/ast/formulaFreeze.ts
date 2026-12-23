@@ -7,7 +7,9 @@ import { selectionRanges } from './selectionView.js';
 type Cell = { reference:string; row:number; column:number; formula?:{kind:string}; formulaMembership?:unknown };
 type Worksheet = { cells:readonly Cell[]; opaqueSource?:boolean; protection?:DocumentFields; protectedRanges?:SheetProtectionRanges;
   cellPresentations?:ReadonlyMap<string,{resolvedStyle?:{protection?:{locked?:boolean}}}> };
-type Workbook = { workbook:unknown; worksheets:ReadonlyMap<string,Worksheet>; sharedStrings?:unknown };
+type Workbook = { workbook:import('../spreadsheet/calculationTypes.js').CalendarWorkbook;
+  worksheets:ReadonlyMap<string,Worksheet & import('../spreadsheet/calculationTypes.js').CalculationSheet>;
+  sharedStrings?:import('../spreadsheet/calculationTypes.js').StringTable };
 
 export function planXlsxFormulaFreeze(ast:Workbook,request:DocumentFields,formulaEnvironment?:XlsxFormulaEnvironment) {
   const ranges=selectionRanges(request.ranges);
@@ -22,7 +24,7 @@ export function planXlsxFormulaFreeze(ast:Workbook,request:DocumentFields,formul
     sheet.cellPresentations?.get(cell.reference)?.resolvedStyle?.protection?.locked!==false));
   const values:{cell:string;value:number}[]=[];
   if(eligible.length) {
-    const calculated=calculateXlsxModel(ast.workbook as Record<string, unknown>,ast.worksheets,ast.sharedStrings as Parameters<typeof calculateXlsxModel>[2],
+    const calculated=calculateXlsxModel(ast.workbook,ast.worksheets,ast.sharedStrings ?? [],
       {references:eligible.map(cell=>[id,cell.reference]),preserveUnavailable:false,skipDataTables:true,formulaEnvironment});
     const unavailable=new Set(calculated.unavailable);
     for(const cell of eligible) {

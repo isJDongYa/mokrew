@@ -13,9 +13,9 @@ export function manualCalculationPending(ast:object, calculation?:{mode?:string;
 }
 
 interface SnapshotSource {
-  workbook?: unknown;
-  worksheets: ReadonlyMap<string,unknown>;
-  sharedStrings?: readonly unknown[];
+  workbook: import('./calculationTypes.js').CalendarWorkbook;
+  worksheets: ReadonlyMap<string,import('./calculationTypes.js').CalculationSheet>;
+  sharedStrings?: import('./calculationTypes.js').StringTable;
 }
 
 export type FormulaIssue = {
@@ -39,7 +39,7 @@ export function formulaSnapshot(ast:SnapshotSource, formulaEnvironment?:XlsxForm
   const key = formulaContextKey(formulaEnvironment);
   const cached = snapshots.get(ast);
   if (cached && cached.key === key && cached.rtd === formulaEnvironment?.rtd) return cached.result;
-  const result = calculateXlsxModel(ast.workbook as Record<string, unknown>,ast.worksheets,ast.sharedStrings ?? [],{
+  const result = calculateXlsxModel(ast.workbook,ast.worksheets,ast.sharedStrings ?? [],{
     skipDataTables:true,preserveUnavailable:true,snapshot:true,formulaEnvironment,
   });
   snapshots.set(ast,{key,result,rtd:formulaEnvironment?.rtd});

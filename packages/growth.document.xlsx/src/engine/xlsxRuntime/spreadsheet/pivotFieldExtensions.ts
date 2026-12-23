@@ -15,7 +15,7 @@ const guids={
   pivotTableDefinition:['962EF5D1-5CA2-4C93-8EF4-DBF5C05439D2'],
 };
 type Role=keyof typeof guids;
-type Feature={role:string; ns:string; index:number; [k:string]:unknown};
+type Feature={pivotShowAs?:string; role:string; ns:string; index:number; [k:string]:unknown};
 const known=(e:Element)=>Object.hasOwn(guids,e.name.localName)&&
   (e.name.namespaceUri===x14 || e.name.namespaceUri===x15 && guids[e.name.localName as Role][1]!==undefined);
 function fail(why:string):never{throw new Error('XLSX PivotTable extension: '+why)}

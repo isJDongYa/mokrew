@@ -3,8 +3,8 @@ import { validateSpreadsheetText } from '../spreadsheet/spreadsheetText.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference } from '../spreadsheet/cellReference.js';
 import { rowExpression, terminalExpression, translateRow, type PlainGridSource } from '../spreadsheet/gridSource.js';
 
-type Cell = Readonly<{row:number;column:number;reference:string;id:string;formula?:{kind:string;text:string};
-  content?:{kind:string;value?:unknown;lexical?:string};formulaResultSource?:string}>;
+type Cell = Readonly<{row:number; column:number; reference:string; id:string; formula?:{kind:'normal';text:string};
+  content?:ReturnType<PlainGridSource['cells']>[number]['content']; formulaResultSource?:'calculated'|'edited-cache'|'derived-on-open'}>;
 type Row = readonly Cell[];
 type Patch = {row:number;column:number;value?:Cell};
 
@@ -170,11 +170,11 @@ export class XlsxRowPages {
         const {formula,content}=value;
         if(formula && (formula.kind!=='normal' || !rowExpression(formula.text,row) && !terminalExpression(formula.text,row)) ||
           content && !['number','boolean','inlineString'].includes(content.kind) ||
-          content?.kind==='inlineString' && (content.value as {kind?:string})?.kind!=='plain')
+          content?.kind==='inlineString' && content.value?.kind!=='plain')
           throw Object.assign(new Error('Unsupported content in a paged XLSX row'),{code:'XLSX_PAGED_CONTENT',cell:value.reference});
-        if (content?.kind==='inlineString') validateSpreadsheetText((content.value as {text:string}).text);
-        const frozenContent=content && Object.freeze({...content,
-          ...(content.kind==='inlineString' && {value:Object.freeze({...content.value as object})})});
+        if (content?.kind==='inlineString') validateSpreadsheetText(content.value.text);
+        const frozenContent=content && (content.kind==='inlineString'
+          ? Object.freeze({...content,value:Object.freeze({...content.value})}) : Object.freeze({...content}));
         current.set(column,Object.freeze({...value,...(formula && {formula:Object.freeze({...formula})}),
           ...(frozenContent && {content:frozenContent})}));
       }
@@ -217,7 +217,7 @@ export class XlsxRowPages {
         for(let row=start;row<=end;row++){
           const input=this.read(row).find(c=>c.column===column)?.content;
           scanned++;
-          if(input?.kind==='number')sum.add(input.value as number);
+          if(input?.kind==='number')sum.add(input.value);
           else if(input&&!['boolean','inlineString','blank'].includes(input.kind))throw new Error('Invalid paged aggregate');
         }
         parts=Object.freeze(sum.components());
@@ -289,7 +289,7 @@ export class XlsxRowPages {
     return vector(this.rowCount,at=>{
       const index=this.number(at);
       return Object.freeze({index,...(this.hidden(index)&&{hidden:true}),cells:Object.freeze(this.read(index).map(c=>{
-        const value=c.content?.kind==='inlineString' ? (c.content.value as {text:string}).text : c.content?.value;
+        const value=c.content?.kind==='inlineString' ? c.content.value.text : c.content?.value;
         return Object.freeze({ref:c.reference,row:index,column:c.column,rawValue:value,value:String(value??''),occupied:true,
           ...(c.formula && {formula:c.formula.text})});
       }))});

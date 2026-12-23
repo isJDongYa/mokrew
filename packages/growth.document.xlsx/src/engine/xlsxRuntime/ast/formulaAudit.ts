@@ -13,7 +13,7 @@ const graphs = new WeakMap();
 export function readXlsxFormulaAudit(ast: SpreadsheetReadView, request: Record<string, any>, formulaEnvironment: CalculationContext) {
     const allSheets = ast.workbook.sheets;
     const describe = (area: Record<string, any>, extra: Record<string, any> = {}) => {
-        const sheet = allSheets.find((sheet: Record<string, unknown>) => sheet.id === area.sheetId);
+        const sheet = allSheets.find((sheet) => sheet.id === area.sheetId);
         return { ...area, ...extra, name: sheet?.name ?? area.sheetId,
             visible: sheet?.state !== 'hidden' && sheet?.state !== 'veryHidden',
             start: formatXlsxCellReference({ row: area.top, column: area.left }), end: formatXlsxCellReference({ row: area.bottom, column: area.right }) };
@@ -69,11 +69,11 @@ function readSpillAudit(ast: SpreadsheetReadView, sheetId: string, source: Recor
 }
 
 function readDefinedNameAudit(ast: SpreadsheetReadView, request: Record<string, any>, describe: (...args: any[]) => any) {
-    const sheets = ast.workbook.sheets.flatMap((sheet: Record<string, any>) => {
+    const sheets = ast.workbook.sheets.flatMap((sheet) => {
         const model = ast.worksheets.get(sheet.id);
         return model && !model.opaqueSource ? [{ sheet, model }] : [];
     });
-    const current = request.sheet === undefined ? sheets[0] : sheets.find((item: Record<string, any>) => item.sheet.id === request.sheet);
+    const current = request.sheet === undefined ? sheets[0] : sheets.find((item) => item.sheet.id === request.sheet);
     if (!current) throw new Error('找不到工作表');
     const context = createXlsxReferenceContext({definedNames: ast.workbook.definedNames}, sheets);
     const name = request.name.toLocaleLowerCase('und');

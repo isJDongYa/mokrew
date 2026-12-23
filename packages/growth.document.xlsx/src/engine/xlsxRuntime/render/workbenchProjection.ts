@@ -81,10 +81,10 @@ interface WorkbookAst {
   metadataCatalog?: {richValues?:unknown};
   columnDigitWidth: number;
   conditionalStyles: readonly unknown[];
-  sharedStrings?: { text?: string; kind?: string; phoneticRuns?: readonly unknown[] }[];
+  sharedStrings?: { text?: string; kind?: string; phoneticRuns?: readonly {text:string}[] }[];
   textResources?: { styles: { namedStyles: { name: string; hidden: boolean }[] };
     theme?: { fontSchemeName:string; formatScheme:{name:string}; fonts:{major:{latin:string};minor:{latin:string}}; colorSchemeName: string; colors: Record<string, { rgb: string }> } };
-  workbook: {
+  workbook: import('../spreadsheet/calculationTypes.js').CalendarWorkbook & {
     sheets: Sheet[];
     views?: { activeTab?: number }[];
     identity?: string;
@@ -98,7 +98,7 @@ interface WorkbookAst {
     calculation?: { mode?: string; calculationCompleted?:boolean };
     definedNames?: { name: string; scope: { sheetId?: string }; formula: string; type: string; hidden?: boolean; comment?:string }[];
   };
-  worksheets: Map<string, { drawings?:{id:string;name?:string;hidden?:boolean;camera?:{source:string}}[];tables?:{id:string;numericId:number;columns:{id:number;name:string}[];
+  worksheets: Map<string, import('../spreadsheet/calculationTypes.js').CalculationSheet & { drawings?:{id:string;name?:string;hidden?:boolean;camera?:{source:string}}[];tables?:{id:string;numericId:number;columns:{id:number;name:string}[];
     filter?:{reference:string;columns:{columnId:number;criteria?:unknown}[]}}[]; name?:string; properties?: { fitToPage?: boolean; autoPageBreaks?: boolean; summaryBelow?: boolean; summaryRight?: boolean }; columnRanges: SheetLayout['columns'];
     rows: { index: number; height?: number; hidden?: boolean; customFormat?:boolean; styleIndex?:number }[];
     cells: { reference: string; row: number; column: number; formula?: { kind: string; role?:string }; formulaMembership?: unknown; content?: {kind:string;value?:unknown} }[];
@@ -536,7 +536,8 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     const cell = ast.worksheets.get(request.sheet)?.cells.find(item=>item.reference===reference);
     const expression = cell?.formula && !formulaRestricted(ast.worksheets.get(request.sheet),reference) && formulaText(cell);
     if (!expression) throw new Error('所选单元格没有可计算的公式');
-    const formulaTrace = {sheetId:request.sheet,reference,steps:[] as unknown[],limit:false};
+    const formulaTrace: NonNullable<import('../spreadsheet/calculationTypes.js').CalculationOptions['formulaTrace']> =
+      {sheetId:request.sheet,reference,steps:[],limit:false};
     calculateXlsxModel(ast.workbook,ast.worksheets,ast.sharedStrings ?? [],{
       references:[[request.sheet,reference]],skipDataTables:true,preserveUnavailable:false,formulaEnvironment,formulaTrace,
     });

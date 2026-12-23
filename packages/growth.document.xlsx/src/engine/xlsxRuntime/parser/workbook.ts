@@ -183,7 +183,7 @@ function bindWorkbook(resources: Map<string, any>, filePath: string, options: Re
   // Only derive indirect pictures when the actual formula evaluates to
   // the same display token. Never turn a stale cached string into a picture.
   if (workbook.displayImages?.partPath && !grids.size) {
-    const references=[];
+    const references:[string,string][]=[];
     for (const [id,model] of worksheets) for (const cell of (model as Record<string, any>).cells??[]) {
       if (cell.formula && !cell.displayImage && cell.content?.kind==='formulaString' &&
         cell.content.value.startsWith('=DISPIMG(')) references.push([id,cell.reference]);
