@@ -1,3 +1,4 @@
+import { abortReason } from './slide-inputs.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { renderSlidePictureEffects } from './slide-picture-effects.js';
 import type { OfficeFile } from '@mokrew/document/ui/office-workbench';
@@ -160,7 +161,7 @@ export function createSlideResources(host: SlideResources, local: (text: Caption
     const existing = cache.get(key);
     if (existing) return existing.ready;
     const signal = show?.signal ?? slideMediaRequests.signal;
-    if (signal.aborted) return Promise.reject(signal.reason);
+    if (signal.aborted) return Promise.reject(abortReason(signal));
     const asset = show ? show.read(key)
       : host.read(key, host.version()?.revision, signal);
     const ready = asset.then(({ mime, base64 }) => {

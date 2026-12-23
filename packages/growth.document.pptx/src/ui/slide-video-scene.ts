@@ -1,3 +1,4 @@
+import { abortReason } from './slide-inputs.js';
 import { pptxEffectPlayback, pptxVideoRoute, pptxCueStart, pptxAdvanceSettings } from '@mokrew/pptx-shared/pptx-timeline';
 import { pptxTransitionDuration } from '@mokrew/pptx-shared/pptx-transition';
 import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
@@ -241,6 +242,6 @@ function mediaReady(media: HTMLMediaElement, event: 'loadeddata' | 'seeked', sig
     const timeout = setTimeout(() => done(new Error('本机媒体解码超时。')), 15000);
     media.addEventListener(event, () => done(), { signal: events.signal });
     media.addEventListener('error', () => done(new Error('无法解码文稿中的视频。')), { signal: events.signal });
-    signal.addEventListener('abort', () => done(signal.reason), { signal: events.signal });
+    signal.addEventListener('abort', () => done(abortReason(signal)), { signal: events.signal });
   });
 }

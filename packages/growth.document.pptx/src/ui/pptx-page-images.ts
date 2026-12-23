@@ -180,10 +180,10 @@ export function openPageImages(app: Workbench, options: Options): void {
     background.parentElement!.hidden = format.value === '0' && (output.value !== '2' || transparent.checked);
     color.parentElement!.hidden = position.parentElement!.hidden = alpha.parentElement!.hidden = !watermark.value.trim();
     status.textContent = local('生成预览…', 'Rendering…');
-    timer = window.setTimeout(() => build(token).catch(error => {
+    timer = window.setTimeout(() => build(token).catch((error: unknown) => {
       if (token !== version) return;
       clear();
-      status.textContent = error.message;
+      status.textContent = error instanceof Error ? error.message : String(error);
     }), 240);
   };
   settings.addEventListener('input', refresh);

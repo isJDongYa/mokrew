@@ -1,3 +1,4 @@
+import { slideValues } from './slide-inputs.js';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { chartElementOptions } from './slide-chart-element-options.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
@@ -149,7 +150,7 @@ export function openSlideChartTool(app: Workbench, anchor: HTMLElement, tool: Sl
         const point = records(seriesAppearance?.points).find(item => item.index === target.pointIndex);
         const indices = Array.isArray(seriesAppearance?.indices) ? seriesAppearance.indices : [];
         const index = indices.indexOf(target.pointIndex);
-        const initial = stringValue(point?.text) || (Array.isArray(series?.categories) ? stringValue(series.categories[index]) : '');
+        const initial = stringValue(point?.text) || stringValue(slideValues(series?.categories)?.[index]);
         if (series && index >= 0) editText(['数据标签文字', 'Data label text'], initial, text =>
           apply('setChartPointLabel', { seriesIndex: series.index, pointIndex: target.pointIndex, text }), point?.textEditable !== false);
         const extensions=object(series?.labelExtensions);

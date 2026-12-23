@@ -1,4 +1,4 @@
-import { slideFramePainter, type SlideFrame } from './slide-author-frames.js';
+import { slideFramePainter, readSlideFrame } from './slide-author-frames.js';
 import { refreshSlideFonts } from './slide-typography.js';
 import { solvePptxTextFit } from '@mokrew/pptx-shared/pptx-text-fit';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -73,7 +73,8 @@ export function fitSlideTextBox(box: HTMLElement, shape: HTMLElement, layout: Fi
   configured: ReturnType<typeof configureSlideTextBox>, showClipping?: (clipped: boolean) => void, signal?: AbortSignal,
   paragraphTabs: ReadonlyMap<Element, SlideTabLayout> = new Map(), measured?: unknown, source = '') {
   let pending:Promise<unknown>|undefined;
-  let frame=measured as SlideFrame | undefined;
+  const initialFrame = readSlideFrame(measured);
+  let frame=initialFrame;
   const makePainter=()=>frame?.lines?.length && source ? slideFramePainter(box,shape,frame,source) : undefined;
   let paint=makePainter();
   const horizontal = configured.direction === 'horizontal';
@@ -197,7 +198,7 @@ export function fitSlideTextBox(box: HTMLElement, shape: HTMLElement, layout: Fi
     const selection=box.hasAttribute('data-slide-inline-editor') ? slideInlineSelection(box) : undefined;
     pending=undefined;
     paint?.clear();
-    frame=((event as CustomEvent).detail ?? measured) as SlideFrame;
+    frame=('detail' in event ? readSlideFrame(event.detail) : undefined) ?? initialFrame;
     paint=makePainter();
     check();
     if (selection) setSlideInlineSelection(box,selection);
@@ -211,13 +212,13 @@ export function fitSlideTextBox(box: HTMLElement, shape: HTMLElement, layout: Fi
     paint?.clear();
     source=content;
     pending=probe;
-    frame=restore ? measured as SlideFrame : undefined;
+    frame=restore ? initialFrame : undefined;
     paint=makePainter();
     if (!probe) return;
     const accept=(data?:unknown)=>{
       if (pending!==probe || signal?.aborted || !box.isConnected) return;
       pending=undefined;
-      frame=data as SlideFrame|undefined;
+      frame=readSlideFrame(data);
       paint=makePainter();
       check();
     };

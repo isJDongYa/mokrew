@@ -184,6 +184,7 @@ async function showImport(host: SlideFileHost, file: OfficeFile, check: () => vo
   const { content, resource, release } = await readSlideSource(read, file.base64, { position }, signal);
   const base = obj(content.presentation);
   const pages = list(base.slides);
+  const matches = list(content.layoutMatches);
   try {
     check();
     if (!pages.length) throw new Error(local(['所选演示文稿没有可插入的幻灯片', 'The selected presentation has no slides to insert']));
@@ -191,7 +192,7 @@ async function showImport(host: SlideFileHost, file: OfficeFile, check: () => vo
       source: file.name,
       destination: local([`插入到第 ${position} 页之后`, `Insert after slide ${position}`]) + (destination ? ' · ' + destination : ''),
       pages: pages.map((page, index) => {
-        const match = obj(Array.isArray(content.layoutMatches) && content.layoutMatches[index]);
+        const match = matches[index] ?? {};
         const label = (entry: Fields) => text(entry.name) || text(entry.type) || '—';
         const from = label(obj(match.source)), to = label(obj(match.target));
         const unmatched = number(match.unmatched);

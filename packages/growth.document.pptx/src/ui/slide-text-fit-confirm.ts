@@ -1,3 +1,4 @@
+import { abortReason } from './slide-inputs.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { object } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
@@ -37,7 +38,7 @@ export function confirmSlideTextFit(app: Workbench, plan: Fields, signal: AbortS
     const close=()=>{
       signal.removeEventListener('abort',abort);
       dialog.remove();
-      if(signal.aborted) reject(signal.reason);
+      if(signal.aborted) reject(abortReason(signal));
       else resolve(dialog.returnValue==='adjust' && !accept.disabled?'adjust':dialog.returnValue==='text'?'text':'cancel');
     };
     choices.append(button(local(['保留草稿','Keep draft']),abort),

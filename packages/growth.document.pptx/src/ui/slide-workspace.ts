@@ -136,7 +136,8 @@ export function createSlideWorkspace(session: SlideEditorHost, cursor: SlideEdit
 
   function storedSelection(target: Fields) {
     try {
-      const selected = obj(JSON.parse(localStorage.getItem(slideSelectionKey) ?? '{}'));
+      const stored: unknown = JSON.parse(localStorage.getItem(slideSelectionKey) ?? '{}');
+      const selected = obj(stored);
       if (selected.slideId === target.id && Array.isArray(selected.ids)) {
         const ids = selected.ids.filter((id: unknown): id is string => typeof id === 'string');
         return { ids, cell: text(selected.cell) || undefined, cellEnd: text(selected.cellEnd) || undefined };

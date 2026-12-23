@@ -20,8 +20,9 @@ export function pptxChartRestriction(chart: Fields, target: PptxChartType): Char
   if (!appearance.plot || !chart.canChangeChartType) return 'source';
   if (target === 'bar' || target === 'line') return;
   const series = records(chart.series);
-  const categories = series[0]?.categories;
-  if (!Array.isArray(categories) || !categories.length || series.some(s => !Array.isArray(s.values)
+  const raw = series[0]?.categories;
+  const categories: readonly unknown[] = Array.isArray(raw) ? raw : [];
+  if (!categories.length || series.some(s => !Array.isArray(s.values)
     || s.values.length !== categories.length || !Array.isArray(s.categories)
     || s.categories.length !== categories.length || s.categories.some((x,i) => x !== categories[i]))) return 'categories';
   const axes = records(chart.axes);

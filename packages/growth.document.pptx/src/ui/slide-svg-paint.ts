@@ -1,3 +1,4 @@
+import { abortReason } from './slide-inputs.js';
 const svgNamespace = 'http://www.w3.org/2000/svg';
 const xlinkNamespace = 'http://www.w3.org/1999/xlink';
 const geometry = new Set(['circle', 'ellipse', 'line', 'path', 'polygon', 'polyline', 'rect', 'text', 'tspan', 'textPath']);
@@ -21,7 +22,7 @@ export async function slideSvgPaintTargets(source: Uint8Array, paint: SlideSvgPa
   frame.srcdoc = '<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; font-src data:"><body style="margin:0">';
   signal?.throwIfAborted();
   const boot = new Promise<void>((resolve, reject) => {
-    const cancel = () => reject(signal?.reason);
+    const cancel = () => reject(abortReason(signal));
     frame.addEventListener('load', () => {
       signal?.removeEventListener('abort', cancel);
       resolve();
@@ -35,7 +36,9 @@ export async function slideSvgPaintTargets(source: Uint8Array, paint: SlideSvgPa
     const preview = frame.contentDocument;
     const win = frame.contentWindow;
     if (!preview || !win) throw new Error('SVG paint inspection is unavailable');
-    const root = preview.importNode(parser.documentElement, true) as unknown as SVGSVGElement;
+    const svgRoot = parser.querySelector('svg');
+    if (!svgRoot || !svgRoot.isSameNode(parser.documentElement)) throw new TypeError('Invalid SVG graphic');
+    const root = preview.importNode(svgRoot, true);
     const ordered = [root, ...Array.from(root.querySelectorAll<SVGElement>('*'))];
     if (ordered.length > 100_000) throw new RangeError('SVG picture has too many elements to recolor');
     const ordinals = new Map(ordered.map((node, index) => [node, index]));

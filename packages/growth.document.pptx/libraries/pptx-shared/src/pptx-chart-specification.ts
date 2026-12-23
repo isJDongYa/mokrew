@@ -1,17 +1,23 @@
 export const pptxSeriesColors = Object.freeze(['4279B5','D27645','408370','8A63A1','B79C46','6890A1']);
 export const chartTypes = ['bar', 'line', 'pie', 'scatter', 'area', 'doughnut', 'radar', 'bubble', 'surface', 'stock'] as const;
-type PlotType = typeof chartTypes[number];
 type ChartValue = number | '';
 type DataSeries = Readonly<{
   name: string; categories: readonly (string | number)[]; values: readonly ChartValue[]; bubbleSizes?: readonly ChartValue[];
 }>;
 type Input = Record<string, unknown>;
+function inputRecord(value: unknown): value is Input {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+function inputList(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
 const defaultBands = ['37659F','5DA3BA','84BA95','F2C45D','D77145'];
 
 function choice<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
   if (value === undefined) return fallback;
-  if (!allowed.includes(value as T)) throw new TypeError('Invalid chart option. Expected one of ' + allowed.join(', '));
-  return value as T;
+  const match = allowed.find(item => item === value);
+  if (match === undefined) throw new TypeError('Invalid chart option. Expected one of ' + allowed.join(', '));
+  return match;
 }
 function within(value: unknown, min: number, max: number, fallback: number): number {
   if (value === undefined) return fallback;
@@ -21,17 +27,17 @@ function within(value: unknown, min: number, max: number, fallback: number): num
   return value;
 }
 function numbers(values: unknown, count: number, field: string, blanks: boolean) {
-  if (!Array.isArray(values) || values.length !== count) throw new TypeError(field + ' must match the point count');
+  if (!inputList(values) || values.length !== count) throw new TypeError(field + ' must match the point count');
   return Object.freeze(Array.from(values, (value): ChartValue => {
     if (blanks && (value === null || value === '')) return '';
-    if (!Number.isFinite(value)) throw new TypeError('Chart ' + field + ' must be finite');
+    if (typeof value !== 'number' || !Number.isFinite(value)) throw new TypeError('Chart ' + field + ' must be finite');
     return value;
   }));
 }
 function axisRange(value: unknown) {
   if (value === undefined) return {};
-  if (!value || typeof value !== 'object') throw new TypeError('Invalid numeric axis');
-  const { min, max } = value as Input;
+  if (!inputRecord(value)) throw new TypeError('Invalid numeric axis');
+  const { min, max } = value;
   if (typeof min !== 'number' || typeof max !== 'number' || !Number.isFinite(min) || !Number.isFinite(max) || max <= min) {
     throw new RangeError('Chart axis requires an increasing finite range');
   }
@@ -50,10 +56,10 @@ function dateSerial(value: unknown) {
 }
 export function newPptxChartSpec(command: Input, strict: boolean) {
   const { title = '', series: data } = command;
-  const chartType = command.chartType as PlotType;
-  if (!chartTypes.includes(chartType)) throw new TypeError('Office chart type is unsupported: ' + chartType);
+  const chartType = chartTypes.find(type => type === command.chartType);
+  if (!chartType) throw new TypeError('Office chart type is unsupported: ' + command.chartType);
   if (typeof title !== 'string') throw new TypeError('Office chart title must be a string');
-  if (!Array.isArray(data) || !data.length) throw new TypeError('Office chart series must be a non-empty array');
+  if (!inputList(data) || !data.length) throw new TypeError('Office chart series must be a non-empty array');
   const xy = chartType === 'bubble' || chartType === 'scatter';
   const radial = chartType === 'doughnut' || chartType === 'pie';
   const stock = chartType === 'stock';
@@ -62,14 +68,15 @@ export function newPptxChartSpec(command: Input, strict: boolean) {
   if (surface && data.length < 2) throw new TypeError('Surface charts require at least two rows');
   if (stock && ![3,4].includes(data.length)) throw new TypeError('Stock series must be [Open,] High, Low, Close');
   if (data.length * (chartType === 'bubble' ? 3 : 2) > 16384) throw new RangeError('Office chart exceeds the worksheet width');
-  const series = Object.freeze(Array.from(data, (input, index): DataSeries => {
-    if (typeof input?.name !== 'string') throw new TypeError('Office chart series name must be a string');
+  let firstCategories: DataSeries['categories'] | undefined;
+  const series = Object.freeze(Array.from(data, (input): DataSeries => {
+    if (!inputRecord(input) || typeof input.name !== 'string') throw new TypeError('Office chart series name must be a string');
     const source = input.values ?? (xy ? input.yValues : undefined);
-    const count = source?.length;
-    if (!Array.isArray(source) || !count || count > 1048575) throw new RangeError('Chart series values must fit worksheet rows');
+    if (!inputList(source) || !source.length || source.length > 1048575) throw new RangeError('Chart series values must fit worksheet rows');
+    const count = source.length;
     const values = numbers(source, count, 'values', !surface && !stock);
     const raw = xy ? input.xValues ?? input.categories : input.categories;
-    if (!Array.isArray(raw) || raw.length !== count) throw new TypeError('Chart categories and values must have the same length');
+    if (!inputList(raw) || raw.length !== count) throw new TypeError('Chart categories and values must have the same length');
     const categories = xy ? numbers(raw, count, 'xValues', true) : Object.freeze(Array.from(raw, label => {
       if (stock) return dateSerial(label);
       if (typeof label !== 'string') throw new TypeError('Chart categories must be strings');
@@ -82,11 +89,12 @@ export function newPptxChartSpec(command: Input, strict: boolean) {
     const sizes = chartType === 'bubble' ? numbers(input.bubbleSizes, count, 'bubbleSizes', true) : undefined;
     if (sizes?.some(value => value !== '' && value < 0)) throw new RangeError('Bubble sizes cannot be negative');
     if (input.bubbleSizes !== undefined && !sizes) throw new TypeError('Only bubble charts accept bubbleSizes');
-    if (index > 0 && !xy && (surface || stock || chartType === 'radar' || command.grouping === 'stacked')
-      && (count !== data[0].categories.length || categories.some((item, i) =>
-        item !== (stock ? dateSerial(data[0].categories[i]) : data[0].categories[i])))) {
+    const first = firstCategories;
+    if (first && !xy && (surface || stock || chartType === 'radar' || command.grouping === 'stacked')
+      && (count !== first.length || categories.some((item, i) => item !== first[i]))) {
       throw new TypeError('All series must use the same category order');
     }
+    firstCategories ??= categories;
     return Object.freeze({ name: input.name, categories, values, ...(sizes ? { bubbleSizes: sizes } : {}) });
   }));
   if (stock) for (let i = 0; i < series[0]!.values.length; i++) {
@@ -100,7 +108,7 @@ export function newPptxChartSpec(command: Input, strict: boolean) {
   const marker = chartType === 'line' && command.marker !== undefined
     ? choice(command.marker, ['circle','diamond','square','triangle','star','none'] as const, 'circle') : undefined;
   const bands = surface ? command.bandColors ?? defaultBands : [];
-  if (!Array.isArray(bands) || surface && (!bands.length || bands.length > 256)) throw new TypeError('Invalid surface color bands');
+  if (!inputList(bands) || surface && (!bands.length || bands.length > 256)) throw new TypeError('Invalid surface color bands');
   const colors = Object.freeze(Array.from(bands, color => {
     if (typeof color !== 'string' || !/^#?[a-f0-9]{6}$/iu.test(color)) throw new TypeError('Invalid surface band color');
     return color.replace(/^#/u, '').toUpperCase();

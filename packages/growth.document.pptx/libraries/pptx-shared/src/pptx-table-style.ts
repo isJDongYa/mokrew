@@ -87,7 +87,7 @@ export function resolvePptxTable(base: Fields, slide: Fields, table: Fields, inh
     const fill = chooseFill(object(grid[row]?.[col]?.fill ?? layers.findLast(layer => layer.fill)?.fill));
     const fallback = !fill.kind && useFallback && !tableFill.kind && (firstRow && row === 0 || table.bandedRows && row % 2);
     return { fill: fallback ? { kind: 'solid', color: '#eaf0f7' } : fill,
-      text: Object.assign({}, ...layers.map(layer => object(layer.text))) as Fields,
+      text: layers.reduce<Fields>((text, layer) => ({ ...text, ...object(layer.text) }), {}),
       width: origin ? Math.max(1, xs[origin.lastCol + 1]! - xs[col]!) : 1,
       height: origin ? Math.max(1, ys[origin.lastRow + 1]! - ys[row]!) : 1 };
   }

@@ -49,7 +49,7 @@ export function emphasize(node:HTMLElement,surface:HTMLElement,entry:PptxEffectP
     const [name,value]=entry.style;
     const key=name.slice('style.'.length);
     for(const text of animatedText(node)) {
-      const initial=Reflect.get(getComputedStyle(text),key);
+      const initial=getComputedStyle(text).getPropertyValue(key.replace(/[A-Z]/gu, letter => '-' + letter.toLowerCase()));
       const changed=key==='fontSize'?parseFloat(initial)*1.5+'px':value;
       const frames=entry.key==='bold-flash'?[initial,changed,initial]:[initial,changed];
       animations.push(text.animate(frames.map(item=>({[key]:item})),options));

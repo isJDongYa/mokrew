@@ -257,10 +257,9 @@ export function openSlidePictureCompression(app: Workbench, slides: Fields[], sl
     const names = pictureExportNames(selected.map(item => ({
       name: stringValue(item.shape.name), part: item.resource,
     })), {});
-    const files: Record<string, Uint8Array> = Object.create(null);
-    selected.forEach((item, i) => {
-      files[names[i]!] = decodeBase64((item.result ?? item.original!).url.split(',')[1]!);
-    });
+    const files = Object.fromEntries(selected.map((item, i) => [
+      names[i]!, decodeBase64((item.result ?? item.original!).url.split(',')[1]!),
+    ]));
     download.disabled = true;
     try { await exportImages(files) } finally { render() }
   }), undefined, 'flat-button');

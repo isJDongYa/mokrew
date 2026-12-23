@@ -1,6 +1,21 @@
 type Line = { start:number; end:number; paragraph:number; x:number; y:number; width:number };
 export type SlideFrame = {scale:number;displayScale?:number;clipped:boolean;exhausted:boolean;lines:Line[]};
 
+function isLine(line: unknown): line is Line {
+  return !!line && typeof line === 'object'
+    && 'start' in line && typeof line.start === 'number' && 'end' in line && typeof line.end === 'number'
+    && 'paragraph' in line && typeof line.paragraph === 'number' && 'x' in line && typeof line.x === 'number'
+    && 'y' in line && typeof line.y === 'number' && 'width' in line && typeof line.width === 'number';
+}
+
+export function readSlideFrame(value: unknown): SlideFrame | undefined {
+  if (!value || typeof value !== 'object' || !('lines' in value) || !Array.isArray(value.lines) || !value.lines.every(isLine)
+    || !('scale' in value) || typeof value.scale !== 'number' || !('clipped' in value) || typeof value.clipped !== 'boolean'
+    || !('exhausted' in value) || typeof value.exhausted !== 'boolean') return;
+  const displayScale = 'displayScale' in value && typeof value.displayScale === 'number' ? value.displayScale : undefined;
+  return { scale: value.scale, displayScale, clipped: value.clipped, exhausted: value.exhausted, lines: value.lines };
+}
+
 // Keep the logical runs for editing and lookup. Visual line fragments are
 // not paragraph breaks and add no characters to the selection or clipboard.
 export function slideFramePainter(box:HTMLElement, shape:HTMLElement, frame:SlideFrame, source:string) {

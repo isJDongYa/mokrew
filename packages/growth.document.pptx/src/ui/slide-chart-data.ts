@@ -1,3 +1,4 @@
+import { slideValues } from './slide-inputs.js';
 import { sheetRange, sheetSeriesCell } from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import type { Anchor } from '@mokrew/workbench/ui/elements';
@@ -335,8 +336,8 @@ function literalChartValues(tools:OfficeTools,panel:HTMLElement,chart:Fields,the
     const body = table.createTBody();
     header.append(element('th','',label(['类目','Category'])));
     for(const item of series) header.append(element('th','',stringValue(item.name)));
-    const values = series.map(item=>Array.isArray(item.values)?[...item.values]:[]);
-    const categories = series.map(item=>Array.isArray(item.categories)?item.categories:[]);
+    const values = series.map(item=>[...(slideValues(item.values) ?? [])]);
+    const categories = series.map(item=>slideValues(item.categories) ?? []);
     const count = Math.max(0,...values.map(items=>items.length));
     for(let row=0;row<count;row++) {
       const tr = body.insertRow();

@@ -10,8 +10,11 @@ export type SlideViewport = { slideId: string; x: number; y: number };
 function storedSlideViewport(key: string | undefined): SlideViewport | undefined {
   if (!key) return;
   try {
-    const anchor = JSON.parse(localStorage.getItem(key) ?? 'null') as SlideViewport | null;
-    if (anchor && typeof anchor.slideId === 'string' && Number.isFinite(anchor.x) && Number.isFinite(anchor.y)) return anchor;
+    const anchor: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
+    if (!anchor || typeof anchor !== 'object' || !('slideId' in anchor) || !('x' in anchor) || !('y' in anchor)) return;
+    const { slideId, x, y } = anchor;
+    if (typeof slideId === 'string' && typeof x === 'number' && Number.isFinite(x)
+      && typeof y === 'number' && Number.isFinite(y)) return { slideId, x, y };
   } catch { /* Use the initial page for a damaged view preference. */ }
 }
 

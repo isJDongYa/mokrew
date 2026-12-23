@@ -1,3 +1,4 @@
+import { slideValues } from './slide-inputs.js';
 import { slideNoteIssue } from './slide-notes-pane.js';
 import { reviewBlocks } from './slide-review-text.js';
 import { pptxDrawing3dRibbon } from './pptx-drawing-3d-ribbon.js';
@@ -3129,9 +3130,9 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
       ];
       const points: OfficeOption[] = series.flatMap(item => Array.isArray(item.values) ? item.values.map((_,index) => {
         const indices = presentationSeries.find(series => series.index === item.index)?.indices;
-        const pointIndex = Array.isArray(indices) ? indices[index] ?? index : index;
+        const pointIndex = slideValues(indices)?.[index] ?? index;
         const name = (stringValue(item.name) || 'Series ' + (numeric(item.index)+1)) + ' · '
-          + (Array.isArray(item.categories) ? stringValue(item.categories[index]) : String(index+1));
+          + (Array.isArray(item.categories) ? stringValue(slideValues(item.categories)?.[index]) : String(index+1));
         return [String(item.index) + ':' + pointIndex,[name,name]] as OfficeOption;
       }) : []);
       const axisTitle = (axis: 'category' | 'value', caption: Caption) => tools.form(caption,'type',[
