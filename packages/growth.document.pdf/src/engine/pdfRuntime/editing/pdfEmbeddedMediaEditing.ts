@@ -1,4 +1,6 @@
-import type { PdfOperation } from '../pdfTypes.js';
+import type { AnnotationBox } from './pdfAnnotationCommands.js';
+import type { PdfRefValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { ObjectWriter } from './pdfCatalogWriter.js';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import {pdfPlayableMediaType} from '../document/pdfSpecialAnnotationStructure.js';
 import {decodePdfAttachmentBase64,validatePdfAttachmentFilename} from './pdfAttachmentEditing.js';
@@ -6,7 +8,16 @@ import {encodeFormValue} from './pdfTextAppearanceEditing.js';
 import {pdfAnnotationTimestampEntries} from './pdfAnnotationReviewEditing.js';
 import { pdfDict as dict, pdfName as name, pdfStream as stream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
-function mediaData(command: PdfOperation) {
+export type EmbeddedMedia = AnnotationBox & {
+    pageNumber:number; filename:string; dataBase64:string;
+    mediaKind:'audio'|'video'; mimeType?:string;
+    createdAt?:string; modifiedAt?:string;
+};
+type MediaWriter = Pick<ObjectWriter,'nextRef'|'addObject'> & {
+    command: EmbeddedMedia; annotationRef:PdfRefValue; pageRef:PdfRefValue | null;
+};
+
+function mediaData(command: EmbeddedMedia) {
     const bytes=decodePdfAttachmentBase64(command.dataBase64);
     const mimeType=pdfPlayableMediaType(bytes.subarray(0,96),command.mimeType);
     if (!['audio','video'].includes(command.mediaKind) || !mimeType?.startsWith(command.mediaKind+'/')) {
@@ -15,7 +26,7 @@ function mediaData(command: PdfOperation) {
     return {bytes,mimeType};
 }
 
-export function validatePdfEmbeddedMediaCommand(command: PdfOperation) {
+export function validatePdfEmbeddedMediaCommand(command: EmbeddedMedia) {
     validatePdfAttachmentFilename(command.filename);
     mediaData(command);
     const {x,y,width,height}=command;
@@ -24,7 +35,7 @@ export function validatePdfEmbeddedMediaCommand(command: PdfOperation) {
     }
 }
 
-export function addPdfEmbeddedMediaAnnotation({command,annotationRef,pageRef,nextRef,addObject}: Record<string, any>) {
+export function addPdfEmbeddedMediaAnnotation({command,annotationRef,pageRef,nextRef,addObject}: MediaWriter) {
     const {bytes,mimeType}=mediaData(command);
     const dataRef=nextRef();
     const fileRef=nextRef();

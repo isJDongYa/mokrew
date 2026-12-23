@@ -1,4 +1,3 @@
-import type { PdfOperation } from '../pdfTypes.js';
 import type { PdfPageModel, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { pdfAnnotationTabModes } from '../document/pdfAnnotationTabOrder.js';
@@ -8,13 +7,19 @@ import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { resolvePdfArray, resolvedPdfDict } from './pdfSessionMutationValues.js';
 import { pdfName } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
+export interface TabOrder {
+    pageNumber: number;
+    mode: 'A'|'R'|'C'|'S'|'W'|null;
+    widgetIds?: string[];
+}
+
 function widgetsOnPage(model: PdfDocumentModel, values: readonly PdfValue[]) {
     return values.filter(value => pdfNameValue(resolvedPdfDict(model, value)?.entries.Subtype) === 'Widget');
 }
 
 const widgetId = (value: PdfValue) => isPdfRef(value) ? 'annot:' + pdfStructureRefKey(value) : undefined;
 
-export function validatePdfTabOrder(model: PdfDocumentModel, page: PdfPageModel, command: PdfOperation) {
+export function validatePdfTabOrder(model: PdfDocumentModel, page: PdfPageModel, command: TabOrder) {
     if (command.mode !== null && !pdfAnnotationTabModes.has(command.mode)) throw new RangeError('Invalid PDF annotation tab order');
     if (command.widgetIds === undefined) return;
     if (command.mode !== 'W' || !Array.isArray(command.widgetIds) || !command.widgetIds.length) {
@@ -27,7 +32,7 @@ export function validatePdfTabOrder(model: PdfDocumentModel, page: PdfPageModel,
     }
 }
 
-export function writePdfTabOrder(model: PdfDocumentModel, entries: Record<string, PdfValue>, command: PdfOperation) {
+export function writePdfTabOrder(model: PdfDocumentModel, entries: Record<string, PdfValue>, command: TabOrder) {
     if (command.mode === null) delete entries.Tabs;
     else entries.Tabs = pdfName(command.mode);
     if (!command.widgetIds) return;

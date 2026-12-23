@@ -14,8 +14,8 @@ const PAGE_TREE_DEPTH_LIMIT = 256;
 const PAGE_TREE_NODE_LIMIT = 100_000;
 const INHERITABLE_PAGE_ENTRIES = Object.freeze(['Resources', 'MediaBox', 'CropBox', 'Rotate'] as const);
 
-export function validateCurrentPageNumber(pageNumber: number, pageCount: number) {
-    if (!Number.isSafeInteger(pageNumber) || pageNumber < 1 || pageNumber > pageCount) {
+export function validateCurrentPageNumber(pageNumber: number | undefined, pageCount: number): asserts pageNumber is number {
+    if (pageNumber === undefined || !Number.isSafeInteger(pageNumber) || pageNumber < 1 || pageNumber > pageCount) {
         throw new RangeError(`PDF page is outside the document: ${pageNumber}`);
     }
 }

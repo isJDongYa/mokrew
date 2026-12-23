@@ -86,7 +86,13 @@ export function pdfImageDefinitionUses(model:PdfDocumentModel, ref:Ref) {
   return uses.sort();
 }
 
-export function planPdfImageDefinition(model:PdfDocumentModel,command:Record<string,unknown>) {
+export function planPdfImageDefinition(model:PdfDocumentModel,command: {
+  objectNumber:number;
+  generationNumber:number;
+  expectedInstances:string[];
+  dataBase64:string;
+  mimeType:'image/jpeg'|'image/png';
+}) {
   const {objectNumber,generationNumber,expectedInstances}=command;
   if (typeof objectNumber!=='number' || !Number.isSafeInteger(objectNumber) || objectNumber<1 ||
     typeof generationNumber!=='number' || !Number.isSafeInteger(generationNumber) || generationNumber<0 ||

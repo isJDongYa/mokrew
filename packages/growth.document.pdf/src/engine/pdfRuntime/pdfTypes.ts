@@ -2155,13 +2155,26 @@ export interface PdfStandardAuthenticationResult {
   authenticatedAs: 'user' | 'owner';
 }
 
-type PdfEditorCommandKind = keyof PdfEditorInputs
-  | 'pdf.setPagePresentation' | 'pdf.setStructureElement' | 'pdf.setPageTabOrder'
-  | 'pdf.setStructureTableHeaders' | 'pdf.setOpenView' | 'pdf.restoreObjectGraph'
-  | 'pdf.addEmbeddedMedia' | 'pdf.setDocumentPartRanges' | 'pdf.setStructureOrder'
-  | 'pdf.setPageGeometry';
-
 interface PdfEditorInputs extends PdfAnnotationInputs {
+  'pdf.setStructureElement': import('./editing/pdfStructureEditing.js').ElementEdit;
+  'pdf.setStructureOrder': import('./editing/pdfStructureEditing.js').OrderEdit;
+  'pdf.setStructureTableHeaders': import('./editing/pdfStructureEditing.js').HeadersEdit;
+  'pdf.setPagePresentation': import('./editing/pdfPresentationEditing.js').PresentationEdit;
+  'pdf.setOpenView': {pageNumber:number; zoom:number};
+  'pdf.restoreObjectGraph': {revision:number};
+  'pdf.setPageGeometry': {
+    pageNumber: number;
+    rotation?: 0 | 90 | 180 | 270;
+    userUnit?: number;
+    mediaBox?: [number, number, number, number];
+    cropBox?: [number, number, number, number];
+    trimBox?: [number, number, number, number];
+    artBox?: [number, number, number, number];
+    bleedBox?: [number, number, number, number];
+  };
+  'pdf.addEmbeddedMedia': import('./editing/pdfEmbeddedMediaEditing.js').EmbeddedMedia;
+  'pdf.setDocumentPartRanges': {ranges:import('./editing/pdfDocumentPartEditing.js').DocumentPartRange[]};
+  'pdf.setPageTabOrder': import('./editing/pdfTabOrderEditing.js').TabOrder;
   'pdf.deleteFormFields': import('./editing/pdfFlattenEditing.js').FieldSelection;
   'pdf.flattenFields': import('./editing/pdfFlattenEditing.js').FieldSelection;
   'pdf.flattenAnnotations': import('./editing/pdfFlattenEditing.js').AnnotationSelection;
@@ -2253,15 +2266,12 @@ interface PdfEditorInputs extends PdfAnnotationInputs {
   'pdf.setTextBlockGeometry': Parameters<typeof import('./editing/pdfTextBlockGeometry.js').validatePdfTextBlockGeometry>[0];
   'pdf.setSignatureAppearance': Parameters<typeof import('./editing/pdfSignatureAppearance.js').pdfSignatureAppearancePlan>[1];
   'pdf.transformPageContent': Parameters<typeof import('./editing/pdfPageContentTransform.js').validatePdfContentTransform>[0];
-  'pdf.addVectorShape': Parameters<typeof import('./editing/pdfPageVectorEditing.js').validatePdfVectorShape>[0];
+  'pdf.addVectorShape': Parameters<typeof import('./editing/pdfPageVectorEditing.js').validatePdfVectorShape>[0] & {pageNumber:number};
   'pdf.appendText': import('./editing/pdfPageDecorations.js').AppendedText & {pageNumber:number};
 }
 type PdfEditorCommand = {
-  [K in PdfEditorCommandKind]: { readonly kind: K } & (
-    K extends keyof PdfAnnotationInputs ? PdfAnnotationInputs[K]
-    : { readonly [field: string]: any } & (K extends keyof PdfEditorInputs ? PdfEditorInputs[K] : {})
-  )
-}[PdfEditorCommandKind];
+  [K in keyof PdfEditorInputs]: { readonly kind: K } & PdfEditorInputs[K]
+}[keyof PdfEditorInputs];
 
 export type Pdf2DocumentEditCommand =
   | PdfEditorCommand

@@ -4,7 +4,20 @@ import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfDict, pdfName } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
-type Fields = Record<string, unknown>;
+type Fields = import('./pdfCatalogWriter.js').Entries;
+export type PresentationEdit = {
+  pageNumber: number;
+  duration?: number | null;
+  transition?: {
+    style: 'Split'|'Blinds'|'Box'|'Wipe'|'Dissolve'|'Glitter'|'R'|'Fly'|'Push'|'Cover'|'Uncover'|'Fade';
+    duration?: number;
+    axis?: 'H'|'V';
+    motion?: 'I'|'O';
+    direction?: 0|90|180|270|315|'None';
+    scale?: number;
+    opaque?: boolean;
+  } | null;
+};
 type PagePresentation = { duration?: number | null; transition?: Fields | null };
 
 const directionOptions: Record<string, readonly (number | string)[]> = {
@@ -16,13 +29,13 @@ function positive(value: unknown, label: string, minimum = 0): number {
   return value;
 }
 
-export function pdfPagePresentationValues(command: Fields): PagePresentation {
+export function pdfPagePresentationValues(command: PresentationEdit): PagePresentation {
   const value: PagePresentation = {};
   if (command.duration !== undefined) value.duration = command.duration === null ? null : positive(command.duration, 'page duration');
   if (command.transition === null) value.transition = null;
   else if (command.transition !== undefined) {
     if (typeof command.transition !== 'object' || Array.isArray(command.transition)) throw new TypeError('PDF transition must be a dictionary');
-    const { style, duration, axis, motion, direction, scale, opaque } = command.transition as Fields;
+    const { style, duration, axis, motion, direction, scale, opaque } = command.transition;
     if (typeof style !== 'string' || !pdfTransitionStyles.has(style)) throw new RangeError('Unsupported PDF transition style');
     value.transition = { S: pdfName(style) };
     if (duration !== undefined) value.transition.D = positive(duration, 'transition duration');
@@ -62,16 +75,16 @@ export function writePdfPagePresentation(entries: Fields, values: PagePresentati
   }
 }
 
-export function pdfOpenViewZoom(command: Fields): number {
+export function pdfOpenViewZoom(command: {zoom:number}): number {
   const zoom = positive(command.zoom, 'opening zoom');
   if (zoom === 0) throw new RangeError('PDF opening zoom must be greater than zero');
   return zoom;
 }
 
-export function pdfOpenViewDestination(model: PdfDocumentModel, catalog: Fields, pageRef: unknown, zoom: number) {
+export function pdfOpenViewDestination(model: PdfDocumentModel, catalog: Fields, pageRef: import('@mokrew/document/pdf/syntax/pdfValues').PdfRefValue, zoom: number) {
   const destination = [pageRef, pdfName('XYZ'), null, null, zoom];
   const previous = model.resolve(catalog.OpenAction);
   if (!isPdfDict(previous)) return destination;
   if (pdfNameValue(model.resolve(previous.entries.S)) === 'GoTo') return pdfDict({ ...previous.entries, D: destination });
-  return pdfDict({ Type: pdfName('Action'), S: pdfName('GoTo'), D: destination, Next: catalog.OpenAction });
+  return pdfDict({ Type: pdfName('Action'), S: pdfName('GoTo'), D: destination, Next: catalog.OpenAction ?? previous });
 }

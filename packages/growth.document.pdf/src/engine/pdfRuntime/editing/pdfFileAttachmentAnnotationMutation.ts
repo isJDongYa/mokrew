@@ -1,4 +1,6 @@
-import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { Entries, ObjectWriter } from './pdfCatalogWriter.js';
+import type { PdfAnnotationInputs } from './pdfAnnotationCommands.js';
+import type { PdfDictValue, PdfValue, PdfRefValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { setPdfNormalAppearance } from './pdfSessionMutationValues.js';
 import { encodeFormValue as encodeTextValue } from './pdfTextAppearanceEditing.js';
 import { pdfAnnotationTimestampEntries } from './pdfAnnotationReviewEditing.js';
@@ -9,7 +11,19 @@ import {
     updatePdfFileAttachmentFileSpec,
 } from './pdfFileAttachmentAnnotationEditing.js';
 
-export function addPdfFileAttachmentAnnotation({ command, annotationRef, pageRef, nextRef, addObject }: Record<string, any>) {
+type AddAttachment = Pick<ObjectWriter,'nextRef'|'addObject'> & {
+    command: PdfAnnotationInputs['pdf.addFileAttachmentAnnotation'];
+    annotationRef: PdfRefValue;
+    pageRef: PdfRefValue | null;
+};
+type UpdateAttachment = ObjectWriter & {
+    command: PdfAnnotationInputs['pdf.updateFileAttachmentAnnotation'];
+    objects: ReadonlyMap<string,{value:PdfValue}>;
+    entries: Entries;
+    annotationRef: PdfRefValue;
+};
+
+export function addPdfFileAttachmentAnnotation({ command, annotationRef, pageRef, nextRef, addObject }: AddAttachment) {
     const style = pdfFileAttachmentAnnotationStyle(command);
     const appearanceRef = nextRef();
     addObject(appearanceRef, createPdfFileAttachmentAppearanceStream(style));
@@ -23,13 +37,13 @@ export function addPdfFileAttachmentAnnotation({ command, annotationRef, pageRef
     }));
 }
 
-export function updatePdfFileAttachmentAnnotation({ model, objects, command, entries, annotationRef, nextRef, addObject }: Record<string, any>) {
+export function updatePdfFileAttachmentAnnotation({ model, objects, command, entries, annotationRef, nextRef, addObject }: UpdateAttachment) {
     const style = pdfFileAttachmentAnnotationStyle(command, entries);
     entries.Rect = style.rect;
     entries.Name = name(style.iconName);
     if (command.text === null) delete entries.Contents;
     else if (command.text !== undefined) entries.Contents = encodeTextValue(command.text);
-    if (['filename', 'description', 'contentType', 'dataBase64'].some((field) => command[field] !== undefined)) {
+    if ([command.filename, command.description, command.contentType, command.dataBase64].some(value => value !== undefined)) {
         entries.FS = updatePdfFileAttachmentFileSpec({
             model, objects, fileSpecValue: entries.FS, command, nextRef, addObject,
         });

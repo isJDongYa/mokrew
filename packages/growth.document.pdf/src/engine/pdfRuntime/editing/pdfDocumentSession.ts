@@ -319,7 +319,7 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         planPdfContentTag(model, command);
         return;
     }
-    if (isPdfStructureMutation(command.kind)) {
+    if (isPdfStructureMutation(command)) {
         planPdfStructureMutation(model, command);
         return;
     }
@@ -426,7 +426,7 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         });
         return;
     }
-    validateCurrentPageNumber(command.pageNumber, pageCount);
+    validateCurrentPageNumber('pageNumber' in command ? command.pageNumber : undefined, pageCount);
     if (command.kind==='pdf.removePageWatermark'||command.kind==='pdf.removePageDecoration') {
         selectedPdfDecoration(model,pdfPageAt(model.getPages(), command.pageNumber),command);
         return;
@@ -1130,7 +1130,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
             throw new Error('PDF opening view requires an editable Catalog and a live page reference');
         }
         const OpenAction = pdfOpenViewDestination(model, catalog.entries, openView.pageRef, openView.zoom);
-        replaceEntries(catalogRef, { ...catalog.entries, OpenAction: OpenAction as PdfValue });
+        replaceEntries(catalogRef, { ...catalog.entries, OpenAction });
     }
     optionalContentMutation.write({ model, pendingDict, replaceEntries });
     if ([...pageTabOrders.values()].some(command => (command.mode === 'A' || command.mode === 'W') && !validPdfPageTabs(model,command.mode))) {
