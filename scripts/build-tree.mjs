@@ -269,7 +269,7 @@ function entryOf(specifier) {
   return { package: packageName, path };
 }
 
-execFileSync(process.execPath, [join(base, 'node_modules/typescript/lib/tsc.js'), '-p', join(base, 'tsconfig.json')], { stdio: 'inherit' });
+execFileSync(process.execPath, [join(base, 'scripts/check-types.mjs')], { stdio: 'inherit' });
 for (const name of ['@mokrew/tree', ...assembly.components]) build(name);
 
 mkdirSync(dist, { recursive: true });
