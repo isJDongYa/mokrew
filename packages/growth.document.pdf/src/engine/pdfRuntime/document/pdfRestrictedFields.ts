@@ -1,3 +1,4 @@
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isDeepStrictEqual } from 'node:util';
 import { isPdfDict, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { isPdfDocumentTimestamp } from './pdfSignatureMembers.js';
@@ -23,9 +24,9 @@ export function restrictedPdfFields(model:PdfDocumentModel) {
         const stream=isPdfStream(node);
         const entries=stream ? node.dict.entries : isPdfDict(node) ? node.entries : undefined;
         if (!entries) continue;
-        const subtype=(entries.Subtype as { value?: string })?.value;
-        const type=(entries.Type as { value?: string })?.value;
-        const field=(entries.FT as { value?: string })?.value;
+        const subtype=pdfNameValue(entries.Subtype);
+        const type=pdfNameValue(entries.Type);
+        const field=pdfNameValue(entries.FT);
         const check=(context:string,keys:readonly string[],path:string[]=[],invalid=false)=>{
             let dict=entries;
             for (const part of path) {
@@ -53,7 +54,7 @@ export function restrictedPdfFields(model:PdfDocumentModel) {
             if (subtype==='PolyLine') check('PolyLine',['BE']);
             if (subtype==='Link') check('Link',['Path']);
         }
-        if ((entries.S as { value?: string })?.value==='Launch') check('Launch',['Mac','Unix']);
+        if (pdfNameValue(entries.S)==='Launch') check('Launch',['Mac','Unix']);
         if (type==='OCG') check('CreatorInfo',['SubType'],['Usage','CreatorInfo']);
         if (type==='Sig') check('SigQ',['V'],['Prop_Build','SigQ']);
         if (isPdfDocumentTimestamp(entries)) check('DocTimeStamp',
@@ -61,14 +62,15 @@ export function restrictedPdfFields(model:PdfDocumentModel) {
         if (subtype==='CIDFontType0' || subtype==='CIDFontType2') {
             check(subtype,subtype==='CIDFontType0'?['ToUnicode','CIDToGIDMap']:['ToUnicode']);
         }
-        if (stream && (entries.Filter as { value?: string })?.value==='CCITTFaxDecode')
+        if (stream && pdfNameValue(entries.Filter)==='CCITTFaxDecode')
             check('CCITTFaxDecode',['Blackls1'],['DecodeParms']);
         if (!stream && type!=='FontDescriptor') continue;
         for (const edge of model.objectReferences.incoming.get(id) ?? []) {
-            const parent=edge.fromKey && (model.objects.get(edge.fromKey)?.value as { entries: Record<string, any> })?.entries;
-            if (!parent) continue;
+            const owner=edge.fromKey ? model.objects.get(edge.fromKey)?.value : undefined;
+            if (!isPdfDict(owner)) continue;
+            const parent=owner.entries;
             const role=edge.path[0];
-            if (stream && parent.Type?.value==='FontDescriptor') {
+            if (stream && pdfNameValue(parent.Type)==='FontDescriptor') {
                 if (role==='FontFile') check(role,['Subtype']);
                 if (role==='FontFile2') check(role,['Length2','Length3','Subtype']);
                 if (role==='FontFile3') {
@@ -76,10 +78,10 @@ export function restrictedPdfFields(model:PdfDocumentModel) {
                     if (subtype==='Type1C' || subtype==='CIDFontType0C')
                         check(subtype,['Length1','Length2','Length3'],[],true);
                 }
-            } else if (role==='FD' && parent.Type?.value==='FontDescriptor') {
+            } else if (role==='FD' && pdfNameValue(parent.Type)==='FontDescriptor') {
                 check('CIDFontMetrics',['CharSet']);
-            } else if (role==='FontDescriptor' && parent.Type?.value==='Font') {
-                const font=parent.Subtype?.value;
+            } else if (role==='FontDescriptor' && pdfNameValue(parent.Type)==='Font') {
+                const font=pdfNameValue(parent.Subtype);
                 if (font==='TrueType' || font==='CIDFontType0' || font==='CIDFontType2')
                     check(font,['FontFile'],[],true);
             }

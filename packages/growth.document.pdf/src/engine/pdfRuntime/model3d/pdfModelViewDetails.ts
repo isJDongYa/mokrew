@@ -126,7 +126,7 @@ export function pdfModelGeospatial(document:ReaderDocument,raw:ReaderObject) {
         }),projectedMatrix});
 }
 
-function modelMarkupTarget(document:ReaderDocument,source:ReturnType<typeof entries>,page?:{dict:{entries:Record<string,any>}}) {
+function modelMarkupTarget(document:ReaderDocument,source:ReturnType<typeof entries>,page?:{dict:{entries:{Annots?:ReaderObject}}}) {
     const name=source.text('3DA');
     const anchor=name===undefined || name===null ? source.get('3DA')
         : pdfStructureResolvedArray(document,page?.dict.entries.Annots)

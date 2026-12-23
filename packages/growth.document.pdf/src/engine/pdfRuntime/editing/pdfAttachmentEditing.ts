@@ -24,7 +24,7 @@ type Objects = ReadonlyMap<string, {value: PdfValue}>;
 
 export const PDF_ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024;
 
-export function withPdfAttachmentTimestamp<T extends {kind?:string; dataBase64?:string}>(command: T, clock: { now(): Date } | undefined) {
+export function withPdfAttachmentTimestamp<T extends {kind?:string; dataBase64?:string | null}>(command: T, clock: { now(): Date } | undefined) {
     if (command.kind === 'pdf.addAttachment' || command.kind === 'pdf.updateAttachment' && command.dataBase64 !== undefined) {
         return {...command,modifiedAt:pdfDateString(clock?.now?.() ?? new Date())};
     }

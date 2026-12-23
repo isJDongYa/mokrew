@@ -3,7 +3,7 @@ import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { collectPdfNameTree, pdfStructureRefSnapshot, pdfStructureResolvedDict, pdfStructureResolvedValue, pdfStructureValueType, } from './pdfDocumentStructureHelpers.js';
 import { pdfStructureActionSnapshot } from './pdfActionStructure.js';
-export function extractPdfNameTrees(document: PdfDocumentModel, namedDestinations: readonly Record<string, any>[]): PdfNameTreeSnapshot[] {
+export function extractPdfNameTrees(document: PdfDocumentModel, namedDestinations: import('./pdfDestinationStructure.js').PdfNamedDestinations): PdfNameTreeSnapshot[] {
     const names = pdfStructureResolvedDict(document, document.catalog.entries.Names);
     if (!names) {
         return [];

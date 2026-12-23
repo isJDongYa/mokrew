@@ -99,22 +99,23 @@ function readPngChunks(data: Buffer) {
     return chunks;
 }
 
-function unfilterPngRows(filtered: any, width: number, height: number, channels: number) {
+function unfilterPngRows(filtered: Buffer, width: number, height: number, channels: number) {
     const rowLength = width * channels;
     const output = Buffer.allocUnsafe(rowLength * height);
     for (let row = 0; row < height; row += 1) {
         const sourceOffset = row * (rowLength + 1);
         const targetOffset = row * rowLength;
         const filter = filtered[sourceOffset];
-        if (filter > 4) throw new TypeError(`PDF imported PNG uses invalid row filter ${filter}`);
+        if (filter === undefined || filter > 4) throw new TypeError(`PDF imported PNG uses invalid row filter ${filter}`);
         for (let column = 0; column < rowLength; column += 1) {
             const raw = filtered[sourceOffset + 1 + column];
-            const left = column >= channels ? output[targetOffset + column - channels] : 0;
-            const above = row > 0 ? output[targetOffset - rowLength + column] : 0;
-            const upperLeft = row > 0 && column >= channels ? output[targetOffset - rowLength + column - channels] : 0;
+            if (raw === undefined) throw new TypeError('Truncated PDF imported PNG row');
+            const left = column >= channels ? output[targetOffset + column - channels] ?? 0 : 0;
+            const above = row > 0 ? output[targetOffset - rowLength + column] ?? 0 : 0;
+            const upperLeft = row > 0 && column >= channels ? output[targetOffset - rowLength + column - channels] ?? 0 : 0;
             const predictor = filter === 1 ? left
                 : filter === 2 ? above
-                    : filter === 3 ? Math.floor((left! + above!) / 2)
+                    : filter === 3 ? Math.floor((left + above) / 2)
                         : filter === 4 ? paethPredictor(left, above, upperLeft) : 0;
             output[targetOffset + column] = (raw + predictor) & 0xff;
         }
@@ -122,7 +123,7 @@ function unfilterPngRows(filtered: any, width: number, height: number, channels:
     return output;
 }
 
-function separatePngSamples(source: Buffer<ArrayBuffer>, width: number, height: number, colorType: number, palette: any, transparency: any) {
+function separatePngSamples(source: Buffer<ArrayBuffer>, width: number, height: number, colorType: number, palette: Buffer | undefined, transparency: Buffer | undefined) {
     const pixels = width * height;
     if (colorType === 0) {
         const transparent = transparencyValue(transparency, 2, 'grayscale');
@@ -132,7 +133,10 @@ function separatePngSamples(source: Buffer<ArrayBuffer>, width: number, height: 
         const transparent = transparencyRgb(transparency);
         return { colorSpace: 'DeviceRGB', samples: source, alpha: transparent ? alphaByRgb(source, transparent) : undefined };
     }
-    if (colorType === 3) return expandIndexedPng(source, pixels, palette, transparency);
+    if (colorType === 3) {
+        if (!palette) throw new TypeError('Missing PDF imported indexed PNG palette');
+        return expandIndexedPng(source, pixels, palette, transparency);
+    }
     const colorChannels = colorType === 4 ? 1 : 3;
     const samples = Buffer.allocUnsafe(pixels * colorChannels);
     const alpha = Buffer.allocUnsafe(pixels);
@@ -153,7 +157,7 @@ function pngPalette(chunks: { type: string; data: Buffer; }[], colorType: number
     return palette;
 }
 
-function expandIndexedPng(indexes: Uint8Array, pixels: number, palette: Buffer, transparency: Uint8Array) {
+function expandIndexedPng(indexes: Uint8Array, pixels: number, palette: Buffer, transparency: Uint8Array | undefined) {
     if (transparency && transparency.byteLength > palette.byteLength / 3) {
         throw new TypeError('PDF imported indexed PNG tRNS exceeds its palette');
     }
@@ -163,12 +167,12 @@ function expandIndexedPng(indexes: Uint8Array, pixels: number, palette: Buffer, 
         const index = indexes[pixel]!;
         if (index * 3 + 2 >= palette.byteLength) throw new RangeError('PDF imported indexed PNG references a missing palette entry');
         palette.copy(samples, pixel * 3, index * 3, index * 3 + 3);
-        if (alpha) alpha[pixel] = transparency[index] ?? 255;
+        if (alpha && transparency) alpha[pixel] = transparency[index] ?? 255;
     }
     return { colorSpace: 'DeviceRGB', samples, alpha };
 }
 
-function transparencyValue(value: Buffer, length: number, label: string) {
+function transparencyValue(value: Buffer | undefined, length: number, label: string) {
     if (!value) return undefined;
     if (value.byteLength !== length) throw new TypeError(`PDF imported PNG ${label} tRNS has an invalid length`);
     const sample = value.readUInt16BE(0);
@@ -176,7 +180,7 @@ function transparencyValue(value: Buffer, length: number, label: string) {
     return sample;
 }
 
-function transparencyRgb(value: Buffer) {
+function transparencyRgb(value: Buffer | undefined) {
     if (!value) return undefined;
     if (value.byteLength !== 6) throw new TypeError('PDF imported PNG RGB tRNS has an invalid length');
     const samples = [value.readUInt16BE(0), value.readUInt16BE(2), value.readUInt16BE(4)];
@@ -202,11 +206,11 @@ function alphaByRgb(samples: Uint8Array, transparent: number[]) {
     return alpha;
 }
 
-function paethPredictor(left: number | undefined, above: number | undefined, upperLeft: number | undefined) {
-    const prediction = left! + above! - upperLeft!;
-    const leftDistance = Math.abs(prediction - left!);
-    const aboveDistance = Math.abs(prediction - above!);
-    const upperLeftDistance = Math.abs(prediction - upperLeft!);
+function paethPredictor(left: number, above: number, upperLeft: number) {
+    const prediction = left + above - upperLeft;
+    const leftDistance = Math.abs(prediction - left);
+    const aboveDistance = Math.abs(prediction - above);
+    const upperLeftDistance = Math.abs(prediction - upperLeft);
     return leftDistance <= aboveDistance && leftDistance <= upperLeftDistance
         ? left : aboveDistance <= upperLeftDistance ? above : upperLeft;
 }

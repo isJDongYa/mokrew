@@ -12,14 +12,14 @@ function extractOutlineUrl(document: PdfDocumentModel, item: PdfDictValue): stri
     }
     return pdfStructureStringValue(action.entries.URI);
 }
-function extractOutlineDestination(document: PdfDocumentModel, item: PdfDictValue, namedDestinations: readonly Record<string, any>[]) {
+function extractOutlineDestination(document: PdfDocumentModel, item: PdfDictValue, namedDestinations: import('./pdfDestinationStructure.js').PdfNamedDestinations) {
     const action = pdfStructureResolvedDict(document, item.entries.A);
     const destination = item.entries.Dest
         ?? (action && pdfNameValue(action.entries.S) === 'GoTo' ? action.entries.D : undefined);
     const authored = action && pdfNameValue(action.entries.S) === 'GoTo' ? action.entries.SD : undefined;
     return extractPdfDestinationSnapshot(document, destination, namedDestinations, authored) ?? {};
 }
-function extractOutlineItems(document: PdfDocumentModel, first: PdfValue | undefined, namedDestinations: readonly Record<string, any>[], visited = new Set(), depth = 0): PdfOutlineItemSnapshot[] {
+function extractOutlineItems(document: PdfDocumentModel, first: PdfValue | undefined, namedDestinations: import('./pdfDestinationStructure.js').PdfNamedDestinations, visited = new Set<string>(), depth = 0): PdfOutlineItemSnapshot[] {
     if (depth > 40) {
         return [];
     }
@@ -58,7 +58,7 @@ function extractOutlineItems(document: PdfDocumentModel, first: PdfValue | undef
     }
     return items;
 }
-export function extractPdfOutline(document: PdfDocumentModel, namedDestinations: readonly Record<string, any>[]): PdfOutlineItemSnapshot[] {
+export function extractPdfOutline(document: PdfDocumentModel, namedDestinations: import('./pdfDestinationStructure.js').PdfNamedDestinations): PdfOutlineItemSnapshot[] {
     const outlines = pdfStructureResolvedDict(document, document.catalog.entries.Outlines);
     return outlines ? extractOutlineItems(document, outlines.entries.First, namedDestinations) : [];
 }

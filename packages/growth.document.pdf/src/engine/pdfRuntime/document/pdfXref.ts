@@ -14,7 +14,7 @@ export type { PdfXrefOptions } from './xref/parser.js';
 
 const MAX_STARTXREF_DRIFT = 64;
 
-function recoverLatestXrefTable(buffer: Buffer, marker: Record<string, any>, options: PdfXrefOptions) {
+function recoverLatestXrefTable(buffer: Buffer, marker: NonNullable<ReturnType<typeof findLatestXrefMarker>>, options: PdfXrefOptions) {
     const start = Math.max(0, marker.offset - MAX_STARTXREF_DRIFT);
     const end = Math.min(marker.keywordOffset, marker.offset + MAX_STARTXREF_DRIFT + 4);
     const text = buffer.toString('latin1', start, end);

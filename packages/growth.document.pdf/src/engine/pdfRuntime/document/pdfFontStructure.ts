@@ -11,10 +11,11 @@ function fontDescriptor(document: PdfDocumentModel, font: PdfDictValue, descenda
     const dict = pdfDictFromValue(pdfDictValue(document.objects, owner, 'FontDescriptor'));
     return dict ? { dict, ref: isPdfRef(rawDescriptor) ? rawDescriptor : null } : null;
 }
-function fontDescriptorMetrics(document: PdfDocumentModel, dict: PdfDictValue | undefined | null) {
+export function fontDescriptorMetrics(document: PdfDocumentModel, dict: PdfDictValue | undefined | null) {
     if (!dict) return undefined;
-    const metrics: Record<string, any>={};
-    for(const key of ['Flags','Ascent','Descent','Leading','CapHeight','XHeight','ItalicAngle','StemV','StemH','MissingWidth','AvgWidth','MaxWidth']){
+    const metricNames = ['Flags','Ascent','Descent','Leading','CapHeight','XHeight','ItalicAngle','StemV','StemH','MissingWidth','AvgWidth','MaxWidth'] as const;
+    const metrics: Partial<Record<typeof metricNames[number],number>> & {FontBBox?:number[]}={};
+    for(const key of metricNames){
         const value=pdfNumericValue(pdfDictValue(document.objects,dict,key));
         if(value!==null) metrics[key]=value;
     }
@@ -22,17 +23,22 @@ function fontDescriptorMetrics(document: PdfDocumentModel, dict: PdfDictValue | 
     if(box?.length===4) metrics.FontBBox=box;
     return Object.keys(metrics).length>0 ? metrics : undefined;
 }
-function cidDescriptorDetails(document: PdfDocumentModel, descriptor: PdfDictValue | undefined) {
+function panoseBytes(classification: PdfValue | {kind:'hex-bytes';data:Buffer} | undefined) {
+    if (typeof classification === 'string') return Buffer.from(classification, 'latin1');
+    return classification && typeof classification === 'object' && 'kind' in classification
+        && classification.kind === 'hex-bytes' ? classification.data : undefined;
+}
+
+export function cidDescriptorDetails(document: PdfDocumentModel, descriptor: PdfDictValue | undefined) {
     if (!descriptor) return undefined;
     const language=pdfNameValue(pdfDictValue(document.objects,descriptor,'Lang'));
     const style=pdfDictFromValue(pdfDictValue(document.objects,descriptor,'Style'));
     const classification=pdfDictValue(document.objects,style,'Panose');
-    const bytes=typeof classification==='string' ? Buffer.from(classification,'latin1')
-        : (classification as { kind?: string } | undefined)?.kind==='hex-bytes' ? (classification as {data: Buffer}).data : undefined;
+    const bytes=panoseBytes(classification);
     const overrides=pdfDictFromValue(pdfDictValue(document.objects,descriptor,'FD'));
     const glyphClassMetrics=Object.fromEntries(Object.entries(overrides?.entries ?? {}).flatMap(([glyphClass,value]) => {
         const metrics=fontDescriptorMetrics(document,resolvedDict(document,value));
-        return metrics ? [[glyphClass,metrics]] : [];
+        return metrics ? [[glyphClass,metrics] as const] : [];
     }));
     const hasGlyphClasses=Object.keys(glyphClassMetrics).length>0;
     if (!language && bytes?.length!==12 && !hasGlyphClasses) return undefined;

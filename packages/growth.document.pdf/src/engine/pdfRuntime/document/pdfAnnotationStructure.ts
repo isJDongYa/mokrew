@@ -99,7 +99,7 @@ function extractAppearance(document: PdfDocumentModel, value: PdfValue | undefin
     }
     return Object.keys(snapshot).length > 0 ? snapshot : undefined;
 }
-export function createPdfAnnotationSnapshot(document: PdfDocumentModel, annotationValue: PdfValue, context: PdfAnnotationSnapshotContext, namedDestinations?: readonly Record<string, any>[]): PdfAnnotationSnapshot | null {
+export function createPdfAnnotationSnapshot(document: PdfDocumentModel, annotationValue: PdfValue, context: PdfAnnotationSnapshotContext, namedDestinations?: import('./pdfDestinationStructure.js').PdfNamedDestinations): PdfAnnotationSnapshot | null {
     const annotationRef = isPdfRef(annotationValue) ? annotationValue : null;
     const annotation = pdfStructureResolvedDict(document, annotationValue);
     const get = (key: string) => pdfStructureResolvedValue(document, annotation?.entries[key]);
@@ -371,7 +371,7 @@ export function createPdfAnnotationSnapshot(document: PdfDocumentModel, annotati
     }
     return annotationSnapshot;
 }
-export function extractPdfPageAnnotations(document: PdfDocumentModel, namedDestinations: readonly Record<string, any>[]): Map<number, PdfAnnotationSnapshot[]> {
+export function extractPdfPageAnnotations(document: PdfDocumentModel, namedDestinations: import('./pdfDestinationStructure.js').PdfNamedDestinations): Map<number, PdfAnnotationSnapshot[]> {
     const annotationsByPage = new Map<number, PdfAnnotationSnapshot[]>();
     for (const page of document.getPages()) {
         const annotations = pdfStructureResolvedArray(document, page.dict.entries.Annots);

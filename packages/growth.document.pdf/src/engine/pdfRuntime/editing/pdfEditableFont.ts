@@ -1,8 +1,8 @@
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
-import type { PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isDeepStrictEqual } from 'node:util';
 import type { parsePdfDocumentModel } from '../document/pdfDocumentModel.js';
-import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
+import { isPdfRef, isPdfDict, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { deflateSync } from 'node:zlib';
 import { canEmbedEditablePdfFont, inspectPdfFontEmbedding } from '@mokrew/contracts/pdf-font-embedding';
 import { needsPdfShaping, shapePdfText } from './pdfTextShaping.js';
@@ -53,26 +53,31 @@ type FontPart='program'|'descriptor'|'glyphs'|'descendant'|'unicode'|'type0';
 // ToUnicode and all their references must match at the level being reused.
 function existingParts(model: Model, name: string) {
   const parts=new Map<FontPart, Map<string,Ref>>();
-  const remember=(part:FontPart,ref:Ref)=>{
+  const remember=(part:FontPart,ref:PdfValue | undefined)=>{
     if (!isPdfRef(ref)) return;
     const indexed=parts.get(part)??new Map<string,Ref>();
     indexed.set(ref.objectNumber+' '+ref.generationNumber,ref);
     parts.set(part,indexed);
   };
   for (const {objectNumber,generationNumber,value} of model.objects.values()) {
-    const top=(value as { kind?: string })?.kind==='dict' ? (value as PdfDictValue).entries : undefined;
-    if ((top?.Subtype as { value?: string })?.value!=='Type0' || (top!.BaseFont as { value?: string })?.value!==name || (top!.Encoding as { value?: string })?.value!=='Identity-H'
-      || !Array.isArray(top!.DescendantFonts) || top!.DescendantFonts.length!==1) continue;
-    const child=top!.DescendantFonts[0];
-    const cid=(model.resolve(child) as { entries: Record<string, any> })?.entries;
-    if (cid?.Subtype?.value!=='CIDFontType2' || cid.BaseFont?.value!==name) continue;
-    const descriptor=(model.resolve(cid.FontDescriptor) as { entries: Record<string, any> })?.entries;
-    if (descriptor?.FontName?.value!==name || !isPdfRef(descriptor.FontFile2)) continue;
+    if (!isPdfDict(value)) continue;
+    const top=value.entries;
+    if (pdfNameValue(top.Subtype)!=='Type0' || pdfNameValue(top.BaseFont)!==name || pdfNameValue(top.Encoding)!=='Identity-H'
+      || !Array.isArray(top.DescendantFonts) || top.DescendantFonts.length!==1) continue;
+    const child=top.DescendantFonts[0];
+    const descendant=model.resolve(child);
+    if (!isPdfDict(descendant)) continue;
+    const cid=descendant.entries;
+    if (pdfNameValue(cid.Subtype)!=='CIDFontType2' || pdfNameValue(cid.BaseFont)!==name) continue;
+    const fontDescriptor=model.resolve(cid.FontDescriptor);
+    if (!isPdfDict(fontDescriptor)) continue;
+    const descriptor=fontDescriptor.entries;
+    if (pdfNameValue(descriptor.FontName)!==name || !isPdfRef(descriptor.FontFile2)) continue;
     remember('program',descriptor.FontFile2);
     remember('descriptor',cid.FontDescriptor);
     remember('glyphs',cid.CIDToGIDMap);
-    remember('descendant',child as Parameters<typeof remember>[1]);
-    remember('unicode',top!.ToUnicode as Parameters<typeof remember>[1]);
+    remember('descendant',child);
+    remember('unicode',top.ToUnicode);
     remember('type0',{kind:'ref',objectNumber,generationNumber});
   }
   return (part:FontPart,value: PdfValue)=>{
@@ -80,12 +85,13 @@ function existingParts(model: Model, name: string) {
     if (!entries) return;
     for (const ref of entries.values()) {
       const old=model.resolve(ref);
-      if ((old as { kind: string })?.kind==='stream') {
+      if (isPdfStream(old)) {
         if (part!=='program' && part!=='glyphs' && part!=='unicode') continue;
-        const next=value as ReturnType<typeof pdfStream>;
-        const {Length,...dict}=(old as { dict: any }).dict.entries;
+        if (!isPdfStream(value)) continue;
+        const next=value;
+        const {Length,...dict}=old.dict.entries;
         if (typeof Length==='number' && Length!==next.data.length) continue;
-        if (isDeepStrictEqual(dict,next.dict.entries) && (old as { data: any }).data.equals(next.data)) return ref;
+        if (isDeepStrictEqual(dict,next.dict.entries) && old.data.equals(next.data)) return ref;
       } else if (isDeepStrictEqual(old,value)) return ref;
     }
   };

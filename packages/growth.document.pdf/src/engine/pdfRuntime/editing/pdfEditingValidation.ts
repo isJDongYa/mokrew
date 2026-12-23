@@ -2,7 +2,7 @@ import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { encodePdfTextStringHex } from '@mokrew/document/pdf/syntax/pdfTextString';
 import { isPdfDict, isPdfRef, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 
-export function validatePageBox(value: any[], label: string) {
+export function validatePageBox(value: [number,number,number,number], label: string) {
     if (!Array.isArray(value) || value.length !== 4 || value.some((item) => !Number.isFinite(item))) {
         throw new TypeError(`PDF ${label} must contain four finite coordinates`);
     }

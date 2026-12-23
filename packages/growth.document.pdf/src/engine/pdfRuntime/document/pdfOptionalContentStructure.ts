@@ -102,7 +102,7 @@ function radioButtonGroups(document: PdfDocumentModel, value: PdfValue | undefin
     });
     return groups.length > 0 ? groups : undefined;
 }
-function optionalContentOrderElement(document: PdfDocumentModel, value: PdfValue | undefined, depth: number): any {
+function optionalContentOrderElement(document: PdfDocumentModel, value: PdfValue | undefined, depth: number): PdfOptionalContentConfigSnapshot['order'][number] | undefined {
     if (depth > 40) {
         return undefined;
     }
@@ -222,7 +222,7 @@ export function extractPdfOptionalContent(document: PdfDocumentModel): PdfOption
         if (!group) {
             return [];
         }
-        const snapshot: Record<string, any> = {
+        const snapshot: PdfOptionalContentGroupSnapshot = {
             id: `ocg:${pdfStructureRefKey(groupRef) ?? index + 1}`,
             intents: pdfStructureNameArrayOrSingle(group.entries.Intent),
         };
@@ -238,7 +238,7 @@ export function extractPdfOptionalContent(document: PdfDocumentModel): PdfOption
         }
         return [snapshot];
     });
-    const snapshot: PdfOptionalContentSnapshot = { groups: groups as PdfOptionalContentGroupSnapshot[] };
+    const snapshot: PdfOptionalContentSnapshot = { groups };
     const config = pdfStructureResolvedDict(document, ocProperties.entries.D);
     if (config) {
         snapshot.defaultConfig = extractOptionalContentConfig(document, config);

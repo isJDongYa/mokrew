@@ -585,8 +585,8 @@ export interface PdfFontStructureSnapshot {
   subset?: {prefix?: string; baseName?: string};
   encodingCMap?: PdfCMapSnapshot;
   simpleEncoding?: { base?: string; differences?: { code: number; glyph: string }[] };
-  descriptorMetrics?: Record<string, any>;
-  cidDescriptor?: Record<string, any>;
+  descriptorMetrics?: ReturnType<typeof import('./document/pdfFontStructure.js').fontDescriptorMetrics>;
+  cidDescriptor?: ReturnType<typeof import('./document/pdfFontStructure.js').cidDescriptorDetails>;
 }
 
 export interface PdfCidSystemInfoSnapshot {
@@ -688,6 +688,7 @@ export interface PdfOptionalContentSnapshot {
 }
 
 export interface PdfOptionalContentGroupSnapshot {
+  processingStep?: ReturnType<typeof import('./document/pdfProcessingSteps.js').pdfProcessingStep>;
   id: string;
   name?: string;
   intents: string[];
@@ -726,6 +727,10 @@ export interface PdfOptionalContentUsageSnapshot {
   };
 }
 
+export type PdfOptionalContentOrderItem =
+  | { kind: 'group'; groupId: string }
+  | { kind: 'section'; label?: string; children: PdfOptionalContentOrderItem[] };
+
 export interface PdfOptionalContentConfigSnapshot {
   name?: string;
   creator?: string;
@@ -733,7 +738,7 @@ export interface PdfOptionalContentConfigSnapshot {
   intents?: string[];
   on: string[];
   off: string[];
-  order: string[];
+  order: PdfOptionalContentOrderItem[];
   listMode?: string;
   locked?: string[];
   radioButtonGroups?: string[][];

@@ -208,9 +208,9 @@ function timestampOnlyChange(before: PdfDocumentModel, after: PdfDocumentModel, 
   const oldForm = before.resolve(oldFormRef);
   const currentForm = after.resolve(currentFormRef);
   if (!isPdfDict(currentForm) || oldFormRef !== undefined && !isPdfDict(oldForm)) return false;
-  const { Fields: oldFields, SigFlags: oldFlags = 0, ...oldFormOther } = (oldForm as { entries: Record<string, any> })?.entries ?? {};
+  const { Fields: oldFields, SigFlags: oldFlags = 0, ...oldFormOther } = isPdfDict(oldForm) ? oldForm.entries : {};
   const { Fields: currentFields, SigFlags: currentFlags, ...currentFormOther } = currentForm.entries;
-  if (!Number.isSafeInteger(oldFlags) || currentFlags !== (oldFlags | 3) || !isDeepStrictEqual(oldFormOther, currentFormOther)) return false;
+  if (typeof oldFlags !== 'number' || !Number.isSafeInteger(oldFlags) || currentFlags !== (oldFlags | 3) || !isDeepStrictEqual(oldFormOther, currentFormOther)) return false;
   const previous = oldFormRef === undefined ? [] : before.resolve(oldFields);
   const latest = after.resolve(currentFields);
   if (!Array.isArray(previous) || !Array.isArray(latest) || latest.length !== previous.length + 1 ||

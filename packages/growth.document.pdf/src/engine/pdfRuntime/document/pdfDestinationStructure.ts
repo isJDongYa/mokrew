@@ -103,10 +103,11 @@ export function extractPdfNamedDestinations(document: PdfDocumentModel) {
     }));
 }
 
-export function extractPdfDestinationSnapshot(document: PdfDocumentModel, value: PdfValue | undefined, namedDestinations: readonly {
+export type PdfNamedDestinations = readonly {
     name?: string; pageRef?: string; pageNumber?: number; fit?: string; parameters?: unknown[];
     structureDestination?: ReturnType<typeof snapshotPdfStructureDestination>;
-}[] | undefined = undefined, authoredStructure?: unknown) {
+}[];
+export function extractPdfDestinationSnapshot(document: PdfDocumentModel, value: PdfValue | undefined, namedDestinations?: PdfNamedDestinations, authoredStructure?: unknown) {
     if (typeof value === 'undefined' && authoredStructure === undefined) return undefined;
     const resolved = pdfStructureResolvedValue(document, value);
     const name = destinationName(resolved);

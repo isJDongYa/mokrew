@@ -10,7 +10,7 @@ export function pdfImageResourceId(name: string, pageNumber: number, ref: PdfRef
         : `pdf-image:0:0:${pageNumber}:${token}`;
 }
 export const pdfInlineImageEditName = 'InlineImage';
-export function pdfInlineImageResourceId(pageNumber: number, target: Record<string, any>) {
+export function pdfInlineImageResourceId(pageNumber: number, target: { streamObjectNumber: number; streamGenerationNumber: number; operatorIndex: number }) {
     return `pdf-inline-image:${target.streamObjectNumber}:${target.streamGenerationNumber}:${pageNumber}:${target.operatorIndex}`;
 }
 export function parsePdfInlineImageResourceId(resourceId: string) {

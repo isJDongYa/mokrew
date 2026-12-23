@@ -32,7 +32,7 @@ const externalRowLimit = 1_000_000;
 const externalXrefFilters = new Set(['ASCIIHexDecode', 'ASCII85Decode', 'FlateDecode', 'LZWDecode', 'RunLengthDecode']);
 const predictorKeys = new Set(['Predictor', 'Colors', 'BitsPerComponent', 'Columns']);
 
-function decodeExternalXref(buffer: Buffer, dictionary: PdfDictValue, indexArray: any[], entryWidth: number, options: PdfXrefOptions, offset: number) {
+function decodeExternalXref(buffer: Buffer, dictionary: PdfDictValue, indexArray: number[], entryWidth: number, options: PdfXrefOptions, offset: number) {
     if (!/^1\.[5-7]$/u.test(parsePdfDocumentHeader(buffer).version!)) {
         throw new PdfSyntaxError('External cross-reference streams require a PDF 1.5 to 1.7 header', offset);
     }
@@ -110,7 +110,7 @@ export function parseXrefStreamSection(buffer: Buffer, startOffset: number, sour
     }
     const size = numericValue(object.value.dict.entries.Size);
     const widths = numberArray(object.value.dict.entries.W);
-    if (!Number.isSafeInteger(size) || size! <= 0 || !widths || widths.length !== 3
+    if (size == null || !Number.isSafeInteger(size) || size <= 0 || !widths || widths.length !== 3
         || widths.some(width => !Number.isSafeInteger(width) || width < 0)) {
         throw new PdfSyntaxError('PDF xref stream has invalid Size or W values', startOffset);
     }
@@ -126,7 +126,7 @@ export function parseXrefStreamSection(buffer: Buffer, startOffset: number, sour
     // Index must not quietly expose superseded objects from a prior revision.
     if ((dict.entries.Index != null && parsedIndex === null)
         || indexArray.length === 0 || indexArray.length % 2 !== 0
-        || indexArray.some(value => !Number.isSafeInteger(value) || value! < 0)) {
+        || indexArray.some(value => !Number.isSafeInteger(value) || value < 0)) {
         throw new PdfSyntaxError('PDF xref stream Index must contain integer pairs', startOffset);
     }
     const external = hasExternalFile && decodeExternalXref(buffer, dict, indexArray, entryWidth, options, startOffset);
