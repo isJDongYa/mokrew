@@ -1,3 +1,4 @@
+import { isList } from './array.js';
 import type { NormalizedCustomPropertyEdit, PlannedCustomProperty, XlsxSetWorksheetCustomPropertiesEdit } from './spreadsheetTypes.js';
 import type { OoxmlPackageRelationship, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import type { parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -103,7 +104,7 @@ function normalizeEdit(edit: XlsxSetWorksheetCustomPropertiesEdit, existing: rea
         throw new TypeError('XLSX custom property patch requires named properties');
     if (edit.properties === null)
         return Object.freeze([]);
-    if (!Array.isArray(edit.properties) || edit.properties.length === 0) {
+    if (!isList(edit.properties) || edit.properties.length === 0) {
         throw new TypeError('XLSX worksheet custom properties must be a non-empty array or null');
     }
     const names = new Set<string>();

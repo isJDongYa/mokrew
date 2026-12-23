@@ -1,3 +1,4 @@
+import { isList } from './array.js';
 import type {
   XlsxDataValidationCollectionModel, XlsxDataValidationErrorStyle, XlsxDataValidationImeMode,
   XlsxDataValidationModel, XlsxDataValidationOperator, XlsxDataValidationReferenceState,
@@ -99,7 +100,7 @@ export function validateXlsxDataValidationRule(rule: {
     if (rule.operator !== undefined && !OPERATORS.includes(rule.operator)) {
         throw new TypeError(`XLSX data validation operator is invalid: ${rule.operator}`);
     }
-    if (!Array.isArray(rule.ranges) || rule.ranges.length < 1 || rule.ranges.length > MAX_SQREF_REFERENCES) {
+    if (!isList(rule.ranges) || rule.ranges.length < 1 || rule.ranges.length > MAX_SQREF_REFERENCES) {
         throw new RangeError(`XLSX data validation ranges must contain 1 to ${MAX_SQREF_REFERENCES} references`);
     }
     parseXlsxSequenceOfReferences(rule.ranges.join(' '));

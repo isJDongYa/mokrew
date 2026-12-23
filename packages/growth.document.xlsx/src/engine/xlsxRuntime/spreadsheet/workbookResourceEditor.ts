@@ -180,7 +180,7 @@ function removeExternalReference(entries: Map<string, Uint8Array>, { externalRef
         throw new Error('The selected external workbook has changed');
     const freeze = keepValues ? {
         namespace: context.inspection.profile.spreadsheetml,
-        worksheets: new Set(context.model.sheets.filter((s: Record<string, any>) => s.kind === 'worksheet').map((s: Record<string, any>) => s.partPath)),
+        worksheets: new Set(context.model.sheets.filter((s) => s.kind === 'worksheet').map((s) => s.partPath)),
     } : undefined;
     const container = firstOoxmlElement(context.root, context.inspection.profile.spreadsheetml, 'externalReferences');
     const element = childOoxmlElements(container ?? context.root, context.inspection.profile.spreadsheetml, 'externalReference').find((candidate) => getOoxmlAttribute(candidate, context.inspection.profile.relationshipAttributes, 'id') === reference.relationshipId);

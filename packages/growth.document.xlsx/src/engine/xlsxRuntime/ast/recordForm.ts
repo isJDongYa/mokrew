@@ -59,7 +59,7 @@ export function planXlsxRecordForm(ast: SpreadsheetReadView, command: Spreadshee
     const presentation = bodyEnd > range.start.row ? sheet.cellPresentations.get(from) : undefined;
     const code = presentation?.resolvedStyle.numberFormat.code ?? 'General';
     const tokens = parseXlsxNumberFormat(code).sections[0]!.tokens;
-    const calendar = tokens.some(token => token.kind === 'dateTime' && ['y','d'].includes((token as {kind: string; [property: string]: any}).symbol));
+    const calendar = tokens.some(token => token.kind === 'dateTime' && ['y','d'].includes(token.symbol));
     const formula = columnModel?.calculatedColumnFormula?.text;
     const type = formula ? 'calculated' : previous?.content?.kind === 'boolean' ? 'logical'
       : previous?.content?.kind === 'date' || calendar ? 'date'

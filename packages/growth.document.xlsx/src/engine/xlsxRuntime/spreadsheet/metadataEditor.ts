@@ -74,7 +74,7 @@ export function applyXlsxFormulaMetadataAssignment(entries: Map<string, Uint8Arr
         return Object.freeze([]);
     const sourceSheet = reference.sheetName === undefined
         ? destinationSheet
-        : workbook.sheets.find(({ name }: Record<string, any>) => name.toLocaleLowerCase('und') === reference.sheetName!.toLocaleLowerCase('und'));
+        : workbook.sheets.find(({ name }) => name.toLocaleLowerCase('und') === reference.sheetName!.toLocaleLowerCase('und'));
     if (!sourceSheet || sourceSheet.kind !== 'worksheet')
         return Object.freeze([]);
     if (sourceSheet.id === destinationSheet.id && reference.cell === edit.cell)
@@ -293,6 +293,7 @@ export function writeXlsxCacheBindings(entries: Map<string, Uint8Array>, {partPa
     const root=document.children.find(node=>node.kind==='element');
     const ns=root!.name.namespaceUri;
     const sheetData=selectedSheetData(root, ns);
+    if (!sheetData) throw new Error('XLSX worksheet sheetData is missing');
     writeXlsxPlannedMetadata(entries,sheetData,ns,metadataPlan);
     writeXlsxPartTree(entries,partPath,document);
 }

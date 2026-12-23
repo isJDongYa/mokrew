@@ -240,7 +240,7 @@ export function syncDeclaredSharedStringCount(entries: Map<string, Uint8Array>) 
     synchronizeSharedStringCounts(entries, strings.items);
     return strings.partPath;
 }
-export function synchronizeSharedStringCounts(entries: Map<string, Uint8Array>, items?: readonly any[]): void {
+export function synchronizeSharedStringCounts(entries: Map<string, Uint8Array>, items?: readonly {referenceCount: number}[]): void {
     const inspection = inspectXlsxPackage(entries);
     const partPath = inspection.parts.sharedStrings;
     if (!partPath)

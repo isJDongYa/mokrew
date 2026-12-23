@@ -42,11 +42,11 @@ export function applyXlsxWorkbookStructureEdit(entries: Map<string, Uint8Array>,
 export function applyXlsxWorksheetTransferParts(entries: Map<string, Uint8Array>, source: Record<string, any>, preferred: string, position: number) {
     const before = workbookEditContext(entries);
     validateXlsxSheetName(preferred);
-    const names = new Set<string>(before.model.sheets.map((sheet: Record<string, any>)=>sheet.name.toLocaleLowerCase('und')));
+    const names = new Set<string>(before.model.sheets.map((sheet)=>sheet.name.toLocaleLowerCase('und')));
     const name = availableWorksheetName(preferred, names);
     addSheet(entries,before,{name,position} as Parameters<typeof addSheet>[2]);
     const after = workbookEditContext(entries);
-    const sheet = after.model.sheets.find((item: Record<string, any>)=>item.name===name);
+    const sheet = after.model.sheets.find((item)=>item.name===name);
     if (!sheet) throw new Error('找不到复制后的目标工作表。');
     const map = new Map([[source.root,sheet.partPath]]);
     for (const part of source.parts) {
@@ -249,7 +249,7 @@ function setSheetState(entries: Map<string, Uint8Array>, context: WorkbookEditCo
     if (sheet.state === edit.state)
         return;
     if (edit.state !== 'visible') {
-        const visible = context.model.sheets.filter((candidate: Record<string, any>) => candidate.state === 'visible' && candidate.id !== sheet.id);
+        const visible = context.model.sheets.filter((candidate) => candidate.state === 'visible' && candidate.id !== sheet.id);
         if (visible.length === 0)
             throw new Error('XLSX workbook must retain at least one visible sheet');
         remapActiveViewsAfterHide(context, sheet.position, visible[0]!.position);
@@ -264,7 +264,7 @@ function deleteSheet(entries: Map<string, Uint8Array>, context: WorkbookEditCont
     const sheet = requiredSheet(context, edit.sheetId);
     if (context.model.sheets.length === 1)
         throw new Error('XLSX workbook must retain at least one sheet');
-    if (sheet.state === 'visible' && context.model.sheets.filter(({ state }: Record<string, any>) => state === 'visible').length === 1) {
+    if (sheet.state === 'visible' && context.model.sheets.filter(({ state }) => state === 'visible').length === 1) {
         throw new Error('XLSX workbook must retain at least one visible sheet');
     }
     shiftVolatileDependencies(entries,context.model,sheet);
@@ -308,7 +308,7 @@ function requiredSheet(context: WorkbookEditContext, sheetId: string) {
 }
 export function assertAvailableSheetName(context: {model: {sheets: readonly { id: string; name: string }[]}}, name: string, excludedId?: string): void {
     validateXlsxSheetName(name);
-    const duplicate = context.model.sheets.find(({ id, name: candidate }: Record<string, any>) => id !== excludedId && candidate.toLocaleLowerCase('und') === name.toLocaleLowerCase('und'));
+    const duplicate = context.model.sheets.find(({ id, name: candidate }) => id !== excludedId && candidate.toLocaleLowerCase('und') === name.toLocaleLowerCase('und'));
     if (duplicate)
         throw new Error(`Duplicate XLSX sheet name: ${name}`);
 }
@@ -550,8 +550,8 @@ function remapActiveViewsAfterHide(context: WorkbookEditContext, hidden: number,
     }
 }
 function adjustWorkbookViewsForDelete(context: WorkbookEditContext, deleted: number): void {
-    const remainingVisible = context.model.sheets.filter((sheet: Record<string, any>) => sheet.position !== deleted && sheet.state === 'visible');
-    const replacementOriginal = remainingVisible[0]?.position ?? context.model.sheets.find(({ position }: Record<string, any>) => position !== deleted)?.position ?? 0;
+    const remainingVisible = context.model.sheets.filter((sheet) => sheet.position !== deleted && sheet.state === 'visible');
+    const replacementOriginal = remainingVisible[0]?.position ?? context.model.sheets.find(({ position }) => position !== deleted)?.position ?? 0;
     retainCustomViewTargets(context, deleted, replacementOriginal);
     const replacement = replacementOriginal > deleted ? replacementOriginal - 1 : replacementOriginal;
     for (const view of workbookViews(context)) {

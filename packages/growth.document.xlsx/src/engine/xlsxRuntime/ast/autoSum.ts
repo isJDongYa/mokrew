@@ -1,3 +1,4 @@
+import { isList } from '../spreadsheet/array.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference } from '../spreadsheet/cellReference.js';
 
 type Filter = { reference?:string; columns?:readonly {criteria?:unknown}[] };
@@ -10,7 +11,7 @@ type Worksheet = {
 
 export function planAutoSum(sheet: Worksheet, address: string | readonly string[], draft = false): { cell: string; formula: string }[] {
   const addresses = typeof address === 'string' ? [address] : address;
-  if (!Array.isArray(addresses) || !addresses.length || addresses.length > 64)
+  if (!isList(addresses) || !addresses.length || addresses.length > 64)
     throw new RangeError('自动求和需要 1 至 64 个选区');
   const areas = addresses.map(ref => parseXlsxCellRangeReference(ref));
   // A single-cell guess can extend outside the selection. Only allow it for

@@ -692,7 +692,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
       if(!valid())throw Object.assign(new Error('工作簿或计算环境已变更。'),{code:'DOCUMENT_STALE_REVIEW'});
       return result;
     },
-    visibleWorksheetCount: () => documentAst.workbook.sheets.filter((sheet: Record<string, any>) =>
+    visibleWorksheetCount: () => documentAst.workbook.sheets.filter((sheet) =>
       sheet.kind === 'worksheet' && !['hidden','veryHidden'].includes(sheet.state)).length,
     ast: () => exposeXlsxSnapshot(documentAst),
     capabilities() {

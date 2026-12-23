@@ -713,7 +713,7 @@ export function bindXlsxPreferredFormats(workbook: ReturnType<typeof parseXlsxWo
                 if (node.kind !== 'call' || !['FORMATNUMBER','SETNUMBERFORMAT'].includes(node.name) || node.arguments.length !== 2) continue;
                 const format = node.arguments[1]!;
                 if (format.workbook) continue;
-                const sheet = format.sheet ? workbook.sheets.find((s: Record<string, any>) => s.name.toLowerCase() === format.sheet?.toLowerCase())?.id : id;
+                const sheet = format.sheet ? workbook.sheets.find((s) => s.name.toLowerCase() === format.sheet?.toLowerCase())?.id : id;
                 const validated = (code: string | number | boolean | undefined) => {
                     if (typeof code !== 'string') return;
                     try { parseXlsxNumberFormat(code); return code; } catch { return; }
@@ -759,7 +759,7 @@ export function bindXlsxPreferredFormats(workbook: ReturnType<typeof parseXlsxWo
             try {
                 const node = parseXlsxFormula(source);
                 if (node.kind !== 'reference' || node.workbook) continue;
-                const owner = node.sheet ? workbook.sheets.find((s: Record<string, any>) => s.name.toLowerCase() === node.sheet?.toLowerCase())?.id : id;
+                const owner = node.sheet ? workbook.sheets.find((s) => s.name.toLowerCase() === node.sheet?.toLowerCase())?.id : id;
                 const key = owner+'!'+node.reference.replaceAll('$','').toUpperCase();
                 if (!subscribers.has(key)) subscribers.set(key,[]);
                 subscribers.get(key).push([id,cell.reference]);

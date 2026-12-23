@@ -100,7 +100,7 @@ export interface XlsxWorksheetProtectionModel {
 }
 
 export type XlsxPasswordVerifier =
-  | Readonly<{ kind: 'legacy'; hash: string }>
+  | Readonly<{ kind: 'legacy'; hash: string; characterSet?: string }>
   | Readonly<{ kind: 'modern'; algorithm: string; hash: string; salt: string; spinCount: number }>;
 
 export interface XlsxProtectedRangeModel {
@@ -2170,6 +2170,9 @@ export type XlsxWorkbookResourceEdit =
   | Readonly<{ kind: 'deleteCustomView'; guid: string }>;
 
 export interface XlsxWorkbookResourceCatalog {
+  readonly localCubes: Readonly<ReturnType<typeof import('./localCubeModel.js').parseXlsxLocalCubeDefinitions>>;
+  readonly webPublishObjects: ReturnType<typeof import('./webPublish.js').parseXlsxWebPublishItems>;
+  readonly volatileDependencies?: ReturnType<typeof import('./volatileDependencies.js').parseVolatileDependencies>;
   readonly externalReferences: readonly XlsxExternalReferenceModel[];
   readonly connections: readonly XlsxConnectionModel[];
   readonly pivotCaches: readonly XlsxPivotCacheModel[];
@@ -2272,6 +2275,7 @@ export interface XlsxWorksheetColumnPropertiesEdit {
 }
 
 export interface XlsxWorksheetRowPropertiesEdit {
+  readonly outlineManualHidden?: boolean;
   readonly sheetId: string;
   readonly row: number;
   readonly styleIndex?: number | null;

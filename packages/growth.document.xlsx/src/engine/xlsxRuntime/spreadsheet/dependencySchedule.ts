@@ -1,3 +1,4 @@
+import { isList } from './array.js';
 import { parseXlsxCellReference, formatXlsxCellReference } from './cellReference.js';
 import { xlsxAreaContains } from './formulaAreas.js';
 
@@ -44,7 +45,7 @@ export function formulaDependents(key:string, reverse:Graph, wide:Intervals) {
 
 export function affectedFormulaCells(references:readonly (readonly [string,string])[], reverse:Graph,
   wide:Intervals, signal?:AbortSignal) {
-  if (!Array.isArray(references)) throw new TypeError('XLSX affectedBy references must be an array');
+  if (!isList(references)) throw new TypeError('XLSX affectedBy references must be an array');
   const pending = new Set(references.map(([sheet,ref])=>cellKey(sheet,canonicalCell(ref))));
   let count = 0;
   // Set iteration visits keys added during traversal exactly once, including

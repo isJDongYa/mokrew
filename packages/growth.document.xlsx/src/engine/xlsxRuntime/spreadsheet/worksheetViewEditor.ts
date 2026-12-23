@@ -1,3 +1,4 @@
+import { isList } from './array.js';
 import type {
   XlsxWorksheetPaneEdit, XlsxWorksheetPanePosition, XlsxWorksheetPaneState, XlsxWorksheetPropertiesEdit,
   XlsxWorksheetSelectionEdit, XlsxWorksheetViewKind, XlsxWorksheetViewStateEdit,
@@ -55,7 +56,7 @@ export function applyXlsxWorksheetPropertiesEdit(entries: Map<string, Uint8Array
     }
     return Object.freeze(writeXlsxPartTree(entries, target.partPath, document) ? [target.partPath] : []);
 }
-export function applyXlsxWorksheetTabColorEdit(entries: Map<string, Uint8Array>, { sheetId, rgb }: Record<string, any>) {
+export function applyXlsxWorksheetTabColorEdit(entries: Map<string, Uint8Array>, { sheetId, rgb }: {sheetId: string; rgb: string | null}) {
     if (rgb !== null && (typeof rgb !== 'string' || !/^[0-9A-Fa-f]{8}$/u.test(rgb))) {
         throw new TypeError('XLSX worksheet tab color requires eight ARGB digits');
     }
@@ -175,7 +176,7 @@ export function validateXlsxWorksheetViewEdit(edit: XlsxWorksheetViewStateEdit) 
     if (edit.pane !== undefined && edit.pane !== null)
         validatePane(edit.pane);
     if (edit.selections !== undefined) {
-        if (!Array.isArray(edit.selections))
+        if (!isList(edit.selections))
             throw new TypeError('XLSX sheet selections must be an array');
         const panes = new Set();
         for (const selection of edit.selections) {

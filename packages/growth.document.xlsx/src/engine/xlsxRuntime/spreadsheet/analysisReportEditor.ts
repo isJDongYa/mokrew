@@ -8,7 +8,7 @@ import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { syncDeclaredSharedStringCount } from './sharedStrings.js';
 import { writeConsolidation } from './consolidation.js';
-import { selectedSheetData, ensureXlsxCell, ensureXlsxRow, resolveXlsxRows, updateXlsxWorksheetDimension,
+import { requireSheetData, ensureXlsxCell, ensureXlsxRow, resolveXlsxRows, updateXlsxWorksheetDimension,
   xlsxCellHasNoSemanticContent, xlsxRowHasNoSemanticContent } from './worksheetGridXml.js';
 
 export function applyXlsxNativeReportCellWrites(entries: Map<string, Uint8Array>,edit: SpreadsheetEdit) {
@@ -18,9 +18,9 @@ export function applyXlsxNativeReportCellWrites(entries: Map<string, Uint8Array>
   if(!sheet) throw new Error('XLSX report worksheet is unavailable');
   const document=readXlsxPartTree(entries, sheet.partPath);
   const root=document.children.find(node=>node.kind==='element');
-  const sheetData=selectedSheetData(root, ns);
+  const sheetData=requireSheetData(root, ns);
   const rows=new Map(resolveXlsxRows(sheetData,ns).map(({element,index})=>[index,element]));
-  const touched=new Set();
+  const touched=new Set<OoxmlXmlElement>();
   let replacedShared=false;
   for(const {cell:address,content,formula,styleIndex} of edit.writes) {
     // Report plans write scalar formulas and literal inline strings; grouped formulas and metadata use their existing path.
@@ -35,7 +35,7 @@ export function applyXlsxNativeReportCellWrites(entries: Map<string, Uint8Array>
     if (styleIndex!==undefined) setOoxmlAttribute(cell,ooxmlName('','s',''),String(styleIndex));
     if(xlsxCellHasNoSemanticContent(cell)) row.children.splice(row.children.indexOf(cell),1);
   }
-  for(const row of touched) if(xlsxRowHasNoSemanticContent(row as OoxmlXmlElement)) sheetData.children.splice(sheetData.children.indexOf(row),1);
+  for(const row of touched) if(xlsxRowHasNoSemanticContent(row)) sheetData.children.splice(sheetData.children.indexOf(row),1);
   if (edit.writes.length) updateXlsxWorksheetDimension(root,sheetData,ns);
   if (edit.dataConsolidate) writeConsolidation(root as Parameters<typeof writeConsolidation>[0],edit.dataConsolidate);
   writeXlsxPartTree(entries, sheet.partPath, document);

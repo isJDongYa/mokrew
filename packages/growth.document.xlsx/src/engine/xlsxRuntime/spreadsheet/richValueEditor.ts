@@ -1,3 +1,4 @@
+import { isList } from './array.js';
 import type {
   SpreadsheetEdit, SupportingPropertyBagParts, WorksheetCellTarget, XlsxMetadataModel,
   XlsxPackageInspection, XlsxRichArrayResourceEdit, XlsxRichArrayValueType, XlsxRichEditValue,
@@ -50,7 +51,7 @@ export function applyXlsxInsertCellImageEdit(entries: Map<string, Uint8Array>, e
     const cell = edit.cell;
     parseXlsxCellReference(cell);
     const workbook = parseXlsxWorkbookModel(entries);
-    const worksheet = workbook.sheets.find((item: Record<string, any>) => item.id === edit.sheetId);
+    const worksheet = workbook.sheets.find((item) => item.id === edit.sheetId);
     if (worksheet?.kind !== 'worksheet') throw new Error('XLSX cell pictures require a worksheet');
     const alt = edit.alt ?? '';
     if (typeof alt !== 'string' || alt.length > 1_024 || /[\x00-\x08\x0B\x0C\x0E-\x1F]/u.test(alt))
@@ -268,7 +269,7 @@ export function prepareFieldErrorCaches(entries: Map<string, Uint8Array>, inspec
 function validateRichValueShape(edit: XlsxRichValueEdit): void {
     if (!edit.type)
         throw new TypeError('XLSX rich value type must not be empty');
-    if (!Array.isArray(edit.entries) || edit.entries.length === 0) {
+    if (!isList(edit.entries) || edit.entries.length === 0) {
         throw new TypeError('XLSX rich value entries must not be empty');
     }
     const keys = new Set<string>();

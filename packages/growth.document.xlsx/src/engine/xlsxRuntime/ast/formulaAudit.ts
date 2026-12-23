@@ -75,7 +75,7 @@ function readDefinedNameAudit(ast: SpreadsheetReadView, request: Record<string, 
     });
     const current = request.sheet === undefined ? sheets[0] : sheets.find((item: Record<string, any>) => item.sheet.id === request.sheet);
     if (!current) throw new Error('找不到工作表');
-    const context = createXlsxReferenceContext(ast.workbook, sheets);
+    const context = createXlsxReferenceContext({definedNames: ast.workbook.definedNames}, sheets);
     const name = request.name.toLocaleLowerCase('und');
     const definition = request.scope === 'workbook' || request.scope === undefined && request.sheet === undefined
         ? context.names.get('!' + name)

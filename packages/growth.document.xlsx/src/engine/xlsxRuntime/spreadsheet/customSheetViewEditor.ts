@@ -1,3 +1,4 @@
+import { isList } from './array.js';
 import type { XlsxCustomSheetViewEdit, XlsxSetCustomSheetViewsEdit } from './spreadsheetTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
@@ -15,7 +16,7 @@ import { buildXlsxHeaderFooterElement, buildXlsxPageBreaksElement, buildXlsxPage
 export function applyXlsxSetCustomSheetViewsEdit(entries: Map<string, Uint8Array>, edit: XlsxSetCustomSheetViewsEdit): readonly string[] {
     if (!edit.sheetId)
         throw new TypeError('XLSX worksheet sheetId must not be empty');
-    if (edit.views !== null && (!Array.isArray(edit.views) || edit.views.length === 0)) {
+    if (edit.views !== null && (!isList(edit.views) || edit.views.length === 0)) {
         throw new TypeError('XLSX custom sheet views must be a non-empty array or null');
     }
     const inspection = inspectXlsxPackage(entries);

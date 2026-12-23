@@ -137,12 +137,13 @@ export function writeXlsxFormulaCaches(entries: Map<string, Uint8Array>, workboo
     }
     writeXlsxDynamicArrayUris(entries, namespace, edits.filter(edit => edit.dynamicUriEdit).map(edit => edit.dynamicUriEdit));
     for (const [sheetId, updates] of Map.groupBy(edits, edit => edit.sheetId)) {
-        const sheet = workbook.sheets.find((sheet: Record<string, any>) => sheet.id === sheetId);
+        const sheet = workbook.sheets.find((sheet) => sheet.id === sheetId);
         if (!sheet) continue;
         const document = readXlsxPartTree(entries, sheet.partPath);
         const root = document.children.find(node => node.kind === 'element');
         const active = usesAlternateGrid(root) ? activeGrid(root, namespace, false) : undefined;
         const sheetData = active?.originalData ?? firstOoxmlElement(root!, namespace, 'sheetData');
+        if (!sheetData) throw new Error('XLSX worksheet sheetData is missing');
         const results = new Map(updates.map(edit => [edit.reference, edit]));
         let removed=false;
         for (const row of resolveXlsxRows(active?.data ?? sheetData, namespace)) {
@@ -166,7 +167,7 @@ export function writeXlsxFormulaCaches(entries: Map<string, Uint8Array>, workboo
                     omittedSpill ||= requiresSpillRecalculation(update.result);
                     writeResult(view,update,active);
                     if (update.retireFollower && !formula && xlsxCellHasNoSemanticContent(cell)) {
-                        const parent = active ? physicalParent(active.original!(row.element),cell) : row.element;
+                        const parent = active ? physicalParent(active.original(row.element) ?? row.element,cell) : row.element;
                         const next = rowCells[index+1];
                         // Positionless cells derive their column from the preceding
                         // physical cell. Pin that address before dropping its neighbor.

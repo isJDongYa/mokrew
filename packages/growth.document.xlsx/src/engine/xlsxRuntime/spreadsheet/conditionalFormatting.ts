@@ -1,3 +1,4 @@
+import { isList } from './array.js';
 import type {
   XlsxConditionalFormattingModel, XlsxConditionalFormattingOperator, XlsxConditionalFormattingRuleModel,
   XlsxConditionalFormattingTimePeriod, XlsxConditionalFormattingType,
@@ -403,7 +404,7 @@ function parseSqref(raw: string | undefined): readonly string[] {
     return parseXlsxSequenceOfReferences(raw);
 }
 function parseSqrefFromArray(ranges: readonly string[]): void {
-    if (!Array.isArray(ranges) || ranges.length < 1) {
+    if (!isList(ranges) || ranges.length < 1) {
         throw new Error('XLSX conditional formatting ranges must not be empty');
     }
     parseXlsxSequenceOfReferences(ranges.join(' '));

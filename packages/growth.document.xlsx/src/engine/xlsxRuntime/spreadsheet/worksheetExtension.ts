@@ -19,7 +19,7 @@ const KNOWN_WORKSHEET_EXTENSIONS: readonly KnownWorksheetExtension[] = Object.fr
 const KNOWN_BY_URI = new Map(KNOWN_WORKSHEET_EXTENSIONS.map((definition) => [
     definition.uri.toUpperCase(), definition,
 ]));
-export function parseXlsxWorksheetExtensions(worksheetRoot: OoxmlXmlElement, spreadsheetNamespace: string, stableSheetId: string, context: Record<string, any>): readonly XlsxWorksheetExtensionModel[] {
+export function parseXlsxWorksheetExtensions(worksheetRoot: OoxmlXmlElement, spreadsheetNamespace: string, stableSheetId: string, context: Parameters<typeof worksheetWebBindings>[2]): readonly XlsxWorksheetExtensionModel[] {
     const extensionList = firstOoxmlElement(worksheetRoot, spreadsheetNamespace, 'extLst');
     if (!extensionList)
         return Object.freeze([]);
@@ -57,7 +57,7 @@ export function parseXlsxWorksheetExtensions(worksheetRoot: OoxmlXmlElement, spr
             throw new Error('XLSX worksheet extension URI does not match '+payload.name.localName);
         const details=review ? {recordCount:childOoxmlElements(payload).filter(child=>child.name.localName!=='extLst').length}
             : payload.name.namespaceUri===x15Namespace && payload.name.localName==='webExtensions'
-            ? worksheetWebBindings(payload as Parameters<typeof worksheetWebBindings>[0],uri,context as Parameters<typeof worksheetWebBindings>[2])
+            ? worksheetWebBindings(payload as Parameters<typeof worksheetWebBindings>[0],uri,context)
             : ruleExtensionDetails(worksheetRoot as Parameters<typeof ruleExtensionDetails>[0],payload as Parameters<typeof ruleExtensionDetails>[1],uri,!knownDefinition);
         return Object.freeze({
             id,

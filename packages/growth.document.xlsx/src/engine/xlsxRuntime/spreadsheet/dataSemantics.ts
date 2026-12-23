@@ -1,3 +1,4 @@
+import { isList } from './array.js';
 import type { XlsxDateSystem, XlsxWorksheetModel } from './spreadsheetTypes.js';
 import type { XlsxCellReference } from '@mokrew/document/opc/ooxml/index';
 import { xlsxQuotedItems } from '@mokrew/xlsx-shared/validation-list';
@@ -23,7 +24,7 @@ export class XlsxDataValidationInputError extends Error {
 
 /** Enforces rules whose persisted error policy is a blocking stop dialog. */
 export function enforceXlsxDataValidationInputs(worksheet: XlsxWorksheetModel, inputs: any[], context: Record<string, any> = {}) {
-    if (!worksheet || !Array.isArray(worksheet.dataValidations))
+    if (!worksheet || !isList(worksheet.dataValidations))
         throw new TypeError('XLSX worksheet validation requires a parsed worksheet model');
     if (!Array.isArray(inputs))
         throw new TypeError('XLSX worksheet validation inputs must be an array');

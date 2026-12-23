@@ -1,6 +1,6 @@
 import type {
   XlsxConnectionModel, XlsxCustomWorkbookViewModel, XlsxExternalReferenceModel, XlsxPackageInspection,
-  XlsxPivotCacheModel, XlsxWebPublishingModel, XlsxWorkbookResourceCatalog,
+  XlsxPivotCacheModel, XlsxWebPublishingModel, XlsxWorkbookResourceCatalog, XlsxWorkbookSheetModel,
 } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries, OoxmlPackageRelationship, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { localQueryTitle, readLocalQuery } from './localQuery.js';
@@ -15,7 +15,7 @@ import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { parseXlsxLocalCubeDefinitions } from './localCubeModel.js';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
-export function parseXlsxWorkbookResourceCatalog(entries: OoxmlArchiveEntries, inspection: XlsxPackageInspection, workbookRoot: OoxmlXmlElement, sheets: any[]): XlsxWorkbookResourceCatalog {
+export function parseXlsxWorkbookResourceCatalog(entries: OoxmlArchiveEntries, inspection: XlsxPackageInspection, workbookRoot: OoxmlXmlElement, sheets: XlsxWorkbookSheetModel[]): XlsxWorkbookResourceCatalog {
     const packageModel = readXlsxPackageGraph(entries);
     const relationships = packageModel.relationshipSets
         .find(({ sourcePart }) => sourcePart === inspection.parts.workbook)?.relationships ?? [];
@@ -71,7 +71,7 @@ function parseExternalReference(entries: OoxmlArchiveEntries, inspection: XlsxPa
     const externalRelationships = packageModel.relationshipSets.find(({ sourcePart }) => sourcePart === partPath)?.relationships ?? [];
     const pathType = inspection.profile.documentRelationships + '/externalLinkPath';
     const externalPaths = externalRelationships.filter(({ type }) => type === pathType || type === missingWorkbookPath);
-    let externalPath: any;
+    let externalPath: OoxmlPackageRelationship | undefined;
     if (externalBook || kind === 'oleLink') {
         const id = requiredRelationshipId(source, inspection, kind);
         const missing = externalBook && externalPaths.some(path => path.id === id && path.type === missingWorkbookPath);
@@ -280,7 +280,7 @@ function windowPosition(element: OoxmlXmlElement, name: string) {
     return Number(raw);
 }
 
-function parseCustomWorkbookView(element: OoxmlXmlElement, sheets: any[]): XlsxCustomWorkbookViewModel {
+function parseCustomWorkbookView(element: OoxmlXmlElement, sheets: XlsxWorkbookSheetModel[]): XlsxCustomWorkbookViewModel {
     const name = getOoxmlAttribute(element, undefined, 'name') ?? '';
     const guid = getOoxmlAttribute(element, undefined, 'guid') ?? '';
     if (!name || !/^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$/iu.test(guid)) {

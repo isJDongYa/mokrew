@@ -23,9 +23,10 @@ export function applyXlsxInsertSparklineEdit(entries: Map<string, Uint8Array>, e
     const input = typeof edit.source === 'string' && sheetRange(edit.source.trim().replace(/^=/u, ''));
     const destination = typeof edit.destination === 'string' && sheetRange(edit.destination.trim());
     const workbook = parseXlsxWorkbookModel(entries);
-    const source = (input as typeof input & { sheet: any })?.sheet ? workbook.sheets.find((item: Record<string, any>) => item.name.toLowerCase() === (input as typeof input & { sheet: Record<string, any> }).sheet.toLowerCase()) : context.sheet;
-    const width = (range: Record<string, any>) => range.end.column - range.start.column + 1;
-    const height = (range: Record<string, any>) => range.end.row - range.start.row + 1;
+    const sourceName = input && input.sheet;
+    const source = sourceName ? workbook.sheets.find(item => item.name.toLowerCase() === sourceName.toLowerCase()) : context.sheet;
+    const width = (range: NonNullable<ReturnType<typeof sheetRange>>) => range.end.column - range.start.column + 1;
+    const height = (range: NonNullable<ReturnType<typeof sheetRange>>) => range.end.row - range.start.row + 1;
     if (!input || !destination || source?.kind !== 'worksheet'
         || destination.sheet && destination.sheet.toLowerCase() !== context.sheet.name.toLowerCase()) {
         throw new Error('XLSX sparklines require a local source range and destinations on the selected worksheet');
@@ -232,7 +233,7 @@ function createColorElement(prefix: string, localName: string, color: XlsxSparkl
 function textElement(prefix: string, localName: string, namespaceUri: string, value: string): OoxmlXmlElement {
     return ooxmlElement(ooxmlName(prefix, localName, namespaceUri), [], [{ kind: 'text', value }]);
 }
-export function retainXlsxSparklineGroupIdentities(root: OoxmlXmlElement | undefined, groups: readonly any[], existingElements: OoxmlXmlElement[] | undefined) {
+export function retainXlsxSparklineGroupIdentities(root: OoxmlXmlElement | undefined, groups: readonly {index: number; uid?: string}[], existingElements: OoxmlXmlElement[] | undefined) {
     if (!groups.length) return;
     const list = firstOoxmlElement(root!, root!.name.namespaceUri, 'extLst');
     const extension = sparklineExtension(list!, root!.name.namespaceUri);

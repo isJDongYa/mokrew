@@ -120,7 +120,7 @@ export function applyXlsxSortRangeEdit(entries: Map<string, Uint8Array>, edit: S
     const system=xlsxCalendarSystem(context.workbook);
     const conditional=keys.some(k=>k.sortBy && k.sortBy!=='value')&&model.conditionalFormattingRules.length;
     const colorContext=conditional?{workbook:context.workbook,sharedStrings,worksheets:new Map(
-        context.workbook.sheets.filter((s: Record<string, any>)=>s.kind==='worksheet').map((s: Record<string, any>)=>[s.id,s.id===sheet.id?model:parseXlsxWorksheetModel(entries,s.id)]))}:undefined;
+        context.workbook.sheets.filter((s)=>s.kind==='worksheet').map((s)=>[s.id,s.id===sheet.id?model:parseXlsxWorksheetModel(entries,s.id)]))}:undefined;
     const icon=keys.some(k=>k.sortBy==='icon')?filterIconReader(model as Parameters<typeof filterIconReader>[0],system,colorContext):undefined;
     const order = rows.filter(row => !hidden.has(row)).map(row => ({
         row, values: keys.map(key => {

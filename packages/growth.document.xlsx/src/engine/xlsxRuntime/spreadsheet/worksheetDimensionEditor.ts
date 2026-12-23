@@ -1,3 +1,4 @@
+import { isList } from './array.js';
 import type {
   XlsxWorksheetColumnPropertiesEdit, XlsxWorksheetFormatPropertiesEdit, XlsxWorksheetRowPropertiesEdit,
 } from './spreadsheetTypes.js';
@@ -11,7 +12,7 @@ import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
-import { selectedSheetData, resolveXlsxRows, xlsxRowHasNoSemanticContent } from './worksheetGridXml.js';
+import { requireSheetData, resolveXlsxRows, xlsxRowHasNoSemanticContent } from './worksheetGridXml.js';
 const ADDITIONAL_CHARACTERISTICS_NAMESPACE = OOXML_NAMESPACE.spreadsheet2010AdditionalCharacteristics;
 export const xlsxOutlineVisibilityNamespace = 'urn:mokrew:xlsx:outline-visibility:1';
 export function applyXlsxWorksheetFormatPropertiesEdit(entries: Map<string, Uint8Array>, edit: XlsxWorksheetFormatPropertiesEdit): readonly string[] {
@@ -35,12 +36,12 @@ export function applyXlsxWorksheetFormatPropertiesEdit(entries: Map<string, Uint
 export function applyXlsxWorksheetColumnPropertiesEdit(entries: Map<string, Uint8Array>, edit: XlsxWorksheetColumnPropertiesEdit): readonly string[] {
     return applyXlsxWorksheetColumnPropertiesEdits(entries, [edit]);
 }
-export function applyXlsxWorksheetColumnPropertiesEdits(entries: Map<string, Uint8Array>, edits: any[]) {
-    if (!Array.isArray(edits) || edits.length === 0)
+export function applyXlsxWorksheetColumnPropertiesEdits(entries: Map<string, Uint8Array>, edits: readonly XlsxWorksheetColumnPropertiesEdit[]) {
+    if (!isList(edits) || edits.length === 0)
         throw new TypeError('XLSX column property edits must be a non-empty array');
     for (const edit of edits)
         validateColumnEdit(edit);
-    const sheetId = edits[0].sheetId;
+    const sheetId = edits[0]!.sheetId;
     if (edits.some((edit) => edit.sheetId !== sheetId))
         throw new Error('XLSX batched column property edits must target one worksheet');
     const target = worksheetTarget(entries, sheetId);
@@ -54,18 +55,18 @@ export function applyXlsxWorksheetColumnPropertiesEdits(entries: Map<string, Uin
 export function applyXlsxWorksheetRowPropertiesEdit(entries: Map<string, Uint8Array>, edit: XlsxWorksheetRowPropertiesEdit): readonly string[] {
     return applyXlsxWorksheetRowPropertiesEdits(entries, [edit]);
 }
-export function applyXlsxWorksheetRowPropertiesEdits(entries: Map<string, Uint8Array>, edits: any[]) {
-    if (!Array.isArray(edits) || edits.length === 0)
+export function applyXlsxWorksheetRowPropertiesEdits(entries: Map<string, Uint8Array>, edits: readonly XlsxWorksheetRowPropertiesEdit[]) {
+    if (!isList(edits) || edits.length === 0)
         throw new TypeError('XLSX row property edits must be a non-empty array');
     for (const edit of edits)
         validateRowEdit(edit);
-    const sheetId = edits[0].sheetId;
+    const sheetId = edits[0]!.sheetId;
     if (edits.some((edit) => edit.sheetId !== sheetId))
         throw new Error('XLSX batched row property edits must target one worksheet');
     const target = worksheetTarget(entries, sheetId);
     const model = parseXlsxWorksheetModel(entries, sheetId);
     const { document, root } = worksheetDocument(entries, target.partPath, target.namespaceUri);
-    const sheetData = selectedSheetData(root, target.namespaceUri);
+    const sheetData = requireSheetData(root, target.namespaceUri);
     const originalRows = resolveXlsxRows(sheetData, target.namespaceUri);
     const rowsByIndex = new Map(originalRows.map(({ index, element }) => [index, element]));
     for (const edit of edits) {
@@ -137,7 +138,7 @@ function applyColumnAttributes(root: OoxmlXmlElement, column: OoxmlXmlElement, e
 }
 // Both schemas allow multiple cols sections. Keep the owning section
 // (including local namespaces and extension metadata) when splitting runs.
-export function rewriteWorksheetColumns(root: OoxmlXmlElement, ns: string, edits: any[], coordinate = (index: number) => index) {
+export function rewriteWorksheetColumns(root: OoxmlXmlElement, ns: string, edits: readonly XlsxWorksheetColumnPropertiesEdit[], coordinate = (index: number) => index) {
     const sections = childOoxmlElements(root, ns, 'cols');
     if (!sections.length) return;
     const output = new Map(sections.map(group => [group, [] as OoxmlXmlElement[]]));
@@ -218,7 +219,7 @@ function replaceColumnChildren(columns: OoxmlXmlElement, namespaceUri: string, n
         && node.name.namespaceUri === namespaceUri && node.name.localName === 'col'));
     columns.children.splice(first >= 0 ? Math.min(first, columns.children.length) : 0, 0, ...normalized);
 }
-function updateRowChildren(sheetData: OoxmlXmlElement, original: readonly any[], rowsByIndex: Map<number, OoxmlXmlElement>, namespaceUri: string) {
+function updateRowChildren(sheetData: OoxmlXmlElement, original: ReturnType<typeof resolveXlsxRows>, rowsByIndex: Map<number, OoxmlXmlElement>, namespaceUri: string) {
     const existing = new Set(original.map(({ index }) => index));
     const indexByElement = new Map(original.map(({ index, element }) => [element, index]));
     const inserted = [...rowsByIndex.keys()].filter(index => !existing.has(index)).sort((left, right) => left - right);
@@ -236,7 +237,7 @@ function updateRowChildren(sheetData: OoxmlXmlElement, original: readonly any[],
         previous = index!;
     }
     for (const child of sheetData.children) {
-        const index = indexByElement.get(child);
+        const index = child.kind === 'element' ? indexByElement.get(child) : undefined;
         if (index !== undefined) {
             while (inserted[insertedIndex]! < index) append(inserted[insertedIndex++]!);
             append(index);
@@ -254,7 +255,7 @@ function updateRowChildren(sheetData: OoxmlXmlElement, original: readonly any[],
 }
 function updateOutlineCaches(root: OoxmlXmlElement, namespaceUri: string, fallbackRowHeight: number): void {
     const format = ensureSheetFormat(root, namespaceUri, fallbackRowHeight);
-    const sheetData = selectedSheetData(root, namespaceUri);
+    const sheetData = requireSheetData(root, namespaceUri);
     let columnLevel = 0;
     for (const group of childOoxmlElements(root, namespaceUri, 'cols')) {
         for (const col of childOoxmlElements(group, namespaceUri, 'col'))
@@ -314,7 +315,7 @@ function setNamespacedNumber(root: OoxmlXmlElement, element: OoxmlXmlElement, lo
         'x14ac', (parent ? [parent, element] : [element]) as Parameters<typeof ensureExtensionNamespace>[3]);
     setOoxmlAttribute(element, ooxmlName(prefix, localName, ADDITIONAL_CHARACTERISTICS_NAMESPACE), String(value));
 }
-function setOutlineManualHidden(root: OoxmlXmlElement, dimension: OoxmlXmlElement, edit: XlsxWorksheetColumnPropertiesEdit) {
+function setOutlineManualHidden(root: OoxmlXmlElement, dimension: OoxmlXmlElement, edit: XlsxWorksheetColumnPropertiesEdit | XlsxWorksheetRowPropertiesEdit) {
     const explicit = edit.outlineManualHidden ?? (edit.hidden === false ? false : undefined);
     if (explicit === undefined)
         return;

@@ -1,3 +1,4 @@
+import { isList } from './array.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference } from './cellReference.js';
 
 type Selection = {
@@ -26,7 +27,7 @@ export function worksheetSelection(selection: Selection, reading = false) {
   const {pane = 'topLeft', activeCellId: index = 0, ranges = ['A1']} = selection;
   if (!['topLeft','topRight','bottomLeft','bottomRight'].includes(pane))
     throw new TypeError(`XLSX selection pane is invalid: ${pane}`);
-  if (!Array.isArray(ranges) || !ranges.length) throw new TypeError('XLSX selection ranges must not be empty');
+  if (!isList(ranges) || !ranges.length) throw new TypeError('XLSX selection ranges must not be empty');
   if (!Number.isSafeInteger(index) || index < 0 || index > 0xFFFFFFFF)
     throw new TypeError('Invalid XLSX selection activeCellId');
   const areas = ranges.map(viewRange);

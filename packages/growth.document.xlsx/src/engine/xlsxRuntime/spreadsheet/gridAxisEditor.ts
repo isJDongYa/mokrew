@@ -791,7 +791,7 @@ export function rewriteTableAxisParts(entries: Map<string, Uint8Array>, model: X
 }
 function rewriteCrossPartFormulaReferences(entries: Map<string, Uint8Array>, workbook: ReturnType<typeof parseXlsxWorkbookModel>, sheet: Record<string, any>, spreadsheetNamespace: string, edit: XlsxGridAxisMutationEdit): void {
     const targetSheetIndex = workbook.sheets.indexOf(sheet as typeof workbook.sheets[number]);
-    const owners = relatedFormulaOwners(entries, new Map(workbook.sheets.map((item: Record<string, any>) => [item.partPath,item.name])));
+    const owners = relatedFormulaOwners(entries, new Map(workbook.sheets.map((item) => [item.partPath,item.name])));
     const {mutation,range} = referenceTransform(edit);
     const passive=detachedFormulaParts(entries);
     for (const partPath of [...entries.keys()].sort()) {

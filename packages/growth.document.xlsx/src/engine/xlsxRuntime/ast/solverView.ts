@@ -20,8 +20,7 @@ type Coordinate = { row: number; column: number };
 type Ref = { sheetId: string; cell: string };
 type Area = { sheetId: string; top: number; left: number; bottom: number; right: number };
 type Affine = { offset: number; factors: number[]; blank?: boolean };
-type Formula = { kind: string; value?: number; name?: string; operator?: string; expression?: Formula;
-  left?: Formula; right?: Formula; operand?: Formula; arguments?: Formula[]; start?: Formula; end?: Formula };
+type Formula = import('../spreadsheet/formulaLanguage.js').FormulaExpression;
 type Relation = 'le' | 'eq' | 'ge' | 'integer' | 'binary' | 'different';
 type Constraint = { left: Ref; op: Relation; right?: Ref | number };
 type ConstraintGroup = { op: Relation; rules: Constraint[] };
@@ -182,7 +181,7 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
     return ref.cell;
   }
   function refs(source: string, sheet: SheetContext, limit: number): Ref[] {
-    const resolved=resolveXlsxReference(parseXlsxFormula(source),sheet,undefined,referenceContext,new Set(),undefined) as Area[]|string|undefined;
+    const resolved=resolveXlsxReference(parseXlsxFormula(source),sheet,undefined,referenceContext,new Set(),undefined);
     if (!Array.isArray(resolved) || !resolved.length) throw new Error(`Enter a valid cell or range: ${source}`);
     return expand(resolved,limit);
   }
@@ -218,7 +217,7 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
       if (cell?.formula && formulaKinds.has(cell.formula.kind)) {
         const expression=formulaText(cell);
         if (!expression) throw new Error(`Solver cannot read the formula in ${ref.cell}`);
-        const numeric=scalar(derive(parseXlsxFormula(expression) as Formula,sheet,cell,0));
+        const numeric=scalar(derive(parseXlsxFormula(expression),sheet,cell,0));
         value=numeric.blank ? zero() : numeric;
       } else if (!cell?.formula && !cell?.formulaMembership && !cell?.metadata) {
         const content=cell?.content;
@@ -234,10 +233,10 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
     if (depth>96 || ++expanded>8_000) throw new Error('The Solver expression exceeds the calculation limit');
     const deriveHere=(child:Formula)=>derive(child,sheet,location,depth+1);
     if (isReferenceExpression.has(node.kind)) {
-      const areas=resolveXlsxReference(node,sheet,location,referenceContext,new Set(),undefined) as Area[]|string|undefined;
+      const areas=resolveXlsxReference(node,sheet,location,referenceContext,new Set(),undefined);
       if (Array.isArray(areas) && areas.length) return expand(areas,1_000).map(cellExpression);
       if (node.kind==='name') {
-        const scoped=resolveXlsxName(node,sheet,referenceContext) as {target:SheetContext;expression?:Formula}|undefined;
+        const scoped=resolveXlsxName(node,sheet,referenceContext);
         if (scoped?.expression && areas===undefined) return derive(scoped.expression,scoped.target,location,depth+1);
       }
       throw new Error('The linear method requires local, finite worksheet ranges');
@@ -272,7 +271,7 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
         }
       }
     }
-    throw new Error(`The linear method does not support ${node.name ?? node.operator ?? node.kind} in this model`);
+    throw new Error(`The linear method does not support ${'name' in node ? node.name : 'operator' in node ? node.operator : node.kind} in this model`);
   }
 }
 

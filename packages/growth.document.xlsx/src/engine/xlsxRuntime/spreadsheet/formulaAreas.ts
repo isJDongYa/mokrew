@@ -1,12 +1,23 @@
-import type { FormulaExpression, XlsxWorkbookSheetModel } from './spreadsheetTypes.js';
+import type { FormulaExpression } from './spreadsheetTypes.js';
 import type { XlsxCellReference } from '@mokrew/document/opc/ooxml/index';
 import { MAX_XLSX_COLUMN, MAX_XLSX_ROW, parseXlsxCellRangeReference, parseXlsxCellReference } from './cellReference.js';
 import { parseXlsxFormula, visitXlsxFormula } from './formulaLanguage.js';
 
+export type ReferenceArea = { sheetId: string; top: number; bottom: number; left: number; right: number };
+export type ReferenceTable = { range: string; displayName: string; headerRowCount: number; totalsRowCount: number;
+    columns: readonly { name: string }[] };
+export type ReferenceSheet = { sheet: { id: string; name: string }; model: {
+    tables?: readonly ReferenceTable[]; cells: readonly { row: number; column: number }[];
+} };
+type Name = { id: string; name: string; formula: string; scope: { kind: string; sheetId?: string } };
+type TableBinding<S> = { item: S; model: ReferenceTable; range: ReturnType<typeof parseXlsxCellRangeReference> };
+type Context<S extends ReferenceSheet> = ReturnType<typeof createXlsxReferenceContext<S>>;
+export type ReferenceResult = string | (ReferenceArea[] & { kind?: undefined }) | { kind: 'error'; code: string } | undefined;
+type Call = Extract<FormulaExpression, {kind: 'call' | 'spill'}>;
 const fold = (value: string) => value.toLocaleLowerCase('und');
 export const lexicalXlsxName = (name: string) => fold(name.replace(/^_xlpm\./iu, ''));
-export function xlsxParameterName(value: Record<string, any>) {
-    if (value.kind !== 'name' || value.sheet !== undefined || value.workbook !== undefined) return undefined;
+export function xlsxParameterName(value: {kind:string; sheet?:string; workbook?:number | string; name?:string}) {
+    if (value.kind !== 'name' || !value.name || value.sheet !== undefined || value.workbook !== undefined) return undefined;
     const name = lexicalXlsxName(value.name);
     return ['r','c'].includes(name) ? undefined : name;
 }
@@ -14,20 +25,20 @@ export function xlsxParameterName(value: Record<string, any>) {
 const a1 = (value: string) => parseXlsxCellReference(value.replaceAll('$', ''));
 const keyForName = (scope: string | undefined, name: string) => (scope ?? '') + '!' + fold(name);
 
-export function createXlsxReferenceContext(workbook: Record<string, any>, sheets: any[]) {
+export function createXlsxReferenceContext<S extends ReferenceSheet>(workbook: { definedNames?: readonly Name[]; sheets?: readonly {id:string}[] }, sheets: readonly S[]) {
     const byName = new Map(sheets.map(item => [fold(item.sheet.name), item]));
-    const byTable = new Map();
-    const tablesBySheet = new Map();
+    const byTable = new Map<string, TableBinding<S>>();
+    const tablesBySheet = new Map<string, TableBinding<S>[]>();
     for (const item of sheets) {
-        const tables = (item.model.tables ?? []).map((model: Record<string, any>) => ({ item, model, range: parseXlsxCellRangeReference(model.range) }));
+        const tables = (item.model.tables ?? []).map(model => ({ item, model, range: parseXlsxCellRangeReference(model.range) }));
         tablesBySheet.set(item.sheet.id, tables);
         for (const table of tables) byTable.set(fold(table.model.displayName), table);
     }
-    const names = new Map((workbook.definedNames ?? []).map((name: Record<string, any>) => [keyForName(name.scope.sheetId, name.name), name]));
-    return { sheets, byName, byTable, tablesBySheet, names, nameExpressions: new Map() };
+    const names = new Map((workbook.definedNames ?? []).map(name => [keyForName(name.scope.sheetId, name.name), name]));
+    return { sheets, byName, byTable, tablesBySheet, names, nameExpressions: new Map<string, FormulaExpression | undefined>() };
 }
 
-export function resolveXlsxName(node: Record<string, any>, current: Record<string, any>, context: Record<string, any>) {
+export function resolveXlsxName<S extends ReferenceSheet>(node: { name: string; sheet?: string }, current: S, context: Context<S>) {
     const target = node.sheet === undefined ? current : context.byName.get(fold(node.sheet));
     if (!target) return;
     const local = context.names.get(keyForName(target.sheet.id, node.name));
@@ -41,21 +52,21 @@ export function resolveXlsxName(node: Record<string, any>, current: Record<strin
     return { definition, target, expression: context.nameExpressions.get(definition.id) };
 }
 
-function rectangle(item: Record<string, any>, first: Record<string, any>, last = first) {
+function rectangle(item: ReferenceSheet, first: XlsxCellReference, last = first) {
     return { sheetId: item.sheet.id,
         left: Math.min(first.column, last.column), right: Math.max(first.column, last.column),
         top: Math.min(first.row, last.row), bottom: Math.max(first.row, last.row) };
 }
 
-export function xlsxAreaContains(area: Record<string, any>, row: number, column: number) {
+export function xlsxAreaContains(area: ReferenceArea, row: number, column: number) {
     return row >= area.top && row <= area.bottom && column >= area.left && column <= area.right;
 }
 
-export function xlsxAreaSize(area: Record<string, any>) {
+export function xlsxAreaSize(area: ReferenceArea) {
     return (area.right - area.left + 1) * (area.bottom - area.top + 1);
 }
 
-function sheetRange(node: Record<string, any>, current: Record<string, any>, context: Record<string, any>) {
+function sheetRange<S extends ReferenceSheet>(node: FormulaExpression, current: S, context: Context<S>) {
     const first = node.sheet === undefined ? current : context.byName.get(fold(node.sheet));
     if (!first) return [];
     if (node.sheetEnd === undefined) return [first];
@@ -65,15 +76,15 @@ function sheetRange(node: Record<string, any>, current: Record<string, any>, con
     return context.sheets.slice(Math.min(...positions), Math.max(...positions) + 1);
 }
 
-function structuredAreas(node: Record<string, any>, current: Record<string, any>, cell: XlsxCellReference, context: Record<string, any>) {
+function structuredAreas<S extends ReferenceSheet>(node: Extract<FormulaExpression, {kind:'structured'}>, current: S, cell: XlsxCellReference | undefined, context: Context<S>) {
     const table = node.table === undefined
-        ? context.tablesBySheet.get(current.sheet.id)?.find(({ range }: Record<string, any>) => cell
+        ? context.tablesBySheet.get(current.sheet.id)?.find(({ range }) => cell
             && cell.row >= range.start.row && cell.row <= range.end.row && cell.column >= range.start.column && cell.column <= range.end.column)
         : context.byTable.get(fold(node.table));
     if (!table) return '#NAME?';
     const { selector } = node;
     const { range, model, item } = table;
-    const columnIndex = (name: string) => model.columns.findIndex((column: Record<string, any>) => fold(column.name) === fold(name));
+    const columnIndex = (name: string) => model.columns.findIndex(column => fold(column.name) === fold(name));
     const firstColumn = selector.firstColumn === undefined ? 0 : columnIndex(selector.firstColumn);
     const lastColumn = selector.lastColumn === undefined ? (selector.firstColumn === undefined ? model.columns.length - 1 : firstColumn) : columnIndex(selector.lastColumn);
     if (firstColumn < 0 || lastColumn < 0) return '#REF!';
@@ -95,12 +106,14 @@ function structuredAreas(node: Record<string, any>, current: Record<string, any>
 }
 
 // Reference-valued formulas use rectangles, so entire rows and columns never allocate a cell per address.
-export function resolveXlsxReference(node: Record<string, any>, current: Record<string, any>, cell: XlsxCellReference | undefined, context: Record<string, any>, names = new Set(), resolveCall?: (...args: any[]) => any): any {
+export function resolveXlsxReference<S extends ReferenceSheet>(node: FormulaExpression, current: S, cell: XlsxCellReference | undefined,
+    context: Context<S>, names = new Set<string>(),
+    resolveCall?: (node: Call, sheet: S, cell: XlsxCellReference | undefined, names: Set<string>) => ReferenceResult): ReferenceResult {
     if (node.workbook !== undefined) return '#BLOCKED!';
     if (node.kind === 'group') return resolveXlsxReference(node.expression, current, cell, context, names, resolveCall);
     if (node.kind === 'call' || node.kind === 'spill') return resolveCall?.(node, current, cell, names);
     if (node.kind === 'error' && node.code === '#REF!') return '#REF!';
-    if (node.kind === 'structured') return structuredAreas(node, current, cell!, context);
+    if (node.kind === 'structured') return structuredAreas(node, current, cell, context);
     if (node.kind === 'name') {
         const scoped = resolveXlsxName(node, current, context);
         if (!scoped?.expression) return;
@@ -113,17 +126,17 @@ export function resolveXlsxReference(node: Record<string, any>, current: Record<
     if (node.kind === 'reference' || node.kind === 'axisRange') {
         const sheets = sheetRange(node, current, context);
         if (!sheets.length) return '#REF!';
-        if (node.kind === 'reference') return sheets.map((item: XlsxWorkbookSheetModel) => rectangle(item, a1(node.reference)));
-        const row = (value: Record<string, any>) => Number(value.replace('$', ''));
+        if (node.kind === 'reference') return sheets.map(item => rectangle(item, a1(node.reference)));
+        const row = (value: string) => Number(value.replace('$', ''));
         const column = (value: string) => a1(value + '1').column;
         const first = node.axis === 'row' ? { row: row(node.first), column: 1 } : { row: 1, column: column(node.first) };
         const last = node.axis === 'row' ? { row: row(node.last), column: MAX_XLSX_COLUMN }
             : { row: MAX_XLSX_ROW, column: column(node.last) };
-        return sheets.map((item: XlsxWorkbookSheetModel) => rectangle(item, first, last));
+        return sheets.map(item => rectangle(item, first, last));
     }
     if (node.kind !== 'range' && node.kind !== 'union' && node.kind !== 'intersection') return;
-    const start = node.start ?? node.left;
-    const end = node.end ?? node.right;
+    const start = node.kind === 'range' ? node.start : node.left;
+    const end = node.kind === 'range' ? node.end : node.right;
     const inherited = node.kind === 'range' && start.kind === 'reference' && end.kind === 'reference' && end.sheet === undefined
         ? { ...end, sheet: start.sheet, sheetEnd: start.sheetEnd, workbook: start.workbook } : end;
     const left = resolveXlsxReference(start, current, cell, context, names, resolveCall);
@@ -145,16 +158,16 @@ export function resolveXlsxReference(node: Record<string, any>, current: Record<
     return areas;
 }
 
-export function alignXlsxCriteriaArea(area: Record<string, any>, criteria: Record<string, any>) {
+export function alignXlsxCriteriaArea(area: ReferenceArea, criteria: ReferenceArea) {
     const right = area.left + criteria.right - criteria.left;
     const bottom = area.top + criteria.bottom - criteria.top;
     return right <= MAX_XLSX_COLUMN && bottom <= MAX_XLSX_ROW ? { ...area, right, bottom } : undefined;
 }
 
-export function collectXlsxReferenceAreas(ast: FormulaExpression, current: Record<string, unknown>, cell: XlsxCellReference | undefined, context: Record<string, unknown>, onVolatile?: (...args: any[]) => any) {
-    const areas: any[] = [];
-    const names = new Set();
-    function collect(expression: FormulaExpression, sheet: Record<string, unknown>, locals = new Set()) {
+export function collectXlsxReferenceAreas<S extends ReferenceSheet>(ast: FormulaExpression, current: S, cell: XlsxCellReference | undefined, context: Context<S>, onVolatile?: (name: string) => void) {
+    const areas: ReferenceArea[] = [];
+    const names = new Set<string>();
+    function collect(expression: FormulaExpression, sheet: S, locals = new Set<string>()) {
         visitXlsxFormula(expression, node => {
             if (node.kind === 'name' && node.sheet === undefined && locals.has(lexicalXlsxName(node.name))) return false;
             if (node.kind === 'call' && (node.name === 'LET' || node.name === 'LAMBDA')) {
@@ -180,19 +193,19 @@ export function collectXlsxReferenceAreas(ast: FormulaExpression, current: Recor
             // with the criteria rectangle, just as SUMIF does.
             const sumifs = node.kind === 'call' && node.name === 'SUMIFS' && node.arguments.length >= 3;
             if (sumifs || node.kind === 'call' && ['SUMIF', 'AVERAGEIF'].includes(node.name) && node.arguments.length === 3) {
-                const filters = resolveXlsxReference(node.arguments[sumifs ? 1 : 0]!, sheet, cell!, context);
-                const results = resolveXlsxReference(node.arguments[sumifs ? 0 : 2]!, sheet, cell!, context);
+                const filters = resolveXlsxReference(node.arguments[sumifs ? 1 : 0]!, sheet, cell, context);
+                const results = resolveXlsxReference(node.arguments[sumifs ? 0 : 2]!, sheet, cell, context);
                 if (Array.isArray(filters) && filters.length === 1 && Array.isArray(results) && results.length === 1) {
-                    const aligned = alignXlsxCriteriaArea(results[0], filters[0]);
+                    const aligned = alignXlsxCriteriaArea(results[0]!, filters[0]!);
                     if (aligned) {
-                        areas.push(filters[0], aligned);
+                        areas.push(filters[0]!, aligned);
                         if (sumifs) for (const arg of node.arguments.slice(2)) collect(arg, sheet, locals);
                         else collect(node.arguments[1]!, sheet, locals);
                         return false;
                     }
                 }
             }
-            const references = resolveXlsxReference(node, sheet, cell!, context);
+            const references = resolveXlsxReference(node, sheet, cell, context);
             if (Array.isArray(references)) { areas.push(...references); return false; }
             if (node.kind === 'name') {
                 const scoped = resolveXlsxName(node, sheet, context);

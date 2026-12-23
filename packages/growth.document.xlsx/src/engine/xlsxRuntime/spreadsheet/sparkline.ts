@@ -1,3 +1,4 @@
+import { isList } from './array.js';
 import type {
   XlsxSparklineAxisType, XlsxSparklineColor, XlsxSparklineColorRole, XlsxSparklineEmptyCells,
   XlsxSparklineGroupModel, XlsxSparklineModel, XlsxSparklineReferenceState, XlsxSparklineType,
@@ -202,7 +203,7 @@ export function validateXlsxSparklineGroup(value: {
     for (const color of Object.values(value.colors ?? {}))
         if (color)
             validateColor(color);
-    if (!Array.isArray(value.sparklines) || value.sparklines.length < 1)
+    if (!isList(value.sparklines) || value.sparklines.length < 1)
         throw new Error('XLSX sparkline group requires one or more sparklines');
     const targets = new Set<string>();
     for (const sparkline of value.sparklines) {

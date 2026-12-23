@@ -17,7 +17,7 @@ export function parseXlsxCustomSheetViews(entries: OoxmlArchiveEntries, containe
     if (!container)
         return Object.freeze([]);
     const views = childOoxmlElements(container);
-    if (!(context as typeof context & { chartSheet: any }).chartSheet && views.length === 0)
+    if (!context.chartSheet && views.length === 0)
         throw new Error('XLSX customSheetViews must contain at least one customSheetView');
     if (views.some((view) => view.name.namespaceUri !== context.namespaceUri || view.name.localName !== 'customSheetView')) {
         throw new Error('XLSX customSheetViews contains an unsupported child');
@@ -32,7 +32,7 @@ function parseCustomSheetView(entries: OoxmlArchiveEntries, element: OoxmlXmlEle
     relationshipAttributeNamespace: string;
     documentRelationshipNamespace: string;
     workbookViewGuids: ReadonlySet<string>;
-  }> & Partial<{ chartSheet: any }>, seenGuids: Set<string>): XlsxCustomSheetViewModel {
+  }>, seenGuids: Set<string>): XlsxCustomSheetViewModel {
     const guid = getOoxmlAttribute(element, undefined, 'guid');
     if (!guid || !/^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$/iu.test(guid)) {
         throw new Error(`XLSX custom sheet view GUID is invalid: ${guid ?? '<missing>'}`);

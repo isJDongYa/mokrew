@@ -78,9 +78,9 @@ export function applyXlsxDefinedNameEdit(entries: Map<string, Uint8Array>, edit:
         if (edit.hidden !== undefined) {
             setOoxmlAttribute(element, ooxmlName('', 'hidden', ''), edit.hidden ? '1' : undefined);
         }
-        if ((edit as typeof edit & { comment: any }).comment!==undefined) {
-            if (typeof (edit as typeof edit & { comment: any }).comment!=='string' || (edit as typeof edit & { comment: any[] }).comment.length>255) throw new TypeError('Invalid defined name comment');
-            setOoxmlAttribute(element,ooxmlName('', 'comment', ''),(edit as typeof edit & { comment: any }).comment||undefined);
+        if (edit.comment!==undefined) {
+            if (typeof edit.comment!=='string' || edit.comment.length>255) throw new TypeError('Invalid defined name comment');
+            setOoxmlAttribute(element,ooxmlName('', 'comment', ''),edit.comment||undefined);
         }
         if (/^\s|\s$/u.test(edit.formula) && !existing)
             setOoxmlAttribute(element, ooxmlName('xml', 'space', OOXML_NAMESPACE.xml), 'preserve');
@@ -142,14 +142,14 @@ function replaceElementText(element: OoxmlXmlElement, value: string): void {
 }
 
 const fold = (value: string) => value.toLocaleLowerCase('und');
-function renameConsumers(entries: Map<string, Uint8Array>, model: Record<string, any>, target: {name: string; formula: string; scope: {kind?:string; sheetId?:string}}, newName: string, workbookPart: string) {
-    const owners = new Map<string, string | undefined>(model.sheets.map((sheet: Record<string, any>) => [sheet.partPath, sheet.id]));
+function renameConsumers(entries: Map<string, Uint8Array>, model: ReturnType<typeof parseXlsxWorkbookModel>, target: {name: string; formula: string; scope: {kind?:string; sheetId?:string}}, newName: string, workbookPart: string) {
+    const owners = new Map<string, string | undefined>(model.sheets.map((sheet) => [sheet.partPath, sheet.id]));
     for (const [part, owner] of relatedFormulaOwners(entries, owners as Map<string, string>)) owners.set(part,owner);
     owners.set(workbookPart,undefined);
     const updated = new Set([workbookPart]);
-    const byName = new Map(model.sheets.map((sheet: Record<string, any>) => [fold(sheet.name),sheet.id]));
+    const byName = new Map(model.sheets.map((sheet) => [fold(sheet.name),sheet.id]));
     const old = fold(target.name);
-    const localScopes = (name: string) => new Set(model.definedNames.filter((n: Record<string, any>)=>fold(n.name)===name && n.scope.sheetId).map((n: Record<string, any>)=>n.scope.sheetId));
+    const localScopes = (name: string) => new Set(model.definedNames.flatMap(n=>fold(n.name)===name && n.scope.kind === 'sheet' ? [n.scope.sheetId] : []));
     const locals = localScopes(old), shadows = localScopes(fold(newName));
     let callable = false;
     try {
@@ -158,7 +158,7 @@ function renameConsumers(entries: Map<string, Uint8Array>, model: Record<string,
         callable = expression.kind === 'call' && expression.name === 'LAMBDA';
     } catch { /* An unsupported definition can still be referenced by name. */ }
     for (const [part,owner] of owners) {
-        if (!entries.has(part) || !(part as { endsWith: any }).endsWith('.xml')) continue;
+        if (!entries.has(part) || !part.endsWith('.xml')) continue;
         const document = readXlsxPartTree(entries, part);
         let changed = false;
         visitFormulaElements(document, element => {
@@ -176,8 +176,8 @@ function renameConsumers(entries: Map<string, Uint8Array>, model: Record<string,
                     const scope = qualifier === undefined ? home : byName.get(fold(qualifier));
                     if (qualifier !== undefined && !scope) return;
                     if (target.scope.sheetId !== undefined) return scope === target.scope.sheetId ? newName : undefined;
-                    if (qualifier !== undefined || locals.has(scope)) return;
-                    if (shadows.has(scope)) throw new Error(`改名后的引用会被工作表名称 ${newName} 遮蔽`);
+                    if (qualifier !== undefined || scope !== undefined && locals.has(scope)) return;
+                    if (scope !== undefined && shadows.has(scope)) throw new Error(`改名后的引用会被工作表名称 ${newName} 遮蔽`);
                     return newName;
                 });
             }) || changed;

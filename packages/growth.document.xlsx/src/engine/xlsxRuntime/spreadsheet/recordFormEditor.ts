@@ -6,7 +6,7 @@ import { formatXlsxCellReference } from './cellReference.js';
 import { translateXlsxFormulaA1References } from './formulaReferences.js';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
-import { selectedSheetData, ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, resolveXlsxRows, updateXlsxWorksheetDimension,
+import { requireSheetData, ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, resolveXlsxRows, updateXlsxWorksheetDimension,
   xlsxRowHasNoSemanticContent } from './worksheetGridXml.js';
 
 const attr = (name: string) => ooxmlName('',name,'');
@@ -17,7 +17,7 @@ export function appendXlsxNativeRecordGrid(entries: Map<string, Uint8Array>, edi
   if (!sheet) throw new Error('XLSX record worksheet is unavailable');
   const worksheet = readXlsxPartTree(entries, sheet.partPath);
   const root = worksheet.children.find(node => node.kind === 'element');
-  const sheetData = selectedSheetData(root, ns);
+  const sheetData = requireSheetData(root, ns);
   const rows = new Map(resolveXlsxRows(sheetData,ns).filter(({index})=>index>=edit.row && index<=edit.expansion)
     .map(({element,index})=>[index,element]));
   const inColumns = (column: number) => column >= edit.startColumn && column <= edit.endColumn;

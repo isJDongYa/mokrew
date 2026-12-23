@@ -172,7 +172,7 @@ function conditionalUsesFormula(group: Element): boolean {
   return present;
 }
 export function retainXlsxRuleIdentities(root: Element, model: { conditionalFormattingRules: readonly unknown[];
-  dataValidations: readonly {index: number; uid?: string; source: string}[]; sparklineGroups: readonly unknown[] }): void {
+  dataValidations: readonly {index: number; uid?: string; source: string}[]; sparklineGroups: readonly {index:number; uid?:string}[] }): void {
   const namespace = root.name.namespaceUri;
   retainXlsxConditionalRuleIdentities(root as OoxmlXmlElement, namespace, model.conditionalFormattingRules);
   retainXlsxValidationIdentities(root as OoxmlXmlElement, namespace, model.dataValidations);

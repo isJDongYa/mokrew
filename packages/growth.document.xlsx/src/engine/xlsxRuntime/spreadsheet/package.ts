@@ -159,7 +159,7 @@ function sheetKindForRelationship(relationshipType: string, profile: XlsxNamespa
         return 'macroSheet';
     throw new Error(`Unsupported XLSX sheet relationship type for ${sheetName}: ${relationshipType}`);
 }
-function assertSheetPartRoot(readPart: (...args: any[]) => any, partPath: string, kind: XlsxSheetKind, profile: XlsxNamespaceProfile): void {
+function assertSheetPartRoot(readPart: (path: string) => OoxmlXmlDocument, partPath: string, kind: XlsxSheetKind, profile: XlsxNamespaceProfile): void {
     if (kind === 'worksheet')
         return assertPartRootNamespace(readPart, partPath, 'worksheet', profile.spreadsheetml);
     if (kind === 'chartSheet')
@@ -171,7 +171,7 @@ function assertSheetPartRoot(readPart: (...args: any[]) => any, partPath: string
         throw new Error(`XLSX dialogsheet namespace or root does not match the workbook in ${partPath}`);
     }
 }
-function optionalRelatedPart(entries: OoxmlArchiveEntries, readPart: (...args: any[]) => any, relationships: readonly OoxmlPackageRelationship[], profile: XlsxNamespaceProfile, kind: 'sharedStrings' | 'styles' | 'theme' | 'calcChain' | 'sheetMetadata', rootLocalName: string, rootNamespace: string): string | undefined {
+function optionalRelatedPart(entries: OoxmlArchiveEntries, readPart: (path: string) => OoxmlXmlDocument, relationships: readonly OoxmlPackageRelationship[], profile: XlsxNamespaceProfile, kind: 'sharedStrings' | 'styles' | 'theme' | 'calcChain' | 'sheetMetadata', rootLocalName: string, rootNamespace: string): string | undefined {
     const matches = relationships.filter(({ type }) => type === `${profile.documentRelationships}/${kind}`);
     if (matches.length > 1)
         throw new Error(`XLSX workbook has multiple ${kind} relationships`);
@@ -190,7 +190,7 @@ function requiredInternalPart(entries: OoxmlArchiveEntries, relationship: OoxmlP
     }
     return relationship.resolvedTarget;
 }
-function assertPartRootNamespace(readPart: (...args: any[]) => any, partPath: string, localName: string, namespaceUri: string): void {
+function assertPartRootNamespace(readPart: (path: string) => OoxmlXmlDocument, partPath: string, localName: string, namespaceUri: string): void {
     const document = readPart(partPath);
     const root = documentRoot(document, localName, partPath);
     const semanticRoot = documentRoot(processMarkupCompatibility(document, SUPPORTED_XLSX_NAMESPACES), localName, partPath);

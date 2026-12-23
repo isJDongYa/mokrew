@@ -27,13 +27,13 @@ export function measureXlsxColumnDigitWidth(font: Record<string, any>, metrics: 
 }
 
 export function applyXlsxAutoFitColumnsEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit, options = {}) {
-    const changes = packageFitPlan(entries, edit, 'column', options);
+    const changes = packageFitPlan(entries, edit, 'column', options).filter(edit => edit.min !== undefined);
     if (changes.length) applyXlsxWorksheetColumnPropertiesEdits(entries, changes);
     return Object.freeze(changes.map(({ min: column, width }) => Object.freeze({ column, width })));
 }
 
 export function applyXlsxAutoFitRowsEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit, options = {}) {
-    const changes = packageFitPlan(entries, edit, 'row', options);
+    const changes = packageFitPlan(entries, edit, 'row', options).filter(edit => edit.row !== undefined);
     if (changes.length) applyXlsxWorksheetRowPropertiesEdits(entries, changes);
     return Object.freeze(changes.map(({ row, height }) => Object.freeze({ row, height })));
 }
@@ -61,7 +61,7 @@ export function planXlsxAutoFit(worksheet: XlsxWorksheetModel, rows: Iterable<an
     const range = validateAutoFitRange(edit, axis, axis === 'column' ? DEFAULT_MAX_AUTOFIT_COLUMNS : DEFAULT_MAX_AUTOFIT_ROWS);
     const metrics = requiredLayoutMetrics(options.layoutMetrics);
     assertMeasuredCellBudget(worksheet, range, axis, options.maxMeasuredCells);
-    const dimensions = new Map();
+    const dimensions = new Map<number, number>();
     const contains = mergedCellLookup(worksheet);
     const measure = sheetMeasure(metrics);
     const hiddenRows = new Set(worksheet.rows.filter(row=>row.hidden || row.height===0).map(row=>row.index));

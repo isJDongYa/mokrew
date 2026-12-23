@@ -1,3 +1,4 @@
+import { isList } from './array.js';
 import type {
   XlsxHeaderFooterContentEdit, XlsxHeaderFooterContentField, XlsxHeaderFooterContentModel,
   XlsxHeaderFooterEdit, XlsxHeaderFooterField, XlsxHeaderFooterFormatting, XlsxHeaderFooterModel,
@@ -53,7 +54,7 @@ export function parseXlsxPageSetup(entries: OoxmlArchiveEntries, element: OoxmlX
     const printerRelationship = resolvePrinterSettingsRelationship(entries, context, relationshipId);
     return Object.freeze({
         ...parseXlsxPaperSetup(element),
-        ...(!(context as typeof context & { chartSheet: any }).chartSheet && {
+        ...(!context.chartSheet && {
             scale: scaleAttribute(element),
             fitToWidth: unsignedAttribute(element, 'fitToWidth', 1),
             fitToHeight: unsignedAttribute(element, 'fitToHeight', 1),
@@ -525,7 +526,7 @@ function serializeXlsxHeaderFooterContent(edit: XlsxHeaderFooterContentEdit): st
     if (!edit)
         throw new TypeError('XLSX header/footer content is required');
     const sections: XlsxHeaderFooterContentEdit['sections'] = edit.sections;
-    if (!Array.isArray(sections))
+    if (!isList(sections))
         throw new TypeError('XLSX header/footer sections must be an array');
     return sections.map((section) => {
         const prefix = HEADER_FOOTER_CODE_BY_POSITION[section.position as keyof typeof HEADER_FOOTER_CODE_BY_POSITION];
@@ -618,7 +619,7 @@ function validateEdit(edit: XlsxWorksheetPrintSettingsEdit): void {
         validatePageBreakEdits(edit.columnBreaks, 'column');
 }
 function validatePageBreakEdits(edits: readonly XlsxPageBreakEdit[], axis: XlsxPageBreakAxis): void {
-    if (!Array.isArray(edits))
+    if (!isList(edits))
         throw new TypeError(`XLSX ${axis} breaks must be an array`);
     for (const edit of edits) {
         validateUnsignedInteger(edit.id, `${axis} break position`);

@@ -22,7 +22,7 @@ import { expandXlsxSharedFollowers, addXlsxSharedFollowers } from './formulaGrou
 export function applyXlsxWorksheetEdit(entries: Map<string, Uint8Array>, edit: XlsxWorksheetEdit | {kind:'scalarWrites'; sheet:string; writes:XlsxWorksheetEdit[]}, nativeMetadata?: Record<string, any>, validated = false): readonly string[] {
     const inspection = inspectXlsxPackage(entries);
     const workbook = parseXlsxWorkbookModel(entries);
-    const worksheet = workbook.sheets.find(({ id, name }: Record<string, any>) => id === edit.sheet || name === edit.sheet);
+    const worksheet = workbook.sheets.find(({ id, name }) => id === edit.sheet || name === edit.sheet);
     if (!worksheet)
         throw new Error(`XLSX worksheet was not found: ${edit.sheet}`);
     if (worksheet.kind !== 'worksheet' || worksheet.capabilities.content !== 'grid-read-write') {

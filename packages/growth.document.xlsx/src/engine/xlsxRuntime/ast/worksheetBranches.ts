@@ -170,6 +170,7 @@ function wrappedValues(part:XlsxXmlPart) {
   if(!grid?.columns||!grid.rows||!grid.parents)return cells;
   for(const [row,columns] of grid.columns){
     const sourceRow=grid.rows.get(row);
+    if (!sourceRow) continue;
     const wrappedRow=grid.parents.get(sourceRow)!==grid.originalData;
     for(const [column,cell] of columns){
       const nestedValue=hasGridBranches(cell,ns);
@@ -329,7 +330,7 @@ export function synchronizeGridBranch(part:XlsxXmlPart, draft:()=>XlsxXmlTree):X
   const tree=draft();
   const root:Element=(tree.children as Element[]).find((n:Element)=>n.kind==='element')!;
   const grid=activeGrid(root,root.name.namespaceUri,false)?.originalData;
-  const wrapper=elements(root).find(e=>mc(e,'AlternateContent')&&elements(e).some(m=>elements(m).includes(grid)));
+  const wrapper=grid && elements(root).find(e=>mc(e,'AlternateContent')&&elements(e).some(m=>elements(m).includes(grid)));
   const fail=()=>Object.assign(new Error('工作表分支关系已改变，无法无损同步。'),{code:'XLSX_GRID_CONFLICT',path});
   if(!grid||!wrapper)throw fail();
   const members=elements(wrapper);

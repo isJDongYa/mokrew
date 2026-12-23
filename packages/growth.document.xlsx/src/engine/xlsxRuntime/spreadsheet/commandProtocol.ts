@@ -132,7 +132,7 @@ register('workbook.importDelimitedSheet', (entries: Map<string, Uint8Array>, com
         ...(localQuery!==undefined ? {position:0} : {}) });
     const cells = applyXlsxWorksheetEdit(entries, { kind: 'setRange', sheet: command.name, startCell: 'A1', values });
     if (!format && localQuery===undefined) return [...structure, ...cells];
-    const sheet = parseXlsxWorkbookModel(entries).sheets.find((sheet: Record<string, any>) => sheet.name === command.name);
+    const sheet = parseXlsxWorkbookModel(entries).sheets.find((sheet) => sheet.name === command.name);
     const changed=[...structure,...cells];
     if (format) {
         const [range, ...additionalRanges] = format.ranges;

@@ -59,7 +59,7 @@ export function projectDeferredPrint(filePath: string, entries: OoxmlArchiveEntr
     },
   }));
   if (!indexed.size) return preview;
-  const sheets = preview.workbook.sheets.map((sheet: Record<string, any>) => {
+  const sheets = preview.workbook.sheets.map((sheet) => {
     const pages = indexed.get(sheet.partPath);
     return pages ? {...sheet,rows:pages.preview(),maxRow:pages.number(pages.rowCount-1),maxColumn:pages.last} : sheet;
   });

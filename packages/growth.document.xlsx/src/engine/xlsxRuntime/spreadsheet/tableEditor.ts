@@ -411,7 +411,7 @@ function tableContext(entries: OoxmlArchiveEntries, sheetId: string) {
     return { inspection, workbook, sheet, relationships };
 }
 function workbookTables(entries: OoxmlArchiveEntries, workbook: ReturnType<typeof parseXlsxWorkbookModel>) {
-    return workbook.sheets.flatMap((sheet: Record<string, any>) => sheet.kind === 'worksheet'
+    return workbook.sheets.flatMap((sheet) => sheet.kind === 'worksheet'
         ? parseXlsxWorksheetModel(entries, sheet.id).tables : []);
 }
 function tableDocument(context: Record<string, any>, edit: Record<string, any>, range: XlsxCellRangeReference, numericId: number) {

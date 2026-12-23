@@ -1,3 +1,4 @@
+import { isList } from './array.js';
 import type { XlsxSetWebPublishItemsEdit, XlsxWebPublishItemEdit } from './spreadsheetTypes.js';
 import type { OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
@@ -62,7 +63,7 @@ function normalizeItems(edit: XlsxSetWebPublishItemsEdit): readonly XlsxWebPubli
     }
     if (edit.items === null)
         return Object.freeze([]);
-    if (!Array.isArray(edit.items) || edit.items.length === 0) {
+    if (!isList(edit.items) || edit.items.length === 0) {
         throw new TypeError('XLSX web publish items must be a non-empty array or null');
     }
     const ids = new Set<number>();

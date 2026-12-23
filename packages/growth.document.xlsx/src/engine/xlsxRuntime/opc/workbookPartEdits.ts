@@ -105,7 +105,7 @@ function projectDomainEdits(entries: Map<string, Uint8Array>, ast: SpreadsheetSn
     const database = (edits.findLast((edit: Record<string, any>) => edit.database) as Record<string, any>)?.database;
     if (database) applyXlsxDefinedNameEdit(entries, { kind: 'setDefinedName', scopeSheetId: sheetId, ...database });
   }
-  for (const edits of Map.groupBy(ast.rowEdits, (edit: Record<string, any>) => edit.sheetId).values()) {
+  for (const edits of Map.groupBy(ast.rowEdits, (edit: import('../spreadsheet/spreadsheetTypes.js').XlsxWorksheetRowPropertiesEdit) => edit.sheetId).values()) {
     applyXlsxWorksheetRowPropertiesEdits(entries, edits);
   }
   const visibilityEdits = new Set([

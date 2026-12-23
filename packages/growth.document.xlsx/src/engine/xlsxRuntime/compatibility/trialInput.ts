@@ -1,3 +1,4 @@
+import { isList } from '../spreadsheet/array.js';
 import type { DocumentTarget } from '@mokrew/contracts/document-engine';
 import { documentTarget } from '@mokrew/contracts/document-review';
 import { formatXlsxCellReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
@@ -10,7 +11,7 @@ export interface WorkbookTrial {
 const limit=1024;
 export function trialInput(request:WorkbookTrial) {
   const target=documentTarget(request.target);
-  if (!Array.isArray(request.cells) || !request.cells.length || request.cells.length>limit)
+  if (!isList(request.cells) || !request.cells.length || request.cells.length>limit)
     throw new RangeError('试算需指定 1 至 1024 个工作簿单元格');
   const cells=request.cells.map(({sheetId,cell})=>{
     if(typeof sheetId!=='string'||!sheetId||typeof cell!=='string'||cell.length>16)

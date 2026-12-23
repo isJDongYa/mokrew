@@ -1,3 +1,4 @@
+import { isList } from './array.js';
 import type {
   XlsxCellSmartTagEdit, XlsxCellSmartTagsEdit, XlsxSetSmartTagRegistryEdit,
   XlsxSetWorksheetSmartTagsEdit, XlsxSmartTagRegistryEdit, XlsxSmartTagShow,
@@ -15,7 +16,7 @@ export function applyXlsxSetSmartTagRegistryEdit(entries: Map<string, Uint8Array
     const registry = normalizeRegistry(edit.registry);
     const inspection = inspectXlsxPackage(entries);
     const workbook = parseXlsxWorkbookModel(entries);
-    const usedTypeIndexes = workbook.sheets.flatMap((sheet: Record<string, any>) => sheet.kind === 'worksheet'
+    const usedTypeIndexes = workbook.sheets.flatMap((sheet) => sheet.kind === 'worksheet'
         ? parseXlsxWorksheetModel(entries, sheet.id).smartTags.flatMap(({ tags }) => tags.map(({ typeIndex }) => ({
             sheet: sheet.name,
             typeIndex,
@@ -102,7 +103,7 @@ export function applyXlsxSetWorksheetSmartTagsEdit(entries: Map<string, Uint8Arr
 function normalizeRegistry(registry: XlsxSmartTagRegistryEdit | null): XlsxSmartTagRegistryEdit {
     if (registry === null)
         return Object.freeze({ types: Object.freeze([]) });
-    if (!registry || typeof registry !== 'object' || !Array.isArray(registry.types)) {
+    if (!registry || typeof registry !== 'object' || !isList(registry.types)) {
         throw new TypeError('XLSX smart tag registry types must be an array');
     }
     let properties;
@@ -131,7 +132,7 @@ function normalizeRegistry(registry: XlsxSmartTagRegistryEdit | null): XlsxSmart
 function normalizeCellTags(cells: readonly XlsxCellSmartTagsEdit[] | null, typeCount: number): readonly XlsxCellSmartTagsEdit[] {
     if (cells === null)
         return Object.freeze([]);
-    if (!Array.isArray(cells) || cells.length === 0) {
+    if (!isList(cells) || cells.length === 0) {
         throw new TypeError('XLSX worksheet smart tags must be a non-empty array or null');
     }
     const references = new Set<string>();
