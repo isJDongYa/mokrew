@@ -56,5 +56,5 @@ type PackagePreview=Pick<DocumentContainer,'documentPart'|'identity'|'contentTyp
 export type DocumentContent={
   word:WordDocument;standard:Standard;wordPackage:PackagePreview;
   wordEditHints?:{restorableBodyOutlines:string[]};
-  resources:Record<string,{id:string;path:string;mimeType?:string;url:string}>;
+  resources:Record<string,{id:string;path:string;mimeType:string;url:string}>;
 };

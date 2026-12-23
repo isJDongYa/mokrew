@@ -52,7 +52,7 @@ function relevantFields(ast: WordSessionSnapshot, answers: ReadonlyMap<string, s
   return fields.filter(field => active.has(field.id));
 }
 
-export function materializeWordMailMergeRecord(ast: WordSessionSnapshot, entries: OoxmlArchiveEntries, filePath: string, request: WordMailMergeOptions, clock: { now(): Date }) {
+export function materializeWordMailMergeRecord(ast: WordSessionSnapshot, entries: OoxmlArchiveEntries, filePath: string, request: WordMailMergeOptions, clock: { now(): Date } | undefined) {
   const { source, rows } = wordMailMergeSelection(ast, request);
   const index = request.index ?? 0;
   const selected = rows[index];
@@ -81,7 +81,7 @@ export function materializeWordMailMergeRecord(ast: WordSessionSnapshot, entries
   };
 }
 
-export function projectWordMailMergeRecord(ast: WordSessionSnapshot, entries: OoxmlArchiveEntries, filePath: string, request: WordMailMergeOptions, clock: { now(): Date }, resourceUrlBuilder: Parameters<typeof projectDocxDocumentAst>[2]) {
+export function projectWordMailMergeRecord(ast: WordSessionSnapshot, entries: OoxmlArchiveEntries, filePath: string, request: WordMailMergeOptions, clock: { now(): Date } | undefined, resourceUrlBuilder: Parameters<typeof projectDocxDocumentAst>[2]) {
   const record = materializeWordMailMergeRecord(ast, entries, filePath, request, clock);
   return { ...projectDocxDocumentAst(record.ast, filePath, resourceUrlBuilder), mailMergePreview: record.merge };
 }
@@ -92,7 +92,7 @@ export function wordMergeFileName(filePath: string, suffix: string) {
   return title + '-' + suffix + extension;
 }
 
-export function* individualWordMergeFiles(ast: WordSessionSnapshot, entries: OoxmlArchiveEntries, filePath: string, request: WordMailMergeOptions, clock: { now(): Date }, signal: AbortSignal) {
+export function* individualWordMergeFiles(ast: WordSessionSnapshot, entries: OoxmlArchiveEntries, filePath: string, request: WordMailMergeOptions, clock: { now(): Date } | undefined, signal: AbortSignal) {
   const { rows } = wordMailMergeSelection(ast, request);
   if (!rows.length || rows.length > 1000) throw new Error('Choose between 1 and 1,000 DOCX mail merge recipients per export');
   let sequence = 1;
@@ -110,7 +110,7 @@ export function* individualWordMergeFiles(ast: WordSessionSnapshot, entries: Oox
   if (!produced) throw new Error('No selected DOCX recipients produced mail merge output');
 }
 
-export function flattenWordMailMergeRecord(record: WordMergeRecord, filePath: string, clock: { now(): Date }) {
+export function flattenWordMailMergeRecord(record: WordMergeRecord, filePath: string, clock: { now(): Date } | undefined) {
   const fieldSet = new Set(record.fields.map(field => field.id));
   const edits = record.ast.word.fields.filter(field => fieldSet.has(field.id) && !field.hiddenByParent)
     .map(field => ({ paragraphId: field.paragraphId, ordinal: field.ordinal, instruction: field.instruction, result: field.result }));
@@ -118,13 +118,13 @@ export function flattenWordMailMergeRecord(record: WordMergeRecord, filePath: st
   return editMergeSnapshot(record.ast, record.entries, filePath, plan, clock);
 }
 
-export function documentBytesAfterMerge(record: WordMergeRecord, filePath: string, clock: { now(): Date }) {
+export function documentBytesAfterMerge(record: WordMergeRecord, filePath: string, clock: { now(): Date } | undefined) {
   const flattened = flattenWordMailMergeRecord(record, filePath, clock);
   return { name: wordMergeFileName(filePath, 'recipient-' + (record.merge.record + 1)),
     bytes: compileDocxArchive(flattened.ast, flattened.entries) };
 }
 
-function editMergeSnapshot(ast: WordSessionSnapshot, entries: OoxmlArchiveEntries, filePath: string, command: WordDocumentEditCommand, clock: { now(): Date }) {
+function editMergeSnapshot(ast: WordSessionSnapshot, entries: OoxmlArchiveEntries, filePath: string, command: WordDocumentEditCommand, clock: { now(): Date } | undefined) {
   const next = editDocxParts(ast, entries, command, clock);
   return next.changedParts.length ? {
     entries: next.entries, ast: parseDocxDocumentAst(next.entries, filePath,

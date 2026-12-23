@@ -46,7 +46,7 @@ export function projectDocxDocumentAst(ast: WordSessionSnapshot, filePath: strin
   };
 }
 
-function defaultResourceUrl(sourceFilePath: string | number | boolean, partPath: string) {
+function defaultResourceUrl(sourceFilePath: string, partPath: string) {
   const normalized = normalizePartPath(partPath) ?? partPath;
   return `/api/workbench/office/resource?path=${encodeURIComponent(sourceFilePath)}&part=${encodeURIComponent(normalized)}`;
 }

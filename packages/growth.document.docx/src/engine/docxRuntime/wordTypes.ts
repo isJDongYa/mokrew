@@ -25,16 +25,8 @@ export type WordFileReplacement = Pick<WordFileInsertion, 'fileName' | 'base64'>
 
 export type WordEmbeddedPreview = { drawingId: string; previewImage: WordAttachmentImage };
 
-export type NumberingLevel = {
-    format: string;
-    pattern: string;
-    start: number;
-    restart: number;
-    suffix: string;
-    indent: number;
-    hanging: number;
-    styleId?: string;
-    font?: string;
+export type NumberingLevel = import('@mokrew/docx-shared/clipboard-paste').ClipboardList['definition'] & {
+  styleId?: string;
 };
 
 export type WordListRequest = {

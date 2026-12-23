@@ -1,8 +1,8 @@
 import { recognitionPng, type imageRecognition } from '@mokrew/document/canvas/image-recognition';
 import { docxPolicy } from './engine/docxRuntime/compatibility/profile.js';
 import { NativeFormat, resourceUrl } from '@mokrew/document/native';
-import type { DocumentDevice, NativeSession } from '@mokrew/document/native';
-import type { WordConformance, WordConversion, WordSourceAttributes } from '@mokrew/contracts/word-conformance';
+import type { DocumentDevice } from '@mokrew/document/native';
+import { officeAnchor } from '@mokrew/contracts/references';
 import { officePasswordRequiredCode } from '@mokrew/contracts/document-engine';
 import { compareWordDocuments } from './engine/docxRuntime/wordComparison.js';
 import { inspectWordDocument } from './engine/docxRuntime/wordInspection.js';
@@ -13,32 +13,17 @@ import { docxClipboardFragment } from './engine/docxRuntime/ast/clipboardFragmen
 import { readDocxReference } from './engine/docxRuntime/ast/selectionReference.js';
 import { rememberDocxLayout } from './engine/docxRuntime/ast/layout.js';
 import { readDocxAgentOverview, readDocxAgentView } from './engine/docxRuntime/ast/agentView.js';
-import type { DocxReadAst } from './engine/docxRuntime/ast/agentView.js';
+import { isRecord, isPublisher, isCompression, isComposition, mergeExport, mergeOptions, referenceSource, layoutEdit } from './formatInputs.js';
 
-type Word = Parameters<typeof compareWordDocuments>[0];
-type WordSession = Omit<NativeSession, 'ast'|'readPreviewResource'> & {
-  ast(): DocxReadAst;
-  inspectionScope():object;
-  publishInspectionCopy(mode:unknown,publish:unknown,signal?:AbortSignal):void;
-  reviewAst(mode: unknown): DocxReadAst;
-  validateSchema(signal?: AbortSignal, partPath?: string): Promise<unknown>;
-  inspectSourceAttributes(request: Record<string, unknown>, signal?: AbortSignal): WordSourceAttributes;
-  convertConformance(target: WordConformance, publish: ((bytes: Uint8Array) => void) | undefined,
-    password?: string, signal?: AbortSignal): Promise<WordConversion>;
-  compressCopy(request:Record<string,unknown>,signal?:AbortSignal):{sourceSize:number;size:number};
-  publishWordContainer(target:'.docx'|'.dotx',publish:(bytes:Uint8Array)=>void,signal?:AbortSignal):void;
-  composePages(request: Record<string, unknown>, signal?: AbortSignal): void;
-  previewMailMerge(request: Record<string, unknown>, resources: typeof resourceUrl): unknown;
-  exportMailMerge(request: Record<string, unknown>, resources: typeof resourceUrl, signal?: AbortSignal): unknown;
-  previewReferencedWord(request: Record<string, unknown>): unknown;
-  readPreviewResource(resourceId:string): import('@mokrew/contracts/document-engine').DocumentAsset;
-  closeLayoutView(viewId?:string):void;
-  scheduleWordFieldLayout(command: unknown, resources: typeof resourceUrl, signal?: AbortSignal, viewId?: unknown): Promise<unknown>;
-};
+type WordSession = ReturnType<typeof import('./engine/docxRuntime/session.js').createDocxDocumentSession>;
+
+function isReference(value: unknown): value is () => unknown {
+  return typeof value === 'function';
+}
 
 export function create(device?: DocumentDevice, {maxUndoEntries=100, maxUndoResourceBytes=64*1024*1024}={},
   recognition?:ReturnType<typeof imageRecognition>) {
-  return new NativeFormat('docx', {
+  return new NativeFormat<WordSession>('docx', {
     device,
     compatibility:docxCompatibility,
     scopedReads:true,
@@ -57,42 +42,41 @@ export function create(device?: DocumentDevice, {maxUndoEntries=100, maxUndoReso
       }
       if (request.view === 'word-save-extension') {
         if (!native) return undefined;
-        const ast = (native as WordSession).ast() as DocxReadAst & {preview:{wordPackage:{expectedExtension:string}}};
+        const ast = native.ast();
         return ast.preview.wordPackage.expectedExtension;
       }
       if (request.view === 'word-recovery-parts' && native) {
-        return (native as WordSession).ast().word.blocks.flatMap(block => {
+        return native.ast().word.blocks.flatMap(block => {
           if (block.type !== 'alt-chunk' || !('recovery' in block) || !block.recovery) return [];
-          const report = block.recovery as { state?:string; detail?:string };
+          const report = block.recovery;
           if (report.state !== 'source-retained') return [];
           return [{ part: 'partPath' in block ? block.partPath : undefined, detail:report.detail, retained:true }];
         });
       }
       if (request.view==='word-clipboard-fragment' && native) {
-        const doc=native as WordSession;
-        return {fragment:docxClipboardFragment(doc.ast(),request.range,name=>doc.readPreviewResource(name).bytes)};
+        return {fragment:docxClipboardFragment(native.ast(),request.range,name=>native.readPreviewResource(name).bytes)};
       }
       if (request.view === 'word-paper-positions') {
         if (!native || typeof request.snapshotKey !== 'string') throw new Error('Word 文稿未打开');
-        const ast = (native as WordSession).reviewAst(request.reviewMode);
+        const ast = native.reviewAst(request.reviewMode);
         const recorded=rememberDocxLayout(ast,request.snapshotKey,request);
-        if (recorded && request.close===true) (native as WordSession).closeLayoutView(request.viewId as string|undefined);
+        if (recorded && request.close===true) native.closeLayoutView(typeof request.viewId === 'string' ? request.viewId : undefined);
         return { recorded };
       }
       if (request.view === 'word-reference-selection') {
         if (!native) throw new Error('Word 文档没有可读取的原生 AST');
-        const anchor = request.anchor as Parameters<typeof readDocxReference>[1];
+        const anchor = officeAnchor(request.anchor);
         if (anchor?.format !== 'docx') throw new Error('Word 选区已失效');
-        return docxRead('reference', () => readDocxReference((native as WordSession).reviewAst(anchor.reviewMode),
+        return docxRead('reference', () => readDocxReference(native.reviewAst(anchor.reviewMode),
           anchor, request.materialize === true, signal));
       }
       if (request.view === 'word-agent-ast') {
         if (!native) throw new Error('Word 文档没有可读取的原生 AST');
         signal?.throwIfAborted();
         const key = typeof request.snapshotKey === 'string' ? request.snapshotKey : undefined;
-        if (request.selector === undefined) return readDocxAgentOverview((native as WordSession).ast(),key,signal,access);
-        const selector = request.selector as Record<string, unknown>;
-        const ast = docxRead('review', () => (native as WordSession).reviewAst(selector?.reviewMode));
+        if (request.selector === undefined) return readDocxAgentOverview(native.ast(),key,signal,access);
+        const selector = request.selector;
+        const ast = docxRead('review', () => native.reviewAst(isRecord(selector) ? selector.reviewMode : undefined));
         // A scoped cursor belongs to the grant. The paper still belongs
         // to the host's active document and revision.
         const layoutKey=access && typeof request.layoutKey==='string'?request.layoutKey:key;
@@ -101,70 +85,77 @@ export function create(device?: DocumentDevice, {maxUndoEntries=100, maxUndoReso
       if (request.view === 'word-conformance-conversion') {
         const target = request.target;
         if (!native || (target !== 'strict' && target !== 'transitional')) throw new Error('请选择 Word 的目标一致性类别');
-        const publish = typeof request.publish === 'function' ? request.publish as (bytes: Uint8Array) => void : undefined;
-        return (native as WordSession).convertConformance(target, publish, publish ? source.password : undefined, signal);
+        const publish = isPublisher(request.publish) ? request.publish : undefined;
+        return native.convertConformance(target, publish, publish ? source.password : undefined, signal);
       }
       if (request.view === 'word-schema-validation') {
         if (!native) throw new Error('Word 文档没有可验证的原生封装');
-        return (native as WordSession).validateSchema(signal, typeof request.part === 'string' ? request.part : undefined);
+        return native.validateSchema(signal, typeof request.part === 'string' ? request.part : undefined);
       }
       if (request.view === 'word-source-attributes') {
         if (!native) throw new Error('Word 文档没有可检查的原生封装');
-        return (native as WordSession).inspectSourceAttributes(request, signal);
+        return native.inspectSourceAttributes(request, signal);
       }
       if (request.view === 'word-compression') {
         if(!native||source.password!==undefined)throw new Error('请选择未加密的本地 DOCX 文稿。');
-        return (native as WordSession).compressCopy(request,signal);
+        if (!isCompression(request)) throw new Error('请选择压缩方式和图片。');
+        return native.compressCopy(request,signal);
       }
       if (request.view === 'word-container') {
         const {target,publish}=request;
-        if(!native||source.password!==undefined||typeof publish!=='function'||(target!=='.docx'&&target!=='.dotx'))
+        if(!native||source.password!==undefined||!isPublisher(publish)||(target!=='.docx'&&target!=='.dotx'))
           throw new Error('请选择未加密的 DOCX 文稿或 DOTX 模板。');
-        return (native as WordSession).publishWordContainer(target,publish as (bytes:Uint8Array)=>void,signal);
+        return native.publishWordContainer(target,publish,signal);
       }
       if (request.view === 'word-compose-pages') {
-        if (!native || typeof request.publish!=='function') throw new Error('请选择可编辑的本地 DOCX 文件。');
-        return (native as WordSession).composePages(request,signal);
+        if (!native || !isComposition(request)) throw new Error('请选择可编辑的本地 DOCX 文件。');
+        return native.composePages(request,signal);
       }
       if (request.view === 'word-mail-merge-export') {
         if (!native) throw new Error('Word 文档没有可合并的原生封装');
-        return (native as WordSession).exportMailMerge(request, resourceUrl, signal);
+        if (!mergeExport(request)) throw new Error('Invalid DOCX mail merge export request');
+        return native.exportMailMerge(request, resourceUrl, signal);
       }
       if (request.view === 'word-mail-merge-preview') {
         if (!native) throw new Error('Word 文档没有可合并的原生封装');
-        return (native as WordSession).previewMailMerge(request, resourceUrl);
+        if (!mergeOptions(request)) throw new Error('Invalid DOCX mail merge preview request');
+        return native.previewMailMerge(request, resourceUrl);
       }
       if (request.view === 'word-field-layout') {
         if (!native) throw new Error('Word 文档没有可分页更新的原生域');
-        return (native as WordSession).scheduleWordFieldLayout(request.command, resourceUrl, signal, request.viewId);
+        if (!layoutEdit(request.command) || (request.viewId !== undefined && typeof request.viewId !== 'string'))
+          throw new Error('Select a DOCX pagination field or contents edit');
+        return native.scheduleWordFieldLayout(request.command, resourceUrl, signal, request.viewId);
       }
       if (request.view === 'word-referenced-document') {
         if (!native) throw new Error('Word 文档没有可读取的引用域');
-        return (native as WordSession).previewReferencedWord(request);
+        if (!referenceSource(request)) throw new Error('请选择引用域的来源文档');
+        return native.previewReferencedWord(request);
       }
       if (request.view === 'word-document-inspection') return {
-        ...inspectWordDocument(native?.preview?.()), scope:(native as WordSession|undefined)?.inspectionScope(),
+        ...inspectWordDocument(native?.preview?.()), scope:native?.inspectionScope(),
       };
       if (request.view === 'word-inspection-copy') {
-        if (!native || source.password!==undefined || typeof request.publish!=='function')
+        if (!native || source.password!==undefined || !isPublisher(request.publish))
           throw new Error('请先选择未加密的本地 DOCX 文档和独立的副本路径。');
-        return (native as WordSession).publishInspectionCopy(request.mode,request.publish,signal);
+        if (request.mode !== 'clean' && request.mode !== 'reviewers') throw new Error('请选择另存的检查范围。');
+        return native.publishInspectionCopy(request.mode,request.publish,signal);
       }
       const reviewMode = request.reviewMode;
-      const compared = () => (native?.preview?.({ resourceUrlBuilder: resourceUrl, reviewMode: 'final' }) as { word?: Word } | undefined)?.word;
+      const compared = () => native?.preview({ resourceUrlBuilder: resourceUrl, reviewMode: 'final' }).word;
       if (request.view === 'compare-docx-source') {
         const source = compared();
-        return source && { ...source, hasRevisions:Boolean((native as WordSession).ast().word.revisions?.length) };
+        return source && { ...source, hasRevisions:Boolean(native?.ast().word.revisions?.length) };
       }
       if (request.view === 'compare-docx' || request.view === 'merge-docx-comparison') {
-        if (typeof request.reference !== 'function') throw new Error('请选择对照 DOCX 文档');
+        if (!isReference(request.reference)) throw new Error('请选择对照 DOCX 文档');
         const original = compared();
-        const revised = await request.reference() as (Word & { hasRevisions?: boolean }) | undefined;
-        const markup = (native?.preview?.({ resourceUrlBuilder: resourceUrl }) as { word?: Word } | undefined)?.word;
-        if (!original || !revised || !markup) throw new Error('无法读取两份 DOCX 文档');
+        const revised = await request.reference();
+        const markup = native?.preview({ resourceUrlBuilder: resourceUrl }).word;
+        if (!original || !isRecord(revised) || !Array.isArray(revised.blocks) || !markup) throw new Error('无法读取两份 DOCX 文档');
         const { edits, ...comparison } = compareWordDocuments(original, revised, markup, request.granularity === 'character' ? 'character' : 'word');
         if (request.view === 'compare-docx') {
-          const hasRevisions=Boolean(revised.hasRevisions || (native as WordSession).ast().word.revisions?.length);
+          const hasRevisions=Boolean(revised.hasRevisions || native?.ast().word.revisions?.length);
           return { ...comparison, hasRevisions };
         }
         const ids = request.ids;
@@ -184,11 +175,11 @@ export function create(device?: DocumentDevice, {maxUndoEntries=100, maxUndoReso
       const container = engine.inspectDocxContainer(bytes);
       if (container.kind === 'legacy-word') throw new Error('此文件是旧版二进制 Word 文档（.doc），请在 Word 中转换成 OOXML 后打开。');
       if (container.kind === 'other-compound') throw new Error('文件是 OLE 复合文档，未发现 Word 正文或 Office 加密数据。');
-      if (container.kind !== 'encrypted') return engine.createDocxDocumentSession(name, bytes, settings) as unknown as NativeSession;
+      if (container.kind !== 'encrypted') return engine.createDocxDocumentSession(name, bytes, settings);
       if (container.method === 'unknown') throw new Error('不支持此 Office 加密版本 ' + container.version);
       const prompt = () => Object.assign(new Error('此 Word 文档需要打开密码。'), { code: officePasswordRequiredCode });
       if (!password) throw prompt();
-      try { return await engine.createDocxDocumentSessionWithPassword(name, bytes, { ...settings, password }) as unknown as NativeSession }
+      try { return await engine.createDocxDocumentSessionWithPassword(name, bytes, { ...settings, password }) }
       catch (error) {
         if (error instanceof Error && 'code' in error && error.code === 'INVALID_OFFICE_PASSWORD') throw prompt();
         throw error;

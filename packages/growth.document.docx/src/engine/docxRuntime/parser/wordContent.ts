@@ -13,11 +13,12 @@ import { docxStandardProfile } from '../ast/packageView.js';
 const fontDigests=new WeakMap<Uint8Array,string>();
 export function parseDocxWordContent(entries: OoxmlEntrySource, filePath: string, container: ReturnType<typeof import('./wordPackage.js').readWordPackage>,
   readXmlPart: (path:string) => import('../ast/xmlPart.js').DocxXmlPart) {
-  const resources: Record<string, {id:string;path:string;mimeType?:string;url:string}> = {};
+  const resources: import('../ast/wordPackage.js').DocumentContent['resources'] = {};
   const addResource = (partPath: string) => {
     const path = normalizePartPath(partPath);
     if (!path) return '';
-    resources[path] ??= { id: path, path, mimeType: partTypes.get(path)?.startsWith('image/') ? partTypes.get(path) : getMimeTypeByPartPath(path), url: '' };
+    const type = partTypes.get(path);
+    resources[path] ??= { id: path, path, mimeType: type?.startsWith('image/') ? type : getMimeTypeByPartPath(path), url: '' };
     return path;
   };
   const { documentPart, identity, contentType, contentTypes, parts, missingTargets, invalidExternalUris, properties,

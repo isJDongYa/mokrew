@@ -117,7 +117,10 @@ export function checkWordReferenceCycle(source: WordSessionSnapshot, destination
   }
 }
 
-export function readWordReferencedDocument(ast: WordSessionSnapshot, command: WordCommand<'word.refreshReferencedContents'>, filePath: string) {
+export type WordReferenceSource = Pick<WordCommand<'word.refreshReferencedContents'>,
+  'sourceName'|'base64'|'sourceAddress'|'sourceSha256'|'expectedInstruction'|'fieldId'|'relationshipId'>;
+
+export function readWordReferencedDocument(ast: WordSessionSnapshot, command: WordReferenceSource, filePath: string) {
   if (command.relationshipId) {
     const ref = subDocuments(ast).find(item => item?.relationshipId === command.relationshipId);
     if (!ref) throw new Error('Select a local DOCX subdocument relationship');
@@ -130,7 +133,7 @@ export function readWordReferencedDocument(ast: WordSessionSnapshot, command: Wo
   return readWordReferenceTarget(ast, command, filePath).document;
 }
 
-export function readWordReferenceTarget(ast: WordSessionSnapshot, command: WordCommand<'word.refreshReferencedContents'>, filePath: string) {
+export function readWordReferenceTarget(ast: WordSessionSnapshot, command: WordReferenceSource, filePath: string) {
   const field = ast.word.fields.find(item => item.id === command.fieldId && item.sourcePartPath === ast.container.documentPart);
   if (!field || field.locked || field.hiddenByParent) throw new Error('Select an available DOCX reference document field');
   const parsed = readWordLinkedField(field.instruction);

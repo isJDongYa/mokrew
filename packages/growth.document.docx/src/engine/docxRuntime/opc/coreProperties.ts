@@ -57,7 +57,7 @@ export function projectCoreProperties(part:DocxXmlPart) {
 // commands continue to be limited to author and title.
 const saveTime = Symbol('docx-save-time');
 export function saveTimeProperty(value:string) {
-  return {kind:'word.setCoreProperty', [saveTime]:value};
+  return {kind:'word.setCoreProperty', [saveTime]:value} as const;
 }
 
 export function editCoreProperty(entries:Parameters<typeof updateOoxmlPackageProperties>[0], model:Model,

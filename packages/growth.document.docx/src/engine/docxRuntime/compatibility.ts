@@ -1,5 +1,5 @@
 import type { CompatibilityIssue, TargetDecision } from '@mokrew/contracts/document-engine';
-import type { CompatibilityAdapter, ReviewContext, ReviewResult } from '@mokrew/document/native';
+import type { CompatibilityAdapter, NativeSession, ReviewContext, ReviewResult } from '@mokrew/document/native';
 import { docxLayoutProfiles, docxLayoutTarget, docxReviewTargets, docxLineRules, docxOrphanLines } from '@mokrew/docx-shared/reflow';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import type { DocxReadAst } from './ast/agentView.js';
@@ -10,11 +10,8 @@ import { findParagraphLocation } from './ast/documentTree.js';
 import { breakDecision, bandResaveDecision } from './compatibility/profile.js';
 import { latestDocxLayout } from './ast/layout.js';
 
-type Ast = DocxReadAst & {
-  container: { signatureInspection:{ signatures:readonly unknown[] } };
-  word: { compatibility?: {alternateContent?: readonly { selected:number|'fallback'|null }[]; unrecognizedMarkup?:readonly unknown[] } };
-};
-type Session = {
+type Ast = DocxReadAst;
+type Session = Omit<NativeSession<Ast>, 'ast'> & {
   ast():Ast;
 };
 type Findings = (code:string,object:string,effect:CompatibilityIssue['effect'])=>void;
@@ -139,8 +136,7 @@ function reviewDocx(session:Session,request:ReviewContext):ReviewResult {
     const bandRisk = bandResaveDecision(stage, profile);
     for (const block of word.blocks) {
       if (block.type!=='table' || !('lookDeclaration' in block) || localScope && object!==block.id) continue;
-      const table=block as {id:string;lookDeclaration?:{switches:Record<string,{conflict:boolean}>};
-        rows:readonly {cells:readonly {styleTrace?:{shadingSource:string}}[]}[]};
+      const table=block;
       if (!table.lookDeclaration) continue;
       if (Object.values(table.lookDeclaration.switches).some(flag=>flag.conflict))
         add('table-look-named-over-mask',table.id,'preserve');
@@ -179,13 +175,13 @@ function reviewDocx(session:Session,request:ReviewContext):ReviewResult {
     checked,unchecked,issues,environment,decisions};
 }
 
-export const docxCompatibility:CompatibilityAdapter={
+export const docxCompatibility={
   version:'docx-3',
   targets:docxReviewTargets,
-  review(native,request){ return reviewDocx(native as unknown as Session,request) },
-  checkSave(native) {
-    checkReferences((native as unknown as Session).ast(),(code,object,effect)=>{
+  review(native: Session,request: ReviewContext){ return reviewDocx(native,request) },
+  checkSave(native: Session) {
+    checkReferences(native.ast(),(code,object,effect)=>{
       if (effect==='blocked') throw Object.assign(new Error('Word 输出存在未解决的依赖 '+object),{code,object});
     });
   },
-};
+} satisfies CompatibilityAdapter;

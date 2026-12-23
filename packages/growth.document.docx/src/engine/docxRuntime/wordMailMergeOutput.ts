@@ -36,7 +36,7 @@ export type WordMailMergeExportRequest = WordMailMergeOptions & {
   onProgress?(item: Readonly<MergeReportItem & {index: number; total: number}>): void;
 };
 
-export function exportWordMailMerge(ast: WordSessionSnapshot, entries: OoxmlArchiveEntries, filePath: string, request: WordMailMergeExportRequest, clock: { now(): Date }, signal: AbortSignal, resources: Parameters<typeof projectDocxDocumentAst>[2]) {
+export function exportWordMailMerge(ast: WordSessionSnapshot, entries: OoxmlArchiveEntries, filePath: string, request: WordMailMergeExportRequest, clock: { now(): Date } | undefined, signal: AbortSignal, resources: Parameters<typeof projectDocxDocumentAst>[2]) {
   if (!['combined', 'separate', 'print', 'email', 'envelope'].includes(request.destination)) {
     throw new Error('Unsupported DOCX mail merge destination');
   }
@@ -90,7 +90,7 @@ export function exportWordMailMerge(ast: WordSessionSnapshot, entries: OoxmlArch
 
 // Build isolated recipient outputs from a single frozen version. The archive
 // contains only newly completed records. Existing destinations are never reused.
-async function separateWithReport(ast: WordSessionSnapshot,entries: OoxmlArchiveEntries,filePath: string,request: WordMailMergeExportRequest,clock: { now(): Date },signal: AbortSignal){
+async function separateWithReport(ast: WordSessionSnapshot,entries: OoxmlArchiveEntries,filePath: string,request: WordMailMergeExportRequest,clock: { now(): Date } | undefined,signal: AbortSignal){
   const {rows,source}=wordMailMergeSelection(ast,request);
   if(rows.length>1000)throw new RangeError('Choose at most 1,000 DOCX mail merge recipients');
   const existing=request.existingNames??[];
@@ -150,7 +150,7 @@ function refreshMergeBody(record: FlattenedRecord, filePath: string, document: O
   return parseDocxDocumentAst(record.entries, filePath, { xmlParts, source: record.ast });
 }
 
-function joinWordMergeRecipients(records: Iterable<WordMergeRecord>, filePath: string, clock: { now(): Date }) {
+function joinWordMergeRecipients(records: Iterable<WordMergeRecord>, filePath: string, clock: { now(): Date } | undefined) {
   let root;
   let output;
   let terminal;

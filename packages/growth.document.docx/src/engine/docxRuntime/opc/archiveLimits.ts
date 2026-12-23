@@ -6,7 +6,7 @@ import { DocxPartStore } from './partStore.js';
 type Limits = Partial<Record<keyof ReturnType<typeof archiveBudget> | 'maxNestedDepth' | 'maxParts', number>>;
 
 export function docxArchiveBudget(limits: Limits = {}) {
-  const common = archiveBudget(limits as Parameters<typeof archiveBudget>[0]);
+  const common = archiveBudget(limits);
   const maxNestedDepth = limits.maxNestedDepth ?? 8;
   const maxParts = limits.maxParts ?? common.maxEntries;
   if (!Number.isSafeInteger(maxNestedDepth) || maxNestedDepth < 0) {
@@ -64,7 +64,8 @@ export function readDocxArchive(bytes: Uint8Array, limits: Limits | undefined,
     for (const path of store.keys()) {
       signal?.throwIfAborted();
       if (store.accepts(path)) continue; // Keep lazy raster images compressed.
-      const raw = store.get(path)!;
+      const raw = store.get(path);
+      if (!raw) throw new Error('Missing DOCX archive entry: ' + path);
       const child = raw[0] === 0xd0 && raw[1] === 0xcf ? readOfficeFileAttachment(raw)?.bytes : raw;
       if (child && hasOoxmlZipSignature(child)) inspect(child, depth+1, prefix+path+'!/');
     }
