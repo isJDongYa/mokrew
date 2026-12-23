@@ -1,5 +1,5 @@
 import type {
-  PdfDecodedTextRun, PdfEditParameters, PdfFontDefinition, PdfMatrix, PdfPathState,
+  PdfDecodedTextRun, PdfRenderOpSnapshot, PdfFontDefinition, PdfMatrix, PdfPathState,
   PdfType3GlyphContext,
 } from '../pdfTypes.js';
 import { multiplyPdfMatrix as multiplyMatrix, } from '../geometry/pdfGeometry.js';
@@ -7,7 +7,7 @@ import { restorePdfGraphicsState, snapshotPdfGraphicsState, } from './pdfGraphic
 import { clearPdfPathState, } from './pdfPathOperations.js';
 import { type3PdfGlyphHit } from './pdfGlyphHitGeometry.js';
 const paintingCommands = new Set(['fill', 'stroke', 'fillStroke', 'drawImage', 'drawImageMask', 'drawInlineImage', 'paintShading']);
-function paintsGlyph(command: PdfEditParameters) {
+function paintsGlyph(command: PdfRenderOpSnapshot) {
     return paintingCommands.has(command.type)
         || command.type === 'showGlyphRun' && command.renderingMode !== 3 && command.renderingMode !== 7;
 }

@@ -20,7 +20,7 @@ function imageColorSpaceForComponentCount(components: number): PdfImageColorSpac
 export function pdfImageFilters(context: PdfImageEncodingContext, stream: PdfStreamValue) {
     return getPdfStreamFilters({ entries:{ Filter:context.imageFilters!(stream.dict) } } as PdfFilterDict);
 }
-export function decodeJpxImageStream(context: PdfImageEncodingContext, stream: PdfStreamValue): PdfResolvedImagePixels | null {
+export function decodeJpxImageStream(context: PdfImageEncodingContext, stream: PdfStreamValue) {
     const filters = pdfImageFilters(context, stream);
     if (canonicalPdfStreamFilterName(filters.at(-1)!) !== 'JPXDecode') {
         return null;
@@ -42,7 +42,7 @@ export function resolvePdfImagePixels(context: PdfImageEncodingContext, stream: 
     if (!jpxImage) return {...info,data:context.decodeStream(stream)};
     const colorComponents=pdfColorComponentCount(info.colorSpace);
     const alphaChannel=jpxImage.alphaChannel;
-    if (jpxImage.components!-Number(alphaChannel!==undefined)!==colorComponents) return null;
+    if (jpxImage.components-Number(alphaChannel!==undefined)!==colorComponents) return null;
     const colorChannels=jpxImage.channelDefinition?.colors;
     return {...info,data:jpxImage.data,jpx:{components:jpxImage.components,alphaChannel,maskMode:jpxImage.maskMode,colorChannels}};
 }

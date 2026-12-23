@@ -23,16 +23,16 @@ export function cmykToRgb([c = 0, m = 0, y = 0, k = 0]: number[]): [number, numb
     const black = clampUnit(k);
     return [c, m, y].map(component => 1 - Math.min(1, clampUnit(component) + black)) as [number, number, number];
 }
-export function indexedBaseColorComponents(space: Record<string, any>, index: number) {
+export function indexedBaseColorComponents(space: Extract<PdfImageColorSpace, {kind:'Indexed'}>, index: number) {
     const normalizedIndex = Math.max(0, Math.min(space.highValue, Math.round(index)));
     const offset = normalizedIndex * space.baseComponents;
     return Array.from({length:space.baseComponents}, (_, channel) => {
-        const min = space.baseRange[channel * 2];
-        const max = space.baseRange[channel * 2 + 1];
+        const min = space.baseRange[channel * 2] ?? 0;
+        const max = space.baseRange[channel * 2 + 1] ?? 1;
         return min + ((space.lookup[offset + channel] ?? 0) / 255) * (max - min);
     });
 }
-export function indexedColorToRgb(space: Extract<PdfImageColorSpace, { kind: 'Indexed' }> & Partial<{ baseSpace: any }>, index: number, intent: string): [number, number, number] {
+export function indexedColorToRgb(space: Extract<PdfImageColorSpace, { kind: 'Indexed' }>, index: number, intent: string): [number, number, number] {
     if (space.baseSpace) {
         return colorFromAlternateComponents(space.baseSpace, indexedBaseColorComponents(space, index), intent);
     }
@@ -84,13 +84,13 @@ export function pdfXyzToRgb(xyz: number[], whitePoint: number[]) {
     const adapted = transform(inverseBradford, cones.map((cone: number,index: number) => whiteCones[index]! > 0 ? cone * d65Cones[index]! / whiteCones[index]! : cone));
     return transform(srgbMatrix, adapted).map(linearRgbToSrgb);
 }
-function calibratedToRgb(space: Record<string, any>, components: number[]) {
+function calibratedToRgb(space: Extract<PdfImageColorSpace, {kind:'CalGray' | 'CalRGB'}>, components: number[]) {
     if (space.kind === 'CalGray') {
         const gray = clampUnit(components[0] ?? 0) ** space.gamma;
         return pdfXyzToRgb(space.whitePoint.map((channel: number)=>channel * gray), space.whitePoint);
     }
-    const [a,b,c] = space.gamma.map((gamma: number,index: number) => clampUnit(components[index] ?? 0) ** gamma);
-    const xyz = [0, 1, 2].map(index => space.matrix[index] * a + space.matrix[index+3] * b + space.matrix[index+6] * c);
+    const [a=0,b=0,c=0] = space.gamma.map((gamma: number,index: number) => clampUnit(components[index] ?? 0) ** gamma);
+    const xyz = [0, 1, 2].map(index => (space.matrix[index] ?? 0) * a + (space.matrix[index+3] ?? 0) * b + (space.matrix[index+6] ?? 0) * c);
     return pdfXyzToRgb(xyz, space.whitePoint);
 }
 export function colorFromAlternateComponents(space: PdfImageColorSpace | null, components: number[], intent = 'RelativeColorimetric'): [number, number, number] {

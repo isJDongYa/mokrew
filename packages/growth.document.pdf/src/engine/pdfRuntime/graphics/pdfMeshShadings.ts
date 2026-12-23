@@ -7,7 +7,7 @@ import { resolvePdfPatchMeshShading } from './pdfPatchMeshShadings.js';
 function readType4MeshTriangles(input: {
   stream: PdfStreamValue;
   bitsPerFlag: number;
-  readContext: PdfMeshReadContext; reader?: any }): PdfMeshTriangleSnapshot[] | null {
+  readContext: PdfMeshReadContext; reader: ReturnType<typeof createPdfMeshBitReader> }): PdfMeshTriangleSnapshot[] | null {
     const reader = input.reader;
     const triangles: PdfMeshTriangleSnapshot[] = [];
     let previousTriangle: [PdfMeshVertex, PdfMeshVertex, PdfMeshVertex] | null = null;
@@ -45,7 +45,7 @@ function readType4MeshTriangles(input: {
 function readType5MeshTriangles(input: {
   stream: PdfStreamValue;
   verticesPerRow: number;
-  readContext: PdfMeshReadContext; reader?: any }): PdfMeshTriangleSnapshot[] | null {
+  readContext: PdfMeshReadContext; reader: ReturnType<typeof createPdfMeshBitReader> }): PdfMeshTriangleSnapshot[] | null {
     const reader = input.reader;
     const vertices: PdfMeshVertex[] = [];
     const bitsPerVertex = pdfMeshVertexBitCount(input.readContext);

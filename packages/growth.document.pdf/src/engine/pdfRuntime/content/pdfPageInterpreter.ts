@@ -4,7 +4,7 @@ import type {
 } from '../pdfTypes.js';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import type {
-  ParsedPdfDocument, ParsedPdfPage, PdfColorOperatorContext, PdfContentAstNode, PdfContentStreamAst,
+  ParsedPdfDocument, ParsedPdfPage, PdfContentAstNode, PdfContentStreamAst,
   PdfDecodedTextRun, PdfDisplayDiagnosticSnapshot, PdfFontDefinition, PdfGlyphResourceRegistry,
   PdfImageResourceSnapshot, PdfPageGraphicsStateStackEntry, PdfPageInterpretation,
   PdfPageOperationSnapshot, PdfRenderOpSnapshot, PdfTextItemSnapshot,
@@ -58,7 +58,18 @@ function ownerOf(scope?:PdfResourceScope):PdfContentOwner | undefined {
         ? {objectNumber:scope.objectNumber,generationNumber:scope.generationNumber} : undefined;
 }
 
-export function interpretPdfPage(filePath: string, document: ParsedPdfDocument, page: ParsedPdfPage, glyphResources: PdfGlyphResourceRegistry = createPdfGlyphResourceRegistry(), environmentBonds: PdfEnvironment | undefined, layerOptions: {usage?:string; visibility?:Record<string,boolean>; mode?:string; comments?:boolean; hideReview?:boolean; forms?:boolean; annotationAppearance?:{id:string;phase:string}} | undefined, textGeometry?: string, analysis?: PageAnalysis, textBlockObserver?: (run: PdfObservedText & {stream:PdfRefValue; operatorIndex:number; ctm:PdfMatrix}) => void): PdfPageInterpretation {
+type Observer = (run: PdfObservedText & {stream:PdfRefValue; operatorIndex:number; ctm:PdfMatrix}) => void;
+type InterpretationInput = [
+    filePath:string, document:ParsedPdfDocument, page:ParsedPdfPage, glyphResources:PdfGlyphResourceRegistry | undefined,
+    environmentBonds:PdfEnvironment | undefined, layerOptions:{usage?:string; visibility?:Record<string,boolean>; mode?:string; comments?:boolean; hideReview?:boolean; forms?:boolean; annotationAppearance?:{id:string;phase:string}} | undefined
+];
+type AnalysisResult=Pick<PdfPageInterpretation,'diagnostics'|'renderOps'>;
+
+export function interpretPdfPage(...args:[...InterpretationInput, geometry:string|undefined, analysis:PageAnalysis, observer?:Observer]):AnalysisResult;
+export function interpretPdfPage(...args:[...InterpretationInput, geometry?:string, analysis?:undefined, observer?:Observer]):PdfPageInterpretation;
+export function interpretPdfPage(...[filePath, document, page, glyphResources=createPdfGlyphResourceRegistry(),
+    environmentBonds, layerOptions, textGeometry, analysis, textBlockObserver]:
+    [...InterpretationInput, geometry?:string, analysis?:PageAnalysis, observer?:Observer]):PdfPageInterpretation | AnalysisResult {
     const pageTextItems: PdfTextItemSnapshot[] = [];
     let remainingOperations = 1_000_000;
     let textItems = pageTextItems;
@@ -72,10 +83,10 @@ export function interpretPdfPage(filePath: string, document: ParsedPdfDocument, 
     const sharedTextStreams=new Set();
     if (document.canonicalEditTargets) {
         const seen=new Set();
-        for (const source of pageContentSources(document as typeof document & Parameters<typeof pageContentSources>[0],page)) {
+        for (const source of pageContentSources(document,page)) {
             if (seen.has(source.key)) sharedTextStreams.add(source.key);
             seen.add(source.key);
-            try { assertPageOwnedContentStream(document as typeof document & Parameters<typeof assertPageOwnedContentStream>[0],page,source); }
+            try { assertPageOwnedContentStream(document,page,source); }
             catch { sharedTextStreams.add(source.key); }
         }
     }
@@ -96,7 +107,7 @@ export function interpretPdfPage(filePath: string, document: ParsedPdfDocument, 
         for (let count=graphicsStack.length;count>0;count--) renderOps.push({type:'restore'});
         graphicsStack.length=0;
     };
-    const activeType3Glyphs = new Set();
+    const activeType3Glyphs = new Set<PdfStreamValue>();
     const resourceStack: PdfDictValue[] = [page.resources];
     const initialCtm = pageUserSpaceTransform(page);
     const graphicsState = createInitialPdfGraphicsState(initialCtm);
@@ -135,7 +146,7 @@ export function interpretPdfPage(filePath: string, document: ParsedPdfDocument, 
     const membership=new Map<string,number>();
     if (Array.isArray(groups)) groups.forEach((group,index)=>{
         if (!Array.isArray(group) || group.length<2 || group.length>1000) return;
-        for (const item of group) if ((item as { kind?: string })?.kind==='ref') membership.set(objectKey((item as { objectNumber: number }).objectNumber,(item as { generationNumber: number }).generationNumber),index+1);
+        for (const item of group) if (isPdfRef(item)) membership.set(objectKey(item.objectNumber,item.generationNumber),index+1);
     });
     let activeStreamIndex = -1;
     let patternBaseCtm = initialCtm;
@@ -232,7 +243,7 @@ export function interpretPdfPage(filePath: string, document: ParsedPdfDocument, 
                     resources: currentResources(),
                     resolveSoftMaskGroupCommands: interpretSoftMaskGroupCommands,
                 }, name.value);
-                if (graphicsState.renderingIntent!==previousIntent) refreshPdfManagedColors({renderOps,state:graphicsState,objects:document.objects,environmentBonds} as PdfColorOperatorContext);
+                if (graphicsState.renderingIntent!==previousIntent) refreshPdfManagedColors({renderOps,state:graphicsState,objects:document.objects,resources:currentResources(),environmentBonds});
             }
             return;
         }
@@ -257,7 +268,7 @@ export function interpretPdfPage(filePath: string, document: ParsedPdfDocument, 
             return;
         }
         if (applyPdfGraphicsStateParameterOperator(renderOps, graphicsState, operator, operands)) {
-            if (operator==='ri') refreshPdfManagedColors({renderOps,state:graphicsState,objects:document.objects,environmentBonds} as PdfColorOperatorContext);
+            if (operator==='ri') refreshPdfManagedColors({renderOps,state:graphicsState,objects:document.objects,resources:currentResources(),environmentBonds});
             return;
         }
         if (applyPdfColorOperator({
@@ -339,7 +350,7 @@ export function interpretPdfPage(filePath: string, document: ParsedPdfDocument, 
                 resourceStack,
                 pathState,
                 textOperationState,
-                activeType3Glyphs: activeType3Glyphs as Set<PdfStreamValue>,
+                activeType3Glyphs,
                 processContent,
             }, font, decoded, glyphHits),
             addGlyphPathResource: glyphResources.addGlyphPathResource,
@@ -554,7 +565,8 @@ export function interpretPdfPage(filePath: string, document: ParsedPdfDocument, 
                 const xobjects=resolvePdfValue(document.objects,currentResources()?.entries.XObject);
                 const name=operation.operands[0];
                 const target=isPdfDict(xobjects) && isPdfName(name) ? resolvePdfValue(document.objects,xobjects.entries[name.value]) : undefined;
-                if (isPdfStream(target) && (resolvePdfValue(document.objects,target.dict.entries.Subtype) as {value: string} | undefined)?.value==='Image'
+                const subtype=isPdfStream(target) ? resolvePdfValue(document.objects,target.dict.entries.Subtype) : undefined;
+                if (isPdfStream(target) && isPdfName(subtype) && subtype.value==='Image'
                     && resolvePdfValue(document.objects,target.dict.entries.ImageMask)!==true) {
                     glyphIssue('color',operation,'Only a masked image may paint a d1 glyph');
                     continue;
@@ -646,7 +658,7 @@ export function interpretPdfPage(filePath: string, document: ParsedPdfDocument, 
     closeStack();
     if (analysis) {
         if (unreadableContent) throw new Error(unreadableContent);
-        return { diagnostics, renderOps } as PdfPageInterpretation;
+        return { diagnostics, renderOps };
     }
     if (separatesAnnotations) {
         // Page contents and annotation appearances have independent initial graphics states.

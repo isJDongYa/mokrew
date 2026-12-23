@@ -229,7 +229,7 @@ function patchPayloadBitCount(type: PdfPatchMeshType, flag: number, context: Pdf
 function minimumPatchPayloadBitCount(type: PdfPatchMeshType, context: PdfMeshReadContext): number {
     return (type === 6 ? 8 : 12) * pdfMeshPointBitCount(context) + 2 * pdfMeshColorBitCount(context);
 }
-export function resolvePdfPatchMeshShading(objects: Map<string, PdfIndirectObject>, stream: PdfStreamValue, shadingType: PdfPatchMeshType, resources: any, environmentBonds: PdfEnvironment | undefined, renderingIntent: string): PdfShadingSnapshot | null {
+export function resolvePdfPatchMeshShading(objects: Map<string, PdfIndirectObject>, stream: PdfStreamValue, shadingType: PdfPatchMeshType, resources: import('@mokrew/document/pdf/syntax/pdfValues').PdfDictValue | null, environmentBonds: PdfEnvironment | undefined, renderingIntent: string): PdfShadingSnapshot | null {
     const bitsPerFlag = validPdfMeshBits(pdfNumericValue(pdfDictValue(objects, stream.dict, 'BitsPerFlag')), true);
     const readContext = createPdfMeshReadContext(objects, stream, resources, environmentBonds, renderingIntent);
     if (bitsPerFlag === null || !readContext) {

@@ -55,7 +55,7 @@ function decodeMeshSample(value: number, bits: number, start: number, end: numbe
 export function createPdfMeshBitReader(objects: Map<string, PdfIndirectObject>,stream: PdfStreamValue): PdfMeshBitReader {
     return new PdfMeshBitReader(decodePdfEmbeddedStreamData(objects,stream));
 }
-export function createPdfMeshReadContext(objects: Map<string, PdfIndirectObject>, stream: PdfStreamValue, resources: PdfDictValue, environmentBonds: PdfEnvironment | undefined, renderingIntent: string): PdfMeshReadContext | null {
+export function createPdfMeshReadContext(objects: Map<string, PdfIndirectObject>, stream: PdfStreamValue, resources: PdfDictValue | null, environmentBonds: PdfEnvironment | undefined, renderingIntent: string): PdfMeshReadContext | null {
     const colorSpaceValue = pdfDictValue(objects, stream.dict, 'ColorSpace') ?? pdfDictValue(objects, stream.dict, 'CS');
     const colorSpace = resolvePdfShadingColorSpace(objects, colorSpaceValue, resources, environmentBonds, renderingIntent);
     const bitsPerCoordinate = validPdfMeshBits(pdfNumericValue(pdfDictValue(objects, stream.dict, 'BitsPerCoordinate')));

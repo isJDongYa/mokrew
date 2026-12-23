@@ -1,9 +1,9 @@
 import type { PdfColorContext, PdfColorDict, PdfImageColorSpace } from '../pdfTypes.js';
 import { pdfDictFromValue as dictFromValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, pdfStreamFromValue as streamFromResolved, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
-import { isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
+import { isPdfName, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfColorComponentCount } from './pdfColorComponents.js';
 import { transformPdfIccColor } from './pdfIccRuntime.js';
-const decodedProfiles = new WeakMap();
+const decodedProfiles = new WeakMap<import('@mokrew/document/pdf/syntax/pdfValues').PdfStreamValue,Buffer | null>();
 function dictValue(context: PdfColorContext, dict: PdfColorDict | null | undefined, key: string): unknown {
     const value=dict ? context.resolveValue(dict.entries[key]) : undefined;
     // A direct tuple may contain individually indirect components.
@@ -36,7 +36,7 @@ function iccRange(value: unknown, components: number): number[] {
         ? numbers.slice(0, components * 2)
         : Array.from({ length: components }, () => [0, 1]).flat();
 }
-export function resolvePdfCieImageColorSpace(context: PdfColorContext, resolved: unknown, resolveAlternate: (value: unknown) => PdfImageColorSpace | null): PdfImageColorSpace | null {
+export function resolvePdfCieImageColorSpace(context: PdfColorContext, resolved: import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined, resolveAlternate: (value: import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined) => PdfImageColorSpace | null): PdfImageColorSpace | null {
     if (!Array.isArray(resolved) || !isPdfName(resolved[0])) {
         return null;
     }
@@ -70,14 +70,14 @@ export function resolvePdfCieImageColorSpace(context: PdfColorContext, resolved:
         return null;
     }
     const profile = streamFromResolved(context.resolveValue(resolved[1]));
-    const ref=resolved[1]?.kind==='ref'?resolved[1]:undefined;
+    const ref=isPdfRef(resolved[1])?resolved[1]:undefined;
     const parsedComponents = numericValue(dictValue(context,profile?.dict,'N'));
-    let rejectedAlternate: any;
+    let rejectedAlternate: PdfImageColorSpace['kind'] | undefined;
     const warn=(reason: string,alternate: PdfImageColorSpace | null)=>context.environmentBonds?.pdfColorFallback?.({
         ref,reason,alternate:alternate?.kind,intent:context.renderingIntent,rejectedAlternate,
     });
-    if (![1, 3, 4].includes(parsedComponents!)) {
-        const alternate=(profile?.dict.entries.Alternate && resolveAlternate(profile.dict.entries.Alternate)) as PdfImageColorSpace | null;
+    if (!profile || parsedComponents==null || ![1, 3, 4].includes(parsedComponents)) {
+        const alternate=profile?.dict.entries.Alternate ? resolveAlternate(profile.dict.entries.Alternate) : null;
         warn(profile?'invalid-components':'missing-profile',alternate);
         return alternate??null;
     }
@@ -88,42 +88,42 @@ export function resolvePdfCieImageColorSpace(context: PdfColorContext, resolved:
         rejectedAlternate=alternate.kind;
         alternate=undefined;
     }
-    alternate ??= defaultIccAlternate(parsedComponents!);
-    let profileData=decodedProfiles.get(profile!);
+    alternate ??= defaultIccAlternate(parsedComponents);
+    let profileData=decodedProfiles.get(profile);
     if (profileData === undefined) {
         try {
-            profileData=Buffer.from(context.decodeStream(profile!));
+            profileData=Buffer.from(context.decodeStream(profile));
         }
         catch {
             profileData=null;
         }
-        decodedProfiles.set(profile!,profileData);
+        decodedProfiles.set(profile,profileData);
     }
-    const profileInfo = profileData?.length >= 128 && profileData.toString('ascii',36,40)==='acsp'
+    const profileInfo = profileData && profileData.length >= 128 && profileData.toString('ascii',36,40)==='acsp'
         ? {
-            version: `${profileData[8]}.${profileData[9]>>4}.${profileData[9]&15}`,
+            version: `${profileData[8]}.${profileData.readUInt8(9)>>4}.${profileData.readUInt8(9)&15}`,
             colorSpace: profileData.toString('ascii',16,20).trim(),
             connectionSpace: profileData.toString('ascii',20,24).trim(),
-            renderingIntent: profileData[67],
+            renderingIntent: profileData.readUInt8(67),
             byteLength: profileData.length,
         } : undefined;
-    const matchingComponents = {GRAY:1, RGB:3, CMYK:4}[profileInfo?.colorSpace as 'GRAY' | 'RGB' | 'CMYK'];
+    const matchingComponents = profileInfo?.colorSpace==='GRAY'?1:profileInfo?.colorSpace==='RGB'?3:profileInfo?.colorSpace==='CMYK'?4:undefined;
     const host=context.environmentBonds?.pdfColorHost===undefined ? context.environmentBonds : context.environmentBonds.pdfColorHost;
     const reason=profileData===null?'decode-failed':!profileInfo?'invalid-header':
         matchingComponents!==parsedComponents?'component-mismatch':!host?'no-color-runtime':undefined;
     if(reason)warn(reason,alternate);
     let rejected=false;
-    const transform = reason ? undefined : (values: number[],intent: string)=>{
-        const color=transformPdfIccColor(host ?? undefined,profileData,parsedComponents!,values,intent);
+    const transform = reason || !profileData ? undefined : (values: number[],intent: string)=>{
+        const color=transformPdfIccColor(host ?? undefined,profileData,parsedComponents,values,intent);
         if (!color && !rejected) { rejected=true;warn('transform-rejected',alternate); }
         return color;
     };
     return alternate
         ? {
             kind: 'ICCBased',
-            components: parsedComponents!,
+            components: parsedComponents,
             ...(reason ? {fallbackReason:reason} : {}),
-            range: iccRange(profile?.dict.entries.Range, parsedComponents!),
+            range: iccRange(profile?.dict.entries.Range, parsedComponents),
             alternate,
             ...(profileInfo ? { profile: profileInfo } : {}),
             ...(transform ? { transform } : {}),

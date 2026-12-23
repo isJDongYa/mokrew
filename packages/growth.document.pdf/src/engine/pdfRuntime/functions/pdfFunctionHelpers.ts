@@ -1,5 +1,5 @@
 import type { PdfFunctionContext, PdfFunctionDict, PdfFunctionStream } from '../pdfTypes.js';
-export function resolvePdfFunctionValue(context: PdfFunctionContext, value: unknown): unknown {
+export function resolvePdfFunctionValue(context: PdfFunctionContext, value: import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined): import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined {
     return typeof value === 'undefined' ? undefined : context.resolveValue(value);
 }
 export function pdfFunctionDictValue(context: PdfFunctionContext, dict: PdfFunctionDict, key: string): unknown {

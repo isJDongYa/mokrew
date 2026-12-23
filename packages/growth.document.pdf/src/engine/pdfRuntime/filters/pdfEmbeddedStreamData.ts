@@ -18,16 +18,16 @@ type DecodeOptions = {
 const embeddedLimit = 24 * 1024 * 1024;
 const emptyObjects = new Map();
 
-function normalizedDictionary(objects: ObjectTable, dict: Stream['dict']) {
+function normalizedDictionary(objects: ObjectTable, dict: import("../pdfTypes.js").PdfFilterDict) {
     const resolve = (value: Parameters<typeof resolvePdfValue>[1]) => resolvePdfValue(objects, value);
     const resolveArray = (value: Parameters<typeof resolvePdfValue>[1]) => {
         const entry = resolve(value);
-        return Array.isArray(entry) ? entry.map(resolve) : entry;
+        return Array.isArray(entry) ? entry.map(item=>resolve(item) ?? null) : entry;
     };
     const normalParams = (value: Parameters<typeof resolvePdfValue>[1]) => {
         const entry = resolve(value);
         return isPdfDict(entry) ? { kind:'dict' as const, entries:Object.fromEntries(
-            Object.entries(entry.entries).map(([key,item])=>[key,resolveArray(item)]),
+            Object.entries(entry.entries).map(([key,item])=>[key,resolveArray(item) ?? null]),
         ) } : entry;
     };
     const params = resolve(dict.entries.DecodeParms ?? dict.entries.DP);
@@ -36,7 +36,7 @@ function normalizedDictionary(objects: ObjectTable, dict: Stream['dict']) {
         Width:resolve(dict.entries.Width),
         Height:resolve(dict.entries.Height),
         Filter:resolveArray(dict.entries.Filter),
-        DecodeParms:Array.isArray(params) ? params.map(normalParams) : normalParams(params),
+        DecodeParms:Array.isArray(params) ? params.map(item=>normalParams(item) ?? null) : normalParams(params),
     } };
 }
 

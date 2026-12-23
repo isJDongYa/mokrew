@@ -148,8 +148,9 @@ function appendRenderOpsDiagnostics(pages: PdfConformancePageInput[], diagnostic
             const substitution = typeof substitutedFont === 'object' && substitutedFont !== null && 'fontSubstitution' in substitutedFont
                 ? substitutedFont.fontSubstitution
                 : undefined;
-            const requestedName = typeof (substitution as { requestedName: any })?.requestedName === 'string' ? (substitution as { requestedName: any }).requestedName : 'unembedded font';
-            const substituteName = typeof (substitution as { substituteName: any })?.substituteName === 'string' ? (substitution as { substituteName: any }).substituteName : 'system font';
+            const record = substitution && typeof substitution === 'object' ? substitution : undefined;
+            const requestedName = record && 'requestedName' in record && typeof record.requestedName==='string' ? record.requestedName : 'unembedded font';
+            const substituteName = record && 'substituteName' in record && typeof record.substituteName==='string' ? record.substituteName : 'system font';
             appendPageCommandDiagnostic(diagnostics, pageDiagnostics, page.pageNumber, {
                 code: 'pdf-font.system-substitution',
                 severity: 'warning',

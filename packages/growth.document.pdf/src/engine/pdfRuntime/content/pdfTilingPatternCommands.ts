@@ -26,8 +26,8 @@ function lastPdfNameOperand(operands: PdfValue[]): string | null {
     }
     return null;
 }
-function resolvePatternValue(objects: Map<string, PdfIndirectObject>, value: unknown): unknown {
-    return typeof value === 'undefined' ? undefined : resolveValue(objects, value as PdfValue | undefined);
+function resolvePatternValue(objects: Map<string, PdfIndirectObject>, value: PdfValue | undefined): PdfValue | undefined {
+    return typeof value === 'undefined' ? undefined : resolveValue(objects, value);
 }
 function uncoloredPatternBaseColor(context: PdfTilingPatternCommandContext, activeColorSpace: string, operands: PdfValue[]): [number, number, number] | null {
     return colorFromOperandsForColorSpace(createPdfColorContext(context.objects,context.environmentBonds,context.renderingIntent), context.resources, activeColorSpace, operands);
@@ -138,7 +138,7 @@ export function appendPdfTilingPatternCommand(context: PdfTilingPatternCommandCo
     const patterns = dictFromValue(dictValue(context.objects, context.resources, 'Pattern'));
     const patternValue = patterns?.entries[patternName];
     const metadata = resolvePdfTilingPattern({
-        resolveValue(value: unknown) {
+        resolveValue(value: PdfValue | undefined) {
             return resolvePatternValue(context.objects, value);
         },
     }, patternValue);

@@ -2,7 +2,7 @@ import { isPdfDict, isPdfName, isPdfRef } from '@mokrew/document/pdf/syntax/pdfV
 
 // Missing DecodeParms and an omitted /Name both select Identity. A malformed
 // explicit choice must never silently turn encrypted content into plain bytes.
-export function pdfCryptParameterName(parameters: unknown, resolve: (v: unknown)=>any = v=>v): string {
+export function pdfCryptParameterName(parameters: import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined, resolve: (v: import('@mokrew/document/pdf/syntax/pdfValues').PdfValue)=>import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined = v=>v): string {
     if (parameters==null) return 'Identity';
     const source=resolve(parameters);
     if (!isPdfDict(source)) throw new Error('Invalid PDF Crypt filter parameters');

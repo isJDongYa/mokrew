@@ -62,7 +62,7 @@ export function processPlateOrigin(model: PdfDocumentModel, value: unknown): Poi
   return [point[0]!, point[1]!];
 }
 
-function legacyCurve(model: PdfDocumentModel, value: unknown, minimum: number, replacement: boolean): Curve {
+function legacyCurve(model: PdfDocumentModel, value: import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined, minimum: number, replacement: boolean): Curve {
   const input = model.resolve(value);
   const version = Number(effectivePdfVersion(model));
   if (replacement && version < 1.3) unsupported();
@@ -72,7 +72,7 @@ function legacyCurve(model: PdfDocumentModel, value: unknown, minimum: number, r
   if (version < 1.2 || type !== 0 && !(type === 2 && version >= 1.3)) unsupported();
   if (isPdfStream(input) && (input.dict.entries.F != null || input.data.length > 65536)) unsupported();
   const context = {
-    resolveValue: (item: unknown) => model.resolve(item),
+    resolveValue: (item: import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined) => model.resolve(item),
     decodeStream: (stream: ContentStream) => decodePdfEmbeddedStreamData(model.objects, stream,
       { limits: { maxDecodedBytes: 65536 } }),
   };

@@ -30,7 +30,7 @@ export function decodePdfImagePixels(context: PdfImageEncodingContext, stream: P
     const colorKeyMask = embeddedMask || alpha ? null : numberArray(context.resolveValues!(stream.dict.entries.Mask));
     const colorChannels=jpx?.colorChannels ?? Array.from({length:sampleComponents},(_,index)=>index).filter(index=>index!==jpx?.alphaChannel);
     const matteSpace = colorSpace.kind === 'Indexed' ? (colorSpace).baseSpace : colorSpace;
-    const matte = matteSpace && (alpha as typeof alpha & { matte: any[] })?.matte?.length === pdfImageComponentCount(matteSpace) ? (alpha as typeof alpha & { matte: any }).matte : null;
+    const matte = matteSpace && alpha && 'matte' in alpha && alpha.matte?.length === pdfImageComponentCount(matteSpace) ? alpha.matte : null;
     const renderingIntent = nameValue(context.resolve!(stream.dict.entries.Intent)) ?? context.colorContext.renderingIntent;
     const colorContext = { ...context.colorContext, renderingIntent };
     const rgba = Buffer.alloc(width * height * 4);
@@ -38,9 +38,9 @@ export function decodePdfImagePixels(context: PdfImageEncodingContext, stream: P
         for (let x = 0; x < width; x += 1) {
             const pixel = y * width + x;
             const rawSamples = readPdfImageRawSamples(data, width, sampleComponents, bitsPerComponent, x, y);
-            const colorSamples = colorChannels.map((channel: number)=>rawSamples[channel]);
-            const opacity = (alpha)?.opacityAt(x, y) ?? (embeddedMask
-                ? clampUnit(decodePdfImageSample(rawSamples[jpx!.alphaChannel] ?? 0, bitsPerComponent, [0, 1], 0))
+            const colorSamples = colorChannels.map((channel: number)=>rawSamples[channel] ?? 0);
+            const opacity = (alpha)?.opacityAt(x, y) ?? (embeddedMask && jpx?.alphaChannel!==undefined
+                ? clampUnit(decodePdfImageSample(rawSamples[jpx.alphaChannel] ?? 0, bitsPerComponent, [0, 1], 0))
                 : 1);
             // Convert associated JPEG 2000 samples back to straight colour before PNG applies opacity.
             const sampleMax=(2**bitsPerComponent)-1;
@@ -55,8 +55,8 @@ export function decodePdfImagePixels(context: PdfImageEncodingContext, stream: P
                 rgb = [0, 0, 0];
             } else {
                 // ISO 32000-1 §11.6.5.3 inverts the matte blend in the parent colour space before RGB conversion.
-                const blend = colorSpace.kind === 'Indexed' ? indexedBaseColorComponents(colorSpace, decodedSamples[0]) : decodedSamples;
-                const unblended = blend.map((sample: number, index: number) => matte[index] + (sample - matte[index]) / opacity);
+                const blend = colorSpace.kind === 'Indexed' ? indexedBaseColorComponents(colorSpace, decodedSamples[0] ?? 0) : decodedSamples;
+                const unblended = blend.map((sample: number, index: number) => (matte[index] ?? 0) + (sample - (matte[index] ?? 0)) / opacity);
                 rgb = colorFromPdfPaintingSpace(colorContext, matteSpace, unblended);
             }
             const [red, green, blue] = rgb

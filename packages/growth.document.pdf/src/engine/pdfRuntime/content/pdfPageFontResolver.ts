@@ -10,7 +10,7 @@ export function createPdfPageFontResolver(input: {
   currentResources(): PdfDictValue; environmentBonds?: import('../pdfTypes.js').PdfEnvironment }): PdfPageFontResolver {
     const embeddedFonts = new Map<string, PdfFontSnapshot>();
     const fontDefinitions = new Map<string, PdfFontDefinition>();
-    const directFonts = new WeakMap();
+    const directFonts = new WeakMap<PdfDictValue,number>();
     return {
         currentFont() {
             const {fontName,fontReference}=input.textOperationState.textState;
@@ -23,7 +23,7 @@ export function createPdfPageFontResolver(input: {
             if (!fontRef && fontDict && !directFonts.has(fontDict)) directFonts.set(fontDict,fontDefinitions.size);
             const cacheKey = fontRef
                 ? `${fontRef.objectNumber}:${fontRef.generationNumber}:${fontName}`
-                : `direct:${directFonts.get(fontDict!)}:${fontName}`;
+                : `direct:${fontDict ? directFonts.get(fontDict) : undefined}:${fontName}`;
             const cached = fontDefinitions.get(cacheKey);
             if (cached) {
                 return cached;

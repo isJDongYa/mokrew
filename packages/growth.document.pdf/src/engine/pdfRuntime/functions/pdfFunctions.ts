@@ -34,7 +34,7 @@ function evaluateStitchedPdfFunction(context: PdfFunctionContext, dict: PdfFunct
     const encodedInput = encodeStart + localOffset * (encodeEnd - encodeStart);
     return evaluatePdfFunctionValue(context, functions[functionIndex], [encodedInput], depth + 1);
 }
-export function evaluatePdfFunctionValue(context: PdfFunctionContext, value: unknown, inputs: number[], depth = 0): number[] | null {
+export function evaluatePdfFunctionValue(context: PdfFunctionContext, value: import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined, inputs: number[], depth = 0): number[] | null {
     if (depth >= 32) return null;
     const resolved = resolvePdfFunctionValue(context, value);
     const stream = streamFromValue(resolved);
@@ -60,24 +60,25 @@ export function evaluatePdfFunctionValue(context: PdfFunctionContext, value: unk
     }
     return null;
 }
-function pdfFunctionDictionary(context: PdfFunctionContext, value: any) {
+function pdfFunctionDictionary(context: PdfFunctionContext, value: import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined) {
     const resolved = resolvePdfFunctionValue(context, value);
     return streamFromValue(resolved)?.dict ?? dictFromValue(resolved);
 }
-export function evaluatePdfShadingFunctions(context: PdfFunctionContext, value: any, inputs: number[]) {
+export function evaluatePdfShadingFunctions(context: PdfFunctionContext, value: import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined, inputs: number[]) {
     const resolved = resolvePdfFunctionValue(context, value);
     if (!Array.isArray(resolved)) return evaluatePdfFunctionValue(context, resolved, inputs);
     const channels = resolved.map(component => evaluatePdfFunctionValue(context, component, inputs)?.[0]);
-    return channels.length && channels.every(Number.isFinite) ? channels : null;
+    return channels.length && channels.every((channel):channel is number => typeof channel==='number' && Number.isFinite(channel)) ? channels : null;
 }
-export function pdfFunctionGradientComponentStops(context: PdfFunctionContext, value: unknown, domain = [0, 1]): PdfFunctionComponentStop[] {
+export function pdfFunctionGradientComponentStops(context: PdfFunctionContext, value: import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined, domain = [0, 1]): PdfFunctionComponentStop[] {
     const resolved = resolvePdfFunctionValue(context, value);
     const functions = Array.isArray(resolved) ? resolved : [resolved];
-    const [first,last] = (domain) as [number, number];
+    const [first,last] = domain;
+    if(first===undefined || last===undefined)return [];
     if (!Number.isFinite(last-first)) return [];
     if (first===last) {
         const components=evaluatePdfShadingFunctions(context,resolved,[first]);
-        return components ? [{offset:0,components: components as number[]},{offset:1,components: components as number[]}] : [];
+        return components ? [{offset:0,components},{offset:1,components}] : [];
     }
     // The axis maps its two geometric endpoints to t0 and t1 in that order.
     // Sample in the function's own order so both sides of a stitch survive.

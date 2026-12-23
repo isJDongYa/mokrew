@@ -14,7 +14,7 @@ function pdfBooleanPair(value: unknown): [boolean, boolean] {
         typeof values[1] === 'boolean' ? values[1] : false,
     ];
 }
-function functionShading(objects: Map<string, PdfIndirectObject>, dict: PdfDictValue, functionValue: PdfValue, resources: PdfDictValue | null, metadata: Record<string, any>, environmentBonds: PdfEnvironment | undefined, renderingIntent: string | undefined) {
+function functionShading(objects: Map<string, PdfIndirectObject>, dict: PdfDictValue, functionValue: PdfValue, resources: PdfDictValue | null, metadata: Pick<PdfShadingSnapshot,'bbox'>, environmentBonds: PdfEnvironment | undefined, renderingIntent: string | undefined) {
     const space = resolvePdfShadingColorSpace(objects, pdfDictValue(objects, dict, 'ColorSpace'), resources!, environmentBonds, renderingIntent);
     const domain = pdfNumberArray(pdfDictValue(objects, dict, 'Domain')) ?? [0, 1, 0, 1];
     const matrix = pdfNumberArray(pdfDictValue(objects, dict, 'Matrix')) ?? [1, 0, 0, 1, 0, 0];
@@ -96,7 +96,7 @@ export function resolvePdfShadingPattern(objects: Map<string, PdfIndirectObject>
     const shading = resolvePdfShading(objects, original, resources, environmentBonds, intent ?? renderingIntent);
     if (!shading) return null;
     const matrix = pdfNumberArray(pdfDictValue(objects, dict, 'Matrix'));
-    const paint: Record<string, any> = { ctm: multiplyPdfMatrix(baseCtm, matrix?.length === 6 ? matrix : IDENTITY_PDF_MATRIX) };
+    const paint: NonNullable<PdfShadingSnapshot['patternPaint']> = { ctm: multiplyPdfMatrix(baseCtm, matrix?.length === 6 ? matrix : IDENTITY_PDF_MATRIX) };
     const shadingDictionary=pdfStreamFromValue(original)?.dict ?? pdfDictFromValue(original);
     const background=pdfNumberArray(pdfDictValue(objects,shadingDictionary,'Background'));
     if (background) {

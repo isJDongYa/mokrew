@@ -247,7 +247,7 @@ function textProgramChanges(model: PdfDocumentModel,page: ParsedPdfPage,commands
     }));
 }
 
-export function assertPageOwnedContentStream(model: PdfDocumentModel, page: ParsedPdfPage, source: { index: number; ref: PdfRefValue; key: string; arrayKey: string | undefined; stream: PdfStreamValue; }) {
+export function assertPageOwnedContentStream(model: Pick<PdfDocumentModel, "objects" | "objectReferences">, page: ParsedPdfPage, source: { index: number; ref: PdfRefValue; key: string; arrayKey: string | undefined; stream: PdfStreamValue; }) {
     if (!isPdfRef(page.pageRef))
         throw new Error('PDF existing text editing requires an indirect page object');
     const pageKey = objectKey(page.pageRef.objectNumber, page.pageRef.generationNumber);
@@ -391,7 +391,7 @@ function replaceEncodedTextRanges(encoded: string, font: PdfFontDefinition, repl
     return parts.join('');
 }
 
-export function pageContentSources(model: PdfDocumentModel, page: ParsedPdfPage) {
+export function pageContentSources(model: Pick<PdfDocumentModel,"objects">, page: ParsedPdfPage) {
     const raw = page.dict.entries.Contents;
     const resolved = resolvePdfValue(model.objects, raw);
     const entries = raw === undefined ? [] : Array.isArray(resolved) ? resolved : [raw];

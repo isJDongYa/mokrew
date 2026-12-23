@@ -28,8 +28,8 @@ export function decodePdfCcittFaxData(data: Buffer, dict: PdfDictValue, maxOutpu
         (Number.isFinite(rowCount) && (rowCount as number) > budgetRows)) throw new RangeError('PDF CCITT raster exceeds the resource budget');
     const reader = new CcittBitReader(data);
     const length = data.length * 8;
-    const rows: Record<string, any>[] = [];
-    let referenceChanges: any[] = [];
+    const rows: Buffer[] = [];
+    let referenceChanges: number[] = [];
     let damage = 0;
     let previousDamaged = false;
     let blockEnd = false;

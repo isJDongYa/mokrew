@@ -1,6 +1,6 @@
 import type { PdfPatternContext, PdfPatternDict, PdfTilingPatternMetadata } from '../pdfTypes.js';
 import { pdfDictFromValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, pdfStreamFromValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
-function resolvePatternValue(context: PdfPatternContext, value: unknown): unknown {
+function resolvePatternValue(context: PdfPatternContext, value: import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined): unknown {
     return context.resolveValue(value);
 }
 function dictValue(context: PdfPatternContext, dict: PdfPatternDict, key: string): unknown {
@@ -27,7 +27,7 @@ function normalizedPdfMatrix(value: unknown): [number, number, number, number, n
         ? values.slice(0, 6) as [number, number, number, number, number, number]
         : [1, 0, 0, 1, 0, 0];
 }
-export function resolvePdfTilingPattern(context: PdfPatternContext, value: unknown): PdfTilingPatternMetadata | null {
+export function resolvePdfTilingPattern(context: PdfPatternContext, value: import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined): PdfTilingPatternMetadata | null {
     const stream = pdfStreamFromValue(resolvePatternValue(context, value));
     if (!stream) {
         return null;

@@ -11,8 +11,8 @@ export function decodePdfStream(stream: PdfStreamValue, objects: Map<string, Pdf
 }
 export function createPdfFunctionContext(objects: Map<string, PdfIndirectObject>): PdfFunctionContext {
     return {
-        resolveValue(value: unknown) {
-            return typeof value === 'undefined' ? undefined : resolveValue(objects, value as PdfValue | undefined);
+        resolveValue(value: PdfValue | undefined) {
+            return typeof value === 'undefined' ? undefined : resolveValue(objects, value);
         },
         decodeStream(stream: PdfFunctionStream) {
             return decodePdfStream(stream, objects);
@@ -29,7 +29,7 @@ export function createPdfColorContext(objects: Map<string, PdfIndirectObject>, e
         decodeStream(stream: PdfFunctionStream) {
             return decodePdfStream(stream, objects);
         },
-        evaluateFunction(value: unknown, inputs: number[]) {
+        evaluateFunction(value: PdfValue | undefined, inputs: number[]) {
             return evaluatePdfFunctionValue(functionContext, value, inputs);
         },
     };
@@ -40,11 +40,11 @@ export function createPdfImageEncodingContext(objects: Map<string, PdfIndirectOb
         const direct = resolve(value);
         return Array.isArray(direct) ? direct.map(item => resolve(item) ?? null) : direct;
     };
-    const filterDictionary = (dict: PdfDictValue) => {
+    const filterDictionary = (dict: import('../pdfTypes.js').PdfFilterDict) => {
         const normalizeParams = (value: PdfValue | undefined) => {
             const params = resolve(value);
             if (!isPdfDict(params)) return params;
-            const entries = Object.fromEntries(Object.entries(params.entries).map(([key, item]) => [key,resolveValues(item)]));
+            const entries = Object.fromEntries(Object.entries(params.entries).map(([key, item]) => [key,resolveValues(item) ?? null]));
             const globals = entries.JBIG2Globals;
             if (isPdfStream(globals) && globals.dict.entries.Filter !== undefined) {
                 const resolvedFilter = resolveValues(globals.dict.entries.Filter);
@@ -57,18 +57,18 @@ export function createPdfImageEncodingContext(objects: Map<string, PdfIndirectOb
         const rawParams = resolve(dict.entries.DecodeParms ?? dict.entries.DP);
         return { kind:'dict' as const, entries:{ ...dict.entries,
             Width:resolve(dict.entries.Width), Height:resolve(dict.entries.Height), Filter:resolveValues(dict.entries.Filter),
-            DecodeParms:Array.isArray(rawParams) ? rawParams.map(normalizeParams) : normalizeParams(rawParams),
+            DecodeParms:Array.isArray(rawParams) ? rawParams.map(item=>normalizeParams(item) ?? null) : normalizeParams(rawParams),
         } };
     };
     const imageFilters = (dict: PdfDictValue) => resolveValues(pdfStreamStorageDictionary(dict).entries.Filter);
     const decodeStream = (stream: PdfFunctionStream, options: {withoutLastFilter?: boolean} = {}) => {
         const source = resolvePdfStreamStorage(objects, stream, { environmentBonds });
-        const dict = filterDictionary(source.dict as PdfDictValue);
+        const dict = filterDictionary(source.dict);
         if (options.withoutLastFilter) {
             const rawFilters = dict.entries.Filter;
             dict.entries.Filter = (Array.isArray(rawFilters) ? rawFilters : rawFilters === undefined ? [] : [rawFilters]).slice(0,-1);
             const params = dict.entries.DecodeParms;
-            dict.entries.DecodeParms = (Array.isArray(params) ? params : [params]).slice(0,-1);
+            dict.entries.DecodeParms = (Array.isArray(params) ? params : params===undefined ? [] : [params]).slice(0,-1);
         }
         return decodePdfStreamData(source.data,dict,source.options);
     };

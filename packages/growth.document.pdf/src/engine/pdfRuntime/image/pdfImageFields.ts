@@ -1,3 +1,5 @@
+import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import {inspectPdfPrintResource,type PdfPrintResource} from '../document/pdfPrintResourceFields.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
@@ -13,11 +15,11 @@ type Problem = { field: string; reason: string };
 type Role = 'image' | 'stencil' | 'softMask';
 
 function findParents(model:PdfDocumentModel,stream:import('@mokrew/document/pdf/syntax/pdfValues').PdfStreamValue) {
-    const parents:{edge:'Mask'|'SMask';entries:Record<string,any>}[]=[];
+    const parents:{edge:'Mask'|'SMask';entries:PdfDictValue['entries']}[]=[];
     for (const {value} of model.objects.values()) {
         if (!isPdfStream(value) || stream===value) continue;
         const entries=value.dict.entries;
-        if ((model.resolve(entries.Subtype) as { value?: string })?.value!=='Image') continue;
+        if (pdfNameValue(model.resolve(entries.Subtype))!=='Image') continue;
         for (const edge of ['Mask','SMask'] as const) {
             if (model.resolve(entries[edge])===stream) parents.push({edge,entries});
         }
@@ -25,12 +27,12 @@ function findParents(model:PdfDocumentModel,stream:import('@mokrew/document/pdf/
     return parents;
 }
 
-function structureOwners(model:PdfDocumentModel,owner:unknown,key:unknown) {
+function structureOwners(model:PdfDocumentModel,owner:PdfPrintResource['owner'],key:PdfValue | undefined) {
     const structure: {
         elements: {ref?:string; kids?:{kind:string;ref?:string}[]}[];
         parentTree?: {entries:{key:number;valueType:string;elementRefs?:string[]}[]};
     } | null | undefined = extractPdfLogicalStructure(model);
-    const id=pdfStructureRefKey(owner as Parameters<typeof pdfStructureRefKey>[0]);
+    const id=pdfStructureRefKey(owner);
     const owners=structure?.elements?.filter(e=>
         e.kids?.some(kid=>kid.kind==='object' && kid.ref===id)).map(e=>e.ref)??[];
     const slots=structure?.parentTree?.entries.filter(row=>row.key===key)??[];
@@ -42,9 +44,9 @@ function structureOwners(model:PdfDocumentModel,owner:unknown,key:unknown) {
 // An image's role depends on the referring edge as well as its own dictionary.
 // Inspect the current model so a parent or ParentTree edit cannot leave stale results.
 export function inspectPdfImageFields(model:PdfDocumentModel,owner:unknown) {
-    const resolve=(v:unknown)=>model.resolve(v);
-    const stream=resolve(owner);
-    if (!isPdfRef(owner) || !isPdfStream(stream) || (resolve(stream.dict.entries.Subtype) as { value: any })?.value!=='Image')
+    const resolve=(v:PdfValue | undefined)=>model.resolve(v);
+    const stream=isPdfRef(owner) ? resolve(owner) : undefined;
+    if (!isPdfRef(owner) || !isPdfStream(stream) || pdfNameValue(resolve(stream.dict.entries.Subtype))!=='Image')
         throw new TypeError('Expected an indirect image XObject');
     const fields=stream.dict.entries;
     const read=(key:string)=>resolve(fields[key]);
@@ -56,10 +58,10 @@ export function inspectPdfImageFields(model:PdfDocumentModel,owner:unknown) {
     const issues:Problem[]=[];
     const ignored:string[]=[];
     const fail=(field:string,reason:string)=>issues.push({field,reason});
-    const numbers=(a:any)=>Array.isArray(a) && a.every(v=>Number.isFinite(resolve(v)));
+    const numbers=(a:PdfValue | undefined): a is PdfValue[] =>Array.isArray(a) && a.every(v=>Number.isFinite(resolve(v)));
     const supplied=(key:string)=>fields[key]!=null;
     const context=createPdfImageEncodingContext(model.objects,undefined,undefined);
-    const filters=[context.imageFilters!(stream.dict)].flat().map(f=>(resolve(f) as { value: any })?.value);
+    const filters=[context.imageFilters!(stream.dict)].flat().map(f=>pdfNameValue(resolve(f)));
     const jpx=filters.includes('JPXDecode');
 
     if (read('ImageMask')!=null && typeof read('ImageMask')!=='boolean') fail('ImageMask','type');
@@ -67,7 +69,7 @@ export function inspectPdfImageFields(model:PdfDocumentModel,owner:unknown) {
     if (soft && stencil) fail('ImageMask','soft-stencil');
     for (const key of ['Width','Height']) {
         const size=read(key);
-        if (!Number.isSafeInteger(size) || (size as number)<=0) fail(key,'dimension');
+        if (typeof size!=='number' || !Number.isSafeInteger(size) || size<=0) fail(key,'dimension');
         if (soft && supplied('Matte') && parents.some(p=>p.edge==='SMask' && resolve(p.entries[key])!==size))
             fail(key,'matte-size');
     }
@@ -75,12 +77,12 @@ export function inspectPdfImageFields(model:PdfDocumentModel,owner:unknown) {
     const bits=read('BitsPerComponent');
     if (bits==null) {
         if (!stencil && !jpx) fail('BitsPerComponent','missing-required');
-    } else if (!Number.isInteger(bits)) fail('BitsPerComponent','type');
+    } else if (typeof bits!=='number' || !Number.isInteger(bits)) fail('BitsPerComponent','type');
     else if (jpx && !stencil) ignored.push('BitsPerComponent');
-    else if (!isPdfImageBitsPerComponent(bits as number) || (bits===16 && version<1.5)) fail('BitsPerComponent','depth');
-    else if ((stencil || filters.some(f=>['CCITTFaxDecode','JBIG2Decode'].includes(f))) && bits!==1)
+    else if (!isPdfImageBitsPerComponent(bits) || (bits===16 && version<1.5)) fail('BitsPerComponent','depth');
+    else if ((stencil || filters.some(f=>typeof f==='string' && ['CCITTFaxDecode','JBIG2Decode'].includes(f))) && bits!==1)
         fail('BitsPerComponent','single-bit');
-    else if (filters.some(f=>['RunLengthDecode','DCTDecode'].includes(f)) && bits!==8)
+    else if (filters.some(f=>typeof f==='string' && ['RunLengthDecode','DCTDecode'].includes(f)) && bits!==8)
         fail('BitsPerComponent','byte-depth');
 
     const raw=read('ColorSpace');
@@ -96,8 +98,8 @@ export function inspectPdfImageFields(model:PdfDocumentModel,owner:unknown) {
     if (decode!=null) {
         if (!numbers(decode)) fail('Decode','numbers');
         else if (jpx && !stencil) ignored.push('Decode');
-        else if (channels && (decode as { length: number }).length!==2*channels) fail('Decode','components');
-        else if (stencil && ![[1,0],[0,1]].some(pair=>pair.every((v,i)=>v===resolve((decode as unknown[])[i]))))
+        else if (channels && decode.length!==2*channels) fail('Decode','components');
+        else if (stencil && ![[1,0],[0,1]].some(pair=>pair.every((v,i)=>v===resolve(decode[i]))))
             fail('Decode','polarity');
     }
     const intent=read('Intent');
@@ -108,33 +110,38 @@ export function inspectPdfImageFields(model:PdfDocumentModel,owner:unknown) {
     else if (opi && stencil) ignored.push('OPI');
 
     const mask=read('Mask');
+    const embedded=read('SMaskInData');
     const alpha=read('SMask');
     if (supplied('Mask')) {
         if (stencil || soft) fail('Mask','stencil');
         else if (version<1.3) fail('Mask','version');
         else if (Array.isArray(mask)) {
             if (!channels || mask.length!==2*channels) fail('Mask','components');
-            else if (mask.some((v,i)=>!Number.isSafeInteger(resolve(v)) || (resolve(v) as number)<0
-                || (typeof bits==='number' && !jpx && (resolve(v) as number)>=2**bits)
-                || (i%2===1 && (resolve(v) as number)<(resolve(mask[i-1]) as number)))) fail('Mask','range');
-        } else if (!isPdfRef(fields.Mask) || !isPdfStream(mask) || (resolve(mask.dict.entries.Subtype) as { value: any })?.value!=='Image'
+            else if (mask.some((v,i)=>{
+                const value=resolve(v);
+                const previous=i%2===1 ? resolve(mask[i-1]) : undefined;
+                return typeof value!=='number' || !Number.isSafeInteger(value) || value<0
+                    || typeof bits==='number' && !jpx && value>=2**bits
+                    || typeof previous==='number' && value<previous;
+            })) fail('Mask','range');
+        } else if (!isPdfRef(fields.Mask) || !isPdfStream(mask) || pdfNameValue(resolve(mask.dict.entries.Subtype))!=='Image'
             || resolve(mask.dict.entries.ImageMask)!==true) fail('Mask','invalid-stencil');
-        if (alpha || (jpx && (read('SMaskInData') as number)>0)) ignored.push('Mask');
+        if (alpha || (jpx && typeof embedded==='number' && embedded>0)) ignored.push('Mask');
     }
     if (supplied('SMask')) {
         if (version<1.4) fail('SMask','version');
-        else if (soft || (jpx && (read('SMaskInData') as number)>0)) fail('SMask','conflicting-alpha');
-        else if (!isPdfRef(fields.SMask) || !isPdfStream(alpha) || (resolve(alpha.dict.entries.Subtype) as { value: any })?.value!=='Image'
+        else if (soft || (jpx && typeof embedded==='number' && embedded>0)) fail('SMask','conflicting-alpha');
+        else if (!isPdfRef(fields.SMask) || !isPdfStream(alpha) || pdfNameValue(resolve(alpha.dict.entries.Subtype))!=='Image'
             || resolve(alpha.dict.entries.ImageMask)===true || alpha===stream) fail('SMask','invalid-alpha');
     }
     const key=read('StructParent');
     const {owners,paired}=structureOwners(model,owner,key);
-    if (key!=null && (!Number.isSafeInteger(key) || (key as number)<0)) fail('StructParent','type');
+    if (key!=null && (typeof key!=='number' || !Number.isSafeInteger(key) || key<0)) fail('StructParent','type');
     else if (owners.length && key==null) fail('StructParent','missing-required');
     else if (key!=null && !paired) fail('StructParent','structure-link');
-    const proxy=opi && !stencil && isPdfDict(opi)?inspectPdfPrintResource(model,{kind:'opi',owner:owner as PdfPrintResource['owner']}):undefined;
+    const proxy=opi && !stencil && isPdfDict(opi)?inspectPdfPrintResource(model,{kind:'opi',owner}):undefined;
     return {version,role,channels,ignored,owners,paired,...(proxy?{proxy}:{}),
-        intent:role==='image'?(intent as { value: any })?.value:undefined,opi:opi && !stencil?Object.keys((opi as { entries: Record<string, any> }).entries??{}):undefined,
+        intent:role==='image' && isPdfName(intent) ? intent.value : undefined,opi:opi && !stencil?Object.keys(isPdfDict(opi) ? opi.entries : {}):undefined,
         deprecated:opi && version>=2 ? ['OPI']:[],issues};
 }
 

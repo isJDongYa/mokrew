@@ -97,7 +97,13 @@ export function getUnsupportedPdfStreamFilters(dict: PdfFilterDict): string[] {
         return [];
     });
 }
-export function decodePdfStreamDataWithDiagnostics(data: Buffer, dict: PdfFilterDict, options: Record<string, any> = {}): PdfStreamDecodeResult {
+type DecodeLimits = { [K in keyof typeof PDF_STREAM_DECODE_LIMITS]:number };
+type DecodeOptions = {
+    limits?:Partial<DecodeLimits>;
+    strict?:boolean;
+    environmentBonds?:import('../pdfTypes.js').PdfEnvironment;
+};
+export function decodePdfStreamDataWithDiagnostics(data: Buffer, dict: PdfFilterDict, options: DecodeOptions = {}): PdfStreamDecodeResult {
     const rawFilters = dict.entries.Filter;
     const list=Array.isArray(rawFilters) ? rawFilters : rawFilters==null ? [] : [rawFilters];
     const invalid=list.findIndex(item=>!isPdfName(item));
@@ -105,7 +111,7 @@ export function decodePdfStreamDataWithDiagnostics(data: Buffer, dict: PdfFilter
     // receiving each parameter dictionary after a malformed name.
     if (invalid!==-1) throw Object.assign(new TypeError('Invalid PDF filter at index '+invalid),
         {code:'pdf-filter.invalid-name',filterIndex:invalid});
-    const diagnostics: Record<string, any>[]=[];
+    const diagnostics: NonNullable<PdfStreamDecodeResult["diagnostics"]>=[];
     const filters = getPdfStreamFilters(dict);
     const decodeParams = getPdfStreamDecodeParams(dict);
     const limits = pdfStreamDecodeLimits(options.limits);
@@ -178,7 +184,7 @@ export function decodePdfStreamDataWithDiagnostics(data: Buffer, dict: PdfFilter
     return { data: decoded, appliedFilters, unsupportedFilters, ...(diagnostics.length ? {diagnostics} : {}) };
 }
 
-function pdfStreamDecodeLimits(value: Record<string, any> = {}) {
+function pdfStreamDecodeLimits(value: Partial<DecodeLimits> = {}) {
     const limits = { ...PDF_STREAM_DECODE_LIMITS, ...value };
     if (!Number.isSafeInteger(limits.maxFilterCount) || limits.maxFilterCount < 0) {
         throw new TypeError('PDF stream maxFilterCount resource budget must be a non-negative safe integer');
@@ -195,7 +201,7 @@ function pdfStreamDecodeLimits(value: Record<string, any> = {}) {
     return limits;
 }
 
-function assertPdfStreamOutputBudget(length: number, outputLimit: { maximum: number; reason: string; }, limits: Record<string, any>) {
+function assertPdfStreamOutputBudget(length: number, outputLimit: { maximum: number; reason: string; }, limits: DecodeLimits) {
     if (length <= outputLimit.maximum) return;
     if (outputLimit.reason === 'expansion ratio') {
         throw new RangeError(`PDF stream expansion ratio exceeds the resource budget (${length} bytes; ratio ${limits.maxExpansionRatio})`);
@@ -203,21 +209,25 @@ function assertPdfStreamOutputBudget(length: number, outputLimit: { maximum: num
     throw new RangeError(`PDF stream decoded bytes exceed the resource budget (${length} > ${limits.maxDecodedBytes})`);
 }
 
-function decodePdfCompressed(data: Buffer, outputLimit: { maximum: number; reason: string; }, name: string, decompress: (...args: any[]) => any, params?: Record<string, any>) {
+function decodePdfCompressed(data: Buffer, outputLimit: { maximum: number; reason: string; }, name: string, decompress: typeof inflateSync | typeof brotliDecompressSync, params?: Record<number,number>) {
     try {
-        const { buffer, engine } = decompress(data, {
+        const decoded = decompress(data, {
             info: true, maxOutputLength: outputLimit.maximum,
             ...(params ? { params } : {}),
         });
-        if (engine.bytesWritten !== data.length) throw new Error('PDF ' + name + ' stream has trailing bytes');
-        return buffer;
+        if (!decoded || typeof decoded!=='object' || !Buffer.isBuffer(decoded.buffer) || !('engine' in decoded)
+            || !decoded.engine || typeof decoded.engine!=='object' || !('bytesWritten' in decoded.engine)) {
+            throw new Error('PDF ' + name + ' stream decoder did not report input size');
+        }
+        if (decoded.engine.bytesWritten !== data.length) throw new Error('PDF ' + name + ' stream has trailing bytes');
+        return decoded.buffer;
     }
     catch (error) {
-        if ((error as { code: string }).code === 'ERR_BUFFER_TOO_LARGE') throw new RangeError('PDF ' + name + ' stream exceeds the resource budget', { cause: error });
+        if (error instanceof Error && 'code' in error && error.code === 'ERR_BUFFER_TOO_LARGE') throw new RangeError('PDF ' + name + ' stream exceeds the resource budget', { cause: error });
         throw error;
     }
 }
-export function decodePdfStreamData(data: Buffer, dict: PdfFilterDict, options: Record<string, any> = {}): Buffer {
+export function decodePdfStreamData(data: Buffer, dict: PdfFilterDict, options: DecodeOptions = {}): Buffer {
     const decoded = decodePdfStreamDataWithDiagnostics(data, dict, options);
     if (decoded.unsupportedFilters.length > 0) {
         throw new Error(`Unsupported PDF stream filters: ${decoded.unsupportedFilters.join(', ')}`);

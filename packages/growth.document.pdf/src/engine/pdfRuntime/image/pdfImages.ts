@@ -30,7 +30,7 @@ function decodeJpxStencil(image: PdfResolvedImagePixels, width: number | null, h
             if (image.data[sample + colorChannel]! >= 128) {
                 data[row * stride + (column >> 3)]! |= 1 << (7 - column % 8);
             }
-            if (alpha) alpha[pixel] = image.data[sample + alphaChannel]!;
+            if (alpha && alphaChannel!==undefined) alpha[pixel] = image.data[sample + alphaChannel]!;
         }
     }
     return { data, alpha };

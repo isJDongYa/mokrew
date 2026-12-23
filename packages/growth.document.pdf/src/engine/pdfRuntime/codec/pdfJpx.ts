@@ -90,7 +90,8 @@ export function decodePdfJpxImage(data: Buffer | Uint8Array, maxOutputBytes = 25
         }
     }
     const image = new JpxImage();
-    (image as typeof image & { failOnCorruptedImage: any }).failOnCorruptedImage = true;
+    if (!('failOnCorruptedImage' in image)) throw new Error('The JPEG 2000 decoder does not expose its error policy');
+    image.failOnCorruptedImage = true;
     image.parse(decoderInput);
     const { width, height, components, tiles } = validateJpxImage(image);
     const channels=channelDefinition ? [channelDefinition.alpha,...channelDefinition.colors] : [];

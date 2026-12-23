@@ -92,16 +92,16 @@ export interface PdfJpxImageData {
 }
 
 export interface PdfColorContext extends PdfFunctionContext {
-  resolveValue(value: unknown): unknown;
+  resolveValue(value: PdfValue | undefined): PdfValue | undefined;
   decodeStream(stream: PdfColorStream): Buffer;
-  evaluateFunction(value: unknown, inputs: number[]): number[] | null;
+  evaluateFunction(value: PdfValue | undefined, inputs: number[]): number[] | null;
   environmentBonds?: PdfEnvironment;
   renderingIntent?: string;
   proofSpace?: PdfImageColorSpace;
 }
 
 export interface PdfFunctionContext {
-  resolveValue(value: unknown): unknown;
+  resolveValue(value: PdfValue | undefined): PdfValue | undefined;
   decodeStream(stream: PdfFunctionStream): Buffer;
 }
 
@@ -129,8 +129,8 @@ export type PdfDeviceColorSpaceName = 'DeviceRGB' | 'DeviceGray' | 'DeviceCMYK';
 export type PdfPaintingColorSpace =
   | PdfImageColorSpace
   | { kind: 'Pattern'; base: PdfImageColorSpace | null }
-  | { kind: 'Separation'; colorantName?: string; alternate: PdfImageColorSpace | null; tintTransform: unknown }
-  | { kind: 'DeviceN'; attributes?: PdfValue; colorantNames: string[]; alternate: PdfImageColorSpace | null; tintTransform: unknown };
+  | { kind: 'Separation'; colorantName?: string; alternate: PdfImageColorSpace | null; tintTransform: PdfValue | undefined }
+  | { kind: 'DeviceN'; attributes?: PdfValue; colorantNames: string[]; alternate: PdfImageColorSpace | null; tintTransform: PdfValue | undefined };
 
 export interface PdfAdvancedGraphicsState {
   transferFunction: PdfTransferFunctionSnapshot;
@@ -270,9 +270,9 @@ export interface PdfDocumentStructureSnapshot {
   nameTrees: PdfNameTreeSnapshot[];
   optionalContent?: PdfOptionalContentSnapshot;
   logicalStructure?: PdfLogicalStructureSnapshot;
-  syntax?: Record<string, any>;
+  syntax?: ReturnType<typeof import('./document/pdfDocumentHeader.js').extractPdfSyntax>;
   profileDeclarations?: { family: string; label?: string; source: string }[];
-  pageLabels?: any[];
+  pageLabels?: ReturnType<typeof import('./document/pdfPageLabelStructure.js').extractPdfPageLabels>['pageLabels'];
   documentLanguage?: string;
   namedDestinations?: ReturnType<typeof import('./document/pdfDestinationStructure.js').extractPdfNamedDestinations>;
   pageLabelRanges?: ReturnType<typeof import('./document/pdfPageLabelStructure.js').extractPdfPageLabels>['pageLabelRanges'];
@@ -938,7 +938,7 @@ export type PdfRenderOpSnapshot =
   | { type: 'drawInlineImage'; width: number; height: number; interpolate: boolean; rgba: string };
 
 export type PdfShadingSnapshot = {
-    patternPaint?: { background?: [number, number, number]; matrix?: [number, number, number, number, number, number] };
+    patternPaint?: { ctm?:PdfMatrix; alpha?:number; background?: [number, number, number]; matrix?: [number, number, number, number, number, number] };
     bbox?: [number, number, number, number];
   } & (
   | { kind: 'function'; domain: [number, number, number, number]; matrix: [number, number, number, number, number, number]; width: number; height: number; rgba: string; interpolate: boolean }
@@ -1880,9 +1880,9 @@ export interface PdfDocumentSnapshot {
   logicalStructure?: PdfLogicalStructureSnapshot;
   security: PdfSecuritySnapshot;
   pages: PdfPageSnapshot[];
-  syntax?: any;
+  syntax?: PdfDocumentStructureSnapshot['syntax'];
   astRevision?: {readonly documentId: string; readonly revision: number};
-  pageLabels?: any;
+  pageLabels?: PdfDocumentStructureSnapshot['pageLabels'];
   pageLabelRanges?: ReturnType<typeof import('./document/pdfPageLabelStructure.js').extractPdfPageLabels>['pageLabelRanges'];
   layerVisibility?: Record<string, boolean>;
   namedDestinations?: ReturnType<typeof import('./document/pdfDestinationStructure.js').extractPdfNamedDestinations>;
@@ -1939,13 +1939,13 @@ export interface PdfPageSnapshot {
   artBox?: number[];
   userUnit?: number;
   astSelection?: PdfAstSelection;
-  measurements?: any;
-  textBlocks?: any;
-  readingOrder?: any;
-  colorTarget?: any;
+  measurements?: ReturnType<typeof import('./document/pdfAnnotationMeasurement.js').readPdfPageMeasurements>;
+  textBlocks?: Omit<ReturnType<typeof import('./editing/pdfTextBlockGeometry.js').projectPdfTextBlocks>[number], 'members'>[];
+  readingOrder?: ReturnType<typeof import('./document/pdfReadingOrder.js').orderPdfPageText>['readingOrder'];
+  colorTarget?: {space:string; usage:string; simulation?:string};
   pathHits?: PdfPathHit[];
   formHits?: PdfFormHit[];
-  markedContent?: any;
+  markedContent?: ReturnType<typeof import('./document/pdfLogicalStructure.js').pdfPageMarkedContent>;
 }
 
 export interface PdfPreviewSnapshot {
@@ -1959,7 +1959,7 @@ export interface PdfPreviewSnapshot {
   conformance: PdfPreviewConformanceSnapshot;
   renderResources: PdfRenderResourcesSnapshot;
   pages: PdfPreviewPageSnapshot[];
-  pageLabels?: Record<string, any>;
+  pageLabels?: PdfDocumentStructureSnapshot['pageLabels'];
 }
 
 export interface PdfPreviewPageSnapshot {
@@ -2235,10 +2235,11 @@ export type Pdf2DocumentEditCommand =
 
 export interface PdfFilterDict {
   kind?: 'dict';
-  entries: Record<string, unknown>;
+  entries: Record<string, PdfValue | undefined>;
 }
 
 export interface PdfStreamDecodeResult {
+  diagnostics?: {code:string; filter:string; filterIndex:number; offset:number}[];
   data: Buffer;
   appliedFilters: string[];
   unsupportedFilters: string[];
@@ -2376,7 +2377,7 @@ export interface PdfPatchMeshPatch {
 }
 
 export interface PdfPatternContext {
-  resolveValue(value: unknown): unknown;
+  resolveValue(value: PdfValue | undefined): PdfValue | undefined;
 }
 
 export type PdfPatternDict = PdfDictValue;
@@ -2403,11 +2404,11 @@ export interface PdfUnsupportedPatternOrShadingResource {
 
 export interface PdfResolvedImagePixels extends PdfImagePixelInfo {
   data: Buffer;
-  jpx?: Record<string, any>;
-  alphaChannel?: any;
+  jpx?: { components:number; alphaChannel?:number; maskMode?:number; colorChannels?:number[] };
+  alphaChannel?: number;
   components?: number;
   channelDefinition?: { alpha: number; colors: number[] };
-  maskMode?: any;
+  maskMode?: number;
   componentDepths?: number[];
 }
 
@@ -2451,7 +2452,7 @@ export interface ReadPdfOptions {
   pageLimit?: number;
   password?: string;
   printBox?: 'cropBox' | 'mediaBox' | 'bleedBox' | 'trimBox' | 'artBox';
-  layers?: Record<string, any>;
+  layers?: Parameters<typeof import('./content/pdfPageInterpreter.js').interpretPdfPage>[5];
   textHitGeometry?: boolean;
   textGeometry?: string | boolean;
   slideObjects?: boolean;
