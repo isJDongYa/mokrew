@@ -1,12 +1,6 @@
 import { randomInt } from 'node:crypto';
 
-type Shape = { id: string; modificationId?: number; children?: readonly Shape[] };
-type Slide = { id: string; elements: readonly Shape[]; directElements?: readonly Shape[] };
-type State = {
-  presentation: { slides: readonly Slide[] };
-  dirtyFields: Readonly<Record<string, readonly string[]>>;
-  dirtyNodeIds: readonly string[];
-};
+import type { PresentationDrawing as Shape, PresentationSlide as Slide, PresentationSnapshot as State } from '../presentationTypes.js';
 type Allocate = (occupied: Set<number>) => number;
 
 function freshId(occupied: Set<number>) {

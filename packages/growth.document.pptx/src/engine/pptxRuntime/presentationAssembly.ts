@@ -29,7 +29,7 @@ export function assemblePresentation(groups: PageGroup[], signal?: AbortSignal) 
   if (!groups.length) throw new Error('请至少选择一份演示文稿。');
   const first = Buffer.from(groups[0]!.dataBase64,'base64');
   const { ast, entries } = parsePptxDocument(first,{ signal });
-  let draft = { ast, sourceEntries:entries, revision:0 };
+  let draft: import('./editor/transaction.js').TransactionSnapshot = { ast, sourceEntries:entries, revision:0 };
   const apply = (command: Record<string,unknown>) => {
     signal?.throwIfAborted();
     const next = applyPptxTransaction(draft,command,{signal},draft.revision);
@@ -68,7 +68,7 @@ export function picturePresentation(source: Source['ast'], pages: number[], imag
     throw new Error('请选择对应的演示页面与 PNG 图片。');
   }
   const { ast, entries } = parsePptxDocument(compileInitialPptx(createInitialPptxAst(0)),{signal});
-  let draft = { ast, sourceEntries:entries, revision:0 };
+  let draft: import('./editor/transaction.js').TransactionSnapshot = { ast, sourceEntries:entries, revision:0 };
   const apply = (command: Record<string,unknown>) => {
     signal?.throwIfAborted();
     const next = applyPptxTransaction(draft,command,{signal},draft.revision);

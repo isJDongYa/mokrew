@@ -1,14 +1,14 @@
-import type { PresentationCell } from '../presentationTypes.js';
+import { isPresentationTable, type PresentationCell, type PresentationRow, type PresentationDrawing } from '../presentationTypes.js';
 import type { PresentationEdit, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
-import { plainTableParagraphs, withPptxSlideTable, withTableCellText } from './tableStructure.js';
+import { tableItem, plainTableParagraphs, withPptxSlideTable, withTableCellText } from './tableStructure.js';
 
 export function pastePptxAstTableRange(ast: PresentationSnapshot, command: PresentationEdit) {
   const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
-  const slide = ast.presentation.slides[slideIndex];
-  const table = findElement(slide!.elements, command.shapeId);
-  if (!table || table.type !== 'table') throw new TypeError(`PPTX shape is not a table: ${command.shapeId}`);
+  const slide = tableItem(ast.presentation.slides,slideIndex);
+  const table = findElement(slide.elements, command.shapeId);
+  if (!table || !isPresentationTable(table)) throw new TypeError(`PPTX shape is not a table: ${command.shapeId}`);
   const values = validateValues(command.values);
   const start = tableCellPosition(command.startCellId, table.id, table.rows);
   if (start.row + values.length > table.rows.length
@@ -18,7 +18,7 @@ export function pastePptxAstTableRange(ast: PresentationSnapshot, command: Prese
   const targets = [];
   for (const [rowOffset, rowValues] of values.entries()) {
     for (const [columnOffset, value] of rowValues.entries()) {
-      const cell = table.rows[start.row + rowOffset].cells[start.column + columnOffset];
+      const cell = tableItem(tableItem(table.rows,start.row + rowOffset).cells,start.column + columnOffset);
       if (isMergedCell(cell)) throw new Error(`PPTX pasted table range contains merged cell: ${cell.id}`);
       if (paragraphsOwnRelationships(cell.textBody?.paragraphs ?? [])) return undefined;
       targets.push({ cell, row: start.row + rowOffset, column: start.column + columnOffset, value });
@@ -26,7 +26,7 @@ export function pastePptxAstTableRange(ast: PresentationSnapshot, command: Prese
   }
   if (targets.every(({ cell, value }) => cell.text === value)) return noChange(ast);
   const targetById = new Map(targets.map((target) => [target.cell.id, target]));
-  const rows = Object.freeze(table.rows.map((row: Record<string, any>) => Object.freeze({
+  const rows = Object.freeze(table.rows.map(row => Object.freeze({
     ...row,
     cells: Object.freeze(row.cells.map((cell: PresentationCell) => {
       const target = targetById.get(cell.id);
@@ -35,14 +35,14 @@ export function pastePptxAstTableRange(ast: PresentationSnapshot, command: Prese
       return withTableCellText(cell, paragraphs);
     })),
   })));
-  const nodeId = `pptx:shape:${slide!.id}:${table.id}`;
+  const nodeId = `pptx:shape:${slide.id}:${table.id}`;
   const slides = [...ast.presentation.slides];
   const nextTable = Object.freeze({ ...table, rows, meta: dirtyNodeMeta(table.meta) });
-  slides[slideIndex] = Object.freeze({ ...withPptxSlideTable(slide!, nextTable), meta: dirtyNodeMeta(slide!.meta) });
+  slides[slideIndex] = Object.freeze({ ...withPptxSlideTable(slide!, nextTable), meta: dirtyNodeMeta(slide.meta) });
   const fields = targets.map(({ cell }) => `tableCell:${cell.id}`);
   const rootMeta = dirtyNodeMeta(ast.meta);
   const previousValues = values.map((row, rowOffset) => row.map((_, columnOffset) =>
-    table.rows[start.row + rowOffset].cells[start.column + columnOffset].text));
+    tableItem(tableItem(table.rows,start.row + rowOffset).cells,start.column + columnOffset).text));
   return Object.freeze({
     ast: Object.freeze({
       ...ast,
@@ -62,7 +62,7 @@ export function pastePptxAstTableRange(ast: PresentationSnapshot, command: Prese
     }))),
     inverse: Object.freeze({
       kind: 'presentation.pasteTableRange',
-      slideId: slide!.id,
+      slideId: slide.id,
       shapeId: table.id,
       startCellId: command.startCellId,
       values: Object.freeze(previousValues.map((row) => Object.freeze(row))),
@@ -74,15 +74,15 @@ function validateValues(value: PresentationEdit['values']) {
   if (!Array.isArray(value) || value.length === 0 || value.length > 1_000) {
     throw new TypeError('PPTX pasted table values must be a non-empty matrix with at most 1000 rows');
   }
-  let width: any;
+  let width: number | undefined;
   let characters = 0;
-  return value.map((row, rowIndex) => {
+  return value.map((row: readonly string[], rowIndex) => {
     if (!Array.isArray(row) || row.length === 0 || row.length > 1_000) {
       throw new TypeError(`PPTX pasted table row ${rowIndex} is invalid`);
     }
     if (width === undefined) width = row.length;
     else if (row.length !== width) throw new TypeError('PPTX pasted table values must be rectangular');
-    return row.map((cell, columnIndex) => {
+    return row.map((cell: string, columnIndex) => {
       if (typeof cell !== 'string') throw new TypeError(`PPTX pasted table value ${rowIndex}:${columnIndex} must be text`);
       characters += cell.length;
       if (characters > 1_000_000) throw new RangeError('PPTX pasted table values exceed 1000000 characters');
@@ -91,7 +91,7 @@ function validateValues(value: PresentationEdit['values']) {
   });
 }
 
-function tableCellPosition(value: string | undefined, shapeId: string, rows: any[]) {
+function tableCellPosition(value: string | undefined, shapeId: string, rows: readonly PresentationRow[]) {
   const prefix = `${shapeId}:cell:`;
   const parts = typeof value === 'string' && value.startsWith(prefix)
     ? value.slice(prefix.length).split(':')
@@ -104,7 +104,7 @@ function tableCellPosition(value: string | undefined, shapeId: string, rows: any
   return { row, column };
 }
 
-function isMergedCell(cell: Record<string, any>) {
+function isMergedCell(cell: PresentationCell) {
   return cell.rowSpan !== 1 || cell.columnSpan !== 1
     || cell.horizontalMerge === true || cell.verticalMerge === true;
 }
@@ -133,12 +133,12 @@ function plainTextParagraphs(paragraphs: readonly import('../presentation/drawin
   }));
 }
 
-function paragraphsOwnRelationships(paragraphs: any[]) {
+function paragraphsOwnRelationships(paragraphs: readonly import('../presentation/drawingModel.js').PresentationParagraph[]) {
   return paragraphs.some((paragraph) => paragraph?.bullet?.kind === 'picture'
-    || paragraph?.runs?.some((run: Record<string, any>) => run?.hyperlink !== undefined));
+    || paragraph?.runs?.some(run => run?.hyperlink !== undefined));
 }
 
-function findElement(elements: readonly any[], shapeId: string | undefined): any {
+function findElement(elements: readonly PresentationDrawing[], shapeId: string | undefined): PresentationDrawing | undefined {
   for (const element of elements) {
     if (element.id === shapeId) return element;
     const nested = findElement(element.children ?? [], shapeId);
@@ -147,14 +147,15 @@ function findElement(elements: readonly any[], shapeId: string | undefined): any
   return undefined;
 }
 
-function addDirtyFields(current: any, nodeId: string, fields: string[]) {
+function addDirtyFields(current: PresentationSnapshot['dirtyFields'], nodeId: string, fields: string[]) {
   return Object.freeze({
     ...current,
     [nodeId]: Object.freeze([...new Set([...(current[nodeId] ?? []), ...fields])]),
   });
 }
 
-function dirtyNodeMeta(meta: ReturnType<typeof createNodeMeta>) {
+function dirtyNodeMeta(meta: ReturnType<typeof createNodeMeta> | undefined) {
+  if (!meta) throw new Error('Missing table metadata');
   if (meta?.dirtyState === 'modified') return meta;
   return createNodeMeta({ ...meta, dirtyState: 'modified' });
 }

@@ -16,23 +16,24 @@ const actions = Object.freeze({
   'presentation.addVideo': { mediaType: 'video', type: 'insert' },
   'presentation.replaceAudio': { mediaType: 'audio', type: 'source' },
   'presentation.replaceVideo': { mediaType: 'video', type: 'source' },
-  'presentation.setMediaPoster': { type: 'poster' },
+  'presentation.setMediaPoster': { type: 'poster', mediaType: undefined },
   'presentation.deleteMediaCaption': { mediaType: 'video', type: 'track' },
   'presentation.moveMediaCaption': { mediaType: 'video', type: 'track' },
   'presentation.addMediaCaption': { mediaType: 'video', type: 'caption' },
-});
+} as const);
 const crop = Object.freeze({ left: 0, top: 0, right: 0, bottom: 0 });
-export const isPptxMediaResourceEdit = (kind: string) => Object.hasOwn(actions, kind);
+export const isPptxMediaResourceEdit = (kind: string): kind is keyof typeof actions => Object.hasOwn(actions, kind);
 
 export function editPptxMediaResource(ast: PresentationSnapshot, command: PresentationEdit) {
-  const action: Record<string, any> = actions[command.kind! as keyof typeof actions];
+  if (!command.kind || !isPptxMediaResourceEdit(command.kind)) throw new Error('Unknown PPTX media command');
+  const action = actions[command.kind];
   const index = ast.presentation.slides.findIndex((slide: PresentationSlide) => slide.id === command.slideId);
   if (index < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = ast.presentation.slides[index]!;
   const inserted = action.type === 'insert';
   const placement = inserted ? pptxContentPlacement(ast, slide, command, action.mediaType) : undefined;
   const placeholder = placement?.placeholder;
-  const current = inserted ? withPptxContentPlaceholder(newMediaShape(command, action.mediaType, placement!), placement!)
+  const current: PresentationDrawing | undefined = inserted ? withPptxContentPlaceholder(newMediaShape(command, action.mediaType, placement!), placement!)
     : findShape(slide.elements, command.shapeId);
   if (!current) throw new Error(`PPTX shape was not found: ${command.shapeId}`);
   if (!['audio', 'video'].includes(current.type) || action.mediaType && current.type !== action.mediaType) {
@@ -48,7 +49,8 @@ export function editPptxMediaResource(ast: PresentationSnapshot, command: Presen
         : editCaption(ast, slide, current, pending, command, occupied);
   if (!group) return undefined;
 
-  const { field, properties, change } = group;
+  const { field, change } = group;
+  const properties: Partial<PresentationDrawing> = group.properties;
   const asset = 'asset' in group ? group.asset : undefined;
   const nodeId = `pptx:shape:${slide.id}:${current.id}`;
   const meta = createNodeMeta({ ...ast.meta, dirtyState: 'modified' });
@@ -94,14 +96,14 @@ export function editPptxMediaResource(ast: PresentationSnapshot, command: Presen
       ? { kind: 'property', nodeId, property: 'type', before: 'shape', after: current.type }
       : inserted
       ? { kind: 'insert', nodeId, parentNodeId: changedNodeIds[0], position: slide.elements.length }
-      : { kind: 'property', nodeId, property: field, before: current[field as keyof typeof current], after: properties[field as keyof typeof properties] })]),
+      : { kind: 'property', nodeId, property: field, before: current[field], after: properties[field] })]),
     inverse: Object.freeze(inserted && !placeholder ? { kind: 'presentation.deleteShape', slideId: slide.id, shapeId: current.id }
       : { kind: 'pptx.internal.restore', commandKind: command.kind }),
   });
   return inserted ? withPptxMediaTiming(result, slide.id, current.id) : result;
 }
 
-function newMediaShape(command: PresentationEdit, type: string, { id, bounds }: Record<string, any>) {
+function newMediaShape(command: PresentationEdit, type: string, { id, bounds }: ReturnType<typeof pptxContentPlacement>) {
   return Object.freeze({
     id,
     type,
@@ -115,16 +117,16 @@ function newMediaShape(command: PresentationEdit, type: string, { id, bounds }: 
   });
 }
 
-function editSource(ast: PresentationSnapshot, slide: PresentationSlide, shape: PresentationDrawing, pending: Record<string, any>, command: PresentationEdit, occupied: Set<unknown>, info: import('../presentation/presentationModel.js').SlideMediaSource | undefined, inserted: boolean) {
+function editSource(ast: PresentationSnapshot, slide: PresentationSlide, shape: PresentationDrawing, pending: import('../ast/mediaResources.js').PptxMediaChanges, command: PresentationEdit, occupied: Set<string>, info: import('../presentation/presentationModel.js').SlideMediaSource | undefined, inserted: boolean) {
   if (command.externalSource !== undefined) {
     if (!inserted || shape.type !== 'video' || command.dataBase64 !== undefined)
       throw new TypeError('A linked local video cannot also contain embedded data');
     const externalSource = localPptxFileAction(command.externalSource);
     if (!/\.(mp4|webm)$/iu.test(externalSource) || new URL(externalSource).hash)
       throw new TypeError('A local MP4 or WebM file is required');
-    const id = reserveRelationship(occupied as Set<string>,shape.id,'Source');
+    const id = reserveRelationship(occupied,shape.id,'Source');
     return {
-      field:'externalSource', change:{ source:Object.freeze({legacyRelationshipId:id,externalSource}) },
+      field: 'externalSource' as const, change:{ source:Object.freeze({legacyRelationshipId:id,externalSource}) },
       properties:{externalSource,relationshipId:id,mediaLegacyRelationshipId:id},
     };
   }
@@ -133,7 +135,7 @@ function editSource(ast: PresentationSnapshot, slide: PresentationSlide, shape: 
   if (!extension || !command.mimeType) throw new TypeError('PPTX media MIME type is unsupported');
   const asset = makeAsset(ast, slide.id, shape.id, shape.type, extension, command.mimeType, bytes);
   if (shape.resourceId === asset.path && shape.mimeType === command.mimeType) return undefined;
-  const roles = pending.source ?? (inserted ? { legacyRelationshipId: reserveRelationship(occupied as Set<string>, shape.id, 'Source') }
+  const roles: {legacyRelationshipId?:string;extensionRelationshipId?:string} = pending.source ?? (inserted ? { legacyRelationshipId: reserveRelationship(occupied, shape.id, 'Source') }
     : replacementRoles(info, shape, occupied));
   const source = Object.freeze({ legacyRelationshipId:roles.legacyRelationshipId,
     extensionRelationshipId:roles.extensionRelationshipId, resourceId:asset.path });
@@ -142,7 +144,7 @@ function editSource(ast: PresentationSnapshot, slide: PresentationSlide, shape: 
   const relationshipId = legacyRelationshipId ?? extensionRelationshipId;
   const active = source.legacyRelationshipId ?? source.extensionRelationshipId;
   return {
-    field: 'resourceId', change: { source }, asset,
+    field: 'resourceId' as const, change: { source }, asset,
     properties: {
       resourceId: asset.path, mimeType: command.mimeType, externalSource: undefined,
       relationshipId, mediaLegacyRelationshipId: legacyRelationshipId, mediaExtensionRelationshipId: extensionRelationshipId,
@@ -151,7 +153,7 @@ function editSource(ast: PresentationSnapshot, slide: PresentationSlide, shape: 
   };
 }
 
-function replacementRoles(info: import('../presentation/presentationModel.js').SlideMediaSource | undefined, shape: PresentationDrawing, occupied: any) {
+function replacementRoles(info: import('../presentation/presentationModel.js').SlideMediaSource | undefined, shape: PresentationDrawing, occupied: Set<string>) {
   const relationships = info?.relationships ?? [];
   const activeId = shape.activeMediaRelationshipId ?? shape.relationshipId;
   const active = relationships.find(link => link.id === activeId && ['media', shape.type].includes(link.type.split('/').at(-1) ?? ''));
@@ -179,25 +181,28 @@ function replacementRoles(info: import('../presentation/presentationModel.js').S
   };
 }
 
-function editPoster(ast: PresentationSnapshot, slide: PresentationSlide, shape: PresentationDrawing, input: PresentationEdit['poster'], occupied: Set<unknown>) {
+function editPoster(ast: PresentationSnapshot, slide: PresentationSlide, shape: PresentationDrawing, input: PresentationEdit['poster'], occupied: Set<string>) {
   if (input === null) {
     if (!shape.posterRelationshipId) return undefined;
     return {
-      field: 'posterResourceId', change: { poster: null },
+      field: 'posterResourceId' as const, change: { poster: null },
       properties: { posterResourceId: undefined, posterMimeType: undefined, posterRelationshipId: undefined, posterExternalSource: undefined },
     };
   }
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('PPTX media poster must be an image object or null');
-  const asset = makeAsset(ast, slide.id, shape.id, 'poster', IMAGE_FORMATS[input.mimeType as keyof typeof IMAGE_FORMATS], input.mimeType, imageBytes(input));
+  const bytes = imageBytes(input);
+  const extension = Object.entries(IMAGE_FORMATS).find(([mime]) => mime === input.mimeType)?.[1];
+  if (!extension) throw new TypeError('Unsupported PPTX media poster');
+  const asset = makeAsset(ast, slide.id, shape.id, 'poster', extension, input.mimeType, bytes);
   if (shape.posterResourceId === asset.path) return undefined;
-  const poster = Object.freeze({ relationshipId: reserveRelationship(occupied as Set<string>, shape.id, 'Poster'), resourceId: asset.path });
+  const poster = Object.freeze({ relationshipId: reserveRelationship(occupied, shape.id, 'Poster'), resourceId: asset.path });
   return {
-    field: 'posterResourceId', change: { poster }, asset,
+    field: 'posterResourceId' as const, change: { poster }, asset,
     properties: { posterResourceId: asset.path, posterMimeType: input.mimeType, posterRelationshipId: poster.relationshipId, posterExternalSource: undefined },
   };
 }
 
-function editTrackOrder(shape: PresentationDrawing, pending: Record<string, any>, command: PresentationEdit) {
+function editTrackOrder(shape: PresentationDrawing, pending: import('../ast/mediaResources.js').PptxMediaChanges, command: PresentationEdit) {
   const captionId = nonemptyString(command.captionId, 'caption id');
   const tracks = [...(shape.mediaCaptions ?? [])];
   const index = tracks.findIndex(track => track.id === captionId);
@@ -218,10 +223,10 @@ function editTrackOrder(shape: PresentationDrawing, pending: Record<string, any>
     tracks.splice(index, 1);
   }
   const order = Object.freeze(tracks.flatMap(track => track.id ? [track.id] : []));
-  const captions = Object.freeze((pending.captions ?? []).filter((item: Record<string, any>) => order.includes(item.id)));
+  const captions = Object.freeze((pending.captions ?? []).filter(item => order.includes(item.id)));
   const removePendingExtension = !!pending.captionMediaRelationshipId && !captions.length;
   return {
-    field: 'mediaCaptions',
+    field: 'mediaCaptions' as const,
     change: {
       captions, captionOrder: order,
       ...(removePendingExtension ? { captionMediaRelationshipId: undefined } : {}),
@@ -233,7 +238,7 @@ function editTrackOrder(shape: PresentationDrawing, pending: Record<string, any>
   };
 }
 
-function editCaption(ast: PresentationSnapshot, slide: PresentationSlide, shape: PresentationDrawing, pending: Record<string, any>, command: PresentationEdit, occupied: Set<unknown>) {
+function editCaption(ast: PresentationSnapshot, slide: PresentationSlide, shape: PresentationDrawing, pending: import('../ast/mediaResources.js').PptxMediaChanges, command: PresentationEdit, occupied: Set<string>) {
   const label = nonemptyString(command.label, 'caption label');
   const language = command.language === undefined ? undefined : Intl.getCanonicalLocales(command.language)[0];
   if (label.length > 256 || /[\u0000-\u001f]/u.test(label)) throw new TypeError('PPTX caption label is invalid');
@@ -247,13 +252,13 @@ function editCaption(ast: PresentationSnapshot, slide: PresentationSlide, shape:
   const asset = makeAsset(ast, slide.id, shape.id, 'caption', 'vtt', 'text/vtt', bytes);
   const caption = Object.freeze({
     id: '{' + randomUUID().toUpperCase() + '}', label, ...(language ? { language } : {}),
-    relationshipId: reserveRelationship(occupied as Set<string>, shape.id, 'Caption'), resourceId: asset.path,
+    relationshipId: reserveRelationship(occupied, shape.id, 'Caption'), resourceId: asset.path,
   });
   const captionMediaRelationshipId = pending.captionMediaRelationshipId
-    ?? (shape.mediaExtensionRelationshipId ? undefined : reserveRelationship(occupied as Set<string>, shape.id, 'Extension'));
+    ?? (shape.mediaExtensionRelationshipId ? undefined : reserveRelationship(occupied, shape.id, 'Extension'));
   const displayLocation = shape.mediaCaptions?.[0]?.displayLocation ?? 'media';
   return {
-    field: 'mediaCaptions', asset,
+    field: 'mediaCaptions' as const, asset,
     change: {
       captions: Object.freeze([...(pending.captions ?? []), caption]),
       ...(pending.captionOrder ? { captionOrder: Object.freeze([...pending.captionOrder, caption.id]) } : {}),

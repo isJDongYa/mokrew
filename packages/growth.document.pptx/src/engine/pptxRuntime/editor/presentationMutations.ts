@@ -1,4 +1,5 @@
-import { type PresentationRow, isPresentationTable } from '../presentationTypes.js';
+import type { PresentationParagraph } from '../presentation/drawingModel.js';
+import { type PresentationCell, type EditParagraph, type PresentationRow, isPresentationTable } from '../presentationTypes.js';
 import { tableItem } from '../ast/tableStructure.js';
 import { pptxDictionary } from '../ast/dictionary.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
@@ -26,7 +27,7 @@ import { addPptxAstInk } from './ink.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { isStraightDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
 import { pptxTableThemeColors } from '../presentation/drawingModel.js';
-import { normalizePptxTablePaint, pptxTablePaintRegion } from '../presentation/tablePaint.js';
+import { normalizePptxTablePaint, pptxTablePaintRegion, type TableSlot, type TablePaint, type TableCellPatch } from '../presentation/tablePaint.js';
 import { inheritedPptxSlideElements } from '../presentation/presentationModel.js';
 import { addPptxAstLayoutSlide, setPptxAstSlideLayout } from './slideLayout.js';
 import { editPptxAstMasterDesign } from './masterDesign.js';
@@ -828,7 +829,7 @@ function setTableCellText(ast: PresentationSnapshot, command: PresentationEdit, 
   if (target.element.locks?.noSelect || target.element.locks?.noTextEdit || previous.horizontalMerge || previous.verticalMerge) {
     throw new Error('PPTX table cell text is not editable: ' + command.cellId);
   }
-  if (previous.textBody?.paragraphs.some((p: Record<string, any>) => p.runs.some((run: Record<string, any>) => run.math))) {
+  if (previous.textBody?.paragraphs.some(p => p.runs.some(run => run.math))) {
     throw new Error('Use the native equation editor to change formulas in a table');
   }
   const prepared = planWholeText(ast, target.slide, command.paragraphs, entries);
@@ -844,7 +845,7 @@ function setTableCellText(ast: PresentationSnapshot, command: PresentationEdit, 
     textRelationshipsAdded: paragraphsOwnRelationships(paragraphs) };
 }
 
-function setTableCellCharacters(ast: PresentationSnapshot, target: Record<string, any>, previous: Record<string, any>, command: PresentationEdit) {
+function setTableCellCharacters(ast: PresentationSnapshot, target: ReturnType<typeof shapeContext>, previous: PresentationCell, command: PresentationEdit) {
   if (target.element.locks?.noSelect || target.element.locks?.noTextEdit || previous.horizontalMerge || previous.verticalMerge) {
     throw new Error(`PPTX table cell text is not editable: ${command.cellId}`);
   }
@@ -857,8 +858,9 @@ function setTableCellCharacters(ast: PresentationSnapshot, target: Record<string
     if (!Number.isSafeInteger(paragraphIndex) || paragraphIndex < 0 || !Number.isSafeInteger(runIndex) || runIndex < 0
       || typeof expected !== 'string' || typeof text !== 'string' || /[\r\n]/u.test(text)) throw new TypeError('Invalid PPTX character replacement');
     const paragraph = paragraphs[paragraphIndex];
-    const index = paragraph?.runs.map((run: Record<string, any>, i: number) => run.math ? -1 : i).filter((i: any) => i >= 0)[runIndex];
-    const run = paragraph?.runs[index];
+    const index = paragraph?.runs.map((run, i) => run.math ? -1 : i).filter(i => i >= 0)[runIndex];
+    if (!paragraph || index === undefined) throw new Error('PPTX character replacement requires an editable text run');
+    const run = paragraph.runs[index];
     if (!run || run.break || run.fieldType || run.fieldId || run.field || run.hyperlink || run.href || run.action || run.clickAction || run.hoverAction) {
       throw new Error('PPTX character replacement requires an editable text run');
     }
@@ -882,7 +884,7 @@ function setTableCellTextRange(ast: PresentationSnapshot, command: PresentationE
   const previous = findTableCell(target.element, command.cellId);
   if (!previous || previous.horizontalMerge || previous.verticalMerge) throw new Error(`PPTX table cell was not found: ${command.cellId}`);
   const source = previous.textBody?.paragraphs ?? [];
-  if (paragraphsOwnRelationships(source) || source.some((paragraph: Record<string, any>) => paragraph.runs?.some((run: Record<string, any>) =>
+  if (paragraphsOwnRelationships(source) || source.some(paragraph => paragraph.runs?.some(run =>
     run.math || run.break || run.field || run.fieldType || run.fieldId || run.href || run.action || run.clickAction || run.hoverAction))) {
     throw new Error('PPTX table cell contains protected text');
   }
@@ -891,20 +893,21 @@ function setTableCellTextRange(ast: PresentationSnapshot, command: PresentationE
     { ...command, kind: 'writeTableCellTextRange', commandKind: command.kind }) : noChange(ast);
 }
 
-function updateTableCellText(ast: PresentationSnapshot, target: Record<string, any>, previous: Record<string, any>, paragraphs: readonly any[], kind: string, edit?: Record<string, any>) {
+function updateTableCellText(ast: PresentationSnapshot, target: ReturnType<typeof shapeContext>, previous: PresentationCell, paragraphs: readonly PresentationParagraph[], kind: string, edit?: PresentationEdit) {
   const cellId = previous.id;
+  if (!isPresentationTable(target.element)) throw new Error('PPTX cell has no table');
   const rows = Object.freeze(target.element.rows.map((row: PresentationRow) => Object.freeze({
     ...row,
     cells: Object.freeze(row.cells.map(cell => cell.id === cellId ? withTableCellText(cell, paragraphs) : cell)),
   })));
-  const table = Object.freeze({ ...target.element, rows, meta: dirtyNodeMeta(target.element.meta) });
+  const table = Object.freeze({ ...target.element, rows, meta: dirtyNodeMeta(target.element.meta!) });
   const slides = replaceSlide(ast.presentation.slides, target.slideIndex, withPptxSlideTable(target.slide, table));
   const cellNodeId = `pptx:table-cell:${target.slide.id}:${target.element.id}:${cellId}`;
   const result = rootChange(ast, {
     nodeId: target.nodeId,
     dirtyFields: [`tableCell:${cellId}`],
     structuralChange: { kind: 'replace', nodeId: cellNodeId, field: 'textBody' },
-    inverse: edit?.replacements ? { ...edit, replacements: edit.replacements.map((replacement: Record<string, any>) => ({
+    inverse: edit?.replacements ? { ...edit, replacements: edit.replacements.map(replacement => ({
       ...replacement, expected: replacement.text, text: replacement.expected,
     })) } : {
       kind: 'presentation.setTableCellText',
@@ -929,13 +932,12 @@ function setTableCellStyle(ast: PresentationSnapshot, command: PresentationEdit)
   const touched = TABLE_CELL_STYLE_FIELDS.filter((field) => command[field] !== undefined);
   if (touched.length === 0) throw new TypeError('PPTX table-cell style edit must contain at least one property');
   const replacement = { ...previous };
-  const changedFields = [];
+  const changedFields: typeof touched = [];
   for (const field of touched) {
-    const value = field === 'fill' && command[field] !== null
-      ? freezeStyleValue(command[field])
-      : field.startsWith('margin') && command[field] !== null ? pptxTableMarginInEmu(command[field], field) / 12_700 : command[field];
-    if (value === null) delete replacement[field];
-    else replacement[field] = value;
+    if (command[field] === null) delete replacement[field];
+    else if (field === 'fill') replacement.fill = freezeStyleValue(command.fill) ?? undefined;
+    else if (field === 'verticalAlignment' || field === 'textDirection') replacement[field] = command[field];
+    else replacement[field] = pptxTableMarginInEmu(command[field], field) / 12_700;
     if (JSON.stringify(replacement[field]) !== JSON.stringify(previous[field])) changedFields.push(field);
   }
   if (changedFields.length === 0) return noChange(ast);
@@ -974,8 +976,8 @@ function setTablePaint(ast: PresentationSnapshot, command: PresentationEdit) {
   const { element } = target;
   if (!isPresentationTable(element)) throw new TypeError(`PPTX shape is not a table: ${command.shapeId}`);
   const clear = command.kind === 'presentation.clearTableDirectStyle';
-  let paint: any;
-  let slots: any;
+  let paint: TablePaint = {};
+  let slots: Map<string,TableSlot> | undefined;
   if (clear && command.cellId !== undefined) {
     const cell = findTableCell(element, command.cellId);
     if (!cell) throw new Error('PPTX table cell was not found: ' + command.cellId);
@@ -1000,8 +1002,8 @@ function setTablePaint(ast: PresentationSnapshot, command: PresentationEdit) {
   }
   const same = (prior: unknown, next: Record<string, unknown> | undefined) => prior === next || prior && next && Object.keys(prior).length === Object.keys(next).length
     && Object.entries(prior).every(([key, value]) => next[key] === value);
-  const dirtyCells: any[] = [];
-  const cellPatches: any[] = [];
+  const dirtyCells: string[] = [];
+  const cellPatches: TableCellPatch[] = [];
   const rows = element.rows.map(row => {
     const originalCount = dirtyCells.length;
     const cells = row.cells.map((cell) => {
@@ -1009,9 +1011,9 @@ function setTablePaint(ast: PresentationSnapshot, command: PresentationEdit) {
       if (clear && slots && !slot) return cell;
       const fill = clear ? null : slot ? paint.fill : undefined;
       const lines = { ...cell.borders };
-      const borders: Record<string, any> = {};
+      const borders: TableCellPatch['borders'] = {};
       for (const side of clear ? Object.keys(lines) : slot?.sides ?? []) {
-        const line = clear ? null : paint.border.line;
+        const line = clear ? null : paint.border?.line ?? null;
         if (same(line ?? undefined, lines[side])) continue;
         borders[side] = line;
         if (line === null) delete lines[side];
@@ -1497,7 +1499,7 @@ function editChartOwner(ast: PresentationSnapshot, target: Record<string, any>, 
 
 function updateChartDrawing(ast: PresentationSnapshot, target: Record<string, any>, drawing: Record<string, any>, edit: Record<string, any>, field: string, inverse: any) {
   const authored = (element: PresentationDrawing) => {
-    const updated={ ...element, ...drawing, meta: dirtyNodeMeta(target.element.meta) };
+    const updated={ ...element, ...drawing, meta: dirtyNodeMeta(target.element.meta!) };
     if (field==='chartFields' && !drawing.chartFields) delete updated.chartFields;
     return Object.freeze(updated);
   };
@@ -2189,19 +2191,19 @@ function freezeBounds(bounds: PresentationDrawing['bounds'] | undefined, flatLin
 
 // Color inputs return lowercase sRGB while the DrawingML projection normalizes
 // authored hex values. Keep all live paints in the same form as a cold read.
-function freezeShapePaint(value: any) {
-  const normalize = (color: string) => typeof color === 'string' && /^#[0-9a-f]{6}$/iu.test(color) ? color.toUpperCase() : color;
-  const stop = (item: Record<string, any>) => item && typeof item.color === 'string' ? { ...item, color: normalize(item.color) } : item;
+function freezeShapePaint(value: PresentationEdit['fill'] | PresentationEdit['line']) {
+  const stop = <T extends object>(item: T) => 'color' in item && typeof item.color === 'string' && /^#[0-9a-f]{6}$/iu.test(item.color)
+    ? { ...item, color: item.color.toUpperCase() } : item;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return freezeStyleValue(value);
   const paint = stop(value);
-  if (!paint || typeof paint !== 'object' || Array.isArray(paint)) return freezeStyleValue(paint);
   return freezeStyleValue({ ...paint,
-    ...(Array.isArray(paint.stops) ? { stops: paint.stops.map(stop) } : {}),
-    ...(paint.foreground ? { foreground: stop(paint.foreground) } : {}),
-    ...(paint.background ? { background: stop(paint.background) } : {}),
+    ...('stops' in paint && paint.stops ? { stops: paint.stops.map(stop) } : {}),
+    ...('foreground' in paint && paint.foreground ? { foreground: stop(paint.foreground) } : {}),
+    ...('background' in paint && paint.background ? { background: stop(paint.background) } : {}),
   });
 }
 
-function freezeStyleValue(value: Record<string, any> | null | undefined) {
+function freezeStyleValue<T extends {kind?:string}>(value: T | null | undefined) {
   if (value === null) return null;
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('PPTX style value must be an object or null');
   return Object.freeze(structuredClone({ kind: value.kind ?? 'solid', ...value }));
@@ -2262,8 +2264,8 @@ function findElement(elements: readonly PresentationDrawing[], shapeId: string |
   return undefined;
 }
 
-function findTableCell(table: Record<string, any>, cellId: string | undefined) {
-  return table.rows?.flatMap(({ cells }: Record<string, any>) => cells).find(({ id }: { id: string }) => id === cellId);
+function findTableCell(table: PresentationDrawing, cellId: string | undefined) {
+  return table.rows?.flatMap(({ cells }) => cells).find(({ id }: { id: string }) => id === cellId);
 }
 
 function updateElement(elements: readonly PresentationDrawing[], shapeId: string, update: (...args: any[]) => any): readonly PresentationDrawing[] {
@@ -2279,15 +2281,15 @@ function freezeParagraphs(paragraphs: PresentationEdit['paragraphs']) {
   if (!paragraphs) throw new TypeError('Missing PPTX note paragraphs');
   return Object.freeze(paragraphs.map((paragraph) => {
     if (!paragraph || typeof paragraph !== 'object' || !Array.isArray(paragraph.runs)) throw new TypeError('PPTX paragraph runs must be an array');
-    const runs = Object.freeze(paragraph.runs.map((run: Record<string, any>) => {
+    const runs = Object.freeze(paragraph.runs.map((run: EditParagraph['runs'][number]) => {
       if (!run || typeof run !== 'object' || typeof run.text !== 'string') throw new TypeError('PPTX run text must be a string');
       return Object.freeze({ ...run });
     }));
-    return Object.freeze({ ...paragraph, runs, text: runs.map(({ text }: Record<string, any>) => text).join('') });
+    return Object.freeze({ ...paragraph, runs, text: runs.map(({ text }) => text).join('') });
   }));
 }
 
-function paragraphsOwnRelationships(paragraphs: readonly any[]) {
+function paragraphsOwnRelationships(paragraphs: readonly EditParagraph[]) {
   return paragraphs.some((paragraph) => paragraph?.bullet?.kind === 'picture'
-    || paragraph?.runs?.some((run: Record<string, any>) => run?.hyperlink !== undefined || run?.textPaint?.kind === 'image'));
+    || paragraph?.runs?.some(run => run?.hyperlink !== undefined || run?.textPaint?.kind === 'image'));
 }

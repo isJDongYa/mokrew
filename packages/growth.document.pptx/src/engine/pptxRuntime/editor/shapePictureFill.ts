@@ -40,7 +40,7 @@ type Command = {
   readonly slideId: string;
   readonly shapeId: string;
   readonly fill?: {
-    readonly mode?: unknown; readonly mimeType?: unknown; readonly dataBase64?: unknown;
+    readonly kind?: string; readonly mode?: unknown; readonly mimeType?: unknown; readonly dataBase64?: unknown;
     readonly transparency?: unknown; readonly crop?: unknown;
   };
 };

@@ -590,7 +590,7 @@ export function writePptxCellTextRange(body: OoxmlXmlElement, command: Presentat
   mutatePptxTextMarkup(body, { inspection: { profile } }, command, command.style);
 }
 
-export function projectPptxCellTextRange(ast: PresentationSnapshot, paragraphs: any[], theme: PresentationTheme | undefined, command: PresentationEdit) {
+export function projectPptxCellTextRange(ast: PresentationSnapshot, paragraphs: readonly import('../presentation/drawingModel.js').PresentationParagraph[], theme: PresentationTheme | undefined, command: PresentationEdit) {
   const profile = textMarkupProfile(ast);
   const body = createTextBody(paragraphs, profile);
   const before = elementChildren(body, 'p').map(cloneOoxmlNode);
@@ -913,19 +913,19 @@ function mutatePptxTextMarkup(body: OoxmlXmlElement, context: Record<string, any
 
 // Recalculate cached slide numbers at the transaction boundary. Native field
 // ids, date tokens, literal numbers and unrecognised field types stay intact.
-export function refreshPptxSlideNumbers(previous: Record<string, any>, current: Record<string, any>, entries: OoxmlArchiveEntries, signal: AbortSignal) {
-  const changes: any[] = [];
+export function refreshPptxSlideNumbers(previous: PresentationSnapshot, current: PresentationSnapshot, entries: OoxmlArchiveEntries, signal?: AbortSignal) {
+  const changes: NonNullable<ReturnType<typeof editPptxAstTextRange>>[] = [];
   const ordinals = new Map(previous.presentation.slides.map((slide: PresentationSlide,i: number)=>[slide.id,i]));
   let ast = current;
   for (const [i,slide] of current.presentation.slides.entries()) {
     if (ordinals.get(slide.id) === i) continue;
     const value = String((current.presentation.properties.firstSlideNumber ?? 1)+i);
-    function visit(shapes: any[]) {
+    function visit(shapes: readonly import('../presentationTypes.js').PresentationDrawing[]) {
       for (const shape of shapes) {
         if (shape.children) visit(shape.children);
-        if (!shape.textBody?.paragraphs.some((p: Record<string, any>)=>p.runs.some((run: Record<string, any>)=>run.fieldType === 'slidenum' && run.text !== value))) continue;
+        if (!shape.textBody?.paragraphs.some(p=>p.runs.some(run=>run.fieldType === 'slidenum' && run.text !== value))) continue;
         signal?.throwIfAborted();
-        const edit = editPptxAstTextRange(ast as PresentationSnapshot,{kind:'presentation.setSlideFooter',slideId:slide.id,shapeId:shape.id},
+        const edit = editPptxAstTextRange(ast,{kind:'presentation.setSlideFooter',slideId:slide.id,shapeId:shape.id},
           entries,(body,profile)=>{
             for (const p of elementChildren(body,'p')) for (const field of elementChildren(p,'fld')) {
               if (field.name.namespaceUri !== profile.drawingml || attribute(field,'type') !== 'slidenum') continue;
@@ -934,7 +934,7 @@ export function refreshPptxSlideNumbers(previous: Record<string, any>, current: 
               else field.children.push(textElement(value,profile));
             }
           });
-        if (edit!.changed) { ast = edit!.ast; changes.push(edit); }
+        if (edit?.changed) { ast = edit.ast; changes.push(edit); }
       }
     }
     visit(slide.elements);

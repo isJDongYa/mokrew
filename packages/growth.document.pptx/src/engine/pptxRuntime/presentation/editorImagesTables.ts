@@ -100,7 +100,7 @@ function ensureCellTextBody(cell: OoxmlXmlElement, profile: PresentationNamespac
   return created;
 }
 
-export function applyPptxTableCellTextEdit(entries: Map<string, Uint8Array>, command: PresentationEdit, writeLinks: (...args: any[]) => any) {
+export function applyPptxTableCellTextEdit(entries: Map<string, Uint8Array>, command: PresentationEdit, writeLinks: typeof import('../compiler/textBody.js').writeTextRelationships) {
   const context = slideEditContext(entries, command.slideId);
   const frame = requiredShape(context.slideRoot, command.shapeId);
   if (frame.name.localName !== 'graphicFrame') throw new TypeError(`PPTX shape is not a table: ${command.shapeId}`);
@@ -195,7 +195,7 @@ export function applyPptxTableRangeEdit(entries: Map<string, Uint8Array>, comman
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 
-export function writePptxTableCellPaint(entries: Map<string, Uint8Array>, edit: Record<string, any>) {
+export function writePptxTableCellPaint(entries: Map<string, Uint8Array>, edit: PresentationEdit) {
   const { slideId, shapeId, cellPatches: cells, imageAsset: asset } = edit;
   const context = slideEditContext(entries, slideId);
   const frame = requiredShape(context.slideRoot, shapeId);
@@ -206,7 +206,8 @@ export function writePptxTableCellPaint(entries: Map<string, Uint8Array>, edit: 
   const table = firstChildInNamespace(data, 'tbl', drawing);
   if (frame.name.localName !== 'graphicFrame' || !table) throw new TypeError(`PPTX shape is not a table: ${shapeId}`);
   const matrix = tableCellMatrix(table);
-  const previousIds = new Set<string>(), relationships: any[] = [];
+  if (!cells) throw new TypeError('Missing PPTX table paint cells');
+  const previousIds = new Set<string>(), relationships: Parameters<typeof preparePptxPictureFill>[4] = [];
   let picture;
   const borderNames = Object.values(PPTX_TABLE_CELL_LINES);
   const name = (local: string) => ooxmlName('a', local, drawing);
@@ -215,17 +216,26 @@ export function writePptxTableCellPaint(entries: Map<string, Uint8Array>, edit: 
     setOoxmlAttribute(node, ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), drawing);
     return node;
   };
-  const remove = (node: OoxmlXmlElement, localNames: Record<string, any>) => {
+  const remove = (node: OoxmlXmlElement, localNames: readonly string[]) => {
     for (const child of elementChildren(node)) {
       if (child.name.namespaceUri === drawing && localNames.includes(child.name.localName)) removeNode(node, child);
     }
   };
-  const fillElement = (fill: Record<string, any>) => {
-    if (fill.kind === 'gradient' || fill.kind === 'pattern') return textPaintElement(fill, profile);
+  type CellPatch = import('./tablePaint.js').TableCellPatch;
+  const fillElement = (fill: Exclude<NonNullable<CellPatch['fill']>,{kind:'image'}> | NonNullable<CellPatch['borders'][string]>) => {
+    if (fill.kind === 'gradient' || fill.kind === 'pattern') {
+      const element = textPaintElement(fill, profile);
+      if (element?.kind !== 'element') throw new Error('Missing table paint');
+      return element;
+    }
     if (fill.kind === 'none') return ooxmlElement(name('noFill'));
-    if (!fill.scheme) return solidFillElement(fill.color, fill.transparency, profile);
-    const transforms = fill.transparency === undefined ? [] : [
-      ooxmlElement(name('alpha'), [prop('val', String(Math.round((100 - fill.transparency) * 1000)))]),
+    const transparency = 'transparency' in fill ? fill.transparency : undefined;
+    if (!('scheme' in fill) || !fill.scheme) {
+      if (!fill.color) throw new Error('Missing table paint color');
+      return solidFillElement(fill.color, transparency, profile);
+    }
+    const transforms = transparency === undefined ? [] : [
+      ooxmlElement(name('alpha'), [prop('val', String(Math.round((100 - transparency) * 1000)))]),
     ];
     return ooxmlElement(name('solidFill'), [], [ooxmlElement(name('schemeClr'), [prop('val', fill.scheme)], transforms)]);
   };
@@ -243,7 +253,7 @@ export function writePptxTableCellPaint(entries: Map<string, Uint8Array>, edit: 
       // Imported pictures can also be referenced by opaque compatibility data.
       // Retire only relationships allocated by our table editor.
       if (previous) for (const id of referencedPptxRelationshipIds(previous)) {
-        if (id.startsWith('rIdMokrewTable')) previousIds.add(id as string);
+        if (id.startsWith('rIdMokrewTable')) previousIds.add(id);
       }
       if (fill?.kind === 'image' && !picture) {
         picture = preparePptxPictureFill(context, previous, fill, asset, relationships);
@@ -251,7 +261,7 @@ export function writePptxTableCellPaint(entries: Map<string, Uint8Array>, edit: 
       }
       remove(properties, PPTX_TABLE_FILLS);
       if (fill) insertBeforeNamedChildren(properties, declareDrawing(
-        (fill.kind === 'image' ? cloneOoxmlNode(picture!) : fillElement(fill)) as OoxmlXmlElement), ['extLst']);
+        fill.kind === 'image' ? cloneOoxmlNode(picture!) : fillElement(fill)), ['extLst']);
     }
     for (const [side, line] of lines) {
       const local = PPTX_TABLE_CELL_LINES[side as keyof typeof PPTX_TABLE_CELL_LINES];
@@ -266,11 +276,11 @@ export function writePptxTableCellPaint(entries: Map<string, Uint8Array>, edit: 
         attributes.push(prop('w', String(Math.round(line.width * 12700))));
         children.push(ooxmlElement(name('prstDash'), [prop('val', line.dash)]));
       }
-      insertBeforeNamedChildren(properties, declareDrawing(ooxmlElement(name(local), attributes, children as OoxmlXmlNode[])),
+      insertBeforeNamedChildren(properties, declareDrawing(ooxmlElement(name(local), attributes, children)),
         [...borderNames.slice(borderNames.indexOf(local) + 1), 'cell3D', ...PPTX_TABLE_FILLS, 'extLst']);
     }
   }
-  writeArchiveText(context.entries as Map<string, Uint8Array>, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
+  writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
   if (previousIds.size || relationships.length) reconcilePptxTextRelationships(context, previousIds, relationships);
 }
 
@@ -320,9 +330,9 @@ export function applyPptxTableStyleEdit(entries: Map<string, Uint8Array>, comman
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 
-export function writePptxMergedCellParagraphs(table: OoxmlXmlElement, matrix: OoxmlXmlElement[][], change: Record<string, any>, profile: PresentationNamespaces) {
+export function writePptxMergedCellParagraphs(table: OoxmlXmlElement, matrix: OoxmlXmlElement[][], change: NonNullable<PresentationEdit['mergedText']>, profile: PresentationNamespaces) {
   const tableRows = elementChildren(table, 'tr');
-  const paragraphs = change.donors.flatMap(({ row, column }: Record<string, any>) => {
+  const paragraphs = change.donors.flatMap(({ row, column }) => {
     const cell = matrix[row]![column];
     const body = firstChild(cell, 'txBody');
     return elementChildren(body, 'p').map(paragraph => {
@@ -339,11 +349,11 @@ export function writePptxMergedCellParagraphs(table: OoxmlXmlElement, matrix: Oo
   const body = ensureCellTextBody(matrix[change.row]![change.column]!, profile);
   const firstParagraph = elementChildren(body, 'p')[0];
   const insertion = firstParagraph ? body.children.indexOf(firstParagraph) : body.children.length;
-  body.children = body.children.filter(node => !originalParagraph(node as OoxmlXmlElement));
+  body.children = body.children.filter(node => !originalParagraph(node));
   body.children.splice(insertion, 0, ...paragraphs);
 }
 
-function originalParagraph(node: OoxmlXmlElement) {
+function originalParagraph(node: OoxmlXmlNode) {
   return node.kind === 'element' && node.name.localName === 'p';
 }
 
@@ -372,13 +382,13 @@ function validateTablePasteValues(value: PresentationEdit['values']) {
   if (!Array.isArray(value) || value.length === 0 || value.length > 1_000) {
     throw new TypeError('PPTX pasted table values must be a non-empty matrix with at most 1000 rows');
   }
-  let width: any;
+  let width: number | undefined;
   let characters = 0;
-  return value.map((row, rowIndex) => {
+  return value.map((row: readonly string[], rowIndex) => {
     if (!Array.isArray(row) || row.length === 0 || row.length > 1_000) throw new TypeError(`PPTX pasted table row ${rowIndex} is invalid`);
     if (width === undefined) width = row.length;
     else if (row.length !== width) throw new TypeError('PPTX pasted table values must be rectangular');
-    return row.map((cell, columnIndex) => {
+    return row.map((cell: string, columnIndex) => {
       if (typeof cell !== 'string') throw new TypeError(`PPTX pasted table value ${rowIndex}:${columnIndex} must be text`);
       characters += cell.length;
       if (characters > 1_000_000) throw new RangeError('PPTX pasted table values exceed 1000000 characters');

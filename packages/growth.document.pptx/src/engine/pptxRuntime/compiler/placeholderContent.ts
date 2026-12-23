@@ -2,7 +2,7 @@ import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { cloneOoxmlNode, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { attribute, findParent, firstChild, firstDescendant, insertBeforeNamedChildren, requiredShape } from '../presentation/editorXmlSupport.js';
 
-export function writePptxContentDrawing(tree: OoxmlXmlElement, drawing: OoxmlXmlElement, placeholder: Record<string, any>) {
+export function writePptxContentDrawing(tree: OoxmlXmlElement, drawing: OoxmlXmlElement, placeholder?: import('../ast/chartInsertion.js').PptxChartInsertion['placeholder']) {
   if (!placeholder) {
     insertBeforeNamedChildren(tree, drawing, ['extLst']);
     return;

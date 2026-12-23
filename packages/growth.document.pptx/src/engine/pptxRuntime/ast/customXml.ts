@@ -26,7 +26,7 @@ export type CustomXmlItem = {
 };
 type Package = { customXml?: readonly CustomXmlItem[]; specialParts: { customXml: readonly string[] } };
 
-export function withPptxCustomXml(pkg: Package, customXml: readonly CustomXmlItem[]) {
+export function withPptxCustomXml<T extends Package>(pkg: T, customXml: readonly CustomXmlItem[]) {
   return { ...pkg, customXml: [...customXml].sort((a,b) => a.partPath < b.partPath ? -1 : a.partPath > b.partPath ? 1 : 0),
     specialParts: { ...pkg.specialParts, customXml: customXml.map(item => item.partPath).sort() } };
 }

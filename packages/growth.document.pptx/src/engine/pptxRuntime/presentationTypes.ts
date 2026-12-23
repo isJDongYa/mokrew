@@ -40,7 +40,7 @@ export interface PresentationTheme {
   }[];
 }
 
-type EditParagraph = Partial<Omit<import('./presentation/drawingModel.js').PresentationParagraph, 'runs'>> & {
+export type EditParagraph = Partial<Omit<import('./presentation/drawingModel.js').PresentationParagraph, 'runs'>> & {
   runs: readonly (Partial<Omit<import('./presentation/drawingModel.js').PresentationRun, 'break'>> & {text:string; break?:boolean})[];
 };
 type WorkbookCellChange = {sheet:string; cell:string; value:string|number; expected?:string|number|null};
@@ -50,7 +50,7 @@ type ChartSeriesInput = {
 };
 
 // Internal editing helpers also accept the payload after dispatch has consumed the command kind.
-export type PresentationEdit = {
+export type PresentationEdit = import('./ast/tableStructure.js').TableGridMarkup & {
   readonly kind?: string;
   slideId?: string;
   shapeId?: string;
@@ -88,7 +88,7 @@ export type PresentationEdit = {
   placeholderIndex?: number;
   expectedTarget?: {slideId:string; shapeId:string; groupPath: readonly string[]; nodeId:string};
   ownership?: {comments:string; authors:string; removed:boolean; pruned:boolean};
-  placeholder?: PptxPlaceholder;
+  placeholder?: PptxPlaceholder | import('./ast/chartInsertion.js').PptxChartInsertion['placeholder'];
   mastersOnly?: boolean;
   preferExistingLayout?: boolean;
   resetColorMap?: boolean;
@@ -108,6 +108,8 @@ export type PresentationEdit = {
   y?: number;
   width?: number;
   height?: number;
+  dx?: number;
+  dy?: number;
   deltaX?: number;
   deltaY?: number;
   rotation?: number;
@@ -190,7 +192,8 @@ export type PresentationEdit = {
   // Table cells, rows, columns, chart data and bindings.
   table?: PresentationTable;
   cellId?: string;
-  cellPatches?: readonly Partial<PresentationCell>[];
+  cellPatches?: readonly import('./presentation/tablePaint.js').TableCellPatch[];
+  imageAsset?: import('./ast/pictureFills.js').PictureFillAsset;
   startCellId?: string;
   endCellId?: string;
   startId?: string;
@@ -258,7 +261,7 @@ export type PresentationEdit = {
   paragraphSlice?: {start:number; end:number; expectedCount:number; number?:number};
   paragraphs?: readonly EditParagraph[];
   style?: Partial<import('./presentation/drawingModel.js').PresentationRun> | import('@mokrew/pptx-shared/pptx-picture-effects').PictureCarouselOptions['style'];
-  replacements?: readonly {paragraph: number; run: number; expected: string; text: string}[];
+  replacements?: readonly {paragraphIndex: number; runIndex: number; expected: string; text: string}[];
   expectedLinks?: readonly string[];
   hyperlink?: {target:string; tooltip?:string; targetSlideId?: string} | null;
   textWarp?: {preset:string; adjustments?:readonly number[]};
@@ -268,6 +271,8 @@ export type PresentationEdit = {
   from?: string;
   to?: string;
   effect?: string;
+  startPoint?: {x:number;y:number};
+  endPoint?: {x:number;y:number};
   startConnection?: PresentationDrawing['startConnection'] | null;
   endConnection?: PresentationDrawing['endConnection'] | null;
   fill?: PresentationDrawing['fill'];
@@ -292,6 +297,7 @@ export type PresentationEdit = {
   points?: readonly {x:number; y:number; pressure?:number}[];
   colors?: Readonly<Record<string,string>>;
   paint?: {channel: string};
+  layoutOrder?: readonly string[];
   relations?: readonly import('./ast/masterDesign.js').PptxDesignPartRelation[];
   relationshipIds?: Readonly<Record<string,string>>;
   appendRows?: boolean;
@@ -368,6 +374,13 @@ export type PresentationEdit = {
   mode?: string;
   operation?: string;
   aspect?: string;
+  createOnly?: boolean;
+  expectedPropertyId?: number;
+  expectedValueType?: string;
+  valueType?: string;
+  partPath?: string;
+  role?: string;
+  index?: number;
   field?: string;
   host?: string;
   dirty?: readonly string[];
@@ -382,7 +395,7 @@ export type PresentationEdit = {
   relationships?: readonly import('@mokrew/document/opc/ooxml/index').OoxmlPackageRelationship[];
   pictures?: ClipboardDependencies;
   markup?: import('./presentation/diagramModel.js').DiagramMarkup;
-  commentAuthors?: readonly LegacyAuthor[];
+  commentAuthors?: readonly LegacyAuthor[] | ImportRoster;
   comments?: PresentationSlide['comments'];
   commentEdits?: readonly PresentationEdit[];
   tableEdits?: readonly PresentationEdit[];
@@ -394,7 +407,12 @@ export type PresentationEdit = {
 // Shape trees are projected slide content. Identifiers stay stable across edits and groups.
 type NativeCell = NonNullable<DrawingParts['rows']>[number]['cells'][number];
 export type PresentationCell = Pick<NativeCell, 'id' | 'row' | 'column' | 'text' | 'rowSpan' | 'columnSpan'> &
-  Partial<Omit<NativeCell, 'textBody'>> & { readonly textBody?: PresentationDrawing['textBody'] };
+  Partial<Omit<NativeCell, 'textBody' | 'fill' | 'borders'>> & {
+    readonly textBody?: PresentationDrawing['textBody'];
+    readonly fill?: NativeCell['fill'] | NonNullable<import('./presentation/tablePaint.js').TableCellPatch['fill']>;
+    readonly borders?: Readonly<Record<string,NonNullable<NativeCell['borders']>[string] |
+      NonNullable<import('./presentation/tablePaint.js').TableCellPatch['borders'][string]>>>;
+  };
 export type PresentationRow = Omit<NonNullable<DrawingParts['rows']>[number], 'cells'> & {
   readonly cells: readonly PresentationCell[];
 };
@@ -404,6 +422,7 @@ type DiagramAppearance = Readonly<{
   layout?: string; palette?: string; reset?: boolean; direction?: string;
 }>;
 export type PresentationDrawing = DrawingTransform & NativeDrawingProperties & {
+  readonly childBounds?: DrawingTransform['bounds'];
   readonly mediaCaptions?: readonly Partial<NonNullable<DrawingParts['mediaCaptions']>[number]>[];
   readonly pictureSources?: Partial<NonNullable<DrawingParts['pictureSources']>>;
   readonly embeddedObject?: DrawingParts['embeddedObject'] | InsertedAttachment['embeddedObject'];
@@ -479,8 +498,8 @@ export type PresentationTextLink = {
 export type LegacyAuthor = Partial<ParsedPresentation['commentAuthors'][number]> &
   Pick<ParsedPresentation['commentAuthors'][number], 'meta'>;
 
-type ShapeStructureKind = 'insertDrawing' | 'insertTable' |
-  'insertMedia' |
+export type ImportRoster = { partPath:string; authors:readonly import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement[] };
+type ShapeStructureKind = 'insertMedia' |
   'groupDrawing' | 'ungroupDrawing' | 'presentation.deleteShape' |
   'presentation.setConnectorConnections' | 'presentation.reorderShape';
 export interface ClipboardDependencies {
@@ -490,7 +509,9 @@ export interface ClipboardDependencies {
   }[];
   relationships: readonly import('@mokrew/document/opc/ooxml/index').OoxmlPackageRelationship[];
 }
-export type ShapeStructureEdit = PresentationEdit & (
+export type ShapeStructureEdit = Omit<PresentationEdit, 'placeholder'> & {placeholder?:import('./ast/chartInsertion.js').PptxChartInsertion['placeholder']} & (
+  {kind:'insertDrawing'; slideId:string; shapeId:string; syntax:import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement} |
+  {kind:'insertTable'; slideId:string; shapeId:string; table:ReturnType<typeof import('./ast/tableCreation.js').createPptxTableShape>} |
   (ClipboardDependencies & {kind: 'insertClipboardShapes'; slideId: string;
     drawings: readonly import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement[]; parents?: Readonly<Record<string, string>>}) |
   (ClipboardDependencies & {kind: 'paintClipboardFormat'; slideId: string; shapeId: string;
@@ -551,7 +572,9 @@ export interface PresentationSnapshot extends ResourceSnapshot, SourceSnapshot, 
   readonly auxiliaryPaperEdits: readonly import('./ast/auxiliaryPaper.js').PptxAuxiliaryPaperEdit[];
   readonly shapeStructureEdits: readonly ShapeStructureEdit[];
   readonly structuralEdits: readonly (PresentationEdit & { kind: string; snapshot?: PresentationSnapshot;
-    parts?: readonly (string | ClipboardDependencies['parts'][number])[]; modernCommentAuthors?: {partPath:string} })[];
+    parts?: readonly (string | import('./editor/importSlides.js').ImportPart)[]; modernCommentAuthors?: ImportRoster;
+    masters?:readonly {id:number;relationshipId:string}[]; slides?:readonly {id:string;relationshipId:string}[];
+    notesMaster?:{relationshipId:string}; relationshipAttributes?:string; presentationPart?:string; })[];
   readonly commentEdits: readonly PresentationEdit[];
   readonly modernCommentEdits: readonly PresentationEdit[];
   readonly tableEdits: readonly PresentationEdit[];

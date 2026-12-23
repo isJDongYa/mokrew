@@ -1,27 +1,17 @@
 import { fitDrawingLine } from '@mokrew/document/drawing/drawing-line';
-import type { PptxPresentationSnapshot } from '../ast/model.js';
 import {
   childDrawingFrame, convertDrawingPoint, isInDrawingGroup, pageFrame, pointInParent,
-  type DrawingBounds, type DrawingFrame, type DrawingPoint, type DrawingTransform,
+  type DrawingBounds, type DrawingFrame, type DrawingPoint,
 } from './drawingFrame.js';
 import { isSealedPptxSnapshot } from '../ast/immutable.js';
 import { isPptxShapeArrangement } from '../ast/shapeArrangement.js';
 import { applyPptxAstCommand } from './presentationMutations.js';
 
 type Connection = { shapeId: string; index: number };
-type Model = DrawingTransform & {
-  id: string;
-  type: string;
-  locks?: Record<string, boolean>;
-  geometry?: { connections?: readonly DrawingPoint[] };
-  startConnection?: Connection;
-  endConnection?: Connection;
-  children?: readonly Model[];
-  childBounds?: DrawingBounds;
-};
-type Command = { slideId: string; shapeId: string; kind: string; startConnection?: Connection | null; endConnection?: Connection | null;
+type Model = import('../presentationTypes.js').PresentationDrawing;
+type Command = { slideId?: string; shapeId?: string; kind?: string; startConnection?: Connection | null; endConnection?: Connection | null;
   startPoint?: DrawingPoint; endPoint?: DrawingPoint };
-type Ast = PptxPresentationSnapshot<{ slides: readonly Slide[] }>;
+type Ast = import('../presentationTypes.js').PresentationSnapshot;
 type Slide = { id: string; partPath: string; elements: readonly Model[] };
 type Location = { shape: Model; frame: DrawingFrame };
 
@@ -41,7 +31,7 @@ function drawingLocations(elements: readonly Model[], frame = pageFrame, locatio
   return locations;
 }
 
-const findSlide = (ast: Ast, id: string): Slide | undefined => ast.presentation.slides.find(slide => slide.id === id);
+const findSlide = (ast: Ast, id?: string): Slide | undefined => ast.presentation.slides.find(slide => slide.id === id);
 const movable = (shape: Model) => !shape.locks?.noMove && !shape.locks?.noResize && !shape.locks?.noRot &&
   !shape.locks?.noChangeAspect && !shape.locks?.noEditPoints;
 
@@ -115,7 +105,7 @@ const moveDecision = new WeakMap<readonly Model[], { id: string; attached: boole
 
 export function isPptxConnectorAnchorEdit(ast: Ast, command: Command): boolean {
   if (command.kind === 'presentation.setConnectorConnections' || command.kind === 'presentation.setShapePreset') return true;
-  if (isPptxShapeArrangement(command.kind)) {
+  if (isPptxShapeArrangement(command.kind ?? '')) {
     const slide = findSlide(ast, command.slideId);
     return !!slide && hasAttachedConnector(slide.elements);
   }
@@ -123,7 +113,8 @@ export function isPptxConnectorAnchorEdit(ast: Ast, command: Command): boolean {
   const slide = findSlide(ast, command.slideId);
   if (!slide) return false;
   const elements = slide.elements, id = command.shapeId;
-  if (!isSealedPptxSnapshot(elements) || typeof id !== 'string' || id.length > 10) return movesAttachedEnd(elements, id);
+  if (!id) return false;
+  if (!isSealedPptxSnapshot(elements) || id.length > 10) return movesAttachedEnd(elements, id);
   const last = moveDecision.get(elements);
   if (last?.id === id) return last.attached;
   const attached = movesAttachedEnd(elements, id);
@@ -131,10 +122,15 @@ export function isPptxConnectorAnchorEdit(ast: Ast, command: Command): boolean {
   return attached;
 }
 
+function connectionSites(shape?: Model) {
+  const geometry = shape?.geometry;
+  return geometry && 'connections' in geometry ? geometry.connections : undefined;
+}
+
 function attachment(locations: ReadonlyMap<string, Location>, connector: Location, reference: Connection | undefined | null): DrawingPoint | undefined {
   if (!reference || reference.shapeId === connector.shape.id || !Number.isSafeInteger(reference.index) || reference.index < 0) return;
   const target = locations.get(reference.shapeId);
-  const point = target?.shape.geometry?.connections?.[reference.index];
+  const point = connectionSites(target?.shape)?.[reference.index];
   return target && point && convertDrawingPoint(pointInParent(target.shape, point), target.frame, connector.frame);
 }
 
@@ -152,7 +148,7 @@ export function editPptxConnectorAnchors(ast: Ast, command: Command) {
   const changes: NonNullable<ReturnType<typeof applyPptxAstCommand>>[] = [];
   let current = ast;
   const apply = (edit: Record<string, unknown>) => {
-    const change = applyPptxAstCommand(current as typeof current & Parameters<typeof applyPptxAstCommand>[0], edit);
+    const change = applyPptxAstCommand(current, edit);
     if (change?.changed) {
       current = change.ast;
       changes.push(Object.freeze({ ...change, changedParts: Object.freeze([slide.partPath]) }));
@@ -168,7 +164,7 @@ export function editPptxConnectorAnchors(ast: Ast, command: Command) {
     if (!identical) apply({ kind: 'presentation.setShapeTransform', slideId: slide.id, shapeId: shape.id, ...next });
   };
 
-  if (isPptxShapeArrangement(command.kind)) {
+  if (isPptxShapeArrangement(command.kind ?? '')) {
     apply(command);
     if (!changes.length) return { ast: current, changes };
     const elements = findSlide(current, slide.id)!.elements;
@@ -188,6 +184,7 @@ export function editPptxConnectorAnchors(ast: Ast, command: Command) {
     }
   } else if (command.kind === 'presentation.setConnectorConnections') {
     const locations = drawingLocations(slide.elements);
+    if (!command.shapeId) throw new Error('PPTX connection object was not found');
     const target = locations.get(command.shapeId);
     if (!target) throw new Error('PPTX connection object was not found');
     if (target.shape.type !== 'connector') throw new TypeError('Select a connector to attach its endpoints');
@@ -222,6 +219,7 @@ export function editPptxConnectorAnchors(ast: Ast, command: Command) {
   } else {
     // A transform only uses the coordinates *after* the move. Verify
     // its target without constructing an unused set of original frames.
+    if (!command.shapeId) throw new Error('PPTX connection object was not found');
     const target = command.kind === 'presentation.setShapeTransform'
       ? findDrawing(slide.elements, command.shapeId)
       : drawingLocations(slide.elements).get(command.shapeId)?.shape;
@@ -237,13 +235,13 @@ export function editPptxConnectorAnchors(ast: Ast, command: Command) {
         // Site indices are local to each geometry. Keep the closest physical
         // attachment instead of sending a right-side line to the new top.
         const nearest = (reference?: Connection) => {
-          if (reference?.shapeId !== command.shapeId) return reference;
-          const old = target.geometry?.connections?.[reference.index];
-          const sites = own?.shape.geometry?.connections;
+          if (!reference || reference.shapeId !== command.shapeId) return reference;
+          const old = connectionSites(target)?.[reference.index];
+          const sites = connectionSites(own?.shape);
           if (!old || !sites?.length) throw new Error('The selected shape cannot preserve a connector endpoint');
           const distance = (p: DrawingPoint) => Math.hypot(p.x - old.x, p.y - old.y);
           const index = sites.reduce((best, site, i) => distance(site) < distance(sites[best]!) ? i : best, 0);
-          return { shapeId: command.shapeId, index };
+          return { shapeId: reference.shapeId, index };
         };
         for (const connector of moved.values()) {
           const line = connector.shape;

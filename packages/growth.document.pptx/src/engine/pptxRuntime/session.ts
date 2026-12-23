@@ -460,6 +460,7 @@ function attachSession(filePath: string, input: Uint8Array, options: Record<stri
           const old=deck.layouts.find((l: Record<string, any>)=>l.partPath===page.layout?.partPath);
           const layout=layouts.find((l: Record<string, any>)=>old?.name&&l.type===old.type&&l.name===old.name)
             ?? layouts.find((l: Record<string, any>)=>l.type===old?.type) ?? layouts.find((l: Record<string, any>)=>l.type==='blank') ?? layouts[0];
+          if (!layout) throw new Error('该母版没有可用的版式。');
           changes.push({kind:'presentation.setSlideLayout',slideId:page.id,layoutPartPath:layout.partPath,resetColorMap:true});
           if(page.directBackground)changes.push({kind:'presentation.setSlideBackground',slideId:page.id,background:null});
           if(page.showMasterShapes===false)changes.push({kind:'presentation.setSlideMasterShapes',slideId:page.id,showMasterShapes:true});

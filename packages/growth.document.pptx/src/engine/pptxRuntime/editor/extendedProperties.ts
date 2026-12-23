@@ -24,7 +24,7 @@ function allocate(ast: Snapshot) {
   return 'docProps/app' + (index || '') + '.xml';
 }
 
-function mutation(name: string, command: Record<string, unknown>) {
+function mutation(name: string, command: import('../presentationTypes.js').PresentationEdit) {
   const type = extendedType(name);
   if (!type || command.remove !== undefined && typeof command.remove !== 'boolean') throw new TypeError('未知的演示文稿扩展属性。');
   if (command.remove === true) {
@@ -47,7 +47,7 @@ function mutation(name: string, command: Record<string, unknown>) {
   return vector;
 }
 
-export function editPptxExtendedProperty(ast: Snapshot, command: Record<string, unknown>) {
+export function editPptxExtendedProperty(ast: import('../presentationTypes.js').PresentationSnapshot, command: import('../presentationTypes.js').PresentationEdit) {
   const name = typeof command.name === 'string' ? command.name : '';
   const next = mutation(name, command);
   const pkg = ast.presentation.package, current = pkg.properties;

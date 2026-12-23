@@ -8,8 +8,8 @@ export function pptxContentPlacement(ast: PresentationSnapshot, slide: Presentat
     return { id: allocatePptxSlideShapeId(ast, slide, command.shapeId), bounds: validateBounds(command.bounds) };
   }
   const source = slide.elements.find((shape: PresentationDrawing) => shape.id === command.placeholderId);
-  if (!source || !(pptxPlaceholderContent(source) as readonly string[]).includes(kind)
-      || !(slide.directElements ?? slide.elements).some((shape: Record<string, unknown>) => shape.id === source.id)) {
+  if (!source || !pptxPlaceholderContent(source).some(name => name === kind)
+      || !(slide.directElements ?? slide.elements).some(shape => shape.id === source.id)) {
     throw new Error('The target is no longer an empty PPTX content placeholder');
   }
   if (command.shapeId !== undefined && command.shapeId !== source.id) {
@@ -20,7 +20,7 @@ export function pptxContentPlacement(ast: PresentationSnapshot, slide: Presentat
       flipHorizontal: source.flipHorizontal, flipVertical: source.flipVertical }) };
 }
 
-export function withPptxContentPlaceholder(drawing: PresentationDrawing, placement: Record<string, any>) {
+export function withPptxContentPlaceholder<T extends PresentationDrawing>(drawing: T, placement: {source?: PresentationDrawing}): T & Pick<PresentationDrawing,'meta'> {
   const source = placement.source;
   if (!source) return drawing;
   return Object.freeze({
@@ -38,8 +38,8 @@ export function putPptxContentDrawing(elements: readonly PresentationDrawing[], 
     : [...elements, drawing]);
 }
 
-export function withoutPptxPlaceholderShapeEdits(ast: PresentationSnapshot, slideId: string, placement: Record<string, any>) {
-  if (!placement?.placeholder) return {};
+export function withoutPptxPlaceholderShapeEdits(ast: PresentationSnapshot, slideId: string, placement?: {id?: string; placeholder?: import('../ast/chartInsertion.js').PptxChartInsertion['placeholder']}) {
+  if (!placement?.placeholder || !placement.id) return {};
   const id = placement.id;
   const nodeId = `pptx:shape:${slideId}:${id}`;
   const { [nodeId]: fields, ...remaining } = ast.dirtyFields ?? {};

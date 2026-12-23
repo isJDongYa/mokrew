@@ -79,7 +79,7 @@ function tileChoice(value: unknown, allowed: readonly string[], field: string): 
 }
 
 type AssetConsumer = {
-  readonly fill?: { readonly resourceId?: string } | null;
+  readonly fill?: { readonly resourceId?: string; readonly kind?:string } | null;
   readonly children?: readonly AssetConsumer[];
   readonly rows?: readonly { readonly cells: readonly AssetConsumer[] }[];
   readonly diagram?: { readonly drawing?: readonly AssetConsumer[] };

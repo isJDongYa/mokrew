@@ -8,19 +8,34 @@ export const PPTX_TABLE_FILLS = Object.freeze(['noFill', 'solidFill', 'gradFill'
 export const PPTX_TABLE_SCHEME_COLORS = Object.freeze([
   'bg1', 'tx1', 'bg2', 'tx2', 'dk1', 'lt1', 'dk2', 'lt2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6', 'hlink', 'folHlink',
 ]);
+type TableMatrix = readonly (readonly Pick<import('../presentationTypes.js').PresentationCell,
+  'rowSpan' | 'columnSpan' | 'horizontalMerge' | 'verticalMerge'>[])[];
+type BorderRange = { firstRow: number; lastRow: number; firstColumn: number; lastColumn: number };
+type TableFill = ReturnType<typeof normalizeFill> | import('../ast/pictureFills.js').PictureFillProjection;
+type TableBorder = ReturnType<typeof normalizeLine>;
+export type TablePaint = {
+  fill?: TableFill;
+  border?: {target:string; line:TableBorder; range?: BorderRange};
+};
+export type TableCellPatch = { row:number; column:number; fill?:TableFill; borders:Record<string,TableBorder> };
+export type TableSlot = { row:number; column:number; sides:string[] };
 const EDGE_TARGETS = ['outside', 'left', 'right', 'top', 'bottom'];
 const DIAGONALS = ['diagonalDown', 'diagonalUp'];
 const RANGE_TARGETS = [...EDGE_TARGETS, ...DIAGONALS, 'all', 'none', 'inside', 'insideH', 'insideV'];
 const DASH_STYLES = ['solid', 'dot', 'dash', 'lgDash', 'dashDot', 'lgDashDot', 'lgDashDotDot', 'sysDash', 'sysDot', 'sysDashDot', 'sysDashDotDot'];
 
-export function normalizePptxTablePaint(command: PresentationEdit, colors: Record<string, unknown> = {}, image: unknown) {
-  const paint: Record<string, any> = {};
+export function normalizePptxTablePaint(command: PresentationEdit, colors: Readonly<Record<string, string | undefined>> = {}, image?: import('../ast/pictureFills.js').PictureFillProjection) {
+  const paint: TablePaint = {};
   if (command.fill !== undefined) paint.fill = image ?? normalizeFill(command.fill, colors);
   if (command.border !== undefined) {
     const { target, line, range } = requiredObject(command.border, 'table border');
     if (typeof target !== 'string') throw new TypeError('Invalid PPTX table border target');
+    let region;
     if (range !== undefined) {
-      requiredObject(range, 'table border range');
+      const {firstRow,lastRow,firstColumn,lastColumn} = requiredObject(range, 'table border range');
+      if (typeof firstRow !== 'number' || typeof lastRow !== 'number' || typeof firstColumn !== 'number' || typeof lastColumn !== 'number')
+        throw new RangeError('Invalid PPTX table border bounds');
+      region = Object.freeze({firstRow,lastRow,firstColumn,lastColumn});
       if (command.fill !== undefined || command.borderSegment || !RANGE_TARGETS.includes(target)) {
         throw new TypeError('Invalid PPTX table border range operation');
       }
@@ -28,17 +43,17 @@ export function normalizePptxTablePaint(command: PresentationEdit, colors: Recor
       throw new TypeError('Unsupported PPTX table border target');
     }
     paint.border = Object.freeze({ target, line: normalizeLine(target === 'none' ? { kind: 'none' } : line),
-      ...(isRecord(range) ? { range: Object.freeze({ ...range }) } : {}) });
+      ...(region ? {range:region} : {}) });
   }
   if (!Object.keys(paint).length) throw new TypeError('PPTX table paint requires a fill or border');
   return Object.freeze(paint);
 }
 
-export function pptxTablePaintRegion(matrix: any, row: number, column: number, borderTarget?: string, segment = false, rtl = false, range?: Record<string, unknown>) {
+export function pptxTablePaintRegion(matrix: TableMatrix, row: number, column: number, borderTarget?: string, segment = false, rtl = false, range?: BorderRange): TableSlot[] {
   if (range) return borderRangeSlots(matrix, row, column, borderTarget!, range, rtl);
   const origin = matrix[row]?.[column];
   if (segment) {
-    if (!origin || !EDGE_TARGETS.slice(1).includes(borderTarget!)) throw new Error('PPTX table border segment requires one cell side');
+    if (!origin || !borderTarget || !EDGE_TARGETS.slice(1).includes(borderTarget!)) throw new Error('PPTX table border segment requires one cell side');
     const before = borderTarget === (rtl ? 'right' : 'left');
     const after = borderTarget === (rtl ? 'left' : 'right');
     const covered = before ? origin.horizontalMerge : after ? matrix[row]?.[column + 1]?.horizontalMerge
@@ -57,8 +72,8 @@ export function pptxTablePaintRegion(matrix: any, row: number, column: number, b
       if (!cell || Boolean(cell.horizontalMerge) !== (dc > 0) || Boolean(cell.verticalMerge) !== (dr > 0)) {
         throw new Error('PPTX table paint cannot apply to an inconsistent merge');
       }
-      const sides = [];
-      if (dc === 0 && dr === 0 && DIAGONALS.includes(borderTarget!)) sides.push(borderTarget);
+      const sides: string[] = [];
+      if (dc === 0 && dr === 0 && borderTarget && DIAGONALS.includes(borderTarget)) sides.push(borderTarget);
       if (dc === 0) sides.push(rtl ? 'right' : 'left');
       if (dc === width - 1) sides.push(rtl ? 'left' : 'right');
       if (dr === 0) sides.push('top');
@@ -72,19 +87,20 @@ export function pptxTablePaintRegion(matrix: any, row: number, column: number, b
 
 // Grid edges belong to both adjoining physical slots, even when only one of
 // those slots is in the selection. A diagonal instead belongs to a single owner.
-function borderRangeSlots(matrix: any[][], row: number, column: number, target: string, range: Record<string, any>, rtl: boolean) {
+function borderRangeSlots(matrix: TableMatrix, row: number, column: number, target: string, range: BorderRange, rtl: boolean) {
   const { firstRow: top, lastRow: bottom, firstColumn: first, lastColumn: last } = range;
   if (![top, bottom, first, last].every(Number.isInteger) || top < 0 || bottom >= matrix.length
       || first < 0 || last >= matrix[0]!.length || row < top || row > bottom || column < first || column > last
-      || !matrix[row]?.[column] || matrix[row][column].horizontalMerge || matrix[row][column].verticalMerge) {
+      || !matrix[row]?.[column] || matrix[row]?.[column]?.horizontalMerge || matrix[row]?.[column]?.verticalMerge) {
     throw new RangeError('Invalid PPTX table border bounds');
   }
-  const slots = new Map();
+  const slots = new Map<number,TableSlot>();
   const mark = (r: number, c: number, side: string) => {
     if (!matrix[r]?.[c]) return;
     const key = r * matrix[0]!.length + c;
-    if (!slots.has(key)) slots.set(key, { row: r, column: c, sides: [] });
-    slots.get(key).sides.push(side);
+    const slot = slots.get(key);
+    if (slot) slot.sides.push(side);
+    else slots.set(key, {row:r, column:c, sides:[side]});
   };
   const all = target === 'none' || target === 'all';
   const applies = (outer: boolean, side: string) => all || target === side || target === (outer ? 'outside' : 'inside');
@@ -115,10 +131,10 @@ function borderRangeSlots(matrix: any[][], row: number, column: number, target: 
   return [...slots.values()];
 }
 
-function normalizeFill(value: unknown, colors: Record<string, unknown>) {
+function normalizeFill(value: unknown, colors: Readonly<Record<string, string | undefined>>) {
   if (value === null) return null;
   const { kind = 'solid', scheme, color, transparency } = requiredObject(value, 'table fill');
-  if (kind === 'none') return Object.freeze({ kind });
+  if (kind === 'none') return Object.freeze({ kind: 'none' as const });
   if (kind === 'gradient' || kind === 'pattern') return normalizeSlideBackground(value);
   if (kind !== 'solid') throw new TypeError('Unsupported PPTX table fill');
   if (transparency !== undefined && (typeof transparency !== 'number' || !Number.isFinite(transparency) || transparency < 0 || transparency > 100)) {
@@ -127,20 +143,20 @@ function normalizeFill(value: unknown, colors: Record<string, unknown>) {
   const alpha = transparency === undefined ? {} : { transparency: Math.round(transparency * 1000) / 1000 };
   if (scheme !== undefined) {
     if (color !== undefined || typeof scheme !== 'string' || !PPTX_TABLE_SCHEME_COLORS.includes(scheme)) throw new TypeError('Invalid PPTX table theme color');
-    return Object.freeze({ kind, scheme, ...(colors[scheme] ? { color: colors[scheme] } : {}), ...alpha });
+    return Object.freeze({ kind:'solid' as const, scheme, ...(colors[scheme] ? { color: colors[scheme] } : {}), ...alpha });
   }
-  return Object.freeze({ kind, color: normalizedColor(color), ...alpha });
+  return Object.freeze({ kind:'solid' as const, color: normalizedColor(color), ...alpha });
 }
 
 function normalizeLine(value: unknown) {
   if (value === null) return null;
   const { kind = 'solid', width, color, dash = 'solid' } = requiredObject(value, 'table border line');
-  if (kind === 'none') return Object.freeze({ kind, width: 0 });
+  if (kind === 'none') return Object.freeze({ kind:'none' as const, width: 0 });
   if (kind !== 'solid' || typeof dash !== 'string' || !DASH_STYLES.includes(dash)) throw new TypeError('Unsupported PPTX table border line');
   if (typeof width !== 'number' || !Number.isFinite(width) || width <= 0 || width > 1584 || Math.round(width * 12700) === 0) {
     throw new RangeError('PPTX table border width must fit the DrawingML line width');
   }
-  return Object.freeze({ kind, width: Math.round(width * 12700) / 12700, color: normalizedColor(color), dash });
+  return Object.freeze({ kind:'solid' as const, width: Math.round(width * 12700) / 12700, color: normalizedColor(color), dash });
 }
 
 function normalizedColor(color: unknown) {

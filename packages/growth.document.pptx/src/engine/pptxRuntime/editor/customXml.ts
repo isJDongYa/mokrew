@@ -9,7 +9,7 @@ type Part = { syntax?: ReturnType<typeof parseOoxmlXml> };
 
 // Manifest and schema paths are inside schemaLibrary, not the .rels part.
 // Rebind only a local document that actually participates in this import.
-export function importCustomXml(pkg: Package, donor: Package, conformance: keyof typeof customXmlNamespaces,
+export function importCustomXml<T extends Package>(pkg: T, donor: Package, conformance: keyof typeof customXmlNamespaces,
   paths: ReadonlyMap<string,string>, parts: ReadonlyMap<string,Part>, source: ReadonlyMap<string,Uint8Array>) {
   if (!donor.customXml?.length) return pkg;
   const seen = new Set((pkg.customXml ?? []).map(item => item.itemId?.toLowerCase()).filter(Boolean));

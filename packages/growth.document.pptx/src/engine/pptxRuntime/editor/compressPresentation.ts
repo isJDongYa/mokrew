@@ -3,21 +3,23 @@ import { readPptxResourceBytes } from '../ast/resourceBytes.js';
 import { decodePptxStaticPicture, encodePptxPicture, pptxPictureCanvas } from '../presentation/pictureRaster.js';
 import { applyPptxTransaction } from './transaction.js';
 
-type Fields = Readonly<Record<string, any>>;
-type Draft = { ast: Fields; sourceEntries: ReadonlyMap<string, Uint8Array>; revision: number };
+import type { PresentationDrawing, PresentationEdit } from '../presentationTypes.js';
+type Draft = import('./transaction.js').TransactionSnapshot;
 type Settings = { mode: 'quality' | 'target' | 'custom'; quality: number; ppi: number;
   target?: number; hiddenShapes?: boolean; unusedMasters?: boolean; discardImageEditData?: boolean };
-type Task = { slideId: string; shape: Fields; resource: string; mime: string; width: number; height: number };
+type ReportImage = {slideId: string; shapeId:string; width:number; height:number; ppi:number; quality:number; bytes:number;
+  discardOriginal:boolean; removeCrop:boolean};
+type Task = { slideId: string; shape: PresentationDrawing; resource: string; mime: 'image/jpeg' | 'image/png'; width: number; height: number };
 
-function compressionCandidates(ast: Fields, settings: Settings) {
+function compressionCandidates(ast: Draft['ast'], settings: Settings) {
   const deck = ast.presentation;
-  const opaque = new Set<string>(ast.source.opaqueMarkup.map((item: Fields) => item.partPath));
+  const opaque = new Set<string>(ast.source.opaqueMarkup.map(item => item.partPath));
   const unsafePictures = new Set<string>(ast.source.opaqueMarkup
-    .filter((item: Fields) => !item.drawingCreationId).map((item: Fields) => item.partPath));
-  const deletions: Fields[] = [], tasks: Task[] = [];
+    .filter(item => !item.drawingCreationId).map(item => item.partPath));
+  const deletions: PresentationEdit[] = [], tasks: Task[] = [];
   let skipped = 0;
-  const protectedShapes = (shapes: Fields[]) => shapes.some(shape => !['shape','image'].includes(shape.type)
-    || shape.children?.length || shape.actions?.length || shape.meta?.extensionSlots?.length);
+  const protectedShapes = (shapes: readonly PresentationDrawing[]) => shapes.some(shape => !['shape','image'].includes(shape.type)
+    || shape.children?.length || ('actions' in shape && Array.isArray(shape.actions) && shape.actions.length) || shape.meta?.extensionSlots?.length);
   for (const slide of deck.slides) {
     const protectedPage = slide.hidden || opaque.has(slide.partPath) || slide.timing || slide.activeTiming
       || slide.animations?.length || slide.comments?.length || slide.modernComments?.length || slide.customerData?.length
@@ -25,7 +27,7 @@ function compressionCandidates(ast: Fields, settings: Settings) {
     for (const shape of slide.elements) {
       if (shape.hidden) {
         if (settings.hiddenShapes && !protectedPage && shape.type === 'shape' && !shape.placeholder
-          && !Object.values(shape.locks ?? {}).some(Boolean) && !shape.textBody?.fields?.length) {
+          && !Object.values(shape.locks ?? {}).some(Boolean) && !(shape.textBody && 'fields' in shape.textBody && Array.isArray(shape.textBody.fields) && shape.textBody.fields.length)) {
           deletions.push({ kind: 'presentation.deleteShape', slideId: slide.id, shapeId: shape.id });
         } else skipped++;
         continue;
@@ -39,12 +41,12 @@ function compressionCandidates(ast: Fields, settings: Settings) {
         || shape.fillMode === 'tile' || shape.locks?.noSelect || shape.locks?.noCrop
         || (sources?.original && (!sources.original.resourceId || sources.original.mimeType === 'image/vnd.ms-photo'))
         || sources?.link || sources?.vector || sources?.vectorLink || !source?.resourceId
-        || !['image/jpeg','image/png'].includes(source.mimeType)) { skipped++; continue }
+        || source.mimeType !== 'image/jpeg' && source.mimeType !== 'image/png') { skipped++; continue }
       tasks.push({ slideId: slide.id, shape, resource: source.resourceId, mime: source.mimeType, width:w, height:h });
     }
   }
   if (settings.unusedMasters) {
-    const used = new Set(deck.slides.flatMap((s: Fields) => [s.master?.partPath,s.layout?.partPath]));
+    const used = new Set(deck.slides.flatMap(s => [s.master?.partPath,s.layout?.partPath]));
     let count = deck.masters.length;
     for (const master of deck.masters) {
       const parts = [master.partPath,...master.layoutPartPaths];
@@ -67,26 +69,26 @@ export function compressPresentation(draft: Draft, settings: Settings, original:
   const { tasks, deletions, skipped } = compressionCandidates(draft.ast, settings);
   const discard = settings.discardImageEditData ?? draft.ast.presentation.properties?.discardImageEditData ?? false;
   const before = original.byteLength;
-  const empty = { commands: [] as Fields[], bytes:original, after:before, images:[] as Fields[], skipped };
+  const empty = { commands: Array<PresentationEdit>(), bytes:original, after:before, images:Array<ReportImage>(), skipped };
   function attempt(ppi: number, quality: number) {
-    const commands = [...deletions], images: Fields[] = [];
+    const commands = [...deletions], images: ReportImage[] = [];
     let retained = skipped, budget = 64 * 1024 * 1024;
     for (const task of tasks) {
       signal?.throwIfAborted();
       const { resource, mime, shape, slideId } = task;
-      const source = readPptxResourceBytes(draft.ast as Parameters<typeof readPptxResourceBytes>[0], draft.sourceEntries, resource);
+      const source = readPptxResourceBytes(draft.ast, draft.sourceEntries, resource);
       if (!source) { retained++; continue }
       let bitmap;
       try { bitmap = decodePptxStaticPicture(source, mime) } catch { retained++; continue }
-      const originalResource = shape.pictureSources.original?.resourceId;
+      const originalResource = shape.pictureSources?.original?.resourceId;
       const removeCrop = discard && Object.values(shape.crop ?? {}).some(Number);
-      if (removeCrop && Object.values(shape.crop).some(value => Number(value) < 0)) { retained++; continue }
+      if (removeCrop && Object.values(shape.crop ?? {}).some(value => Number(value) < 0)) { retained++; continue }
       // Round toward the visible region, so even a fractional clipped
       // pixel cannot leak into a copy requesting removal of cropped data.
-      const x = removeCrop ? Math.ceil(bitmap.width * shape.crop.left / 100) : 0;
-      const y = removeCrop ? Math.ceil(bitmap.height * shape.crop.top / 100) : 0;
-      const w = removeCrop ? Math.floor(bitmap.width * (1 - shape.crop.right / 100)) - x : bitmap.width;
-      const h = removeCrop ? Math.floor(bitmap.height * (1 - shape.crop.bottom / 100)) - y : bitmap.height;
+      const x = removeCrop && shape.crop ? Math.ceil(bitmap.width * shape.crop.left / 100) : 0;
+      const y = removeCrop && shape.crop ? Math.ceil(bitmap.height * shape.crop.top / 100) : 0;
+      const w = removeCrop && shape.crop ? Math.floor(bitmap.width * (1 - shape.crop.right / 100)) - x : bitmap.width;
+      const h = removeCrop && shape.crop ? Math.floor(bitmap.height * (1 - shape.crop.bottom / 100)) - y : bitmap.height;
       if (w < 1 || h < 1) { retained++; continue }
       const inchesX = removeCrop ? shape.bounds.width / 914400 : task.width;
       const inchesY = removeCrop ? shape.bounds.height / 914400 : task.height;
@@ -99,7 +101,7 @@ export function compressPresentation(draft: Draft, settings: Settings, original:
         const surface = pptxPictureCanvas(width,height);
         surface.imageSmoothingQuality = 'high';
         surface.drawImage(bitmap,x,y,w,h,0,0,width,height);
-        bytes = encodePptxPicture(surface,mime as 'image/jpeg'|'image/png',quality);
+        bytes = encodePptxPicture(surface,mime,quality);
       }
       if (bytes.length >= source.length && !discardOriginal && !removeCrop) { retained++; continue }
       budget -= bytes.length;

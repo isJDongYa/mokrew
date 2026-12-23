@@ -1,9 +1,9 @@
-type ImageReference = { readonly textPaint?: { readonly resourceId?: string }; };
+type ImageReference = { readonly textPaint?: { readonly resourceId?: string; readonly kind?:string }; };
 type TextShape = {
   readonly rows?: readonly { cells: readonly TextShape[] }[]; readonly children?: readonly TextShape[]; readonly textBody?: {
   readonly paragraphs: readonly {
     readonly runs: readonly ImageReference[];
-    readonly bullet?: { readonly resourceId?: string };
+    readonly bullet?: { readonly resourceId?: string; readonly kind?:string };
     readonly defaultRunProperties?: ImageReference;
     readonly endParagraphRunProperties?: ImageReference;
   }[];

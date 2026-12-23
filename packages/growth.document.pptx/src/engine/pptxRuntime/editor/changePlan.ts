@@ -7,10 +7,19 @@ import { allocateViewPropertiesPath } from '../ast/slideViewport.js';
 import { assertPptxPresentationAst } from '../ast/model.js';
 import { isSealedPptxSnapshot } from '../ast/immutable.js';
 
+type Deck = PresentationSnapshot['presentation'];
+export type EditChange = {
+  changedParts?: readonly string[];
+  changedNodeIds?: readonly string[];
+  structuralChanges?: readonly {kind:string; nodeId?:string; property?:string}[];
+  textRelationshipsAdded?: boolean;
+  textRelationshipsRemoved?: boolean;
+};
+
 const manifest = '[Content_Types].xml';
 const relationships = (owner: string) => owner ? relationshipPart(owner) : '_rels/.rels';
 
-function drawings(elements: readonly PresentationDrawing[], map = new Map()) {
+function drawings(elements: readonly PresentationDrawing[], map = new Map<string,PresentationDrawing>()) {
   for (const element of elements) {
     if (map.has(element.id)) throw new Error('Ambiguous PPTX drawing identity: ' + element.id);
     map.set(element.id, element);
@@ -24,15 +33,18 @@ function drawings(elements: readonly PresentationDrawing[], map = new Map()) {
 const ignoredResourceFields = new Set([
   'meta','directElements','directBackground','syntax','raw','package','dataBase64','workbookAst','text','name','description','title',
 ]);
-function resources(root: unknown, paths: Set<unknown>) {
-  const found = new Set();
-  const seen = new Set();
-  function visit(value: any) {
+function resources(root: Deck | readonly PresentationSlide[], paths: ReadonlySet<string>) {
+  const found = new Set<string>();
+  const seen = new Set<object>();
+  function container(value: unknown): value is Readonly<Record<string, unknown>> {
+    return value !== null && typeof value === 'object';
+  }
+  function visit(value: unknown) {
     if (typeof value === 'string') {
       if (paths.has(value)) found.add(value);
       return;
     }
-    if (!value || typeof value !== 'object' || seen.has(value)) return;
+    if (!container(value) || seen.has(value)) return;
     seen.add(value);
     // Walk the same own enumerable fields without allocating an array of
     // key/value pairs for every node. Stop only once all targets are live.
@@ -49,9 +61,9 @@ function resources(root: unknown, paths: Set<unknown>) {
   return found;
 }
 
-function resourceDelta(before: Record<string, any>, after: Record<string, any>, touched: any, dirty: Set<unknown>) {
+function resourceDelta(before: PresentationSnapshot, after: PresentationSnapshot, touched: readonly PresentationSlide[], dirty: Set<string>) {
   const oldPaths = new Set(before.resourcePaths);
-  const removed = new Set();
+  const removed = new Set<string>();
   if (before.resourcePaths !== after.resourcePaths) {
     const newPaths = new Set(after.resourcePaths);
     for (const part of newPaths) if (!oldPaths.has(part)) dirty.add(part);
@@ -72,21 +84,21 @@ function resourceDelta(before: Record<string, any>, after: Record<string, any>, 
   // the final asset of an extension also retires its default type.
   const { defaults, overrides } = before.source.contentTypes;
   const extension = (path: string) => path.slice(path.lastIndexOf('.') + 1).toLowerCase();
-  const originals = new Set(before.source.resources.map((item: Record<string, any>) => item.partPath));
+  const originals = new Set(before.source.resources.map(item => item.partPath));
   const live = new Set(after.resourcePaths);
   for (const { partPath } of before.source.parts) if (!originals.has(partPath)) live.add(partPath);
   for (const part of removed) live.delete(part);
   for (const part of removed) {
-    const type = extension(part as string);
-    if (overrides['/' + part] || defaults[type] && ![...live].some(path => extension(path as string) === type)) dirty.add(manifest);
+    const type = extension(part);
+    if (overrides['/' + part] || defaults[type] && ![...live].some(path => extension(path) === type)) dirty.add(manifest);
   }
-  const keep = (obj: any) => Object.freeze(Object.fromEntries(Object.entries(obj).filter(([path]) => !removed.has(path))));
+  const keep = <T>(obj: Readonly<Record<string,T>>) => Object.freeze(Object.fromEntries(Object.entries(obj).filter(([path]) => !removed.has(path))));
   return { ...after, resourcePaths: after.resourcePaths.filter((path: string) => !removed.has(path)),
     resourceMimeTypes: keep(after.resourceMimeTypes),
     ...(after.transitionSoundAssets ? { transitionSoundAssets: keep(after.transitionSoundAssets) } : {}) };
 }
 
-function designParts(before: Record<string, any>, after: Record<string, any>, command: PresentationEdit, change: Record<string, any>, add: (...args: any[]) => any, rel: (...args: any[]) => any) {
+function designParts(before: PresentationSnapshot, after: PresentationSnapshot, command: PresentationEdit, change: EditChange, add: (...parts: (string | undefined)[]) => void, rel: (part?: string) => void) {
   const old = before.presentation, current = after.presentation;
   const edit = after.structuralEdits.at(-1);
   const plan = after.structuralEdits !== before.structuralEdits ? edit : undefined;
@@ -99,16 +111,17 @@ function designParts(before: Record<string, any>, after: Record<string, any>, co
   }
   const layout = command.layoutPartPath;
   const master = command.masterPartPath;
-  for (const part of plan?.parts ?? []) {
+  for (const entry of plan?.parts ?? []) {
+    const part = typeof entry === 'string' ? entry : entry.partPath;
     add(part);
-    if (current.layouts.some((l: Record<string, any>) => l.partPath === part) || current.masters.some((m: Record<string, any>) => m.partPath === part)) rel(part);
+    if (current.layouts.some(l => l.partPath === part) || current.masters.some(m => m.partPath === part)) rel(part);
   }
   for (const { owner } of plan?.relations ?? []) rel(owner);
   if (plan?.parts?.length) add(manifest);
   const themeReference = command.kind === 'presentation.setPresentationTheme';
   const scheme = command.kind === 'presentation.setSlideMasterPalette' ||
     command.kind === 'presentation.setSlideMasterFonts' || themeReference && command.component;
-  for (const id of change.changedNodeIds) {
+  for (const id of change.changedNodeIds ?? []) {
     if (id.startsWith('pptx:design:') && !plan?.layoutOrder) {
       const part = id.slice('pptx:design:'.length);
       if (themeReference && !scheme) rel(part);
@@ -116,27 +129,27 @@ function designParts(before: Record<string, any>, after: Record<string, any>, co
     }
     if (id.startsWith('pptx:shape:')) add(current.slides.find((s: PresentationSlide) => s.id === id.split(':')[2])?.partPath);
   }
-  const owner = old.layouts.find((l: Record<string, any>) => l.partPath === layout)?.master?.partPath ?? master;
+  const owner = old.layouts.find(l => l.partPath === layout)?.master?.partPath ?? master;
   if (plan?.layoutOrder) add(owner);
   if (scheme) {
-    const ownerTheme = (deck: Record<string, any>) => [...deck.masters, ...deck.notesMasters, ...deck.handoutMasters]
+    const ownerTheme = (deck: Deck) => [...deck.masters, ...deck.notesMasters, ...deck.handoutMasters]
       .find(item => item.partPath === master)?.theme?.partPath;
     const original = ownerTheme(old), destination = ownerTheme(current);
     if (destination) add(destination);
     if (destination && destination !== original) {
       rel(master);
-      if (before.source.relationshipSets.some((set: Record<string, any>) => set.sourcePart === original && set.relationships.length)) rel(destination);
+      if (before.source.relationshipSets.some(set => set.sourcePart === original && set.relationships.length)) rel(destination);
     }
   }
-  if (plan?.relations?.some((r: Record<string, any>) => r.owner === current.partPath)) add(current.partPath);
-  if (plan?.relations?.some((r: Record<string, any>) => r.owner === owner && r.destination.includes('slideLayout'))) add(owner);
-  for (const key of ['masters','layouts','themes']) {
-    const existing = new Set(current[key].map((part: Record<string, any>) => part.partPath));
+  if (plan?.relations?.some(r => r.owner === current.partPath)) add(current.partPath);
+  if (plan?.relations?.some(r => r.owner === owner && r.destination.includes('slideLayout'))) add(owner);
+  for (const key of ['masters','layouts','themes'] as const) {
+    const existing = new Set(current[key].map(part => part.partPath));
     for (const part of old[key]) if (!existing.has(part.partPath)) {
       add(manifest, part.partPath);
-      if (before.source.relationshipSets.some((set: Record<string, any>) => set.sourcePart === part.partPath)) rel(part.partPath);
+      if (before.source.relationshipSets.some(set => set.sourcePart === part.partPath)) rel(part.partPath);
       if (key !== 'themes') {
-        const parent = key === 'masters' ? current.partPath : part.master?.partPath;
+        const parent = key === 'masters' ? current.partPath : 'master' in part ? part.master?.partPath : undefined;
         add(parent);
         rel(parent);
       }
@@ -146,7 +159,7 @@ function designParts(before: Record<string, any>, after: Record<string, any>, co
 
 // A receipt describes the logical write set. The compiler independently verifies
 // actual bytes and OPC closure when an archive is requested.
-export function planPptxEdit(before: Record<string, any>, after: PresentationSnapshot, command: PresentationEdit, change: Record<string, any>, collectAffectedSlides = false) {
+export function planPptxEdit(before: PresentationSnapshot, after: PresentationSnapshot, command: PresentationEdit, change: EditChange, collectAffectedSlides = false) {
   assertPptxPresentationAst(after);
   const old = before.presentation, next = after.presentation;
   if (after.source !== before.source || next.conformance !== old.conformance) {
@@ -154,7 +167,7 @@ export function planPptxEdit(before: Record<string, any>, after: PresentationSna
   }
   const dirty = new Set(change.changedParts ?? []);
   const add = (...parts: (string | undefined)[]) => { for (const part of parts) if (typeof part === 'string' && part) dirty.add(part); };
-  const rel = (part: unknown) => add(relationships(part as string));
+  const rel = (part?: string) => add(relationships(part ?? ''));
   // Only use positional lookup when both frozen lists still describe
   // exactly the same pages. The uniqueness check below runs in both paths.
   // Insertions, moves, changed parts and mutable inputs always reconcile by ID.
@@ -223,7 +236,7 @@ export function planPptxEdit(before: Record<string, any>, after: PresentationSna
             || was.plots !== item.plots || was.seriesFilter !== item.seriesFilter || was.chartFields !== item.chartFields
             || was.chartType !== item.chartType || was.axes !== item.axes || was.title !== item.title)) {
           if (was && was.partPath === item.partPath && (kind !== 'presentation.setChartData' || command.plotIndex !== undefined) && /Chart/u.test(kind!)) {
-            const owners = pptxSourceGraph(after.source as Parameters<typeof pptxSourceGraph>[0]).incoming(item.partPath);
+            const owners = pptxSourceGraph(after.source).incoming(item.partPath);
             const uses = [...shapes.values()].filter(shape => shape.type === 'chart' && shape.partPath === item.partPath);
             if (owners.length > 1 || uses.length !== 1) throw new Error('PPTX chart shares its native part with another drawing');
           }
@@ -232,6 +245,7 @@ export function planPptxEdit(before: Record<string, any>, after: PresentationSna
           if (!was) { rel(item.partPath); rel(page.partPath); add(manifest, page.partPath); }
         }
         if (item.type === 'embedded-object' && was && item.workbookAst !== was.workbookAst) {
+          if (!item.embeddedObject?.fallback || !was.embeddedObject?.fallback) throw new Error('Missing embedded object fallback');
           add(item.embeddedObject.sourcePartPath, item.embeddedObject.fallback.resourceId);
           if (item.embeddedObject.fallback.resourceId !== was.embeddedObject.fallback.resourceId) { rel(page.partPath); add(manifest); }
         }
@@ -241,10 +255,10 @@ export function planPptxEdit(before: Record<string, any>, after: PresentationSna
           const converted = !was?.diagramMarkup && (kind === 'presentation.convertListToDiagram'
             || kind === 'presentation.convertPicturesToDiagram');
           if (converted || item.diagramChangedSlots?.length) add(...diagramEditParts(page,item,was));
-          if (diagramPicture) {
+          if (diagramPicture && item.diagramMarkup) {
             add(manifest);
             for (const [slot,part] of Object.entries(item.diagramMarkup)) {
-              if ((part as Record<string, any>).retiredImageIds!==was?.diagramMarkup?.[slot]?.retiredImageIds) rel((part as Record<string, any>).partPath);
+              if (part.retiredImageIds!==was?.diagramMarkup?.[slot]?.retiredImageIds) rel(part.partPath);
             }
           }
         }
@@ -257,7 +271,7 @@ export function planPptxEdit(before: Record<string, any>, after: PresentationSna
       // projected text can change without changing the slide XML itself.
       const layoutOnly = kind === 'presentation.setSlideLayout'
         && original.layout?.partPath !== page.layout?.partPath
-        && change.structuralChanges.every((item: Record<string, any>) => item.property === 'layout');
+        && change.structuralChanges?.every(item => item.property === 'layout');
       const ownThread = after.modernCommentEdits !== before.modernCommentEdits
         && original.modernComments !== page.modernComments;
       if (!diagramPicture && !layoutOnly && !ownThread && (!/Chart|Diagram|EmbeddedWorkbook/u.test(kind!) || !dirty.size)) add(page.partPath);
@@ -269,7 +283,7 @@ export function planPptxEdit(before: Record<string, any>, after: PresentationSna
     // for retired resources when the edit reports only those properties.
     const cropOnly = kind === 'presentation.setImageCrop' && command.slideId === page.id &&
       before.resourcePaths === after.resourcePaths && change.structuralChanges?.length &&
-      change.structuralChanges.every((item: Record<string, any>) => item.kind === 'property' &&
+      change.structuralChanges.every(item => item.kind === 'property' &&
         item.nodeId === 'pptx:shape:' + page.id + ':' + command.shapeId &&
         (item.property === 'crop' || item.property === 'bounds'));
     if (original && ((original.elements !== page.elements && !cropOnly) || original.background !== page.background
@@ -277,8 +291,8 @@ export function planPptxEdit(before: Record<string, any>, after: PresentationSna
   }
   for (const page of previous?.values() ?? []) {
     touched.push(page);
-    add((page as Record<string, any>).partPath, (page as Record<string, any>).notes?.partPath, manifest, next.partPath);
-    rel((page as Record<string, any>).partPath);
+    add(page.partPath, page.notes?.partPath, manifest, next.partPath);
+    rel(page.partPath);
     rel(next.partPath);
   }
   if (!inPlace && old.slides.some((s: PresentationSlide, i: number) => s.id !== next.slides[i]?.id)) add(next.partPath);
@@ -294,7 +308,7 @@ export function planPptxEdit(before: Record<string, any>, after: PresentationSna
     if (Object.keys(next.viewProperties).some(field => field !== 'readOnlyRecommended' && changed(field))) {
       const part = before.source.viewPropertiesPart;
       if (!part) { add(manifest); rel(next.partPath); }
-      add(part ?? allocateViewPropertiesPath(next.partPath,before.source.parts.map((p: Record<string, any>) => p.partPath)));
+      add(part ?? allocateViewPropertiesPath(next.partPath,before.source.parts.map(p => p.partPath)));
       if ((changed('guides') && next.viewProperties.extendedGuides)
         || (changed('notesGuides') && next.viewProperties.extendedNotesGuides)) add(next.partPath);
     }
@@ -303,7 +317,7 @@ export function planPptxEdit(before: Record<string, any>, after: PresentationSna
     || old.viewProperties?.readOnlyRecommended !== next.viewProperties?.readOnlyRecommended) {
     const part = before.source.presentationPropertiesPart;
     if (!part) { add(manifest); rel(next.partPath); }
-    add(part ?? allocatePptxPresentationPropertiesPath(next.partPath, before.source.parts.map((p: Record<string, any>) => p.partPath)));
+    add(part ?? allocatePptxPresentationPropertiesPath(next.partPath, before.source.parts.map(p => p.partPath)));
   }
   if (kind === 'presentation.deleteSlide') for (const item of last?.retiredCustomXml ?? []) {
     add(item.partPath,item.propertiesPart);
@@ -318,7 +332,7 @@ export function planPptxEdit(before: Record<string, any>, after: PresentationSna
     if (!old.package.propertyParts.extended) add(manifest, '_rels/.rels');
   }
   if (kind === 'presentation.setCustomProperty') {
-    const part = before.source.parts.find((item: Record<string, any>) => item.contentType?.endsWith('custom-properties+xml'))?.partPath;
+    const part = before.source.parts.find(item => item.contentType?.endsWith('custom-properties+xml'))?.partPath;
     add(part ?? 'docProps/custom.xml');
     if (!part) add(manifest, '_rels/.rels');
   }

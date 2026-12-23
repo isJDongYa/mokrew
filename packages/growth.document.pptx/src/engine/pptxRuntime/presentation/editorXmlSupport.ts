@@ -312,7 +312,7 @@ function ensureTextBody(shape: OoxmlXmlElement, profile: Pick<PresentationNamesp
   return created;
 }
 
-function createTextBody(paragraphs: any[], profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
+function createTextBody(paragraphs: readonly import('../presentationTypes.js').EditParagraph[], profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   return ooxmlElement(ooxmlName('p', 'txBody', profile.presentationml), [
     { name: ooxmlName('xmlns', 'p', OOXML_NAMESPACE.xmlns), value: profile.presentationml },
     { name: ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), value: profile.drawingml },
@@ -323,7 +323,7 @@ function createTextBody(paragraphs: any[], profile: Pick<PresentationNamespaces,
   ]);
 }
 
-function replaceTextBodyParagraphs(textBody: OoxmlXmlElement, paragraphs: any[], profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, paragraphOrigins?: any) {
+function replaceTextBodyParagraphs(textBody: OoxmlXmlElement, paragraphs: readonly import('../presentationTypes.js').EditParagraph[], profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, paragraphOrigins?: any) {
   const authored = paragraphOrigins ? elementChildrenInNamespace(textBody, 'p', profile.drawingml) : [];
   textBody.children = textBody.children.filter((child) => child.kind !== 'element' || child.name.localName !== 'p');
   const extensionIndex = textBody.children.findIndex((child) => child.kind === 'element' && child.name.localName === 'extLst');

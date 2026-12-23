@@ -7,30 +7,33 @@ import { readPptxResourceBytes } from '../ast/resourceBytes.js';
 import { decodePptxStaticPicture, encodePptxPicture, pptxPictureCanvas } from '../presentation/pictureRaster.js';
 import { applyPptxTransaction } from './transaction.js';
 
-type Fields = Readonly<Record<string, any>>;
-type Picture = { slideId: string; shapeId: string; source: string; mime: string; crop: Fields; shared: boolean };
+import type { PresentationDrawing, PresentationEdit } from '../presentationTypes.js';
+type Picture = { slideId: string; shapeId: string; source?: string; mime?: string; crop: NonNullable<PresentationDrawing['crop']>; shared: boolean };
 
 export function planDeliveryCopy(draft: Draft, snapshot: string, selection: unknown, measure: MeasureBoxes, signal?: AbortSignal) {
   if (!Array.isArray(selection) || !selection.length || selection.some(k => !choices.includes(k))
     || new Set(selection).size !== selection.length) throw new TypeError('请选择交付副本的处理范围。');
   const { presentation: deck, source } = draft.ast;
   const paths = selection.includes('conventionalPaths') ? planConventionalPaths(source, deck.slides) : undefined;
-  const policy = Object.freeze({
-    ...Object.fromEntries(choices.map(k => [k, selection.includes(k)])),
+  const include = (choice:typeof choices[number]) => selection.includes(choice);
+  const policy: DeliveryPolicy = Object.freeze({
+    comments:include('comments'), notes:include('notes'), hiddenSlides:include('hiddenSlides'),
+    personalProperties:include('personalProperties'), croppedImages:include('croppedImages'),
+    externalLinks:include('externalLinks'), conventionalPaths:include('conventionalPaths'), fixedText:include('fixedText'),
     ...(paths ? { pathChanges: paths.moves } : {}),
-  }) as DeliveryPolicy;
+  });
   const blockers: string[] = paths?.blockers ?? [];
   const pictures: Picture[] = [];
-  const uses = new Map<string, number>();
+  const uses = new Map<string | undefined, number>();
   const usage = pptxDependencyUsage(deck);
   let comments = 0, notes = 0, externalLinks = usage.hyperlinks.size;
   const hiddenSlides: string[] = [];
   for (const slide of deck.slides) {
     if (slide.hidden) hiddenSlides.push(slide.id);
     if (policy.hiddenSlides && slide.hidden) continue;
-    comments += slide.comments.length + slide.modernComments.reduce((n: number, c: Fields) => n + 1 + c.replies.length, 0);
+    comments += slide.comments.length + slide.modernComments.reduce((n, c) => n + 1 + c.replies.length, 0);
     if (slide.notes?.partPath || slide.notes?.text) notes++;
-    const visit = (shapes: Fields[]) => {
+    const visit = (shapes: readonly PresentationDrawing[]) => {
       for (const shape of shapes) {
         if (shape.children) visit(shape.children);
         if (shape.type !== 'image') continue;
@@ -38,7 +41,7 @@ export function planDeliveryCopy(draft: Draft, snapshot: string, selection: unkn
         if (!shape.crop || !Object.values(shape.crop).some(Number)) continue;
         const sources = shape.pictureSources;
         if (policy.croppedImages && (shape.locks?.noCrop || shape.locks?.noSelect || sources?.original || sources?.vector ||
-          sources?.link || sources?.vectorLink || !sources?.embedded || !['image/png', 'image/jpeg'].includes(shape.mimeType) ||
+          sources?.link || sources?.vectorLink || !sources?.embedded || !shape.resourceId || !shape.mimeType || !['image/png', 'image/jpeg'].includes(shape.mimeType) ||
           shape.fillMode === 'tile' || Object.values(shape.crop).some(v => Number(v) < 0))) {
           blockers.push('无法安全裁去原图区域 ' + slide.id + '/' + shape.id);
         }
@@ -48,7 +51,7 @@ export function planDeliveryCopy(draft: Draft, snapshot: string, selection: unkn
     };
     visit(slide.elements);
   }
-  const croppedCounts = new Map<string, number>();
+  const croppedCounts = new Map<string | undefined, number>();
   for (const item of pictures) croppedCounts.set(item.source, (croppedCounts.get(item.source) ?? 0) + 1);
   for (const item of pictures) item.shared = uses.get(item.source) !== croppedCounts.get(item.source);
   for (const set of source.relationshipSets) for (const rel of set.relationships) {
@@ -77,12 +80,13 @@ export function planDeliveryCopy(draft: Draft, snapshot: string, selection: unkn
 export function prepareDeliveryCopy(draft: Draft, plan: ReturnType<typeof planDeliveryCopy>, measure: MeasureBoxes, signal?: AbortSignal) {
   const { policy, pictures, preview } = plan;
   if (preview.blockers.length) throw new Error(preview.blockers.join('、'));
-  const commands: Fields[] = [...(plan.fixed?.commands ?? [])];
+  const commands: PresentationEdit[] = [...(plan.fixed?.commands ?? [])];
   if (policy.hiddenSlides) for (const slideId of preview.impact.hiddenSlides) commands.push({ kind: 'presentation.deleteSlide', slideId });
   let budget = 64 * 1024 * 1024;
   if (policy.croppedImages) for (const { slideId, shapeId, source, mime, crop } of pictures) {
     signal?.throwIfAborted();
-    const bytes = readPptxResourceBytes(draft.ast as Parameters<typeof readPptxResourceBytes>[0], draft.sourceEntries, source);
+    if (!source || !mime) throw new Error('Missing PPTX picture source');
+    const bytes = readPptxResourceBytes(draft.ast, draft.sourceEntries, source);
     if (!bytes) throw new Error('缺少图片 ' + source);
     const image = decodePptxStaticPicture(bytes, mime);
     const left = Math.ceil(image.width * crop.left / 100), top = Math.ceil(image.height * crop.top / 100);

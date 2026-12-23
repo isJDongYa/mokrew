@@ -55,7 +55,7 @@ export function editPptxShapeGroups(ast: PresentationSnapshot, command: Presenta
     changed: true,
     changedNodeIds,
     changedParts: Object.freeze([slide.partPath]),
-    structuralChanges: Object.freeze(structuralChanges.map(Object.freeze)),
+    structuralChanges: Object.freeze(structuralChanges.map(change => Object.freeze(change))),
     inverse: Object.freeze({ kind: 'pptx.internal.restore', commandKind: command.kind }),
   });
 }
@@ -111,13 +111,13 @@ function ungroupDrawings(ast: PresentationSnapshot, slide: PresentationSlide, co
     throw new Error('PPTX group cannot be ungrouped while it has collective styling or actions');
   }
   if (!group.children?.length) throw new Error('PPTX group does not contain any ungroupable drawing objects');
-  if (drawings(slide.elements).some((item: Record<string, any>) => item.startConnection?.shapeId === id || item.endConnection?.shapeId === id)) {
+  if (drawings(slide.elements).some(item => item.startConnection?.shapeId === id || item.endConnection?.shapeId === id)) {
     throw new Error('PPTX group cannot be ungrouped while connectors target the group');
   }
   if (removePptxShapeTiming(slide, new Set([id]))) {
     throw new Error('PPTX group cannot be ungrouped while animation or timing targets the group');
   }
-  const active = new Set(drawings([group]).map((shape: Record<string, unknown>) => shape.id));
+  const active = new Set(drawings([group]).map(shape => shape.id));
   if ((ast.authoredGroupShapeIdsBySlide?.[slide.id]?.[id] ?? []).some((shapeId: string) => !active.has(shapeId))) {
     throw new Error('PPTX group contains alternate drawings whose positions cannot be preserved during ungrouping');
   }
@@ -245,7 +245,7 @@ function updateSiblings(elements: readonly PresentationDrawing[], parentId: stri
   return changed ? Object.freeze(next) : elements;
 }
 
-function drawings(items: readonly any[]): any {
+function drawings(items: readonly PresentationDrawing[]): PresentationDrawing[] {
   return items.flatMap(item => [item, ...drawings(item.children ?? [])]);
 }
 
@@ -253,7 +253,7 @@ function drawingGroupIdentities(ast: PresentationSnapshot, slide: PresentationSl
   const previous = ast.authoredGroupShapeIdsBySlide ?? {};
   const groups = { ...previous[slide.id] };
   if (grouping) {
-    groups[id] = Object.freeze([...new Set([id, ...drawings(children).flatMap((item: Record<string, any>) => [item.id, ...(groups[item.id] ?? [])])])]);
+    groups[id] = Object.freeze([...new Set([id, ...drawings(children).flatMap(item => [item.id, ...(groups[item.id] ?? [])])])]);
   } else {
     delete groups[id];
     for (const key of Object.keys(groups)) {
@@ -264,7 +264,7 @@ function drawingGroupIdentities(ast: PresentationSnapshot, slide: PresentationSl
     for (const [memberId, wrapper] of wrappers) {
       const member = children.find((child: Record<string, unknown>) => child.id === memberId);
       groups[wrapper.id] = Object.freeze([...new Set([wrapper.id,
-        ...drawings([member]).flatMap((item: Record<string, any>) => [item.id, ...(groups[item.id] ?? [])])])]);
+        ...drawings([member]).flatMap(item => [item.id, ...(groups[item.id] ?? [])])])]);
     }
   }
   return Object.freeze({ ...previous, [slide.id]: Object.freeze(groups) });

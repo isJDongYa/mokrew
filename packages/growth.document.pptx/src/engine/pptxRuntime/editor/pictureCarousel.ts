@@ -9,7 +9,7 @@ type Edit = Record<string, unknown> & {kind: string; slideId: string; shapeId: s
 // Reserve identities using the regular copy planner. Native ids can be sparse or
 // retired, so the UI must never guess the identities of generated pictures.
 export function applyPptxPictureCarousel(ast:Snapshot,
-  command:PictureCarouselOptions & {slideId:string;shapeIds:string[]}, edit:(command:Edit)=>Snapshot) {
+  command:PictureCarouselOptions & {slideId:string;shapeIds:readonly string[]}, edit:(command:Edit)=>Snapshot) {
   const {slideId, durationMs, repeatTimes, trigger} = command;
   const pictures = resolvePptxPictureSelection(ast,command);
   const page = ast.presentation.slides.find(slide=>slide.id===slideId)!;

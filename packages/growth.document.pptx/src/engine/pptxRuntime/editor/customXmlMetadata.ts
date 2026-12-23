@@ -1,20 +1,13 @@
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { withPptxCustomXml, type CustomXmlEdit, type CustomXmlItem } from '../ast/customXml.js';
 
-type Meta = ReturnType<typeof createNodeMeta>;
-type Snapshot = {
-  meta: Meta;
-  presentation: { meta: Meta; package: Parameters<typeof withPptxCustomXml>[0] };
-  dirtyNodeIds: readonly string[];
-  customXmlEdits?: readonly CustomXmlEdit[];
-};
 function invalid(): never {
   throw new TypeError('自定义 XML 元数据的目标、属性或取值无效。');
 }
 
 // The command accepts one schema-defined field. Neither arbitrary XML, file
 // paths inside a schema library, nor executable behavior can be injected.
-export function editCustomXmlMetadata(ast: Snapshot, command: Record<string,unknown>) {
+export function editCustomXmlMetadata(ast: import('../presentationTypes.js').PresentationSnapshot, command: import('../presentationTypes.js').PresentationEdit) {
   const { partPath, role, index, field, value } = command;
   if (typeof partPath !== 'string' || typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0
       || typeof field !== 'string' || typeof value !== 'string' || value.length > 32767

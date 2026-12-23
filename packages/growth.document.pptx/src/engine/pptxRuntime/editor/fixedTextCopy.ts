@@ -1,12 +1,12 @@
 import { applyPptxTransaction } from './transaction.js';
 
-type Fields = Readonly<Record<string, any>>;
-export type Draft = { ast: Fields; sourceEntries: ReadonlyMap<string, Uint8Array>; revision: number };
+import type { PresentationDrawing, PresentationEdit } from '../presentationTypes.js';
+export type Draft = import('./transaction.js').TransactionSnapshot;
 
 // The command planner consumes layout observations only. The session owns the
 // renderer and supplies the same measurement for preflight and verification.
-export type MeasureBoxes = (source: {ast: Fields; entries: Draft['sourceEntries']; snapshot: string},
-  slide: Fields, signal?: AbortSignal) => readonly {
+export type MeasureBoxes = (source: {ast: Draft['ast']; entries: Draft['sourceEntries']; snapshot: string},
+  slide: import('../presentationTypes.js').PresentationSlide, signal?: AbortSignal) => readonly {
     shapeId: string; cellId?: string; inherited: boolean; fit: string; scale: number;
     lineSpaceReduction?: number; measured: boolean; limitations: readonly unknown[];
     clippedRanges: readonly unknown[]; overflow: {x: number; y: number};
@@ -22,13 +22,13 @@ type Fit = {
 // Inherited and unfamiliar content must not be converted to guessed styles.
 export function planFixedText(draft: Draft, snapshot: string, measure: MeasureBoxes, omitHidden: boolean, signal?: AbortSignal) {
   const source = {ast:draft.ast,entries:draft.sourceEntries,snapshot};
-  const commands: Fields[] = [], changes:Fit[] = [], blockers:string[] = [];
-  const pages: Fields[] = draft.ast.presentation.slides;
+  const commands: PresentationEdit[] = [], changes:Fit[] = [], blockers:string[] = [];
+  const pages = draft.ast.presentation.slides;
   for (const [index,slide] of pages.entries()) {
     signal?.throwIfAborted();
     if (omitHidden && slide.hidden) continue;
-    const candidates: Fields[] = [];
-    function visit(node:Fields) {
+    const candidates: PresentationDrawing[] = [];
+    function visit(node:PresentationDrawing) {
       if (node.textBody?.properties?.overflow==='text-autofit' && node.text) candidates.push(node);
       for (const child of node.children ?? []) visit(child);
     }
@@ -37,6 +37,7 @@ export function planFixedText(draft: Draft, snapshot: string, measure: MeasureBo
     const boxes=measure(source,slide,signal);
     for (const shape of candidates) {
       const {id:shapeId}=shape;
+      if (!shape.textBody || !shape.text) continue;
       const slideId=slide.id, page=index+1;
       const match=boxes.filter(b=>!b.cellId && !b.inherited && b.shapeId===shapeId);
       const box=match[0];
@@ -48,12 +49,12 @@ export function planFixedText(draft: Draft, snapshot: string, measure: MeasureBo
         continue;
       }
       const sizes:number[]=[];
-      const edits:Fields[]=[];
+      const edits:PresentationEdit[]=[];
       let position=0, invalid=false;
       for (const paragraph of shape.textBody.paragraphs) {
         if (paragraph.bullet || !paragraph.runs.length) invalid=true;
         for (const run of paragraph.runs) {
-          const size=Math.floor(run.fontSize*box.scale*100+1e-7)/100;
+          const size=Math.floor((run.fontSize ?? NaN)*box.scale*100+1e-7)/100;
           if (!run.text || run.math || run.field || run.fieldId || run.fieldType || run.break || run.hyperlink ||
               run.hoverAction || !Number.isFinite(size) || size<1 || size>4000) { invalid=true; break }
           const start=position;
@@ -87,7 +88,7 @@ export function verifyFixedText(draft:Pick<Draft, "ast"|"sourceEntries">, change
   if (!changes.length) return;
   const source={ast:draft.ast,entries:draft.sourceEntries,snapshot};
   for (const slideId of new Set(changes.map(c=>c.slideId))) {
-    const slide=draft.ast.presentation.slides.find((s:Fields)=>s.id===slideId);
+    const slide=draft.ast.presentation.slides.find(s=>s.id===slideId);
     if (!slide) throw new Error('固定字号的来源页面已变更。');
     const boxes=measure(source,slide,signal);
     for (const c of changes.filter(item=>item.slideId===slideId)) {

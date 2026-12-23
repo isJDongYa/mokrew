@@ -533,7 +533,7 @@ type ProjectionKeys<T> = T extends object ? keyof T : never;
 type ProjectionValue<T, Key extends PropertyKey> = T extends object ? Key extends keyof T ? T[Key] : never : never;
 type NativeDrawingKey = Exclude<ProjectionKeys<DrawingProjection>, 'id' | 'type' | 'children' | 'placeholder' | 'bounds' |
   'textBody' | 'transformExplicit' | 'rotation' | 'flipHorizontal' | 'flipVertical'>;
-export type NativeDrawingProperties = {
+export type NativeDrawingProperties = {readonly plots?: ProjectionValue<ReturnType<typeof parseChart>,'plots'>} & {
   readonly [K in Exclude<NativeDrawingKey, 'rows' | 'diagram' | 'diagramMarkup' | 'embeddedObject' | 'effects' | 'pictureSources' | 'mediaCaptions'>]?: ProjectionValue<DrawingProjection, K>;
 };
 export type DrawingParts = {
@@ -1651,9 +1651,10 @@ function parseTabStops(tabList: OoxmlXmlElement) {
 type NativeParagraph = ReturnType<typeof parseParagraph>;
 type NativeRun = NativeParagraph['runs'][number];
 export type PresentationRun = {
-  readonly [K in ProjectionKeys<NativeRun>]?: ProjectionValue<NativeRun, K>;
-} & { readonly text: string };
-export type PresentationParagraph = Partial<Omit<NativeParagraph, 'runs'>> & {
+  readonly [K in Exclude<ProjectionKeys<NativeRun>,'break'>]?: ProjectionValue<NativeRun, K>;
+} & { readonly text: string; readonly break?: boolean; readonly field?: string; readonly href?: string; readonly action?: string };
+export type PresentationParagraph = Partial<Omit<NativeParagraph, 'runs' | 'endParagraphRunProperties'>> & {
+  readonly endParagraphRunProperties?: Partial<NonNullable<NativeParagraph['endParagraphRunProperties']>>;
   readonly text: string;
   readonly runs: readonly PresentationRun[];
 };

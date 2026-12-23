@@ -24,7 +24,7 @@ function propertyReceipt(item?: PptxCustomProperty) {
   return Object.freeze({name, propertyId, formatId, valueType});
 }
 
-export function editPptxCustomProperty<Doc extends CustomPropertyDocument>(ast: Doc, command: Record<string, unknown>, recovering = false) {
+export function editPptxCustomProperty<Doc extends CustomPropertyDocument>(ast: Doc, command: import('../presentationTypes.js').PresentationEdit, recovering = false) {
   const { name, mutation } = customPropertyChange(command);
   const documentPackage = ast.presentation.package;
   const previousProperties = documentPackage.properties.custom;
