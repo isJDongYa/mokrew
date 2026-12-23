@@ -1,4 +1,4 @@
-import type { WordAstContext, WordDocumentEditCommand } from '../../wordTypes.js';
+import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { findOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { wordFieldText, wordFieldValue } from '../../wordFieldNodes.js';
@@ -11,7 +11,7 @@ import {
   directWordChild, findAncestor, findParent, isWord, randomWordId, requireWordDrawing, wordAttribute, wordElement,
 } from './wordDocumentEditor.part09.js';
 
-export function writeWordCaption(context: WordAstContext, command: WordDocumentEditCommand) {
+export function writeWordCaption(context: WordAstContext, command: WordCommand<'word.writeCaption'>) {
     const reference = command.objectKind === 'table' ? requireTable(context, command.objectId)
         : ['equation', 'paragraph'].includes(command.objectKind) ? requireParagraph(context, command.objectId)
         : findAncestor(context.root, requireWordDrawing(context, command.objectId, (command.objectKind === 'chart' ? 'chart' : 'pic') as Parameters<typeof requireWordDrawing>[2]),
@@ -30,7 +30,7 @@ export function writeWordCaption(context: WordAstContext, command: WordDocumentE
     parent.children.splice(index + (command.placement === 'before' ? 0 : 1), 0, heading);
 }
 
-export function writeWordCaptionReference(context: WordAstContext, command: WordDocumentEditCommand) {
+export function writeWordCaptionReference(context: WordAstContext, command: WordCommand<'word.writeCaptionReference'>) {
     const caption = requireParagraph(context, command.sourceParagraphId);
     let bounds;
     if (command.sequenceOrdinal !== undefined) {
@@ -54,7 +54,7 @@ export function writeWordCaptionReference(context: WordAstContext, command: Word
     }
     if (command.descriptionStart !== undefined) bounds = { from:command.descriptionStart, to:command.descriptionStart+command.result.length };
     const name = command.bookmark ?? bookmarkCaption(context, caption, bounds as Parameters<typeof bookmarkCaption>[2]);
-    insertWordField(context, { ...command, representation: 'simple', instruction: 'REF ' + name + (command.hyperlink ? ' \\h' : ''), result: command.result } as Parameters<typeof insertWordField>[1]);
+    insertWordField(context, { ...command, kind:'word.insertField', representation: 'simple', instruction: 'REF ' + name + (command.hyperlink ? ' \\h' : ''), result: command.result });
 }
 
 function bookmarkCaption(context: WordAstContext, paragraph: OoxmlXmlElement, bounds?: {from: number; to: number; start?: number; end?: number}) {

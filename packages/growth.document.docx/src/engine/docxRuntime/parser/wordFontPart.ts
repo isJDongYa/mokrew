@@ -2,7 +2,7 @@ const signatures = new Map([
   ['00010000', 'font/ttf'], ['74727565', 'font/ttf'], ['4f54544f', 'font/otf'], ['74746366', 'font/collection'],
 ]);
 
-export function readWordFontPart(bytes: Buffer, contentType: string, fontKey: unknown) {
+export function readWordFontPart(bytes: Buffer, contentType: string | undefined, fontKey: unknown) {
   const obfuscated = contentType === 'application/vnd.openxmlformats-officedocument.obfuscatedFont'
     || !signatures.has(bytes.subarray(0, 4).toString('hex')) && typeof fontKey === 'string';
   if (obfuscated) {

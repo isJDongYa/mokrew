@@ -77,7 +77,7 @@ function prepareChapterMove(ast: WordSessionSnapshot, command: WordCommand<'word
   const changedNodeIds = blocks.slice(start, end).flatMap(block => 'meta' in block && block.meta.nodeId ? [block.meta.nodeId] : []);
   return Object.freeze({
     ast, changed: true, changedNodeIds: Object.freeze(changedNodeIds),
-    writeCommand: Object.freeze({ ...command, ...result.command, endBeforeId, insertBeforeId }),
+    writeCommand: Object.freeze({ ...command, ...result.command, kind:command.kind, endBeforeId, insertBeforeId }),
     structuralChanges: Object.freeze(changedNodeIds.map(nodeId => Object.freeze({ kind: 'move', nodeId }))),
     inverse: Object.freeze({ kind: 'docx.internal.restore', commandKind: command.kind }),
   });

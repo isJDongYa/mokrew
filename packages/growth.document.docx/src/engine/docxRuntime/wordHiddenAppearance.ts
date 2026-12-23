@@ -4,7 +4,7 @@ import type { NativeElement as Node } from './ast/wordNodes.js';
 // Existing MS-ODRAWXML §2.3.1.4–8 slots. The source owns the extension
 // URI and the dormant values. Do not synthesize a second private format.
 const categories = ['fill','line','effects','scene3d','sp3d'] as const;
-type Property = typeof categories[number];
+export type Property = typeof categories[number];
 const names: Record<Property,readonly string[]> = {
     fill:['noFill','solidFill','gradFill','pattFill','blipFill','grpFill'],
     line:['ln'], effects:['effectLst','effectDag'], scene3d:['scene3d'], sp3d:['sp3d'],

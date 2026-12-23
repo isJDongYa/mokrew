@@ -51,17 +51,17 @@ export type LegacyForm = {
 };
 export type AlternateContentBlock = {
   text: string; sourceAst: OfficeAltChunkSourceElement; blocks: ({
-    type: string; rows: {
+    type:'table'; rows: {
       cells: {
         blocks: {
-          type: string; text: string; runs: readonly WordAltChunkMaterializedRun[];
+          type:'paragraph'; text: string; runs: readonly WordAltChunkMaterializedRun[];
         }[];
       }[];
     }[];
   } | {
     listMarker?: {
       text: string;
-    }; type: string; text: string; runs: readonly WordAltChunkMaterializedRun[]; styleId?: string;
+    }; type:'paragraph'; text: string; runs: readonly WordAltChunkMaterializedRun[]; styleId?: string;
     listType?: 'bullet' | 'number';
   })[]; recovery?: {
     state: 'source-retained'; detail: string;
@@ -190,7 +190,7 @@ export type PageStory = {
     textParagraphs:string[][];editableText?:string;pageNumber?:string;
 };
 export type WordRun = RunProperties & Hyperlink & {
-    text:string; styleId?:string; drawing?:WordDrawing; resourceId?:string; revision?:Mark; reviewContainers?:Mark[];
+    equation?:boolean; text:string; styleId?:string; drawing?:WordDrawing; resourceId?:string; revision?:Mark; reviewContainers?:Mark[];
     directFormat?:RunProperties;
     reviewMarkers?: Revision[]; openTypeEnabled?:boolean;
     contentControl?:{id:string;type?:string;title?:string}; image?: WordDrawing;
@@ -205,6 +205,14 @@ export type WordRun = RunProperties & Hyperlink & {
     storyReferenceMark?:{kind:string;brackets?:boolean};noteSeparatorMark?:{kind:string};
     ruby?:Ruby;
 };
+type ChartDrawingMember = NonNullable<NonNullable<OfficeWordChartContent['userShapes']>['members']>[number];
+type ChartContent = Omit<OfficeWordChartContent,'userShapes'> & {
+    userShapes?:Omit<NonNullable<OfficeWordChartContent['userShapes']>,'members'> & {
+      members?:(ChartDrawingMember & {
+        contentParts?:{id:string;locked:boolean;ink?:ReturnType<typeof import('@mokrew/document/opc/ooxml/ink-ml').parseInkMl>}[];
+      })[];
+    };
+};
 export type WordDrawing = {
     type:'image'|'drawing'; id?:string;
     model3d?:Model3d;
@@ -215,7 +223,7 @@ export type WordDrawing = {
     objectResourceId?:string;objectType?:string;drawAspect?:string;objectId?:string;classId?:string;
     drawingId?:string;anchorParagraphId?:string;partPath?:string;resourceId?:string;
     name?:string;alt?:string;text?:string;drawingKind?:string;inParagraph?:boolean;placement?:string;baseline?:number;
-    width?:number;height?:number;chart?:OfficeWordChartContent;diagram?:OfficeWordDiagramContent;
+    width?:number;height?:number;chart?:ChartContent;diagram?:OfficeWordDiagramContent;
     sourceSpan?:SourceSpan; reviewContainers?:Mark[];
 };
 export type InlineResult = {runs:WordRun[]; images:WordDrawing[]};
@@ -224,7 +232,7 @@ type BlockBase = {
     reviewContainers?:Mark[];reviewMarkers?:Revision[];
 };
 export type WordParagraph = BlockBase & {
-    type:'paragraph'; contentControl?:WordRun['contentControl']; text:string; runs:WordRun[];
+    type:'paragraph'; images?:WordDrawing[]; revision?:Mark; contentControl?:WordRun['contentControl']; text:string; runs:WordRun[];
     styleId?:string; paraId?:string; textId?:string;
     paragraphFormat:ParagraphProperties; directParagraphFormat:ParagraphProperties;
     numberingId?:string; numberingLevel?:number; numberingDefinition?:ListLevel; listType?:string;
@@ -323,6 +331,7 @@ export type CommentTask = {
   }[]; title?: string; commentDurableId?: string; commentId?: string; id: string;
 };
 export type WordSection = {
+  blocks?:WordBlock[];
   noteNumbering?: Partial<Record<'footnote' | 'endnote', Format>>; id: string; startBlockIndex: number;
   endBlockIndex: number; pageLayout: WordPageLayout; differentFirstPage: boolean; headers: PageStory[];
   footers: PageStory[];

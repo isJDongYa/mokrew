@@ -1,4 +1,4 @@
-import type { WordAstContext, WordDocumentEditCommand } from '../../wordTypes.js';
+import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { requireParagraph } from './wordDocumentEditor.part04.js';
@@ -6,7 +6,7 @@ import { createParagraph } from './wordDocumentEditor.part05.js';
 import { insertWordPropertyChild } from './wordDocumentEditor.part06.js';
 import { directWordChild, ensureWordChild, isWord, removeNode, findParent, visit } from './wordDocumentEditor.part09.js';
 
-export function moveWordChapter(context: WordAstContext, command: WordDocumentEditCommand) {
+export function moveWordChapter(context: WordAstContext, command: WordCommand<'word.moveChapter'>) {
   const body = context.body;
   const at = (id: string) => {
     const node = requireParagraph(context, id);

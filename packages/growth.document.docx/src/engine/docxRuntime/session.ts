@@ -1,5 +1,5 @@
-import type { WordDocumentEditCommand, WordSessionSnapshot } from './wordTypes.js';
-import type { OoxmlEntrySource, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
+import type { WordCommand, WordDocumentEditCommand, WordSessionSnapshot } from './wordTypes.js';
+import type { OoxmlEntrySource } from '@mokrew/document/opc/ooxml/index';
 import { assertTextMarkup } from './ast/textPreservation.js';
 import { readOfficeFileAttachment } from '@mokrew/document/opc/ooxml/embeddedFile';
 import { createBlankDocxAst } from '../../blank.js';
@@ -103,26 +103,27 @@ export function createDocxDraftSession(filePath = 'Untitled.docx', template?: Ui
   return sessionFromAst(filePath, ast, entries, compressed, undefined, options);
 }
 
-function wordContainerAst(input: Record<string, any>,entries: OoxmlEntrySource,filePath: string,identity:'document'|'template'){
-  const part = input.xmlParts.find((part: Record<string, any>) => part.path === '[Content_Types].xml');
+function wordContainerAst(input:WordSessionSnapshot,entries: OoxmlEntrySource,filePath: string,identity:'document'|'template'){
+  const part = input.xmlParts.find(part => part.path === '[Content_Types].xml');
+  if (!part) throw new Error('Missing DOCX content types');
   const draft = createDocxXmlPartDraft(part);
   const root = draft.tree.children.find(node => node.kind === 'element');
   const path = '/' + input.mainPart.path;
-  const item = root!.children.find(node => node.kind === 'element' && node.name.localName === 'Override'
+  const item = root?.children.find(node => node.kind === 'element' && node.name.localName === 'Override'
     && node.attributes.some(attr => attr.name.localName === 'PartName' && attr.value === path));
-  const type = (item as OoxmlXmlElement)?.attributes.find((attr) => attr.name.localName === 'ContentType');
+  const type = item?.kind==='element' ? item.attributes.find(attr => attr.name.localName === 'ContentType') : undefined;
   if (!type || type.value !== input.container.contentType) throw new Error('Cannot locate Word main part declaration');
   type.value = 'application/vnd.openxmlformats-officedocument.wordprocessingml.'+identity+'.main+xml';
-  const parts = input.xmlParts.map((value: any) => value === part ? draft.commit() : value);
-  const ast = parseDocxDocumentAst(entries, filePath, { xmlParts: parts, source: input as import('./ast/documentAst.js').DocxSourceState });
+  const parts = input.xmlParts.map(value => value === part ? draft.commit() : value);
+  const ast = parseDocxDocumentAst(entries, filePath, { xmlParts: parts, source: input });
   if (ast.container.identity !== identity) throw new Error('Invalid Word package content type');
   return ast;
 }
 
-function sessionFromAst(filePath: string, documentAst: Record<string, any>, sourceEntries: Map<string, Uint8Array>, compressed: Map<string, import('@mokrew/document/opc/opc/package').OoxmlCompressedPart>, originalBytes: Buffer<ArrayBuffer> | undefined, options: Record<string, any>) {
+function sessionFromAst(filePath: string, documentAst: WordSessionSnapshot, sourceEntries: Map<string, Uint8Array>, compressed: Map<string, import('@mokrew/document/opc/opc/package').OoxmlCompressedPart>, originalBytes: Buffer<ArrayBuffer> | undefined, options: Record<string, any>) {
   let originals = { entries: sourceEntries, compressed };
   let originalAst = documentAst;
-  const reviewProjections = new WeakMap();
+  const reviewProjections = new WeakMap<WordSessionSnapshot,Map<string,WordSessionSnapshot>>();
   const lifetime = new AbortController();
   const childEditors=new Set<()=>void>();
   let plans = new WeakMap();
@@ -212,7 +213,7 @@ function sessionFromAst(filePath: string, documentAst: Record<string, any>, sour
   let encryptedSource = options.encryptedSource === true;
   let sourceByteLength = options.sourceByteLength ?? originalBytes?.length ?? 0;
   // Keep one parsed donor for consecutive inserts in this session only.
-  const importCache = new Map();
+  const importCache = new Map<string,import('./wordTypes.js').WordDonor>();
   const sessionId = `docx:${randomUUID()}`;
   const snapshotKey = () => JSON.stringify(confirmedTime ? [sessionId,revision,confirmedTime] : [sessionId,revision]);
   const sourceDigest = originalBytes ? sha256Hex(originalBytes) : undefined;
@@ -246,7 +247,8 @@ function sessionFromAst(filePath: string, documentAst: Record<string, any>, sour
       { xmlParts: repair.parts, source: working.ast }) } : working;
     const next = editDraft(input, command, adjacentId);
     if (next.ast === input.ast) return repair ? { ...working, result: next.result } : next;
-    assertTextMarkup(next.ast, next.ast.container, next.sourceEntries!);
+    if (!next.ast || !next.sourceEntries) throw new Error('Incomplete DOCX edit result');
+    assertTextMarkup(next.ast, next.ast.container, next.sourceEntries);
     if (!repair || next.result.changedParts.includes(repair.path)) return next;
     const changedParts = Object.freeze([...next.result.changedParts, repair.path].sort());
     return { ...next, result: Object.freeze({ ...next.result, changedParts }) };
@@ -272,7 +274,7 @@ function sessionFromAst(filePath: string, documentAst: Record<string, any>, sour
       // until every imported reference has been validated against its new owner.
       const batch = { kind: 'document.batch', commands };
       const steps = [];
-      for (const child of validateDocumentBatch(batch as WordDocumentEditCommand)) {
+      for (const child of validateDocumentBatch(batch as WordCommand<'document.batch'>)) {
         const prior = working.ast.word;
         assertWordReadOnlyRangeEdit(prior, child);
         working = applyOne(working, child);
@@ -287,10 +289,10 @@ function sessionFromAst(filePath: string, documentAst: Record<string, any>, sour
     const { ast: _plannedAst, writeCommand = command, skipWrite, ...metadata } = change ?? {};
     if (skipWrite) {
       const result = partChangeResult(command, []);
-      return { ...working, result: metadata.diagnostics?.length
-        ? Object.freeze({ ...result, diagnostics: metadata.diagnostics }) : result };
+      return { ...working, result: change?.diagnostics?.length
+        ? Object.freeze({ ...result, diagnostics: change?.diagnostics }) : result };
     }
-    const local = editInlineParagraph(working.ast, writeCommand);
+    const local = editInlineParagraph(working.ast, writeCommand, working.sourceEntries);
     if (local === working.ast) return { ...working, result: partChangeResult(command, []) };
     if (local) {
       docxStage('native-operation',writeCommand.kind);
@@ -308,7 +310,7 @@ function sessionFromAst(filePath: string, documentAst: Record<string, any>, sour
     const ast = parseDocxDocumentAst(edit.entries, filePath,
       { xmlParts: edit.xmlParts, source: working.ast, embeddedWorkbooks: edit.embeddedWorkbooks });
     const result = { ...partChangeResult(command, edit.changedParts), ...metadata,
-      ...(edit.diagnostics ? {diagnostics:Object.freeze([...(metadata.diagnostics??[]), ...edit.diagnostics])} : {}),
+      ...(edit.diagnostics ? {diagnostics:Object.freeze([...(change?.diagnostics??[]), ...edit.diagnostics])} : {}),
       changed: true, ast };
     return { ast, sourceEntries: edit.entries, result: Object.freeze(result) };
   };
@@ -337,13 +339,13 @@ function sessionFromAst(filePath: string, documentAst: Record<string, any>, sour
         assertWordReadOnlyRangeEdit(before.word, nested);
         // Finishing review is a single undo step. Only allow stopping as the
         // last step after resolving every change, never before an untracked edit.
-        const finishesReview = index === 1 && commands.length === 2 && commands[0].kind === 'word.resolveRevisions'
+        const finishesReview = index === 1 && commands.length === 2 && commands[0]?.kind === 'word.resolveRevisions'
           && results[0].changed && before.word.revisions.length === 0;
-        if (nested.materializeDirect === true || (before.word.trackChanges && commands.length > 1
+        if ('materializeDirect' in nested && nested.materializeDirect === true || (before.word.trackChanges && commands.length > 1
           && nested.kind === 'word.setTrackChanges' && nested.enabled === false && !finishesReview))
           throw new Error('Turn off change tracking explicitly before editing untracked text');
         const adjacent = command.kind === 'word.setParagraph' && trackedInsertion?.revision === revision
-          && trackedInsertion.paragraphId === nested.paragraphId && stateIds.get(documentAst) !== savedStateId
+          && trackedInsertion.paragraphId === command.paragraphId && stateIds.get(documentAst) !== savedStateId
           ? trackedInsertion.id : undefined;
         working = withWordIdentifiers(before, operation, () => applyOne(working, nested, adjacent));
         docxStage(working.result.changed ? 'command-changed' : 'command-noop');
@@ -354,9 +356,7 @@ function sessionFromAst(filePath: string, documentAst: Record<string, any>, sour
         if (command.kind !== 'document.batch') throw error;
         throw Object.assign(new Error('DOCX batch command ' + (index + 1) + ' (' + nested.kind + '): ' + (error as Error).message,
           { cause: error }), { commandIndex: index, commandKind: nested.kind,
-            target: Object.freeze(Object.fromEntries(['paragraphId','tableId','rowId','cellId','drawingId','sectionId',
-              'contentControlId','fieldId','noteId','commentId','startOffset','endOffset']
-              .filter(key=>nested[key]!==undefined).map(key=>[key,nested[key]]))) });
+            target: commandLocation(nested) });
       } finally {
         docxStage('command-end', operation);
       }
@@ -396,7 +396,7 @@ function sessionFromAst(filePath: string, documentAst: Record<string, any>, sour
       ? inlineParagraphProjection(documentAst, working.ast, command.paragraphId) : undefined;
     const next = !derived && !prepared ? typingRun(command,typingGroup,baseRevision+1,outputSequence,typingCount) : undefined;
     const merge = mergeTyping !== false && cursor > 0 && cursor === history.length && stateIds.get(documentAst) !== savedStateId
-      && joinsTyping(typing,next,command.startOffset);
+      && command.kind==='word.editTextSelection' && joinsTyping(typing,next,command.startOffset);
     if (merge) next!.count+=typing.count;
     typing=next;
     trackedInsertion = undefined;
@@ -590,8 +590,8 @@ function sessionFromAst(filePath: string, documentAst: Record<string, any>, sour
     state,
     editAttachedDocx(drawingId:string) {
       requireOpen();
-      const object=documentAst.word.blocks.find((block: Record<string, any>)=>block.drawingKind==='embedded-object'&&block.drawingId===drawingId);
-      const file=object?.attachmentName && sourceEntries.get(object.partPath);
+      const object=documentAst.word.blocks.find(block=>'drawingKind' in block && block.drawingKind==='embedded-object'&&block.drawingId===drawingId);
+      const file=object && 'attachmentName' in object && object.attachmentName && object.partPath && sourceEntries.get(object.partPath);
       const payload=file&&readOfficeFileAttachment(file);
       if(!payload||!/[.]docx$/iu.test(payload.name)||payload.name!==object.attachmentName)
         throw new Error('Select an embedded DOCX file attachment');
@@ -764,7 +764,7 @@ function sessionFromAst(filePath: string, documentAst: Record<string, any>, sour
     },
     inspectionScope() {
       requireOpen();
-      return inspectionScope(documentAst as Parameters<typeof inspectionScope>[0]);
+      return inspectionScope(documentAst);
     },
     publishInspectionCopy(mode: string,publish: (...args: any[]) => any,signal: AbortSignal) {
       const active=activeSignal(signal);
@@ -793,7 +793,7 @@ function sessionFromAst(filePath: string, documentAst: Record<string, any>, sour
       active.throwIfAborted();
       const bytes=compileDocxArchive(ast,entries);
       const cold=createDocxDocumentSession(filePath,bytes,{signal:active,archiveLimits:options.archiveLimits});
-      try{checkInspectionCopy(source as Parameters<typeof checkInspectionCopy>[0],cold.ast() as Parameters<typeof checkInspectionCopy>[1],clean)}
+      try{checkInspectionCopy(source,cold.ast(),clean)}
       finally{cold.close()}
       active.throwIfAborted();
       if(source!==documentAst)throw new Error('文档已更改，请重新检查。');
@@ -811,7 +811,7 @@ function sessionFromAst(filePath: string, documentAst: Record<string, any>, sour
       // Rebuild just the native raster replacements. No arbitrary caller
       // command is executed and no edits are published into the source.
       const seen=new Set();
-      const commands=pictures.map(({drawingId,base64,mimeType})=>{
+      const commands=pictures.map(({drawingId,base64,mimeType}): WordCommand<'word.replaceImage'>=>{
         if(typeof drawingId!=='string'||!drawingId||seen.has(drawingId)||typeof base64!=='string'||
             (mimeType!=='image/png'&&mimeType!=='image/jpeg'))throw new Error('图片压缩目标无效。');
         seen.add(drawingId);
@@ -852,9 +852,9 @@ function sessionFromAst(filePath: string, documentAst: Record<string, any>, sour
       // Selection, import, and compilation all run against private AST drafts.
       // No edit, undo cursor, or layout information is published to the input.
       let ast=documentAst,entries=sourceEntries;
-      const apply=(plan: any)=>{
+      const apply=(plan: WordCommand<'word.extractPages'|'word.appendPages'>)=>{
         signal?.throwIfAborted();
-        const next=editDocxParts(ast as Parameters<typeof editDocxParts>[0],entries,bindDerivedPlan(ast,plan) as {kind: string},options.clock);
+        const next=editDocxParts(ast,entries,bindDerivedPlan(ast,plan),options.clock);
         ast=parseDocxDocumentAst(next.entries, filePath, { xmlParts: next.xmlParts, source: ast as import('./ast/documentAst.js').DocxSourceState, embeddedWorkbooks: next.embeddedWorkbooks });
         entries=next.entries;
       };
@@ -928,13 +928,13 @@ function sessionFromAst(filePath: string, documentAst: Record<string, any>, sour
       const preview = plan(command,{signal});
       try {
         const projected=projectDocxDocumentAst(preview.ast(), filePath, resourceUrlBuilder);
-        return command.report && preview.diagnostics?.length ? {...projected, fieldDiagnostics:preview.diagnostics} : projected;
+        return command.kind==='word.refreshFields' && command.report && preview.diagnostics?.length ? {...projected, fieldDiagnostics:preview.diagnostics} : projected;
       }
       finally { preview.discard() }
     },
-    previewReferencedWord(request: Record<string, any>) {
+    previewReferencedWord(request: WordCommand<'word.refreshReferencedContents'>) {
       requireOpen();
-      const source = readWordReferencedDocument(documentAst as WordSessionSnapshot, request as WordDocumentEditCommand, filePath);
+      const source = readWordReferencedDocument(documentAst as WordSessionSnapshot, request, filePath);
       return projectDocxDocumentAst(source as WordSessionSnapshot, request.sourceName, () => '');
     },
     reviewAst(reviewMode: string) {
@@ -948,8 +948,8 @@ function sessionFromAst(filePath: string, documentAst: Record<string, any>, sour
         const draft = createDocxXmlPartDraft(source);
         projectWordReviewNodes(sourceEntries, source.path, draft.tree, documentAst.word.revisions,
           reviewMode === 'final' ? 'accept' : 'reject');
-        const parts = documentAst.xmlParts.map((part: any) => part === source ? draft.commit() : part);
-        projection = parseDocxDocumentAst(sourceEntries, filePath, { xmlParts: parts, source: documentAst as import('./ast/documentAst.js').DocxSourceState });
+        const parts = documentAst.xmlParts.map(part => part === source ? draft.commit() : part);
+        projection = parseDocxDocumentAst(sourceEntries, filePath, { xmlParts: parts, source: documentAst });
         previews.set(reviewMode, projection);
       }
       return projection;
@@ -971,7 +971,7 @@ function sessionFromAst(filePath: string, documentAst: Record<string, any>, sour
       requireOpen();
       const child = documentAst.embeddedWorkbooks.find((item: Record<string, any>) => item.path === normalized);
       if (child) return Buffer.from(compileDocxWorkbook(child, sourceEntries));
-      const entries = docxArchiveView(sourceEntries, new Map(documentAst.xmlParts.map((part: Record<string, any>) => [part.path, part])));
+      const entries = docxArchiveView(sourceEntries, new Map(documentAst.xmlParts.map(part => [part.path, part])));
       const part = createOoxmlPartLookup(entries)(normalized);
       const bytes = part && entries.get(part);
       if (!bytes) throw new Error(`OOXML part is missing: ${partPath}`);
@@ -997,7 +997,7 @@ function sessionFromAst(filePath: string, documentAst: Record<string, any>, sour
         const bytes = Buffer.from(binary);
         const embedding = [documentAst.word, documentAst.word.glossaryDefinitions]
           .flatMap(owner=>owner?.fonts??[]).flatMap(font => font.embeddings).find(font => font?.partPath === normalized);
-        return Object.freeze(embedding ? readWordFontPart(bytes, embedding.contentType ?? resource.mimeType, embedding.fontKey)
+        return Object.freeze(embedding ? readWordFontPart(bytes, 'contentType' in embedding && typeof embedding.contentType==='string' ? embedding.contentType : resource.mimeType, embedding.fontKey)
           : { bytes, mimeType: resource.mimeType });
       });
       } catch(error) {docxFailure(error)}
@@ -1037,18 +1037,21 @@ export function inspectDocxContainer(input: Uint8Array) {
 
 // Original view omits inserted paragraphs and rows. Anchor their markup
 // to a surviving neighbour in source order without modifying either AST.
-function originalReviewAnchors(source: OoxmlXmlNode, original: any) {
-  const present = new Set();
-  const collect = (node: Record<string, any>) => {
-    if (node.type === 'paragraph') present.add(node.id);
+type ReviewBranch = {id?:string;type?:string;blocks?:readonly ReviewBranch[];rows?:readonly ReviewBranch[];
+  cells?:readonly ReviewBranch[];reviewMarkers?:readonly {id:string}[]};
+
+function originalReviewAnchors(source: WordSessionSnapshot['word'], original: WordSessionSnapshot['word']) {
+  const present = new Set<string>();
+  const collect = (node: ReviewBranch) => {
+    if (node.type === 'paragraph' && node.id !== undefined) present.add(node.id);
     for (const child of node.blocks ?? node.rows ?? node.cells ?? []) collect(child);
   };
   collect(original);
-  const paragraphs: Record<string, any>[] = [];
-  const start = new Map();
-  const visit = (node: Record<string, any>) => {
+  const paragraphs: string[] = [];
+  const start = new Map<string,number>();
+  const visit = (node:ReviewBranch) => {
     const index = paragraphs.length;
-    if (node.type === 'paragraph') {
+    if (node.type === 'paragraph' && node.id !== undefined) {
       paragraphs.push(node.id);
       start.set(node.id, index);
     }
@@ -1056,8 +1059,8 @@ function originalReviewAnchors(source: OoxmlXmlNode, original: any) {
     for (const child of node.blocks ?? node.rows ?? node.cells ?? []) visit(child);
   };
   visit(source);
-  const near = [];
-  let previous;
+  const near: (string|undefined)[] = [];
+  let previous:string|undefined;
   for (const [i, id] of paragraphs.entries()) {
     if (present.has(id)) previous = id;
     near[i] = previous;
@@ -1065,15 +1068,32 @@ function originalReviewAnchors(source: OoxmlXmlNode, original: any) {
   const first = near.findIndex(Boolean);
   if (first > 0) near.fill(near[first], 0, first);
   const anchors = [];
-  for (const change of (source as typeof source & { revisions: any }).revisions) {
-    const pos = start.get(change.paragraphId) ?? start.get(change.id);
+  for (const change of source.revisions) {
+    const pos = (change.paragraphId === undefined ? undefined : start.get(change.paragraphId)) ?? start.get(change.id);
     const paragraphId = pos !== undefined && near[pos];
     if (paragraphId) anchors.push({ id: change.id, paragraphId });
   }
   return anchors;
 }
 
-function validateDocumentBatch(command: WordDocumentEditCommand) {
+function commandLocation(command:WordDocumentEditCommand) {
+  const location:Record<string,string|number> = {};
+  if ('paragraphId' in command && command.paragraphId !== undefined) location.paragraphId = command.paragraphId;
+  if ('tableId' in command && command.tableId !== undefined) location.tableId = command.tableId;
+  if ('rowId' in command && command.rowId !== undefined) location.rowId = command.rowId;
+  if ('cellId' in command && command.cellId !== undefined) location.cellId = command.cellId;
+  if ('drawingId' in command && command.drawingId !== undefined) location.drawingId = command.drawingId;
+  if ('sectionId' in command && command.sectionId !== undefined) location.sectionId = command.sectionId;
+  if ('contentControlId' in command) location.contentControlId = command.contentControlId;
+  if ('fieldId' in command && command.fieldId !== undefined) location.fieldId = command.fieldId;
+  if ('noteId' in command && command.noteId !== undefined) location.noteId = command.noteId;
+  if ('commentId' in command && command.commentId !== undefined) location.commentId = command.commentId;
+  if ('startOffset' in command && command.startOffset !== undefined) location.startOffset = command.startOffset;
+  if ('endOffset' in command && command.endOffset !== undefined) location.endOffset = command.endOffset;
+  return Object.freeze(location);
+}
+
+function validateDocumentBatch(command: WordCommand<'document.batch'>) {
   if (!Array.isArray(command.commands)) throw new TypeError('Document batch commands must be an array');
   if (!command.commands.length) throw new RangeError('Document batch commands must not be empty');
   if (command.commands.length > 1_000) throw new RangeError('Document batch cannot contain more than 1,000 commands');

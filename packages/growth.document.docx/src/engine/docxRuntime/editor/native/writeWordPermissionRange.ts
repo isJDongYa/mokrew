@@ -1,11 +1,11 @@
-import type { WordAstContext, WordDocumentEditCommand } from '../../wordTypes.js';
+import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import { getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { insertCommentBoundary } from './wordDocumentEditor.part02.js';
 import { validatedTextOffset, wordVisibleTextLength } from './wordDocumentEditor.part03.js';
 import { requireParagraph } from './wordDocumentEditor.part04.js';
 import { descendantElementsByLocalName, findParent, isWord, removeNode, wordAttribute, wordElement } from './wordDocumentEditor.part09.js';
 
-export function writeWordPermissionRange(context: WordAstContext, command: WordDocumentEditCommand) {
+export function writeWordPermissionRange(context: WordAstContext, command: WordCommand<'word.setEditableRange'>) {
   const all = (name: string) => descendantElementsByLocalName(context.root, name).filter(node => isWord(node, name));
   if (command.remove === true) {
     const id = typeof command.id === 'string' ? command.id : '';
@@ -20,13 +20,13 @@ export function writeWordPermissionRange(context: WordAstContext, command: WordD
   const { start, end } = command.range ?? {};
   // The legacy unqualified command explicitly grants the selected span to
   // everyone. Never widen a named or malformed recipient to that default.
-  const recipient = (key: string) => {
+  const recipient = (key: 'editor'|'group') => {
     if (command[key] !== undefined && command.range?.[key] !== undefined && command[key] !== command.range[key])
       throw new Error('允许编辑的用户或组存在冲突');
     return command[key] === undefined ? command.range?.[key] : command[key];
   };
   const editor = recipient('editor'), group = recipient('group');
-  if (['ed','edGrp','user','colFirst','colLast'].some(key => recipient(key) !== undefined))
+  if (['ed','edGrp','user','colFirst','colLast'].some(key => Object.hasOwn(command,key) || command.range && Object.hasOwn(command.range,key)))
     throw new Error('请使用 editor 或 group 指定允许编辑的正文区间');
   if (editor !== undefined && (group !== undefined || typeof editor !== 'string' || editor.trim() !== editor ||
       !editor || editor.length > 255 || /[\u0000-\u001f\ud800-\udfff]/u.test(editor)))

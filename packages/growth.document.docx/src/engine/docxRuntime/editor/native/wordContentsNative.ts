@@ -1,4 +1,4 @@
-import type { WordAstContext, WordDocumentEditCommand } from '../../wordTypes.js';
+import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import type { OoxmlQualifiedName, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE, findOoxmlElements, getOoxmlAttribute, ooxmlName } from '@mokrew/document/opc/ooxml/index';
 import { markLinkedFieldRefresh } from './wordLinkedFieldNative.js';
@@ -12,8 +12,8 @@ import { fieldControlRun, fieldTextRun } from './wordDocumentEditor.part03.js';
 import { ensureIgnorableNamespace, isWord, wordAttribute, wordElement, wordValElement, directWordChild,
   findParent, randomWordId } from './wordDocumentEditor.part09.js';
 
-export function writeWordHeadingContents(context: WordAstContext, command: WordDocumentEditCommand) {
-    const existing = command.startParagraphId && requireParagraph(context, command.startParagraphId);
+export function writeWordHeadingContents(context: WordAstContext, command: WordCommand<'word.writeHeadingContents'>) {
+    const existing = command.startParagraphId ? requireParagraph(context, command.startParagraphId) : undefined;
     const active = existing ? activeWordElements(context) : undefined;
     const group = existing && collectWordContentsGroups(context.body, active).find(item => item.start === existing);
     if (command.remove) return removeContents(context,command,existing,group);
@@ -54,9 +54,10 @@ export function writeWordHeadingContents(context: WordAstContext, command: WordD
         return name;
     };
 
-    const leader = ['none','dot','hyphen','underscore','middleDot'].includes(command.leader) ? command.leader : 'dot';
+    if (!command.rows) throw new Error('Missing DOCX contents rows');
+    const leader = command.leader && ['none','dot','hyphen','underscore','middleDot'].includes(command.leader) ? command.leader : 'dot';
     const previous = previousContentsRows(group);
-    const nodes = command.rows.map((row: Record<string, any>, index: number) => {
+    const nodes = command.rows.map((row, index) => {
         const source = row.referenced ? undefined : requireParagraph(context, row.paragraphId);
         const name = source && nameFor(source);
         const pad = (row.level - 1) * 280;
@@ -70,7 +71,7 @@ export function writeWordHeadingContents(context: WordAstContext, command: WordD
             ...(pad ? [wordElement(context, 'ind', [wordAttribute(context, 'left', String(pad))])] : []),
             wordValElement(context, 'outlineLvl', '9'),
         ]);
-        const properties = contentsParagraph(context, defaults, prior, command.replaceTabs);
+        const properties = contentsParagraph(context, defaults, prior, command.replaceTabs === true);
         const runs = contentsTitle(context, row.text, prior);
         if (row.page !== undefined) {
             runs.push(createRun(context, { text: command.alignRight === false ? ' ' : '\t' }));
@@ -94,6 +95,7 @@ export function writeWordHeadingContents(context: WordAstContext, command: WordD
     const first = nodes[0];
     if (!first) throw new Error('DOCX table of contents has no matching headings');
     if (!command.manual) {
+        if (!command.instruction) throw new Error('Missing DOCX contents instruction');
         first.children.splice(1, 0, fieldControlRun(context, 'begin'), fieldTextRun(context, 'instrText', command.instruction),
             fieldControlRun(context, 'separate'));
         const end = wordElement(context, 'p', [
@@ -113,7 +115,7 @@ export function writeWordHeadingContents(context: WordAstContext, command: WordD
         const length = group.parent.children.indexOf(group.end) - start + 1;
         group.parent.children.splice(start, length, ...nodes);
     } else {
-        const insertion=command.afterParagraphId&&requireParagraph(context,command.afterParagraphId);
+        const insertion=command.afterParagraphId?requireParagraph(context,command.afterParagraphId):undefined;
         if (insertion && findParent(context.root,insertion)!==context.body)
             throw new Error('Place the table of contents directly in the DOCX document body');
         const page=!!command.contentsPage;
@@ -127,7 +129,7 @@ export function writeWordHeadingContents(context: WordAstContext, command: WordD
             const title=createParagraph(context,[{text:command.english?'Contents':'目录',bold:true,fontSize:classic?22:18}],
                 {pageBreakBefore:true,alignment:classic?'center':'left',spaceAfter:18,keepNext:true});
             nodes.unshift(title);
-            const existing=following && isWord(following,'p') &&
+            const existing=following?.kind==='element' && isWord(following,'p') &&
               directWordChild(directWordChild(following,'pPr')??following,'pageBreakBefore');
             tail=!!following&&(!existing||['false','off','0'].includes(getOoxmlAttribute(existing,context.wordNamespace,'val')!));
             if(tail)nodes.push(createParagraph(context,[],{pageBreakBefore:true}));
@@ -166,7 +168,7 @@ function hasReplaceableContentsBoundary(group: Record<string, any>) {
 }
 
 
-function removeContents(context: WordAstContext,command: WordDocumentEditCommand,existing: OoxmlXmlElement,group: Record<string, any>) {
+function removeContents(context: WordAstContext,command: WordCommand<'word.writeHeadingContents'>,existing: OoxmlXmlElement|undefined,group: ReturnType<typeof collectWordContentsGroups>[number]|undefined) {
     if(!existing)throw new Error('请选择有效目录');
     const owner=contentsOwners(context.body).find(o=>o.rows[0]===existing&&o.manual===command.manual);
     if(owner?.locked)throw new Error('选中的目录已有其他内容或已锁定');
@@ -193,7 +195,7 @@ function removeContents(context: WordAstContext,command: WordDocumentEditCommand
     } else {
         // For unmarked imported fields remove only the validated field span.
         // A table cell or nested control may depend on its last paragraph.
-        if(group.parent!==context.body)throw new Error('请先移除目录外层的内容控件或表格限制');
+        if(!group||group.parent!==context.body)throw new Error('请先移除目录外层的内容控件或表格限制');
         const first=group.parent.children.indexOf(group.start),end=group.parent.children.indexOf(group.end);
         if(first<0||end<first)throw new Error('目录范围已失效');
         context.body.children.splice(first,end-first+1);

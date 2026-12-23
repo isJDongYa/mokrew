@@ -1,6 +1,6 @@
 import type {
   CommentsExtendedPart, CommentsIdsPart, DocumentTasksPart, WordAstContext, WordCommentTaskUserEdit,
-  WordDocumentEditCommand, WordPartChanges,
+  WordCommand, WordDocumentEditCommand, WordPartChanges,
 } from '../../wordTypes.js';
 import type {
   OoxmlDraftEntries, OoxmlXmlAttribute, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode, OoxmlXmlParent,
@@ -39,7 +39,7 @@ export function assertStableWordParagraphMark(paragraph: OoxmlXmlElement) {
 }
 
 function pasteWordParagraphs(context: WordAstContext, entries: OoxmlDraftEntries, partPath: string, command: Extract<WordDocumentEditCommand, { kind: 'word.pasteParagraphs' }>): void {
-    if (command.paragraphs.length === 0 || command.paragraphs.length > 10_000) {
+    if (command.fragment!==undefined || command.paragraphs.length === 0 || command.paragraphs.length > 10_000) {
         throw new TypeError('DOCX rich paste must contain between 1 and 10,000 paragraphs');
     }
     const paragraph = requireParagraph(context, command.paragraphId);
@@ -211,9 +211,10 @@ function createReviewPart(prefix: string, localName: string, namespace: string) 
     return { kind: 'document', children: [root] };
 }
 
-function insertWordBookmark(context: WordAstContext, command: WordDocumentEditCommand | { name: string; startOffset: number; endOffset: number; startParagraphId?: string; endParagraphId?: string; bookmarkId?: string }, localParagraph?: ReturnType<typeof requireParagraph>, reserved: OoxmlXmlElement[] = []) {
-    let startParagraph = localParagraph ?? requireParagraph(context, command.startParagraphId);
-    let endParagraph = localParagraph ?? requireParagraph(context, command.endParagraphId);
+function insertWordBookmark(context: WordAstContext, command: WordCommand<'word.insertBookmark'> | { name: string; startOffset: number; endOffset: number; startParagraphId?: string; endParagraphId?: string; bookmarkId?: string }, localParagraph?: ReturnType<typeof requireParagraph>, reserved: OoxmlXmlElement[] = []) {
+    let startParagraph = localParagraph ?? (command.startParagraphId && requireParagraph(context, command.startParagraphId));
+    let endParagraph = localParagraph ?? (command.endParagraphId && requireParagraph(context, command.endParagraphId));
+    if (!startParagraph || !endParagraph) throw new Error('Missing DOCX bookmark paragraph');
     const paragraphs = localParagraph ? [localParagraph] : wordParagraphs(context);
     const startParagraphIndex = paragraphs.indexOf(startParagraph);
     const endParagraphIndex = paragraphs.indexOf(endParagraph);
@@ -402,12 +403,12 @@ function updateCommentText(context: WordAstContext, comment: OoxmlXmlParent, tex
     return true;
 }
 
-function updateWordComment(documentPartPath: string, context: WordAstContext, command: WordDocumentEditCommand) {
+function updateWordComment(documentPartPath: string, context: WordAstContext, command: WordCommand<'word.updateComment'>) {
     const parts = context.partChanges;
     const id = command.commentId.trim();
     if (!id)
         throw new TypeError('DOCX comment id must not be empty');
-    const changedFields = ['text', 'author', 'initials', 'date']
+    const changedFields = (['text', 'author', 'initials', 'date'] as const)
         .filter((field) => command[field] !== undefined);
     if (changedFields.length === 0)
         throw new TypeError('DOCX comment update must contain at least one change');

@@ -13,6 +13,7 @@ type WordStory = {
 };
 
 type Drawing = {
+  type?:string;
   id?: string;
   drawingId?: string;
   drawingKind?: string;
@@ -23,15 +24,16 @@ type Drawing = {
     paragraphs?: { nativeId?: string }[];
   };
 };
-type Block = {
+export type StoryBlock = {
+  nativeId?:string;
   type:string;
   id?: string;
   runs?: readonly { image?: Drawing; text?: string }[];
-  rows?: readonly { cells?: readonly { blocks?: readonly Block[] }[] }[];
-  blocks?: readonly Block[];
+  rows?: readonly { cells?: readonly { blocks?: readonly StoryBlock[] }[] }[];
+  blocks?: readonly StoryBlock[];
 };
-type SeparateStory = { id: string; blocks: Block[]; paragraphId?: string; startParagraphId?: string };
-type PageStory = { partPath: string; type: string; inherited?: boolean; blocks: Block[] };
+type SeparateStory = { id: string; blocks: StoryBlock[]; paragraphId?: string; startParagraphId?: string };
+type PageStory = { partPath: string; type: string; inherited?: boolean; blocks: StoryBlock[] };
 type Slot = Pick<PageStory, 'type' | 'inherited' | 'partPath'>;
 type Sections = readonly {id:string; headers?:readonly Slot[]; footers?:readonly Slot[]}[];
 const origins = new WeakMap<Sections, Map<string, string>>();
@@ -62,7 +64,7 @@ export function storySource(sections: Sections, sectionId: string, kind: 'header
 }
 
 type Word = {
-  blocks: readonly Block[];
+  blocks: readonly StoryBlock[];
   sections: readonly { id: string; headers: PageStory[]; footers: PageStory[] }[];
   footnotes: SeparateStory[];
   endnotes: SeparateStory[];
@@ -77,13 +79,13 @@ type Package = {
   }[];
 };
 
-export function wordStories(word: Word, container: Package, blocksByStory?: Map<string, Block[]>): WordStory[] {
+export function wordStories(word: Word, container: Package, blocksByStory?: Map<string, StoryBlock[]>): WordStory[] {
   const result: WordStory[] = [];
   const pageStories = new Map<string, WordStory>();
   const shapeStories = new Map<string, WordStory>();
   const related = container.relationshipSets.find(set => set.sourcePart === container.documentPart)?.relationships ?? [];
 
-  function indexBlocks(blocks: readonly Block[], story: WordStory): void {
+  function indexBlocks(blocks: readonly StoryBlock[], story: WordStory): void {
     for (const block of blocks) {
       if (block.id) story.blockIds.push(block.id);
       else story.blockIds.push(story.id + ':block:' + story.blockIds.length);
@@ -122,7 +124,7 @@ export function wordStories(word: Word, container: Package, blocksByStory?: Map<
     }
   }
 
-  function add(kind: StoryKind, key: string, partPath: string, blocks: readonly Block[], anchorParagraphId?: string): WordStory {
+  function add(kind: StoryKind, key: string, partPath: string, blocks: readonly StoryBlock[], anchorParagraphId?: string): WordStory {
     const story = { id: 'word:story:' + kind + (key ? ':' + key : ''), kind, partPath, blockIds: [],
       ...(anchorParagraphId ? { anchorParagraphId } : {}) };
     blocksByStory?.set(story.id, [...blocks]);

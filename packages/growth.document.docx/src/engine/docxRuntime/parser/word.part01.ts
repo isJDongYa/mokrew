@@ -1423,9 +1423,9 @@ function parseAltChunk(element: OoxmlXmlElement, relationships: ReadonlyMap<stri
     const source = parseWordAltChunkSource(context.pkg, target);
     if (source.recovery) issue('damaged-import', {detail:source.recovery.detail});
     else if (source.sourceKind==='binary') issue('unsupported-import-type', {contentType:source.contentType});
-    const paragraph = (runs: readonly import('../wordTypes.js').WordAltChunkMaterializedRun[]) => ({ type: 'paragraph', text: runs.map(run => run.text).join(''), runs });
+    const paragraph = (runs: readonly import('../wordTypes.js').WordAltChunkMaterializedRun[]) => ({ type: 'paragraph' as const, text: runs.map(run => run.text).join(''), runs });
     const blocks = source.materialized.map(block => {
-        if (block.type === 'table') return { type: 'table', rows: block.rows.map(row => ({
+        if (block.type === 'table') return { type: 'table' as const, rows: block.rows.map(row => ({
             cells: row.map(runs => ({ blocks: [paragraph(runs)] })),
         })) };
         const heading = /^Heading([1-9])$/u.exec(block.styleId ?? '');

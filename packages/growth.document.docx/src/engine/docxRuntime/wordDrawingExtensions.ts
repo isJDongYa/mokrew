@@ -4,11 +4,7 @@ import type {NativeElement as Element} from './ast/wordNodes.js';
 import {modelNamespace,modelTiming} from './wordModel3d.js';
 import {drawingKeywords} from './wordDrawingTypes.js';
 
-type Flag = 'isCanvas' | 'shadowObscured';
-type Part = {kind:'contentPart'; relationshipId:string; bwMode?:string; name?:string};
-type Member = {kind:'lineSketchStyleProps'|'classification'|'hlinkClr'; memberId:string; uri:string;
-  value?:string; relationshipId?:string; preset?:string; seed?:string; sd?:string};
-type Extension = {kind:Flag;value:boolean}|Part|Member|NonNullable<ReturnType<typeof modelTiming>>['extension'];
+import type { Flag, Part, Member, Extension } from './ast/drawingExtensions.js';
 type Target = {extension:Extension; parent:Element; node:Element};
 const tags = {
   isCanvas:'{42C33886-CC25-47F2-ACA8-312CCD89CECE}',

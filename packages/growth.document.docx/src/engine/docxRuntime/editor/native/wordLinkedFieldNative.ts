@@ -1,4 +1,5 @@
-import type { WordAstContext, WordDocumentEditCommand } from '../../wordTypes.js';
+import type { WordFieldCache } from '../../wordCommandInputs.js';
+import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import type { OoxmlDraftEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { cacheNamespace } from '../../fieldCache.js';
 import { OOXML_NAMESPACE, ooxmlName, cloneOoxmlNode, getOoxmlAttribute, setOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/index';
@@ -9,7 +10,7 @@ import { addWordImage } from './wordDocumentEditor.part07.js';
 import { removeRelationshipAndUnusedPart } from './wordDocumentEditor.part08.js';
 import { directWordChild, ensureIgnorableNamespace, ensureNamespace, findParent, isWord, partRelationshipById, wordName, wordRelationshipNamespace } from './wordDocumentEditor.part09.js';
 
-export function markFieldRefresh(context: WordAstContext,anchor: OoxmlXmlElement,command: WordDocumentEditCommand) {
+export function markFieldRefresh(context: WordAstContext,anchor: OoxmlXmlElement,command: Pick<WordFieldCache,'stamp'|'revisionDate'>) {
   if(!command.stamp)return;
   let prefix='mkField',suffix=0;
   for(;;){
@@ -20,10 +21,10 @@ export function markFieldRefresh(context: WordAstContext,anchor: OoxmlXmlElement
   ensureIgnorableNamespace(context.root,prefix,cacheNamespace);
   const updatedAt=command.revisionDate??new Date().toISOString();
   for(const [name,value] of Object.entries({...command.stamp,updatedAt}))
-    setOoxmlAttribute(anchor,ooxmlName(prefix,name,cacheNamespace),value as string | undefined);
+    setOoxmlAttribute(anchor,ooxmlName(prefix,name,cacheNamespace),value);
 }
 
-export function markLinkedFieldRefresh(context: WordAstContext, command: WordDocumentEditCommand) {
+export function markLinkedFieldRefresh(context: WordAstContext, command: WordFieldCache) {
   const paragraph = requireParagraph(context, command.paragraphId);
   const active = activeWordElements(context);
   const field = scanWordParagraphFields(paragraph, node => active.has(node)).fields[command.ordinal];
@@ -37,13 +38,14 @@ export function markLinkedFieldRefresh(context: WordAstContext, command: WordDoc
   return { paragraph, field, anchor };
 }
 
-export function writeWordLinkedFieldCache(entries: OoxmlDraftEntries, path: string, context: WordAstContext, command: WordDocumentEditCommand) {
+export function writeWordLinkedFieldCache(entries: OoxmlDraftEntries, path: string, context: WordAstContext, command: WordCommand<'word.writeLinkedFieldCache'>) {
   const { paragraph, field, anchor } = markLinkedFieldRefresh(context, command);
   const makeRuns = () => {
-    if (!command.picture) return command.runs.map((run: any) => createRun(context, run));
+    if (!command.picture) return command.runs.map(run => createRun(context, run));
     const imageParagraph = addWordImage(entries, path, context, command.picture);
     const run = directWordChild(imageParagraph, 'r');
-    if (context.wordPrefix !== 'w') ensureNamespace(run!, 'w', context.wordNamespace);
+    if (!run) throw new Error('Missing linked image run');
+    if (context.wordPrefix !== 'w') ensureNamespace(run, 'w', context.wordNamespace);
     return [run];
   };
   let removed;

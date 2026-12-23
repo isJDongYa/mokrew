@@ -376,7 +376,7 @@ function setWordTrackChanges(documentPartPath: string, context: WordAstContext, 
     writeWordSettingsPart(context, settings);
 }
 
-function setWordDocumentProtection(documentPartPath: string, context: WordAstContext, protection: Record<string, any>) {
+function setWordDocumentProtection(documentPartPath: string, context: WordAstContext, protection: import('../../wordTypes.js').WordCommand<'word.setDocumentProtection'>['protection']) {
     if (protection === null) {
         const settings = openWordSettingsPart(documentPartPath, context);
         if (!settings)
@@ -409,7 +409,7 @@ function setWordDocumentProtection(documentPartPath: string, context: WordAstCon
         insertWordSetting(settings.root, target);
     }
     const strict = current.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml;
-    const lexical = (value: any) => strict ? String(value) : value ? '1' : '0';
+    const lexical = (value: boolean) => strict ? String(value) : value ? '1' : '0';
     setOoxmlAttribute(target, wordAttribute(current, 'edit', '').name, protection.edit);
     setOoxmlAttribute(target, wordAttribute(current, 'enforcement', '').name, lexical(protection.enforcement));
     setOoxmlAttribute(target, wordAttribute(current, 'formatting', '').name, lexical(protection.formatting));

@@ -1,4 +1,4 @@
-import type { WordAstContext, WordDocumentEditCommand } from '../../wordTypes.js';
+import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { markFieldRefresh } from './wordLinkedFieldNative.js';
 import { findOoxmlElements, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
@@ -6,7 +6,7 @@ import { readWordDatabaseInstruction, scanWordDatabaseFields } from '../../wordD
 import { createRun, createTable } from './wordDocumentEditor.part06.js';
 import { directWordChild, isWord, wordElement, wordName } from './wordDocumentEditor.part09.js';
 
-export function writeWordDatabaseCache(context: WordAstContext, command: WordDocumentEditCommand) {
+export function writeWordDatabaseCache(context: WordAstContext, command: WordCommand<'word.writeDatabaseCache'>) {
   const group = scanWordDatabaseFields(context.body)[command.ordinal];
   const declaration = group && readWordDatabaseInstruction(group.instruction);
   if (!declaration || group.locked || group.instruction !== command.instruction) throw new Error('The DOCX DATABASE field changed before refreshing');
@@ -15,7 +15,9 @@ export function writeWordDatabaseCache(context: WordAstContext, command: WordDoc
     throw new Error('The old DOCX DATABASE result contains annotated or embedded material');
   }
   const values = command.rows;
-  const table = createTable(context, values.length, values[0].length);
+  const first = values[0];
+  if (!first?.length) throw new Error('Empty DOCX database table');
+  const table = createTable(context, values.length, first.length);
   const originals = table.children.filter((node): node is OoxmlXmlElement => node.kind === 'element' && isWord(node, 'tr'));
   for (const [rowIndex, row] of originals.entries()) {
     const cells = row.children.filter((node): node is OoxmlXmlElement => node.kind === 'element' && isWord(node, 'tc'));
@@ -25,7 +27,9 @@ export function writeWordDatabaseCache(context: WordAstContext, command: WordDoc
     }
     for (const [columnIndex, cell] of cells.entries()) {
       const paragraph = directWordChild(cell, 'p');
-      paragraph!.children = [createRun(context, { text: values[rowIndex][columnIndex], ...(declaration.header && rowIndex === 0 ? { bold: true } : {}) })];
+      const text = values[rowIndex]?.[columnIndex];
+      if (!paragraph || text === undefined) throw new Error('Invalid DOCX database cell');
+      paragraph.children = [createRun(context, { text, ...(declaration.header && rowIndex === 0 ? { bold: true } : {}) })];
     }
   }
   const before = group.table ?? group.end;

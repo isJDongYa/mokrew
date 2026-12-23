@@ -6,16 +6,7 @@ import { DocxPartStore } from '../opc/partStore.js';
 
 type Element = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
 type Node = import('@mokrew/document/opc/ooxml/index').OoxmlXmlNode;
-type Link={id:string;type:string;targetMode:string;resolvedTarget?:string};
-type RecordPart={sourcePart?:string;relationshipPart:string;relationships:readonly Link[]};
-type Author={author?:string;initials?:string;presence?:unknown};
-type Block={runs?:{hidden?:boolean;text?:string}[];rows?:{cells:{blocks:Block[]}[]}[]};
-type Source={
-  mainPart:DocxXmlPart;xmlParts:readonly DocxXmlPart[];
-  container:{propertyParts:Record<string,string>;parts:{path:string;contentType:string}[];relationshipSets:RecordPart[]};
-  word:{comments:Author[];revisions:Author[];people?:{records:Author[]};blocks:Block[];
-    fields:{instruction:string}[];databaseFields?:unknown[];commentTasks?:unknown[]};
-};
+type Source = import('../wordTypes.js').WordSessionSnapshot;
 const reviewPart=/^application\/vnd\.(?:openxmlformats-officedocument\.wordprocessingml\.(?:comments(?:Extended|Extensible|Ids)?|people)|ms-office\.documenttasks)\+xml$/iu;
 const propertyPart=/^application\/vnd\.openxmlformats-(?:package\.core-properties|officedocument\.(?:extended|custom)-properties)\+xml$/iu;
 const linked=/^(?:INCLUDETEXT|INCLUDEPICTURE|LINK|HYPERLINK|RD|DATABASE|DDE|DDEAUTO|IMPORT|INCLUDE)(?:\s|$)/iu;
@@ -31,19 +22,19 @@ function hidden(e:Element){
 
 function selectedParts(source:Source){
   const {propertyParts,parts,relationshipSets}=source.container;
-  const metadata=new Set(parts.filter(p=>propertyPart.test(p.contentType)).map(p=>p.path));
+  const metadata=new Set(parts.filter(p=>propertyPart.test(p.contentType ?? '')).map(p=>p.path));
   for(const path of Object.values(propertyParts))if(path)metadata.add(path);
   for(const set of relationshipSets)if(!set.sourcePart)for(const rel of set.relationships)
     if(rel.type===ns.relationships+'/metadata/thumbnail'&&rel.resolvedTarget)metadata.add(rel.resolvedTarget);
-  const review=new Set(parts.filter(p=>reviewPart.test(p.contentType)).map(p=>p.path));
+  const review=new Set(parts.filter(p=>reviewPart.test(p.contentType ?? '')).map(p=>p.path));
   return {metadata,review};
 }
 
-function countHidden(blocks:Block[]):number{
+function countHidden(blocks:Source['word']['blocks']):number{
   let count=0;
   for(const b of blocks){
-    for(const r of b.runs??[])if(r.hidden&&r.text)count++;
-    for(const row of b.rows??[])for(const c of row.cells)count+=countHidden(c.blocks);
+    if(b.type==='paragraph')for(const r of b.runs)if(r.hidden&&r.text)count++;
+    if(b.type==='table')for(const row of b.rows)for(const c of row.cells)count+=countHidden(c.blocks);
   }
   return count;
 }
@@ -78,14 +69,14 @@ export function checkInspectionCopy(source:Source,cold:Source,clean:boolean){
   if(clean){
     const scope=inspectionScope(cold);
     if(scope.reviewers||scope.anchors||scope.reviewParts||scope.hiddenRuns||scope.metadata.length||scope.external||
-        scope.linkedFields||scope.variables||word.comments.length||word.revisions.length||word.commentTasks?.length)throw incomplete();
+        scope.linkedFields||scope.variables||word.comments.length||word.revisions.length||'commentTasks' in word && Array.isArray(word.commentTasks) && word.commentTasks.length)throw incomplete();
     return;
   }
   const original=source.word;
   const rows=(w:Source['word'])=>[...w.comments,...w.revisions,...w.people?.records??[]];
   const before=rows(original),after=rows(word);
   if(original.comments.length!==word.comments.length||original.revisions.length!==word.revisions.length||
-      before.length!==after.length||after.some(item=>item.initials||item.presence||!/^Reviewer [1-9]\d*$/u.test(item.author??'')))throw incomplete();
+      before.length!==after.length||after.some(item=>'initials' in item && item.initials || 'presence' in item && item.presence ||!/^Reviewer [1-9]\d*$/u.test(item.author??'')))throw incomplete();
   const aliases=new Map<string,string>();
   for(const [i,item] of before.entries()){
     const id=item.author??'',name=after[i]!.author!;
@@ -150,7 +141,7 @@ export function cleanInspectionParts(source:Source,input:ReadonlyMap<string,Uint
   const drop=new Set([...metadata,...review]);
   if(drop.has(source.mainPart.path))throw incomplete();
   for(const part of source.container.parts)if(metadata.has(part.path)&&
-      !propertyPart.test(part.contentType)&&!/^image\//iu.test(part.contentType))throw incomplete();
+      !propertyPart.test(part.contentType ?? '')&&!/^image\//iu.test(part.contentType ?? ''))throw incomplete();
   const drafts:OoxmlPartDrafts={
     has:path=>parts.has(path)||entries.has(path),
     keys:()=>new Set([...parts.keys(),...entries.keys()]),

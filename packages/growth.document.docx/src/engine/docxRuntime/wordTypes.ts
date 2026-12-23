@@ -1,67 +1,10 @@
+import type { RunProperties } from './ast/wordFormatting.js';
 import type {
   OfficeAltChunkSourceElement, OoxmlDraftEntries, OoxmlPackageModel, OoxmlXmlAttribute,
   OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlParent,
 } from '@mokrew/document/opc/ooxml/index';
 import type { OoxmlPartDrafts } from '@mokrew/document/opc/ooxml/xmlAst';
-type WordExtensionKind =
-  | 'word.addDropCap'
-  | 'word.autoFitTable'
-  | 'word.convertTableToText'
-  | 'word.convertTextToTable'
-  | 'word.distributeTableColumns'
-  | 'word.distributeTableRows'
-  | 'word.editTextBoxParagraph'
-  | 'word.linkTextBoxes'
-  | 'word.moveTable'
-  | 'word.positionTable'
-  | 'word.reshapeTable'
-  | 'word.resizeTable'
-  | 'word.resizeTableColumn'
-  | 'word.setTableOuterBorders'
-  | 'word.setTextBoxDirection'
-  | 'word.setTextBoxText'
-  | 'word.sortParagraphs'
-  | 'word.sortTableRows'
-  | 'word.splitTable'
-  | 'word.updateStyle'
-  | 'word.moveMath' | 'word.editNoteRange'
-  | 'document.batch' | 'document.removeDigitalSignatures'
-  | 'word.anonymizeReviewers' | 'word.answerFieldPrompt' | 'word.appendPages'
-  | 'word.applyBibliographyStyle' | 'word.applyComparisonEdits' | 'word.applyFieldEdits'
-  | 'word.applyListEdits' | 'word.changeDiagramLevel' | 'word.convertEndnoteToFootnote'
-  | 'word.convertFootnoteToEndnote' | 'word.createStyle' | 'word.deleteBookmark'
-  | 'word.deleteDiagramNode' | 'word.deleteHardBreak' | 'word.deleteLastTableBand'
-  | 'word.deleteSection' | 'word.deleteStyle' | 'word.deleteTable'
-  | 'word.editList' | 'word.editLocalDiagram' | 'word.editMathSlot'
-  | 'word.editNoteRange' | 'word.editPageStory' | 'word.editTextSelection'
-  | 'word.extractPages' | 'word.fillLegacyFormField' | 'word.flattenMailMergeFields'
-  | 'word.groupShapes' | 'word.insertBibliography' | 'word.insertBookmark'
-  | 'word.insertCanvas' | 'word.insertCaption' | 'word.insertCaptionReference'
-  | 'word.insertChart' | 'word.insertCitation' | 'word.insertContentControl'
-  | 'word.insertCoverPage' | 'word.insertDiagram' | 'word.insertDiagramNode'
-  | 'word.insertDocumentContent' | 'word.insertFileAttachment' | 'word.insertHardBreak'
-  | 'word.insertHeadingContents' | 'word.insertIndex' | 'word.insertShape'
-  | 'word.insertTextBox' | 'word.insertWordArt' | 'word.joinParagraphs'
-  | 'word.markIndexEntry' | 'word.moveChapter' | 'word.moveImageAnchor'
-  | 'word.moveMath' | 'word.pasteTable' | 'word.patchTableCellBorders'
-  | 'word.refreshDatabaseField' | 'word.refreshDiagramDrawing' | 'word.refreshFields'
-  | 'word.refreshLinkedField' | 'word.refreshReferencedContents' | 'word.removeContentControl'
-  | 'word.renameBookmark' | 'word.reorderTableBand' | 'word.replaceFileAttachment'
-  | 'word.replaceFoundRanges' | 'word.replaceImage' | 'word.replaceTextAsRevision'
-  | 'word.resolveRevisions' | 'word.selectAutoTextFieldEntry' | 'word.setBibliographyStyle'
-  | 'word.setContentControlBinding' | 'word.setCustomProperty' | 'word.setDocumentProtection'
-  | 'word.setDocumentTheme' | 'word.setEditableRange' | 'word.setEmbeddedObjectPreview'
-  | 'word.setGreetingFallback' | 'word.setHyperlinkTarget' | 'word.setMailMergeMappings'
-  | 'word.setMailMergeRecipientIncluded' | 'word.setMailMergeSource' | 'word.setMathFont'
-  | 'word.setPageBackground' | 'word.setParagraphColumnBreak' | 'word.setPhoneticGuide'
-  | 'word.setRunFormat' | 'word.setSectionLineNumbers' | 'word.setSectionPageBorders'
-  | 'word.setSectionWatermark' | 'word.setTableBorderEdge' | 'word.shiftImageLayer'
-  | 'word.splitAtSelection' | 'word.toggleMathNumber' | 'word.transformText'
-  | 'word.updateBibliographySource' | 'word.updateComment' | 'word.updateContentControlOptions'
-  | 'word.updateHeadingContents' | 'word.writeCaption' | 'word.writeCaptionReference'
-  | 'word.writeDatabaseCache' | 'word.writeHeadingContents' | 'word.writeLinkedFieldCache'
-  | 'word.writeMailMergeRecipientRules' | 'word.writeMathLinear';
-
+import type { WordAdditionalInputs, PictureGeometry, PictureAppearance, ChartOption } from './wordCommandInputs.js';
 type WordAttachmentImage = {
   fileName: string;
   mimeType: 'image/png' | 'image/jpeg' | 'image/gif';
@@ -108,7 +51,7 @@ export type WordListInstance = {
 type WordListPlan = {edits:readonly WordNumberingChange[];create?:WordListInstance;continuations:readonly WordListInstance[]};
 
 // Commands implemented by the individual editors carry editor-specific fields.
-type WordEditorInputs = {
+type WordEditorInputs = WordAdditionalInputs & {
   'word.insertHardBreak': {paragraphId:string;offset:number;breakType:'page'|'column'|'blank';count?:number};
   'word.deleteHardBreak': {paragraphId:string;ordinal:number;breakType:'page'|'column'};
   'word.moveChapter': {sourceHeadingId:string;targetHeadingId:string;position:'before'|'after';endBeforeId?:string;insertBeforeId?:string};
@@ -119,25 +62,26 @@ type WordEditorInputs = {
   'word.insertFileAttachment': WordFileInsertion;
   'word.replaceFileAttachment': WordFileReplacement;
   'word.setEmbeddedObjectPreview': WordEmbeddedPreview;
-  'word.insertDiagramNode': {nodeId?: string; position?: 'child' | 'before' | 'after'; text: string};
-  'word.changeDiagramLevel': {nodeId: string; direction: 'promote' | 'demote'};
+  'word.insertDiagramNode': {drawingId:string;nodeId?: string; position?: 'child' | 'before' | 'after'; text: string};
+  'word.changeDiagramLevel': {drawingId:string;nodeId: string; direction: 'promote' | 'demote'};
 };
 
 type WordExtensionCommand = {
-  [K in WordExtensionKind]: { readonly kind: K; readonly [field: string]: any } & (K extends keyof WordEditorInputs ? WordEditorInputs[K] : {})
-}[WordExtensionKind];
+  [K in keyof WordEditorInputs]: {readonly kind:K} & WordEditorInputs[K]
+}[keyof WordEditorInputs];
 
 export type WordDocumentEditCommand = (WordExtensionCommand | WordCoreCommand) & {
-  readonly [field: string]: any;
   readonly revisionDate?: string;
   readonly revisionAuthor?: string;
 };
 
-export type WordCommand<K extends WordDocumentEditCommand['kind']> = Extract<WordDocumentEditCommand,{kind:K}>;
+type WordCommandByKind = {[C in WordDocumentEditCommand as C['kind']]: C};
+export type WordCommand<K extends keyof WordCommandByKind> = WordCommandByKind[K];
 
 type WordCoreCommand =
   | Readonly<{
       readonly kind: 'word.setParagraph';
+      adjacentInsertionId?:string; materializeDirect?:boolean;
       readonly paragraphId: string;
       readonly runs: readonly WordTextRunEdit[];
       readonly paragraphFormat?: WordParagraphFormatEdit;
@@ -146,6 +90,7 @@ type WordCoreCommand =
     }>
   | Readonly<{
       readonly kind: 'word.setParagraphFormat';
+      defaultTabStop?:number;materializeDirect?:boolean;
       readonly paragraphId: string;
       readonly paragraphFormat: WordParagraphFormatEdit;
       readonly revisionAuthor?: string;
@@ -163,6 +108,18 @@ type WordCoreCommand =
     }>
   | Readonly<{
       readonly kind: 'word.pasteParagraphs';
+      fragment:import('@mokrew/docx-shared/clipboard-paste').Fragment;
+      readonly paragraphId:string;
+      readonly startOffset:number;
+      readonly endOffset:number;
+      readonly target?:{storyId?:string;tableId?:string;rowId?:string;cellId?:string;kind?:string};
+      readonly expectedText?:string;
+      readonly styleMode?:'source'|'destination';
+      readonly paragraphs?:never;
+    }>
+  | Readonly<{
+      readonly kind:'word.pasteParagraphs';
+      readonly fragment?:never;
       readonly paragraphId: string;
       readonly removeParagraphIds?: readonly string[];
       readonly beforeRuns: readonly WordTextRunEdit[];
@@ -188,6 +145,7 @@ type WordCoreCommand =
     }>
   | Readonly<{
       readonly kind: 'word.moveText';
+      copy?:boolean;newParagraphIds?:string[];
       readonly startParagraphId: string;
       readonly startOffset: number;
       readonly endParagraphId: string;
@@ -207,6 +165,7 @@ type WordCoreCommand =
     }>
   | Readonly<{
       readonly kind: 'word.insertTable';
+      position?:'before'|'after';
       readonly afterParagraphId?: string;
       readonly rows: number;
       readonly columns: number;
@@ -251,6 +210,7 @@ type WordCoreCommand =
     }>
   | Readonly<{
       readonly kind: 'word.insertTableColumn';
+      cellId?:string;
       readonly tableId: string;
       readonly referenceCellId: string;
       readonly gridOffset: number;
@@ -259,6 +219,7 @@ type WordCoreCommand =
     }>
   | Readonly<{
       readonly kind: 'word.deleteTableColumn';
+      referenceCellId?:string;
       readonly tableId: string;
       readonly cellId: string;
       readonly revisionAuthor?: string;
@@ -277,6 +238,7 @@ type WordCoreCommand =
     }>
   | Readonly<{
       readonly kind: 'word.insertPageBreak';
+      position?:'before'|'after';tableId?:string;
       readonly afterParagraphId?: string;
     }>
   | Readonly<{
@@ -309,6 +271,7 @@ type WordCoreCommand =
     }>
   | Readonly<{
       readonly kind: 'word.insertNote';
+      noteId?:string;brackets?:boolean;customMark?:string;
       readonly noteType: 'footnote' | 'endnote';
       readonly paragraphId: string;
       readonly offset: number;
@@ -335,6 +298,7 @@ type WordCoreCommand =
     }>
   | Readonly<{
       readonly kind: 'word.splitParagraph';
+      newParagraphId?:string;
       readonly paragraphId: string;
       readonly beforeRuns: readonly WordTextRunEdit[];
       readonly afterRuns: readonly WordTextRunEdit[];
@@ -346,8 +310,9 @@ type WordCoreCommand =
       readonly secondParagraphId: string;
       readonly runs: readonly WordTextRunEdit[];
     }>
-  | Readonly<{
+  | Readonly<PictureGeometry & {
       readonly kind: 'word.insertImage';
+      paragraphId?:string;offset?:number;svgBase64?:string;
       readonly afterParagraphId?: string;
       readonly base64: string;
       readonly mimeType: 'image/png' | 'image/jpeg' | 'image/gif';
@@ -356,8 +321,9 @@ type WordCoreCommand =
       readonly width?: number;
       readonly height?: number;
     }>
-  | Readonly<{
+  | Readonly<PictureAppearance & {
       readonly kind: 'word.setImageProperties';
+      storyId?:string;partPath?:string;
       readonly drawingId: string;
       readonly alt?: string;
       readonly width?: number;
@@ -370,6 +336,7 @@ type WordCoreCommand =
     }>
   | Readonly<{
       readonly kind: 'word.insertInk';
+      placement?:string;
       readonly afterParagraphId?: string;
       readonly name?: string;
       readonly alt?: string;
@@ -380,12 +347,19 @@ type WordCoreCommand =
     }>
   | Readonly<{
       readonly kind: 'word.updateInk';
+      traceId?:string;removeRecognition?:import('./wordInkRecognition.js').Recognition;points?:WordInkPointEdit[];
       readonly drawingId: string;
       readonly brush: WordInkBrushEdit;
       readonly traces: readonly WordInkTraceEdit[];
     }>
   | Readonly<{
       readonly kind: 'word.updateChart';
+      chartType?:string;repairAxisIds?:boolean;formatOptions?:ChartOption[];drawingOptions?:ChartOption[];
+      userShape?:import('./wordChartDrawing.js').Change;
+      removeExtension?:{key:string;signature:string};
+      restoreFilter?:{kind:'point';key:string;signature:string}|{plotIndex:number;index:number;kind:'series'|'categories'|'title'};
+      plotSpacing?:{plotIndex:number;gapWidth?:number;gapDepth?:number;overlap?:number};axisLabelOffset?:{axisId:string;percent:number};
+      embeddedSeries?:WordChartSeriesEdit & {valueFormula?:string};
       readonly drawingId: string;
       readonly title?: string;
       readonly legend?: Readonly<{
@@ -398,13 +372,14 @@ type WordCoreCommand =
     }>
   | Readonly<{
       readonly kind: 'word.updateDiagram';
+      definition?:{part:string;options:ChartOption[]};
       readonly drawingId: string;
       readonly nodes: readonly Readonly<{
         readonly id: string;
         readonly text: string;
       }>[];
     }>
-  | Readonly<{
+  | Readonly<PictureAppearance & {
       readonly kind: 'word.updateDrawing';
       readonly drawingId: string;
       readonly name?: string;
@@ -447,10 +422,12 @@ type WordCoreCommand =
     }>
   | Readonly<{
       readonly kind: 'word.deleteDrawing';
+      storyId?:string;partPath?:string;
       readonly drawingId: string;
     }>
   | Readonly<{
       readonly kind: 'word.materializeAltChunk';
+      partPath?:string;materialized?:WordAltChunkMaterializedBlock[];
       readonly altChunkId: string;
     }>
   | Readonly<{
@@ -459,12 +436,16 @@ type WordCoreCommand =
     }>
   | Readonly<{
       readonly kind: 'word.updateContentControl';
+      range?:{text?:string;startOffset:number;endOffset:number;formatOnly?:boolean;runs?:WordTextRunEdit[];
+        newParagraphId?:string;styleMode?:string;format?:import('./wordCommandInputs.js').WordRunPatch;paragraph?:number};
+      emptyPrompt?:string;newPlaceholder?:string;
       readonly contentControlId: string;
       readonly value?: string;
       readonly checked?: boolean;
     }>
   | Readonly<{
       readonly kind: 'word.insertRepeatingSectionItem';
+      copy?:boolean;
       readonly contentControlId: string;
       readonly itemIndex: number;
       readonly position: 'before' | 'after';
@@ -486,6 +467,7 @@ type WordCoreCommand =
     }>
   | Readonly<{
       readonly kind: 'word.updateField';
+      keepResult?:boolean;
       readonly fieldId: string;
       readonly instruction?: string;
       readonly result?: string;
@@ -494,6 +476,7 @@ type WordCoreCommand =
     }>
   | Readonly<{
       readonly kind: 'word.deleteField';
+      keepResult?:boolean;
       readonly fieldId: string;
     }>
   | Readonly<{
@@ -615,6 +598,12 @@ type WordCoreCommand =
     }>
   | Readonly<{
       readonly kind: 'word.setSectionLayout';
+      mirrorMargins?:boolean;gutterAtTop?:boolean;bordersDoNotSurroundHeader?:boolean;
+      bordersDoNotSurroundFooter?:boolean;alignBordersAndEdges?:boolean;textDirection?:string;
+      noteNumbering?:{noteType:'footnote'|'endnote';position:string;format:string;start:number;restart:string};
+      pageNumberStart?:number|null;pageNumberFormat?:string|null;pageChapterStyle?:number|null;
+      pageChapterSeparator?:string|null;verticalAlignment?:string|null;
+      grid?:import('./ast/wordFormatting.js').WordPageLayout['grid']|null;
       readonly sectionId?: string;
       readonly orientation?: 'portrait' | 'landscape';
       readonly pageWidth?: number;
@@ -632,11 +621,13 @@ type WordCoreCommand =
         readonly count: number;
         readonly spacing: number;
         readonly separator: boolean;
+        readonly items?:{width:number;spacing?:number}[];
       }>;
       readonly sectionStart?: 'nextPage' | 'continuous' | 'evenPage' | 'oddPage';
     }>;
 
-export interface WordTextRunEdit {
+export interface WordTextRunEdit extends RunProperties {
+  readonly format?: import('./wordCommandInputs.js').WordRunPatch;
   readonly text: string;
   readonly lastRenderedPageBreak?: true;
   readonly dynamicBlock?: Readonly<{
@@ -697,8 +688,6 @@ export interface WordTextRunEdit {
     readonly verticalCompress?: boolean;
   }>;
   readonly color?: string;
-  readonly highlight?: string;
-  readonly verticalAlign?: 'superscript' | 'subscript';
   linkTip?: string;
   linkHistory?: boolean;
   highAnsiFont?: string;
@@ -978,18 +967,30 @@ export interface WordCommentTaskUserEdit {
   readonly userProvider: string;
 }
 
+export type TextBoxWarning = {
+    reason: 'text-box-alternates-preserved';
+    id: string;
+    selected: number | 'fallback';
+    preserved: readonly (number | 'fallback')[];
+};
+
+export type WordDonor = {
+  archive:ReturnType<typeof import('@mokrew/document/opc/opc/package').readOoxmlArchive>;
+  ast:WordSessionSnapshot;
+  key:string;
+};
 export interface WordPartChanges extends OoxmlPartDrafts {
-  report(warning: unknown): void;
+  report(warning: TextBoxWarning): void;
   readonly documentPart: string;
   readonly numberingPart?: string;
   readonly stylePart?: string;
   readonly sourcePackage: OoxmlPackageModel;
-  readonly importCache: Map<string, string>;
+  readonly importCache: Map<string, WordDonor>;
   inspect(path: string): OoxmlXmlDocument;
   peek(path: string): OoxmlXmlDocument | undefined;
   delete(path: string): boolean;
   fork(source: string, target: string): void;
-  definitionPart(role: 'numbering' | 'styles', conventional: string): string;
+  definitionPart(role: 'numbering' | 'styles', conventional: string): string | undefined;
   boundControlIds(): string[];
   createWorkbook(path:string,series:readonly import('@mokrew/document/drawing/chart-creation').OfficeChartSeriesData[],strict:boolean):void;
   workbook(path:string):{

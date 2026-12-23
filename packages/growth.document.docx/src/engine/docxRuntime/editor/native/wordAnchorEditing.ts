@@ -1,4 +1,4 @@
-import type { WordAstContext, WordDocumentEditCommand } from '../../wordTypes.js';
+import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { forgetPlacementEdit } from './wordNativeVersions.js';
 import {
@@ -20,12 +20,12 @@ const relativePositions = {
   positionV: new Set(['page', 'margin', 'paragraph', 'line', 'topMargin', 'bottomMargin', 'insideMargin', 'outsideMargin']),
 };
 
-const wrapKeys = ['left','top','right','bottom'];
+const wrapKeys = ['left','top','right','bottom'] as const;
 const coord = (value: number) => Number.isSafeInteger(value) && value >= -27273042329600 && value <= 27273042316900;
-function patchWordDrawingWrap(placement: OoxmlXmlElement, command: WordDocumentEditCommand) {
+function patchWordDrawingWrap(placement: OoxmlXmlElement, command: import('../../wordCommandInputs.js').PictureWrap) {
   const wp = placement.name.namespaceUri;
   const wrap = childOoxmlElements(placement, wp).find(node => wordAnchorWraps.has(node.name.localName))!;
-  const flag = (node: OoxmlXmlElement | undefined, name: string | undefined, value: number) => setOoxmlAttribute(node!, ooxmlName('', name!, ''), String(value));
+  const flag = (node: OoxmlXmlElement | undefined, name: string | undefined, value: number|string) => setOoxmlAttribute(node!, ooxmlName('', name!, ''), String(value));
   const tag = (name: string) => ooxmlName(placement.name.prefix, name, wp);
   if (command.wrapSide !== undefined) {
     if (!['wrapSquare','wrapTight','wrapThrough'].includes(wrap?.name.localName!)
@@ -46,9 +46,9 @@ function patchWordDrawingWrap(placement: OoxmlXmlElement, command: WordDocumentE
       return point;
     });
   }
-  for (const [field, patch] of [['distance', command.wrapDistances], ['effect', command.effectExtent]]) {
+  for (const [field, patch] of [['distance', command.wrapDistances], ['effect', command.effectExtent]] as const) {
     if (patch === undefined) continue;
-    if (!patch || typeof patch !== 'object' || !Object.keys(patch).length || Object.keys(patch).some(k=>!wrapKeys.includes(k)))
+    if (!patch || typeof patch !== 'object' || !Object.keys(patch).length || Object.keys(patch).some(k=>!wrapKeys.some(key=>key===k)))
       throw new TypeError('Invalid DOCX drawing ' + field);
     let effect;
     if (field === 'effect') {
@@ -78,9 +78,9 @@ function patchWordDrawingWrap(placement: OoxmlXmlElement, command: WordDocumentE
   }
 }
 
-export function patchWordAnchorOptions(anchor: OoxmlXmlElement, command: Record<string, any>) {
+export function patchWordAnchorOptions(anchor: OoxmlXmlElement, command: Omit<WordCommand<'word.setImageProperties'>,'kind'>) {
   if (!isWordDrawingAnchor(anchor)) {
-    if (anchor.name.localName === 'inline') patchWordDrawingWrap(anchor, command as WordDocumentEditCommand);
+    if (anchor.name.localName === 'inline') patchWordDrawingWrap(anchor, command);
     return;
   }
   const wp = anchor.name.namespaceUri;
@@ -90,7 +90,7 @@ export function patchWordAnchorOptions(anchor: OoxmlXmlElement, command: Record<
     if (typeof command.behindText !== 'boolean') throw new TypeError('Invalid DOCX drawing stacking plane');
     setOoxmlAttribute(anchor, ooxmlName('', 'behindDoc', ''), command.behindText ? '1' : '0');
   }
-  for (const key of ['allowOverlap','layoutInCell']) {
+  for (const key of ['allowOverlap','layoutInCell'] as const) {
     const value = command[key];
     if (value === undefined) continue;
     if (typeof value !== 'boolean') throw new TypeError('Invalid DOCX anchor option ' + key);
@@ -134,13 +134,13 @@ export function patchWordAnchorOptions(anchor: OoxmlXmlElement, command: Record<
       }
     }
   }
-  patchWordDrawingWrap(anchor, command as WordDocumentEditCommand);
+  patchWordDrawingWrap(anchor, command);
   for (const [kind, field, referenceField, percentName] of [
     ['positionH', 'horizontalOffset', 'horizontalRelativeFrom', 'pctPosHOffset'],
     ['positionV', 'verticalOffset', 'verticalRelativeFrom', 'pctPosVOffset'],
-  ]) {
-    const reference = command[referenceField!];
-    const value = command[field!];
+  ] as const) {
+    const reference = command[referenceField];
+    const value = command[field];
     const horizontal = kind === 'positionH';
     const align = command[horizontal ? 'horizontalAlignment' : 'verticalAlignment'];
     if (value === undefined && reference === undefined && align === undefined) continue;
@@ -150,7 +150,7 @@ export function patchWordAnchorOptions(anchor: OoxmlXmlElement, command: Record<
     const position = childOoxmlElements(anchor, wp, kind)[0];
     if (!position) throw new Error('DOCX drawing position is missing');
     if (reference !== undefined) {
-      if (!relativePositions[kind! as keyof typeof relativePositions].has(reference)) throw new TypeError('Invalid DOCX drawing position reference');
+      if (!relativePositions[kind].has(reference)) throw new TypeError('Invalid DOCX drawing position reference');
       setOoxmlAttribute(position, ooxmlName('', 'relativeFrom', ''), reference);
       setOoxmlAttribute(anchor, ooxmlName('', 'simplePos', ''), '0');
     }
@@ -160,14 +160,14 @@ export function patchWordAnchorOptions(anchor: OoxmlXmlElement, command: Record<
       : node.name.namespaceUri === OOXML_NAMESPACE.word2010Drawing && node.name.localName === percentName);
     if (matches.length > 1) throw new Error('Ambiguous DOCX drawing position');
     const child = ooxmlElement(name(align === undefined ? 'posOffset' : 'align'), [],
-      [{ kind: 'text', value: align ?? String(pointsToSignedEmu(value)) }]);
+      [{ kind: 'text', value: value === undefined ? String(align) : String(pointsToSignedEmu(value)) }]);
     if (matches.length) position.children[position.children.indexOf(matches[0]!)] = child;
     else position.children.push(child);
     setOoxmlAttribute(anchor, ooxmlName('', 'simplePos', ''), '0');
   }
 }
 
-export function moveWordPictureAnchor(context: WordAstContext, command: WordDocumentEditCommand) {
+export function moveWordPictureAnchor(context: WordAstContext, command: WordCommand<'word.moveImageAnchor'>) {
   const anchor = requireWordDrawing(context, command.drawingId, 'blip');
   if (!isWordDrawingAnchor(anchor) || !wordPicturePart(anchor)) throw new Error('DOCX picture is not a floating DrawingML picture');
   if (readWordDrawingAnchor(anchor)!.locked) throw new Error('DOCX picture anchor is locked');
@@ -225,7 +225,7 @@ export function moveWordPictureAnchor(context: WordAstContext, command: WordDocu
   if (container && isWord(container, 'hyperlink') && !childOoxmlElements(container).length) removeNode(source, container);
 }
 
-export function shiftWordPictureLayer(context: WordAstContext, command: WordDocumentEditCommand) {
+export function shiftWordPictureLayer(context: WordAstContext, command: WordCommand<'word.shiftImageLayer'>) {
   if (!['forward', 'backward'].includes(command.direction)) throw new TypeError('Invalid DOCX drawing layer direction');
   if (command.peerIds !== undefined && (!Array.isArray(command.peerIds) || command.peerIds.length > 10_000
       || command.peerIds.some(id => typeof id !== 'string'))) throw new TypeError('Invalid DOCX drawing layer peers');
@@ -238,11 +238,11 @@ export function shiftWordPictureLayer(context: WordAstContext, command: WordDocu
     .filter(item => item.anchor!.behindText === behindText)
     .sort((a, b) => a.anchor!.relativeHeight - b.anchor!.relativeHeight || a.index - b.index);
   const peerIds = command.peerIds && new Set(command.peerIds);
-  const peers = candidates.filter(item => item.node === target || !peerIds || peerIds.has(item.id));
+  const peers = candidates.filter(item => item.node === target || !peerIds || item.id!==undefined && peerIds.has(item.id));
   const position = peers.findIndex(item => item.node === target);
   const adjacent = peers[position + (command.direction === 'forward' ? 1 : -1)];
   if (!adjacent) return;
-  const setLayer = (item: Record<string, any>, value: number) => setOoxmlAttribute(item.node, ooxmlName('', 'relativeHeight', ''), String(value));
+  const setLayer = (item: Record<string, any>, value: number|string) => setOoxmlAttribute(item.node, ooxmlName('', 'relativeHeight', ''), String(value));
   const selected = peers[position]!;
   if (adjacent.anchor!.relativeHeight !== selected.anchor!.relativeHeight) {
     setLayer(adjacent, selected.anchor!.relativeHeight);

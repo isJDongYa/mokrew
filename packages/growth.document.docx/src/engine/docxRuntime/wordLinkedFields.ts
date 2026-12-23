@@ -93,7 +93,7 @@ export function readWordLinkedSource(field: LinkedField, name: unknown, base64: 
   return bytes;
 }
 
-export function wordLinkedPicture(bytes: Buffer) {
+export function wordLinkedPicture(bytes: Buffer): {mimeType:'image/png'|'image/gif'|'image/jpeg';width:number;height:number} {
   if (bytes.length >= 24 && bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a'
     && bytes.subarray(12, 16).toString() === 'IHDR') {
     return { mimeType: 'image/png', width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };

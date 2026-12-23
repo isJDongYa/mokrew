@@ -1,5 +1,5 @@
 import type {
-  WordAstContext, WordDocumentEditCommand, WordFieldTarget, WordMathExpressionEdit, WordPartChanges,
+  WordAstContext, WordCommand, WordDocumentEditCommand, WordFieldTarget, WordMathExpressionEdit, WordPartChanges,
   WordTextRunEdit,
 } from '../../wordTypes.js';
 import type { OoxmlXmlAttribute, OoxmlXmlElement, OoxmlXmlNode, OoxmlXmlParent, OoxmlXmlText } from '@mokrew/document/opc/ooxml/index';
@@ -108,7 +108,9 @@ function insertWordField(context: WordAstContext, command: Extract<WordDocumentE
     paragraph.children = [...split.before, ...nodes, ...split.after];
 }
 
-function updateWordField(context: WordAstContext, command: Extract<WordDocumentEditCommand, { kind: 'word.updateField' }>, target = requireWordFieldTarget(context, command.fieldId)): void {
+function updateWordField(context: WordAstContext, command: import('../../wordCommandInputs.js').WordFieldUpdate, source?: ReturnType<typeof requireWordFieldTarget>): void {
+    const target = source ?? (command.fieldId && requireWordFieldTarget(context, command.fieldId));
+    if (!target) throw new Error('Missing DOCX field target');
     const instruction = command.instruction === undefined
         ? undefined
         : validatedFieldInstruction(command.instruction);
@@ -356,7 +358,7 @@ function requireWordFieldTarget(context: WordAstContext, fieldId: string): WordF
     return target;
 }
 
-export function applyWordFieldEdits(context: WordAstContext, edits: any[]) {
+export function applyWordFieldEdits(context: WordAstContext, edits: readonly import('../../wordCommandInputs.js').WordFieldChange[]) {
     const active = activeWordElements(context);
     const paragraphs = new Map();
     for (const [index, paragraph] of wordParagraphs(context).entries()) {
@@ -439,7 +441,7 @@ function bindWordFieldAnswer(context: WordAstContext, paragraph: OoxmlXmlElement
     paragraph.children.splice(paragraph.children.indexOf(first), 0, begin);
 }
 
-export function flattenWordMailMergeFields(context: WordAstContext, edits: any[]) {
+export function flattenWordMailMergeFields(context: WordAstContext, edits: readonly import('../../wordCommandInputs.js').WordMergeResult[]) {
     const active = activeWordElements(context);
     const sources = new Map();
     for (const [index, paragraph] of wordParagraphs(context).entries()) {
@@ -740,9 +742,11 @@ function insertWordMath(context: WordAstContext, command: Extract<WordDocumentEd
     }
     const offset = validatedTextOffset(offsetAfterMove, wordVisibleTextLength(paragraph), 'offset');
     const split = splitWordChildrenAtOffset(context, paragraph.children, offset);
+    const expression = native ?? (command.expression && createWordMathExpression(context,command.expression));
+    if (!expression) throw new TypeError('Invalid DOCX math expression');
     (paragraph.children = [
         ...split.before,
-        native ?? createWordMathExpression(context, command.expression),
+        expression,
         ...(number?[number]:[]),
         ...split.after,
     ]) as OoxmlXmlNode[];
@@ -764,14 +768,14 @@ function editableWordMathRoot(context: WordAstContext, paragraphId: string, ordi
     return root;
 }
 
-function updateWordMathLinear(context: WordAstContext, command: WordDocumentEditCommand) {
+function updateWordMathLinear(context: WordAstContext, command: WordCommand<'word.writeMathLinear'>) {
     const root = editableWordMathRoot(context, command.paragraphId, command.ordinal);
     if (hasWordMathRevision(root))
         throw new Error('Resolve the equation revision before changing its structure');
     replaceWordMathLinear(root, command.expected, command.text);
 }
 
-function updateWordMathSlot(context: WordAstContext, command: WordDocumentEditCommand) {
+function updateWordMathSlot(context: WordAstContext, command: WordCommand<'word.editMathSlot'|'word.setMathFont'|'word.toggleMathNumber'>) {
     if(command.kind==='word.toggleMathNumber'){
         const paragraph=requireParagraph(context,command.paragraphId);
         const root=editableWordMathRoot(context,command.paragraphId,command.ordinal);
@@ -1122,7 +1126,7 @@ function wordMathNamespace(context: WordAstContext): string {
         : OOXML_NAMESPACE.math;
 }
 
-function validatedMathText(value: string, field: string): string {
+function validatedMathText(value: string | undefined, field: string): string {
     if (typeof value !== 'string' || value.length > 1_000_000) {
         throw new TypeError(`DOCX equation ${field} must be text no longer than 1,000,000 characters`);
     }
@@ -1251,7 +1255,7 @@ function validatedTextOffset(value: number, maximum: number, name: string): numb
 
 // Validate both sides of each independent range. A drag may carry nested
 // ranges, but must not cut one, insert into another, or strand a reference.
-function checkInlineMoveRanges(context: WordAstContext, paragraph: OoxmlXmlElement, fromSource: boolean, toTarget: boolean, command: WordDocumentEditCommand, trackChanges: boolean, fixed: Set<OoxmlXmlElement>) {
+function checkInlineMoveRanges(context: WordAstContext, paragraph: OoxmlXmlElement, fromSource: boolean, toTarget: boolean, command: WordCommand<'word.moveText'>, trackChanges: boolean, fixed: Set<OoxmlXmlElement>) {
     const names = ['bookmarkStart', 'bookmarkEnd', 'commentRangeStart', 'commentRangeEnd', 'commentReference'];
     const markers = names.flatMap(name => findOoxmlElements(paragraph, context.wordNamespace, name));
     if (!markers.length) return;

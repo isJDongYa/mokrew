@@ -1,4 +1,4 @@
-import type { WordAstContext, WordDocumentEditCommand, WordNotesPart, WordPartChanges } from '../../wordTypes.js';
+import type { WordAstContext, WordCommand, WordDocumentEditCommand, WordNotesPart, WordPartChanges } from '../../wordTypes.js';
 import type { OoxmlDraftEntries, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode, OoxmlXmlParent } from '@mokrew/document/opc/ooxml/index';
 import { setNativeParagraphId } from './wordAttributeNames.js';
 import { iconColorChange, iconTheme, photoProperties, vectorProperties } from '../../parser/wordPictureSources.js';
@@ -487,15 +487,15 @@ function patchSectionLayout(context: WordAstContext, command: Extract<WordDocume
         ['pageChapterStyle','pgNumType','chapStyle'],
         ['pageChapterSeparator','pgNumType','chapSep'],
         ['verticalAlignment','vAlign','val'],
-    ]) {
-        if (command[key!] === undefined) continue;
-        let node = directWordChild(section, tag!);
-        if (!node && command[key!] !== null) {
-            node = wordElement(context, tag!);
+    ] as const) {
+        if (command[key] === undefined) continue;
+        let node = directWordChild(section, tag);
+        if (!node && command[key] !== null) {
+            node = wordElement(context, tag);
             insertWordPropertyChild(context, section, node);
         }
         if (node) {
-            setOoxmlAttribute(node, wordName(context, attr!), command[key!] == null ? undefined : String(command[key!]));
+            setOoxmlAttribute(node, wordName(context, attr), command[key] == null ? undefined : String(command[key]));
             if (!node.attributes.length && !node.children.length) removeNode(section, node);
         }
     }
@@ -520,8 +520,9 @@ function patchSectionLayout(context: WordAstContext, command: Extract<WordDocume
     }
 }
 
-function insertWordSectionBreak(context: WordAstContext, command: WordDocumentEditCommand): void {
+function insertWordSectionBreak(context: WordAstContext, command: WordCommand<'word.insertSectionBreak'>): void {
     const paragraphId = command.paragraphId ?? command.afterParagraphId;
+    if (paragraphId === undefined) throw new Error('A DOCX section break requires a paragraph');
     let paragraph = requireParagraph(context, paragraphId);
     let bodyIndex = context.body.children.indexOf(paragraph);
     if (bodyIndex < 0)
@@ -893,9 +894,10 @@ function insertWordNote(documentPartPath: string, context: WordAstContext, comma
     writeWordNotePart(context, notes);
 }
 
-function relocateNoteReference(context: WordAstContext, command: WordDocumentEditCommand) {
+function relocateNoteReference(context: WordAstContext, command: WordCommand<'word.updateNote'>) {
     const refs = findOoxmlElements(context.document,context.wordNamespace,command.noteType+'Reference')
         .filter(node=>getOoxmlAttribute(node,context.wordNamespace,'id')===command.noteId);
+    if (!command.moveTo || !command.fromParagraphId) throw new Error('Invalid DOCX note reference location');
     const source = requireParagraph(context,command.fromParagraphId);
     const target = requireParagraph(context,command.moveTo.paragraphId);
     const ref = refs[0];
@@ -960,7 +962,7 @@ function updateWordNote(entries: OoxmlDraftEntries, documentPartPath: string, co
                     } else if (item.kind === 'word.insertImage' && position(item.offset) && item.paragraphId === command.paragraphId
                         && typeof item.base64 === 'string' && (encoded += item.base64.length) <= 14_000_000) {
                         const { fileName, mimeType, base64, width, height, alt } = item;
-                        const image = addWordImage(entries, notes.partPath, story, { fileName, mimeType, base64, width, height, alt } as Parameters<typeof addWordImage>[3]);
+                        const image = addWordImage(entries, notes.partPath, story, { fileName, mimeType, base64, width, height, alt });
                         placeInlineImage(story, paragraph, item.offset, image);
                     } else throw new Error('DOCX note clipboard object is outside the pasted text');
                 }
@@ -1368,7 +1370,7 @@ export function retireWordPictureReference(documentPartPath: string, context: Wo
     if (path) removePartIfUnreferenced(context.partChanges, path);
 }
 
-export function replaceWordImage(entries: OoxmlDraftEntries, documentPartPath: string, context: WordAstContext, command: WordDocumentEditCommand) {
+export function replaceWordImage(entries: OoxmlDraftEntries, documentPartPath: string, context: WordAstContext, command: WordCommand<'word.replaceImage'>) {
     const placement = requireWordDrawing(context, command.drawingId, 'blip');
     const target = wordPicturePart(placement);
     if (!target) throw new Error(`DOCX DrawingML picture was not found: ${command.drawingId}`);
@@ -1515,16 +1517,16 @@ function patchWordImageProperties(entries: OoxmlDraftEntries, documentPartPath: 
     const data = descendantElementsByLocalName(placement, 'graphicData')[0];
     if (data && childOoxmlElements(data,OOXML_NAMESPACE.wordprocessingCanvas,'wpc').length) {
         if (['1','true','on'].includes(getOoxmlAttribute(placement,undefined,'locked')!)) throw new Error('画布已锁定');
-        if (['rotation','flipH','flipV','crop','cropShape','pictureStyle','shapeAdjustment','shapePathPoint','shapeVisibility',
-             'shapeFill','shapeText','shapeOutline'].some(key => command[key]!==undefined)) throw new Error('请先选择画布中的单个图形');
+        if ((['rotation','flipH','flipV','crop','cropShape','pictureStyle','shapeAdjustment','shapePathPoint','shapeVisibility',
+             'shapeFill','shapeText','shapeOutline'] as const).some(key => command[key]!==undefined)) throw new Error('请先选择画布中的单个图形');
     }
     const standalone = data?.children
         .find((node): node is OoxmlXmlElement => node.kind === 'element' && ['wsp', 'sp'].includes(node.name.localName));
     const operations=[];
     if(command.width!==undefined||command.height!==undefined)operations.push('noResize');
     if(command.rotation!==undefined)operations.push('noRot');
-    const axisEdit = ['horizontalOffset','verticalOffset','horizontalRelativeFrom','verticalRelativeFrom',
-        'horizontalAlignment','verticalAlignment'].some(key => command[key] !== undefined);
+    const axisEdit = (['horizontalOffset','verticalOffset','horizontalRelativeFrom','verticalRelativeFrom',
+        'horizontalAlignment','verticalAlignment'] as const).some(key => command[key] !== undefined);
     if(axisEdit || cellPlacement || command.placement!==undefined)operations.push('noMove');
     if(!standalone && operations.length)checkDrawingLocks(placement,operations);
     if (command.shapeVisibility!==undefined) {
@@ -1585,7 +1587,7 @@ function patchWordImageProperties(entries: OoxmlDraftEntries, documentPartPath: 
             if (!transform || !isDrawingLinePreset(getOoxmlAttribute(geometry,undefined,'prst'))
                 || command.lockAspect!==undefined || command.cropShape!==undefined || locked('noResize')
                 || locked('noMove') || locked('noEditPoints')) throw new Error('Select an editable DrawingML line or picture');
-            for (const key of ['flipH','flipV']) {
+            for (const key of ['flipH','flipV'] as const) {
                 if (command[key]===undefined) continue;
                 if (typeof command[key]!=='boolean') throw new TypeError('Invalid line direction');
                 setOoxmlAttribute(transform,ooxmlName('',key,''),command[key]?'1':undefined);
@@ -1634,7 +1636,7 @@ function patchWordImageProperties(entries: OoxmlDraftEntries, documentPartPath: 
     patchWordAnchorOptions(placement, command);
 }
 
-export function insertWordChart(documentPartPath: string, context: WordAstContext, command: WordDocumentEditCommand) {
+export function insertWordChart(documentPartPath: string, context: WordAstContext, command: WordCommand<'word.insertChart'>) {
     const { partChanges } = context;
     const strict = context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml;
     const c = strict ? OOXML_NAMESPACE.strictChart : OOXML_NAMESPACE.chart;
@@ -1729,7 +1731,7 @@ function repairWordChartAxisIds(chart: OoxmlXmlElement, namespace: string) {
 
 // Chart spacing commands use integral, whole percentages in both families.
 // The % spelling is legal in both Strict and Transitional chart parts.
-function setWordChartSpacing(area: OoxmlXmlElement | undefined, plots: OoxmlXmlElement[], command: WordDocumentEditCommand, prefix: string, namespace: string) {
+function setWordChartSpacing(area: OoxmlXmlElement | undefined, plots: OoxmlXmlElement[], command: WordCommand<'word.updateChart'>, prefix: string, namespace: string) {
     if (!area || namespace !== OOXML_NAMESPACE.chart && namespace !== OOXML_NAMESPACE.strictChart)
         throw new Error('Spacing edits require a classic DOCX plot area');
     const set = (node: OoxmlXmlElement | undefined, name: string, amount: number | string, low: number, high: number, before: string[]) => {

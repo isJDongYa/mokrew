@@ -1,4 +1,4 @@
-import type { WordAstContext, WordDocumentEditCommand } from '../../wordTypes.js';
+import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import type { OoxmlXmlElement, OoxmlXmlNode, OoxmlXmlParent, OoxmlXmlText } from '@mokrew/document/opc/ooxml/index';
 import { isDeepStrictEqual } from 'node:util';
 import { Converter, Locale } from 'opencc-js';
@@ -24,7 +24,7 @@ const annotationMarker = (node: OoxmlXmlElement) => node.kind === 'element'
   && (annotationBoundaries.some(name => isWord(node, name)) || isWord(node, 'r') && directWordChild(node, 'commentReference'));
 const plainRun = (node: OoxmlXmlNode) => node?.kind === 'element' && isWord(node, 'r') && childOoxmlElements(node).every(part =>
   editableRunChildren.some(name => isWord(part, name)) && !(isWord(part, 'rPr') && directWordChild(part, 'rPrChange')));
-export const isWordTextSelectionEdit = (command: { kind: string }) => kinds.has(command.kind);
+export const isWordTextSelectionEdit = <T extends {kind:string}>(command: T):command is T & {kind:'word.editTextSelection' | 'word.splitAtSelection' | 'word.joinParagraphs' | 'word.replaceFoundRanges' | 'word.setPhoneticGuide' | 'word.addDropCap' | 'word.replaceTextAsRevision' | 'word.transformText'} => kinds.has(command.kind);
 
 const simpleLink = (node: OoxmlXmlNode | undefined) => node?.kind === 'element' && isWord(node, 'hyperlink') && childOoxmlElements(node).every(plainRun);
 const plainInsertion = (node: OoxmlXmlNode) => node?.kind === 'element' && isWord(node, 'ins') && childOoxmlElements(node).every(plainRun);
@@ -198,7 +198,7 @@ function keepSplitAnnotations(context: WordAstContext, range: Record<string, any
   }
   return { before: restore(range.before, before), after: restore(range.after, after) };
 }
-function replacePayload(context: WordAstContext, command: Record<string, any>, range: Record<string, any>) {
+function replacePayload(context: WordAstContext, command: Pick<WordCommand<'word.editTextSelection'>, 'runs'|'text'|'styleMode'|'keepEmptyFormat'>, range: Record<string, any>) {
   const pasted = command.runs;
   const inside = range.link && (range.selection.find(simpleLink) ?? [...range.before].reverse().find(simpleLink));
   // At a hyperlink boundary, inherit its adjacent run's formatting without
@@ -212,18 +212,19 @@ function replacePayload(context: WordAstContext, command: Record<string, any>, r
     ?? nearest(range.selection) ?? nearest(range.before, true) ?? nearest(range.after);
   const base = inherited && directWordChild(inherited, 'rPr');
   if (pasted !== undefined && (!Array.isArray(pasted) || pasted.length < 1 || pasted.length > 5000
-    || !['source','destination'].includes(command.styleMode))) throw new TypeError('Invalid Word rich text selection');
+    || !command.styleMode || !['source','destination'].includes(command.styleMode))) throw new TypeError('Invalid Word rich text selection');
   // Clearing a whole paragraph keeps the first run's direct formatting for
   // the next insertion. Do not carry links, field data or selected text.
   if (command.keepEmptyFormat === true && command.text === '' && !pasted && base && !range.link &&
     range.start === 0 && !range.before.length && !range.after.length && range.selection.every(plainRun)) {
     return [cloneWordElement(inherited, [cloneOoxmlNode(base)])];
   }
-  const runs = pasted ?? [{ text: command.text }];
+  if (!pasted && typeof command.text !== 'string') throw new TypeError('Invalid Word replacement text');
+  const runs = pasted ?? [{ text: command.text ?? '' }];
   if (runs.some((run: Record<string, any>) => typeof run?.text !== 'string') || runs.reduce((count: number, run: Record<string, any>) => count + run.text.length, 0) > 1_000_000) {
     throw new TypeError('Word text must be at most 1,000,000 characters');
   }
-  return runs.filter((run: Record<string, unknown>) => run.text).map(({ text, format, styleId, href, symbol }: Record<string, any>) => {
+  return runs.filter(run => run.text).map(({ text, format, styleId, href, symbol }: Record<string, any>) => {
     if (format !== undefined) validateWordRunFormat(format);
     const wrapper = createEditableRunNode(context, { text: text.replace(/\r\n?/gu, '\n'), styleId, href, symbol });
     const output = href ? directWordChild(wrapper, 'r') : wrapper;
@@ -238,9 +239,9 @@ function replacePayload(context: WordAstContext, command: Record<string, any>, r
 
 // Edit one ordinary w:t in place when the validated payload inherits exactly
 // that run's properties. Keep the original r/rPr, attributes and xml:space.
-function spliceSingleText(paragraph: OoxmlXmlElement, range: Record<string, any>, payload: Record<string, any>, command: WordDocumentEditCommand) {
+function spliceSingleText(paragraph: OoxmlXmlElement, range: Record<string, any>, payload: Record<string, any>, command: LocalSelection<'word.editTextSelection'>) {
   if (command.runs || command.beforeInlinePictureId
-    || payload.length > 1 || /[\r\n\t\u00ad\u2011]/u.test(command.text)) return false;
+    || payload.length > 1 || /[\r\n\t\u00ad\u2011]/u.test(command.text ?? '')) return false;
   if (payload.length && (!plainRun(payload[0]) || wordVisibleTextValue(payload[0]) !== command.text)) return false;
   const children = childOoxmlElements(paragraph).filter(node => !isWord(node,'pPr'));
   // Opaque neighbors and paired markers must retain their identity. A change
@@ -277,7 +278,7 @@ function spliceSingleText(paragraph: OoxmlXmlElement, range: Record<string, any>
   return false;
 }
 
-function replaceFoundRanges(context: WordAstContext, command: WordDocumentEditCommand) {
+function replaceFoundRanges(context: WordAstContext, command: WordCommand<'word.replaceFoundRanges'>) {
   const { ranges, replacement } = command;
   if (!Array.isArray(ranges) || !ranges.length || ranges.length > 20_000
       || typeof replacement !== 'string' || replacement.length > 100_000) {
@@ -311,7 +312,7 @@ function replaceFoundRanges(context: WordAstContext, command: WordDocumentEditCo
     }
   }
 }
-function phoneticGuide(context: WordAstContext, source: OoxmlXmlElement, props: OoxmlXmlElement | undefined, command: WordDocumentEditCommand) {
+function phoneticGuide(context: WordAstContext, source: OoxmlXmlElement, props: OoxmlXmlElement | undefined, command: LocalSelection<'word.setPhoneticGuide'>) {
   const {startOffset:start,endOffset:end}=command;
   // A reading is not a second editable interval. Address it by the complete
   // base range and leave all of its authored base runs in place.
@@ -344,8 +345,11 @@ function phoneticGuide(context: WordAstContext, source: OoxmlXmlElement, props: 
   const val=(key: string)=>current && getOoxmlAttribute(directWordChild(current,key),context.wordNamespace,'val');
   const half=(key: string,fallback: number)=>val(key)===undefined?fallback:Number(val(key))/2;
   const language=Intl.getCanonicalLocales(command.language || val('lid') || 'zh-CN')[0];
+  const alignment=command.alignment ?? val('rubyAlign') ?? 'center';
+  if (alignment!=='center' && alignment!=='left' && alignment!=='right' && alignment!=='distributeLetter' &&
+      alignment!=='distributeSpace' && alignment!=='rightVertical') throw new TypeError('Invalid ruby alignment');
   const run=createEditableRunNode(context,{text:base,ruby:{
-    alignment:command.alignment ?? val('rubyAlign') ?? 'center',fontSize:command.fontSize ?? half('hps',8),
+    alignment,fontSize:command.fontSize ?? half('hps',8),
     raise:command.raise ?? half('hpsRaise',0),baseFontSize:command.baseFontSize ?? half('hpsBaseText',11),
     language: language!,annotationRuns:[{text:guide}],baseRuns:[{text:base}],
   }});
@@ -358,8 +362,8 @@ function phoneticGuide(context: WordAstContext, source: OoxmlXmlElement, props: 
       || childOoxmlElements(annotation).some(node=>node!==target&&!isWord(node,'rPr')))
       throw new Error('复杂注音不能用单行读音覆盖');
     const next=directWordChild(ruby,'rubyPr');
-    for(const [field,key] of [['alignment','rubyAlign'],['fontSize','hps'],['raise','hpsRaise'],['baseFontSize','hpsBaseText'],['language','lid']]){
-      if(command[field!]===undefined)continue;
+    for(const [field,key] of [['alignment','rubyAlign'],['fontSize','hps'],['raise','hpsRaise'],['baseFontSize','hpsBaseText'],['language','lid']] as const){
+      if(command[field]===undefined)continue;
       const prop=directWordChild(current,key!);
       if(!prop)throw new Error('注音属性不完整');
       const value=getOoxmlAttribute(directWordChild(next!,key!),context.wordNamespace,'val');
@@ -372,7 +376,7 @@ function phoneticGuide(context: WordAstContext, source: OoxmlXmlElement, props: 
   source.children=[...(props?[props]:[]),...range!.before,run,...range!.after];
 }
 
-function dropCap(context: WordAstContext, source: OoxmlXmlElement, props: OoxmlXmlElement | undefined, command: WordDocumentEditCommand) {
+function dropCap(context: WordAstContext, source: OoxmlXmlElement, props: OoxmlXmlElement | undefined, command: WordCommand<'word.addDropCap'>) {
   const parent = findParent(context.root, source);
   const { lines, variant, spacing, fontFamily } = command;
   if (!parent || parent !== context.body || props && directWordChild(props,'framePr')) {
@@ -548,7 +552,7 @@ function replaceTextAsRevision(context: WordAstContext, first: OoxmlXmlElement, 
     if (span.startsInsideInsertion) (nodes[0]! as OoxmlXmlElement).children.unshift(...(before.pop()! as OoxmlXmlElement).children);
     if (span.endsInsideInsertion) (nodes.at(-1)! as OoxmlXmlElement).children.push(...(after.shift()! as OoxmlXmlElement).children);
     if (paragraph === first) {
-      const inserted = revision('ins', replacePayload(context, { text: command.text } as WordDocumentEditCommand, span));
+      const inserted = revision('ins', replacePayload(context, { text: command.text }, span));
       if (first === last && nodes.length === 1 && isWord(nodes[0] as OoxmlXmlElement, 'hyperlink')) (nodes[0]! as OoxmlXmlElement).children.push(inserted);
       else if (span.endsInsideInsertion) nodes.splice(nodes.length - 1, 0, inserted);
       else nodes.push(inserted);
@@ -567,7 +571,7 @@ function replaceTextAsRevision(context: WordAstContext, first: OoxmlXmlElement, 
 
 // Work on the text nodes in place so hyperlink wrappers, run styles and relationships survive.
 let simplified, traditional, simplifiedWords, traditionalWords;
-function chineseConverter(direction: string,unit: string) {
+function chineseConverter(direction: string,unit: string|undefined) {
   const toTraditional=direction==='traditional';
   if(unit!==undefined && unit!=='character')throw new TypeError('Invalid Chinese conversion unit');
   const basic=toTraditional ? (traditional ??= Converter({from:'cn',to:'t'}))
@@ -575,7 +579,7 @@ function chineseConverter(direction: string,unit: string) {
   return unit==='character' ? (value: any)=>Array.from(value,c=>basic(c)).join('') : basic;
 }
 
-function transformText(context: WordAstContext, source: OoxmlXmlElement, props: OoxmlXmlElement | undefined, command: WordDocumentEditCommand) {
+function transformText(context: WordAstContext, source: OoxmlXmlElement, props: OoxmlXmlElement | undefined, command: WordCommand<'word.transformText'>) {
   const { action, startOffset, endOffset, expected } = command;
   const text = wordVisibleTextValue(source);
   if (typeof expected !== 'string' || text !== expected || !Number.isSafeInteger(startOffset) ||
@@ -596,7 +600,7 @@ function transformText(context: WordAstContext, source: OoxmlXmlElement, props: 
   if (action === 'enclose') {
     const selected = text.slice(startOffset, endOffset);
     const symbol = command.symbol;
-    if (!['○','□','△','◇'].includes(symbol) || !/^[\p{L}\p{N}]{1,2}$/u.test(selected)) {
+    if (!symbol || !['○','□','△','◇'].includes(symbol) || !/^[\p{L}\p{N}]{1,2}$/u.test(selected)) {
       throw new Error('带圈字符支持一至两个汉字、字母或数字。');
     }
     const range = split(context, source, startOffset, endOffset, { allowAnnotations: true, expectedLength: text.length });
@@ -689,7 +693,7 @@ function transformText(context: WordAstContext, source: OoxmlXmlElement, props: 
 
 // A drag is a single edit. Copy the OOXML runs themselves so a round trip
 // keeps local styles, tab characters and language-specific run properties.
-export function moveWordParagraphRange(context: WordAstContext, command: WordDocumentEditCommand) {
+export function moveWordParagraphRange(context: WordAstContext, command: WordCommand<'word.moveText'>) {
   const first = requireParagraph(context, command.startParagraphId);
   const last = requireParagraph(context, command.endParagraphId);
   let target = requireParagraph(context, command.targetParagraphId);
@@ -778,7 +782,7 @@ function removeInterveningTables(context: WordAstContext, parent: OoxmlXmlElemen
 // A nested field can display a cached value *inside the outer instruction*.
 // It occupies no paper positions there. Keep the complete field, including its
 // controls and instruction whitespace, out of the ordinary run splitter.
-function editBesideField(context: WordAstContext, paragraph: OoxmlXmlElement, command: WordDocumentEditCommand) {
+function editBesideField(context: WordAstContext, paragraph: OoxmlXmlElement, command: LocalSelection<'word.editTextSelection'>) {
   const props = directWordChild(paragraph,'pPr');
   if (props && directWordChild(props,'pPrChange')) return false;
   const nodes = paragraph.children.filter(node=>node!==props);
@@ -853,11 +857,11 @@ export function checkParagraphRemoval(context: WordAstContext, paragraph: OoxmlX
 // The legacy split/merge commands may also replace the runs. When they
 // supply only the original text, keep the XML runs, links and annotation
 // anchors rather than rebuilding them from the text projection.
-export function preserveParagraphBoundary(context: WordAstContext, command: WordDocumentEditCommand, first: OoxmlXmlElement, second?: ReturnType<typeof requireParagraph>) {
-  const runs = second ? command.runs : [...command.beforeRuns,...command.afterRuns];
+export function preserveParagraphBoundary(context: WordAstContext, command: WordCommand<'word.mergeParagraph' | 'word.splitParagraph'>, first: OoxmlXmlElement, second?: ReturnType<typeof requireParagraph>) {
+  const runs = command.kind==='word.mergeParagraph' ? command.runs : [...command.beforeRuns,...command.afterRuns];
   const text = wordVisibleTextValue(first) + (second ? wordVisibleTextValue(second) : '');
-  if (command.paragraphFormat || !runs.every((run: Record<string, unknown>) => typeof run.text === 'string' && Object.keys(run).length === 1)
-    || runs.map((run: Record<string, unknown>) => run.text).join('') !== text) {
+  if (command.kind==='word.splitParagraph' && command.paragraphFormat || !runs.every(run => typeof run.text === 'string' && Object.keys(run).length === 1)
+    || runs.map(run => run.text).join('') !== text) {
     // An arbitrary replacement has no position map for existing anchors.
     // Never append the original control or move markers past the new text.
     for (const p of second ? [first,second] : [first]) {
@@ -867,10 +871,10 @@ export function preserveParagraphBoundary(context: WordAstContext, command: Word
     }
     return false;
   }
-  if (second) {
-    writeWordTextSelectionEdit(context,{kind:'word.joinParagraphs',nextParagraphId:command.secondParagraphId},first);
+  if (command.kind==='word.mergeParagraph') {
+    writeWordTextSelectionEdit(context,{kind:'word.joinParagraphs',paragraphId:command.firstParagraphId,nextParagraphId:command.secondParagraphId},first);
   } else {
-    const offset = command.beforeRuns.map((run: Record<string, unknown>) => run.text).join('').length;
+    const offset = command.beforeRuns.map(run => run.text).join('').length;
     if (!graphemeBoundary(text, offset)) throw new RangeError('Word split divides a grapheme cluster');
     writeWordTextSelectionEdit(context,{kind:'word.splitAtSelection',startOffset:offset,endOffset:offset,
       newParagraphId:command.newParagraphId},first);
@@ -893,12 +897,16 @@ function markerInsertionIndex(context: WordAstContext, markers: any[], offset: n
   return firstEnd < 0 ? markers.length : firstEnd;
 }
 
-export function writeWordTextSelectionEdit(context: WordAstContext, command: WordDocumentEditCommand, paragraph?: ReturnType<typeof requireParagraph>) {
+type LocalSelection<K extends 'word.editTextSelection'|'word.splitAtSelection'|'word.setPhoneticGuide'> =
+  Omit<WordCommand<K>,'paragraphId'> & {paragraphId?:string};
+export function writeWordTextSelectionEdit(context: WordAstContext, command:
+  LocalSelection<'word.editTextSelection'> | LocalSelection<'word.splitAtSelection'> | LocalSelection<'word.setPhoneticGuide'> | WordCommand<'word.joinParagraphs' | 'word.replaceFoundRanges' | 'word.addDropCap' | 'word.replaceTextAsRevision' | 'word.transformText'>, paragraph?: ReturnType<typeof requireParagraph>) {
   if (command.kind === 'word.replaceFoundRanges') return replaceFoundRanges(context, command);
-  const source = paragraph ?? requireParagraph(context, command.paragraphId);
+  const source = paragraph ?? (command.paragraphId && requireParagraph(context, command.paragraphId));
+  if (!source) throw new Error('Missing DOCX text selection paragraph');
   const props = directWordChild(source, 'pPr');
   const sectPr = props && directWordChild(props, 'sectPr');
-  if (['word.setPhoneticGuide', 'word.addDropCap'].includes(command.kind) && childOoxmlElements(source).some(permissionMarker)) {
+  if ((command.kind === 'word.setPhoneticGuide' || command.kind === 'word.addDropCap') && childOoxmlElements(source).some(permissionMarker)) {
     throw new Error('请先移除编辑区间，再更改带权限标记的段落结构。');
   }
   if (command.kind === 'word.transformText') return transformText(context, source, props, command);

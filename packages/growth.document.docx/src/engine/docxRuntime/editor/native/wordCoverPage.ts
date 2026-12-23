@@ -1,4 +1,4 @@
-import type { WordAstContext, WordDocumentEditCommand } from '../../wordTypes.js';
+import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import type { OoxmlDraftEntries, OoxmlQualifiedName, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import {coverDesigns} from '@mokrew/docx-shared/cover-pages';
 import {buildCover} from './wordCoverDesign.js';
@@ -24,7 +24,7 @@ const prefixNamespace = (root: OoxmlXmlElement, name: OoxmlQualifiedName) => {
   if (name?.prefix && name.prefix !== 'xml' && name.prefix !== 'xmlns' && name.namespaceUri) ensureNamespace(root, name.prefix, name.namespaceUri);
 };
 
-export function writeWordCoverPage(entries: OoxmlDraftEntries, pkg: Record<string, any>, context: WordAstContext, command: WordDocumentEditCommand) {
+export function writeWordCoverPage(entries: OoxmlDraftEntries, pkg: Record<string, any>, context: WordAstContext, command: WordCommand<'word.insertCoverPage'>) {
   const main = context.partPath;
   const old = children(context.body)[0];
   const oldProperties = old && isWord(old, 'sdt') ? wordChild(old,'sdtPr') : undefined;
@@ -49,8 +49,10 @@ export function writeWordCoverPage(entries: OoxmlDraftEntries, pkg: Record<strin
   visitOoxmlElements(context.root, node => {
     if (node.name.localName === 'docPr') occupiedDrawingIDs.add(getOoxmlAttribute(node, '', 'id')!);
   });
+  if (command.entryName === undefined) throw new Error('Missing DOCX cover entry name');
   const design=coverDesigns.find(item=>item.id===command.template);
-  const {cover,entryCategory}=design ?
+  if (design && !command.area) throw new Error('Missing DOCX cover area');
+  const {cover,entryCategory}=design && command.area ?
     {cover:buildCover(context,design,command.area,occupiedDrawingIDs),entryCategory:design.category} :
     importCover(entries,pkg,context,command,sdtIDs as Set<string>,occupiedDrawingIDs);
   const last = cover.at(-1);
@@ -70,7 +72,7 @@ export function writeWordCoverPage(entries: OoxmlDraftEntries, pkg: Record<strin
   pruneCoverImages(main,context,namespace,oldImageIDs);
 }
 
-function importCover(entries: OoxmlDraftEntries,pkg: Record<string, any>,context: WordAstContext,command: WordDocumentEditCommand,sdtIDs: Set<string>,occupiedDrawingIDs: Set<unknown>) {
+function importCover(entries: OoxmlDraftEntries,pkg: Record<string, any>,context: WordAstContext,command: WordCommand<'word.insertCoverPage'>,sdtIDs: Set<string>,occupiedDrawingIDs: Set<unknown>) {
   const main=context.partPath,namespace=wordRelationshipNamespace(context);
   const glossaryRel = [...parseRelationships(pkg as Parameters<typeof parseRelationships>[0], main).values()].find(item => item.type.endsWith('/glossaryDocument') && item.targetMode !== 'External');
   if (!glossaryRel) throw new Error('This DOCX has no native cover page gallery');
@@ -78,7 +80,7 @@ function importCover(entries: OoxmlDraftEntries,pkg: Record<string, any>,context
   const glossary = context.partChanges.inspect(location);
   const root = children(glossary).find(node => isWord(node, 'glossaryDocument'));
   const entriesInGallery = children(wordChild(root!, 'docParts')!).filter(node => isWord(node, 'docPart'));
-  const selected = entriesInGallery[command.ordinal];
+  const selected = command.ordinal === undefined ? undefined : entriesInGallery[command.ordinal];
   const properties = selected && wordChild(selected, 'docPartPr');
   const category = wordChild(properties!, 'category');
   if (!properties || val(properties, 'name') !== command.entryName || !coverGallery(val(category!, 'gallery')!)) {

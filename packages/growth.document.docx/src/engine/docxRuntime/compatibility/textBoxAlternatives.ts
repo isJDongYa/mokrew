@@ -3,12 +3,8 @@ import { childOoxmlElements, findOoxmlElements, OOXML_NAMESPACE as ns } from '@m
 import type { NativeElement as Element } from '../ast/wordNodes.js';
 import type { Context, Navigation } from './shapeFallback.js';
 
-export type TextBoxWarning = {
-    reason: 'text-box-alternates-preserved';
-    id: string;
-    selected: number | 'fallback';
-    preserved: readonly (number | 'fallback')[];
-};
+import type { TextBoxWarning } from '../wordTypes.js';
+export type { TextBoxWarning };
 
 // Branch numbers follow the markup processor's zero-based Choice indexes.
 // Never include the inactive story's text in the edit receipt.

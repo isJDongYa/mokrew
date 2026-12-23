@@ -1,4 +1,4 @@
-import type { WordAstContext, WordDocumentEditCommand } from '../../wordTypes.js';
+import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { setNativeParagraphId } from './wordAttributeNames.js';
 import { pairedShapeLabel } from '../../compatibility/shapeFallback.js';
@@ -30,11 +30,11 @@ const property = (name: string) => ooxmlName('', name, '');
 const attribute = (node: OoxmlXmlElement | undefined, name: string) => getOoxmlAttribute(node, undefined, name);
 const shapeChild = (node: OoxmlXmlElement | undefined, name: string) => node && childOoxmlElements(node, shapeNamespace, name)[0];
 
-export function isWordTextBoxCommand(command: { kind: string }) {
-    return ['word.insertCanvas','word.insertShape','word.insertTextBox', 'word.insertWordArt', 'word.setTextBoxText', 'word.editTextBoxParagraph', 'word.linkTextBoxes', 'word.setTextBoxDirection'].includes(command.kind);
+export function isWordTextBoxCommand<T extends {kind:string}>(command: T):command is T & {kind:'word.insertCanvas' | 'word.insertShape' | 'word.insertTextBox' | 'word.insertWordArt' | 'word.setTextBoxText' | 'word.editTextBoxParagraph' | 'word.linkTextBoxes' | 'word.setTextBoxDirection'} {
+    return (command.kind === 'word.insertCanvas' || command.kind === 'word.insertShape' || command.kind === 'word.insertTextBox' || command.kind === 'word.insertWordArt' || command.kind === 'word.setTextBoxText' || command.kind === 'word.editTextBoxParagraph' || command.kind === 'word.linkTextBoxes' || command.kind === 'word.setTextBoxDirection');
 }
 
-export function writeWordTextBoxCommand(context: WordAstContext, command: WordDocumentEditCommand) {
+export function writeWordTextBoxCommand(context: WordAstContext, command: WordCommand<'word.insertCanvas' | 'word.insertShape' | 'word.insertTextBox' | 'word.insertWordArt' | 'word.setTextBoxText' | 'word.editTextBoxParagraph' | 'word.linkTextBoxes' | 'word.setTextBoxDirection'>) {
     if (command.kind === 'word.insertCanvas' || command.kind === 'word.insertShape' || command.kind === 'word.insertTextBox' || command.kind === 'word.insertWordArt') return insertTextBox(context, command);
     const {box,verify} = requireTextBox(context, command.drawingId);
     editTextBox(context,command,box);
@@ -44,7 +44,7 @@ export function writeWordTextBoxCommand(context: WordAstContext, command: WordDo
     }
 }
 
-function editTextBox(context: WordAstContext, command: WordDocumentEditCommand, box: OoxmlXmlElement | undefined) {
+function editTextBox(context: WordAstContext, command: WordCommand<'word.setTextBoxText' | 'word.editTextBoxParagraph' | 'word.linkTextBoxes' | 'word.setTextBoxDirection'>, box: OoxmlXmlElement | undefined) {
     if (command.kind === 'word.setTextBoxDirection') {
         const body = shapeChild(box,'bodyPr');
         const story = shapeChild(box,'txbx');
@@ -114,7 +114,7 @@ function editTextBox(context: WordAstContext, command: WordDocumentEditCommand, 
             if (!target) throw new Error('This WordArt has rich or linked content that requires its source application');
             const text = validatedWordArtText(command.text);
             if (command.preset !== undefined) {
-                if (!wordArtPresets.includes(command.preset)) throw new TypeError('Choose a supported WordArt preset');
+                if (!wordArtPresets.some(preset=>preset===command.preset)) throw new TypeError('Choose a supported WordArt preset');
                 const warp = childOoxmlElements(shapeChild(box,'bodyPr')!).find(node => node.name.localName === 'prstTxWarp'
                     && ([OOXML_NAMESPACE.drawingml,OOXML_NAMESPACE.strictDrawingml] as readonly string[]).includes(node.name.namespaceUri));
                 setOoxmlAttribute(warp!,property('prst'),command.preset);
@@ -279,7 +279,8 @@ export function setWordShapeText(context: WordAstContext, shape: OoxmlXmlElement
 
 // The canvas uses local, unscaled EMUs. Resolve a single, active direct
 // canvas, never a nested graphic in an unrelated anchor or fallback branch.
-function insertCanvasMember(context: WordAstContext, command: WordDocumentEditCommand, a: string, wp: string, shape: OoxmlXmlElement, cx: number, cy: number) {
+function insertCanvasMember(context: WordAstContext, command: WordCommand<'word.insertCanvas' | 'word.insertShape' | 'word.insertTextBox' | 'word.insertWordArt'>, a: string, wp: string, shape: OoxmlXmlElement, cx: number, cy: number) {
+    if (!command.canvasId) throw new Error('Missing drawing canvas target');
     const anchor = requireWordDrawing(context, command.canvasId, 'wpc');
     const drawing = findParent(context.root, anchor);
     const graphic = childOoxmlElements(anchor, a, 'graphic')[0];
@@ -291,6 +292,7 @@ function insertCanvasMember(context: WordAstContext, command: WordDocumentEditCo
         !['anchor', 'inline'].includes(anchor.name.localName) || ['1','true','on'].includes(attribute(anchor,'locked')!) ||
         drawing?.name.localName !== 'drawing' || !activeWordElements(context).has(drawing)) throw new Error('请选择可编辑的绘图画布');
     const {horizontalOffset, verticalOffset} = command;
+    if (horizontalOffset===undefined || verticalOffset===undefined) throw new Error('Missing drawing canvas coordinates');
     const x = Math.round(horizontalOffset * 12700), y = Math.round(verticalOffset * 12700);
     if (![horizontalOffset,verticalOffset].every(n => Number.isFinite(n) && n >= 0) ||
         !(x + cx <= Number(attribute(extent,'cx')) && y + cy <= Number(attribute(extent,'cy'))))
@@ -302,7 +304,7 @@ function insertCanvasMember(context: WordAstContext, command: WordDocumentEditCo
     canvas.children.splice(end ? canvas.children.indexOf(end) : canvas.children.length, 0, shape);
 }
 
-function insertTextBox(context: WordAstContext, command: WordDocumentEditCommand) {
+function insertTextBox(context: WordAstContext, command: WordCommand<'word.insertCanvas' | 'word.insertShape' | 'word.insertTextBox' | 'word.insertWordArt'>) {
     const strict = context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml;
     const wp = strict ? OOXML_NAMESPACE.strictWordprocessingDrawing : OOXML_NAMESPACE.wordprocessingDrawing;
     const a = strict ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
@@ -312,12 +314,12 @@ function insertTextBox(context: WordAstContext, command: WordDocumentEditCommand
     if (member && !shape) throw new TypeError('画布仅支持插入图形');
     const box = command.kind === 'word.insertTextBox';
     const geometry = shape ? command.geometry : box && command.geometry !== undefined ? command.geometry : 'rect';
-    if (box && !['rect','roundRect','ellipse','wedgeRoundRectCallout','hexagon','snip2DiagRect'].includes(geometry))
+    if (!geometry || box && !['rect','roundRect','ellipse','wedgeRoundRectCallout','hexagon','snip2DiagRect'].includes(geometry))
         throw new TypeError('Unsupported text box geometry');
     if (typeof geometry !== 'string' || !hasDrawingShapePreset(geometry))
         throw new TypeError('Unsupported drawing geometry');
     const art = command.kind === 'word.insertWordArt';
-    if (art && !wordArtPresets.includes(command.preset)) throw new TypeError('Choose a supported WordArt preset');
+    if (art && !wordArtPresets.some(preset=>preset===command.preset)) throw new TypeError('Choose a supported WordArt preset');
     const color = art ? String(command.color ?? '125A7C').replace(/^#/u, '') : '';
     if (art && !/^[0-9a-f]{6}$/iu.test(color)) throw new TypeError('Enter a hex WordArt color');
     const taken = new Set(descendantElementsByLocalName(context.root, 'docPr').map(node => attribute(node, 'id')));
@@ -353,11 +355,11 @@ function insertTextBox(context: WordAstContext, command: WordDocumentEditCommand
     const fill = (color: string | number, shade = false) => node('a:solidFill', {}, [
         node(shape ? 'a:schemeClr' : 'a:srgbClr', { val:color }, shade ? [node('a:shade', { val:65000 })] : []),
     ]);
-    const boxColor = (input: Record<string, unknown>, fallback: string) => {
+    const boxColor = (input: string | undefined, fallback: string) => {
         if (!box || input === undefined) return fallback;
         if (typeof input !== 'string' || !/^#?[0-9a-f]{6}$/iu.test(input))
             throw new TypeError('Choose a six-digit RGB text box color');
-        return (input as Record<string, any>).replace(/^#/u, '').toUpperCase();
+        return input.replace(/^#/u, '').toUpperCase();
     };
     const surface = art ? [node('a:noFill'),node('a:ln',{},[node('a:noFill')])]
         : [line ? node('a:noFill') : fill(shape ? 'accent1' : boxColor(command.fill, 'FFFFFF')),
@@ -369,7 +371,8 @@ function insertTextBox(context: WordAstContext, command: WordDocumentEditCommand
         const sides = {left:'lIns', top:'tIns', right:'rIns', bottom:'bIns'};
         if (shape || art || !values || typeof values !== 'object' || Array.isArray(values)
             || Object.keys(values).some(k => !Object.hasOwn(sides,k))) throw new TypeError('Choose text box insets in points');
-        for (const [side,key] of Object.entries(sides)) {
+        for (const side of ['left','top','right','bottom'] as const) {
+            const key = sides[side];
             const distance = values[side];
             if (distance === undefined) continue;
             if (!Number.isFinite(distance) || distance < 0) throw new RangeError('Invalid text box inset');
@@ -379,7 +382,7 @@ function insertTextBox(context: WordAstContext, command: WordDocumentEditCommand
             throw new RangeError('Text box insets leave no room for the story');
     }
     const drawing = drawingGeometry(node,cx,cy,geometry);
-    for (const flag of ['flipH','flipV']) if (command[flag]) setOoxmlAttribute(drawing[0]!,property(flag),'1');
+    for (const flag of ['flipH','flipV'] as const) if (command[flag]) setOoxmlAttribute(drawing[0]!,property(flag),'1');
     const wsp = node('wsh:wsp',member ? {'xmlns:wsh':shapeNamespace,'xmlns:a':a} : {},[
         ...(member ? [node('wsh:cNvPr',{id,name:title})] : []),
         node('wsh:cNvSpPr',shape ? {} : {txBox:1}),

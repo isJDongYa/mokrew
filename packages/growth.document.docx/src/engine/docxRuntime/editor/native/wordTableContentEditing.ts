@@ -1,4 +1,4 @@
-import type { WordAstContext, WordDocumentEditCommand } from '../../wordTypes.js';
+import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { splitWordChildrenAtOffset } from './wordDocumentEditor.part02.js';
@@ -11,10 +11,10 @@ import { insertBodyBlock } from './wordDocumentEditor.part07.js';
 import { directWordChild, findParent, isWord } from './wordDocumentEditor.part09.js';
 
 const editKinds = new Set(['word.sortTableRows', 'word.sortParagraphs', 'word.convertTextToTable', 'word.convertTableToText', 'word.pasteTable']);
-export const isWordTableContentEdit = (command: { kind: string }) => editKinds.has(command.kind);
+export const isWordTableContentEdit = <T extends {kind:string}>(command: T):command is T & {kind:'word.sortTableRows' | 'word.sortParagraphs' | 'word.convertTextToTable' | 'word.convertTableToText' | 'word.pasteTable'} => editKinds.has(command.kind);
 const child = (node: OoxmlXmlElement | undefined, name: string) => node && directWordChild(node, name);
 
-export function writeWordTableContentEdit(context: WordAstContext, command: WordDocumentEditCommand) {
+export function writeWordTableContentEdit(context: WordAstContext, command: WordCommand<'word.sortTableRows' | 'word.sortParagraphs' | 'word.convertTextToTable' | 'word.convertTableToText' | 'word.pasteTable'>) {
     if (command.kind === 'word.pasteTable') {
         if (command.tableId !== undefined && command.text === undefined) {
             const source = requireTable(context, command.tableId);
@@ -104,7 +104,7 @@ export function writeWordTableContentEdit(context: WordAstContext, command: Word
         if (command.headers === 'first') headers = 1;
         if (command.headers === 'none') headers = 0;
         const keys = new Map(rows.map((row, index) => [row, cells[index]![column]!.children.map(wordVisibleTextValue).join('\n')]));
-        const ordered = [...rows.slice(0, headers), ...sortBy(rows.slice(headers), node => keys.get(node), command)];
+        const ordered = [...rows.slice(0, headers), ...sortBy(rows.slice(headers), node => keys.get(node) ?? '', command)];
         let next = 0;
         table.children = table.children.map(node => isWord(node as OoxmlXmlElement, 'tr') ? ordered[next++] : node) as OoxmlXmlNode[];
         return;
@@ -136,7 +136,8 @@ export function writeWordTableContentEdit(context: WordAstContext, command: Word
 
 // A caret can grow the bottom of the table. A rectangular selection is
 // a hard boundary, even when the two corners were picked in reverse order.
-function pasteTableIntoCells(context: WordAstContext, command: WordDocumentEditCommand, values: any[], width: number) {
+function pasteTableIntoCells(context: WordAstContext, command: WordCommand<'word.pasteTable'>, values: any[], width: number) {
+    if (!command.tableId || !command.startCellId) throw new Error('Missing DOCX table paste target');
     const table = requireTable(context, command.tableId);
     const first = requireTableCellPosition(table, command.startCellId);
     const last = command.endCellId === undefined ? first : requireTableCellPosition(table, command.endCellId);
@@ -310,19 +311,19 @@ function dateKey(text: string) {
         ? date.getTime() : NaN;
 }
 
-function sortBy(values: OoxmlXmlElement[], key: (...args: any[]) => any, command: WordDocumentEditCommand) {
+function sortBy(values: OoxmlXmlElement[], key: (element:OoxmlXmlElement) => string, command: WordCommand<'word.sortTableRows' | 'word.sortParagraphs'>) {
     // Decorate once. Equal records retain the paragraph's original order, including its pPr.
     const fields = command.keys ?? [{ column: 0, order: command.order, dataType: command.dataType }];
     if (!Array.isArray(fields) || !fields.length || fields.length > 3) throw new TypeError('Invalid DOCX sort keys');
     const separator = requiredSeparator(command.separator ?? 'tab');
     const keys = fields.map(field => {
         if (!Number.isInteger(field.column) || field.column < 0 || field.column > 256) throw new TypeError('Invalid DOCX sort column');
-        return sortKey({ ...field, caseSensitive: command.caseSensitive, locale: command.locale });
+        return {column:field.column,...sortKey({ ...field, caseSensitive: command.caseSensitive, locale: command.locale })};
     });
     const decorated = values.map(value => {
         const text = key(value);
         const parts = text.split(separator);
-        return { value, keys: keys.map((k,i) => k.read(fields[i].column ? parts[fields[i].column - 1] ?? '' : text)) };
+        return { value, keys: keys.map(k => k.read(k.column ? parts[k.column - 1] ?? '' : text)) };
     });
     return decorated.sort((a,b) => {
         for (let i=0; i<keys.length; i++) {
@@ -333,9 +334,9 @@ function sortBy(values: OoxmlXmlElement[], key: (...args: any[]) => any, command
     }).map(item=>item.value);
 }
 
-function sortKey(command: WordDocumentEditCommand) {
+function sortKey(command: Pick<WordCommand<'word.sortTableRows'>, 'order'|'dataType'|'caseSensitive'|'locale'>) {
     if (command.order !== 'ascending' && command.order !== 'descending') throw new TypeError('Invalid DOCX sort order');
-    if (!['text','number','date','pinyin','stroke'].includes(command.dataType)) throw new TypeError('Invalid DOCX sort data type');
+    if (!command.dataType || !['text','number','date','pinyin','stroke'].includes(command.dataType)) throw new TypeError('Invalid DOCX sort data type');
     const direction = command.order === 'ascending' ? 1 : -1;
     const locale = command.dataType === 'stroke' ? 'zh-Hans-u-co-stroke'
         : command.dataType === 'pinyin' ? 'zh-Hans-u-co-pinyin' : command.locale || 'en';
@@ -346,6 +347,6 @@ function sortKey(command: WordDocumentEditCommand) {
         const number = command.dataType === 'date' ? dateKey(text) : text ? Number(text) : NaN;
         return { text, number, empty: numeric ? !Number.isFinite(number) : !text };
     };
-    return { read, compare: (a: Record<string, any>,b: Record<string, any>) => Number(a.empty) - Number(b.empty)
+    return { read, compare: (a: ReturnType<typeof read>,b: ReturnType<typeof read>) => Number(a.empty) - Number(b.empty)
         || (a.empty ? 0 : direction * (numeric ? a.number - b.number : collator.compare(a.text, b.text))) };
 }

@@ -775,7 +775,7 @@ function numberValue(value: string | undefined): number | undefined {
     return Number.isFinite(parsed) ? parsed : undefined;
 }
 
-function normalizeColor(value: string | undefined): string | undefined {
+function normalizeColor(value: string | null | undefined): string | undefined {
     if (!value)
         return undefined;
     const normalized = value.replace(/^#/u, '').toUpperCase();

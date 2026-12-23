@@ -367,7 +367,7 @@ export function chartDrawingMembers(root:Element,namespace:string,resolve?:Resol
   return parts(root,namespace,resolve).map(m=>m.info);
 }
 
-type Change={id:string;expectedName:string;removeContent?:ContentIdentity;table?:TableChange;name?:string;position?:{x:number;y:number}};
+export type Change={id:string;expectedName:string;removeContent?:ContentIdentity;table?:TableChange;name?:string;position?:{x:number;y:number}};
 export function editChartDrawing(root:Element,namespace:string,change:Change) {
   const matches=parts(root,namespace).filter(m=>m.info.id===change?.id);
   const match=matches[0];

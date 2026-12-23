@@ -121,7 +121,7 @@ export function documentBytesAfterMerge(record: Record<string, any>, filePath: s
 }
 
 function editMergeSnapshot(ast: WordSessionSnapshot, entries: OoxmlArchiveEntries, filePath: string, command: WordDocumentEditCommand, clock: { now(): Date }) {
-  const next = editDocxParts(ast as Parameters<typeof editDocxParts>[0], entries, command, clock);
+  const next = editDocxParts(ast, entries, command, clock);
   return next.changedParts.length ? {
     entries: next.entries, ast: parseDocxDocumentAst(next.entries, filePath,
       { xmlParts: next.xmlParts, source: ast, embeddedWorkbooks: next.embeddedWorkbooks }),

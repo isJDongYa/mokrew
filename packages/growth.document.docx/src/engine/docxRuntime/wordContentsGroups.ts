@@ -97,8 +97,8 @@ export function wordHeadingContentsOptions(instruction: string) {
     ...(raw&&!field.switches.has('o')&&!field.switches.has('u')?{styleOnly:true}:{}),hyperlinks: field.switches.has('h'), ...(styles.length ? {styles}:{}), ...(caption ? {caption}:{}) };
 }
 
-export function wordContentsLevel(block:{styleId?:string; outlineLevel?:number; runs?:Array<{field?:string}>},
-  styles: Array<{id:string;name?:string}>, options:NonNullable<ReturnType<typeof wordHeadingContentsOptions>>) {
+export function wordContentsLevel(block:{styleId?:string; outlineLevel?:number; runs?:readonly {field?:string}[]},
+  styles: readonly {id:string;name?:string}[], options:NonNullable<ReturnType<typeof wordHeadingContentsOptions>>) {
   if (options.caption) {
     const label = options.caption.toLowerCase();
     return block.runs?.some(run=>/^SEQ\s+/iu.test(run.field ?? '') &&

@@ -1,5 +1,5 @@
 import type {
-  WordAstContext, WordDocumentEditCommand, WordInkBrushEdit, WordInkTarget, WordInkTraceEdit,
+  WordAstContext, WordCommand, WordDocumentEditCommand, WordInkBrushEdit, WordInkTarget, WordInkTraceEdit,
   WordLegacyDrawingTarget, WordPartChanges,
 } from '../../wordTypes.js';
 import type {
@@ -129,7 +129,7 @@ function resolveWordDiagramPart(partChanges: WordPartChanges, source: string, id
     return createOoxmlPartLookup(partChanges)(target);
 }
 
-export function writeLocalWordDiagram(partPath: string,context: WordAstContext,command: WordDocumentEditCommand){
+export function writeLocalWordDiagram(partPath: string,context: WordAstContext,command: WordCommand<'word.insertDiagram' | 'word.editLocalDiagram'>){
     const changes=context.partChanges;
     const strict=context.wordNamespace===OOXML_NAMESPACE.strictWordprocessingml;
     const a=strict?OOXML_NAMESPACE.strictDrawingml:OOXML_NAMESPACE.drawingml;
@@ -264,14 +264,14 @@ function editWordDiagramLabels(root: OoxmlXmlElement, edits: any[]) {
     }
 }
 
-export function refreshWordDiagramDrawing(documentPartPath: string, context: WordAstContext, command: WordDocumentEditCommand) {
+export function refreshWordDiagramDrawing(documentPartPath: string, context: WordAstContext, command: WordCommand<'word.refreshDiagramDrawing'>) {
     const { root, dataPartPath } = openWordDiagram(documentPartPath, context, command.drawingId, true);
     if (!writeWordDiagramCache(context.partChanges, documentPartPath, dataPartPath, root)) {
         throw new Error('A compatible native SmartArt drawing was not found');
     }
 }
 
-export function editWordDiagramTree(documentPartPath: string, context: WordAstContext, command: WordDocumentEditCommand) {
+export function editWordDiagramTree(documentPartPath: string, context: WordAstContext, command: WordCommand<'word.insertDiagramNode' | 'word.changeDiagramLevel' | 'word.deleteDiagramNode'>) {
     const { document, root, dataPartPath, size } = openWordDiagram(documentPartPath, context, command.drawingId);
     const cache = openWordDiagramCache(context.partChanges, documentPartPath, dataPartPath, root);
     if (!cache) throw new Error('A compatible native SmartArt drawing was not found');
@@ -527,7 +527,8 @@ function updateWordInk(entries: OoxmlDraftEntries, documentPartPath: string, con
         channels.some(name=>!['X','Y','F','T'].includes(name))) {
         throw new Error('DOCX ink channel layout cannot be rewritten without loss');
     }
-    const traces = single ? [{ id:command.traceId, points:command.points }] : command.traces;
+    if (single && !command.points) throw new TypeError('Missing ink trace points');
+    const traces = single && command.points ? [{ id:command.traceId, points:command.points }] : command.traces;
     const add = inkChannelsForTraces(traces).filter(name=>!channels.includes(name));
     if (add.length) {
         const format = formats[0];

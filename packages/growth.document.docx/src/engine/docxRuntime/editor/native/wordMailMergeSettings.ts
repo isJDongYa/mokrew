@@ -1,4 +1,4 @@
-import type { WordAstContext, WordDocumentEditCommand, WordSettingsPart } from '../../wordTypes.js';
+import type { WordAstContext, WordCommand, WordSettingsPart } from '../../wordTypes.js';
 import type { OoxmlDraftEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { posix } from 'node:path';
 import { childOoxmlElements, getOoxmlAttribute, OOXML_NAMESPACE, ooxmlName, visitOoxmlElements } from '@mokrew/document/opc/ooxml/index';
@@ -12,7 +12,7 @@ import { removePartIfUnreferenced } from './wordDocumentEditor.part08.js';
 import { wordMergeRelationshipRole, maxWordRecipientRuleCharacters, wordMergeRowHash, wordUniqueTagFallback } from '../../wordRecipientRules.js';
 import { defaultWordMergeMappings, readWordMergeInput, wordMailMergeMappings, wordRecipientRoles } from '../../wordMailMergeSource.js';
 
-export function writeWordMailMergeSettings(entries: OoxmlDraftEntries, docPart: string, context: WordAstContext, command: WordDocumentEditCommand) {
+export function writeWordMailMergeSettings(entries: OoxmlDraftEntries, docPart: string, context: WordAstContext, command: WordCommand<'word.setMailMergeMappings' | 'word.setMailMergeSource' | 'word.writeMailMergeRecipientRules'>) {
     const importing = command.kind === 'word.setMailMergeSource';
     if (importing && command.clear === true) return removeWordMailMergeSettings(docPart, context);
     const settings = importing ? ensureWordSettingsPart(docPart, context) : openWordSettingsPart(docPart, context);
@@ -28,6 +28,7 @@ export function writeWordMailMergeSettings(entries: OoxmlDraftEntries, docPart: 
             writeWordSettingsPart(context, settings);
             return;
         }
+        if (!command.mergeColumns) throw new Error('Missing DOCX mail merge columns');
         const mappings = wordMailMergeMappings(command.mappings, command.mergeColumns, command.mergeAliases);
         for (const previous of childOoxmlElements(odso).filter(node => isWord(node, 'fieldMapData'))) removeNode(odso, previous);
         const position = odso.children.findIndex(node => node.kind === 'element' && isWord(node, 'recipientData'));
@@ -111,7 +112,7 @@ function removeUnreferencedMergeLinks(settings: WordSettingsPart, context: WordA
     }
 }
 
-function writeWordRecipientPart(settings: WordSettingsPart, context: WordAstContext, odso: OoxmlXmlElement, command: WordDocumentEditCommand) {
+function writeWordRecipientPart(settings: WordSettingsPart, context: WordAstContext, odso: OoxmlXmlElement, command: WordCommand<'word.writeMailMergeRecipientRules'>) {
     const parts = context.partChanges;
     const references = childOoxmlElements(odso, context.wordNamespace, 'recipientData');
     if (references.length > 1) throw new Error('Ambiguous DOCX recipient data references');
@@ -132,16 +133,21 @@ function writeWordRecipientPart(settings: WordSettingsPart, context: WordAstCont
     }
     if (!command.excluded.length) return;
     const { records, columns, mappings } = command.source;
-    const candidate = columns.indexOf(mappings.Unique);
-    const unique = candidate >= 0 && records.every((row: any) => row[candidate])
-        && new Set(records.map((row: any) => row[candidate])).size === records.length ? candidate : undefined;
+    const candidate = mappings.Unique === undefined ? -1 : columns.indexOf(mappings.Unique);
+    const unique = candidate >= 0 && records.every(row => row[candidate])
+        && new Set(records.map(row => row[candidate])).size === records.length ? candidate : undefined;
     const hashes = unique === undefined ? records.map(wordMergeRowHash) : [];
-    const counts = new Map();
+    const counts = new Map<number,number>();
     for (const hash of hashes) counts.set(hash, (counts.get(hash) ?? 0) + 1);
     const stored = command.excluded.map((index: number) => {
-        if (unique !== undefined) return { column: unique, tag: Buffer.from(records[index][unique], 'utf8').toString('base64') };
-        if (counts.get(hashes[index]) !== 1) throw new Error('Map a unique recipient column before selecting indistinguishable source rows');
-        return { column: 62, tag: wordUniqueTagFallback(hashes[index]) };
+        if (unique !== undefined) {
+            const value = records[index]?.[unique];
+            if (!value) throw new Error('Missing DOCX merge recipient');
+            return {column: unique, tag: Buffer.from(value, 'utf8').toString('base64')};
+        }
+        const hash = hashes[index];
+        if (hash === undefined || counts.get(hash) !== 1) throw new Error('Map a unique recipient column before selecting indistinguishable source rows');
+        return { column: 62, tag: wordUniqueTagFallback(hash) };
     });
     // Every generated rule has the same Word markup, with ASCII column and tag values.
     const ruleMarkup = '<w:recipientData><w:active w:val="0"/><w:column w:val=""/><w:uniqueTag w:val=""/></w:recipientData>';

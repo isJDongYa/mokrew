@@ -1,4 +1,4 @@
-import type { WordAstContext, WordDocumentEditCommand } from '../../wordTypes.js';
+import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { ooxmlElement, childOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { wordVisibleTextLength } from './wordDocumentEditor.part03.js';
@@ -6,7 +6,7 @@ import { createEditableRunNode } from './wordDocumentEditor.part05.js';
 import { validatedWordHyperlink } from './wordDocumentEditor.part06.js';
 import { ensureNamespace, ensurePartRelationship, isWord, partRelationshipById, removePartRelationship, visit, wordName, wordRelationshipNamespace } from './wordDocumentEditor.part09.js';
 
-export function writeWordHyperlink(context: WordAstContext, paragraph: OoxmlXmlElement, command: WordDocumentEditCommand) {
+export function writeWordHyperlink(context: WordAstContext, paragraph: OoxmlXmlElement, command: WordCommand<'word.setHyperlinkTarget'>) {
   if (!Number.isSafeInteger(command.offset) || command.offset < 0 || typeof command.expectedHref !== 'string') {
     throw new TypeError('A Word hyperlink must identify its source text and original address');
   }

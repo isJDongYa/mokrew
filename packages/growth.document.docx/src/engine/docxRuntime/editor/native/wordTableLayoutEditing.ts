@@ -1,4 +1,4 @@
-import type { WordAstContext, WordDocumentEditCommand } from '../../wordTypes.js';
+import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import type { OoxmlXmlElement, OoxmlXmlParent } from '@mokrew/document/opc/ooxml/index';
 import { nextDocumentIdentifierBytes, reidentifyWordText } from './wordIdentifiers.js';
 import { reidentifyWordDrawing, remapCopiedDrawingExtensions } from './wordNativeVersions.js';
@@ -16,9 +16,9 @@ import { directWordChild, ensureWordChild, findParent, insertAfter, isWord,
 const commands = new Set(['word.deleteTable', 'word.deleteLastTableBand', 'word.reshapeTable', 'word.positionTable', 'word.splitTable', 'word.distributeTableRows', 'word.distributeTableColumns',
   'word.resizeTableColumn', 'word.resizeTable', 'word.moveTable', 'word.reorderTableBand', 'word.autoFitTable',
   'word.setTableOuterBorders', 'word.setTableBorderEdge']);
-export const isWordTableLayoutEdit = (command: { kind: string }) => commands.has(command.kind);
+export const isWordTableLayoutEdit = <T extends {kind:string}>(command: T):command is T & {kind:'word.deleteTable' | 'word.deleteLastTableBand' | 'word.reshapeTable' | 'word.positionTable' | 'word.splitTable' | 'word.distributeTableRows' | 'word.distributeTableColumns' | 'word.resizeTableColumn' | 'word.resizeTable' | 'word.moveTable' | 'word.reorderTableBand' | 'word.autoFitTable' | 'word.setTableOuterBorders' | 'word.setTableBorderEdge'} => commands.has(command.kind);
 
-export function writeWordTableLayoutEdit(context: WordAstContext, table: OoxmlXmlElement, command: WordDocumentEditCommand) {
+export function writeWordTableLayoutEdit(context: WordAstContext, table: OoxmlXmlElement, command: WordCommand<'word.deleteTable' | 'word.deleteLastTableBand' | 'word.reshapeTable' | 'word.positionTable' | 'word.splitTable' | 'word.distributeTableRows' | 'word.distributeTableColumns' | 'word.resizeTableColumn' | 'word.resizeTable' | 'word.moveTable' | 'word.reorderTableBand' | 'word.autoFitTable' | 'word.setTableOuterBorders' | 'word.setTableBorderEdge'>) {
   switch (command.kind) {
     case 'word.deleteTable':
     case 'word.deleteLastTableBand': return removeSelectedTable(context, table, command);
@@ -188,7 +188,7 @@ function copyTableBandNodes(context: WordAstContext, items: any[], wholeTable = 
   return copies;
 }
 
-function positionTable(context: WordAstContext, table: OoxmlXmlElement, position: Record<string, any>) {
+function positionTable(context: WordAstContext, table: OoxmlXmlElement, position: WordCommand<'word.positionTable'>['position']) {
   if (findParent(context.root,table) !== context.body) throw new Error('嵌套表格不能浮动定位。');
   const props = ensureWordChild(context,table,'tblPr',0);
   removeDirectWordChild(props,'tblpPr');
@@ -204,7 +204,7 @@ function positionTable(context: WordAstContext, table: OoxmlXmlElement, position
     throw new Error('请选择表格的水平和垂直定位基准。');
   const attrs = [wordAttribute(context,'horzAnchor',position.horizontal), wordAttribute(context,'vertAnchor',position.vertical),
     wordAttribute(context,'tblpX',distance(position.x,true)),wordAttribute(context,'tblpY',distance(position.y,true))];
-  for (const side of ['left','right','top','bottom']) attrs.push(wordAttribute(context,side+'FromText',distance(position[side])));
+  for (const side of ['left','right','top','bottom'] as const) attrs.push(wordAttribute(context,side+'FromText',distance(position[side])));
   insertWordPropertyChild(context,props,wordElement(context,'tblpPr',attrs));
 }
 
@@ -361,7 +361,7 @@ function reshapeTable(context: WordAstContext,table: OoxmlXmlElement,{action,cel
   relayout(table,columns,width);
 }
 
-function moveTable(context: WordAstContext, table: OoxmlXmlElement, paragraphId: string, position: string, placement: Record<string, any>) {
+function moveTable(context: WordAstContext, table: OoxmlXmlElement, paragraphId: string | undefined, position: string, placement: WordCommand<'word.moveTable'>['floatingPosition']) {
   const parent = findParent(context.root, table);
   const floating = directWordChild(directWordChild(table, 'tblPr') ?? table, 'tblpPr');
   if (placement !== undefined) {
@@ -378,6 +378,7 @@ function moveTable(context: WordAstContext, table: OoxmlXmlElement, paragraphId:
     }
     return;
   }
+  if (!paragraphId) throw new Error('Missing DOCX table destination');
   const paragraph = requireParagraph(context, paragraphId);
   const nested = parent && isWord(parent, 'tc');
   // Moving the anchor preserves tblpPr and all cell identities. An absolute
@@ -448,7 +449,7 @@ function splitTable(context: WordAstContext, table: OoxmlXmlElement, rowId: stri
   return next;
 }
 
-function distributeRows(context: WordAstContext, table: OoxmlXmlElement, command: WordDocumentEditCommand) {
+function distributeRows(context: WordAstContext, table: OoxmlXmlElement, command: WordCommand<'word.distributeTableRows'>) {
   const first = requireTableRowIndex(table, command.startRowId);
   const last = requireTableRowIndex(table, command.endRowId);
   const low = Math.min(first, last);
@@ -477,7 +478,7 @@ function distributeRows(context: WordAstContext, table: OoxmlXmlElement, command
   }
 }
 
-function distributeColumns(context: WordAstContext, table: OoxmlXmlElement, command: WordDocumentEditCommand) {
+function distributeColumns(context: WordAstContext, table: OoxmlXmlElement, command: WordCommand<'word.distributeTableColumns'>) {
   const first = requireTableCellPosition(table, command.startCellId);
   const last = requireTableCellPosition(table, command.endCellId);
   const left = Math.min(first.gridColumnIndex, last.gridColumnIndex);
@@ -548,7 +549,7 @@ function writeColumnWidths(context: WordAstContext, table: OoxmlXmlElement, colu
   setWordTableProperties(context, table, { layout: 'fixed', ...(width ? { width } : {}) }, false);
 }
 
-function autoFit(context: WordAstContext, table: OoxmlXmlElement, mode: string, measuredColumns: any[]) {
+function autoFit(context: WordAstContext, table: OoxmlXmlElement, mode: string, measuredColumns: number[] | undefined) {
   if (!['contents', 'window', 'fixed'].includes(mode)) throw new TypeError('Invalid DOCX AutoFit mode');
   const columns = childOoxmlElements(ensureWordTableGrid(context, table)).filter(node => isWord(node, 'gridCol'));
   const measured = Array.isArray(measuredColumns) ? measuredColumns.map(measurementTwips) : [];

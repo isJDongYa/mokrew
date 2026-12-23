@@ -99,8 +99,8 @@ function prepareHardBreak(ast: WordSessionSnapshot, command: WordCommand<'word.i
   return describeEdit(ast, { ...command, paragraphId: paragraph.id, breakType, count }, 'insert', nodeId, [nodeId]);
 }
 
-function describeEdit(ast: WordSessionSnapshot, writeCommand: Record<string, unknown>, kind: string, nodeId: string, changedNodeIds: string[], inverse?: unknown) {
-  const { offset } = writeCommand;
+function describeEdit(ast: WordSessionSnapshot, writeCommand: WordCommand<'word.insertPageBreak'|'word.insertHardBreak'|'word.deleteHardBreak'|'word.insertSectionBreak'|'word.deleteSectionBreak'>, kind: string, nodeId: string, changedNodeIds: string[], inverse?:WordCommand<'word.insertSectionBreak'|'word.deleteSectionBreak'>) {
+  const offset = 'offset' in writeCommand ? writeCommand.offset : undefined;
   return Object.freeze({
     ast,
     changed: true,

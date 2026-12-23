@@ -1,6 +1,6 @@
 import type {
   OpenWordContentControl, WordAltChunkMaterializedBlock, WordAltChunkMaterializedRun,
-  WordAltChunkTarget, WordAstContext, WordDocumentEditCommand, WordPartChanges, WordTextRunEdit,
+  WordAltChunkTarget, WordAstContext, WordCommand, WordDocumentEditCommand, WordPartChanges, WordTextRunEdit,
 } from '../../wordTypes.js';
 import type {
   OfficePackage, OoxmlDraftEntries, OoxmlEntrySource, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlParent,
@@ -123,7 +123,7 @@ export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: Wo
     if (command.kind === 'word.setMailMergeSource' || command.kind === 'word.setMailMergeMappings' || command.kind === 'word.writeMailMergeRecipientRules') {
         return writeWordMailMergeSettings(entries, partPath, context, command);
     }
-    if (command.kind === 'word.extractPages') return sliceWordPages(context as Parameters<typeof sliceWordPages>[0], command.range);
+    if (command.kind === 'word.extractPages') return sliceWordPages(context, command.range);
     if (command.kind === 'word.appendPages') return insertWordDocument(entries,partPath,context,command);
     if (command.kind === 'word.flattenMailMergeFields') {
         ensureStableContextStructuralIdentifiers(context, ensureStableParagraphIdentifiers(context));
@@ -151,7 +151,7 @@ export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: Wo
     if (command.kind === 'word.editLocalDiagram') return writeLocalWordDiagram(partPath,context,command);
     if (command.kind === 'word.updateDiagram') return updateWordDiagram(partPath, context, command);
     if (command.kind === 'word.refreshDiagramDrawing') return refreshWordDiagramDrawing(partPath, context, command);
-    if (['word.changeDiagramLevel','word.insertDiagramNode','word.deleteDiagramNode'].includes(command.kind))
+    if ((command.kind === 'word.changeDiagramLevel' || command.kind === 'word.insertDiagramNode' || command.kind === 'word.deleteDiagramNode'))
         return editWordDiagramTree(partPath, context, command);
     // Editing note text does not move the reference. Materializing structural
     // IDs in the main story here would rewrite an otherwise untouched part.
@@ -170,6 +170,7 @@ export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: Wo
         writeWordShapeGrouping(context as Parameters<typeof writeWordShapeGrouping>[0], command);
         return;
     }
+    if (command.kind==='word.pasteParagraphs' && command.fragment) throw new Error('Expand the clipboard fragment before native paste');
     const requestedListTypes = command.kind === 'word.setParagraphs'
         ? command.paragraphs.map(({ paragraphFormat }) => paragraphFormat?.listDefinition
             ? undefined
@@ -534,6 +535,7 @@ export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: Wo
         const image = addWordImage(entries, partPath, context, command);
         if (command.paragraphId) {
             const paragraph = requireParagraph(context, command.paragraphId);
+            if (command.offset === undefined) throw new Error('Missing DOCX image offset');
             placeInlineImage(context, paragraph, command.offset, image);
         } else {
             insertBodyBlock(context, command.afterParagraphId, image);
@@ -680,6 +682,7 @@ export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: Wo
         resolveWordRevision(context, command.revisionId, command.resolution);
     }
     else if (command.kind === 'word.resolveRevisions') {
+        if (!command.revisionIds) throw new Error('Missing DOCX revision selection');
         for (const id of command.revisionIds) {
             // Resolving an enclosing structure can remove another selected marker with it.
             resolveWordRevision(context, id, command.resolution, { allowMissing: true });
@@ -714,7 +717,7 @@ export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: Wo
     }
     else if (command.kind === 'word.setSectionLayout') {
         patchSectionLayout(context, command);
-        for (const name of ['mirrorMargins','gutterAtTop','alignBordersAndEdges','bordersDoNotSurroundHeader','bordersDoNotSurroundFooter']) {
+        for (const name of ['mirrorMargins','gutterAtTop','alignBordersAndEdges','bordersDoNotSurroundHeader','bordersDoNotSurroundFooter'] as const) {
             if (command[name] === undefined) continue;
             if (typeof command[name] !== 'boolean') throw new Error('Invalid page binding setting');
             removeWordDocumentSetting(partPath, context, name);
@@ -831,7 +834,7 @@ function requireWordAltChunkTarget(entries: OoxmlEntrySource, documentPartPath: 
     return { element, parent, relationshipId, partPath, shared };
 }
 
-function insertWordContentControl(entries: OoxmlDraftEntries, documentPart: string, pkg: OfficePackage, context: WordAstContext, command: WordDocumentEditCommand) {
+function insertWordContentControl(entries: OoxmlDraftEntries, documentPart: string, pkg: OfficePackage, context: WordAstContext, command: WordCommand<'word.insertContentControl'>) {
     if (typeof command.title !== 'string' || command.title.length > 255 || typeof command.value !== 'string' || command.value.length > 100_000) {
         throw new TypeError('DOCX content control title or value is invalid');
     }
@@ -865,7 +868,7 @@ function insertWordContentControl(entries: OoxmlDraftEntries, documentPart: stri
     }
     else if (command.controlType === 'picture') {
         kind = wordElement(context, 'picture');
-        content = [addWordImage(entries, documentPart, context, command as Parameters<typeof addWordImage>[3])];
+        content = [addWordImage(entries, documentPart, context, command)];
     }
     else if (command.controlType === 'building-block' && command.emptyPrompt !== undefined) {
         if (command.glossaryName !== undefined || command.value || !command.title.trim())
@@ -951,6 +954,7 @@ function insertWordContentControl(entries: OoxmlDraftEntries, documentPart: stri
         // section break, field, tracked edit or existing control boundary.
         const siblings=context.body.children;
         const from=siblings.indexOf(requireParagraph(context,command.firstParagraphId));
+        if (!command.lastParagraphId) throw new Error('Missing DOCX control end paragraph');
         const to=siblings.indexOf(requireParagraph(context,command.lastParagraphId));
         const blocks=siblings.slice(from,to+1);
         if (from<0 || to<from || (blocks as OoxmlXmlElement[]).some((p: OoxmlXmlElement)=>p.kind==='element' && (
@@ -971,7 +975,7 @@ function insertWordContentControl(entries: OoxmlDraftEntries, documentPart: stri
 
 // Wrap complete body paragraphs (including their labels) without recreating
 // any of the user's runs or control IDs. Only simple form rows may repeat.
-function wrapWordControls(context: WordAstContext, command: WordDocumentEditCommand, id: string, used: ReadonlySet<string | undefined>) {
+function wrapWordControls(context: WordAstContext, command: WordCommand<'word.insertContentControl'>, id: string, used: ReadonlySet<string | undefined>) {
     const grouping = command.controlType==='group';
     const root = context.body;
     const selected: Record<string, any>[] = [];
@@ -982,6 +986,7 @@ function wrapWordControls(context: WordAstContext, command: WordDocumentEditComm
         selected.push({parent,sdt:target.sdt});
         return root.children.indexOf((parent === root ? target.sdt : parent)!);
     };
+    if (!command.firstControlId || !command.lastControlId) throw new Error('Missing DOCX content control bounds');
     const start = locate(command.firstControlId), end = locate(command.lastControlId);
     if (start < 0 || end < start) throw new Error('按正文顺序选择起始和结束控件。');
     if (grouping && selected[0]!.sdt===selected[1]!.sdt)
@@ -1036,7 +1041,7 @@ function wrapWordControls(context: WordAstContext, command: WordDocumentEditComm
     root.children.splice(start,blocks.length,wrap('repeatingSection',id,[item],command.title));
 }
 
-function unwrapWordControl(context: WordAstContext,command: WordDocumentEditCommand) {
+function unwrapWordControl(context: WordAstContext,command: WordCommand<'word.removeContentControl'>) {
     const target=openWordContentControl(context,command.contentControlId);
     const {sdt,root}=target, parent=findParent(root,sdt);
     const controls=directWordChildrenInEngine(sdt,'sdtContent');
@@ -1057,7 +1062,7 @@ function unwrapWordControl(context: WordAstContext,command: WordDocumentEditComm
         }
     }
     parent.children.splice(index,1,...children);
-    for(const path of command.bindingParts) {
+    for(const path of command.bindingParts ?? []) {
         const tree=context.partChanges.read(path);
         removeControlLinks(tree as Parameters<typeof removeControlLinks>[0],owner);
         context.partChanges.write(path,tree);
@@ -1074,10 +1079,10 @@ function controlPropertyIndex(properties: OoxmlXmlElement | undefined, name: str
         && before.some(key => isWord(node,key))) + 1;
 }
 
-function updateWordContentControlOptions(entries: OoxmlDraftEntries, pkg: OfficePackage, context: WordAstContext, command: WordDocumentEditCommand) {
+function updateWordContentControlOptions(entries: OoxmlDraftEntries, pkg: OfficePackage, context: WordAstContext, command: WordCommand<'word.updateContentControlOptions'>) {
     const target = openWordContentControl(context, command.contentControlId);
     const properties = directWordChild(target.sdt, 'sdtPr')!;
-    if (['contentLocked','controlLocked','title','tag'].some(key=>command[key]!==undefined)) {
+    if ((['contentLocked','controlLocked','title','tag'] as const).some(key=>command[key]!==undefined)) {
         const unique=(name: string)=>{
             const nodes=directWordChildrenInEngine(properties,name);
             if(nodes.length>1)throw new Error('Ambiguous content control property: '+name);
@@ -1116,10 +1121,10 @@ function updateWordContentControlOptions(entries: OoxmlDraftEntries, pkg: Office
     }
     list.children = [...list.children.filter(node => !isWord(node as OoxmlXmlElement, 'listItem')), ...choices.map(choice =>
         wordElement(context, 'listItem', [wordAttribute(context, 'value', choice.value), wordAttribute(context, 'displayText', choice.displayText)]))];
-    updateWordContentControlValue(entries, pkg, context, target, { value: command.selectedValue } as WordDocumentEditCommand);
+    updateWordContentControlValue(entries, pkg, context, target, { value: command.selectedValue });
 }
 
-function setWordContentControlBinding(entries: OoxmlDraftEntries, pkg: OfficePackage, context: WordAstContext, command: WordDocumentEditCommand) {
+function setWordContentControlBinding(entries: OoxmlDraftEntries, pkg: OfficePackage, context: WordAstContext, command: WordCommand<'word.setContentControlBinding'>) {
     const { contentControlId, storeItemId, xpath, prefixMappings } = command;
     if (typeof storeItemId !== 'string' || typeof xpath !== 'string' || typeof prefixMappings !== 'string'
         || !xpath.trim() || xpath.length > 4096 || prefixMappings.length > 4096) {
@@ -1151,7 +1156,7 @@ function setWordContentControlBinding(entries: OoxmlDraftEntries, pkg: OfficePac
     setOoxmlAttribute(binding, wordName(context, 'storeItemID'), resolved.store.storeItemId);
     setOoxmlAttribute(binding, wordName(context, 'xpath'), xpath.trim());
     setOoxmlAttribute(binding, wordName(context, 'prefixMappings'), prefixMappings || undefined);
-    updateWordContentControlValue(entries, pkg, context, target, { value: wordCustomXmlSelectionValue(selection) } as WordDocumentEditCommand, false);
+    updateWordContentControlValue(entries, pkg, context, target, { value: wordCustomXmlSelectionValue(selection) }, false);
 }
 
 function validateControlPrompt(value: string) {
@@ -1308,7 +1313,7 @@ function replaceMultilineControl(context: WordAstContext, content: OoxmlXmlEleme
     }
 }
 
-function updateWordContentControlValue(entries: OoxmlDraftEntries, pkg: OfficePackage, mainContext: WordAstContext, target: OpenWordContentControl, command: WordDocumentEditCommand, writeLinkedValue = true) {
+function updateWordContentControlValue(entries: OoxmlDraftEntries, pkg: OfficePackage, mainContext: WordAstContext, target: OpenWordContentControl, command: Partial<WordCommand<'word.updateContentControl'>>, writeLinkedValue = true) {
     const properties = directWordChild(target.sdt, 'sdtPr');
     if (!properties)
         throw new Error('DOCX content control properties are missing');
@@ -1471,7 +1476,7 @@ function updateWordContentControlValue(entries: OoxmlDraftEntries, pkg: OfficePa
                 if (!slot || slot.kind!==selection.kind || slot.element!==selection.element || (slot as typeof slot & { attribute: any }).attribute!==(selection as typeof selection & { attribute: any }).attribute) continue;
                 assertWordContentControlEditable(sdt);
                 story.changed=true;
-                updateWordContentControlValue(entries,pkg,mainContext,{...story,sdt,write:()=>{}},{value:storedValue} as WordDocumentEditCommand,false);
+                updateWordContentControlValue(entries,pkg,mainContext,{...story,sdt,write:()=>{}},{value:storedValue},false);
             }
         }
         setWordCustomXmlSelectionValue(selection, storedValue);
@@ -1481,7 +1486,7 @@ function updateWordContentControlValue(entries: OoxmlDraftEntries, pkg: OfficePa
     target.write();
 }
 
-function prepareRepeatingSectionEdit(target: OpenWordContentControl, command: WordDocumentEditCommand, pkg: OfficePackage, mainContext: WordAstContext) {
+function prepareRepeatingSectionEdit(target: OpenWordContentControl, command: WordCommand<'word.insertRepeatingSectionItem' | 'word.deleteRepeatingSectionItem'>, pkg: OfficePackage, mainContext: WordAstContext) {
     const repeating = requireWordRepeatingSection(target.sdt);
     assertRepeatingSectionItemMutationAllowed(repeating.properties);
     const items = wordRepeatingSectionItems(repeating.content);
@@ -1620,16 +1625,18 @@ function wordContentControlType(properties: OoxmlXmlElement | undefined): string
 
 // A column action operates on every row, even when its reference cell
 // belongs to a different row. Check controls at the affected coordinates.
-function editableTableGrid(context: WordAstContext, command: WordDocumentEditCommand) {
+function editableTableGrid(context: WordAstContext, command: WordCommand<'word.insertTableRow'|'word.deleteTableRow'|'word.insertTableColumn'|'word.deleteTableColumn'|'word.mergeTableCells'|'word.splitTableCell'>) {
     const table = requireTable(context, command.tableId);
     const controls = new Map();
     const rows = wordTableMembers(table, 'tr', controls);
     const wrappedCells = rows.some((row: OoxmlXmlParent) => childOoxmlElements(row).some(child => isWord(child, 'sdt') || isWord(child, 'customXml')));
     if (!controls.size && !wrappedCells) return table;
-    const rowIndex = command.rowId || command.referenceRowId
-        ? requireTableRowIndex(table, command.rowId ?? command.referenceRowId) : undefined;
-    const column = command.kind === 'word.deleteTableColumn' || command.kind === 'word.insertTableColumn'
-        ? requireTableCellPosition(table, command.cellId ?? command.referenceCellId).gridColumnIndex : undefined;
+    const row = command.kind === 'word.deleteTableRow' ? command.rowId
+        : command.kind === 'word.insertTableRow' ? command.referenceRowId : undefined;
+    const cell = command.kind === 'word.deleteTableColumn' ? command.cellId
+        : command.kind === 'word.insertTableColumn' ? command.cellId ?? command.referenceCellId : undefined;
+    const rowIndex = row ? requireTableRowIndex(table,row) : undefined;
+    const column = cell ? requireTableCellPosition(table,cell).gridColumnIndex : undefined;
     const grid = directWordChild(table, 'tblGrid');
     const count = grid && childOoxmlElements(grid).filter(n => isWord(n, 'gridCol')).length;
     const check = (member: OoxmlXmlElement) => {

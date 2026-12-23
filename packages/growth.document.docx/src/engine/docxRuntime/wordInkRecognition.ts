@@ -15,7 +15,7 @@ const guid=(value:string)=>docxSharedValue('Guid',value,false);
 const only=(node:Element,names:string[])=>node.attributes.every(a=>a.name.namespaceUri===ns.xmlns ||
   a.name.namespaceUri==='' && names.includes(a.name.localName));
 
-type Recognition={interpretationId:string; groupId?:string; type:string; id?:string; shapeName?:string;
+export type Recognition={interpretationId:string; groupId?:string; type:string; id?:string; shapeName?:string;
   alternatives:string[]; properties:{type?:string; bytes:number}[]};
 type Target={owner:Element; node:Element; detail:Recognition};
 

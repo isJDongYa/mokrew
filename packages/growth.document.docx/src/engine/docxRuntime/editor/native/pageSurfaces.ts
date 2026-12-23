@@ -1,4 +1,4 @@
-import type { WordAstContext, WordDocumentEditCommand } from '../../wordTypes.js';
+import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import type { OoxmlDraftEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { isWordArtBorder } from '@mokrew/docx-shared/word-art-borders';
 import { OOXML_NAMESPACE, ooxmlElement, ooxmlName, childOoxmlElements, getOoxmlAttribute, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
@@ -8,7 +8,7 @@ import { addWordImagePart, retireWordPictureReference } from './wordDocumentEdit
 import { attribute, wordRelationshipNamespace, ensureNamespace, unqualifiedAttribute, directWordChild, isWord, normalizeColor, removeNode, wordElement, wordName } from './wordDocumentEditor.part09.js';
 
 const colors = ['color', 'themeColor', 'themeTint', 'themeShade'];
-const sides = ['top', 'left', 'bottom', 'right'];
+const sides = ['top', 'left', 'bottom', 'right'] as const;
 const strokeStyles = new Set(['single', 'thick', 'double', 'dotted', 'dashed']);
 
 // A color-only command keeps any background picture. A drawing change must
@@ -42,7 +42,7 @@ function replacePageDrawing(existing: OoxmlXmlElement, old: OoxmlXmlElement) {
     return ids[0];
 }
 
-export function patchWordPageBackground(context: WordAstContext, color: string, options: Record<string, any>={}, entries: OoxmlDraftEntries, partPath: string) {
+export function patchWordPageBackground(context: WordAstContext, color: string|null, options: Record<string, any>={}, entries: OoxmlDraftEntries, partPath: string) {
     const existing = directWordChild(context.root, 'background');
     const old = existing && childOoxmlElements(existing).find(n => n.name.namespaceUri === OOXML_NAMESPACE.vml && n.name.localName === 'background');
     const picture = options.image;
@@ -148,7 +148,7 @@ function bounded(value: number, minimum: number, maximum: number, field: string,
     return value;
 }
 
-export function patchWordSectionLineNumbers(context: WordAstContext, command: WordDocumentEditCommand) {
+export function patchWordSectionLineNumbers(context: WordAstContext, command: WordCommand<'word.setSectionLineNumbers'>) {
     const section = sectionAt(context, command.sectionId);
     const existing = directWordChild(section!, 'lnNumType');
     if (command.numbering === null) {
@@ -167,7 +167,7 @@ export function patchWordSectionLineNumbers(context: WordAstContext, command: Wo
     updateAttribute(context, node, 'restart', restart);
 }
 
-export function patchWordSectionPageBorders(context: WordAstContext, command: WordDocumentEditCommand) {
+export function patchWordSectionPageBorders(context: WordAstContext, command: WordCommand<'word.setSectionPageBorders'>) {
     const section = sectionAt(context, command.sectionId);
     const current = directWordChild(section!, 'pgBorders');
     if (command.borders === null) {
@@ -177,7 +177,7 @@ export function patchWordSectionPageBorders(context: WordAstContext, command: Wo
     const { edges, display, offsetFrom, zOrder } = command.borders ?? {};
     if (!['allPages','firstPage','notFirstPage'].includes(display) || !['page','text'].includes(offsetFrom)
         || !['front','back'].includes(zOrder) || !edges || typeof edges !== 'object' || Array.isArray(edges)
-        || Object.keys(edges).length === 0 || Object.keys(edges).some(edge => !sides.includes(edge))) {
+        || Object.keys(edges).length === 0 || Object.keys(edges).some(edge => !sides.some(side=>side===edge))) {
         throw new TypeError('Invalid DOCX page border settings');
     }
     const borders = current ?? ensureProperty(context, section, 'pgBorders');
@@ -200,7 +200,7 @@ export function patchWordSectionPageBorders(context: WordAstContext, command: Wo
         const node = existing ?? wordElement(context, side);
         if (!existing) {
             const following = borders.children.findIndex(child => child.kind === 'element'
-                && child.name.namespaceUri === context.wordNamespace && sides.indexOf(child.name.localName) > sides.indexOf(side));
+                && child.name.namespaceUri === context.wordNamespace && sides.findIndex(edge=>edge===child.name.localName) > sides.indexOf(side));
             borders.children.splice(following < 0 ? borders.children.length : following, 0, node);
         }
         for (const key of colors.slice(1)) updateAttribute(context, node, key, undefined);

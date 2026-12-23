@@ -25,7 +25,7 @@ export function bindDerivedPlan<T extends { kind: DerivedKind }>(ast: object, co
   return Object.freeze(command);
 }
 
-export function fieldEditPlan<T extends { changes?: object }>(ast: object, edits: readonly T[], reference?: object) {
+export function fieldEditPlan<T extends { changes?: object }>(ast: object, edits: readonly T[], reference?: import('../wordCommandInputs.js').WordFieldCache) {
   if (reference) freezeDocxTree(reference);
   return bindDerivedPlan(ast, {
     kind: 'word.applyFieldEdits',

@@ -1,16 +1,16 @@
 import type { DocxBlock, DocxParagraph, DocxRow, DocxTable, DocxCell } from './documentAst.js';
 import type { WordSessionSnapshot } from '../wordTypes.js';
 
-type Address = {parents: [number, number, number][]; index: number};
+export type ParagraphAddress = {parents: [number, number, number][]; index: number};
 type Blocks = readonly DocxBlock[];
 
 // The index only contains addresses. It never holds old paragraph objects after an edit.
-const addresses = new WeakMap<Blocks, Map<string, Address | null>>();
+const addresses = new WeakMap<Blocks, Map<string, ParagraphAddress | null>>();
 function paragraphAddresses(blocks: Blocks) {
   const cached = addresses.get(blocks);
   if (cached) return cached;
-  const paths = new Map<string, Address | null>();
-  function collect(nodes: Blocks, parents: Address['parents']) {
+  const paths = new Map<string, ParagraphAddress | null>();
+  function collect(nodes: Blocks, parents: ParagraphAddress['parents']) {
     for (const [index, block] of nodes.entries()) {
       if (block.type === 'paragraph') {
         const key = block.id.toLowerCase();
@@ -25,6 +25,36 @@ function paragraphAddresses(blocks: Blocks) {
   collect(blocks, []);
   if (Object.isFrozen(blocks)) addresses.set(blocks, paths);
   return paths;
+}
+
+export function paragraphAddress(blocks: Blocks, id:string) {
+  return paragraphAddresses(blocks).get(id.toLowerCase());
+}
+
+// Rebuild only the ancestors of the changed paragraph, preserving the
+// identity of untouched tables, rows and cells in the projection cache.
+export function replaceParagraphAt(blocks: Blocks, location: ParagraphAddress, paragraph: DocxParagraph): Blocks {
+  function replace(nodes: Blocks, depth:number):Blocks {
+    const copy = [...nodes];
+    const coordinates = location.parents[depth];
+    if (coordinates) {
+      const [tableIndex,rowIndex,cellIndex] = coordinates;
+      const table=nodes[tableIndex];
+      if (table?.type!=='table') throw new Error('Expected table on DOCX paragraph path');
+      const row=table.rows[rowIndex],cell=row?.cells[cellIndex];
+      if (!row || !cell) throw new Error('Invalid DOCX paragraph cell path');
+      const cells=[...row.cells],rows=[...table.rows];
+      cells[cellIndex]=Object.freeze({...cell,blocks:replace(cell.blocks,depth+1)});
+      rows[rowIndex]=Object.freeze({...row,cells:Object.freeze(cells)});
+      copy[tableIndex]=Object.freeze({...table,rows:Object.freeze(rows)});
+    } else {
+      const previous=nodes[location.index];
+      if (previous?.type!=='paragraph'||previous.id!==paragraph.id) throw new Error('Invalid DOCX paragraph path');
+      copy[location.index]=paragraph;
+    }
+    return Object.freeze(copy);
+  }
+  return replace(blocks,0);
 }
 
 export function shareParagraphAddresses(original: Blocks, edited: Blocks) {

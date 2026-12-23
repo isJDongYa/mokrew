@@ -1,4 +1,4 @@
-import type { WordAstContext, WordDocumentEditCommand } from '../../wordTypes.js';
+import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import type { OoxmlDraftEntries, OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { wordAttributePrefix, ensureIgnorableNamespace, setNativeParagraphId } from './wordAttributeNames.js';
 import { reidentifyWordDrawing, remapCopiedDrawingExtensions } from './wordNativeVersions.js';
@@ -27,7 +27,7 @@ const rootOf=(doc: any)=>childOoxmlElements(doc)[0];
 const children=(parent: OoxmlXmlElement | undefined,kind: string)=>parent?childOoxmlElements(parent).filter(node=>isWord(node,kind)):[];
 // Decode only the supplied document here. Destination edits always use its current draft.
 const digest=(bytes: Buffer<ArrayBuffer>)=>createHash('sha256').update(bytes).digest('hex');
-function readDonor(base64: string,cache: Map<string, any>,expected: string) {
+function readDonor(base64: string,cache: Map<string, any>,expected: string|undefined) {
   const bytes=Buffer.from(base64,'base64');
   const key=digest(bytes);
   if (expected!==undefined && expected!==key) throw new Error('源文件版本已变化，请重新选择文件');
@@ -65,7 +65,7 @@ function inherit(copy: OoxmlXmlElement,owner: OoxmlXmlElement | undefined) {
 }
 
 // Resolve references in the source package and allocate new identities in the destination, including nested style dependencies.
-export function insertWordDocument(entries: OoxmlDraftEntries,dest: string,context: WordAstContext,command: WordDocumentEditCommand) {
+export function insertWordDocument(entries: OoxmlDraftEntries,dest: string,context: WordAstContext,command: WordCommand<'word.insertDocumentContent' | 'word.appendPages'>) {
   if (typeof command.base64!=='string'||command.base64.length>Math.ceil(20*1024*1024/3)*4) throw new Error('DOCX file exceeds 20 MiB');
   const {archive,ast,key}=readDonor(command.base64,context.partChanges.importCache,command.sourceSha256);
   checkWordReferenceCycle(ast,command.destination,command.sourceAddress ?? command.sourceName);

@@ -2,6 +2,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {OOXML_NAMESPACE} from '@mokrew/document/opc/ooxml/index';
 
 type Node = {
+  kind?:string;
   name?:{namespaceUri:string;localName:string};
   attributes?:Array<{name:{namespaceUri:string;localName:string};value:string}>;
   children?:Node[];

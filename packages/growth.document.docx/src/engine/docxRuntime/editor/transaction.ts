@@ -9,7 +9,7 @@ import { DocxPartStore } from '../opc/partStore.js';
 import { isDeepStrictEqual } from 'node:util';
 import { removeOoxmlDigitalSignatures } from '@mokrew/document/opc/ooxml/digitalSignatures';
 import { applyOoxmlCustomPropertyCommand } from '@mokrew/document/opc/ooxml/properties';
-import type { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import type { WordDocumentEditCommand, WordSessionSnapshot, WordDonor } from '../wordTypes.js';
 import { writeStoryPicture } from './native/wordStoryPicture.js';
 import { applyWordDocumentCommand } from './native/wordDocumentEditor.js';
 import { isWordTableContentEdit } from './native/wordTableContentEditing.js';
@@ -19,7 +19,7 @@ import { isWordTextBoxCommand } from './native/wordTextBoxEditing.js';
 import { isWordShapeGroupCommand } from './native/wordShapeGrouping.js';
 import { changedDocxXmlPart, createDocxXmlPartDraft, forkDocxXmlPart, type DocxXmlPart } from '../ast/xmlPart.js';
 import { readDocxXmlPart } from '../parser/xmlPart.js';
-import type { DocxWorkbook, ChartCell } from '../ast/chartWorkbook.js';
+import type { ChartCell } from '../ast/chartWorkbook.js';
 import { freezeDocxTree } from '../ast/documentAst.js';
 import { docxStage, readDocxResourceInput } from '../diagnostics.js';
 import { inspectChartWorkbook } from '@mokrew/document/drawing/chart-workbook';
@@ -169,31 +169,16 @@ export function supportsDocxPartEdit(command: { kind: string }) {
 
 const workbooks = new WeakMap<Uint8Array, ReturnType<typeof inspectChartWorkbook>>();
 
-export function editDocxParts(
-  ast: { word?: {
-      contentControls?: readonly {contentControlId:string; dataBinding?:unknown; type?:string;lock?:string;sourcePartPath?:string}[];
-      numbering?: {partPath:string};
-      styleSheet?: {partPath:string};
-      settings?: {officeSettings?: {differentiateMultirowTableHeaders?:boolean};documentProtection?: {enforcement?:boolean}};
-      partDiagnostics?: readonly {part:string; role?:string}[];
-    };
-    embeddedWorkbooks?: readonly DocxWorkbook[]; mainPart: DocxXmlPart; xmlParts: readonly DocxXmlPart[]; container: ReturnType<typeof parseOoxmlPackageModel> },
-  sourceEntries: ReadonlyMap<string, Uint8Array>,
-  command: { kind: string },
-  clock?: { now: () => Date },
-  importCache?: Map<string, unknown>,
-) {
-  if (!supportsDocxPartEdit(command)) throw new Error(`DOCX does not support edit command ${command.kind}`);
-  checkDerivedPlan(ast, command);
+export function createDocxDrafts(ast:WordSessionSnapshot, sourceEntries: ReadonlyMap<string,Uint8Array>,
+  command:WordDocumentEditCommand, importCache = new Map<string,WordDonor>()) {
   const resources = sourceEntries instanceof DocxPartStore ? sourceEntries.fork() : new Map(sourceEntries);
   const embedded = new Map(ast.embeddedWorkbooks?.map(item => [item.path, item]));
-  docxStage('native-operation',command.kind);
   const parts = new Map(ast.xmlParts.map(part => [part.path, part]));
   const changedParts = new Set<string>();
   const entries = {
     get size() { return new Set([...resources.keys(), ...parts.keys(), ...embedded.keys()]).size; },
     has: (path: string) => parts.has(path) || resources.has(path) || embedded.has(path),
-    peekXmlTree: (path: string | undefined) => parts.get(path!)?.tree,
+    peekXmlTree: (path: string | undefined) => path===undefined?undefined:parts.get(path)?.tree,
     keys: () => new Set([...resources.keys(), ...parts.keys(), ...embedded.keys()]).keys(),
     get(path: string) {
       // Byte access is only for resources and retained input. Never compile
@@ -298,11 +283,10 @@ export function editDocxParts(
       if (this.has(path)) {
         const source=existingPart(path).tree;
         if(isDeepStrictEqual(source,tree))return;
-        if (!['word.updateContentControl','word.updateContentControlOptions','word.insertContentControl',
-              'word.removeContentControl','word.insertRepeatingSectionItem','word.deleteRepeatingSectionItem'].includes(command.kind)
+        if (!(command.kind === 'word.updateContentControl' || command.kind === 'word.updateContentControlOptions' || command.kind === 'word.insertContentControl' || command.kind === 'word.removeContentControl' || command.kind === 'word.insertRepeatingSectionItem' || command.kind === 'word.deleteRepeatingSectionItem')
             && ast.word?.contentControls?.some(item=>item.sourcePartPath===path &&
               (item.type==='group'||item.lock==='content'||item.lock==='both'))) {
-          assertProtectedControls(source as Parameters<typeof assertProtectedControls>[0],tree as Parameters<typeof assertProtectedControls>[1]);
+          assertProtectedControls(source,tree);
         }
         reconcileWordNativeVersions(source,tree);
       }
@@ -314,9 +298,18 @@ export function editDocxParts(
       changedParts.add(target);
     },
   };
-  if ('storyId' in command && command.storyId !== undefined && ['word.replaceImage','word.setImageProperties',
-    'word.shiftImageLayer','word.moveImageAnchor','word.deleteDrawing'].includes(command.kind)) {
-    writeStoryPicture(entries, ast, partChanges, command as Parameters<typeof writeStoryPicture>[3]);
+  return { entries, resources, parts, embedded, changedParts, diagnostics, partChanges };
+}
+
+export function editDocxParts(ast: WordSessionSnapshot, sourceEntries: ReadonlyMap<string,Uint8Array>,
+  command:WordDocumentEditCommand, clock?:{now():Date}, importCache?:Map<string,WordDonor>) {
+  if (!supportsDocxPartEdit(command)) throw new Error(`DOCX does not support edit command ${command.kind}`);
+  checkDerivedPlan(ast, command);
+  docxStage('native-operation',command.kind);
+  const { entries, resources, parts, embedded, changedParts, diagnostics, partChanges } =
+    createDocxDrafts(ast,sourceEntries,command,importCache);
+  if ('storyId' in command && command.storyId !== undefined && (command.kind === 'word.replaceImage' || command.kind === 'word.setImageProperties' || command.kind === 'word.shiftImageLayer' || command.kind === 'word.moveImageAnchor' || command.kind === 'word.deleteDrawing')) {
+    writeStoryPicture(entries, ast, partChanges, command);
   } else if (command.kind === 'document.removeDigitalSignatures') {
     removeOoxmlDigitalSignatures(entries, ast.container, partChanges);
   } else if(command.kind==='word.anonymizeReviewers'){
@@ -329,12 +322,12 @@ export function editDocxParts(
     editCoreProperty(entries,ast.container,partChanges,command);
   } else if (command.kind === 'word.setCustomProperty') {
     const path = (ast.container.propertyParts as {custom?:string}).custom;
-    checkDocxPropertyTarget(path?ast.xmlParts.find(part=>part.path===path):undefined,command as {name?:unknown;remove?:unknown;value?:unknown;valueType?:unknown});
+    checkDocxPropertyTarget(path?ast.xmlParts.find(part=>part.path===path):undefined,command);
     applyOoxmlCustomPropertyCommand(entries, command, { model: ast.container, xmlParts: partChanges, preserveUnnamedProperties: true });
   } else {
     const main = ast.mainPart;
     const draft = createDocxXmlPartDraft(main);
-    applyWordDocumentCommand(entries, command as Parameters<typeof applyWordDocumentCommand>[1], clock, draft.tree, partChanges as Parameters<typeof applyWordDocumentCommand>[4]);
+    applyWordDocumentCommand(entries, command, clock, draft.tree, partChanges);
     partChanges.write(main.path, draft.tree);
   }
   return { ...(diagnostics.length ? {diagnostics:Object.freeze(diagnostics)} : {}),

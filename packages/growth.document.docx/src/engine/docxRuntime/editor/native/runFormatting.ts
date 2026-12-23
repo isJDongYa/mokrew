@@ -249,7 +249,7 @@ export function patchRunProperties(context: Pick<WordAstContext, 'wordNamespace'
         if (format.border) {
             const edge = ensureWordChild(context, properties!, 'bdr');
             setOoxmlAttribute(edge, wordName(context,'val'), format.border.style);
-            setOoxmlAttribute(edge, wordName(context,'sz'), String(format.border.width * 8));
+            setOoxmlAttribute(edge, wordName(context,'sz'), String(Number(format.border.width) * 8));
             setOoxmlAttribute(edge, wordName(context,'space'), String(format.border.space));
             if (format.border.color !== undefined)
                 setOoxmlAttribute(edge, wordName(context,'color'), normalizeColor(format.border.color));

@@ -1,4 +1,4 @@
-import type { WordAstContext, WordDocumentEditCommand } from '../../wordTypes.js';
+import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import type { OoxmlDraftEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { bandDefaults } from '../../compatibility/tableBands.js';
 import { newWordPart } from '../../ast/wordNodes.js';
@@ -24,9 +24,9 @@ const paragraphKeys = new Set(['alignment', 'spaceBefore', 'spaceAfter', 'lineSp
     'firstLineIndent', 'hangingIndent', 'bidi', 'keepWithNext', 'keepLines', 'widowControl', 'pageBreakBefore', 'outlineLevel']);
 const references = new Set(['pStyle', 'rStyle', 'tblStyle', 'basedOn', 'next', 'link', 'styleLink', 'numStyleLink']);
 
-export const isWordStyleEdit = (command: { kind: string }) => styleCommands.has(command.kind);
+export const isWordStyleEdit = <T extends {kind:string}>(command: T):command is T & {kind:'word.createStyle' | 'word.updateStyle' | 'word.deleteStyle'} => styleCommands.has(command.kind);
 
-export function editWordStyles(entries: OoxmlDraftEntries, context: WordAstContext, command: WordDocumentEditCommand) {
+export function editWordStyles(entries: OoxmlDraftEntries, context: WordAstContext, command: WordCommand<'word.createStyle' | 'word.updateStyle' | 'word.deleteStyle'>) {
     const primary = openStyles(context, false, command.kind === 'word.createStyle');
     if (!primary) throw new Error('DOCX document has no style definitions');
     const companion = openStyles(context, true, false);
@@ -61,7 +61,7 @@ export function editWordStyles(entries: OoxmlDraftEntries, context: WordAstConte
     }
 
     const type = creating ? command.styleType ?? 'paragraph' : value(selected, 'type');
-    if (!styleTypes.has(type) || !creating && command.styleType !== undefined && command.styleType !== type) {
+    if (!type || !styleTypes.has(type) || !creating && command.styleType !== undefined && command.styleType !== type) {
         throw new TypeError('DOCX style types cannot be changed');
     }
     if (name !== undefined && [...graph].some(([other, node]) => other !== id && value(node, 'type') === type
@@ -158,7 +158,7 @@ function value(node: OoxmlXmlElement | undefined, name: string) { return getOoxm
 function childValue(node: OoxmlXmlElement | undefined, name: string) { return node ? value(directWordChild(node, name), 'val') : undefined }
 function fold(value: string) { return value.normalize('NFKC').toLowerCase() }
 
-function styleName(value: string) {
+function styleName(value: string | undefined) {
     const name = typeof value === 'string' ? value.trim() : '';
     if (!name || name.length > 253 || /[\u0000-\u001f\u007f]/u.test(name)) throw new TypeError('DOCX style name must contain 1 to 253 characters');
     return name;
@@ -178,7 +178,7 @@ function allocateStyleId(name: string, parts: any[]) {
     return id;
 }
 
-function checkRelations(nodes: Map<string, any>, styles: Map<string, any>, id: string, type: string, command: WordDocumentEditCommand) {
+function checkRelations(nodes: Map<string, any>, styles: Map<string, any>, id: string, type: string, command: WordCommand<'word.createStyle' | 'word.updateStyle' | 'word.deleteStyle'>) {
     if (command.basedOn !== undefined && command.basedOn !== null) {
         if (!effectiveWordStyleParent(styles, id)) throw new TypeError('A DOCX parent style must have the same type');
         const visited = new Set();
@@ -197,11 +197,11 @@ function checkRelations(nodes: Map<string, any>, styles: Map<string, any>, id: s
         const claimed = childValue(linked, 'link');
         if (claimed && claimed !== id) throw new Error('The selected DOCX style is already linked');
     }
-    for (const name of ['quickFormat', 'hidden', 'semiHidden']) if (command[name] !== undefined
+    for (const name of ['quickFormat', 'hidden', 'semiHidden'] as const) if (command[name] !== undefined
         && command[name] !== null && typeof command[name] !== 'boolean') throw new TypeError(`Invalid DOCX style property: ${name}`);
 }
 
-function validateFormat(type: string, command: WordDocumentEditCommand) {
+function validateFormat(type: string, command: WordCommand<'word.createStyle' | 'word.updateStyle' | 'word.deleteStyle'>) {
     if (command.priority != null && !Number.isSafeInteger(command.priority)) {
         throw new TypeError('DOCX style display priority must be an integer');
     }
@@ -232,19 +232,19 @@ function validateFormat(type: string, command: WordDocumentEditCommand) {
     }
 }
 
-function patchStyle(context: WordAstContext, style: OoxmlXmlElement, command: WordDocumentEditCommand, name: string | undefined) {
+function patchStyle(context: WordAstContext, style: OoxmlXmlElement, command: WordCommand<'word.createStyle' | 'word.updateStyle' | 'word.deleteStyle'>, name: string | undefined) {
     patchStyleValue(context, style, 'name', name!);
-    for (const key of ['basedOn', 'next', 'link']) patchStyleValue(context, style, key, command[key]);
+    for (const key of ['basedOn', 'next', 'link'] as const) patchStyleValue(context, style, key, command[key]);
     if (command.priority !== undefined) {
         patchValChild(context, style, 'uiPriority', command.priority === null ? null : String(command.priority));
         // A producer may have put this after semiHidden or qFormat. Only
         // reposition the requested property, keeping unrelated nodes in place.
         reorderStyleChild(style, 'uiPriority');
     }
-    for (const [key, name] of [['quickFormat', 'qFormat'], ['hidden', 'hidden'], ['semiHidden', 'semiHidden']]) {
-        if (command[key!] !== undefined) {
+    for (const [key, name] of [['quickFormat', 'qFormat'], ['hidden', 'hidden'], ['semiHidden', 'semiHidden']] as const) {
+        if (command[key] !== undefined) {
             const before = directWordChild(style, name!);
-            patchToggleChild(context, style, name!, command[key!]);
+            patchToggleChild(context, style, name, command[key]);
             if (!before) reorderStyleChild(style, name);
         }
     }
@@ -276,7 +276,7 @@ function patchStyle(context: WordAstContext, style: OoxmlXmlElement, command: Wo
     }
 }
 
-function patchStyleValue(context: WordAstContext, style: OoxmlXmlElement, name: string, value: string | null) {
+function patchStyleValue(context: WordAstContext, style: OoxmlXmlElement, name: string, value: string | null | undefined) {
     if (value === undefined) return;
     const existed = directWordChild(style, name);
     patchValChild(context, style, name, value);
