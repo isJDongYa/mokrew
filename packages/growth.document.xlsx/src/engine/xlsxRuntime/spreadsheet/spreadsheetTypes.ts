@@ -1690,7 +1690,7 @@ export interface XlsxCellMutation {
 }
 
 export interface XlsxExtensionCatalogModel {
-  readonly featureBags?: any;
+  readonly featureBags?: import('./featurePropertyBags.js').FeatureBags;
   readonly features: readonly XlsxExtensionFeatureModel[];
   readonly unknownSpreadsheetNamespaces: readonly string[];
   readonly activeContent: readonly XlsxActiveContentModel[];
@@ -1874,6 +1874,7 @@ export interface XlsxRichValueCatalogModel {
   readonly supportingPropertyBagArrays: readonly XlsxSupportingPropertyBagArrayModel[];
   readonly supportingPropertyBags: readonly XlsxSupportingPropertyBagModel[];
   imageIssues?: readonly string[];
+  readonly richStyles?: import('./richStyles.js').XlsxRichStyles;
 }
 
 export interface XlsxRichValueStructureModel {
@@ -2736,11 +2737,22 @@ export interface SpreadsheetReadView {
 }
 
 type GridMeta = ReturnType<typeof import('@mokrew/document/metadata/metadata').createNodeMeta>;
-export type ToolSheet = XlsxWorksheetModel & {meta?:GridMeta;opaqueSource?:boolean;pages?:import('../ast/rowPages.js').XlsxRowPages};
+type ToolPages = import('../ast/rowPages.js').XlsxRowPages;
+export type ToolCell = XlsxWorksheetCellModel | ToolPages['cells'][number] &
+  Partial<Omit<XlsxWorksheetCellModel,'formula'|'content'>>;
+export type ToolSheet = {
+  meta?:GridMeta;
+  opaqueSource?:false;
+} & (XlsxWorksheetModel & {pages?:never} | Omit<XlsxWorksheetModel,'rows'|'cells'> & {
+  pages:ToolPages;
+  cells:readonly ToolCell[];
+  rows:import('./calculationTypes.js').CalculationSheet['rows'];
+});
+type UnavailableToolSheet = import('./calculationTypes.js').CalculationSheet & {opaqueSource:true;id:string;name:string};
 export interface SpreadsheetDataToolView {
   readonly workbook: import('./calculationTypes.js').CalendarWorkbook;
   readonly sharedStrings: import('./calculationTypes.js').StringTable;
-  readonly worksheets: ReadonlyMap<string, ToolSheet>;
+  readonly worksheets: ReadonlyMap<string, ToolSheet|UnavailableToolSheet>;
   readonly numberFormatRanges?: import('../ast/agentView.js').XlsxReadAst['numberFormatRanges'];
 }
 

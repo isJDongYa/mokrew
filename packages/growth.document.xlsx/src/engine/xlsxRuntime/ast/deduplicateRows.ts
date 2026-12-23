@@ -1,11 +1,12 @@
-import type { OfficeSpreadsheetRow,XlsxSortStateModel,SpreadsheetDataToolView, SpreadsheetSnapshot, XlsxWorksheetCellModel } from '../spreadsheet/spreadsheetTypes.js';
+import type { XlsxSortStateModel,SpreadsheetDataToolView, SpreadsheetSnapshot, ToolCell } from '../spreadsheet/spreadsheetTypes.js';
+import type { RowCompactionEdit } from '../spreadsheet/gridEdits.js';
 import type { XlsxCellRangeReference, XlsxCellReference } from '@mokrew/document/opc/ooxml/index';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { formatXlsxCellReference, parseXlsxCellReference, parseXlsxCellRangeReference } from '../spreadsheet/cellReference.js';
 import { translateXlsxFormulaA1References } from '../spreadsheet/formulaReferences.js';
 import { trimWorksheetRules } from './validationView.js';
 import { planDuplicateRows, type DuplicateRows } from './dataToolsView.js';
-import { updateGridShape, updateSharedStringReferences } from './gridIndex.js';
+import { updateGridShape, updateSharedStringReferences, type RecordPreview, type RecordTable, type PreviewRow } from './gridIndex.js';
 
 // Pending formats are compiled after grid edits. Retained source rows are
 // ordered, so an interval of source rows maps to at most one new interval.
@@ -68,6 +69,7 @@ export function planRowCompaction(ast: SpreadsheetDataToolView, command: Duplica
   const plan=planDuplicateRows(ast,command,options);
   const {sheet,duplicates,table,last}=plan;
   if (!duplicates.length) return;
+  if (sheet.pages) throw Object.assign(new Error('This XLSX edit requires a fully loaded grid'),{code:'XLSX_GRID_NEEDS_FULL_LOAD'});
   let {range,first,selected,retained}=plan;
   let resize;
   if(table){
@@ -139,7 +141,7 @@ export function planRowCompaction(ast: SpreadsheetDataToolView, command: Duplica
     if (style!==undefined || customRows.has(row))
       styles[formatXlsxCellReference({row,column:cell.column})]=style ?? 0;
   }
-  const edit=Object.freeze({kind:'sheet.compactDataRows',sheetId:sheet.id,range:range.reference,first,
+  const edit:RowCompactionEdit=Object.freeze({kind:'sheet.compactDataRows',sheetId:sheet.id,range:range.reference,first,
     retained:Object.freeze(retained),styles:Object.freeze(styles),...resize});
   return {sheet,range,first,selected,retained,active,targetOf,edit,table};
 }
@@ -149,8 +151,8 @@ export function planRowCompaction(ast: SpreadsheetDataToolView, command: Duplica
 export function compactTableRules(ast: SpreadsheetDataToolView,edit: Plan['edit'] | undefined) {
   if(!edit?.tablePart)return [];
   const sheet=ast.worksheets.get(edit.sheetId);
-  const table=sheet?.tables.find(t=>t.partPath===edit.tablePart);
-  if(!sheet||!table)throw new Error('Table not found');
+  const table=sheet && !sheet.opaqueSource && sheet.tables.find(t=>t.partPath===edit.tablePart);
+  if(!sheet||sheet.opaqueSource||!table)throw new Error('Table not found');
   const old=parseXlsxCellRangeReference(edit.previousRange!);
   const last=old.end.row-table.totalsRowCount;
   const first=parseXlsxCellRangeReference(edit.filterRange!).end.row+1;
@@ -172,22 +174,23 @@ export function deduplicateXlsxRows(ast: SpreadsheetSnapshot, command: Duplicate
   const plan=planRowCompaction(ast,command,{verified:true});
   if (!plan) return {ast,changed:false,validateMaterialization:true};
   const {sheet,range,first,selected,retained,active,targetOf,edit,table}=plan;
-  const resized=(tables: typeof sheet.tables | undefined)=>!table||!tables?tables:Object.freeze(tables.map(t=>{
-    if(t.id!==table.id)return t;
-    const {missingReference,...filter}=t.filter??{missingReference:undefined};
+  const resized=<T extends RecordTable>(tables: readonly T[])=>!table?tables:Object.freeze(tables.map(t=>{
+    if(t.id!==table.id || !edit.nextRange || !edit.filterRange)return t;
+    if (!t.filter) return Object.freeze({...t,range:edit.nextRange,...(edit.tableSort&&{sortState:edit.tableSort})});
+    const {missingReference,...filter}=t.filter;
     return Object.freeze({...t,range:edit.nextRange,...(edit.tableSort&&{sortState:edit.tableSort}),
       ...(t.filter&&{filter:Object.freeze({...filter,reference:edit.filterRange,...(edit.filterSort&&{sortState:edit.filterSort})})})});
   }));
   // Grid edits are materialized before pending filter edits. A filter
   // that was set then cleared still carries its pre-compaction reference.
-  const filterEdits=table ? Object.freeze(ast.filterEdits.map((pending: Record<string, unknown>)=>
+  const filterEdits=table ? Object.freeze(ast.filterEdits.map((pending: import('../spreadsheet/spreadsheetTypes.js').XlsxFilterColumnEdit & {sheetId:string;tableId?:string})=>
     pending.sheetId===sheet.id&&pending.tableId===table.id
       ? Object.freeze({...pending,reference:edit.filterRange}) : pending)) : ast.filterEdits;
   const last=first+retained.length-1;
   const numberFormatRanges=compactFormats(ast.numberFormatRanges,plan,last);
   const tailFormats=numberFormatRanges.filter(item=>item.sheetId===sheet.id && item.range.end.row>last &&
     item.range.start.row<=range.end.row && item.range.start.column<=range.end.column && item.range.end.column>=range.start.column);
-  const format=(cell: XlsxWorksheetCellModel)=>sheet.cellPresentations.get(cell.reference);
+  const format=(cell: ToolCell)=>sheet.cellPresentations.get(cell.reference);
   const cells=sheet.cells.filter((cell)=>!selected(cell));
   const presentations=new Map(sheet.cellPresentations);
   const references=new Set<string>();
@@ -232,11 +235,11 @@ export function deduplicateXlsxRows(ast: SpreadsheetSnapshot, command: Duplicate
   worksheets.set(sheet.id,Object.freeze({...sheet,tables:resized(sheet.tables),cells:Object.freeze(cells),cellPresentations:presentations,
     ...(shape && {rows:shape.rows,dimension:shape.dimension}),
     meta:createNodeMeta({...sheet.meta,dirtyState:'modified'})}));
-  const preview:{workbook:{sheets: readonly {id:string;rows:OfficeSpreadsheetRow[];tables?:typeof sheet.tables}[]}}=ast.preview;
+  const preview:{workbook:RecordPreview}=ast.preview;
   const allSheets=preview.workbook.sheets.map((item)=>{
     if(item.id!==sheet.id) return item;
     const original=item.rows;
-    const rows=new Map<number,OfficeSpreadsheetRow>(original.map((row)=>[row.index,{...row,cells:row.cells.filter((cell)=>!selected(cell))}]));
+    const rows=new Map<number,PreviewRow>(original.map((row)=>[row.index,{...row,cells:row.cells.filter((cell)=>!selected(cell))}]));
     for(const source of original) {
       const row=targetOf.get(source.index);
       if(row===undefined) continue;
@@ -250,7 +253,7 @@ export function deduplicateXlsxRows(ast: SpreadsheetSnapshot, command: Duplicate
       rows.set(row,target);
     }
     const present=shape && new Set(shape.rows.map(row=>row.index));
-    return Object.freeze({...item,tables:resized(item.tables),...(shape && {maxRow:Math.max(shape.maxRow,shape.rows.at(-1)?.index??0),maxColumn:shape.maxColumn}),
+    return Object.freeze({...item,tables:item.tables && resized(item.tables),...(shape && {maxRow:Math.max(shape.maxRow,shape.rows.at(-1)?.index??0),maxColumn:shape.maxColumn}),
       rows:Object.freeze([...rows.values()].filter((row)=>!present || row.cells.length || present.has(row.index)).sort((a,b)=>a.index-b.index)
       .map((row)=>Object.freeze({...row,cells:Object.freeze(row.cells.sort((a,b)=>a.column-b.column))})))});
   });

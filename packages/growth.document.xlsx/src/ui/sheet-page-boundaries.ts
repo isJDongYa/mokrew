@@ -1,3 +1,4 @@
+import { isAbortError } from './sheet-inputs.js';
 import { sheetColumn, sheetLimits } from '@mokrew/document/sheet-layout';
 import type { SheetPageBoundary, SheetPrintPage, sheetAxes } from '@mokrew/document/sheet-layout';
 import { element } from '@mokrew/workbench/ui/elements';
@@ -96,7 +97,7 @@ export function mountWorksheetPageBoundaries(groups: PageBoundaryWindow[], axes:
             });
             details.textContent = visible.join(' · ')+(pages.length>visible.length ? ' …' : '');
             details.hidden = false;
-          }).catch(error=>{ if (!controller.signal.aborted && error?.name!=='AbortError') console.warn('Worksheet page preview failed',error) });
+          }).catch((error:unknown)=>{ if (!controller.signal.aborted && !isAbortError(error)) console.warn('Worksheet page preview failed',error) });
         },60);
       }
       const point = (event: PointerEvent) => row ? event.clientY : event.clientX;

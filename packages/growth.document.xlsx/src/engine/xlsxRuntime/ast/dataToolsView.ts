@@ -1,6 +1,6 @@
 import type {
   CalculationContext, SpreadsheetDataToolView,
-  SpreadsheetSnapshot, XlsxWorksheetCellModel,
+  SpreadsheetSnapshot, ToolCell,
 } from '../spreadsheet/spreadsheetTypes.js';
 import type { XlsxCellReference } from '@mokrew/document/opc/ooxml/index';
 import { duplicateKey } from './duplicateRules.js';
@@ -44,7 +44,7 @@ export function dataToolContext(ast: Pick<SpreadsheetDataToolView,'workbook'|'wo
   const width = range.end.column - range.start.column + 1;
   const height = range.end.row - range.start.row + 1;
   if (width * height > limit) throw new RangeError(`XLSX data tool range exceeds ${limit} cells`);
-  const cells = new Map(sheet.cells.map((cell: XlsxWorksheetCellModel) => [cell.reference, cell]));
+  const cells = new Map(sheet.cells.map((cell: ToolCell) => [cell.reference, cell]));
   let calculation: ReturnType<typeof calculateXlsxModel>|undefined;
   function value(ref: string): FormulaValue {
     const cell = cells.get(ref) ;
@@ -256,7 +256,7 @@ function identity(value: FormulaValue, caseSensitive?: boolean) {
   return [value.kind, value.kind === 'text' && !caseSensitive ? value.value.toLocaleLowerCase('und') : result] as const;
 }
 
-export function containsSubtotal(cell: XlsxWorksheetCellModel|undefined) {
+export function containsSubtotal(cell: ToolCell|undefined) {
   const text = cell?.formula?.text;
   if (!text || !/\bSUBTOTAL\s*\(/iu.test(text)) return false;
   let found = false;
@@ -295,7 +295,7 @@ export function planDuplicateRows(ast: SpreadsheetDataToolView, edit: DuplicateR
   const first = range.start.row + Number((edit.hasHeader??tableHeader)===true);
   const selected = (cell: XlsxCellReference) => cell.row >= first && cell.row <= last
     && cell.column >= range.start.column && cell.column <= range.end.column;
-  if (sheet.rows.some((row) => row.index >= first && row.index <= last && row.outlineLevel > 0)
+  if (sheet.rows.some((row) => row.index >= first && row.index <= last && (row.outlineLevel ?? 0) > 0)
     || sheet.cells.some((cell) => selected(cell) && containsSubtotal(cell))) {
     throw Object.assign(new Error('请先取消所选数据的分级显示和分类汇总。'), {code:'XLSX_OUTLINED_DATA'});
   }
@@ -325,7 +325,7 @@ export function planDuplicateRows(ast: SpreadsheetDataToolView, edit: DuplicateR
       return box.start.row <= range.end.row && box.end.row >= first
         && box.start.column <= range.end.column && box.end.column >= range.start.column;
     })) throw new Error('XLSX duplicate removal intersects merged cells');
-    if (sheet.cells.some((cell: XlsxWorksheetCellModel) => selected(cell) && (cell.formula && cell.formula.kind !== 'normal' || cell.formulaMembership)))
+    if (sheet.cells.some((cell: ToolCell) => selected(cell) && (cell.formula && cell.formula.kind !== 'normal' || cell.formulaMembership)))
       throw new Error('XLSX duplicate removal intersects a grouped formula');
   }
   return { sheet, range, first, selected, table, last, retained, duplicates, columns,

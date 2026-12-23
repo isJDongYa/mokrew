@@ -65,8 +65,8 @@ export function mountSheetSplitters(grid: HTMLElement, signal: AbortSignal, labe
       if (!ready()) return;
       const extent = bounds(axis);
       const direction = axis==='column' ? (geometry?.rtl ? 1 : -1) : -1;
-      const change = axis==='column' ? {ArrowLeft:direction,ArrowRight:-direction} : {ArrowUp:-1,ArrowDown:1};
-      const step = Object.entries(change).find(([key])=>key===event.key)?.[1];
+      const change: Partial<Record<string, number>> = axis==='column' ? {ArrowLeft:direction,ArrowRight:-direction} : {ArrowUp:-1,ArrowDown:1};
+      const step = change[event.key];
       if (!extent || step===undefined && event.key!=='Delete') return;
       event.preventDefault();
       event.stopPropagation();

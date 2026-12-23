@@ -1,3 +1,4 @@
+import { isStringList } from './sheet-inputs.js';
 import { worksheetScreen, worksheetSplitAt, type GridTypeface } from './sheet-screen.js';
 import type { SheetWorkbench, SheetSelection, SheetSelectionEdit, SheetFillEdit } from './sheet-workbench.js';
 import { sheetPictureTools } from './sheet-picture-tools.js';
@@ -689,11 +690,9 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
   const existingAreas=stringValue(sheet.printArea).split(/,(?=(?:[^']*'[^']*')*[^']*$)/u).filter(Boolean);
   const additional=areas.filter(term=>!existingAreas.some(a=>a.slice(a.lastIndexOf('!')+1)===term.slice(term.lastIndexOf('!')+1)));
   const combinedBreak=(remove:boolean)=>{
-    const changes=[
-      breakAt('row',remove),
-      breakAt('column',remove),
-    ].filter(edit=>!!edit);
-    return changes.length?Object.assign({},...changes):undefined;
+    const row = breakAt('row', remove);
+    const column = breakAt('column', remove);
+    return row || column ? { ...row, ...column } : undefined;
   };
   const scaleButton=tools.action(['打印缩放','Print scale'],'scaling',anchor=>{
     const toolbar=element('form','worksheet-scale');
@@ -1480,8 +1479,8 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
           sheetId && range.includes(':') ? ({ color }) => {
             const formula = `MOD(ROW()-${first.row},2)=0`;
             const existing = records(sheet.conditionalFormattingRules).find(rule => rule.type === 'expression'
-              && Array.isArray(rule.ranges) && rule.ranges.length === 1 && rule.ranges[0] === range
-              && Array.isArray(rule.formulas) && rule.formulas[0] === formula);
+              && isStringList(rule.ranges) && rule.ranges.length === 1 && rule.ranges[0] === range
+              && isStringList(rule.formulas) && rule.formulas[0] === formula);
             return command('setConditionalFormattingRule', { type: 'expression', priority: existing?.priority ?? 1,
               ...(existing && { ruleId: existing.id }), ranges: [range], formulas: [formula], format: { fill: color } });
           } : undefined, 'position'),

@@ -1,3 +1,4 @@
+import { readSheetSettings, isSheetRecord } from './sheet-inputs.js';
 import { sheetInstalledFonts, sheetFontMatch, sheetThemeFonts, sheetPinnedFonts } from './sheet-font-catalog.js';
 import { splitTool } from './sheet-style-actions.js';
 import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
@@ -306,8 +307,11 @@ export function sheetColorPicker(tools:OfficeTools, role:'fill'|'font', style:Fi
   const lastKey=palette.storage+':last-'+role+'-color';
   let last=explicitColor(fill?'#FFFF00':'#FF0000')!;
   try {
-    const saved=JSON.parse(localStorage.getItem(lastKey)??'null');
-    if (saved?.key && typeof saved.label==='string') last=saved;
+    const saved = readSheetSettings(localStorage.getItem(lastKey));
+    const {key, label, swatch, source} = saved;
+    if (typeof key === 'string' && key && typeof label === 'string'
+      && (swatch === undefined || typeof swatch === 'string') && (source === undefined || isSheetRecord(source)))
+      last = {key, label, swatch, source};
   } catch { /* Invalid saved colors use the standard swatch. */ }
   const repeat=tools.action(fill?['应用上次填充颜色','Apply last fill']:['应用上次字体颜色','Apply last font color'],
     fill?'paint-bucket':'type',()=>apply?.(last.source),{compact:true,disabled:!apply});

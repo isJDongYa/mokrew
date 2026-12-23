@@ -120,7 +120,7 @@ export function reviewWorkbook(ast:Root,request:ReviewContext,context:Context):R
       }
     }
     for(const thread of sheet.reviewConversations??[]){
-      if(contains(range,thread.reference))issue('threaded-comment',key+'!'+thread.reference,legacy?'loss':'preserve');
+      if(thread.reference&&contains(range,thread.reference))issue('threaded-comment',key+'!'+thread.reference,legacy?'loss':'preserve');
     }
     let count=0;
     for(const cell of selectedCells(sheet,range)){

@@ -1,3 +1,4 @@
+import { isNumberList } from './sheet-inputs.js';
 import {seriesErrors,trendCurve,plotCurve} from './sheet-chart-statistics.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
@@ -56,14 +57,15 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
   const blank = stringValue(chart.displayBlanksAs);
   const preserveGaps = chart.format === 'classic' && (blank === 'gap' || blank === 'span');
   const series = source.map((item,index) => {
+    const sourceIndices = isNumberList(item.sourceIndices) ? item.sourceIndices : undefined;
     const raw = dataPoints(Array.isArray(item.yValues) && item.yValues.length ? item.yValues : item.values);
     return {
       index: typeof item.index === 'number' ? item.index : index,
       label: stringValue(item.name ?? item.title),
       fillColor:stringValue(item.fillColor),lineColor:stringValue(item.lineColor),
-      pointLine:(n:number)=>stringValue(object(object(item.pointColors)[String(Array.isArray(item.sourceIndices)?item.sourceIndices[n]:n)]).lineColor),
-      shadow:(n:number)=>item.shadow===true||object(object(item.pointColors)[String(Array.isArray(item.sourceIndices)?item.sourceIndices[n]:n)]).shadow===true,
-      pointColor:(n:number)=>stringValue(object(object(item.pointColors)[String(Array.isArray(item.sourceIndices)?item.sourceIndices[n]:n)]).fillColor),
+      pointLine:(n:number)=>stringValue(object(object(item.pointColors)[String(sourceIndices ? sourceIndices[n] : n)]).lineColor),
+      shadow:(n:number)=>item.shadow===true||object(object(item.pointColors)[String(sourceIndices ? sourceIndices[n] : n)]).shadow===true,
+      pointColor:(n:number)=>stringValue(object(object(item.pointColors)[String(sourceIndices ? sourceIndices[n] : n)]).fillColor),
       labels: dataPoints(item.categories ?? item.categoryValues ?? item.xValues).map(value => String(value ?? '')),
       mode: stringValue(item.mode),
       smooth:item.smooth===true,

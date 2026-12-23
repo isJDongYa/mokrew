@@ -1,4 +1,4 @@
-import type { CalculationContext, SpreadsheetDataToolView, XlsxPageBreakEdit, XlsxWorksheetCellModel } from '../spreadsheet/spreadsheetTypes.js';
+import type { CalculationContext, SpreadsheetDataToolView, XlsxPageBreakEdit, ToolCell } from '../spreadsheet/spreadsheetTypes.js';
 import type { FormulaValue } from '../spreadsheet/calculationTypes.js';
 import type { SubtotalQuery } from './analysisTools.js';
 import { isList } from '../spreadsheet/array.js';
@@ -28,8 +28,8 @@ type SubtotalCommand =
 
 const ref = (row: number,column: number) => formatXlsxCellReference({row,column});
 const area = (row: number,column: number,last: number,right: number) => row===last && column===right ? ref(row,column) : ref(row,column)+':'+ref(last,right);
-const metadata = (cell: XlsxWorksheetCellModel | undefined) => cell?.metadata || cell?.phonetic || cell?.cellMetadataIndex!=null || cell?.valueMetadataIndex!=null;
-const occupied = (cell: XlsxWorksheetCellModel|undefined) => cell?.formula || metadata(cell) || cell?.content;
+const metadata = (cell: ToolCell | undefined) => cell?.metadata || cell?.phonetic || cell?.cellMetadataIndex!=null || cell?.valueMetadataIndex!=null;
+const occupied = (cell: ToolCell|undefined) => cell?.formula || metadata(cell) || cell?.content;
 const display = (cell: FormulaValue) => cell.kind==='error' ? cell.code : cell.value ?? '';
 const key = (cell: FormulaValue) => JSON.stringify([cell.kind,cell.kind==='text' ? cell.value.normalize('NFC').toLowerCase() : display(cell)]);
 const labels = {
@@ -85,7 +85,7 @@ function readRows(source: Source,below: boolean) {
   const {sheet,range:{start,end},value}=source;
   const rows=new Map(sheet.rows.map((r)=>[r.index,r]));
   const level=(row: number)=>rows.get(row)?.outlineLevel ?? 0;
-  const columns=new Map<number,XlsxWorksheetCellModel[]>();
+  const columns=new Map<number,ToolCell[]>();
   for(const cell of sheet.cells) {
     if (cell.row<=start.row || cell.row>end.row || !occupied(cell)) continue;
     const list=columns.get(cell.row) ?? [];
@@ -160,7 +160,7 @@ export function planInPlaceSubtotal(ast: SpreadsheetDataToolView,query: Subtotal
   if (sheet.tables.some((t)=>intersect(t.range)) || sheet.mergedRanges.some((m)=>intersect(m.reference)) ||
       sheet.autoFilter?.reference && intersect(sheet.autoFilter.reference) ||
       ast.workbook.advancedData?.pivotTables?.some((t)=>t.sourcePart===sheet.partPath && t.location?.reference && intersect(t.location.reference)) ||
-      sheet.cells.some((c: XlsxWorksheetCellModel)=>c.row>=start.row && c.row<=end.row && (c.formulaMembership || c.formula && c.formula.kind!=='normal')))
+      sheet.cells.some((c: ToolCell)=>c.row>=start.row && c.row<=end.row && (c.formulaMembership || c.formula && c.formula.kind!=='normal')))
     throw Error('分类汇总需要不含合并单元格、筛选、表格、透视表或成组公式的普通区域。');
   const {all,detail,summaries,grands}=readRows(source,settings.summaryBelow);
   const remove=query.remove===true;

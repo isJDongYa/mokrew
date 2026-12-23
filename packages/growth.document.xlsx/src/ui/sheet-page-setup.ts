@@ -1,3 +1,4 @@
+import { readSheetSettings } from './sheet-inputs.js';
 import { sheetColumn, sheetRange, isSheetPaperSize, sheetPaperDimensions, sheetPaperSizes } from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { object, stringValue } from '@mokrew/contracts/field-values';
@@ -12,7 +13,7 @@ export function saveMargins(values:Fields) {
 }
 export function previousMargins(): Fields|undefined {
   try {
-    const stored=object(JSON.parse(localStorage.getItem(lastMarginsKey)??'null'));
+    const stored=readSheetSettings(localStorage.getItem(lastMarginsKey));
     const pairs=['left','right','top','bottom','header','footer'].map(key=>[key,stored[key]] as const);
     if(pairs.every(([,value])=>typeof value==='number' && value>=0 && value<=40)) return Object.fromEntries(pairs);
   } catch { /* A stale preference is not a document error. */ }

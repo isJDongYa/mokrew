@@ -1,3 +1,4 @@
+import { sheetRevision } from './sheet-inputs.js';
 import type { SheetSelection } from './sheet-workbench.js';
 import { sheetColumn,sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
@@ -21,11 +22,11 @@ export async function annotationObjects(sheetId:string,read:Read,t:Label){
   const objects:Fields[]=[];
   for(;;){
     const result=await read({view:'xlsx-agent-ast',pinAst:true,expected,selector:{scope:'objects',sheetId,offset,limit:100}});
-    const page=object(result.xlsx),stamp=result.astStamp;
-    if(!Array.isArray(page.items)||!Array.isArray(stamp)||!stamp[0]||!Number.isSafeInteger(stamp[1]))
+    const page=object(result.xlsx),stamp=sheetRevision(result.astStamp);
+    if(!Array.isArray(page.items)||!stamp)
       throw new Error(t('无法读取工作表对象','Cannot read worksheet objects'));
     if(page.readOnly||object(page.sheet).readOnly)throw new Error(t('工作表只读','Read-only sheet'));
-    expected??={id:stamp[0],generation:stamp[1],environmentRevision:stamp[3]};
+    expected??=stamp;
     for(const item of records(page.items))
       if(['note','threadedComment','hyperlink'].includes(String(item.kind)))objects.push(item);
     if(page.nextOffset===undefined)return {objects,expected};

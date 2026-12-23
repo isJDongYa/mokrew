@@ -1,3 +1,4 @@
+import { isSheetList, isNumberList } from './sheet-inputs.js';
 
 import { button, element, input, field } from '@mokrew/workbench/ui/elements';
 import {sheetRange,sheetColumn,sheetAddress,sheetLimits} from '@mokrew/document/sheet-layout';
@@ -136,9 +137,9 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
       return {name,x,y,hasRanges};
     });
     controls.append(editBox);
-    const hidden=Array.isArray(chart.hiddenCategories)?chart.hiddenCategories:[];
-    const indices:number[]=Array.isArray(first.availableIndices)?first.availableIndices:[];
-    const categories=Array.isArray(first.rawCategories)?first.rawCategories:[];
+    const hidden=isNumberList(chart.hiddenCategories)?chart.hiddenCategories:[];
+    const indices:number[]=isNumberList(first.availableIndices)?first.availableIndices:[];
+    const categories=isSheetList(first.rawCategories)?first.rawCategories:[];
     const categoryFields=indices.map(i=>check(String(categories[i]??i+1),!hidden.includes(i),y));
     const refresh=()=>{
       const replace=reference!==ref.value||byRow.checked!==rows||header.checked;
@@ -174,7 +175,7 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
         const at=indices.filter(i=>!mask.includes(i));
         const values=item.rawValues;
         return {...item,name:inputs[series.indexOf(item)]!.name.value,hidden:removed.includes(item.index),sourceIndices:at,categories:at.map(i=>categories[i]),
-          values:Array.isArray(values)?at.map(i=>values[i]):item.values};
+          values:isSheetList(values)?at.map(i=>values[i]):item.values};
       });
       const flat=preview.plots.flatMap(p=>p.series);
       let at=0;

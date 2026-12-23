@@ -32,7 +32,7 @@ function rangeOf(request: unknown): Range {
   return range;
 }
 const ref = (point: Address) => sheetColumn(point.column) + point.row;
-const covers = (range: Range, point: Address) => range.start.row <= point.row && range.start.column <= point.column
+const covers = (range: Pick<Range,'start'|'end'>, point: Address) => range.start.row <= point.row && range.start.column <= point.column
   && range.end.row >= point.row && range.end.column >= point.column;
 const members = (range: Range) => (range.end.row-range.start.row+1)*(range.end.column-range.start.column+1);
 // Use visible ordinals for repetitions and sequences alike. Negative positions
@@ -373,12 +373,13 @@ function planLocalFill(rows: Rows, sheet: string, target: Range,
 // double-click and blank filling. This query also works with preview disabled.
 export function planXlsxAstFill(ast:FillWorkbook, request:DocumentFields) {
   const id = request.sheet;
-  const sheet = typeof id==='string' ? ast.worksheets.get(id) : undefined;
+  if(typeof id!=='string') throw new Error('找不到可编辑的工作表');
+  const sheet = ast.worksheets.get(id);
   if (!sheet || sheet.opaqueSource) throw new Error('找不到可编辑的工作表');
   const area = rangeOf(request.doubleClick===true ? request.source ?? request.range : request.range);
   if (members(area)>1_000) throw new RangeError('Worksheet fill exceeds 1,000 cells');
   const dateSystem=ast.workbook.properties.dateSystem ?? '1900';
-  const overrides:{range:Range;format:{source:string}}[] = sheetNumberFormatRanges(ast,id as string);
+  const overrides = sheetNumberFormatRanges(ast,id);
   const {columns}=sheetAxes({...sheet.format,columns:sheet.columnRanges,columnDigitWidth:ast.columnDigitWidth});
   const axes = {columns,rows:{size(index:number) {
     const row=sheet.rows[rowOffset(sheet.rows,index)];

@@ -1,3 +1,4 @@
+import { isSheetList } from './sheet-inputs.js';
 import type { SheetSelection } from './sheet-workbench.js';
 import {sheetColumn, sheetRange} from '@mokrew/document/sheet-layout';
 import { button, element, input, type MenuAction } from '@mokrew/workbench/ui/elements';
@@ -118,7 +119,7 @@ export function sheetDuplicates({tools,selected,read,pick,preview,sheets,locked}
         if(restrict&&result.replace&&!replacing){showWarning(true);return}
         const commands=records(result.commands);
         if(count){
-          if(!Array.isArray(result.values)||!result.values.length){
+          if(!isSheetList(result.values)||!result.values.length||!result.values.every(isSheetList)){
             feedback.textContent=t('没有找到重复项。','No duplicates found.');return;
           }
           const names=new Set(sheets.map(s=>stringValue(s.name).toLocaleLowerCase()));

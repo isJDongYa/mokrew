@@ -139,7 +139,7 @@ export function seriesTools({tools,selected,grouped,read}:Options) {
     };
     form.oninput=refresh;
     const initial=read({view:'sheet-organization'}).then(
-      book=>({book}),reason=>({reason}),
+      book=>({book}),(reason:unknown)=>({reason}),
     );
     dialog.display(async()=>{
       const number=generation;

@@ -373,8 +373,8 @@ function numberFormatColor(color: string|undefined) {
     const rgb = name.startsWith('color') ? XLSX_INDEXED_COLORS[Number(name.slice(5)) + 7]?.slice(-6) : NUMBER_FORMAT_COLORS[name];
     return rgb ? `FF${rgb}` : undefined;
 }
-export function previewNumberFormatColor(color: string|undefined) {
-    const rgb = numberFormatColor(color);
+export function previewNumberFormatColor(color: string|undefined, fontColor?:string) {
+    const rgb = numberFormatColor(color) ?? fontColor;
     return rgb ? cssColor(rgb) : undefined;
 }
 function previewGradient(fill:Fill) {

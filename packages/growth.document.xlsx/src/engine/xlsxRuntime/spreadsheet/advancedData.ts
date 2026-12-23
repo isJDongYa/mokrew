@@ -15,6 +15,10 @@ import { parseXlsxPivotLinkedParts, readXlsxPivotCacheExtensions, xlsxTimelineCa
 
 const DATA_MODEL_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.model+data';
 
+export type PivotCatalog = ReturnType<typeof parseXlsxAdvancedDataCatalog>;
+export type PivotTable = PivotCatalog['pivotTables'][number];
+export type PivotCache = PivotCatalog['pivotCacheDefinitions'][number];
+
 export function parseXlsxAdvancedDataCatalog(entries: OoxmlArchiveEntries, inspection: XlsxPackageInspection) {
     const packageModel = readXlsxPackageGraph(entries);
     const workbookRoot = spreadsheetRoot(entries, inspection.parts.workbook, inspection, 'workbook');
@@ -288,10 +292,17 @@ function parsePivotTable(entries: OoxmlArchiveEntries, packageModel: OoxmlPackag
     const ns = inspection.profile.spreadsheetml;
     if (fieldsElement && childOoxmlElements(fieldsElement, ns).some(child => child.name.localName !== 'pivotField'))
         throw new Error('Invalid XLSX pivotFields member');
+    type IgnoredField = {
+        readonly index:number;readonly ignored:true;readonly items:readonly never[];readonly subtotals:readonly never[];
+        readonly insertPageBreak?:never;readonly insertBlankRow?:never;readonly axis?:never;readonly dataField?:never;
+        readonly name?:never;readonly sortType?:never;readonly properties?:never;readonly defaultSubtotal?:never;
+        readonly repeatLabels?:never;readonly compact?:never;readonly outline?:never;readonly subtotalTop?:never;
+        readonly numberFormatId?:never;readonly includeNewItemsInFilter?:never;readonly showAll?:never;
+    };
     const fields = childOoxmlElements(fieldsElement ?? root, ns, 'pivotField').map((field, index) => {
         // Keep the physical slot for sourceField indices but ignore its
         // fallback role, labels and items (§2.4.105).
-        if (calculations.ignored.has(index)||properties.ignoredFields.has(index)) return Object.freeze({index,ignored:true,
+        if (calculations.ignored.has(index)||properties.ignoredFields.has(index)) return Object.freeze<IgnoredField>({index,ignored:true,
             items:Object.freeze([]),subtotals:Object.freeze([])});
         const itemsElement = firstOoxmlElement(field, ns, 'items');
         const items = childOoxmlElements(itemsElement ?? field, ns, 'item').map(item => Object.freeze({
@@ -525,5 +536,7 @@ function requiredUnsigned(element: OoxmlXmlElement, name: string): number { cons
 function optionalUnsigned(element: OoxmlXmlElement | undefined, name: string): number | undefined { if (!element) return undefined; const raw = getOoxmlAttribute(element, undefined, name); return raw === undefined ? undefined : unsignedValue(raw, name); }
 function unsignedValue(raw: string, name: string) { if (!/^(?:\+?\d+|-0+)$/u.test(raw?.trim() ?? '')) throw new Error(`XLSX ${name} must be an unsigned integer: ${raw}`); const value = Number(raw); if (!Number.isSafeInteger(value) || value > 0xFFFF_FFFF) throw new Error(`XLSX ${name} is out of range: ${raw}`); return value; }
 function numberValue(raw: string) { const value = Number(raw); if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/u.test(raw.trim()) || !Number.isFinite(value)) throw new Error(`XLSX pivot numeric value is invalid: ${raw}`); return value; }
+function booleanAttribute(element: OoxmlXmlElement, name: string, fallback: boolean): boolean;
+function booleanAttribute(element: OoxmlXmlElement, name: string, fallback: boolean | undefined): boolean | undefined;
 function booleanAttribute(element: OoxmlXmlElement, name: string, fallback: boolean | undefined): boolean | undefined { const raw = getOoxmlAttribute(element, undefined, name)?.trim(); if (raw === undefined) return fallback; if (['1', 'true', 'on'].includes(raw)) return true; if (['0', 'false', 'off'].includes(raw)) return false; throw new Error(`XLSX ${name} boolean is invalid: ${raw}`); }
 function assertCount(element: OoxmlXmlElement, actual: number, label: string): void { const expected = optionalUnsigned(element, 'count'); if (expected !== undefined && expected !== actual) throw new Error(`XLSX ${label} count ${expected} does not match ${actual}`); }

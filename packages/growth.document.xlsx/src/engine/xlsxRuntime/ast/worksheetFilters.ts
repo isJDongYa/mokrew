@@ -413,9 +413,9 @@ export function xlsxFilterChoices(worksheet: XlsxWorksheetModel, columnId: numbe
 
 // Resolve each property separately. A higher-priority font rule does
 // not suppress a fill from a lower-priority rule unless it stops evaluation.
-export function xlsxCellFilterRgb(sheet: XlsxWorksheetModel,cell: XlsxWorksheetCellModel | undefined,fill: boolean,ast: SpreadsheetReadView | undefined) {
+export function xlsxCellFilterRgb(sheet: XlsxWorksheetModel,cell: XlsxWorksheetCellModel | undefined,fill: boolean,ast: Parameters<typeof conditionalMatches>[0] | undefined) {
   if(cell&&ast&&sheet.conditionalFormattingRules?.length){
-    const value=filterValue(cell,ast.sharedStrings);
+    const value=filterValue(cell,ast.sharedStrings??[]);
     if(value!==missingCache){
       for(const rule of conditionalMatches(ast,sheet,cell,value)){
         const rgb=xlsxFilterRgb(rule.differentialStyle,fill);

@@ -1,3 +1,4 @@
+import { isNumberList, isSheetList, isSheetRecord, isStringList } from './sheet-inputs.js';
 import {sheetRange,sheetColumn} from '@mokrew/document/sheet-layout';
 import type { Fields } from '@mokrew/contracts/field-values';
 
@@ -10,23 +11,24 @@ const literal=(v:unknown)=>typeof v==='number'||typeof v==='boolean'?String(v).t
 // When the report cannot identify a unique measure/member tuple, keep the
 // ordinary reference. A displayed cell label is not an authoritative key.
 export function pivotReference(report:Fields|undefined,position:{row:number;column:number},qualifier:string){
-  if(!report||!generatePivotReference()||!Array.isArray(report.names)||typeof report.reference!=='string')return;
+  if(!report||!generatePivotReference()||!isStringList(report.names)||typeof report.reference!=='string')return;
   const bounds=sheetRange(report.reference);
-  const location=report.location as Fields;
+  const location=report.location;
   const measure=report.names[Number(report.valueField)];
-  if(!bounds||!location||!measure||report.valueField==null||report.measureCount!==1||report.grouped)return;
+  if(!bounds||!isSheetRecord(location)||!measure||report.valueField==null||report.measureCount!==1||report.grouped)return;
   const values=[literal(measure),qualifier+'$'+sheetColumn(bounds.start.column)+'$'+bounds.start.row];
   for(const axis of ['row','column'] as const){
-    const first=axis==='row'?location.firstDataRow:location.firstDataColumn;
-    const index=position[axis]-bounds.start[axis]-Number(first);
+    const first:number=Number(axis==='row'?location.firstDataRow:location.firstDataColumn);
+    const index=position[axis]-bounds.start[axis]-first;
     if(!Number.isInteger(index)||index<0)return;
     const indexes=report[axis+'Indexes'];
-    if(!Array.isArray(indexes)||indexes.length>1)return;
+    if(!isNumberList(indexes)||indexes.length>1)return;
     if(!indexes.length)continue;
     const labels=report[axis+'Labels'],grand=report[axis+'GrandIndex'];
     if(index===grand)continue;
-    if(!Array.isArray(labels)||labels[index]==null||!report.names[indexes[0]])return;
-    values.push(literal(report.names[indexes[0]]),literal(labels[index]));
+    const key=indexes[0];
+    if(!isSheetList(labels)||labels[index]==null||key===undefined||!report.names[key])return;
+    values.push(literal(report.names[key]),literal(labels[index]));
   }
   return 'GETPIVOTDATA('+values.join(',')+')';
 }

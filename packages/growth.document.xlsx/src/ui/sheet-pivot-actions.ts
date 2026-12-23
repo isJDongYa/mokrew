@@ -1,3 +1,4 @@
+import { isSheetList } from './sheet-inputs.js';
 import type { SheetSelection } from './sheet-workbench.js';
 import {generatePivotReference,togglePivotReference} from './sheet-pivot-reference.js';
 import {gridPickButton} from './sheet-tool-controls.js';
@@ -23,7 +24,7 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
   const labels=target.column<col&&target.row>=row;
   const value=target.column>=col&&target.row>=row;
   const names=Array.isArray(table.names)?table.names.map(String):[];
-  const group=labels?object(Array.isArray(table.hierarchy)?table.hierarchy[target.row-row]:undefined):{};
+  const group=labels?object(isSheetList(table.hierarchy)?table.hierarchy[target.row-row]:undefined):{};
   const active=labels?group.field??table.rowField:value||table.columnField===null?table.valueField:table.columnField;
   const fieldName=names[Number(active)]??'';
   const base={sheetId:target.sheet,pivotId:table.id};
@@ -119,7 +120,7 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
   const title=element('output','sheet-current-field',stringValue(table.name));
   title.dataset.pivotName=stringValue(table.name);
   const reportGroup=tools.group(['透视表','PivotTable'],tools.rows([title],[rename]),splitTool(options,extra));
-  const hierarchy=Array.isArray(table.hierarchy);
+  const hierarchy=isSheetList(table.hierarchy);
   const drill=(collapse:boolean)=>{
     const ready=group.index!==undefined&&group.collapsed===!collapse&&table.showDrill!==false;
     const command={...base,kind:'sheet.setPivotGroupCollapsed',collapsed:collapse,rowIndex:group.index};
@@ -131,7 +132,7 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
   const expand=drill(false);
   expand.disabled=group.index===undefined||!group.collapsed||table.showDrill===false;
   const selection=sheetRange(target.range);
-  const selectedRows=Array.isArray(table.rowLabels)&&selection&&selection.start.column===b.start.column&&selection.end.column===b.start.column?
+  const selectedRows=isSheetList(table.rowLabels)&&selection&&selection.start.column===b.start.column&&selection.end.column===b.start.column?
     table.rowLabels.slice(Math.max(0,selection.start.row-row),selection.end.row-row+1).filter(x=>x!=null):[];
   const enabledGroup=labels&&!hierarchy&&!table.grouped&&!table.filtered;
   const groupingItems:MenuAction[]=[
@@ -181,7 +182,7 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
           throw new Error(label('请在源工作表中选择完整区域。','Select a range in the source worksheet.'));
         return refresh({sourceRange:input.ref,isolate:true});
       }:undefined,'position'));
-  const calculation=pivotCalculationMenu(tools,table,base,labels&&Array.isArray(table.rowLabels)&&table.rowLabels[target.row-row]!=null);
+  const calculation=pivotCalculationMenu(tools,table,base,labels&&isSheetList(table.rowLabels)&&table.rowLabels[target.row-row]!=null);
   const reportActions=tools.group(['操作','Actions'],clear,select,calculation,
     tools.form(['移动透视表','Move PivotTable'],'move',[
       {id:'mode',label:['放置位置','Placement'],type:'select',value:'existing',options:[
@@ -274,7 +275,7 @@ function pivotCalculationMenu(tools:OfficeTools,table:Fields,base:Fields,onMembe
   const state=object(table.calculations),fields=records(state.fields),items=records(state.items);
   const label=(zh:string,en:string)=>tools.label([zh,en]);
   const names=Array.isArray(table.names)?table.names.map(String):[];
-  const rows=Array.isArray(table.rowLabels)?table.rowLabels.filter(n=>n!=null).map(String):[];
+  const rows=isSheetList(table.rowLabels)?table.rowLabels.filter(n=>n!=null).map(String):[];
   const titles={field:label('计算字段','Calculated field'),item:label('计算项','Calculated item'),
     order:label('求解次序','Solve order'),list:label('列出公式','List formulas')};
   let anchor:HTMLButtonElement;

@@ -3,27 +3,10 @@ import { reportSettings } from './pivotRevision.js';
 import { canRebuildPivotRows } from '../spreadsheet/pivotGroupEditor.js';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { sheetAddress, sheetRange } from '@mokrew/document/sheet-layout';
-import type { XlsxPivotChartLink, XlsxSlicerLink, XlsxTimelineLink } from '../spreadsheet/pivotLinkedParts.js';
-
-type PivotField = { index: number; databaseField?: boolean; name?: string; formula?: string; caption?: string; group?: DocumentFields; sharedItems?: unknown[]; sharedItemTypes?:string[] };
-type Cache = { dynamicSource?:import('../spreadsheet/pivotDynamicSource.js').PivotDynamicSource;cacheId?: number; partPath: string; recordCount?: number; records?:{rows?:readonly (readonly unknown[])[]}; source: DocumentFields;
-  fields: PivotField[]; calculatedItems: DocumentFields[]; extensionCacheId?: number; timelineData?: boolean;
-  relationshipId?:string; slicerData?:boolean; supportSubqueryNonVisual?:boolean; supportSubqueryCalcMem?:boolean;
-  supportAddCalcMems?:boolean };
-type Axis = { fields: number[]; items?: { kind: string; repeat: number; indexes: number[] }[] };
-export type Pivot = { id: string; name: string; cacheId: number; sourcePart: string; partPath?: string; cachePartPath?: string;
-  location?: { reference: string; firstDataRow?: number; firstDataColumn?: number };
-  layout?: DocumentFields;
-  rowAxis?: Axis;
-  columnAxis?: Axis;
-  fields?: { insertPageBreak?:boolean; items?: { cacheIndex?:number;hidden?: boolean; detailsHidden?: boolean }[] }[];
-  showDrill?: boolean; showHeaders?:boolean;
-  dataFields: (DocumentFields & { field: number; name: string })[];
-  pageFields?: (DocumentFields & { field?: number })[];
-  chartFormats?: { chart?: number; format?: number; series: boolean }[];
-};
-type Links = { charts: XlsxPivotChartLink[]; slicers: XlsxSlicerLink[]; timelines: XlsxTimelineLink[] };
-export type XlsxPivotMetadata = { pivotTables?: Pivot[]; pivotCacheDefinitions?: Cache[]; pivotLinks?: Links };
+import type { XlsxSlicerLink } from '../spreadsheet/pivotLinkedParts.js';
+import type { PivotTable as Pivot, PivotCache as Cache, PivotCatalog } from '../spreadsheet/advancedData.js';
+export type { PivotTable as Pivot } from '../spreadsheet/advancedData.js';
+export type XlsxPivotMetadata = Partial<Pick<PivotCatalog,'pivotTables'|'pivotCacheDefinitions'|'pivotLinks'>>;
 type Sheet = { id: string; name: string; partPath?: string; state?: string; sheetId?: number };
 
 function sameName(left: string | undefined, right: unknown) {
@@ -223,7 +206,7 @@ export function readXlsxPivotMetadata(catalog: XlsxPivotMetadata | undefined, sh
   });
   if (!table) return;
   const cache = catalog?.pivotCacheDefinitions?.find(candidate => usesCache(table, candidate));
-  const names = (indexes: readonly number[] = []) => indexes.map(index => index === -2 ? { field: index, name: 'Values' }
+  const names = (indexes: readonly (number|undefined)[] = []) => indexes.map(index => index === undefined ? {field:index,name:String(index)} : index === -2 ? { field: index, name: 'Values' }
     : { field: index, name: cache?.fields[index]?.caption ?? cache?.fields[index]?.name ?? String(index) });
   const dependencies = !cache ? [] : (catalog?.pivotTables ?? []).filter(candidate => usesCache(candidate, cache)).map(candidate => {
     const owner = sheets.find(sheet => sheet.partPath === candidate.sourcePart);
@@ -242,7 +225,7 @@ export function readXlsxPivotMetadata(catalog: XlsxPivotMetadata | undefined, sh
     calculatedFields: cache?.fields.filter(field => field.formula !== undefined).map(field => ({ name: field.name, formula: field.formula })) ?? [],
     calculatedItems: cache?.calculatedItems.map(item => ({ ...item, name: typeof item.field === 'number' ? names([item.field])[0]?.name : undefined })) ?? [],
     groups: cache?.fields.flatMap((field, index) => field.group ? [{
-      ...(field.group as { items?: unknown[]; members?: number[]; base?: number }),
+      ...field.group,
       name: names([index])[0]?.name,
       baseName: typeof field.group.base === 'number' ? names([field.group.base])[0]?.name : undefined,
     }] : []) ?? [],

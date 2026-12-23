@@ -1,3 +1,4 @@
+import { readSheetSettings, isSheetList } from './sheet-inputs.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -11,12 +12,12 @@ export function readProofing(){
   const preferences={suggest:true,skipCaps:true,skipNumbers:true,locale:''};
   try{
     const words:unknown=JSON.parse(localStorage.getItem(dictionary)??'[]');
-    if(Array.isArray(words))for(const word of words)if(token(word))accepted.add(word);
-    const stored=JSON.parse(localStorage.getItem(key)??'{}');
+    if(isSheetList(words))for(const word of words)if(token(word))accepted.add(word);
+    const stored=readSheetSettings(localStorage.getItem(key));
     for(const k of ['suggest','skipCaps','skipNumbers'] as const)preferences[k]=stored?.[k]!==false;
     if(stored?.locale==='en-US')preferences.locale='en-US';
-    if(Array.isArray(stored?.corrections))for(const pair of stored.corrections)
-      if(Array.isArray(pair)&&token(pair[0])&&token(pair[1])&&!accepted.has(pair[0]))replacements.set(pair[0],pair[1]);
+    if(isSheetList(stored.corrections))for(const pair of stored.corrections)
+      if(isSheetList(pair)&&token(pair[0])&&token(pair[1])&&!accepted.has(pair[0]))replacements.set(pair[0],pair[1]);
   }catch{ /* Keep the local defaults if storage is unavailable. */ }
   const save=()=>{
     try{

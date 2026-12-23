@@ -1,3 +1,4 @@
+import { isStringList } from './sheet-inputs.js';
 import type { SheetWorkbench } from './sheet-workbench.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import {sheetRange} from '@mokrew/document/sheet-layout';
@@ -88,8 +89,8 @@ export function sheetSymbols(app:Workbench,anchor:HTMLElement,font:string,insert
 }
 
 function absoluteRanges(refs:unknown) {
-  return Array.isArray(refs)?refs.map(ref=>String(ref).replace(/\$?([a-z]+)\$?(\d+)/giu,
-    (_,col,row)=>'$'+col.toUpperCase()+'$'+row)).join(','):'';
+  return isStringList(refs)?refs.map(ref=>String(ref).replace(/\$?([a-z]+)\$?(\d+)/giu,
+    (_,col:string,row:string)=>'$'+col.toUpperCase()+'$'+row)).join(','):'';
 }
 
 function localRanges(text:string) {
@@ -114,7 +115,7 @@ export function editAllowedRanges(view:SheetWorkbench,anchor:HTMLElement,sheetId
   const status=element('div','sheet-protection-error');
   status.setAttribute('role','alert');
   const draft=items.map(({name,ranges,verifier,securityDescriptors,source})=>({
-    name:stringValue(name),ranges:Array.isArray(ranges)?[...ranges]:[],verifier,securityDescriptors,source}));
+    name:stringValue(name),ranges:isStringList(ranges)?[...ranges]:[],verifier,securityDescriptors,source}));
   const original=JSON.stringify(draft);
   const title=t('允许用户编辑区域','Allow Users to Edit Ranges');
   const heading=element('strong','allowed-heading',title);

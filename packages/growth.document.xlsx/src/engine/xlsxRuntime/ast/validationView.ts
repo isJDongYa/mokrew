@@ -19,9 +19,9 @@ type Target = {sheet:string;cell:string;originalRules?:readonly Rule[]};
 type Query = {view?:string;sheet?:string;cell?:string;checkCells?:readonly string[];sourcePreview?:string;
   splitValidationId?:string;splitRange?:string;offset?:number;count?:number;includeBlanks?:boolean;pickExisting?:boolean;english?:boolean};
 type Transfer = {kind?:string;paste?:string;destinationCell?:string;destinationSheetId?:string;sourceSheetId?:string;sourceCell?:string;range?:string};
-type RemovalSheet = ValidationSheet & Pick<XlsxWorksheetModel,'conditionalFormattingRules'|'hyperlinks'> & {
+type RemovalSheet = ValidationSheet & Partial<Pick<XlsxWorksheetModel,'conditionalFormattingRules'|'hyperlinks'>> & {
   comments?:readonly {author?:{name:string};reference?:string;ref?:string}[];
-  reviewConversations?:readonly {reference:string;messages:readonly {id:string}[]}[];
+  reviewConversations?:readonly {reference?:string;messages:readonly {id:string}[]}[];
 };
 type RemovalRequest = {view?:string;sheet?:string;ranges?:readonly string[];scope?:string};
 type Calculation = ReturnType<typeof calculateXlsxModel>;
@@ -324,7 +324,7 @@ export function selectionRemovalPlan(ast:Reader<RemovalSheet>,request:RemovalReq
   }
   if(all||scope==='notes'){
     for(const note of sheet.comments??[])if(!xlsxThreadPlaceholderId(note.author?.name??'')&&contains(note.reference??note.ref!))edit('deleteComment',{cell:note.reference??note.ref});
-    for(const thread of sheet.reviewConversations??[])if(contains(thread.reference))edit('deleteThreadedComment',{commentId:thread.messages[0]!.id,deleteReplies:true});
+    for(const thread of sheet.reviewConversations??[])if(thread.reference && contains(thread.reference))edit('deleteThreadedComment',{commentId:thread.messages[0]!.id,deleteReplies:true});
   }
   commands.push(...trimWorksheetRules(sheet,cuts,scope));
   if(all||scope==='hyperlinks'){

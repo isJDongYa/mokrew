@@ -1,3 +1,4 @@
+import { isSheetRecord, isSheetList, isStringList, isNumberList } from './sheet-inputs.js';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import {parseSheetDateEntry,sheetDateOrders,type SheetDateOrder} from './sheet-date-entry.js';
 import {sheetRange} from '@mokrew/document/sheet-layout';
@@ -14,26 +15,59 @@ export type QuerySource={
 };
 const safeName=(v:unknown):v is string=>typeof v==='string'&&v.length>0&&v.length<=255&&!/[\\/\u0000-\u001f]/u.test(v);
 const encodings=['auto','utf-8','utf-16le','utf-16be','gb18030','big5','windows-1252'];
-export function parseQuerySource(text:string):QuerySource{
-  if(text.length>65536)throw Error('查询设置过长。');
-  const q=JSON.parse(text) as QuerySource;
-  if(q?.version!==1||!['range','folder','text','workbook'].includes(q.kind)||!safeName(q.name)||
-    !Number.isSafeInteger(q.header)||q.header<1||q.header>50000||
-    !Array.isArray(q.columns)||!q.columns.length||q.columns.length>16384||
-    q.columns.some(i=>!Number.isSafeInteger(i)||i<0||i>=16384)||new Set(q.columns).size!==q.columns.length||
-    !Array.isArray(q.steps)||q.steps.length>256||!encodings.includes(q.encoding)||
-    !(q.delimiter==='auto'||typeof q.delimiter==='string'&&q.delimiter.length===1)||
-    q.kind==='range'&&(!safeName(q.sheet)||!q.range||!sheetRange(q.range)||sheetRange(q.range)?.sheet)||
-    q.kind==='workbook'&&!safeName(q.sheet)||
-    q.kind==='folder'&&(!Array.isArray(q.files)||!q.files.length||q.files.length>32||
-      q.files.some(s=>!safeName(s.file)||!safeName(s.sheet)))||
-    q.sample!==undefined&&(q.sample!==true||q.kind!=='folder'||q.files?.length!==1||q.listFiles===true)||
-    q.skipErrors!==undefined&&typeof q.skipErrors!=='boolean'||q.listFiles!==undefined&&typeof q.listFiles!=='boolean')
-    throw Error('无法读取本地查询设置，已保留工作表中的数据。');
+function isStep(value:unknown): value is QueryStep {
+  if(!isSheetRecord(value))return false;
+  const column=typeof value.column==='string',name=typeof value.name==='string';
+  const oneOf=(item:unknown,...choices:string[])=>typeof item==='string'&&choices.includes(item);
+  switch(value.kind) {
+    case 'type':return column&&oneOf(value.type,'text','number','integer','boolean','date');
+    case 'rename':case 'copy':return column&&name;
+    case 'move':return column&&oneOf(value.to,'first','left','right','last');
+    case 'remove':case 'keep':case 'unique':return isStringList(value.columns);
+    case 'sort':return column&&typeof value.descending==='boolean';
+    case 'filter':return column&&oneOf(value.test,'contains','equals','different','empty','nonempty','above','below')&&typeof value.value==='string';
+    case 'replace':return column&&typeof value.find==='string'&&typeof value.replacement==='string';
+    case 'rows':return oneOf(value.action,'keepTop','keepBottom','removeTop','removeBottom')&&typeof value.count==='number';
+    case 'nonempty':case 'promote':case 'demote':case 'transpose':return true;
+    case 'fill':return column&&oneOf(value.direction,'up','down');
+    case 'format':return column&&oneOf(value.style,'trim','lower','upper');
+    case 'split':return column&&typeof value.delimiter==='string';
+    case 'merge':return isStringList(value.columns)&&typeof value.delimiter==='string'&&name;
+    case 'calculate':return column&&typeof value.other==='string'&&oneOf(value.op,'+','-','*','/')&&name;
+    case 'condition':return column&&typeof value.equals==='string'&&typeof value.yes==='string'&&typeof value.no==='string'&&name;
+    case 'group':return column&&typeof value.by==='string'&&oneOf(value.op,'count','sum','average','max','min')&&name;
+    case 'unpivot':return isStringList(value.columns)&&typeof value.attribute==='string'&&typeof value.value==='string';
+    case 'pivot':return column&&typeof value.value==='string';
+    default:return false;
+  }
+}
+
+function isQuerySource(q:unknown): q is QuerySource {
+  if (!isSheetRecord(q) || q.version!==1 || (q.kind!=='range' && q.kind!=='folder' && q.kind!=='text' && q.kind!=='workbook')
+    || !safeName(q.name) || typeof q.header!=='number' || !Number.isSafeInteger(q.header) || q.header<1 || q.header>50000
+    || !isNumberList(q.columns) || !q.columns.length || q.columns.length>16384
+    || q.columns.some(i=>!Number.isSafeInteger(i)||i<0||i>=16384) || new Set(q.columns).size!==q.columns.length
+    || !isSheetList(q.steps) || q.steps.length>256 || !q.steps.every(isStep)
+    || typeof q.encoding!=='string' || !encodings.includes(q.encoding)
+    || typeof q.delimiter!=='string' || q.delimiter!=='auto' && q.delimiter.length!==1
+    || q.sheet!==undefined&&typeof q.sheet!=='string' || q.range!==undefined&&typeof q.range!=='string'
+    || q.kind==='range'&&(!safeName(q.sheet)||!q.range||!sheetRange(q.range)||sheetRange(q.range)?.sheet)
+    || q.kind==='workbook'&&!safeName(q.sheet)
+    || q.files!==undefined&&(!isSheetList(q.files)||!q.files.every(s=>isSheetRecord(s)&&safeName(s.file)&&safeName(s.sheet)))
+    || q.kind==='folder'&&(!q.files?.length||q.files.length>32)
+    || q.sample!==undefined&&(q.sample!==true||q.kind!=='folder'||q.files?.length!==1||q.listFiles===true)
+    || q.skipErrors!==undefined&&typeof q.skipErrors!=='boolean'||q.listFiles!==undefined&&typeof q.listFiles!=='boolean')return false;
   if(q.textOptions!==undefined){
     if(q.kind!=='text')throw Error('文本选项与来源类型不匹配。');
     checkText(q.textOptions);
   }
+  return true;
+}
+
+export function parseQuerySource(text:string):QuerySource{
+  if(text.length>65536)throw Error('查询设置过长。');
+  const q: unknown=JSON.parse(text);
+  if(!isQuerySource(q))throw Error('无法读取本地查询设置，已保留工作表中的数据。');
   return q;
 }
 
@@ -99,13 +133,13 @@ export function checkedQuery(matrix:QueryMatrix,steps:QueryStep[]){
   return result;
 }
 
-function checkText(settings:TextOptions){
-  const s=settings;
-  if(!s||!['','"',"'"].includes(s.quote)||['fixed','trailingMinus','collapse'].some(key=>typeof s[key as keyof TextOptions]!=='boolean')
-    ||!Array.isArray(s.breaks)||!Array.isArray(s.delimiters)||!Array.isArray(s.types)||
+function checkText(s:unknown): asserts s is TextOptions {
+  if(!isSheetRecord(s)||typeof s.quote!=='string'||!['','"',"'"].includes(s.quote)
+    ||typeof s.fixed!=='boolean'||typeof s.trailingMinus!=='boolean'||typeof s.collapse!=='boolean'
+    ||!isNumberList(s.breaks)||!isStringList(s.delimiters)||!isStringList(s.types)||
     !s.fixed&&!s.delimiters.length||s.delimiters.length>5||s.breaks.length>=16384||s.types.length>16384||
-    s.delimiters.some(c=>typeof c!=='string'||c.length!==1||/[\r\n\u0000]/u.test(c)||c===s.quote)||
-    s.breaks.some((n,i)=>!Number.isSafeInteger(n)||n<1||n>32767||i>0&&n<=s.breaks[i-1]!)||
+    s.delimiters.some(c=>c.length!==1||/[\r\n\u0000]/u.test(c)||c===s.quote)||
+    s.breaks.some((n,i,breaks)=>!Number.isSafeInteger(n)||n<1||n>32767||n<=(breaks[i-1]??0))||
     s.types.some(type=>!['auto','text','skip',...sheetDateOrders].includes(type)))throw Error('请检查文本列设置、分隔符及文本识别符。');
 }
 export function connectionRows(source:string,settings:TextOptions,start:number){

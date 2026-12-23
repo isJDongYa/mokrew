@@ -39,6 +39,8 @@ import { relationshipGraph } from './relationshipGraph.js';
 import type { XlsxPackageSource } from './packageSource.js';
 import { xlsxThreadPlaceholderId } from '../spreadsheet/comments.js';
 
+import type { XlsxWorksheetModel } from '../spreadsheet/spreadsheetTypes.js';
+
 type Fields = Record<string, unknown>;
 export type Scalar = string | number | boolean | null;
 type CellContent =
@@ -60,12 +62,7 @@ export type Cell = CellAddress & {
   opaqueValue?: true;
   missingArray?: true;
   displayImage?: import('../compatibility/displayImages.js').DisplayImageBinding;
-  metadata?: {richValue?:{
-    localImage?:import('../compatibility/displayImages.js').EmbeddedPicture;
-    webImage?:import('../spreadsheet/richImageData.js').RichWebImage;
-    index:number; structureIndex:number; type:string; displayText?:string; unknownType:boolean;
-    fallback?:Fields; entries:readonly (Fields & {visibility:{excludeFromFile:boolean}})[];
-  }};
+  metadata?: import('../spreadsheet/spreadsheetTypes.js').XlsxResolvedCellMetadataModel;
   styleDiagnostic?: { code:string; value:string|number; message?:string; attribute?:string; collection?:string; index?:number };
   id: string; storageType?: string; content?: CellContent; formula?: CellFormula;
   formulaMembership?: { kind: string; masterCell: string; range: string };
@@ -82,7 +79,7 @@ type Range = { reference: string; start: Coordinates; end: Coordinates };
 type Structure = Fields & { id?: string; kind?: string; reference?: string };
 type ReviewMessage = {id:string;text:string;
   mentions?:readonly {id:string;personId:string;startIndex:number;length:number}[];parentId?:string;personId?:string;author?:{displayName:string};createdAt?:string};
-type FilterSort = {reference?:string; columnSort?:boolean; richConditions?:readonly Fields[]};
+type FilterSort = {reference?:string; columnSort?:boolean; richConditions?:readonly import('../spreadsheet/spreadsheetTypes.js').XlsxSortConditionModel[]};
 type FilterInfo = {reference?:string; sortState?:FilterSort; columns?:readonly {columnId:number;criteria?:Fields}[]};
 function richFilterDetails(sheet:Worksheet) {
   const details:Fields[]=[];
@@ -109,7 +106,7 @@ export type Worksheet = {
   ignoredErrors?: readonly {id:string;index:number;ranges:readonly string[];misleadingFormat?:boolean}[];
   protection?: {sheet?:boolean};protectedRanges?:ProtectedRanges;
   opaqueSource?: boolean; dimension?: { reference: string };
-  views?: readonly { id?:string; showDataTypeIcons?:boolean; pane?: Fields; selections?:readonly ViewSelection[] }[];
+  views?: readonly { id?:string; showDataTypeIcons?:boolean; pane?: import('../spreadsheet/spreadsheetTypes.js').XlsxWorksheetPaneModel; selections?:readonly ViewSelection[] }[];
   customViews?: readonly {id?:string;guid?:string;showDataTypeIcons?:boolean;selection?:ViewSelection;autoFilter?:FilterInfo}[]; autoFilter?:FilterInfo; sortState?:FilterSort;
   mergedRanges?: readonly { id: string; reference: string; topLeftCell: string }[];
   tables?: readonly (Structure & { columns?: readonly unknown[]; filter?:FilterInfo; sortState?:FilterSort })[];
@@ -119,26 +116,25 @@ export type Worksheet = {
   embeddedDiagnostics?: readonly Fields[];
   background?: Structure;
   paperDrawings?: readonly Structure[];
-  hyperlinks?: readonly Structure[];
+  hyperlinks?: XlsxWorksheetModel['hyperlinks'];
   comments?: readonly { id: string; reference: string; author: { name: string }; text: { text: string } }[];
-  reviewConversations?: readonly { reference: string; done: boolean;
+  reviewConversations?: readonly { reference?: string; done: boolean;
     messages: readonly ReviewMessage[] }[];
-  dataValidations?: readonly (Structure & import('../spreadsheet/spreadsheetTypes.js').XlsxDataValidationModel)[];
+  dataValidations?: readonly import('../spreadsheet/spreadsheetTypes.js').XlsxDataValidationModel[];
   dataConsolidate?: import('../spreadsheet/consolidation.js').DataConsolidation;
-  dataValidationCollections?: Readonly<Record<string,Fields>>;
-  conditionalFormattingRules?: readonly (Structure & import('../spreadsheet/spreadsheetTypes.js').XlsxConditionalFormattingRuleModel)[];
-  sparklineGroups?: readonly Structure[];
-  sparklines?: readonly Structure[];
-  extensions?: readonly Structure[];
+  dataValidationCollections?: XlsxWorksheetModel['dataValidationCollections'];
+  conditionalFormattingRules?: readonly import('../spreadsheet/spreadsheetTypes.js').XlsxConditionalFormattingRuleModel[];
+  sparklineGroups?: XlsxWorksheetModel['sparklineGroups'];
+  sparklines?: XlsxWorksheetModel['sparklines'];
+  extensions?: XlsxWorksheetModel['extensions'];
 };
 type DefinedName = { id: string; name: string; type: string; hidden?: boolean; formula: string;
   scope: { kind: string; sheetId?: string } };
 type Workbook = WorkbookAccess & import('./queryRefresh.js').DataSources & {
   partPath: string; conformance?: string; properties: { dateSystem: '1900' | '1904' }; calculationFeatures?: readonly string[]; calculation?: { mode?: string; calculationCompleted?: boolean };
-  calculationChain?: {partPath:string; opaquePayload?:true; omissions?:readonly {sheetId:string; count:number; first:string}[]};
+  calculationChain?: {partPath:string; opaquePayload?:true; omissions?:readonly {sheetId:string; count:number; first?:string}[]};
   sheets: readonly Sheet[]; definedNames: readonly DefinedName[]; advancedData?:XlsxPivotMetadata;
-  extensions?: { features: readonly Structure[]; unknownSpreadsheetNamespaces: readonly string[];
-    activeContent: readonly Structure[]; futureMetadataParts: readonly string[];
+  extensions?: import('../spreadsheet/spreadsheetTypes.js').XlsxExtensionCatalogModel & {
     media?: import('../spreadsheet/mediaResources.js').XlsxMedia;
     customData?: import('../spreadsheet/customData.js').XlsxCustomData;
     surveys?: import('../spreadsheet/surveyBindings.js').SurveyBindings;
@@ -196,8 +192,14 @@ function clipped(text: string, max: number): string {
   return text.slice(0, last >= 0xD800 && last <= 0xDBFF ? max - 1 : max) + '…';
 }
 
-function pick(value: Fields | undefined, keys: readonly string[]): Fields {
-  return Object.fromEntries(keys.flatMap(key => value?.[key] === undefined ? [] : [[key, value[key]]]));
+function fieldOf<T extends object>(value:T,key:string): key is Extract<keyof T,string> {
+  return Object.hasOwn(value,key);
+}
+
+function pick<T extends object>(value:T | undefined,keys:readonly string[]): Fields {
+  const entries:[string,T[keyof T]][]=[];
+  for (const key of keys) if (value && fieldOf(value,key) && value[key]!==undefined) entries.push([key,value[key]]);
+  return Object.fromEntries(entries);
 }
 
 function pageArray<T, U>(items: readonly T[], offset: number, limit: number, project: (item: T) => U) {
@@ -408,7 +410,7 @@ function *cellMatches(ast: XlsxReadAst, sheets: readonly Sheet[], query: string,
 
 // Structural descriptors sometimes contain very large lists (e.g. a rule
 // attached to hundreds of disjoint areas). Bound both node and text volume.
-function descriptor(item: Fields) {
+function descriptor(item: object) {
   let remaining = 256;
   let characters = 4096;
   let truncated = false;
@@ -843,7 +845,7 @@ function objectDetails(ast:XlsxReadAst,worksheet:Worksheet,id:string,offset:numb
       'uid','type','minAxisType','maxAxisType','manualMin','manualMax','lineWeight',
       'dateAxis','dateAxisFormula','displayEmptyCellsAs','markers','high','low','first','last',
       'negative','displayXAxis','displayHidden','rightToLeft','colors'])),
-    ...pageArray(Array.isArray(group.sparklineIds)?group.sparklineIds:[],offset,limit,v=>v)};
+    ...pageArray(group.sparklineIds,offset,limit,v=>v)};
   const sparkline=worksheet.sparklines?.find(item=>item.id===id);
   if(sparkline)return {id,kind:'sparkline',...descriptor(pick(sparkline,['groupId','targetCell','dataFormula','referenceState']))};
   if (worksheet.background?.id === id)
@@ -893,11 +895,11 @@ function objectDetails(ast:XlsxReadAst,worksheet:Worksheet,id:string,offset:numb
     return readDrawing(drawing,offset,limit);
   }
   const item=[...(worksheet.dataValidations??[]),...(worksheet.conditionalFormattingRules??[])].find(v=>v.id===id);
-  if(item)return {id,kind:worksheet.dataValidations?.some(rule=>rule===item)?'dataValidation':'conditionalFormattingRule',...(typeof item.source==='string' && worksheet.dataValidationCollections?.[item.source] ?
+  if(item)return {id,kind:worksheet.dataValidations?.some(rule=>rule===item)?'dataValidation':'conditionalFormattingRule',...('source' in item && worksheet.dataValidationCollections?.[item.source] ?
         {collection:descriptor(worksheet.dataValidationCollections[item.source]!)} : {}),
       rule:descriptor(pick(item,['type','source','priority','formula1','formula2','listText','formulas','operator','allowBlank',
       'stopIfTrue','dxfId','linkedDataBarId','differentialStyle','visual','rank','percent','bottom','showErrorMessage','showInputMessage','showDropDown','errorStyle'])),
-      ...pageArray(Array.isArray(item.ranges)?item.ranges:[],offset,limit,v=>v)};
+      ...pageArray(item.ranges,offset,limit,v=>v)};
   const note=worksheet.comments?.find(c=>c.id===id);
   if(note){
     const placeholder=xlsxThreadPlaceholderId(note.author.name);

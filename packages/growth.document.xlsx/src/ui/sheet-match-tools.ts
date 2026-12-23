@@ -1,3 +1,4 @@
+import { sheetRevision } from './sheet-inputs.js';
 import { worksheetNameIssue } from '@mokrew/xlsx-shared/worksheet-name';
 import type { RangePicker } from './sheet-page-setup.js';
 import type { SheetSelection } from './sheet-workbench.js';
@@ -52,10 +53,10 @@ function nextName(sheets:Fields[]){
 export async function planSheetMatch(read:Read,sheet:string,request:MatchRequest,t:Label) {
   const selector={scope:'sheet',sheetId:sheet,limit:1};
   const snap=await read({view:'xlsx-agent-ast',selector,pinAst:true});
-  const stamp=snap.astStamp;
-  if(!Array.isArray(stamp)||!stamp[0]||!Number.isSafeInteger(stamp[1])||object(snap.xlsx).readOnly)
+  const stamp=sheetRevision(snap.astStamp);
+  if(!stamp||object(snap.xlsx).readOnly)
     throw new Error(t('无法读取可编辑的工作簿','An editable workbook is required'));
-  const expected={id:stamp[0],generation:stamp[1],environmentRevision:stamp[3]};
+  const expected=stamp;
   const book=object((await read({view:'workbench'})).workbook),sheets=records(book.sheets);
   if(object(book.protection).lockStructure)throw new Error(t('工作簿结构受保护，不能新增工作表','Workbook protection prevents adding sheets'));
   const name=request.name?.trim()??nextName(sheets);
@@ -91,7 +92,7 @@ export async function planSheetMatch(read:Read,sheet:string,request:MatchRequest
     throw new Error(t('合并结果超过 50000 格，请缩小选区','Reduce the selection to fit 50,000 output cells'));
   function keys(data:typeof base,side:0|1) {
     const label=t('区域 ','Area ')+(side+1)+' · ';
-    const values=new Map<string,number[]>();
+    const values=new Map<string,{parts:string[];indexes:number[]}>();
     const ids=data.rows.map((row,index)=>{
       const parts=pairs.map(p=>normalize(row[p[side]]!));
       const addr=data.fields[pairs[0][side]]!.column+(data.first+index);
@@ -99,13 +100,14 @@ export async function planSheetMatch(read:Read,sheet:string,request:MatchRequest
         warnings.push(label+addr+t(' 空键',' empty key'));return '';
       }
       const id=JSON.stringify(parts);
-      if(!values.has(id))values.set(id,[]);
-      values.get(id)!.push(index);
+      const group=values.get(id);
+      if (group) group.indexes.push(index);
+      else values.set(id,{parts,indexes:[index]});
       return id;
     });
-    for(const [key,indexes] of values)if(indexes.length>1){
+    for(const {parts,indexes} of values.values())if(indexes.length>1){
       const cells=indexes.map(i=>data.fields[pairs[0][side]]!.column+(data.first+i));
-      warnings.push(label+t('重复键 ','duplicate key ')+JSON.parse(key).join(' / ')+' · '+cells.join('、'));
+      warnings.push(label+t('重复键 ','duplicate key ')+parts.join(' / ')+' · '+cells.join('、'));
     }
     return {ids,values};
   }
@@ -113,7 +115,7 @@ export async function planSheetMatch(read:Read,sheet:string,request:MatchRequest
   const values:Value[][]=[headings];
   let matched=0;
   for(const [i,row] of base.rows.entries()){
-    const id=a.ids[i]!,indexes=b.values.get(id);
+    const id=a.ids[i]!,indexes=b.values.get(id)?.indexes;
     if(id&&!indexes)warnings.push(t('区域 1 未匹配 ','Unmatched in area 1 ')+base.fields[left]!.column+(base.first+i)+' · '+stringValue(row[left]));
     const index=indexes&&(indexes.length===1||request.duplicates==='first'?indexes[0]:request.duplicates==='last'?indexes.at(-1):undefined);
     if(index!==undefined)matched++;

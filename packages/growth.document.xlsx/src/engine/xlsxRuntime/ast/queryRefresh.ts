@@ -9,7 +9,7 @@ type Query = {localSpec?:string;partPath:string; sourcePart:string; name:string;
   backgroundRefresh:boolean; refreshOnLoad:boolean; fields:readonly Field[]};
 type Connection = {localSpec?:string;connectionId:number; name:string; deleted:boolean; background:boolean; refreshOnLoad:boolean;
   saveData:boolean; keepAlive:boolean};
-type External = {id:string;pathMissing?:boolean;partPath:string;kind:string;relationshipId:string;sheetNames:readonly string[];
+type External = {id:string;pathMissing?:boolean;partPath:string;kind?:string;relationshipId:string;sheetNames:readonly string[];
   extensions?: readonly import('../spreadsheet/sourceExtensionHost.js').SourceFeature[];
   cache?:{definedNames:readonly {name:string;sheetId?:number}[];values:number;unresolvedCells:number}};
 export type DataSources = {advancedData?:{queryTables?:readonly Query[]}; connections?:readonly Connection[];

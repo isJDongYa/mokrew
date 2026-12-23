@@ -16,7 +16,7 @@ function readAxis(table: Pivot, orientation: 'row' | 'column', region: NonNullab
   const start = rowAxis ? region.start.row + (location.firstDataRow ?? 0) : region.start.column + (location.firstDataColumn ?? 0);
   const limit = rowAxis ? region.end.row : region.end.column;
   const others = rowAxis ? [region.start.column, region.end.column] : [region.start.row, region.end.row];
-  const slots = axis.fields.flatMap((field, slot) => field >= 0 ? [{ field, slot }] : []);
+  const slots = axis.fields.flatMap((field, slot) => field !== undefined && field >= 0 ? [{ field, slot }] : []);
   const compact = rowAxis && table.layout?.mode === 'compact';
   const headRows = Math.max(0, (location.firstDataRow ?? 0) - slots.length);
   let previous: number[] = [];

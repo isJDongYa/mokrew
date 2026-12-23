@@ -1,3 +1,4 @@
+import { sheetRevision } from './sheet-inputs.js';
 import type { SheetWorkbench, SheetSelection } from './sheet-workbench.js';
 import { sheetAddress, sheetAxes, sheetColumn, sheetLimits, sheetRange, sheetRangeAxis, type SheetLayout } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
@@ -26,9 +27,9 @@ const select=(name:string,items:string[][],value?:string)=>{
 async function pin(read:Read,sheet:string,t:Label) {
   const selector={scope:'sheet',sheetId:sheet,limit:1};
   const result=await read({view:'xlsx-agent-ast',selector,pinAst:true});
-  const stamp=result.astStamp;
-  if(!Array.isArray(stamp)||!stamp[0]||!Number.isSafeInteger(stamp[1]))throw new Error(t('无法读取当前工作表','Sheet unavailable'));
-  const expected={id:stamp[0],generation:stamp[1],environmentRevision:stamp[3]};
+  const stamp=sheetRevision(result.astStamp);
+  if(!stamp)throw new Error(t('无法读取当前工作表','Sheet unavailable'));
+  const expected=stamp;
   const model=records(object((await read({view:'workbench'})).workbook).sheets).find(s=>s.id===sheet);
   if(!model)throw new Error(t('找不到工作表','Sheet not found'));
   const verify=()=>read({view:'xlsx-agent-ast',selector,expected});

@@ -1,3 +1,4 @@
+import { readSheetSettings } from './sheet-inputs.js';
 import { reserveWorksheetName } from '@mokrew/xlsx-shared/worksheet-name';
 import type { SheetSelection } from './sheet-workbench.js';
 import {openEditLinks} from './sheet-edit-links.js';
@@ -214,7 +215,7 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
             if(anchor.isConnected)await sources(anchor,mode);
           });
         });
-        bind.disabled=locked||!target||!!row.refresh?.disabled||set.disabled||!!row.localSpec&&JSON.parse(row.localSpec).kind==='range';
+        bind.disabled=locked||!target||!!row.refresh?.disabled||set.disabled||!!row.localSpec&&readSheetSettings(row.localSpec).kind==='range';
         block.append(field(address.placeholder,address),set,open,bind);
       }else if(row.kind==='external-book'){
         const locate=button(t('定位引用','Find references'),()=>app.act(async()=>{

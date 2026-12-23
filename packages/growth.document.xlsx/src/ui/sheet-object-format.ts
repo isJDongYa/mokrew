@@ -1,3 +1,9 @@
+declare global {
+  interface Window {
+    EyeDropper?: new () => { open(): Promise<{ sRGBHex: string }> };
+  }
+}
+
 import type { SheetWorkbench } from './sheet-workbench.js';
 import { element, button, input, field } from '@mokrew/workbench/ui/elements';
 import {sheetFormatPicker} from './sheet-format-pickers.js';
@@ -105,7 +111,7 @@ export function objectPaint(tools:OfficeTools,run:Fields,outline:boolean,disable
     for(const hex of swatches){
       const b=button(hex,()=>{color.value=hex;update()});b.style.backgroundColor=hex;b.replaceChildren();colors.append(b);
     }
-    const dropper=(window as unknown as {EyeDropper?:new()=>{open:()=>Promise<{sRGBHex:string}>}}).EyeDropper;
+    const dropper=window.EyeDropper;
     const pick=button(l('取色器','Eyedropper'),()=>tools.app.act(async()=>{
       if(!dropper)return;
       try{color.value=(await new dropper().open()).sRGBHex;update()}catch(e){if(!(e instanceof DOMException&&e.name==='AbortError'))throw e}

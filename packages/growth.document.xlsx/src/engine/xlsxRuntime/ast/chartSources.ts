@@ -41,7 +41,7 @@ function localVector(ast:XlsxReadAst,owner:string,formula:string) {
   const at=(i:number)=>cellAt(sheet.cells,{
     row:start.row+(start.row===end.row?0:i),column:start.column+(start.column===end.column?0:i),
   });
-  return {sheet,start,end,count,value:(index:number)=>xlsxNumberFormatSource(at(index),ast.sharedStrings) as Value};
+  return {sheet,start,end,count,value:(index:number)=>xlsxNumberFormatSource(at(index),ast.sharedStrings)};
 }
 
 // A cross-sheet cut can split a live chart series into several disjoint

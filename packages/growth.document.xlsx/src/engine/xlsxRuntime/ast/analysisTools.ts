@@ -1,4 +1,4 @@
-import type { CalculationContext, SpreadsheetDataToolView, XlsxWorkbookSheetModel, XlsxWorksheetCellModel } from '../spreadsheet/spreadsheetTypes.js';
+import type { CalculationContext, SpreadsheetDataToolView, XlsxWorkbookSheetModel, ToolCell } from '../spreadsheet/spreadsheetTypes.js';
 import type { XlsxCellRangeReference } from '@mokrew/document/opc/ooxml/index';
 import { containsSubtotal, dataToolContext, type RangeInput } from './dataToolsView.js';
 import { inPlaceSubtotalSettings, planInPlaceSubtotal } from './inPlaceSubtotal.js';
@@ -34,7 +34,7 @@ const span = (start: string,end: string) => start===end ? start : start+':'+end;
 const text = (value: string): Value => ({kind:'text',value});
 const blank = (): Value => ({kind:'blank'});
 const intersects = (a: XlsxCellRangeReference,b: XlsxCellRangeReference) => a.start.row<=b.end.row && a.end.row>=b.start.row && a.start.column<=b.end.column && a.end.column>=b.start.column;
-const occupied = (cell: XlsxWorksheetCellModel|undefined) => cell?.formula || cell?.content || cell?.metadata || cell?.phonetic;
+const occupied = (cell: ToolCell|undefined) => cell?.formula || cell?.content || cell?.metadata || cell?.phonetic;
 const display = (cell: Value) => cell.kind==='error' ? cell.code : cell.value ?? null;
 const identity = (cell: Value) => JSON.stringify([cell.kind,cell.kind==='text' ? cell.value.normalize('NFC').toLocaleLowerCase('und') : display(cell)]);
 const qualify = (sheet: Pick<XlsxWorkbookSheetModel,'name'>,cell: string) => "'"+sheet.name.replaceAll("'","''")+"'!"+cell;
@@ -78,7 +78,7 @@ function outputPlan<M>(ast: SpreadsheetDataToolView,query: {sheetId?:string;dest
     if (table.sourcePart===sheet.partPath && table.location?.reference
         && intersects(parseXlsxCellRangeReference(table.location.reference),range)) blockers.push('The output overlaps a PivotTable');
   }
-  const cells=new Map(sheet.cells.map((cell: XlsxWorksheetCellModel)=>[cell.reference,cell]));
+  const cells=new Map(sheet.cells.map((cell: ToolCell)=>[cell.reference,cell]));
   const collisions: string[]=[];
   const rows=matrix.map(({fields,kind},index)=>({
     kind,fields:fields.map(({value=blank(),formula},offset: number)=>{

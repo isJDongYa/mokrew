@@ -288,7 +288,7 @@ export function internXlsxMetadataBlock(root: OoxmlXmlElement, containerName: 'c
     return blocks.length + indexBase;
 }
 /** Writes the block numbers and cell bindings already chosen by the workbook AST. */
-export type MetadataPlan = {
+export type MetadataPlan = {additions:readonly [];patches:readonly []} | {
     partPath:string;
     indexBase:number;
     additions:readonly {kind:'cellMetadata'|'valueMetadata';blockIndex:number;records:XlsxMetadataBlockModel['records']}[];
@@ -305,7 +305,7 @@ export function writeXlsxCacheBindings(entries: Map<string, Uint8Array>, {partPa
     writeXlsxPartTree(entries,partPath,document);
 }
 export function writeXlsxPlannedMetadata(entries: Map<string, Uint8Array>, sheetData: OoxmlXmlElement, namespaceUri: string, plan: MetadataPlan) {
-    if (plan.additions.length) {
+    if ('partPath' in plan && plan.additions.length) {
         const document = readXlsxPartTree(entries, plan.partPath);
         const root = requiredRoot(document, namespaceUri, 'metadata', plan.partPath);
         for (const { kind, blockIndex, records } of plan.additions) {

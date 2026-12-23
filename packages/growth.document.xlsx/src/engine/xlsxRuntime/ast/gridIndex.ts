@@ -70,6 +70,14 @@ export function gridExtent(cells: readonly Position[], merges: readonly {referen
   return { dimension:Object.freeze({reference,startCell,endCell}), maxRow, maxColumn };
 }
 
+type PreviewCell = import('../spreadsheet/spreadsheetTypes.js').OfficeSpreadsheetCell |
+  ReturnType<import('./rowPages.js').XlsxRowPages['preview']>[number]['cells'][number];
+export type PreviewRow = {index:number;cells:PreviewCell[]};
+export type RecordTable = Pick<import('../spreadsheet/table.js').WorksheetTable,'id'|'name'|'filter'|'sortState'|'range'>;
+export type RecordPreview = {sheets:readonly {
+  id:string;rows:readonly {index:number;cells:readonly PreviewCell[]}[];
+  tables?:readonly RecordTable[];
+}[]};
 type GridRow = {
   index: number; styleIndex?: number; height?: number; dyDescent?: number;
   customFormat?: boolean; hidden?: boolean; customHeight?: boolean; outlineLevel?: number;
@@ -93,15 +101,15 @@ export function rowHasProperties(row: GridRow) {
     || row.collapsed || row.thickTop || row.thickBottom || row.phonetic;
 }
 
-export function updateGridShape(
-  worksheet: {id:string; rows:readonly GridRow[]; mergedRanges:readonly {reference:string}[]},
+export function updateGridShape<Row extends GridRow>(
+  worksheet: {id:string; rows:readonly Row[]; mergedRanges:readonly {reference:string}[]},
   cells: readonly Position[], plans: readonly (ReferenceEdit & {reference:Position})[],
   merges = worksheet.mergedRanges,
 ) {
   const touched = new Set(plans.filter(p => !p.previous || !p.nextSemantic).map(p => p.reference.row));
   if (!touched.size) return merges === worksheet.mergedRanges ? undefined :
     {rows:worksheet.rows, ...gridExtent(cells,merges)};
-  const rows = worksheet.rows.filter(row => {
+  const rows: (Row | ReturnType<typeof defaultWorksheetRow>)[] = worksheet.rows.filter(row => {
     if (!touched.delete(row.index) || rowHasProperties(row)) return true;
     return cells[cellOffset(cells,{row:row.index,column:1})]?.row === row.index;
   });

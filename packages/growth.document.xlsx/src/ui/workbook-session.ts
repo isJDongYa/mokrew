@@ -30,7 +30,7 @@ export function connectWorkbookSession(shared: WorkbookContext & { remoteRevisio
   }, { once: true });
 
   // A secondary window can be closed by the renderer before the native close event.
-  if (app.sheetWindow) window.addEventListener('beforeunload', event => {
+  if (app.sheetWindow) window.addEventListener('beforeunload', (event: Event) => {
     if (!shared.grid?.hasDraft()) return;
     event.preventDefault();
     event.returnValue = false;

@@ -37,7 +37,7 @@ export function applyXlsxNativeReportCellWrites(entries: Map<string, Uint8Array>
   }
   for(const row of touched) if(xlsxRowHasNoSemanticContent(row)) sheetData.children.splice(sheetData.children.indexOf(row),1);
   if (edit.writes.length) updateXlsxWorksheetDimension(root,sheetData,ns);
-  if (edit.dataConsolidate) writeConsolidation(root as Parameters<typeof writeConsolidation>[0],edit.dataConsolidate);
+  if (root && edit.dataConsolidate) writeConsolidation(root,edit.dataConsolidate);
   writeXlsxPartTree(entries, sheet.partPath, document);
   // Staged grid writes already carry the final AST reference counts.
   if (replacedShared && edit.kind!=='sheet.writeAnalysisCells') return syncDeclaredSharedStringCount(entries);

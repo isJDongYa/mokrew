@@ -1,3 +1,4 @@
+import { isSheetList, isNumberList, isStringList, isSheetRecord, readSheetSettings, isAbortError } from './sheet-inputs.js';
 import { longDigitString, numericTarget } from './sheet-value-entry.js';
 import type { sheetFormNumbers } from './sheet-form-number.js';
 import type { SheetSelection } from './sheet-workbench.js';
@@ -53,7 +54,7 @@ import { installSheetDrawingEditor } from './sheet-drawing-edit.js';
 import type { DrawingBox } from './sheet-drawing-edit.js';
 import { positionValidationPrompt, type SheetValidationRule, type SheetValidationCollection } from './sheet-validation.js';
 import type { SheetConditionalRule } from './sheet-conditional-format.js';
-import { numeric, object, stringValue } from '@mokrew/contracts/field-values';
+import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { renderOfficeChart } from './sheet-chart-render.js';
 import { mountSheetChartViewport } from './sheet-chart-viewport.js';
 import { installSheetPictureHitTest, paintWorksheetPicture, paintWorksheetShape } from './sheet-drawing-source.js';
@@ -1000,7 +1001,11 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   }
   const preferenceKey = options.storage + ':grid-display';
   let prefs: GridPreferences & {color?:string} = { row: false, column: false, eye: false };
-  try { prefs = { ...prefs, ...JSON.parse(localStorage.getItem(preferenceKey) ?? '{}') } } catch { /* Use standard colors and grid. */ }
+  try {
+    const { row, column, eye, color } = readSheetSettings(localStorage.getItem(preferenceKey));
+    prefs = { row: row === true, column: column === true, eye: eye === true,
+      ...(typeof color === 'string' ? { color } : {}) };
+  } catch { /* Use standard colors and grid. */ }
   const displayModes = { row: label('突出当前行', 'Highlight active row'), column: label('突出当前列', 'Highlight active column'),
     eye: label('护眼配色', 'Eye comfort colors') };
   const savedColor=()=>/^#[0-9a-f]{6}$/i.test(prefs.color??'')?prefs.color!:defaultHighlight;
@@ -2487,7 +2492,21 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     const raw = localStorage.getItem(sheetStorage() + ':grid');
     let saved: { frozenSelection?:string; active?: string; origin?: string; extent?: string; focusedWithin?: boolean; additional?: string[]; visibleRange?: string; layout?: string;
       activePane?: SheetPaneName; offsets?: Partial<Record<SheetPaneName, { x: number; y: number }>> } = {};
-    if (raw) { try { saved = JSON.parse(raw) ?? {} } catch { /* Start at A1. */ } }
+    if (raw) {
+      try {
+        const data = readSheetSettings(raw);
+        for (const key of ['frozenSelection','active','origin','extent','visibleRange','layout'] as const)
+          if (typeof data[key] === 'string') saved[key] = data[key];
+        if (typeof data.focusedWithin === 'boolean') saved.focusedWithin = data.focusedWithin;
+        if (isStringList(data.additional)) saved.additional = data.additional;
+        for (const pane of ['topLeft','topRight','bottomLeft','bottomRight'] as const) {
+          if (data.activePane === pane) saved.activePane = pane;
+          const offset = isSheetRecord(data.offsets) ? data.offsets[pane] : undefined;
+          if (isSheetRecord(offset) && typeof offset.x === 'number' && typeof offset.y === 'number')
+            (saved.offsets ??= {})[pane] = { x: offset.x, y: offset.y };
+        }
+      } catch { /* Start at A1. */ }
+    }
     // An undo or a second writer can switch quadrants without changing the
     // freeze line. In that case the native selection supersedes the old cache.
     const selectionKey=frozenSelectionKey();
@@ -4191,7 +4210,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         updateFormula();
         refreshClipboard();
       }).catch(error => {
-        if (controller.signal.aborted || options.signal.aborted || error?.name === 'AbortError') return;
+        if (controller.signal.aborted || options.signal.aborted || isAbortError(error)) return;
         lastWindow = '';
         app.alert(error instanceof Error ? error.message : String(error));
       });
@@ -4597,13 +4616,13 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
             if (drawnSelection?.node!==node) return;
             selectChartSources(drawing,index);
             const plots=object(drawing.chart).plots;
-            const source=Array.isArray(plots)?plots.flatMap(plot=>Array.isArray(plot.series)?plot.series:[]).find(item=>item.index===index):undefined;
+            const source=records(plots).flatMap(plot=>records(plot.series)).find(item=>item.index===index);
             const point=Number(node.dataset.chartPoint);
-            const native=source?.sourceIndices?.[point]??point;
+            const native=isNumberList(source?.sourceIndices) ? source.sourceIndices[point] ?? point : point;
             if (Number.isInteger(native)) node.dataset.sourcePoint=String(native);
             else delete node.dataset.sourcePoint;
             options.drawing({...drawing,partKind:node.dataset.chartPart??'chart',axisKey:node.dataset.chartAxis,visiblePoint:point,seriesIndex:index,...(Number.isInteger(native)?{pointIndex:native}:{}),partName:[node.getAttribute('aria-description'),source?.name,
-              source?.categories?.[point]].filter(Boolean).join(' · ')});
+              isSheetList(source?.categories) ? source.categories[point] : undefined].filter(Boolean).join(' · ')});
           },options.signal);
         const select = () => {
           if (entry || writing || composing || cellDrag || fillDrag || rangeDrag) return false;
@@ -4816,7 +4835,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     }) : [];
     const threads = Array.isArray(review.conversations) ? review.conversations.map(value=>{
       const thread = object(value);
-      const first = Array.isArray(thread.messages) ? object(thread.messages[0]) : {};
+      const first = isSheetList(thread.messages) ? object(thread.messages[0]) : {};
       const layout=object(thread.noteLayout);
       return [stringValue(thread.reference),{kind:'thread',text:stringValue(first.text),author:stringValue(object(first.author).displayName),
         visible:layout.visible===true,anchor:layout.anchor as SheetNoteAnchor|undefined}] as const;
