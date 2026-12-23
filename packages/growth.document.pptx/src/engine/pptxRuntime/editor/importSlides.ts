@@ -83,7 +83,7 @@ export function importPptxAstSlides(entries: OoxmlArchiveEntries, previousAst: R
     ...priorImports.flatMap((e: Record<string, unknown>) => e.parts),
   ];
   const usedPaths = new Set([...occupied.map(item => item.partPath), ...previousAst.resourcePaths].map(partKey));
-  const unselected = new Set(from.parts.slides.map((slide: PresentationSlide) => slide.partPath));
+  const unselected = new Set(from.parts.slides.map((slide) => slide.partPath));
   const notesMaster = live.notesMasters[0]?.partPath;
   const copiedMasters = new Set();
   const masterIds = new Set(live.masters.flatMap((master: Record<string, any>) =>
@@ -297,7 +297,7 @@ export function importPptxAstSlides(entries: OoxmlArchiveEntries, previousAst: R
   // to allocated identities. No target entries are constructed or written here.
   const syntax = new Map([...importParts.values()].filter(part => part.syntax)
     .map(part => [part.sourcePart, part.syntax]));
-  if (legacyRoster) syntax.set(from.parts.commentAuthors.partPath, legacyRoster);
+  if (legacyRoster && from.parts.commentAuthors) syntax.set(from.parts.commentAuthors.partPath, legacyRoster);
   const donor = parsePptxPresentationAst(source as ReadonlyMap<string, Uint8Array>, { ...from, parts: { ...from.parts,
     slides: slides.map((slide, index) => ({ ...slide, ...declarations[index] })),
   } }, new Set(insertedSlides), syntax);
@@ -329,7 +329,7 @@ export function importPptxAstSlides(entries: OoxmlArchiveEntries, previousAst: R
   const imports = bindImportedPresentation(donor, edit, imported);
   if (useDestination) {
     imports.presentation.slides = imports.presentation.slides.map((page: Record<string, any>, i: number) => {
-      const previous = slides[i].layout?.partPath;
+      const previous = slides[i]?.layout?.partPath;
       if (!previous) return page;
       const layout = destinationLayouts.find((item: Record<string, unknown>) => item.partPath === layoutFor(previous));
       const master = live.masters.find((item: Record<string, any>) => item.partPath === layout.master?.partPath);
@@ -446,14 +446,14 @@ function partKey(part: string) {
   return decodeURIComponent(part).normalize('NFC').toLocaleLowerCase('en-US');
 }
 
-function selectSlides(slides: any[], numbers: any[]) {
+function selectSlides<T>(slides: readonly T[], numbers?: number[]) {
   if (!slides.length) throw new Error('PPTX source has no slides');
   if (numbers === undefined) return slides;
   if (!Array.isArray(numbers) || !numbers.length || numbers.some(page => !Number.isSafeInteger(page) || page < 1 || page > slides.length)
       || new Set(numbers).size !== numbers.length) {
     throw new RangeError('PPTX import slide numbers must be unique and within the source presentation');
   }
-  return numbers.map(page => slides[page - 1]);
+  return numbers.map(page => slides[page - 1]!);
 }
 
 function useDestinationColorMapping(document: OoxmlXmlDocument, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {

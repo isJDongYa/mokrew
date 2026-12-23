@@ -1,3 +1,4 @@
+import { pptxDictionary } from '../ast/dictionary.js';
 import { posix } from 'node:path';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
@@ -17,7 +18,7 @@ export function useConventionalPaths(entries: Map<string, Uint8Array>, plan: rea
     }
   }
   const existing = new Set(Array.from(entries.keys(), name => name.toLowerCase()));
-  const overrides: Record<string,string | null> = Object.create(null);
+  const overrides: Record<string,string | null> = pptxDictionary();
   const current = model.contentTypes.overrides as Record<string, string>;
   const names = new Map(Object.keys(current).map(part => [part.toLowerCase(), part]));
   for (const [from,to] of moved) {

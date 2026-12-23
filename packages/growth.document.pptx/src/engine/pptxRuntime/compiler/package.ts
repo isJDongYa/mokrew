@@ -8,7 +8,8 @@ import { restorePptxOpaqueMarkup, type ModelSlide } from './opaqueMarkup.js';
 import { materializePptxPresentationAst } from './presentationMaterializer.js';
 
 type Parts = ReadonlyMap<string, Uint8Array>;
-type Snapshot = PptxPresentationSnapshot<{ readonly conformance: 'strict' | 'transitional'; readonly slides?: readonly ModelSlide[] }>;
+type Snapshot = PptxPresentationSnapshot<{ readonly conformance: 'strict' | 'transitional'; readonly slides?: readonly ModelSlide[] }>
+  & { source?: Parameters<typeof validatePptxPackageForSave>[2] };
 
 function changedParts(original: Parts, compiled: Parts): readonly string[] {
   return Object.freeze([...new Set([...original.keys(), ...compiled.keys()])]

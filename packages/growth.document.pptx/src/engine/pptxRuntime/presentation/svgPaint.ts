@@ -7,15 +7,10 @@ const shapes = new Set(['circle', 'ellipse', 'line', 'path', 'polygon', 'polylin
 const definitions = new Set(['defs', 'symbol']);
 const resources = new Set(['clipPath', 'mask', 'marker', 'pattern', 'linearGradient', 'radialGradient', 'filter']);
 
-type SvgElement = {
-  kind: 'element';
-  name: { localName: string; namespaceUri: string };
-  attributes: { name: { localName: string; namespaceUri: string }; value: string }[];
-  children: { kind: string }[];
-};
+type SvgElement = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
 type Paint = { channel: 'fill' | 'stroke'; color: string; width?: number };
 type SvgPaintCommand = { sourceHash: unknown; paint: unknown; targets: unknown };
-const elements = (part: { children: { kind: string }[] }) => part.children.filter((node): node is SvgElement => node.kind === 'element');
+const elements = (part: Pick<SvgElement, 'children'>) => part.children.filter((node): node is SvgElement => node.kind === 'element');
 const attribute = (node: SvgElement, name: string, ns = '') =>
   node.attributes.find(item => item.name.localName === name && item.name.namespaceUri === ns)?.value;
 
@@ -112,7 +107,7 @@ export function paintPptxSvg(bytes: Uint8Array, command: SvgPaintCommand): Buffe
   }
   const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   if (/<!DOCTYPE\b/iu.test(source)) throw new TypeError('PPTX SVG paint requires a standalone SVG document');
-  const document = parseOoxmlXml(source, 'SVG picture', { maxElements: 100_000, maxDepth: 256 }) as unknown as { children: { kind: string }[] };
+  const document = parseOoxmlXml(source, 'SVG picture', { maxElements: 100_000, maxDepth: 256 });
   const root = elements(document)[0];
   if (root?.name.namespaceUri !== svgNamespace || root.name.localName !== 'svg') throw new TypeError('PPTX graphic is not SVG');
 
@@ -130,7 +125,7 @@ export function paintPptxSvg(bytes: Uint8Array, command: SvgPaintCommand): Buffe
     const after = before ? appendDeclarations(before, styles) : styles;
     setOoxmlAttribute(target, ooxmlName('', 'style', ''), after);
   }
-  const output = Buffer.from(serializeOoxmlXml(document as Parameters<typeof serializeOoxmlXml>[0]), 'utf8');
+  const output = Buffer.from(serializeOoxmlXml(document), 'utf8');
   if (output.byteLength > 12 * 1024 * 1024) throw new RangeError('PPTX SVG picture is too large after applying paint');
   return output;
 }

@@ -1,3 +1,4 @@
+import { pptxDictionary } from './dictionary.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { copyCustomXmlOwner, removeCustomXmlOwner } from './customXml.js';
 import { pptxSlideLabel } from './slideLabel.js';
@@ -287,7 +288,7 @@ export function duplicatePptxAstSlide(ast: PresentationSnapshot, command: Presen
     .map((edit: Record<string, any>) => [edit.shapeId, allocatePptxChartParts(ast.source, slideId, edit.shapeId)]));
   const diagramParts = new Map(ast.shapeStructureEdits.filter((edit: Record<string, any>) => edit.kind === 'insertDiagram' && edit.slideId === source.id)
     .map((edit: Record<string, any>) => [edit.shapeId, allocatePptxDiagramParts(ast.source, slideId, edit.shapeId)]));
-  const drawingCreationIds = Object.create(null);
+  const drawingCreationIds = pptxDictionary<string>();
   const rebaseDrawings = (drawings: readonly any[]): any => drawings.map(drawing => {
     if (drawing.drawingCreationId) {
       const drawingCreationId = drawingCreationIds[drawing.id] ??= newPptxDrawingId();

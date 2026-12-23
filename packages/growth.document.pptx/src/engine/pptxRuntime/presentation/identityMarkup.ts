@@ -1,3 +1,4 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import {
   childOoxmlElements, firstOoxmlElement, getOoxmlAttribute,
@@ -5,20 +6,16 @@ import {
 } from '@mokrew/document/opc/ooxml/xmlAst';
 import { pptxNativeId, pptxIdentityExtension as EXTENSION_URI, pptxIdentityNamespace as IDENTITY_NAMESPACE } from '../ast/nodeIdentity.js';
 
-type XmlName = ReturnType<typeof ooxmlName>;
-type XmlAttribute = { name: XmlName; value: string };
-type XmlElement = { name: XmlName; attributes: XmlAttribute[]; children: unknown[] };
-const createElement = ooxmlElement as unknown as (name: XmlName, attributes?: XmlAttribute[]) => XmlElement;
 
-function extensionSlot(root: XmlElement) {
+function extensionSlot(root: OoxmlXmlElement) {
   const namespace = root.name.namespaceUri;
-  const list: XmlElement | undefined = firstOoxmlElement(root, namespace, 'extLst');
-  const extension = list && (childOoxmlElements(list, namespace, 'ext') as XmlElement[])
+  const list: OoxmlXmlElement | undefined = firstOoxmlElement(root, namespace, 'extLst');
+  const extension = list && (childOoxmlElements(list, namespace, 'ext'))
     .find(item => getOoxmlAttribute(item, '', 'uri') === EXTENSION_URI);
   return { namespace, list, extension };
 }
 
-export function readPptxRetiredIds(root: XmlElement, minimum: number, maximum: number): readonly string[] {
+export function readPptxRetiredIds(root: OoxmlXmlElement, minimum: number, maximum: number): readonly string[] {
   const { extension } = extensionSlot(root);
   const identity = extension && firstOoxmlElement(extension, IDENTITY_NAMESPACE, 'retired');
   const stored: string = getOoxmlAttribute(identity, '', 'ids') ?? '';
@@ -26,7 +23,7 @@ export function readPptxRetiredIds(root: XmlElement, minimum: number, maximum: n
   return Object.freeze([...new Set(ids.filter(value => value !== undefined).map(String))]);
 }
 
-export function writePptxRetiredIds(root: XmlElement, ids: readonly string[]): boolean {
+export function writePptxRetiredIds(root: OoxmlXmlElement, ids: readonly string[]): boolean {
   const { namespace, list, extension } = extensionSlot(root);
   const identity = extension && firstOoxmlElement(extension, IDENTITY_NAMESPACE, 'retired');
   const value = ids.join(' ');
@@ -37,13 +34,13 @@ export function writePptxRetiredIds(root: XmlElement, ids: readonly string[]): b
     if (!childOoxmlElements(list, undefined, undefined).length) root.children.splice(root.children.indexOf(list), 1);
     return true;
   }
-  const targetList = list ?? createElement(ooxmlName(root.name.prefix, 'extLst', namespace));
+  const targetList = list ?? ooxmlElement(ooxmlName(root.name.prefix, 'extLst', namespace));
   if (!list) root.children.push(targetList);
-  const targetExtension = extension ?? createElement(ooxmlName(root.name.prefix, 'ext', namespace), [
+  const targetExtension = extension ?? ooxmlElement(ooxmlName(root.name.prefix, 'ext', namespace), [
     { name: ooxmlName('', 'uri', ''), value: EXTENSION_URI },
   ]);
   if (!extension) targetList.children.push(targetExtension);
-  const target = identity ?? createElement(ooxmlName('mkIdentity', 'retired', IDENTITY_NAMESPACE), [
+  const target = identity ?? ooxmlElement(ooxmlName('mkIdentity', 'retired', IDENTITY_NAMESPACE), [
     { name: ooxmlName('xmlns', 'mkIdentity', OOXML_NAMESPACE.xmlns), value: IDENTITY_NAMESPACE },
   ]);
   if (!identity) targetExtension.children.push(target);

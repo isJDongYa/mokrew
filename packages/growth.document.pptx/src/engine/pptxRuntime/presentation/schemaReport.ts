@@ -1,3 +1,4 @@
+import { pptxDictionary } from '../ast/dictionary.js';
 import { inspectPptxThumbnails } from './thumbnails.js';
 import { customXmlSchemaInput, inspectPptxDataStores } from './customXmlSchema.js';
 import { checkPptxPropertyHost, validatePptxCustomContainers } from './propertySchema.js';
@@ -211,7 +212,7 @@ export async function pptxSchemaReport(entries: Entries, model: PackageModel, fa
     if (issues.length < 100) issues.push({ ...issue, origin });
   };
   const omitted = new Map<string, Omitted>();
-  const schemas: Record<string, string> = Object.create(null);
+  const schemas: Record<string, string> = pptxDictionary();
   const metadata = customXmlSchemaInput(entries,parts,family);
   const xml = validateOoxmlSchema(metadata.entries, parts, family, signal, { iso2026, onIssue, validateLexical: validatePptxLexical,
     validateProjection: current.validateProjection,

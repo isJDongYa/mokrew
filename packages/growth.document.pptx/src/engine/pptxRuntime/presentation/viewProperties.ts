@@ -57,7 +57,7 @@ function writeRecommendation(entries: OoxmlArchiveEntries, inspection: Record<st
   part.write();
 }
 
-export function parsePptxViewProperties(entries: OoxmlArchiveEntries, part: Record<string, any>, profile: PresentationNamespaces, presentationRoot: OoxmlXmlNode | undefined, theme: PresentationTheme | undefined, settingsRoot: unknown, captureExtensions?: (...args: any[]) => any) {
+export function parsePptxViewProperties(entries: OoxmlArchiveEntries, part: { partPath: string } | undefined, profile: PresentationNamespaces, presentationRoot: OoxmlXmlNode | undefined, theme: PresentationTheme | undefined, settingsRoot: unknown, captureExtensions?: (...args: any[]) => any) {
   const defaults = defaultPptxViewProperties();
   const advice = recommendation(settingsRoot as OoxmlXmlNode, profile.presentationml);
   const extended = {

@@ -13,7 +13,7 @@ import { splitShapeContours } from './shapeFragments.js';
 import { deletePptxAstShape } from './deleteShape.js';
 import { pointInParent } from './drawingFrame.js';
 
-type Canvas = typeof import('@napi-rs/canvas');
+type Canvas = Pick<typeof import('@napi-rs/canvas'), 'Path2D' | 'PathOp'>;
 type Shape = Readonly<{
   id: string; name?: string; type: string; text?:string; textBox?: boolean; bounds: PptxShapeMergeBounds; rotation?: number;
   flipHorizontal?: boolean; flipVertical?: boolean; transformExplicit?: boolean;

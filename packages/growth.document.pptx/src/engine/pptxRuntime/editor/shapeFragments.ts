@@ -1,6 +1,6 @@
 import type { Path2D as NativePath } from '@napi-rs/canvas';
 
-type Canvas = typeof import('@napi-rs/canvas');
+type Canvas = Pick<typeof import('@napi-rs/canvas'), 'Path2D' | 'PathOp'>;
 const limit = 256;
 function check(size:number) {
   if (size > limit) throw new RangeError('The selected shapes produce too many separate fragments');

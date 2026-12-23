@@ -35,11 +35,12 @@ function branches(node: OoxmlXmlElement) {
 }
 
 /** Markup carrying a slide-level transition may be wrapped by one or more MCE branches. */
-export function pptxTransitionSlots(parent: OoxmlXmlElement, namespace: string, fallback = false): any {
+export function pptxTransitionSlots(parent: OoxmlXmlElement, namespace: string, fallback = false): { parent: OoxmlXmlElement; node: OoxmlXmlElement; fallback: boolean }[] {
   return parent.children.flatMap(node => {
-    if (is(node as OoxmlXmlElement, namespace, 'transition')) return [{ parent, node, fallback }];
-    return is(node as OoxmlXmlElement, compatibility, 'AlternateContent')
-      ? branches(node as OoxmlXmlElement).flatMap(branch => pptxTransitionSlots(branch, namespace, fallback || branch.name.localName === 'Fallback'))
+    if (node.kind !== 'element') return [];
+    if (is(node, namespace, 'transition')) return [{ parent, node, fallback }];
+    return is(node, compatibility, 'AlternateContent')
+      ? branches(node).flatMap(branch => pptxTransitionSlots(branch, namespace, fallback || branch.name.localName === 'Fallback'))
       : [];
   });
 }
@@ -200,7 +201,7 @@ export function effectivePptxSlideTransition(markup: Record<string, any>) {
 export function projectPptxTransitionMarkup(markup: Record<string, any>, addResource = (id: string) => id) {
   if (!markup) return {};
   const active = effectivePptxSlideTransition(markup);
-  const fallback = pptxTransitionSlots({ children: markup.containers } as OoxmlXmlElement, markup.rootName.namespaceUri).find((slot: Record<string, any>) => slot.fallback)?.node;
+  const fallback = pptxTransitionSlots({ children: markup.containers } as OoxmlXmlElement, markup.rootName.namespaceUri).find(slot => slot.fallback)?.node;
   return {
     transition: projectedTransition(active!, markup, addResource),
     ...(fallback && active ? { transitionFallback: projectedTransition(fallback, markup, addResource) } : {}),

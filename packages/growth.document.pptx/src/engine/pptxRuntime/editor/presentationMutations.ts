@@ -1,3 +1,4 @@
+import { pptxDictionary } from '../ast/dictionary.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { isSealedPptxSnapshot } from '../ast/immutable.js';
@@ -1175,7 +1176,7 @@ function setEmbeddedWorkbookCells(ast: PresentationSnapshot, command: Presentati
     return updateChartDrawing(ast,{element,slide,nodeId,slideIndex},{workbookAst:updated.book},edit,'chartSource',
       Object.freeze({kind:'pptx.internal.restore',commandKind:command.kind}));
   }
-  const values = Object.create(null);
+  const values = pptxDictionary<string | number>();
   for (const { sheet, cell, expected, value } of command.changes) {
     const source = book.sheets.find((s: Record<string, unknown>) => s.name === sheet);
     const old = source?.cells[cell];

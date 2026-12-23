@@ -633,7 +633,7 @@ export function readPptxSelection(input: unknown, selection: unknown) {
   const unavailable = () => new Error('文档选区已失效，请重新选择');
   if (anchor.format !== 'pptx' || typeof anchor.slideId !== 'string' || !Array.isArray(anchor.shapes)
       || !anchor.shapes.length || new Set(anchor.shapes).size !== anchor.shapes.length
-      || anchor.shapes.some(id => typeof id !== 'string' || !id) || anchor.cell && anchor.range) throw unavailable();
+      || !anchor.shapes.every((id: unknown): id is string => typeof id === 'string' && !!id) || anchor.cell && anchor.range) throw unavailable();
   const pages = presentation.slides.filter(page => page.id === anchor.slideId);
   if (pages.length !== 1) throw unavailable();
   const selected = new Map<string, Shape>();
@@ -645,7 +645,7 @@ export function readPptxSelection(input: unknown, selection: unknown) {
   }
   if (selected.size !== requested.size) throw unavailable();
   if (anchor.cell !== undefined) {
-    const table = selected.get(anchor.shapes[0])!;
+    const table = selected.get(anchor.shapes[0]!)!;
     const cells = table.rows?.flatMap(row => row.cells).filter(cell => cell.id === anchor.cell);
     if (selected.size !== 1 || table.type !== 'table' || cells?.length !== 1) throw unavailable();
     return cells[0]!.text ?? '';

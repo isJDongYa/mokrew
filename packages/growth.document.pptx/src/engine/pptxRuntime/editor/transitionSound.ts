@@ -23,8 +23,8 @@ export function editPptxTransitionSound(ast: PresentationSnapshot, command: Pres
   const previous = slide.transitionMarkup ?? emptyPptxTransitionMarkup(ast, slide);
   const containers = previous.containers.map(cloneOoxmlNode);
   const namespace = previous.rootName.namespaceUri;
-  const slots = pptxTransitionSlots({ children: containers } as OoxmlXmlElement, namespace);
-  const sounds = slots.map(({ node }: Record<string, any>) => childOoxmlElements(node, namespace, 'sndAc')[0]);
+  const slots: { node: OoxmlXmlElement }[] = pptxTransitionSlots({ children: containers } as OoxmlXmlElement, namespace);
+  const sounds = slots.map(({ node }) => childOoxmlElements(node, namespace, 'sndAc')[0]);
   if (action === null && !sounds.some(Boolean)) return undefined;
   if (action?.kind === 'stop' && sounds.length && sounds.every((sound: unknown) => sound && childOoxmlElements(sound, namespace, 'endSnd').length)) {
     return undefined;

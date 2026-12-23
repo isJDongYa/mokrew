@@ -24,7 +24,7 @@ export function compilePptxSlideFragment(entries: ReadonlyMap<string, Uint8Array
 export function selectedPptxSlideParts(entries: ReadonlyMap<string, Uint8Array>, ids: readonly string[]) {
   const { parts, packageModel, profile } = inspectPptxPackage(entries);
   const main = parts.presentation;
-  const pages: Page[] = parts.slides;
+  const pages: readonly Page[] = parts.slides;
   const byId = new Map(pages.map(page => [page.id, page]));
   const selected = ids.map(id => {
     const page = byId.get(id);

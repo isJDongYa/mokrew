@@ -1,5 +1,8 @@
+import { pptxOwnerRelationships } from '../ast/sourceGraph.js';
 import type { OoxmlArchiveEntries, OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
-import type { OoxmlElementSource } from '@mokrew/document/opc/ooxml/index';
+import type { PptxPackageInspection } from './package.js';
+import type { PresentationNamespaces } from '../presentationTypes.js';
+import type { PptxOpaqueMarkup } from '../ast/opaqueMarkup.js';
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -15,18 +18,23 @@ import { inspectPptxPackage, pptxRelationshipsFor } from './package.js';
 import { PptxParseError, pptxParseFailure, pptxRelationshipHint } from '../parser/diagnostics.js';
 import { pptxLocalReferenceId, pptxTimingNodeReference, pptxTimingTargetReference } from '../ast/timingReferences.js';
 
+type DrawingContext = { packageModel: Parameters<typeof pptxRelationshipsFor>[0]; profile: PresentationNamespaces };
+type IdentityConflict = { code: 'duplicate-shape-id'; shapeId: string; partPath: string; message: string };
+type LocalReference = { id: string; valid: Set<string>; role: string; element: string; subshape?: boolean };
+type Source = Parameters<typeof pptxOwnerRelationships>[0] & { opaqueMarkup?: readonly PptxOpaqueMarkup[] };
+
 // Opening can retain an otherwise readable slide with ambiguous native
 // drawing IDs. Saving, imports and generated packages still use strict checks.
-export function validatePptxPackageForOpen(entries: OoxmlArchiveEntries, inspection: Record<string, any>) {
+export function validatePptxPackageForOpen(entries: OoxmlArchiveEntries, inspection: PptxPackageInspection) {
   validateRelationshipTargets(entries, inspection, true);
   const pending = validateSlideDeclarations(inspection);
-  const conflicts: Record<string, any>[] = [];
-  const record = (conflict: any) => conflicts.push(conflict);
+  const conflicts: IdentityConflict[] = [];
+  const record = (conflict: IdentityConflict) => conflicts.push(conflict);
   // The full parser visits the original syntax of every declared slide.
   // Consume it immediately, with the same strict MCE projection as before.
   // No document-wide cache of raw or projected slide trees is retained.
   return {
-    inspectSlide(partPath: string, syntax: any) {
+    inspectSlide(partPath: string, syntax: OoxmlXmlDocument) {
       if (!pending.has(partPath)) return;
       try {
         validateLocalDrawingReferences(entries, partPath, inspection, record, syntax);
@@ -43,13 +51,13 @@ export function validatePptxPackageForOpen(entries: OoxmlArchiveEntries, inspect
   };
 }
 
-export function validatePptxPackageForSave(entries: OoxmlArchiveEntries, slideBindings?: ReadonlyMap<string, { partPath: string; relationshipId: string }>, source?: Record<string, any>, rewritten?: ReadonlySet<unknown>) {
+export function validatePptxPackageForSave(entries: OoxmlArchiveEntries, slideBindings?: ReadonlyMap<string, { partPath: string; relationshipId: string }>, source?: Source, rewritten?: ReadonlySet<unknown>) {
   // Check the newly materialized bytes, including unchanged slides. Reuse each
   // page's syntax only for the duration of its own root and reference checks.
   // Preserve the precedence of package and declaration errors over local errors.
-  let localFailure: any;
-  const validated = new Set();
-  const inspection = inspectPptxPackage(entries, (partPath: string, syntax: any, context: any) => {
+  let localFailure: { cause: unknown } | undefined;
+  const validated = new Set<string>();
+  const inspection = inspectPptxPackage(entries, (partPath, syntax, context) => {
     if (localFailure) return;
     try {
       validateLocalDrawingReferences(entries, partPath, context, undefined, syntax);
@@ -59,10 +67,10 @@ export function validatePptxPackageForSave(entries: OoxmlArchiveEntries, slideBi
     }
   });
   validateRelationshipTargets(entries, inspection, false);
-  for (const record of source?.opaqueMarkup ?? []) {
+  if (source) for (const record of source.opaqueMarkup ?? []) {
     if (!entries.has(record.partPath) || rewritten?.has(record)) continue;
     for (const id of record.relationshipIds) {
-      const original = pptxRelationshipsFor(source as Parameters<typeof pptxRelationshipsFor>[0], record.partPath).find(link => link.id === id);
+      const original = pptxOwnerRelationships(source, record.partPath).find(link => link.id === id);
       const saved = pptxRelationshipsFor(inspection.packageModel, record.partPath).find(link => link.id === id);
       if (!original || !saved || original.type !== saved.type || original.targetMode !== saved.targetMode ||
           original.target !== saved.target || original.resolvedTarget !== saved.resolvedTarget) {
@@ -72,9 +80,9 @@ export function validatePptxPackageForSave(entries: OoxmlArchiveEntries, slideBi
   }
   const declared = validateSlideDeclarations(inspection);
   if (slideBindings?.size) {
-    const pages = new Map(inspection.parts.slides.map((slide: Record<string, any>) => [slide.id, slide]));
+    const pages = new Map(inspection.parts.slides.map(slide => [slide.id, slide]));
     for (const [id, target] of slideBindings) {
-      const declared: Record<string, any> | undefined = pages.get(id) as Record<string, any> | undefined;
+      const declared = pages.get(id);
       if (!declared || declared.relationshipId !== target.relationshipId || declared.partPath !== target.partPath) {
         throw new Error('PPTX compiled slide identity differs from the presentation AST: ' + id);
       }
@@ -91,7 +99,7 @@ export function validatePptxPackageForSave(entries: OoxmlArchiveEntries, slideBi
   });
 }
 
-function validateRelationshipTargets(entries: OoxmlArchiveEntries, inspection: Record<string, any>, opening: boolean) {
+function validateRelationshipTargets(entries: OoxmlArchiveEntries, inspection: PptxPackageInspection, opening: boolean) {
   // A single resave can leave many slide-specific relationships dangling.
   // Report a bounded list, preserving the first location used by existing readers.
   const missing = [];
@@ -107,7 +115,7 @@ function validateRelationshipTargets(entries: OoxmlArchiveEntries, inspection: R
         if (opening && relationship.type === PPTX_REVISION_INFO_RELATIONSHIP
           && target && set.sourcePart === inspection.parts.presentation) continue;
         if (opening && relationship.type === inspection.profile.documentRelationships + '/image'
-          && target && inspection.parts.slides.some((slide: Record<string, any>) => slide.partPath === set.sourcePart)) continue;
+          && target && inspection.parts.slides.some(slide => slide.partPath === set.sourcePart)) continue;
         count++;
         if (missing.length < 128) missing.push({
           sourcePart: set.sourcePart, partPath: set.relationshipPart, relationshipId: relationship.id,
@@ -132,10 +140,10 @@ function validateRelationshipTargets(entries: OoxmlArchiveEntries, inspection: R
   }
 }
 
-function validateSlideDeclarations(inspection: Record<string, any>) {
-  const ids = new Set();
-  const relationshipIds = new Set();
-  const targets = new Set();
+function validateSlideDeclarations(inspection: PptxPackageInspection) {
+  const ids = new Set<string>();
+  const relationshipIds = new Set<string>();
+  const targets = new Set<string>();
   for (const slide of inspection.parts.slides) {
     if (ids.has(slide.id)) throw new Error(`PPTX presentation has duplicate slide Id: ${slide.id}`);
     if (relationshipIds.has(slide.relationshipId)) throw new Error(`PPTX presentation reuses a slide relationship Id: ${slide.relationshipId}`);
@@ -150,8 +158,8 @@ function validateSlideDeclarations(inspection: Record<string, any>) {
 // A subSp token can name a VML subshape (ECMA-376 §19.5.77). Only
 // consult drawings attached to this slide, never an unrelated slide or
 // a global pool of VML IDs. Other timing and connector IDs stay local.
-function legacySubshapeIds(entries: OoxmlArchiveEntries, partPath: string, inspection: Record<string, any>) {
-  const ids = new Set();
+function legacySubshapeIds(entries: OoxmlArchiveEntries, partPath: string, inspection: DrawingContext) {
+  const ids = new Set<string>();
   if (inspection.profile.conformance !== 'transitional') return ids;
   const names = new Set(['shape','group','rect','roundrect','oval','polyline','line','curve','arc','image']);
   for (const rel of pptxRelationshipsFor(inspection.packageModel,partPath)) {
@@ -168,17 +176,17 @@ function legacySubshapeIds(entries: OoxmlArchiveEntries, partPath: string, inspe
   return ids;
 }
 
-function validateLocalDrawingReferences(entries: OoxmlArchiveEntries, partPath: string, inspection: Record<string, any>, reportConflict: ((...args: any[]) => any) | undefined, syntax: unknown) {
+function validateLocalDrawingReferences(entries: OoxmlArchiveEntries, partPath: string, inspection: DrawingContext, reportConflict: ((conflict: IdentityConflict) => void) | undefined, syntax: OoxmlXmlDocument) {
   const { profile } = inspection;
   const raw = syntax;
-  const document = hasPptxCompatibilityMarkup(raw as Parameters<typeof hasPptxCompatibilityMarkup>[0])
-    ? processMarkupCompatibility(raw as OoxmlXmlDocument, SUPPORTED_PPTX_NAMESPACES, { validateOrder:true, ignorePreservation:true })
+  const document = hasPptxCompatibilityMarkup(raw)
+    ? processMarkupCompatibility(raw, SUPPORTED_PPTX_NAMESPACES, { validateOrder:true, ignorePreservation:true })
     : raw;
-  const shapeIds = new Set();
-  const timeIds = new Set();
-  const references: Record<string, any>[] = [];
+  const shapeIds = new Set<string>();
+  const timeIds = new Set<string>();
+  const references: LocalReference[] = [];
   const attribute = (element: OoxmlXmlElement, field: string) => pptxLocalReferenceId(getOoxmlAttribute(element, undefined, field));
-  visitOoxmlElements(document as OoxmlElementSource, element => {
+  visitOoxmlElements(document, element => {
     const { namespaceUri, localName } = element.name;
     if (namespaceUri === profile.presentationml && localName === 'cNvPr') {
       const id = attribute(element, 'id');

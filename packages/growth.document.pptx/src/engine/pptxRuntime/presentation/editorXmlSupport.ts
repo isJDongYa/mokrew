@@ -902,7 +902,7 @@ function validateBounds(value: Record<string, any>, flatLine = false) {
   return Object.freeze(bounds);
 }
 
-function allocateSlideId(slides: any[], retired: readonly any[] = [], preferred: string) {
+function allocateSlideId(slides: readonly { id: string }[], retired: readonly string[] = [], preferred?: string) {
   return allocatePptxNativeId([...slides.map(({ id }) => id), ...retired], 256, PPTX_MAX_SLIDE_ID, preferred);
 }
 
@@ -912,7 +912,7 @@ function allocateShapeId(slideRoot: OoxmlXmlElement | undefined, preferred: stri
   return allocatePptxNativeId(ids, 1, PPTX_MAX_SHAPE_ID, preferred);
 }
 
-function allocateRelationshipId(relationships: readonly any[]) {
+function allocateRelationshipId(relationships: readonly { id: string }[]) {
   const ids = new Set(relationships.map(({ id }) => id));
   let candidate = 1;
   while (ids.has(`rId${candidate}`)) candidate += 1;
@@ -1099,30 +1099,30 @@ function nonnegativeInteger(value: number, name: string) {
   return result;
 }
 
-function finite(value: any, name: string) {
-  if (!Number.isFinite(value)) throw new TypeError(`PPTX ${name} must be finite`);
+function finite(value: unknown, name: string) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) throw new TypeError(`PPTX ${name} must be finite`);
   return value;
 }
 
-function textCoordinate32(value: any, name: string) {
+function textCoordinate32(value: unknown, name: string) {
   const emu = Math.round(finite(value, name) * 12_700);
   if (emu < -2_147_483_648 || emu > 2_147_483_647) throw new RangeError(`PPTX ${name} must fit ST_Coordinate32`);
   return emu;
 }
 
-function positiveFinite(value: any, name: string) {
+function positiveFinite(value: unknown, name: string) {
   const result = finite(value, name);
   if (result <= 0) throw new TypeError(`PPTX ${name} must be positive`);
   return result;
 }
 
-function nonnegativeFinite(value: any, name: string) {
+function nonnegativeFinite(value: unknown, name: string) {
   const result = finite(value, name);
   if (result < 0) throw new TypeError(`PPTX ${name} must be nonnegative`);
   return result;
 }
 
-function percentageNumber(value: any, name: string) {
+function percentageNumber(value: unknown, name: string) {
   const result = finite(value, name);
   if (result < 0 || result > 100) throw new TypeError(`PPTX ${name} must be between 0 and 100`);
   return result;

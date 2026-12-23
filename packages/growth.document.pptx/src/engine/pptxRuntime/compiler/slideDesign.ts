@@ -1,4 +1,4 @@
-import type { PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
+import type { PresentationEdit, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlXmlAttribute, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { posix as path } from 'node:path';
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
@@ -188,9 +188,9 @@ export function writePptxSlideDesign(previous: Map<string, any>, ast: Presentati
     const id = allocateId();
     const replacements = new Map(base ? [[base.partPath, master]] : []);
     const theme = (base && copyTheme(base.partPath, replacements)) ?? (duplicate ? undefined : defaultTheme());
-    const layouts = duplicate ? base.layoutPartPaths : [];
+    const layouts = duplicate && base ? base.layoutPartPaths : [];
     for (const layout of layouts) replacements.set(layout, allocatePart('slideLayouts', 'slideLayout'));
-    if (duplicate) {
+    if (duplicate && base) {
       const copied = load(base.partPath);
       const list = child(root(copied), 'sldLayoutIdLst');
       for (const own of elements(list, 'sldLayoutId')) set(own, 'id', String(allocateId()));
@@ -246,7 +246,7 @@ export function writePptxSlideDesign(previous: Map<string, any>, ast: Presentati
     const document = load(part);
     if (command.kind === 'presentation.deleteSlideMaster') {
       const owned = new Set([part, ...master.layoutPartPaths]);
-      if (inspection.parts.slides.some((slide: PresentationSlide) => slide.master?.partPath === part) || hasExternalUse(owned, [mainPart])) {
+      if (inspection.parts.slides.some(slide => slide.master?.partPath === part) || hasExternalUse(owned, [mainPart])) {
         throw new Error('A PPTX slide master in use cannot be deleted');
       }
       const declared = elements(masterList, 'sldMasterId').find(node => getOoxmlAttribute(node, rel, 'id') === master.relationshipId);
@@ -594,7 +594,7 @@ export function writePptxPlaceholderTransformReset(entries: Map<string, Uint8Arr
   writeArchiveText(entries, slide.partPath, serializeOoxmlXml(slideDocument));
 }
 
-function required(records: any[], partPath: string, label: string) {
+function required<T extends { partPath: string }>(records: readonly T[], partPath: string, label: string) {
   const record = records.find(record => record.partPath === partPath);
   if (!record) throw new Error('PPTX ' + label + ' was not found: ' + String(partPath));
   return record;

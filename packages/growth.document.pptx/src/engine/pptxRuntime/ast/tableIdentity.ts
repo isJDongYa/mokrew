@@ -2,10 +2,11 @@ import { allocatePptxTableTrackId } from '../presentation/tableTracks.js';
 
 export function tableTrackJournal(replay?: readonly number[]) {
   if (replay !== undefined && !Array.isArray(replay)) throw new TypeError('Invalid PPTX track identity list');
+  const recorded: readonly number[] | undefined = replay;
   const values: number[] = [];
   return {
     allocate(existing: readonly (number | undefined)[]) {
-      const id = replay === undefined ? allocatePptxTableTrackId(existing) : replay[values.length];
+      const id = replay === undefined ? allocatePptxTableTrackId(existing) : recorded?.[values.length];
       if (id === undefined || !Number.isInteger(id) || id < 0 || id > 0xffffffff || existing.includes(id)) {
         throw new Error('Invalid or conflicting PPTX track identity');
       }

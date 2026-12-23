@@ -211,7 +211,7 @@ export function previewPptxDependencies(ast: ReturnType<typeof parsePptxPresenta
 export function previewPresentationHandoff(
   documentAst: ReturnType<typeof parsePptxPresentationAst>,
   serializePackage: () => Uint8Array,
-  publish: unknown,
+  publish?: (bytes: Uint8Array, paths: string[], archive: typeof writeOoxmlArchive) => void,
 ) {
   const targets=new Set<string>();
   const omitted=new Set<string>();

@@ -5,12 +5,8 @@ import { parsePptxUniversalTimeOffset } from '../ast/nativeTime.js';
 import { parsePptxCoordinate } from './coordinates.js';
 import { parsePptxColorNode } from './drawingModel.js';
 
-type Name=ReturnType<typeof ooxmlName>;
-type Attribute={name:Name;value:string};
-type Xml={kind:'element';name:Name;attributes:Attribute[];children:unknown[]};
-const make=ooxmlElement as unknown as (name:Name,attributes?:Attribute[],children?:unknown[])=>Xml;
-const attr=(node:Xml|undefined,key:string):string|undefined=>getOoxmlAttribute(node,'',key);
-const children=(node?:Xml,ns?:string,key?:string):Xml[]=>node?childOoxmlElements(node,ns,key):[];
+const attr=(node:OoxmlXmlElement|undefined,key:string):string|undefined=>getOoxmlAttribute(node,'',key);
+const children=(node?:OoxmlXmlElement,ns?:string,key?:string):OoxmlXmlElement[]=>node?childOoxmlElements(node,ns,key):[];
 const declare=(prefix:string,uri:string)=>({name:ooxmlName('xmlns',prefix,OOXML_NAMESPACE.xmlns),value:uri});
 const p14=OOXML_NAMESPACE.powerpoint2010;
 const settings={
@@ -21,7 +17,7 @@ const settings={
 type Setting=keyof typeof settings;
 type Values={showBrowseStatus?:boolean; showMediaControls?:boolean; laserColor?:string};
 const keys=Object.keys(settings) as Setting[];
-function locate(owner:Xml,uri:string,node:string) {
+function locate(owner:OoxmlXmlElement,uri:string,node:string) {
   const p=owner.name.namespaceUri;
   const lists=children(owner,p,'extLst');
   const slots=lists.flatMap(list=>children(list,p,'ext')).filter(e=>attr(e,'uri')?.toUpperCase()===uri);
@@ -29,7 +25,7 @@ function locate(owner:Xml,uri:string,node:string) {
   return {list:lists[0],ext:slots[0],mark:marks[0],conflict:lists.length>1 || slots.length>1 || slots.length===1 && marks.length!==1};
 }
 
-export function readShowExtensions(show:Xml,theme:Parameters<typeof parsePptxColorNode>[1]) {
+export function readShowExtensions(show:OoxmlXmlElement,theme:Parameters<typeof parsePptxColorNode>[1]) {
   const values:Values={};
   for(const key of keys){
     const {uri,node,field}=settings[key];
@@ -37,7 +33,7 @@ export function readShowExtensions(show:Xml,theme:Parameters<typeof parsePptxCol
     if (!mark || conflict) continue;
     if (key==='laserColor') {
       const paint=children(mark).find(e=>([OOXML_NAMESPACE.drawingml,OOXML_NAMESPACE.strictDrawingml] as readonly string[]).includes(e.name.namespaceUri));
-      const {color}=parsePptxColorNode(paint as OoxmlXmlElement,theme);
+      const {color}=parsePptxColorNode(paint,theme);
       if (typeof color==='string' && /^#[0-9a-f]{6}$/iu.test(color)) values.laserColor=color.toUpperCase();
     } else {
       const value=attr(mark,field) ?? (key==='showBrowseStatus'?'true':undefined);
@@ -65,7 +61,7 @@ export function editShowExtensions(previous:Values,command:Record<string,unknown
   return {values,changes};
 }
 
-export function writeShowExtensions(show:Xml,drawing:string,values:Values,dirty:readonly string[]){
+export function writeShowExtensions(show:OoxmlXmlElement,drawing:string,values:Values,dirty:readonly string[]){
   const p=show.name.namespaceUri;
   for(const key of keys){
     if (!dirty.includes(key))continue;
@@ -80,14 +76,14 @@ export function writeShowExtensions(show:Xml,drawing:string,values:Values,dirty:
       if (!children(slot.list).length && !slot.list.attributes.length) show.children=show.children.filter(c=>c!==slot.list);
       continue;
     }
-    const list=slot.list??make(ooxmlName(show.name.prefix,'extLst',p));
-    const ext=slot.ext??make(ooxmlName(list.name.prefix,'ext',p),[{name:ooxmlName('','uri',''),value:uri}]);
-    const mark=slot.mark??make(ooxmlName('p14',node,p14),[declare('p14',p14)]);
+    const list=slot.list??ooxmlElement(ooxmlName(show.name.prefix,'extLst',p));
+    const ext=slot.ext??ooxmlElement(ooxmlName(list.name.prefix,'ext',p),[{name:ooxmlName('','uri',''),value:uri}]);
+    const mark=slot.mark??ooxmlElement(ooxmlName('p14',node,p14),[declare('p14',p14)]);
     if (key==='laserColor'){
-      const color=make(ooxmlName('a','srgbClr',drawing),[declare('a',drawing),
+      const color=ooxmlElement(ooxmlName('a','srgbClr',drawing),[declare('a',drawing),
         {name:ooxmlName('','val',''),value:String(value).slice(1)}]);
       const prior=children(mark).filter(item=>item.name.namespaceUri===drawing);
-      mark.children=[color,...mark.children.filter(child=>!prior.includes(child as Xml))];
+      mark.children=[color,...mark.children.filter(child=>child.kind!=='element'||!prior.includes(child))];
     } else setOoxmlAttribute(mark,ooxmlName('',field,''),value?'1':'0');
     if (!slot.mark)ext.children.push(mark);
     if (!slot.ext)list.children.push(ext);
@@ -97,7 +93,7 @@ export function writeShowExtensions(show:Xml,drawing:string,values:Values,dirty:
 
 // Slide events use page-relative time. Trace points instead store the delay
 // since the preceding point, including the delay before the first point.
-export function readSlideShowRecording(slide:Xml) {
+export function readSlideShowRecording(slide:OoxmlXmlElement) {
   const traces=locate(slide,'{3A86A75C-4F4B-4683-9AE1-C65F6400EC91}','laserTraceLst');
   const records=locate(slide,'{E180D4A7-C9FB-4DFB-919C-405C955672EB}','showEvtLst');
   if(!traces.mark && !records.mark)return {};

@@ -21,9 +21,6 @@ export function pictureExtension(blip: Element, key: 'svg' | 'photo' | 'dpi') {
     : childOoxmlElements(container, ns.drawing2010, 'imgProps'))[0];
 }
 
-type SvgRoot = { kind: string; name: { localName: string; namespaceUri: string };
-  attributes: { name: { localName: string; namespaceUri: string }; value: string }[] };
-
 type Measurements = { width: number; height: number; dpiX?: number; dpiY?: number };
 const defaultDpi = 96;
 const emuPerInch = 914400;
@@ -45,7 +42,7 @@ function svgRoot(bytes: Uint8Array) {
     if (bytes.byteLength > 12 * 1024 * 1024) return undefined;
     const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     if (/<!DOCTYPE\b/iu.test(source)) return undefined;
-    const { children } = parseOoxmlXml(source, 'SVG picture', { maxElements: 100_000, maxDepth: 256 }) as unknown as { children: SvgRoot[] };
+    const { children } = parseOoxmlXml(source, 'SVG picture', { maxElements: 100_000, maxDepth: 256 });
     const svg = children.find(node => node.kind === 'element');
     return svg?.name.localName === 'svg' && svg.name.namespaceUri === 'http://www.w3.org/2000/svg' ? svg : undefined;
   } catch {

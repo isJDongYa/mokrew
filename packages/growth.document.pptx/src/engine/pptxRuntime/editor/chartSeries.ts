@@ -1,3 +1,4 @@
+import { pptxDictionary } from '../ast/dictionary.js';
 import { chartWorkbookAstSource, readChartWorkbookSeries, readChartWorkbookValues } from '@mokrew/document/drawing/chart-workbook';
 import type { ChartWorkbookAst } from '@mokrew/document/drawing/chart-workbook';
 import { sheetColumn, sheetRange, sheetSeriesCell } from '@mokrew/document/sheet-layout';
@@ -66,7 +67,7 @@ export function appendChartSourceRows(chart:ChartDrawing,changes:readonly RowCel
     valid.add(a.end.column);
   }
   const rows = new Map<number,Set<number>>();
-  const cells:Record<string, (typeof sheet.cells)[string]> = Object.assign(Object.create(null), sheet.cells);
+  const cells:Record<string, (typeof sheet.cells)[string]> = Object.assign(pptxDictionary(), sheet.cells);
   const target = changes.map(({sheet:name,cell,expected,value})=>{
     const range=typeof cell==='string' && sheetRange(cell);
     const address=range && range.start;

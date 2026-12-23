@@ -1,3 +1,4 @@
+import { pptxDictionary } from '../ast/dictionary.js';
 import type { PresentationDrawing, PresentationSlide } from '../presentationTypes.js';
 import type { OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -21,7 +22,7 @@ export function parsePptxPresentationAst(...args: Parameters<typeof parsePptxPre
 
 export function* parsePptxPresentationAstSteps(entries: ReadonlyMap<string, Uint8Array>, inspection = inspectPptxPackage(entries),
   selectedSlideIds?: ReadonlySet<string>, incomingMarkup?: ReadonlyMap<string, unknown>,
-  inspectSlide?: (partPath: string, syntax: unknown) => void) {
+  inspectSlide?: (partPath: string, syntax: OoxmlXmlDocument) => void) {
   const resourcePaths = new Set<string>();
   const typefaces = new Map<string, readonly string[]>();
   const resourceMimeTypes: Record<string, string> = {};
@@ -37,12 +38,12 @@ export function* parsePptxPresentationAstSteps(entries: ReadonlyMap<string, Uint
   const mediaSourcesBySlide = Object.create(null);
   let textInheritance;
   let modifyVerifier;
-  const authoredShapeIdsBySlide = Object.create(null);
-  const authoredGroupShapeIdsBySlide = Object.create(null);
-  const drawingWrappers = Object.create(null);
-  const masterDesignIdentities = Object.create(null);
-  const layoutParts = new Set(inspection.parts.slideLayouts.map(({ partPath }: Record<string, any>) => partPath));
-  const slideIdsByPart = new Map<string, string>(inspection.parts.slides.map(({ id, partPath }: Record<string, any>) => [partPath, id]));
+  const authoredShapeIdsBySlide = pptxDictionary<readonly string[]>();
+  const authoredGroupShapeIdsBySlide = pptxDictionary<ReturnType<typeof rawDrawingIdentities>['groups']>();
+  const drawingWrappers = pptxDictionary<readonly (readonly string[])[]>();
+  const masterDesignIdentities = pptxDictionary<{ shapeIds: readonly string[]; indices: readonly number[] }>();
+  const layoutParts = new Set(inspection.parts.slideLayouts.map(({ partPath }) => partPath));
+  const slideIdsByPart = new Map<string, string>(inspection.parts.slides.map(({ id, partPath }) => [partPath, id]));
   const readMarkup = (partPath: string) => {
     const syntax = incomingMarkup?.get(partPath);
     const document = syntax ? processPptxMarkup(syntax as OoxmlXmlDocument, partPath)
@@ -62,7 +63,7 @@ export function* parsePptxPresentationAstSteps(entries: ReadonlyMap<string, Uint
       const identities = rawDrawingIdentities(sourcePptxSlideMarkup(root as Parameters<typeof sourcePptxSlideMarkup>[0]) as Parameters<typeof rawDrawingIdentities>[0], inspection.profile.presentationml);
       if (slideId !== undefined) {
         authoredShapeIdsBySlide[slideId] = identities.shapeIds;
-        const wrappers: any[] = [];
+        const wrappers: (readonly string[])[] = [];
         // Capture indivisible runs while the parser still has the original compatibility tree.
         visitOoxmlElements(sourcePptxSlideMarkup(root as Parameters<typeof sourcePptxSlideMarkup>[0]), parent => {
           if (!['spTree', 'grpSp'].includes(parent.name.localName)) return;
@@ -133,7 +134,7 @@ export function* parsePptxPresentationAstSteps(entries: ReadonlyMap<string, Uint
     retiredIdentities: Object.freeze({
       slides: inspection.retiredSlideIds,
       shapes: Object.freeze(Object.fromEntries(inspection.parts.slides
-        .filter((slide: Record<string, any>) => slide.retiredShapeIds.length).map((slide: Record<string, any>) => [slide.id, slide.retiredShapeIds]))),
+        .flatMap(slide => slide.retiredShapeIds?.length ? [[slide.id, slide.retiredShapeIds] as const] : []))),
     }),
     source,
     ...(modifyVerifier ? { modifyVerifier } : {}),

@@ -3,9 +3,13 @@ import { childOoxmlElements, getOoxmlAttribute, ooxmlName } from '@mokrew/docume
 import { freezePptxTextMarkup } from './textBody.js';
 
 export type DrawingNode = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
-type Fields = Readonly<Record<string, any>>;
+type Appearance = {
+  fill?: unknown; line?: unknown; effects?: unknown;
+  appearance3d?: unknown;
+};
+type Field = 'fill' | 'line' | 'effects' | 'scene' | 'format';
 type Host = 'gvml' | 'chartDrawing' | 'traceGroup' | 'inkAlternative' | 'cNvCxnSpPr' | 'spPr' | 'cNvPr' | 'cNvPicPr' | 'cNvGrpSpPr' | 'hlinkClick' | 'hlinkHover' | 'blip';
-type Rule = { hosts: Host[]; ns: string; uri?: string; attrs: string[]; removable?: boolean; active?: string[]; field?: string };
+type Rule = { hosts: Host[]; ns: string; uri?: string; attrs: string[]; removable?: boolean; active?: string[]; field?: Field };
 const drawing = 'http://schemas.microsoft.com/office/drawing/';
 const a14 = OOXML_NAMESPACE.drawing2010;
 const a15 = drawing+'2012/main';
@@ -84,7 +88,7 @@ function visible(source: DrawingNode | undefined, ns: string) {
   return true;
 }
 
-export function readDrawingExtensions(shape: DrawingNode, source: typeof plain, project: (syntax: DrawingNode) => Fields): readonly DrawingExtension[] | undefined {
+export function readDrawingExtensions(shape: DrawingNode, source: typeof plain, project: (syntax: DrawingNode) => Appearance): readonly DrawingExtension[] | undefined {
   const result = extensionSites(shape,source).map(({ node,host,a,uri,marker,kind,rule }) => {
     const attrs = Object.fromEntries(rule.attrs.flatMap(key => {
       const value=attr(marker,key);
@@ -110,7 +114,10 @@ export function readDrawingExtensions(shape: DrawingNode, source: typeof plain, 
     const exposed=freezePptxTextMarkup(recovered);
     const projection=project({ ...node,children:[recovered] });
     const field=rule.field!;
-    const value=['scene','format'].includes(field) ? projection.appearance3d?.[field] : projection[field];
+    const depth = projection.appearance3d;
+    const value = field === 'scene' ? depth && typeof depth === 'object' && 'scene' in depth ? depth.scene : undefined
+      : field === 'format' ? depth && typeof depth === 'object' && 'format' in depth ? depth.format : undefined
+      : projection[field];
     return Object.freeze({ summary:Object.freeze({ ...summary, visible:shown, canToggle:true }), exposed, field,
       names:Object.freeze([...names]), value, authoredVisible:shown });
   });

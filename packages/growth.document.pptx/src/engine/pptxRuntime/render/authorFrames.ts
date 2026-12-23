@@ -1,3 +1,4 @@
+import { pptxDictionary } from '../ast/dictionary.js';
 import { isDeepStrictEqual } from 'node:util';
 import { effectivePptxRun } from '../ast/textCascade.js';
 import { pageFrame } from '@mokrew/pptx-shared/drawing-frame';
@@ -52,7 +53,7 @@ export function createFrameProjection() {
       if (!candidates.length) return slide;
       const cached=!focus && measurements.get(original);
       if (cached) return {...slide,textFrames:cached};
-      const frames:Record<string,unknown>=Object.create(null);
+      const frames:Record<string,unknown>=pptxDictionary();
       const typefaces=pageFonts(source,new Map());
       try {
         const context=pptxPictureCanvas(1,1);

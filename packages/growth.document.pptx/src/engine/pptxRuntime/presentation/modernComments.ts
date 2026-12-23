@@ -439,24 +439,24 @@ function modernCommentExtensions(slideRoot: OoxmlXmlElement) {
 // After a missing slide reference, locate the same fault on later slides.
 // Only inspect sources with a unique modern relationship. Never follow a
 // target or allow a secondary fault to replace the original rejection.
-export function* locateMissingCommentReferences(cause: Record<string, any>, slides: any[], index: number, selectedSlideIds: Set<string>, readRoot: (...args: any[]) => any) {
-  const missing = [...cause.diagnostic.missingCommentReferences];
+export function* locateMissingCommentReferences(cause: PptxParseError, slides: readonly import('./package.js').PptxSlidePart[], index: number, selectedSlideIds: ReadonlySet<string> | undefined, readRoot: (partPath: string) => OoxmlXmlElement) {
+  const missing = [...cause.diagnostic.missingCommentReferences ?? []];
   for (let i = index + 1; i < slides.length && missing.length < 128; i++) {
-    const { id, partPath, relationships } = slides[i];
+    const { id, partPath, relationships } = slides[i]!;
     if (selectedSlideIds && !selectedSlideIds.has(id)) continue;
-    const modern = relationships.filter((item: Record<string, any>) => item.type === PPTX_MODERN_COMMENTS_RELATIONSHIP);
+    const modern = relationships.filter(item => item.type === PPTX_MODERN_COMMENTS_RELATIONSHIP);
     if (modern.length !== 1) continue;
     yield;
     try {
       const extensions = modernCommentExtensions(readRoot(partPath));
       if (extensions.length <= 1 && !extensions.some(ext =>
         descendantsInNamespace(ext, 'commentRel', PPTX_MODERN_COMMENTS_NAMESPACE).length)) {
-        missing.push({ partPath, relationshipId: modern[0].id });
+        missing.push({ partPath, relationshipId: modern[0]!.id });
       }
     } catch { break; }
   }
-  if (missing.length === 1) return cause;
   const next = missing[1];
+  if (!next) return cause;
   const basename = path.posix.basename(next.partPath);
   const label = /^slide[0-9]{1,10}\.xml$/iu.test(basename) ? basename : 'another slide';
   return new PptxParseError({

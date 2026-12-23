@@ -18,10 +18,11 @@ function freshId(occupied: Set<number>) {
 // Recovery replays a committed revision, not a fresh modification.
 export function drawingRevisionJournal(replay?: readonly number[]) {
   if (replay !== undefined && !Array.isArray(replay)) throw new TypeError('Invalid PPTX modification IDs');
+  const recorded: readonly number[] | undefined = replay;
   const values: number[] = [];
   return {
     allocate(occupied: Set<number>) {
-      const id = replay ? replay[values.length] : freshId(occupied);
+      const id = replay ? recorded?.[values.length] : freshId(occupied);
       if (id === undefined || !Number.isInteger(id) || id < 0 || id > 0xffffffff || occupied.has(id)) {
         throw new Error('Invalid or conflicting PPTX modification ID');
       }

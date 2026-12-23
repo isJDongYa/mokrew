@@ -17,7 +17,7 @@ export function freezePptxSnapshot<T>(value: T): T {
   // fast path on retry. Keep the cycle guard during the traversal.
   sealed.add(value);
   try {
-    for (const child of Object.values(value)) freezePptxSnapshot(child);
+    for (const key in value) if (Object.hasOwn(value, key)) freezePptxSnapshot(value[key]);
     return Object.freeze(value);
   } catch (error) {
     sealed.delete(value);

@@ -7,10 +7,6 @@ import { guideSettingsExtension, guideSettingsNamespace } from '../ast/guideMeta
 import { parsePptxUniversalMeasure } from './coordinates.js';
 import { parsePptxColorNode } from './drawingModel.js';
 
-type XmlName = ReturnType<typeof ooxmlName>;
-type XmlAttribute = { name: XmlName; value: string };
-type XmlElement = { kind: 'element'; name: XmlName; attributes: XmlAttribute[]; children: unknown[] };
-const createElement = ooxmlElement as unknown as (name: XmlName, attributes?: XmlAttribute[], children?: unknown[]) => XmlElement;
 type Theme = Parameters<typeof parsePptxColorNode>[1];
 type Orientation = 'horizontal' | 'vertical';
 export type PptxSlideGuide = {
@@ -33,10 +29,10 @@ const step = 12_700 / 8;
 const maxGuideId = 0xffffffff;
 export const maxPptxSlideGuides = 1_000;
 
-const attr = (node: XmlElement | undefined, name: string): string | undefined => getOoxmlAttribute(node, '', name);
-const children = (node: XmlElement | undefined, namespace: string | undefined, name: string | undefined): XmlElement[] =>
+const attr = (node: OoxmlXmlElement | undefined, name: string): string | undefined => getOoxmlAttribute(node, '', name);
+const children = (node: OoxmlXmlElement | undefined, namespace: string | undefined, name: string | undefined): OoxmlXmlElement[] =>
   node ? childOoxmlElements(node, namespace, name) : [];
-const child = (node: XmlElement | undefined, namespace: string, name: string): XmlElement | undefined => children(node, namespace, name)[0];
+const child = (node: OoxmlXmlElement | undefined, namespace: string, name: string): OoxmlXmlElement | undefined => children(node, namespace, name)[0];
 const attribute = (localName: string, value: string) => ({ name: ooxmlName('', localName, ''), value });
 const declare = (prefix: string, value: string) => ({
   name: ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns), value,
@@ -54,12 +50,12 @@ function guideId(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= maxGuideId ? value : undefined;
 }
 
-function nativeId(node: XmlElement): number | undefined {
+function nativeId(node: OoxmlXmlElement): number | undefined {
   const id = attr(node, 'id');
   return id && /^\d+$/u.test(id) ? guideId(Number(id)) : undefined;
 }
 
-function readCoordinates(node: XmlElement): PptxSlideGuide {
+function readCoordinates(node: OoxmlXmlElement): PptxSlideGuide {
   // Unitless pos is in eighths of a point. A universal measure already
   // specifies a physical length and must not be scaled a second time.
   const raw = attr(node, 'pos')?.trim() ?? '0';
@@ -70,26 +66,26 @@ function readCoordinates(node: XmlElement): PptxSlideGuide {
   };
 }
 
-function extension(owner: XmlElement | undefined, namespace: string, uri: string) {
+function extension(owner: OoxmlXmlElement | undefined, namespace: string, uri: string) {
   const list = child(owner, namespace, 'extLst');
   const node = children(list, namespace, 'ext').find(item => attr(item, 'uri')?.toUpperCase() === uri);
   return { list, node };
 }
 
-function extendedList(root: XmlElement | undefined, list = slideList): XmlElement | undefined {
+function extendedList(root: OoxmlXmlElement | undefined, list = slideList): OoxmlXmlElement | undefined {
   return root && child(extension(root, root.name.namespaceUri, list.uri).node, extendedNamespace, list.name);
 }
 
-export const hasPptxExtendedSlideGuides = (root: XmlElement | undefined, list = slideList): boolean => Boolean(extendedList(root, list));
+export const hasPptxExtendedSlideGuides = (root: OoxmlXmlElement | undefined, list = slideList): boolean => Boolean(extendedList(root, list));
 
-function guideMetadata(node: XmlElement) {
+function guideMetadata(node: OoxmlXmlElement) {
   const namespace = child(node, OOXML_NAMESPACE.strictPresentationml, 'extLst')
     ? OOXML_NAMESPACE.strictPresentationml : OOXML_NAMESPACE.presentationml;
   const slot = extension(node, namespace, guideSettingsExtension);
   return { ...slot, namespace, settings: child(slot.node, guideSettingsNamespace, 'settings') };
 }
 
-export function readPptxSlideGuides(root: XmlElement | undefined, legacyList: XmlElement | undefined,
+export function readPptxSlideGuides(root: OoxmlXmlElement | undefined, legacyList: OoxmlXmlElement | undefined,
   presentationml: string, theme: Theme, list = slideList): readonly PptxSlideGuide[] {
   const modern = extendedList(root, list);
   if (!modern) return Object.freeze(children(legacyList, presentationml, 'guide').slice(0, maxPptxSlideGuides)
@@ -102,7 +98,7 @@ export function readPptxSlideGuides(root: XmlElement | undefined, legacyList: Xm
     const automatic = enabled(attr(settings, 'automaticColor'));
     const paint = automatic ? undefined : children(child(node, extendedNamespace, 'clr'), undefined, undefined)
       .find(element => ([OOXML_NAMESPACE.drawingml, OOXML_NAMESPACE.strictDrawingml] as readonly string[]).includes(element.name.namespaceUri));
-    const { color, transparency } = parsePptxColorNode(paint as OoxmlXmlElement, theme);
+    const { color, transparency } = parsePptxColorNode(paint, theme);
     return Object.freeze({
       ...readCoordinates(node),
       ...(id !== undefined ? { id } : {}),
@@ -179,28 +175,28 @@ export function assertPptxSlideGuidesUnlocked(previous: readonly PptxSlideGuide[
   }
 }
 
-export function writePptxExtendedSlideGuides(root: XmlElement, guides: readonly PptxSlideGuide[], extended = false, target = slideList): boolean {
+export function writePptxExtendedSlideGuides(root: OoxmlXmlElement, guides: readonly PptxSlideGuide[], extended = false, target = slideList): boolean {
   let modern = extendedList(root, target);
   if (!modern && !extended && !guides.some(guide => guide.id !== undefined)) return false;
   const namespace = root.name.namespaceUri;
   if (!modern) {
     let { list, node } = extension(root, namespace, target.uri);
     if (!list) {
-      list = createElement(ooxmlName(root.name.prefix, 'extLst', namespace));
+      list = ooxmlElement(ooxmlName(root.name.prefix, 'extLst', namespace));
       root.children.push(list);
     }
     if (!node) {
-      node = createElement(ooxmlName(list.name.prefix, 'ext', namespace), [attribute('uri', target.uri)]);
+      node = ooxmlElement(ooxmlName(list.name.prefix, 'ext', namespace), [attribute('uri', target.uri)]);
       list.children.push(node);
     }
-    modern = createElement(ooxmlName('p15', target.name, extendedNamespace), [declare('p15', extendedNamespace)]);
+    modern = ooxmlElement(ooxmlName('p15', target.name, extendedNamespace), [declare('p15', extendedNamespace)]);
     node.children.push(modern);
   }
   const authored = new Map(children(modern, extendedNamespace, 'guide').map(node => [nativeId(node), node]));
   const ids = assignPptxSlideGuideIds(guides, [...authored.keys()].filter(id => id !== undefined), true);
   const replacement = ids.map(guide => {
     const source = authored.get(guide.id);
-    const node = source ? cloneOoxmlNode(source) as XmlElement : createElement(ooxmlName(modern.name.prefix, 'guide', extendedNamespace));
+    const node = source ? cloneOoxmlNode(source) : ooxmlElement(ooxmlName(modern.name.prefix, 'guide', extendedNamespace));
     setOoxmlAttribute(node, ooxmlName('', 'id', ''), String(guide.id));
     setOoxmlAttribute(node, ooxmlName('', 'orient', ''), guide.orientation === 'horizontal' ? 'horz' : 'vert');
     setOoxmlAttribute(node, ooxmlName('', 'pos', ''), String(guide.position / step));
@@ -210,7 +206,7 @@ export function writePptxExtendedSlideGuides(root: XmlElement, guides: readonly 
     }
     const colorGuide = guide.colorSourceId === undefined ? undefined : authored.get(guide.colorSourceId);
     const originalColor = colorGuide && child(colorGuide, extendedNamespace, 'clr');
-    const color = originalColor ? cloneOoxmlNode(originalColor) as XmlElement : createColor(modern.name.prefix, guide);
+    const color = originalColor ? cloneOoxmlNode(originalColor) : createColor(modern.name.prefix, guide);
     if (colorGuide && originalColor && colorGuide !== source) {
       for (const declaration of colorGuide.attributes) {
         if (declaration.name.namespaceUri === OOXML_NAMESPACE.xmlns && !color.attributes.some(({ name }) =>
@@ -225,44 +221,44 @@ export function writePptxExtendedSlideGuides(root: XmlElement, guides: readonly 
   });
   // Keep the list's extensions and unrelated markup after the guide sequence.
   const guideNodes = new Set(children(modern, extendedNamespace, 'guide'));
-  const keep = modern.children.filter(node => !guideNodes.has(node as XmlElement));
+  const keep = modern.children.filter(node => node.kind !== 'element' || !guideNodes.has(node));
   modern.children = [...replacement, ...keep];
   return true;
 }
 
-function createColor(prefix: string, guide: PptxSlideGuide): XmlElement {
+function createColor(prefix: string, guide: PptxSlideGuide): OoxmlXmlElement {
   const drawingml = OOXML_NAMESPACE.drawingml;
   const transparency = guide.transparency;
-  const transforms = transparency === undefined ? [] : [createElement(ooxmlName('a', 'alpha', drawingml),
+  const transforms = transparency === undefined ? [] : [ooxmlElement(ooxmlName('a', 'alpha', drawingml),
     [attribute('val', String(Math.round((100 - transparency) * 1_000)))])];
-  return createElement(ooxmlName(prefix, 'clr', extendedNamespace), [declare('a', drawingml)], [
-    createElement(ooxmlName('a', 'srgbClr', drawingml), [attribute('val', guide.color?.slice(1) ?? '616C7A')], transforms),
+  return ooxmlElement(ooxmlName(prefix, 'clr', extendedNamespace), [declare('a', drawingml)], [
+    ooxmlElement(ooxmlName('a', 'srgbClr', drawingml), [attribute('val', guide.color?.slice(1) ?? '616C7A')], transforms),
   ]);
 }
 
-function writeGuideSettings(owner: XmlElement, locked: boolean, automaticColor: boolean): void {
+function writeGuideSettings(owner: OoxmlXmlElement, locked: boolean, automaticColor: boolean): void {
   let { list, node, settings, namespace } = guideMetadata(owner);
   if (!locked && !automaticColor) {
-    if (node && settings) {
+    if (list && node && settings) {
       setOoxmlAttribute(settings, ooxmlName('', 'locked', ''), undefined);
       setOoxmlAttribute(settings, ooxmlName('', 'automaticColor', ''), undefined);
       if (settings.children.length || settings.attributes.some(a => a.name.namespaceUri !== OOXML_NAMESPACE.xmlns)) return;
       node.children.splice(node.children.indexOf(settings), 1);
-      if (!children(node, undefined, undefined).length) list!.children.splice(list!.children.indexOf(node), 1);
+      if (!children(node, undefined, undefined).length) list.children.splice(list.children.indexOf(node), 1);
       if (!children(list, undefined, undefined).length) owner.children.splice(owner.children.indexOf(list), 1);
     }
     return;
   }
   if (!list) {
-    list = createElement(ooxmlName('p', 'extLst', namespace), [declare('p', namespace)]);
+    list = ooxmlElement(ooxmlName('p', 'extLst', namespace), [declare('p', namespace)]);
     owner.children.push(list);
   }
   if (!node) {
-    node = createElement(ooxmlName(list.name.prefix, 'ext', namespace), [attribute('uri', guideSettingsExtension)]);
+    node = ooxmlElement(ooxmlName(list.name.prefix, 'ext', namespace), [attribute('uri', guideSettingsExtension)]);
     list.children.push(node);
   }
   if (!settings) {
-    settings = createElement(ooxmlName('mkGuide', 'settings', guideSettingsNamespace), [declare('mkGuide', guideSettingsNamespace)]);
+    settings = ooxmlElement(ooxmlName('mkGuide', 'settings', guideSettingsNamespace), [declare('mkGuide', guideSettingsNamespace)]);
     node.children.push(settings);
   }
   setOoxmlAttribute(settings, ooxmlName('', 'locked', ''), locked ? '1' : undefined);

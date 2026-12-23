@@ -1,3 +1,4 @@
+import { pptxDictionary } from './dictionary.js';
 export type PptxMediaAsset = Readonly<{ mimeType: string; dataBase64: string }>;
 export type PptxMediaLink = Readonly<{ relationshipId: string; resourceId: string }>;
 /** Only the authored roles selected by the replacement are written back. */
@@ -93,7 +94,7 @@ export function copyPptxMediaSources(ast: MediaSnapshot & {
 /** Keep only resources referenced by the latest media edit on an active shape. */
 export function pruneUnusedPptxMediaAssets<T extends MediaSnapshot>(ast: T): T {
   if (!ast.mediaResourceChanges || !ast.mediaAssets) return ast;
-  const changes: Record<string, Readonly<Record<string, PptxMediaChanges>>> = Object.create(null);
+  const changes: Record<string, Readonly<Record<string, PptxMediaChanges>>> = pptxDictionary();
   const used = new Set<string>();
   let removedChanges = false;
   const retainCurrentAssets = (shapes: readonly Shape[]) => {
@@ -109,7 +110,7 @@ export function pruneUnusedPptxMediaAssets<T extends MediaSnapshot>(ast: T): T {
     if (!edits) continue;
     const ids = new Set<string>();
     collectShapeIds(slide.elements, ids);
-    const activeEdits: Record<string, PptxMediaChanges> = Object.create(null);
+    const activeEdits: Record<string, PptxMediaChanges> = pptxDictionary();
     for (const [id, edit] of Object.entries(edits)) {
       if (!ids.has(id)) {
         removedChanges = true;

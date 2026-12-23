@@ -1,3 +1,4 @@
+import { PptxParseError } from '../parser/diagnostics.js';
 import type { PresentationDrawing, PresentationNamespaces, PresentationTheme } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlPackageModel, OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { pptxThumbnails } from './thumbnails.js';
@@ -191,9 +192,9 @@ export function* parsePptxPresentationModelSteps(entries: OoxmlArchiveEntries, a
     try {
       slides.push(parseSlide(slideOptions));
     } catch (cause) {
-      if (!(cause as { diagnostic: any })?.diagnostic?.missingCommentReferences) throw cause;
-      throw yield* locateMissingCommentReferences(cause as Parameters<typeof locateMissingCommentReferences>[0], parts.slides, index, selectedSlideIds as Set<string>,
-        (path: string) => sourcePptxSlideMarkup(root(readMarkup(path)) as Parameters<typeof sourcePptxSlideMarkup>[0]));
+      if (!(cause instanceof PptxParseError) || !cause.diagnostic.missingCommentReferences) throw cause;
+      throw yield* locateMissingCommentReferences(cause, parts.slides, index, selectedSlideIds,
+        (path: string) => sourcePptxSlideMarkup(root(readMarkup(path))));
     }
   }
   const tableThemes = new Map(themes);
@@ -713,7 +714,7 @@ function parseLegacyComments(entries: OoxmlArchiveEntries, readMarkup: (...args:
   }));
 }
 
-function parseLegacyCommentAuthors(entries: OoxmlArchiveEntries, readMarkup: (...args: any[]) => any, part: Record<string, any>) {
+function parseLegacyCommentAuthors(entries: OoxmlArchiveEntries, readMarkup: (...args: any[]) => any, part: { partPath: string } | undefined) {
   if (!part?.partPath || !entries.has(part.partPath)) return new Map();
   const document = readMarkup(part.partPath);
   return new Map(elementDescendants(root(document), 'cmAuthor').map((author) => {
@@ -862,7 +863,7 @@ function parseRelationshipReferences(node: OoxmlXmlElement) {
     .map(({ value }) => value)));
 }
 
-function relatedRecord(packageModel: Pick<OoxmlPackageModel, 'relationshipSets' | 'contentTypes' | 'propertyParts' | 'specialParts'>, sourcePart: string, relationshipKind: string, records: any[]) {
+function relatedRecord<T extends { partPath: string }>(packageModel: Pick<OoxmlPackageModel, 'relationshipSets' | 'contentTypes' | 'propertyParts' | 'specialParts'>, sourcePart: string, relationshipKind: string, records: readonly T[]) {
   const relationship = pptxRelationshipsFor(packageModel, sourcePart).find(({ type, targetMode }) =>
     targetMode === 'Internal' && type.endsWith(`/${relationshipKind}`));
   return relationship
@@ -945,7 +946,7 @@ function integer(value: string | undefined, fallback: number) {
   return Number.isSafeInteger(parsed) ? parsed : fallback;
 }
 
-function imageSettings(root: OoxmlXmlElement) {
+function imageSettings(root: OoxmlXmlElement | undefined) {
   if (!root) return {};
   const p = root.name.namespaceUri;
   const extensions = elementChildrenInNamespace(firstChildInNamespace(root, 'extLst', p), 'ext', p);

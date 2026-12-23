@@ -192,7 +192,7 @@ export function capturePptxShapes(entries: OoxmlArchiveEntries, ast: Presentatio
     retained.has(effect.targetShapeId) && effect.triggerShapeId && !retained.has(effect.triggerShapeId)).length;
   const timing = request.includeTiming === false ? undefined : captureSelectedTiming(firstChild(slideRoot, 'timing'), retained);
   if (timing) copyNamespaces(timing, [slideRoot]);
-  const originalSlideParts = new Set(parts.slides.map((item: PresentationSlide) => item.partPath));
+  const originalSlideParts = new Set(parts.slides.map((item) => item.partPath));
   const relationshipIds = usedRelationships(timing ? [...copied, timing] : copied, profile.relationshipAttributes);
   const relationships = context.slide.relationships.filter(({ id }: { id: string }) => relationshipIds.has(id));
   if (relationships.length !== relationshipIds.size) throw new Error('PPTX clipboard drawing references a missing source relationship');

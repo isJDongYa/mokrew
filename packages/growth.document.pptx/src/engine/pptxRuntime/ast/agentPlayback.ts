@@ -12,6 +12,10 @@ function clock(value: unknown): number {
   return value;
 }
 
+function isEventRecord(value: unknown): value is Fields {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
 function triggerHistory(events: unknown, at: number, branches: ReadonlySet<string>) {
   if (!Array.isArray(events) || events.length > 512) throw new TypeError('放映查询需要明确的触发历史，最多 512 项。');
   const gates = new Map<string,number>([['click:0',0]]);
@@ -19,7 +23,7 @@ function triggerHistory(events: unknown, at: number, branches: ReadonlySet<strin
   const history: Event[] = [];
   let previous = 0, clicks = 0;
   for (const item of events) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) throw new TypeError('触发记录无效。');
+    if (!isEventRecord(item)) throw new TypeError('触发记录无效。');
     const atMs = clock(item.atMs);
     if (atMs < previous || atMs > at) throw new RangeError('触发记录必须按时刻排序，且不晚于查询时刻。');
     previous = atMs;

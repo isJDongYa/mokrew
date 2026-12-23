@@ -88,8 +88,8 @@ function readAnimations({ poster, clip, properties }: ReturnType<typeof modelAni
   if (bytes && validGlb(bytes)) {
     const size = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(12,true);
     if (size <= 4 * 1024 * 1024) try {
-      const index = JSON.parse(Buffer.from(bytes.buffer, bytes.byteOffset + 20, size).toString('utf8'));
-      clips = Array.isArray(index?.animations) ? index.animations : [];
+      const index: unknown = JSON.parse(Buffer.from(bytes.buffer, bytes.byteOffset + 20, size).toString('utf8'));
+      clips = index && typeof index === 'object' && 'animations' in index && Array.isArray(index.animations) ? index.animations : [];
     } catch { /* The model stays opaque. */ }
   }
   const reference = (entry: Element | undefined) => {

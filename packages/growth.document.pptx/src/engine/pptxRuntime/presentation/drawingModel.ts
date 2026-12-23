@@ -74,7 +74,7 @@ export function pptxTableStyleThemeKey(theme: PresentationTheme) {
     ? JSON.stringify([theme.partPath, theme.overridePartPath ?? '', mapping]) : theme.partPath;
 }
 
-export function parsePptxTableStyleCatalog(entries: OoxmlArchiveEntries, part: Record<string, any>, themes: any, packageModel: Pick<OoxmlPackageModel, 'relationshipSets' | 'contentTypes' | 'propertyParts' | 'specialParts'>, addResource: (...args: any[]) => any) {
+export function parsePptxTableStyleCatalog(entries: OoxmlArchiveEntries, part: { partPath: string } | undefined, themes: any, packageModel: Pick<OoxmlPackageModel, 'relationshipSets' | 'contentTypes' | 'propertyParts' | 'specialParts'>, addResource: (...args: any[]) => any) {
   const root = part && rootElement(processMarkupCompatibility(
     parseOoxmlXml(readArchiveText(entries, part.partPath), part.partPath), SUPPORTED_PPTX_NAMESPACES,
   ));
