@@ -1,3 +1,4 @@
+import { finite, list, record } from './values.js';
 import { bindWordMenu } from './word-menu.js';
 import {checkPictureExport,savePictureFiles} from './sheet-picture-export.js';
 import {installOfficeWindows} from './office-windows.js';
@@ -54,7 +55,7 @@ function reveal(window: BrowserWindow): void {
 }
 
 const flushWindow = (window: BrowserWindow | undefined) => window && !window.isDestroyed()
-  ? window.webContents.executeJavaScript('window.flushMokrewWorkbench?.()') : undefined;
+  ? window.webContents.executeJavaScript('window.flushMokrewWorkbench?.()').then(() => {}) : undefined;
 
 function prepareDesktopData(): void {
   if (app.commandLine.hasSwitch('user-data-dir')) return;
@@ -198,9 +199,9 @@ async function launch(onboarding: ReturnType<typeof desktopOnboarding>): Promise
       child.setBounds({x:x+Math.round(width*.22),y:y+45,width:Math.round(width*.66),height:Math.max(340,height-100)});
     }else if(action==='tile'||action==='stack'||action==='cascade'){
       view.original??=owner.getBounds();
-      const [minWidth, minHeight] = owner.getMinimumSize();
-      const dx = action === 'tile' ? Math.max(minWidth!, Math.floor(width / 2)) : action === 'stack' ? 0 : 42;
-      const dy = action === 'stack' ? Math.max(minHeight!, Math.floor(height / 2)) : action === 'tile' ? 0 : 42;
+      const [minWidth = 0, minHeight = 0] = owner.getMinimumSize();
+      const dx = action === 'tile' ? Math.max(minWidth, Math.floor(width / 2)) : action === 'stack' ? 0 : 42;
+      const dy = action === 'stack' ? Math.max(minHeight, Math.floor(height / 2)) : action === 'tile' ? 0 : 42;
       owner.setBounds({ x, y, width: action === 'tile' ? dx : width - dx, height: action === 'stack' ? dy : height - dy });
       child.setBounds({ x: x + dx, y: y + dy, width: width - dx, height: height - dy });
     }else throw new Error('无效的窗口操作');
@@ -210,7 +211,7 @@ async function launch(onboarding: ReturnType<typeof desktopOnboarding>): Promise
   // Never enumerate displays, read another window, or accept caller-supplied desktop coordinates.
   ipcMain.handle('mokrew/word-clip',async event=>{
     authorize(event);
-    const rect=await event.sender.executeJavaScript(`(()=>{
+    const rect: unknown = await event.sender.executeJavaScript(`(()=>{
       const page=document.querySelector('.document-pane .document-body .office-page[data-word-section][data-word-clip]');
       if(!page)return null;
       const body=page.closest('.document-body').getBoundingClientRect(),paper=page.getBoundingClientRect();
@@ -218,11 +219,12 @@ async function launch(onboarding: ReturnType<typeof desktopOnboarding>): Promise
       const x=Math.ceil(Math.max(l,body.left,paper.left,0)),y=Math.ceil(Math.max(t,body.top,paper.top,0));
       return {x,y,width:Math.floor(Math.min(r,body.right,paper.right,innerWidth)-x),
         height:Math.floor(Math.min(b,body.bottom,paper.bottom,innerHeight)-y)};
-    })()`) as Electron.Rectangle|null;
-    if(!rect||!Object.values(rect).every(Number.isSafeInteger)||rect.width<3||rect.height<3||rect.width*rect.height>16000000)
+    })()`);
+    if(!record(rect) || !finite(rect.x) || !finite(rect.y) || !finite(rect.width) || !finite(rect.height)
+      || !Object.values(rect).every(Number.isSafeInteger) || rect.width<3 || rect.height<3 || rect.width*rect.height>16000000)
       throw new Error('请在文档纸面内重新选择取景范围');
     authorize(event);
-    const image=await event.sender.capturePage(rect);
+    const image=await event.sender.capturePage({ x: rect.x, y: rect.y, width: rect.width, height: rect.height });
     if(image.isEmpty())throw new Error('无法读取当前文档画面');
     return image.toPNG().toString('base64');
   });
@@ -434,8 +436,8 @@ async function launch(onboarding: ReturnType<typeof desktopOnboarding>): Promise
   });
   ipcMain.handle('mokrew/reveal-workbook',async(event,scope:unknown)=>{
     const owner=authorize(event);
-    if(headless||!connection.local||!fileReady.get(owner)||!scope||typeof scope!=='object')return false;
-    const {id,workspace,session,homeWorkspace}=scope as Record<string,unknown>;
+    if(headless||!connection.local||!fileReady.get(owner)||!record(scope))return false;
+    const {id,workspace,session,homeWorkspace}=scope;
     if(typeof id!=='string'||[workspace,session,homeWorkspace].some(x=>x!==undefined&&typeof x!=='string'))return false;
     // Resolve the opened file through the owning runtime, never a renderer-provided filesystem path.
     const current=await connection.client.call<{path?:string;format:string}>('document.status',{id,workspace,session,homeWorkspace});
@@ -514,7 +516,7 @@ async function launch(onboarding: ReturnType<typeof desktopOnboarding>): Promise
         && document.body.querySelector(':scope > .slide-print-export > .print-page > .office-slide-print-paper'))
       || (${scope === 'pdf' || scope === 'all'} && document.querySelector('.pdf-print-preview[open]')
         && document.body.querySelector(':scope > .pdf-print-export > .print-page > .pdf-print-surface'))))()
-  `) as Promise<boolean> | undefined;
+  `).then((ready: unknown) => ready === true);
   ipcMain.handle('mokrew/word-printers', async event => {
     authorize(event);
     return (await event.sender.getPrintersAsync()).map(({ name, displayName }) => ({ name, displayName }));
@@ -528,10 +530,13 @@ async function launch(onboarding: ReturnType<typeof desktopOnboarding>): Promise
       if (!await preparedPrintOutput(owner, scope)) throw new Error('The document print preview is unavailable.');
       const opts = wordPrintOptions(value, await event.sender.getPrintersAsync());
       if (scope === 'slide') {
-        const sizes = await event.sender.executeJavaScript(`
+        const sizes: unknown = await event.sender.executeJavaScript(`
           Array.from(document.querySelectorAll('body > .slide-print-export > .print-page'), sheet =>
             [parseFloat(sheet.style.width), parseFloat(sheet.style.minHeight)])
-        `) as [number, number][];
+        `);
+        const validSizes = list((row: unknown): row is [number, number] =>
+          Array.isArray(row) && row.length === 2 && row.every(finite));
+        if (!validSizes(sizes)) throw new Error('The slide print preview has invalid paper sizes.');
         const paper = sizes[0];
         if (!paper || !paper.every(side => Number.isFinite(side) && side > 0)
           || sizes.some(([width,height]) => width !== paper[0] || height !== paper[1])) {
@@ -571,8 +576,8 @@ async function launch(onboarding: ReturnType<typeof desktopOnboarding>): Promise
   ipcMain.handle('mokrew/browser-present', (event, id: unknown, area?: unknown) => {
     if (authorize(event) !== primary || !connection.desktopHostToken || typeof id !== 'string') return;
     if (area === undefined) { browser.hide(id); return }
-    if (!area || typeof area !== 'object') return;
-    const { x, y, width, height } = area as Record<string, unknown>;
+    if (!record(area)) return;
+    const { x, y, width, height } = area;
     if (typeof x !== 'number' || typeof y !== 'number' || typeof width !== 'number' || typeof height !== 'number'
       || ![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0) return;
     browser.present(id, { x, y, width, height });
@@ -735,7 +740,7 @@ async function shutdown(system = false): Promise<void> {
     if(!target.isVisible()&&!wordChildren.length)continue;
     try {
       if(!target.isFocused())reveal(target);
-      const proceed=await target.webContents.executeJavaScript('window.confirmMokrewWordExit?.()');
+      const proceed: unknown = await target.webContents.executeJavaScript('window.confirmMokrewWordExit?.()');
       if(proceed===false){closing=false;return}
     } catch(error) {
       closing=false;
@@ -767,10 +772,10 @@ async function installCli(): Promise<void> {
     if (executable.startsWith('/Volumes/') || executable.includes('/AppTranslocation/')) {
       throw new Error('先将 Mokrew 拖到「应用程序」，再安装命令行入口。');
     }
-    const { registerCli } = await import(pathToFileURL(join(app.getAppPath(), 'cli-registration.mjs')).href) as {
-      registerCli(bin: string): string;
-    };
-    const directory = registerCli(join(process.resourcesPath, 'bin'));
+    const registration: unknown = await import(pathToFileURL(join(app.getAppPath(), 'cli-registration.mjs')).href);
+    if (!record(registration) || typeof registration.registerCli !== 'function') throw new Error('命令行入口不可用');
+    const directory: unknown = registration.registerCli(join(process.resourcesPath, 'bin'));
+    if (typeof directory !== 'string') throw new Error('无效的命令行安装目录');
     await dialog.showMessageBox({ message: '已安装 mokrew 和 mk', detail: `命令位于 ${directory}。在新终端中运行 mokrew 或 mokrew tui。` });
   } catch (error) {
     dialog.showErrorBox('安装命令行入口', errorText(error));

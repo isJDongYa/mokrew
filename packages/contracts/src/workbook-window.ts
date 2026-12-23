@@ -14,7 +14,7 @@ export interface SheetWindowInfo {
 export type SheetWindowFrame<Tab> = { slot: number; tab: Tab };
 export type SheetTabAction = 'save' | 'saveAs' | 'versions' | 'properties' | 'pdf' | 'image';
 export type SheetArrangement = 'horizontal' | 'vertical' | 'cascade';
-type SheetWindowMessage = { x: number; y: number } | { zoom: number } | { revision: number };
+export type SheetWindowMessage = { x: number; y: number } | { zoom: number } | { revision: number };
 type Request<Tab> =
   | [action: 'bind' | 'open', tab: Tab]
   | [action: 'unbind', resource: string]

@@ -50,6 +50,9 @@
       "types": "./src/document-review.ts",
       "default": "./dist/document-review.js"
     },
+    "./desktop-bridge": {
+      "types": "./src/desktop-bridge.ts"
+    },
     "./document-engine": {
       "types": "./src/document-engine.ts",
       "default": "./dist/document-engine.js"

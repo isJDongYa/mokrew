@@ -1,6 +1,6 @@
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
-import type { SheetWindowBridge } from '@mokrew/contracts/workbook-window';
+import type { DesktopBridge, OfficeWindow, WordWindow } from '@mokrew/contracts/desktop-bridge';
 import { defaultAppearance, readAppearance, readEditorModes, readTypography } from '@mokrew/contracts/appearance';
 import type { EditorFormat, EditorMode, TypographyPreferences } from '@mokrew/contracts/appearance';
 import type { FileKind } from '@mokrew/contracts/file-format';
@@ -42,7 +42,7 @@ import type { EditorLocation, EditorState } from './editor.js';
 import { editorStateForStorage, restoreEditorState } from './editor.js';
 import { createManagement } from './management.js';
 import { AccountControl } from './account.js';
-import { showOnboarding, type OnboardingWindow } from './onboarding.js';
+import { showOnboarding } from './onboarding.js';
 import { displayTheme, systemDark } from './theme.js';
 import { createRailMore } from './rail-more.js';
 import type { ManagementPage, Preferences, SettingsSection } from './management.js';
@@ -50,49 +50,14 @@ import { installTypography, readingSizeChanged } from './typography.js';
 import { showTerminalWindow } from './terminal-window.js';
 import { keepPathPickerOpen, openPathPicker } from '@mokrew/workbench/ui/path-picker';
 export type { Panel, WordTabPosition } from './panels.js';
-import type { PrintDeviceSettings } from '@mokrew/contracts/document-engine';
 import type { RuntimeConnection } from '@mokrew/contracts/server';
 
 declare global {
-  interface Window { confirmMokrewWordExit?: () => Promise<boolean>; flushMokrewWorkbench?: () => Promise<void>; mokrew?: SheetWindowBridge<Tab> & {
-    connection(): Promise<{ token: string; local: boolean; browserHostToken?: string; scope?: string;officeWindow?: OfficeWindow }>;
-    onboarding?: OnboardingWindow;
-    localFilePath?(file: File): string;
-    openLocalFiles?(paths: string[]): Promise<void>;
-    revealWorkbook?(scope:{id:string;workspace?:string;session?:string;homeWorkspace?:string}):Promise<boolean>;
-    prepareFileWindow?(local: boolean): Promise<void>;
-    fileWindowReady?(local: boolean): Promise<void>;
-    setPresentationMenu?(value:string|null):Promise<void>;
-    onPresentationCommand?(callback:(token:string,id:string)=>void):()=>void;
-    onLocalFiles?(handler: () => void): void;
-    nextLocalFile?(): Promise<string | undefined>;
-    completeLocalFile?(path: string): Promise<void>;
-    wordWorkspace?(action:'locate',arg:Partial<Tab>):Promise<boolean>;
-    wordWorkspace?(action:'move'|'bind'|'close'|'focus'|'next'|'previous'|'reset'|'vertical'|'horizontal'|'cascade',arg?:unknown):Promise<WordWindow[]>;
-    onWordWorkspace?(changed:(links:WordWindow[])=>void,activate:(resource:string|null)=>void):void;
-    wordWindow?(action:'reserve'|'tile'|'stack'|'reset'|'cascade',frame?:string):Promise<string>;
-    wordClip?():Promise<string>;
-    saveSheetPictures?(items:{name:string;bytes:Uint8Array}[]):Promise<{directory:string;saved:string[];conflicts:string[];error?:string}|undefined>;
-    wordPrintPdf(): Promise<Uint8Array>;
-    wordPrinters(): Promise<{ name: string; displayName: string }[]>;
-    wordPrint(settings: PrintDeviceSettings, format?: 'pdf' | 'slide'): Promise<boolean>;
-    captureScreen?(hide: boolean): Promise<Uint8Array<ArrayBuffer> | undefined>;
-    presentationRecording?(mode: 'show' | 'screen'): Promise<void>;
-    revealWordFile?(id: string): Promise<'shown' | 'unsaved' | 'missing'>;
-    presentationSavePath?(path: string, chinese: boolean): Promise<{ directory: string; name: string } | null>;
-    presentationDisplays(): Promise<{ id: number; label: string; width: number; height: number; current: boolean }[]>;
-    presentationWindow(displayId: number): Promise<string>;
-    terminalWindow(id: string, activate: boolean): Promise<void>;
-    publishWordMenu?(token:string,version:number,rows:[string,string,string,boolean,boolean|null,boolean?,string?][]):Promise<void>;
-    onWordMenu?(handler:(token:string,version:number,index:number)=>void):()=>void;
-    wordDictionaries?(): Promise<string[]>;
-    wordSuggestions?(word: string, language: string): Promise<string[]>;
-    convertChinese?(values:string[],traditional:boolean):Promise<string[]>;
-    checkSpelling?(words: string[], language: string): Promise<{ word:string; suggestions:string[] }[]>;
-    checkWordGrammar?(texts: string[], language: string): Promise<{ start: number; length: number; description: string; suggestions: string[] }[][]>;
-    spellingLanguageOverride?: boolean;
-    presentBrowser(id: string, bounds?: { x: number; y: number; width: number; height: number }): Promise<void>;
-  } }
+  interface Window {
+    confirmMokrewWordExit?: () => Promise<boolean>;
+    flushMokrewWorkbench?: () => Promise<void>;
+    mokrew?: DesktopBridge<Tab>;
+  }
 }
 
 const slab = document.querySelector<HTMLElement>('#workbench')!;
@@ -135,8 +100,6 @@ const presentationTab = (tab: Tab) => installedTab(tab, 'pptx') && /\.pptx$/iu.t
 const workbookTab = (tab: Tab) => installedTab(tab, 'xlsx');
 const wordTab = (tab: Tab) => installedTab(tab, 'docx');
 
-type OfficeWindow={kind:'word'|'sheet';slot:number;tab:Tab;position?:import('./panels.js').WordTabPosition};
-type WordWindow={id:number;title:string;current:boolean;minimized:boolean;arranged:boolean};
 type WordFileTab = Tab & {wordPinned?:boolean; wordDraftOrigin?:string};
 const pinnedWordTab = (tab:WordFileTab) => wordTab(tab) && tab.wordPinned === true;
 
@@ -205,7 +168,7 @@ export class Workbench {
   private clientScope?: string;
   private target?: RuntimeConnection['target'];
   private desktopLocal = false;
-  officeWindow?:OfficeWindow;
+  officeWindow?:OfficeWindow<Tab>;
   wordWindows:WordWindow[]=[];
   private wordBinding='';
   private movingWord=false;
@@ -1999,7 +1962,7 @@ export class Workbench {
   }
   async moveWordTab(tab:Tab) {
     const invoke=window.mokrew?.wordWorkspace;
-    if(!invoke||this.movingWord||this.wordMoveAction(tab).disabled)return;
+    if(!invoke||!tab.resource||this.movingWord||this.wordMoveAction(tab).disabled)return;
     this.movingWord=true;
     const inert=board.inert;
     try {

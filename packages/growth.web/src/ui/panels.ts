@@ -16,9 +16,8 @@ import { createBrowserView, createTerminalView } from './hosted-views.js';
 import { createImageView, unsupportedFile } from './image-view.js';
 import type { Workbench } from './web.js';
 
-export interface WordTabPosition {
-  id:string; revision:number; mode:string; layout:string; top:number; left:number;
-}
+import type { WordTabPosition } from '@mokrew/contracts/desktop-bridge';
+export type { WordTabPosition } from '@mokrew/contracts/desktop-bridge';
 export interface Panel {
   wordWindowPosition?: (target:Tab) => WordTabPosition | undefined;
   wordWindowChanged?: () => void;

@@ -1,10 +1,12 @@
+import type { OfficeWindow, WordTabPosition } from '@mokrew/contracts/desktop-bridge';
+import { documentTab, finite, optionalText, position as validPosition, record } from './values.js';
 import {BrowserWindow,ipcMain,screen,type IpcMainInvokeEvent} from 'electron';
 import {randomUUID} from 'node:crypto';
 import { documentFormat } from '@mokrew/contracts/file-format';
 import type { SheetWindowInfo } from '@mokrew/contracts/workbook-window';
 
 type TabInfo={type:'document';resource:string;name:string;localFile?:string;workspaceId?:string;sessionId?:string};
-type Frame={slot:number;tab:TabInfo;kind:'word'|'sheet';position?:unknown};
+type Frame = OfficeWindow<TabInfo>;
 export function installOfficeWindows(primary:BrowserWindow,authorize:(event:IpcMainInvokeEvent)=>BrowserWindow,
   create:()=>BrowserWindow,load:(child:BrowserWindow)=>Promise<void>,flush:(child:BrowserWindow)=>unknown,
   reveal:(child:BrowserWindow)=>void,headless:boolean,finished:()=>boolean){
@@ -89,7 +91,7 @@ export function installOfficeWindows(primary:BrowserWindow,authorize:(event:IpcM
     });
     reveal(owner);
   }
-  async function open(kind:Frame['kind'],tab:TabInfo,position?:unknown) {
+  async function open(kind:Frame['kind'],tab:TabInfo,position?:WordTabPosition) {
     const child=create();
     children.set(child,{slot:++serial,tab,kind,position});
     child.on('close',event=>{
@@ -125,22 +127,22 @@ export function installOfficeWindows(primary:BrowserWindow,authorize:(event:IpcM
     finally{opening.delete(child);clearTimeout(timer)}
   }
   function wordTab(value:unknown):value is TabInfo {
-    const tab=value as TabInfo;
-    return tab?.type==='document'&&typeof tab.resource==='string'&&!!tab.resource&&
-      typeof tab.name==='string'&&/\.do[ct][xm]$/iu.test(tab.name);
+    return documentTab(value) && /.do[ct][xm]$/iu.test(value.name);
   }
   ipcMain.handle('mokrew/word-workspace',async(event,action:string,arg:unknown)=>{
     const owner=authorize(event);
     const state=documents.get(owner);
     if(action==='bind'){
-      const {active,tabs}=(arg??{}) as {active?:string;tabs:unknown[]};
+      if (!record(arg) || !optionalText(arg.active)) throw Error('无效的文稿窗口。');
+      const {active,tabs}=arg;
       if(!Array.isArray(tabs)||!tabs.every(wordTab)||active&&!tabs.some(t=>t.resource===active))
         throw Error('无效的文稿窗口。');
       documents.set(owner,{active,tabs});
       if(active&&children.get(owner)?.tab.resource===active)opening.get(owner)?.ready();
       updateDocuments();
     }else if(action==='move'){
-      const {resource,position}=(arg??{}) as {resource?:string;position?:unknown};
+      if (!record(arg) || (arg.position !== undefined && !validPosition(arg.position))) throw Error('无效的文稿位置。');
+      const {resource,position}=arg;
       const tab=state?.tabs.find(t=>t.resource===resource);
       if(!state||!tab||state.tabs.length<2||!tab.localFile)throw Error('请选择打开的本地文稿。');
       await open('word',tab,position);
@@ -149,7 +151,8 @@ export function installOfficeWindows(primary:BrowserWindow,authorize:(event:IpcM
       saving.add(owner);
       setImmediate(()=>{if(!owner.isDestroyed())owner.close()});
     }else if(action==='locate'){
-      const {localFile,workspaceId,sessionId}=(arg??{}) as TabInfo;
+      if (!record(arg)) return false;
+      const {localFile,workspaceId,sessionId}=arg;
       if(!localFile)return false;
       for(const win of participants())if(win!==owner){
         const tab=documents.get(win)?.tabs.find(t=>t.localFile===localFile&&t.workspaceId===workspaceId&&t.sessionId===sessionId);
@@ -174,8 +177,8 @@ export function installOfficeWindows(primary:BrowserWindow,authorize:(event:IpcM
     return wordReport(owner);
   });
   function tabInfo(arg:unknown) {
-    const tab=arg as TabInfo;
-    if(tab?.type!=='document'||typeof tab.resource!=='string'||!tab.resource||typeof tab.name!=='string'||documentFormat(tab.name)!=='xlsx')
+    const tab=arg;
+    if(!documentTab(tab)||documentFormat(tab.name)!=='xlsx')
       throw Error('请选择打开的本地工作簿。');
     return tab;
   }
@@ -209,7 +212,7 @@ export function installOfficeWindows(primary:BrowserWindow,authorize:(event:IpcM
         const wasPaired=comparing(owner);
         restoreComparison();
         if(!wasPaired){
-          const {target,zoom}=(arg??{}) as {target?:number;zoom?:number};
+          const {target,zoom}=record(arg) ? arg : {};
           const other=windows.find(w=>w!==owner&&(!target||w.id===target));
           if(!other){broadcast();throw Error('请先新建一个工作簿窗口。')}
           const pair=[owner,other];
@@ -223,7 +226,8 @@ export function installOfficeWindows(primary:BrowserWindow,authorize:(event:IpcM
         if(action==='sync')comparison.linked=!comparison.linked;
         else {
           const pair=comparison.placements.map(p=>p.window);
-          arrange('vertical',pair[0]!,pair);
+          if (!pair[0]) throw Error('请先打开并排比较。');
+          arrange('vertical',pair[0],pair);
           if(owner!==pair[0])reveal(owner);
         }
       }else{
@@ -232,8 +236,8 @@ export function installOfficeWindows(primary:BrowserWindow,authorize:(event:IpcM
       }
       broadcast();
     }else if(action==='scroll'){
-      const p=arg as {x:number;y:number};
-      if(comparison?.linked&&comparing(owner)&&Number.isFinite(p?.x)&&Number.isFinite(p?.y)){
+      const p=arg;
+      if(comparison?.linked&&comparing(owner)&&record(p)&&finite(p.x)&&finite(p.y)){
         for(const {window:peer} of comparison.placements)if(peer!==owner&&!peer.isDestroyed())
           peer.webContents.send('mokrew/sheet-scroll',{x:p.x,y:p.y});
       }

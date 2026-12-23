@@ -39,7 +39,7 @@ export async function savePictureFiles(directory:string,files:ExportFile[]){
       await writeFile(join(directory,name),bytes,{flag:'wx'});
       saved.push(name);
     }catch(error){
-      return {directory,saved,conflicts:[],error:name+' · '+(error as NodeJS.ErrnoException).code};
+      return {directory,saved,conflicts:[],error:name+' · '+(error instanceof Error && 'code' in error ? String(error.code) : 'unknown')};
     }
   }
   return {directory,saved,conflicts};

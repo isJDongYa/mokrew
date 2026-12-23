@@ -1,3 +1,7 @@
+import { record, text } from './values.js';
+import { grammar } from './preload/replies.js';
+import type { DesktopBridge, DesktopTab } from '@mokrew/contracts/desktop-bridge';
+type Grammar = NonNullable<DesktopBridge<DesktopTab>['checkWordGrammar']>;
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -36,9 +40,10 @@ export async function macCheckSpelling(words: unknown, language: unknown): Promi
     {timeout:8000,maxBuffer:256*1024});
   const results:unknown=JSON.parse(stdout);
   if (!Array.isArray(results)) throw new Error('The system spelling service is unavailable');
-  return results.filter(item=>words.includes(item?.word) && Array.isArray(item?.suggestions)).map(item=>({
-    word:item.word,suggestions:item.suggestions.filter((choice:unknown):choice is string=>typeof choice==='string'),
-  }));
+  return results.flatMap((item: unknown) => {
+    if (!record(item) || !text(item.word) || !words.includes(item.word) || !Array.isArray(item.suggestions)) return [];
+    return [{ word: item.word, suggestions: item.suggestions.filter(text) }];
+  });
 }
 
 export async function macWordDictionaries(): Promise<string[]> {
@@ -54,7 +59,7 @@ export async function macWordSuggestions(word: unknown, language: unknown): Prom
   catch { return [] }
 }
 
-export function macCheckWordGrammar(texts: unknown, language: unknown): Promise<unknown> {
+export function macCheckWordGrammar(texts: unknown, language: unknown): ReturnType<Grammar> {
   if (process.platform !== 'darwin' || !Array.isArray(texts) || texts.length > 24
     || !texts.every(text => typeof text === 'string' && text.length <= 3_000)
     || typeof language !== 'string' || language.length > 35) throw new Error('Invalid Word grammar request');
@@ -65,7 +70,11 @@ export function macCheckWordGrammar(texts: unknown, language: unknown): Promise<
     const child = execFile(fileURLToPath(new URL('./word-grammar', import.meta.url)), { timeout: 8_000, maxBuffer: 512 * 1024 },
       (error, output) => {
         if (error) { reject(error); return }
-        try { resolve(JSON.parse(output)) } catch (parseError) { reject(parseError) }
+        try {
+          const entries: unknown = JSON.parse(output);
+          if (!grammar(entries)) throw new Error('Invalid grammar response');
+          resolve(entries);
+        } catch (parseError) { reject(parseError) }
       });
     child.stdin?.on('error', reject);
     child.stdin?.end(input);

@@ -1,3 +1,4 @@
+import { record } from './values.js';
 import { session, WebContentsView } from 'electron';
 import type { BrowserWindow, Rectangle } from 'electron';
 import type { BrowserHost, EmbeddedPage } from '@mokrew/contracts/environment';
@@ -58,7 +59,9 @@ export class DesktopBrowser implements BrowserHost {
           }).catch(error => { inputSurface = undefined; throw error });
           await inputSurface;
         }
-        return await contents.debugger.sendCommand(method, params) as Record<string, unknown>;
+        const reply: unknown = await contents.debugger.sendCommand(method, params);
+        if (!record(reply)) throw new Error('浏览器返回了无效的调试消息');
+        return reply;
       },
       close: () => { if (!contents.isDestroyed()) contents.close({ waitForBeforeUnload: false }) },
     };

@@ -1,11 +1,11 @@
-import type { PrintDeviceSettings } from '@mokrew/contracts/document-engine';
+import { record } from './values.js';
 import type { WebContentsPrintOptions } from 'electron';
 
 type Printer = { name: string; displayName: string };
 
 export function wordPrintOptions(value: unknown, devices: readonly Printer[]): WebContentsPrintOptions {
-  if (!value || typeof value !== 'object') throw new TypeError('Choose valid Word print settings.');
-  const { deviceName, copies, collate, duplex, background } = value as Partial<PrintDeviceSettings>;
+  if (!record(value)) throw new TypeError('Choose valid Word print settings.');
+  const { deviceName, copies, collate, duplex, background } = value;
   if (typeof deviceName !== 'string' || typeof copies !== 'number' || !Number.isSafeInteger(copies) || copies < 1 || copies > 99
     || typeof collate !== 'boolean' || typeof background !== 'boolean'
     || (duplex !== 'simplex' && duplex !== 'longEdge' && duplex !== 'shortEdge')) {

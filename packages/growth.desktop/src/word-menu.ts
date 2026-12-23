@@ -30,12 +30,15 @@ function accelerator(section:string,label:string):string|undefined {
 
 function menuRows(payload:unknown):Row[] {
   const label=(s:unknown)=>typeof s==='string' && s.length<=160 && !/[\u0000-\u001f\u007f]/u.test(s);
-  if (!Array.isArray(payload) || payload.length>1200 || payload.some(item=>!Array.isArray(item) || item.length<5 || item.length>7 ||
-      !label(item[0]) || !item[0] || !label(item[1]) || !label(item[2]) || !item[2] ||
-      item.length===7 && (!item[1] || !label(item[6]) || !item[6]) ||
-      item.length>=6 && typeof item[5]!=='boolean' || typeof item[3]!=='boolean' || item[4]!==null && typeof item[4]!=='boolean')) {
-    throw new Error('文稿菜单内容无效');
-  }
+  const row = (value: unknown): value is Row => {
+    if (!Array.isArray(value) || value.length < 5 || value.length > 7) return false;
+    const fields: readonly unknown[] = value;
+    const [section, group, title, enabled, checked, separated, subgroup] = fields;
+    return label(section) && !!section && label(group) && label(title) && !!title && typeof enabled === 'boolean'
+      && (checked === null || typeof checked === 'boolean') && (fields.length < 6 || typeof separated === 'boolean')
+      && (fields.length < 7 || (!!group && label(subgroup) && !!subgroup));
+  };
+  if (!Array.isArray(payload) || payload.length > 1200 || !payload.every(row)) throw new Error('文稿菜单内容无效');
   return payload;
 }
 

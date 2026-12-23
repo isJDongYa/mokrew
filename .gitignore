@@ -2,6 +2,7 @@
 node_modules/
 dist/
 /packages/growth.browser/assets/chrome-extension/*.js
+/packages/growth.desktop/assets/*-preload.cjs
 release/
 coverage/
 *.tsbuildinfo

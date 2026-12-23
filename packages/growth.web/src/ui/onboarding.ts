@@ -84,10 +84,8 @@ function modelSetup(app: Workbench, state: Snapshot) {
   };
 }
 
-export interface OnboardingWindow {
-  ready(): Promise<void>;
-  complete(): Promise<void>;
-}
+import type { OnboardingWindow } from '@mokrew/contracts/desktop-bridge';
+export type { OnboardingWindow } from '@mokrew/contracts/desktop-bridge';
 
 export async function showOnboarding(app: Workbench, state: Snapshot, preview: (preferences: Preferences) => void,
   guide: OnboardingWindow): Promise<void> {
