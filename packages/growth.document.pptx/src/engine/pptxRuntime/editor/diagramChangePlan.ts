@@ -7,7 +7,7 @@ type Markup = Parameters<typeof rebasePptxCreatedDiagramMarkup>[0];
 type Slot = keyof Markup;
 type Diagram = {
   id: string;
-  diagramMarkup?: Markup;
+  diagramMarkup?: import('../presentation/diagramModel.js').DiagramMarkup;
   diagramChangedSlots?: readonly Slot[];
   children?: readonly Diagram[];
 };
@@ -57,6 +57,7 @@ export function diagramEditParts(page:Slide, shape:Diagram, before?:Diagram): st
   const parts = shape.diagramMarkup!;
   for (const key of Object.keys(parts) as Slot[]) {
     const part = parts[key];
+    if (!part) continue;
     const prior = before?.diagramMarkup?.[key];
     if (part.partPath !== prior?.partPath) {
       result.add('[Content_Types].xml');

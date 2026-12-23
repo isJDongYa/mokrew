@@ -771,16 +771,18 @@ export function editPptxAstTextRange(ast: PresentationSnapshot, command: Present
   });
 }
 
-export function projectPptxLayoutMarkup(ast: PresentationSnapshot, slide: PresentationSlide, nativeSlide: Record<string, any> | undefined, theme: PresentationTheme, resourceEntries: OoxmlArchiveEntries, addResource: any) {
+export function projectPptxLayoutMarkup(ast: PresentationSnapshot, slide: { readonly id?: string; readonly partPath: string },
+  nativeSlide: Record<string, any> | undefined, theme: PresentationTheme | undefined, resourceEntries: OoxmlArchiveEntries,
+  addResource: (part: string, mime?: string) => string) {
   const { entries, relationshipMap, contentTypes } = preparePptxTextPictures(ast, slide,
     nativeSlide?.sourcePart ?? slide.partPath, resourceEntries, undefined, textMarkupProfile(ast));
   const context = { entries, relationshipMap, packageModel: { contentTypes, relationshipSets: ast.source.relationshipSets }, addResource };
   return {
-    text(syntax: OoxmlXmlElement, styles?: any[]) {
+    text(syntax: OoxmlXmlElement, styles?: readonly (OoxmlXmlElement | undefined)[]) {
       return parsePptxTextBody(projectTextBodyMarkup(syntax, nativeSlide), theme, relationshipMap, addResource, context, styles);
     },
     background(markup: OoxmlXmlNode) {
-      return parsePptxBackground({ children: [markup] } as OoxmlXmlElement, theme, context);
+      return parsePptxBackground({ children: [markup] }, theme, context);
     },
   };
 }

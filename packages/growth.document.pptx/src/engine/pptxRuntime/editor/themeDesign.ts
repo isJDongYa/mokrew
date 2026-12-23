@@ -1,3 +1,4 @@
+import type {DesignPart} from '../presentation/presentationModel.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot, PresentationTheme } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -114,7 +115,7 @@ function reprojectDesign(ast: PresentationSnapshot, replacements: Map<string, an
   });
   const design = { ...ast, source: { ...ast.source, relationshipSets: [...ast.source.relationshipSets, ...aliases] },
     presentation: { ...presentation, themes } };
-  const projectPart = (part: PresentationSlide, master: Record<string, any> | undefined, base?: Record<string, unknown>) => {
+  const projectPart = (part: DesignPart, master: DesignPart | undefined, base?: PresentationTheme) => {
     const theme = projectPptxSlideTheme(part.themeSource, undefined, master, base);
     const elements = projectElements(part.elements, theme);
     const background = part.themeSource?.background
@@ -127,15 +128,15 @@ function reprojectDesign(ast: PresentationSnapshot, replacements: Map<string, an
       }),
     } : {}) });
   };
-  const masters = new Map(presentation.masters.map((master: Record<string, any>) => [master.partPath, replacements.has(master.partPath)
-    ? projectPart(master as PresentationSlide, undefined, replacements.get(master.partPath)) : master]));
+  const masters = new Map(presentation.masters.map((master: DesignPart) => [master.partPath, replacements.has(master.partPath)
+    ? projectPart(master, undefined, replacements.get(master.partPath)) : master]));
   const auxiliary = (parts: readonly any[]) => Object.freeze(parts.map(master => replacements.has(master.partPath)
     ? projectPart(master, undefined, replacements.get(master.partPath)) : master));
   const notesMasters = auxiliary(presentation.notesMasters);
   const handoutMasters = auxiliary(presentation.handoutMasters);
-  const layouts = new Map(presentation.layouts.map((layout: Record<string, any>) => {
+  const layouts = new Map(presentation.layouts.map((layout: DesignPart & {master?: {partPath: string}}) => {
     const masterPath = layout.master?.partPath;
-    return [layout.partPath, replacements.has(masterPath) ? projectPart(layout as PresentationSlide, masters.get(masterPath)!) : layout];
+    return [layout.partPath, masterPath && replacements.has(masterPath) ? projectPart(layout, masters.get(masterPath)) : layout];
   }));
   let dirtyFields = ast.dirtyFields;
   const slides = Object.freeze(presentation.slides.map((slide: PresentationSlide) => {
@@ -151,7 +152,7 @@ function reprojectDesign(ast: PresentationSnapshot, replacements: Map<string, an
     }
     if (!replacements.has(masterPath)) return slide;
     const { nextSlide, text, resources: slideResources } = projectPptxSlideDesign({ ...design, dirtyFields }, slide,
-      layouts.get(layoutPath) as Record<string, any>, masters.get(masterPath)!, oldLayouts.get(layoutPath), oldMasters.get(masterPath), sourceEntries);
+      layouts.get(layoutPath), masters.get(masterPath), oldLayouts.get(layoutPath), oldMasters.get(masterPath), sourceEntries);
     if (text.native) textBodies[slide.id] = text.native;
     dirtyFields = text.dirtyFields;
     for (const [part, mime] of slideResources) addResource(part, mime);
@@ -181,7 +182,7 @@ function reprojectDesign(ast: PresentationSnapshot, replacements: Map<string, an
   };
 }
 
-function projectElements(elements: readonly PresentationDrawing[], theme: PresentationTheme) {
+function projectElements(elements: readonly PresentationDrawing[], theme: PresentationTheme | undefined) {
   const painted = projectPptxSchemeColors(elements, theme);
   return theme?.fonts ? refreshProjectedFontFaces(painted, theme.fonts) : painted;
 }

@@ -2,14 +2,7 @@ import type { PptxAuxiliaryPaperEdit, PptxPaperBounds, PptxPaperSize } from '../
 import { scalePaperCoordinate } from '../ast/auxiliaryPaper.js';
 import { projectPptxNotesDrawing } from '../presentation/presentationModel.js';
 
-type PaperDrawing = Readonly<{
-  id: string;
-  bounds: PptxPaperBounds;
-  transformExplicit: boolean;
-  hidden?: boolean;
-  children?: readonly PaperDrawing[];
-  placeholder?: Readonly<{ type: string }>;
-}>;
+type PaperDrawing = import('../presentationTypes.js').PresentationDrawing;
 type PaperMaster = Readonly<{ partPath: string; elements: readonly PaperDrawing[];
   headerFooter?: Readonly<Record<string, boolean>> }>;
 type Notes = Readonly<{

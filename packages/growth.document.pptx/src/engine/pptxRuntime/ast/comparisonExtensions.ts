@@ -1,9 +1,9 @@
+import type { OoxmlXmlElement as Element, OoxmlXmlNode, OoxmlXmlDocument } from '@mokrew/document/opc/ooxml/index';
 import { createHash } from 'node:crypto';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { pptxIdentityExtension } from './nodeIdentity.js';
 
-type XmlName = { localName: string; namespaceUri: string; qualifiedName: string };
-type Element = { kind: string; name: XmlName; attributes: { name: XmlName; value: string }[]; children: Element[]; value?: string };
+
 type Fields = Readonly<Record<string, any>>;
 export type ComparisonExtension = Readonly<{
   partPath: string; hostKind: string; hostShapeId?: string; parent: string;
@@ -19,7 +19,7 @@ const a = new Set<string>([ns.drawingml,ns.strictDrawingml]);
 const shapes = new Set(['sp','grpSp','pic','cxnSp','graphicFrame','contentPart']);
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const attr = (node: Element, key: string) => node.attributes.find(t => t.name.qualifiedName === key)?.value;
-const element = (node: Element) => node.kind === 'element';
+const element = (node: OoxmlXmlNode): node is Element => node.kind === 'element';
 
 // Values already represented by live AST fields must not be reported again as
 // source-only differences after a cold reopen. Require the correct host, URI
@@ -50,7 +50,7 @@ function represented(kind: string, uri: string, child: Element) {
 // Prefixes, namespace declarations and attribute order do not identify an edit.
 function fingerprint(node: Element) {
   const checksum = createHash('sha256');
-  function visit(n: Element) {
+  function visit(n: OoxmlXmlNode) {
     if (!element(n)) {
       if (n.kind==='text' || n.kind==='cdata') checksum.update(JSON.stringify(n.value));
       return;
@@ -68,7 +68,7 @@ function fingerprint(node: Element) {
 // Called on the parser's existing trees, never on package bytes at comparison
 // time. Restrict traversal to presentation hosts. A property part, comment,
 // external relationship or verification record cannot enter this projection.
-export function captureComparisonExtensions(document: {children:Element[]}, partPath: string, output: ComparisonExtension[]) {
+export function captureComparisonExtensions(document: OoxmlXmlDocument, partPath: string, output: ComparisonExtension[]) {
   const root = document.children.find(element);
   if (!root) return;
   const kind = p.has(root.name.namespaceUri) ? hosts.get(root.name.localName)
@@ -104,7 +104,7 @@ export function captureComparisonExtensions(document: {children:Element[]}, part
       const name = (p.has(namespaceUri)?'p:':'a:')+localName;
       let shapeId: string | undefined;
       if (p.has(namespaceUri) && shapes.has(localName)) {
-        const nv = child.children.find(element)?.children.find(c=>element(c) && c.name.localName==='cNvPr');
+        const nv = child.children.find(element)?.children.find((c): c is Element => element(c) && c.name.localName==='cNvPr');
         const id = nv && attr(nv,'id');
         if (id && /^\d{1,10}$/u.test(id)) shapeId = id;
       }

@@ -1,3 +1,4 @@
+import type {DesignPart} from '../presentation/presentationModel.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot, PresentationTheme } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { normalizeSlideBackground } from '../presentation/slideBackground.js';
@@ -91,7 +92,7 @@ export function editPptxAstMasterDesign(ast: PresentationSnapshot, command: Pres
         relationshipId: plan.relation(ast.source.presentationPart, partPath, 'Master' + id), name, partPath,
         ...(masterTheme ? { theme: masterTheme } : {}), layoutPartPaths: Object.freeze(newLayoutParts), layoutDeclarations: Object.freeze(declarations),
       });
-      const stagedLayouts = duplicate ? ownedLayouts.map((from: Record<string, any>, index: number) => {
+      const stagedLayouts = duplicate ? ownedLayouts.map((from: DesignPart, index: number) => {
         const { partPath, relationshipId, id } = declarations[index];
         const layoutTheme = from.theme && theme ? copyPptxThemeProjection(from.theme, { partPath: theme.partPath }) : from.theme;
         return withLayoutProjection(Object.freeze({ ...from, partPath, relationshipId, id, theme: layoutTheme }), nextMaster);
@@ -230,8 +231,8 @@ export function editPptxAstMasterDesign(ast: PresentationSnapshot, command: Pres
       const next = withLayoutProjection(Object.freeze({ ...layout, elements }), owner);
       const nativeBodies = { ...ast.textBodiesBySlide };
       let dirtyFields = ast.dirtyFields;
-      const resources = new Map();
-      const addResource = (part: Record<string, any>, mime: any) => { if (part) resources.set(part, mime); return part; };
+      const resources = new Map<string, string | undefined>();
+      const addResource = (part: string, mime?: string) => { if (part) resources.set(part, mime); return part; };
       const slides = Object.freeze(presentation.slides.map((slide: PresentationSlide) => {
         if (slide.layout?.partPath !== layout.partPath) return slide;
         const authored = pptxAuthoredElementsForLayout(slide, layout, owner, ast.dirtyFields);
@@ -357,13 +358,13 @@ function withDeclarations(master: Record<string, any>, declarations: any[]) {
     layoutPartPaths: Object.freeze(declarations.map(part => part.partPath)) });
 }
 
-function blankLayout(master: Record<string, any>, declaration: Record<string, any>, name: string, type: string, plan: Record<string, any>) {
+function blankLayout(master: DesignPart, declaration: Record<string, any>, name: string, type: string, plan: Record<string, any>) {
   plan.relations.push(Object.freeze({ owner: declaration.partPath, destination: master.partPath, id: 'rId1' }));
   return Object.freeze({ ...emptyDesign(), ...declaration, name, type, master: pptxPartReference(master),
     ...(master.theme ? { theme: master.theme } : {}), effectiveElements: EMPTY });
 }
 
-function withLayoutProjection(layout: Record<string, any>, master: Record<string, any>) {
+function withLayoutProjection(layout: DesignPart, master: DesignPart) {
   return Object.freeze({ ...layout, ...(master ? { master: pptxPartReference(master),
     effectiveElements: resolvePptxSlidePlaceholders(layout.elements, [], master.elements, {
       directPartPath: layout.partPath, masterPartPath: master.partPath,
@@ -446,7 +447,7 @@ function defaultTheme(partPath: string) {
   });
 }
 
-function findTheme(presentation: Record<string, any>, partPath: string) {
+function findTheme(presentation: Record<string, any>, partPath: string | undefined) {
   return presentation.themes.find((part: Record<string, any>) => part.partPath === partPath);
 }
 
@@ -460,7 +461,7 @@ export function isPptxThemeShared(ast: PresentationSnapshot, themePart: string, 
     && owner !== themePart && !retired.has(owner) && !(current.has(owner) && link.type.endsWith('/theme')));
 }
 
-function editMasterFonts(ast: PresentationSnapshot, command: PresentationEdit, master: Record<string, any>, plan: Record<string, any>, update: (...args: any[]) => any) {
+function editMasterFonts(ast: PresentationSnapshot, command: PresentationEdit, master: DesignPart, plan: Record<string, any>, update: (...args: any[]) => any) {
   requirePart(master, command.masterPartPath, 'slide master');
   const { presentation } = ast;
   const previous = master.theme;
@@ -479,10 +480,10 @@ function editMasterFonts(ast: PresentationSnapshot, command: PresentationEdit, m
   const shared = isPptxThemeShared(ast, theme.partPath, master.partPath);
   const partPath = shared ? plan.part('theme', 'theme') : theme.partPath;
   const patch = { partPath, fontSchemeName: name, fonts };
-  const sameTheme = (value: Record<string, any>) => value?.partPath === theme.partPath;
-  const usesFonts = (value: Record<string, any>) => value?.fonts === theme.fonts;
-  const projectTheme = (value: PresentationTheme) => sameTheme(value) ? copyPptxThemeProjection(value, usesFonts(value) ? patch : { partPath }) : value;
-  const projectElements = (elements: readonly PresentationDrawing[], value: any) => usesFonts(value) ? refreshProjectedFontFaces(elements, fonts) : elements;
+  const sameTheme = (value: PresentationTheme | undefined) => value?.partPath === theme.partPath;
+  const usesFonts = (value: PresentationTheme | undefined) => value?.fonts === theme.fonts;
+  const projectTheme = (value: PresentationTheme | undefined) => value && sameTheme(value) ? copyPptxThemeProjection(value, usesFonts(value) ? patch : { partPath }) : value;
+  const projectElements = (elements: readonly PresentationDrawing[], value: PresentationTheme | undefined) => usesFonts(value) ? refreshProjectedFontFaces(elements, fonts) : elements;
   const nextMaster = Object.freeze({ ...master, theme: projectTheme(previous), elements: projectElements(master.elements, previous) });
   const belongs = (part: Record<string, any>) => part.master?.partPath === master.partPath;
   const tableThemes = { ...presentation.tableStyles?.themes };
@@ -499,7 +500,7 @@ function editMasterFonts(ast: PresentationSnapshot, command: PresentationEdit, m
   }));
   return update('property', master.partPath, 'themeFonts', {
     masters: Object.freeze(presentation.masters.map((part: Record<string, any>) => part === master ? nextMaster : part)),
-    layouts: Object.freeze(presentation.layouts.map((part: Record<string, any>) => belongs(part) ? withLayoutProjection(Object.freeze({
+    layouts: Object.freeze(presentation.layouts.map((part: DesignPart) => belongs(part) ? withLayoutProjection(Object.freeze({
       ...part, theme: projectTheme(part.theme), elements: projectElements(part.elements, part.theme),
     }), nextMaster) : part)),
     slides,

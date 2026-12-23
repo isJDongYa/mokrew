@@ -7,7 +7,7 @@ type Shape = {
   type?: string;
   bounds: { width: number; height: number };
   geometry?: DrawingGeometrySource;
-  locks?: Record<string, boolean>;
+  locks?: Readonly<Record<string, boolean | undefined>>;
 };
 type Adjustment = { kind: 'presentation.setShapeAdjustment'; handle: number; values: Record<string, number> };
 type PathPoint = { kind: 'presentation.setShapePathPoint'; path: number; step: number; point: number; x?: number; y?: number };

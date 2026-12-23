@@ -1,7 +1,9 @@
-import { compactPptxFields as compact } from '../ast/dictionary.js';
+import type { PptxPackageInspection, PptxRelatedPart, PptxSlidePart } from './package.js';
+import type { PptxPlaceholder } from '../ast/placeholder.js';
+import { compactPptxFields as compact, pptxDictionary } from '../ast/dictionary.js';
 import { PptxParseError } from '../parser/diagnostics.js';
 import type { PresentationDrawing, PresentationNamespaces, PresentationTheme } from '../presentationTypes.js';
-import type { OoxmlArchiveEntries, OoxmlPackageModel, OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlArchiveEntries, OoxmlPackageModel, OoxmlPackageRelationship, OoxmlXmlAttribute, OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { pptxThumbnails } from './thumbnails.js';
 import { readRecentColors } from '../parser/documentDefaults.js';
 import { readPptxCustomXml } from '../parser/customXml.js';
@@ -56,13 +58,86 @@ const DEFAULT_NOTES_SIZE = Object.freeze({ width: 6_858_000, height: 9_144_000 }
 const SECTION_EXTENSION_URI = '{521415D9-36F7-43E2-AB2F-B90AF26B5E84}';
 const LEGACY_COMMENT_PRESENCE_EXTENSION_URI = '{19B8F6BF-5375-455C-9EA6-DF929625EA0E}';
 
+type ShapeTreeInput = Parameters<typeof parsePptxShapeTree>[0];
+type Package = PptxPackageInspection['packageModel'];
+type ReadMarkup = (partPath: string) => OoxmlXmlDocument;
+type AddResource = (partPath: string, mimeType?: string) => string;
+type PartTextStyles = {
+  defaults?: OoxmlXmlElement;
+  placeholders: Map<string, OoxmlXmlElement>;
+};
+export type DesignPart = PartReference & {
+  themeSource?: ReturnType<typeof slideThemeSource>;
+  theme?: PresentationTheme;
+  elements: readonly PresentationDrawing[];
+  showMasterShapes?: boolean;
+  background?: ReturnType<typeof parsePptxBackground>;
+};
+export type PartReference = { partPath: string; relationshipId?: string; name?: string; id?: string; type?: string };
+type ParseContext = {
+  entries: OoxmlArchiveEntries;
+  packageModel: Package;
+  profile: PresentationNamespaces;
+  readMarkup: ReadMarkup;
+  addResource: AddResource;
+  defaultTextStyle?: OoxmlXmlElement;
+};
+type InheritedPartInput = ParseContext & {
+  record: PptxRelatedPart;
+  master?: DesignPart;
+  theme?: PresentationTheme;
+  masterColorMap?: PresentationTheme['colorMap'];
+  rootName: 'sldMaster' | 'sldLayout' | 'notesMaster' | 'handoutMaster';
+  textStylesByPart?: Map<string, PartTextStyles>;
+  trackChanges?: boolean;
+};
+export type TextInheritance = Readonly<{
+  defaults?: OoxmlXmlElement;
+  parts: Readonly<Record<string, {
+    defaults?: OoxmlXmlElement;
+    placeholders: Readonly<Record<string, OoxmlXmlElement | undefined>>;
+  }>>;
+}>;
+export type SlideTextSource = Readonly<{
+  sourcePart: string;
+  rootName: OoxmlXmlElement['name'];
+  scope: readonly OoxmlXmlAttribute[];
+  boxes: Readonly<Record<string, {
+    syntax?: OoxmlXmlElement;
+    mathFallback?: OoxmlXmlElement;
+    inheritedListStyles: readonly (OoxmlXmlElement | undefined)[];
+    inheritedBoxProperties: NonNullable<PresentationDrawing['textBody']>['properties'];
+  }>>;
+}>;
+export type SlideMediaSource = Readonly<{
+  relationships: readonly OoxmlPackageRelationship[];
+  references: Readonly<Record<string, number>>;
+}>;
+type SlideInput = ParseContext & {
+  record: PptxSlidePart & {designTags?: ReturnType<typeof designSlideTags>};
+  index: number;
+  slideSize: { width: number; height: number };
+  commentAuthors: ReturnType<typeof parseLegacyCommentAuthors>;
+  modernCommentAuthors: ReturnType<typeof parsePptxModernCommentAuthors>;
+  themes: ReadonlyMap<string, PresentationTheme>;
+  notesMastersByPart: ReadonlyMap<string, DesignPart>;
+  layoutsByPart: ReadonlyMap<string, DesignPart>;
+  mastersByPart: ReadonlyMap<string, DesignPart>;
+  textStylesByPart: Map<string, PartTextStyles>;
+  drawingParts: Pick<ShapeTreeInput, 'chartWorkbooks' | 'diagrams'>;
+  captureSlideText?: (id: string, source: SlideTextSource) => void;
+  captureSlideMedia: (id: string, source: SlideMediaSource) => void;
+  incomingMarkup?: ReadonlyMap<string, OoxmlXmlDocument>;
+};
+
 export function* parsePptxPresentationModelSteps(entries: OoxmlArchiveEntries, addResource: (partPath: string, mime?: string) => string = () => '', inspection = inspectPptxPackage(entries),
-  readMarkup = (partPath: string | undefined) => readPptxMarkupPart(entries, partPath!), captureSlideText: (slideId: string, text: Record<string, any>) => void, captureSlideMedia: any, captureTextInheritance: (...args: any[]) => any,
-  selectedSlideIds: ReadonlySet<string> | undefined, incomingMarkup: ReadonlyMap<string, unknown> | undefined, captureExtensions?: any) {
+  readMarkup: ReadMarkup = partPath => readPptxMarkupPart(entries, partPath), captureSlideText: SlideInput['captureSlideText'],
+  captureSlideMedia: SlideInput['captureSlideMedia'], captureTextInheritance: (inheritance: TextInheritance) => void,
+  selectedSlideIds: ReadonlySet<string> | undefined, incomingMarkup: ReadonlyMap<string, OoxmlXmlDocument> | undefined, captureExtensions?: (tree: OoxmlXmlDocument, part: string) => void) {
   const { packageModel, parts, profile } = inspection;
   const presentationRoot = root(readMarkup(parts.presentation));
   const defaultTextStyle = firstChild(presentationRoot, 'defaultTextStyle');
-  const textStylesByPart = new Map();
+  const textStylesByPart = new Map<string, PartTextStyles>();
   const settingsRoot = parts.presentationProperties && root(readMarkup(parts.presentationProperties.partPath));
   const trackingList = firstChildInNamespace(settingsRoot,'extLst',profile.presentationml);
   const trackingOptions = elementChildrenInNamespace(trackingList,'ext',profile.presentationml)
@@ -71,16 +146,16 @@ export function* parsePptxPresentationModelSteps(entries: OoxmlArchiveEntries, a
   const tracking = trackingOptions.length===1 && attribute(trackingOptions[0],'val');
   const slideSizeNode = firstChild(presentationRoot, 'sldSz');
   const notesSizeNode = firstChild(presentationRoot, 'notesSz');
-  const themes = new Map(parts.themes.map(({ partPath }: Record<string, any>) => [partPath, parsePptxTheme(entries, partPath, undefined, captureExtensions)]));
+  const themes = new Map<string, PresentationTheme>(parts.themes.map(({ partPath }) => [partPath, parsePptxTheme(entries, partPath, undefined, captureExtensions)]));
   const commentAuthors = parseLegacyCommentAuthors(entries, readMarkup, parts.commentAuthors);
   const modernCommentAuthors = parsePptxModernCommentAuthors(entries, packageModel, parts.presentation);
   const revisionInfo = parsePptxRevisionInfo(entries, packageModel, parts.presentation);
   const changesInfo = parsePptxChangesInfo(entries, packageModel, parts.presentation);
-  const attachedMetadata = readPptxAttachedMetadata(entries as Parameters<typeof readPptxAttachedMetadata>[0], packageModel, profile, parts.presentation, presentationRoot);
+  const attachedMetadata = readPptxAttachedMetadata(entries, packageModel, profile, parts.presentation, presentationRoot);
   const htmlPublication = parts.presentationProperties
     ? readPptxHtmlPublication(packageModel, profile, parts.presentationProperties.partPath, settingsRoot) : undefined;
   const legacyWebProperties = profile.conformance === 'transitional' ? readPptxLegacyWebProperties(profile, settingsRoot) : undefined;
-  const notesMasters = parts.notesMasters.map((record: Record<string, any>) => parseInheritedPart({
+  const notesMasters = parts.notesMasters.map((record) => parseInheritedPart({
     readMarkup,
     addResource,
     entries,
@@ -90,10 +165,10 @@ export function* parsePptxPresentationModelSteps(entries: OoxmlArchiveEntries, a
     rootName: 'notesMaster',
     theme: record.theme ? themes.get(record.theme.partPath) : undefined,
   }));
-  const notesMastersByPart = new Map(notesMasters.map((master: Record<string, any>) => [master.partPath, master]));
+  const notesMastersByPart = new Map(notesMasters.map((master) => [master.partPath, master]));
   const printPropertiesNode = firstChild(settingsRoot, 'prnPr');
   const printProperties = printPropertiesNode ? parsePrintProperties(printPropertiesNode) : undefined;
-  const handoutMasters = parts.handoutMasters.map((record: Record<string, any>) => Object.freeze({
+  const handoutMasters = parts.handoutMasters.map((record) => Object.freeze({
     ...parseInheritedPart({
       readMarkup,
       addResource, entries, packageModel, profile, record, rootName: 'handoutMaster',
@@ -101,7 +176,7 @@ export function* parsePptxPresentationModelSteps(entries: OoxmlArchiveEntries, a
     }),
     printLayout: pptxHandoutPrintLayout(printProperties, parts.presentationProperties?.partPath),
   }));
-  const masters = parts.slideMasters.map((record: Record<string, any>) => {
+  const masters = parts.slideMasters.map((record) => {
     const themeRecord = relatedRecord(packageModel, record.partPath, 'theme', parts.themes);
     return parseInheritedPart({
       readMarkup,
@@ -116,10 +191,10 @@ export function* parsePptxPresentationModelSteps(entries: OoxmlArchiveEntries, a
       defaultTextStyle,
     });
   });
-  const mastersByPart = new Map(masters.map((master: Record<string, any>) => [master.partPath, master]));
-  const layouts = parts.slideLayouts.map((record: Record<string, any>) => {
+  const mastersByPart = new Map(masters.map((master) => [master.partPath, master]));
+  const layouts = parts.slideLayouts.map((record) => {
     const masterRecord = relatedRecord(packageModel, record.partPath, 'slideMaster', parts.slideMasters);
-    const master: Record<string, any> | undefined = (masterRecord ? mastersByPart.get(masterRecord.partPath) : undefined) as Record<string, any> | undefined;
+    const master = masterRecord ? mastersByPart.get(masterRecord.partPath) : undefined;
     const parsed = parseInheritedPart({
       readMarkup,
       addResource,
@@ -144,7 +219,7 @@ export function* parsePptxPresentationModelSteps(entries: OoxmlArchiveEntries, a
     });
   });
   if (captureTextInheritance) {
-    const freeze = (node: OoxmlXmlElement | undefined) => node && freezePptxTextMarkup(sourcePptxTextMarkup(node as Parameters<typeof sourcePptxTextMarkup>[0]));
+    const freeze = (node: OoxmlXmlElement | undefined) => node && freezePptxTextMarkup(sourcePptxTextMarkup(node));
     captureTextInheritance(Object.freeze({
       defaults: freeze(defaultTextStyle),
       parts: Object.freeze(Object.fromEntries([...textStylesByPart].map(([part, { defaults, placeholders }]) => [part,
@@ -153,7 +228,7 @@ export function* parsePptxPresentationModelSteps(entries: OoxmlArchiveEntries, a
         )) })]))),
     }));
   }
-  const layoutsByPart = new Map(layouts.map((layout: Record<string, any>) => [layout.partPath, layout]));
+  const layoutsByPart = new Map(layouts.map((layout) => [layout.partPath, layout]));
   const slideSize = Object.freeze({
     width: positiveNumber(attribute(slideSizeNode, 'cx'), DEFAULT_SLIDE_SIZE.width),
     height: positiveNumber(attribute(slideSizeNode, 'cy'), DEFAULT_SLIDE_SIZE.height),
@@ -163,7 +238,7 @@ export function* parsePptxPresentationModelSteps(entries: OoxmlArchiveEntries, a
     .map(item=>[attribute(item,'id'),designSlideTags(item)]));
   // Workbook ASTs are deeply immutable. Scope reuse to one parse and the
   // original part path so that a later revision never inherits a stale book.
-  const drawingParts = { chartWorkbooks: new Map(), diagrams: new Map() };
+  const drawingParts: SlideInput['drawingParts'] = { chartWorkbooks: new Map(), diagrams: new Map() };
   const slides = [];
   for (const [index, record] of parts.slides.entries()) {
     if (selectedSlideIds && !selectedSlideIds.has(record.id)) continue;
@@ -228,7 +303,7 @@ export function* parsePptxPresentationModelSteps(entries: OoxmlArchiveEntries, a
       masters[0]?.theme ?? themes.values().next().value),
     ...(printProperties ? { printProperties } : {}),
     recentColors: readRecentColors(settingsRoot,profile),
-    ...(['1','0','true','false'].includes(tracking as string) ? {chartTrackingRefBased:boolean(tracking as string,false)} : {}),
+    ...(tracking && ['1','0','true','false'].includes(tracking) ? {chartTrackingRefBased:boolean(tracking,false)} : {}),
     viewProperties: parsePptxViewProperties(entries, parts.viewProperties, profile, presentationRoot,
       masters[0]?.theme ?? themes.values().next().value, settingsRoot, captureExtensions),
     ...(revisionInfo ? { revisionInfo } : {}),
@@ -239,7 +314,7 @@ export function* parsePptxPresentationModelSteps(entries: OoxmlArchiveEntries, a
     commentAuthors: Object.freeze([...commentAuthors.values()]),
     modernCommentAuthors: Object.freeze([...modernCommentAuthors.values()]),
     embeddedFonts: parseEmbeddedFonts(presentationRoot, packageModel, parts.presentation, entries, addResource),
-    defaultTextStyle: parsePptxTextBody(defaultTextStyle, themes.values().next().value as Record<string, unknown>),
+    defaultTextStyle: parsePptxTextBody(defaultTextStyle, themes.values().next().value),
     properties: Object.freeze({
       firstSlideNumber: integer(attribute(presentationRoot, 'firstSlideNum'), 1),
       ...imageSettings(settingsRoot),
@@ -254,7 +329,7 @@ export function* parsePptxPresentationModelSteps(entries: OoxmlArchiveEntries, a
     }),
     package: Object.freeze({
       properties: {
-        ...pptxPackageProperties(packageModel.properties as Parameters<typeof pptxPackageProperties>[0], () => root(readMarkup(packageModel.propertyParts.custom))),
+        ...pptxPackageProperties(packageModel.properties, () => packageModel.propertyParts.custom ? root(readMarkup(packageModel.propertyParts.custom)) : undefined),
         ...(packageModel.propertyParts.extended ? readPptxExtendedProperties(
           root(readMarkup(packageModel.propertyParts.extended)), profile.conformance) : {}),
       },
@@ -268,7 +343,7 @@ export function* parsePptxPresentationModelSteps(entries: OoxmlArchiveEntries, a
 }
 
 function parseSlide({ readMarkup, incomingMarkup, drawingParts, slideSize, addResource, commentAuthors, modernCommentAuthors, entries, index, packageModel, profile, record, themes,
-  notesMastersByPart, layoutsByPart, mastersByPart, textStylesByPart, defaultTextStyle, captureSlideText, captureSlideMedia }: Record<string, any>) {
+  notesMastersByPart, layoutsByPart, mastersByPart, textStylesByPart, defaultTextStyle, captureSlideText, captureSlideMedia }: SlideInput) {
   const document = readMarkup(record.partPath);
   const slideRoot = root(document);
   const commonSlide = firstChild(slideRoot, 'cSld');
@@ -278,8 +353,8 @@ function parseSlide({ readMarkup, incomingMarkup, drawingParts, slideSize, addRe
   const master = record.master ? mastersByPart.get(record.master.partPath) : undefined;
   const themeSource = slideThemeSource(record.relationships, slideRoot, readMarkup, record.theme?.partPath);
   const theme = projectPptxSlideTheme(themeSource, layout, master, record.theme && themes.get(record.theme.partPath));
-  const textBoxes = captureSlideText ? Object.create(null) : undefined;
-  const mathFallbacks = textBoxes ? createPptxMathFallbackIndex(sourcePptxSlideMarkup(slideRoot as Parameters<typeof sourcePptxSlideMarkup>[0]) as ReturnType<typeof sourcePptxSlideMarkup> & Parameters<typeof createPptxMathFallbackIndex>[0], profile) : undefined;
+  const textBoxes = captureSlideText ? pptxDictionary<SlideTextSource['boxes'][string]>() : undefined;
+  const mathFallbacks = textBoxes ? createPptxMathFallbackIndex(sourcePptxSlideMarkup(slideRoot), profile) : undefined;
   const rawElements = parsePptxShapeTree({
     ...drawingParts,
     entries,
@@ -289,8 +364,8 @@ function parseSlide({ readMarkup, incomingMarkup, drawingParts, slideSize, addRe
     addResource,
     theme,
     pictureMarkupSource: sourcePptxPictureMarkup,
-    inheritedTextStyles: (placeholder: Record<string, any>) => inheritedPlaceholderTextStyles(placeholder, layout, master, textStylesByPart, defaultTextStyle),
-    ...(textBoxes ? { captureTextBody(id: string, body: any, placeholder: Record<string, any>, inheritedListStyles: any) {
+    inheritedTextStyles: (placeholder) => inheritedPlaceholderTextStyles(placeholder, layout, master, textStylesByPart, defaultTextStyle),
+    ...(textBoxes ? { captureTextBody(id, body, placeholder, inheritedListStyles) {
       if (!id) return;
       const sources = placeholder && placeholder.index !== 0xffffffff
         ? findPlaceholderSources(placeholder, layout?.elements ?? [], master?.elements ?? []) : undefined;
@@ -299,7 +374,7 @@ function parseSlide({ readMarkup, incomingMarkup, drawingParts, slideSize, addRe
       textBoxes[id] = Object.freeze({
         syntax: syntax && freezePptxTextMarkup(syntax),
         ...(mathFallback ? { mathFallback: freezePptxTextMarkup(mathFallback) } : {}),
-        inheritedListStyles: Object.freeze((inheritedListStyles ?? []).map((style: any) => style && freezePptxTextMarkup(style))),
+        inheritedListStyles: Object.freeze((inheritedListStyles ?? []).map(style => style && freezePptxTextMarkup(style))),
         inheritedBoxProperties: Object.freeze({
           ...sources?.master?.textBody?.properties,
           ...sources?.layout?.textBody?.properties,
@@ -307,7 +382,7 @@ function parseSlide({ readMarkup, incomingMarkup, drawingParts, slideSize, addRe
       });
     } } : {}),
   });
-  if (textBoxes) captureSlideText(record.id, Object.freeze({
+  if (textBoxes && captureSlideText) captureSlideText(record.id, Object.freeze({
     sourcePart: record.partPath,
     rootName: Object.freeze({ ...slideRoot.name }),
     scope: Object.freeze(slideRoot.attributes.filter(({ name }) =>
@@ -315,13 +390,13 @@ function parseSlide({ readMarkup, incomingMarkup, drawingParts, slideSize, addRe
       .map(attribute => Object.freeze({ ...attribute, name: Object.freeze({ ...attribute.name }) }))),
     boxes: Object.freeze(textBoxes),
   }));
-  if (captureSlideMedia && record.relationships.some((relationship: Record<string, any>) => /\/(?:video|audio|media)$/u.test(relationship.type))) {
-    const source = sourcePptxSlideMarkup(slideRoot as Parameters<typeof sourcePptxSlideMarkup>[0]);
-    const ids = new Set(record.relationships.filter((relationship: Record<string, any>) => /\/(?:video|audio|media)$/u.test(relationship.type))
-      .map((relationship: Record<string, any>) => relationship.id));
-    const references = Object.create(null);
-    for (const node of [source, ...allDescendants(source as OoxmlXmlElement)]) {
-      for (const { name, value } of node.attributes as OoxmlXmlElement['attributes']) {
+  if (captureSlideMedia && record.relationships.some((relationship) => /\/(?:video|audio|media)$/u.test(relationship.type))) {
+    const source = sourcePptxSlideMarkup(slideRoot);
+    const ids = new Set(record.relationships.filter((relationship) => /\/(?:video|audio|media)$/u.test(relationship.type))
+      .map((relationship) => relationship.id));
+    const references = pptxDictionary<number>();
+    for (const node of [source, ...allDescendants(source)]) {
+      for (const { name, value } of node.attributes) {
         if (name.namespaceUri === profile.relationshipAttributes && ids.has(value)
           && ['id', 'embed', 'link'].includes(name.localName)) references[value] = (references[value] ?? 0) + 1;
       }
@@ -339,19 +414,19 @@ function parseSlide({ readMarkup, incomingMarkup, drawingParts, slideSize, addRe
   );
   const inheritedElements = inheritedSlideElements(layout, master, boolean(attribute(slideRoot, 'showMasterSp'), true));
   const legacy = profile.conformance === 'transitional' ? readLegacyPptx({ entries, relationships: record.relationships, packageModel, addResource },
-    commonSlide, slideSize, (picture: any) => parsePptxShapeTree({ entries, shapeTree: { children: [picture] },
+    commonSlide, slideSize, (picture: OoxmlXmlElement) => parsePptxShapeTree({ entries, shapeTree: { children: [picture] },
       relationships: record.relationships, packageModel, addResource, theme })[0]) : undefined;
   const notes = parseNotes(entries, readMarkup, packageModel, record, profile, addResource, theme, notesMastersByPart);
   const comments = parseLegacyComments(entries, readMarkup, record, profile, commentAuthors);
-  const chartExtensions = readPptxSlideChartExtensions(entries, record.relationships, sourcePptxSlideMarkup(slideRoot as Parameters<typeof sourcePptxSlideMarkup>[0]) as Parameters<typeof readPptxSlideChartExtensions>[2], packageModel);
-  const models3d = readPptxSlideModels(sourcePptxSlideMarkup(slideRoot as Parameters<typeof sourcePptxSlideMarkup>[0]), profile.presentationml, { entries,
-    relationshipMap: new Map(record.relationships.map((relation: Record<string, any>) => [relation.id, relation])),
+  const chartExtensions = readPptxSlideChartExtensions(entries, record.relationships, sourcePptxSlideMarkup(slideRoot), packageModel);
+  const models3d = readPptxSlideModels(sourcePptxSlideMarkup(slideRoot), profile.presentationml, { entries,
+    relationshipMap: new Map(record.relationships.map((relation) => [relation.id, relation])),
     contentTypes: packageModel.contentTypes, relationshipNamespace: profile.relationshipAttributes, addResource });
   const modernComments = parsePptxModernCommentsForSlide(entries, packageModel, record, modernCommentAuthors, elements,
-    incomingMarkup, incomingMarkup?.has(record.partPath) ? undefined : sourcePptxSlideMarkup(slideRoot as Parameters<typeof sourcePptxSlideMarkup>[0]));
+    incomingMarkup, incomingMarkup?.has(record.partPath) ? undefined : sourcePptxSlideMarkup(slideRoot));
   const attachedMetadata = readPptxAttachedMetadata(entries, packageModel, profile, record.partPath, slideRoot, commonSlide);
   const directBackground = parsePptxBackground(commonSlide, theme, {
-    entries, packageModel, addResource, relationshipMap: new Map(record.relationships.map((relation: Record<string, any>) => [relation.id, relation])),
+    entries, packageModel, addResource, relationshipMap: new Map(record.relationships.map((relation) => [relation.id, relation])),
   });
   const defaultBackground = Object.freeze({ kind: 'properties', fill: Object.freeze({ kind: 'solid', color: '#FFFFFF' }) });
   const inheritedBackground = layout?.background ?? master?.background ?? defaultBackground;
@@ -387,7 +462,7 @@ function parseSlide({ readMarkup, incomingMarkup, drawingParts, slideSize, addRe
     ...(models3d.length ? { models3d } : {}),
     ...(attachedMetadata ? { attachedMetadata } : {}),
     ...readSlideShowRecording(slideRoot),
-    ...parsePptxSlideTransition(slideRoot as Parameters<typeof parsePptxSlideTransition>[0], record.partPath, record.relationships, addResource),
+    ...parsePptxSlideTransition(slideRoot, record.partPath, record.relationships, addResource),
     ...(timing ? {
       timingPrefix: slideRoot.name.prefix,
       timingAttributes: Object.freeze(slideRoot.attributes.filter(({ name }) =>
@@ -396,13 +471,13 @@ function parseSlide({ readMarkup, incomingMarkup, drawingParts, slideSize, addRe
         return Object.freeze(attribute);
       })),
     } : {}),
-    ...capturePptxTiming((timing && sourcePptxTimingMarkup(timing as Parameters<typeof sourcePptxTimingMarkup>[0])) as Parameters<typeof capturePptxTiming>[0], timing, elements),
+    ...capturePptxTiming((timing && sourcePptxTimingMarkup(timing)), timing, elements),
     customerData: parseRelationshipReferences(firstChild(commonSlide, 'custDataLst')!),
     tags: parseRelationshipReferences(firstChild(commonSlide, 'tags')!),
   });
 }
 
-function attachMediaPlayback(elements: readonly PresentationDrawing[], playbackByShapeId: ReadonlyMap<string, unknown>): readonly PresentationDrawing[] {
+function attachMediaPlayback(elements: readonly PresentationDrawing[], playbackByShapeId: ReturnType<typeof parsePptxMediaPlayback>): readonly PresentationDrawing[] {
   return Object.freeze(elements.map((element) => {
     if (element.children?.length) return Object.freeze({ ...element, children: attachMediaPlayback(element.children, playbackByShapeId) });
     const playback = playbackByShapeId.get(element.id);
@@ -410,26 +485,26 @@ function attachMediaPlayback(elements: readonly PresentationDrawing[], playbackB
   }));
 }
 
-function findPlaceholderSources(placeholder: Record<string, any>, layoutElements: readonly PresentationDrawing[], masterElements: readonly PresentationDrawing[]) {
+function findPlaceholderSources(placeholder: PptxPlaceholder, layoutElements: readonly PresentationDrawing[], masterElements: readonly PresentationDrawing[]) {
   const describe = (shape: PresentationDrawing) => shape.placeholder;
-  const layoutMatch = matchPptxSlot(placeholder as Parameters<typeof matchPptxSlot>[0], layoutElements, describe, 'layout');
+  const layoutMatch = matchPptxSlot(placeholder, layoutElements, describe, 'layout');
   const layout = layoutMatch.shape;
   const type = layout?.placeholder!.type ?? placeholder.type;
-  const masterMatch = matchPptxSlot(layout?.placeholder ?? placeholder as Parameters<typeof matchPptxSlot>[0], masterElements, describe, 'master');
+  const masterMatch = matchPptxSlot(layout?.placeholder ?? placeholder, masterElements, describe, 'master');
   const ambiguous = [layoutMatch, masterMatch].flatMap((match, i) => match.ambiguous.length
     ? [Object.freeze({ layer: i ? 'master' : 'layout', shapeIds: Object.freeze(match.ambiguous.map(shape => shape.id)) })] : []);
   return { layout, master: masterMatch.shape, type, ambiguous: ambiguous.length ? Object.freeze(ambiguous) : undefined };
 }
 
-function inheritedPlaceholderTextStyles(placeholder: Record<string, any>, layout: Record<string, any> | undefined, master: Record<string, any>, stylesByPart: Map<string, any>, defaultTextStyle: any, ownStyles?: OoxmlXmlElement) {
+function inheritedPlaceholderTextStyles(placeholder: PptxPlaceholder | undefined, layout: DesignPart | undefined, master: DesignPart | undefined, stylesByPart: Map<string, PartTextStyles>, defaultTextStyle?: OoxmlXmlElement, ownStyles?: OoxmlXmlElement) {
   if (!placeholder || placeholder.index === 0xffffffff) return [];
   const sources = findPlaceholderSources(placeholder, layout?.elements ?? [], master?.elements ?? []);
-  const layoutStyles = stylesByPart.get(layout?.partPath);
-  const masterStyles = stylesByPart.get(master?.partPath);
+  const layoutStyles = layout && stylesByPart.get(layout.partPath);
+  const masterStyles = master && stylesByPart.get(master.partPath);
   const type = masterPlaceholderType(sources.type);
   const role = type === 'title' ? 'titleStyle' : type === 'body' || type === 'subTitle' ? 'bodyStyle' : 'otherStyle';
   // Retain empty slots. The paragraph cascade uses the same layer positions on open and after edits.
-  return [layoutStyles?.placeholders.get(sources.layout?.id), masterStyles?.placeholders.get(sources.master?.id),
+  return [sources.layout && layoutStyles?.placeholders.get(sources.layout.id), sources.master && masterStyles?.placeholders.get(sources.master.id),
     firstChild(ownStyles ?? masterStyles?.defaults, role), defaultTextStyle];
 }
 
@@ -439,7 +514,7 @@ function resolveSlidePlaceholders(elements: readonly PresentationDrawing[], layo
     const { layout, master, ambiguous } = findPlaceholderSources(element.placeholder, layoutElements, masterElements);
     const inherited = layout ? mergePlaceholder(master, layout) : master;
     if (!inherited && !ambiguous) return element;
-    const identify = (item: Record<string, any>, partPath?: string) => item && partPath ? Object.freeze({
+    const identify = (item: PresentationDrawing | undefined, partPath?: string) => item?.placeholder && partPath ? Object.freeze({
       partPath, shapeId: item.id, type: item.placeholder.type, index: item.placeholder.index ?? 0,
       ...(item.placeholder.extendedType ? { extendedType: item.placeholder.extendedType } : {}),
     }) : undefined;
@@ -457,7 +532,7 @@ function resolveSlidePlaceholders(elements: readonly PresentationDrawing[], layo
   }));
 }
 
-function inheritedSlideElements(layout: Record<string, any> | undefined, master: Record<string, any>, showMasterShapes: boolean) {
+function inheritedSlideElements(layout: DesignPart | undefined, master: DesignPart | undefined, showMasterShapes: boolean) {
   const layoutElements = layout?.elements ?? [];
   const inherited = [];
   if (showMasterShapes && layout?.showMasterShapes !== false) {
@@ -513,11 +588,11 @@ function mergePlaceholder(base: PresentationDrawing | undefined, direct: Present
   };
 }
 
-export function resolvePptxSlidePlaceholders(elements: readonly PresentationDrawing[], layoutElements: readonly PresentationDrawing[], masterElements: readonly PresentationDrawing[], source?: Record<string, string>) {
+export function resolvePptxSlidePlaceholders(elements: readonly PresentationDrawing[], layoutElements: readonly PresentationDrawing[], masterElements: readonly PresentationDrawing[], source?: Record<string, string | undefined>) {
   return resolveSlidePlaceholders(elements, layoutElements, masterElements, source);
 }
 
-export function projectPptxNotesDrawing(directElements: any, master: Record<string, any>, partPath: string | undefined, showMasterShapes: boolean) {
+export function projectPptxNotesDrawing(directElements: readonly PresentationDrawing[], master: DesignPart | undefined, partPath: string | undefined, showMasterShapes: boolean) {
   return {
     elements: resolveSlidePlaceholders(directElements, [], master?.elements ?? [], {
       directPartPath: partPath, masterPartPath: master?.partPath,
@@ -526,11 +601,11 @@ export function projectPptxNotesDrawing(directElements: any, master: Record<stri
   };
 }
 
-export function pptxSlideTextInheritance(placeholder: Record<string, any>, layout: Record<string, any>, master: Record<string, any>, inheritance: Record<string, any>) {
+export function pptxSlideTextInheritance(placeholder: PptxPlaceholder | undefined, layout: DesignPart | undefined, master: DesignPart | undefined, inheritance: TextInheritance | undefined) {
   if (!placeholder || placeholder.index === 0xffffffff || !inheritance) return { styles: Object.freeze([]) };
   const sources = findPlaceholderSources(placeholder, layout?.elements ?? [], master?.elements ?? []);
-  const layoutStyles = inheritance.parts[layout?.partPath];
-  const masterStyles = inheritance.parts[master?.partPath];
+  const layoutStyles = layout && inheritance.parts[layout.partPath];
+  const masterStyles = master && inheritance.parts[master.partPath];
   const type = masterPlaceholderType(sources.type);
   const role = type === 'title' ? 'titleStyle' : type === 'body' || type === 'subTitle' ? 'bodyStyle' : 'otherStyle';
   return {
@@ -543,16 +618,16 @@ export function pptxSlideTextInheritance(placeholder: Record<string, any>, layou
   };
 }
 
-export function inheritedPptxSlideElements(layout: Record<string, any>, master: Record<string, any>, showMasterShapes: boolean) {
+export function inheritedPptxSlideElements(layout: DesignPart | undefined, master: DesignPart | undefined, showMasterShapes: boolean) {
   return inheritedSlideElements(layout, master, showMasterShapes);
 }
 
-export function pptxPartReference(part: any) {
+export function pptxPartReference(part: PartReference) {
   return partReference(part);
 }
 
 function parseInheritedPart({ readMarkup, addResource, entries, packageModel, record, rootName, theme: baseTheme, masterColorMap, textStylesByPart,
-  master, defaultTextStyle, trackChanges }: Record<string, any>) {
+  master, defaultTextStyle, trackChanges }: InheritedPartInput) {
   const document = readMarkup(record.partPath);
   const partRoot = root(document);
   const commonSlide = firstChild(partRoot, 'cSld');
@@ -560,8 +635,8 @@ function parseInheritedPart({ readMarkup, addResource, entries, packageModel, re
   const theme = effectivePartTheme(entries, relationships, partRoot, baseTheme, masterColorMap);
   const headerFooterNode = firstChild(partRoot, 'hf');
   const defaults = firstChild(partRoot, 'txStyles');
-  const placeholders = textStylesByPart ? new Map() : undefined;
-  if (placeholders) textStylesByPart.set(record.partPath, { defaults, placeholders });
+  const placeholders = textStylesByPart ? new Map<string, OoxmlXmlElement>() : undefined;
+  if (placeholders && textStylesByPart) textStylesByPart.set(record.partPath, { defaults, placeholders });
   const creationId = trackChanges ? readPptxSlideCreationId(commonSlide) : undefined;
   return Object.freeze({
     ...record,
@@ -569,8 +644,8 @@ function parseInheritedPart({ readMarkup, addResource, entries, packageModel, re
     ...(theme ? { theme } : {}),
     themeSource: slideThemeSource(relationships, partRoot, readMarkup, baseTheme?.partPath),
     name: attribute(commonSlide, 'name') ?? ({
-      sldLayout: 'Layout', notesMaster: 'Notes Master', handoutMaster: 'Handout Master',
-    }[rootName as 'sldLayout' | 'notesMaster' | 'handoutMaster'] ?? 'Master'),
+      sldMaster: 'Master', sldLayout: 'Layout', notesMaster: 'Notes Master', handoutMaster: 'Handout Master',
+    }[rootName] ?? 'Master'),
     type: attribute(partRoot, 'type'),
     preserve: boolean(attribute(partRoot, 'preserve'), false),
     showMasterShapes: boolean(attribute(partRoot, 'showMasterSp'), true),
@@ -589,13 +664,13 @@ function parseInheritedPart({ readMarkup, addResource, entries, packageModel, re
       addResource,
       theme,
       placeholderListStyles: placeholders,
-      inheritedTextStyles: textStylesByPart ? (placeholder: any) =>
+      inheritedTextStyles: textStylesByPart ? placeholder =>
         inheritedPlaceholderTextStyles(placeholder, undefined, master, textStylesByPart, defaultTextStyle, defaults) : undefined,
     }),
   });
 }
 
-function slideThemeSource(relationships: readonly any[], slideRoot: OoxmlXmlElement | undefined, readMarkup: (...args: any[]) => any, fallbackPart: any) {
+function slideThemeSource(relationships: readonly OoxmlPackageRelationship[], slideRoot: OoxmlXmlElement | undefined, readMarkup: ReadMarkup, fallbackPart?: string) {
   const override = firstChild(slideRoot, 'clrMapOvr');
   const mapping = firstChild(slideRoot, 'clrMap') ?? firstChild(override, 'overrideClrMapping');
   const themeOverride = relationships.find(({ type, targetMode }) =>
@@ -603,7 +678,7 @@ function slideThemeSource(relationships: readonly any[], slideRoot: OoxmlXmlElem
   const background = firstChild(firstChild(slideRoot, 'cSld'), 'bg');
   const ownThemeRoot = themeOverride && root(readMarkup(themeOverride.resolvedTarget));
   return Object.freeze({
-    ...(mapping ? { mapping: freezePptxTextMarkup(sourcePptxTextMarkup(mapping as Parameters<typeof sourcePptxTextMarkup>[0])) } : {}),
+    ...(mapping ? { mapping: freezePptxTextMarkup(sourcePptxTextMarkup(mapping)) } : {}),
     useMasterMapping: Boolean(firstChild(override, 'masterClrMapping')),
     ...(fallbackPart ? { fallbackPart } : {}),
     ...(background ? { background: freezePptxTextMarkup(background) } : {}),
@@ -613,16 +688,16 @@ function slideThemeSource(relationships: readonly any[], slideRoot: OoxmlXmlElem
   });
 }
 
-export function projectPptxSlideTheme(source: Record<string, any> = {}, layout: Record<string, any> | undefined, master: Record<string, any> | undefined, fallback: Record<string, any> | undefined) {
+export function projectPptxSlideTheme(source: Partial<ReturnType<typeof slideThemeSource>> = {}, layout: DesignPart | undefined, master: DesignPart | undefined, fallback: PresentationTheme | undefined) {
   const theme = layout?.theme ?? master?.theme ?? fallback;
   const masterColorMap = master?.theme?.colorMap ?? PPTX_STANDARD_COLOR_MAP;
   const colorMap = source.mapping ? parsePptxColorMap(source.mapping, masterColorMap)
     : source.useMasterMapping ? masterColorMap : theme?.colorMap ?? masterColorMap;
-  const variant = source.override ? projectPptxThemeMarkup(source.override, source.overridePart, theme) : theme;
+  const variant = source.override && source.overridePart ? projectPptxThemeMarkup(source.override, source.overridePart, theme) : theme;
   return pptxThemeWithColorMap(variant, colorMap);
 }
 
-function effectivePartTheme(entries: OoxmlArchiveEntries, relationships: readonly any[], root: OoxmlXmlElement | undefined, theme: PresentationTheme, masterColorMap = PPTX_STANDARD_COLOR_MAP) {
+function effectivePartTheme(entries: OoxmlArchiveEntries, relationships: readonly OoxmlPackageRelationship[], root: OoxmlXmlElement | undefined, theme: PresentationTheme | undefined, masterColorMap = PPTX_STANDARD_COLOR_MAP) {
   const override = firstChild(root, 'clrMapOvr');
   const mapping = firstChild(root, 'clrMap') ?? firstChild(override, 'overrideClrMapping');
   const colorMap = mapping ? parsePptxColorMap(mapping, masterColorMap)
@@ -634,7 +709,7 @@ function effectivePartTheme(entries: OoxmlArchiveEntries, relationships: readonl
   return pptxThemeWithColorMap(variant, colorMap);
 }
 
-function parseNotes(entries: OoxmlArchiveEntries, readMarkup: (...args: any[]) => any, packageModel: Parameters<typeof parsePptxShapeTree>[0]['packageModel'], slideRecord: Record<string, any>, profile: PresentationNamespaces, addResource: Parameters<typeof parsePptxShapeTree>[0]['addResource'], slideTheme: PresentationTheme, notesMastersByPart: Map<string, any>) {
+function parseNotes(entries: OoxmlArchiveEntries, readMarkup: ReadMarkup, packageModel: Parameters<typeof parsePptxShapeTree>[0]['packageModel'], slideRecord: PptxSlidePart, profile: PresentationNamespaces, addResource: Parameters<typeof parsePptxShapeTree>[0]['addResource'], slideTheme: PresentationTheme | undefined, notesMastersByPart: ReadonlyMap<string, DesignPart>) {
   const relation = slideRecord.relationships.find(({ type }: { type: string }) => type === `${profile.documentRelationships}/notesSlide`);
   if (!relation || relation.targetMode !== 'Internal' || !entries.has(relation.resolvedTarget)) {
     return Object.freeze({ partPath: undefined, text: '', elements: Object.freeze([]), inheritedElements: Object.freeze([]) });
@@ -642,7 +717,7 @@ function parseNotes(entries: OoxmlArchiveEntries, readMarkup: (...args: any[]) =
   const document = readMarkup(relation.resolvedTarget);
   const notesRoot = root(document);
   const commonSlide = firstChild(notesRoot, 'cSld');
-  const relationships = pptxRelationshipsFor(packageModel as Parameters<typeof pptxRelationshipsFor>[0], relation.resolvedTarget);
+  const relationships = pptxRelationshipsFor(packageModel, relation.resolvedTarget);
   const masterRelationship = relationships.find(({ type }) => type === `${profile.documentRelationships}/notesMaster`);
   const master = masterRelationship?.targetMode === 'Internal'
     ? notesMastersByPart.get(masterRelationship.resolvedTarget)
@@ -661,10 +736,10 @@ function parseNotes(entries: OoxmlArchiveEntries, readMarkup: (...args: any[]) =
   const { elements } = drawing;
   const bodyElements = elements.filter(({ placeholder }) => placeholder?.type === 'body');
   const shapeTree = firstChild(commonSlide, 'spTree');
-  const target = pptxNotesBody((shapeTree && sourcePptxPictureMarkup(shapeTree as Parameters<typeof sourcePptxPictureMarkup>[0])) as Parameters<typeof pptxNotesBody>[0], profile.presentationml);
+  const target = pptxNotesBody((shapeTree && sourcePptxPictureMarkup(shapeTree)), profile.presentationml);
   const bodyIssue = target.issue || (bodyElements.length !== Number(!!target.shape) ? 'unresolved-notes-body' : undefined);
   const text = bodyElements
-    .map((element) => (element as typeof element & { text: string }).text ?? '')
+    .map((element) => element.text ?? '')
     .filter(Boolean)
     .join('\n');
   return Object.freeze({
@@ -685,10 +760,10 @@ function parseNotes(entries: OoxmlArchiveEntries, readMarkup: (...args: any[]) =
   });
 }
 
-function parseLegacyComments(entries: OoxmlArchiveEntries, readMarkup: (...args: any[]) => any, slideRecord: Record<string, any>, profile: PresentationNamespaces, commentAuthors: Map<string, any>) {
+function parseLegacyComments(entries: OoxmlArchiveEntries, readMarkup: ReadMarkup, slideRecord: PptxSlidePart, profile: PresentationNamespaces, commentAuthors: ReturnType<typeof parseLegacyCommentAuthors>) {
   const relationships = slideRecord.relationships.filter(({ type }: { type: string }) =>
     type === `${profile.documentRelationships}/comments`);
-  return Object.freeze(relationships.flatMap((relation: Record<string, any>) => {
+  return Object.freeze(relationships.flatMap((relation) => {
     if (relation.targetMode !== 'Internal' || !entries.has(relation.resolvedTarget)) return [];
     const document = readMarkup(relation.resolvedTarget);
     const commentRoot = root(document);
@@ -715,7 +790,10 @@ function parseLegacyComments(entries: OoxmlArchiveEntries, readMarkup: (...args:
   }));
 }
 
-function parseLegacyCommentAuthors(entries: OoxmlArchiveEntries, readMarkup: (...args: any[]) => any, part: { partPath: string } | undefined) {
+function parseLegacyCommentAuthors(entries: OoxmlArchiveEntries, readMarkup: ReadMarkup, part: { partPath: string } | undefined): Map<string | undefined, {
+  id?: string; name?: string; initials?: string; lastIndex?: string; partPath: string;
+  userId?: string; providerId?: string;
+}> {
   if (!part?.partPath || !entries.has(part.partPath)) return new Map();
   const document = readMarkup(part.partPath);
   return new Map(elementDescendants(root(document), 'cmAuthor').map((author) => {
@@ -768,7 +846,7 @@ function presentationSectionList(rootElement: OoxmlXmlElement) {
   return firstChildInNamespace(extension, 'sectionLst', OOXML_NAMESPACE.powerpoint2010);
 }
 
-function parseCustomShows(rootElement: OoxmlXmlElement, slides: any[], profile: PresentationNamespaces) {
+function parseCustomShows(rootElement: OoxmlXmlElement, slides: readonly Pick<PptxSlidePart, "id" | "relationshipId">[], profile: PresentationNamespaces) {
   const namespace = profile.presentationml;
   const list = firstChildInNamespace(rootElement, 'custShowLst', namespace);
   const slideByRelationship = new Map(slides.map(slide => [slide.relationshipId, slide.id]));
@@ -788,7 +866,7 @@ function parseCustomShows(rootElement: OoxmlXmlElement, slides: any[], profile: 
   }));
 }
 
-function parseShowProperties(show: OoxmlXmlElement | undefined, theme: PresentationTheme) {
+function parseShowProperties(show: OoxmlXmlElement | undefined, theme: PresentationTheme | undefined) {
   if (!show) return Object.freeze({
     mode: 'present', loop: false, showNarration: false, showAnimation: true, useTimings: true,
     selection: Object.freeze({ kind: 'all' }),
@@ -835,11 +913,11 @@ function parsePrintProperties(element: OoxmlXmlElement) {
   });
 }
 
-function parseEmbeddedFonts(rootElement: OoxmlXmlElement, packageModel: Pick<OoxmlPackageModel, 'relationshipSets' | 'contentTypes' | 'propertyParts' | 'specialParts'>, presentationPart: string, entries: OoxmlArchiveEntries, addResource: (...args: any[]) => any) {
+function parseEmbeddedFonts(rootElement: OoxmlXmlElement, packageModel: Pick<OoxmlPackageModel, 'relationshipSets' | 'contentTypes' | 'propertyParts' | 'specialParts'>, presentationPart: string, entries: OoxmlArchiveEntries, addResource: AddResource) {
   const relationships = pptxRelationshipsFor(packageModel, presentationPart);
   return Object.freeze(elementChildren(firstChild(rootElement, 'embeddedFontLst'), 'embeddedFont').map((font) => {
     const typeface = attribute(firstChild(font, 'font'), 'typeface') ?? '';
-    const variants: Record<string, any> = {};
+    const variants: Record<string, {relationshipId: string; partPath?: string; resourceId?: string; encoding?: string; status: string}> = {};
     for (const kind of ['regular', 'bold', 'italic', 'boldItalic']) {
       const relationshipId = relationshipAttribute(firstChild(font, kind), 'id');
       const relationship = relationships.find(({ id }) => id === relationshipId);
@@ -849,7 +927,7 @@ function parseEmbeddedFonts(rootElement: OoxmlXmlElement, packageModel: Pick<Oox
       const loaded = bytes ? readPptxEmbeddedFont(bytes) : undefined;
       variants[kind] = Object.freeze(compact({
         relationshipId, partPath,
-        resourceId: loaded ? addResource(partPath, loaded.mimeType) : undefined,
+        resourceId: loaded && partPath ? addResource(partPath, loaded.mimeType) : undefined,
         encoding: loaded?.encoding,
         status: loaded ? 'available' : bytes ? 'unsupported' : 'unavailable',
       }));
@@ -872,7 +950,7 @@ function relatedRecord<T extends { partPath: string }>(packageModel: Pick<OoxmlP
     : undefined;
 }
 
-function partReference(part: Record<string, any>) {
+function partReference(part: PartReference) {
   return Object.freeze(compact({ id: part.id, relationshipId: part.relationshipId, partPath: part.partPath, name: part.name, type: part.type }));
 }
 

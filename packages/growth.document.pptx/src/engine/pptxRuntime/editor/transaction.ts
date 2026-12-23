@@ -140,7 +140,7 @@ function checkTargetLocks(ast: PresentationSnapshot, command: PresentationEdit) 
   }
   function visit(elements: readonly PresentationDrawing[], groupLock: boolean) {
     for (const shape of elements) {
-      const locked = groupLock || shape.locks?.noSelect;
+      const locked = groupLock || shape.locks?.noSelect === true;
       if (targets.has(shape.id)) {
         if (locked && (groupLock || command.kind !== 'presentation.setShapeLocks')) {
           throw new Error('PPTX drawing selection is locked (noSelect): ' + shape.id);

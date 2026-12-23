@@ -119,8 +119,8 @@ function replaceDrawing(elements: readonly PresentationDrawing[], id: string, ap
   return changed ? Object.freeze(next) : elements;
 }
 
-export function templateAppearance(ast: PresentationSnapshot, sources: Record<string, any>) {
-  const shape = (parts: readonly any[], reference: Record<string, any>) => reference && findDrawing(parts.find(part => part.partPath === reference.partPath)?.elements,
+export function templateAppearance(ast: PresentationSnapshot, sources: PresentationDrawing['placeholderSources']) {
+  const shape = (parts: readonly {partPath: string; elements: readonly PresentationDrawing[]}[], reference?: { partPath: string; shapeId: string }) => reference && findDrawing(parts.find(part => part.partPath === reference.partPath)?.elements ?? [],
     reference.shapeId);
   const layout = shape(ast.presentation.layouts, sources?.layout);
   const master = shape(ast.presentation.masters, sources?.master);

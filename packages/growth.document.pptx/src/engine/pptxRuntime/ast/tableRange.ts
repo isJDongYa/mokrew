@@ -1,3 +1,4 @@
+import type { PresentationCell } from '../presentationTypes.js';
 import type { PresentationEdit, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { plainTableParagraphs, withPptxSlideTable, withTableCellText } from './tableStructure.js';
@@ -27,7 +28,7 @@ export function pastePptxAstTableRange(ast: PresentationSnapshot, command: Prese
   const targetById = new Map(targets.map((target) => [target.cell.id, target]));
   const rows = Object.freeze(table.rows.map((row: Record<string, any>) => Object.freeze({
     ...row,
-    cells: Object.freeze(row.cells.map((cell: Record<string, any>) => {
+    cells: Object.freeze(row.cells.map((cell: PresentationCell) => {
       const target = targetById.get(cell.id);
       if (!target) return cell;
       const paragraphs = plainTextParagraphs(cell.textBody?.paragraphs ?? [], target.value);
@@ -108,7 +109,7 @@ function isMergedCell(cell: Record<string, any>) {
     || cell.horizontalMerge === true || cell.verticalMerge === true;
 }
 
-function plainTextParagraphs(paragraphs: any[], value: string) {
+function plainTextParagraphs(paragraphs: readonly import('../presentation/drawingModel.js').PresentationParagraph[], value: string) {
   const runCount = paragraphs.reduce((count: number, paragraph) => count + paragraph.runs.length, 0);
   if (runCount === 0) {
     const fresh = plainTableParagraphs(value);
@@ -119,7 +120,7 @@ function plainTextParagraphs(paragraphs: any[], value: string) {
   let runIndex = 0;
   let offset = 0;
   return Object.freeze(paragraphs.map((paragraph) => {
-    const runs = Object.freeze(paragraph.runs.map((run: Record<string, any>) => {
+    const runs = Object.freeze(paragraph.runs.map(run => {
       const take = runIndex === runCount - 1
         ? value.length - offset
         : Math.min(run.text.length, value.length - offset);

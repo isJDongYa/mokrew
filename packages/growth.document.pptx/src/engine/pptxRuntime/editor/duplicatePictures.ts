@@ -41,7 +41,7 @@ export function copyPptxDrawingPictures(ast: PresentationSnapshot, entries: Ooxm
     }
     let link = byId.get(relationshipId);
     if (!link) {
-      const type = image.pictureFillMarkup?.relationships.find((link: Record<string, unknown>) => link.id === relationshipId)?.type ?? namespace + '/image';
+      const type = image.pictureFillMarkup?.relationships.find(link => link.id === relationshipId)?.type ?? namespace + '/image';
       let index = 1, id;
       do { id = 'rIdMokrewCopyImage' + ids.get(image.id) + '_' + index++ } while (usedIds.has(id));
       usedIds.add(id);

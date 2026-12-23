@@ -18,7 +18,7 @@ import { allDescendants, allocateRelationshipId, attribute, relativeTarget, firs
 
 export function currentPptxDiagramPicture(ast: PresentationSnapshot, slide: PresentationSlide, shape: PresentationDrawing, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, sourceEntries: OoxmlArchiveEntries) {
   const { embedded, link, vector, vectorLink, original } = shape.pictureSources ?? {};
-  if (!embedded?.resourceId || !readPptxResourceBytes(ast, sourceEntries, embedded.resourceId)) {
+  if (!embedded?.resourceId || !embedded.relationshipId || !readPptxResourceBytes(ast, sourceEntries, embedded.resourceId)) {
     throw new Error('Each selected SmartArt picture requires an embedded image');
   }
   const native = shape.pictureFillMarkup;
@@ -41,7 +41,7 @@ export function currentPptxDiagramPicture(ast: PresentationSnapshot, slide: Pres
     writePptxPictureSourceMarkup(blip,profile,embedded.relationshipId,vector?.relationshipId,retainExistingSvg ? svg : undefined);
   }
   const fields = ast.dirtyFields['pptx:shape:' + slide.id + ':' + shape.id] ?? [];
-  if (fields.includes('crop')) {
+  if (fields.includes('crop') && shape.crop) {
     const existing = raw.get(firstChild(projected,'srcRect')!);
     const attributes = Object.entries({l:shape.crop.left,t:shape.crop.top,r:shape.crop.right,b:shape.crop.bottom})
       .filter(([,value])=>value!==0).map(([key,value])=>({name:ooxmlName('',key,''),value:pptxCropPercentage(value, profile.drawingml)}));
@@ -62,7 +62,8 @@ export function currentPptxDiagramPicture(ast: PresentationSnapshot, slide: Pres
   }
   const available = new Map(native.relationships.filter((item: Record<string, any>) => item.type.endsWith('/image')).map((item: Record<string, any>) => [item.id,item]));
   const imageType = profile.relationshipAttributes + '/image';
-  for (const source of [embedded,link,vector,vectorLink,original].filter(Boolean)) {
+  for (const source of [embedded,link,vector,vectorLink,original]) {
+    if (!source?.relationshipId) continue;
     if (source.resourceId) available.set(source.relationshipId,{ id:source.relationshipId,type:imageType,
       targetMode:'Internal',resolvedTarget:source.resourceId,target:source.target });
     else if (source.targetMode === 'External') available.set(source.relationshipId,{
@@ -102,7 +103,7 @@ function bindMovedNamespaces(picture: OoxmlXmlElement) {
 // A data model and its cached drawing have independent relationship spaces.
 // A coincident rId in the two files never establishes their ownership.
 export function replaceDiagramNodePicture(ast: PresentationSnapshot,slide: PresentationSlide,shape: PresentationDrawing,docs: Record<string, any>,profile: Pick<PresentationNamespaces, 'relationshipAttributes'>,command: PresentationEdit,sourceEntries: OoxmlArchiveEntries,targeted: boolean) {
-  const node=shape.diagram.nodes.find((item: Record<string, unknown>)=>item.id===command.nodeId);
+  const node=shape.diagram?.nodes.find(item=>item.id===command.nodeId);
   if (!node?.editable || !node.picture || shape.locks?.noChangePicture || shape.locks?.noSelect) {
     throw new Error('PPTX diagram node has no editable embedded picture');
   }
@@ -125,17 +126,19 @@ export function replaceDiagramNodePicture(ast: PresentationSnapshot,slide: Prese
   const path=staged.fill.partPath;
   if (!path || !staged.asset) throw new Error('PPTX diagram picture requires a new embedded asset');
   const bindings: Record<string, any>={};
-  const ids=new Set([node.id,...node.drawingIds]);
+  const ids=new Set([node.id,...node.drawingIds ?? []]);
+  const pictureResource = node.picture.resourceId;
   for(const slot of ['data','drawing']) {
-    const part=shape.diagramMarkup[slot];
+    const part=shape.diagramMarkup?.[slot];
+    if (!part) throw new Error('Missing PPTX diagram part: ' + slot);
     const owner=root(docs[slot]);
     const shapes=allDescendants(owner).filter(item=>item.name.localName===(slot==='data'?'pt':'sp')
-      && ids.has(attribute(item,'modelId')));
+      && ids.has(attribute(item,'modelId') ?? ''));
     const images=shapes.flatMap(item=>{
       const blip=firstChild(firstChild(firstChild(item,'spPr'),'blipFill'),'blip');
       if (!blip) return [];
       const id=blip.attributes.find(a=>a.name.namespaceUri===profile.relationshipAttributes && a.name.localName==='embed')?.value;
-      const relation=part.relationships.find((rel: Record<string, unknown>)=>rel.id===id);
+      const relation=part.relationships.find(rel=>rel.id===id);
       if (!relation || relation.targetMode!=='Internal' || !relation.type.endsWith('/image') ||
           blip.attributes.some(a=>a.name.localName==='link') || allDescendants(blip).some(item=>item.name.localName==='svgBlip')) {
         throw new Error('Unsupported linked or layered diagram picture');
@@ -143,7 +146,7 @@ export function replaceDiagramNodePicture(ast: PresentationSnapshot,slide: Prese
       return [{blip,relation}];
     });
     if (!images.length) continue;
-    if (images.some(item=>item.relation.resolvedTarget!==node.picture.resourceId)) {
+    if (images.some(item=>item.relation.resolvedTarget!==pictureResource)) {
       throw new Error('The diagram node has multiple conflicting picture sources');
     }
     const available=part.relationships;
@@ -159,7 +162,7 @@ export function replaceDiagramNodePicture(ast: PresentationSnapshot,slide: Prese
     const retired=new Set(images.filter(i=>!used.has(i.relation.id)).map(i=>i.relation.id));
     const replacement=Object.freeze({...images[0]!.relation,id,target:relativeTarget(part.partPath,path),resolvedTarget:path});
     bindings[slot]={
-      relationships:Object.freeze([...available.filter((r: Record<string, unknown>)=>!retired.has(r.id)),replacement]),
+      relationships:Object.freeze([...available.filter(r=>!retired.has(r.id)),replacement]),
       // Track only former owned image links. Other unknown dependencies survive.
       retiredImageIds:Object.freeze([...new Set([...(part.retiredImageIds??[]),...retired])].filter(r=>r!==id)),
     };

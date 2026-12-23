@@ -72,9 +72,12 @@ function writeMediaShape(entries: Map<string, Uint8Array>, slideId: string, elem
     picture = createPptxMediaPicture(profile, element);
     writePptxContentDrawing(shapeTree, picture, edit.placeholder);
     const type = profile.documentRelationships + '/' + element.type;
-    upsert.push(edit.source?.externalSource
-      ? { id:element.relationshipId,type,target:edit.source.externalSource,targetMode:'External' }
-      : relationship(context,element.relationshipId,type,element.resourceId));
+    if (edit.source?.externalSource) {
+      upsert.push({ id:element.relationshipId,type,target:edit.source.externalSource,targetMode:'External' });
+    } else {
+      if (!element.resourceId || !element.relationshipId) throw new Error('Missing PPTX media source');
+      upsert.push(relationship(context,element.relationshipId,type,element.resourceId));
+    }
   } else {
     picture = requiredShape(context.slideRoot, element.id);
   }

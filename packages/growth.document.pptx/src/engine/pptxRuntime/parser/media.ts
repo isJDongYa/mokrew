@@ -132,7 +132,7 @@ function volumePercentage(value: string | undefined, fallback: number) {
 }
 
 export function parsePptxMediaPlayback(timing: OoxmlXmlElement | undefined) {
-  const output = new Map();
+  const output = new Map<string, import('../ast/mediaPlayback.js').MediaPlayback>();
   if (!timing) return output;
   const pml = timing.name.namespaceUri;
   visitOoxmlElements(timing, node => {

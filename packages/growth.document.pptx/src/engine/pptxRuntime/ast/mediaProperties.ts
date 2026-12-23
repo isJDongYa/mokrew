@@ -42,7 +42,7 @@ export function editPptxAstMediaProperties(ast: PresentationSnapshot, command: P
     }
     const cut = (value?.startMs ?? 0) + (value?.endMs ?? 0);
     if (fade || cut && target.media.resourceId) {
-      const input=target.media.resourceId && readPptxResourceBytes(ast as Parameters<typeof readPptxResourceBytes>[0],sourceEntries,target.media.resourceId);
+      const input=target.media.resourceId ? readPptxResourceBytes(ast,sourceEntries,target.media.resourceId) : undefined;
       const duration=input && pptxMediaDuration(input);
       if (duration===undefined) throw new RangeError('PPTX trim requires a verifiable embedded media duration');
       if (cut >= duration) throw new RangeError('PPTX trim must leave a positive duration inside the embedded media');
@@ -56,7 +56,8 @@ export function editPptxAstMediaProperties(ast: PresentationSnapshot, command: P
     }
     if (JSON.stringify(prior) !== JSON.stringify(fade)) changes.mediaFade = fade;
   }
-  const fields=Object.keys(changes);
+  const fields=Object.keys(changes).filter((key): key is 'mediaTrim' | 'mediaBookmarks' | 'playback' | 'mediaFade' | 'shapeNarration' =>
+    ['mediaTrim', 'mediaBookmarks', 'playback', 'mediaFade', 'shapeNarration'].includes(key));
   if (!fields.length) return noChange(ast);
   const elements = updateElement(target.slide!.elements, target.media.id, (element) => Object.freeze({
     ...element, ...changes,

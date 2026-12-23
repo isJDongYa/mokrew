@@ -1,4 +1,4 @@
-import type { PresentationNamespaces, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
+import type { PresentationNamespaces, PresentationSnapshot } from '../presentationTypes.js';
 import type { PptxTextPictureAsset } from '../ast/textPictureAssets.js';
 import type { OoxmlArchiveEntries, OoxmlPackageRelationship } from '@mokrew/document/opc/ooxml/index';
 import { readPptxResourceBytes } from '../ast/resourceBytes.js';
@@ -9,11 +9,11 @@ import { IMAGE_FORMATS } from '../presentation/editorConstants.js';
 import { imageBytes } from '../presentation/editorSlideLifecycle.js';
 import { pptxNaturalPictureSize } from '../presentation/pictureResources.js';
 
-export function preparePptxTextPictures(ast: PresentationSnapshot, slide: PresentationSlide, sourcePart: string, resourceEntries: OoxmlArchiveEntries | undefined, paint: Record<string, any> | undefined, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
+export function preparePptxTextPictures(ast: PresentationSnapshot, slide: {readonly id?: string}, sourcePart: string, resourceEntries: OoxmlArchiveEntries | undefined, paint: Record<string, any> | undefined, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   const authored: readonly OoxmlPackageRelationship[] = ast.importedRelationships?.[sourcePart]
     ?? ast.source.relationshipSets.find((set) => set.sourcePart === sourcePart)?.relationships ?? [];
   const relationships = new Map(authored.map(relation => [relation.id, relation]));
-  for (const link of Object.values(ast.textLinks?.[slide.id] ?? {})) relationships.set(link.id, { ...link, resolvedTarget: link.resolvedTarget ?? link.target });
+  for (const link of Object.values((slide.id ? ast.textLinks?.[slide.id] : undefined) ?? {})) relationships.set(link.id, { ...link, resolvedTarget: link.resolvedTarget ?? link.target });
   const staged = ast.textPictureAssets;
   let assets = staged;
   const imageType = profile.relationshipAttributes + '/image';
@@ -23,11 +23,13 @@ export function preparePptxTextPictures(ast: PresentationSnapshot, slide: Presen
     });
   };
   for (const [part, asset] of Object.entries(staged ?? {})) {
-    if (asset.slideIds.includes(slide.id)) relate(part, asset);
+    if (slide.id && asset.slideIds.includes(slide.id)) relate(part, asset);
   }
 
   let prepared = paint;
   if (paint?.kind === 'image') {
+    const slideId = slide.id;
+    if (!slideId) throw new Error('A PPTX text image must belong to a slide');
     const { mimeType, dataBase64, relationshipId, ...properties } = paint;
     if (relationshipId !== undefined) {
       if (mimeType !== undefined || dataBase64 !== undefined) throw new TypeError('PPTX text image requires either a relationshipId or image data');
@@ -41,7 +43,7 @@ export function preparePptxTextPictures(ast: PresentationSnapshot, slide: Presen
       const bytes = imageBytes({ mimeType, dataBase64 });
       if (!pptxNaturalPictureSize(bytes, mimeType)) throw new TypeError('PPTX text fill picture cannot be decoded');
       const base64 = Buffer.from(bytes).toString('base64');
-      const reused = Object.values(staged ?? {}).find((asset) => asset.slideIds.includes(slide.id) && asset.mimeType === mimeType && asset.dataBase64 === base64);
+      const reused = Object.values(staged ?? {}).find((asset) => asset.slideIds.includes(slideId) && asset.mimeType === mimeType && asset.dataBase64 === base64);
       if (reused) {
         prepared = { ...properties, relationshipId: reused.relationshipId };
       } else {
@@ -50,7 +52,7 @@ export function preparePptxTextPictures(ast: PresentationSnapshot, slide: Presen
         const folder = posix.join(posix.dirname(ast.presentation.partPath), 'media');
         const stem = posix.join(folder, 'mokrew-text-' + slide.id + '-' + digest);
         const part = freeIdentifier(stem, '.' + IMAGE_FORMATS[mimeType as keyof typeof IMAGE_FORMATS], candidate => resourceEntries?.has(candidate) || ast.resourcePaths.includes(candidate) || Object.hasOwn(staged ?? {}, candidate));
-        const asset = Object.freeze({ slideIds: Object.freeze([slide.id]), relationshipId: id, mimeType, dataBase64: base64 });
+        const asset = Object.freeze({ slideIds: Object.freeze([slideId]), relationshipId: id, mimeType, dataBase64: base64 });
         relate(part, asset);
         assets = Object.freeze({ ...staged, [part]: asset });
         prepared = { ...properties, relationshipId: id };
@@ -67,7 +69,7 @@ export function preparePptxTextPictures(ast: PresentationSnapshot, slide: Presen
     if (ast.resourceMimeTypes[part]) overrides['/' + part] = ast.resourceMimeTypes[part];
   }
   for (const [part, asset] of Object.entries(assets ?? {})) {
-    if (!asset.slideIds.includes(slide.id)) continue;
+    if (!slide.id || !asset.slideIds.includes(slide.id)) continue;
     entries.set(part, Buffer.from(asset.dataBase64, 'base64'));
     overrides['/' + part] = asset.mimeType;
   }

@@ -1,5 +1,5 @@
 import { resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry';
-import { ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
+import { ooxmlName, ooxmlElement } from '@mokrew/document/opc/ooxml/xmlAst';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 
 export const PPTX_OLE_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.oleObject';
@@ -28,11 +28,11 @@ export type PptxAttachmentInsertion = Readonly<{
 type Profile = { presentationml: string; drawingml: string; relationshipAttributes: string };
 
 export function attachmentPictureFill(profile: Profile, id: string) {
-  const drawing = (local: string) => ({ kind: 'element', name: ooxmlName('a', local, profile.drawingml), attributes: [], children: [] });
-  return { kind: 'element', name: ooxmlName('p', 'blipFill', profile.presentationml), attributes: [], children: [
-    { ...drawing('blip'), attributes: [{ name: ooxmlName('r', 'embed', profile.relationshipAttributes), value: id }] },
-    { ...drawing('stretch'), children: [drawing('fillRect')] },
-  ] };
+  const drawing = (local: string) => ooxmlName('a', local, profile.drawingml);
+  return ooxmlElement(ooxmlName('p', 'blipFill', profile.presentationml), [], [
+    ooxmlElement(drawing('blip'), [{ name: ooxmlName('r', 'embed', profile.relationshipAttributes), value: id }]),
+    ooxmlElement(drawing('stretch'), [], [ooxmlElement(drawing('fillRect'))]),
+  ]);
 }
 
 export function createPptxAttachmentShape(insertion: PptxAttachmentInsertion, picture: {
@@ -53,7 +53,7 @@ export function createPptxAttachmentShape(insertion: PptxAttachmentInsertion, pi
     pictureEffectMarkup: { namespace: profile.drawingml, children: [], effects: [] },
     pictureFillMarkup: { syntax: attachmentPictureFill(profile, thumbnail.relationshipId), relationships: [
       { id: thumbnail.relationshipId, type: profile.relationshipAttributes + '/image', target: picture.target,
-        targetMode: 'Internal', resolvedTarget: thumbnail.partPath },
+        targetMode: 'Internal' as const, resolvedTarget: thumbnail.partPath },
     ] },
     geometry: resolveDrawingShapeGeometry({ kind: 'preset', preset: 'rect', adjustments: [] }, bounds.width, bounds.height),
     ...(picture.naturalSize ? { naturalSize: picture.naturalSize } : {}),

@@ -1,3 +1,4 @@
+import type { DrawingParts, NativeDrawingProperties } from './presentation/drawingModel.js';
 import type { ResourceSnapshot } from './ast/resourceBytes.js';
 import type { DrawingTransform } from '@mokrew/pptx-shared/drawing-frame';
 import type { PptxPlaceholder } from './ast/placeholder.js';
@@ -44,15 +45,51 @@ export interface PresentationEdit {
 }
 
 // Shape trees are projected slide content. Identifiers stay stable across edits and groups.
-export interface PresentationDrawing extends DrawingTransform {
+type NativeCell = NonNullable<DrawingParts['rows']>[number]['cells'][number];
+export type PresentationCell = Pick<NativeCell, 'id' | 'row' | 'column' | 'text' | 'rowSpan' | 'columnSpan'> &
+  Partial<Omit<NativeCell, 'textBody'>> & { readonly textBody?: PresentationDrawing['textBody'] };
+export type PresentationRow = Omit<NonNullable<DrawingParts['rows']>[number], 'cells'> & {
+  readonly cells: readonly PresentationCell[];
+};
+type InsertedAttachment = ReturnType<typeof import('./ast/attachmentCreation.js').createPptxAttachmentShape>;
+type DiagramProjection = NonNullable<DrawingParts['diagram']>;
+type DiagramAppearance = Readonly<{
+  layout?: string; palette?: string; reset?: boolean; direction?: string;
+}>;
+export type PresentationDrawing = DrawingTransform & NativeDrawingProperties & {
+  readonly pictureSources?: Partial<NonNullable<DrawingParts['pictureSources']>>;
+  readonly embeddedObject?: DrawingParts['embeddedObject'] | InsertedAttachment['embeddedObject'];
+  readonly diagram?: Omit<DiagramProjection, 'appearance'> & { readOnlyReason?: string; appearance: DiagramAppearance };
+  readonly diagramMarkup?: import('./presentation/diagramModel.js').DiagramMarkup;
+  readonly drawingExtensionChanges?: readonly { summary: {kind: string; host: string}; operation: string }[];
+  readonly rows?: readonly PresentationRow[];
+  readonly effects?: readonly (NonNullable<DrawingParts['effects']>[number] |
+    {type: 'softEdge'; radius: number})[];
   readonly id: string;
   readonly type: string;
+  readonly resourceId?: string;
+  readonly text?: string;
   readonly children?: readonly PresentationDrawing[];
   readonly placeholder?: PptxPlaceholder;
   readonly transformExplicit?: boolean;
-  readonly textBody?: { properties?: { anchor?: string; overflow?: string; fontScale?: number; lineSpaceReduction?: number }; text?: string; paragraphs?: readonly Record<string, any>[] };
+  readonly placeholderSources?: {
+    ambiguous?: readonly { layer: string; shapeIds: readonly string[] }[];
+    direct?: {partPath: string; shapeId: string};
+    layout?: {partPath: string; shapeId: string};
+    master?: {partPath: string; shapeId: string};
+    autofit?: string; transform?: string;
+  };
+  readonly diagramChangedSlots?: readonly import('./ast/diagramCreation.js').PptxDiagramPartSlot[];
+  readonly playback?: import('./ast/mediaPlayback.js').MediaPlayback;
+  readonly textBody?: { properties?: { anchor?: string; overflow?: string; fontScale?: number; lineSpaceReduction?: number }; text?: string; paragraphs?: readonly import("./presentation/drawingModel.js").PresentationParagraph[] };
   readonly meta?: PresentationSnapshot['meta'];
-  readonly [property: string]: any;
+
+}
+
+export type PresentationTable = PresentationDrawing & Required<Pick<PresentationDrawing, 'rows' | 'columns'>>;
+
+export function isPresentationTable(drawing: PresentationDrawing): drawing is PresentationTable {
+  return drawing.type === 'table' && !!drawing.rows && !!drawing.columns;
 }
 
 export interface PresentationSlide {

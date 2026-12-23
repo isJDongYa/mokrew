@@ -5,7 +5,7 @@ import {
 } from '@mokrew/document/opc/ooxml/xmlAst';
 import { pptxRelationshipsFor } from './package.js';
 
-type Entries = Map<string, Uint8Array>;
+type Entries = ReadonlyMap<string, Uint8Array>;
 type Profile = Readonly<{ presentationml: string; relationshipAttributes: string; documentRelationships: string }>;
 type PackageModel = Parameters<typeof pptxRelationshipsFor>[0];
 type XmlElement = NonNullable<ReturnType<typeof firstOoxmlElement>>;

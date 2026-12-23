@@ -127,15 +127,15 @@ export function projectPptxDiagramMarkup(markup: DiagramMarkup, parseDrawing: Pa
   const tints = extensionProperties?.recolorImages && diagramTints(native as Parameters<typeof diagramTints>[0],parts.colors?.element,readColor);
   const rawShapes = tree ? parseDrawing(tree, new Map(relationships.map(relation => [relation.id, relation]))) : [];
   const shapes: PresentationDrawing[] = !tints ? rawShapes : rawShapes.map((shape: PresentationDrawing)=>{
-    const diagramTint=shape.fill?.kind==='image' && tints.get(shape.diagramModelId);
+    const diagramTint=shape.fill?.kind==='image' && shape.diagramModelId && tints.get(shape.diagramModelId);
     return !diagramTint ? shape : Object.freeze({...shape,fill:Object.freeze({...shape.fill,diagramTint})});
   });
   const group = firstChild(firstChild(tree, 'grpSpPr'), 'xfrm');
   const offset = firstChild(group, 'chOff') ?? firstChild(group, 'off');
   const extent = firstChild(group, 'chExt') ?? firstChild(group, 'ext');
   const x = Number(attribute(offset, 'x')) || 0, y = Number(attribute(offset, 'y')) || 0;
-  const width = Number(attribute(extent, 'cx')) || Math.max(1, ...shapes.map((shape: PresentationDrawing) => shape.bounds.x + shape.bounds.width - x));
-  const height = Number(attribute(extent, 'cy')) || Math.max(1, ...shapes.map((shape: PresentationDrawing) => shape.bounds.y + shape.bounds.height - y));
+  const width: number = Number(attribute(extent, 'cx')) || Math.max(1, ...shapes.map((shape: PresentationDrawing) => shape.bounds.x + shape.bounds.width - x));
+  const height: number = Number(attribute(extent, 'cy')) || Math.max(1, ...shapes.map((shape: PresentationDrawing) => shape.bounds.y + shape.bounds.height - y));
   const layout = parts.layout?.element;
   const drawingIds = new Set(cachedShapes(drawing).filter(shape => firstChild(shape as OoxmlXmlElement, 'txBody'))
     .map(shape => attribute(shape as OoxmlXmlElement, 'modelId')));
@@ -152,15 +152,15 @@ export function projectPptxDiagramMarkup(markup: DiagramMarkup, parseDrawing: Pa
     || id === 'urn:mokrew:drawingml:layout/picture-caption-list/1'
     || id === 'urn:echoink:drawingml:layout/picture-caption-list/1'
     || Object.keys(pptxDiagramComposites).some(kind => id === pptxDiagramLayoutId(kind as Parameters<typeof pptxDiagramLayoutId>[0]));
-  const anchors = new Map(shapes.filter((shape: PresentationDrawing) => shape.diagramModelId)
+  const anchors: ReadonlyMap<string | undefined, string | undefined> = new Map(shapes.filter((shape: PresentationDrawing) => shape.diagramModelId)
     .map((shape: PresentationDrawing) => [shape.diagramModelId, shape.textBody?.properties?.anchor]));
   const pointProperties = new Map(elementChildren(firstChild(native,'ptLst'),'pt')
     .map(point => [attribute(point,'modelId'), diagramExtensions(point as Parameters<typeof diagramExtensions>[0],readColor)]));
-  const imageViews = new Map<string, PresentationDrawing[]>();
+  const imageViews = new Map<string, { resourceId: string; drawingId: string }[]>();
   for (const shape of shapes) {
-    if (shape.fill?.kind !== 'image' || !shape.fill.resourceId || shape.fill.externalSource) continue;
+    if (!shape.diagramModelId || shape.fill?.kind !== 'image' || !shape.fill.resourceId || shape.fill.externalSource) continue;
     const images = imageViews.get(shape.diagramModelId) ?? [];
-    images.push(shape);
+    images.push({ resourceId: shape.fill.resourceId, drawingId: shape.diagramModelId });
     imageViews.set(shape.diagramModelId, images);
   }
   const nodes = records.filter((item): item is typeof item & { id: string } => !!item.id).map(({ point, ...item }) => {
@@ -168,8 +168,7 @@ export function projectPptxDiagramMarkup(markup: DiagramMarkup, parseDrawing: Pa
     const editable = supported && ['node', 'asst'].includes(item.type) && !!firstChild(point, 't') && !!views;
     const properties = pointProperties.get(item.id);
     const pictures = editable && views && imageViews.size ? [...new Set(views)].flatMap(id => imageViews.get(id) ?? []) : [];
-    const picture=pictures.length===1 ? Object.freeze({resourceId:pictures[0]!.fill.resourceId,
-      drawingId:pictures[0]!.diagramModelId}) : undefined;
+    const picture = pictures.length === 1 ? Object.freeze(pictures[0]) : undefined;
     return Object.freeze({ ...item, editable, ...(picture ? {picture} : {}), ...(properties ? {extensionProperties:properties} : {}), ...(editable && views ? { drawingIds: Object.freeze(views), anchor: anchors.get(views[0]) ?? 'top' } : {}) });
   });
   const connections = modelConnections(data.element);

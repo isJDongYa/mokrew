@@ -1,5 +1,5 @@
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
-import type { PptxCustomProperty } from '../ast/customProperties.js';
+import type { OoxmlPackageModel } from '@mokrew/document/opc/ooxml/index';
 import {
   pptxScalarPropertyTypes, pptxVariantNamespaces, propertyScalar, type PptxPropertyValue,
 } from '../ast/customPropertyValue.js';
@@ -27,11 +27,12 @@ export function parsePptxPropertyValue(node: Element): PptxPropertyValue {
 
 // The generic package reader exposes a scalar compatibility view. Layer the
 // actual typed structure onto PPTX only, before a number can lose precision.
-export function pptxPackageProperties<T extends {custom: readonly PptxCustomProperty[]}>(
-  properties: T, readRoot: () => Element,
-): T {
+export function pptxPackageProperties<T extends Pick<OoxmlPackageModel['properties'], 'custom'>>(
+  properties: T, readRoot: () => Element | undefined,
+) {
   if (!properties.custom.some(item=>!pptxScalarPropertyTypes.has(item.valueType))) return properties;
   const root = readRoot();
+  if (!root) return properties;
   const source = elements(root,root.name.namespaceUri,'property');
   const byId = new Map(source.map(item=>[Number(getOoxmlAttribute(item,'','pid')),item]));
   const custom = properties.custom.map(property=>{

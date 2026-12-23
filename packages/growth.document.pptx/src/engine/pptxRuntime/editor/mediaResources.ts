@@ -159,7 +159,7 @@ function replacementRoles(info: Record<string, any>, shape: PresentationDrawing,
   const legacyId = shape.mediaLegacyRelationshipId;
   const extensionId = shape.mediaExtensionRelationshipId;
   const target = (relation: Record<string, unknown>) => relation?.targetMode === 'External' ? relation.target : relation?.resolvedTarget;
-  const selects = (id: string) => {
+  const selects = (id: string | undefined): id is string => {
     if (!id) return false;
     if (id === activeId) return true;
     const other = relationships.find((link: Record<string, any>) => link.id === id && ['media', shape.type].includes(link.type.split('/').at(-1)));
@@ -209,7 +209,9 @@ function editTrackOrder(shape: PresentationDrawing, pending: Record<string, any>
       throw new RangeError('PPTX media caption position is out of range');
     }
     if (position === index) return undefined;
-    tracks.splice(position, 0, tracks.splice(index, 1)[0]);
+    const [track] = tracks.splice(index, 1);
+    if (!track) throw new Error('PPTX media caption disappeared');
+    tracks.splice(position, 0, track);
   } else {
     tracks.splice(index, 1);
   }

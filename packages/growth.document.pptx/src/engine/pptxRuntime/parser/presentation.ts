@@ -1,3 +1,4 @@
+import type { SlideTextSource, SlideMediaSource, TextInheritance } from '../presentation/presentationModel.js';
 import { pptxDictionary } from '../ast/dictionary.js';
 import type { PresentationDrawing, PresentationSlide } from '../presentationTypes.js';
 import type { OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
@@ -21,7 +22,7 @@ export function parsePptxPresentationAst(...args: Parameters<typeof parsePptxPre
 }
 
 export function* parsePptxPresentationAstSteps(entries: ReadonlyMap<string, Uint8Array>, inspection = inspectPptxPackage(entries),
-  selectedSlideIds?: ReadonlySet<string>, incomingMarkup?: ReadonlyMap<string, unknown>,
+  selectedSlideIds?: ReadonlySet<string>, incomingMarkup?: ReadonlyMap<string, OoxmlXmlDocument>,
   inspectSlide?: (partPath: string, syntax: OoxmlXmlDocument) => void) {
   const resourcePaths = new Set<string>();
   const typefaces = new Map<string, readonly string[]>();
@@ -32,12 +33,12 @@ export function* parsePptxPresentationAstSteps(entries: ReadonlyMap<string, Uint
   const capture = (document: OoxmlXmlDocument, path: string) => {
     if (indexedParts.has(path)) return;
     indexedParts.add(path);
-    captureComparisonExtensions(document as Parameters<typeof captureComparisonExtensions>[0],path,comparisonExtensions);
+    captureComparisonExtensions(document,path,comparisonExtensions);
   };
-  const textBodiesBySlide = Object.create(null);
-  const mediaSourcesBySlide = Object.create(null);
-  let textInheritance;
-  let modifyVerifier;
+  const textBodiesBySlide = pptxDictionary<SlideTextSource>();
+  const mediaSourcesBySlide = pptxDictionary<SlideMediaSource>();
+  let textInheritance: TextInheritance | undefined;
+  let modifyVerifier: ReturnType<typeof parsePptxModificationVerifier>;
   const authoredShapeIdsBySlide = pptxDictionary<readonly string[]>();
   const authoredGroupShapeIdsBySlide = pptxDictionary<ReturnType<typeof rawDrawingIdentities>['groups']>();
   const drawingWrappers = pptxDictionary<readonly (readonly string[])[]>();
@@ -46,7 +47,7 @@ export function* parsePptxPresentationAstSteps(entries: ReadonlyMap<string, Uint
   const slideIdsByPart = new Map<string, string>(inspection.parts.slides.map(({ id, partPath }) => [partPath, id]));
   const readMarkup = (partPath: string) => {
     const syntax = incomingMarkup?.get(partPath);
-    const document = syntax ? processPptxMarkup(syntax as OoxmlXmlDocument, partPath)
+    const document = syntax ? processPptxMarkup(syntax, partPath)
       : readPptxMarkupPart(entries, partPath, item => opaqueMarkup.push(item), (document, raw) => {
         if (slideIdsByPart.has(partPath)) inspectSlide?.(partPath, document);
         else if (raw.includes('extLst')) capture(document,partPath);
@@ -60,12 +61,13 @@ export function* parsePptxPresentationAstSteps(entries: ReadonlyMap<string, Uint
     const slideId = slideIdsByPart.get(partPath)!;
     if (slideId !== undefined || layoutParts.has(partPath)) {
       const root = document.children.find(node => node.kind === 'element');
-      const identities = rawDrawingIdentities(sourcePptxSlideMarkup(root as Parameters<typeof sourcePptxSlideMarkup>[0]) as Parameters<typeof rawDrawingIdentities>[0], inspection.profile.presentationml);
+      if (!root) throw new Error('Missing root element for ' + partPath);
+      const identities = rawDrawingIdentities(sourcePptxSlideMarkup(root), inspection.profile.presentationml);
       if (slideId !== undefined) {
         authoredShapeIdsBySlide[slideId] = identities.shapeIds;
         const wrappers: (readonly string[])[] = [];
         // Capture indivisible runs while the parser still has the original compatibility tree.
-        visitOoxmlElements(sourcePptxSlideMarkup(root as Parameters<typeof sourcePptxSlideMarkup>[0]), parent => {
+        visitOoxmlElements(sourcePptxSlideMarkup(root), parent => {
           if (!['spTree', 'grpSp'].includes(parent.name.localName)) return;
           for (const child of parent.children) {
             if (child.kind !== 'element' || child.name.namespaceUri === inspection.profile.presentationml) continue;
@@ -85,21 +87,21 @@ export function* parsePptxPresentationAstSteps(entries: ReadonlyMap<string, Uint
     resourcePaths.add(normalized);
     if (mimeType) resourceMimeTypes[normalized] = mimeType;
     return normalized;
-  }, inspection, readMarkup as Parameters<typeof parsePptxPresentationModelSteps>[3],
-  (slideId: string, text: Record<string, unknown>) => { textBodiesBySlide[slideId] = text; },
-  (slideId: string, media: unknown) => { mediaSourcesBySlide[slideId] = media; },
+  }, inspection, readMarkup,
+  (slideId, text) => { textBodiesBySlide[slideId] = text; },
+  (slideId, media) => { mediaSourcesBySlide[slideId] = media; },
   inherited => { textInheritance = inherited; }, selectedSlideIds, incomingMarkup, capture);
   const slides = Object.freeze(presentationModel.slides.map((slide) => Object.freeze({
     ...slide,
     elements: decorateElements(slide.elements, slide),
-    comments: Object.freeze(slide.comments.map((comment: Record<string, unknown>) => Object.freeze({
+    comments: Object.freeze(slide.comments.map(comment => Object.freeze({
       ...comment,
       meta: cleanNodeMeta(`pptx:comment:${slide.id}:${comment.authorId}:${comment.id}`, `${comment.partPath}#author=${comment.authorId}&comment=${comment.id}`),
     }))),
     modernComments: Object.freeze(slide.modernComments.map((thread) => Object.freeze({
       ...thread,
       meta: cleanNodeMeta(`pptx:modern-comment:${slide.id}:${thread.id}`, `${thread.partPath}#comment=${thread.id}`),
-      replies: Object.freeze((thread.replies as Record<string, any>).map((reply: Record<string, unknown>) => Object.freeze({
+      replies: Object.freeze(thread.replies.map(reply => Object.freeze({
         ...reply,
         meta: cleanNodeMeta(`pptx:modern-reply:${slide.id}:${reply.id}`, `${thread.partPath}#comment=${thread.id}&reply=${reply.id}`),
       }))),

@@ -40,7 +40,7 @@ export function createPptxAstDiagram(ast: PresentationSnapshot, command: Present
   const anchor = selected[0]!;
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);
   const cards = placement ? command.labels.map((text: string) => ({ label:label(text), level:0 })) : picture ? selected.map((shape: PresentationDrawing) => ({
-    label:label(shape.description || shape.title || shape.name), size:shape.bounds,
+    label:label(shape.description || shape.title || shape.name || ''), size:shape.bounds,
     ...currentPptxDiagramPicture(ast,slide,shape,profile,sourceEntries),
   })) : (anchor.textBody?.paragraphs ?? []).filter((item: Record<string, any>) => item.text?.trim()).map((item: Record<string, any>) => ({
     label: item.text, level: item.level ?? 0,

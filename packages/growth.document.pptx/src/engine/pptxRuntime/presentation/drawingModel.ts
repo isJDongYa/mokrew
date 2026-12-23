@@ -75,11 +75,11 @@ type DrawingOptions = {
 type ShapeTree = OoxmlXmlElement | { children: OoxmlXmlElement[] };
 type ShapeTreeInput = Resources & DrawingOptions & {
   shapeTree?: ShapeTree;
-  theme: PresentationTheme;
+  theme: PresentationTheme | undefined;
   relationships: readonly OoxmlPackageRelationship[];
 };
 export type DrawingContext = PaintContext & DrawingOptions & {
-  theme: PresentationTheme;
+  theme: PresentationTheme | undefined;
   shapeTree?: ShapeTree;
   inkChoices?: ReturnType<typeof inkActionSites>;
   localReferences?: Map<string, number>;
@@ -108,7 +108,7 @@ export function pptxTableThemeColors(theme: PresentationTheme | undefined) {
     .map(([role, key]) => [role, colors[key as string]])) });
 }
 
-export function pptxTableStyleThemeKey(theme: PresentationTheme) {
+export function pptxTableStyleThemeKey(theme: PresentationTheme | undefined) {
   if (!theme?.partPath) return 'default';
   const roles = Object.entries(PPTX_STANDARD_COLOR_MAP);
   const mapping = roles.map(([role, fallback]) => theme.colorMap?.[role] ?? fallback);
@@ -212,22 +212,22 @@ function withPptxPartRelationships(context: Resources | undefined, partPath?: st
   return { ...context, relationshipMap: new Map(relationships.map(relationship => [relationship.id, relationship])) };
 }
 
-function readTableStyleReference(container: OoxmlXmlElement | undefined, key: string, theme: PresentationTheme) {
+function readTableStyleReference(container: OoxmlXmlElement | undefined, key: string, theme: PresentationTheme | undefined) {
   const node = firstChild(container, key);
   if (!node) return undefined;
   const color = elementChildren(node).find(isColorNode);
   return Object.freeze({ index: integer(attribute(node, 'idx'), 0), ...parseTablePaintColor(color, theme, true) });
 }
 
-function tableThemeFillStyle(theme: PresentationTheme, index: number) {
-  const format = themeFormatNodes.get(theme);
+function tableThemeFillStyle(theme: PresentationTheme | undefined, index: number) {
+  const format = theme && themeFormatNodes.get(theme);
   if (!format || index < 1 || index === 1000) return undefined;
   const styles = index >= 1001 ? 'bgFillStyleLst' : 'fillStyleLst';
   const style = elementChildren(firstChild(format.node, styles))[index >= 1001 ? index - 1001 : index - 1];
   return style ? { style, partPath:format.partPath } : undefined;
 }
 
-function parseTableStyleFill(container: OoxmlXmlElement, theme: PresentationTheme, context?: PaintContext) {
+function parseTableStyleFill(container: OoxmlXmlElement, theme: PresentationTheme | undefined, context?: PaintContext) {
   const direct = parseFill(firstChild(container, 'fill'), theme, context);
   if (direct) return { fill: direct };
   const fillReference = readTableStyleReference(container, 'fillRef', theme);
@@ -242,7 +242,7 @@ function parseTableStyleFill(container: OoxmlXmlElement, theme: PresentationThem
 
 function parseTableStyleEffects(container: OoxmlXmlElement, theme: PresentationTheme) {
   const effectReference = readTableStyleReference(container, 'effectRef', theme)!;
-  const format = themeFormatNodes.get(theme);
+  const format = theme && themeFormatNodes.get(theme);
   const referenced = effectReference?.index! > 0
     ? elementChildren(firstChild(format?.node, 'effectStyleLst'))[effectReference.index - 1] : undefined;
   const direct = firstChild(container, 'effectLst') || firstChild(container, 'effectDag');
@@ -378,7 +378,7 @@ export function projectPptxThemeMarkup(root: OoxmlXmlElement | undefined, partPa
 
 export function copyPptxThemeProjection(theme: PresentationTheme, changes: Partial<PresentationTheme>, keepResourceOwner = false) {
   const copied = Object.freeze({ ...theme, ...changes });
-  const format = themeFormatNodes.get(theme);
+  const format = theme && themeFormatNodes.get(theme);
   if (format) themeFormatNodes.set(copied, !keepResourceOwner && format.partPath === theme.partPath && copied.partPath !== theme.partPath
     ? { ...format, partPath: copied.partPath } : format);
   return copied;
@@ -397,8 +397,10 @@ function parseFontScheme(fontScheme: OoxmlXmlElement) {
   const major = firstDescendant(fontScheme, 'majorFont');
   const minor = firstDescendant(fontScheme, 'minorFont');
   const supplementaryFonts = (font: OoxmlXmlElement | undefined) => Object.freeze(Object.fromEntries(elementChildren(font, 'font')
-    .map(node => [attribute(node, 'script'), attribute(node, 'typeface')])
-    .filter(([script, typeface]) => script && typeface)));
+    .flatMap(node => {
+      const script = attribute(node, 'script'), typeface = attribute(node, 'typeface');
+      return script && typeface ? [[script, typeface] as const] : [];
+    })));
   return {
     fontSchemeName: attribute(fontScheme, 'name') ?? '',
     supplementalFonts: Object.freeze({ major: supplementaryFonts(major), minor: supplementaryFonts(minor) }),
@@ -420,15 +422,15 @@ export function parsePptxColorMap(node: OoxmlXmlElement, fallback = PPTX_STANDAR
   ])));
 }
 
-export function pptxThemeWithColorMap(theme: PresentationTheme, colorMap: PresentationTheme['colorMap']) {
+export function pptxThemeWithColorMap(theme: PresentationTheme | undefined, colorMap: PresentationTheme['colorMap']) {
   if (!theme || theme.colorMap === colorMap) return theme;
   const effective = Object.freeze({ ...theme, colorMap });
-  const format = themeFormatNodes.get(theme);
+  const format = theme && themeFormatNodes.get(theme);
   if (format) themeFormatNodes.set(effective, format);
   return effective;
 }
 
-export function parsePptxBackground(container: OoxmlXmlElement | undefined, theme: PresentationTheme, context: PaintContext) {
+export function parsePptxBackground(container: Pick<OoxmlXmlElement, 'children'> | undefined, theme: PresentationTheme | undefined, context: PaintContext) {
   const background = firstChild(container, 'bg');
   if (!background) return undefined;
   const properties = firstChild(background, 'bgPr');
@@ -442,7 +444,7 @@ export function parsePptxBackground(container: OoxmlXmlElement | undefined, them
   if (reference) {
     const index = integer(attribute(reference, 'idx'), 0);
     const color = parseColorNode(elementChildren(reference).find(isColorNode), theme);
-    const format = themeFormatNodes.get(theme);
+    const format = theme && themeFormatNodes.get(theme);
     const style = index >= 1001
       ? elementChildren(firstChild(format?.node, 'bgFillStyleLst'))[index - 1001]
       : elementChildren(firstChild(format?.node, 'fillStyleLst'))[index - 1];
@@ -516,6 +518,22 @@ export function parsePptxTextBody(textBody: OoxmlXmlElement | undefined, theme?:
   });
 }
 
+type DrawingProjection = ReturnType<typeof parseShape | typeof parsePicture | typeof parseGraphicFrame |
+  typeof parseConnector | typeof parseContentPart>;
+
+// A drawing can change kind when the user replaces a placeholder. Keep the
+// property types of every native projection when working with mixed shape trees.
+type ProjectionKeys<T> = T extends object ? keyof T : never;
+type ProjectionValue<T, Key extends PropertyKey> = T extends object ? Key extends keyof T ? T[Key] : never : never;
+type NativeDrawingKey = Exclude<ProjectionKeys<DrawingProjection>, 'id' | 'type' | 'children' | 'placeholder' | 'bounds' |
+  'textBody' | 'transformExplicit' | 'rotation' | 'flipHorizontal' | 'flipVertical'>;
+export type NativeDrawingProperties = {
+  readonly [K in Exclude<NativeDrawingKey, 'rows' | 'diagram' | 'diagramMarkup' | 'embeddedObject' | 'effects' | 'pictureSources'>]?: ProjectionValue<DrawingProjection, K>;
+};
+export type DrawingParts = {
+  readonly [K in NativeDrawingKey]?: ProjectionValue<DrawingProjection, K>;
+};
+
 function parseShapeTreeNode(node: OoxmlXmlElement, context: DrawingContext): PresentationDrawing[] {
   switch (node.name.localName) {
     case 'sp': return [parseShape(node, context)];
@@ -564,7 +582,7 @@ export function projectPptxDrawingFormat(properties: OoxmlXmlElement, style: Oox
   const fill = directFill ?? themeFill;
   const directLine = !group && parseLine(properties, theme, 'ln', context);
   const lineReference = group ? undefined : readTableStyleReference(style, 'lnRef', theme);
-  const format = themeFormatNodes.get(theme);
+  const format = theme && themeFormatNodes.get(theme);
   const themeLine = (lineReference as typeof lineReference & { index: number })?.index > 0 && elementChildren(firstChild(format?.node, 'lnStyleLst'))[(lineReference! as { index: number }).index - 1];
   const inheritedLine = themeLine ? parseLine({ children: [themeLine] },
     { ...theme, placeholderColor: lineReference }, 'ln', withPptxPartRelationships(context, format?.partPath)) : undefined;
@@ -805,7 +823,7 @@ function pictureSources(blip: OoxmlXmlElement | undefined, context: DrawingConte
     fallbackResourceId: (vector || vectorLink) && embedded?.resourceId }));
 }
 
-function parsePictureEffects(blip: OoxmlXmlElement | undefined, theme: PresentationTheme) {
+function parsePictureEffects(blip: OoxmlXmlElement | undefined, theme: PresentationTheme | undefined) {
   const color = (parent: OoxmlXmlElement | undefined) => {
     const parsed = parseColorNode(elementChildren(parent).find(isColorNode), theme);
     return Object.freeze(parsed);
@@ -992,7 +1010,7 @@ function parseGraphicFrame(node: OoxmlXmlElement, context: DrawingContext) {
     return Object.freeze(compact({ type: 'chart', ...common, relationshipId, partPath, ...chart }));
   }
   const diagram = uri.endsWith('/diagram') ? parsePptxDiagram(graphicData, context,
-    (tree: OoxmlXmlElement, relationshipMap: RelationshipMap) => projectDiagramDrawing(tree, relationshipMap, context),(node: OoxmlXmlElement)=>parseColorNode(node,context.theme).color) : undefined;
+    (tree: OoxmlXmlElement, relationshipMap: RelationshipMap): PresentationDrawing[] => projectDiagramDrawing(tree, relationshipMap, context),(node: OoxmlXmlElement)=>parseColorNode(node,context.theme).color) : undefined;
   if (uri===drawingNamespace && graphicData) {
     const source=context.pictureMarkupSource?.(graphicData)??graphicData;
     const parts=drawingPartSites(source);
@@ -1012,7 +1030,7 @@ export function projectPptxDiagramDrawingMarkup(markup: import('./diagramModel.j
   return projectPptxDiagramMarkup(markup, (tree: OoxmlXmlElement, relationships: RelationshipMap) => projectDiagramDrawing(tree, relationships, context),(node: OoxmlXmlElement)=>parseColorNode(node,context.theme).color);
 }
 
-function projectDiagramDrawing(tree: OoxmlXmlElement, relationshipMap: RelationshipMap, context: DrawingContext) {
+function projectDiagramDrawing(tree: OoxmlXmlElement, relationshipMap: RelationshipMap, context: DrawingContext): PresentationDrawing[] {
   return elementChildren(tree).flatMap(child => parseShapeTreeNode(child, { ...context, relationshipMap, captureTextBody: undefined }));
 }
 
@@ -1322,7 +1340,7 @@ function parseLineEnd(node: OoxmlXmlElement) {
     width: attribute(node, 'w') ?? 'med', length: attribute(node, 'len') ?? 'med' });
 }
 
-function readObject3d(properties: OoxmlXmlElement | undefined, theme: PresentationTheme, owner: Pick<OoxmlXmlElement, 'children'>) {
+function readObject3d(properties: OoxmlXmlElement | undefined, theme: PresentationTheme | undefined, owner: Pick<OoxmlXmlElement, 'children'>) {
   const effectRef = firstChild(firstChild(owner,'style'),'effectRef');
   const styleIndex = integer(attribute(effectRef,'idx'),0);
   const nativeScene = firstChild(properties, 'scene3d');
@@ -1388,7 +1406,7 @@ export function parseDrawing3d(properties: OoxmlXmlElement, theme: PresentationT
   return Object.freeze(compact({ scene,format }));
 }
 
-function parseEffects(shapeProperties: OoxmlXmlElement, theme: PresentationTheme) {
+function parseEffects(shapeProperties: OoxmlXmlElement, theme: PresentationTheme | undefined) {
   const list = firstChild(shapeProperties, 'effectLst');
   if (!list) return Object.freeze([]);
   return Object.freeze(elementChildren(list).map((effect) => Object.freeze(compact({
@@ -1447,7 +1465,7 @@ function parseColorNode(node: OoxmlXmlElement | undefined, theme: PresentationTh
   });
 }
 
-function parseTablePaintColor(node: OoxmlXmlElement | undefined, theme: PresentationTheme, rich: boolean | undefined, alwaysRecord?: boolean) {
+function parseTablePaintColor(node: OoxmlXmlElement | undefined, theme: PresentationTheme | undefined, rich: boolean | undefined, alwaysRecord?: boolean) {
   const result = parseColorNode(node, theme);
   if (!node || !rich) return result;
   if (!alwaysRecord && node.name.localName === 'srgbClr' && !elementChildren(node).length) return result;
@@ -1455,14 +1473,14 @@ function parseTablePaintColor(node: OoxmlXmlElement | undefined, theme: Presenta
 }
 
 /** Theme changes resolve authored scheme references again without altering their native values. */
-function schemeBase(theme: PresentationTheme, scheme: string) {
+function schemeBase(theme: PresentationTheme | undefined, scheme: string) {
   return theme?.colors?.[(theme?.colorMap ?? PPTX_STANDARD_COLOR_MAP)[scheme] ?? scheme];
 }
 
 type ColorTransform = { type: string; amount: number };
 
 function schemeFields(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype;
+  return !!value && typeof value === 'object' && Reflect.getPrototypeOf(value) === Object.prototype;
 }
 function schemeTransforms(value: unknown): readonly ColorTransform[] {
   if (!Array.isArray(value)) return [];
@@ -1470,8 +1488,8 @@ function schemeTransforms(value: unknown): readonly ColorTransform[] {
     schemeFields(transform) && typeof transform.type === 'string' && typeof transform.amount === 'number');
 }
 
-export function projectPptxSchemeColors<T>(value: T, theme: PresentationTheme, placeholder?: string): T;
-export function projectPptxSchemeColors(value: unknown, theme: PresentationTheme, placeholder?: string): unknown {
+export function projectPptxSchemeColors<T>(value: T, theme: PresentationTheme | undefined, placeholder?: string): T;
+export function projectPptxSchemeColors(value: unknown, theme: PresentationTheme | undefined, placeholder?: string): unknown {
   if (!value || typeof value !== 'object') return value;
   if (Array.isArray(value)) {
     const items: readonly unknown[] = value;
@@ -1623,6 +1641,16 @@ function parseTabStops(tabList: OoxmlXmlElement) {
   }))));
 }
 
+type NativeParagraph = ReturnType<typeof parseParagraph>;
+type NativeRun = NativeParagraph['runs'][number];
+export type PresentationRun = {
+  readonly [K in ProjectionKeys<NativeRun>]?: ProjectionValue<NativeRun, K>;
+} & { readonly text: string };
+export type PresentationParagraph = Partial<Omit<NativeParagraph, 'runs'>> & {
+  readonly text: string;
+  readonly runs: readonly PresentationRun[];
+};
+
 function parseRun(run: OoxmlXmlElement, theme: PresentationTheme, index: number, relationshipMap: RelationshipMap | undefined, sourceContext: PaintContext | undefined) {
   const properties = firstChild(run, 'rPr');
   const text = firstChild(run, 't') ? elementText(firstChild(run, 't')) : elementText(run);
@@ -1717,7 +1745,7 @@ function parseTextSpacing(node: OoxmlXmlElement) {
   return undefined;
 }
 
-function parseTable(table: OoxmlXmlElement, theme: PresentationTheme, shapeId: string, relationshipMap: RelationshipMap, addResource: ResourceLookup, sourceContext: PaintContext | undefined) {
+function parseTable(table: OoxmlXmlElement, theme: PresentationTheme | undefined, shapeId: string, relationshipMap: RelationshipMap, addResource: ResourceLookup, sourceContext: PaintContext | undefined) {
   const properties = firstChild(table, 'tblPr');
   const tableTheme = tableReferenceTheme(theme);
   const tableContext = sourceContext && { ...sourceContext, tablePaint:true };
@@ -1785,7 +1813,7 @@ function parseTable(table: OoxmlXmlElement, theme: PresentationTheme, shapeId: s
   };
 }
 
-function parseChart(entries: OoxmlArchiveEntries, partPath: string, packageModel: DrawingModel, theme: PresentationTheme, chartWorkbooks?: ChartWorkbooks) {
+function parseChart(entries: OoxmlArchiveEntries, partPath: string, packageModel: DrawingModel, theme: PresentationTheme | undefined, chartWorkbooks?: ChartWorkbooks) {
   const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
   const root = rootElement(document);
   const styles = packageModel ? readPptxChartStyleParts(entries, packageModel, partPath) : {};
@@ -1944,7 +1972,7 @@ function chartValues(node: OoxmlXmlElement | undefined) {
   const cache = multi ?? firstDescendant(node, 'numCache') ?? firstChild(node, 'numLit');
   const count = integer(attribute(firstChild(cache, 'ptCount'), 'val'), 0);
   if (count > points.length && count <= 1_048_576 && count <= points.length * 256 + 4096) {
-    const values = Array(count).fill('');
+    const values = Array<string>(count).fill('');
     for (const point of points) {
       const idx = integer(attribute(point, 'idx'), -1);
       if (idx >= 0 && idx < count) values[idx] = elementText(firstDescendant(point, 'v'));

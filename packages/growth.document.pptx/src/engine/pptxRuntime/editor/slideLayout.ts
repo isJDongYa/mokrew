@@ -1,3 +1,4 @@
+import type {DesignPart} from '../presentation/presentationModel.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot, PresentationTheme } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -114,15 +115,15 @@ export function setPptxAstSlideLayout(ast: PresentationSnapshot, command: Presen
     inverse: Object.freeze({ kind: 'pptx.internal.restore', commandKind: command.kind }) });
 }
 
-export function projectPptxSlideDesign(ast: PresentationSnapshot, slide: PresentationSlide, layout: Record<string, any>, master: Record<string, any>, previousLayout: any, previousMaster: any, sourceEntries: OoxmlArchiveEntries) {
+export function projectPptxSlideDesign(ast: PresentationSnapshot, slide: PresentationSlide, layout: DesignPart | undefined, master: DesignPart | undefined, previousLayout: any, previousMaster: any, sourceEntries: OoxmlArchiveEntries) {
   const { themes } = ast.presentation;
   const fallbackTheme = slide.themeSource?.fallbackPart && themes.find(({ partPath }: Record<string, any>) => partPath === slide.themeSource.fallbackPart);
   const theme = projectPptxSlideTheme(slide.themeSource, layout, master, fallbackTheme);
   const authored = pptxAuthoredElementsForLayout(slide, previousLayout, previousMaster, ast.dirtyFields);
   const painted = projectSlidePaint(authored, slide.id, ast.dirtyFields, theme);
   const native = copyPptxTextBodies(ast, slide);
-  const resources = new Map();
-  const addResource = (part: Record<string, unknown>, mime: unknown) => { resources.set(part, mime); return part; };
+  const resources = new Map<string, string | undefined>();
+  const addResource = (part: string, mime?: string) => { resources.set(part, mime); return part; };
   const markup = projectPptxLayoutMarkup(ast, slide, native, theme, sourceEntries, addResource);
   const text = refreshPptxLayoutText(ast, slide, native, painted, layout, master, markup.text);
   const inheritedBackground = layout?.background ?? master?.background ?? DEFAULT_BACKGROUND;
@@ -151,19 +152,20 @@ export function projectPptxSlideDesign(ast: PresentationSnapshot, slide: Present
   return { nextSlide, text, resources };
 }
 
-function projectSlidePaint(shapes: readonly PresentationDrawing[], slideId: string, dirtyFields: Record<string, any>, theme: PresentationTheme) {
+function projectSlidePaint(shapes: readonly PresentationDrawing[], slideId: string, dirtyFields: PresentationSnapshot['dirtyFields'], theme: PresentationTheme | undefined) {
   return Object.freeze(shapes.map(shape => {
     const fields = dirtyFields[`pptx:shape:${slideId}:${shape.id}`] ?? [];
     const next = { ...shape };
-    for (const key of ['fill', 'line', 'effects', 'appearance3d', 'chartAppearance']) {
+    function update<K extends 'fill' | 'line' | 'effects' | 'appearance3d' | 'chartAppearance'>(key: K) {
       if (!fields.includes(key) && shape[key]) next[key] = projectPptxSchemeColors(shape[key], theme);
     }
+    for (const key of ['fill', 'line', 'effects', 'appearance3d', 'chartAppearance'] as const) update(key);
     if (shape.children) next.children = projectSlidePaint(shape.children, slideId, dirtyFields, theme);
     return Object.freeze(next);
   }));
 }
 
-export function refreshPptxLayoutText(ast: PresentationSnapshot, slide: PresentationSlide, native: Record<string, any>, elements: readonly PresentationDrawing[], layout: Record<string, any>, master: Record<string, any>, projectText: (...args: any[]) => any) {
+export function refreshPptxLayoutText(ast: PresentationSnapshot, slide: PresentationSlide, native: Record<string, any>, elements: readonly PresentationDrawing[], layout: DesignPart | undefined, master: DesignPart | undefined, projectText: (...args: any[]) => any) {
   if (!native) return { elements, dirtyFields: ast.dirtyFields };
   const boxes = { ...native.boxes };
   const dirtyFields = { ...ast.dirtyFields };

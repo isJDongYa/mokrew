@@ -48,7 +48,7 @@ function stagePictureSources(ast: PresentationSnapshot, command: PresentationEdi
   const placement = insertion ? pptxContentPlacement(ast, slide, command, 'picture') : undefined;
   const id = placement?.id ?? current!.id;
   const asset = painted ?? preparePptxPictureInput(command);
-  const preserveOriginal = !insertion && command.compressionEditData === 'retain' && !!current!.pictureSources.original;
+  const preserveOriginal = !insertion && command.compressionEditData === 'retain' && !!current?.pictureSources?.original;
   const sources = prepareSources(ast, id, asset, command, sourceEntries);
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);
   let syntax;
@@ -65,7 +65,7 @@ function stagePictureSources(ast: PresentationSnapshot, command: PresentationEdi
     picture = projectInsertedPicture(syntax, slide, sources, profile);
   } else {
     const [embedded, vector] = sources.map(source => pictureReference(slide, source));
-    const original = (painted || preserveOriginal) && current!.pictureSources.original;
+    const original = (painted || preserveOriginal) && current?.pictureSources?.original;
     const originalBytes = readPptxResourceBytes(ast, sourceEntries, original?.resourceId);
     const originalSize = originalBytes ? pptxPhysicalPictureSize(originalBytes, original.mimeType) : undefined;
     const physicalSize = (asset.svg && pptxPhysicalPictureSize(asset.svg, PPTX_SVG_MIME))

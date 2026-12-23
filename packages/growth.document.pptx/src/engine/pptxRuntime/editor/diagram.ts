@@ -31,7 +31,7 @@ export const diagramEditCommands = new Set([
 export function editPptxDiagramAst(ast: PresentationSnapshot, slide: PresentationSlide, shape: PresentationDrawing, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries) {
   if (shape.diagram?.readOnlyReason) throw new Error('Unsupported PPTX diagram layout is read-only');
   const original: import('../presentation/diagramModel.js').DiagramMarkup | undefined = shape.diagramMarkup;
-  if (!original?.drawing || !original.data) throw new Error('Native diagram source or drawing is unavailable');
+  if (!shape.diagram || !original?.drawing || !original.data) throw new Error('Native diagram source or drawing is unavailable');
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);
   // Node text and embedded pictures affect only the logical and cached
   // drawing records. Keep the immutable style and layout parts by identity.
@@ -51,9 +51,10 @@ export function editPptxDiagramAst(ast: PresentationSnapshot, slide: Presentatio
   const parts = Object.fromEntries(Object.entries(docs).map(([slot, doc]) => [slot, root(doc)]));
   const { data, drawing } = parts;
   if (!data || !drawing) throw new Error('Native diagram source or drawing is unavailable');
-  const viewport = { ...shape.diagram.viewport, pptxBranchLayout: true };
+  const previousDiagram = shape.diagram;
+  const viewport = { ...previousDiagram.viewport, pptxBranchLayout: true };
   const editProcess = (action: () => void) => {
-    const reverse = shape.diagram.appearance.direction === 'rtl';
+    const reverse = previousDiagram.appearance.direction === 'rtl';
     if (reverse) reflectProcess(drawing, viewport);
     action();
     if (reverse) reflectProcess(drawing, viewport);
@@ -133,11 +134,11 @@ export function editPptxDiagramAst(ast: PresentationSnapshot, slide: Presentatio
 export function splitPptxDiagramAst(ast: PresentationSnapshot, slide: PresentationSlide, shape: PresentationDrawing, sourceEntries: OoxmlArchiveEntries, target = 'shapes') {
   if (!['shapes','text'].includes(target)) throw new Error('Unknown SmartArt conversion target');
   const drawing = shape.diagramMarkup?.drawing;
-  if (!drawing) throw new Error('Native diagram drawing is unavailable');
+  if (!shape.diagram || !drawing) throw new Error('Native diagram drawing is unavailable');
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);
-  const activePart = (part: Record<string, any>) => part && root(processMarkupCompatibility(part.syntax, SUPPORTED_PPTX_NAMESPACES));
+  const activePart = (part?: import('../presentation/diagramModel.js').DiagramMarkup[string]) => part && root(processMarkupCompatibility(part.syntax, SUPPORTED_PPTX_NAMESPACES));
   const { drawing: active } = resolveDiagramDrawing(modelRecords(activePart(shape.diagramMarkup.data)) as Parameters<typeof resolveDiagramDrawing>[0],
-    activePart(drawing), activePart(shape.diagramMarkup.quickStyle));
+    root(processMarkupCompatibility(drawing.syntax, SUPPORTED_PPTX_NAMESPACES)), activePart(shape.diagramMarkup.quickStyle));
   const reserved = new Set(['1', ...(ast.authoredShapeIdsBySlide?.[slide.id] ?? []),
     ...(ast.retiredIdentities.shapes[slide.id] ?? [])]);
   const collect = (item: PresentationDrawing) => {

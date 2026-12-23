@@ -89,14 +89,14 @@ export function duplicatePptxAstDrawing(ast: PresentationSnapshot, command: Pres
     const id = ids.get(shape.id);
     const position = shape.id === source.shape.id
       ? { name, ...(bounds ? { bounds, transformExplicit: true } : {}) } : {};
-    const endpoint = (value: Record<string, unknown>) => {
+    const endpoint = (value: PresentationDrawing['startConnection']) => {
       if (!value || !nodes.has(value.shapeId)) return undefined;
       const target = plan.ids.get(value.shapeId) ?? value.shapeId;
       return target === value.shapeId ? value : Object.freeze({ ...value, shapeId: target });
     };
     const connections = shape.type === 'connector'
       ? { startConnection: endpoint(shape.startConnection), endConnection: endpoint(shape.endConnection) } : {};
-    const fill = shape.fill?.kind === 'image' && ast.pictureFillAssets?.[shape.fill.partPath]
+    const fill = shape.fill?.kind === 'image' && shape.fill.partPath && ast.pictureFillAssets?.[shape.fill.partPath]
       && ast.dirtyFields[nodeKey(shape.id)]?.includes('pictureFill')
       ? Object.freeze({ ...shape.fill, relationshipId: copyPictureRelationship(ast, slide, id) }) : shape.fill;
     const table = shape.type === 'table' ? remapTable(shape, id) : undefined;

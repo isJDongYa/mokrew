@@ -130,7 +130,7 @@ function validateConnection(slide: PresentationSlide, connectorId: string, value
   if (!target) throw new Error(`PPTX shape was not found: ${shapeId}`);
   const index = nonnegativeInteger(value.index, `${field}.index`);
   if (target.locks?.noSelect) throw new RangeError('The target shape does not allow attachment');
-  if (!target.geometry?.connections?.[index]) throw new RangeError('Choose a valid connection site on a shape on the current slide');
+  if (!target.geometry || !("connections" in target.geometry) || !target.geometry.connections?.[index]) throw new RangeError('Choose a valid connection site on a shape on the current slide');
   return Object.freeze({ shapeId, index });
 }
 
