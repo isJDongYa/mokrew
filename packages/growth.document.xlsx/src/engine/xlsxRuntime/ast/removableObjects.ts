@@ -1,15 +1,20 @@
-import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlXmlElement, OoxmlXmlDocument } from '@mokrew/document/opc/ooxml/index';
 import { sheetAxes,sheetColumn,sheetRange } from '@mokrew/document/sheet-layout';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements,findOoxmlElements,firstOoxmlElement,getOoxmlAttribute,visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { cellOffset } from './gridIndex.js';
 
-type Node=Record<string,any>;
+import type {XlsxPackageSource} from './packageSource.js';
+import type {XlsxWorksheetModel, XlsxWorksheetDrawing} from '../spreadsheet/spreadsheetTypes.js';
+type Workbook={
+  source: XlsxPackageSource;
+  worksheets: ReadonlyMap<string,XlsxWorksheetModel & {opaqueSource?:boolean}>;
+};
 type Item={id:string;category:string;name:string;cell?:string;protected?:string;media?:string;mime?:string;rotation?:number;clearFallback?:boolean};
 type Relation={source:string;id:string;type:string;mode:string;resolved?:string};
-export function embeddedShapes(tree?:Node){
-  const shapes=new Map<number,Node[]>();
-  if(tree)visitOoxmlElements(tree,(element:Node)=>{
+export function embeddedShapes(tree?:OoxmlXmlDocument){
+  const shapes=new Map<number,OoxmlXmlElement[]>();
+  if(tree)visitOoxmlElements(tree,element=>{
     if(!['oleObject','control'].includes(element.name.localName))return;
     const id=Number(getOoxmlAttribute(element,'','shapeId'));
     if(!shapes.has(id))shapes.set(id,[]);
@@ -20,8 +25,8 @@ export function embeddedShapes(tree?:Node){
 
 // Both preview and edit must recognize the same unambiguous Package layout.
 // Inspect only the XML nodes, content types and OPC edges, never the .bin data.
-export function worksheetPackageAttachment(sheetPart:string,sheetTree:Node,drawingTree:Node|undefined,
-  target:Node,objects:Node[],relations:Relation[],contentType:(path:string)=>string|undefined){
+export function worksheetPackageAttachment(sheetPart:string,sheetTree:OoxmlXmlDocument,drawingTree:OoxmlXmlDocument|undefined,
+  target:XlsxWorksheetDrawing,objects:OoxmlXmlElement[],relations:readonly Relation[],contentType:(path:string)=>string|undefined){
   const {numericId,attachmentPartPath:payload,resourcePartPath:image,drawingPartPath:part}=target;
   if(target.kind!=='attachment'||target.attachment?.unavailable||target.indirectObject||target.resourceDiagnostic||target.external||target.camera||
     objects.length!==1||!payload||!image||!part||!/(?:^|\/)embeddings\/[^/]+\.bin$/iu.test(payload)||
@@ -31,7 +36,7 @@ export function worksheetPackageAttachment(sheetPart:string,sheetTree:Node,drawi
   const root=firstOoxmlElement(sheetTree,ns,'worksheet');
   if(!root||childOoxmlElements(root,ns,'oleObjects').length!==1||childOoxmlElements(root,ns,'drawing').length!==1)return;
   const container=firstOoxmlElement(root,ns,'oleObjects'),object=objects[0]!;
-  if(!childOoxmlElements(container!,ns,'oleObject').includes(object as OoxmlXmlElement)||
+  if(!childOoxmlElements(container!,ns,'oleObject').includes(object)||
     getOoxmlAttribute(object,'','progId')!=='Package'||getOoxmlAttribute(object,'','link')!==undefined||
     !['0','false',undefined].includes(getOoxmlAttribute(object,'','autoLoad')))return;
   const props=firstOoxmlElement(object,ns,'objectPr');
@@ -49,10 +54,10 @@ export function worksheetPackageAttachment(sheetPart:string,sheetTree:Node,drawi
     (preview!==undefined&&!local(sheetPart,preview,'image',image)&&!local(sheetPart,preview,'oleObject',payload))||
     !local(sheetPart,ref,'drawing',part)||!local(part,target.relationshipId,'image',image)||
     relations.filter(edge=>edge.mode==='Internal'&&edge.resolved===part).length!==1)return;
-  const refs=(tree:Node)=>{
+  const refs=(tree:OoxmlXmlElement)=>{
     const values:string[]=[];
-    visitOoxmlElements({children:[tree]},(el:Node)=>{
-      for(const attr of el.attributes)if([r,OOXML_NAMESPACE.strictRelationshipAttributes].includes(attr.name.namespaceUri))
+    visitOoxmlElements({children:[tree]},el=>{
+      for(const attr of el.attributes)if(attr.name.namespaceUri===r||attr.name.namespaceUri===OOXML_NAMESPACE.strictRelationshipAttributes)
         values.push(attr.value);
     });
     return values;
@@ -64,9 +69,9 @@ export function worksheetPackageAttachment(sheetPart:string,sheetTree:Node,drawi
     const xdr='http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing';
     const drawing=firstOoxmlElement(drawingTree,xdr,'wsDr');
     if(!drawing)return;
-    const ids=findOoxmlElements(drawing,xdr,'cNvPr').filter((el:Node)=>Number(getOoxmlAttribute(el,'','id'))===numericId);
+    const ids=findOoxmlElements(drawing,xdr,'cNvPr').filter(el=>Number(getOoxmlAttribute(el,'','id'))===numericId);
     if(ids.length!==1)return;
-    const anchor=childOoxmlElements(drawing,xdr,undefined).find((el:Node)=>findOoxmlElements(el,xdr,'cNvPr').includes(ids[0]!));
+    const anchor=childOoxmlElements(drawing,xdr,undefined).find(el=>findOoxmlElements(el,xdr,'cNvPr').includes(ids[0]!));
     if(!anchor||!['oneCellAnchor','twoCellAnchor','absoluteAnchor'].includes(anchor.name.localName)||
       findOoxmlElements(anchor,xdr,'cNvPr').length!==1||!firstOoxmlElement(anchor,xdr,'pic'))return;
     if(refs(anchor).length!==1)return;
@@ -76,7 +81,7 @@ export function worksheetPackageAttachment(sheetPart:string,sheetTree:Node,drawi
 
 // Only the worksheet and its DrawingML anchors are inspected. Never load or
 // execute an embedded object, and never delete its preview as a normal image.
-export function removableObjects(ast:Node,request:{sheetId:string;ranges:string[];floatingOnly?:boolean}){
+export function removableObjects(ast:Workbook,request:{sheetId:string;ranges:string[];floatingOnly?:boolean}){
   const sheet=ast.worksheets.get(request.sheetId);
   if(!sheet||sheet.opaqueSource||!Array.isArray(request.ranges)||!request.ranges.length)
     throw new Error('请选择工作表内的区域');
@@ -92,7 +97,7 @@ export function removableObjects(ast:Node,request:{sheetId:string;ranges:string[
   const embedded=embeddedShapes(tree),pending=new Set(embedded.keys());
   let axes:ReturnType<typeof sheetAxes>|undefined;
   const absolute=(x:number,y:number)=>{
-    axes??=sheetAxes({...sheet.layout,rows:sheet.rows.map((row:Node)=>({row:row.index,hidden:row.hidden,height:row.height})),columns:sheet.columnRanges});
+    axes??=sheetAxes({...sheet.layout,rows:sheet.rows.map(row=>({row:row.index,hidden:row.hidden,height:row.height})),columns:sheet.columnRanges});
     return {row:axes.rows.at(y),column:axes.columns.at(x)};
   };
   for(const drawing of sheet.drawings??[]){
@@ -102,10 +107,10 @@ export function removableObjects(ast:Node,request:{sheetId:string;ranges:string[
     const ole=objects.length>0||kind==='attachment'||kind==='control';
     const position=anchor.kind==='absolute'?absolute(anchor.x,anchor.y):anchor.from;
     if(!position||!inside(position.row,position.column))continue;
-    const attachment=kind==='attachment'&&!request.floatingOnly&&
-      sheet.drawings.filter((d:Node)=>d.numericId===numericId).length===1&&worksheetPackageAttachment(sheet.partPath,tree,
+    const attachment=tree&&kind==='attachment'&&!request.floatingOnly&&
+      sheet.drawings.filter(d=>d.numericId===numericId).length===1&&worksheetPackageAttachment(sheet.partPath,tree,
       ast.source.xmlParts.get(drawing.drawingPartPath)?.tree,drawing,objects,ast.source.relationships,
-      path=>ast.source.parts.find((part:Node)=>part.path===path)?.contentType);
+      path=>ast.source.parts.find(part=>part.path===path)?.contentType);
     const category=attachment?'attachment':ole?'ole':drawing.indirectObject?'other':kind==='image'?'picture':
       kind==='shape'?(drawing.textBox?'textbox':'shape'):'other';
     const reason=category==='ole'?'embedded':category==='other'?'unsupported':
@@ -119,7 +124,7 @@ export function removableObjects(ast:Node,request:{sheetId:string;ranges:string[
   const visited=new Set<string>();
   for(const {start,end} of areas){
     for(let index=cellOffset(sheet.cells,start);index<sheet.cells.length;index++){
-      const cell=sheet.cells[index];
+      const cell=sheet.cells[index]!;
       if(cell.row>end.row)break;
       if(cell.column<start.column||cell.column>end.column||visited.has(cell.reference))continue;
       const image=cell.metadata?.richValue?.localImage??cell.displayImage?.picture;
@@ -135,7 +140,7 @@ export function removableObjects(ast:Node,request:{sheetId:string;ranges:string[
 
 // Resolve the part from the current worksheet model. A request cannot name
 // an arbitrary package part or access an attachment thumbnail.
-export function worksheetPicture(ast:Node,request:{sheetId:string;drawingId:string}){
+export function worksheetPicture(ast:Workbook,request:{sheetId:string;drawingId:string}){
   const {sheetId,drawingId}=request;
   if(typeof drawingId!=='string')throw new TypeError('请选择图片');
   const cellPrefix=sheetId+':cell:';

@@ -58,7 +58,7 @@ export function applyXlsxChartDashboardEdit(entries: Map<string, Uint8Array>, ed
   for (const [index, metric] of metrics.entries()) {
     const row = 5 + 13 * Math.floor(index / 2);
     const column = 2 + 6 * (index % 2);
-    const anchor = { kind: 'twoCell', from: { row, column, columnOffset: 6 }, to: { row: row + 12, column: column + 6 } };
+    const anchor = { kind: 'twoCell' as const, from: { row, column, columnOffset: 6 }, to: { row: row + 12, column: column + 6 } };
     const { titleFormula, ...series } = metric;
     applyXlsxAddChartEdit(entries, { ...series, sheetId: destination.id, name: series.title, chartType, categoriesFormula, anchor }, titleFormula);
   }

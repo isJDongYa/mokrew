@@ -1,3 +1,4 @@
+import {isList} from './array.js';
 import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { sheetRange } from '@mokrew/document/sheet-layout';
 import { childOoxmlElements,firstOoxmlElement,findOoxmlElements,getOoxmlAttribute,
@@ -16,7 +17,7 @@ const extName=(n: OoxmlXmlElement)=>n.kind==='element'&&n.name.namespaceUri===ch
 // Another plot's wrapper or a future extension must remain untouched.
 const filtered=(plot: OoxmlXmlElement)=>(n: OoxmlXmlElement)=>extName(n)&&!!nameOf(plot)&&n.name.localName==='filtered'+nameOf(plot)+'Series';
 const references=(n: OoxmlXmlElement)=>extName(n)&&['fullRef','formulaRef'].includes(n.name.localName);
-const val=(n: any,k: string)=>Number(getOoxmlAttribute(child(n,k)??n,'','val'));
+const val=(n: OoxmlXmlElement | undefined,k: string)=>Number(getOoxmlAttribute(child(n,k)??n,'','val'));
 const extension=(owner: OoxmlXmlElement,create=false)=>{
   const ns=owner.name.namespaceUri,p=owner.name.prefix;
   let list=child(owner,'extLst');
@@ -31,12 +32,12 @@ const extension=(owner: OoxmlXmlElement,create=false)=>{
   return items;
 };
 
-function remove(owner: OoxmlXmlElement,match: (...args: any[]) => any){
+function remove(owner: OoxmlXmlElement,match: (node:OoxmlXmlElement)=>boolean){
   const list=child(owner,'extLst');
   if(!list)return;
   for(const ext of extension(owner)){
-    if(!ext.children.some(match))continue;
-    ext.children=ext.children.filter(n=>!match(n));
+    if(!ext.children.some(n=>n.kind==='element'&&match(n)))continue;
+    ext.children=ext.children.filter(n=>n.kind!=='element'||!match(n));
     if(!childOoxmlElements(ext).length)list.children.splice(list.children.indexOf(ext),1);
   }
   if(!childOoxmlElements(list).length)owner.children.splice(owner.children.indexOf(list),1);
@@ -62,7 +63,7 @@ export function setFullReference(reference: OoxmlXmlElement | undefined,original
 
 // Projection only for one-dimensional, same-sheet chart formula references.
 // Commas in quoted sheet names must not be mistaken for union operators.
-function excludedIndices(full: any,selected: string){
+function excludedIndices(full: string,selected: string){
   if(full.length>8192||selected?.length>8192)return;
   const whole=sheetRange(full);
   if(!whole||!selected)return;
@@ -100,7 +101,7 @@ export function importNativeChartFilter(area: OoxmlXmlElement){
   for(const plot of childOoxmlElements(area,ns)){
     if(!nameOf(plot))continue;
     const visible=childOoxmlElements(plot,ns,'ser');
-    const hidden=extension(plot).flatMap(ext=>(ext.children as OoxmlXmlElement[]).filter(filtered(plot)))
+    const hidden=extension(plot).flatMap(ext=>childOoxmlElements(ext).filter(filtered(plot)))
       .map(wrapper=>child(wrapper,'ser')).filter(Boolean);
     if(!visible.length)continue;
     for(const ser of hidden){
@@ -119,11 +120,11 @@ export function importNativeChartFilter(area: OoxmlXmlElement){
       const ranges=[];
       for(const type of ['numRef','strRef']){
         for(const ref of findOoxmlElements(ser!,ns,type)){
-          const meta=extension(ref).flatMap(ext=>(ext.children as OoxmlXmlElement[]).filter(references));
+          const meta=extension(ref).flatMap(ext=>childOoxmlElements(ext).filter(references));
           if(!meta.length)continue;
           const data=(k: string)=>text(child(meta.find(n=>(n).name.localName===k),'sqref')!);
           const f=child(ref,'f'),full=data('fullRef'),selection=text(f!)??data('formulaRef');
-          const excluded=full&&excludedIndices(full,selection);
+          const excluded=full?excludedIndices(full,selection):undefined;
           if(excluded?.length&&!hiddenCategories)hiddenCategories=excluded;
           // External sometimes rewrites the displayed areas as the union of
           // non-hidden rows, dropping a category exclusion. Only flag its
@@ -144,7 +145,7 @@ export function importNativeChartFilter(area: OoxmlXmlElement){
         }
       }
       if(!unionHint&&ranges.length===2&&ranges[0]!.points.length===ranges[1]!.points.length&&
-        (ranges[0]!.excluded as number[]).join()===(ranges[1]!.excluded as number[]).join())unionHint=ranges;
+        ranges[0]!.excluded.join()===ranges[1]!.excluded.join())unionHint=ranges;
     }
   }
   return {hiddenSeries,hiddenCategories:hiddenCategories??[],...(unionHint?{unionHint}:{})};
@@ -153,24 +154,26 @@ export function importNativeChartFilter(area: OoxmlXmlElement){
 // Resolve only a unique, ordered match of both value and label against the
 // current sheet. A stale cache, duplicate pairs, or a genuine disjoint
 // selection must never override a valid source range.
-export function resolveChartExclusions(excluded: any[],hint: any,read: (...args: any[]) => any,visible: number[] | undefined){
+export function resolveChartExclusions(excluded: number[],hint: ReturnType<typeof importNativeChartFilter>['unionHint'],
+    read: (formula:string) => unknown,visible: number[] | undefined){
   if(!hint||hint.length!==2||!Array.isArray(visible)||!excluded?.length)return excluded;
   const [a,b]=hint;
+  if(!a||!b)return excluded;
   const left=read(a.full),right=read(b.full);
-  if(!left||!right||left.length!==right.length||visible.length+excluded.length!==left.length||
+  if(!isList(left)||!isList(right)||left.length!==right.length||visible.length+excluded.length!==left.length||
     visible.length<=a.points.length||excluded.join()!==a.excluded.join())return excluded;
   const masked=new Set(excluded);
-  const positions=new Map();
-  const key=(v: unknown,w: number)=>v==null||w==null?undefined:JSON.stringify([String(v),String(w)]);
+  const positions=new Map<string,number>();
+  const key=(v:unknown,w:unknown)=>v==null||w==null?undefined:JSON.stringify([String(v),String(w)]);
   for(const i of visible){
     if(masked.has(i))return excluded;
     const id=key(left[i],right[i]);
     if(id!==undefined)positions.set(id,positions.has(id)?-1:i);
   }
-  const keep=new Set();
+  const keep=new Set<number>();
   let last=-1;
   for(let i=0;i<a.points.length;i++){
-    const index=positions.get(key(a.points[i],b.points[i]));
+    const index=positions.get(key(a.points[i],b.points[i])??'');
     if(index===undefined||index<=last)return excluded;
     keep.add(index);
     last=index;

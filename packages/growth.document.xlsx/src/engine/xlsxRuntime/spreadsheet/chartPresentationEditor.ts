@@ -1,9 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 
-type XmlName = { localName: string; namespaceUri: string; qualifiedName: string; prefix: string };
-type Element = { kind: 'element'; name: XmlName; attributes: { name: XmlName; value: string }[]; children: XmlNode[] };
-type XmlNode = Element | { kind: 'text' | 'cdata' | 'comment' | 'processing-instruction'; value?: string };
+import type {OoxmlXmlElement as Element} from '@mokrew/document/opc/ooxml/index';
 type ChartContext = { ns: string; prefix: string; root: Element; area: Element };
 type Edit = { kind: string; visibleOnly?:boolean; blanks?:string; axisId?: string; seriesIndex?: number; pointIndex?:number; secondary?: boolean;
   minimum?: number | null; maximum?: number | null; logarithmicBase?: number | null; position?: string; showValue?: boolean;
@@ -18,14 +16,14 @@ const legendPositions = new Set(['b', 't', 'l', 'r']);
 
 export function editChartPresentation(chart: ChartContext, edit: Edit): void {
   const { ns, prefix, root, area } = chart;
-  const child = (parent: Element | undefined, local: string) => parent && firstOoxmlElement(parent, ns, local) as Element | undefined;
-  const children = (parent: Element, local?: string) => childOoxmlElements(parent, ns, local) as Element[];
+  const child = (parent: Element | undefined, local: string) => parent && firstOoxmlElement(parent, ns, local);
+  const children = (parent: Element, local?: string) => childOoxmlElements(parent, ns, local);
   const attr = (element: Element | undefined, name = 'val') => getOoxmlAttribute(element, '', name) as string | undefined;
   const value = (element: Element | undefined, name: string) => attr(child(element, name));
   const set = (element: Element, value: string | number) => setOoxmlAttribute(element, ooxmlName('', 'val', ''), String(value));
   const node = (local: string, val?: string | number, parts: Element[] = []): Element => {
     const attrs = val === undefined ? [] : [{ name: ooxmlName('', 'val', ''), value: String(val) }];
-    return ooxmlElement(ooxmlName(prefix, local, ns), attrs as never[], parts as never[]) as Element;
+    return ooxmlElement(ooxmlName(prefix, local, ns), attrs, parts);
   };
 
   function replace(parent: Element, local: string, replacement: Element | undefined, following: string[]) {

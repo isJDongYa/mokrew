@@ -2,10 +2,9 @@ import { freePaths, worksheetShapePresets, worksheetWordArt } from '@mokrew/xlsx
 import { ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
 
 type Name = { prefix: string; namespace: string };
-type QName = ReturnType<typeof ooxmlName>;
-type Attribute = { name: QName; value: string };
-type Node = {kind:'element'; name:QName; attributes:Attribute[]; children: (Node | {kind:'text'; value:string})[]};
-const makeElement = ooxmlElement as unknown as (name:QName, fields: Attribute[], children:Node[]) => Node;
+import type {OoxmlXmlElement as Node} from '@mokrew/document/opc/ooxml/index';
+import { isList } from './array.js';
+const makeElement = ooxmlElement;
 type ShapeEdit = {
     flipH?: boolean; flipV?: boolean;
     kind: string; name?: unknown; geometry?: unknown; fill?: unknown; stroke?: unknown;
@@ -19,12 +18,12 @@ export function createShapeGeometry(prefix:string,namespace:string,geometry:stri
     if (!worksheetShapePresets.has(geometry)) throw new TypeError('Choose a supported worksheet shape');
     if (!Object.hasOwn(freePaths,geometry)) return a('prstGeom',{prst:geometry},[a('avLst')]);
     const vertices=points??freePaths[geometry];
-    if (!Array.isArray(vertices) || vertices.length<2 || vertices.length>1024) throw new Error('Invalid number of vertices');
+    if (!isList(vertices) || vertices.length<2 || vertices.length>1024) throw new Error('Invalid number of vertices');
     const commands=vertices.map((pt,i)=>{
-        if (!pt || ![pt.x,pt.y].every(n=>Number.isFinite(n)&&n>=0&&n<=100)) throw new Error('Invalid shape vertex');
+        if (!pt || typeof pt!=='object' || !('x' in pt) || !('y' in pt) || typeof pt.x!=='number' || typeof pt.y!=='number' || ![pt.x,pt.y].every(n=>Number.isFinite(n)&&n>=0&&n<=100)) throw new Error('Invalid shape vertex');
         return a(i?'lnTo':'moveTo',{},[a('pt',{x:String(Math.round(pt.x*100)),y:String(Math.round(pt.y*100))})]);
     });
-    if (geometry==='curve' && commands.length===4) commands.splice(1,3,a('cubicBezTo',{},commands.slice(1).flatMap(c=>c.children as Node[])));
+    if (geometry==='curve' && commands.length===4) commands.splice(1,3,a('cubicBezTo',{},commands.slice(1).flatMap(c=>c.children.filter(child=>child.kind==='element'))));
     if (geometry==='freeform') commands.push(a('close'));
     return a('custGeom',{},[a('avLst'),a('gdLst'),a('ahLst'),a('cxnLst'),a('rect',{l:'l',t:'t',r:'r',b:'b'}),
         a('pathLst',{},[a('path',{w:'10000',h:'10000',fill:geometry==='freeform'?'norm':'none'},commands)])]);

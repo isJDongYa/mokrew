@@ -1,10 +1,9 @@
 import {childOoxmlElements,firstOoxmlElement,getOoxmlAttribute,ooxmlElement,ooxmlName,setOoxmlAttribute}
   from '@mokrew/document/opc/ooxml/xmlAst';
 
-type Element={kind:'element';name:{prefix:string;namespaceUri:string;localName:string};children:Node[]};
-type Node=Element|{kind:'text'|'cdata'|'comment'|'processing-instruction'};
+import type {OoxmlXmlElement as Element} from '@mokrew/document/opc/ooxml/index';
 const fields=['layoutTarget','xMode','yMode','wMode','hMode','x','y','w','h'];
-const child=(e:Element|undefined,ns:string,field:string)=>e&&firstOoxmlElement(e,ns,field) as Element|undefined;
+const child=(e:Element|undefined,ns:string,field:string)=>e&&firstOoxmlElement(e,ns,field);
 const numeric=(field:string)=>field.length===1;
 // Number() also accepts JavaScript integer prefixes and non-XML whitespace.
 const layoutDouble=/^[ \t\r\n]*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?[ \t\r\n]*$/u;
@@ -35,10 +34,10 @@ export function readChartLayout(owner:Element|undefined){
 export function editChartLayout(owner:Element,change:unknown){
   if(change===undefined)return;
   const {prefix,namespaceUri:ns}=owner.name;
-  const create=(name:string)=>ooxmlElement(ooxmlName(prefix,name,ns)) as Element;
-  const layouts=childOoxmlElements(owner,ns,'layout') as Element[];
+  const create=(name:string)=>ooxmlElement(ooxmlName(prefix,name,ns));
+  const layouts=childOoxmlElements(owner,ns,'layout');
   let layout=layouts[0];
-  const list=layout?childOoxmlElements(layout,ns,'manualLayout') as Element[]:[];
+  const list=layout?childOoxmlElements(layout,ns,'manualLayout'):[];
   if(layouts.length>1||list.length>1)throw new Error('图表包含重复手工布局，无法确定目标。');
   let manual=list[0];
   if(change===null){
@@ -52,7 +51,7 @@ export function editChartLayout(owner:Element,change:unknown){
   for(const [field,value] of Object.entries(change)){
     const index=fields.indexOf(field);
     if(index<0 || value!==null&&!valid(field,value))throw new RangeError('图表手工布局参数无效：'+field);
-    const matches=childOoxmlElements(manual,ns,field) as Element[];
+    const matches=childOoxmlElements(manual,ns,field);
     if(matches.length>1)throw new Error('图表手工布局参数重复：'+field);
     const old=matches[0];
     if(value===null){if(old)manual.children=manual.children.filter(n=>n!==old);continue}

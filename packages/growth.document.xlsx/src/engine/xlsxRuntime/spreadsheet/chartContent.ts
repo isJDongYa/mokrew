@@ -58,8 +58,8 @@ export function parseWordChartContent(pkg: OfficePackage<OoxmlXmlDocument>, part
     const mask=childElements(firstChild(chart,'extLst'),'ext').find(n=>getOoxmlAttribute(n,'','uri')==='urn:mokrew:xlsx:chart-selection:1');
     const hidden=firstChild(mask,'hidden');
     let native;
-    if(!hidden&&plotArea&&(descendants(plotArea,'ser').some((n: Record<string, any>)=>n.name.namespaceUri===chart2012)||
-        descendants(plotArea,'fullRef').some((n: Record<string, any>)=>n.name.namespaceUri===chart2012))){
+    if(!hidden&&plotArea&&(descendants(plotArea,'ser').some(n=>n.name.namespaceUri===chart2012)||
+        descendants(plotArea,'fullRef').some(n=>n.name.namespaceUri===chart2012))){
         plotArea=structuredClone(plotArea);
         native=importNativeChartFilter(plotArea);
     }
@@ -315,21 +315,21 @@ export function parseWordDiagramContent(pkg: OfficePackage<OoxmlXmlDocument>, in
     readonly data?: string;
     readonly layout?: string;
     readonly quickStyle?: string;
-    readonly colors?: string; drawing?: any; points?: any[]; edges?: any[] }): OfficeWordDiagramContent | undefined {
+    readonly colors?: string; drawing?: string; points: readonly OoxmlXmlElement[]; edges: readonly OoxmlXmlElement[] }): OfficeWordDiagramContent | undefined {
     if (!input.data || !pkg.hasPart(input.data))
         return undefined;
     const dataRoot = parsePartRoot(pkg, input.data);
     if (!dataRoot)
         return undefined;
     const drawing = input.drawing;
-    const nodes = input.points!.map(parseDiagramNode);
-    const connections = input.edges!.map(parseDiagramConnection);
+    const nodes = input.points.map(parseDiagramNode);
+    const connections = input.edges.map(parseDiagramConnection);
     const layoutRoot = input.layout ? parsePartRoot(pkg, input.layout) : undefined;
     const styleRoot = input.quickStyle ? parsePartRoot(pkg, input.quickStyle) : undefined;
     const colorsRoot = input.colors ? parsePartRoot(pkg, input.colors) : undefined;
     const algorithm = firstDescendant(layoutRoot, 'alg');
     const layoutType = diagramLayoutType(valueOf(algorithm, 'type'));
-    const layoutDirection = diagramLayoutDirection(valueOf(descendants(algorithm, 'param').find((param: any) => valueOf(param, 'type') === 'linDir')));
+    const layoutDirection = diagramLayoutDirection(valueOf(descendants(algorithm, 'param').find(param => valueOf(param, 'type') === 'linDir')));
     const layoutName = definitionTitle(layoutRoot);
     const styleName = definitionTitle(styleRoot);
     const colorName = definitionTitle(colorsRoot);
@@ -415,7 +415,7 @@ function parseChartSeries(element: OoxmlXmlElement): OfficeWordChartSeries {
     return {
         ...chartColors(element),
         pointColors:Object.fromEntries(childElements(element,'dPt').map(n=>{
-            const source=descendants(n,'sourcePoint').find((item: Record<string, any>)=>item.name.namespaceUri==='urn:mokrew:xlsx:source-point:1');
+            const source=descendants(n,'sourcePoint').find(item=>item.name.namespaceUri==='urn:mokrew:xlsx:source-point:1');
             return [integerValue(source)??integerValue(firstChild(n,'idx')),chartColors(n)];
         })),
         index: integerValue(firstChild(element, 'idx')) ?? 0,
@@ -653,7 +653,7 @@ function childElements(parent: OoxmlXmlParent | undefined, localName?: string): 
 function firstChild(parent: OoxmlXmlElement | undefined, localName: string) {
     return childElements(parent, localName)[0];
 }
-function descendants(parent: OoxmlXmlElement | undefined, localName: string): any {
+function descendants(parent: OoxmlXmlParent | undefined, localName: string): OoxmlXmlElement[] {
     if (!parent)
         return [];
     const result = [];
@@ -665,9 +665,9 @@ function descendants(parent: OoxmlXmlElement | undefined, localName: string): an
     return result;
 }
 function firstDescendant(parent: OoxmlXmlParent | undefined, localName: string): OoxmlXmlElement | undefined {
-    return descendants(parent as OoxmlXmlElement, localName)[0];
+    return descendants(parent, localName)[0];
 }
-function textValue(element: OoxmlXmlElement | undefined): any {
+function textValue(element: OoxmlXmlElement | undefined): string {
     if (!element)
         return '';
     return element.children.map((node) => node.kind === 'text' || node.kind === 'cdata'
@@ -735,7 +735,7 @@ function automaticNumberProperty<Key extends string>(key: Key, value: string | u
     return number === undefined ? {} : { [key]: number } as Partial<Record<Key, number>>;
 }
 function finiteNumber(value: string | number | undefined): number | undefined {
-    if (value === undefined || (value as typeof value & { trim: (...args: any[]) => any }).trim() === '')
+    if (value === undefined || typeof value==='string' && value.trim() === '')
         return undefined;
     const number = Number(value);
     return (Number.isFinite(number) ? number : undefined)!;

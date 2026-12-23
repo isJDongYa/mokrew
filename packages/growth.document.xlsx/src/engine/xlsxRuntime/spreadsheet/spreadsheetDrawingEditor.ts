@@ -1,7 +1,7 @@
-import type { SpreadsheetEdit, XlsxCommentAnchorEdit, XlsxCommentAnchorPointEdit } from './spreadsheetTypes.js';
+import type { XlsxWorksheetDrawing, XlsxWorksheetModel } from './spreadsheetTypes.js';
 import type {
   OoxmlArchiveEntries, OoxmlPackageRelationship, OoxmlRelationshipMutation, OoxmlXmlAttribute,
-  OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode, OoxmlXmlText,
+  OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode,
 } from '@mokrew/document/opc/ooxml/index';
 import type { parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { convertStrictDrawingPercentages } from './conformanceLexicals.js';
@@ -42,26 +42,87 @@ import { identifyXlsxDrawing } from './objectIdentity.js';
 
 const DRAWING_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.drawing+xml';
 const CHART_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.drawingml.chart+xml';
+import type { DrawingAnchor } from './worksheetFormControls.js';
+import {isList} from './array.js';
+type DrawingPoint = Parameters<typeof xlsxMarkerValues>[0];
+type Context = ReturnType<typeof drawingContext>;
+type Owner = Pick<Context,'sheet'|'inspection'>;
+type Drawing = ReturnType<typeof openDrawing>;
+type DrawingKey = {sheetId:string;drawingId:string};
+type InsertTarget = {sheetId:string;anchor:DrawingAnchor};
+type ImageSource = Parameters<typeof storeWorksheetImage>[2];
+type Chart = ReturnType<typeof chartEditingContext>;
+type ChartParts = Pick<Chart,'context'|'root'|'area'|'ns'|'prefix'>;
+type ChartReader = (formula:string, full?:boolean, vector?:boolean) => ChartValues|undefined;
+type ChartCache = {root:OoxmlXmlElement;ns:string;prefix:string;part:string;document:OoxmlXmlDocument};
+type Effect = {kind:string;color?:string;amount?:number};
+type Paint = {kind:'gradient';color:string;end:string;angle?:number} |
+    {kind:'pattern';color:string;end:string;pattern:string} | ({kind:'image';tile?:boolean} & ImageSource);
+type ImageLink = {key:ReturnType<typeof ooxmlName>;id:string};
+type TextStyle = {
+    range?:{start:number;end:number}; font?:string; size?:number; valign?:string; align?:string; indent?:number; preset?:string;
+    rotation3d?:string; outline?:{width?:number;color:string;dash?:string}|null;
+    color?:string; paint?:Paint; effect?:Effect; bold?:boolean; italic?:boolean; underline?:boolean; strike?:boolean; clear?:boolean;
+};
+type PictureStyle = {mode?:string;brightness?:number;transparent?:string|null};
+type DrawingStyle = {
+    hidden?:boolean; order?:string; flipH?:boolean; flipV?:boolean; fromShape?:string; geometry?:string;
+    points?:readonly {x:number;y:number}[]; opacity?:number; fill?:string; stroke?:string; strokeTheme?:string;
+    resetBorder?:boolean; lineWidth?:number; lineOpacity?:number; dash?:string; rotation3d?:string;
+    pictureShape?:string; picture?:PictureStyle; text?:TextStyle; effect?:Effect;
+};
+type ChartValues = readonly (string|number|undefined)[];
+type ChartSpec = {valuesFormula:string;name?:string;nameFormula?:string};
+type ChartData = {categories?:ChartValues;values?:ChartValues};
+type PivotChart = {source:string;format:number;data:ChartData};
+type ChartSeries = ChartSpec & {index:number;names?:ChartValues;data:ChartData};
+type ChartOptions = {grouping?:string;markers?:boolean;pieVariant?:string;scatterStyle?:string};
+type AddChart = InsertTarget & ChartOptions & {
+    name:string; chartType:string; title?:string; categoriesFormula?:string; valuesFormula:string;
+    seriesName?:string; seriesNameFormula?:string; extraSeries?:readonly ChartSpec[];
+    categoryAxis?:string; manualLayout?:Parameters<typeof editChartLayout>[1]; legend?:boolean; showPercentLabels?:boolean;
+};
+type ChartSelection = {kind?:string;series:readonly number[];categories:readonly number[];seriesOrder?:readonly number[]};
+type ChartSource = {source:string;includesHeader?:boolean;rows:boolean};
+type ChartElements = {
+    horizontal?:boolean; vertical?:boolean; horizontalTitle?:string; verticalTitle?:string;
+    horizontalGrid?:boolean; verticalGrid?:boolean; horizontalMinorGrid?:boolean; verticalMinorGrid?:boolean;
+    secondaryHorizontal?:boolean; secondaryVertical?:boolean; secondaryHorizontalTitle?:string; secondaryVerticalTitle?:string;
+    dropLines?:boolean;hiLowLines?:boolean;upDownBars?:boolean;
+    manualLayout?:Parameters<typeof editChartLayout>[1]; axisId?:string; axisLine?:string|null; barGap?:number;
+    builtInStyle?:number; dataTable?:boolean; dataTableKeys?:boolean; grid?:boolean;
+    remove?:string; seriesIndex?:number; smooth?:boolean; titleOverlay?:boolean;
+};
+type ChartAppearance = {element?:string;color?:string;pointIndex?:number;seriesIndex?:number;reset?:boolean;
+    shadow?:boolean;line?:boolean;text?:TextStyle};
+type ChartChange = DrawingKey & (
+    | ({kind:'sheet.setChartElements'} & ChartElements)
+    | {kind:'sheet.setChartTitle';title:string}
+    | ({kind:'sheet.setChartSelection'} & ChartSelection)
+    | ({kind:'sheet.setChartAppearance'} & ChartAppearance)
+    | ({kind:'sheet.setChartSource'} & ChartSource)
+    | ({kind:'sheet.setChartDataLabels'|'sheet.setChartErrorBars'|'sheet.setChartSecondaryAxis'|'sheet.setChartAxisScale'|'sheet.setChartLegend'|'sheet.setChartDisplay'} & Parameters<typeof editChartPresentation>[1])
+);
 const EMU_PER_PIXEL = 9_525;
 const strictSpreadsheetDrawing = 'http://purl.oclc.org/ooxml/drawingml/spreadsheetDrawing';
 const CHART_TYPES = new Map([['bar', 'barChart'], ['horizontalBar', 'barChart'], ['line', 'lineChart'],
     ['pie', 'pieChart'], ['scatter', 'scatterChart'], ['area', 'areaChart'], ['radar', 'radarChart'],
     ['stock', 'stockChart'], ['combo', 'barChart']]);
 
-export function applyXlsxAddImageEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
+export function applyXlsxAddImageEdit(entries: Map<string, Uint8Array>, edit: InsertTarget & ImageSource & {name:string;alt?:string}) {
     validateText(edit.name, 'image name');
     validateText(edit.alt ?? '', 'image alternative text');
     const before = snapshotXlsxPartState(entries);
     const context = drawingContext(entries, edit.sheetId);
     const drawing = ensureDrawing(entries, context);
-    const mediaPart = storeWorksheetImage(entries, context.inspection.parts.workbook, edit as Parameters<typeof storeWorksheetImage>[2]);
+    const mediaPart = storeWorksheetImage(entries, context.inspection.parts.workbook, edit);
     const relationshipId = linkWorksheetImage(entries, drawing.partPath, mediaPart, context.inspection.profile);
     appendDrawing(entries, drawing, edit.anchor, createPicture(drawing, nextDrawingId(drawing.root), edit, relationshipId));
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze(diffXlsxPartState(before, entries));
 }
 
-export function applyXlsxAddCameraEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
+export function applyXlsxAddCameraEdit(entries: Map<string, Uint8Array>, edit: InsertTarget & {name:string;source:string;dataBase64:string}) {
     validateText(edit.name, 'camera name');
     validateAnchor(edit.anchor);
     const context = drawingContext(entries,edit.sheetId);
@@ -85,7 +146,7 @@ export function applyXlsxAddCameraEdit(entries: Map<string, Uint8Array>, edit: S
     parseXlsxWorksheetModel(entries,edit.sheetId);
 }
 
-export function applyXlsxAddAttachmentEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
+export function applyXlsxAddAttachmentEdit(entries: Map<string, Uint8Array>, edit: {sheetId:string;cell:string;fileName:string;dataBase64:string;previewBase64:string}) {
     const context=drawingContext(entries,edit.sheetId);
     const {spreadsheetml:ns,relationshipAttributes:r,documentRelationships:owner}=context.inspection.profile;
     if(ns!==OOXML_NAMESPACE.spreadsheetml) throw new Error('Native embedded packages require Transitional OOXML');
@@ -163,7 +224,7 @@ export function applyXlsxAddCheckboxEdit(entries: Map<string,Uint8Array>, edit: 
     });
 }
 
-export function addNativeSlicerDrawing(entries: Map<string, Uint8Array>,edit: SpreadsheetEdit) {
+export function addNativeSlicerDrawing(entries: Map<string, Uint8Array>,edit: InsertTarget & {caption?:string;name:string;table?:boolean}) {
     const context=drawingContext(entries,edit.sheetId);
     const drawing=ensureDrawing(entries,context);
     const xdr=drawing.root.name.namespaceUri;
@@ -199,18 +260,18 @@ export function addNativeSlicerDrawing(entries: Map<string, Uint8Array>,edit: Sp
     appendDrawing(entries,drawing,edit.anchor,alternate);
 }
 
-export function applyXlsxInsertDrawingShapeEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
+export function applyXlsxInsertDrawingShapeEdit(entries: Map<string, Uint8Array>, edit: InsertTarget & Parameters<typeof createWorksheetShape>[0]) {
     const context = drawingContext(entries, edit.sheetId);
     const drawing = ensureDrawing(entries, context);
     const xdr = drawing.root.name.namespaceUri;
     const a = xdr === strictSpreadsheetDrawing ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
-    const shape = createWorksheetShape(edit as Parameters<typeof createWorksheetShape>[0],nextDrawingId(drawing.root),{ prefix:drawing.root.name.prefix, namespace:xdr },
+    const shape = createWorksheetShape(edit,nextDrawingId(drawing.root),{ prefix:drawing.root.name.prefix, namespace:xdr },
         { prefix:ensureNamespace(drawing.root,'a',a),namespace:a });
     appendDrawing(entries,drawing,edit.anchor,shape);
     parseXlsxWorksheetModel(entries,edit.sheetId);
 }
 
-function releaseDrawingResource(entries: Map<string, Uint8Array>,drawing: Record<string, any>,target: Record<string, any>) {
+function releaseDrawingResource(entries: Map<string, Uint8Array>,drawing: Pick<Drawing,'partPath'|'root'>,target: {relationshipId?:string}) {
     const relationshipId = target.relationshipId;
     // Several pictures (including grouped shapes) may embed the same r:id.
     let shared = false;
@@ -230,14 +291,14 @@ function releaseDrawingResource(entries: Map<string, Uint8Array>,drawing: Record
     }
 }
 
-export function applyXlsxReplaceDrawingImageEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
+export function applyXlsxReplaceDrawingImageEdit(entries: Map<string, Uint8Array>, edit: DrawingKey & ImageSource) {
     const { context, target, drawing, object } = objectEditingContext(entries, edit);
     const xdr = drawing.root.name.namespaceUri;
     const fill = object.name.localName === 'pic' && firstOoxmlElement(object, xdr, 'blipFill');
     const blip = fill && childOoxmlElements(fill).find(item => item.name.localName === 'blip'
         && ([OOXML_NAMESPACE.drawingml,OOXML_NAMESPACE.strictDrawingml] as readonly string[]).includes(item.name.namespaceUri));
     if (target.kind !== 'image' || !blip) throw new Error('XLSX replacement requires a selected floating picture');
-    const media = storeWorksheetImage(entries, context.inspection.parts.workbook, edit as Parameters<typeof storeWorksheetImage>[2]);
+    const media = storeWorksheetImage(entries, context.inspection.parts.workbook, edit);
     const relationship = linkWorksheetImage(entries, drawing.partPath, media, context.inspection.profile);
     const ns = context.inspection.profile.relationshipAttributes;
     const prefix = ensureNamespace(drawing.root, 'r', ns);
@@ -248,7 +309,7 @@ export function applyXlsxReplaceDrawingImageEdit(entries: Map<string, Uint8Array
     parseXlsxWorksheetModel(entries, edit.sheetId);
 }
 
-export function applyXlsxSetDrawingCropEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
+export function applyXlsxSetDrawingCropEdit(entries: Map<string, Uint8Array>, edit: DrawingKey & {crop:Record<'left'|'right'|'top'|'bottom',number>;anchor?:DrawingAnchor}) {
     const { target, drawing, object } = objectEditingContext(entries, edit);
     const xdr = drawing.root.name.namespaceUri;
     const a = xdr === strictSpreadsheetDrawing ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
@@ -256,7 +317,7 @@ export function applyXlsxSetDrawingCropEdit(entries: Map<string, Uint8Array>, ed
     if (!fill) throw new Error('XLSX crop requires a selected floating picture');
     const locks = findOoxmlElements(object,a,'picLocks')[0];
     if (locks && ['1','true'].includes(getOoxmlAttribute(locks,'','noCrop')!)) throw new Error('XLSX picture crop is locked');
-    const keys = { l:'left', t:'top', r:'right', b:'bottom' };
+    const keys = { l:'left', t:'top', r:'right', b:'bottom' } as const;
     const crop = edit.crop;
     if (!crop || Object.values(keys).some(side => !Number.isFinite(crop[side]) || crop[side] < -1 || crop[side] >= 1)) {
         throw new RangeError('XLSX crop fractions are outside the picture');
@@ -281,11 +342,11 @@ export function applyXlsxSetDrawingCropEdit(entries: Map<string, Uint8Array>, ed
         }
     }
     writeXlsxPartTree(entries,drawing.partPath,drawing.document);
-    if (edit.anchor) applyXlsxSetDrawingAnchorEdit(entries,edit);
+    if (edit.anchor) applyXlsxSetDrawingAnchorEdit(entries,{...edit,anchor:edit.anchor});
     else parseXlsxWorksheetModel(entries,edit.sheetId);
 }
 
-export function applyXlsxSetShapeTextEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
+export function applyXlsxSetShapeTextEdit(entries: Map<string, Uint8Array>, edit: DrawingKey & {text:string}) {
     const { drawing, object } = objectEditingContext(entries, edit);
     const ns=drawing.root.name.namespaceUri;
     if(object.name.localName!=='sp'||getOoxmlAttribute(object,'','textlink'))
@@ -312,7 +373,7 @@ export function applyXlsxSetShapeTextEdit(entries: Map<string, Uint8Array>, edit
         if(!prior)return node('p',[node('r',[textElement(prefix,'t',dml,line)])]);
         const copy=cloneOoxmlNode(prior);
         const runs=childOoxmlElements(copy,dml,'r');
-        const previous=runs.map(run=>firstOoxmlElement(run,dml,'t')?.children.map(text=>(text as OoxmlXmlText).value??'').join('')??'');
+        const previous=runs.map(run=>firstOoxmlElement(run,dml,'t')?.children.map(text=>'value' in text?text.value:'').join('')??'');
         if(i<paragraphs.length&&previous.join('')===line)return copy;
         if(findOoxmlElements(copy,dml,'fld').length)throw new Error('动态字段不能改写为普通文本。');
         const pieces=Array.from(line);
@@ -330,12 +391,12 @@ export function applyXlsxSetShapeTextEdit(entries: Map<string, Uint8Array>, edit
     });
     if(paragraphs.slice(next.length).some(p=>findOoxmlElements(p,dml,'fld').length))
         throw new Error('动态字段不能改写为普通文本。');
-    body.children=body.children.filter(n=>!paragraphs.includes(n as OoxmlXmlElement));
+    body.children=body.children.filter(n=>n.kind!=='element'||!paragraphs.includes(n));
     body.children.push(...next);
     writeXlsxPartTree(entries,drawing.partPath,drawing.document);
 }
 
-export function applyXlsxSetDrawingAlternativeTextEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
+export function applyXlsxSetDrawingAlternativeTextEdit(entries: Map<string, Uint8Array>, edit: DrawingKey & {alt:string}) {
     validateText(edit.alt, 'drawing alternative text');
     const { drawing, object } = objectEditingContext(entries, edit);
     const properties = drawingObjectProperties(object);
@@ -344,7 +405,7 @@ export function applyXlsxSetDrawingAlternativeTextEdit(entries: Map<string, Uint
     writeXlsxPartTree(entries, drawing.partPath, drawing.document);
 }
 
-function objectEditingContext(entries: OoxmlArchiveEntries, edit: SpreadsheetEdit) {
+function objectEditingContext(entries: OoxmlArchiveEntries, edit: DrawingKey) {
     const context = drawingContext(entries, edit.sheetId);
     const target = parseXlsxWorksheetModel(entries, edit.sheetId).drawings.find(item => item.id === edit.drawingId);
     if (!target) throw new Error(`XLSX drawing was not found: ${edit.drawingId}`);
@@ -355,11 +416,11 @@ function objectEditingContext(entries: OoxmlArchiveEntries, edit: SpreadsheetEdi
     return { context, target, drawing, object };
 }
 
-export function applyXlsxAddChartEdit(entries: Map<string, Uint8Array>, edit: Record<string, any>, titleReference?: string) {
+export function applyXlsxAddChartEdit(entries: Map<string, Uint8Array>, edit: AddChart, titleReference?: string) {
     return addChart(entries, edit, undefined, titleReference);
 }
 
-export function applyXlsxCopyChartEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
+export function applyXlsxCopyChartEdit(entries: Map<string, Uint8Array>, edit: DrawingKey & InsertTarget & {sourceSheetId:string}) {
     validateAnchor(edit.anchor);
     const before = snapshotXlsxPartState(entries);
     const source = drawingContext(entries,edit.sourceSheetId,true);
@@ -394,8 +455,8 @@ export function applyXlsxCopyChartEdit(entries: Map<string, Uint8Array>, edit: S
     const copiedPart = uniquePart(entries,path.posix.dirname(sourcePart),'chart-copy-','.xml');
     cloneXlsxPartGraph(entries,readXlsxPackageGraph(entries),sourcePart,copiedPart,path.posix.basename(copiedPart,'.xml'));
     qualifyStandaloneChartReferences(entries,copiedPart,source);
-    const replacements = new Map();
-    const upsert: Record<string, any>[] = [];
+    const replacements = new Map<string,string>();
+    const upsert: OoxmlRelationshipMutation[] = [];
     visitOoxmlElements({children:[object]},node=>{
         for (const attribute of node.attributes) {
             if (attribute.name.namespaceUri!==profile.relationshipAttributes) continue;
@@ -410,18 +471,18 @@ export function applyXlsxCopyChartEdit(entries: Map<string, Uint8Array>, edit: S
                 destinationRelations.push(copy as OoxmlPackageRelationship);
                 upsert.push(copy);
             }
-            attribute.value = replacements.get(relation.id);
+            attribute.value = replacements.get(relation.id)!;
         }
     });
     if (!upsert.some(relation=>relation.target===relative(drawing.partPath,copiedPart)))
         throw new Error('图表对象没有与图表部件建立关联。');
-    updateOoxmlRelationships(entries,drawing.partPath,{upsert: upsert as OoxmlRelationshipMutation[]},xlsxPartDrafts(entries));
+    updateOoxmlRelationships(entries,drawing.partPath,{upsert},xlsxPartDrafts(entries));
     appendDrawing(entries,drawing,edit.anchor,object);
     parseXlsxWorksheetModel(entries,edit.sheetId);
     return Object.freeze(diffXlsxPartState(before,entries));
 }
 
-function addChart(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit, pivot: Record<string, any> | undefined, titleReference?: string) {
+function addChart(entries: Map<string, Uint8Array>, edit: AddChart, pivot: PivotChart | undefined, titleReference?: string) {
     validateText(edit.name, 'chart name');
     validateText(edit.title ?? '', 'chart title');
     if (!CHART_TYPES.has(edit.chartType))
@@ -447,7 +508,7 @@ function addChart(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit, pivot
     const categories = !pivot&&edit.categoriesFormula ? chartVector(read,edit.categoriesFormula) : undefined;
     const data = specs.map((spec, index) => {
         const values = pivot ? undefined : chartVector(read,spec.valuesFormula);
-        if(categories && values.length!==categories.length)throw new Error('图表分类与数值的点数必须一致。');
+        if(categories && values?.length!==categories.length)throw new Error('图表分类与数值的点数必须一致。');
         const names = spec.nameFormula===undefined ? undefined : chartSeriesTitle(read,spec.nameFormula,spec.name);
         return {...spec,index,names,data:pivot?.data??{categories,values}};
     });
@@ -463,7 +524,7 @@ function addChart(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit, pivot
     return Object.freeze(diffXlsxPartState(before, entries));
 }
 
-export function applyXlsxCreatePivotChartEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit, workbookName: string) {
+export function applyXlsxCreatePivotChartEdit(entries: Map<string, Uint8Array>, edit: Omit<AddChart,'valuesFormula'> & {cell:string}, workbookName: string) {
     const context = drawingContext(entries, edit.sheetId);
     const active = sheetAddress(edit.cell);
     const report = active && context.workbook.advancedData?.pivotTables.find(table => {
@@ -507,7 +568,7 @@ export function applyXlsxCreatePivotChartEdit(entries: Map<string, Uint8Array>, 
     return Object.freeze(diffXlsxPartState(before, entries));
 }
 
-function chartOwnerDrawings(entries: OoxmlArchiveEntries,{sheet,inspection}: Record<string, any>) {
+function chartOwnerDrawings(entries: OoxmlArchiveEntries,{sheet,inspection}: Owner) {
     if(sheet.kind!=='chartSheet')return parseXlsxWorksheetModel(entries,sheet.id).drawings;
     const root=firstOoxmlElement(readXlsxPartTree(entries,sheet.partPath),inspection.profile.spreadsheetml,'chartsheet');
     return parseXlsxWorksheetDrawings(entries,root,{
@@ -517,7 +578,7 @@ function chartOwnerDrawings(entries: OoxmlArchiveEntries,{sheet,inspection}: Rec
     });
 }
 
-function chartEditingContext(entries: OoxmlArchiveEntries, edit: SpreadsheetEdit, context = drawingContext(entries, edit.sheetId),
+function chartEditingContext(entries: OoxmlArchiveEntries, edit: DrawingKey, context = drawingContext(entries, edit.sheetId),
     drawings = chartOwnerDrawings(entries,context)) {
     const drawing = drawings.find(item => item.id === edit.drawingId && item.kind === 'chart');
     if (!drawing || !('chartPartPath' in drawing) || !drawing.chartPartPath) throw new Error('XLSX chart was not found in the worksheet');
@@ -536,7 +597,7 @@ function chartEditingContext(entries: OoxmlArchiveEntries, edit: SpreadsheetEdit
         const flag=firstOoxmlElement(firstOoxmlElement(root,ns,'chart')!,ns,'plotVisOnly');
         if(unionHint&&!['0','false'].includes(getOoxmlAttribute(flag,'','val')!)){
             const {visible}=chartSourcePositions(entries,context,unionHint[0]!.full,true,new Map())??{};
-            hiddenCategories=resolveChartExclusions(excluded as Parameters<typeof resolveChartExclusions>[0],unionHint,chartReferenceReader(entries,context),visible);
+            hiddenCategories=resolveChartExclusions(excluded,unionHint,chartReferenceReader(entries,context),visible);
         }
         if(hiddenSeries.length||hiddenCategories.length){
             const descriptor={root,area,ns,prefix:root.name.prefix,context};
@@ -553,14 +614,14 @@ function chartEditingContext(entries: OoxmlArchiveEntries, edit: SpreadsheetEdit
             // change) projects the same exclusions a second time.
             if(!firstOoxmlElement(root,ns,'pivotSource'))
                 populateChartCaches(descriptor,chartReferenceReader(entries,context));
-            projectChartPointIndices(entries,descriptor,undefined,new Set(hiddenCategories as number[]));
+            projectChartPointIndices(entries,descriptor,undefined,new Set(hiddenCategories));
             editChartSelection(descriptor,{series:hiddenSeries,categories:hiddenCategories});
         }
     }
     return { context, part, document, root, ns, area, prefix: ensureNamespace(root, 'c', ns) };
 }
 
-export function applyXlsxChartPresentationEdit(entries: Map<string, Uint8Array>, edit: Record<string, any>) {
+export function applyXlsxChartPresentationEdit(entries: Map<string, Uint8Array>, edit: ChartChange) {
     const chart = chartEditingContext(entries, edit);
     if(edit.kind==='sheet.setChartElements')editChartElements(chart,edit);
     else if(edit.kind==='sheet.setChartTitle')editChartTitle(chart,edit.title);
@@ -587,13 +648,13 @@ export function applyXlsxChartPresentationEdit(entries: Map<string, Uint8Array>,
             if(!Number.isInteger(edit.pointIndex)||edit.pointIndex<0||!source||edit.pointIndex>=chartPointCount(source,ns))
                 throw new Error('请选择有效的数据点。');
         }
-        editChartPresentation(chart as Parameters<typeof editChartPresentation>[0], edit as Parameters<typeof editChartPresentation>[1]);
+        editChartPresentation(chart, edit);
     }
     if(edit.kind==='sheet.setChartDisplay')projectChartPointIndices(entries,chart);
     writeChartPart(entries, chart.part, chart.document);
 }
 
-export function applyXlsxRefreshChartCachesEdit(entries: Map<string, Uint8Array>, edit: Record<string, any>) {
+export function applyXlsxRefreshChartCachesEdit(entries: Map<string, Uint8Array>, edit: DrawingKey) {
     const chart = chartEditingContext(entries, edit);
     const { context, root, ns } = chart;
     if (firstOoxmlElement(root, ns, 'pivotSource')) throw new Error('Refresh this chart through its PivotTable');
@@ -602,12 +663,12 @@ export function applyXlsxRefreshChartCachesEdit(entries: Map<string, Uint8Array>
     }
 }
 
-export function updateLinkedChartCaches(entries: Map<string, Uint8Array>,edit: Record<string, any>){
+export function updateLinkedChartCaches(entries: Map<string, Uint8Array>,edit: DrawingKey & {values:ReadonlyMap<string,ChartValues>}){
     const chart=chartEditingContext(entries,edit,drawingContext(entries,edit.sheetId,true));
     refreshChartCaches(entries,chart,(formula: string)=>edit.values.get(formula));
 }
 
-export function applyXlsxRefreshWorksheetChartsEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
+export function applyXlsxRefreshWorksheetChartsEdit(entries: Map<string, Uint8Array>, edit: {sheetId:string}) {
     const context = drawingContext(entries, edit.sheetId);
     const drawings = parseXlsxWorksheetModel(entries, edit.sheetId).drawings;
     const valuesOf = chartReferenceReader(entries, context);
@@ -620,13 +681,13 @@ export function applyXlsxRefreshWorksheetChartsEdit(entries: Map<string, Uint8Ar
     if (!refreshed) throw new Error('No local worksheet chart sources can be refreshed');
 }
 
-export function refreshChartCaches(entries: Map<string, Uint8Array>, chart: Record<string, any>, valuesOf: any,missingOnly=false) {
+export function refreshChartCaches(entries: Map<string, Uint8Array>, chart: ChartCache, valuesOf: ChartReader,missingOnly=false) {
     const refreshed=populateChartCaches(chart,valuesOf,missingOnly);
     if(refreshed)writeChartPart(entries,chart.part,chart.document);
     return refreshed;
 }
 
-function populateChartCaches({root,ns,prefix}: Record<string, any>,valuesOf: (...args: any[]) => any | undefined,missingOnly=false){
+function populateChartCaches({root,ns,prefix}: Pick<ChartCache,'root'|'ns'|'prefix'>,valuesOf: ChartReader,missingOnly=false){
     const referenceType = new Map([['numRef','numCache'],['strRef','strCache']]);
     let refreshed = 0;
     for (const [type, cacheType] of referenceType) {
@@ -647,7 +708,7 @@ function populateChartCaches({root,ns,prefix}: Record<string, any>,valuesOf: (..
             const format = numeric && (firstOoxmlElement(cache, ns, 'formatCode') ?? textElement(prefix, 'formatCode', ns, 'General'));
             const previousPoints = new Map(childOoxmlElements(cache, ns, 'pt')
                 .map(point => [Number(getOoxmlAttribute(point, '', 'idx')), point]));
-            const points = values.flatMap((value: string,index: number) => {
+            const points = values.flatMap((value,index) => {
                 if (value === undefined || value === '' || numeric && typeof value !== 'number') return [];
                 const old = previousPoints.get(index);
                 const visible = textElement(prefix, 'v', ns, String(value));
@@ -666,7 +727,7 @@ function populateChartCaches({root,ns,prefix}: Record<string, any>,valuesOf: (..
     return refreshed;
 }
 
-export function applyXlsxUpdateChartSeriesEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
+export function applyXlsxUpdateChartSeriesEdit(entries: Map<string, Uint8Array>, edit: DrawingKey & {seriesIndex:number;remove?:boolean;categoriesFormula?:string;valuesFormula?:string;seriesName?:string;seriesNameFormula?:string}) {
     const { context, part, document, root, ns, area, prefix } = chartEditingContext(entries, edit);
     const candidates = area ? findOoxmlElements(area, ns, 'ser').filter(series =>
         Number(getOoxmlAttribute(firstOoxmlElement(series, ns, 'idx'), '', 'val')) === edit.seriesIndex) : [];
@@ -699,7 +760,7 @@ export function applyXlsxUpdateChartSeriesEdit(entries: Map<string, Uint8Array>,
                 else if (childOoxmlElements(axis, ns, 'crossAx').some(id => obsolete.has(getOoxmlAttribute(id, '', 'val'))))
                     throw new Error('XLSX remaining axes still reference the removed plot');
             }
-            area.children = area.children.filter(node => !drop.has(node as OoxmlXmlElement));
+            area.children = area.children.filter(node => node.kind!=='element'||!drop.has(node));
         } else plot.children.splice(plot.children.indexOf(series), 1);
         all.filter(node => node !== series).sort((a, b) => order(a) - order(b)).forEach((item, index) => {
             setOoxmlAttribute(firstOoxmlElement(item, ns, 'order')!, ooxmlName('', 'val', ''), String(index));
@@ -736,7 +797,7 @@ export function applyXlsxUpdateChartSeriesEdit(entries: Map<string, Uint8Array>,
             (edit.categoriesFormula !== undefined && edit.valuesFormula !== undefined);
         if (paired && labels && labels.length !== numbers.length)
             throw new Error('图表分类与数值的点数必须一致。');
-        function rebind(owner: OoxmlXmlElement,kind: string,formula: string,next: Record<string, any>){
+        function rebind(owner: OoxmlXmlElement,kind: string,formula: string,next: ChartValues|undefined){
             const prior=wrapped(owner,kind);
             if(!prior)throw new Error('图表系列没有可更新的单一区域引用。');
             prior.children=textElement(prefix,'f',ns,formula).children;
@@ -744,19 +805,19 @@ export function applyXlsxUpdateChartSeriesEdit(entries: Map<string, Uint8Array>,
             populateChartCaches({root:owner,ns,prefix},()=>next);
         }
         if (edit.categoriesFormula !== undefined) {
-            if (categories) rebind(categories,categoryType,categoriesFormula,labels);
+            if (categories) rebind(categories,categoryType,edit.categoriesFormula,labels);
             else series.children.splice(series.children.indexOf(values),0,
-                referenceElement(ns,categoryKey,categoryType,categoriesFormula,labels,prefix));
+                referenceElement(ns,categoryKey,categoryType,edit.categoriesFormula,labels,prefix));
         }
-        if (edit.valuesFormula !== undefined) rebind(values,'numRef',valuesFormula,numbers);
+        if (edit.valuesFormula !== undefined) rebind(values,'numRef',edit.valuesFormula,numbers);
     }
     if (edit.seriesName !== undefined || edit.seriesNameFormula!==undefined) {
         const linked=edit.seriesNameFormula===undefined ? undefined :
             chartSeriesTitle(chartReferenceReader(entries,context),edit.seriesNameFormula,edit.seriesName);
-        if(!linked)validateText(edit.seriesName, 'chart series name');
+        if(!linked)validateText(edit.seriesName!, 'chart series name');
         const old = firstOoxmlElement(series, ns, 'tx');
-        const name = linked ? referenceElement(ns,'tx','strRef',edit.seriesNameFormula,linked,prefix) :
-            ooxmlElement(ooxmlName(prefix, 'tx', ns), [], [textElement(prefix, 'v', ns, edit.seriesName)]);
+        const name = linked ? referenceElement(ns,'tx','strRef',edit.seriesNameFormula!,linked,prefix) :
+            ooxmlElement(ooxmlName(prefix, 'tx', ns), [], [textElement(prefix, 'v', ns, edit.seriesName!)]);
         if (old) replace(old, name);
         else {
             const order = firstOoxmlElement(series, ns, 'order');
@@ -769,7 +830,7 @@ export function applyXlsxUpdateChartSeriesEdit(entries: Map<string, Uint8Array>,
 const convertiblePlots = new Set(['stockChart','pie3DChart','doughnutChart','ofPieChart','barChart', 'lineChart', 'areaChart', 'pieChart', 'radarChart']);
 const commonSeriesChildren = new Set(['idx', 'order', 'tx', 'spPr', 'dPt', 'dLbls', 'cat', 'val', 'extLst']);
 
-export function applyXlsxSetChartTypeEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
+export function applyXlsxSetChartTypeEdit(entries: Map<string, Uint8Array>, edit: DrawingKey & ChartOptions & {chartType:string}) {
     const { part, document, area, ns, prefix } = chartEditingContext(entries, edit);
     const plots = childOoxmlElements(area, ns).filter(element => element.name.localName.endsWith('Chart'));
     const next = CHART_TYPES.get(edit.chartType)!;
@@ -800,7 +861,7 @@ export function applyXlsxSetChartTypeEdit(entries: Map<string, Uint8Array>, edit
             const formula=(node: OoxmlXmlElement | undefined)=>node&&findOoxmlElements(node,ns,'f')[0]?.children.filter(n=>n.kind==='text'||n.kind==='cdata').map(n=>n.value).join('');
             const x=formula(category),y=formula(value);
             if(!y||scatter&&!x)throw new Error('需要引用工作表中已有的数值区域。');
-            const labels=(x&&read(x,true)) as ReturnType<typeof read>;
+            const labels=x?read(x,true):undefined;
             if(scatter&&(!labels?.length||!labels.some((v)=>typeof v==='number')||labels.some((v)=>v!=null&&typeof v!=='number')))
                 throw new Error('散点图的 X 轴需要数值区域。');
             if (!scatter && childOoxmlElements(clone, ns, 'errBars').some(bar =>
@@ -817,7 +878,7 @@ export function applyXlsxSetChartTypeEdit(entries: Map<string, Uint8Array>, edit
         if(next!=='pieChart')added.push(axis(ns,scatter?'valAx':'catAx','100001','100002',horizontal?'l':'b',prefix),
           axis(ns,'valAx','100002','100001',horizontal?'b':'l',prefix));
         const start=area.children.indexOf(plots[0]!);
-        area.children=area.children.filter(n=>!plots.includes(n as OoxmlXmlElement)&&!(n.kind==='element'&&['valAx','catAx','dateAx','serAx'].includes(n.name.localName)));
+        area.children=area.children.filter(n=>(n.kind!=='element'||!plots.includes(n))&&!(n.kind==='element'&&['valAx','catAx','dateAx','serAx'].includes(n.name.localName)));
         area.children.splice(start,0,...added);
         writeChartPart(entries,part,document);
         return;
@@ -836,7 +897,7 @@ export function applyXlsxSetChartTypeEdit(entries: Map<string, Uint8Array>, edit
         || node.name.namespaceUri !== ns || retain.has(node.name.localName)) }));
     const axes = childOoxmlElements(area, ns).filter(element => ['catAx', 'dateAx', 'valAx', 'serAx'].includes(element.name.localName));
     const ids = childOoxmlElements(source!, ns, 'axId').map(item => getOoxmlAttribute(item, '', 'val'));
-    const plot = chartPlot(ns, prefix, edit.chartType, changed, (ids.length === 2 ? ids : undefined) as string[],edit);
+    const plot = chartPlot(ns, prefix, edit.chartType, changed, ids.length === 2 && ids.every(id=>id!==undefined) ? ids : undefined,edit);
     if (plot.name.localName === source!.name.localName) {
         const grouping=firstOoxmlElement(source!,ns,'grouping');
         if(grouping&&edit.grouping)setOoxmlAttribute(grouping,ooxmlName('','val',''),edit.grouping);
@@ -865,7 +926,7 @@ export function applyXlsxSetChartTypeEdit(entries: Map<string, Uint8Array>, edit
         area.children.splice(area.children.indexOf(source!), 1, plot);
     }
     const horizontal = edit.chartType === 'horizontalBar';
-    if (next === 'pieChart') area.children = area.children.filter(element => !axes.includes(element as OoxmlXmlElement));
+    if (next === 'pieChart') area.children = area.children.filter(element => element.kind!=='element'||!axes.includes(element));
     else if (!axes.length) area.children.splice(area.children.indexOf(plot) + 1, 0,
         axis(ns, 'catAx', '100001', '100002', horizontal ? 'l' : 'b', prefix),
         axis(ns, 'valAx', '100002', '100001', horizontal ? 'b' : 'l', prefix));
@@ -876,7 +937,7 @@ export function applyXlsxSetChartTypeEdit(entries: Map<string, Uint8Array>, edit
     writeChartPart(entries, part, document);
 }
 
-export function applyXlsxSetChartCategoryAxisEdit(entries: Map<string, Uint8Array>, edit: Record<string, any>) {
+export function applyXlsxSetChartCategoryAxisEdit(entries: Map<string, Uint8Array>, edit: DrawingKey & {categoryAxis:string}) {
     const { context, part, document, area, ns, prefix } = chartEditingContext(entries, edit);
     const useDate = edit.categoryAxis === 'date';
     if (!useDate && edit.categoryAxis !== 'category') throw new Error('XLSX chart category axis type is invalid');
@@ -888,7 +949,7 @@ export function applyXlsxSetChartCategoryAxisEdit(entries: Map<string, Uint8Arra
     if (useDate && !categoryGroups.length) throw new Error('XLSX date axis requires numeric worksheet dates');
     for (const category of categoryGroups) {
         const ref = childOoxmlElements(category, ns).find(element => ['strRef', 'numRef'].includes(element.name.localName));
-        const formula = ref && firstOoxmlElement(ref, ns, 'f')?.children.map(item => (item as OoxmlXmlText).value ?? '').join('');
+        const formula = ref && firstOoxmlElement(ref, ns, 'f')?.children.map(item => 'value' in item?item.value:'').join('');
         if (!formula || /\[[^\]]+\]/u.test(formula)) throw new Error('XLSX date axis requires local worksheet category cell references');
         const value = chartData(entries, context, formula, formula).categories;
         const numeric = useDate ? (value ?? []).map(item => typeof item === 'number' && Number.isFinite(item) ? item : undefined) : value;
@@ -900,7 +961,7 @@ export function applyXlsxSetChartCategoryAxisEdit(entries: Map<string, Uint8Arra
     writeChartPart(entries, part, document);
 }
 
-export function applyXlsxSetChartTrendlineEdit(entries: Map<string, Uint8Array>, edit: Record<string, any>) {
+export function applyXlsxSetChartTrendlineEdit(entries: Map<string, Uint8Array>, edit: DrawingKey & {seriesIndex:number;trendType:string;forward?:number;period?:number;displayEquation?:boolean}) {
     const { context, part, document, area, ns, prefix } = chartEditingContext(entries, edit);
     if (edit.displayEquation !== undefined && typeof edit.displayEquation !== 'boolean') throw new Error('Invalid XLSX trendline equation visibility');
     const plotted = ['barChart', 'lineChart', 'areaChart', 'scatterChart'];
@@ -908,7 +969,7 @@ export function applyXlsxSetChartTrendlineEdit(entries: Map<string, Uint8Array>,
         .flatMap(plot => childOoxmlElements(plot, ns, 'ser')).filter(series =>
             Number(getOoxmlAttribute(firstOoxmlElement(series, ns, 'idx'), '', 'val')) === edit.seriesIndex);
     if (series.length !== 1) throw new Error('XLSX trendline requires one compatible data series');
-    const node = (local: string, val: number | undefined, children: OoxmlXmlNode[] = []) => ooxmlElement(ooxmlName(prefix, local, ns), val === undefined ? [] : [unqualified('val', val)], children);
+    const node = (local: string, val: number | string | undefined, children: OoxmlXmlNode[] = []) => ooxmlElement(ooxmlName(prefix, local, ns), val === undefined ? [] : [unqualified('val', val)], children);
     const [source] = series;
     const type=edit.trendType??'linear';
     if(!['linear','exp','movingAvg'].includes(type))throw new Error('不支持的趋势线类型。');
@@ -919,10 +980,10 @@ export function applyXlsxSetChartTrendlineEdit(entries: Map<string, Uint8Array>,
       throw new Error('移动平均周期必须在 2 至 255 之间且不大于数据点数量。');
     if(type==='exp'){
         const values=firstOoxmlElement(source!,ns,'val')??firstOoxmlElement(source!,ns,'yVal');
-        const formula=findOoxmlElements(values!,ns,'f')[0]?.children.map(c=>(c as OoxmlXmlText).value??'').join('');
+        const formula=findOoxmlElements(values!,ns,'f')[0]?.children.map(c=>'value' in c?c.value:'').join('');
         const points=(formula&&chartReferenceReader(entries,context)(formula,true,true)?.filter(p=>p!=null))||
-          findOoxmlElements(values!,ns,'v').map(n=>Number(n.children.map(c=>(c as OoxmlXmlText).value??'').join('')));
-        if(points.length<2||points.some(p=>!Number.isFinite(p)||(p as number)<=0))throw new Error('指数趋势线需要至少两个正数。');
+          findOoxmlElements(values!,ns,'v').map(n=>Number(n.children.map(c=>'value' in c?c.value:'').join('')));
+        if(points.length<2||points.some(p=>typeof p!=='number'||!Number.isFinite(p)||p<=0))throw new Error('指数趋势线需要至少两个正数。');
     }
     const lines = childOoxmlElements(source!, ns, 'trendline').filter(item => getOoxmlAttribute(firstOoxmlElement(item, ns, 'trendlineType'), '', 'val') === type);
     if (lines.length > 1) throw new Error('XLSX trendline edit needs a unique matching trendline');
@@ -980,7 +1041,7 @@ function configureChartCategoryAxis(axis: OoxmlXmlElement | undefined, ns: strin
     }
 }
 
-function appendPivotChartFormat(entries: Map<string, Uint8Array>, context: Record<string, any>, part: string, format: number) {
+function appendPivotChartFormat(entries: Map<string, Uint8Array>, context: Context, part: string, format: number) {
     const ns = context.inspection.profile.spreadsheetml;
     const document = readXlsxPartTree(entries, part);
     const root = document.children.find(element => element.kind === 'element')!;
@@ -1000,20 +1061,20 @@ function appendPivotChartFormat(entries: Map<string, Uint8Array>, context: Recor
 
 // Keep an alternate form shape in the same active branch as the reader.
 // A fallback can use the same drawing ID, so never search across branches.
-function formAnchorParent(root: OoxmlXmlElement,target: Record<string, any>) {
+function formAnchorParent(root: OoxmlXmlElement,target: XlsxWorksheetDrawing) {
     // A radio with an ambiguous owner can resolve it by moving. The
     // worksheet binding checks the source's read-only and macro flags.
-    if (target.hidden || target.control.disabled)
+    if (target.hidden || !target.control || target.control.disabled)
         throw Error('隐藏或停用的控件不能移动。');
     const controls=new Map([[target.control.id,target.control]]);
     for (const owner of childOoxmlElements(root,OOXML_NAMESPACE.markupCompatibility,'AlternateContent')) {
         const anchor=controlChoice(root,owner,controls);
-        if (anchor) return childOoxmlElements(owner).find(choice=>choice.children.includes(anchor as OoxmlXmlNode));
+        if (anchor) return childOoxmlElements(owner).find(choice=>choice.children.includes(anchor));
     }
     return root;
 }
 
-export function applyXlsxSetDrawingAnchorEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
+export function applyXlsxSetDrawingAnchorEdit(entries: Map<string, Uint8Array>, edit: DrawingKey & InsertTarget & {columnDigitWidth?:number}) {
     const before = snapshotXlsxPartState(entries);
     const context = drawingContext(entries, edit.sheetId);
     const model = parseXlsxWorksheetModel(entries, edit.sheetId);
@@ -1024,15 +1085,15 @@ export function applyXlsxSetDrawingAnchorEdit(entries: Map<string, Uint8Array>, 
         throw new Error('嵌入对象缺少可编辑的本地附件绑定，未移动。');
     const drawing = openDrawing(entries, context, target.drawingPartPath);
     const pair=target.camera && target.camera.legacyShapeId!=='0'
-        ? cameraPair(entries,drawing.partPath,drawing.root as Parameters<typeof cameraPair>[2],target.numericId) : undefined;
+        ? cameraPair(entries,drawing.partPath,drawing.root,target.numericId) : undefined;
     const parent=pair?.parent ?? (target.control ? formAnchorParent(drawing.root,target) : drawing.root);
-    const anchor = pair?.anchor ?? drawingAnchorById(parent as OoxmlXmlElement, target.numericId);
+    const anchor = pair?.anchor ?? drawingAnchorById(parent!, target.numericId);
     const replacement = createAnchor(drawing, edit.anchor, anchor.children.find((node): node is OoxmlXmlElement => node.kind === 'element' && !['from', 'to', 'pos', 'ext', 'clientData'].includes(node.name.localName)));
-    if (replacement.name.localName === anchor.name.localName) replacement.attributes = [...anchor.attributes] as OoxmlXmlAttribute[];
+    if (replacement.name.localName === anchor.name.localName) replacement.attributes = [...anchor.attributes];
     const client = firstOoxmlElement(anchor, anchor.name.namespaceUri, 'clientData');
     if (client) replacement.children[replacement.children.length - 1] = client;
     if(pair)moveCameraPair(entries,pair,model,edit.anchor);
-    (parent!.children as OoxmlXmlNode[]).splice((parent!.children as OoxmlXmlNode[]).indexOf(anchor as OoxmlXmlElement), 1, replacement);
+    parent!.children.splice(parent!.children.indexOf(anchor), 1, replacement);
     writeXlsxPartTree(entries, drawing.partPath, drawing.document);
     if (target.control || target.kind==='attachment')
         moveXlsxBoundObject(entries, edit.sheetId, target, model, edit.anchor, edit.columnDigitWidth);
@@ -1040,11 +1101,11 @@ export function applyXlsxSetDrawingAnchorEdit(entries: Map<string, Uint8Array>, 
     return Object.freeze(diffXlsxPartState(before, entries));
 }
 
-export function applyXlsxGroupDrawings(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
+export function applyXlsxGroupDrawings(entries: Map<string, Uint8Array>, edit: {sheetId:string;drawingIds:readonly string[]}) {
     const before=snapshotXlsxPartState(entries);
     const model=parseXlsxWorksheetModel(entries,edit.sheetId);
     const ids=edit.drawingIds;
-    if (!Array.isArray(ids) || !ids.length || new Set(ids).size!==ids.length) throw new TypeError('请选择不同的绘图对象');
+    if (!isList(ids) || !ids.length || new Set(ids).size!==ids.length) throw new TypeError('请选择不同的绘图对象');
     const items=model.drawings.filter(o=>ids.includes(o.id));
     const firstItem=items[0];
     if (!firstItem || items.length!==ids.length || new Set(items.map(o=>o.drawingPartPath)).size!==1)
@@ -1059,9 +1120,9 @@ export function applyXlsxGroupDrawings(entries: Map<string, Uint8Array>, edit: S
     const flags=firstItem.anchorSource;
     if (items.some(item=>item.anchorSource.printsWithSheet!==flags.printsWithSheet || item.anchorSource.locksWithSheet!==flags.locksWithSheet))
         throw new Error('所选对象的打印或锁定属性不同，请先统一属性');
-    const makeAnchor=({x,y,width,height}: Record<string, any>,node: OoxmlXmlElement)=>{
+    const makeAnchor=({x,y,width,height}: {x:number;y:number;width:number;height:number},node: OoxmlXmlElement)=>{
         const row=axes.rows.at(y),column=axes.columns.at(x);
-        const result=createAnchor(drawing,{kind:'oneCell',from:{row,column,rowOffset:y-axes.rows.offset(row),columnOffset:x-axes.columns.offset(column)},width,height} as XlsxCommentAnchorEdit,node);
+        const result=createAnchor(drawing,{kind:'oneCell',from:{row,column,rowOffset:y-axes.rows.offset(row),columnOffset:x-axes.columns.offset(column)},width,height},node);
         const client=firstOoxmlElement(result,ns,'clientData')!;
         if(!flags.printsWithSheet)client.attributes.push(unqualified('fPrintsWithSheet','0'));
         if(!flags.locksWithSheet)client.attributes.push(unqualified('fLocksWithSheet','0'));
@@ -1069,7 +1130,7 @@ export function applyXlsxGroupDrawings(entries: Map<string, Uint8Array>, edit: S
     };
     const extent=(name: string,w: number,h: number)=>a(name,[unqualified('cx',pixelsEmu(w)),unqualified('cy',pixelsEmu(h))]);
     const offset=(name: string,x: number,y: number)=>a(name,[unqualified('x',pixelsEmu(x)),unqualified('y',pixelsEmu(y))]);
-    function box(item: Record<string, any>) {
+    function box(item: XlsxWorksheetDrawing) {
         const {start,width,height}=sheetDrawingBox(axes,item.anchor);
         return {...start,width,height};
     }
@@ -1123,14 +1184,14 @@ export function applyXlsxGroupDrawings(entries: Map<string, Uint8Array>, edit: S
 }
 
 function drawingStyleOperations(art: string,prefix: string){
-    const make=(key: string,attrs: Record<string, any>={},children: OoxmlXmlNode[]=[])=>{
+    const make=(key: string,attrs: Record<string, string|number|boolean>={},children: OoxmlXmlNode[]=[])=>{
         const node=ooxmlElement(ooxmlName(prefix,key,art),Object.entries(attrs).map(([k,v])=>unqualified(k,String(v))),children);
         if(art===OOXML_NAMESPACE.strictDrawingml)convertStrictDrawingPercentages(node);
         return node;
     };
     const set=(node: OoxmlXmlElement | undefined,k: string | undefined,v: string | number | undefined)=>setOoxmlAttribute(node!,ooxmlName('',k!,''),v==null?undefined:String(v));
     const child=(node: OoxmlXmlElement | undefined,k: string)=>firstOoxmlElement(node!,art,k);
-    const validate=(value: unknown,options: Record<string, any>)=>{
+    const validate=<T extends string|boolean>(value:T,options:readonly T[])=>{
         if (!options.includes(value)) throw new RangeError('无效的绘图格式值');
         return value;
     };
@@ -1142,9 +1203,9 @@ function drawingStyleOperations(art: string,prefix: string){
         if (typeof color!=='string'||!/^#?[a-f\d]{6}$/iu.test(color)) throw new TypeError('请输入六位颜色值');
         return make('srgbClr',{val:color.replace('#','').toUpperCase()},opacity==null?[]:[make('alpha',{val:Math.round(bounded(opacity,0,1)*100000)})]);
     };
-    const put=(owner: OoxmlXmlElement | undefined,replaced: any[],node: OoxmlXmlElement | undefined,following: any[]=[])=>{
+    const put=(owner: OoxmlXmlElement | undefined,replaced: readonly string[],node: OoxmlXmlElement | undefined,following: readonly string[]=[])=>{
         const items=owner!.children;
-        const is=(n: OoxmlXmlNode,keys: Record<string, any>)=>n.kind==='element' && n.name.namespaceUri===art && keys.includes(n.name.localName);
+        const is=(n: OoxmlXmlNode,keys: readonly string[])=>n.kind==='element' && n.name.namespaceUri===art && keys.includes(n.name.localName);
         if (replaced.some(k=>child(owner,k))) owner!.children=items.filter(n=>!is(n,replaced));
         if (!node) return;
         const index=owner!.children.findIndex(n=>is(n,following));
@@ -1169,7 +1230,7 @@ function drawingStyleOperations(art: string,prefix: string){
         put(node,['scene3d'],make('scene3d',{},[
             make('camera',{prst}),make('lightRig',{rig:'threePt',dir:'t'})]),['sp3d','flatTx','extLst']);
     }
-    function effect(owner: OoxmlXmlElement | undefined,config: Record<string, any>){
+    function effect(owner: OoxmlXmlElement | undefined,config: Effect){
         const {kind,color='#405060',amount=6}=config;
         const radius=Math.round(bounded(amount,0,100)*9525);
         const order=['blur','fillOverlay','glow','innerShdw','outerShdw','prstShdw','reflection','softEdge'];
@@ -1178,12 +1239,12 @@ function drawingStyleOperations(art: string,prefix: string){
         if(child(owner,'effectDag'))throw new Error('请先清除现有高级效果');
         const list=ensure(owner,'effectLst',after);
         const name=validate(kind,['outerShdw','reflection','glow','softEdge']);
-        const node=kind==='outerShdw'?make(name as string,{dist:radius,blurRad:radius,dir:2700000,rotWithShape:0},[rgb(color,.55)]):
-            kind==='reflection'?make(name as string,{dist:radius,blurRad:12700,dir:5400000,algn:'bl',sy:-100000,stA:54000,endA:0,endPos:65000,rotWithShape:0}):
-            kind==='glow'?make(name as string,{rad:radius},[rgb(color,.75)]):make(name as string,{rad:radius});
-        put(list,[name],node,order.slice(order.indexOf(name as string)+1));
+        const node=kind==='outerShdw'?make(name,{dist:radius,blurRad:radius,dir:2700000,rotWithShape:0},[rgb(color,.55)]):
+            kind==='reflection'?make(name,{dist:radius,blurRad:12700,dir:5400000,algn:'bl',sy:-100000,stA:54000,endA:0,endPos:65000,rotWithShape:0}):
+            kind==='glow'?make(name,{rad:radius},[rgb(color,.75)]):make(name,{rad:radius});
+        put(list,[name],node,order.slice(order.indexOf(name)+1));
     }
-    function paint(owner: OoxmlXmlElement,v: Record<string, any>,media: (...args: any[]) => any,after: string[]){
+    function paint(owner: OoxmlXmlElement,v: Paint,media: ((source:ImageSource)=>ImageLink)|undefined,after: string[]){
         let node;
         if(v.kind==='gradient'){
             const stop=(pos: number,c: string)=>make('gs',{pos},[rgb(c)]);
@@ -1200,11 +1261,11 @@ function drawingStyleOperations(art: string,prefix: string){
         }else throw new Error('不支持的文字填充');
         put(owner,fills,node,after);
     }
-    function text(body: OoxmlXmlElement | undefined,t: Record<string, any>,media?: any){
+    function text(body: OoxmlXmlElement | undefined,t: TextStyle,media?: (source:ImageSource)=>ImageLink){
         if (!body) throw new Error('请选择含文字的形状');
 
         const bp=child(body,'bodyPr');
-        if (t.valign) set(bp,'anchor',validate(t.valign,['ctr','t','b']) as string | number | undefined);
+        if (t.valign) set(bp,'anchor',validate(t.valign,['ctr','t','b']));
         if (t.preset!==undefined) {
             const warp=t.preset?make('prstTxWarp',{prst:validate(t.preset,worksheetWordArt)},[make('avLst')]):undefined;
             put(bp,['prstTxWarp'],warp,['noAutofit','normAutofit','spAutoFit','scene3d','sp3d','flatTx','extLst']);
@@ -1221,7 +1282,7 @@ function drawingStyleOperations(art: string,prefix: string){
             if (t.align || t.indent!==undefined) {
                 let pp=child(p,'pPr');
                 if (!pp) p.children.unshift(pp=make('pPr'));
-                if (t.align) set(pp,'algn',validate(t.align,['l','ctr','r','just','dist']) as string | number | undefined);
+                if (t.align) set(pp,'algn',validate(t.align,['l','ctr','r','just','dist']));
                 if (t.indent!==undefined) set(pp,'marL',Math.round(bounded(t.indent,0,200)*9525));
             }
             for (let r of childOoxmlElements(p,art)) {
@@ -1260,8 +1321,8 @@ function drawingStyleOperations(art: string,prefix: string){
                     if (!t.font?.trim()||t.font.length>128) throw new Error('请填写字体');
                     for(const k of ['latin','ea']) set(ensure(rp,k,fonts.slice(fonts.indexOf(k)+1)),'typeface',t.font);
                 }
-                for(const [k,attr,yes,no] of [['bold','b','1','0'],['italic','i','1','0'],['underline','u','sng','none'],['strike','strike','sngStrike','noStrike']]) {
-                    if (t[k!]!==undefined) set(rp,attr,validate(t[k!],[true,false])?yes:no);
+                for(const [k,attr,yes,no] of [['bold','b','1','0'],['italic','i','1','0'],['underline','u','sng','none'],['strike','strike','sngStrike','noStrike']] as const) {
+                    if (t[k]!==undefined) set(rp,attr,validate(t[k]!,[true,false])?yes:no);
                 }
                 if (t.color) fill(rp,t.color,undefined,[...effectOrder,'highlight','uLnTx','uLn','uFillTx','uFill',...fonts]);
                 if(t.paint)paint(rp,t.paint,media,['effectLst','effectDag','highlight',...fonts]);
@@ -1283,7 +1344,7 @@ function drawingStyleOperations(art: string,prefix: string){
 
 // Color changes are drawing properties. The source image may be shared by
 // several anchors, including objects in another sheet.
-function changePictureStyle(object: Record<string, any>,xdr: string,art: string,options: Record<string, any>,ops: ReturnType<typeof drawingStyleOperations>){
+function changePictureStyle(object: OoxmlXmlElement,xdr: string,art: string,options: PictureStyle,ops: ReturnType<typeof drawingStyleOperations>){
     if(object.name.localName!=='pic'||!options||typeof options!=='object')throw new TypeError('请选择工作表图片');
     const {make,child,validate,bounded,put,rgb}=ops;
     const blip=child(firstOoxmlElement(object,xdr,'blipFill'),'blip');
@@ -1327,7 +1388,7 @@ function changePictureStyle(object: Record<string, any>,xdr: string,art: string,
     }
 }
 
-export function applyXlsxDrawingAppearance(entries: Map<string, Uint8Array>,edit: SpreadsheetEdit) {
+export function applyXlsxDrawingAppearance(entries: Map<string, Uint8Array>,edit: DrawingKey & {appearance:DrawingStyle}) {
     const before=snapshotXlsxPartState(entries);
     const {drawing,object,target}=objectEditingContext(entries,edit);
     const patch=edit.appearance;
@@ -1343,7 +1404,7 @@ export function applyXlsxDrawingAppearance(entries: Map<string, Uint8Array>,edit
         if(target.kind!=='image')throw new TypeError('请选择工作表图片');
         changePictureStyle(object,xdr,art,patch.picture,ops);
     }
-    if (patch.hidden!==undefined) set(properties as OoxmlXmlElement,'hidden',validate(patch.hidden,[true,false])?'1':undefined);
+    if (patch.hidden!==undefined) set(properties,'hidden',validate(patch.hidden,[true,false])?'1':undefined);
     if (patch.order) {
         const anchor=drawingAnchorById(drawing.root,target.numericId);
         const all=drawing.root.children;
@@ -1357,7 +1418,7 @@ export function applyXlsxDrawingAppearance(entries: Map<string, Uint8Array>,edit
         slots.forEach((slot,index)=>{all[slot]=layers[index]!});
     }
     if (!shape && Object.keys(patch).some(k=>!['hidden','order'].includes(k))) throw new TypeError('此对象不支持该格式');
-    for (const key of ['flipH','flipV']) if (patch[key]!==undefined) {
+    for (const key of ['flipH','flipV'] as const) if (patch[key]!==undefined) {
         let xfrm=child(shape,'xfrm');
         if (!xfrm) shape.children.unshift(xfrm=make('xfrm'));
         set(xfrm,key,validate(patch[key],[true,false])?'1':undefined);
@@ -1407,8 +1468,8 @@ export function applyXlsxDrawingAppearance(entries: Map<string, Uint8Array>,edit
     if(patch.rotation3d!==undefined)rotate(shape,patch.rotation3d);
     if(patch.effect)effect(shape,patch.effect);
     if(patch.text){
-        let link: any;
-        text(firstOoxmlElement(object,xdr,'txBody'),patch.text,(v: any)=>{
+        let link: ImageLink|undefined;
+        text(firstOoxmlElement(object,xdr,'txBody'),patch.text,v=>{
             if(link)return link;
             const pkg=inspectXlsxPackage(entries);
             const path=storeWorksheetImage(entries,pkg.parts.workbook,v);
@@ -1422,7 +1483,7 @@ export function applyXlsxDrawingAppearance(entries: Map<string, Uint8Array>,edit
     return Object.freeze(diffXlsxPartState(before,entries));
 }
 
-export function applyXlsxSetDrawingRotationEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
+export function applyXlsxSetDrawingRotationEdit(entries: Map<string, Uint8Array>, edit: DrawingKey & {rotation:number}) {
     if (typeof edit.rotation!=='number' || !Number.isFinite(edit.rotation) || edit.rotation<0 || edit.rotation>=360) {
         throw new RangeError('请输入 0° 至 360° 之间的对象旋转角度。');
     }
@@ -1457,7 +1518,8 @@ export function applyXlsxSetDrawingRotationEdit(entries: Map<string, Uint8Array>
 // A detached control is supplied by the verified worksheet removal, never
 // by the command. Its alternate anchor needs the original binding in order
 // to be identified after detachment and before the sheet can be read again.
-function detachedFormAnchor(root: OoxmlXmlElement,target: Record<string, any>) {
+function detachedFormAnchor(root: OoxmlXmlElement,target: XlsxWorksheetDrawing) {
+    if(!target.control)throw new Error('控件与绘图的绑定不明确。');
     const id=target.control.id,xdr=root.name.namespaceUri;
     const matches=findOoxmlElements(root,xdr,'cNvPr').filter(n=>getOoxmlAttribute(n,'','id')===id);
     if(target.kind!=='control'||target.hidden||String(target.numericId)!==id||matches.length!==1)
@@ -1472,7 +1534,7 @@ function detachedFormAnchor(root: OoxmlXmlElement,target: Record<string, any>) {
     return controlRemovalOwner(root,anchor);
 }
 
-export function applyXlsxDeleteDrawingEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit, detachedControl?: any) {
+export function applyXlsxDeleteDrawingEdit(entries: Map<string, Uint8Array>, edit: DrawingKey & {deleteAttachment?:boolean}, detachedControl?: XlsxWorksheetDrawing) {
     const before = snapshotXlsxPartState(entries);
     const context = drawingContext(entries, edit.sheetId);
     const model = detachedControl ? undefined : parseXlsxWorksheetModel(entries, edit.sheetId);
@@ -1481,7 +1543,7 @@ export function applyXlsxDeleteDrawingEdit(entries: Map<string, Uint8Array>, edi
         throw new Error(`XLSX drawing was not found: ${edit.drawingId}`);
     const drawing = openDrawing(entries, context, target.drawingPartPath);
     const pair=target.camera && target.camera.legacyShapeId!=='0'
-        ? cameraPair(entries,drawing.partPath,drawing.root as Parameters<typeof cameraPair>[2],target.numericId) : undefined;
+        ? cameraPair(entries,drawing.partPath,drawing.root,target.numericId) : undefined;
     const anchor = detachedControl ? detachedFormAnchor(drawing.root,target)
         : pair?.owner ?? drawingAnchorById(drawing.root, target.numericId);
     const sheetPart=context.sheet.partPath;
@@ -1503,7 +1565,7 @@ export function applyXlsxDeleteDrawingEdit(entries: Map<string, Uint8Array>, edi
             part=>ooxmlContentTypeForPart(graph.contentTypes,part));
         if(!record)throw new Error('附件引用不明确，已保留嵌入对象。');
         const {root,container,object,id,preview}=record;
-        container!.children.splice(container!.children.indexOf(object as OoxmlXmlNode),1);
+        container!.children.splice(container!.children.indexOf(object),1);
         if(!childOoxmlElements(container!).length)root.children.splice(root.children.indexOf(container!),1);
         writeXlsxPartTree(entries,sheetPart,worksheet);
         const owner={partPath:sheetPart,root};
@@ -1514,7 +1576,7 @@ export function applyXlsxDeleteDrawingEdit(entries: Map<string, Uint8Array>, edi
             throw new Error('照相机还有其他绘图关系，不能安全删除。');
         removeCameraPair(entries,pair);
     }
-    drawing.root.children.splice(drawing.root.children.indexOf(anchor as OoxmlXmlNode), 1);
+    drawing.root.children.splice(drawing.root.children.indexOf(anchor), 1);
     releaseDrawingResource(entries,drawing,target);
     if (childOoxmlElements(drawing.root).length > 0)
         writeXlsxPartTree(entries, drawing.partPath, drawing.document);
@@ -1525,7 +1587,7 @@ export function applyXlsxDeleteDrawingEdit(entries: Map<string, Uint8Array>, edi
 }
 
 /** Rebinds the original native chart object and its chart-part graph to a separate chart sheet. */
-export function applyXlsxMoveChartToSheetEdit(entries: Map<string, Uint8Array>,edit: SpreadsheetEdit) {
+export function applyXlsxMoveChartToSheetEdit(entries: Map<string, Uint8Array>,edit: DrawingKey & {targetSheetId?:string;anchor?:DrawingAnchor;name:string}) {
     const before = snapshotXlsxPartState(entries);
     const context=drawingContext(entries,edit.sheetId);
     const target=parseXlsxWorksheetModel(entries,edit.sheetId).drawings.find(item=>item.id===edit.drawingId);
@@ -1533,8 +1595,8 @@ export function applyXlsxMoveChartToSheetEdit(entries: Map<string, Uint8Array>,e
     if(edit.targetSheetId){
         const destination=parseXlsxWorksheetModel(entries,edit.targetSheetId);
         if(destination.protection?.sheet||edit.targetSheetId===edit.sheetId)throw new Error('请选择其他未受保护的工作表。');
-        const start=edit.anchor?.from;
-        if(!start||destination.drawings.some(d=>'from' in d.anchor && d.anchor.from.row===start.row&&d.anchor.from.column===start.column))
+        const start=edit.anchor && 'from' in edit.anchor ? edit.anchor.from : undefined;
+        if(!edit.anchor||!start||destination.drawings.some(d=>'from' in d.anchor && d.anchor.from.row===start.row&&d.anchor.from.column===start.column))
             throw new Error('目标位置已有对象，请选择其他位置。');
         applyXlsxCopyChartEdit(entries,{sourceSheetId:edit.sheetId,sheetId:edit.targetSheetId,drawingId:edit.drawingId,anchor:edit.anchor});
         applyXlsxDeleteDrawingEdit(entries,edit);
@@ -1550,7 +1612,7 @@ export function applyXlsxMoveChartToSheetEdit(entries: Map<string, Uint8Array>,e
     if (!object) throw new Error('找不到图表的 DrawingML 对象。');
     const destination=uniquePart(entries,path.posix.dirname(source.partPath),'drawing-chart-sheet-','.xml');
     const destinationRoot=cloneOoxmlNode(source.root);
-    const anchor=createAnchor({root:destinationRoot},{kind:'absolute',x:0,y:0,width:960,height:600} as XlsxCommentAnchorEdit,cloneOoxmlNode(object));
+    const anchor=createAnchor({root:destinationRoot},{kind:'absolute',x:0,y:0,width:960,height:600},cloneOoxmlNode(object));
     const originalClient=firstOoxmlElement(oldAnchor,oldAnchor.name.namespaceUri,'clientData');
     if (originalClient) anchor.children[anchor.children.length-1]=cloneOoxmlNode(originalClient);
     destinationRoot.children=[anchor];
@@ -1579,10 +1641,10 @@ export function applyXlsxMoveChartToSheetEdit(entries: Map<string, Uint8Array>,e
     return Object.freeze(diffXlsxPartState(before,entries));
 }
 
-function qualifyStandaloneChartReferences(entries: Map<string, Uint8Array>,part: string,context: Record<string, any>) {
+function qualifyStandaloneChartReferences(entries: Map<string, Uint8Array>,part: string,context: Context) {
     const document=readXlsxPartTree(entries, part);
-    const names=new Set(context.workbook.definedNames.filter((item: Record<string, any>)=>item.scope.sheetId===context.sheet.id)
-        .map((item: Record<string, any>)=>item.name.toLowerCase()));
+    const names=new Set(context.workbook.definedNames.filter(item=>item.scope.kind==='sheet'&&item.scope.sheetId===context.sheet.id)
+        .map(item=>item.name.toLowerCase()));
     const scope="'"+context.sheet.name.replaceAll("'","''")+"'!";
     let changed=false;
     visitFormulaElements(document,element=>{
@@ -1599,12 +1661,12 @@ function qualifyStandaloneChartReferences(entries: Map<string, Uint8Array>,part:
 function drawingContext(entries: OoxmlArchiveEntries, sheetId: string, allowChartSheet=false) {
     if (!sheetId) throw new TypeError('XLSX drawing sheetId must not be empty');
     const inspection = inspectXlsxPackage(entries);
-    const workbook = parseXlsxWorkbookModel(entries as Map<string, Uint8Array<ArrayBufferLike>>);
+    const workbook = parseXlsxWorkbookModel(entries);
     const sheet = workbook.sheets.find(({ id }: { id: string }) => id === sheetId);
     if (!sheet || sheet.kind !== 'worksheet' && !(allowChartSheet && sheet.kind==='chartSheet')) throw new Error(`XLSX editable worksheet was not found: ${sheetId}`);
     return { inspection, workbook, sheet };
 }
-function ensureDrawing(entries: Map<string, Uint8Array>, context: Record<string, any>) {
+function ensureDrawing(entries: Map<string, Uint8Array>, context: Owner) {
     const document = readXlsxPartTree(entries, context.sheet.partPath);
     const root = requiredWorksheetRoot(document, context);
     let reference = firstOoxmlElement(root, context.inspection.profile.spreadsheetml, 'drawing');
@@ -1635,22 +1697,22 @@ function ensureDrawing(entries: Map<string, Uint8Array>, context: Record<string,
     writeXlsxPartTree(entries, context.sheet.partPath, document);
     return openDrawing(entries, context, partPath);
 }
-function openDrawing(entries: OoxmlArchiveEntries, context: Record<string, any>, partPath: string) {
+function openDrawing(entries: OoxmlArchiveEntries, context: Owner, partPath: string) {
     const document = readXlsxPartTree(entries, partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.localName !== 'wsDr') throw new Error(`XLSX drawing root is invalid: ${partPath}`);
     return { document, root, partPath, context };
 }
-function appendDrawing(entries: Map<string, Uint8Array>, drawing: Record<string, any>, anchor: Record<string, any>, object: any) {
+function appendDrawing(entries: Map<string, Uint8Array>, drawing: Drawing, anchor: DrawingAnchor, object: OoxmlXmlElement) {
     const properties = drawingObjectProperties(object) ?? findOoxmlElements(object, drawing.root.name.namespaceUri, 'cNvPr')[0];
     if (properties) {
         const namespace = drawing.root.name.namespaceUri === strictSpreadsheetDrawing ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
-        identifyXlsxDrawing(entries, properties as Parameters<typeof identifyXlsxDrawing>[1], namespace);
+        identifyXlsxDrawing(entries, properties, namespace);
     }
-    drawing.root.children.push(createAnchor(drawing, anchor as XlsxCommentAnchorEdit, object));
+    drawing.root.children.push(createAnchor(drawing, anchor, object));
     writeXlsxPartTree(entries, drawing.partPath, drawing.document);
 }
-function createAnchor(drawing: Record<string, any>, edit: XlsxCommentAnchorEdit, object: OoxmlXmlNode | undefined) {
+function createAnchor(drawing: Pick<Drawing,'root'>, edit: DrawingAnchor, object: OoxmlXmlNode | undefined) {
     validateAnchor(edit);
     const ns = drawing.root.name.namespaceUri;
     const prefix = drawing.root.name.prefix;
@@ -1668,14 +1730,14 @@ function createAnchor(drawing: Record<string, any>, edit: XlsxCommentAnchorEdit,
     }
     return ooxmlElement(ooxmlName(prefix, localName, ns), [], [...geometry, object!, ooxmlElement(ooxmlName(prefix, 'clientData', ns))]);
 }
-function marker(prefix: string, ns: string, localName: string, point: Record<string, any>) {
-    const fields=Object.entries(xlsxMarkerValues(point as Parameters<typeof xlsxMarkerValues>[0])).map(([key,value])=>textElement(prefix,key,ns,value));
+function marker(prefix: string, ns: string, localName: string, point: DrawingPoint) {
+    const fields=Object.entries(xlsxMarkerValues(point)).map(([key,value])=>textElement(prefix,key,ns,value));
     return ooxmlElement(ooxmlName(prefix,localName,ns),[],fields);
 }
 function extent(prefix: string, ns: string, width: number, height: number) {
     return ooxmlElement(ooxmlName(prefix, 'ext', ns), [unqualified('cx', pixelsEmu(width)), unqualified('cy', pixelsEmu(height))]);
 }
-function createPicture(drawing: Record<string, any>, id: string, edit: Record<string, any>, relationshipId: string) {
+function createPicture(drawing: Drawing, id: string, edit: {name:string;alt?:string}, relationshipId: string) {
     const xdr = drawing.root.name.namespaceUri;
     const a = xdr === strictSpreadsheetDrawing ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
     const r = drawing.context.inspection.profile.relationshipAttributes;
@@ -1696,7 +1758,7 @@ function createPicture(drawing: Record<string, any>, id: string, edit: Record<st
         ]),
     ]);
 }
-function createGraphicFrame(drawing: Record<string, any>, id: string, edit: Record<string, any>, relationshipId: string) {
+function createGraphicFrame(drawing: Drawing, id: string, edit: {name:string}, relationshipId: string) {
     const xdr = drawing.root.name.namespaceUri;
     const { drawingml: a, relationshipAttributes: r } = drawing.context.inspection.profile;
     const c = xdr === strictSpreadsheetDrawing ? OOXML_NAMESPACE.strictChart : OOXML_NAMESPACE.chart;
@@ -1717,7 +1779,7 @@ function createGraphicFrame(drawing: Record<string, any>, id: string, edit: Reco
         ]),
     ]);
 }
-function chartDocument(context: Record<string, any>, edit: Record<string, any>, data: any[], pivot: Record<string, any> | undefined, linkedTitle: {formula:string;values?:any[]} | '' | undefined) {
+function chartDocument(context: Context, edit: AddChart, data: ChartSeries[], pivot: PivotChart | undefined, linkedTitle: {formula:string;values?:ChartValues} | '' | undefined) {
     const c = context.inspection.profile.conformance === 'strict' ? OOXML_NAMESPACE.strictChart : OOXML_NAMESPACE.chart;
     const a = context.inspection.profile.drawingml;
     const root = ooxmlElement(ooxmlName('c', 'chartSpace', c), [
@@ -1727,7 +1789,7 @@ function chartDocument(context: Record<string, any>, edit: Record<string, any>, 
     ]);
     const chart = ooxmlElement(ooxmlName('c', 'chart', c));
     if (linkedTitle) chart.children.push(ooxmlElement(ooxmlName('c', 'title', c), [], [
-        referenceElement(c, 'tx', 'strRef', (linkedTitle as typeof linkedTitle & { formula: string }).formula, linkedTitle.values),
+        referenceElement(c, 'tx', 'strRef', linkedTitle.formula, linkedTitle.values),
     ]));
     else if (edit.title) chart.children.push(chartTitle(c, a, edit.title));
     if (pivot) {
@@ -1735,7 +1797,7 @@ function chartDocument(context: Record<string, any>, edit: Record<string, any>, 
         chart.children.push(ooxmlElement(ooxmlName('c', 'pivotFmts', c), [], [ooxmlElement(ooxmlName('c', 'pivotFmt', c), [], [valueElement(c, 'idx', 0)])]));
     }
     const plotArea = ooxmlElement(ooxmlName('c', 'plotArea', c), [], [ooxmlElement(ooxmlName('c', 'layout', c))]);
-    editChartLayout(plotArea as Parameters<typeof editChartLayout>[0],edit.manualLayout);
+    editChartLayout(plotArea,edit.manualLayout);
     const horizontal = edit.chartType === 'horizontalBar';
     const scatter = edit.chartType === 'scatter';
     const dates = edit.chartType === 'stock' || edit.categoryAxis === 'date';
@@ -1751,10 +1813,10 @@ function chartDocument(context: Record<string, any>, edit: Record<string, any>, 
     return { kind: 'document', children: [root] };
 }
 
-function chartSeries(c: string, spec: Record<string, any>, categoryFormula: string, scatter: boolean, dates: boolean, showPercentLabels: boolean) {
+function chartSeries(c: string, spec: ChartSeries, categoryFormula: string|undefined, scatter: boolean, dates: boolean, showPercentLabels?: boolean) {
     const { index, name, valuesFormula, data } = spec;
     const series = ooxmlElement(ooxmlName('c', 'ser', c), [], [valueElement(c, 'idx', index), valueElement(c, 'order', index)]);
-    if (spec.names) series.children.push(referenceElement(c,'tx','strRef',spec.nameFormula,spec.names));
+    if (spec.names && spec.nameFormula) series.children.push(referenceElement(c,'tx','strRef',spec.nameFormula,spec.names));
     else if (name) series.children.push(ooxmlElement(ooxmlName('c', 'tx', c), [], [textElement('c', 'v', c, name)]));
     // A series label overrides plot defaults and precedes both data
     // references in CT_PieSer. Values stay linked to the workbook cells.
@@ -1770,12 +1832,12 @@ function chartSeries(c: string, spec: Record<string, any>, categoryFormula: stri
     return series;
 }
 
-function chartPlot(c: string, prefix: string, type: string, series: any[], axisIds = ['100001', '100002'], options: Record<string, any>={}) {
+function chartPlot(c: string, prefix: string, type: string, series: OoxmlXmlElement[], axisIds = ['100001', '100002'], options: ChartOptions={}) {
     const percent=(value: number)=>String(value)+(c===OOXML_NAMESPACE.strictChart?'%':'');
     const variant=type==='pie'?options.pieVariant:undefined;
     const tag=variant==='3d'?'pie3DChart':variant==='ring'?'doughnutChart':
-        ['pie','bar'].includes(variant)?'ofPieChart':CHART_TYPES.get(type);
-    const grouping=['stacked','percentStacked'].includes(options.grouping)?options.grouping:undefined;
+        ['pie','bar'].includes(variant??'')?'ofPieChart':CHART_TYPES.get(type);
+    const grouping=['stacked','percentStacked'].includes(options.grouping??'')?options.grouping:undefined;
     const node = (local: string | undefined, val?: string) => ooxmlElement(ooxmlName(prefix, local!, c), val === undefined ? [] : [unqualified('val', val)]);
     const plot = node(tag);
     if (tag === 'barChart') plot.children.push(node('barDir', type === 'horizontalBar' ? 'bar' : 'col'), node('grouping', grouping??'clustered'));
@@ -1783,12 +1845,12 @@ function chartPlot(c: string, prefix: string, type: string, series: any[], axisI
     if(tag==='ofPieChart')plot.children.push(node('ofPieType',variant));
     if(type==='pie')plot.children.push(node('varyColors','1'));
     if(tag==='scatterChart')plot.children.push(node('scatterStyle',
-      ['line','lineMarker','smooth','smoothMarker','marker'].includes(options.scatterStyle)?options.scatterStyle:'marker'));
+      ['line','lineMarker','smooth','smoothMarker','marker'].includes(options.scatterStyle??'')?options.scatterStyle:'marker'));
     if(tag==='lineChart'&&typeof options.markers==='boolean'){
       for(const entry of series){
         const marker=node('marker');
         marker.children.push(node('symbol',options.markers?'circle':'none'));
-        const at=entry.children.findIndex((n: OoxmlXmlElement)=>n.kind==='element'&&!['idx','order','tx','spPr'].includes(n.name.localName));
+        const at=entry.children.findIndex(n=>n.kind==='element'&&!['idx','order','tx','spPr'].includes(n.name.localName));
         entry.children.splice(at<0?entry.children.length:at,0,marker);
       }
     }
@@ -1823,19 +1885,19 @@ function referenceElement(c: string, name: string, kind: string, formula: string
     return element(name, [], [element(kind, [], children)]);
 }
 
-function chartData(entries: OoxmlArchiveEntries, context: Record<string, any>, categories: string, values: string) {
+function chartData(entries: OoxmlArchiveEntries, context: Context, categories: string, values: string) {
     const valuesOf = chartReferenceReader(entries, context);
     return { categories: valuesOf(categories), values: valuesOf(values) };
 }
 
-function chartVector(read: (...args: any[]) => any | undefined,formula: string){
+function chartVector(read: ChartReader,formula: string|undefined){
     const data=typeof formula==='string' && !/\[[^\]]+\]/u.test(formula) && read(formula,true,true);
     if(!data)
         throw new TypeError('XLSX chart series must refer to existing worksheet cell ranges (one row or column, up to 10000 points)');
     return data;
 }
 
-function chartSeriesTitle(read: any,formula: string,name: string){
+function chartSeriesTitle(read: ChartReader,formula: string,name?: string){
     const data=chartVector(read,formula);
     if(name!==undefined || data.length!==1)throw new TypeError('图表系列名称需要文本或单个标题单元格。');
     return data;
@@ -1845,14 +1907,14 @@ export function xlsxChartReferenceReader(entries: OoxmlArchiveEntries, sheetId: 
     return chartReferenceReader(entries, drawingContext(entries, sheetId));
 }
 
-function chartReferenceReader(entries: OoxmlArchiveEntries, context: Record<string, any>) {
-    const models = new Map();
+function chartReferenceReader(entries: OoxmlArchiveEntries, context: Context) {
+    const models = new Map<string,XlsxWorksheetModel>();
     const strings = parseXlsxSharedStringTable(entries)?.items ?? [];
     return (formula: string, full = false, vector = false) => {
         const source = formula.trim().replace(/^=/u, '');
         const range = full ? chartSourceRange(context.workbook,context.sheet.id,source) : sheetRange(source);
         if (!range || vector && range.start.row!==range.end.row && range.start.column!==range.end.column) return;
-        const sheet = range.sheet ? context.workbook.sheets.find((sheet: Record<string, any>) => sheet.name.toLowerCase() === range.sheet!.toLowerCase()) : context.sheet;
+        const sheet = range.sheet ? context.workbook.sheets.find(sheet => sheet.name.toLowerCase() === range.sheet!.toLowerCase()) : context.sheet;
         const count = (range.end.row - range.start.row + 1) * (range.end.column - range.start.column + 1);
         if (!sheet || sheet.kind !== 'worksheet' || count > 10000) return;
         let model = models.get(sheet.id);
@@ -1867,7 +1929,7 @@ function chartReferenceReader(entries: OoxmlArchiveEntries, context: Record<stri
             const content = cell.content;
             if (!content) continue;
             const value = content.kind === 'sharedString' ? strings[content.index]?.text
-                : content.kind === 'inlineString' || content.kind === 'formulaString' ? content.value?.text ?? content.value : content.value;
+                : content.kind === 'inlineString' ? content.value.text : 'value' in content ? content.value : undefined;
             if (typeof value === 'string' || typeof value === 'number' && Number.isFinite(value)) {
                 result[(cell.row - range.start.row) * width + cell.column - range.start.column] = value;
             }
@@ -1882,7 +1944,7 @@ function axis(c: string, kind: string, id: string, cross: string, position: stri
     if (kind === 'dateAx') configureChartCategoryAxis(result, c, prefix, true);
     return result;
 }
-function removeEmptyDrawing(entries: Map<string, Uint8Array>, context: Record<string, any>, drawing: Record<string, any>) {
+function removeEmptyDrawing(entries: Map<string, Uint8Array>, context: Context, drawing: Drawing) {
     const worksheetDocument = readXlsxPartTree(entries, context.sheet.partPath);
     const worksheetRoot = requiredWorksheetRoot(worksheetDocument, context);
     const reference = firstOoxmlElement(worksheetRoot, context.inspection.profile.spreadsheetml, 'drawing');
@@ -1906,13 +1968,13 @@ function drawingAnchorById(root: OoxmlXmlElement, id: number) {
 function nextDrawingId(root: OoxmlXmlElement) {
     return String(Math.max(0, ...findOoxmlElements(root, root.name.namespaceUri, 'cNvPr').map((element) => Number(getOoxmlAttribute(element, undefined, 'id')) || 0)) + 1);
 }
-function validateAnchor(anchor: XlsxCommentAnchorEdit): void {
+function validateAnchor(anchor: DrawingAnchor): void {
     if (!anchor || !['twoCell', 'oneCell', 'absolute'].includes(anchor.kind!)) throw new TypeError('XLSX drawing anchor kind is invalid');
     if (anchor.kind === 'twoCell') { validatePoint(anchor.from); validatePoint(anchor.to); }
     if (anchor.kind === 'oneCell') { validatePoint(anchor.from); positive(anchor.width!, 'width'); positive(anchor.height!, 'height'); }
     if (anchor.kind === 'absolute') { nonNegative(anchor.x!, 'x'); nonNegative(anchor.y!, 'y'); positive(anchor.width!, 'width'); positive(anchor.height!, 'height'); }
 }
-function validatePoint(point: XlsxCommentAnchorPointEdit) {
+function validatePoint(point: DrawingPoint) {
     if (!point || !Number.isSafeInteger(point.row) || point.row < 1 || point.row > 1_048_576
         || !Number.isSafeInteger(point.column) || point.column < 1 || point.column > 16_384) throw new RangeError('XLSX drawing marker is outside the worksheet');
     nonNegative(point.rowOffset ?? 0, 'rowOffset'); nonNegative(point.columnOffset ?? 0, 'columnOffset');
@@ -1921,11 +1983,11 @@ function positive(value: number, name: string) { if (!Number.isFinite(value) || 
 function nonNegative(value: number, name: string) { if (!Number.isFinite(value) || value < 0) throw new RangeError(`XLSX drawing ${name} must be non-negative`); }
 function validateText(value: string, name: string): void { if (typeof value !== 'string' || value.length > 255 || /[\u0000-\u001F\u007F]/u.test(value)) throw new TypeError(`XLSX ${name} is invalid`); }
 function relationshipsFor(entries: OoxmlArchiveEntries, sourcePart: string) { return readXlsxPackageGraph(entries).relationshipSets.find((set) => set.sourcePart === sourcePart)?.relationships ?? []; }
-function allocateRelationshipId(relationships: readonly any[], prefix: string): string { const used = new Set(relationships.map(({ id }) => id)); let i = 1; while (used.has(`${prefix}${i}`)) i += 1; return `${prefix}${i}`; }
+function allocateRelationshipId(relationships: readonly {id:string}[], prefix: string): string { const used = new Set(relationships.map(({ id }) => id)); let i = 1; while (used.has(`${prefix}${i}`)) i += 1; return `${prefix}${i}`; }
 function uniquePart(entries: OoxmlArchiveEntries, directory: string, prefix: string, extension: string) { let i = 1; while (entries.has(path.posix.join(directory, `${prefix}${i}${extension}`))) i += 1; return path.posix.join(directory, `${prefix}${i}${extension}`); }
 function relative(source: string, target: string) { return path.posix.relative(path.posix.dirname(source), target); }
 function relationshipPartPath(source: string) { return path.posix.join(path.posix.dirname(source), '_rels', `${path.posix.basename(source)}.rels`); }
-function requiredWorksheetRoot(document: ReturnType<typeof parseOoxmlXml>, context: Record<string, any>): OoxmlXmlElement { const root = document.children.find((node) => node.kind === 'element'); if (!root || root.name.namespaceUri !== context.inspection.profile.spreadsheetml || root.name.localName !== 'worksheet') throw new Error(`XLSX worksheet root is invalid: ${context.sheet.partPath}`); return root; }
+function requiredWorksheetRoot(document: ReturnType<typeof parseOoxmlXml>, context: Owner): OoxmlXmlElement { const root = document.children.find((node) => node.kind === 'element'); if (!root || root.name.namespaceUri !== context.inspection.profile.spreadsheetml || root.name.localName !== 'worksheet') throw new Error(`XLSX worksheet root is invalid: ${context.sheet.partPath}`); return root; }
 function insertWorksheetChild(root: OoxmlXmlElement, ns: string, element: OoxmlXmlElement): void { const order = xlsxWorksheetChildOrder(element.name.localName); const index = root.children.findIndex((node) => node.kind === 'element' && node.name.namespaceUri === ns && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order!); root.children.splice(index < 0 ? root.children.length : index, 0, element); }
 function ensureNamespace(root: OoxmlXmlElement, preferred: string, uri: string): string { const existing = root.attributes.find(({ name, value }) => name.namespaceUri === OOXML_NAMESPACE.xmlns && name.prefix === 'xmlns' && value === uri); if (existing) return existing.name.localName; let prefix = preferred; let i = 2; while (root.attributes.some(({ name }) => name.namespaceUri === OOXML_NAMESPACE.xmlns && name.localName === prefix)) prefix = `${preferred}${i++}`; root.attributes.push({ name: ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns), value: uri }); return prefix; }
 function pixelsEmu(value: number) { return String(Math.round(value * EMU_PER_PIXEL)); }
@@ -1961,7 +2023,7 @@ function restoreChartSources(root: OoxmlXmlElement | undefined,area: OoxmlXmlEle
         const at=visible.length?plot.children.indexOf(visible[0]!):Number(getOoxmlAttribute(source,'','position'));
         if(!Number.isInteger(at)||at<0||at>plot.children.length)continue;
         const keep=new Set(visible);
-        plot.children=plot.children.filter(n=>!keep.has(n as OoxmlXmlElement));
+        plot.children=plot.children.filter(n=>n.kind!=='element'||!keep.has(n));
         plot.children.splice(at,0,...original);
     }
     mask.children=mask.children.filter(n=>n.kind!=='element'||n.name.namespaceUri!==chartMaskUri||n.name.localName!=='source');
@@ -2044,7 +2106,7 @@ function writeChartPart(entries: Map<string, Uint8Array>,part: string,document: 
         const filtered: OoxmlXmlNode[]=[];
         const replaced=new Set(originals);
         plot.children=plot.children.flatMap(n=>{
-            if(!replaced.has(n as OoxmlXmlElement))return [n];
+            if(n.kind!=='element'||!replaced.has(n))return [n];
             const id=Number(getOoxmlAttribute(firstOoxmlElement(n,ns,'idx'),'','val'));
             const series=structuredClone(n);
             if(excluded.size)projectSelectedPoints(series as OoxmlXmlElement,ns,excluded,c15);
@@ -2060,17 +2122,17 @@ function writeChartPart(entries: Map<string, Uint8Array>,part: string,document: 
 function chartPointCount(series: OoxmlXmlElement | undefined, ns: string) {
     let count=0;
     for(const vector of childOoxmlElements(series!,ns).filter(item=>['cat','xVal','val','yVal'].includes(item.name.localName))){
-        const formula=findOoxmlElements(vector,ns,'f')[0]?.children.map(item=>(item as OoxmlXmlText).value??'').join('');
+        const formula=findOoxmlElements(vector,ns,'f')[0]?.children.map(item=>'value' in item?item.value:'').join('');
         const range=formula&&sheetRange(formula.trim().replace(/^=/u,''));
         if(range) count=Math.max(count,(range.end.row-range.start.row+1)*(range.end.column-range.start.column+1));
         else count=Math.max(count,Number(getOoxmlAttribute(findOoxmlElements(vector,ns,'ptCount')[0],'','val'))||0);
     }
     return count;
 }
-function editChartSelection({root,area,ns,prefix}: Record<string, any>,edit: Record<string, any>) {
+function editChartSelection({root,area,ns,prefix}: Omit<ChartParts,'context'>,edit: ChartSelection) {
     const series=findOoxmlElements(area,ns,'ser');
     const ids=series.map(s=>Number(getOoxmlAttribute(firstOoxmlElement(s,ns,'idx'),'','val')));
-    if(!Array.isArray(edit.series)||!Array.isArray(edit.categories)||
+    if(!isList(edit.series)||!isList(edit.categories)||
         edit.series.some((id: number)=>!ids.includes(id))||ids.every(id=>edit.series.includes(id))||
         edit.categories.length>10000||edit.categories.some((i: number)=>!Number.isInteger(i)||i<0||i>=10000))
         throw new Error('请选择有效的系列和类别，并保留至少一个系列。');
@@ -2123,7 +2185,7 @@ function editChartSelection({root,area,ns,prefix}: Record<string, any>,edit: Rec
             unqualified('categories',edit.categories.join(' '))])]));
 }
 
-function editChartTitle({ns,root,prefix}: Record<string, any>,title: string) {
+function editChartTitle({ns,root,prefix}: Pick<ChartCache,'root'|'ns'|'prefix'>,title: string) {
     validateText(title,'chart title');
     const chart=firstOoxmlElement(root,ns,'chart')!;
     const current=firstOoxmlElement(chart,ns,'title');
@@ -2146,7 +2208,7 @@ function editChartTitle({ns,root,prefix}: Record<string, any>,title: string) {
     }
 }
 
-function editChartSource(entries: OoxmlArchiveEntries,chart: any,edit: Record<string, any>) {
+function editChartSource(entries: OoxmlArchiveEntries,chart: Chart,edit: ChartSource) {
     const {area,ns,context,prefix,root}=chart;
     const plots=childOoxmlElements(area,ns).filter(n=>n.name.localName.endsWith('Chart'));
     const [plot]=plots;
@@ -2163,14 +2225,14 @@ function editChartSource(entries: OoxmlArchiveEntries,chart: any,edit: Record<st
     if(height<1||width<1||height*(width+1)>10000||count>255||edit.rows&&top===1||
         plot!.name.localName==='pieChart'&&count!==1)
         throw new Error('区域需要类别和数值。最多 10000 个单元格、255 个系列，按行绘制需上方标题。');
-    const owner=range.sheet?context.workbook.sheets.find((s: Record<string, any>)=>s.name.toLowerCase()===range.sheet!.toLowerCase()):context.sheet;
+    const owner=range.sheet?context.workbook.sheets.find(s=>s.name.toLowerCase()===range.sheet!.toLowerCase()):context.sheet;
     if(!owner||owner.kind!=='worksheet')throw new Error('请选择本工作簿中的工作表。');
     const cell=(r: number,c: number)=>'$'+sheetColumn(c)+'$'+r;
     const ref=(r: number,c: number,r2=r,c2=c)=>"'"+owner.name.replaceAll("'","''")+"'!"+cell(r,c)+(r===r2&&c===c2?'':':'+cell(r2,c2));
     const read=chartReferenceReader(entries,context);
     const cat=edit.rows?ref(top-1,start.column+1,top-1,end.column):ref(top,start.column,end.row,start.column);
     const series=Array.from({length:count},(_,i)=>{
-        const source=structuredClone(old[i]??old[0]);
+        const source=structuredClone(old[i]??old[0]!);
         const value=edit.rows?ref(top+i,start.column+1,top+i,end.column):ref(top,start.column+1+i,end.row,start.column+1+i);
         const title=edit.rows?ref(top+i,start.column):top>1?ref(top-1,start.column+1+i):undefined;
         const keys=['idx','order','tx','cat','val','dPt'];
@@ -2187,8 +2249,8 @@ function editChartSource(entries: OoxmlArchiveEntries,chart: any,edit: Record<st
         return source;
     });
     const first=plot!.children.indexOf(old[0]!);
-    plot!.children=plot!.children.filter(n=>!old.includes(n as OoxmlXmlElement));
-    plot!.children.splice(first,0,...series as OoxmlXmlElement[]);
+    plot!.children=plot!.children.filter(n=>n.kind!=='element'||!old.includes(n));
+    plot!.children.splice(first,0,...series);
     editChartSelection(chart,{series:[],categories:[]});
 }
 
@@ -2200,12 +2262,12 @@ function sourcePointIndex(point: OoxmlXmlElement,ns: string) {
     const source=findOoxmlElements(point,sourcePointUri,'sourcePoint')[0];
     return Number(getOoxmlAttribute(source??firstOoxmlElement(point,ns,'idx'),'','val'));
 }
-function chartSourcePositions(entries: OoxmlArchiveEntries,context: Record<string, any>,formula: string | undefined,visibleOnly: boolean,layouts: Map<string, any>) {
+function chartSourcePositions(entries: OoxmlArchiveEntries,context: Context,formula: string | undefined,visibleOnly: boolean,layouts: Map<string,ReturnType<typeof sheetAxes>>) {
     const range=formula&&sheetRange(formula.trim().replace(/^=/u,''));
     if(!range)return;
     const {start,end}=range;
     if((end.row-start.row+1)*(end.column-start.column+1)>10000)return;
-    const sheet=range.sheet?context.workbook.sheets.find((s: Record<string, any>)=>s.name.toLowerCase()===range.sheet!.toLowerCase()):context.sheet;
+    const sheet=range.sheet?context.workbook.sheets.find(s=>s.name.toLowerCase()===range.sheet!.toLowerCase()):context.sheet;
     if(sheet?.kind!=='worksheet')return;
     let axes=layouts.get(sheet.id);
     if(!axes){
@@ -2213,7 +2275,7 @@ function chartSourcePositions(entries: OoxmlArchiveEntries,context: Record<strin
         axes=sheetAxes({rows:model.rows.map(row=>({row:row.index,hidden:row.hidden,height:row.height})),columns:model.columnRanges});
         layouts.set(sheet.id,axes);
     }
-    const visible: any[]=[],hidden: any[]=[];
+    const visible: number[]=[],hidden: number[]=[];
     let index=0;
     for(let r=start.row;r<=end.row;r++)for(let c=start.column;c<=end.column;c++){
         const plotted=!visibleOnly||axes.rows.size(r)>0&&axes.columns.size(c)>0;
@@ -2222,11 +2284,11 @@ function chartSourcePositions(entries: OoxmlArchiveEntries,context: Record<strin
     return {visible,hidden};
 }
 
-function projectChartPointIndices(entries: OoxmlArchiveEntries,{context,root,area,ns,prefix}: Record<string, any>,seriesIndex?: number,importExclusions?: Set<number>) {
+function projectChartPointIndices(entries: OoxmlArchiveEntries,{context,root,area,ns,prefix}: ChartParts,seriesIndex?: number,importExclusions?: Set<number>) {
     if(firstOoxmlElement(root,ns,'pivotSource'))return;
     const flag=firstOoxmlElement(firstOoxmlElement(root,ns,'chart')!,ns,'plotVisOnly');
     const visibleOnly=!flag||!['0','false'].includes(getOoxmlAttribute(flag,'','val')!);
-    const layouts=new Map();
+    const layouts=new Map<string,ReturnType<typeof sheetAxes>>();
     for(const series of findOoxmlElements(area,ns,'ser')){
         if(seriesIndex!==undefined&&Number(getOoxmlAttribute(firstOoxmlElement(series,ns,'idx'),'','val'))!==seriesIndex)continue;
         const points=childOoxmlElements(series,ns,'dPt');
@@ -2259,7 +2321,7 @@ function projectChartPointIndices(entries: OoxmlArchiveEntries,{context,root,are
     }
 }
 
-function editChartAppearance({root,area,ns,prefix}: Record<string, any>,edit: Record<string, any>) {
+function editChartAppearance({root,area,ns,prefix}: Omit<ChartParts,'context'>,edit: ChartAppearance) {
     if(edit.element!==undefined&&(edit.seriesIndex!==undefined||edit.pointIndex!==undefined))
         throw new Error('请分别选择图表元素、系列或数据点。');
     const dml=ns===OOXML_NAMESPACE.strictChart?OOXML_NAMESPACE.strictDrawingml:OOXML_NAMESPACE.drawingml;
@@ -2268,15 +2330,15 @@ function editChartAppearance({root,area,ns,prefix}: Record<string, any>,edit: Re
     const match=findOoxmlElements(area,ns,'ser').filter(n=>index(n)===edit.seriesIndex);
     const graph=firstOoxmlElement(root,ns,'chart');
     const entire=edit.element==='chart'?root:edit.element==='plot'?area:
-        ['title','legend'].includes(edit.element)?firstOoxmlElement(graph!,ns,edit.element):undefined;
+        (edit.element==='title'||edit.element==='legend')?firstOoxmlElement(graph!,ns,edit.element):undefined;
     if(edit.element==='title'&&edit.text){
         const rich=entire&&firstOoxmlElement(firstOoxmlElement(entire,ns,'tx')!,ns,'rich');
         if(!rich)throw new Error('请选择可编辑的图表标题');
         drawingStyleOperations(dml,a).text(rich,edit.text);
         return;
     }
-    if((edit.element&&!entire)||(!entire&&match.length!==1)||(!edit.reset&&!(edit.color===undefined&&typeof edit.shadow==='boolean')&&!/^#[\da-f]{6}$/iu.test(edit.color)))throw new Error('请选择有效的系列和颜色。');
-    let parent=entire??match[0];
+    if((edit.element&&!entire)||(!entire&&match.length!==1)||(!edit.reset&&!(edit.color===undefined&&typeof edit.shadow==='boolean')&&!/^#[\da-f]{6}$/iu.test(edit.color??'')))throw new Error('请选择有效的系列和颜色。');
+    let parent=entire??match[0]!;
     const insert=(target: OoxmlXmlElement,node: OoxmlXmlElement,keys: string[])=>{
         const pos=target.children.findIndex(n=>n.kind==='element'&&!keys.includes(n.name.localName));
         target.children.splice(pos<0?target.children.length:pos,0,node);
@@ -2320,13 +2382,13 @@ function editChartAppearance({root,area,ns,prefix}: Record<string, any>,edit: Re
         ['xfrm','prstGeom','custGeom','solidFill','noFill','gradFill','blipFill','pattFill','grpFill']):shape;
     target.children=target.children.filter(n=>n.kind!=='element'||!['noFill','solidFill','gradFill','blipFill','pattFill','grpFill'].includes(n.name.localName));
     insert(target,ooxmlElement(ooxmlName(a,'solidFill',dml),[],[
-        ooxmlElement(ooxmlName(a,'srgbClr',dml),[unqualified('val',edit.color.slice(1).toUpperCase())])]),
+        ooxmlElement(ooxmlName(a,'srgbClr',dml),[unqualified('val',edit.color!.slice(1).toUpperCase())])]),
         ['xfrm','prstGeom','custGeom']);
 }
 
-function editChartElements({root,area,ns,prefix,context}: Record<string, any>,edit: Record<string, any>){
+function editChartElements({root,area,ns,prefix,context}: ChartParts,edit: ChartElements){
     editChartLayout(area,edit.manualLayout);
-    const make=(key: string,value?: any)=>ooxmlElement(ooxmlName(prefix,key,ns),value===undefined?[]:[unqualified('val',String(value))]);
+    const make=(key: string,value?: number|string|boolean)=>ooxmlElement(ooxmlName(prefix,key,ns),value===undefined?[]:[unqualified('val',String(value))]);
     function put(parent: OoxmlXmlElement | undefined,key: string,node: OoxmlXmlElement | null,following: string[]){
         const old=firstOoxmlElement(parent!,ns,key);
         if(old)parent!.children.splice(parent!.children.indexOf(old),1);
@@ -2366,12 +2428,12 @@ function editChartElements({root,area,ns,prefix,context}: Record<string, any>,ed
     const crossId=side&&getOoxmlAttribute(firstOoxmlElement(side,ns,'crossAx'),'','val');
     const second=crossId&&allAxes.find(axis=>getOoxmlAttribute(firstOoxmlElement(axis,ns,'axId'),'','val')===crossId);
     for(const [target,key] of [[side,'secondaryVertical'],[second,'secondaryHorizontal']] as const){
-        if(typeof edit[key]!=='boolean'&&typeof edit[key+'Title']!=='string')continue;
+        if(typeof edit[key]!=='boolean'&&typeof edit[`${key}Title` as const]!=='string')continue;
         if(!target)throw new Error('请先在次坐标轴上绘制系列。');
         if(typeof edit[key]==='boolean')put(target,'delete',make('delete',edit[key]?0:1),['axPos','majorGridlines','minorGridlines','title']);
-        if(typeof edit[key+'Title']==='string'){
-            const caption=edit[key+'Title'],dml=context.inspection.profile.drawingml;
-            validateText(caption,'secondary axis title');
+        if(typeof edit[`${key}Title` as const]==='string'){
+            const caption=edit[`${key}Title` as const],dml=context.inspection.profile.drawingml;
+            validateText(caption!,'secondary axis title');
             put(target,'title',caption?chartTitle(ns,dml,caption,prefix,ensureNamespace(root,'a',dml)):null,
               ['numFmt','majorTickMark','minorTickMark','tickLblPos','spPr','txPr','crossAx','crosses','crossesAt','extLst']);
         }
@@ -2397,8 +2459,8 @@ function editChartElements({root,area,ns,prefix,context}: Record<string, any>,ed
             ooxmlElement(ooxmlName(a,'srgbClr',dml),[unqualified('val',edit.axisLine.slice(1).toUpperCase())])]));
         }
     }
-    for(const target of ['horizontal','vertical']){
-        if((edit[target]===true||edit[target+'Grid']===true||edit[target+'Title'])&&!axes.some(axis=>
+    for(const target of ['horizontal','vertical'] as const){
+        if((edit[target]===true||edit[`${target}Grid` as const]===true||edit[`${target}Title` as const])&&!axes.some(axis=>
             ['b','t'].includes(getOoxmlAttribute(firstOoxmlElement(axis,ns,'axPos'),'','val')!)===(target==='horizontal')))
             throw new Error('所选图表不含对应的坐标轴。');
     }
@@ -2407,9 +2469,9 @@ function editChartElements({root,area,ns,prefix,context}: Record<string, any>,ed
         const horizontal=['b','t'].includes(getOoxmlAttribute(firstOoxmlElement(axis,ns,'axPos'),'','val')!);
         const target=horizontal?'horizontal':'vertical';
         if(typeof edit[target]==='boolean')put(axis,'delete',make('delete',edit[target]?0:1),['axPos','majorGridlines','title',...tail]);
-        if(typeof edit[target+'Grid']==='boolean')put(axis,'majorGridlines',edit[target+'Grid']?make('majorGridlines'):null,['minorGridlines','title',...tail]);
-        if(typeof edit[target+'MinorGrid']==='boolean')put(axis,'minorGridlines',edit[target+'MinorGrid']?make('minorGridlines'):null,['title',...tail]);
-        const caption=edit[target+'Title'];
+        if(typeof edit[`${target}Grid` as const]==='boolean')put(axis,'majorGridlines',edit[`${target}Grid` as const]?make('majorGridlines'):null,['minorGridlines','title',...tail]);
+        if(typeof edit[`${target}MinorGrid` as const]==='boolean')put(axis,'minorGridlines',edit[`${target}MinorGrid` as const]?make('minorGridlines'):null,['title',...tail]);
+        const caption=edit[`${target}Title` as const];
         if(typeof caption==='string'){
             validateText(caption,'axis title');
             const dml=context.inspection.profile.drawingml;
@@ -2423,7 +2485,7 @@ function editChartElements({root,area,ns,prefix,context}: Record<string, any>,ed
         if(!old||typeof edit.dataTableKeys==='boolean')put(table,'showKeys',make('showKeys',Number(edit.dataTableKeys!==false)),['spPr','txPr','extLst']);
         put(area,'dTable',edit.dataTable?table:null,['spPr','extLst']);
     }
-    for(const [index,key] of ['dropLines','hiLowLines','upDownBars'].entries()){
+    for(const [index,key] of (['dropLines','hiLowLines','upDownBars'] as const).entries()){
         if(typeof edit[key]!=='boolean')continue;
         if(!line||edit[key]&&index>0&&childOoxmlElements(line,ns,'ser').length<2)throw new Error('请先选择符合系列数量要求的折线图。');
         const node=make(key);

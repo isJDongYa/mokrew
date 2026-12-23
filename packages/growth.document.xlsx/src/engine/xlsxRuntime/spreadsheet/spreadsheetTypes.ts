@@ -402,11 +402,15 @@ type ParsedDrawing = ReturnType<typeof import('./spreadsheetDrawing.js').parseXl
 export type XlsxWorksheetDrawing = ParsedDrawing & {
   readonly tree?: import('./worksheetDrawingSource.js').DrawingSourceTree;
   readonly chartPartPath?: string;
+  readonly relationshipId?: string;
   readonly chart?: Extract<ParsedDrawing, {chart: object|undefined}>['chart'] & {pivotSource?:string};
   readonly camera?: ReturnType<typeof import('./cameraDrawing.js').readWorksheetCamera>;
   readonly indirectObject?: boolean;
   readonly lockedCanvas?: boolean;
   readonly external?: boolean;
+  readonly textBox?: boolean;
+  readonly mimeType?: string;
+  readonly attachmentPartPath?: string;
   readonly resourcePartPath?: string;
   readonly control?: import('./worksheetFormControls.js').WorksheetControl;
   readonly attachment?: AttachmentBinding['embeddedObjects'][number];
