@@ -27,7 +27,7 @@ function percent(value: number | undefined, property: string, minimum = 0) {
   return Math.round(value * 1000) || 0;
 }
 
-function element(namespace: string, name: string, attributes: Record<string, number | string> = {}, children: Syntax[] = []) {
+function element(namespace: string, name: string, attributes: Record<string, number | string> = {}, children: Syntax[] = []): Syntax {
   return {
     kind: 'element', name: ooxmlName('a', name, namespace),
     attributes: Object.entries(attributes).map(([key, value]) => ({ name: ooxmlName('', key, ''), value: String(value) })),

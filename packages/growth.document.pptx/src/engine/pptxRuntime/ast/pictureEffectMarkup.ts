@@ -1,12 +1,7 @@
+import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { freezePptxTextMarkup } from './textBody.js';
 
-type Name = Readonly<{ namespaceUri: string; localName: string }>;
-type Syntax = Readonly<{
-  kind: string;
-  name?: Name;
-  attributes?: readonly Readonly<{ name: Name; value: string }>[];
-  children?: readonly Syntax[];
-}>;
+type Syntax = OoxmlXmlNode;
 export type PictureEffect = Readonly<{
   kind: string;
   amount?: number;
@@ -15,7 +10,7 @@ export type PictureEffect = Readonly<{
   useAlpha?: boolean;
   to?: Readonly<{ color?: string; transparency?: number }>;
 }>;
-type EffectNode = Readonly<{ node: Syntax; value: PictureEffect }>;
+type EffectNode = Readonly<{ node: OoxmlXmlElement; value: PictureEffect }>;
 export type PictureEffectMarkup = Readonly<{
   namespace: string;
   children: readonly Syntax[];
@@ -23,16 +18,16 @@ export type PictureEffectMarkup = Readonly<{
 }>;
 
 export function isPictureBlipExtension(node: Syntax, namespace: string) {
-  return node.kind === 'element' && node.name?.namespaceUri === namespace && node.name.localName === 'extLst';
+  return node.kind === 'element' && node.name.namespaceUri === namespace && node.name.localName === 'extLst';
 }
 
-export function readPptxPictureEffectMarkup<T extends Syntax>(blip: T, effects: readonly { node: T; value: PictureEffect }[], source: (node: T) => T): PictureEffectMarkup {
+export function readPptxPictureEffectMarkup<T extends OoxmlXmlElement>(blip: T, effects: readonly { node: T; value: PictureEffect }[], source: (node: T) => T): PictureEffectMarkup {
   const raw = source(blip);
-  const namespace = raw.name!.namespaceUri;
+  const namespace = raw.name.namespaceUri;
   // The extension list owns resources and is maintained by the picture source compiler.
   // Keep its position while preserving the authored effect and compatibility markup around it.
-  const children = raw.children!.map(node => isPictureBlipExtension(node, namespace)
-    ? Object.freeze({ kind: 'element', name: node.name }) : freezePptxTextMarkup(node));
+  const children = raw.children.map(node => isPictureBlipExtension(node, namespace)
+    && node.kind === 'element' ? Object.freeze({ kind: 'element' as const, name: node.name, attributes: [], children: [] }) : freezePptxTextMarkup(node));
   return Object.freeze({ namespace, children: Object.freeze(children),
     effects: Object.freeze(effects.map(({ node, value }) => Object.freeze({ node: source(node), value }))) });
 }
@@ -46,23 +41,26 @@ export function projectPptxPictureEffectMarkup(values: readonly PictureEffect[])
   };
 }
 
-export function snapshotPptxPictureEffect(node: Syntax, value: PictureEffect): EffectNode {
+export function snapshotPptxPictureEffect(node: OoxmlXmlElement, value: PictureEffect): EffectNode {
   return Object.freeze({ node: freezePptxTextMarkup(node), value: Object.freeze(value) });
 }
 
 export function updatePptxPictureEffectMarkup(markup: PictureEffectMarkup,
-  replacements: ReadonlyMap<Syntax, EffectNode | undefined>, addition?: EffectNode, prepend = false): PictureEffectMarkup {
-  const patch = (nodes: readonly Syntax[]): readonly Syntax[] => {
-    const next = nodes.flatMap(node => {
+  replacements: ReadonlyMap<OoxmlXmlElement, EffectNode | undefined>, addition?: EffectNode, prepend = false): PictureEffectMarkup {
+  const patch = (nodes: readonly Syntax[]): Syntax[] => {
+    const next = nodes.flatMap<Syntax>(node => {
+      if (node.kind !== 'element') return [node];
       if (replacements.has(node)) {
         const replacement = replacements.get(node);
         return replacement ? [replacement.node] : [];
       }
       if (!node.children?.length) return [node];
       const children = patch(node.children);
-      return [children === node.children ? node : Object.freeze({ ...node, children })];
+      if (children.every((child, index) => child === node.children[index]) && children.length === node.children.length) return [node];
+      Object.freeze(children);
+      return [Object.freeze({ ...node, children })];
     });
-    return next.length === nodes.length && next.every((node, index) => node === nodes[index]) ? nodes : Object.freeze(next);
+    return next;
   };
   const children = [...patch(markup.children)];
   const effects = markup.effects.flatMap(effect => {

@@ -13,11 +13,11 @@ export function writePptxPictureEffects(entries: Map<string, Uint8Array>, slideI
   if (picture.name.localName !== 'pic' || !blip || markup.namespace !== drawingml) {
     throw new TypeError(`PPTX shape is not a still image: ${shapeId}`);
   }
-  const extensions = blip.children!.filter((node: PictureEffectMarkup['children'][number]) => isPictureBlipExtension(node, drawingml));
+  const extensions = blip.children.filter(node => isPictureBlipExtension(node, drawingml));
   const effects = markup.children.flatMap(node => {
     if (!isPictureBlipExtension(node, drawingml)) return [cloneOoxmlNode(node)];
     return extensions.splice(0, 1);
   });
-  (blip as {children: typeof blip.children}).children = [...effects, ...extensions];
+  blip.children = [...effects, ...extensions];
   writeArchiveText(entries, slide.partPath, serializeOoxmlXml(slideDocument));
 }

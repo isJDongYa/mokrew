@@ -1,3 +1,6 @@
+import type { ShapeStructureEdit } from '../presentationTypes.js';
+import type { DiagramMarkup } from '../presentation/diagramModel.js';
+import type { DiagramParts } from '../presentation/diagramParts.js';
 import type { SlideEditContext } from '../presentation/editorXmlSupport.js';
 import type { OoxmlArchiveEntries, OoxmlRelationshipMutation, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { posix as path } from 'node:path';
@@ -9,13 +12,13 @@ import { cloneOoxmlNode, ooxmlName, serializeOoxmlXml, setOoxmlAttribute } from 
 import { diagramSource, diagramDrawingExtension, isDiagram, partDefinition, relationshipAttribute } from '../presentation/diagramParts.js';
 import { inspectPptxPackage, pptxRelationshipsFor } from '../presentation/package.js';
 import { rebasePptxDiagramSplitRelationships } from '../presentation/diagramSplit.js';
-import { pptxDiagramCreationSlots } from '../ast/diagramCreation.js';
+import { pptxDiagramCreationSlots, pptxDiagramSlots } from '../ast/diagramCreation.js';
 import { writePptxContentDrawing } from './placeholderContent.js';
 import { writePptxDeletedShape } from './deletedShape.js';
 import { allocatePart, allocateRelationshipId, allDescendants, firstDescendant, relativeTarget,
   findParent, referencedPptxRelationshipIds, requiredShape, root, slideEditContext } from '../presentation/editorXmlSupport.js';
 
-export function writePptxDiagramCreation(entries: Map<string, Uint8Array>, edit: Record<string, any>) {
+export function writePptxDiagramCreation(entries: Map<string, Uint8Array>, edit: Extract<ShapeStructureEdit, {kind: 'insertDiagram'}>) {
   const context = slideEditContext(entries,edit.slideId);
   const { profile } = context.inspection;
   const source = requiredShape(context.slideRoot,edit.shapeId);
@@ -25,40 +28,41 @@ export function writePptxDiagramCreation(entries: Map<string, Uint8Array>, edit:
   const identity = cloneOoxmlNode(firstDescendant(source,'cNvPr')!);
   const slot = firstDescendant(graphic,'cNvPr');
   if (!identity || !slot) throw new Error('PPTX SmartArt source drawing has no identity');
-  for (const name of ['id','name','title','descr']) setOoxmlAttribute(identity,ooxmlName('',name,''),edit.identity[name]);
+  for (const name of ['id','name','title','descr'] as const) setOoxmlAttribute(identity,ooxmlName('',name,''),edit.identity[name]);
   Object.assign(slot,identity);
   const existingParts = new Set([...entries.keys()].map(path=>path.toLowerCase()));
-  const overrides: Record<string, any> = {};
-  const relations = [];
+  const overrides: Record<string, string | null> = {};
+  const relations: OoxmlRelationshipMutation[] = [];
   const ids = new Set(context.slide.relationships.map((link)=>link.id));
   const anchor = firstDescendant(graphic,'relIds');
   const markers = {data:'dm',layout:'lo',quickStyle:'qs',colors:'cs'};
-  for (const [key,part] of Object.entries(edit.markup)) {
-    const format = pptxDiagramCreationSlots[key as keyof typeof pptxDiagramCreationSlots];
-    if (existingParts.has((part as Record<string, any>).partPath.toLowerCase())) throw new Error('PPTX diagram part already exists: ' + (part as Record<string, any>).partPath);
-    existingParts.add((part as Record<string, any>).partPath.toLowerCase());
-    overrides[(part as Record<string, any>).partPath] = format.contentType;
-    writeArchiveText(entries,(part as Record<string, any>).partPath,serializeOoxmlXml((part as Record<string, any>).syntax));
-    if (!markers[key as keyof typeof markers]) continue;
+  for (const key of pptxDiagramSlots) {
+    const part = edit.markup[key];
+    const format = pptxDiagramCreationSlots[key];
+    if (existingParts.has(part.partPath.toLowerCase())) throw new Error('PPTX diagram part already exists: ' + part.partPath);
+    existingParts.add(part.partPath.toLowerCase());
+    overrides[part.partPath] = format.contentType;
+    writeArchiveText(entries,part.partPath,serializeOoxmlXml(part.syntax));
+    if (key === 'drawing') continue;
     const base = edit.relationshipIds[key];
     let id = base;
     for (let index=1; ids.has(id); index++) id = base + '_' + index;
     ids.add(id);
-    setOoxmlAttribute(anchor!,ooxmlName('r',markers[key as keyof typeof markers],profile.relationshipAttributes),id);
+    setOoxmlAttribute(anchor!,ooxmlName('r',markers[key],profile.relationshipAttributes),id);
     relations.push({id,type:profile.documentRelationships+'/'+format.type,
-      target:relativeTarget(context.slide.partPath,(part as Record<string, any>).partPath),targetMode:'Internal'});
+      target:relativeTarget(context.slide.partPath,part.partPath),targetMode:'Internal'});
   }
   for (const part of Object.values(edit.markup)) {
-    if (!(part as Record<string, any>).relationships.length) continue;
-    const upsert=(part as Record<string, any>).relationships.map((relation: Record<string, any>)=>{
+    if (!part.relationships.length) continue;
+    const upsert=part.relationships.map((relation)=>{
       if (relation.targetMode === 'External') return relation;
       if (!entries.has(relation.resolvedTarget)) throw new Error('PPTX diagram picture dependency was not materialized: ' + relation.resolvedTarget);
-      return {...relation,target:relativeTarget((part as Record<string, any>).partPath,relation.resolvedTarget)};
+      return {...relation,target:relativeTarget(part.partPath,relation.resolvedTarget)};
     });
-    updateOoxmlRelationships(entries,(part as Record<string, any>).partPath,{upsert});
+    updateOoxmlRelationships(entries,part.partPath,{upsert});
   }
   updateOoxmlContentTypes(entries,{overrides});
-  updateOoxmlRelationships(entries,context.slide.partPath,{upsert:relations as readonly OoxmlRelationshipMutation[] | undefined});
+  updateOoxmlRelationships(entries,context.slide.partPath,{upsert:relations});
   const retired = new Set(referencedPptxRelationshipIds(source));
   if (edit.placeholder) writePptxContentDrawing(parent,graphic,edit.placeholder);
   else parent.children.splice(parent.children.indexOf(source),1,graphic);
@@ -69,7 +73,7 @@ export function writePptxDiagramCreation(entries: Map<string, Uint8Array>, edit:
   return retired;
 }
 
-export function writePptxDiagram(entries: Map<string, Uint8Array>, slideId: string, shapeId: string, markup: Record<string, any>, slots: readonly string[], assets?: Readonly<Record<string, import('../ast/pictureFills.js').PictureFillAsset>>, active?: readonly string[]) {
+export function writePptxDiagram(entries: Map<string, Uint8Array>, slideId: string, shapeId: string, markup: DiagramMarkup, slots: readonly string[], assets?: Readonly<Record<string, import('../ast/pictureFills.js').PictureFillAsset>>, active?: readonly string[]) {
   const context = slideEditContext(entries, slideId);
   const frame = requiredShape(context.slideRoot, shapeId);
   const parts = diagramSource(firstDescendant(frame, 'graphicData'), {
@@ -99,7 +103,7 @@ export function writePptxDiagram(entries: Map<string, Uint8Array>, slideId: stri
     const staged=markup[slot];
     if(!staged?.retiredImageIds) continue;
     const owner=parts[slot]!.partPath;
-    const upsert=[], overrides: Record<string, any>={};
+    const upsert=[], overrides: Record<string, string | null>={};
     const before=inspectPptxPackage(entries);
     const links=pptxRelationshipsFor(before.packageModel,owner);
     for (const relation of staged.relationships) {
@@ -127,8 +131,14 @@ export function writePptxDiagram(entries: Map<string, Uint8Array>, slideId: stri
 }
 
 
-function diagramDestination(entries: OoxmlArchiveEntries, source: string, slot: string | undefined, scheduled: string) {
-  if (source === scheduled) return allocatePart(entries,path.dirname(source),slot!,'.xml');
+function contentType(types: Parameters<typeof ooxmlContentTypeForPart>[0], source: string) {
+  const type = ooxmlContentTypeForPart(types, source);
+  if (!type) throw new Error('Missing diagram content type: ' + source);
+  return type;
+}
+
+function diagramDestination(entries: OoxmlArchiveEntries, source: string, slot: string, scheduled: string) {
+  if (source === scheduled) return allocatePart(entries,path.dirname(source),slot,'.xml');
   if (path.dirname(source)!==path.dirname(scheduled) || entries.has(scheduled)
     || !new RegExp('^'+slot+'[1-9][0-9]*[.]xml$','u').test(path.basename(scheduled))) {
     throw new Error('PPTX diagram copy target conflicts with the active document');
@@ -142,9 +152,10 @@ function copyPart(context: SlideEditContext, source: string, destination: string
   context.entries.set(destination, bytes);
 }
 
-function preserveDiagramSiblings(context: SlideEditContext, frame: OoxmlXmlElement, parts: Record<string, any>, markup: Record<string, any>) {
+function preserveDiagramSiblings(context: SlideEditContext, frame: OoxmlXmlElement, parts: DiagramParts, markup: DiagramMarkup) {
   const packageModel = context.inspection.packageModel;
   const associations = packageModel.relationshipSets.flatMap((set) => set.relationships);
+  if (!parts.drawing || !markup.data || !markup.drawing) throw new Error('Missing diagram source');
   const frameReferences = allDescendants(context.slideRoot).filter(node => isDiagram(node) && node.name.localName === 'relIds'
     && relationshipAttribute(node, 'dm') === parts.data.relation.id);
   const shared = [parts.data, parts.drawing].some(part => associations.filter((relation) =>
@@ -156,28 +167,31 @@ function preserveDiagramSiblings(context: SlideEditContext, frame: OoxmlXmlEleme
   const relations: OoxmlRelationshipMutation[] = [...context.slide.relationships];
   const profile = context.inspection.profile;
   const copied = [];
-  const overrides: Record<string, any> = {};
-  for (const [slot, suffix] of [['data', 'diagramData'], ['drawing', 'diagramDrawing']]) {
-    const source = parts[slot!].partPath;
-    const destination = diagramDestination(context.entries,source,slot,markup[slot!].partPath);
+  const overrides: Record<string, string | null> = {};
+  for (const [slot, suffix] of [['data', 'diagramData'], ['drawing', 'diagramDrawing']] as const) {
+    const part = parts[slot];
+    const target = markup[slot];
+    if (!part || !target) throw new Error('Missing diagram source');
+    const source = part.partPath;
+    const destination = diagramDestination(context.entries,source,slot,target.partPath);
     // Reserve the part while allocating the next path and preserve the original file.
     copyPart(context, source, destination);
     const nested = pptxRelationshipsFor(packageModel, source).filter(relation =>
       slot !== 'data' || !relation.type.endsWith('/diagramDrawing')).map(relation => relation.targetMode === 'External'
       ? relation : { ...relation, target: relativeTarget(destination, relation.resolvedTarget) });
     if (nested.length) updateOoxmlRelationships(context.entries, destination, { upsert: nested });
-    overrides[destination] = ooxmlContentTypeForPart(packageModel.contentTypes, source);
+    overrides[destination] = contentType(packageModel.contentTypes, source);
     const internalDrawing = slot === 'drawing' && parts.drawing.ownerSlot === 'data';
     const ownerPart = internalDrawing ? parts.data.partPath : owner;
     const id = internalDrawing ? parts.drawing.relation.id : allocateRelationshipId(relations);
-    const relation: OoxmlRelationshipMutation = { id, type: parts[slot!].relation.type || profile.documentRelationships + '/' + suffix,
+    const relation: OoxmlRelationshipMutation = { id, type: part.relation.type || profile.documentRelationships + '/' + suffix,
       target: relativeTarget(ownerPart, destination), targetMode: 'Internal' };
     if (internalDrawing) updateOoxmlRelationships(context.entries, ownerPart, { upsert: [relation] });
     else {
       copied.push(relation);
       relations.push(relation);
     }
-    parts[slot!].partPath = destination;
+    part.partPath = destination;
     if (slot === 'data') {
       const link = firstDescendant(frame, 'relIds');
       setOoxmlAttribute(link!, ooxmlName('r', 'dm', profile.relationshipAttributes), id);
@@ -187,12 +201,12 @@ function preserveDiagramSiblings(context: SlideEditContext, frame: OoxmlXmlEleme
     }
   }
   updateOoxmlContentTypes(context.entries, { overrides });
-  updateOoxmlRelationships(context.entries, owner, { upsert: copied as readonly OoxmlRelationshipMutation[] | undefined });
+  updateOoxmlRelationships(context.entries, owner, { upsert: copied });
   writeArchiveText(context.entries, owner, serializeOoxmlXml(context.slideDocument));
   return relations;
 }
 
-function preserveAppearanceSiblings(context: SlideEditContext, frame: OoxmlXmlElement, parts: Record<string, any>, slots: readonly string[], relations: any[], markup: Record<string, any>) {
+function preserveAppearanceSiblings(context: SlideEditContext, frame: OoxmlXmlElement, parts: DiagramParts, slots: readonly string[], relations: OoxmlRelationshipMutation[], markup: DiagramMarkup) {
   const owner = context.slide.partPath;
   const profile = context.inspection.profile;
   const packageModel = context.inspection.packageModel;
@@ -200,9 +214,10 @@ function preserveAppearanceSiblings(context: SlideEditContext, frame: OoxmlXmlEl
   const links = allDescendants(context.slideRoot).filter(node => isDiagram(node) && node.name.localName === 'relIds');
   const selected = firstDescendant(frame, 'relIds');
   const copied = [];
-  const overrides: Record<string, any> = {};
+  const overrides: Record<string, string | null> = {};
   for (const slot of slots.filter(slot => slot !== 'data' && slot !== 'drawing')) {
     const part = parts[slot];
+    if (!part || !markup[slot]) throw new Error('Missing diagram part: ' + slot);
     if (slot !== 'colors' && slot !== 'quickStyle' && slot !== 'layout') throw new Error('Unsupported PPTX diagram part');
     const [key] = partDefinition[slot];
     const shared = associations.filter((relation) => relation.targetMode === 'Internal' && relation.resolvedTarget === part.partPath).length > 1
@@ -211,12 +226,12 @@ function preserveAppearanceSiblings(context: SlideEditContext, frame: OoxmlXmlEl
     const source = part.partPath;
     const target = diagramDestination(context.entries,source,slot,markup[slot].partPath);
     const id = allocateRelationshipId(relations);
-    const relation = { id, type: part.relation.type, target: relativeTarget(owner, target), targetMode: 'Internal' };
+    const relation: OoxmlRelationshipMutation = { id, type: part.relation.type, target: relativeTarget(owner, target), targetMode: 'Internal' };
     copyPart(context, source, target);
     const dependencies = pptxRelationshipsFor(packageModel, source).map(dependency => dependency.targetMode === 'External'
       ? dependency : { ...dependency, target: relativeTarget(target, dependency.resolvedTarget) });
     if (dependencies.length) updateOoxmlRelationships(context.entries, target, { upsert: dependencies });
-    overrides[target] = ooxmlContentTypeForPart(packageModel.contentTypes, source);
+    overrides[target] = contentType(packageModel.contentTypes, source);
     copied.push(relation);
     relations.push(relation);
     part.partPath = target;
@@ -224,12 +239,12 @@ function preserveAppearanceSiblings(context: SlideEditContext, frame: OoxmlXmlEl
   }
   if (!copied.length) return;
   updateOoxmlContentTypes(context.entries, { overrides });
-  updateOoxmlRelationships(context.entries, owner, { upsert: copied as readonly OoxmlRelationshipMutation[] | undefined });
+  updateOoxmlRelationships(context.entries, owner, { upsert: copied });
   writeArchiveText(context.entries, owner, serializeOoxmlXml(context.slideDocument));
 }
 
 
-export function writePptxDiagramSplit(entries: Map<string, Uint8Array>, edit: Record<string, any>) {
+export function writePptxDiagramSplit(entries: Map<string, Uint8Array>, edit: Extract<ShapeStructureEdit, {kind: 'splitDiagram'}>) {
   const context = slideEditContext(entries, edit.slideId);
   const frame = requiredShape(context.slideRoot, edit.shapeId);
   const group = cloneOoxmlNode(edit.syntax);

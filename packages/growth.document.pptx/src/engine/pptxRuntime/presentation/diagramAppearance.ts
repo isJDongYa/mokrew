@@ -1,3 +1,4 @@
+import type { PptxDiagramPartSlot } from '../ast/diagramCreation.js';
 import type { PresentationEdit, PresentationNamespaces } from '../presentationTypes.js';
 import type { OoxmlXmlAttribute, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -76,7 +77,7 @@ export function logicalProcessDrawing(appearance: { direction?: string }, drawin
   return appearance.direction === 'rtl' ? reflectProcess(cloneOoxmlNode(drawing), viewport) : drawing;
 }
 
-function changeDirection(model: OoxmlXmlElement, drawing: OoxmlXmlElement, layout: OoxmlXmlElement, viewport: Viewport, direction: string, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
+function changeDirection(model: OoxmlXmlElement, drawing: OoxmlXmlElement, layout: OoxmlXmlElement, viewport: Viewport, direction: string, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>): PptxDiagramPartSlot[] {
   const root = presentationRoot(model);
   if (!root || attribute(layout, 'uniqueId') !== processDiagramLayout || !['rtl', 'ltr'].includes(direction))
     throw new Error('Select a horizontal SmartArt process before changing its direction');
@@ -148,7 +149,7 @@ export function ensureViewport(drawing: OoxmlXmlElement | undefined, size: Viewp
   properties.children.unshift(a('xfrm', [], [a('off', offset), a('ext', extent), a('chOff', offset), a('chExt', extent)]));
 }
 
-function changeLayout(model: OoxmlXmlElement, drawing: OoxmlXmlElement, layout: OoxmlXmlElement, viewport: Viewport, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, value: string) {
+function changeLayout(model: OoxmlXmlElement, drawing: OoxmlXmlElement, layout: OoxmlXmlElement, viewport: Viewport, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, value: string): PptxDiagramPartSlot[] {
   const current = diagramAppearance(model, drawing, layout).layout;
   if (!current || !viewport?.width || !viewport.height || !['horizontal', 'vertical'].includes(value)) {
     throw new Error('This SmartArt layout cannot change its process orientation');
@@ -256,7 +257,7 @@ function changePalette(model: OoxmlXmlElement, drawing: OoxmlXmlElement, colors:
   return true;
 }
 
-function changeStyle(model: OoxmlXmlElement, drawing: OoxmlXmlElement, quickStyle: OoxmlXmlElement, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, key: string) {
+function changeStyle(model: OoxmlXmlElement, drawing: OoxmlXmlElement, quickStyle: OoxmlXmlElement, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, key: string): PptxDiagramPartSlot[] {
   const style = Object.entries(styles).find(([name]) => name === key)?.[1];
   if (!quickStyle || !style) throw new Error('Select a native SmartArt quick style');
   const properties = logicalProperties(model);
@@ -289,9 +290,9 @@ function changeStyle(model: OoxmlXmlElement, drawing: OoxmlXmlElement, quickStyl
 
 function resetStyle(model: OoxmlXmlElement, drawing: OoxmlXmlElement, colors: OoxmlXmlElement, quickStyle: OoxmlXmlElement, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   if (!quickStyle) throw new Error('This SmartArt source has no native style');
-  const affected = new Set<string>();
+  const affected = new Set<PptxDiagramPartSlot>();
   const properties = logicalProperties(model);
-  if (changePalette(model, drawing, colors, 'accent1')) for (const part of ['data', 'drawing', 'colors']) affected.add(part);
+  if (changePalette(model, drawing, colors, 'accent1')) for (const part of ['data', 'drawing', 'colors'] as const) affected.add(part);
   const styleChanged = put(properties, 'qsTypeId', simpleStyle);
   const styleCategoryChanged = put(properties, 'qsCatId', 'simple');
   if (styleChanged || styleCategoryChanged) affected.add('data');
@@ -322,14 +323,14 @@ function resetStyle(model: OoxmlXmlElement, drawing: OoxmlXmlElement, colors: Oo
   return [...affected];
 }
 
-export function editDiagramAppearance(parts: Record<string, OoxmlXmlElement>, viewport: Viewport, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, command: PresentationEdit) {
+export function editDiagramAppearance(parts: Record<string, OoxmlXmlElement>, viewport: Viewport, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, command: PresentationEdit): PptxDiagramPartSlot[] {
   const { data, drawing, layout, quickStyle, colors } = parts;
   if (!data || !drawing) throw new Error('Native diagram source or drawing is unavailable');
   if (command.kind === 'presentation.setDiagramLayout') {
     if (!layout) throw new Error('Select a native SmartArt layout');
     if (command.direction !== undefined) {
       if (command.layout === undefined) return changeDirection(data, drawing, layout, viewport, command.direction, profile);
-      const changed = new Set<string>();
+      const changed = new Set<PptxDiagramPartSlot>();
       if (command.direction !== processDirection(data)) {
         for (const part of changeLayout(data,drawing,layout,viewport,profile,'horizontal')) changed.add(part);
         for (const part of changeDirection(data,drawing,layout,viewport,command.direction,profile)) changed.add(part);
@@ -345,7 +346,7 @@ export function editDiagramAppearance(parts: Record<string, OoxmlXmlElement>, vi
     const slots = command.quickStyle !== undefined && quickStyle ? changeStyle(data,drawing,quickStyle,profile,command.quickStyle) : [];
     if (command.palette === undefined && command.quickStyle !== undefined) return slots;
     if (!colors || !command.palette) throw new Error('Select a native SmartArt palette');
-    return changePalette(data,drawing,colors,command.palette) ? [...new Set([...slots,'data','drawing','colors'])] : slots;
+    return changePalette(data,drawing,colors,command.palette) ? [...new Set<PptxDiagramPartSlot>([...slots,'data','drawing','colors'])] : slots;
   }
   if (!colors || !quickStyle) throw new Error('Missing SmartArt palette or style');
   return resetStyle(data, drawing, colors, quickStyle, profile);

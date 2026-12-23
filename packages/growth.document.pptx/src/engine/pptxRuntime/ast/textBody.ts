@@ -1,3 +1,5 @@
+import type { OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
+
 type MarkupNode = {
   kind: string;
   name?: object;
@@ -24,28 +26,31 @@ export function freezePptxTextMarkup<T extends MarkupNode>(node: T): Readonly<T>
 
 // Replace disjoint nodes in a frozen diagram part. Unchanged branches and
 // the old revision remain shared. Each replacement belongs to this edit.
-export function replacePptxDiagramNodes(source: MarkupNode, edits: ReadonlyMap<MarkupNode, MarkupNode>): MarkupNode {
+export function replacePptxDiagramNodes(source: OoxmlXmlDocument, edits: ReadonlyMap<OoxmlXmlElement, OoxmlXmlElement>): OoxmlXmlDocument {
   if (!Object.isFrozen(source)) throw new Error('Diagram source must be immutable');
   let replaced = 0;
-  const visit = (node: MarkupNode): MarkupNode => {
-    const edit = edits.get(node);
+  const visit = (node: OoxmlXmlElement | OoxmlXmlDocument): OoxmlXmlElement | OoxmlXmlDocument => {
+    const edit = node.kind === 'element' && edits.get(node);
     if (edit) {
       replaced++;
       return freezePptxTextMarkup(edit);
     }
     if (!node.children?.length) return node;
-    let children: MarkupNode[] | undefined;
+    let children: OoxmlXmlNode[] | undefined;
     for (let index = 0; index < node.children.length; index++) {
       const child = node.children[index]!;
+      if (child.kind !== 'element') continue;
       const next = visit(child);
-      if (next === child) continue;
+      if (next.kind !== 'element' || next === child) continue;
       children ??= node.children.slice();
       children[index] = next;
     }
-    return children ? Object.freeze({ ...node, children: Object.freeze(children) }) : node;
+    if (!children) return node;
+    Object.freeze(children);
+    return Object.freeze({ ...node, children });
   };
   const updated = visit(source);
-  if (replaced !== edits.size) throw new Error('Missing or overlapping diagram edit targets');
+  if (updated.kind !== 'document' || replaced !== edits.size) throw new Error('Missing or overlapping diagram edit targets');
   return updated;
 }
 

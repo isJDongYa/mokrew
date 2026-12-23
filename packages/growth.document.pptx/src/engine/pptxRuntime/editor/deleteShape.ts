@@ -22,7 +22,7 @@ export function deletePptxAstShape(ast: PresentationSnapshot, command: Presentat
     removed.add(model.primaryDrawingId);
   }
   const survivingModels = models.length ? { models3d: Object.freeze((slide.models3d ?? []).filter(model => !models.includes(model))) } : {};
-  const connectorChanges = new Map();
+  const connectorChanges = new Map<string,ConnectorChange>();
   const patchedElements = removeDrawings(slide.elements, removed, connectorChanges);
   const directElements = slide.directElements && removeDrawings(slide.directElements, removed);
   const timing = removePptxShapeTiming(slide, removed);
@@ -106,12 +106,15 @@ function locate(elements: readonly PresentationDrawing[], id: string | undefined
   }
 }
 
-export function removeDrawings(elements: readonly PresentationDrawing[], removed: Set<unknown>, connectorChanges?: Map<string, any>): readonly PresentationDrawing[] {
+type Endpoints = Pick<PresentationDrawing, 'startConnection' | 'endConnection'>;
+export type ConnectorChange = {before: Endpoints; after: Endpoints};
+
+export function removeDrawings(elements: readonly PresentationDrawing[], removed: ReadonlySet<string>, connectorChanges?: Map<string, ConnectorChange>): readonly PresentationDrawing[] {
   const next = elements.flatMap(element => {
     if (removed.has(element.id)) return [];
     const children = element.children && removeDrawings(element.children, removed, connectorChanges);
-    const startConnection = removed.has(element.startConnection?.shapeId) ? undefined : element.startConnection;
-    const endConnection = removed.has(element.endConnection?.shapeId) ? undefined : element.endConnection;
+    const startConnection = element.startConnection && removed.has(element.startConnection.shapeId) ? undefined : element.startConnection;
+    const endConnection = element.endConnection && removed.has(element.endConnection.shapeId) ? undefined : element.endConnection;
     const detached = startConnection !== element.startConnection || endConnection !== element.endConnection;
     if (!detached && children === element.children) return [element];
     if (detached) connectorChanges?.set(element.id, {

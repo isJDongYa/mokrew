@@ -1,10 +1,10 @@
 import { posix as path } from 'node:path';
-import { rebasePptxCreatedDiagramMarkup } from '../ast/diagramCreation.js';
+import { rebasePptxCreatedDiagramMarkup, pptxDiagramSlots } from '../ast/diagramCreation.js';
 import { pptxSourceGraph } from '../ast/sourceGraph.js';
 import { allocatePart, relationshipPart } from '../presentation/editorXmlSupport.js';
 
 type Markup = Parameters<typeof rebasePptxCreatedDiagramMarkup>[0];
-type Slot = keyof Markup;
+type Slot = import('../ast/diagramCreation.js').PptxDiagramPartSlot;
 type Diagram = {
   id: string;
   diagramMarkup?: import('../presentation/diagramModel.js').DiagramMarkup;
@@ -43,10 +43,12 @@ export function splitSharedDiagramMarkup(ast:Snapshot, page:Slide, shape:Diagram
   for (const slide of ast.presentation.slides) for (const item of collect(slide.elements)) {
     for (const part of Object.values(item.diagramMarkup!)) occupied.add(part.partPath.toLowerCase());
   }
-  const paths = Object.fromEntries(Object.entries(markup).map(([key,part])=>[key,part.partPath])) as Record<Slot,string>;
+  const paths = Object.fromEntries(Object.entries(markup).map(([key,part])=>[key,part.partPath] as const));
   const entries = {has:(file:string)=>occupied.has(file.toLowerCase()) || occupied.has(relationshipPart(file).toLowerCase())};
   for (const slot of copies) {
-    paths[slot] = allocatePart(entries as Parameters<typeof allocatePart>[0],path.dirname(markup[slot].partPath),slot,'.xml');
+    const original = paths[slot];
+    if (!original) throw new Error('Missing diagram part: ' + slot);
+    paths[slot] = allocatePart(entries,path.dirname(original),slot,'.xml');
     occupied.add(paths[slot].toLowerCase());
   }
   return rebasePptxCreatedDiagramMarkup(markup,paths);
@@ -55,7 +57,7 @@ export function splitSharedDiagramMarkup(ast:Snapshot, page:Slide, shape:Diagram
 export function diagramEditParts(page:Slide, shape:Diagram, before?:Diagram): string[] {
   const result = new Set<string>();
   const parts = shape.diagramMarkup!;
-  for (const key of Object.keys(parts) as Slot[]) {
+  for (const key of pptxDiagramSlots) {
     const part = parts[key];
     if (!part) continue;
     const prior = before?.diagramMarkup?.[key];

@@ -12,6 +12,8 @@ export interface PresentationNamespaces {
   readonly chart: string;
 }
 
+type DiagramPaint = { kind?: string; scheme?: string; color?: string; transparency?: number };
+
 type ThemeNames = Readonly<Record<string, string>>;
 
 export interface PresentationTheme {
@@ -305,7 +307,11 @@ export type PresentationEdit = {
   heights?: readonly number[];
   widths?: readonly number[];
   border?: PresentationDrawing['line'];
-  format?: {bold?: boolean; fontSize?: number; color?: string};
+  format?: {
+    bold?: boolean; italic?: boolean; underline?: boolean; fontSize?: number; color?: string;
+    fontFamily?: string; alignment?: string; fill?: DiagramPaint | null;
+    textColor?: DiagramPaint; line?: (DiagramPaint & {width?: number}) | null;
+  };
   quickStyle?: string;
   target?: string;
   targets?: readonly string[];
@@ -474,7 +480,7 @@ export type LegacyAuthor = Partial<ParsedPresentation['commentAuthors'][number]>
   Pick<ParsedPresentation['commentAuthors'][number], 'meta'>;
 
 type ShapeStructureKind = 'insertDrawing' | 'insertTable' |
-  'splitDiagram' | 'insertMedia' |
+  'insertMedia' |
   'groupDrawing' | 'ungroupDrawing' | 'presentation.deleteShape' |
   'presentation.setConnectorConnections' | 'presentation.reorderShape';
 export interface ClipboardDependencies {
@@ -498,7 +504,11 @@ export type ShapeStructureEdit = PresentationEdit & (
     bounds?: PresentationDrawing['bounds']; name: string; availableShapeIds: readonly string[]; activeShapeIds: readonly string[] } |
   { kind: 'insertPicture' | 'replacePicture' | 'paintPicture'; slideId: string; shapeId: string;
     sources: readonly NonNullable<PresentationSnapshot['pictureAssets']>[string][] } |
-  { kind: 'insertDiagram'; slideId: string; shapeId: string; relationshipIds: Readonly<Record<string,string>>;
+  { kind: 'splitDiagram'; slideId: string; shapeId: string; syntax: import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
+    relationships: readonly import('@mokrew/document/opc/ooxml/index').OoxmlPackageRelationship[] } |
+  { kind: 'insertDiagram'; slideId: string; shapeId: string; relationshipIds: import('./ast/diagramCreation.js').PptxDiagramPartPaths;
+    identity: { id: string; name: string; title?: string; descr?: string };
+    syntax: import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement; sourceIds: readonly string[];
     markup: Readonly<Record<import('./ast/diagramCreation.js').PptxDiagramPartSlot, import('./presentation/diagramModel.js').DiagramMarkup[string]>> } |
   { kind: 'insertInk'; slideId:string; shapeId:string;
     source: {partPath:string; relationshipId:string}; thumbnail:{partPath:string; relationshipId:string} } |

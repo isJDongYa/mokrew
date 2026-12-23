@@ -1,4 +1,4 @@
-import type { PresentationNamespaces } from '../presentationTypes.js';
+import type { PresentationDrawing, PresentationNamespaces } from '../presentationTypes.js';
 import type { OoxmlPackageRelationship, OoxmlXmlAttribute, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { cloneOoxmlNode, ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
 import { allocateRelationshipId, allDescendants, attribute, elementChildren, elementText, firstChild, firstDescendant,
@@ -24,26 +24,29 @@ export function canSplitPptxDiagram(cache: OoxmlXmlElement) {
   return members.length > 0 && safeTree(tree) && members.every(valid);
 }
 
-export function makePptxDiagramTextBox(shape: Record<string, any>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
+export function makePptxDiagramTextBox(shape: PresentationDrawing, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
+  if (!shape.diagram) throw new Error('Missing SmartArt model');
   const { nodes, connections, semanticOrder, readOnlyReason } = shape.diagram;
   if (readOnlyReason || !semanticOrder.length) throw new Error('The selected SmartArt has no editable outline');
-  const byId = new Map(nodes.map((item: Record<string, unknown>) => [item.id,item]));
-  const parent = new Map();
+  const byId = new Map(nodes.map(item => [item.id,item]));
+  const parent = new Map<string | undefined,string | undefined>();
   for (const edge of connections) if (edge.type === 'parOf') {
     if (parent.has(edge.destinationId)) throw new Error('SmartArt outline contains ambiguous parents');
     parent.set(edge.destinationId,edge.sourceId);
   }
-  const levels = new Map();
+  const levels = new Map<string | undefined,number>();
   const fontSize = Math.max(8, Math.min(18, Math.floor(shape.bounds.height/12700/(semanticOrder.length*1.5))));
-  const paragraphs = semanticOrder.map((id: string) => {
-    const node = byId.get(id) as Record<string, any>;
-    const above = byId.get(parent.get(id)) as Record<string, any>;
+  const paragraphs = semanticOrder.map(id => {
+    const node = byId.get(id);
+    if (!node) throw new Error('Missing SmartArt node');
+    const parentId = parent.get(id);
+    const above = parentId === undefined ? undefined : byId.get(parentId);
     if (above && above.type !== 'doc' && !levels.has(above.id)) throw new Error('SmartArt outline has a cycle or missing parent');
-    const level = above && levels.has(above.id) ? levels.get(above.id)+1 : 0;
+    const level = above ? (levels.get(above.id) ?? -1) + 1 : 0;
     if (level > 8) throw new Error('The SmartArt outline exceeds the supported indentation depth');
     levels.set(id,level);
     const runs = node.text.split('\n').flatMap((text: string,i: number) => [...(i ? [{ break:true }] : []), {text,fontSize}]);
-    return (paragraphElement as (...args: [...Parameters<typeof paragraphElement>, boolean]) => ReturnType<typeof paragraphElement>)({ level, marginLeft:18*level, alignment:'left', runs }, profile, true);
+    return paragraphElement({ level, marginLeft:18*level, alignment:'left', runs }, profile);
   });
   const p = (name: string, attrs: OoxmlXmlAttribute[] = [], children: OoxmlXmlElement[] = []) => ooxmlElement(ooxmlName('p', name, profile.presentationml),attrs,children);
   const a = (name: string, attrs: OoxmlXmlAttribute[] = [], children: OoxmlXmlElement[] = []) => ooxmlElement(ooxmlName('a', name, profile.drawingml),attrs,children);
@@ -59,7 +62,7 @@ export function makePptxDiagramTextBox(shape: Record<string, any>, profile: Pick
   ]);
 }
 
-export function makePptxDiagramSplitGroup(cache: OoxmlXmlElement, shape: Record<string, any>, viewport: Record<string, any>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, next: (...args: any[]) => any) {
+export function makePptxDiagramSplitGroup(cache: OoxmlXmlElement, shape: PresentationDrawing, viewport: NonNullable<PresentationDrawing['diagram']>['viewport'], profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, next: () => string) {
   if (!canSplitPptxDiagram(cache) || !viewport || !(viewport.width > 0 && viewport.height > 0)) {
     throw new Error('PPTX diagram drawing has no compatible shapes to split');
   }
@@ -67,18 +70,19 @@ export function makePptxDiagramSplitGroup(cache: OoxmlXmlElement, shape: Record<
   const a = (name: string, attributes: OoxmlXmlAttribute[] = [], children: OoxmlXmlElement[] = []) => ooxmlElement(ooxmlName('a', name, profile.drawingml), attributes, children);
   const plain = (name: string, value: string | number) => ({ name: ooxmlName('', name, ''), value: String(value) });
   const retype = (node: OoxmlXmlElement | undefined, name: string, prefix = 'p') => {
-    const clone = cloneOoxmlNode(node!);
+    if (!node) throw new Error('Missing diagram shape properties');
+    const clone = cloneOoxmlNode(node);
     clone.name = ooxmlName(prefix, name, prefix === 'p' ? profile.presentationml : profile.drawingml);
     return clone;
   };
   const caption = (node: OoxmlXmlElement, kind: string) => elementText(firstDescendant(firstChild(node, 'txBody'), 't')).trim()
     || attribute(firstDescendant(node, 'cNvPr'), 'name') || kind;
-  const each = (nodes: (OoxmlXmlElement | undefined | false)[]) => nodes.filter(Boolean) as OoxmlXmlElement[];
-  const nonVisual = (container: string, detail: string, identity: any, name: string, textBox = false) => p(container, [], [
+  const each = (nodes: (OoxmlXmlElement | undefined | false)[]) => nodes.filter(item => item !== undefined && item !== false);
+  const nonVisual = (container: string, detail: string, identity: string, name: string, textBox = false) => p(container, [], [
     p('cNvPr', [plain('id', identity), plain('name', name)]),
     p(detail, textBox ? [plain('txBox', '1')] : []), p('nvPr'),
   ]);
-  function convert(item: OoxmlXmlElement): any {
+  function convert(item: OoxmlXmlElement): OoxmlXmlElement[] {
     const kind = item.name.localName;
     const title = caption(item, kind === 'grpSp' ? 'SmartArt group' : 'SmartArt shape');
     const transform = firstChild(item, 'txXfrm');
@@ -93,19 +97,19 @@ export function makePptxDiagramSplitGroup(cache: OoxmlXmlElement, shape: Record<
       const image = firstChild(item, 'blipFill');
       if (!image) throw new Error('PPTX diagram picture has no native blip fill');
       return [p('pic', [], each([nonVisual('nvPicPr', 'cNvPicPr', next(), title),
-        retype(image, 'blipFill'), retype(box, 'spPr'), (style && retype(style, 'style'))!]))];
+        retype(image, 'blipFill'), retype(box, 'spPr'), style && retype(style, 'style')]))];
     }
     if (kind === 'cxnSp') {
-      return [p('cxnSp', [], each([nonVisual('nvCxnSpPr', 'cNvCxnSpPr', next(), title), retype(box, 'spPr'), (style && retype(style, 'style'))!]))];
+      return [p('cxnSp', [], each([nonVisual('nvCxnSpPr', 'cNvCxnSpPr', next(), title), retype(box, 'spPr'), style && retype(style, 'style')]))];
     }
     const shape = p('sp', [], each([nonVisual('nvSpPr', 'cNvSpPr', next(), title), retype(box, 'spPr'),
-      (style && retype(style, 'style'))!, text && !transform && retype(text, 'txBody')]));
+      style && retype(style, 'style'), text && !transform && retype(text, 'txBody')]));
     if (!text || !transform) return [shape];
     // The cached label may be offset independently from its underlying card.
     const textShape = p('sp', [], each([nonVisual('nvSpPr', 'cNvSpPr', next(), title, true),
       p('spPr', [], [retype(transform, 'xfrm', 'a'), a('prstGeom', [plain('prst', 'rect')], [a('avLst')]),
         a('noFill'), a('ln', [], [a('noFill')])]),
-      (style && retype(style, 'style'))!, retype(text, 'txBody')]));
+      style && retype(style, 'style'), retype(text, 'txBody')]));
     return [shape, textShape];
   }
 

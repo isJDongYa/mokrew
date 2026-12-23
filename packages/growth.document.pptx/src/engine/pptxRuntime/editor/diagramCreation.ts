@@ -1,3 +1,4 @@
+import { mapPptxDiagramSlots } from '../ast/diagramCreation.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { isPptxDiagramComposite } from '@mokrew/pptx-shared/pptx-diagram-layouts';
@@ -21,7 +22,7 @@ export function createPptxAstDiagram(ast: PresentationSnapshot, command: Present
   const slide = ast.presentation.slides.find((item: PresentationSlide) => item.id === command.slideId);
   if (!slide) throw new Error('PPTX slide was not found: ' + command.slideId);
   const direct = slide.directElements ?? slide.elements;
-  const directIds = new Set(direct.map((shape: Record<string, unknown>) => shape.id));
+  const directIds = new Set(direct.map(shape => shape.id));
   const picture = command.kind === 'presentation.convertPicturesToDiagram';
   const placement = command.placeholderId === undefined ? undefined : pptxContentPlacement(ast,slide,command,'diagram');
   if (placement && (picture || !Array.isArray(command.labels) || command.labels.some(text => typeof text !== 'string' || !label(text)))) {
@@ -43,7 +44,7 @@ export function createPptxAstDiagram(ast: PresentationSnapshot, command: Present
     label:label(shape.description || shape.title || shape.name || ''), size:shape.bounds,
     ...currentPptxDiagramPicture(ast,slide,shape,profile,sourceEntries),
   })) : (anchor.textBody?.paragraphs ?? []).filter((item) => item.text?.trim()).map((item) => ({
-    label: item.text, level: item.level ?? 0,
+    label: item.text ?? '', level: item.level ?? 0,
   }));
   if (cards.length < 2 || cards.length > 12) throw new Error('Select a text shape with two to twelve items');
   const layout = command.layout;
@@ -69,19 +70,20 @@ export function createPptxAstDiagram(ast: PresentationSnapshot, command: Present
     profile,selection:{ picture,cards,bounds,layout },identity,ids:relationshipIds,
     newId:() => '{' + randomUUID().toUpperCase() + '}',
   });
-  const markup = Object.freeze(Object.fromEntries(Object.entries(documents).map(([slot, element]) => {
+  const markup = mapPptxDiagramSlots(slot => {
+    const element = documents[slot];
     const relationships = ['data','drawing'].includes(slot) ? images.map(({ id,relation }) => Object.freeze({
-      ...relation,id,target:relation.targetMode === 'External' ? relation.target : relativeTarget(parts[slot as keyof typeof parts],relation.resolvedTarget),
+      ...relation,id,target:relation.targetMode === 'External' ? relation.target : relativeTarget(parts[slot],relation.resolvedTarget),
     })) : [];
     if (slot === 'data') relationships.push(Object.freeze({
       id:relationshipIds.drawing,type:pptxDiagramCreationSlots.drawing.type,targetMode:'Internal',
       resolvedTarget:parts.drawing,target:relativeTarget(parts.data,parts.drawing),
     }));
-    return [slot, Object.freeze({
-      partPath:parts[slot as keyof typeof parts], syntax:freezePptxTextMarkup({kind:'document' as const,children:[element]}),
+    return Object.freeze({
+      partPath:parts[slot], syntax:freezePptxTextMarkup({kind:'document' as const,children:[element]}),
       relationships:Object.freeze(relationships),
-    })];
-  })));
+    });
+  });
   const diagram = projectCurrentPptxDiagram(ast,slide,markup,sourceEntries);
   const shapeKey = (id: string) => 'pptx:shape:' + slide.id + ':' + id;
   const slideKey = 'pptx:slide:' + slide.id;
@@ -96,8 +98,8 @@ export function createPptxAstDiagram(ast: PresentationSnapshot, command: Present
     placeholderSources:Object.freeze({ ...anchor.placeholderSources, transform:'direct' }),
   } } : {});
   const removed = new Set<string>(selected.slice(1).map((item)=>item.id));
-  const changed = new Map();
-  const replace = (elements: readonly PresentationDrawing[], changes?: ReadonlyMap<string, any>) => Object.freeze(removeDrawings(elements,removed,changes as Parameters<typeof removeDrawings>[2])
+  const changed = new Map<string, import('./deleteShape.js').ConnectorChange>();
+  const replace = (elements: readonly PresentationDrawing[], changes?: Parameters<typeof removeDrawings>[2]) => Object.freeze(removeDrawings(elements,removed,changes)
     .map((item)=>item.id===anchor.id ? shape : item));
   const timing = removed.size ? removePptxShapeTiming(slide,removed) : undefined;
   const slides = Object.freeze(ast.presentation.slides.map((item: PresentationSlide)=>item===slide ? Object.freeze({
@@ -106,7 +108,7 @@ export function createPptxAstDiagram(ast: PresentationSnapshot, command: Present
   const removedKeys = new Set([...removed].map(shapeKey));
   const anchorKey = shapeKey(anchor.id);
   const dirtyFields = Object.fromEntries(Object.entries(ast.dirtyFields).filter(([id])=>!removedKeys.has(id)));
-  dirtyFields[anchorKey] = Object.freeze(((dirtyFields[anchorKey] ?? [])).filter((field: any)=>editableMetadata.has(field)));
+  dirtyFields[anchorKey] = Object.freeze((dirtyFields[anchorKey] ?? []).filter(field=>editableMetadata.has(field)));
   dirtyFields[slideKey] = Object.freeze([...new Set([...(dirtyFields[slideKey] ?? []),'shapeTree',...(timing ? ['animations'] : [])])]);
   const edits = Object.freeze({
     kind:'insertDiagram',slideId:slide.id,shapeId:anchor.id,sourceIds:Object.freeze(selected.map((item)=>item.id)),
@@ -151,11 +153,11 @@ function allocateDiagramRelationshipIds(ast: PresentationSnapshot, slideId: stri
   for (const edit of ast.shapeStructureEdits) {
     if (edit.kind === 'insertDiagram') for (const id of Object.values(edit.relationshipIds)) if (typeof id === "string") used.add(id);
   }
-  return Object.freeze(Object.fromEntries(Object.keys(pptxDiagramCreationSlots).map(slot => {
+  return mapPptxDiagramSlots(slot => {
     const base = 'rIdMokrewDiagram' + slideId + '_' + shapeId + '_' + slot;
     let id = base;
     for (let index=1; used.has(id); index++) id = base + '_' + index;
     used.add(id);
-    return [slot,id];
-  })));
+    return id;
+  });
 }

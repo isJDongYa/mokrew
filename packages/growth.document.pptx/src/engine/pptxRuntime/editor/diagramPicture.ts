@@ -2,7 +2,7 @@ import type {
   PresentationDrawing, PresentationEdit, PresentationNamespaces, PresentationSlide,
   PresentationSnapshot,
 } from '../presentationTypes.js';
-import type { OoxmlArchiveEntries, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlArchiveEntries, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode, OoxmlPackageRelationship } from '@mokrew/document/opc/ooxml/index';
 import { picturePlacementElement } from '../presentation/pictureFillMarkup.js';
 import { pptxCropPercentage } from '../presentation/coordinates.js';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -25,15 +25,16 @@ export function currentPptxDiagramPicture(ast: PresentationSnapshot, slide: Pres
   if (!native) throw new Error('Selected picture has no native fill syntax');
   const picture = cloneOoxmlNode(native.syntax);
   bindMovedNamespaces(picture);
-  const raw = new WeakMap();
+  const raw = new WeakMap<OoxmlXmlElement, OoxmlXmlElement>();
   const projected = root(processMarkupCompatibility({ kind:'document',children:[picture] }, SUPPORTED_PPTX_NAMESPACES,
-    { ignorePreservation:true, onElement(source, active: object) { raw.set(active,source); } }));
-  const blip = raw.get(firstChild(projected,'blip')!);
+    { ignorePreservation:true, onElement(source, active) { raw.set(active,source); } }));
+  const lookup = (element?: OoxmlXmlElement) => element && raw.get(element);
+  const blip = lookup(firstChild(projected,'blip'));
   if (!blip) throw new Error('Selected picture has no native blip');
   const projectedSvg = allDescendants(firstChild(projected,'blip')).find(node =>
     node.name.namespaceUri === OOXML_NAMESPACE.drawingSvg && node.name.localName === 'svgBlip');
   const svg = projectedSvg && raw.get(projectedSvg);
-  const relation = (node: OoxmlXmlElement, name: string) => node?.attributes.find(item =>
+  const relation = (node: OoxmlXmlElement | undefined, name: string) => node?.attributes.find(item =>
     item.name.namespaceUri === profile.relationshipAttributes && item.name.localName === name)?.value;
   if (relation(blip,'embed') !== embedded.relationshipId || relation(svg,'embed') !== vector?.relationshipId) {
     const retainExistingSvg = svg && vector && [link,vectorLink,original].some(Boolean);
@@ -42,21 +43,21 @@ export function currentPptxDiagramPicture(ast: PresentationSnapshot, slide: Pres
   }
   const fields = ast.dirtyFields['pptx:shape:' + slide.id + ':' + shape.id] ?? [];
   if (fields.includes('crop') && shape.crop) {
-    const existing = raw.get(firstChild(projected,'srcRect')!);
+    const existing = lookup(firstChild(projected,'srcRect'));
     const attributes = Object.entries({l:shape.crop.left,t:shape.crop.top,r:shape.crop.right,b:shape.crop.bottom})
       .filter(([,value])=>value!==0).map(([key,value])=>({name:ooxmlName('',key,''),value:pptxCropPercentage(value, profile.drawingml)}));
-    if (existing) replaceNativeChild(picture,existing,(attributes.length ? ooxmlElement(ooxmlName('a','srcRect',profile.drawingml),attributes) : undefined)!);
+    if (existing) replaceNativeChild(picture,existing,attributes.length ? ooxmlElement(ooxmlName('a','srcRect',profile.drawingml),attributes) : undefined);
     else if (attributes.length) insertBeforeNamedChildren(picture,ooxmlElement(ooxmlName('a','srcRect',profile.drawingml),attributes),['tile','stretch']);
   }
   if (fields.includes('fillMode')) {
     const mode = shape.fillMode;
-    const existing = raw.get(firstChild(projected,'tile')! ?? firstChild(projected,'stretch'));
-    const replacement = picturePlacementElement(profile as typeof profile & Parameters<typeof picturePlacementElement>[0],mode==='tile' ? shape.tile : undefined);
-    if (existing) replaceNativeChild(picture,existing,replacement as Parameters<typeof replaceNativeChild>[2]);
+    const existing = lookup(firstChild(projected,'tile') ?? firstChild(projected,'stretch'));
+    const replacement = picturePlacementElement({...profile, conformance:ast.source.conformance},mode==='tile' ? shape.tile : undefined);
+    if (existing) replaceNativeChild(picture,existing,replacement);
     else picture.children.push(replacement);
   }
   if (fields.includes('pictureEffectMarkup') && shape.pictureEffectMarkup) {
-    const extensions = blip.children.filter((node: any) => isPictureBlipExtension(node,profile.drawingml));
+    const extensions = blip.children.filter(node => isPictureBlipExtension(node,profile.drawingml));
     blip.children = [...shape.pictureEffectMarkup.children.flatMap((node) =>
       isPictureBlipExtension(node,profile.drawingml) ? extensions.splice(0,1) : [cloneOoxmlNode(node)]), ...extensions];
   }
@@ -70,7 +71,7 @@ export function currentPptxDiagramPicture(ast: PresentationSnapshot, slide: Pres
       id:source.relationshipId,type:imageType,targetMode:'External',target:source.target,resolvedTarget:source.target,
     });
   }
-  const relationships = new Map();
+  const relationships = new Map<string, OoxmlPackageRelationship>();
   for (const id of referencedPptxRelationshipIds(picture)) {
     const candidate = available.get(id);
     if (!candidate || (candidate.targetMode === 'Internal' && !readPptxResourceBytes(ast,sourceEntries,candidate.resolvedTarget))) {
@@ -81,7 +82,7 @@ export function currentPptxDiagramPicture(ast: PresentationSnapshot, slide: Pres
   return { picture,relationships };
 }
 
-function replaceNativeChild(picture: OoxmlXmlElement, old: OoxmlXmlNode, replacement: OoxmlXmlNode) {
+function replaceNativeChild(picture: OoxmlXmlElement, old: OoxmlXmlNode, replacement: OoxmlXmlNode | undefined) {
   const owner = [picture,...allDescendants(picture)].find(node => node.children.includes(old));
   if (!owner) throw new Error('Native picture fill source is unavailable');
   const index = owner.children.indexOf(old);
@@ -102,7 +103,7 @@ function bindMovedNamespaces(picture: OoxmlXmlElement) {
 
 // A data model and its cached drawing have independent relationship spaces.
 // A coincident rId in the two files never establishes their ownership.
-export function replaceDiagramNodePicture(ast: PresentationSnapshot,slide: PresentationSlide,shape: PresentationDrawing,docs: Record<string, any>,profile: Pick<PresentationNamespaces, 'relationshipAttributes'>,command: PresentationEdit,sourceEntries: OoxmlArchiveEntries,targeted: boolean) {
+export function replaceDiagramNodePicture(ast: PresentationSnapshot,slide: PresentationSlide,shape: PresentationDrawing,docs: Record<string, OoxmlXmlDocument>,profile: Pick<PresentationNamespaces, 'relationshipAttributes'>,command: PresentationEdit,sourceEntries: OoxmlArchiveEntries,targeted: boolean) {
   const node=shape.diagram?.nodes.find(item=>item.id===command.nodeId);
   if (!node?.editable || !node.picture || shape.locks?.noChangePicture || shape.locks?.noSelect) {
     throw new Error('PPTX diagram node has no editable embedded picture');
@@ -119,19 +120,21 @@ export function replaceDiagramNodePicture(ast: PresentationSnapshot,slide: Prese
   if (!command.dataBase64 || command.svgBase64 || command.replacementMode || command.focalPoint) {
     throw new Error('A diagram node requires one embedded raster picture');
   }
-  const staged=stagePptxPictureFill(ast as Parameters<typeof stagePptxPictureFill>[0],slide,undefined,command as Parameters<typeof stagePptxPictureFill>[3],{
+  const staged=stagePptxPictureFill(ast,slide,undefined,command,{
     placement:{mode:'stretch',stretchBounds:emptyPictureFillBounds},
     partStem:'mokrew-diagram-'+slide.id+'-'+shape.id,relationshipStem:'rIdMokrewDiagram',
   });
   const path=staged.fill.partPath;
   if (!path || !staged.asset) throw new Error('PPTX diagram picture requires a new embedded asset');
-  const bindings: Record<string, any>={};
+  const bindings: Record<string, Pick<import('../presentation/diagramModel.js').DiagramMarkup[string], 'relationships' | 'retiredImageIds'>>={};
   const ids=new Set([node.id,...node.drawingIds ?? []]);
   const pictureResource = node.picture.resourceId;
   for(const slot of ['data','drawing']) {
     const part=shape.diagramMarkup?.[slot];
     if (!part) throw new Error('Missing PPTX diagram part: ' + slot);
-    const owner=root(docs[slot]);
+    const doc = docs[slot];
+    if (!doc) throw new Error('Missing PPTX diagram syntax: ' + slot);
+    const owner=root(doc);
     const shapes=allDescendants(owner).filter(item=>item.name.localName===(slot==='data'?'pt':'sp')
       && ids.has(attribute(item,'modelId') ?? ''));
     const images=shapes.flatMap(item=>{
@@ -151,14 +154,14 @@ export function replaceDiagramNodePicture(ast: PresentationSnapshot,slide: Prese
     }
     const available=part.relationships;
     const id=allocateRelationshipId(available);
-    const edits=new Map();
+    const edits=new Map<OoxmlXmlElement, OoxmlXmlElement>();
     for(const {blip} of images) {
       const replacement=targeted?cloneOoxmlNode(blip):blip;
       setOoxmlAttribute(replacement,ooxmlName('r','embed',profile.relationshipAttributes),id);
       if(targeted) edits.set(blip,replacement);
     }
-    if(targeted) docs[slot]=replacePptxDiagramNodes(docs[slot],edits);
-    const used=referencedPptxRelationshipIds(root(docs[slot]));
+    if(targeted) docs[slot]=replacePptxDiagramNodes(doc,edits);
+    const used=referencedPptxRelationshipIds(root(docs[slot] ?? doc));
     const retired=new Set(images.filter(i=>!used.has(i.relation.id)).map(i=>i.relation.id));
     const replacement=Object.freeze({...images[0]!.relation,id,target:relativeTarget(part.partPath,path),resolvedTarget:path});
     bindings[slot]={
