@@ -1,4 +1,4 @@
-import type { PdfFormFieldOptionSnapshot, PdfFormFieldSnapshot, PdfFormInheritedAttributes } from '../pdfTypes.js';
+import type { PdfFormScalar, PdfFormFieldOptionSnapshot, PdfFormFieldSnapshot, PdfFormInheritedAttributes } from '../pdfTypes.js';
 import type { PdfDictValue, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { decodePdfStreamData } from '../filters/pdfFilters.js';
@@ -76,8 +76,9 @@ function fieldOptions(document: PdfDocumentModel, value: PdfValue | undefined): 
     return options.length > 0 ? options : undefined;
 }
 function widgetPages(document: PdfDocumentModel) {
-    const pages = new Map();
-    const annotations = new Map();
+    type Page = {pageNumber: number; pageRef: PdfRefValue | null};
+    const pages = new Map<string, Page>();
+    const annotations = new Map<PdfValue | undefined, Page>();
     for (const page of document.getPages()) {
         const context = { pageNumber: page.pageNumber, pageRef: page.pageRef };
         const key = refSnapshot(page.pageRef);
@@ -89,7 +90,7 @@ function widgetPages(document: PdfDocumentModel) {
     }
     return { pages, annotations };
 }
-function fieldWidgets(document: PdfDocumentModel, fieldValue: PdfValue, field: PdfDictValue, kids: PdfValue[], { pages, annotations }: Record<string, any>): PdfFormFieldSnapshot['widgets'] {
+function fieldWidgets(document: PdfDocumentModel, fieldValue: PdfValue, field: PdfDictValue, kids: PdfValue[], { pages, annotations }: ReturnType<typeof widgetPages>): PdfFormFieldSnapshot['widgets'] {
     const widgetValues = [
         ...(isWidgetAnnotation(field) ? [fieldValue] : []),
         ...kids.filter((kid) => {
@@ -100,7 +101,7 @@ function fieldWidgets(document: PdfDocumentModel, fieldValue: PdfValue, field: P
     const widgets = widgetValues.flatMap((widgetValue, index) => {
         const widget = pdfStructureResolvedDict(document, widgetValue);
         const pageRef = isPdfRef(widget?.entries.P) ? refSnapshot(widget.entries.P) : undefined;
-        const page = (pageRef && pages.get(pageRef)) ?? annotations.get(isPdfRef(widgetValue) ? refSnapshot(widgetValue) : widgetValue);
+        const page = (pageRef ? pages.get(pageRef) : undefined) ?? annotations.get(isPdfRef(widgetValue) ? refSnapshot(widgetValue) : widgetValue);
         const snapshot = createPdfAnnotationSnapshot(document, widgetValue, {
             fallbackIdIndex: index + 1,
             pageNumber: page?.pageNumber,
@@ -110,15 +111,21 @@ function fieldWidgets(document: PdfDocumentModel, fieldValue: PdfValue, field: P
     });
     return widgets.length > 0 ? widgets : undefined;
 }
-function fieldValue(document: PdfDocumentModel, input: PdfValue | undefined, type: string, entry = false): any {
+function fieldValue(document: PdfDocumentModel, input: PdfValue | undefined, type: string | undefined): PdfFormFieldSnapshot['value'] {
+    const scalar = (value: PdfValue | undefined): PdfFormScalar | undefined => {
+        if (isPdfStream(value) && type === 'Tx') {
+            try { return pdfStructureStringValue(decodePdfStreamData(value.data, value.dict).toString('latin1')); }
+            catch { return undefined; }
+        }
+        if (typeof value === 'string') return pdfStructureStringValue(value);
+        if (Array.isArray(value)) return undefined;
+        const item = pdfStructureSnapshotValue(value);
+        return Array.isArray(item) ? undefined : item;
+    };
     const value = pdfStructureResolvedValue(document, input);
-    if (isPdfStream(value) && type === 'Tx') {
-        try { return pdfStructureStringValue(decodePdfStreamData(value.data, value.dict).toString('latin1')); }
-        catch { return undefined; }
-    }
-    if (typeof value === 'string') return pdfStructureStringValue(value);
-    if (Array.isArray(value)) return entry ? undefined : value.map(item => fieldValue(document, item, type, true)).filter(item => item !== undefined);
-    return pdfStructureSnapshotValue(value);
+    return Array.isArray(value)
+        ? value.map(item => scalar(pdfStructureResolvedValue(document, item))).filter(item => item !== undefined)
+        : scalar(value);
 }
 function signatureLock(document: PdfDocumentModel, field: PdfDictValue) {
     const lock = pdfStructureResolvedDict(document, field.entries.Lock);
@@ -133,7 +140,7 @@ function signatureLock(document: PdfDocumentModel, field: PdfDictValue) {
     return { action, fieldNames, ...(permissions === null ? {} : { permissions }),
         signed: Boolean(signature?.entries.Contents !== undefined && pdfStructureResolvedArray(document, signature.entries.ByteRange).length >= 4) };
 }
-function extractFormFields(document: PdfDocumentModel, values: PdfValue[], output: PdfFormFieldSnapshot[], inherited: PdfFormInheritedAttributes, pageContexts: ReturnType<typeof widgetPages>, visited = new Set(), depth = 0): void {
+function extractFormFields(document: PdfDocumentModel, values: PdfValue[], output: PdfFormFieldSnapshot[], inherited: PdfFormInheritedAttributes, pageContexts: ReturnType<typeof widgetPages>, visited = new Set<string>(), depth = 0): void {
     if (depth > 40) {
         return;
     }
@@ -159,10 +166,10 @@ function extractFormFields(document: PdfDocumentModel, values: PdfValue[], outpu
         const flags = pdfIntegerValue(entry('Ff')) ?? inherited.flags;
         // Pushbuttons invoke an action. Preserve stray V and DV in the AST but do not
         // expose them as form answers or reset targets, even through inheritance.
-        const push = type==='Btn' && Boolean(flags! & 65536);
-        const ownValue = push ? undefined : fieldValue(document, field.entries.V, type!);
+        const push = type==='Btn' && Boolean((flags ?? 0) & 65536);
+        const ownValue = push ? undefined : fieldValue(document, field.entries.V, type);
         const valueSnapshot = push ? undefined : typeof ownValue !== 'undefined' ? ownValue : inherited.value;
-        const ownDefaultValue = push ? undefined : fieldValue(document, field.entries.DV, type!);
+        const ownDefaultValue = push ? undefined : fieldValue(document, field.entries.DV, type);
         const defaultValue = push ? undefined : typeof ownDefaultValue !== 'undefined' ? ownDefaultValue : inherited.defaultValue;
         const signatureValue=field.entries.V ?? inherited.signatureValue;
         const signatureDefault=field.entries.DV ?? inherited.signatureDefault;
@@ -179,10 +186,10 @@ function extractFormFields(document: PdfDocumentModel, values: PdfValue[], outpu
         const selectedIndexes = type === 'Ch' && authoredIndexes && options
             && (authoredIndexes.length === values.length || !authoredIndexes.length && valueSnapshot === undefined)
             && authoredIndexes.every((index: number, i: number) => Number.isInteger(index) && index >= 0 && index < options.length
-                && (i === 0 || index > authoredIndexes[i-1]!) && options[index].exportValue === values[i])
+                && (i === 0 || index > authoredIndexes[i-1]!) && options[index]?.exportValue === values[i])
             ? authoredIndexes : undefined;
         const firstVisible = pdfIntegerValue(entry('TI')) ?? inherited.topIndex;
-        const topIndex = type === 'Ch' && firstVisible! >= 0 && firstVisible! < options?.length ? firstVisible : undefined;
+        const topIndex = type === 'Ch' && firstVisible != null && firstVisible >= 0 && firstVisible < (options?.length ?? 0) ? firstVisible : undefined;
         const defaultAppearance = pdfStructureStringValue(entry('DA')) ?? inherited.defaultAppearance;
         const quadding = variableText ? pdfNumericValue(entry('Q')) ?? inherited.quadding : undefined;
         const alternateName = pdfStructureStringValue(entry('TU'));
@@ -312,7 +319,7 @@ export function extractPdfAcroFormFields(document: PdfDocumentModel): PdfFormFie
         defaultAppearance: pdfStructureStringValue(pdfStructureResolvedValue(document, acroForm.entries.DA)),
         quadding: pdfNumericValue(acroForm.entries.Q) ?? undefined,
     }, widgetPages(document));
-    describePdfCalculations(fields as Parameters<typeof describePdfCalculations>[0],pdfStructureResolvedArray(document,acroForm.entries.CO).flatMap(entry=>fieldRefId(entry)??[]));
+    describePdfCalculations(fields,pdfStructureResolvedArray(document,acroForm.entries.CO).flatMap(entry=>fieldRefId(entry)??[]));
     return fields;
 }
 export { extractPdfAcroForm } from './pdfAcroformSummary.js';

@@ -939,7 +939,11 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
       if (request.view==='form-data-import-preview') {
         if (!ast || certification || access?.form===false) throw new Error('当前 PDF 不允许导入表单数据。');
         signal?.throwIfAborted();
-        return previewPdfFormImport(ast.model,request);
+        const {dataBase64,fieldNames}=request;
+        if (typeof dataBase64 !== 'string') throw new TypeError('A supported FDF or XFDF form-data file is required');
+        if (fieldNames !== undefined && (!Array.isArray(fieldNames) || !fieldNames.every(name => typeof name === 'string')))
+          throw new Error('待导入字段为空、重复或已从交换文件中移除。');
+        return previewPdfFormImport(ast.model,{dataBase64,fieldNames});
       }
       if (request.view==='form-fields-copy' || request.view==='annotation-flatten-copy') {
         const annotations=request.view==='annotation-flatten-copy';

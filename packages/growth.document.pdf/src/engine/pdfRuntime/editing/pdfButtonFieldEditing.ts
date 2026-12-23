@@ -2,7 +2,7 @@ import type { PdfAnnotationSnapshot, PdfFormFieldSnapshot } from '../pdfTypes.js
 const PDF_FIELD_FLAG_RADIO = 1 << 15;
 const PDF_FIELD_FLAG_PUSHBUTTON = 1 << 16;
 
-export function validatePdfButtonFieldValue(field: PdfFormFieldSnapshot, value: string) {
+export function validatePdfButtonFieldValue(field: PdfFormFieldSnapshot, value: PdfFormFieldSnapshot['value'] | null): asserts value is string {
     if (typeof value !== 'string' || value.length === 0) {
         throw new TypeError(`PDF button field value must be an appearance-state name: ${field.name}`);
     }

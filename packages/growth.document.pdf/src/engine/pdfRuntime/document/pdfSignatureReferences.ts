@@ -1,25 +1,25 @@
-import { isPdfDict,isPdfName,isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
+import { type PdfRefValue, type PdfValue, isPdfDict,isPdfName,isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { PdfObjectParser } from '@mokrew/document/pdf/syntax/objectParser/pdfObjectParser';
 
 type Problem={field:string;reason:string};
 type Context={
-    resolve:(v:any)=>any;
+    resolve:(v:PdfValue | undefined)=>PdfValue | undefined;
     version:number;
     bytes:Buffer;
-    root?:any;
+    root?:PdfRefValue;
     source?:{startOffset:number;endOffset:number};
     fdf?:boolean;
     extendedDigests?:boolean;
 };
-const name=(v:any)=>isPdfName(v)?v.value:undefined;
+const name=(v:PdfValue | undefined)=>isPdfName(v)?v.value:undefined;
 
 // DigestValue is a legacy object digest, distinct from the signature's CMS
 // messageDigest. Verify its declared file location without asserting trust.
-export function inspectPdfSignatureReference(context:Context,dictionary:any) {
+export function inspectPdfSignatureReference(context:Context,dictionary:PdfValue | undefined) {
     const {resolve,version,bytes,root,fdf,extendedDigests}=context;
     const issues:Problem[]=[];
     const fail=(field:string,reason:string)=>issues.push({field,reason});
-    const e=dictionary?.entries??{};
+    const e = isPdfDict(dictionary) ? dictionary.entries : {};
     const get=(k:string)=>resolve(e[k]);
     const method=name(get('TransformMethod'));
     const kind=get('Type');
@@ -47,11 +47,11 @@ export function inspectPdfSignatureReference(context:Context,dictionary:any) {
     let located=false;
     if (location==null) {
         if (version===1.5 && mdp) fail('DigestLocation','missing-required');
-    } else if (!Array.isArray(location) || location.length!==2 || !location.every(n=>Number.isSafeInteger(n)&&n>=0))
+    } else if (!Array.isArray(location) || location.length!==2 || !location.every((n): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0))
         fail('DigestLocation','pair');
     else {
         const [offset,length]=location;
-        if (!length || length>4096 || offset+length>bytes.length || context.source &&
+        if (offset === undefined || !length || length>4096 || offset+length>bytes.length || context.source &&
             (offset<context.source.startOffset || offset+length>context.source.endOffset)) fail('DigestLocation','bounds');
         else if (typeof value==='string') {
             const text=bytes.toString('latin1',offset,offset+length);

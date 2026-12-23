@@ -1,5 +1,5 @@
 import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
-import type { PdfEnvironment } from '../pdfTypes.js';
+import type { PdfEnvironment, PdfFormFieldSnapshot } from '../pdfTypes.js';
 import { unlabelledOutlines } from './pdfTextSource.js';
 import {bindPdfAttachment,bindPdfFileAnnotation,type AttachmentBinding} from './pdfAttachmentResources.js';
 import { inspectPdfClipImpact } from '../editing/pdfPageVectorEditing.js';
@@ -47,14 +47,14 @@ function layerIdentity(type:string,record:unknown) {
 // Password widget summaries may repeat a field's value in rich text,
 // inheritable defaults, annotation contents or actions. Only expose layout
 // and identity here, irrespective of which dictionary supplied the value.
-function sensitiveField(field:Request) {
+function sensitiveField(field:PdfFormFieldSnapshot) {
   return field.type==='Tx' && Boolean(Number(field.flags)&8192);
 }
 function widgetSummary(widget:Request) {
   const {id,ref,pageNumber,pageRef,subtype,rect,flags}=widget;
   return {id,ref,pageNumber,pageRef,subtype,rect,flags,masked:true};
 }
-function fieldSummary(field:Request) {
+function fieldSummary(field:PdfFormFieldSnapshot) {
   if(!sensitiveField(field)) return field;
   const {id,ref,parentRef,childRefs,terminal,type,name,partialName,flags,maxLength}=field;
   return {id,ref,parentRef,childRefs,terminal,type,name,partialName,flags,maxLength,masked:true,
@@ -209,7 +209,7 @@ function pagePoint(request:Request,matrix:number[]):[number,number] {
 
 // Recognition is independent of tool choice. Return only identities and
 // geometry, with no field values or executable actions from the document.
-function pointCandidates(request:Request,page:Request,runs:Run[],annotations:Request[],fields:Request[],
+function pointCandidates(request:Request,page:Request,runs:Run[],annotations:Request[],fields:PdfFormFieldSnapshot[],
   hidden:ReadonlySet<unknown>,matrix:number[],readOnly:boolean) {
   const [x,y]=pagePoint(request,matrix);
   const intent=request.intent;
@@ -218,7 +218,7 @@ function pointCandidates(request:Request,page:Request,runs:Run[],annotations:Req
   const onPaper=x>=0 && y>=0 && x<=size.width && y<=size.height;
   const inside=(rect:readonly number[])=>x>=rect[0]! && y>=rect[1]! && x<=rect[2]! && y<=rect[3]!;
   const candidates:{kind:string;id:string;layer:string;order:number;rect:readonly number[];visible:boolean;intents:string[];subtype?:string}[]=[];
-  const widgets=new Map<string,Request>();
+  const widgets=new Map<string,PdfFormFieldSnapshot>();
   for(const f of fields) if(Array.isArray(f.widgets)) for(const w of f.widgets)widgets.set(w.ref??w.id,f);
   for(const [order,item] of annotations.entries()){
     const rect=annotationBounds(item.rect,matrix);
@@ -538,7 +538,7 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
   if (request.editHints!==undefined && (typeof request.editHints!=='boolean' ||
     !['text','text-sources','objects','annotations','fields'].includes(String(scope)))) throw new Error('当前 PDF 查询范围不能返回编辑目标');
   const hints=request.editHints || scope==='fields'
-    ? pdfEditHints(ast,String(scope),!!options.readOnly,(structure.formFields??[]) as Parameters<typeof pdfEditHints>[3]) : undefined;
+    ? pdfEditHints(ast,String(scope),!!options.readOnly,structure.formFields??[]) : undefined;
   const items:unknown[] = [];
   let seen = 0, more=false;
   function push(item:unknown) {
@@ -565,15 +565,14 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
       ...(pageId?{pageId,pageHandle:{documentId:ast.documentId,revision:ast.revision,nodeId:pageId}}:{}),
       ...(Array.isArray(item.items)?{items:item.items.map(bookmark)}:{})};
   }
-  const fixed = scope==='diagnostics' ? ast.diagnostics : scope==='fields' ? structure.formFields
-    : scope==='attachments' ? structure.attachments : scope==='outline' ? structure.outline : layerGroups;
-  if (fixed) {
+  const fixed = scope==='diagnostics' ? ast.diagnostics : scope==='attachments' ? structure.attachments : scope==='outline' ? structure.outline : layerGroups;
+  if (scope==='fields') {
+    for (const field of structure.formFields ?? []) {
+      if (!push({...fieldSummary(field),handle:handle(field.ref)})) break;
+    }
+  } else if (fixed) {
     for(const entry of fixed) {
-      if(scope==='fields') {
-        const item=entry as Request;
-        const field=fieldSummary(item);
-        if(!push({...field,handle:handle(item.ref)})) break;
-      } else if(scope==='outline') {
+      if(scope==='outline') {
         if(!push(bookmark(entry as Request))) break;
       } else if(scope==='attachments' && options.bindAttachment) {
         if(!push(bindPdfAttachment(entry as Request,options.bindAttachment))) break;
@@ -588,7 +587,7 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
       || p.nativeSources?.some(source=>source.selection?.nodeId===request.nodeId)) || push(group);
     const privateWidgets=new Set<string>();
     if(scope==='annotations') for(const field of structure.formFields??[]) {
-      if(sensitiveField(field as Request)) for(const widget of field.widgets??[]) privateWidgets.add(widget.ref??widget.id);
+      if(sensitiveField(field)) for(const widget of field.widgets??[]) privateWidgets.add(widget.ref??widget.id);
     }
     const regions=request.regions!==undefined ? paragraphRegions<Paragraph>(request.regions==='body',include,outlineHeadings(structure.outline)) : undefined;
     pageLoop: for (const page of pages) {

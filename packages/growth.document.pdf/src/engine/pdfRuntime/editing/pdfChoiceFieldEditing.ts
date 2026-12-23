@@ -1,8 +1,8 @@
-import type { PdfFormFieldSnapshot } from '../pdfTypes.js';
+import type { PdfFormValue, PdfFormFieldSnapshot } from '../pdfTypes.js';
 const PDF_CHOICE_EDIT = 1 << 18;
 const PDF_CHOICE_MULTI_SELECT = 1 << 21;
 
-export function validatePdfChoiceFieldValue(field: PdfFormFieldSnapshot, value: string | number | boolean, selectedIndexes?: number[]) {
+export function validatePdfChoiceFieldValue(field: PdfFormFieldSnapshot, value: PdfFormValue | null, selectedIndexes?: number[]) {
     if (selectedIndexes !== undefined) {
         const values = Array.isArray(value) ? value : [value];
         if (!Array.isArray(selectedIndexes) || value === null || selectedIndexes.length !== values.length
@@ -20,7 +20,7 @@ export function validatePdfChoiceFieldValue(field: PdfFormFieldSnapshot, value: 
     if (Array.isArray(value) && !multiSelect) {
         throw new TypeError(`PDF single-select choice field value must be a string: ${field.name}`);
     }
-    if (values.some((item) => typeof item !== 'string')) {
+    if (!values.every((item) => typeof item === 'string')) {
         throw new TypeError(`PDF choice field value must be a string${multiSelect ? ' or string array' : ''}: ${field.name}`);
     }
     if (selectedIndexes === undefined && new Set(values).size !== values.length) {
@@ -33,7 +33,7 @@ export function validatePdfChoiceFieldValue(field: PdfFormFieldSnapshot, value: 
     }
 }
 
-export function pdfChoiceFieldSelection(field: PdfFormFieldSnapshot | undefined, value: number, selectedIndexes?: any) {
+export function pdfChoiceFieldSelection(field: PdfFormFieldSnapshot | undefined, value: string | string[], selectedIndexes?: number[]) {
     const options = field!.options ?? [];
     const multi = isPdfMultiSelectChoiceField(field);
     if (selectedIndexes !== undefined) {
@@ -51,7 +51,7 @@ export function pdfChoiceFieldSelection(field: PdfFormFieldSnapshot | undefined,
         requested.delete(exportValue);
     }
     if (!multi) {
-        const duplicate = ordered.length && options.filter(o => o.exportValue === (value as string | number)).length > 1;
+        const duplicate = ordered.length && options.filter(o => o.exportValue === value).length > 1;
         return duplicate ? { value, selectedIndexes: [ordered[0]!.index] } : { value };
     }
     return {

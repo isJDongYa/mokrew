@@ -1,10 +1,10 @@
 import { isPdfDocumentTimestamp } from './pdfSignatureMembers.js';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
-import { isPdfDict, isPdfRef, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
+import { type PdfDictValue, isPdfDict, isPdfRef, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfStructureStringValue } from './pdfDocumentStructureHelpers.js';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 
-type Entry = { kind: 'dict'; entries: Record<string, unknown> };
+type Entry = PdfDictValue;
 type Field = { key?: string; name?: string; label?: string; value: unknown };
 type ResolvedSignature = { key?: string; value?: Entry; field?: Field };
 export type PdfSignatureRules = {
@@ -15,11 +15,11 @@ export type PdfSignatureRules = {
 };
 
 const refKey = (value: unknown): string | undefined => isPdfRef(value)
-  ? objectKey((value as { objectNumber: number }).objectNumber, (value as { generationNumber: number }).generationNumber) : undefined;
+  ? objectKey(value.objectNumber, value.generationNumber) : undefined;
 
 function entries(document: PdfDocumentModel, value: unknown): Entry['entries'] | undefined {
   const resolved: unknown = document.resolve(value);
-  return isPdfDict(resolved) ? (resolved as Entry).entries : undefined;
+  return isPdfDict(resolved) ? resolved.entries : undefined;
 }
 
 function text(document: PdfDocumentModel, raw: unknown): string | undefined {
@@ -67,7 +67,7 @@ export function locatePdfSignatures(document: PdfDocumentModel): ResolvedSignatu
     const key = refKey(raw);
     if (key && encountered.has(key)) return;
     if (key) encountered.add(key);
-    const value = document.resolve(raw) as Entry | undefined;
+    const value = document.resolve(raw);
     found.push({ key, field, ...(isPdfDict(value) ? { value } : {}) });
   };
   for (const field of locatePdfSignatureFields(document)) add(field.value, field);

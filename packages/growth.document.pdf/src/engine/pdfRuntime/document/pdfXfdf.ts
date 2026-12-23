@@ -47,7 +47,7 @@ export function parsePdfXfdfRoot(bytes: Uint8Array,model?:PdfDocumentModel) {
 export function parsePdfXfdfFields(bytes: Buffer<ArrayBuffer>,model: PdfDocumentModel) {
     const root = parsePdfXfdfRoot(bytes,model);
     const children = xfdfChildren;
-    const fields = new Map();
+    const fields = new Map<string, string[]>();
     function visit(node: OoxmlXmlElement, parents: string[]) {
         const name = getOoxmlAttribute(node, '', 'name');
         if (!name) throw new TypeError('XFDF field requires a name');
@@ -75,28 +75,33 @@ export function escapePdfXfdfText(text: string, attribute = false) {
 
 export function serializePdfXfdfFields(fields: PdfFormFieldSnapshot[],model: PdfDocumentModel | undefined) {
     const escapeXml = escapePdfXfdfText;
-    const root = new Map();
+    type Node = {children: Map<string, Node>; value?: string[]};
+    const root = new Map<string, Node>();
     for (const field of fields) {
         if (!field.terminal || !field.name || (field.flags ?? 0) & 4 || !['Tx', 'Ch', 'Btn'].includes(field.type!)
             || field.type === 'Btn' && (field.flags ?? 0) & (1 << 16)) continue;
         const values = Array.isArray(field.value) ? field.value : [field.value];
         if (!values.length || !values.every(value => typeof value === 'string')) continue;
         let branch = root;
-        let leaf;
+        let leaf: Node | undefined;
         for (const part of field.name.split('.')) {
-            if (!branch.has(part)) branch.set(part, { children: new Map() });
             leaf = branch.get(part);
+            if (!leaf) {
+                leaf = {children: new Map<string, Node>()};
+                branch.set(part, leaf);
+            }
             branch = leaf.children;
         }
+        if (!leaf) continue;
         if (leaf.value && JSON.stringify(leaf.value) !== JSON.stringify(values)) throw new Error(`Ambiguous PDF field: ${field.name}`);
         leaf.value = values;
     }
-    function elements(branch: ReadonlyMap<string, { children: Map<string, any>; value?: string[] }>, indent: string): any {
+    function elements(branch: ReadonlyMap<string, Node>, indent: string): string {
         return [...branch].map(([name, node]) => {
             const children = elements(node.children, indent + '  ');
             const values = (node.value ?? []).map((value: string) => `<value>${escapeXml(value)}</value>`).join('');
             return `${indent}<field name="${escapeXml(name, true)}">${values}${children ? '\n' + children + '\n' + indent : ''}</field>`;
         }).join('\n');
     }
-    return `<?xml version="1.0" encoding="UTF-8"?>\n<xfdf xmlns="${xfdfNamespace}" xml:space="preserve">\n${pdfExchangeIds(model!)}  <fields>\n${elements(root, '    ')}\n  </fields>\n</xfdf>\n`;
+    return `<?xml version="1.0" encoding="UTF-8"?>\n<xfdf xmlns="${xfdfNamespace}" xml:space="preserve">\n${pdfExchangeIds(model)}  <fields>\n${elements(root, '    ')}\n  </fields>\n</xfdf>\n`;
 }

@@ -454,6 +454,8 @@ export interface PdfDestinationSnapshot {
 
 export interface PdfActionSnapshot {
   type: string;
+  next?: string[];
+  linkedActions?: Array<{id: string; action?: PdfActionSnapshot; next: string[]}>;
   uri?: string;
   script?: string;
   fieldsSpecified?: boolean;
@@ -494,8 +496,10 @@ export interface PdfAnnotationAppearanceStateSnapshot {
   bbox?: [number, number, number, number];
 }
 
+export type PdfFormScalar = string | number | boolean;
+export type PdfFormValue = PdfFormScalar | PdfFormScalar[];
+
 export interface PdfFormFieldSnapshot {
-  [key: string]: unknown;
   id: string;
   ref?: string;
   parentRef?: string;
@@ -505,8 +509,8 @@ export interface PdfFormFieldSnapshot {
   alternateName?: string;
   mappingName?: string;
   type?: string;
-  value?: string | number | boolean;
-  defaultValue?: string | number | boolean;
+  value?: PdfFormValue;
+  defaultValue?: PdfFormValue;
   richTextValue?: string;
   defaultStyle?: string;
   maxLength?: number;
@@ -520,7 +524,7 @@ export interface PdfFormFieldSnapshot {
   additionalActions?: PdfAdditionalActionSnapshot[];
   widgets?: PdfAnnotationSnapshot[];
   terminal?: boolean;
-  inheritedValue?: string | number | boolean;
+  inheritedValue?: PdfFormValue;
   appearanceFont?: string;
   dateFormat?: import('./document/pdfStandardFormRules.js').PdfDateFormat;
   numberRule?: ReturnType<typeof import('./document/pdfStandardFormRules.js').pdfStandardNumberRule>;
@@ -528,7 +532,7 @@ export interface PdfFormFieldSnapshot {
   defaultSignatureRef?: string;
   signatureStatus?: string;
   signatureLock?: { signed: boolean; permissions?: number; action: string | null; fieldNames: string[] };
-  calculation?: Record<string, any>;
+  calculation?: import('./document/pdfStandardFormRules.js').CalculationInfo;
 }
 
 export interface PdfFormFieldOptionSnapshot {
@@ -2032,8 +2036,8 @@ export interface PdfImageResourceCapabilitySummary {
 export interface PdfFormInheritedAttributes {
   name?: string;
   type?: string;
-  value?: string | number | boolean;
-  defaultValue?: string | number | boolean;
+  value?: PdfFormValue;
+  defaultValue?: PdfFormValue;
   flags?: number;
   defaultAppearance?: string;
   quadding?: number;
@@ -2041,7 +2045,7 @@ export interface PdfFormInheritedAttributes {
   signatureValue?: PdfValue;
   signatureDefault?: PdfValue;
   maxLength?: number;
-  options?: any;
+  options?: PdfFormFieldOptionSnapshot[];
   selectedIndexes?: number[];
   topIndex?: number;
 }
@@ -2194,6 +2198,11 @@ type PdfEditorCommandKind =
   | 'pdf.writeContentsPage' | 'pdf.writeOcrEditableBlocks' | 'pdf.writeOcrTextLayer';
 
 interface PdfEditorInputs extends PdfAnnotationInputs {
+  'pdf.setFormFieldValue': import('./editing/pdfFormEditingValues.js').FillField;
+  'pdf.resetForm': import('./editing/pdfFormEditingValues.js').ResetFields;
+  'pdf.executeFormAction': import('./editing/pdfFormEditingValues.js').ExecuteAction;
+  'pdf.importFormData': import('./editing/pdfFormEditingValues.js').FormImport;
+  'pdf.setFormAction': import('./editing/pdfFormEditingValues.js').SetFormAction;
   'pdf.writeOcrTextLayer': import('./editing/pdfOcrTextLayer.js').LayerRequest;
   'pdf.writeOcrEditableBlocks': import('./editing/pdfOcrTextLayer.js').LayerRequest & import('./editing/pdfOcrTextLayer.js').Glyphs;
   'pdf.editOcrBlock': import('./editing/pdfOcrTextLayer.js').BlockRequest & import('./editing/pdfOcrTextLayer.js').Glyphs;

@@ -13,7 +13,7 @@ const denied=(reason:string):Hint=>({reason,actions:[]});
 
 // Targets are hints for the editor, never an authorization decision. Do not
 // create a staged revision or consume a new node ID while answering a read.
-export function pdfEditHints(ast:Tree,scope:string,readOnly:boolean,fields:readonly Fields[]) {
+export function pdfEditHints(ast:Tree,scope:string,readOnly:boolean,fields:readonly import('../pdfTypes.js').PdfFormFieldSnapshot[]) {
   const identity={documentId:ast.documentId,revision:ast.revision};
   const counts=new Map<unknown,number>();
   if (scope==='fields') for (const field of fields) if (field.terminal) counts.set(field.name,(counts.get(field.name)??0)+1);

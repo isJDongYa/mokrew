@@ -27,22 +27,22 @@ function fieldObject(model: PdfDocumentModel, reference: string | undefined) {
     return { ref, entries: { ...object.value.entries } };
 }
 
-function encodedDefaultValue(model: PdfDocumentModel, field: PdfFormFieldSnapshot, value: string | number | boolean) {
+function encodedDefaultValue(model: PdfDocumentModel, field: PdfFormFieldSnapshot, value: string | string[] | null) {
     if (!['Tx', 'Ch', 'Btn'].includes(field.type!) || isPdfPushbuttonField(field)) {
         throw new TypeError('This PDF field type does not store a default value');
     }
     if (value === null) return undefined;
     if (field.type === 'Btn') {
-        validatePdfButtonFieldValue(field, value as string);
-        return pdfName(value as string);
+        validatePdfButtonFieldValue(field, value);
+        return pdfName(value);
     }
     if (field.type === 'Tx' && (typeof value !== 'string' || field.maxLength !== undefined && [...value].length > field.maxLength)) {
         throw new TypeError('PDF text field default must be text within the field length limit');
     }
     if (field.type === 'Ch') validatePdfChoiceFieldValue(field, value);
-    const normalized = field.type === 'Ch' ? pdfChoiceFieldSelection(field, value as number).value : value;
-    if (field.widgets?.length) formTextAppearancePlan(model, field, normalized as string | number | boolean | string[]);
-    return Array.isArray(normalized) ? (normalized as string[]).map(encodeFormValue) : encodeFormValue(normalized as string);
+    const normalized = field.type === 'Ch' ? pdfChoiceFieldSelection(field, value).value : value;
+    if (field.widgets?.length) formTextAppearancePlan(model, field, normalized);
+    return Array.isArray(normalized) ? normalized.map(encodeFormValue) : encodeFormValue(normalized);
 }
 
 function definitionChanges(model: PdfDocumentModel, command: PdfOperation, nextRef?: any) {

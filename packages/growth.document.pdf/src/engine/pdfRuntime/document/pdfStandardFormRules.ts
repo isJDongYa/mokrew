@@ -1,4 +1,6 @@
-type FieldAction = { event: string; action: { type: string; script?: string; next?: unknown[]; linkedActions?: unknown[] } };
+import type { PdfAdditionalActionSnapshot, PdfFormFieldSnapshot } from '../pdfTypes.js';
+
+type FieldAction = PdfAdditionalActionSnapshot;
 export type PdfDateFormat = 'yyyy-mm-dd' | 'm/d/yyyy' | 'mm/dd/yyyy';
 type Calculation = { operation: 'AVG' | 'SUM' | 'PRD' | 'MIN' | 'MAX'; names: string[] };
 
@@ -14,7 +16,8 @@ export function pdfStandardDateFormat(actions: FieldAction[] = []): PdfDateForma
     const keystroke = unchainedScript(actions, 'K')?.match(/^\s*AFDate_KeystrokeEx\s*\(\s*(['"])(yyyy-mm-dd|m\/d\/yyyy|mm\/dd\/yyyy)\1\s*\)\s*;?\s*$/u);
     if (actions.some(({ event }) => event === 'F') && !format || actions.some(({ event }) => event === 'K') && !keystroke) return;
     if (format && keystroke && format[2] !== keystroke[2]) return;
-    return (format?.[2] ?? keystroke?.[2]) as PdfDateFormat | undefined;
+    const pattern = format?.[2] ?? keystroke?.[2];
+    if (pattern === 'yyyy-mm-dd' || pattern === 'm/d/yyyy' || pattern === 'mm/dd/yyyy') return pattern;
 }
 
 export function validPdfStandardDate(value: string, format: PdfDateFormat): boolean {
@@ -31,13 +34,15 @@ export function validPdfStandardDate(value: string, format: PdfDateFormat): bool
 export function pdfStandardCalculation(actions: FieldAction[] = []): Calculation | undefined {
     const script = unchainedScript(actions, 'C');
     const match=script?.match(/^\s*AFSimple_Calculate\s*\(\s*(['"])(AVG|SUM|PRD|MIN|MAX)\1\s*,\s*(\[[\s\S]*\]|"[^"\\]*")\s*\)\s*;?\s*$/u);
-    if (!match) return;
+    if (!match?.[3]) return;
+    const operation = match[2];
+    if (operation !== 'AVG' && operation !== 'SUM' && operation !== 'PRD' && operation !== 'MIN' && operation !== 'MAX') return;
     try {
-        const list: unknown = JSON.parse(match[3]!);
+        const list: unknown = JSON.parse(match[3]);
         const names: unknown = typeof list === 'string' ? list.split(',').map(name=>name.trim()) : list;
         if (Array.isArray(names) && names.length > 0 && names.length <= 64
             && names.every(name=>typeof name === 'string' && name.length > 0 && name.length <= 256)) {
-            return {operation:match[2] as Calculation['operation'],names};
+            return {operation, names};
         }
     } catch { /* The declaration is outside the supported subset. */ }
 }
@@ -101,16 +106,19 @@ export function pdfNumberAppearance(text:string,rule?:NumericRule) {
     return number>=0?display:format.parentheses?'('+display+')':'-'+display;
 }
 
-type RuleField={name:string;id:string;type:string;ref?:string;terminal?:boolean;dateFormat?:string;
-    additionalActions?:FieldAction[];numberRule?:NumericRule;calculation?:CalculationInfo};
-type CalculationInfo={rule?:Calculation;status:'local'|'unsupported'|'invalid-source'|'cycle-or-dependent'|'unordered';order?:number;step?:number};
+export type NamedFormField = PdfFormFieldSnapshot & {name:string; ref:string; terminal:true};
+export function isNamedFormField(field: PdfFormFieldSnapshot): field is NamedFormField {
+    return field.terminal === true && Boolean(field.name && field.ref);
+}
+
+export type CalculationInfo={rule?:Calculation;status:'local'|'unsupported'|'invalid-source'|'cycle-or-dependent'|'unordered';order?:number;step?:number};
 
 // A declarative expression is the only executable representation. /CO breaks ties
 // between independent rules. Never evaluate the embedded script or its /Next.
-export function describePdfCalculations(fields:RuleField[],order:string[]) {
-    const named=new Map<string,RuleField|null>();
-    const byId=new Map<string,RuleField>();
-    for(const field of fields)if(field.terminal&&field.name&&field.ref){
+export function describePdfCalculations(fields:PdfFormFieldSnapshot[],order:string[]) {
+    const named=new Map<string,NamedFormField|null>();
+    const byId=new Map<string,NamedFormField>();
+    for(const field of fields)if(isNamedFormField(field)){
         named.set(field.name,named.has(field.name)?null:field);
         byId.set(field.id,field);
         if(field.additionalActions?.some(a=>a.event==='C'))field.calculation={status:'unordered'};
@@ -147,13 +155,14 @@ export function describePdfCalculations(fields:RuleField[],order:string[]) {
         if(info) info.status='invalid-source';
         for(const child of successors.get(name)??[])blocked.add(child);
     }
-    const ready=[...dependencies.keys()].filter(name=>!blocked.has(name)&&!dependencies.get(name)!.size);
+    const ready=[...dependencies.keys()].filter(name=>!blocked.has(name)&&!dependencies.get(name)?.size);
     for(const [step,name] of ready.entries()){
-        const info=named.get(name)!.calculation!;
+        const info=named.get(name)?.calculation;
+        if (!info) continue;
         info.step=step;info.status='local';
         for(const child of successors.get(name)??[]){
-            const remaining=dependencies.get(child)!;
-            if(remaining.delete(name)&&!remaining.size&&!blocked.has(child))ready.push(child);
+            const remaining=dependencies.get(child);
+            if(remaining?.delete(name)&&!remaining.size&&!blocked.has(child))ready.push(child);
         }
     }
 }

@@ -1,4 +1,4 @@
-import type { PdfFormFieldSnapshot, PdfTextState } from '../pdfTypes.js';
+import type { PdfFormScalar, PdfFormValue, PdfFormFieldSnapshot, PdfTextState } from '../pdfTypes.js';
 import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { taggedFormAppearances } from './pdfTaggedFormFont.js';
@@ -77,7 +77,7 @@ export function pdfAppendedTextOperations(command: import('./pdfPageDecorations.
 
 import { pdfNumberAppearance } from '../document/pdfStandardFormRules.js';
 
-export function formTextAppearancePlan(model: PdfDocumentModel, field: PdfFormFieldSnapshot | undefined, value: string | number | boolean | string[], indexes = field!.selectedIndexes) {
+export function formTextAppearancePlan(model: PdfDocumentModel, field: PdfFormFieldSnapshot | undefined, value: PdfFormValue, indexes = field!.selectedIndexes) {
     const acroForm = resolvedDict(model, model.catalog.entries.AcroForm);
     if (!acroForm) throw new Error('PDF AcroForm dictionary is unavailable for appearance generation');
     const resources = resolvedDict(model, acroForm.entries.DR);
@@ -90,13 +90,13 @@ export function formTextAppearancePlan(model: PdfDocumentModel, field: PdfFormFi
     const fontResource = fonts?.entries[fontName];
     if (fontResource === undefined) throw new Error(`PDF form field default font resource is missing: ${fontName}`);
     const multiSelectChoice = field!.type === 'Ch' && ((field!.flags ?? 0) & (1 << 21)) !== 0;
-    const display = (item: string, position = 0) => {
+    const display = (item: PdfFormScalar, position = 0) => {
         if (field!.type !== 'Ch') return item;
         const option = field!.options?.[indexes!?.[position]!];
         if (option && option.exportValue === item) return option.displayValue ?? item;
         return field!.options?.find(candidate => candidate.exportValue === item)?.displayValue ?? item;
     };
-    const rawText = Array.isArray(value) ? value.map(display).join(multiSelectChoice ? '\n' : ', ') : String(display(value as string));
+    const rawText = Array.isArray(value) ? value.map(display).join(multiSelectChoice ? '\n' : ', ') : String(display(value));
     const text = (field!.flagNames ?? []).includes('Password') ? '*'.repeat([...rawText].length) : pdfNumberAppearance(rawText,field!.numberRule);
     const multiline = multiSelectChoice || ((field!.flags ?? 0) & 4096) !== 0;
     const dictionary=resolvedDict(model,fontResource);

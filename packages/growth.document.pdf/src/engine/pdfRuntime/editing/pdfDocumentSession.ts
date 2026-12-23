@@ -60,6 +60,7 @@ import { planPdfTextBlockGeometry, validatePdfTextBlockGeometry } from './pdfTex
 import { isPdfStructureMutation, planPdfStructureMutation } from './pdfStructureEditing.js';
 import { planPdfDocumentPartRanges, writePdfDocumentPartRanges } from './pdfDocumentPartEditing.js';
 import { pdfInfoXmpChanges, validatePdfCatalogMetadataCommand, validatePdfMetadataCommand, writePdfCatalogMetadata, writePdfMetadata } from './pdfMetadataEditing.js';
+import type { FormChange } from './pdfFormEditingValues.js';
 import { applyPdfFormCommandValues, applyPdfStandardCalculations, validatePdfFormCommand } from './pdfFormEditing.js';
 import { createPdfOptionalContentMutation, isPdfOptionalContentCommand, validatePdfOptionalContentCommand } from './pdfOptionalContentEditing.js';
 import { validPdfPageTabs } from '../document/pdfPageFields.js';
@@ -346,7 +347,7 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         validatePdfNamedDestinationCommand(model, command);
         return;
     }
-    if (['pdf.setFormFieldValue', 'pdf.resetForm', 'pdf.executeFormAction'].includes(command.kind)) {
+    if (command.kind === 'pdf.setFormFieldValue' || command.kind === 'pdf.resetForm' || command.kind === 'pdf.executeFormAction') {
         validatePdfFormCommand(model, command);
         return;
     }
@@ -800,8 +801,8 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
     const pageImageAdditions = new Map<string,import('./pdfImageReplacement.js').ImageAddition[]>();
     const pageImageOccurrenceEdits = new Map<string,import('./pdfImagePlacementEditing.js').ImageCommand[]>();
     const pageTabOrders = new Map();
-    const formValues = new Map();
-    const formIndexes = new Map();
+    const formValues = new Map<string, FormChange>();
+    const formIndexes = new Map<string, number[]>();
     const annotationUpdates = new Map<string, Annotation & {command: Edit<`pdf.update${string}Annotation`>}>();
     const annotationStates = new Map<string, Annotation & {command: Edit<'pdf.setAnnotationState'>}>();
     const annotationReviewMetadata = new Map<string, Annotation & {command: Edit<'pdf.updateAnnotationReviewMetadata'>}>();
@@ -1080,12 +1081,12 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
             for (const fill of planPdfFormImport(model, command)) applyPdfFormCommandValues(model, fill, formValues, formIndexes);
         }
         else if (command.kind === 'pdf.setFormAction') {
-            for(const {ref,value} of planPdfFormAction(model,command))addObject(ref!,value);
+            for(const {ref,value} of planPdfFormAction(model,command))addObject(ref,value);
         }
         else if (isPdfFlattenCommand(command.kind)) {
             writePdfFlatten(model, command, addObject, addContentStream, () => ref(nextObjectNumber++));
         }
-        else if (['pdf.setFormFieldValue', 'pdf.resetForm', 'pdf.executeFormAction'].includes(command.kind)) {
+        else if (command.kind === 'pdf.setFormFieldValue' || command.kind === 'pdf.resetForm' || command.kind === 'pdf.executeFormAction') {
             applyPdfFormCommandValues(model, command, formValues, formIndexes);
         }
         else if (isOutlineCommand(command)) {
