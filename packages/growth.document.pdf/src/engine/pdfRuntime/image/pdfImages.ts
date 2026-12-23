@@ -12,7 +12,7 @@ function imageMaskOpaqueBit(decodeValue: any): 0 | 1 {
     if (!decode || decode.length < 2) {
         return 0;
     }
-    return decode[0] > decode[1] ? 1 : 0;
+    return decode[0]! > decode[1]! ? 1 : 0;
 }
 function decodeJpxStencil(image: PdfResolvedImagePixels, width: number | null, height: number | null) {
     const { alphaChannel, components, componentDepths, channelDefinition, maskMode } = image;

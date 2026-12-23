@@ -1,6 +1,7 @@
-// @ts-nocheck
+import type { SpreadsheetEdit } from './spreadsheetTypes.js';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
-import { firstOoxmlElement,getOoxmlAttribute,ooxmlName,setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellReference } from './cellReference.js';
 import { validateXlsxTypedCellContent, writeXlsxTypedCellContent } from './cellContent.js';
 import { inspectXlsxPackage } from './package.js';
@@ -10,7 +11,7 @@ import { writeConsolidation } from './consolidation.js';
 import { selectedSheetData, ensureXlsxCell, ensureXlsxRow, resolveXlsxRows, updateXlsxWorksheetDimension,
   xlsxCellHasNoSemanticContent, xlsxRowHasNoSemanticContent } from './worksheetGridXml.js';
 
-export function applyXlsxNativeReportCellWrites(entries,edit) {
+export function applyXlsxNativeReportCellWrites(entries: Map<string, Uint8Array>,edit: SpreadsheetEdit) {
   const ns=inspectXlsxPackage(entries).profile.spreadsheetml;
   const workbook=parseXlsxWorkbookModel(entries);
   const sheet=workbook.sheets.find(item=>item.id===edit.sheetId && item.kind==='worksheet');
@@ -34,9 +35,9 @@ export function applyXlsxNativeReportCellWrites(entries,edit) {
     if (styleIndex!==undefined) setOoxmlAttribute(cell,ooxmlName('','s',''),String(styleIndex));
     if(xlsxCellHasNoSemanticContent(cell)) row.children.splice(row.children.indexOf(cell),1);
   }
-  for(const row of touched) if(xlsxRowHasNoSemanticContent(row)) sheetData.children.splice(sheetData.children.indexOf(row),1);
+  for(const row of touched) if(xlsxRowHasNoSemanticContent(row as OoxmlXmlElement)) sheetData.children.splice(sheetData.children.indexOf(row),1);
   if (edit.writes.length) updateXlsxWorksheetDimension(root,sheetData,ns);
-  if (edit.dataConsolidate) writeConsolidation(root,edit.dataConsolidate);
+  if (edit.dataConsolidate) writeConsolidation(root as Parameters<typeof writeConsolidation>[0],edit.dataConsolidate);
   writeXlsxPartTree(entries, sheet.partPath, document);
   // Staged grid writes already carry the final AST reference counts.
   if (replacedShared && edit.kind!=='sheet.writeAnalysisCells') return syncDeclaredSharedStringCount(entries);

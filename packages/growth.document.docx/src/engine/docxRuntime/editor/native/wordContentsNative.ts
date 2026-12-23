@@ -1,5 +1,6 @@
-// @ts-nocheck
-import { OOXML_NAMESPACE, findOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
+import type { WordAstContext, WordDocumentEditCommand } from '../../wordTypes.js';
+import type { OoxmlQualifiedName, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+import { OOXML_NAMESPACE, findOoxmlElements, getOoxmlAttribute, ooxmlName } from '@mokrew/document/opc/ooxml/index';
 import { markLinkedFieldRefresh } from './wordLinkedFieldNative.js';
 import { collectWordContentsGroups, contentsOwners, contentsTag } from '../../wordContentsGroups.js';
 import { contentsRun, contentsTitle, contentsParagraph, previousContentsRows } from './wordContentsFormatting.js';
@@ -11,7 +12,7 @@ import { fieldControlRun, fieldTextRun } from './wordDocumentEditor.part03.js';
 import { ensureIgnorableNamespace, isWord, wordAttribute, wordElement, wordValElement, directWordChild,
   findParent, randomWordId } from './wordDocumentEditor.part09.js';
 
-export function writeWordHeadingContents(context, command) {
+export function writeWordHeadingContents(context: WordAstContext, command: WordDocumentEditCommand) {
     const existing = command.startParagraphId && requireParagraph(context, command.startParagraphId);
     const active = existing ? activeWordElements(context) : undefined;
     const group = existing && collectWordContentsGroups(context.body, active).find(item => item.start === existing);
@@ -27,7 +28,7 @@ export function writeWordHeadingContents(context, command) {
     const occupiedNames = new Set(knownBookmarks.map(node => getOoxmlAttribute(node, context.wordNamespace, 'name')?.toLowerCase()));
     const occupiedIds = new Set([...knownBookmarks, ...findOoxmlElements(context.root, context.wordNamespace, 'bookmarkEnd')]
         .map(node => getOoxmlAttribute(node, context.wordNamespace, 'id')));
-    const paragraphUids = new Set(findOoxmlElements(context.root, context.wordNamespace, 'p').map(node =>
+    const paragraphUids = new Set<string | undefined>(findOoxmlElements(context.root, context.wordNamespace, 'p').map(node =>
         getOoxmlAttribute(node, OOXML_NAMESPACE.word2010, 'paraId')?.toUpperCase()));
     ensureIgnorableNamespace(context.root, 'w14', OOXML_NAMESPACE.word2010);
     const idFor = () => {
@@ -36,8 +37,8 @@ export function writeWordHeadingContents(context, command) {
         paragraphUids.add(id);
         return id;
     };
-    const nameFor = (source) => {
-        const attached = source.children.find(node => node.kind === 'element' && isWord(node, 'bookmarkStart')
+    const nameFor = (source: OoxmlXmlElement) => {
+        const attached = source.children.find((node): node is OoxmlXmlElement => node.kind === 'element' && isWord(node, 'bookmarkStart')
             && /^_toc[a-z0-9_]+$/iu.test(getOoxmlAttribute(node, context.wordNamespace, 'name') ?? ''));
         if (attached) return getOoxmlAttribute(attached, context.wordNamespace, 'name');
         let name;
@@ -55,7 +56,7 @@ export function writeWordHeadingContents(context, command) {
 
     const leader = ['none','dot','hyphen','underscore','middleDot'].includes(command.leader) ? command.leader : 'dot';
     const previous = previousContentsRows(group);
-    const nodes = command.rows.map((row, index) => {
+    const nodes = command.rows.map((row: Record<string, any>, index: number) => {
         const source = row.referenced ? undefined : requireParagraph(context, row.paragraphId);
         const name = source && nameFor(source);
         const pad = (row.level - 1) * 280;
@@ -83,7 +84,7 @@ export function writeWordHeadingContents(context, command) {
         const contents = command.hyperlinks && name
             ? [wordElement(context, 'hyperlink', [wordAttribute(context, 'anchor', name), wordAttribute(context, 'history', '1')], runs)]
             : runs;
-        const previousId = index === 0 && group && group.start.attributes.find(({name}) =>
+        const previousId = index === 0 && group && group.start.attributes.find(({name}: { name: OoxmlQualifiedName }) =>
             name.namespaceUri === OOXML_NAMESPACE.word2010 && name.localName === 'paraId'
             || (name.namespaceUri === OOXML_NAMESPACE.mokrewWordIdentifiers || name.namespaceUri === OOXML_NAMESPACE.legacyWordIdentifiers) && name.localName === 'id');
         return wordElement(context, 'p', [
@@ -128,7 +129,7 @@ export function writeWordHeadingContents(context, command) {
             nodes.unshift(title);
             const existing=following && isWord(following,'p') &&
               directWordChild(directWordChild(following,'pPr')??following,'pageBreakBefore');
-            tail=!!following&&(!existing||['false','off','0'].includes(getOoxmlAttribute(existing,context.wordNamespace,'val')));
+            tail=!!following&&(!existing||['false','off','0'].includes(getOoxmlAttribute(existing,context.wordNamespace,'val')!));
             if(tail)nodes.push(createParagraph(context,[],{pageBreakBefore:true}));
         }
         const content = wordElement(context, 'sdt', [], [
@@ -144,28 +145,28 @@ export function writeWordHeadingContents(context, command) {
     }
 }
 
-function hasReplaceableContentsBoundary(group) {
+function hasReplaceableContentsBoundary(group: Record<string, any>) {
     // A field delimiter may share the same run with ordinary text. Inspect
     // siblings at every depth, including the run itself, before replacing it.
-    const cleanEdge = (node, delimiter, reverse) => {
+    const cleanEdge = (node: OoxmlXmlElement, delimiter: OoxmlXmlElement, reverse: boolean) => {
         if (node === delimiter) return true;
         if (node.kind !== 'element') return false;
         for (const child of reverse ? [...node.children].reverse() : node.children) {
             if (child.kind === 'element' && (isWord(child, 'pPr') || isWord(child, 'rPr'))) continue;
             if (child.kind === 'text' && !child.value.trim()) continue;
-            return cleanEdge(child, delimiter, reverse);
+            return cleanEdge(child as OoxmlXmlElement, delimiter, reverse);
         }
         return false;
     };
     if (!cleanEdge(group.start, group.begin, false) || !cleanEdge(group.end, group.close, true)) return false;
     const protectedNames = new Set(['bookmarkStart', 'bookmarkEnd', 'commentRangeStart', 'commentRangeEnd', 'ins', 'del', 'moveFrom', 'moveTo',
         'sdt', 'drawing', 'pict', 'object', 'sectPr', 'rPrChange', 'pPrChange', 'footnoteReference', 'endnoteReference', 'commentReference']);
-    return group.paragraphs.every(paragraph => [...protectedNames].every(name =>
+    return group.paragraphs.every((paragraph: Record<string, any>) => [...protectedNames].every(name =>
         !findOoxmlElements(paragraph, paragraph.name.namespaceUri, name).length));
 }
 
 
-function removeContents(context,command,existing,group) {
+function removeContents(context: WordAstContext,command: WordDocumentEditCommand,existing: OoxmlXmlElement,group: Record<string, any>) {
     if(!existing)throw new Error('请选择有效目录');
     const owner=contentsOwners(context.body).find(o=>o.rows[0]===existing&&o.manual===command.manual);
     if(owner?.locked)throw new Error('选中的目录已有其他内容或已锁定');
@@ -186,7 +187,7 @@ function removeContents(context,command,existing,group) {
                 tag=>findOoxmlElements(p,context.wordNamespace,tag).length))
                 throw new Error('目录页另含引用或其他对象，未执行删除');
         }
-        if(owner.tail&&findOoxmlElements(owner.paragraphs.at(-1),context.wordNamespace,'r').length)
+        if(owner.tail&&findOoxmlElements(owner.paragraphs.at(-1)!,context.wordNamespace,'r').length)
             throw new Error('目录后方已含正文，未执行删除');
         context.body.children.splice(context.body.children.indexOf(owner.control),1);
     } else {

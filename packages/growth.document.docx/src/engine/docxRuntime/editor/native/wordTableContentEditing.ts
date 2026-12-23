@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { WordAstContext, WordDocumentEditCommand } from '../../wordTypes.js';
+import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { splitWordChildrenAtOffset } from './wordDocumentEditor.part02.js';
 import { createReplacementRun, requireParagraph, requireTable, requireTableCellPosition, tableRows } from './wordDocumentEditor.part04.js';
@@ -10,10 +11,10 @@ import { insertBodyBlock } from './wordDocumentEditor.part07.js';
 import { directWordChild, findParent, isWord } from './wordDocumentEditor.part09.js';
 
 const editKinds = new Set(['word.sortTableRows', 'word.sortParagraphs', 'word.convertTextToTable', 'word.convertTableToText', 'word.pasteTable']);
-export const isWordTableContentEdit = command => editKinds.has(command.kind);
-const child = (node, name) => node && directWordChild(node, name);
+export const isWordTableContentEdit = (command: { kind: string }) => editKinds.has(command.kind);
+const child = (node: OoxmlXmlElement | undefined, name: string) => node && directWordChild(node, name);
 
-export function writeWordTableContentEdit(context, command) {
+export function writeWordTableContentEdit(context: WordAstContext, command: WordDocumentEditCommand) {
     if (command.kind === 'word.pasteTable') {
         if (command.tableId !== undefined && command.text === undefined) {
             const source = requireTable(context, command.tableId);
@@ -48,7 +49,7 @@ export function writeWordTableContentEdit(context, command) {
             const ordered = [...paragraphs.slice(0,skip), ...sortBy(paragraphs.slice(skip), wordVisibleTextValue, command)];
             let next = 0;
             for (let index = start; index <= end; index++) {
-                if (context.body.children[index].kind === 'element') context.body.children[index] = ordered[next++];
+                if (context.body.children[index]!.kind === 'element') context.body.children[index] = ordered[next++]!;
             }
             return;
         }
@@ -66,7 +67,7 @@ export function writeWordTableContentEdit(context, command) {
         const right = splitWordChildrenAtOffset(context, first === last ? left.after : paragraphRuns(last), first === last ? ending - beginning : ending);
         const rows = paragraphs.map((paragraph, index) => {
             const runs = paragraph === last ? right.before : index === 0 ? left.after : paragraphRuns(paragraph);
-            return splitCells(context, paragraph, runs, separator);
+            return splitCells(context, paragraph, runs as OoxmlXmlElement[], separator);
         });
         const table = makeTable(context, rows);
         const before = beginning ? [paragraphWithRuns(context, first, left.before, first)] : [];
@@ -99,13 +100,13 @@ export function writeWordTableContentEdit(context, command) {
         // an external end or a detached reference cannot travel with the row.
         assertSortableRows(rows);
         let headers = 0;
-        while (headers < rows.length && on(child(child(rows[headers], 'trPr'), 'tblHeader'))) headers++;
+        while (headers < rows.length && on(child(child(rows[headers], 'trPr'), 'tblHeader')!)) headers++;
         if (command.headers === 'first') headers = 1;
         if (command.headers === 'none') headers = 0;
-        const keys = new Map(rows.map((row, index) => [row, cells[index][column].children.map(wordVisibleTextValue).join('\n')]));
+        const keys = new Map(rows.map((row, index) => [row, cells[index]![column]!.children.map(wordVisibleTextValue).join('\n')]));
         const ordered = [...rows.slice(0, headers), ...sortBy(rows.slice(headers), node => keys.get(node), command)];
         let next = 0;
-        table.children = table.children.map(node => isWord(node, 'tr') ? ordered[next++] : node);
+        table.children = table.children.map(node => isWord(node as OoxmlXmlElement, 'tr') ? ordered[next++] : node) as OoxmlXmlNode[];
         return;
     }
     const separator = requiredSeparator(command.separator);
@@ -114,7 +115,7 @@ export function writeWordTableContentEdit(context, command) {
     const result = [];
     for (const row of cells) {
         const paragraphs = row.map(cell => childOoxmlElements(cell).filter(node => !isWord(node, 'tcPr')));
-        paragraphs.flat().forEach(assertPlainParagraph);
+        paragraphs.flat().forEach(assertPlainParagraph as (paragraph: OoxmlXmlElement) => void);
         if (separator === '\n') {
             result.push(...paragraphs.flat());
             continue;
@@ -135,7 +136,7 @@ export function writeWordTableContentEdit(context, command) {
 
 // A caret can grow the bottom of the table. A rectangular selection is
 // a hard boundary, even when the two corners were picked in reverse order.
-function pasteTableIntoCells(context, command, values, width) {
+function pasteTableIntoCells(context: WordAstContext, command: WordDocumentEditCommand, values: any[], width: number) {
     const table = requireTable(context, command.tableId);
     const first = requireTableCellPosition(table, command.startCellId);
     const last = command.endCellId === undefined ? first : requireTableCellPosition(table, command.endCellId);
@@ -157,9 +158,9 @@ function pasteTableIntoCells(context, command, values, width) {
     for (let owner = findParent(context.root, table); owner && owner !== context.body; owner = findParent(context.root, owner)) {
         if (isWord(owner, 'sdt')) throw new Error('无法在内容控件中覆盖表格区域。');
     }
-    const edits = [];
-    const plan = (row, line) => {
-        if (!table.children.includes(row) || childOoxmlElements(row).some(n => isWord(n, 'sdt') || isWord(n, 'customXml')))
+    const edits: any[] = [];
+    const plan = (row: OoxmlXmlElement | undefined, line: any) => {
+        if (!table.children.includes(row!) || childOoxmlElements(row!).some(n => isWord(n, 'sdt') || isWord(n, 'customXml')))
             throw new Error('无法覆盖带内容控件或自定义标记的行。');
         const { cells, before } = wordTableRowGrid(row, columns);
         let column = before;
@@ -167,7 +168,7 @@ function pasteTableIntoCells(context, command, values, width) {
             const start = column;
             column += wordTableCellSpan(cell);
             if (column <= left || start >= left + width) continue;
-            const props = child(cell, 'tcPr');
+            const props = child(cell as OoxmlXmlElement | undefined, 'tcPr');
             if (column !== start + 1 || child(props, 'vMerge') || child(props, 'hMerge'))
                 throw new Error('粘贴区域不能包含合并单元格。');
             const blocks = childOoxmlElements(cell).filter(node => node !== props);
@@ -185,15 +186,15 @@ function pasteTableIntoCells(context, command, values, width) {
         const [first, ...removed] = blocks;
         const run = child(first, 'r');
         paragraphWithRuns(context, first, text || run ? [createReplacementRun(context, text, run)] : [], first);
-        if (removed.length) cell.children = cell.children.filter(node => !removed.includes(node));
+        if (removed.length) cell.children = cell.children.filter((node: unknown) => !removed.includes(node));
     }
 }
 
-function on(element) {
-    return !!element && !['false', 'off', '0'].includes(element.attributes.find(attribute => attribute.name.localName === 'val')?.value);
+function on(element: OoxmlXmlElement) {
+    return !!element && !['false', 'off', '0'].includes(element.attributes.find(attribute => attribute.name.localName === 'val')?.value!);
 }
 
-function requiredSeparator(separator) {
+function requiredSeparator(separator: unknown) {
     if (separator === 'tab') return '\t';
     if (separator === 'comma') return ',';
     if (separator === 'paragraph') return '\n';
@@ -201,12 +202,12 @@ function requiredSeparator(separator) {
     throw new TypeError('请选择制表符、段落、逗号或一个自定义分隔字符。');
 }
 
-function assertSortableRows(rows) {
+function assertSortableRows(rows: OoxmlXmlElement[]) {
     const blocked=new Set(['permStart','permEnd','moveFromRangeStart','moveFromRangeEnd','moveToRangeStart',
         'moveToRangeEnd','moveFrom','moveTo','ins','del','tbl','sdt']);
     const marks=new Map();
     const reject=()=>{throw new Error('Resolve DOCX review ranges, nested tables or locked controls before sorting the table')};
-    function visit(node,row) {
+    function visit(node: OoxmlXmlElement,row: OoxmlXmlElement) {
         const tag=node.name.localName;
         if (blocked.has(tag) && isWord(node,tag)) reject();
         if (['bookmarkStart','bookmarkEnd','commentRangeStart','commentRangeEnd','commentReference'].includes(tag) && isWord(node,tag)) {
@@ -226,7 +227,7 @@ function assertSortableRows(rows) {
     }
 }
 
-function assertPlainParagraph(paragraph, bookmarkNamespace) {
+function assertPlainParagraph(paragraph: OoxmlXmlElement, bookmarkNamespace?: string) {
     // Sorting moves whole paragraphs. Only ranges closed within that same
     // paragraph can travel safely, never an endpoint of a spanning bookmark.
     const bookmarks = new Set();
@@ -244,9 +245,9 @@ function assertPlainParagraph(paragraph, bookmarkNamespace) {
         if (starts.size) throw new Error('Cannot sort a bookmark spanning paragraphs');
     }
     const props = child(paragraph, 'pPr');
-    const unsupportedRun = node => isWord(node, 'rPr') ? Boolean(child(node, 'rPrChange'))
+    const unsupportedRun = (node: OoxmlXmlElement) => isWord(node, 'rPr') ? Boolean(child(node, 'rPrChange'))
         : !['t', 'tab', 'cr', 'br', 'noBreakHyphen', 'softHyphen'].some(name => isWord(node, name));
-    const editable=node=>isWord(node,'r') && !childOoxmlElements(node).some(unsupportedRun);
+    const editable=(node: OoxmlXmlElement)=>isWord(node,'r') && !childOoxmlElements(node).some(unsupportedRun);
     if (!isWord(paragraph, 'p') || child(props, 'sectPr') || child(props, 'pPrChange')
         || childOoxmlElements(paragraph).some(node => node !== props && !bookmarks.has(node) && !editable(node)
             && !(isWord(node,'hyperlink') && childOoxmlElements(node).every(editable)))) {
@@ -254,18 +255,18 @@ function assertPlainParagraph(paragraph, bookmarkNamespace) {
     }
 }
 
-function paragraphRuns(paragraph) {
-    return paragraph.children.filter(node => !isWord(node, 'pPr'));
+function paragraphRuns(paragraph: OoxmlXmlElement) {
+    return paragraph.children.filter(node => !isWord(node as OoxmlXmlElement, 'pPr'));
 }
 
-function paragraphWithRuns(context, original, runs, reuse?: ReturnType<typeof createParagraph>) {
+function paragraphWithRuns(context: WordAstContext, original: OoxmlXmlElement | undefined, runs: OoxmlXmlNode[], reuse?: ReturnType<typeof createParagraph>) {
     const paragraph = reuse ?? createParagraph(context, []);
-    const properties = directWordChild(original, 'pPr');
+    const properties = directWordChild(original!, 'pPr');
     paragraph.children = properties ? [structuredClone(properties), ...runs] : runs;
     return paragraph;
 }
 
-function splitCells(context, paragraph, nodes, separator) {
+function splitCells(context: WordAstContext, paragraph: OoxmlXmlElement, nodes: OoxmlXmlNode[], separator: string) {
     if (separator === '\n') return [paragraphWithRuns(context, paragraph, nodes)];
     const lengths = nodes.map(wordVisibleTextValue).join('').split(separator).map(field => field.length);
     if (lengths.length > 63) throw new RangeError('A DOCX table cannot have more than 63 columns');
@@ -273,12 +274,12 @@ function splitCells(context, paragraph, nodes, separator) {
     return lengths.map((length, index) => {
         if (index === lengths.length - 1) return paragraphWithRuns(context, paragraph, remaining);
         const { before, after } = splitWordChildrenAtOffset(context, remaining, length);
-        remaining = splitWordChildrenAtOffset(context, after, 1).after;
+        remaining = splitWordChildrenAtOffset(context, after, 1).after as OoxmlXmlElement[];
         return paragraphWithRuns(context, paragraph, before);
     });
 }
 
-function tableDimensions(rows) {
+function tableDimensions(rows: any[]) {
     const columns = rows.reduce((maximum, row) => Math.max(maximum, row.length), 0);
     if (!rows.length || rows.length > 1000 || columns < 1 || columns > 63 || rows.length * columns > 20_000) {
         throw new RangeError('DOCX table conversion exceeds supported dimensions');
@@ -286,7 +287,7 @@ function tableDimensions(rows) {
     return columns;
 }
 
-function makeTable(context, rows) {
+function makeTable(context: WordAstContext, rows: any[]) {
     const columns = tableDimensions(rows);
     const table = createTable(context, rows.length, columns);
     for (const [index, row] of tableRows(table).entries()) {
@@ -299,17 +300,17 @@ function makeTable(context, rows) {
 }
 
 // Only sort unambiguous calendar dates. Invalid dates keep their input order at the end.
-function dateKey(text) {
+function dateKey(text: string) {
     const match = /^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?$/u.exec(text);
     if (!match) return NaN;
     const [, year, month, day] = match.map(Number);
     const date = new Date(0);
-    date.setUTCFullYear(year, month - 1, day);
+    date.setUTCFullYear(year!, month! - 1, day);
     return date.getUTCFullYear() === year && date.getUTCMonth() + 1 === month && date.getUTCDate() === day
         ? date.getTime() : NaN;
 }
 
-function sortBy(values, key, command) {
+function sortBy(values: OoxmlXmlElement[], key: (...args: any[]) => any, command: WordDocumentEditCommand) {
     // Decorate once. Equal records retain the paragraph's original order, including its pPr.
     const fields = command.keys ?? [{ column: 0, order: command.order, dataType: command.dataType }];
     if (!Array.isArray(fields) || !fields.length || fields.length > 3) throw new TypeError('Invalid DOCX sort keys');
@@ -325,14 +326,14 @@ function sortBy(values, key, command) {
     });
     return decorated.sort((a,b) => {
         for (let i=0; i<keys.length; i++) {
-            const order = keys[i].compare(a.keys[i],b.keys[i]);
+            const order = keys[i]!.compare(a.keys[i]!,b.keys[i]!);
             if (order) return order;
         }
         return 0;
     }).map(item=>item.value);
 }
 
-function sortKey(command) {
+function sortKey(command: WordDocumentEditCommand) {
     if (command.order !== 'ascending' && command.order !== 'descending') throw new TypeError('Invalid DOCX sort order');
     if (!['text','number','date','pinyin','stroke'].includes(command.dataType)) throw new TypeError('Invalid DOCX sort data type');
     const direction = command.order === 'ascending' ? 1 : -1;
@@ -340,11 +341,11 @@ function sortKey(command) {
         : command.dataType === 'pinyin' ? 'zh-Hans-u-co-pinyin' : command.locale || 'en';
     const collator = new Intl.Collator(locale, { sensitivity: command.caseSensitive === true ? 'variant' : 'base' });
     const numeric = command.dataType === 'number' || command.dataType === 'date';
-    const read = raw => {
+    const read = (raw: string) => {
         const text = raw.trim();
         const number = command.dataType === 'date' ? dateKey(text) : text ? Number(text) : NaN;
         return { text, number, empty: numeric ? !Number.isFinite(number) : !text };
     };
-    return { read, compare: (a,b) => Number(a.empty) - Number(b.empty)
+    return { read, compare: (a: Record<string, any>,b: Record<string, any>) => Number(a.empty) - Number(b.empty)
         || (a.empty ? 0 : direction * (numeric ? a.number - b.number : collator.compare(a.text, b.text))) };
 }

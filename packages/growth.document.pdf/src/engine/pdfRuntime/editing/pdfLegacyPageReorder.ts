@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
@@ -6,19 +7,19 @@ import { inspectPdfLinearization } from '../document/pdfLinearization.js';
 import { isPdfDict, isPdfName, isPdfRef, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { editablePageTreeContext, effectiveVirtualPages } from './pdfPageSequence.js';
 
-const referenceKey = ref => objectKey(ref.objectNumber, ref.generationNumber);
+const referenceKey = (ref: PdfRefValue) => objectKey(ref.objectNumber, ref.generationNumber);
 const supportedVersions = new Set(['1.4', '1.5', '1.6', '1.7']);
 
-function isStructuralValue(value) {
+function isStructuralValue(value: PdfValue): boolean {
   if (value === null || typeof value === 'boolean' || Number.isFinite(value)) return true;
   if (isPdfName(value)) return true;
-  if (isPdfRef(value)) return Number.isSafeInteger(value.objectNumber) && Number.isSafeInteger(value.generationNumber);
+  if (isPdfRef(value)) return Number.isSafeInteger((value as Record<string, any>).objectNumber) && Number.isSafeInteger((value as Record<string, any>).generationNumber);
   if (Array.isArray(value)) return value.every(isStructuralValue);
   return isPdfDict(value) && Object.values(value.entries).every(isStructuralValue);
 }
 
 /** An RC4 increment may reorder a flat page tree without encrypting any new bytes. */
-export function openPdfLegacyPageReorder(locked, authenticated) {
+export function openPdfLegacyPageReorder(locked: Record<string, any>, authenticated: Record<string, any>) {
   const { security, catalog } = authenticated;
   const { Encrypt, ID, AuthCode } = locked.trailer.entries;
   const encryption = locked.resolve(Encrypt);
@@ -29,7 +30,7 @@ export function openPdfLegacyPageReorder(locked, authenticated) {
   if (!(passwordProtected || certificateProtected) || security.version !== 2
     || method !== 'RC4' || authenticatedAs !== 'owner' || bits !== keyLengthBits
     || !Number.isInteger(bits) || bits < 40 || bits > 128 || bits % 8 !== 0
-    || !supportedVersions.has(effectivePdfVersion(authenticated))
+    || !supportedVersions.has(effectivePdfVersion(authenticated as Parameters<typeof effectivePdfVersion>[0])!)
     || !isPdfRef(Encrypt) || !isPdfDict(encryption) || !Array.isArray(ID) || ID.length !== 2
     || typeof ID[0] !== 'string' || !ID[0].length || typeof ID[1] !== 'string'
     || encryption.entries.CF !== undefined || encryption.entries.StmF !== undefined
@@ -38,14 +39,14 @@ export function openPdfLegacyPageReorder(locked, authenticated) {
     || security.integrity || AuthCode !== undefined
     || catalog.entries.PageLabels !== undefined || catalog.entries.StructTreeRoot !== undefined
     || catalog.entries.Perms !== undefined || catalog.entries.Collection !== undefined
-    || authenticated.getPageTree().repairs.length || inspectPdfLinearization(authenticated)) return;
+    || authenticated.getPageTree().repairs.length || inspectPdfLinearization(authenticated as PdfDocumentModel)) return;
   if (locked.originalBytes !== authenticated.originalBytes && !locked.originalBytes.equals(authenticated.originalBytes)) return;
 
   const pages = authenticated.getPages();
   if (pages.length < 2) return;
   let tree;
   try {
-    tree = editablePageTreeContext(authenticated, pages);
+    tree = editablePageTreeContext(authenticated as PdfDocumentModel, pages);
   } catch {
     return;
   }
@@ -56,7 +57,7 @@ export function openPdfLegacyPageReorder(locked, authenticated) {
 
   let open = true;
   return {
-    buildMutation(model, commands) {
+    buildMutation(model: PdfDocumentModel, commands: any[]) {
       const current = model.getPages();
       if (commands.some(command => command.kind !== 'pdf.movePage'
         && (command.kind !== 'pdf.keepPages' || command.pageNumbers.length !== current.length))) {
@@ -65,8 +66,8 @@ export function openPdfLegacyPageReorder(locked, authenticated) {
       const reordered = effectiveVirtualPages(current, commands).map(({ pageRef }) => pageRef);
       return { objects: [{ ref: tree.rootRef, value: { kind: 'dict', entries: { ...tree.root.entries, Kids: reordered } } }] };
     },
-    matches(model) { return open && model === authenticated; },
-    protectObject(_model, ref, value) {
+    matches(model: PdfDocumentModel) { return open && model === authenticated; },
+    protectObject(_model: unknown, ref: PdfRefValue, value: PdfValue) {
       if (!open || referenceKey(ref) !== rootKey || !isPdfDict(value) || !isStructuralValue(value)) {
         throw new Error('Legacy PDF encryption only permits a structural page-tree update');
       }

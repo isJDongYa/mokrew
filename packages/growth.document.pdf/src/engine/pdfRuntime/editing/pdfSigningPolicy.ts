@@ -57,7 +57,7 @@ const reference = (value: unknown): Ref | undefined => isPdfRef(value) ? value a
 function signingExtensions(model: PdfDocumentModel, signed: boolean): Dictionary['entries'] | undefined {
   const version=effectivePdfVersion(model);
   if (version==='2.0') return;
-  if (!/^1\.[0-7]$/u.test(version)) return unavailable('无法确认 PDF 版本，已停止签署。');
+  if (!/^1\.[0-7]$/u.test(version!)) return unavailable('无法确认 PDF 版本，已停止签署。');
   const current=model.catalog.entries.Extensions;
   const groups=dictionary(model,current);
   const raw=groups?.entries.ESIC;

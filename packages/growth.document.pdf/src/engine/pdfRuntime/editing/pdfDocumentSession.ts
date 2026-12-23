@@ -217,7 +217,7 @@ function deletionGroup(model: PdfDocumentModel, page: PdfPageModel, annotation: 
     }
     for (const member of members) {
         const location = member.object.value.entries.P;
-        if (location != null && !sameRef(location, page.pageRef)) blocked();
+        if (location != null && !sameRef(location, page.pageRef!)) blocked();
         let occurrences = 0;
         for (const edge of incoming(member.key)) {
             const { fromKey, path } = edge;
@@ -757,7 +757,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly any[], envi
     if (operation.kind === 'pdf.setTextBlockGeometry') return planPdfTextBlockGeometry(model, operation, environmentBonds);
     if (operation.kind==='pdf.replaceImageOccurrence' && operation.target?.nested) return planPdfNestedImageReplacement(model,operation);
     if (operation.kind==='pdf.replaceText' && operation.target?.formText)
-        return planPdfFormTextReplacement(model,operation,environmentBonds);
+        return planPdfFormTextReplacement(model,operation,environmentBonds!);
     if (Object.hasOwn(separately, operation.kind)) return separately[operation.kind as keyof typeof separately](model, operation);
     const metadata = {};
     const catalogMetadata: Record<string, any> = {};

@@ -867,11 +867,11 @@ function sessionFromAst(filePath: string, documentAst: Record<string, any>, sour
     exportMailMerge(request: Record<string, any>, resourceUrlBuilder: (...args: any[]) => string, signal: AbortSignal) {
       requireOpen();
       if (encryptedSource) throw new Error('Export from an explicitly decrypted DOCX copy before merging recipients');
-      return exportWordMailMerge(documentAst, sourceEntries, filePath, request, options.clock, activeSignal(signal), resourceUrlBuilder);
+      return exportWordMailMerge(documentAst as WordSessionSnapshot, sourceEntries, filePath, request, options.clock, activeSignal(signal), resourceUrlBuilder);
     },
     previewMailMerge(request: Record<string, any> = {}, resourceUrlBuilder: (...args: any[]) => string) {
       requireOpen();
-      return projectWordMailMergeRecord(documentAst, sourceEntries, filePath, request, options.clock, resourceUrlBuilder);
+      return projectWordMailMergeRecord(documentAst as WordSessionSnapshot, sourceEntries, filePath, request, options.clock, resourceUrlBuilder);
     },
     layoutStatus() {
       return {...layoutCounts,pending:layoutRequests.size};
@@ -934,8 +934,8 @@ function sessionFromAst(filePath: string, documentAst: Record<string, any>, sour
     },
     previewReferencedWord(request: Record<string, any>) {
       requireOpen();
-      const source = readWordReferencedDocument(documentAst, request, filePath);
-      return projectDocxDocumentAst(source, request.sourceName, () => '');
+      const source = readWordReferencedDocument(documentAst as WordSessionSnapshot, request as WordDocumentEditCommand, filePath);
+      return projectDocxDocumentAst(source as WordSessionSnapshot, request.sourceName, () => '');
     },
     reviewAst(reviewMode: string) {
       requireOpen();

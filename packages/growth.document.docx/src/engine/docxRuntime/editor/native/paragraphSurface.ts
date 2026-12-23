@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { WordAstContext } from '../../wordTypes.js';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements, getOoxmlAttribute, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { splitWordChildrenAtOffset } from './wordDocumentEditor.part02.js';
 import { wordVisibleTextLength } from './wordDocumentEditor.part03.js';
@@ -7,7 +8,7 @@ import { directWordChild, isWord, patchToggleChild, removeNode, wordAttribute, w
 
 const borderSides = ['top', 'left', 'bottom', 'right', 'between', 'bar'];
 
-export function patchWordParagraphBorders(context, properties, patch) {
+export function patchWordParagraphBorders(context: WordAstContext, properties: OoxmlXmlElement, patch: Record<string, any>) {
     if (patch === undefined) return;
     const existing = directWordChild(properties, 'pBdr');
     if (patch === null) {
@@ -26,7 +27,7 @@ export function patchWordParagraphBorders(context, properties, patch) {
         }
         if (!border || typeof border.style !== 'string') throw new TypeError('DOCX paragraph border requires a style');
         const target = previous ?? wordElement(context, side);
-        const assign = (name, value) => setOoxmlAttribute(target, wordName(context, name), value);
+        const assign = (name: string, value: string | undefined) => setOoxmlAttribute(target, wordName(context, name), value);
         assign('val', validatedShortToken(border.style, 'paragraph border style'));
         if (border.color !== undefined) {
             assign('color', validatedOoxmlColor(border.color));
@@ -50,7 +51,7 @@ export function patchWordParagraphBorders(context, properties, patch) {
     } else if (!existing) insertWordPropertyChild(context, properties, group);
 }
 
-export function patchWordParagraphDirection(context, properties, bidi) {
+export function patchWordParagraphDirection(context: WordAstContext, properties: OoxmlXmlElement, bidi: boolean | undefined | null) {
     if (bidi === undefined) return;
     if (bidi !== null && typeof bidi !== 'boolean') throw new TypeError('DOCX paragraph direction must be boolean');
     const existed = directWordChild(properties, 'bidi');
@@ -62,10 +63,10 @@ export function patchWordParagraphDirection(context, properties, bidi) {
     }
 }
 
-export function setWordParagraphColumnBreak(context, paragraph, edge, enabled) {
+export function setWordParagraphColumnBreak(context: WordAstContext, paragraph: OoxmlXmlElement, edge: string, enabled: boolean) {
     if (!['before', 'after'].includes(edge) || typeof enabled !== 'boolean') throw new TypeError('Invalid DOCX column break control');
     const fromStart = edge === 'before';
-    const first = values => fromStart ? values.find(node => wordVisibleTextLength(node)) : values.findLast(node => wordVisibleTextLength(node));
+    const first = (values: OoxmlXmlElement[]) => fromStart ? values.find(node => wordVisibleTextLength(node)) : values.findLast(node => wordVisibleTextLength(node));
     function edgeBreak() {
         const run = first(childOoxmlElements(paragraph));
         if (!run || !isWord(run, 'r')) return undefined;

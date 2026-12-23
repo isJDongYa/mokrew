@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
+import type { OoxmlArchiveEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
 import { pptxDrawingMarkupProfile } from '../ast/drawingCreation.js';
@@ -13,8 +14,8 @@ import { copyNamespaces, directShapes, remapRelationshipAttributes } from './sha
 const replacements = new Set(['resetFill', 'resetLine', 'resetTheme', 'fill', 'line', 'effects', 'pictureFill', 'drawing3dMarkup']);
 const brushTargets = new Set(['shape', 'connector', 'group', 'image', 'video', 'audio']);
 
-export function paintPptxAstShapeFormat(ast, command, sourceEntries, drawingFragment) {
-  const slide = ast.presentation.slides.find(item => item.id === command.slideId);
+export function paintPptxAstShapeFormat(ast: PresentationSnapshot, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries, drawingFragment: any) {
+  const slide = ast.presentation.slides.find((item: PresentationSlide) => item.id === command.slideId);
   if (!slide) throw new Error('PPTX slide was not found: ' + command.slideId);
   const target = findDrawing(slide.elements, command.shapeId);
   if (!target) throw new Error('PPTX shape was not found: ' + command.shapeId);
@@ -41,7 +42,7 @@ export function paintPptxAstShapeFormat(ast, command, sourceEntries, drawingFrag
   const syntax = Object.freeze({ properties: Object.freeze(format.properties), style: format.style });
   const resources = new Set(ast.resourcePaths);
   const mimeTypes = { ...ast.resourceMimeTypes };
-  const node = ooxmlElement(ooxmlName('p', group ? 'grpSpPr' : 'spPr', profile.presentationml), [], syntax.properties);
+  const node = ooxmlElement(ooxmlName('p', group ? 'grpSpPr' : 'spPr', profile.presentationml), [], syntax.properties as OoxmlXmlElement[]);
   const destination = graph.destinationModel;
   const projection = projectPptxDrawingFormat(node, syntax.style, {
     theme: slide.theme, relationshipMap: new Map(graph.relationships.map(item => [item.id, item])),
@@ -52,7 +53,7 @@ export function paintPptxAstShapeFormat(ast, command, sourceEntries, drawingFrag
         overrideKeys: graph.model.contentTypes.overrideKeys },
       relationshipSets: [...destination.relationshipSets, ...graph.model.relationshipSets],
     },
-    addResource(partPath, mime) {
+    addResource(partPath: string, mime: unknown) {
       resources.add(partPath);
       if (mime) mimeTypes[partPath] = mime;
       return partPath;
@@ -69,7 +70,7 @@ export function paintPptxAstShapeFormat(ast, command, sourceEntries, drawingFrag
     elements: replaceDrawing(slide.elements, target.id, effective, true),
     directElements: slide.directElements && replaceDrawing(slide.directElements, target.id, projection),
   });
-  const fields = Object.freeze((ast.dirtyFields[nodeId] ?? []).filter(field => !replacements.has(field)));
+  const fields = Object.freeze((ast.dirtyFields[nodeId] ?? []).filter((field: any) => !replacements.has(field)));
   const nativeEdit = Object.freeze({
     kind: 'paintClipboardFormat', slideId: slide.id, shapeId: target.id, format: syntax,
     parts: Object.freeze(graph.parts), relationships: Object.freeze(graph.relationships),
@@ -79,10 +80,10 @@ export function paintPptxAstShapeFormat(ast, command, sourceEntries, drawingFrag
     ast: Object.freeze({
       ...ast, meta: rootMeta,
       presentation: Object.freeze({ ...ast.presentation, meta: rootMeta,
-        slides: Object.freeze(ast.presentation.slides.map(item => item === slide ? nextSlide : item)) }),
+        slides: Object.freeze(ast.presentation.slides.map((item: PresentationSlide) => item === slide ? nextSlide : item)) }),
       dirtyFields: Object.freeze({ ...ast.dirtyFields, [nodeId]: fields }),
       dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, frame, nodeId])]),
-      drawingEffectEdits: Object.freeze((ast.drawingEffectEdits ?? []).filter(edit =>
+      drawingEffectEdits: Object.freeze((ast.drawingEffectEdits ?? []).filter((edit: Record<string, unknown>) =>
         edit.slideId !== slide.id || edit.shapeId !== target.id)),
       shapeStructureEdits: Object.freeze([...ast.shapeStructureEdits, nativeEdit]),
       clipboardAssets: Object.freeze({ ...ast.clipboardAssets, ...assets }),
@@ -95,7 +96,7 @@ export function paintPptxAstShapeFormat(ast, command, sourceEntries, drawingFrag
   });
 }
 
-function findDrawing(elements, id) {
+function findDrawing(elements: readonly PresentationDrawing[], id: string): PresentationDrawing | undefined {
   for (const item of elements ?? []) {
     if (item.id === id) return item;
     const child = item.children && findDrawing(item.children, id);
@@ -103,12 +104,12 @@ function findDrawing(elements, id) {
   }
 }
 
-function replaceDrawing(elements, id, appearance, metadata = false) {
+function replaceDrawing(elements: readonly PresentationDrawing[], id: string, appearance: Record<string, unknown>, metadata = false): readonly PresentationDrawing[] {
   let changed = false;
   const next = elements.map(item => {
     if (item.id === id) {
       changed = true;
-      return Object.freeze({ ...item, ...appearance, ...(metadata ? { meta: modified(item.meta) } : {}) });
+      return Object.freeze({ ...item, ...appearance, ...(metadata ? { meta: modified(item.meta!) } : {}) });
     }
     const children = item.children && replaceDrawing(item.children, id, appearance, metadata);
     if (children === item.children) return item;
@@ -118,8 +119,8 @@ function replaceDrawing(elements, id, appearance, metadata = false) {
   return changed ? Object.freeze(next) : elements;
 }
 
-export function templateAppearance(ast, sources) {
-  const shape = (parts, reference) => reference && findDrawing(parts.find(part => part.partPath === reference.partPath)?.elements,
+export function templateAppearance(ast: PresentationSnapshot, sources: Record<string, any>) {
+  const shape = (parts: readonly any[], reference: Record<string, any>) => reference && findDrawing(parts.find(part => part.partPath === reference.partPath)?.elements,
     reference.shapeId);
   const layout = shape(ast.presentation.layouts, sources?.layout);
   const master = shape(ast.presentation.masters, sources?.master);
@@ -127,6 +128,6 @@ export function templateAppearance(ast, sources) {
     effects: layout?.effects?.length ? layout.effects : master?.effects };
 }
 
-function modified(meta) {
+function modified(meta: Record<string, unknown>) {
   return meta.dirtyState === 'modified' ? meta : createNodeMeta({ ...meta, dirtyState: 'modified' });
 }

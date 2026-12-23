@@ -1,23 +1,22 @@
-// @ts-nocheck
 import { validateColor } from './editorXmlSupport.js';
 
 export const pptxDrawingEffectOrder = Object.freeze(['blur', 'fillOverlay', 'glow', 'innerShdw', 'outerShdw', 'prstShdw', 'reflection', 'softEdge']);
 const supported = new Set(['innerShdw', 'outerShdw', 'softEdge', 'glow', 'reflection']);
 
-export const isPptxDrawingEffect = effect => supported.has(effect);
+export const isPptxDrawingEffect = (effect: string) => supported.has(effect);
 
-function effectNumber(value, minimum, maximum, label) {
+function effectNumber(value: number, minimum: number, maximum: number, label: string) {
   if (!Number.isFinite(value) || value < minimum || value > maximum) {
     throw new RangeError(`PPTX ${label} must be between ${minimum} and ${maximum}`);
   }
   return value;
 }
 
-export function normalizePptxDrawingEffect(effect, settings) {
+export function normalizePptxDrawingEffect(effect: string, settings: Record<string, any>) {
   if (!isPptxDrawingEffect(effect)) throw new TypeError('Unsupported PPTX drawing effect');
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new TypeError('PPTX drawing effect settings are required');
-  const unit = (value, max, label) => Math.round(effectNumber(value,0,max,label)*12700);
-  const percentage = (value, label) => Math.round(effectNumber(value,0,100,label)*1000);
+  const unit = (value: any, max: number, label: string) => Math.round(effectNumber(value,0,max,label)*12700);
+  const percentage = (value: any, label: string) => Math.round(effectNumber(value,0,100,label)*1000);
   const radius = unit(settings.radius,100,'blur radius');
   if (effect === 'softEdge') return { attrs:{ rad:radius } };
   if (effect === 'reflection') return { attrs:{
@@ -38,15 +37,15 @@ export function normalizePptxDrawingEffect(effect, settings) {
   };
 }
 
-function fixed(value, places) {
+function fixed(value: number, places: number) {
   const precision = 10 ** places;
   return Math.round(value * precision) / precision;
 }
 
-export function pptxDrawingEffectAppearance(type, values) {
-  const { attrs, color } = values;
-  const points = value => fixed(value / 12_700, 4);
-  const degrees = value => fixed(value / 60_000, 6);
+export function pptxDrawingEffectAppearance(type: string, values: Record<string, any> | undefined) {
+  const { attrs, color } = values as Record<string, any>;
+  const points = (value: number) => fixed(value / 12_700, 4);
+  const degrees = (value: number) => fixed(value / 60_000, 6);
   const radius = points(attrs.rad ?? attrs.blurRad);
   if (type === 'softEdge') return Object.freeze({ type, radius });
   if (type === 'reflection') return Object.freeze({

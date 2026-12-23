@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot, PresentationTheme } from '../presentationTypes.js';
+import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { matchPptxSlot } from '../ast/placeholder.js';
 import { pptxAuthoredElementsForLayout } from '../ast/slideLayout.js';
@@ -15,24 +16,24 @@ import { addPptxAstDrawing } from './addDrawing.js';
 const DEFAULT_BACKGROUND = Object.freeze({ kind: 'properties', fill: Object.freeze({ kind: 'solid', color: '#FFFFFF' }) });
 const templateOnlyPlaceholders = new Set(['dt', 'ftr', 'hdr', 'sldNum']);
 
-export function addPptxAstLayoutSlide(ast, command, sourceEntries) {
+export function addPptxAstLayoutSlide(ast: PresentationSnapshot, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries) {
   const added = addPptxAstSlide(ast, command);
-  const layout = ast.presentation.layouts.find(item => item.partPath === command.layoutPartPath);
+  const layout = ast.presentation.layouts.find((item: Record<string, unknown>) => item.partPath === command.layoutPartPath);
   return addMissingLayoutPlaceholders(added, added.inverse.slideId, layout, sourceEntries);
 }
 
-function addMissingLayoutPlaceholders(result, slideId, layout, sourceEntries) {
-  const slide = result.ast.presentation.slides.find(item => item.id === slideId);
+function addMissingLayoutPlaceholders(result: Record<string, any>, slideId: string, layout: Record<string, any>, sourceEntries: OoxmlArchiveEntries) {
+  const slide = result.ast.presentation.slides.find((item: PresentationSlide) => item.id === slideId);
   const assigned = new Set();
-  const match = placeholder => {
-    const found = matchPptxSlot(placeholder, layout?.elements ?? [], shape => shape.placeholder, 'layout');
-    if (found.ambiguous.length) throw new Error('Ambiguous PPTX layout placeholder: ' + found.ambiguous.map(shape => shape.id).join(', '));
+  const match = (placeholder: any) => {
+    const found = matchPptxSlot(placeholder, layout?.elements ?? [], (shape: Record<string, any>) => shape.placeholder, 'layout');
+    if (found.ambiguous.length) throw new Error('Ambiguous PPTX layout placeholder: ' + found.ambiguous.map((shape: Record<string, unknown>) => shape.id).join(', '));
     return found.shape;
   };
   for (const shape of slide.directElements ?? slide.elements) {
     if (shape.placeholder && shape.placeholder.index !== 0xffffffff) assigned.add(match(shape.placeholder));
   }
-  const slots = layout?.elements.filter(shape => shape.type === 'shape' && !shape.hidden && shape.placeholder
+  const slots = layout?.elements.filter((shape: PresentationDrawing) => shape.type === 'shape' && !shape.hidden && shape.placeholder
     && shape.placeholder.index !== 0xffffffff && !assigned.has(shape)
     && !templateOnlyPlaceholders.has(shape.placeholder.type)) ?? [];
   if (!slots.length) return result;
@@ -43,33 +44,33 @@ function addMissingLayoutPlaceholders(result, slideId, layout, sourceEntries) {
     match(slot.placeholder);
     const created = addPptxAstDrawing(next, { slideId, name: slot.name, placeholder: slot.placeholder },
       sourceEntries, createPptxSlidePlaceholderMarkup);
-    next = created.ast;
-    changedNodeIds.push(...created.changedNodeIds);
-    structuralChanges.push(...created.structuralChanges);
+    next = created!.ast;
+    changedNodeIds.push(...created!.changedNodeIds);
+    structuralChanges.push(...created!.structuralChanges);
   }
   return Object.freeze({ ...result, ast: next, changedNodeIds: Object.freeze([...new Set(changedNodeIds)]),
     structuralChanges: Object.freeze(structuralChanges) });
 }
 
-export function setPptxAstSlideLayout(ast, command, sourceEntries) {
+export function setPptxAstSlideLayout(ast: PresentationSnapshot, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries) {
   if (typeof command.slideId !== 'string' || command.slideId.length === 0) throw new TypeError('slideId must be non-empty text');
   if (typeof command.layoutPartPath !== 'string' || command.layoutPartPath.length === 0) {
     throw new TypeError('layoutPartPath must be non-empty text');
   }
   const { slides, layouts, masters } = ast.presentation;
-  const index = slides.findIndex(({ id }) => id === command.slideId);
+  const index = slides.findIndex(({ id }: { id: string }) => id === command.slideId);
   if (index < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
-  const slide = slides[index];
-  const layout = layouts.find(({ partPath }) => partPath === command.layoutPartPath);
+  const slide = slides[index]!;
+  const layout = layouts.find(({ partPath }: Record<string, any>) => partPath === command.layoutPartPath);
   if (!layout) throw new Error(`PPTX slide layout was not found: ${command.layoutPartPath}`);
   if (command.resetColorMap !== undefined && typeof command.resetColorMap !== 'boolean') throw new TypeError('Expected a boolean for resetColorMap');
   const reset = command.resetColorMap && slide.themeSource?.mapping;
   const sameLayout = slide.layout?.partPath === layout.partPath;
   if (sameLayout && !reset) return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
 
-  const master = masters.find(({ partPath }) => partPath === layout.master?.partPath);
-  const previousLayout = layouts.find(({ partPath }) => partPath === slide.layout?.partPath);
-  const previousMaster = masters.find(({ partPath }) => partPath === slide.master?.partPath);
+  const master = masters.find(({ partPath }: Record<string, any>) => partPath === layout.master?.partPath);
+  const previousLayout = layouts.find(({ partPath }: Record<string, any>) => partPath === slide.layout?.partPath);
+  const previousMaster = masters.find(({ partPath }: Record<string, any>) => partPath === slide.master?.partPath);
   const input = reset ? { ...slide, themeSource: Object.freeze({
     ...slide.themeSource, mapping: undefined, useMasterMapping:true,
   }) } : slide;
@@ -83,7 +84,7 @@ export function setPptxAstSlideLayout(ast, command, sourceEntries) {
       presentation: Object.freeze({
         ...ast.presentation,
         meta: rootMeta,
-        slides: Object.freeze(slides.map((previous, position) => position === index
+        slides: Object.freeze(slides.map((previous, position: number) => position === index
           ? Object.freeze({ ...nextSlide, meta: modified(slide.meta) }) : previous)),
       }),
       ...(text.native ? { textBodiesBySlide: Object.freeze({ ...ast.textBodiesBySlide, [slide.id]: text.native }) } : {}),
@@ -113,15 +114,15 @@ export function setPptxAstSlideLayout(ast, command, sourceEntries) {
     inverse: Object.freeze({ kind: 'pptx.internal.restore', commandKind: command.kind }) });
 }
 
-export function projectPptxSlideDesign(ast, slide, layout, master, previousLayout, previousMaster, sourceEntries) {
+export function projectPptxSlideDesign(ast: PresentationSnapshot, slide: PresentationSlide, layout: Record<string, any>, master: Record<string, any>, previousLayout: any, previousMaster: any, sourceEntries: OoxmlArchiveEntries) {
   const { themes } = ast.presentation;
-  const fallbackTheme = slide.themeSource?.fallbackPart && themes.find(({ partPath }) => partPath === slide.themeSource.fallbackPart);
+  const fallbackTheme = slide.themeSource?.fallbackPart && themes.find(({ partPath }: Record<string, any>) => partPath === slide.themeSource.fallbackPart);
   const theme = projectPptxSlideTheme(slide.themeSource, layout, master, fallbackTheme);
   const authored = pptxAuthoredElementsForLayout(slide, previousLayout, previousMaster, ast.dirtyFields);
   const painted = projectSlidePaint(authored, slide.id, ast.dirtyFields, theme);
   const native = copyPptxTextBodies(ast, slide);
   const resources = new Map();
-  const addResource = (part, mime) => { resources.set(part, mime); return part; };
+  const addResource = (part: Record<string, unknown>, mime: unknown) => { resources.set(part, mime); return part; };
   const markup = projectPptxLayoutMarkup(ast, slide, native, theme, sourceEntries, addResource);
   const text = refreshPptxLayoutText(ast, slide, native, painted, layout, master, markup.text);
   const inheritedBackground = layout?.background ?? master?.background ?? DEFAULT_BACKGROUND;
@@ -150,7 +151,7 @@ export function projectPptxSlideDesign(ast, slide, layout, master, previousLayou
   return { nextSlide, text, resources };
 }
 
-function projectSlidePaint(shapes, slideId, dirtyFields, theme) {
+function projectSlidePaint(shapes: readonly PresentationDrawing[], slideId: string, dirtyFields: Record<string, any>, theme: PresentationTheme) {
   return Object.freeze(shapes.map(shape => {
     const fields = dirtyFields[`pptx:shape:${slideId}:${shape.id}`] ?? [];
     const next = { ...shape };
@@ -162,15 +163,15 @@ function projectSlidePaint(shapes, slideId, dirtyFields, theme) {
   }));
 }
 
-export function refreshPptxLayoutText(ast, slide, native, elements, layout, master, projectText) {
+export function refreshPptxLayoutText(ast: PresentationSnapshot, slide: PresentationSlide, native: Record<string, any>, elements: readonly PresentationDrawing[], layout: Record<string, any>, master: Record<string, any>, projectText: (...args: any[]) => any) {
   if (!native) return { elements, dirtyFields: ast.dirtyFields };
   const boxes = { ...native.boxes };
   const dirtyFields = { ...ast.dirtyFields };
-  const visit = shapes => Object.freeze(shapes.map(shape => {
+  const visit = (shapes: readonly PresentationDrawing[]) : readonly PresentationDrawing[] => Object.freeze(shapes.map(shape => {
     const childState = shape.children ? { children: visit(shape.children) } : {};
     const box = boxes[shape.id];
     if (!box?.syntax) return Object.keys(childState).length ? Object.freeze({ ...shape, ...childState }) : shape;
-    const inheritance = pptxSlideTextInheritance(shape.placeholder, layout, master, ast.textInheritance);
+    const inheritance = pptxSlideTextInheritance(shape.placeholder!, layout, master, ast.textInheritance);
     const textBody = projectText(box.syntax, inheritance.styles);
     boxes[shape.id] = Object.freeze({
       ...box, inheritedListStyles: inheritance.styles, inheritedBoxProperties: inheritance.properties,
@@ -178,13 +179,13 @@ export function refreshPptxLayoutText(ast, slide, native, elements, layout, mast
     const nodeId = `pptx:shape:${slide.id}:${shape.id}`;
     const fields = dirtyFields[nodeId] ?? [];
     if (fields.includes('textBody') || fields.includes('textCharacters')) {
-      dirtyFields[nodeId] = Object.freeze([...fields.filter(field => !['textBody', 'textCharacters'].includes(field)), 'nativeTextBody']);
+      dirtyFields[nodeId] = Object.freeze([...fields.filter((field: any) => !['textBody', 'textCharacters'].includes(field)), 'nativeTextBody']);
     }
     return Object.freeze({ ...shape, ...childState, text: textBody.text, textBody });
   }));
   return { elements: visit(elements), native: Object.freeze({ ...native, boxes: Object.freeze(boxes) }), dirtyFields };
 }
 
-function modified(meta) {
+function modified(meta: Record<string, unknown>) {
   return meta.dirtyState === 'clean' ? createNodeMeta({ ...meta, dirtyState: 'modified' }) : meta;
 }

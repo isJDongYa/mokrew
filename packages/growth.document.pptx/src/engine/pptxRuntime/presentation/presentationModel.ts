@@ -54,9 +54,9 @@ const DEFAULT_NOTES_SIZE = Object.freeze({ width: 6_858_000, height: 9_144_000 }
 const SECTION_EXTENSION_URI = '{521415D9-36F7-43E2-AB2F-B90AF26B5E84}';
 const LEGACY_COMMENT_PRESENCE_EXTENSION_URI = '{19B8F6BF-5375-455C-9EA6-DF929625EA0E}';
 
-export function* parsePptxPresentationModelSteps(entries: OoxmlArchiveEntries, addResource = () => '', inspection = inspectPptxPackage(entries),
-  readMarkup = (partPath: string | undefined) => readPptxMarkupPart(entries, partPath!), captureSlideText: string, captureSlideMedia: any, captureTextInheritance: (...args: any[]) => any,
-  selectedSlideIds: ReadonlySet<string> | undefined, incomingMarkup: string | undefined, captureExtensions?: any) {
+export function* parsePptxPresentationModelSteps(entries: OoxmlArchiveEntries, addResource: (partPath: string, mime: string) => string = () => '', inspection = inspectPptxPackage(entries),
+  readMarkup = (partPath: string | undefined) => readPptxMarkupPart(entries, partPath!), captureSlideText: (slideId: string, text: Record<string, any>) => void, captureSlideMedia: any, captureTextInheritance: (...args: any[]) => any,
+  selectedSlideIds: ReadonlySet<string> | undefined, incomingMarkup: ReadonlyMap<string, unknown> | undefined, captureExtensions?: any) {
   const { packageModel, parts, profile } = inspection;
   const presentationRoot = root(readMarkup(parts.presentation));
   const defaultTextStyle = firstChild(presentationRoot, 'defaultTextStyle');
@@ -394,7 +394,7 @@ function parseSlide({ readMarkup, incomingMarkup, drawingParts, slideSize, addRe
         return Object.freeze(attribute);
       })),
     } : {}),
-    ...capturePptxTiming(timing && sourcePptxTimingMarkup(timing as Parameters<typeof sourcePptxTimingMarkup>[0]), timing, elements),
+    ...capturePptxTiming((timing && sourcePptxTimingMarkup(timing as Parameters<typeof sourcePptxTimingMarkup>[0])) as Parameters<typeof capturePptxTiming>[0], timing, elements),
     customerData: parseRelationshipReferences(firstChild(commonSlide, 'custDataLst')!),
     tags: parseRelationshipReferences(firstChild(commonSlide, 'tags')!),
   });
@@ -611,7 +611,7 @@ function slideThemeSource(relationships: readonly any[], slideRoot: OoxmlXmlElem
   });
 }
 
-export function projectPptxSlideTheme(source: Record<string, any> = {}, layout: Record<string, any>, master: Record<string, any>, fallback: Record<string, any>) {
+export function projectPptxSlideTheme(source: Record<string, any> = {}, layout: Record<string, any> | undefined, master: Record<string, any> | undefined, fallback: Record<string, any> | undefined) {
   const theme = layout?.theme ?? master?.theme ?? fallback;
   const masterColorMap = master?.theme?.colorMap ?? PPTX_STANDARD_COLOR_MAP;
   const colorMap = source.mapping ? parsePptxColorMap(source.mapping, masterColorMap)

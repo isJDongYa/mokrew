@@ -1,32 +1,33 @@
-// @ts-nocheck
+import type { FormulaExpression, XlsxWorkbookSheetModel } from './spreadsheetTypes.js';
+import type { XlsxCellReference } from '@mokrew/document/opc/ooxml/index';
 import { MAX_XLSX_COLUMN, MAX_XLSX_ROW, parseXlsxCellRangeReference, parseXlsxCellReference } from './cellReference.js';
 import { parseXlsxFormula, visitXlsxFormula } from './formulaLanguage.js';
 
-const fold = value => value.toLocaleLowerCase('und');
-export const lexicalXlsxName = name => fold(name.replace(/^_xlpm\./iu, ''));
-export function xlsxParameterName(value) {
+const fold = (value: string) => value.toLocaleLowerCase('und');
+export const lexicalXlsxName = (name: string) => fold(name.replace(/^_xlpm\./iu, ''));
+export function xlsxParameterName(value: Record<string, any>) {
     if (value.kind !== 'name' || value.sheet !== undefined || value.workbook !== undefined) return undefined;
     const name = lexicalXlsxName(value.name);
     return ['r','c'].includes(name) ? undefined : name;
 }
 
-const a1 = value => parseXlsxCellReference(value.replaceAll('$', ''));
-const keyForName = (scope, name) => (scope ?? '') + '!' + fold(name);
+const a1 = (value: string) => parseXlsxCellReference(value.replaceAll('$', ''));
+const keyForName = (scope: string | undefined, name: string) => (scope ?? '') + '!' + fold(name);
 
-export function createXlsxReferenceContext(workbook, sheets) {
+export function createXlsxReferenceContext(workbook: Record<string, any>, sheets: any[]) {
     const byName = new Map(sheets.map(item => [fold(item.sheet.name), item]));
     const byTable = new Map();
     const tablesBySheet = new Map();
     for (const item of sheets) {
-        const tables = (item.model.tables ?? []).map(model => ({ item, model, range: parseXlsxCellRangeReference(model.range) }));
+        const tables = (item.model.tables ?? []).map((model: Record<string, any>) => ({ item, model, range: parseXlsxCellRangeReference(model.range) }));
         tablesBySheet.set(item.sheet.id, tables);
         for (const table of tables) byTable.set(fold(table.model.displayName), table);
     }
-    const names = new Map((workbook.definedNames ?? []).map(name => [keyForName(name.scope.sheetId, name.name), name]));
+    const names = new Map((workbook.definedNames ?? []).map((name: Record<string, any>) => [keyForName(name.scope.sheetId, name.name), name]));
     return { sheets, byName, byTable, tablesBySheet, names, nameExpressions: new Map() };
 }
 
-export function resolveXlsxName(node, current, context) {
+export function resolveXlsxName(node: Record<string, any>, current: Record<string, any>, context: Record<string, any>) {
     const target = node.sheet === undefined ? current : context.byName.get(fold(node.sheet));
     if (!target) return;
     const local = context.names.get(keyForName(target.sheet.id, node.name));
@@ -40,21 +41,21 @@ export function resolveXlsxName(node, current, context) {
     return { definition, target, expression: context.nameExpressions.get(definition.id) };
 }
 
-function rectangle(item, first, last = first) {
+function rectangle(item: Record<string, any>, first: Record<string, any>, last = first) {
     return { sheetId: item.sheet.id,
         left: Math.min(first.column, last.column), right: Math.max(first.column, last.column),
         top: Math.min(first.row, last.row), bottom: Math.max(first.row, last.row) };
 }
 
-export function xlsxAreaContains(area, row, column) {
+export function xlsxAreaContains(area: Record<string, any>, row: number, column: number) {
     return row >= area.top && row <= area.bottom && column >= area.left && column <= area.right;
 }
 
-export function xlsxAreaSize(area) {
+export function xlsxAreaSize(area: Record<string, any>) {
     return (area.right - area.left + 1) * (area.bottom - area.top + 1);
 }
 
-function sheetRange(node, current, context) {
+function sheetRange(node: Record<string, any>, current: Record<string, any>, context: Record<string, any>) {
     const first = node.sheet === undefined ? current : context.byName.get(fold(node.sheet));
     if (!first) return [];
     if (node.sheetEnd === undefined) return [first];
@@ -64,15 +65,15 @@ function sheetRange(node, current, context) {
     return context.sheets.slice(Math.min(...positions), Math.max(...positions) + 1);
 }
 
-function structuredAreas(node, current, cell, context) {
+function structuredAreas(node: Record<string, any>, current: Record<string, any>, cell: XlsxCellReference, context: Record<string, any>) {
     const table = node.table === undefined
-        ? context.tablesBySheet.get(current.sheet.id)?.find(({ range }) => cell
+        ? context.tablesBySheet.get(current.sheet.id)?.find(({ range }: Record<string, any>) => cell
             && cell.row >= range.start.row && cell.row <= range.end.row && cell.column >= range.start.column && cell.column <= range.end.column)
         : context.byTable.get(fold(node.table));
     if (!table) return '#NAME?';
     const { selector } = node;
     const { range, model, item } = table;
-    const columnIndex = name => model.columns.findIndex(column => fold(column.name) === fold(name));
+    const columnIndex = (name: string) => model.columns.findIndex((column: Record<string, any>) => fold(column.name) === fold(name));
     const firstColumn = selector.firstColumn === undefined ? 0 : columnIndex(selector.firstColumn);
     const lastColumn = selector.lastColumn === undefined ? (selector.firstColumn === undefined ? model.columns.length - 1 : firstColumn) : columnIndex(selector.lastColumn);
     if (firstColumn < 0 || lastColumn < 0) return '#REF!';
@@ -94,12 +95,12 @@ function structuredAreas(node, current, cell, context) {
 }
 
 // Reference-valued formulas use rectangles, so entire rows and columns never allocate a cell per address.
-export function resolveXlsxReference(node, current, cell, context, names = new Set(), resolveCall?) {
+export function resolveXlsxReference(node: Record<string, any>, current: Record<string, any>, cell: XlsxCellReference | undefined, context: Record<string, any>, names = new Set(), resolveCall?: (...args: any[]) => any): any {
     if (node.workbook !== undefined) return '#BLOCKED!';
     if (node.kind === 'group') return resolveXlsxReference(node.expression, current, cell, context, names, resolveCall);
     if (node.kind === 'call' || node.kind === 'spill') return resolveCall?.(node, current, cell, names);
     if (node.kind === 'error' && node.code === '#REF!') return '#REF!';
-    if (node.kind === 'structured') return structuredAreas(node, current, cell, context);
+    if (node.kind === 'structured') return structuredAreas(node, current, cell!, context);
     if (node.kind === 'name') {
         const scoped = resolveXlsxName(node, current, context);
         if (!scoped?.expression) return;
@@ -112,13 +113,13 @@ export function resolveXlsxReference(node, current, cell, context, names = new S
     if (node.kind === 'reference' || node.kind === 'axisRange') {
         const sheets = sheetRange(node, current, context);
         if (!sheets.length) return '#REF!';
-        if (node.kind === 'reference') return sheets.map(item => rectangle(item, a1(node.reference)));
-        const row = value => Number(value.replace('$', ''));
-        const column = value => a1(value + '1').column;
+        if (node.kind === 'reference') return sheets.map((item: XlsxWorkbookSheetModel) => rectangle(item, a1(node.reference)));
+        const row = (value: Record<string, any>) => Number(value.replace('$', ''));
+        const column = (value: string) => a1(value + '1').column;
         const first = node.axis === 'row' ? { row: row(node.first), column: 1 } : { row: 1, column: column(node.first) };
         const last = node.axis === 'row' ? { row: row(node.last), column: MAX_XLSX_COLUMN }
             : { row: MAX_XLSX_ROW, column: column(node.last) };
-        return sheets.map(item => rectangle(item, first, last));
+        return sheets.map((item: XlsxWorkbookSheetModel) => rectangle(item, first, last));
     }
     if (node.kind !== 'range' && node.kind !== 'union' && node.kind !== 'intersection') return;
     const start = node.start ?? node.left;
@@ -144,16 +145,16 @@ export function resolveXlsxReference(node, current, cell, context, names = new S
     return areas;
 }
 
-export function alignXlsxCriteriaArea(area, criteria) {
+export function alignXlsxCriteriaArea(area: Record<string, any>, criteria: Record<string, any>) {
     const right = area.left + criteria.right - criteria.left;
     const bottom = area.top + criteria.bottom - criteria.top;
     return right <= MAX_XLSX_COLUMN && bottom <= MAX_XLSX_ROW ? { ...area, right, bottom } : undefined;
 }
 
-export function collectXlsxReferenceAreas(ast, current, cell, context, onVolatile) {
-    const areas = [];
+export function collectXlsxReferenceAreas(ast: FormulaExpression, current: Record<string, unknown>, cell: XlsxCellReference | undefined, context: Record<string, unknown>, onVolatile?: (...args: any[]) => any) {
+    const areas: any[] = [];
     const names = new Set();
-    function collect(expression, sheet, locals = new Set()) {
+    function collect(expression: FormulaExpression, sheet: Record<string, unknown>, locals = new Set()) {
         visitXlsxFormula(expression, node => {
             if (node.kind === 'name' && node.sheet === undefined && locals.has(lexicalXlsxName(node.name))) return false;
             if (node.kind === 'call' && (node.name === 'LET' || node.name === 'LAMBDA')) {
@@ -178,8 +179,8 @@ export function collectXlsxReferenceAreas(ast, current, cell, context, onVolatil
             // with the criteria rectangle, just as SUMIF does.
             const sumifs = node.kind === 'call' && node.name === 'SUMIFS' && node.arguments.length >= 3;
             if (sumifs || node.kind === 'call' && ['SUMIF', 'AVERAGEIF'].includes(node.name) && node.arguments.length === 3) {
-                const filters = resolveXlsxReference(node.arguments[sumifs ? 1 : 0], sheet, cell, context);
-                const results = resolveXlsxReference(node.arguments[sumifs ? 0 : 2], sheet, cell, context);
+                const filters = resolveXlsxReference(node.arguments[sumifs ? 1 : 0], sheet, cell!, context);
+                const results = resolveXlsxReference(node.arguments[sumifs ? 0 : 2], sheet, cell!, context);
                 if (Array.isArray(filters) && filters.length === 1 && Array.isArray(results) && results.length === 1) {
                     const aligned = alignXlsxCriteriaArea(results[0], filters[0]);
                     if (aligned) {
@@ -190,7 +191,7 @@ export function collectXlsxReferenceAreas(ast, current, cell, context, onVolatil
                     }
                 }
             }
-            const references = resolveXlsxReference(node, sheet, cell, context);
+            const references = resolveXlsxReference(node, sheet, cell!, context);
             if (Array.isArray(references)) { areas.push(...references); return false; }
             if (node.kind === 'name') {
                 const scoped = resolveXlsxName(node, sheet, context);

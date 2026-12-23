@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { WordAstContext, WordDocumentEditCommand, WordPartChanges } from '../../wordTypes.js';
+import type { OoxmlDraftEntries, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { addWordImage } from './wordDocumentEditor.part07.js';
 import { splitWordChildrenAtOffset } from './wordDocumentEditor.part02.js';
 import { wordVisibleTextLength } from './wordDocumentEditor.part03.js';
@@ -27,7 +28,7 @@ const sectionPattern = /^word:section:(0|[1-9]\d*)$/u;
 const storyTypes = new Set(['default', 'first', 'even']);
 const storyKinds = new Set(['header', 'footer']);
 const storyActions = new Set(['link', 'independent', 'setText', 'editRange', 'insertPageNumber', 'deletePageNumbers', 'clearStory', 'watermark', 'decorate']);
-export function writeWordPageStory(entries, documentPartPath, context, command) {
+export function writeWordPageStory(entries: OoxmlDraftEntries, documentPartPath: string, context: WordAstContext, command: Record<string, any>) {
   const parts = context.partChanges;
   if (command.action === 'oddEven') {
     setOddEven(documentPartPath, context, command.enabled);
@@ -108,14 +109,14 @@ export function writeWordPageStory(entries, documentPartPath, context, command) 
   }
   const effective = reference ?? sections.slice(0, index).reverse()
     .map(candidate => storyReference(candidate, context, command.story, command.type)).find(Boolean);
-  const relatedPart = candidate => {
+  const relatedPart = (candidate: OoxmlXmlElement) => {
     const id = candidate && relationshipId(candidate, context);
     return id && relationshipTargetById(parts, documentPartPath, id);
   };
   // When enabling different even pages, seed missing variants with the currently
   // visible content. Never overwrite a stored even-page header or footer.
   const seed = command.action === 'independent' && command.copyDefault === true && command.type === 'even';
-  const source = relatedPart(effective ?? (seed ? storyReference(section, context, command.story, 'default') : undefined));
+  const source = relatedPart(effective! ?? (seed ? storyReference(section, context, command.story, 'default') : undefined));
   if (effective && (!source || !parts.has(source))) throw new Error('DOCX page story part is missing');
   const rootName = command.story === 'header' ? 'hdr' : 'ftr';
   if (command.action === 'clearStory') {
@@ -139,14 +140,14 @@ export function writeWordPageStory(entries, documentPartPath, context, command) 
   const doc = source ? parts.read(source)
     : newWordPart(context.wordNamespace, rootName, 'w', true);
   const root = doc.children.find(node => node.kind === 'element');
-  if (!root || root.name.localName !== rootName || root.name.namespaceUri !== context.wordNamespace) {
+  if (!root || (root as OoxmlXmlElement).name.localName !== rootName || (root as OoxmlXmlElement).name.namespaceUri !== context.wordNamespace) {
     throw new Error('Invalid DOCX page story part');
   }
-  const storyContext = { ...context, root, wordPrefix: root.name.prefix || storyNamespacePrefix(root, 'w', context.wordNamespace) };
-  ensureNamespace(root, storyContext.wordPrefix, context.wordNamespace);
-  if (command.action === 'setText' && !setStoryText(root, storyContext, command)) return;
+  const storyContext = { ...context, root: root as OoxmlXmlElement, wordPrefix: (root as OoxmlXmlElement).name.prefix || storyNamespacePrefix(root as OoxmlXmlElement, 'w', context.wordNamespace) };
+  ensureNamespace(root as OoxmlXmlElement, storyContext.wordPrefix, context.wordNamespace);
+  if (command.action === 'setText' && !setStoryText(root as OoxmlXmlElement, storyContext, command as WordDocumentEditCommand)) return;
   if (command.action === 'editRange') {
-    const { paragraph } = getStoryParagraph(root, storyContext, command.paragraph);
+    const { paragraph } = getStoryParagraph(root as OoxmlXmlElement, storyContext, command.paragraph);
     const { startOffset, endOffset, text, expectedLength, format } = command;
     if (format) {
       if (!formatWordRunRange(storyContext, paragraph, { startOffset, endOffset, format }, false)) return;
@@ -158,17 +159,17 @@ export function writeWordPageStory(entries, documentPartPath, context, command) 
       }, paragraph);
     }
   }
-  if (command.action === 'decorate' && !command.picture) decorateStory(root,storyContext,command);
+  if (command.action === 'decorate' && !command.picture) decorateStory(root as OoxmlXmlElement,storyContext,command as WordDocumentEditCommand);
   const positioned = command.action === 'insertPageNumber' && command.alignment !== undefined;
-  if (command.action === 'insertPageNumber' && !positioned) insertPageNumber(root, storyContext, command.paragraph);
+  if (command.action === 'insertPageNumber' && !positioned) insertPageNumber(root as OoxmlXmlElement, storyContext, command.paragraph);
   if (command.action === 'deletePageNumbers' || positioned) {
     // A following section inheriting this variant must keep its old content.
     const following = sections[index + 1];
     if (following && !storyReference(following, context, command.story, command.type)) {
       writeWordPageStory(entries,documentPartPath,context,{...command,action:'independent',sectionId:'word:section:'+(index+1)});
     }
-    if (positioned) positionPageNumber(root, storyContext, command.alignment);
-    else if (!removePageNumbers(root, storyContext)) throw new Error('此区域没有可移除的 PAGE 页码域。');
+    if (positioned) positionPageNumber(root as OoxmlXmlElement, storyContext, command.alignment);
+    else if (!removePageNumbers(root as OoxmlXmlElement, storyContext)) throw new Error('此区域没有可移除的 PAGE 页码域。');
   }
   const shared = source && sections.some(candidate => childOoxmlElements(candidate).some(ref => ref !== reference
     && (isWord(ref, 'headerReference') || isWord(ref, 'footerReference')) && relatedPart(ref) === source));
@@ -177,31 +178,31 @@ export function writeWordPageStory(entries, documentPartPath, context, command) 
   const editsLinkedStory = ['editRange','decorate'].includes(command.action) && Boolean(source);
   if ((!reference || shared) && !editsLinkedStory) {
     target = nextWordStoryPartPath(parts, documentPartPath, command.story);
-    cloneStoryRelationships(parts, source, target);
+    cloneStoryRelationships(parts, source!, target);
     setStoryReference(documentPartPath, context, section, reference, target, command.story, command.type);
     attachFinalSection();
     ensureContentTypeOverride(parts, '/' + target, `application/vnd.openxmlformats-officedocument.wordprocessingml.${command.story}+xml`);
   }
-  if (command.action === 'independent' && source) parts.fork(source, target);
+  if (command.action === 'independent' && source) parts.fork(source, target!);
   else {
     if (command.action === 'decorate' && command.picture) {
       // The relationship belongs to the effective story (including an
       // inherited one), not to document.xml. Keep the drawing in this part.
-      const {paragraph}=getStoryParagraph(root,storyContext,command.paragraph);
-      const marker=root.children.indexOf(paragraph);
+      const {paragraph}=getStoryParagraph(root as OoxmlXmlElement,storyContext,command.paragraph);
+      const marker=(root as OoxmlXmlElement).children.indexOf(paragraph);
       if (marker<0) throw new Error('请将光标放在页眉页脚的普通段落内。');
-      const image=addWordImage(entries,target,storyContext,command.picture);
+      const image=addWordImage(entries,target!,storyContext,command.picture);
       const blank=childOoxmlElements(paragraph).every(child=>isWord(child,'pPr'));
       if (blank) {
         const properties=directWordChild(paragraph,'pPr');
         if (properties) image.children.unshift(properties);
-        root.children[marker]=image;
-      } else root.children.splice(marker+1,0,image);
+        (root as OoxmlXmlElement).children[marker]=image;
+      } else (root as OoxmlXmlElement).children.splice(marker+1,0,image);
     }
-    const unused = command.action === 'watermark' ? updateWordHeaderWatermark(entries, target, storyContext, command.options) : [];
-    if (!childOoxmlElements(root).length) root.children.push(wordElement(storyContext, 'p'));
-    parts.write(target, doc);
-    if (unused.length) cleanUnusedWatermarkParts(parts, target, root, unused);
+    const unused = command.action === 'watermark' ? updateWordHeaderWatermark(entries as Map<string, Uint8Array<ArrayBufferLike>>, target!, storyContext, command.options) : [];
+    if (!childOoxmlElements(root).length) (root as OoxmlXmlElement).children.push(wordElement(storyContext, 'p'));
+    parts.write(target!, doc);
+    if (unused.length) cleanUnusedWatermarkParts(parts, target!, root as Parameters<typeof cleanUnusedWatermarkParts>[2], unused);
   }
   return target;
 }
@@ -210,12 +211,12 @@ export function writeWordPageStory(entries, documentPartPath, context, command) 
 // header/footer part. Inspect all markup, including unknown extensions and
 // fallback branches, before retiring its document-local relationship. The
 // package graph check protects other relationships to the same target.
-function retireStoryReference(documentPartPath, context, story, id) {
+function retireStoryReference(documentPartPath: string, context: WordAstContext, story: string, id: string | undefined) {
   const parts = context.partChanges;
   if (!id || !parts) return;
   const nodes = [context.root];
   while (nodes.length) {
-    const node = nodes.pop();
+    const node = nodes.pop()!;
     if (node.attributes.some(attr => attr.value === id || attr.value.includes(id) && attr.value.split(/\s+/u).includes(id))) return;
     for (const child of childOoxmlElements(node)) nodes.push(child);
   }
@@ -233,30 +234,30 @@ function retireStoryReference(documentPartPath, context, story, id) {
 // The removed story's relationships still exist in the input AST. Only
 // collect images it actually embedded. Other parts (including unrecognised
 // relationships and fallback owners) are checked against the current draft.
-function retireStoryImages(parts, path, root, namespace) {
+function retireStoryImages(parts: WordPartChanges, path: string, root: OoxmlXmlElement, namespace: string) {
   const model = parts.sourcePackage;
-  const owner = model.relationshipSets.find(set => set.sourcePart === path);
+  const owner = model.relationshipSets.find((set) => set.sourcePart === path);
   if (!owner) return;
   const ids = new Set();
   visit(root, node => {
     const { namespaceUri, localName } = node.name;
-    if ((localName === 'blip' && [OOXML_NAMESPACE.drawingml, OOXML_NAMESPACE.strictDrawingml].includes(namespaceUri))
+    if ((localName === 'blip' && ([OOXML_NAMESPACE.drawingml, OOXML_NAMESPACE.strictDrawingml] as readonly string[]).includes(namespaceUri))
         || (localName === 'svgBlip' && namespaceUri === OOXML_NAMESPACE.drawingSvg))
       ids.add(getOoxmlAttribute(node, namespace, 'embed'));
     if (namespaceUri === OOXML_NAMESPACE.vml && (localName === 'imagedata' || localName === 'fill'))
       ids.add(getOoxmlAttribute(node, namespace, 'id'));
   });
-  const targets = new Set(owner.relationships.filter(rel => rel.targetMode === 'Internal'
-    && rel.type === namespace + '/image' && ids.has(rel.id)).map(rel => rel.resolvedTarget));
+  const targets = new Set(owner.relationships.filter((rel) => rel.targetMode === 'Internal'
+    && rel.type === namespace + '/image' && ids.has(rel.id)).map((rel) => rel.resolvedTarget));
   if (!targets.size) return;
-  for (const part of model.parts) {
+  for (const part of (model as typeof model & {parts: {path: string; contentType: string}[]}).parts) {
     if (targets.has(part.path) && part.contentType?.startsWith('image/')
-        && !model.relationshipSets.some(set => set.sourcePart === part.path))
+        && !model.relationshipSets.some((set) => set.sourcePart === part.path))
       removePartIfUnreferenced(parts, part.path);
   }
 }
 
-function pageStorySections(context) {
+function pageStorySections(context: WordAstContext) {
   const sections = context.body.children.flatMap(node => {
     if (node.kind !== 'element') return [];
     if (isWord(node, 'sectPr')) return [node];
@@ -264,20 +265,20 @@ function pageStorySections(context) {
     const section = properties && directWordChild(properties, 'sectPr');
     return section ? [section] : [];
   });
-  if (!context.body.children.includes(sections.at(-1))) sections.push(wordElement(context, 'sectPr'));
+  if (!context.body.children.includes(sections.at(-1)!)) sections.push(wordElement(context, 'sectPr'));
   return sections;
 }
 
-export function writeWordSectionWatermarks(entries, documentPartPath, context, command) {
+export function writeWordSectionWatermarks(entries: OoxmlDraftEntries, documentPartPath: string, context: WordAstContext, command: WordDocumentEditCommand) {
   const options = wordWatermarkRequest(command);
   const sections = pageStorySections(context);
   const chosen = command.sectionId === undefined ? undefined : Number(sectionPattern.exec(command.sectionId)?.[1]);
   if (chosen !== undefined && !sections[chosen]) throw new Error('The DOCX watermark section was not found');
   const settings = openWordSettingsPart(documentPartPath, context);
-  const on = property => property && !['0','false','off'].includes(getOoxmlAttribute(property, context.wordNamespace, 'val') || '');
+  const on = (property: OoxmlXmlElement | undefined) => property && !['0','false','off'].includes(getOoxmlAttribute(property, context.wordNamespace, 'val') || '');
   const even = on(settings && directWordChild(settings.root, 'evenAndOddHeaders'));
-  const getReference = (section, type) => storyReference(section, context, 'header', type);
-  const resolve = (index, type) => {
+  const getReference = (section: Record<string, any>, type: string) => storyReference(section, context, 'header', type);
+  const resolve = (index: number, type: string) => {
     const reference = sections.slice(0,index+1).reverse().map(section => getReference(section,type)).find(Boolean);
     const id = reference && relationshipId(reference,context);
     return id && relationshipTargetById(context.partChanges,documentPartPath,id);
@@ -307,16 +308,16 @@ export function writeWordSectionWatermarks(entries, documentPartPath, context, c
   }
 }
 
-function storyReference(section, context, story, type) {
+function storyReference(section: Record<string, any>, context: WordAstContext, story: string, type: string) {
   return childOoxmlElements(section).find(node => isWord(node, story + 'Reference')
     && (getOoxmlAttribute(node, context.wordNamespace, 'type') ?? 'default') === type);
 }
 
-function relationshipId(reference, context) {
+function relationshipId(reference: OoxmlXmlElement, context: WordAstContext) {
   return getOoxmlAttribute(reference, wordRelationshipNamespace(context), 'id');
 }
 
-function setStoryReference(documentPartPath, context, section, reference, target, story, type) {
+function setStoryReference(documentPartPath: string, context: WordAstContext, section: OoxmlXmlElement, reference: OoxmlXmlElement | undefined, target: string, story: string, type: string) {
   const namespace = wordRelationshipNamespace(context);
   const id = ensurePartRelationship(context.partChanges, documentPartPath, namespace + '/' + story,
     posix.relative(posix.dirname(documentPartPath), target), undefined);
@@ -333,7 +334,7 @@ function setStoryReference(documentPartPath, context, section, reference, target
   ]));
 }
 
-function cloneStoryRelationships(parts, source, target) {
+function cloneStoryRelationships(parts: WordPartChanges, source: string, target: string) {
   if (!source) return;
   const sourceRels = relationshipPartPath(source);
   if (!parts.has(sourceRels)) return;
@@ -344,8 +345,8 @@ function cloneStoryRelationships(parts, source, target) {
   }
   // The destination is normally word/. Preserve external links and resolve any source-directory-relative package links.
   const relations = parts.read(sourceRels);
-  const root = relations.children.find(node => node.kind === 'element');
-  for (const rel of childOoxmlElements(root)) {
+  const root = relations.children.find((node: OoxmlXmlNode) => node.kind === 'element');
+  for (const rel of childOoxmlElements(root!)) {
     if (rel.name.localName !== 'Relationship' || getOoxmlAttribute(rel, undefined, 'TargetMode') === 'External') continue;
     const current = getOoxmlAttribute(rel, undefined, 'Target');
     if (!current || current.startsWith('/')) continue;
@@ -355,14 +356,14 @@ function cloneStoryRelationships(parts, source, target) {
   parts.write(targetRels, relations);
 }
 
-function setFirstPage(context, section, enabled) {
+function setFirstPage(context: WordAstContext, section: OoxmlXmlElement, enabled: boolean) {
   if (typeof enabled !== 'boolean') throw new TypeError('Invalid DOCX different first page flag');
   const property = directWordChild(section, 'titlePg');
   if (property) setOoxmlAttribute(property, wordAttribute(context, 'val', '').name, enabled ? '1' : '0');
   else if (enabled) insertWordPropertyChild(context, section, wordElement(context, 'titlePg'));
 }
 
-function setOddEven(documentPartPath, context, enabled) {
+function setOddEven(documentPartPath: string, context: WordAstContext, enabled: boolean) {
   if (typeof enabled !== 'boolean') throw new TypeError('Invalid DOCX different odd and even pages flag');
   const settings = enabled ? ensureWordSettingsPart(documentPartPath, context) : openWordSettingsPart(documentPartPath, context);
   if (!settings) return;
@@ -378,12 +379,12 @@ function setOddEven(documentPartPath, context, enabled) {
   writeWordSettingsPart(context, settings);
 }
 
-function storyNamespacePrefix(root, preferred, namespace) {
+function storyNamespacePrefix(root: OoxmlXmlElement, preferred: string, namespace: string) {
   return existingNamespacePrefix(root, namespace)
     ?? (getOoxmlAttribute(root, OOXML_NAMESPACE.xmlns, preferred) ? stableNamespacePrefix(namespace) : preferred);
 }
 
-function getStoryParagraph(root, context, index) {
+function getStoryParagraph(root: OoxmlXmlElement, context: WordAstContext, index: number) {
   if (!Number.isSafeInteger(index) || index < 0) throw new TypeError('Invalid DOCX page story paragraph');
   const paragraphs = pageStoryParagraphs(root, context.wordNamespace);
   if (!paragraphs.length && index === 0) {
@@ -396,7 +397,7 @@ function getStoryParagraph(root, context, index) {
   return paragraph;
 }
 
-function setStoryText(root, context, command) {
+function setStoryText(root: OoxmlXmlElement, context: WordAstContext, command: WordDocumentEditCommand) {
   const { text, slot } = command;
   if (typeof text !== 'string' || text.length > 100_000 || /[\x00-\x1f]/u.test(text)
       || !Number.isSafeInteger(slot) || slot < 0) throw new TypeError('Invalid DOCX page story text');
@@ -414,12 +415,12 @@ function setStoryText(root, context, command) {
   return true;
 }
 
-function removePageNumbers(root, context, inspectOnly = false) {
+function removePageNumbers(root: OoxmlXmlElement, context: WordAstContext, inspectOnly = false) {
   let removed = 0;
-  const attr = (node,key) => getOoxmlAttribute(node, context.wordNamespace, key);
-  const isPage = value => /^\s*PAGE(?:\s|$)/iu.test(value ?? '');
-  const locked = node => ['1','true','on'].includes(attr(node,'fldLock'));
-  function visit(parent) {
+  const attr = (node: OoxmlXmlElement,key: string) => getOoxmlAttribute(node, context.wordNamespace, key);
+  const isPage = (value: string | undefined) => /^\s*PAGE(?:\s|$)/iu.test(value ?? '');
+  const locked = (node: OoxmlXmlElement) => ['1','true','on'].includes(attr(node,'fldLock')!);
+  function visit(parent: OoxmlXmlElement) {
     let depth = 0, pending, instruction = '', safe = true;
     const drop = new Set();
     for (const node of childOoxmlElements(parent)) {
@@ -446,7 +447,7 @@ function removePageNumbers(root, context, inspectOnly = false) {
             depth++;
           } else if (kind === 'end' && depth && --depth === 0) {
             if (safe && isPage(instruction) && parts.at(-1) === part) {
-              for (const run of pending) drop.add(run);
+              for (const run of pending!) drop.add(run);
               removed++;
             }
             pending = undefined;
@@ -461,7 +462,7 @@ function removePageNumbers(root, context, inspectOnly = false) {
   return removed;
 }
 
-function decorateStory(root,context,command) {
+function decorateStory(root: OoxmlXmlElement,context: WordAstContext,command: WordDocumentEditCommand) {
   const {paragraph}=getStoryParagraph(root,context,command.paragraph);
   if (command.pageText !== undefined) {
     const templates = {
@@ -469,7 +470,7 @@ function decorateStory(root,context,command) {
       total: ['共 ', 'NUMPAGES', ' 页'], both: ['第 ', 'PAGE', ' 页 共 ', 'NUMPAGES', ' 页'],
     };
     if (!Object.hasOwn(templates,command.pageText)) throw new Error('Invalid DOCX page text template');
-    for (const value of templates[command.pageText]) {
+    for (const value of (templates as Record<string, any>)[command.pageText]) {
       if (value==='PAGE' || value==='NUMPAGES') {
         paragraph.children.push(wordElement(context,'fldSimple',[wordAttribute(context,'instr',' '+value+' ')],
           [createRun(context,{text:'1'})]));
@@ -485,7 +486,7 @@ function decorateStory(root,context,command) {
     for (const name of ['pPr','pBdr',command.story==='header'?'bottom':'top']) {
       const nodes=childOoxmlElements(edge).filter(child=>isWord(child,name));
       if (nodes.length!==1) throw new Error('Missing or ambiguous page story border: '+name);
-      edge=nodes[0];
+      edge=nodes[0] as OoxmlXmlElement;
     }
     const style=getOoxmlAttribute(edge,context.wordNamespace,'val');
     if (!style || style==='none' || style==='nil') throw new Error('No page story border to recolor');
@@ -522,7 +523,7 @@ function decorateStory(root,context,command) {
       'yyyy/MM/dd':/^\d{4}\/\d{2}\/\d{2}$/u, 'yyyy-MM-dd HH:mm':/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/u,
       'HH:mm:ss':/^\d{2}:\d{2}:\d{2}$/u, 'HH:mm':/^\d{2}:\d{2}$/u,
     };
-    if (date ? !Object.hasOwn(patterns,mask)||!patterns[mask].test(command.result) : !/^\d+$/u.test(command.result)) {
+    if (date ? !Object.hasOwn(patterns,mask)||!patterns[mask as keyof typeof patterns].test(command.result) : !/^\d+$/u.test(command.result)) {
       throw new Error('Invalid DOCX header field');
     }
     const instruction=date?' DATE \\@ "'+mask+'" ':' NUMPAGES ';
@@ -538,7 +539,7 @@ function decorateStory(root,context,command) {
   } else throw new Error('Unknown DOCX header tool');
 }
 
-function positionPageNumber(root, context, alignment) {
+function positionPageNumber(root: OoxmlXmlElement, context: WordAstContext, alignment: string) {
   if (!['left','center','right'].includes(alignment)) throw new TypeError('Invalid DOCX page number alignment');
   // A single existing PAGE belongs to the whole line, including its literal
   // label and formatting. Realign that paragraph without rebuilding the field.
@@ -561,12 +562,12 @@ function positionPageNumber(root, context, alignment) {
   if (!existing) appendPageField(context, paragraph);
 }
 
-function insertPageNumber(root, context, index) {
+function insertPageNumber(root: OoxmlXmlElement, context: WordAstContext, index: number) {
   const { paragraph } = getStoryParagraph(root, context, index);
   appendPageField(context,paragraph);
 }
 
-function appendPageField(context, paragraph) {
+function appendPageField(context: WordAstContext, paragraph: OoxmlXmlElement) {
   paragraph.children.push(wordElement(context, 'fldSimple', [wordAttribute(context, 'instr', ' PAGE ')], [
     createRun(context, { text: '1' }),
   ]));

@@ -883,7 +883,7 @@ function parseRunImages(run: OoxmlXmlElement, relationships: ReadonlyMap<string,
             return {type:getOoxmlAttribute(end,undefined,'type'),length:getOoxmlAttribute(end,undefined,'len'),
                 width:getOoxmlAttribute(end,undefined,'w')};
         };
-        const label = shapeCaption(story,labelStyle);
+        const label = shapeCaption(story!,labelStyle);
         const box = label ? undefined : story;
         const isBox = Boolean(box || (text && !label));
         const detail = (!isBox || box && box.geometry !== 'rect') &&
@@ -961,7 +961,7 @@ function parseWordInkContent(pkg: OfficePackage, partPath: string) {
 // Use the same logical tracks and leading header extent for rendering and
 // for the conditional selectors written after a change to this table.
 export function tableRegionGrid(table: Record<string, any>, grid: OoxmlXmlElement | undefined, resolvedStyle: Record<string, any>, tableSurface: Record<string, any>, multirowHeaderStyle: boolean | undefined, wrappers: Map<object, object[]>) {
-    const rows = wordTableMembers(table, 'tr', wrappers);
+    const rows = wordTableMembers(table as OoxmlXmlElement, 'tr', wrappers);
     // Repetition is always driven by the leading tblHeader rows. The
     // compatibility switch only extends their first-row formatting.
     let styledHeaders = 1;
@@ -1048,9 +1048,9 @@ function parseTable(table: OoxmlXmlElement, relationships: unknown, context: Rec
             const rowConditions = tableConditionalStyles(resolvedStyle, rowLook, rowIndex, rows.length, styledHeaders, undefined, undefined, tableSurface);
             const rowSurface = rowConditions.reduce((current, condition) => ({ ...current, ...condition.row }), { ...resolvedStyle.row });
             const shape = rowGrids[rowIndex];
-            const cells = shape.cells;
+            const cells = shape!.cells;
             const directRowProperties = parseTableRowSurface(rowProperties);
-            let logicalColumn = shape.before;
+            let logicalColumn = shape!.before;
             const rowId = stableWordNodeId('row', getOoxmlAttribute(row, OOXML_NAMESPACE.mokrewWordIdentifiers, 'id')
                 ?? syntheticWordStructuralId(sourcePartPath, 'row', rowAnchor?.index ?? stableRowIndex));
             const rowLocation = locate(row, 'row', { ...location, tableId: id, rowId });
@@ -1065,10 +1065,10 @@ function parseTable(table: OoxmlXmlElement, relationships: unknown, context: Rec
                 ...directRowProperties,
                 directRowProperties,
                 inheritedRowProperties: rowSurface,
-                ...(shape.before ? { gridBefore: shape.before } : {}),
-                ...(shape.after ? { gridAfter: shape.after } : {}),
-                ...optional('widthBefore', parseTableWidth(shape.widthBefore)),
-                ...optional('widthAfter', parseTableWidth(shape.widthAfter)),
+                ...(shape!.before ? { gridBefore: shape!.before } : {}),
+                ...(shape!.after ? { gridAfter: shape!.after } : {}),
+                ...optional('widthBefore', parseTableWidth(shape!.widthBefore)),
+                ...optional('widthAfter', parseTableWidth(shape!.widthAfter)),
                 ...(Object.keys(rowExceptionProperties).length ? { rowExceptionProperties } : {}),
                 cells: cells.map((cell: OoxmlXmlElement, cellIndex: number) => {
                     const stableCellIndex = context.cellIndex++;

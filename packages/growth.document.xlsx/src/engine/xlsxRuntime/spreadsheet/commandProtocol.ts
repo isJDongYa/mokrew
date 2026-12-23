@@ -136,18 +136,18 @@ register('workbook.importDelimitedSheet', (entries: Map<string, Uint8Array>, com
     const changed=[...structure,...cells];
     if (format) {
         const [range, ...additionalRanges] = format.ranges;
-        changed.push(...applyXlsxRangeStyleEdit(entries,{ sheetId:sheet.id,range,additionalRanges,style:{numberFormat:format.numberFormat} }));
+        changed.push(...applyXlsxRangeStyleEdit(entries,{ sheetId:sheet!.id,range,additionalRanges,style:{numberFormat:format.numberFormat} }));
     }
     if (localQuery!==undefined) {
         if (values[0].some((v: string)=>typeof v!=='string'||!v.trim())) throw new Error('查询表需要有效的文本列名。');
         const range='A1:'+formatXlsxCellReference({row:values.length,column:width});
         // Resize only a newly created data sheet. Keep user-configured
         // dimensions when placing an imported table on an existing worksheet.
-        changed.push(...applyXlsxWorksheetFormatPropertiesEdit(entries,{sheetId:sheet.id,
+        changed.push(...applyXlsxWorksheetFormatPropertiesEdit(entries,{sheetId:sheet!.id,
             defaultColumnWidth:11.0769230769231,defaultRowHeight:16.8}));
-        const edits=queryColumnWidths(values).map((columnWidth,i)=>({sheetId:sheet.id,min:i+1,max:i+1,width:columnWidth}));
+        const edits=queryColumnWidths(values).map((columnWidth,i)=>({sheetId:sheet!.id,min:i+1,max:i+1,width:columnWidth}));
         changed.push(...applyXlsxWorksheetColumnPropertiesEdits(entries,edits));
-        changed.push(...applyXlsxAddTableEdit(entries,{sheetId:sheet.id,range,columns:values[0],localQuery}));
+        changed.push(...applyXlsxAddTableEdit(entries,{sheetId:sheet!.id,range,columns:values[0],localQuery}));
     }
     return [...new Set(changed)];
 }, { invalidatesCalculation: true });

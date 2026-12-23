@@ -1,21 +1,21 @@
-// @ts-nocheck
+import type { PdfDictValue, PdfIndirectReadOptions } from '../valueTypes.js';
 import { isPdfRef } from '../pdfValues.js';
 import { PdfSyntaxError } from '../pdfSyntaxError.js';
-function isWhitespaceByte(byte) {
+function isWhitespaceByte(byte: number | undefined) {
     return byte === 0x00 || byte === 0x09 || byte === 0x0a || byte === 0x0c || byte === 0x0d || byte === 0x20;
 }
-function isKeywordBoundary(byte) {
+function isKeywordBoundary(byte: number | undefined) {
     return typeof byte === 'undefined' || isWhitespaceByte(byte)
         || byte === 0x28 || byte === 0x29 || byte === 0x3c || byte === 0x3e || byte === 0x5b
         || byte === 0x5d || byte === 0x7b || byte === 0x7d || byte === 0x2f || byte === 0x25;
 }
-function skipPdfComment(buffer, offset) {
+function skipPdfComment(buffer: Uint8Array, offset: number) {
     while (offset < buffer.length && buffer[offset] !== 0x0a && buffer[offset] !== 0x0d) {
         offset += 1;
     }
     return offset;
 }
-export function skipPdfTrivia(buffer, offset) {
+export function skipPdfTrivia(buffer: Uint8Array, offset: number) {
     while (offset < buffer.length) {
         const byte = buffer[offset];
         if (isWhitespaceByte(byte)) {
@@ -30,12 +30,12 @@ export function skipPdfTrivia(buffer, offset) {
     }
     return offset;
 }
-export function matchesPdfKeyword(buffer, offset, keyword) {
+export function matchesPdfKeyword(buffer: Buffer, offset: number, keyword: string) {
     const endOffset = offset + keyword.length;
     return (buffer.toString('latin1', offset, endOffset) === keyword
         && isKeywordBoundary(buffer[endOffset]));
 }
-function readStreamLineBreak(buffer, offset) {
+function readStreamLineBreak(buffer: Buffer, offset: number): { lineBreak: 'CR' | 'LF' | 'CRLF'; dataStart: number } {
     const first = buffer[offset];
     const second = buffer[offset + 1];
     if (first === 0x0d && second === 0x0a) {
@@ -50,7 +50,7 @@ function readStreamLineBreak(buffer, offset) {
     throw new PdfSyntaxError('PDF stream keyword must be followed by a line break', offset,
         offset >= buffer.length ? 'unexpected-end' : 'invalid-syntax');
 }
-function skipSingleLineBreak(buffer, offset) {
+function skipSingleLineBreak(buffer: Buffer, offset: number) {
     const first = buffer[offset];
     const second = buffer[offset + 1];
     if (first === 0x0d && second === 0x0a) {
@@ -61,7 +61,7 @@ function skipSingleLineBreak(buffer, offset) {
     }
     return offset;
 }
-function resolveStreamLength(dict, options, streamKeywordOffset) {
+function resolveStreamLength(dict: PdfDictValue, options: PdfIndirectReadOptions, streamKeywordOffset: number) {
     const lengthValue = dict.entries.Length;
     const length = typeof lengthValue === 'number'
         ? lengthValue
@@ -73,7 +73,7 @@ function resolveStreamLength(dict, options, streamKeywordOffset) {
     }
     return length;
 }
-export function parsePdfStreamBoundary(buffer, streamKeywordOffset, dict, options = {}) {
+export function parsePdfStreamBoundary(buffer: Buffer, streamKeywordOffset: number, dict: PdfDictValue, options: PdfIndirectReadOptions = {}) {
     if (buffer.toString('latin1', streamKeywordOffset, streamKeywordOffset + 'stream'.length) !== 'stream') {
         throw new Error('PDF stream keyword was not found');
     }

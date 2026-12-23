@@ -1,3 +1,4 @@
+import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { ooxmlContentTypeForPart, parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
@@ -257,7 +258,7 @@ function checkLog(batch:RevisionBatch, issues:RevisionPart[], seen:Set<number>) 
   for (const record of batch.records) validate(record);
 }
 
-export function parseXlsxWorkbookRevisionHistory(entries: Map<string, Uint8Array>, inspection: Inspection): XlsxWorkbookRevisionHistory | undefined {
+export function parseXlsxWorkbookRevisionHistory(entries: OoxmlArchiveEntries, inspection: Inspection): XlsxWorkbookRevisionHistory | undefined {
   const { profile, parts: { workbook } } = inspection;
   const { spreadsheetml: namespace } = profile;
   const model = readXlsxPackageGraph(entries);

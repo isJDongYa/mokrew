@@ -176,8 +176,8 @@ export function createPdfAnnotationSnapshot(document: PdfDocumentModel, annotati
     const endings = subtype === 'Polygon' ? undefined : get('LE');
     const lineEndings = Array.isArray(endings) ? endings.map(item => pdfNameValue(pdfStructureResolvedValue(document, item))) : undefined;
     const resolveMeasure=(value: PdfValue)=>pdfStructureResolvedValue(document,value);
-    const measurementScale=readPdfMeasurementDefinition(annotation.entries.Measure,resolveMeasure);
-    const measurement = readPdfAnnotationMeasurement(get('Measure'), subtype, linePoints ?? vertices,resolveMeasure,measurementScale);
+    const measurementScale=readPdfMeasurementDefinition(annotation.entries.Measure,resolveMeasure as Parameters<typeof readPdfMeasurementDefinition>[1]);
+    const measurement = readPdfAnnotationMeasurement(get('Measure'), subtype, linePoints ?? vertices,resolveMeasure,measurementScale!);
     const interiorColor = pdfNumberArray(get('IC'));
     const action = popup ? undefined : pdfStructureActionSnapshot(document, annotation.entries.A, namedDestinations);
     const destination = popup ? undefined : extractPdfDestinationSnapshot(document, annotation.entries.Dest, namedDestinations)
@@ -310,8 +310,8 @@ export function createPdfAnnotationSnapshot(document: PdfDocumentModel, annotati
         annotationSnapshot.calloutEnding = pdfNameValue(get('LE')) ?? 'None';
         const differences = pdfNumberArray(get('RD'));
         if (rect && differences?.length===4 && differences.every(value=>value>=0)) {
-            const box = rect.map((value,index)=>value+(index<2 ? differences[index] : -differences[index]));
-            if (box[2]>box[0] && box[3]>box[1]) annotationSnapshot.calloutBox=box;
+            const box = rect.map((value,index)=>value+(index<2 ? differences[index] : -differences[index]!)!);
+            if (box[2]!>box[0]! && box[3]!>box[1]!) annotationSnapshot.calloutBox=box;
         }
     }
     if (padding) annotationSnapshot.padding = padding;

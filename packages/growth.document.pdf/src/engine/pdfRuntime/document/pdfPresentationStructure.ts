@@ -27,7 +27,7 @@ export function extractPdfOpenDestination(document: PdfDocumentModel, destinatio
 export function readPdfLegacyPresentationHidden(document: Pick<PdfDocumentModel,'objects'>, page: Dictionary,
   ancestors: unknown[], version: string): boolean | undefined {
   if (version !== '1.1' && version !== '1.2') return undefined;
-  const direct=pdfDictValue(document.objects,page,'Hid');
+  const direct=pdfDictValue(document.objects,page as Parameters<typeof pdfDictValue>[1],'Hid');
   if (typeof direct==='boolean') return direct;
   for (let index=ancestors.length-1;index>=0;index--) {
     const ancestor=pdfStructureResolvedDict(document as PdfDocumentModel,ancestors[index]);
@@ -39,7 +39,7 @@ export function readPdfLegacyPresentationHidden(document: Pick<PdfDocumentModel,
 
 export function extractPdfPagePresentation(document: PdfDocumentModel, page: Dictionary,
   destinations?: ReturnType<typeof extractPdfNamedDestinations>, ancestors: unknown[] = [], version = '') {
-  const duration = pdfNumericValue(pdfDictValue(document.objects, page, 'Dur'));
+  const duration = pdfNumericValue(pdfDictValue(document.objects, page as Parameters<typeof pdfDictValue>[1], 'Dur'));
   const transition = pdfStructureResolvedDict(document, page.entries.Trans);
   const steps = extractSteps(document, page.entries.PresSteps, destinations);
   const hidden=readPdfLegacyPresentationHidden(document,page,ancestors,version);
@@ -102,7 +102,7 @@ function actionReferences(document: PdfDocumentModel, authored: unknown, destina
       continue;
     }
     const dictionary: Dictionary | undefined = pdfStructureResolvedDict(document, value) as Dictionary;
-    const type = pdfNameValue(pdfDictValue(document.objects, dictionary, 'S'));
+    const type = pdfNameValue(pdfDictValue(document.objects, dictionary as Parameters<typeof pdfDictValue>[1], 'S'));
     const ref = isPdfRef(value) ? pdfStructureRefSnapshot(value) : undefined;
     if (type || ref) {
       const action: Action = { ...(type ? { type } : {}), ...(ref ? { ref } : {}) };

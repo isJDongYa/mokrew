@@ -11,7 +11,7 @@ export function createPdfShadingFunctionContext(objects: Map<string, PdfIndirect
     const cache = new WeakMap();
     return {
         resolveValue(value: unknown) {
-            return typeof value === 'undefined' ? undefined : resolvePdfValue(objects, value);
+            return typeof value === 'undefined' ? undefined : resolvePdfValue(objects, value as PdfValue | undefined);
         },
         decodeStream(stream: PdfFunctionStream) {
             let bytes = cache.get(stream);

@@ -154,10 +154,10 @@ export function readPptxChartAxes(area: XmlElement | undefined) {
     return [Object.freeze(compact({ type, id,
       ...(display ? { displayUnits: Object.freeze(compact({
         builtIn: valueOf(display, 'builtInUnit'), custom: finite(valueOf(display, 'custUnit')),
-        label: unitLabel && readChartTitle(unitLabel),
+        label: unitLabel && readChartTitle(unitLabel as OoxmlXmlElement | undefined),
       })) } : {}),
       tickLabelSkip: finite(valueOf(axis, 'tickLblSkip')), tickMarkSkip: finite(valueOf(axis, 'tickMarkSkip')),
-      ...(title ? { title:readChartTitle(title), titleEditable:editableChartText(title) } : {}),
+      ...(title ? { title:readChartTitle(title as OoxmlXmlElement | undefined), titleEditable:editableChartText(title as OoxmlXmlElement | undefined) } : {}),
       crossAxisId: valueOf(axis,'crossAx'),
       position: positions.get(valueOf(axis,'axPos') ?? ''), hidden: truth(valueOf(axis,'delete')),
       reversed: valueOf(scaling,'orientation') === 'maxMin', minimum: finite(valueOf(scaling,'min')),

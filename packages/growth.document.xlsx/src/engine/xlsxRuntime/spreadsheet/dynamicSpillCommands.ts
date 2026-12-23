@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { SpreadsheetEdit, SpreadsheetSnapshot, XlsxWorksheetCellModel } from './spreadsheetTypes.js';
 import { cellFormulaBar } from './formulaPresentation.js';
 import { storedCellFormula } from '../compatibility/formulaEntry.js';
 import { cellAt, groupedFormulas } from '../ast/gridIndex.js';
@@ -7,17 +7,17 @@ import { parseXlsxFormula } from './formulaLanguage.js';
 import { authoredArrayResult, scalarFormulaContext } from './formulaResult.js';
 import { xlsxRangeMoveBounds } from './rangeMove.js';
 
-export function prepareXlsxSpillCommand(ast, command) {
-    const sheet = identifier => ast.workbook.sheets.find(({id,name}) => id === identifier || name === identifier);
-    const inspect = (identifier, first, size = { rows:1, cols:1 }) => {
-        const model = ast.worksheets.get(sheet(identifier)?.id);
+export function prepareXlsxSpillCommand(ast: SpreadsheetSnapshot, command: SpreadsheetEdit) {
+    const sheet = (identifier: string) => ast.workbook.sheets.find(({id,name}) => id === identifier || name === identifier);
+    const inspect = (identifier: string, first: string, size = { rows:1, cols:1 }) => {
+        const model = ast.worksheets.get(sheet(identifier)?.id!);
         if (!model) return undefined;
         const anchors = groupedFormulas(model.cells).filter(cell => cell.formula?.kind === 'dynamicArray');
         if (!anchors.length) return undefined;
         const start = parseXlsxCellReference(first);
         const end = { row: start.row + size.rows - 1, column: start.column + size.cols - 1 };
         for (const own of anchors) {
-            const range = own.formula.range;
+            const range = (own.formula! as {kind: string; [property: string]: any}).range;
             const top = Math.max(range.start.row,start.row);
             const left = Math.max(range.start.column,start.column);
             const bottom = Math.min(range.end.row,end.row);
@@ -25,8 +25,8 @@ export function prepareXlsxSpillCommand(ast, command) {
             if (top > bottom || left > right) continue;
             if (top !== bottom || left !== right || range.start.row !== top || range.start.column !== left) {
                 if (command.kind === 'sheet.moveRange')
-                    throw new Error(`不能移动动态数组的溢出区域 ${range.reference}，请先编辑源单元格 ${own.reference}`);
-                throw new Error(`XLSX spill range ${range.reference} can only be edited at ${own.reference}`);
+                    throw new Error(`不能移动动态数组的溢出区域 ${range.reference}，请先编辑源单元格 ${(own as Record<string, any>).reference}`);
+                throw new Error(`XLSX spill range ${range.reference} can only be edited at ${(own as Record<string, any>).reference}`);
             }
             return own;
         }
@@ -34,7 +34,7 @@ export function prepareXlsxSpillCommand(ast, command) {
     };
     if (command.kind === 'sheet.setRange' && Array.isArray(command.values) && command.values.length && command.values[0]?.length) {
         const touched = inspect(command.sheet,command.startCell,{ rows:command.values.length, cols:command.values[0].length });
-        if (touched) throw new Error(`XLSX spill anchor ${touched.reference} must be edited individually`);
+        if (touched) throw new Error(`XLSX spill anchor ${(touched as Record<string, any>).reference} must be edited individually`);
     } else if (command.kind === 'sheet.moveRange' || command.kind === 'sheet.copyRange') {
         const {sourceSheetId,destinationSheetId,source,destination,height,width,axis} = xlsxRangeMoveBounds(command);
         if (sourceSheetId === destinationSheetId && source.start.row === destination.start.row && source.start.column === destination.start.column) {
@@ -43,29 +43,29 @@ export function prepareXlsxSpillCommand(ast, command) {
         if (axis && ['formats','validation','column-widths'].includes(command.paste)) return {command};
         const area = {rows:height,cols:width};
         const target = inspect(destinationSheetId,formatXlsxCellReference(destination.start),area);
-        if (target) throw new Error(`XLSX spill anchor ${target.reference} must be edited individually`);
+        if (target) throw new Error(`XLSX spill anchor ${(target as Record<string, any>).reference} must be edited individually`);
         const original = command.paste==='values' ? undefined : inspect(sourceSheetId,formatXlsxCellReference(source.start),area);
-        if (original) throw new Error(`XLSX spill range ${original.formula.range.reference} contains a dynamic array. Copy its results with Values only.`);
+        if (original) throw new Error(`XLSX spill range ${(original.formula! as {kind: string; [property: string]: any}).range.reference} contains a dynamic array. Copy its results with Values only.`);
     } else if (command.kind === 'sheet.moveCell' || command.kind === 'sheet.copyCell' && ['all','formulas','values',undefined].includes(command.paste)) {
         const touched = inspect(command.destinationSheetId,command.destinationCell);
         if (touched) {
-            throw new Error(`XLSX spill anchor ${touched.reference} must be edited individually`);
+            throw new Error(`XLSX spill anchor ${(touched as Record<string, any>).reference} must be edited individually`);
         }
         if (command.kind === 'sheet.moveCell' && inspect(command.sourceSheetId,command.sourceCell)) {
             throw new Error(`XLSX spill anchor ${command.sourceCell} must be edited individually`);
         }
-    } else if (['sheet.setSharedString','sheet.setRichValue','sheet.insertCellImage'].includes(command.kind)) {
+    } else if (['sheet.setSharedString','sheet.setRichValue','sheet.insertCellImage'].includes(command.kind!)) {
         const touched = inspect(command.sheetId,command.cell);
-        if (touched) throw new Error(`XLSX spill anchor ${touched.reference} must be edited individually`);
+        if (touched) throw new Error(`XLSX spill anchor ${(touched as Record<string, any>).reference} must be edited individually`);
     }
     if (command.kind !== 'sheet.setCell' && command.kind !== 'sheet.setTypedCell') return {command};
     const source = sheet(command.sheetId ?? command.sheet);
     if (!source) return {command};
-    const survivor = inspect(source.id,command.cell);
+    const survivor = inspect(source.id,command.cell) as { formula: {kind: string; range: {reference: string}} } | undefined;
     let formula = command.formula;
     if (typeof formula?.text === 'string') {
         const model = ast.worksheets.get(source.id);
-        const prior = model && cellAt(model.cells,parseXlsxCellReference(command.cell))?.formula;
+        const prior = model && cellAt<XlsxWorksheetCellModel>(model.cells,parseXlsxCellReference(command.cell))?.formula;
         // Reconfirming the displayed intersection must preserve its storage spelling.
         const sameIntersection = prior?.kind === 'normal' && prior.text?.includes(':') && formula.text.includes('@') &&
             '=' + formula.text === cellFormulaBar(prior.text, prior.kind);
@@ -84,7 +84,7 @@ export function prepareXlsxSpillCommand(ast, command) {
             } catch { /* The formula editor reports the original syntax error. */ }
             // Only fresh, untyped entry may infer array evaluation from
             // operands. Imported, explicitly typed and cached cells retain their mode.
-            if (tree && (authoredArrayResult(tree, !!survivor) || entry && scalarFormulaContext(tree).arrayEntry)) {
+            if (tree && (authoredArrayResult(tree as Parameters<typeof authoredArrayResult>[0], !!survivor) || entry && scalarFormulaContext(tree as Parameters<typeof scalarFormulaContext>[0]).arrayEntry)) {
                 const reference = formatXlsxCellReference(parseXlsxCellReference(command.cell));
                 formula = { kind: 'dynamicArray', text, range: survivor?.formula.range.reference ?? reference };
             }

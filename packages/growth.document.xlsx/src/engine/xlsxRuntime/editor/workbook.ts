@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { SpreadsheetEdit, SpreadsheetSnapshot, XlsxSetConditionalFormattingRuleEdit, XlsxWorksheetCellModel } from '../spreadsheet/spreadsheetTypes.js';
+import type { XlsxCellReference } from '@mokrew/document/opc/ooxml/index';
 import { refuseChainRewrite } from '../spreadsheet/chainPayload.js';
 import { refuseOpaqueValue } from '../spreadsheet/opaqueCell.js';
 import { xlsxCalendarSystem } from '../spreadsheet/dateSerial.js';
@@ -18,7 +19,7 @@ import { validateFormatEdit, validateColumnEdit, validateRowEdit } from '../spre
 import { insertWorksheetAxis, renameWorksheet } from './insertAxis.js';
 import { editWorksheetHyperlink } from './hyperlinks.js';
 import { isDeepStrictEqual } from 'node:util';
-import { assertXlsxWorkbookAst, createXlsxNodeMeta, freezeXlsxTree, markXlsxNodeEdited } from '../ast/workbookAst.js';
+import { assertXlsxWorkbookAst, freezeXlsxTree, markXlsxNodeEdited } from '../ast/workbookAst.js';
 import { planXlsxScalarMetadata } from '../ast/metadataBindings.js';
 import { planAutoSum } from '../ast/autoSum.js';
 import { fallbackText, previewCellStyle, previewDataType, previewTextDetails } from '../spreadsheet/cellPresentation.js';
@@ -45,16 +46,16 @@ import {
   editXlsxManualRowVisibility, nextXlsxFilterVisibility, previousTableFilterVisibility, resolveImportedFilterRows, normalizeXlsxAutoFilter, normalizeXlsxFilterColumn, updateXlsxFilterColumn, xlsxFilterRgb, xlsxFilterVisibility,
 } from '../ast/worksheetFilters.js';
 
-export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
+export function applyXlsxWorkbookAstCommand(ast: SpreadsheetSnapshot, command: SpreadsheetEdit, options: Record<string, any> = {}) {
   assertXlsxWorkbookAst(ast);
-  if(ast.paged && ast.worksheets.get(command.sheetId)?.pages && ['sheet.insertRows','sheet.sortRange'].includes(command.kind) && [...ast.worksheets.values()].some(s=>s.pages?.terminal))
+  if(ast.paged && ast.worksheets.get(command.sheetId)?.pages && ['sheet.insertRows','sheet.sortRange'].includes(command.kind!) && [...ast.worksheets.values()].some(s=>s.pages?.terminal))
     throw Object.assign(new Error('Structural changes affecting paged summaries require the full grid'),{code:'XLSX_GRID_NEEDS_FULL_LOAD'});
-  if (ast.paged && independentPages(ast) && ['sheet.sortRange','sheet.setAutoFilterColumn'].includes(command.kind)) {
+  if (ast.paged && independentPages(ast) && ['sheet.sortRange','sheet.setAutoFilterColumn'].includes(command.kind!)) {
     const sheet=ast.worksheets.get(command.sheetId);
     if (!sheet) throw new Error('Missing XLSX worksheet');
     const sort=command.kind==='sheet.sortRange';
     if(sort && (sheet.tables?.length || command.tableId!==undefined || command.caseSensitive!==undefined || command.sortMethod!==undefined ||
-        command.keys?.some(key=>key.sortBy!==undefined&&key.sortBy!=='value'||key.customList!==undefined||
+        command.keys?.some((key: Record<string, unknown>)=>key.sortBy!==undefined&&key.sortBy!=='value'||key.customList!==undefined||
             key.color!==undefined||key.iconSet!==undefined||key.iconId!==undefined||key.differentialFormatId!==undefined)))
       throw Object.assign(new Error('请完整加载工作表后再使用这些排序选项。'),{code:'XLSX_GRID_NEEDS_FULL_LOAD'});
     const reapply=!sort&&command.criteria?.kind==='reapply';
@@ -63,11 +64,11 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
       throw new Error('需要完整加载筛选区域后重新应用。');
     if(!sort&&['dynamic','top10'].includes(command.criteria?.kind))
       throw Object.assign(new Error('需要完整加载区域后应用排名或动态筛选。'),{code:'XLSX_GRID_NEEDS_FULL_LOAD'});
-    const edit=sort ? command : normalizeXlsxFilterColumn(reapply?
+    const edit: SpreadsheetEdit=sort ? command : normalizeXlsxFilterColumn(reapply?
       {...command,criteria:sheet.autoFilter.columns[0].criteria}:command,sheet);
     const autoFilter=sort ? sheet.autoFilter : !edit.criteria ? undefined : updateXlsxFilterColumn(sheet.autoFilter,edit,sheet.id);
     if(!sort && !reapply && sheet.autoFilter===autoFilter) return {ast,changed:false,changedNodeIds:[],structuralChanges:[]};
-    const pages=sort ? sortPagedRecords(sheet.pages,edit,options.signal) : filterPagedRecords(sheet.pages,edit,options.signal);
+    const pages=sort ? sortPagedRecords(sheet.pages,edit as Parameters<typeof sortPagedRecords>[1],options.signal) : filterPagedRecords(sheet.pages,edit as Parameters<typeof filterPagedRecords>[1],options.signal);
     if(pages===sheet.pages) return {ast,changed:false,changedNodeIds:[],structuralChanges:[]};
     const nodeId=sheet.meta.nodeId;
     return {changed:true,ast:updatePagedWorksheet(ast,{...sheet,autoFilter},pages,[nodeId]),changedNodeIds:[nodeId],
@@ -83,7 +84,7 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
       structuralChanges:[{kind:'insert',nodeId,axis:'row',start:command.beforeRow,count:command.count}],
       inverse:{kind:'xlsx.internal.restore',commandKind:command.kind}};
   }
-  if(ast.paged && ast.worksheets.get(command.sheetId ?? command.sheet)?.pages && !['sheet.setCell','sheet.setTypedCell','sheet.setRange','workbook.setCalculation'].includes(command.kind))
+  if(ast.paged && ast.worksheets.get(command.sheetId ?? command.sheet)?.pages && !['sheet.setCell','sheet.setTypedCell','sheet.setRange','workbook.setCalculation'].includes(command.kind!))
     throw Object.assign(new Error('This XLSX edit requires a fully loaded grid'),{code:'XLSX_GRID_NEEDS_FULL_LOAD'});
   if (command.kind === 'sheet.setHyperlink' || command.kind === 'sheet.deleteHyperlink') {
     return editWorksheetHyperlink(ast,command);
@@ -111,11 +112,11 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
   }
   if (command.kind === 'sheet.setRowProperties') return applyRowPropertiesMutation(ast, command);
   if (command.kind === 'sheet.removeDuplicates') {
-    let result=deduplicateXlsxRows(ast,command);
+    let result: Record<string, any>=deduplicateXlsxRows(ast,command);
     if(!result.changed)return result;
     const edits=compactTableRules(ast,result.ast.gridEdits.at(-1));
     for(const edit of edits){
-      const apply=edit.ruleId?applyConditionalFormattingMutation:applyDataValidationMutation;
+      const apply=(edit as Record<string, any>).ruleId?applyConditionalFormattingMutation:applyDataValidationMutation;
       const updated=apply(result.ast,edit,options.allocateObjectIdentity);
       if(!updated.changed)continue;
       result=Object.freeze({...result,ast:updated.ast,
@@ -153,7 +154,7 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
   if (mergedRanges) return mergedRanges;
   let mutations;
   let append;
-  let report;
+  let report: any;
   if (command.kind === 'sheet.autoSumSelection') {
     const sheet = ast.worksheets.get(command.sheetId);
     if (!sheet || sheet.opaqueSource) throw new Error('找不到可编辑的工作表');
@@ -163,14 +164,14 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
     const form = planXlsxRecordForm(ast,command);
     if (form.blockers.length) throw new Error(form.blockers.join(' · '));
     if (command.destination !== form.destination) throw new Error('The record destination changed. Refresh the data form.');
-    mutations = xlsxRecordInputs(form, command.values).map(field =>
+    mutations = xlsxRecordInputs(form, command.values).map((field: Record<string, any>) =>
       normalizeMutation(form.sheet.id,field.cell,field.content,field.formula,'sheet.setTypedCell'));
     append = prepareXlsxRecordAppend(ast,form);
   } else if (command.kind === 'sheet.createPivotTable') {
     report = planNativeXlsxPivot(ast,command);
     if (report.blockers.length) throw new Error(report.blockers.join(' · '));
     if (report.collisions.length) throw new Error('XLSX pivot destination is occupied: '+report.collisions.slice(0,20).join(', '));
-    mutations = report.rows.flatMap(row=>row.fields.map(field=>
+    mutations = report.rows.flatMap((row: Record<string, any>)=>row.fields.map((field: Record<string, any>)=>
       normalizeMutation(report.sheet.id,field.cell,field.content,undefined,'sheet.setTypedCell')));
   } else if (command.kind === 'sheet.categorizedSubtotal' || command.kind === 'sheet.consolidateRanges') {
     const plan = report = command.kind === 'sheet.categorizedSubtotal' ? planCategorizedSubtotal(ast,command,options.formulaEnvironment)
@@ -179,20 +180,20 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
     if (plan.collisions.length && command.allowOverwrite!==true) {
       throw new Error('XLSX report would overwrite '+plan.collisions.slice(0,20).join(', '));
     }
-    mutations = plan.rows.flatMap(row=>row.fields.map(field=>
+    mutations = plan.rows.flatMap((row: Record<string, any>)=>row.fields.map((field: Record<string, any>)=>
       normalizeMutation(plan.sheet.id,field.cell,field.content,field.formula,'sheet.setTypedCell')));
   } else if (command.kind === 'sheet.textToColumns') {
     const plan = report = planTextToColumns(ast, command, options.formulaEnvironment);
-    checkDelimitedTarget(plan,command,'split');
+    checkDelimitedTarget(plan,command as Parameters<typeof checkDelimitedTarget>[1],'split');
     mutations = plan.rows.flatMap(row => row.fields.map(field =>
       normalizeMutation(plan.sheet.id, field.cell, field.content, undefined, 'sheet.setTypedCell')));
   } else mutations = cellMutations(ast, command);
   if (!mutations) return undefined;
   // A formula group uses the source transaction to refresh its range, members, and metadata together.
   const editsFormulaCell = command.kind === 'sheet.setCell' || command.kind === 'sheet.setTypedCell';
-  if ((editsFormulaCell || ast.metadataCatalog || command.kind === 'sheet.setRange') && mutations.some(mutation => {
+  if ((editsFormulaCell || ast.metadataCatalog || command.kind === 'sheet.setRange') && mutations.some((mutation: Record<string, any>) => {
     const sheet = ast.workbook.sheets.find(({ id, name }) => id === mutation.sheet || name === mutation.sheet);
-    const target = ast.worksheets.get(sheet?.id);
+    const target = ast.worksheets.get(sheet?.id!);
     const previous = target && cellAt(target.cells,parseXlsxCellReference(mutation.cell));
     return !!previous?.formulaMembership || [previous?.formula, mutation.formula].some(formula => formula && formula.kind !== 'normal');
   })) return undefined;
@@ -224,10 +225,10 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
     const worksheet = next.worksheets.get(sheetId);
     const format = worksheet.cellPresentations.get(address)?.resolvedStyle?.numberFormat?.code;
     if (format && format !== 'General') continue;
-    if (next.numberFormatRanges.some(entry => entry.sheetId === sheetId &&
+    if (next.numberFormatRanges.some((entry: Record<string, any>) => entry.sheetId === sheetId &&
         reference.row >= entry.range.start.row && reference.row <= entry.range.end.row &&
         reference.column >= entry.range.start.column && reference.column <= entry.range.end.column)) continue;
-    const numberFormat = plan.content.iso.includes('T') ? 'yyyy-mm-dd hh:mm:ss' : 'yyyy-mm-dd';
+    const numberFormat = (plan.content as Record<string, any>).iso.includes('T') ? 'yyyy-mm-dd hh:mm:ss' : 'yyyy-mm-dd';
     const edit = applyNumberFormatMutation(next, {sheetId,range:address,style:{numberFormat}});
     if (edit?.changed) {
       next = edit.ast;
@@ -249,7 +250,7 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
   const source=ast.worksheets.get(sheetId);
   // Classify imported hidden rows against their original values, before the
   // first write can turn a failed criterion into a match or vice versa.
-  if(source&&!source.pages&&sheet&&(source.autoFilter||source.tables.some(t=>t.filter))){
+  if(source&&!source.pages&&sheet&&(source.autoFilter||source.tables.some((t: any[])=>t.filter))){
     let prior=xlsxFilterVisibility(source);
     const pending=prior.unattributed.size,excluded=prior.excluded.size;
     if(pending){
@@ -257,7 +258,7 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
         const filter=table?table.filter:source.autoFilter;
         if(!filter?.reference)continue;
         const range=parseXlsxCellRangeReference(filter.reference);
-        const keys=new Set(filter.columns.filter(c=>c.criteria).map(c=>range.start.column+c.columnId));
+        const keys=new Set(filter.columns.filter((c: Record<string, any>)=>c.criteria).map((c: Record<string, any>)=>range.start.column+c.columnId));
         const touched=new Set(results.filter(({reference:r})=>prior.unattributed.has(r.row)&&
           r.row>range.start.row&&r.row<=range.end.row&&keys.has(r.column)).map(p=>p.reference.row));
         if(touched.size)prior=previousTableFilterVisibility({...source,filterVisibility:prior},table,
@@ -272,9 +273,9 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
     }
   }
   let visibility;
-  if (!sheet?.pages && sheet?.autoFilter?.reference && sheet.autoFilter.columns.some(c=>c.criteria?.kind==='values')) {
+  if (!sheet?.pages && sheet?.autoFilter?.reference && sheet.autoFilter.columns.some((c: Record<string, any>)=>c.criteria?.kind==='values')) {
     const area=parseXlsxCellRangeReference(sheet.autoFilter.reference);
-    const keys=new Set(sheet.autoFilter.columns.filter(c=>c.criteria?.kind==='values').map(c=>area.start.column+c.columnId));
+    const keys=new Set(sheet.autoFilter.columns.filter((c: Record<string, any>)=>c.criteria?.kind==='values').map((c: Record<string, any>)=>area.start.column+c.columnId));
     if(results.some(p=>!p.nextSemantic?.formula && p.reference.row>area.start.row &&
         p.reference.row<=area.end.row && keys.has(p.reference.column))) {
       visibility=applyFilterColumnMutation(next,{sheetId,kind:command.kind},true);
@@ -286,7 +287,7 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
     changed: true,
     // Deleting cell contents leaves the validation rule in place. Empty
     // strings and formulas are still inputs, even when their result is blank.
-    validationTargets: mutations.map(({sheet,cell,materializeKind,value,formula}) => ({
+    validationTargets: mutations.map(({sheet,cell,materializeKind,value,formula}: Record<string, any>) => ({
       sheet,cell,clear:materializeKind==='sheet.setCell' && value===null && formula===undefined,
     })),
     validateMaterialization: true,
@@ -301,19 +302,19 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
 
 // The report, its native outline and the last consolidation settings belong to
 // one revision. Merge row edits once and retain unrelated row properties.
-function stageAnalysisStructure(ast, report) {
+function stageAnalysisStructure(ast: SpreadsheetSnapshot, report: Record<string, any>) {
   const sheetId=report.sheet.id;
   const sheet=ast.worksheets.get(sheetId);
   const changes=[];
-  const patch={};
+  const patch: Record<string, any>={};
   let rowEdits=ast.rowEdits;
   if (report.levels) {
-    const edits=new Map(rowEdits.map(edit=>[edit.sheetId+'\0'+edit.row,edit]));
-    const rows=sheet.rows.map(row=>{
+    const edits=new Map(rowEdits.map((edit: SpreadsheetEdit)=>[edit.sheetId+'\0'+edit.row,edit]));
+    const rows=sheet.rows.map((row: Record<string, any>)=>{
       const level=report.levels.get(row.index);
       if (level===undefined || level===(row.outlineLevel??0)) return row;
       const key=sheetId+'\0'+row.index;
-      edits.set(key,Object.freeze({...edits.get(key),kind:'sheet.setRowProperties',sheetId,row:row.index,outlineLevel:level}));
+      edits.set(key,Object.freeze({...(edits.get(key) as Record<string, any>),kind:'sheet.setRowProperties',sheetId,row:row.index,outlineLevel:level}));
       changes.push(Object.freeze({kind:'property',nodeId:'xlsx:row:'+sheetId+':'+row.index,
         property:'outlineLevel',before:row.outlineLevel??0,after:level}));
       return Object.freeze({...row,outlineLevel:level});
@@ -338,19 +339,19 @@ function stageAnalysisStructure(ast, report) {
     workbook:Object.freeze({...ast.workbook,meta}),dirtyNodeIds:Object.freeze([...new Set([...ast.dirtyNodeIds,...nodeIds])])})};
 }
 
-function applyConditionalFormattingMutation(ast, command, allocateObjectIdentity) {
+function applyConditionalFormattingMutation(ast: SpreadsheetSnapshot, command: SpreadsheetEdit, allocateObjectIdentity: any) {
   const sheet = ast.worksheets.get(command.sheetId);
   if (!sheet || sheet.opaqueSource) throw new Error(`XLSX worksheet is unavailable: ${command.sheetId}`);
   const { format, ...raw } = command;
   const patch = conditionalStyle(format);
-  const sourceId = sheet.conditionalFormattingRules.find(rule => rule.id === raw.ruleId)?.dxfId;
+  const sourceId = sheet.conditionalFormattingRules.find((rule: Record<string, unknown>) => rule.id === raw.ruleId)?.dxfId;
   const previous = sourceId === undefined ? undefined : ast.conditionalStyles[sourceId];
   const style = patch && freezeXlsxTree({ ...previous, ...patch,
     ...(patch.font ? { font: { ...previous?.font, ...patch.font } } : {}),
   });
   const styles = style ? Object.freeze([...ast.conditionalStyles, style]) : ast.conditionalStyles;
   const edit = freezeXlsxTree(structuredClone(style ? { ...raw, dxfId: styles.length - 1 } : raw));
-  const { rules, formattings, uid } = planXlsxConditionalFormattingEdit(sheet, edit, allocateObjectIdentity);
+  const { rules, formattings, uid } = planXlsxConditionalFormattingEdit(sheet, edit as XlsxSetConditionalFormattingRuleEdit, allocateObjectIdentity);
   const conditionalFormattingRules = rules.map(rule => {
     if (rule.dxfId === undefined) return rule;
     const differentialStyle = styles[rule.dxfId];
@@ -380,14 +381,14 @@ function applyConditionalFormattingMutation(ast, command, allocateObjectIdentity
   });
 }
 
-function conditionalStyle(input) {
+function conditionalStyle(input: Record<string, any>) {
   if (input === undefined) return undefined;
   const fontToggles = ['bold', 'italic', 'strike'];
   if (!input || typeof input !== 'object' || Array.isArray(input)
       || fontToggles.some(key => input[key] !== undefined && typeof input[key] !== 'boolean')) {
     throw new TypeError('XLSX conditional formatting style is invalid');
   }
-  function color(value) {
+  function color(value: string) {
     if (value === undefined) return undefined;
     if (typeof value !== 'string' || !/^#[0-9a-f]{6}$/iu.test(value)) throw new TypeError('XLSX conditional colors must use #RRGGBB');
     return { kind: 'rgb', rgb: ('FF' + value.slice(1)).toUpperCase() };
@@ -406,7 +407,7 @@ function conditionalStyle(input) {
   });
 }
 
-function applyDataValidationMutation(ast, command, allocateObjectIdentity) {
+function applyDataValidationMutation(ast: SpreadsheetSnapshot, command: SpreadsheetEdit, allocateObjectIdentity: any) {
   const sheet = ast.worksheets.get(command.sheetId);
   if (!sheet || sheet.opaqueSource) throw new Error(`XLSX worksheet is unavailable: ${command.sheetId}`);
   const { validations, collections, existing, rule, uid, edit = command } = planXlsxDataValidationEdit(sheet, command, allocateObjectIdentity);
@@ -435,7 +436,7 @@ function applyDataValidationMutation(ast, command, allocateObjectIdentity) {
 // Auto-fit is an edit on the active revision. Preview rows may be absent,
 // stale, or limited to a window. Stream only the requested AST cells after
 // the layout planner has validated its range and measurement budget.
-function* geometryRows(ast, sheet, command, column) {
+function* geometryRows(ast: SpreadsheetSnapshot, sheet: Record<string, any>, command: SpreadsheetEdit, column: boolean) {
   let row;
   const styles = new Map();
   for (const cell of sheet.cells) {
@@ -449,8 +450,8 @@ function* geometryRows(ast, sheet, command, column) {
     }
     const rich = cell.metadata?.richValue;
     if (!rich && !cell.content) continue;
-    const inherited = cell.styleIndex ?? row.styleIndex ??
-      sheet.columnRanges.findLast(span => span.min <= cell.column && span.max >= cell.column)?.styleIndex ?? 0;
+    const inherited = cell.styleIndex ?? row!.styleIndex ??
+      sheet.columnRanges.findLast((span: Record<string, any>) => span.min <= cell.column && span.max >= cell.column)?.styleIndex ?? 0;
     if (!styles.has(inherited)) {
       const bound = sheet.cellPresentations.get(cell.reference);
       const resolved = bound?.effectiveStyleIndex === inherited && bound.resolvedStyle ||
@@ -459,14 +460,14 @@ function* geometryRows(ast, sheet, command, column) {
     }
     const style = styles.get(inherited);
     const value = (rich && (rich.displayText ?? fallbackText(rich))) ??
-      formattedXlsxValue(ast, sheet, cell, undefined, style.numberFormat);
-    row.cells.push({ row:cell.row, column:cell.column, value, style,
+      formattedXlsxValue(ast, sheet as Parameters<typeof formattedXlsxValue>[1], cell, undefined, style.numberFormat);
+    (row!.cells as Record<string, any>[]).push({ row:cell.row, column:cell.column, value, style,
       ...previewTextDetails(cell,ast.sharedStrings,sheet.phoneticProperties,ast.textResources) });
   }
   if (row) yield row;
 }
 
-function applyGeometryFit(ast, command, options) {
+function applyGeometryFit(ast: SpreadsheetSnapshot, command: SpreadsheetEdit, options: Record<string, any>) {
   const worksheet = ast.worksheets.get(command.sheetId);
   if (!worksheet || worksheet.opaqueSource) throw new Error(`XLSX worksheet is unavailable: ${command.sheetId}`);
   const column = command.kind === 'sheet.autoFitColumns';
@@ -487,12 +488,12 @@ function applyGeometryFit(ast, command, options) {
   return Object.freeze({
     ast: next, changed: true,
     changedNodeIds: Object.freeze(results.flatMap(result => result.changedNodeIds)),
-    structuralChanges: Object.freeze(results.flatMap(result => result.structuralChanges)),
+    structuralChanges: Object.freeze(results.flatMap(result => result.structuralChanges as readonly Record<string, any>[])),
     inverse: Object.freeze({ kind: 'document.batch', commands: Object.freeze(results.map(result => result.inverse).reverse()) }),
   });
 }
 
-function applyNumberFormatMutation(ast, command) {
+function applyNumberFormatMutation(ast: SpreadsheetSnapshot, command: SpreadsheetEdit) {
   const worksheet = ast.worksheets.get(command.sheetId);
   if (!worksheet || worksheet.opaqueSource) throw new Error(`XLSX worksheet was not found: ${command.sheetId}`);
   const range = parseXlsxCellRangeReference(command.range);
@@ -535,7 +536,7 @@ const WORKSHEET_PROPERTY_FIELDS = Object.freeze([
   'published', 'codeName', 'filterMode', 'enableFormatConditionsCalculation', 'fitToPage', 'autoPageBreaks', 'summaryBelow',
 ]);
 
-function applyWorksheetPropertiesMutation(ast, command) {
+function applyWorksheetPropertiesMutation(ast: SpreadsheetSnapshot, command: SpreadsheetEdit) {
   const worksheet = ast.worksheets.get(command.sheetId);
   if (!worksheet) throw new Error(`XLSX worksheet was not found: ${command.sheetId}`);
   validateWorksheetPropertiesMutation(command);
@@ -559,8 +560,8 @@ function applyWorksheetPropertiesMutation(ast, command) {
   }));
   const rootMeta = markXlsxNodeEdited(ast.meta);
   const nodeId = `xlsx:worksheet:${command.sheetId}`;
-  const inverse = { kind: 'sheet.setProperties', sheetId: command.sheetId };
-  for (const field of changedFields) inverse[field] = worksheet.properties?.[field] ?? null;
+  const inverse = { kind: 'sheet.setProperties' as const, sheetId: command.sheetId };
+  for (const field of changedFields) inverse[field as keyof typeof inverse] = worksheet.properties?.[field] ?? null;
   return Object.freeze({
     ast: Object.freeze({
       ...ast,
@@ -585,7 +586,7 @@ function applyWorksheetPropertiesMutation(ast, command) {
   });
 }
 
-function validateWorksheetPropertiesMutation(command) {
+function validateWorksheetPropertiesMutation(command: SpreadsheetEdit) {
   for (const field of WORKSHEET_PROPERTY_FIELDS.filter((name) => !['syncReference', 'codeName'].includes(name))) {
     if (command[field] !== undefined && command[field] !== null && typeof command[field] !== 'boolean') {
       throw new TypeError(`XLSX worksheet ${field} must be a boolean or null`);
@@ -609,16 +610,16 @@ const NULLABLE_WORKSHEET_VIEW_FIELDS = new Set([
   'zoomScalePageLayoutView', 'pane',
 ]);
 
-function applyWorksheetViewMutation(ast, command) {
+function applyWorksheetViewMutation(ast: SpreadsheetSnapshot, command: SpreadsheetEdit) {
   const worksheet = ast.worksheets.get(command.sheetId);
   if (!worksheet) throw new Error(`XLSX worksheet was not found: ${command.sheetId}`);
   if (!Number.isSafeInteger(command.workbookViewId) || command.workbookViewId < 0
     || command.workbookViewId >= Math.max(1, ast.workbook.views.length)) {
     throw new TypeError(`XLSX workbookViewId is invalid: ${command.workbookViewId}`);
   }
-  const viewIndex = worksheet.views.findIndex(({ workbookViewId }) => workbookViewId === command.workbookViewId);
+  const viewIndex = worksheet.views.findIndex(({ workbookViewId }: Record<string, any>) => workbookViewId === command.workbookViewId);
   if (viewIndex < 0) return undefined;
-  validateXlsxWorksheetViewEdit(command);
+  validateXlsxWorksheetViewEdit(command as Parameters<typeof validateXlsxWorksheetViewEdit>[0]);
   const previous = worksheet.views[viewIndex];
   const nextView = { ...previous };
   const changedFields = [];
@@ -640,9 +641,9 @@ function applyWorksheetViewMutation(ast, command) {
   const previousDirty = ast.dirtyWorksheetViewFields[key];
   const rootMeta = markXlsxNodeEdited(ast.meta);
   const nodeId = `xlsx:worksheet-view:${command.sheetId}:${command.workbookViewId}`;
-  const inverse = { kind: 'sheet.setViewState', sheetId: command.sheetId, workbookViewId: command.workbookViewId };
+  const inverse = { kind: 'sheet.setViewState' as const, sheetId: command.sheetId, workbookViewId: command.workbookViewId };
   for (const field of changedFields) {
-    inverse[field] = previous[field] === undefined && NULLABLE_WORKSHEET_VIEW_FIELDS.has(field)
+    inverse[field as keyof typeof inverse] = previous[field] === undefined && NULLABLE_WORKSHEET_VIEW_FIELDS.has(field)
       ? null
       : structuredClone(previous[field]);
   }
@@ -671,17 +672,17 @@ function applyWorksheetViewMutation(ast, command) {
   });
 }
 
-function normalizeWorksheetViewValue(field, value, previous) {
+function normalizeWorksheetViewValue(field: string, value: any, previous: Record<string, unknown>) {
   if (value === null) return undefined;
   if (field === 'topLeftCell') return viewCell(value);
   if (field === 'pane') {
-    const pane = { ...(previous ?? {}), ...structuredClone(value) };
+    const pane: Record<string, any> = { ...(previous ?? {}), ...structuredClone(value) };
     if (pane.topLeftCell !== undefined) pane.topLeftCell = viewCell(pane.topLeftCell);
     pane.activePane ??= 'topLeft';
     pane.state ??= 'split';
     return freezeXlsxTree(pane);
   }
-  if (field === 'selections') return Object.freeze(value.map(selection => worksheetSelection(selection)));
+  if (field === 'selections') return Object.freeze(value.map((selection: Record<string, unknown>) => worksheetSelection(selection)));
   return structuredClone(value);
 }
 
@@ -690,8 +691,8 @@ const WORKSHEET_FORMAT_FIELDS = Object.freeze([
   'thickTop', 'thickBottom', 'dyDescent',
 ]);
 
-function applyWorksheetFormatMutation(ast, command) {
-  validateFormatEdit(command);
+function applyWorksheetFormatMutation(ast: SpreadsheetSnapshot, command: SpreadsheetEdit) {
+  validateFormatEdit(command as Parameters<typeof validateFormatEdit>[0]);
   const worksheet = ast.worksheets.get(command.sheetId);
   if (!worksheet) throw new Error(`XLSX worksheet was not found: ${command.sheetId}`);
   const touched = WORKSHEET_FORMAT_FIELDS.filter((field) => command[field] !== undefined);
@@ -737,7 +738,7 @@ function applyWorksheetFormatMutation(ast, command) {
   });
 }
 
-function applySheetOrderMutation(ast, command) {
+function applySheetOrderMutation(ast: SpreadsheetSnapshot, command: SpreadsheetEdit) {
   const previousPosition = ast.workbook.sheets.findIndex(({ id }) => id === command.sheetId);
   if (previousPosition < 0) throw new Error(`XLSX sheet was not found: ${command.sheetId}`);
   if (!Number.isSafeInteger(command.position) || command.position < 0
@@ -748,9 +749,9 @@ function applySheetOrderMutation(ast, command) {
   if (hasXlsxSheetSpans(ast)) return undefined;
   const sheets = [...ast.workbook.sheets];
   const [moved] = sheets.splice(previousPosition, 1);
-  sheets.splice(command.position, 0, moved);
+  sheets.splice(command.position, 0, moved!);
   const positionedSheets = Object.freeze(sheets.map((sheet, position) => Object.freeze({ ...sheet, position })));
-  const views = Object.freeze(ast.workbook.views.map((view) => Object.freeze({
+  const views = Object.freeze(ast.workbook.views.map((view: Record<string, any>) => Object.freeze({
     ...view,
     firstSheet: movedSheetIndex(view.firstSheet, previousPosition, command.position),
     activeSheet: movedSheetIndex(view.activeSheet, previousPosition, command.position),
@@ -763,7 +764,7 @@ function applySheetOrderMutation(ast, command) {
       meta: rootMeta,
       workbook: Object.freeze({
         ...ast.workbook, sheets: positionedSheets, views, meta: rootMeta,
-        customWorkbookViews: Object.freeze(ast.workbook.customWorkbookViews.map(view => Object.freeze({
+        customWorkbookViews: Object.freeze(ast.workbook.customWorkbookViews.map((view: Record<string, any>) => Object.freeze({
           ...view, activeSheet: movedSheetIndex(view.activeSheet, previousPosition, command.position),
         }))),
       }),
@@ -782,7 +783,7 @@ function applySheetOrderMutation(ast, command) {
   });
 }
 
-function movedSheetIndex(value, from, to) {
+function movedSheetIndex(value: number, from: number, to: number) {
   if (value === from) return to;
   if (from < to && value > from && value <= to) return value - 1;
   if (to < from && value >= to && value < from) return value + 1;
@@ -796,7 +797,7 @@ const CALCULATION_FIELDS = Object.freeze([
 ]);
 const NULLABLE_CALCULATION_FIELDS = new Set(['calculationId', 'concurrentManualCount']);
 
-function applyCalculationMutation(ast, command) {
+function applyCalculationMutation(ast: SpreadsheetSnapshot, command: SpreadsheetEdit) {
   validateCalculationPropertiesEdit(command);
   const touched = CALCULATION_FIELDS.filter((field) => command[field] !== undefined);
   if (touched.length === 0) return noChange(ast);
@@ -838,13 +839,13 @@ function applyCalculationMutation(ast, command) {
   });
 }
 
-function applySheetStateMutation(ast, command) {
+function applySheetStateMutation(ast: SpreadsheetSnapshot, command: SpreadsheetEdit) {
   const sheetIndex = ast.workbook.sheets.findIndex(({ id }) => id === command.sheetId);
   if (sheetIndex < 0) throw new Error(`XLSX sheet was not found: ${command.sheetId}`);
   if (!['visible', 'hidden', 'veryHidden'].includes(command.state)) {
     throw new TypeError(`XLSX sheet state is invalid: ${command.state}`);
   }
-  const previous = ast.workbook.sheets[sheetIndex];
+  const previous = ast.workbook.sheets[sheetIndex]!;
   if (previous.state === command.state) return noChange(ast);
   const replacement = ast.workbook.sheets.find(({ id, state }) => id !== previous.id && state === 'visible');
   if (command.state !== 'visible' && !replacement) {
@@ -852,8 +853,8 @@ function applySheetStateMutation(ast, command) {
   }
   const sheets = [...ast.workbook.sheets];
   sheets[sheetIndex] = Object.freeze({ ...previous, state: command.state });
-  const changedViews = [];
-  const views = ast.workbook.views.map((view) => {
+  const changedViews: any[] = [];
+  const views = ast.workbook.views.map((view: Record<string, unknown>) => {
     if (command.state === 'visible' || !replacement
       || (view.activeSheet !== previous.position && view.firstSheet !== previous.position)) return view;
     changedViews.push(view.id);
@@ -869,9 +870,9 @@ function applySheetStateMutation(ast, command) {
     meta: rootMeta,
     sheets: Object.freeze(sheets),
     views: Object.freeze(views),
-    customWorkbookViews: Object.freeze(ast.workbook.customWorkbookViews.map(view =>
+    customWorkbookViews: Object.freeze(ast.workbook.customWorkbookViews.map((view: Record<string, unknown>) =>
       command.state !== 'visible' && view.activeSheet === previous.position
-        ? Object.freeze({...view, activeSheet:replacement.position}) : view)),
+        ? Object.freeze({...view, activeSheet:replacement!.position}) : view)),
   });
   const nodeId = `xlsx:sheet:${previous.id}`;
   return Object.freeze({
@@ -904,11 +905,11 @@ const WORKBOOK_VIEW_FIELDS = Object.freeze([
 ]);
 const NULLABLE_WORKBOOK_VIEW_FIELDS = new Set(['x', 'y', 'width', 'height']);
 
-function applyWorkbookViewMutation(ast, command) {
+function applyWorkbookViewMutation(ast: SpreadsheetSnapshot, command: SpreadsheetEdit) {
   if (typeof command.viewId !== 'string' || !/^workbook:view:(0|[1-9]\d*)$/u.test(command.viewId)) {
     throw new TypeError(`Invalid XLSX workbook view id: ${command.viewId}`);
   }
-  const viewIndex = ast.workbook.views.findIndex(({ id }) => id === command.viewId);
+  const viewIndex = ast.workbook.views.findIndex(({ id }: { id: string }) => id === command.viewId);
   if (viewIndex < 0) return undefined;
   validateWorkbookViewMutation(command);
   if (command.firstSheet !== undefined && !ast.workbook.sheets[command.firstSheet])
@@ -929,9 +930,9 @@ function applyWorkbookViewMutation(ast, command) {
   views[viewIndex] = Object.freeze(nextView);
   const rootMeta = markXlsxNodeEdited(ast.meta);
   const nodeId = `xlsx:${previous.id}`;
-  const inverse = { kind: 'workbook.setView', viewId: previous.id };
+  const inverse = { kind: 'workbook.setView' as const, viewId: previous.id };
   for (const field of changedFields) {
-    inverse[field] = NULLABLE_WORKBOOK_VIEW_FIELDS.has(field) && previous[field] === undefined
+    inverse[field as keyof typeof inverse] = NULLABLE_WORKBOOK_VIEW_FIELDS.has(field) && previous[field] === undefined
       ? null
       : previous[field];
   }
@@ -955,7 +956,7 @@ function applyWorkbookViewMutation(ast, command) {
   });
 }
 
-function validateWorkbookViewMutation(command) {
+function validateWorkbookViewMutation(command: SpreadsheetEdit) {
   if (command.visibility !== undefined && !['visible', 'hidden', 'veryHidden'].includes(command.visibility)) {
     throw new TypeError(`XLSX workbook view visibility is invalid: ${command.visibility}`);
   }
@@ -971,14 +972,14 @@ function validateWorkbookViewMutation(command) {
   validateViewInteger(command.tabRatio, 'tabRatio', 0, 1_000, false);
 }
 
-function validateViewInteger(value, field, minimum, maximum, nullable) {
+function validateViewInteger(value: number | string, field: string, minimum: number, maximum: number, nullable: boolean) {
   if (value === undefined || (nullable && value === null)) return;
-  if (!Number.isSafeInteger(value) || value < minimum || value > maximum) {
+  if (!Number.isSafeInteger(value) || (value as number) < minimum || (value as number) > maximum) {
     throw new TypeError(`XLSX workbook view ${field} is invalid: ${value}`);
   }
 }
 
-function addDirtyWorkbookViewFields(current, additions) {
+function addDirtyWorkbookViewFields(current: Record<string, any>, additions: any[]) {
   const next = Object.fromEntries(Object.entries(current).map(([viewId, fields]) => [viewId, [...fields]]));
   for (const [viewId, fields] of additions) next[viewId] = [...new Set([...(next[viewId] ?? []), ...fields])];
   return Object.freeze(Object.fromEntries(Object.entries(next).map(([viewId, fields]) => [
@@ -986,20 +987,20 @@ function addDirtyWorkbookViewFields(current, additions) {
   ])));
 }
 
-function updatePreviewSheetState(preview, sheetId, state) {
+function updatePreviewSheetState(preview: Record<string, any>, sheetId: string, state: Record<string, any>) {
   return Object.freeze({
     ...preview,
     workbook: Object.freeze({
       ...preview.workbook,
-      sheets: Object.freeze(preview.workbook.sheets.map((sheet) => (
+      sheets: Object.freeze(preview.workbook.sheets.map((sheet: Record<string, any>) => (
         sheet.id === sheetId ? Object.freeze({ ...sheet, state }) : sheet
       ))),
     }),
   });
 }
 
-function applyColumnPropertiesMutation(ast, command) {
-  validateColumnEdit(command);
+function applyColumnPropertiesMutation(ast: SpreadsheetSnapshot, command: SpreadsheetEdit) {
+  validateColumnEdit(command as Parameters<typeof validateColumnEdit>[0]);
   const sheet = ast.workbook.sheets.find(({ id }) => id === command.sheetId);
   const worksheet = ast.worksheets.get(command.sheetId);
   if (!sheet || !worksheet) throw new Error(`XLSX worksheet was not found: ${command.sheetId}`);
@@ -1058,8 +1059,8 @@ function applyColumnPropertiesMutation(ast, command) {
   });
 }
 
-function normalizeColumnRanges(effective) {
-  const ranges = [];
+function normalizeColumnRanges(effective: Record<string, any>) {
+  const ranges: any[] = [];
   for (const [column, value] of [...effective.entries()].sort(([left], [right]) => left - right)) {
     const properties = columnRangeProperties(value);
     const previous = ranges.at(-1);
@@ -1073,20 +1074,20 @@ function normalizeColumnRanges(effective) {
   return Object.freeze(ranges.map((range) => Object.freeze(range)));
 }
 
-function columnRangeProperties(range) {
-  const properties = {};
+function columnRangeProperties(range: Record<string, unknown>) {
+  const properties: Record<string, any> = {};
   for (const field of ['width', 'styleIndex', 'hidden', 'bestFit', 'customWidth', 'phonetic', 'outlineLevel', 'collapsed']) {
     if (range[field] !== undefined) properties[field] = range[field];
   }
   return properties;
 }
 
-function columnRangeHasProperties(range) {
+function columnRangeHasProperties(range: Record<string, any>) {
   return range.width !== undefined || range.styleIndex !== undefined || range.hidden || range.bestFit
     || range.customWidth || range.phonetic || range.outlineLevel > 0 || range.collapsed;
 }
 
-function mergeColumnSpans(current, next) {
+function mergeColumnSpans(current: any[], next: any) {
   const spans = [...current, Object.freeze(next)].sort((left, right) => left.sheetId.localeCompare(right.sheetId) || left.min - right.min);
   const merged = [];
   for (const span of spans) {
@@ -1098,21 +1099,21 @@ function mergeColumnSpans(current, next) {
   return Object.freeze(merged.map((span) => Object.freeze(span)));
 }
 
-function columnRangeCommand(sheetId, min, max, range) {
-  const command = { kind: 'sheet.setColumnProperties', sheetId, min, max };
+function columnRangeCommand(sheetId: string, min: number, max: number, range: Record<string, any>) {
+  const command: Record<string, any> = { kind: 'sheet.setColumnProperties' as const, sheetId, min, max };
   for (const field of ['width', 'styleIndex']) if (range[field] !== undefined) command[field] = range[field];
   for (const field of ['hidden', 'bestFit', 'customWidth', 'phonetic', 'collapsed']) if (range[field]) command[field] = true;
   if (range.outlineLevel > 0) command.outlineLevel = range.outlineLevel;
   return command;
 }
 
-function columnRangeInverse(sheetId, min, max, ranges) {
+function columnRangeInverse(sheetId: string, min: number, max: number, ranges: any[]) {
   const reset = Object.freeze({
     kind: 'sheet.setColumnProperties', sheetId, min, max,
     width: null, styleIndex: null, hidden: null, bestFit: null, customWidth: null,
     phonetic: null, outlineLevel: null, collapsed: null,
   });
-  const commands = [reset];
+  const commands: SpreadsheetEdit[] = [reset];
   for (const range of ranges) {
     const overlapMin = Math.max(min, range.min);
     const overlapMax = Math.min(max, range.max);
@@ -1123,14 +1124,14 @@ function columnRangeInverse(sheetId, min, max, ranges) {
   return Object.freeze({ kind: 'document.batch', commands: Object.freeze(commands) });
 }
 
-function applyRowPropertiesMutation(ast, command) {
-  validateRowEdit(command);
+function applyRowPropertiesMutation(ast: SpreadsheetSnapshot, command: SpreadsheetEdit) {
+  validateRowEdit(command as Parameters<typeof validateRowEdit>[0]);
   const sheet = ast.workbook.sheets.find(({ id }) => id === command.sheetId);
   const worksheet = ast.worksheets.get(command.sheetId);
   if (!sheet || !worksheet) throw new Error(`XLSX worksheet was not found: ${command.sheetId}`);
-  const previous = worksheet.rows.find(({ index }) => index === command.row);
+  const previous = worksheet.rows.find(({ index }: { index: number }) => index === command.row);
   const base = previous ?? defaultWorksheetRow(sheet.id, command.row);
-  const visibility = command.hidden !== undefined && (worksheet.autoFilter || worksheet.filterVisibility || worksheet.tables.some(table=>table.filter))
+  const visibility = command.hidden !== undefined && (worksheet.autoFilter || worksheet.filterVisibility || worksheet.tables.some((table: any[])=>table.filter))
     ? xlsxFilterVisibility(worksheet) : undefined;
   const nextRow = { ...base };
   if (base.dyDescent !== undefined) nextRow.customHeight = base.declaredCustomHeight;
@@ -1162,10 +1163,10 @@ function applyRowPropertiesMutation(ast, command) {
     return visibility ? Object.freeze({ ...noChange(ast), validateMaterialization: true }) : noChange(ast);
   }
 
-  const rows = worksheet.rows.filter(({ index }) => index !== command.row);
-  const hasCells = worksheet.cells.some(({ row }) => row === command.row);
+  const rows = worksheet.rows.filter(({ index }: { index: number }) => index !== command.row);
+  const hasCells = worksheet.cells.some(({ row }: { row: number }) => row === command.row);
   if (hasCells || rowHasProperties(nextRow)) rows.push(Object.freeze(nextRow));
-  rows.sort((left, right) => left.index - right.index);
+  rows.sort((left: Record<string, any>, right: Record<string, any>) => left.index - right.index);
   const worksheets = new Map(ast.worksheets);
   const nodeId = `xlsx:row:${sheet.id}:${command.row}`;
   worksheets.set(sheet.id, Object.freeze({
@@ -1175,8 +1176,8 @@ function applyRowPropertiesMutation(ast, command) {
     format: worksheetFormatWithOutlineCaches(worksheet, rows, worksheet.columnRanges),
     meta: markXlsxNodeEdited(worksheet.meta),
   }));
-  const editMap = new Map(ast.rowEdits.map((edit) => [`${edit.sheetId}\0${edit.row}`, edit]));
-  const pending = editMap.get(`${sheet.id}\0${command.row}`);
+  const editMap = new Map(ast.rowEdits.map((edit: SpreadsheetEdit) => [`${edit.sheetId}\0${edit.row}`, edit]));
+  const pending = editMap.get(`${sheet.id}\0${command.row}`) as Record<string, any>;
   editMap.set(`${sheet.id}\0${command.row}`, Object.freeze({
     ...pending, ...structuredClone(command), ...(visibility ? { hidden: nextRow.hidden || null } : {}),
     ...(command.height !== undefined && command.customHeight === undefined && pending?.customHeight !== undefined
@@ -1217,7 +1218,7 @@ function applyRowPropertiesMutation(ast, command) {
   });
 }
 
-function applyFilterColumnMutation(ast, command, refreshVisibility = false) {
+function applyFilterColumnMutation(ast: SpreadsheetSnapshot, command: SpreadsheetEdit, refreshVisibility = false) {
   const sheetId = command.sheetId;
   const sheet = ast.worksheets.get(sheetId);
   if (!sheet || sheet.opaqueSource) throw new Error(`XLSX worksheet is unavailable: ${sheetId}`);
@@ -1228,7 +1229,7 @@ function applyFilterColumnMutation(ast, command, refreshVisibility = false) {
       throw new Error('请输入有效的颜色筛选条件');
     const cellColor = command.criteria.cellColor;
     const style = conditionalStyle(cellColor ? { fill: command.color } : { color: command.color });
-    let index = styles.findIndex(item => xlsxFilterRgb(item,cellColor) === xlsxFilterRgb(style,cellColor));
+    let index = styles.findIndex((item: any) => xlsxFilterRgb(item,cellColor) === xlsxFilterRgb(style!,cellColor));
     if (index < 0) {
       index = styles.length;
       styles = Object.freeze([...styles,style]);
@@ -1236,7 +1237,7 @@ function applyFilterColumnMutation(ast, command, refreshVisibility = false) {
     }
     command = { ...command, criteria: { kind:'color',cellColor,differentialFormatId:index } };
   }
-  const table = command.tableId && sheet.tables.find(item=>item.id===command.tableId);
+  const table = command.tableId && sheet.tables.find((item: Record<string, unknown>)=>item.id===command.tableId);
   if (command.tableId && (!table?.filter || table.filter.reference!==command.reference)) {
     throw new Error('表格筛选范围已改变，请重新打开筛选。');
   }
@@ -1244,33 +1245,33 @@ function applyFilterColumnMutation(ast, command, refreshVisibility = false) {
   const reapply=command.kind==='sheet.setAutoFilterColumn' && command.criteria?.kind==='reapply';
   const previousFilter = table ? table.filter : sheet.autoFilter;
   if(reapply && (!previousFilter?.reference || command.reference!==previousFilter.reference ||
-      !previousFilter.columns.some(c=>c.columnId===command.columnId && c.criteria)))
+      !previousFilter.columns.some((c: Record<string, unknown>)=>c.columnId===command.columnId && c.criteria)))
     throw new Error('筛选区域或条件已更改，请重新选择。');
   const dateSystem=xlsxCalendarSystem(ast.workbook);
   const strict=ast.workbook.conformance==='strict';
   const refreshed=reapply?refreshedFilter(sheet,previousFilter,command.criteria.asOf,dateSystem,strict):undefined;
-  const edit = reapply ? {reference:previousFilter.reference,thresholds:refreshed.changes} :
+  const edit: SpreadsheetEdit = reapply ? {reference:previousFilter.reference,thresholds:refreshed!.changes} :
     refreshVisibility ? {reference:sheet.autoFilter.reference} :
     replacing ? normalizeXlsxAutoFilter(command.filter,sheetId,dateSystem,strict) : normalizeXlsxFilterColumn(command,sheet);
   if(edit.criteria?.kind==='top10'||edit.criteria?.kind==='dynamic'){
     // Calculate against all data rows, including rows hidden by another
     // column. Cached thresholds supplied by a client are never authoritative.
     const single={reference:edit.reference,columns:[{columnId:edit.columnId,criteria:edit.criteria}]};
-    edit.criteria=refreshedFilter(sheet,single,command.criteria.asOf,dateSystem,strict).filter.columns[0].criteria;
+    (edit as Record<string, any>).criteria=refreshedFilter(sheet,single,command.criteria.asOf,dateSystem,strict).filter.columns[0]!.criteria;
   }
   if (edit.criteria?.kind === 'color' && !styles[edit.criteria.differentialFormatId])
     throw new Error('筛选引用的颜色样式不存在');
   if (!refreshVisibility && !reapply && previousFilter) {
     const replacingRange = replacing || previousFilter.reference !== edit.reference;
     if ((replacingRange && previousFilter.sortState?.richConditions?.length) || previousFilter.columns.some(
-      column=>column.criteria?.kind==='rich' && (replacingRange || column.columnId===edit.columnId)))
+      (column: Record<string, any>)=>column.criteria?.kind==='rich' && (replacingRange || column.columnId===edit.columnId)))
       throw new Error('XLSX cannot replace rich filter or sort settings with ordinary criteria');
   }
-  const nextFilter = reapply ? refreshed.filter : refreshVisibility ? previousFilter : replacing ? edit.replacement ?? undefined :
+  const nextFilter = reapply ? refreshed!.filter : refreshVisibility ? previousFilter : replacing ? edit.replacement ?? undefined :
     updateXlsxFilterColumn(previousFilter,edit,table?.id ?? sheetId);
   if (!refreshVisibility && !reapply && nextFilter===previousFilter) return Object.freeze({...noChange(ast),validateMaterialization:true});
   const autoFilter = table ? sheet.autoFilter : nextFilter;
-  const tables = table ? Object.freeze(sheet.tables.map(item=>item===table ? Object.freeze({...item,filter:nextFilter}) : item)) : sheet.tables;
+  const tables = table ? Object.freeze(sheet.tables.map((item: any)=>item===table ? Object.freeze({...item,filter:nextFilter}) : item)) : sheet.tables;
   const clearKnown=command.kind==='sheet.setAutoFilterColumn' && command.criteria===null && command.clearFilteredRows===true;
   let previousVisibility=previousTableFilterVisibility(sheet,table,ast.sharedStrings,ast.conditionalStyles,dateSystem,reapply||clearKnown,undefined,ast);
   if(command.importedRowVisibility!==undefined){
@@ -1278,7 +1279,7 @@ function applyFilterColumnMutation(ast, command, refreshVisibility = false) {
       throw new Error('只能在未保护的筛选范围内确认隐藏行。');
     previousVisibility=resolveImportedFilterRows(sheet,previousFilter,previousVisibility,command.importedRowVisibility);
   }
-  if(reapply && !refreshed.changes.length){
+  if(reapply && !refreshed!.changes.length){
     // A first explicit reapply may establish ownership of imported hidden
     // rows even if the list of visible cells is unchanged.
     const before=xlsxFilterVisibility(sheet);
@@ -1287,21 +1288,21 @@ function applyFilterColumnMutation(ast, command, refreshVisibility = false) {
   }
   const filterVisibility = nextXlsxFilterVisibility({...sheet,tables,filterVisibility:previousVisibility},
     autoFilter,ast.sharedStrings,styles,dateSystem,ast.metadataCatalog?.richValues?.values,ast);
-  const sourceRows = new Map(sheet.rows.map(row => [row.index, row]));
-  const materialized = new Set(sheet.cells.map(cell => cell.row));
-  const editedRows = new Map(ast.rowEdits.map(row => [`${row.sheetId}\0${row.row}`, row]));
-  const rows = new Map(sourceRows);
+  const sourceRows = new Map<number, Record<string, any>>(sheet.rows.map((row: Record<string, unknown>) => [row.index, row]));
+  const materialized = new Set(sheet.cells.map((cell: Record<string, unknown>) => cell.row));
+  const editedRows = new Map<string, Record<string, any>>(ast.rowEdits.map((row: Record<string, unknown>) => [`${row.sheetId}\0${row.row}`, row]));
+  const rows = new Map<number, Record<string, any>>(sourceRows);
   const filterNode = `xlsx:autofilter:${table?.id ?? sheetId}`;
   const changedNodeIds = refreshVisibility ? [] : [filterNode];
-  const structuralChanges = refreshVisibility ? [] : [Object.freeze({
+  const structuralChanges: Record<string, any>[] = refreshVisibility ? [] : [Object.freeze({
     kind: 'property', nodeId: filterNode, property: 'autoFilter', before: previousFilter, after: nextFilter,
   })];
-  for (const index of new Set([...sourceRows.keys(), ...filterVisibility.excluded])) {
-    const previous = sourceRows.get(index);
+  for (const index of new Set<number>([...sourceRows.keys(), ...filterVisibility.excluded as Set<number>])) {
+    const previous = sourceRows.get(index) as Record<string, any>;
     const hidden = filterVisibility.manual.has(index) || filterVisibility.excluded.has(index) || filterVisibility.unattributed.has(index);
     if ((previous?.hidden ?? false) === hidden) continue;
     const row = Object.freeze({ ...(previous ?? defaultWorksheetRow(sheetId, index)), hidden });
-    if (rowHasProperties(row) || materialized.has(index)) rows.set(index, row);
+    if (rowHasProperties(row as Parameters<typeof rowHasProperties>[0]) || materialized.has(index)) rows.set(index, row);
     else rows.delete(index);
     const key = `${sheetId}\0${index}`;
     editedRows.set(key, Object.freeze({
@@ -1315,19 +1316,19 @@ function applyFilterColumnMutation(ast, command, refreshVisibility = false) {
   }
   if (refreshVisibility && !changedNodeIds.length) return noChange(ast);
   const rootMeta = markXlsxNodeEdited(ast.meta);
-  const database = !table && edit.reference && sheet.autoFilter?.reference !== edit.reference && ast.workbook.definedNames.find(name =>
+  const database = !table && edit.reference && sheet.autoFilter?.reference !== edit.reference && ast.workbook.definedNames.find((name: Record<string, any>) =>
     name.scope.sheetId === sheetId && name.name.toLowerCase() === '_xlnm._filterdatabase');
   const databaseFormula = database && `'${sheet.name.replaceAll("'", "''")}'!${edit.reference.replace(/([A-Z]+)([0-9]+)/gu, '$$$1$$$2')}`;
   const workbook = Object.freeze({
     ...ast.workbook, meta: rootMeta,
-    ...(database ? { definedNames: Object.freeze(ast.workbook.definedNames.map(name =>
+    ...(database ? { definedNames: Object.freeze(ast.workbook.definedNames.map((name: Record<string, unknown>) =>
       name === database ? Object.freeze({ ...name, formula: databaseFormula }) : name)) } : {}),
   });
   const worksheets = new Map(ast.worksheets);
   worksheets.set(sheetId, Object.freeze({
-    ...sheet, autoFilter, tables, filterVisibility, rows: Object.freeze([...rows.values()].sort((left, right) => left.index - right.index)),
-    properties: Object.freeze({ ...sheet.properties, filterMode: Boolean(autoFilter?.columns.some(column=>column.criteria)
-      || tables.some(item=>item.filter?.columns.some(column=>column.criteria))) }),
+    ...sheet, autoFilter, tables, filterVisibility, rows: Object.freeze([...rows.values()].sort((left: Record<string, any>, right: Record<string, any>) => left.index - right.index)),
+    properties: Object.freeze({ ...sheet.properties, filterMode: Boolean(autoFilter?.columns.some((column: Record<string, unknown>)=>column.criteria)
+      || tables.some((item: any[])=>(item.filter as Record<string, any>)?.columns.some((column: Record<string, unknown>)=>column.criteria))) }),
     meta: markXlsxNodeEdited(sheet.meta),
   }));
   return Object.freeze({
@@ -1350,7 +1351,7 @@ function applyFilterColumnMutation(ast, command, refreshVisibility = false) {
   });
 }
 
-function worksheetFormatWithOutlineCaches(worksheet, rows, columnRanges) {
+function worksheetFormatWithOutlineCaches(worksheet: Record<string, any>, rows: any[], columnRanges: readonly any[]) {
   const format = worksheet.format ?? {
     baseColumnWidth: 8,
     defaultRowHeight: 15,
@@ -1366,13 +1367,13 @@ function worksheetFormatWithOutlineCaches(worksheet, rows, columnRanges) {
   });
 }
 
-export function assertCellDestination(ast, worksheet, reference, address) {
-  if (ast.workbook.advancedData?.pivotTables?.some(table=>{
+export function assertCellDestination(ast: SpreadsheetSnapshot, worksheet: Record<string, any>, reference: XlsxCellReference, address: string) {
+  if (ast.workbook.advancedData?.pivotTables?.some((table: Record<string, any>)=>{
     if (table.sourcePart!==worksheet.partPath || !table.location?.reference) return false;
     const range=parseXlsxCellRangeReference(table.location.reference);
     if(table.pageFields?.length===1&&reference.row===range.start.row-2&&reference.column>=range.start.column&&
-      reference.column<=range.start.column+1&&ast.workbook.advancedData.pivotCacheDefinitions?.some(cache=>
-        cache.cacheId===table.cacheId&&cache.source.kind==='external'&&ast.workbook.connections?.some(connection=>
+      reference.column<=range.start.column+1&&ast.workbook.advancedData.pivotCacheDefinitions?.some((cache: Record<string, any>)=>
+        cache.cacheId===table.cacheId&&cache.source.kind==='external'&&ast.workbook.connections?.some((connection: Record<string, any>)=>
           connection.connectionId===cache.source.connectionId&&connection.localSpec&&!connection.deleted)))return true;
     return reference.row>=range.start.row && reference.row<=range.end.row
       && reference.column>=range.start.column && reference.column<=range.end.column;
@@ -1385,14 +1386,14 @@ export function assertCellDestination(ast, worksheet, reference, address) {
   }
 }
 
-function planCellMutation(ast, mutation) {
+function planCellMutation(ast: SpreadsheetSnapshot, mutation: Record<string, any>) {
   const sheet = ast.workbook.sheets.find(({ id, name }) => id === mutation.sheet || name === mutation.sheet);
   if (!sheet) throw new Error(`XLSX worksheet was not found: ${mutation.sheet}`);
   if (sheet.kind !== 'worksheet') throw new Error(`XLSX ${sheet.kind} ${sheet.name} does not expose an editable cell grid`);
   const worksheet = ast.worksheets.get(sheet.id);
   if (worksheet?.opaqueSource) {
-    const diagnosis = ast.parseDiagnostics.find(({ partPath }) => partPath === sheet.partPath);
-    throw new Error(`XLSX worksheet ${sheet.name} cannot be edited: ${diagnosis?.message ?? 'unreadable source'}`);
+    const diagnosis = ast.parseDiagnostics!.find(({ partPath }: Record<string, any>) => partPath === sheet.partPath);
+    throw new Error(`XLSX worksheet ${sheet.name} cannot be edited: ${(diagnosis as Record<string, any>)?.message ?? 'unreadable source'}`);
   }
   const reference = parseXlsxCellReference(mutation.cell);
   validateXlsxTypedCellContent(mutation.content, mutation.formula, ast.sharedStrings.length,
@@ -1400,12 +1401,12 @@ function planCellMutation(ast, mutation) {
   if (mutation.content.kind === 'date' && ast.workbook.conformance !== 'strict')
     xlsxIsoDateSerial(mutation.content.iso, xlsxCalendarSystem(ast.workbook));
   assertCellDestination(ast, worksheet, reference, mutation.cell);
-  const previous = cellAt(worksheet.cells,reference);
+  const previous: Record<string, any> = cellAt(worksheet.cells,reference)!;
   const cellIdentity = { id: `${sheet.id}:cell:${mutation.cell}`, reference: mutation.cell, row: reference.row, column: reference.column };
-  const metadata = ast.metadataCatalog ? planXlsxScalarMetadata(ast, sheet.id, previous, cellIdentity, mutation.content, mutation.formula) : undefined;
+  const metadata = ast.metadataCatalog ? planXlsxScalarMetadata(ast, sheet.id, previous, cellIdentity as XlsxWorksheetCellModel, mutation.content, mutation.formula) : undefined;
   const content = canonicalXlsxCellContent(metadata?.content ?? mutation.content, xlsxCalendarSystem(ast.workbook));
   const nextSemantic = semanticCell(ast.workbook, sheet.id, mutation.cell, reference, content, mutation.formula, metadata?.cells?.get(mutation.cell) ?? previous);
-  if (!metadata?.write && sameCell(previous, nextSemantic, mutation.materializeKind)) return noChange(ast);
+  if (!metadata?.write && sameCell(previous, nextSemantic!, mutation.materializeKind)) return noChange(ast);
   if (previous?.opaqueValue) refuseOpaqueValue(mutation.cell);
   const chain=ast.workbook.calculationChain;
   if (chain?.opaquePayload && (previous?.formula || nextSemantic?.formula)) refuseChainRewrite(chain.partPath);
@@ -1444,14 +1445,14 @@ function planCellMutation(ast, mutation) {
 
 // A newly materialized cell can inherit a number format, font and protection
 // without having an explicit s attribute. Bind it before publishing the AST.
-function bindInheritedCellStyles(ast, sheet, plans) {
+function bindInheritedCellStyles(ast: SpreadsheetSnapshot, sheet: Record<string, any>, plans: any[]) {
   let presentations = sheet.cellPresentations;
   const styles = new Map();
   for (const {previous,nextSemantic:cell} of plans) {
     if (previous || !cell || presentations.has(cell.reference)) continue;
     const row = sheet.rows[rowOffset(sheet.rows,cell.row)];
     const rowStyle = row?.index === cell.row && row.customFormat ? row.styleIndex : undefined;
-    const columnStyle = sheet.columnRanges.findLast(c=>c.min<=cell.column && c.max>=cell.column)?.styleIndex;
+    const columnStyle = sheet.columnRanges.findLast((c: Record<string, any>)=>c.min<=cell.column && c.max>=cell.column)?.styleIndex;
     const index = rowStyle ?? columnStyle;
     if (index === undefined) continue;
     if (!styles.has(index)) styles.set(index,resolveXlsxStyle(ast.textResources?.styles,ast.textResources?.theme,index));
@@ -1466,7 +1467,7 @@ function bindInheritedCellStyles(ast, sheet, plans) {
   return presentations;
 }
 
-function commitCellMutations(ast, plans) {
+function commitCellMutations(ast: SpreadsheetSnapshot, plans: any[]) {
   const { sheetId, metadata } = plans[0];
   const worksheet = ast.worksheets.get(sheetId);
   if(worksheet.pages) return updatePagedWorksheet(ast,worksheet,worksheet.pages.patch(plans.map(plan=>({
@@ -1485,7 +1486,7 @@ function commitCellMutations(ast, plans) {
     for (const cell of cells) if (!changed.has(cell.reference)) cells[write++] = cell;
     cells.length = write;
     for (const plan of plans) if (plan.nextSemantic) cells.push(plan.nextSemantic);
-    cells.sort((a,b) => a.row - b.row || a.column - b.column);
+    cells.sort((a: Record<string, any>,b: Record<string, any>) => a.row - b.row || a.column - b.column);
   }
   Object.freeze(cells);
   inheritGroups(worksheet.cells,cells);
@@ -1494,8 +1495,8 @@ function commitCellMutations(ast, plans) {
   const cellPresentations = bindInheritedCellStyles(ast,worksheet,plans);
   worksheets.set(sheetId,Object.freeze({ ...worksheet, cells, cellPresentations,
     ...(shape && { rows:shape.rows, dimension:shape.dimension }), meta:markXlsxNodeEdited(worksheet.meta) }));
-  const boundary = ast.gridEdits.findLastIndex(({ kind }) => ['sheet.insertRows','sheet.insertColumns','sheet.mergeCells','sheet.unmergeCells','sheet.compactDataRows','sheet.appendRecordGrid','sheet.writeAnalysisCells'].includes(kind));
-  const gridEdits = ast.gridEdits.filter((item,index) => ast.metadataCatalog || index <= boundary
+  const boundary = ast.gridEdits.findLastIndex(({ kind }: { kind: string }) => ['sheet.insertRows','sheet.insertColumns','sheet.mergeCells','sheet.unmergeCells','sheet.compactDataRows','sheet.appendRecordGrid','sheet.writeAnalysisCells'].includes(kind));
+  const gridEdits = ast.gridEdits.filter((item: Record<string, unknown>,index: number) => ast.metadataCatalog || index <= boundary
     || (item.sheetId ?? item.sheet) !== sheetId || !changed.has(item.cell));
   const dirtyNodeIds = new Set(ast.dirtyNodeIds);
   for (const {edit,nodeId} of plans) {
@@ -1508,21 +1509,21 @@ function commitCellMutations(ast, plans) {
     sharedStrings,
     ...(sharedStrings !== ast.sharedStrings && {sharedStringCountsDirty:true}),
     metadataCatalog: metadata?.catalog ?? ast.metadataCatalog,
-    preview: updatePreviewCells(ast, worksheets.get(sheetId), sheetId, plans, shape),
+    preview: updatePreviewCells(ast, worksheets.get(sheetId), sheetId, plans, shape!),
     dirtyNodeIds: Object.freeze([...dirtyNodeIds]),
     gridEdits: Object.freeze(gridEdits),
-    formulaCacheEdits: Object.freeze(ast.formulaCacheEdits.filter(edit => edit.sheetId !== sheetId || !changed.has(edit.reference))),
+    formulaCacheEdits: Object.freeze(ast.formulaCacheEdits.filter((edit: SpreadsheetEdit) => edit.sheetId !== sheetId || !changed.has(edit.reference))),
   });
 }
 
-function cellMutations(ast, command) {
+function cellMutations(ast: SpreadsheetSnapshot, command: SpreadsheetEdit) {
   if (command.kind === 'sheet.setTypedCell') {
     return [normalizeMutation(command.sheetId, command.cell, command.content, command.formula, 'sheet.setTypedCell')];
   }
   if (command.kind === 'sheet.setCell') {
     if (command.richTextEdits && typeof command.value === 'string' && command.formula === undefined) {
       const sheet = ast.workbook.sheets.find(({id,name}) => id === command.sheet || name === command.sheet);
-      const prior = ast.worksheets.get(sheet?.id)?.cells.find(cell => cell.reference === command.cell)?.content;
+      const prior = ast.worksheets.get(sheet?.id!)?.cells.find((cell: XlsxWorksheetCellModel) => cell.reference === command.cell)?.content;
       const source = prior?.kind === 'sharedString' ? ast.sharedStrings?.[prior.index] : prior?.value;
       const rich = {kind:'inlineString',value:editXlsxRichString(source,command.richTextEdits,command.value)};
       return [normalizeMutation(command.sheet,command.cell,rich,undefined,'sheet.setTypedCell')];
@@ -1544,7 +1545,7 @@ function cellMutations(ast, command) {
   return mutations;
 }
 
-function normalizeMutation(sheet, cell, content, formula, materializeKind, value) {
+function normalizeMutation(sheet: string, cell: string, content: Record<string, any>, formula: Record<string, any> | undefined, materializeKind: string, value?: unknown) {
   if (typeof sheet !== 'string' || !sheet) throw new TypeError('XLSX sheet identity must be non-empty text');
   cell = formatXlsxCellReference(parseXlsxCellReference(cell));
   if (!content || typeof content !== 'object' || Array.isArray(content) || typeof content.kind !== 'string') {
@@ -1558,19 +1559,19 @@ function normalizeMutation(sheet, cell, content, formula, materializeKind, value
 }
 
 // Shared with the read-only availability projection. Never build an edit draft here.
-export function validateScalarInput(ast, command) {
-  const [mutation] = cellMutations(ast, command);
-  validateXlsxTypedCellContent(mutation.content, mutation.formula, ast.sharedStrings.length,
-    xlsxCalendarSystem(ast.workbook), mutation.cell);
-  if (mutation.content.kind === 'date' && ast.workbook.conformance !== 'strict')
-    xlsxIsoDateSerial(mutation.content.iso, xlsxCalendarSystem(ast.workbook));
-  const worksheet = ast.worksheets.get(mutation.sheet);
-  if (worksheet) assertCellDestination(ast,worksheet,parseXlsxCellReference(mutation.cell),mutation.cell);
+export function validateScalarInput(ast: SpreadsheetSnapshot, command: SpreadsheetEdit) {
+  const [mutation] = cellMutations(ast, command)!;
+  validateXlsxTypedCellContent(mutation!.content as Parameters<typeof validateXlsxTypedCellContent>[0], mutation!.formula as Parameters<typeof validateXlsxTypedCellContent>[1], ast.sharedStrings.length,
+    xlsxCalendarSystem(ast.workbook), mutation!.cell);
+  if (mutation!.content.kind === 'date' && ast.workbook.conformance !== 'strict')
+    xlsxIsoDateSerial(mutation!.content.iso, xlsxCalendarSystem(ast.workbook));
+  const worksheet = ast.worksheets.get(mutation!.sheet);
+  if (worksheet) assertCellDestination(ast,worksheet,parseXlsxCellReference(mutation!.cell),mutation!.cell);
 }
 
 // Report only the offending address and field. A failed edit may contain
 // private cell contents or a formula, so never echo the supplied value.
-export function scalarFailure(error, command) {
+export function scalarFailure(error: Record<string, any>, command: SpreadsheetEdit) {
   const code=error.code ?? (error instanceof RangeError || error instanceof TypeError ? 'XLSX_INVALID_ARGUMENT' : 'XLSX_COMMAND_FAILED');
   let validAddress=true;
   try { parseXlsxCellReference(command.cell); } catch { validAddress=false; }
@@ -1581,7 +1582,7 @@ export function scalarFailure(error, command) {
     retryable:error.retryable ?? false};
 }
 
-function typedContent(value, formula) {
+function typedContent(value: number | boolean | string, formula?: string) {
   if (value === null) return Object.freeze({ kind: 'blank' });
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) throw new TypeError('XLSX cell number must be finite');
@@ -1594,7 +1595,7 @@ function typedContent(value, formula) {
     : Object.freeze({ kind: 'formulaString', value });
 }
 
-function semanticCell(workbook, sheetId, address, reference, content, formula, previous) {
+function semanticCell(workbook: Record<string, any>, sheetId: string, address: string, reference: XlsxCellReference, content: Record<string, any>, formula: {kind:string; text?:string} | undefined, previous: Record<string, any>) {
   const {conformance,displayImages}=workbook;
   const displayImage=displayImageBinding(displayImages,formula);
   if (content.kind === 'blank' && formula === undefined && !previous?.metadata && previous?.styleIndex === undefined && !previous?.phonetic) return undefined;
@@ -1613,20 +1614,20 @@ function semanticCell(workbook, sheetId, address, reference, content, formula, p
   });
 }
 
-function updatePreviewCells(ast, worksheet, sheetId, plans, shape) {
+function updatePreviewCells(ast: SpreadsheetSnapshot, worksheet: Record<string, any>, sheetId: string, plans: any[], shape: Record<string, any>) {
   // New cells without a row or column style use the workbook's style 0.
   // Share the fallback within this edit instead of copying the presentation map.
-  let defaultStyle, defaultPaint;
+  let defaultStyle: any, defaultPaint;
   const preview = ast.preview;
   const workbook = preview.workbook;
-  const sheets = workbook.sheets.map(sheet => {
+  const sheets = workbook.sheets.map((sheet: Record<string, any>) => {
     if (sheet.id !== sheetId) return sheet;
     const rows = sheet.rows.slice();
     const newRows = [];
     for (const [index, updates] of Map.groupBy(plans,plan => plan.reference.row)) {
       const offset = rowOffset(rows,index);
       const prior = rows[offset]?.index === index ? rows[offset] : undefined;
-      const items = new Map((prior?.cells ?? []).map(cell => [cell.ref,cell]));
+      const items = new Map<string, Record<string, any>>((prior?.cells ?? []).map((cell: Record<string, unknown>) => [cell.ref,cell]));
       for (const { address, reference, content, formula, nextSemantic } of updates) {
         const previous = items.get(address);
         if (!nextSemantic) { items.delete(address); continue; }
@@ -1636,7 +1637,7 @@ function updatePreviewCells(ast, worksheet, sheetId, plans, shape) {
         const baseValue = raw ?? previewValue(content);
         const value = nextSemantic.displayImage?.issue==='missing-id' ? '#REF!' :
           rich ? rich.displayText ?? fallbackText(rich) ?? baseValue : baseValue;
-        const { cellImage:_oldImage, dataType: _previousType, richText: _previousRich, textKind: _previousKind, temporal: _previousTemporal, ...old } = previous ?? {};
+        const { cellImage:_oldImage, dataType: _previousType, richText: _previousRich, textKind: _previousKind, temporal: _previousTemporal, ...old } = (previous ?? {});
         const style = worksheet.cellPresentations.get(address)?.resolvedStyle
           ?? (defaultStyle ??= resolveXlsxStyle(ast.textResources?.styles, ast.textResources?.theme, 0));
         const date = content.kind === 'date' ? xlsxCellDisplayPresentation(content,style.numberFormat?.code,xlsxCalendarSystem(ast.workbook)) : undefined;
@@ -1647,7 +1648,7 @@ function updatePreviewCells(ast, worksheet, sheetId, plans, shape) {
             relationshipId:picture.relationshipId,alt:picture.alt??'',
             ...(nextSemantic.displayImage?.picture && {displayMode:nextSemantic.displayImage.mode})}} : {}),
           ...previewTextDetails(nextSemantic, ast.sharedStrings, worksheet.phoneticProperties, ast.textResources),
-          style: old.style ?? (style === defaultStyle ? defaultPaint ??= Object.freeze(previewCellStyle(style)) : previewCellStyle(style)),
+          style: (old as Record<string, any>).style ?? (style === defaultStyle ? defaultPaint ??= Object.freeze(previewCellStyle(style)) : previewCellStyle(style)),
           ...(rich ? { dataType: previewDataType(rich, sheet.showDataTypeIcons ?? true) } : {}),
           ...(date ? { temporal:date.temporal,value:date.displayValue } : {}),
           rawValue: content.kind==='blank' ? undefined : rawPreviewValue(content),
@@ -1658,23 +1659,23 @@ function updatePreviewCells(ast, worksheet, sheetId, plans, shape) {
           : edited);
       }
       const row = Object.freeze({ ...prior,index,
-        cells: Object.freeze([...items.values()].sort((left,right) => left.column-right.column)) });
+        cells: Object.freeze([...items.values()].sort((left: Record<string, any>,right: Record<string, any>) => left.column-right.column)) });
       if (prior) rows[offset] = row;
       else if (items.size) newRows.push(row);
     }
     if (newRows.length) {
       for (const row of newRows) rows.push(row);
-      rows.sort((a,b) => a.index-b.index);
+      rows.sort((a: Record<string, any>,b: Record<string, any>) => a.index-b.index);
     }
-    const present = shape && new Set(shape.rows.map(row=>row.index));
+    const present = shape && new Set(shape.rows.map((row: Record<string, any>)=>row.index));
     return Object.freeze({ ...sheet,
       ...(shape && {maxRow: Math.max(shape.maxRow,shape.rows.at(-1)?.index ?? 0),maxColumn:shape.maxColumn}),
-      rows: Object.freeze(present ? rows.filter(row=>row.cells.length || present.has(row.index)) : rows) });
+      rows: Object.freeze(present ? rows.filter((row: Record<string, any>)=>row.cells.length || present.has(row.index)) : rows) });
   });
   return Object.freeze({ ...preview, workbook: Object.freeze({ ...workbook, sheets: Object.freeze(sheets) }) });
 }
 
-function previewValue(content) {
+function previewValue(content: Record<string, any>) {
   if (content.kind === 'date') return content.iso;
   if (content.kind === 'boolean') return content.value ? 'TRUE' : 'FALSE';
   if (content.kind === 'inlineString') return content.value?.text ?? '';
@@ -1683,7 +1684,7 @@ function previewValue(content) {
   return content.value ?? '';
 }
 
-function rawPreviewValue(content) {
+function rawPreviewValue(content: Record<string, any>) {
   if (content.kind === 'blank') return '';
   if (content.kind === 'inlineString') return content.value?.text ?? '';
   if (content.kind === 'date') return content.iso;
@@ -1692,11 +1693,11 @@ function rawPreviewValue(content) {
   return String(content.value ?? '');
 }
 
-function storageType(content) {
-  return ({ inlineString: 'inlineStr', boolean: 'b', sharedString: 's', error: 'e', formulaString: 'str', date: 'd' })[content.kind] ?? 'n';
+function storageType(content: Record<string, any>) {
+  return (({ inlineString: 'inlineStr', boolean: 'b', sharedString: 's', error: 'e', formulaString: 'str', date: 'd' }) as Record<string, any>)[content.kind] ?? 'n';
 }
 
-function sameCell(left, right, editKind) {
+function sameCell(left: Record<string, any>, right: Record<string, any>, editKind: string) {
   if (right?.content?.kind === 'date' && left?.storageType !== right.storageType) return false;
   const before = left?.formula;
   const after = right?.formula;
@@ -1708,7 +1709,7 @@ function sameCell(left, right, editKind) {
   return sameCellContent(left?.content, right?.content);
 }
 
-function sameNormalFormula(before, after) {
+function sameNormalFormula(before: Record<string, any>, after: Record<string, any>) {
   const text = xlsxStoredFormulaText(after.text);
   return xlsxStoredFormulaText(before.text) === text
     && (before.preserveSpace ?? false) === (after.preserveSpace === true || /^\s|\s$/u.test(text))
@@ -1716,9 +1717,9 @@ function sameNormalFormula(before, after) {
     && (before.assignsValueToName ?? false) === (after.assignsValueToName ?? false);
 }
 
-function sameCellContent(before, after) {
+function sameCellContent(before: Record<string, any>, after: Record<string, any>) {
   if (before?.kind === 'number' && after?.kind === 'number') return before.value === after.value;
-  const simpleInline = content => content?.kind === 'inlineString' && content.value?.kind === 'plain'
+  const simpleInline = (content: Record<string, any>) => content?.kind === 'inlineString' && content.value?.kind === 'plain'
     && !content.value.phoneticRuns?.length && !content.value.phoneticProperties;
   if (simpleInline(before) && simpleInline(after)) {
     return before.value.text === after.value.text
@@ -1728,7 +1729,7 @@ function sameCellContent(before, after) {
   return isDeepStrictEqual(before, after);
 }
 
-function cellReference(row, column) {
+function cellReference(row: number, column: number) {
   let value = column;
   let letters = '';
   while (value > 0) {
@@ -1741,6 +1742,6 @@ function cellReference(row, column) {
   return address;
 }
 
-function noChange(ast) {
+function noChange(ast: SpreadsheetSnapshot) {
   return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]), structuralChanges: Object.freeze([]) });
 }

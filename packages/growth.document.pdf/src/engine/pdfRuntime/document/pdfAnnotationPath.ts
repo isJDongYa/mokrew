@@ -3,7 +3,7 @@ import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 const pathSubtypes = new Set(['Ink', 'Polygon', 'PolyLine']);
 
 export function supportsPdfAnnotationPath(document: Parameters<typeof effectivePdfVersion>[0], subtype: string) {
-    const majorVersion = Number(effectivePdfVersion(document).split('.')[0]);
+    const majorVersion = Number(effectivePdfVersion(document)!.split('.')[0]);
     return majorVersion >= 2 && pathSubtypes.has(subtype);
 }
 

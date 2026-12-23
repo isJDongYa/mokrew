@@ -28,7 +28,7 @@ function cidDescriptorDetails(document: PdfDocumentModel, descriptor: PdfDictVal
     const style=pdfDictFromValue(pdfDictValue(document.objects,descriptor,'Style'));
     const classification=pdfDictValue(document.objects,style,'Panose');
     const bytes=typeof classification==='string' ? Buffer.from(classification,'latin1')
-        : classification?.kind==='hex-bytes' ? classification.data : undefined;
+        : (classification as { kind?: string } | undefined)?.kind==='hex-bytes' ? (classification as {data: Buffer}).data : undefined;
     const overrides=pdfDictFromValue(pdfDictValue(document.objects,descriptor,'FD'));
     const glyphClassMetrics=Object.fromEntries(Object.entries(overrides?.entries ?? {}).flatMap(([glyphClass,value]) => {
         const metrics=fontDescriptorMetrics(document,resolvedDict(document,value));

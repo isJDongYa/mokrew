@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
@@ -8,8 +8,8 @@ import { pptxRelationshipsFor } from './package.js';
 import { attribute, elementChildrenInNamespace, firstChild, firstChildInNamespace, root } from './editorXmlSupport.js';
 
 export const drawingNamespace = 'http://schemas.microsoft.com/office/drawing/2008/diagram';
-export const isDiagram = node => /\/drawingml\/(?:2006\/)?diagram$/u.test(node?.name?.namespaceUri ?? '');
-export const relationshipAttribute = (node, name) => node?.attributes.find(attribute => attribute.name.localName === name
+export const isDiagram = (node: OoxmlXmlElement | undefined) => /\/drawingml\/(?:2006\/)?diagram$/u.test(node?.name?.namespaceUri ?? '');
+export const relationshipAttribute = (node: OoxmlXmlElement | undefined, name: string | undefined) => node?.attributes.find(attribute => attribute.name.localName === name
   && /\/relationships$/u.test(attribute.name.namespaceUri))?.value;
 export const partDefinition = {
   data: ['dm', 'diagramData', 'dataModel'],
@@ -18,8 +18,8 @@ export const partDefinition = {
   colors: ['cs', 'diagramColors', 'colorsDef'],
 };
 
-function readPart(context, records, id, kind, rootName) {
-  const relation = records.get(id);
+function readPart(context: Record<string, any>, records: Map<string, any>, id: string | undefined, kind: string | undefined, rootName: string | undefined) {
+  const relation = records.get(id!);
   if (!relation?.type.endsWith('/' + kind) || relation.targetMode !== 'Internal'
     || !context.entries.has(relation.resolvedTarget)) return undefined;
   const partPath = relation.resolvedTarget;
@@ -39,7 +39,7 @@ function readPart(context, records, id, kind, rootName) {
   return { partPath, relation, document, element };
 }
 
-export function diagramDrawingExtension(data) {
+export function diagramDrawingExtension(data: OoxmlXmlElement) {
   if (!isDiagram(data)) return undefined;
   const namespace = data.name.namespaceUri;
   const list = firstChildInNamespace(data, 'extLst', namespace);
@@ -49,7 +49,7 @@ export function diagramDrawingExtension(data) {
   return extensions.length === 1 ? extensions[0] : undefined;
 }
 
-export function diagramSource(graphic, context) {
+export function diagramSource(graphic: OoxmlXmlElement | undefined, context: Record<string, any>) {
   const related = firstChild(graphic, 'relIds');
   if (!isDiagram(related)) return undefined;
   const parts = Object.fromEntries(Object.entries(partDefinition).map(([slot, [name, kind, rootName]]) => [
@@ -63,6 +63,6 @@ export function diagramSource(graphic, context) {
   const slideDrawing = readPart(context, context.relationshipMap, id, 'diagramDrawing', 'drawing');
   const internalDrawing = slideDrawing ? undefined : readPart(context, internal, id, 'diagramDrawing', 'drawing');
   parts.drawing = slideDrawing ?? internalDrawing;
-  if (parts.drawing) parts.drawing.ownerSlot = internalDrawing ? 'data' : 'slide';
+  if (parts.drawing) (parts.drawing as Record<string, any>).ownerSlot = internalDrawing ? 'data' : 'slide';
   return parts;
 }

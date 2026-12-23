@@ -134,7 +134,7 @@ export function createPdfSecurityContext(objects: Map<string, PdfIndirectObject>
         const cryptography = options.environmentBonds?.requireById('mokrew.trait.environment.cryptography');
         if (!cryptography?.createDecipheriv || !cryptography?.createHash) throw new TypeError('Certificate-encrypted PDF parsing requires Cryptography');
         if (recipientHasVerifiableMac) {
-            verifyPdfStandaloneMac(options.originalBytes,encryptDict,trailer,recipient.fileKey,cryptography);
+            verifyPdfStandaloneMac(options.originalBytes as Buffer<ArrayBufferLike> | undefined,encryptDict,trailer,recipient.fileKey,cryptography);
             snapshot.integrity = { ...integrity, status:'validated' };
         }
         const key = Buffer.from(recipient.fileKey);
@@ -185,10 +185,10 @@ export function createPdfSecurityContext(objects: Map<string, PdfIndirectObject>
                 return { snapshot, encryptObjectKey };
             }
             if (integrity.location === 'Standalone') {
-                verifyPdfStandaloneMac(options.originalBytes,encryptDict,trailer,authentication.fileKey,cryptography);
+                verifyPdfStandaloneMac(options.originalBytes as Buffer<ArrayBufferLike> | undefined,encryptDict,trailer,authentication.fileKey,cryptography);
             } else {
                 const coverage = options.attachedMacCoverage?.(integrity.signatureRef);
-                verifyPdfAttachedMac(options.originalBytes,encryptDict,coverage,authentication.fileKey,cryptography);
+                verifyPdfAttachedMac(options.originalBytes as Buffer<ArrayBufferLike>,encryptDict,coverage,authentication.fileKey,cryptography);
             }
             snapshot.integrity = { ...integrity, status:'validated' };
         }

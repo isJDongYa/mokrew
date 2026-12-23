@@ -549,7 +549,7 @@ export function applyPptxSlideStructureEdit(entries: Map<string, Uint8Array>, co
   else throw new Error(`Unsupported PPTX slide structure command: ${command.kind}`);
 }
 
-export function applyPptxSlideBackgroundEdit(entries: Map<string, Uint8Array>, command: PresentationEdit, prepareImage: ((...args: any[]) => any) | undefined, designContext = undefined) {
+export function applyPptxSlideBackgroundEdit(entries: Map<string, Uint8Array>, command: PresentationEdit, prepareImage: ((...args: any[]) => any) | undefined, designContext: Record<string, any> | undefined = undefined) {
   const context = designContext ?? slideEditContext(entries, command.slideId);
   const profile = context.inspection.profile;
   const commonSlide = firstChild(context.slideRoot, 'cSld');
@@ -851,7 +851,7 @@ function pptxTransitionSoundAction(context: Record<string, any>, transition: Rec
   return [];
 }
 
-export function pptxStartTransitionSoundElement(profile: PresentationNamespaces, relationshipId: string, loop: boolean, name: string) {
+export function pptxStartTransitionSoundElement(profile: Pick<PresentationNamespaces, 'presentationml' | 'relationshipAttributes'>, relationshipId: string, loop: boolean, name: string) {
   return ooxmlElement(ooxmlName('p', 'sndAc', profile.presentationml), [], [
     ooxmlElement(ooxmlName('p', 'stSnd', profile.presentationml), [
       { name: ooxmlName('', 'loop', ''), value: loop ? '1' : '0' },
@@ -865,7 +865,7 @@ export function pptxStartTransitionSoundElement(profile: PresentationNamespaces,
   ]);
 }
 
-export function pptxStopTransitionSoundElement(profile: PresentationNamespaces) {
+export function pptxStopTransitionSoundElement(profile: Pick<PresentationNamespaces, 'presentationml'>) {
   return ooxmlElement(ooxmlName('p', 'sndAc', profile.presentationml), [], [
     ooxmlElement(ooxmlName('p', 'endSnd', profile.presentationml)),
   ]);

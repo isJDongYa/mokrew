@@ -44,7 +44,7 @@ function readAxis(table: Pivot, orientation: 'row' | 'column', region: NonNullab
       if (group.row <= region.end.row && group.column <= region.end.column) {
         if(!table.showDrill)continue;
         groups.push(group);
-        if (canEditPivotGroup(table,pivotGroupCache(catalog,table),orientation,slot,entry.kind)) {
+        if (canEditPivotGroup(table,pivotGroupCache(catalog!,table),orientation,slot,entry.kind)) {
           toggles.push({row:group.row,column:group.column,pivotId:table.id,rowIndex:index});
         }
       }

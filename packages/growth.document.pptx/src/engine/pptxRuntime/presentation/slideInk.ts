@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PresentationEdit } from '../presentationTypes.js';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { posix } from 'node:path';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
@@ -12,7 +13,7 @@ import { allocatePart, allocateRelationshipId, findParent, relativeTarget, remov
 import { relationshipReferences } from './editorSlideLifecycle.js';
 import { applyPptxAddImageEdit, removeUnusedPptxDeletedShapeRelationships } from './editorShapesMedia.js';
 
-export function applyPptxAddInkEdit(entries, command) {
+export function applyPptxAddInkEdit(entries: Map<string, Uint8Array>, command: PresentationEdit) {
   const { slideId, points, color, width, previewBase64 } = command;
   const bounds = validateBounds(command.bounds);
   const ink = createPptxInkSyntax(points, color, width, bounds);
@@ -36,21 +37,21 @@ export function applyPptxAddInkEdit(entries, command) {
   return [...entries].filter(([part, bytes]) => original.get(part) !== bytes).map(([part]) => part);
 }
 
-export function applyPptxEraseInkEdit(entries, command) {
+export function applyPptxEraseInkEdit(entries: Map<string, Uint8Array>, command: PresentationEdit) {
   const context = slideEditContext(entries, command.slideId);
   const target = requiredShape(context.slideRoot, command.shapeId);
   if (target.name.localName !== 'contentPart') throw new TypeError('PPTX eraser target is not ink');
-  const relationship = context.slide.relationships.find(item => relationshipReferences(target).includes(item.id));
+  const relationship = context.slide.relationships.find((item: Record<string, any>) => relationshipReferences(target).includes(item.id));
   if (!relationship || relationship.targetMode !== 'Internal'
     || ooxmlContentTypeForPart(context.inspection.packageModel.contentTypes, relationship.resolvedTarget) !== PPTX_INK_MIME) {
     throw new TypeError('PPTX eraser target has no InkML part');
   }
   const references = removePptxInkDrawing(context.slideRoot, target);
-  removeUnusedPptxDeletedShapeRelationships(context, references);
+  removeUnusedPptxDeletedShapeRelationships(context, references as string[]);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 
-export function removePptxInkDrawing(root, target) {
+export function removePptxInkDrawing(root: OoxmlXmlElement, target: OoxmlXmlElement) {
   const mc = OOXML_NAMESPACE.markupCompatibility;
   const owner = findParent(root, target);
   if (!owner) throw new Error('PPTX ink parent was not found');
@@ -64,7 +65,7 @@ export function removePptxInkDrawing(root, target) {
   const members = branches.map(branch => ({ branch, children: childOoxmlElements(branch) }));
   const inkId = shapeIdentity(target);
   // An isolated ink carrier pairs one contentPart with one fallback drawing, even when their IDs differ.
-  if (members.every(({ children }) => children.length === 0 || children.length === 1 && ['contentPart', 'pic', 'sp'].includes(children[0].name.localName))) {
+  if (members.every(({ children }) => children.length === 0 || children.length === 1 && ['contentPart', 'pic', 'sp'].includes(children[0]!.name.localName))) {
     const references = relationshipReferences(alternate);
     removeNode(findParent(root, alternate), alternate);
     return references;

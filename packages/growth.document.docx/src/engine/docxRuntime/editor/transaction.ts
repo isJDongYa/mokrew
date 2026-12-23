@@ -316,7 +316,7 @@ export function editDocxParts(
   };
   if ('storyId' in command && command.storyId !== undefined && ['word.replaceImage','word.setImageProperties',
     'word.shiftImageLayer','word.moveImageAnchor','word.deleteDrawing'].includes(command.kind)) {
-    writeStoryPicture(entries, ast, partChanges, command);
+    writeStoryPicture(entries, ast, partChanges, command as Parameters<typeof writeStoryPicture>[3]);
   } else if (command.kind === 'document.removeDigitalSignatures') {
     removeOoxmlDigitalSignatures(entries, ast.container, partChanges);
   } else if(command.kind==='word.anonymizeReviewers'){

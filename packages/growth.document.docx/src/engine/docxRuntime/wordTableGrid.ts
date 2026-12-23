@@ -1,11 +1,11 @@
-// @ts-nocheck
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 
 const gridLimit = 1000;
 
 // Table rows and cells may be wrapped, but nested tables own their own grid.
 // Keep the enclosing controls so a format change can respect content locks.
-export function wordTableMembers(parent, kind, wrappers?: Map<object, object[]>, controls: object[] = []) {
+export function wordTableMembers(parent: OoxmlXmlElement, kind: string, wrappers?: Map<object, object[]>, controls: object[] = []): OoxmlXmlElement[] {
   const ns = parent.name.namespaceUri;
   const members = [];
   for (const node of childOoxmlElements(parent)) {
@@ -23,15 +23,15 @@ export function wordTableMembers(parent, kind, wrappers?: Map<object, object[]>,
   return members;
 }
 
-export function wordTableRowGrid(row, columns?: number, members?: readonly unknown[]) {
-  const ns = row.name.namespaceUri;
-  const children = childOoxmlElements(row).filter(child => child.name.namespaceUri === ns);
+export function wordTableRowGrid(row: OoxmlXmlElement | undefined, columns?: number, members?: readonly OoxmlXmlElement[]) {
+  const ns = row!.name.namespaceUri;
+  const children = childOoxmlElements(row!).filter(child => child.name.namespaceUri === ns);
   const properties = children.find(child => child.name.localName === 'trPr');
   const get = (name: string) => properties && childOoxmlElements(properties).find(child => child.name.namespaceUri === ns && child.name.localName === name);
   const gridValue = (name: string) => boundedGridCount(getOoxmlAttribute(get(name), ns, 'val')) ?? 0;
   const cells = members ?? (children.some(n => ['customXml','sdt'].includes(n.name.localName))
-    ? wordTableMembers(row, 'tc') : children.filter(child => child.name.localName === 'tc'));
-  const occupied = cells.reduce((sum, cell) => sum + wordTableCellSpan(cell), 0);
+    ? wordTableMembers(row!, 'tc') : children.filter(child => child.name.localName === 'tc'));
+  const occupied = cells.reduce((sum: any, cell) => sum + wordTableCellSpan(cell), 0);
   const beforeValue = gridValue('gridBefore');
   const before = columns === undefined || beforeValue < columns ? beforeValue : 0;
   const afterValue = gridValue('gridAfter');
@@ -39,7 +39,7 @@ export function wordTableRowGrid(row, columns?: number, members?: readonly unkno
   return { cells, before, after, occupied, widthBefore: get('wBefore'), widthAfter: get('wAfter') };
 }
 
-export function wordTableCellSpan(cell) {
+export function wordTableCellSpan(cell: OoxmlXmlElement) {
   const ns = cell.name.namespaceUri;
   const properties = childOoxmlElements(cell).find(child => child.name.namespaceUri === ns && child.name.localName === 'tcPr');
   const span = properties && childOoxmlElements(properties).find(child => child.name.namespaceUri === ns && child.name.localName === 'gridSpan');

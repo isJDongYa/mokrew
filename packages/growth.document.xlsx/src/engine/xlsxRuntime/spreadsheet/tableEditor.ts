@@ -380,7 +380,7 @@ export function applyXlsxUpdateTableEdit(entries: Map<string, Uint8Array>, edit:
     if (shift && retained.some((old: Record<string, any>,i: number)=>old && old.name!==columns[i].name))
         throw new Error('调整表格范围时不能同时更改保留列的名称。');
     if (name !== table.name) updateTablePivotSources(entries,context,table,name);
-    const renamed = !shift && rewriteTableNames(entries,context.workbook,context.sheet,table,name,columns);
+    const renamed = !shift && rewriteTableNames(entries,context.workbook,context.sheet as Parameters<typeof rewriteTableNames>[2],table,name,columns);
     const document = readXlsxPartTree(entries, table.partPath);
     const root = requiredTableRoot(document, context, table.partPath);
     if (edit.name!==undefined) {
@@ -402,7 +402,7 @@ export function applyXlsxUpdateTableEdit(entries: Map<string, Uint8Array>, edit:
 function tableContext(entries: OoxmlArchiveEntries, sheetId: string) {
     if (!sheetId) throw new TypeError('XLSX table sheetId must not be empty');
     const inspection = inspectXlsxPackage(entries);
-    const workbook = parseXlsxWorkbookModel(entries);
+    const workbook = parseXlsxWorkbookModel(entries as Map<string, Uint8Array<ArrayBufferLike>>);
     const sheet = workbook.sheets.find(({ id }: { id: string }) => id === sheetId);
     if (!sheet || sheet.kind !== 'worksheet')
         throw new Error(`XLSX editable worksheet was not found: ${sheetId}`);

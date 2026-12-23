@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, findOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { nextListMarker, parseEastAsianLayout, parseRunProperties } from './word.part04.js';
@@ -8,18 +8,18 @@ import { wordArtPresets } from '@mokrew/docx-shared/word-art';
 import { paint } from './wordDiagramDrawing.js';
 
 const wsh = OOXML_NAMESPACE.wordprocessingShape;
-const word = new Set([OOXML_NAMESPACE.wordprocessingml, OOXML_NAMESPACE.strictWordprocessingml]);
-const drawing = new Set([OOXML_NAMESPACE.drawingml, OOXML_NAMESPACE.strictDrawingml]);
-const namespace = (node, families) => node && families.has(node.name.namespaceUri);
-const children = (node, name) => node ? childOoxmlElements(node, undefined, name) : [];
-const pick = (node, families, name) => children(node, name).find(item => namespace(item, families));
-const wsp = (node, name) => childOoxmlElements(node, wsh, name)[0];
-const prop = (node, key) => getOoxmlAttribute(node, undefined, key);
-const point = (value, fallback) => Number.isFinite(Number(value)) && value !== undefined ? Number(value) / 12_700 : fallback;
-const unsignedShort = value => /^\d{1,5}$/u.test(value ?? '') && Number(value) <= 65_535 ? Number(value) : undefined;
-const text = node => node?.children?.filter(child => child.kind === 'text').map(child => child.value).join('') ?? '';
+const word = new Set<string>([OOXML_NAMESPACE.wordprocessingml, OOXML_NAMESPACE.strictWordprocessingml]);
+const drawing = new Set<string>([OOXML_NAMESPACE.drawingml, OOXML_NAMESPACE.strictDrawingml]);
+const namespace = (node: OoxmlXmlElement, families: ReadonlySet<string>) => node && families.has(node.name.namespaceUri);
+const children = (node: OoxmlXmlElement | undefined, name?: string) => node ? childOoxmlElements(node, undefined, name) : [];
+const pick = (node: OoxmlXmlElement | undefined, families: ReadonlySet<string>, name: string) => children(node, name).find(item => namespace(item, families));
+const wsp = (node: OoxmlXmlElement, name: string) => childOoxmlElements(node, wsh, name)[0];
+const prop = (node: OoxmlXmlElement | undefined, key: string) => getOoxmlAttribute(node, undefined, key);
+const point = (value: string | undefined, fallback: number) => Number.isFinite(Number(value)) && value !== undefined ? Number(value) / 12_700 : fallback;
+const unsignedShort = (value: string | undefined) => /^\d{1,5}$/u.test(value ?? '') && Number(value) <= 65_535 ? Number(value) : undefined;
+const text = (node: OoxmlXmlElement) => node?.children?.filter(child => child.kind === 'text').map(child => child.value).join('') ?? '';
 
-function wordArtEffects(properties) {
+function wordArtEffects(properties: OoxmlXmlElement) {
     const { glyphOutline, glyphShadow, glyphFill, glyphReflection, glyphGlow } = parseRunProperties(properties);
     return {
         ...(glyphFill ? { glyphFill } : {}),
@@ -31,25 +31,25 @@ function wordArtEffects(properties) {
     };
 }
 
-function directBoxRun(properties, wordArt) {
+function directBoxRun(properties: OoxmlXmlElement | undefined, wordArt: boolean) {
     const font = prop(pick(properties, word, 'sz'), 'val');
     const fonts = pick(properties, word, 'rFonts');
     const fontFamily = prop(fonts, 'ascii');
     const eastAsiaFont = prop(fonts, 'eastAsia');
     const color = prop(pick(properties, word, 'color'), 'val');
-    const explicit = kind => {
+    const explicit = (kind: string) => {
         const flag = pick(properties, word, kind);
-        return flag ? !['false', '0', 'off'].includes(prop(flag, 'val')) : undefined;
+        return flag ? !['false', '0', 'off'].includes(prop(flag, 'val')!) : undefined;
     };
     const layout=parseEastAsianLayout(pick(properties,word,'eastAsianLayout'));
-    return { ...(wordArt ? wordArtEffects(properties) : {}), ...(layout?{eastAsianLayout:layout}:{}), ...(font && Number(font) > 0 ? { fontSize: Number(font) / 2 } : {}),
+    return { ...(wordArt ? wordArtEffects(properties!) : {}), ...(layout?{eastAsianLayout:layout}:{}), ...(font && Number(font) > 0 ? { fontSize: Number(font) / 2 } : {}),
         ...(fontFamily ? { fontFamily } : {}), ...(eastAsiaFont ? { eastAsiaFont } : {}),
         ...(/^[0-9a-f]{6}$/iu.test(color ?? '') ? { color: '#' + color } : {}),
         ...(pick(properties,word,'rtl') ? {rightToLeft:explicit('rtl')} : {}),
         bold: explicit('b'), italic: explicit('i') };
 }
 
-function wordStoryParagraph(paragraph,insideRuby=false,readPicture,wordArt=false,styles) {
+function wordStoryParagraph(paragraph: OoxmlXmlElement,insideRuby=false,readPicture?: (...args: any[]) => any,wordArt=false,styles?: Record<string, any>) {
     const nativeId = getOoxmlAttribute(paragraph, OOXML_NAMESPACE.word2010, 'paraId');
     const style = pick(paragraph, word, 'pPr');
     const directParagraphFormat = parseParagraphProperties(style);
@@ -66,7 +66,7 @@ function wordStoryParagraph(paragraph,insideRuby=false,readPicture,wordArt=false
             language:prop(pick(settings,word,'lid'),'val'),fontSize:Number(prop(pick(settings,word,'hps'),'val'))/2||6,
             baseFontSize:Number(prop(pick(settings,word,'hpsBaseText'),'val'))/2||11,
             alignment:prop(pick(settings,word,'rubyAlign'),'val')}:undefined;
-        const renderText = child => {
+        const renderText = (child: OoxmlXmlElement) => {
             if (!namespace(child, word)) return '';
             if (child.name.localName === 't') return text(child);
             if (child===phonetic && ruby)return ruby.baseRuns.map(r=>r.text).join('');
@@ -74,7 +74,7 @@ function wordStoryParagraph(paragraph,insideRuby=false,readPicture,wordArt=false
             if (['br', 'cr'].includes(child.name.localName)) return '\n';
             return '';
         };
-        const format = defaults ? styles.run(properties, defaults.run) : directBoxRun(properties, wordArt);
+        const format = defaults ? styles!.run(properties, defaults.run) : directBoxRun(properties, wordArt);
         if (ruby) format.ruby = ruby;
         const result = [];
         let contents = '';
@@ -89,35 +89,35 @@ function wordStoryParagraph(paragraph,insideRuby=false,readPicture,wordArt=false
         return result;
     });
     return { runs, ...(defaults ? { directParagraphFormat,
-            ...(!runs.length ? { paragraphMark: styles.run(pick(style,word,'rPr'),defaults.run) } : {}) } : {}),
+            ...(!runs.length ? { paragraphMark: styles!.run(pick(style,word,'rPr'),defaults.run) } : {}) } : {}),
         ...(Object.keys(paragraphFormat).length ? {paragraphFormat} : {}), ...(nativeId ? { nativeId } : {}), ...(alignment ? { alignment } : {}), text: runs.map(run => run.text).join('') };
 }
 
 export {wordArtPresets};
 
-export function wordArtPreset(shape) {
+export function wordArtPreset(shape: OoxmlXmlElement | undefined) {
     const body = shape && wsp(shape, 'bodyPr');
     const preset = prop(pick(body, drawing, 'prstTxWarp'), 'prst');
-    return wordArtPresets.includes(preset) ? preset : undefined;
+    return (wordArtPresets as readonly (string | undefined)[]).includes(preset) ? preset : undefined;
 }
 
-export function wordArtTextNode(shape) {
+export function wordArtTextNode(shape: OoxmlXmlElement) {
     return wordArtPreset(shape) ? singleTextNode(shape) : undefined;
 }
 
-export function wordShapeInsets(body) {
+export function wordShapeInsets(body: OoxmlXmlElement | undefined) {
     return {
         left: Math.max(0, point(prop(body, 'lIns'), 7.2)), right: Math.max(0, point(prop(body, 'rIns'), 7.2)),
         top: Math.max(0, point(prop(body, 'tIns'), 3.6)), bottom: Math.max(0, point(prop(body, 'bIns'), 3.6)),
     };
 }
 
-export function readWordTextBox(drawingElement, theme, readPicture, numbering, styles: Record<string, any> | undefined = undefined) {
+export function readWordTextBox(drawingElement: OoxmlXmlElement, theme: Record<string, string>, readPicture: any, numbering: any, styles: Record<string, any> | undefined = undefined) {
     if (!drawingElement) return;
     const shapes = drawingElement.name?.namespaceUri===wsh && drawingElement.name.localName==='wsp'
         ? [drawingElement] : findOoxmlElements(drawingElement, wsh, 'wsp');
     if (shapes.length !== 1) return;
-    const shape = shapes[0];
+    const shape = shapes[0]!;
     const initial = wsp(shape, 'txbx');
     const linked = wsp(shape, 'linkedTxbx');
     if (!initial && !linked) return;
@@ -129,15 +129,15 @@ export function readWordTextBox(drawingElement, theme, readPicture, numbering, s
     const surface = wsp(shape, 'spPr');
     const line = pick(surface, drawing, 'ln');
     const direction = prop(body, 'vert');
-    const rotatedLegacy = ['true', '1'].includes(prop(shape, 'normalEastAsianFlow'));
+    const rotatedLegacy = ['true', '1'].includes(prop(shape, 'normalEastAsianFlow')!);
     const paragraphs = children(contents, 'p').filter(node => namespace(node, word));
     const editable = Boolean(initial && contents && !preset)
-        && childOoxmlElements(contents).every(item => paragraphs.includes(item))
+        && childOoxmlElements(contents!).every(item => paragraphs.includes(item))
         && paragraphs.every(paragraph => childOoxmlElements(paragraph).every(item => namespace(item, word)
             && (item.name.localName === 'pPr' || item.name.localName === 'r' && childOoxmlElements(item).every(child =>
                 namespace(child, word) && ['rPr', 't', 'tab', 'br', 'cr', 'noBreakHyphen', 'softHyphen','ruby'].includes(child.name.localName)))));
     const simple = Boolean(initial && contents)
-        && childOoxmlElements(contents).every(item => paragraphs.includes(item))
+        && childOoxmlElements(contents!).every(item => paragraphs.includes(item))
         && paragraphs.every(paragraph => childOoxmlElements(paragraph).every(run => namespace(run, word)
             && run.name.localName === 'r' && childOoxmlElements(run).every(child => namespace(child, word) && ['t','tab','br','cr'].includes(child.name.localName))));
     // A box owns its own list counters, including when its overflow is
@@ -146,8 +146,8 @@ export function readWordTextBox(drawingElement, theme, readPicture, numbering, s
     // Only an independent horizontal text box uses this paragraph layout.
     // Linked stories, rotated text and shape captions have their own flows.
     const independent = initial && !linked && prop(initial,'id') === undefined && !preset && !rotatedLegacy
-        && (direction ?? 'horz') === 'horz' && ['1','true'].includes(prop(wsp(shape,'cNvSpPr'),'txBox'));
-    const readParagraph = p => {
+        && (direction ?? 'horz') === 'horz' && ['1','true'].includes(prop(wsp(shape,'cNvSpPr'),'txBox')!);
+    const readParagraph = (p: any) => {
         const parsed = wordStoryParagraph(p,false,readPicture,Boolean(preset),independent ? styles : undefined);
         const {numberingId,numberingLevel=0} = parsed.paragraphFormat ?? {};
         if (numbering && numberingId && numberingId !== '0') {
@@ -175,7 +175,7 @@ export function readWordTextBox(drawingElement, theme, readPicture, numbering, s
     };
 }
 
-export function shapeCaption(story, inherit) {
+export function shapeCaption(story: Record<string, any>, inherit: (...args: any[]) => any) {
     const paragraph = story?.shapeLabel && story.paragraphs[0];
     const run = paragraph?.runs?.[0];
     if (!run) return;

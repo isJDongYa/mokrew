@@ -111,7 +111,7 @@ export function filterIconReader(sheet:Sheet,system:string,ast?:unknown) {
   return (cell:Cell)=>{
     const value=numeric(cell,system);
     if(value===undefined)return !cell.content&&cell.formula?undefined:null;
-    const rules=conditionalMatches(context,sheet,cell,value);
+    const rules=conditionalMatches(context as Parameters<typeof conditionalMatches>[0],sheet,cell,value);
     for(const {activeVisual:visual} of rules)
       if(visual?.kind==='iconSet')return visual.iconSet+':'+visual.iconIndex;
     return null;

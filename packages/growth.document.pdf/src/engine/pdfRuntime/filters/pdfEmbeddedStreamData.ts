@@ -68,5 +68,5 @@ export function resolvePdfStreamStorage(objects: ObjectTable, stream: Stream, op
 
 export function decodePdfEmbeddedStreamData(objects: ObjectTable = emptyObjects, stream: Stream, options: DecodeOptions = {}) {
     const source = resolvePdfStreamStorage(objects,stream,options);
-    return decodePdfStreamData(source.data,normalizedDictionary(objects,source.dict),source.options);
+    return decodePdfStreamData(source.data,normalizedDictionary(objects,source.dict as Parameters<typeof normalizedDictionary>[1]),source.options);
 }

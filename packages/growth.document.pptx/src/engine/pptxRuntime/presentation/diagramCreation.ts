@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { isPptxDiagramComposite, pptxDiagramComposite } from '@mokrew/pptx-shared/pptx-diagram-layouts';
 import { processDiagramLayout } from '@mokrew/document/drawing/process-diagram';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -10,7 +10,7 @@ const simpleStyle = 'urn:microsoft.com/office/officeart/2005/8/quickstyle/simple
 const basePalette = 'urn:microsoft.com/office/officeart/2005/8/colors/accent1_2';
 const pictureLayout = 'urn:mokrew:drawingml:layout/picture-caption-list/1';
 
-export function createPptxDiagramNodes({ profile, selection, identity, ids, newId }) {
+export function createPptxDiagramNodes({ profile, selection, identity, ids, newId }: Record<string, any>) {
   const p = makeElements('p', profile.presentationml);
   const a = makeElements('a', profile.drawingml);
   const diagramNamespace = profile.drawingml.replace(/\/main$/u, '/diagram');
@@ -20,13 +20,13 @@ export function createPptxDiagramNodes({ profile, selection, identity, ids, newI
     dsp: cacheNamespace, r: profile.relationshipAttributes }).map(([prefix, value]) => ({
     name: ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns), value,
   }));
-  const r = (name, value) => ({ name: ooxmlName('r', name, profile.relationshipAttributes), value });
+  const r = (name: string | undefined, value: unknown) => ({ name: ooxmlName('r', name!, profile.relationshipAttributes), value });
   const graphic = p('graphicFrame', {}, [
     p('nvGraphicFramePr', {}, [p('cNvPr', identity), p('cNvGraphicFramePr'), p('nvPr')]),
     transformElement(selection.bounds, profile, 'p', profile.presentationml),
     a('graphic', {}, [a('graphicData', { uri: diagramNamespace }, [
       d('relIds', {}, [], [['dm','data'], ['lo','layout'], ['qs','quickStyle'], ['cs','colors']]
-        .map(([key,slot]) => r(key, ids[slot]))),
+        .map(([key,slot]) => r(key, ids[slot!]))),
     ])]),
   ]);
   graphic.attributes.push(...declarations);
@@ -35,40 +35,40 @@ export function createPptxDiagramNodes({ profile, selection, identity, ids, newI
   return { graphic, documents, images };
 }
 
-function makeElements(prefix, namespace) {
-  return (name, attrs = {}, children = [], references = []) => ooxmlElement(ooxmlName(prefix, name, namespace),
+function makeElements(prefix: string, namespace: string) {
+  return (name: string, attrs = {}, children: OoxmlXmlElement[] = [], references: any[] = []) => ooxmlElement(ooxmlName(prefix, name, namespace),
     [...Object.entries(attrs).map(([key, value]) => ({ name: ooxmlName('', key, ''), value: String(value) })), ...references], children);
 }
 
-function makeDiagramParts({ profile, a, d, s }, selection, drawingId, newId) {
+function makeDiagramParts({ profile, a, d, s }: Record<string, any>, selection: Record<string, any>, drawingId: string, newId: (...args: any[]) => any) {
   const picture = selection.picture;
-  const outline = !picture && selection.cards.some(card => card.level > 0);
+  const outline = !picture && selection.cards.some((card: Record<string, any>) => card.level > 0);
   const composite = isPptxDiagramComposite(selection.layout) ? pptxDiagramComposite(selection.layout, selection.cards.length) : undefined;
   const category = composite ? selection.layout : outline ? 'hierarchy' : picture ? 'picture' : 'process';
   const title = composite ? composite.title : outline ? 'Hierarchy' : picture ? 'Captioned pictures' : 'Horizontal process';
   const layoutId = composite ? composite.id : outline ? 'urn:microsoft.com/office/officeart/2005/8/layout/hierarchy1' : picture ? pictureLayout : processDiagramLayout;
-  const scheme = (role, transforms = []) => a('schemeClr', { val: role }, transforms);
-  const fill = role => a('solidFill', {}, [scheme(role)]);
-  const textBody = (make, tag, label, level) => make(tag, {}, [
+  const scheme = (role: string, transforms: any[] = []) => a('schemeClr', { val: role }, transforms);
+  const fill = (role: string) => a('solidFill', {}, [scheme(role)]);
+  const textBody = (make: (...args: any[]) => any, tag: string, label: string, level?: unknown) => make(tag, {}, [
     a('bodyPr', { anchor: 'ctr', wrap: 'square' }), a('lstStyle'),
     a('p', {}, [a('pPr', { algn: 'ctr', ...(level === undefined ? {} : { lvl: level }) }), a('r', {}, [a('rPr', { sz: 1500 }, [fill('lt1')]), textElement(label, profile)])]),
   ]);
-  const style = (make, line = 1) => make('style', {}, [
+  const style = (make: (...args: any[]) => any, line = 1) => make('style', {}, [
     a('lnRef', { idx: line }), a('fillRef', { idx: 1 }), a('effectRef', { idx: 0 }), a('fontRef', { idx: 'minor' }, [scheme('lt1')]),
   ]);
-  const cardShape = (id, geometry, bounds, paint, text) => s('sp', { modelId: id }, [
+  const cardShape = (id: string, geometry: string, bounds: { x: number; y: number; width: number; height: number }, paint: OoxmlXmlElement, text?: string) => s('sp', { modelId: id }, [
     s('nvSpPr', {}, [s('cNvPr', { id: 0, name: text ?? '' }), s('cNvSpPr')]),
     s('spPr', {}, [transformElement(bounds, profile), a('prstGeom', { prst: geometry }, [a('avLst')]), paint,
       text === undefined ? a('ln', {}, [a('noFill')]) : a('ln', { w: 25_400 }, [fill('lt1')])]),
     style(s),
     ...(text === undefined ? [] : [textBody(s, 'txBody', text)]),
   ]);
-  const point = (modelId, type, properties, content = [], extra = {}) => d('pt', { modelId, ...(type ? { type } : {}), ...extra }, [
+  const point = (modelId: string, type: string | undefined, properties: Record<string, any> | undefined, content: any[] = [], extra: Record<string, unknown> = {}) => d('pt', { modelId, ...(type ? { type } : {}), ...extra }, [
     ...(properties ? [d('prSet', properties)] : []), ...content,
   ]);
-  const assoc = (id, semantic, name, role, index = 0) => point(id, 'pres', { presAssocID: semantic, presName: name,
+  const assoc = (id: string, semantic: any, name: string, role: string, index = 0) => point(id, 'pres', { presAssocID: semantic, presName: name,
     presStyleLbl: role, presStyleIdx: index, presStyleCnt: selection.cards.length });
-  const edge = (modelId, type, srcId, destId, srcOrd, extra = {}) => d('cxn', { modelId, type, srcId, destId, srcOrd, destOrd: 0, ...extra });
+  const edge = (modelId: string, type: string, srcId: string, destId: string, srcOrd: unknown, extra: Record<string, unknown> = {}) => d('cxn', { modelId, type, srcId, destId, srcOrd, destOrd: 0, ...extra });
   const root = newId(), present = newId(), flow = newId(), backdrop = newId();
   const points = [point(root, 'doc', { loTypeId: layoutId, loCatId: category, qsTypeId: simpleStyle, qsCatId: 'simple',
     csTypeId: basePalette, csCatId: 'accent1' }, [d('spPr')]), assoc(present, root, composite ? 'composite' : outline ? 'hierChild1' : 'CompostProcess', 'node0')];
@@ -129,7 +129,7 @@ function makeDiagramParts({ profile, a, d, s }, selection, drawingId, newId) {
     }
   }
   const direction = d('alg', { type: 'lin' }, [d('param', { type: 'linDir', val: 'fromL' })]);
-  const layoutShape = (type, reference, alg = 'sp') => d('layoutNode', { name: reference, styleLbl: reference === 'arrow' ? 'bgShp' : 'node1' }, [
+  const layoutShape = (type: string, reference: string, alg = 'sp') => d('layoutNode', { name: reference, styleLbl: reference === 'arrow' ? 'bgShp' : 'node1' }, [
     d('alg', { type: alg }), d('shape', { type }, [d('adjLst')]), d('presOf'), d('constrLst'), d('ruleLst'),
   ]);
   const loop = d('forEach', { name: 'cards', axis: 'ch', ptType: 'node' }, [
@@ -168,26 +168,26 @@ function makeDiagramParts({ profile, a, d, s }, selection, drawingId, newId) {
 // Preserve the source outline as native parOf edges. Presentation nodes describe
 // the separate label, background, subtree and connector layers of each entry.
 function makeOutline({ profile, a, d, s, layoutId, title, selection, point, assoc, edge, cardShape,
-  points, links, shapes, root, present, textBody, fill, style, newId }) {
+  points, links, shapes, root, present, textBody, fill, style, newId }: Record<string, any>) {
   const { width, height } = selection.bounds;
-  const document = { id: root, branch: present, level: -1, depth: 0, children: [] };
+  const document: Record<string, any> = { id: root, branch: present, level: -1, depth: 0, children: [] };
   const ancestors = [document];
-  const entries = selection.cards.map(card => {
-    while (ancestors.length > 1 && ancestors.at(-1).level >= card.level) ancestors.pop();
-    const parent = ancestors.at(-1);
+  const entries = selection.cards.map((card: Record<string, any>) => {
+    while (ancestors.length > 1 && ancestors.at(-1)!.level >= card.level) ancestors.pop();
+    const parent = ancestors.at(-1)!;
     const entry = { ...card, parent, id:newId(), branch:newId(), depth:parent.depth+1,
       ordinal:parent.children.length, children:[] };
     parent.children.push(entry);
     ancestors.push(entry);
     return entry;
   });
-  const depth = Math.max(...entries.map(entry => entry.depth));
-  const column = width * .94 / entries.filter(entry => !entry.children.length).length;
+  const depth = Math.max(...entries.map((entry: Record<string, unknown>) => entry.depth));
+  const column = width * .94 / entries.filter((entry: Record<string, any>) => !entry.children.length).length;
   const row = height * .9 / depth;
   const w = Math.max(1, Math.round(Math.min(column * .85, width * .29)));
   const h = Math.max(1, Math.round(Math.min(row * .69, height * .23)));
   let cursor = width * .03 + column / 2;
-  function arrange(entry) {
+  function arrange(entry: Record<string, any>) {
     const children = entry.children.map(arrange);
     const x = children.length ? (children[0] + children.at(-1)) / 2 : cursor;
     if (!children.length) cursor += column;
@@ -195,14 +195,14 @@ function makeOutline({ profile, a, d, s, layoutId, title, selection, point, asso
     return x;
   }
   document.children.forEach(arrange);
-  const presentEdge = (from, to, n) => links.push(edge(newId(),'presParOf',from,to,n));
-  function connector(id, parent, child) {
+  const presentEdge = (from: unknown, to: unknown, n: number) => links.push(edge(newId(),'presParOf',from,to,n));
+  function connector(id: string, parent: Record<string, any>, child: Record<string, any>) {
     const from = parent.x + w/2, to = child.x + w/2, y = parent.y + h, x = Math.min(from,to)-12700;
     const cx = Math.abs(from-to) + 25400, cy = child.y-y;
     const bounds = { x:Math.round(x), y, width:cx, height:cy };
     const vertices = [[from-x,0],[from-x,cy/2],[to-x,cy/2],[to-x,cy]];
     const path = a('path',{w:cx,h:cy,fill:'none'}, vertices.map(([u,v],index) =>
-      a(index ? 'lnTo' : 'moveTo',{},[a('pt',{x:Math.round(u),y:Math.round(v)})])));
+      a(index ? 'lnTo' : 'moveTo',{},[a('pt',{x:Math.round(u!),y:Math.round(v!)})])));
     shapes.push(s('sp',{modelId:id},[
       s('nvSpPr',{},[s('cNvPr',{id:0,name:''}),s('cNvSpPr')]),
       s('spPr',{},[transformElement(bounds,profile),
@@ -236,9 +236,9 @@ function makeOutline({ profile, a, d, s, layoutId, title, selection, point, asso
     shapes.push(cardShape(background,'rect',box,fill('accent1')),cardShape(caption,'rect',box,a('noFill'),label));
   }
 
-  function subtree(n) {
+  function subtree(n: number): any {
     const role = Math.min(4,n), variant = role === 1 ? '' : String(role), index = role === 1 ? 0 : role;
-    const part = (name,type,styleLbl) => d('layoutNode',{name:name+variant,styleLbl},[
+    const part = (name: string,type: string,styleLbl: string) => d('layoutNode',{name:name+variant,styleLbl},[
       d('alg',{type}),d('shape',{type:'rect'}),d('presOf'),d('constrLst'),d('ruleLst')]);
     const card = d('layoutNode',{name:'composite'+variant},[d('alg',{type:'composite'}),d('presOf'),d('constrLst'),d('ruleLst'),
       part('background','sp','node'+index),part('text','tx','fgAcc'+index)]);
@@ -254,10 +254,10 @@ function makeOutline({ profile, a, d, s, layoutId, title, selection, point, asso
 // Bind each fixed slot to an individual semantic node. Layout constraints are
 // relative to the composite frame so a consumer can also regenerate the cache.
 function makeComposite({ d, a, composite, category, selection, point, assoc, edge, cardShape,
-  points, links, shapes, root, present, textBody, fill, scheme, newId }) {
+  points, links, shapes, root, present, textBody, fill, scheme, newId }: Record<string, any>) {
   const { width, height } = selection.bounds;
-  const constraints = [], slots = [];
-  const place = (box, name, semantic, index, label) => {
+  const constraints: any[] = [], slots: any[] = [];
+  const place = (box: Record<string, any>, name: string, semantic: any, index: number, label?: string) => {
     const background = label === undefined;
     const role = background ? 'bgShp' : 'node1';
     const id = newId();

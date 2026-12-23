@@ -44,7 +44,7 @@ function derived(node: Element, expected: string, paragraph: boolean) {
 
 type Selection = {properties: string; mask: string};
 function selections(context: Context, table: Element) {
-    const parents = tableStyleDefinitions(context,table) as Element[] | undefined;
+    const parents = tableStyleDefinitions(context as Parameters<typeof tableStyleDefinitions>[0],table) as Element[] | undefined;
     if (!parents) return;
     const result = new Map<Element,Selection>();
     if (!parents.length) return result;
@@ -68,8 +68,8 @@ function selections(context: Context, table: Element) {
         };
         const rowMask = select();
         result.set(row,{properties:'trPr',mask:rowMask});
-        let column = rowGrids[index].before;
-        for (const cell of rowGrids[index].cells) {
+        let column = rowGrids[index]!.before;
+        for (const cell of rowGrids[index]!.cells) {
             const span = wordTableCellSpan(cell);
             const all = select(column,span);
             column += span;

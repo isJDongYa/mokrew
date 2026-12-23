@@ -16,7 +16,7 @@ export function scalarValue(cell: Cell, sharedStrings: XlsxReadAst['sharedString
   }
 }
 
-export function formattedXlsxValue(ast: XlsxReadAst, sheet: Worksheet, cell: Cell, value = scalarValue(cell,ast.sharedStrings), inheritedCode?:string) {
+export function formattedXlsxValue(ast: Omit<XlsxReadAst, "kind">, sheet: Worksheet, cell: Cell, value = scalarValue(cell,ast.sharedStrings), inheritedCode?:string) {
   if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE';
   if (value === null) return '';
   const pending = ast.numberFormatRanges?.findLast(rule => rule.sheetId === sheet.id && cell.row >= rule.range.start.row

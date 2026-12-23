@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { pptxEffectById,pptxNumberProperty } from '@mokrew/pptx-shared/pptx-timeline';
 import { effectivePptxTimingValue } from './timingDefaults.js';
 import { paragraphBuilds } from './timingReferences.js';
@@ -8,7 +8,7 @@ import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 
 /** Freeze the owned PresentationML timing syntax subtree for the document snapshot. */
-export function freezePptxTiming(node) {
+export function freezePptxTiming(node: OoxmlXmlElement) {
   if (!node) return undefined;
   if (node.kind === 'element') {
     Object.freeze(node.name);
@@ -17,58 +17,58 @@ export function freezePptxTiming(node) {
       Object.freeze(attribute);
     }
     Object.freeze(node.attributes);
-    for (const child of node.children) freezePptxTiming(child);
+    for (const child of node.children) freezePptxTiming(child as OoxmlXmlElement);
     Object.freeze(node.children);
   }
   return Object.freeze(node);
 }
 
 /** Keep source timing for the compiler and its effective compatibility branch for readers. */
-export function capturePptxTiming(source, effective, shapes) {
+export function capturePptxTiming(source: OoxmlXmlElement | undefined, effective: OoxmlXmlElement | undefined, shapes?: readonly any[]) {
   const direct = isDeepStrictEqual(source, effective);
-  const bounded = new Set();
-  const timing = freezePptxTiming(direct && source && shapes ? readParagraphClicks(source, shapes, bounded) : source);
-  const activeTiming = direct ? timing : freezePptxTiming(effective);
-  return { timing, activeTiming, animations: projectPptxAnimations(activeTiming), timingNodeIds: pptxTimingNodeIds(activeTiming),
+  const bounded = new Set<string>();
+  const timing = freezePptxTiming((direct && source && shapes ? readParagraphClicks(source, shapes, bounded) : source)!);
+  const activeTiming = direct ? timing : freezePptxTiming(effective!);
+  return { timing, activeTiming, animations: projectPptxAnimations(activeTiming!), timingNodeIds: pptxTimingNodeIds(activeTiming),
     ...(bounded.size ? { paragraphClickIds: Object.freeze([...bounded]) } : {}) };
 }
 
-export function pptxTimingNodeIds(timing) {
+export function pptxTimingNodeIds(timing: any) {
   return Object.freeze(descendants(timing, 'cTn').map(node => attribute(node, 'id')).filter(Boolean));
 }
 
-export function projectPptxAnimations(timing) {
+export function projectPptxAnimations(timing: OoxmlXmlElement) {
   if (!timing) return Object.freeze([]);
-  const output = [];
+  const output: any[] = [];
   const buildFor = paragraphBuilds(timing);
-  const clickTrigger = node => {
+  const clickTrigger = (node: OoxmlXmlElement) => {
     const start = firstChild(node, 'stCondLst');
     const condition = elementChildren(start, 'cond').find(item => attribute(item, 'evt') === 'onClick' && firstDescendant(item, 'spTgt'));
     return attribute(firstDescendant(condition, 'spTgt'), 'spid');
   };
-  const walk = (node, inheritedTrigger) => {
+  const walk = (node: OoxmlXmlElement, inheritedTrigger?: string) => {
     const isTimeNode = node.name.localName === 'cTn';
     const shapeTrigger = isTimeNode ? clickTrigger(node) ?? inheritedTrigger : inheritedTrigger;
     const presetId = isTimeNode ? attribute(node, 'presetID') : undefined;
     if (presetId) readEffect(node, presetId, shapeTrigger);
     for (const child of elementChildren(node)) walk(child, shapeTrigger);
   };
-  const readEffect = (node, presetId, shapeTrigger) => {
+  const readEffect = (node: OoxmlXmlElement, presetId: string, shapeTrigger: unknown) => {
     const filter = firstChild(firstChild(node, 'childTnLst'), 'animEffect');
     const timed = attribute(filter,'filter') === 'fade' && attribute(filter,'transition') === 'in' ? filter : node;
     const behavior = firstDescendant(timed, 'cBhvr');
     const target = behavior ? firstChild(firstChild(behavior, 'tgtEl'), 'spTgt') : firstDescendant(node, 'spTgt');
     const condition = firstDescendant(firstChild(node, 'stCondLst'), 'cond');
-    const bookmarkTarget = descendants(condition, 'bmkTgt')
+    const bookmarkTarget = descendants(condition!, 'bmkTgt')
       .find(({ name }) => name.namespaceUri === OOXML_NAMESPACE.powerpoint2010);
     const behaviorTimeNode = firstDescendant(behavior, 'cTn');
     const repeated = attribute(node, 'repeatCount');
-    const timeValue = name => effectivePptxTimingValue('CT_TLCommonTimeNodeData', name, attribute(node, name));
+    const timeValue = (name: string) => effectivePptxTimingValue('CT_TLCommonTimeNodeData', name as Parameters<typeof effectivePptxTimingValue>[1], attribute(node, name));
     // A fade wrapper may delegate its duration to the nested behavior.
     // Resolve that actual duration before applying the schema's zero.
     const authoredDuration = attribute(node, 'dur') ?? (timed !== node ? attribute(behaviorTimeNode, 'dur') : undefined);
     const color = attribute(firstDescendant(firstChild(firstDescendant(node, 'animClr'), 'to'), 'srgbClr'), 'val');
-    const build = buildFor(attribute(target, 'spid'), attribute(node, 'grpId'));
+    const build = buildFor(attribute(target, 'spid')!, attribute(node, 'grpId'));
     const paragraphRange = firstDescendant(target, 'pRg');
     const motion = firstDescendant(node, 'animMotion');
     const angle = optionalInteger(attribute(motion,'rAng'));
@@ -96,19 +96,19 @@ export function projectPptxAnimations(timing) {
       delayMs: condition ? duration(effectivePptxTimingValue('CT_TLTimeCondition', 'delay', attribute(condition, 'delay'))) : undefined,
       durationMs: duration(effectivePptxTimingValue('CT_TLCommonTimeNodeData', 'dur', authoredDuration)),
       repeatCount: repeated,
-      repeatTimes: animationPercentage(repeated),
-      accelerate: animationPercentage(attribute(node, 'accel')),
-      decelerate: animationPercentage(attribute(node, 'decel')),
+      repeatTimes: animationPercentage(repeated!),
+      accelerate: animationPercentage(attribute(node, 'accel')!),
+      decelerate: animationPercentage(attribute(node, 'decel')!),
       ...bouncePercentage(node,'presetBounceEnd'),
-      ...bouncePercentage(bounceHost,'bounceEnd'),
-      color: /^[0-9a-f]{6}$/iu.test(color ?? '') ? '#' + color.toUpperCase() : undefined,
+      ...bouncePercentage(bounceHost!,'bounceEnd'),
+      color: /^[0-9a-f]{6}$/iu.test(color ?? '') ? '#' + color!.toUpperCase() : undefined,
       // A preset hint alone cannot supply a target fill. A native fade with
       // transition="none" still owns a click and an interval in the sequence.
       timingOnly: attribute(node, 'presetClass') === 'emph' && presetId === '1'
         && elementChildren(firstChild(node, 'childTnLst')).length === 1
         && filter?.name.namespaceUri === node.name.namespaceUri && attribute(filter, 'filter') === 'fade'
         && attribute(filter, 'transition') === 'none' && !firstDescendant(node, 'animClr')
-        && duration(authoredDuration) > 0 ? true : undefined,
+        && duration(authoredDuration)! > 0 ? true : undefined,
       motionPath: attribute(motion, 'path'),
       motionOrigin: motion ? effectivePptxTimingValue('CT_TLAnimateMotionBehavior','origin',attribute(motion,'origin')) : undefined,
       motionAngle: angle === undefined ? undefined : angle / 60000,
@@ -125,7 +125,7 @@ export function projectPptxAnimations(timing) {
   return Object.freeze(output);
 }
 
-function bouncePercentage(node,key) {
+function bouncePercentage(node: OoxmlXmlElement | undefined,key: string) {
   const value = node && getOoxmlAttribute(node,OOXML_NAMESPACE.powerpoint2010,key);
   if (value === undefined) return {};
   const text = value.trim();
@@ -134,47 +134,47 @@ function bouncePercentage(node,key) {
   return n === undefined || n < 0 || n > 100 ? { [key+'Invalid']:value } : { [key]:n };
 }
 
-function animationPercentage(value) {
+function animationPercentage(value: string) {
   if (value === undefined || value === 'indefinite') return undefined;
   const number = value.endsWith('%') ? Number.parseFloat(value) : Number(value) / 1000;
   return Number.isFinite(number) ? number : undefined;
 }
 
-function animationTrigger(nodeType) {
+function animationTrigger(nodeType: string | undefined) {
   return ({
     clickEffect: 'onClick',
     withEffect: 'withPrevious',
     afterEffect: 'afterPrevious',
-  })[nodeType] ?? 'onClick';
+  })[nodeType!] ?? 'onClick';
 }
 
-function animationPreset(presetClass, presetId) {
+function animationPreset(presetClass: string | undefined, presetId: number | string) {
   if (presetClass==='path'&&presetId===1)return 'motion-path';
-  return pptxEffectById(presetClass,presetId)?.key ?? `preset-${presetClass ?? 'unknown'}-${presetId}`;
+  return pptxEffectById(presetClass!,presetId as number)?.key ?? `preset-${presetClass ?? 'unknown'}-${presetId}`;
 }
 
 
-function attribute(node, name) {
+function attribute(node: OoxmlXmlElement | undefined, name: string) {
   return getOoxmlAttribute(node, undefined, name);
 }
 
-function elementChildren(node, name) {
+function elementChildren(node: OoxmlXmlElement | undefined, name?: string) {
   return node ? childOoxmlElements(node, undefined, name) : [];
 }
 
-function firstChild(node, name) {
+function firstChild(node: OoxmlXmlElement | undefined, name: string) {
   return elementChildren(node, name)[0];
 }
 
-function descendants(node, name) {
-  const result = [];
+function descendants(node: OoxmlXmlElement, name: string) {
+  const result: any[] = [];
   if (node) visitOoxmlElements(node, child => {
     if (child.name.localName === name) result.push(child);
   });
   return result;
 }
 
-function firstDescendant(node, name) {
+function firstDescendant(node: OoxmlXmlElement | undefined, name: string): OoxmlXmlElement | undefined {
   for (const child of elementChildren(node)) {
     if (child.name.localName === name) return child;
     const result = firstDescendant(child, name);
@@ -182,24 +182,24 @@ function firstDescendant(node, name) {
   }
 }
 
-function compact(value) {
+function compact(value: any) {
   return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined));
 }
 
-function integer(value, fallback) {
+function integer(value: any, fallback: number) {
   return optionalInteger(value) ?? fallback;
 }
 
-function optionalInteger(value) {
+function optionalInteger(value: string | undefined) {
   const parsed = value === undefined ? NaN : Number(value);
   return Number.isSafeInteger(parsed) ? parsed : undefined;
 }
 
-function optionalBoolean(value) {
+function optionalBoolean(value: string | undefined) {
   return value === undefined ? undefined : value === '1' || value === 'true' || value === 'on';
 }
 
-function duration(value) {
+function duration(value: string | undefined) {
   if (value === undefined || value === 'indefinite') return undefined;
   if (/^\d+$/u.test(value)) return Number(value);
   const clock = /^(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)$/u.exec(value);

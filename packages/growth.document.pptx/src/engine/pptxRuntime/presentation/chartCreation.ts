@@ -1,21 +1,21 @@
-// @ts-nocheck
+import type { PresentationNamespaces } from '../presentationTypes.js';
 import { ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
 import { compilePptxChartPlot } from '../compiler/chartPlot.js';
 
 const XMLNS = 'http://www.w3.org/2000/xmlns/';
 
-export function createPptxChart({ profile, shapeId, name, bounds, relationshipId, workbookRelationshipId, ...content }) {
+export function createPptxChart({ profile, shapeId, name, bounds, relationshipId, workbookRelationshipId, ...content }: Record<string, any>) {
   return Object.freeze({
-    ...compilePptxChartPlot(profile, content, workbookRelationshipId),
+    ...compilePptxChartPlot(profile, content as Parameters<typeof compilePptxChartPlot>[1], workbookRelationshipId),
     frame: graphicFrame(profile, shapeId, name, bounds, relationshipId),
   });
 }
 
-function unqualified(name, value) {
+function unqualified(name: string, value: unknown) {
   return { name: ooxmlName('', name, ''), value: String(value) };
 }
 
-function graphicFrame(profile, shapeId, name, bounds, relationshipId) {
+function graphicFrame(profile: PresentationNamespaces, shapeId: string, name: string, bounds: Record<string, unknown>, relationshipId: string) {
   const p = profile.presentationml;
   const a = profile.drawingml;
   const c = profile.chart;

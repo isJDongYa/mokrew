@@ -308,7 +308,7 @@ function inspectMasterDependencies(entries: OoxmlArchiveEntries, packageModel: P
   return Object.freeze({ layouts: Object.freeze([...declared, ...orderedLayouts.values()]), ...(theme ? { theme } : {}) });
 }
 
-function inspectSlideDependencies(verifiedDependencies: any, entries: OoxmlArchiveEntries, packageModel: Pick<OoxmlPackageModel, 'relationshipSets' | 'contentTypes' | 'propertyParts' | 'specialParts'>, slide: PresentationSlide, profile: PresentationNamespaces) {
+function inspectSlideDependencies(verifiedDependencies: any, entries: OoxmlArchiveEntries, packageModel: Pick<OoxmlPackageModel, 'relationshipSets' | 'contentTypes' | 'propertyParts' | 'specialParts'>, slide: Pick<PresentationSlide, 'partPath' | 'id'>, profile: PresentationNamespaces) {
   const relationships = relationshipsFor(packageModel, slide.partPath);
   assertRelationshipFamily(relationships, profile, slide.partPath);
   const layout = optionalRelationshipPart({

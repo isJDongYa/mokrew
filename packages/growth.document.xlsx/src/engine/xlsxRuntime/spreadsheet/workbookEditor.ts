@@ -60,18 +60,18 @@ export function applyXlsxWorksheetTransferParts(entries: Map<string, Uint8Array>
     const cloned = new Set<string>();
     for (const part of source.parts) {
         const target=map.get(part.name);
-        if (cloned.has(target)) throw new Error('复制内容包含重复的工作表部件。');
-        entries.set(target,Buffer.from(part.base64,'base64'));
-        cloned.add(target);
-        overrides[target]=part.contentType;
+        if (cloned.has(target!)) throw new Error('复制内容包含重复的工作表部件。');
+        entries.set(target!,Buffer.from(part.base64,'base64'));
+        cloned.add(target!);
+        overrides[target!]=part.contentType;
         const upsert=part.relationships.map((rel: Record<string, any>)=>{
             if (rel.targetMode==='External') return rel;
             const {partPath,suffix}=splitTargetSuffix(rel.target);
             const related=map.get(partPath);
             if (!related) throw new Error('复制内容缺少来源关联部件。');
-            return {...rel,target:relativeRelationshipTarget(target,related)+suffix};
+            return {...rel,target:relativeRelationshipTarget(target!,related)+suffix};
         });
-        if (upsert.length) updateOoxmlRelationships(entries,target,{upsert}, xlsxPartDrafts(entries));
+        if (upsert.length) updateOoxmlRelationships(entries,target!,{upsert}, xlsxPartDrafts(entries));
     }
     updateOoxmlContentTypes(entries,{overrides}, xlsxPartDrafts(entries));
     assignCopiedLegacyIds(entries,sheet.partPath,cloned);
@@ -252,7 +252,7 @@ function setSheetState(entries: Map<string, Uint8Array>, context: WorkbookEditCo
         const visible = context.model.sheets.filter((candidate: Record<string, any>) => candidate.state === 'visible' && candidate.id !== sheet.id);
         if (visible.length === 0)
             throw new Error('XLSX workbook must retain at least one visible sheet');
-        remapActiveViewsAfterHide(context, sheet.position, visible[0].position);
+        remapActiveViewsAfterHide(context, sheet.position, visible[0]!.position);
     }
     for (const container of context.sheetsContainers) {
         const element = requiredSheetElement(container, context, sheet.relationshipId);
@@ -306,7 +306,7 @@ function requiredSheet(context: WorkbookEditContext, sheetId: string) {
         throw new Error(`XLSX sheet was not found: ${sheetId}`);
     return sheet;
 }
-export function assertAvailableSheetName(context: WorkbookEditContext, name: string, excludedId?: string): void {
+export function assertAvailableSheetName(context: {model: {sheets: readonly { id: string; name: string }[]}}, name: string, excludedId?: string): void {
     validateXlsxSheetName(name);
     const duplicate = context.model.sheets.find(({ id, name: candidate }: Record<string, any>) => id !== excludedId && candidate.toLocaleLowerCase('und') === name.toLocaleLowerCase('und'));
     if (duplicate)
@@ -493,11 +493,11 @@ function setViewIndex(view: OoxmlXmlElement, attribute: 'activeTab' | 'firstShee
 // localSheetId. Resolve legacy zero-based input before positions change.
 function retainCustomViewTargets(context: WorkbookEditContext, removed?: number, replacement?: number) {
     if (!context.model.customWorkbookViews.length) return;
-    const targets = new Map(context.model.customWorkbookViews.map(view => {
+    const targets = new Map(context.model.customWorkbookViews.map((view: Record<string, any>) => {
         const index = view.activeSheet === removed ? replacement : view.activeSheet;
-        return [view.guid.toUpperCase(), context.model.sheets[index!].sheetId];
+        return [view.guid.toUpperCase(), context.model.sheets[index]!.sheetId];
     }));
-    bindCustomViewTargets(context.root, targets);
+    bindCustomViewTargets(context.root, targets as Parameters<typeof bindCustomViewTargets>[1]);
 }
 function bindCustomViewTargets(root: OoxmlXmlElement | undefined, targets: Map<string, any>) {
     let changed = false;
@@ -516,11 +516,11 @@ function bindCustomViewTargets(root: OoxmlXmlElement | undefined, targets: Map<s
 // Domain changes may be batched and materialized in a different order
 // (move then hide). The replacement chosen at hide time belongs to the AST.
 export function writeXlsxCustomViewTargets(entries: Map<string, Uint8Array>, workbook: ReturnType<typeof parseXlsxWorkbookModel>) {
-    const targets = new Map(workbook.customWorkbookViews.map((view) =>
-        [view.guid.toUpperCase(), workbook.sheets[view.activeSheet].sheetId]));
+    const targets = new Map(workbook.customWorkbookViews.map((view: Record<string, any>) =>
+        [view.guid.toUpperCase(), workbook.sheets[view.activeSheet]!.sheetId]));
     const document = readXlsxPartTree(entries, workbook.partPath);
     const root = document.children.find(node => node.kind === 'element');
-    if (bindCustomViewTargets(root, targets)) writeXlsxPartTree(entries, workbook.partPath, document);
+    if (bindCustomViewTargets(root, targets as Parameters<typeof bindCustomViewTargets>[1])) writeXlsxPartTree(entries, workbook.partPath, document);
 }
 function adjustWorkbookViewsForInsert(context: WorkbookEditContext, position: number): void {
     retainCustomViewTargets(context);

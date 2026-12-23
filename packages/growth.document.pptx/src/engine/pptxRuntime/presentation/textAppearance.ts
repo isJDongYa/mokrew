@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PresentationNamespaces, PresentationTheme } from '../presentationTypes.js';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { attribute, elementChildrenInNamespace, firstChildInNamespace, insertBeforeNamedChildren, removeNode, validateColor } from './editorXmlSupport.js';
@@ -9,13 +10,13 @@ const editableEffects = new Set(['glow', 'innerShdw', 'outerShdw', 'reflection']
 const materials = ['matte', 'plastic', 'metal', 'warmMatte', 'flat', 'softmetal'];
 const bevels = ['circle', 'angle', 'relaxedInset', 'cross', 'coolSlant', 'softRound', 'convex', 'divot', 'riblet', 'hardEdge', 'artDeco', 'slope'];
 const cameras = ['orthographicFront', 'perspectiveFront', 'perspectiveRelaxed', 'perspectiveRelaxedModerately'];
-const plain = (key, value) => ({ name: ooxmlName('', key, ''), value: String(value) });
-const create = (profile, name, props = {}, children = []) => ooxmlElement(ooxmlName('a', name, profile.drawingml),
+const plain = (key: string, value: unknown) => ({ name: ooxmlName('', key, ''), value: String(value) });
+const create = (profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, name: string, props: Record<string, unknown> = {}, children: OoxmlXmlElement[] = []) => ooxmlElement(ooxmlName('a', name, profile.drawingml),
   [{ name: ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), value: profile.drawingml },
     ...Object.entries(props).map(([key, value]) => plain(key, value))], children);
-const child = (root, name, profile) => firstChildInNamespace(root, name, profile.drawingml);
+const child = (root: OoxmlXmlElement | undefined, name: string, profile: Pick<PresentationNamespaces, 'drawingml'>) => firstChildInNamespace(root, name, profile.drawingml);
 
-export function patchPptxTextEffect(properties, change, profile, following) {
+export function patchPptxTextEffect(properties: OoxmlXmlElement, change: Record<string, any>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, following: string[]) {
   if (change?.kind === 'clear' && change.settings === null) {
     for (const kind of editableEffects) patchPptxTextEffect(properties,{kind,settings:null},profile,following);
     return;
@@ -38,7 +39,7 @@ export function patchPptxTextEffect(properties, change, profile, following) {
   else insertBeforeNamedChildren(group, next, effectOrder.slice(effectOrder.indexOf(change.kind) + 1));
 }
 
-export function pptxTextEffectList(effects, profile) {
+export function pptxTextEffectList(effects: any[], profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   if (!Array.isArray(effects)) return;
   const known = effectOrder.filter(kind => editableEffects.has(kind)).flatMap(kind => {
     const effect = effects.find(item => item.type === kind);
@@ -51,12 +52,12 @@ export function pptxTextEffectList(effects, profile) {
   return create(profile, 'effectLst', {}, known);
 }
 
-function checked(value, min, max, label) {
+function checked(value: number, min: number, max: number, label: string) {
   if (!Number.isFinite(value) || value < min || value > max) throw new RangeError(`PPTX ${label} must be between ${min} and ${max}`);
   return value;
 }
 
-export function patchPptxTextScene(layout, field, value, profile) {
+export function patchPptxTextScene(layout: OoxmlXmlElement, field: string, value: Record<string, any>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   const isCamera = field === 'textRotation3d';
   const name = isCamera ? 'scene3d' : 'sp3d';
   const current = child(layout, name, profile);
@@ -64,7 +65,7 @@ export function patchPptxTextScene(layout, field, value, profile) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('PPTX Text 3D settings must be an object');
   if (isCamera) {
     if (!cameras.includes(value.camera)) throw new TypeError('Unsupported PPTX 3D text camera');
-    const normalize = key => Math.round((checked(value[key], -360, 360, 'camera rotation') + 360) % 360 * 60_000);
+    const normalize = (key: string) => Math.round((checked(value[key], -360, 360, 'camera rotation') + 360) % 360 * 60_000);
     const roll = create(profile, 'rot', { lat: normalize('x'), lon: normalize('y'), rev: normalize('z') });
     const camera = create(profile, 'camera', { prst: value.camera,
       ...(value.camera.startsWith('perspective') ? { fov: Math.round(60_000 * checked(value.fieldOfView ?? 45, 1, 150, 'field of view')) } : {}),
@@ -78,7 +79,7 @@ export function patchPptxTextScene(layout, field, value, profile) {
     }
     return true;
   }
-  const points = (part, label) => Math.round(checked(part, 0, 200, label) * 12_700);
+  const points = (part: number, label: string) => Math.round(checked(part, 0, 200, label) * 12_700);
   if (!materials.includes(value.material)) throw new TypeError('Unsupported PPTX 3D text material');
   if (current && Object.keys(value).length === 1) {
     if (attribute(current,'prstMaterial') === value.material) return false;
@@ -89,14 +90,14 @@ export function patchPptxTextScene(layout, field, value, profile) {
     extrusionH: points(value.depth, 'text extrusion depth'), contourW: points(value.contour, 'text contour width'),
     prstMaterial: value.material,
   });
-  const bevel = (item, tag) => {
+  const bevel = (item: Record<string, any>, tag: string) => {
     if (!item || !bevels.includes(item.preset)) return;
     return create(profile, tag, { prst: item.preset, w: points(item.width, 'bevel width'), h: points(item.height, 'bevel height') });
   };
-  const color = (hex, tag) => create(profile, tag, {}, [create(profile, 'srgbClr', { val: validateColor(hex).slice(1) })]);
+  const color = (hex: string, tag: string) => create(profile, tag, {}, [create(profile, 'srgbClr', { val: validateColor(hex).slice(1) })]);
   const extension = child(current, 'extLst', profile);
   extrusion.children.push(...[bevel(value.topBevel, 'bevelT'), bevel(value.bottomBevel, 'bevelB'),
-    color(value.extrusionColor, 'extrusionClr'), color(value.contourColor, 'contourClr'), extension].filter(Boolean));
+    color(value.extrusionColor, 'extrusionClr'), color(value.contourColor, 'contourClr'), extension].filter(Boolean) as OoxmlXmlElement[]);
   const previousZ = attribute(current, 'z');
   if (previousZ !== undefined) setOoxmlAttribute(extrusion, ooxmlName('', 'z', ''), previousZ);
   const previous = current ?? child(layout, 'flatTx', profile);
@@ -105,18 +106,18 @@ export function patchPptxTextScene(layout, field, value, profile) {
   return true;
 }
 
-export function projectPptxTextScene(layout, theme, profile, formatColor, asPoint, asAngle) {
-  const choose = (root, key) => child(root, key, profile);
+export function projectPptxTextScene(layout: OoxmlXmlElement | undefined, theme: PresentationTheme | undefined, profile: Pick<PresentationNamespaces, 'drawingml'>, formatColor: (...args: any[]) => any, asPoint: (...args: any[]) => any, asAngle: (...args: any[]) => any) {
+  const choose = (root: OoxmlXmlElement | undefined, key: string) => child(root, key, profile);
   const camera = choose(choose(layout, 'scene3d'), 'camera');
   const rotation = choose(camera, 'rot');
   const extrusion = choose(layout, 'sp3d');
-  const bevel = name => {
+  const bevel = (name: string) => {
     const node = choose(extrusion, name);
     return node && Object.freeze({ preset: attribute(node, 'prst') ?? 'circle', width: asPoint(attribute(node, 'w')) ?? 6,
       height: asPoint(attribute(node, 'h')) ?? 6 });
   };
-  const color = name => formatColor(elementChildrenInNamespace(choose(extrusion, name), undefined, profile.drawingml)[0], theme).color;
-  const signed = key => {
+  const color = (name: string) => formatColor(elementChildrenInNamespace(choose(extrusion, name), undefined, profile.drawingml)[0], theme).color;
+  const signed = (key: string) => {
     const degrees = asAngle(attribute(rotation, key)) ?? 0;
     return degrees > 180 ? degrees - 360 : degrees;
   };

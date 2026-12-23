@@ -298,7 +298,7 @@ function standardType1Width(font: PdfFontDefinition, code: number): number | nul
 function cidMetricValues(value: PdfValue | undefined, components: number) {
     const result=new Map();
     const entries=arrayValue(value);
-    const validCid=(value: number)=>Number.isInteger(value) && value>=0 && value<=65535;
+    const validCid=(value: unknown): value is number => Number.isInteger(value) && (value as number)>=0 && (value as number)<=65535;
     const validMetrics=(tuple: any[])=>tuple.length===components && tuple.every(item=>typeof item==='number' && Number.isFinite(item));
     for(let index=0;index<entries.length;){
         const first=entries[index++];

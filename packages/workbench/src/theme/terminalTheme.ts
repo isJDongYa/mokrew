@@ -1,8 +1,8 @@
-// @ts-nocheck
 // Theme definitions from mokrew Work.
+import type { Theme } from './theme.js';
 import { isDarkPalette, withCssAlpha } from './color.js';
 import { CORE_THEME_PALETTES, TERMINAL_ANSI_PALETTES } from './palettes.js';
-export function getTerminalThemePalette(theme) {
+export function getTerminalThemePalette(theme: Theme) {
     const palette = CORE_THEME_PALETTES[theme];
     const darkPalette = isDarkPalette(palette);
     return {

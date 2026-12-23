@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { WordDocumentEditCommand, WordSessionSnapshot } from '../wordTypes.js';
 import { posix } from 'node:path';
 import { fieldSourceStamp } from '../fieldCache.js';
 import { docxStage } from '../diagnostics.js';
@@ -7,13 +7,13 @@ import { parseDocxDocumentAst } from '../parser/document.js';
 import { readWordLinkedField, readWordLinkedSource, wordLinkedPicture } from '../wordLinkedFields.js';
 
 // Resolve an explicitly supplied linked source independently of the editing target.
-function linkedDocument(bytes, name) {
+function linkedDocument(bytes: Buffer<ArrayBuffer>, name: string) {
   docxStage('external-source-start');
   try { return parseDocxDocumentAst(readOoxmlArchive(bytes), name) }
   finally { docxStage('external-source-end') }
 }
 
-export function prepareWordLinkedFieldCache(ast, command, filePath) {
+export function prepareWordLinkedFieldCache(ast: WordSessionSnapshot, command: WordDocumentEditCommand, filePath: string) {
   const field = ast.word.fields.find(item => item.id === command.fieldId && item.sourcePartPath === ast.container.documentPart);
   if (!field || field.locked || field.hiddenByParent || ast.word.trackChanges || ast.word.settings?.documentProtection?.enforcement) {
     throw new Error('Select an unlocked Word body field with editing permitted');
@@ -22,7 +22,7 @@ export function prepareWordLinkedFieldCache(ast, command, filePath) {
   if (!item || item.mode === 'reference' || item.omitPictureCache) throw new Error('This DOCX linked field has no supported cached value');
   const bytes = readWordLinkedSource(item, command.sourceName, command.base64, command.sourceAddress);
   const start = { paragraphId: field.paragraphId, ordinal: field.ordinal, instruction: field.instruction,
-    stamp:fieldSourceStamp(bytes,command.sourceName,command,field.instruction) };
+    stamp:fieldSourceStamp(bytes,command.sourceName,command as Parameters<typeof fieldSourceStamp>[2],field.instruction) };
   if (item.mode === 'picture') {
     const image = wordLinkedPicture(bytes);
     if (!image.width || !image.height || image.width > 50_000 || image.height > 50_000) throw new Error('Invalid linked picture dimensions');
@@ -37,8 +37,8 @@ export function prepareWordLinkedFieldCache(ast, command, filePath) {
     runs = [{ text: value }];
   } else {
     const source = linkedDocument(bytes, item.name);
-    checkWordReferenceCycle(source, filePath, item.source);
-    runs = readWordLinkedRuns(source, item.bookmark, item.mode === 'link');
+    checkWordReferenceCycle(source as WordSessionSnapshot, filePath, item.source);
+    runs = readWordLinkedRuns(source, item.bookmark!, item.mode === 'link');
   }
   if (!runs.length || runs.length > 2000 || runs.reduce((sum, run) => sum + run.text.length, 0) > 200_000
     || runs.some(run => /[\x00-\x08\x0b-\x1f]/u.test(run.text))) {
@@ -47,12 +47,12 @@ export function prepareWordLinkedFieldCache(ast, command, filePath) {
   return { kind: 'word.writeLinkedFieldCache', ...start, runs };
 }
 
-function readWordLinkedRuns(source, name, plain) {
+function readWordLinkedRuns(source: Record<string, any>, name: string, plain: boolean) {
   const blocks = source.word.blocks;
-  const bookmark = name && source.word.bookmarks.find(item => item.name.toLowerCase() === name.toLowerCase());
+  const bookmark = name && source.word.bookmarks.find((item: Record<string, any>) => item.name.toLowerCase() === name.toLowerCase());
   if (name && (!bookmark?.startParagraphId || !bookmark.endParagraphId)) throw new Error('The linked Word bookmark could not be resolved');
-  const start = bookmark ? blocks.findIndex(block => block.id === bookmark.startParagraphId) : 0;
-  const end = bookmark ? blocks.findIndex(block => block.id === bookmark.endParagraphId) : blocks.length - 1;
+  const start = bookmark ? blocks.findIndex((block: Record<string, unknown>) => block.id === bookmark.startParagraphId) : 0;
+  const end = bookmark ? blocks.findIndex((block: Record<string, unknown>) => block.id === bookmark.endParagraphId) : blocks.length - 1;
   if (start < 0 || end < start || end - start > 500) throw new Error('The linked Word bookmark is not a supported body range');
   const output = [];
   for (let index = start; index <= end; index++) {
@@ -77,17 +77,17 @@ function readWordLinkedRuns(source, name, plain) {
   return output;
 }
 
-function importedRunFormat(run) {
+function importedRunFormat(run: Record<string, unknown>) {
   const { bold, italic, underline, strike, doubleStrike, color, fontSize, fontFamily, highlight, verticalAlign } = run;
   return { bold, italic, underline, strike, doubleStrike, color, fontSize, fontFamily, highlight, verticalAlign };
 }
 
-function subDocuments(ast) {
+function subDocuments(ast: WordSessionSnapshot) {
   // Only a subDoc anchor in the selected document content is a reference.
   // A spare relationship left in the package must not create a cycle or a preview.
   return (ast.container.auxiliary?.subdocuments ?? [])
-    .filter(rel => rel.targetMode === 'External' && rel.id && rel.target)
-    .map(rel => {
+    .filter((rel: Record<string, unknown>) => rel.targetMode === 'External' && rel.id && rel.target)
+    .map((rel: Record<string, any>) => {
       let target;
       try { target = decodeURIComponent(rel.target) } catch { return }
       if (/["\x00-\x1f]/u.test(target)) return;
@@ -97,59 +97,59 @@ function subDocuments(ast) {
 }
 
 // Only inspect the supplied AST. Never follow a link or resolve a path on disk.
-export function checkWordReferenceCycle(source, destination, donor) {
-  const address = (base,path) => {
+export function checkWordReferenceCycle(source: WordSessionSnapshot, destination: unknown, donor: string) {
+  const address = (base: string,path: string) => {
     const value = String(path ?? '').replaceAll('\\','/').normalize('NFC');
     const resolved = posix.normalize(!base || posix.isAbsolute(value) || /^[a-z]:\//iu.test(value)
       ? value : posix.dirname(base)+'/'+value);
     return /^[a-z]:\//iu.test(resolved) ? resolved.toLowerCase() : resolved;
   };
-  const parent = address('',destination), child = address(parent,donor);
-  const cycle = target => new Error('DOCX 循环引用 ' + [posix.basename(parent),posix.basename(child),posix.basename(target)].join(' → '));
+  const parent = address('',destination as string), child = address(parent,donor);
+  const cycle = (target: string) => new Error('DOCX 循环引用 ' + [posix.basename(parent),posix.basename(child),posix.basename(target)].join(' → '));
   if (destination && donor && parent===child) throw cycle(parent);
-  const refs = [...subDocuments(source), ...source.word.fields.map(f => readWordLinkedField(f.instruction))
-    .filter(field => field && field.mode !== 'picture')];
+  const refs = [...subDocuments(source), ...source.word.fields.map((f: Record<string, any>) => readWordLinkedField(f.instruction))
+    .filter((field) => field && field.mode !== 'picture')];
   for (const ref of refs) {
     const target = address(child,ref.source);
     if (target===parent || target===child) throw cycle(target);
   }
 }
 
-export function readWordReferencedDocument(ast, command, filePath) {
+export function readWordReferencedDocument(ast: WordSessionSnapshot, command: WordDocumentEditCommand, filePath: string) {
   if (command.relationshipId) {
-    const ref = subDocuments(ast).find(item => item.relationshipId === command.relationshipId);
+    const ref = subDocuments(ast).find((item: Record<string, unknown>) => item.relationshipId === command.relationshipId);
     if (!ref) throw new Error('Select a local DOCX subdocument relationship');
     const bytes = readWordLinkedSource(ref, command.sourceName, command.base64, command.sourceAddress);
-    fieldSourceStamp(bytes,command.sourceName,command);
+    fieldSourceStamp(bytes,command.sourceName,command as Parameters<typeof fieldSourceStamp>[2]);
     const source = linkedDocument(bytes, ref.name);
-    checkWordReferenceCycle(source, filePath, ref.source);
+    checkWordReferenceCycle(source as WordSessionSnapshot, filePath, ref.source);
     return source;
   }
   return readWordReferenceTarget(ast, command, filePath).document;
 }
 
-export function readWordReferenceTarget(ast, command, filePath) {
+export function readWordReferenceTarget(ast: WordSessionSnapshot, command: WordDocumentEditCommand, filePath: string) {
   const field = ast.word.fields.find(item => item.id === command.fieldId && item.sourcePartPath === ast.container.documentPart);
   if (!field || field.locked || field.hiddenByParent) throw new Error('Select an available DOCX reference document field');
   const parsed = readWordLinkedField(field.instruction);
   if (!parsed || parsed.mode !== 'reference') throw new Error('Select a DOCX RD field');
   const source = readWordLinkedSource(parsed, command.sourceName, command.base64, command.sourceAddress);
-  const stamp = fieldSourceStamp(source, command.sourceName, command, field.instruction);
+  const stamp = fieldSourceStamp(source, command.sourceName, command as Parameters<typeof fieldSourceStamp>[2], field.instruction);
   const doc = linkedDocument(source, parsed.name);
-  checkWordReferenceCycle(doc, filePath, parsed.source);
+  checkWordReferenceCycle(doc as WordSessionSnapshot, filePath, parsed.source);
   return { document: doc, reference: { stamp, paragraphId: field.paragraphId,
     ordinal: field.ordinal, instruction: field.instruction } };
 }
 
 import { wordContentsLevel } from '../wordContentsGroups.js';
 
-export function wordReferencedHeadingRows(source, options, pagination) {
-  const skip = new Set(source.word.contentsTables?.flatMap(item => item.paragraphIds) ?? []);
-  return source.word.blocks.flatMap(block => {
+export function wordReferencedHeadingRows(source: Record<string, any>, options: Record<string, any>, pagination: Record<string, any>) {
+  const skip = new Set(source.word.contentsTables?.flatMap((item: Record<string, any>) => item.paragraphIds) ?? []);
+  return source.word.blocks.flatMap((block: Record<string, any>) => {
     if (block.type !== 'paragraph' || skip.has(block.id)) return [];
-    const level = wordContentsLevel(block,source.word.styles,options);
+    const level = wordContentsLevel(block,source.word.styles,options as Parameters<typeof wordContentsLevel>[2]);
     if (!level) return [];
-    const text = block.runs.filter(run => !run.hidden && !run.noteReference).map(run => run.text).join('').replace(/\s+/gu, ' ').trim();
+    const text = block.runs.filter((run: Record<string, any>) => !run.hidden && !run.noteReference).map((run: Record<string, any>) => run.text).join('').replace(/\s+/gu, ' ').trim();
     if (!text) return [];
     const omit = options.omit && level >= options.omit[0] && level <= options.omit[1];
     const page = omit ? undefined : pagination?.paragraphs?.[block.id]?.label;

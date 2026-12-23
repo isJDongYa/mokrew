@@ -6,7 +6,7 @@ export function pastePptxAstTableRange(ast: PresentationSnapshot, command: Prese
   const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = ast.presentation.slides[slideIndex];
-  const table = findElement(slide.elements, command.shapeId);
+  const table = findElement(slide!.elements, command.shapeId);
   if (!table || table.type !== 'table') throw new TypeError(`PPTX shape is not a table: ${command.shapeId}`);
   const values = validateValues(command.values);
   const start = tableCellPosition(command.startCellId, table.id, table.rows);
@@ -34,10 +34,10 @@ export function pastePptxAstTableRange(ast: PresentationSnapshot, command: Prese
       return withTableCellText(cell, paragraphs);
     })),
   })));
-  const nodeId = `pptx:shape:${slide.id}:${table.id}`;
+  const nodeId = `pptx:shape:${slide!.id}:${table.id}`;
   const slides = [...ast.presentation.slides];
   const nextTable = Object.freeze({ ...table, rows, meta: dirtyNodeMeta(table.meta) });
-  slides[slideIndex] = Object.freeze({ ...withPptxSlideTable(slide, nextTable), meta: dirtyNodeMeta(slide.meta) });
+  slides[slideIndex] = Object.freeze({ ...withPptxSlideTable(slide!, nextTable), meta: dirtyNodeMeta(slide!.meta) });
   const fields = targets.map(({ cell }) => `tableCell:${cell.id}`);
   const rootMeta = dirtyNodeMeta(ast.meta);
   const previousValues = values.map((row, rowOffset) => row.map((_, columnOffset) =>
@@ -61,7 +61,7 @@ export function pastePptxAstTableRange(ast: PresentationSnapshot, command: Prese
     }))),
     inverse: Object.freeze({
       kind: 'presentation.pasteTableRange',
-      slideId: slide.id,
+      slideId: slide!.id,
       shapeId: table.id,
       startCellId: command.startCellId,
       values: Object.freeze(previousValues.map((row) => Object.freeze(row))),
@@ -137,7 +137,7 @@ function paragraphsOwnRelationships(paragraphs: any[]) {
     || paragraph?.runs?.some((run: Record<string, any>) => run?.hyperlink !== undefined));
 }
 
-function findElement(elements: any[], shapeId: string): any {
+function findElement(elements: readonly any[], shapeId: string): any {
   for (const element of elements) {
     if (element.id === shapeId) return element;
     const nested = findElement(element.children ?? [], shapeId);

@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { WordAstContext, WordSessionSnapshot } from './wordTypes.js';
+import type { OoxmlArchiveEntries, OoxmlXmlDocument } from '@mokrew/document/opc/ooxml/index';
 import { replaceBookmarkTarget } from '@mokrew/docx-shared/bookmark-fields';
 import {
   OOXML_NAMESPACE, cloneOoxmlNode, findOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute, visitOoxmlElements,
@@ -16,7 +17,7 @@ import { wordMailMergeSelection, documentBytesAfterMerge, flattenWordMailMergeRe
 
 const documentMime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
-export function exportWordMailMerge(ast, entries, filePath, request, clock, signal, resources) {
+export function exportWordMailMerge(ast: WordSessionSnapshot, entries: Map<string, Uint8Array>, filePath: string, request: Record<string, any>, clock: { now(): Date }, signal: AbortSignal, resources: Parameters<typeof projectDocxDocumentAst>[2]) {
   if (!['combined', 'separate', 'print', 'email', 'envelope'].includes(request.destination)) {
     throw new Error('Unsupported DOCX mail merge destination');
   }
@@ -60,7 +61,7 @@ export function exportWordMailMerge(ast, entries, filePath, request, clock, sign
 
   const joined = joinWordMergeRecipients(outputs, filePath, clock);
   if (request.destination === 'print') {
-    return { ...projectDocxDocumentAst(joined.ast, filePath, resources), recordCount: joined.count };
+    return { ...projectDocxDocumentAst(joined.ast as WordSessionSnapshot, filePath, resources), recordCount: joined.count };
   }
   const output = compileDocxArchive(joined.ast, joined.entries);
   if (output.length > 24 * 1024 * 1024) throw new RangeError('The DOCX mail merge export exceeds 24 MiB');
@@ -69,23 +70,23 @@ export function exportWordMailMerge(ast, entries, filePath, request, clock, sign
 
 // Build isolated recipient outputs from a single frozen version. The archive
 // contains only newly completed records. Existing destinations are never reused.
-async function separateWithReport(ast,entries,filePath,request,clock,signal){
+async function separateWithReport(ast: WordSessionSnapshot,entries: OoxmlArchiveEntries,filePath: string,request: Record<string, any>,clock: { now(): Date },signal: AbortSignal){
   const {rows,source}=wordMailMergeSelection(ast,request);
   if(rows.length>1000)throw new RangeError('Choose at most 1,000 DOCX mail merge recipients');
   const existing=request.existingNames??[];
   if(!Array.isArray(existing)||existing.length>10000||existing.some(s=>typeof s!=='string'||s.length>512))
     throw new TypeError('Invalid occupied output names');
-  const key=name=>name.normalize('NFC').toLowerCase();
+  const key=(name: string)=>name.normalize('NFC').toLowerCase();
   const occupied=new Set(existing.map(key));
   const files=Object.create(null),records=[];
   let total=0,sequence=1;
   const options={rows,locale:request.locale,fillInAnswers:request.fillInAnswers};
   const selected=new Set(rows);
-  const excluded=(request.rows??source.records.map((_,i)=>i)).filter(row=>!selected.has(row));
+  const excluded=(request.rows??source.records.map((_: unknown,i: number)=>i)).filter((row: any)=>!selected.has(row));
   for(let index=0;index<rows.length;index++){
     await new Promise(resolve=>setImmediate(resolve));
-    const row=rows[index],name=wordMergeFileName(filePath,'recipient-'+(row+1));
-    const item={row,name,status:'cancelled'};
+    const row=rows[index]!,name=wordMergeFileName(filePath,'recipient-'+(row+1));
+    const item: Record<string, any>={row,name,status:'cancelled'};
     records.push(item);
     if(signal?.aborted){
       for(const record of rows.slice(index+1))records.push({row:record,name:wordMergeFileName(filePath,'recipient-'+(record+1)),status:'cancelled'});
@@ -117,18 +118,18 @@ async function separateWithReport(ast,entries,filePath,request,clock,signal){
     ...(count?{base64:Buffer.from(zipSync(files,{level:1})).toString('base64')}:{})};
 }
 
-function parsedBody(record, editable) {
+function parsedBody(record: Record<string, any>, editable: boolean) {
   const main = record.ast.mainPart;
   return parseWordAst(editable ? createDocxXmlPartDraft(main).tree : main.tree, main.path, record.entries);
 }
 
-function refreshMergeBody(record, filePath, document) {
+function refreshMergeBody(record: Record<string, any>, filePath: string, document: OoxmlXmlDocument) {
   const main = record.ast.mainPart;
-  const xmlParts = record.ast.xmlParts.map(part => part.path === main.path ? changedDocxXmlPart(main.path, document) : part);
+  const xmlParts = record.ast.xmlParts.map((part: Record<string, any>) => part.path === main.path ? changedDocxXmlPart(main.path, document) : part);
   return parseDocxDocumentAst(record.entries, filePath, { xmlParts, source: record.ast });
 }
 
-function joinWordMergeRecipients(records, filePath, clock) {
+function joinWordMergeRecipients(records: Iterable<Record<string, any>>, filePath: string, clock: { now(): Date }) {
   let root;
   let output;
   let terminal;
@@ -152,7 +153,7 @@ function joinWordMergeRecipients(records, filePath, clock) {
     if (type) setOoxmlAttribute(type, wordName(root, 'val'), 'nextPage');
     else {
       const index = separator.children.findIndex(node => node.kind === 'element' && !['headerReference', 'footerReference', 'footnotePr', 'endnotePr'].includes(node.name.localName));
-      separator.children.splice(index < 0 ? separator.children.length : index, 0, wordValElement(root, 'type', 'nextPage'));
+      separator.children.splice(index < 0 ? separator.children.length : index, 0, wordValElement(root as WordAstContext, 'type', 'nextPage'));
     }
     root.body.children.push(wordElement(root, 'p', [], [wordElement(root, 'pPr', [], [separator])]));
     const appended = { children: section.body.children.filter(node => node !== end).map(cloneOoxmlNode) };
@@ -163,18 +164,18 @@ function joinWordMergeRecipients(records, filePath, clock) {
     count++;
   }
   if (!root) throw new Error('No selected DOCX recipients produced mail merge output');
-  return { ast: refreshMergeBody(output, filePath, root.document), entries: output.entries, count };
+  return { ast: refreshMergeBody(output!, filePath, root.document), entries: output!.entries, count };
 }
 
-function reindexMergeRecipient(context, copy, number, path) {
+function reindexMergeRecipient(context: Pick<WordAstContext, 'wordNamespace' | 'wordPrefix'>, copy: any, number: number, path: string) {
   const namespace = context.wordNamespace;
   const names = new Map();
   const ids = new Map();
-  const existingIds = findOoxmlElements(context.root, namespace, 'bookmarkStart').map(node => Number(getOoxmlAttribute(node, namespace, 'id'))).filter(Number.isSafeInteger);
+  const existingIds = findOoxmlElements((context as Record<string, any>).root, namespace, 'bookmarkStart').map(node => Number(getOoxmlAttribute(node, namespace, 'id'))).filter(Number.isSafeInteger);
   let bookmarkID = existingIds.reduce((largest, item) => Math.max(largest, item), 0) + 1;
   let drawingID = 1;
   const paragraphIds = new Set();
-  visitOoxmlElements(context.body, node => {
+  visitOoxmlElements((context as Record<string, any>).body, node => {
     const native = getOoxmlAttribute(node, OOXML_NAMESPACE.word2010, 'paraId');
     if (native) paragraphIds.add(native.toUpperCase());
     const privateId = isWord(node,'p') && getOoxmlAttribute(node, OOXML_NAMESPACE.mokrewWordIdentifiers, 'id');
@@ -189,7 +190,7 @@ function reindexMergeRecipient(context, copy, number, path) {
     if ((isWord(node, 'p') || isWord(node, 'tr')) && getOoxmlAttribute(node, OOXML_NAMESPACE.word2010, 'paraId')) {
       let id;
       do {
-        const value = deterministicWordIdentifier(path, 'merge-paragraph-' + number, index++, 8, 0);
+        const value = deterministicWordIdentifier(path, ('merge-paragraph-' + number) as Parameters<typeof deterministicWordIdentifier>[1], index++, 8, 0);
         id = (parseInt(value,16) & 0x7fffffff).toString(16).toUpperCase().padStart(8,'0');
       } while (id === '00000000' || paragraphIds.has(id));
       paragraphIds.add(id);
@@ -199,7 +200,7 @@ function reindexMergeRecipient(context, copy, number, path) {
     if (getOoxmlAttribute(node, OOXML_NAMESPACE.mokrewWordIdentifiers, 'id')) {
       let key;
       do {
-        key = deterministicWordIdentifier(path, 'merge-' + name + '-' + number, index++, name === 'p' ? 8 : 32, 0);
+        key = deterministicWordIdentifier(path, ('merge-' + name + '-' + number) as Parameters<typeof deterministicWordIdentifier>[1], index++, name === 'p' ? 8 : 32, 0);
       } while (name === 'p' && paragraphIds.has(key.toUpperCase()));
       if (name === 'p') paragraphIds.add(key.toUpperCase());
       setOoxmlAttribute(node, ooxmlName('mkid', 'id', OOXML_NAMESPACE.mokrewWordIdentifiers), key);
@@ -220,7 +221,7 @@ function reindexMergeRecipient(context, copy, number, path) {
       setOoxmlAttribute(node, wordName(context, 'name'), name);
     }
   });
-  const reanchor = instruction => replaceBookmarkTarget(instruction, key => names.get(key));
+  const reanchor = (instruction: string) => replaceBookmarkTarget(instruction, key => names.get(key));
   visitOoxmlElements(copy, node => {
     if (isWord(node, 'bookmarkEnd')) {
       const id = ids.get(getOoxmlAttribute(node, namespace, 'id'));
@@ -237,10 +238,10 @@ function reindexMergeRecipient(context, copy, number, path) {
   });
 }
 
-function addressLines(source, row) {
-  const lookup = role => {
+function addressLines(source: Record<string, any>, row: number | undefined) {
+  const lookup = (role: string) => {
     const index = source.columns.indexOf(source.mappings[role]);
-    return index < 0 ? '' : source.records[row]?.[index] ?? '';
+    return index < 0 ? '' : source.records[row!]?.[index] ?? '';
   };
   const name = ['Title', 'First Name', 'Middle Name', 'Last Name', 'Suffix'].map(lookup).filter(Boolean).join(' ');
   const city = [lookup('City'), lookup('State')].filter(Boolean).join(', ');
@@ -248,17 +249,17 @@ function addressLines(source, row) {
   return [name, lookup('Company'), lookup('Address 1'), lookup('Address 2'), lookup('Address 3'), place, lookup('Country or Region')].filter(Boolean);
 }
 
-function renderEnvelope(record, filePath, lines, returnAddress) {
+function renderEnvelope(record: Record<string, unknown>, filePath: string, lines: string[], returnAddress: string) {
   if (returnAddress !== undefined && (typeof returnAddress !== 'string' || returnAddress.length > 2000
     || /[\u0000-\u0008\u000b-\u001f]/u.test(returnAddress.replace(/\r\n?/gu, '\n')))) throw new Error('Invalid DOCX return address');
   const context = parsedBody(record, true);
   const body = context.body;
-  const address = (text, left, before) => wordElement(context, 'p', [], [
+  const address = (text: string, left: number, before: unknown) => wordElement(context, 'p', [], [
     wordElement(context, 'pPr', [], [
       wordElement(context, 'spacing', [wordAttribute(context, 'before', String(before)), wordAttribute(context, 'after', '0')]),
       wordElement(context, 'ind', [wordAttribute(context, 'left', String(left))]),
     ]),
-    createRun(context, { text }),
+    createRun(context as WordAstContext, { text }),
   ]);
   body.children = [
     ...(returnAddress?.trim() ? [address(returnAddress.replace(/\r\n?/gu, '\n').trim(), 0, 0)] : []),
@@ -275,20 +276,20 @@ function renderEnvelope(record, filePath, lines, returnAddress) {
   return refreshMergeBody(record, filePath, context.document);
 }
 
-function previewMergeEmails(records, source, subject, ast) {
+function previewMergeEmails(records: Iterable<Record<string, any>> | undefined, source: Record<string, any>, subject: any, ast: WordSessionSnapshot) {
   const line = subject ?? ast.word.settings.mailMerge?.mailSubject ?? '';
   if (typeof line !== 'string' || line.length > 256 || /[\u0000-\u001f]/u.test(line)) throw new Error('Invalid DOCX mail merge subject');
   const column = source.columns.indexOf(source.mappings['E-mail Address']);
   if (column < 0) throw new Error('Map the email column before generating a DOCX mail merge preview');
-  const bodyText = blocks => blocks.flatMap(block => {
-    if (block.type === 'paragraph') return [block.runs?.filter(run => !run.hidden
+  const bodyText = (blocks: any[]) => blocks.flatMap(block => {
+    if (block.type === 'paragraph') return [block.runs?.filter((run: Record<string, any>) => !run.hidden
       && !/^(?:ASK|PRIVATE|PRINT|ADVANCE)(?:\s|$)/iu.test(run.field ?? ''))
-      .map(run => run.text ?? '').join('') ?? block.text];
-    if (block.type === 'table') return block.rows.map(row => row.cells.map(cell => bodyText(cell.blocks).join('\n')).join('\t'));
+      .map((run: Record<string, any>) => run.text ?? '').join('') ?? block.text];
+    if (block.type === 'table') return block.rows.map((row: Record<string, any>) => row.cells.map((cell: Record<string, any>) => bodyText(cell.blocks).join('\n')).join('\t'));
     return [];
   });
   const messages = [];
-  for (const record of records) {
+  for (const record of records!) {
     const to = String(source.records[record.merge.record]?.[column] ?? '').trim();
     messages.push({ record: record.merge.record, to, subject: line, valid: /^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(to),
       body: bodyText(record.ast.word.blocks).join('\n') });

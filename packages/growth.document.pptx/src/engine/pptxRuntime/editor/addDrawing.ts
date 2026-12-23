@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
+import type { OoxmlArchiveEntries, XmlNode } from '@mokrew/document/opc/ooxml/index';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { pptxSelectedPictureSource, resolvePptxPictureSelection } from '../ast/pictureBatch.js';
 import { readPptxResourceBytes } from '../ast/resourceBytes.js';
@@ -15,27 +16,27 @@ import { pptxSlideTextInheritance, resolvePptxSlidePlaceholders } from '../prese
 import { nonnegativeInteger, validatedId } from '../presentation/editorXmlSupport.js';
 import { preparePptxTextPictures } from './textPictureAssets.js';
 
-const constructors = new Map([
+const constructors = new Map<string, (...args: any[]) => any>([
   ['presentation.addShape', createPptxPresetShapeMarkup],
   ['presentation.addTextShape', createPptxTextShapeMarkup],
   ['presentation.addConnector', createPptxConnectorMarkup],
   ['presentation.insertMath', createPptxMathDrawingMarkup],
 ]);
 
-export function addPptxAstDrawing(ast, command, sourceEntries, makeMarkup = constructors.get(command.kind)) {
+export function addPptxAstDrawing(ast: PresentationSnapshot, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries, makeMarkup = constructors.get(command.kind!)) {
   if (!makeMarkup) return undefined;
-  const slideIndex = ast.presentation.slides.findIndex(slide => slide.id === command.slideId);
+  const slideIndex = ast.presentation.slides.findIndex((slide: PresentationSlide) => slide.id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
-  const slide = ast.presentation.slides[slideIndex];
+  const slide = ast.presentation.slides[slideIndex]!;
   // OCR stays a disposable draft. A confirmed conversion is a normal
   // text creation edit, guarded by the original picture's current identity.
   if (command.fromPicture !== undefined) {
     if (command.kind !== 'presentation.addTextShape' || !command.fromPicture) throw new TypeError('Invalid picture text conversion');
     const { shapeId, resourceId, sourceHash } = command.fromPicture;
     const [image] = resolvePptxPictureSelection(ast, { slideId: slide.id, shapeIds: [shapeId] });
-    const { part } = pptxSelectedPictureSource(image);
+    const { part } = pptxSelectedPictureSource(image!);
     const bytes = part === resourceId && readPptxResourceBytes(ast, sourceEntries, part);
-    if (!bytes || image.locks?.noSelect || sha256Hex(bytes) !== sourceHash) {
+    if (!bytes || image!.locks?.noSelect || sha256Hex(bytes) !== sourceHash) {
       throw new Error('图片已修改或不可用，请重新识别。');
     }
   }
@@ -47,16 +48,16 @@ export function addPptxAstDrawing(ast, command, sourceEntries, makeMarkup = cons
     x: Math.round(width * .25), y: Math.round(height * .4), width: Math.round(width * .5), height: Math.round(height * .25),
   } } : command;
   const syntax = freezePptxTextMarkup(makeMarkup === createPptxConnectorMarkup
-    ? makeMarkup(profile, id, command, validateConnection(slide, id, command.startConnection, 'startConnection'),
+    ? makeMarkup(profile, id, command, validateConnection(slide, id, command.startConnection, 'startConnection') as number | null | undefined,
       validateConnection(slide, id, command.endConnection, 'endConnection'))
     : makeMarkup(profile, id, drawingCommand));
-  const math = isMath ? activePptxMathDrawing(syntax) : undefined;
-  const fallbacks = math ? createPptxMathFallbackIndex(syntax, profile) : undefined;
+  const math = isMath ? activePptxMathDrawing(syntax as Parameters<typeof activePptxMathDrawing>[0]) : undefined;
+  const fallbacks = math ? createPptxMathFallbackIndex(syntax as Parameters<typeof createPptxMathFallbackIndex>[0], profile) : undefined;
   const authored = ast.textBodiesBySlide[slide.id];
   const sourcePart = authored?.sourcePart ?? slide.partPath;
   const isPlaceholder = makeMarkup === createPptxSlidePlaceholderMarkup;
-  const layout = isPlaceholder && ast.presentation.layouts.find(item => item.partPath === slide.layout?.partPath);
-  const master = isPlaceholder && ast.presentation.masters.find(item => item.partPath === slide.master?.partPath);
+  const layout = isPlaceholder && ast.presentation.layouts.find((item: Record<string, unknown>) => item.partPath === slide.layout?.partPath);
+  const master = isPlaceholder && ast.presentation.masters.find((item: Record<string, unknown>) => item.partPath === slide.master?.partPath);
   const inheritance = isPlaceholder && pptxSlideTextInheritance(command.placeholder, layout, master, ast.textInheritance);
   const { entries, relationshipMap, contentTypes } = preparePptxTextPictures(ast, slide, sourcePart, sourceEntries, undefined, profile);
   const resources = new Set(ast.resourcePaths);
@@ -66,17 +67,17 @@ export function addPptxAstDrawing(ast, command, sourceEntries, makeMarkup = cons
     entries, shapeTree: { children: [math?.shape ?? syntax] }, relationships: [...relationshipMap.values()],
     packageModel: { contentTypes }, theme: slide.theme,
     ...(inheritance ? { inheritedTextStyles: () => inheritance.styles } : {}),
-    addResource(path, mime) {
+    addResource(path: string, mime: unknown) {
       resources.add(path);
       if (mime) mimeTypes[path] = mime;
       return path;
     },
-    captureTextBody(_, body) {
-      const source = math?.textSources.get(body) ?? body;
-      const mathFallback = fallbacks?.get(source);
+    captureTextBody(_: unknown, body: XmlNode) {
+      const source = math?.textSources.get(body as typeof body & Parameters<NonNullable<typeof math>['textSources']['get']>[0]) ?? body;
+      const mathFallback = fallbacks?.get(source as Parameters<NonNullable<typeof fallbacks>["get"]>[0]);
       textBody = Object.freeze({ syntax: source,
         ...(mathFallback ? { mathFallback } : {}),
-        inheritedListStyles: inheritance?.styles ?? Object.freeze([]), inheritedBoxProperties: inheritance?.properties ?? Object.freeze({}),
+        inheritedListStyles: (inheritance as Exclude<typeof inheritance, "" | false | 0>)?.styles ?? Object.freeze([]), inheritedBoxProperties: (inheritance as Exclude<typeof inheritance, "" | false | 0>)?.properties ?? Object.freeze({}),
       });
     },
   });
@@ -115,7 +116,7 @@ export function addPptxAstDrawing(ast, command, sourceEntries, makeMarkup = cons
   });
 }
 
-function validateConnection(slide, connectorId, value, field) {
+function validateConnection(slide: PresentationSlide, connectorId: string, value: Record<string, any>, field: string) {
   if (value == null) return undefined;
   if (typeof value !== 'object' || Array.isArray(value)) throw new TypeError(`PPTX ${field} must be a connection object or null`);
   const shapeId = validatedId(value.shapeId, `${field}.shapeId`);
@@ -128,7 +129,7 @@ function validateConnection(slide, connectorId, value, field) {
   return Object.freeze({ shapeId, index });
 }
 
-function findDrawing(elements, id) {
+function findDrawing(elements: readonly PresentationDrawing[], id: string): PresentationDrawing | undefined {
   for (const element of elements) {
     if (element.id === id) return element;
     const descendant = element.children && findDrawing(element.children, id);

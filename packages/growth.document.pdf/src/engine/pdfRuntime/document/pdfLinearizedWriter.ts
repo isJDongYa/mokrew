@@ -1,8 +1,9 @@
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { writeObject, writeTrailerDict, fileIdentifiers } from '@mokrew/document/pdf/document/pdfIncrementalUpdate';
 import { isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 
 type Ref = {kind:'ref'; objectNumber:number; generationNumber:number};
-type Body = {ref:Ref; value:unknown};
+type Body = {ref:Ref; value:PdfValue};
 type Page = {objects:Body[]; shared:number[]; bytes:number; contentStart:number; contentLength:number};
 const sum=(code:Buffer[])=>code.reduce((n,b)=>n+b.length,0);
 const field=(n:number)=>String(n).padStart(10,'0');
@@ -187,7 +188,7 @@ export function createLinearizedPdf(objects:Body[],root:Ref,info?:Ref,version='1
   // Hint table offsets omit the hint stream itself. Xref offsets include it.
   const sharedStart=sections.reduce((n,p)=>n+p.bytes,hintPosition);
   const outline=outlines.length?[outlines[0]!.ref.objectNumber,sharedStart+sum(chunks(later))+sum(chunks(others)),outlines.length,sum(chunks(outlines))]:[];
-  const stream=writeObject(hint,hints(sections,widths,hintPosition,later.length?sharedStart:0,later[0]?.ref.objectNumber??0,outline));
+  const stream=writeObject(hint,hints(sections,widths,hintPosition,later.length?sharedStart:0,later[0]?.ref.objectNumber??0,outline) as Parameters<typeof writeObject>[1]);
   const start=hintPosition+stream.length;
   let cursor=start;
   for(const body of [...first.objects,...tail]){

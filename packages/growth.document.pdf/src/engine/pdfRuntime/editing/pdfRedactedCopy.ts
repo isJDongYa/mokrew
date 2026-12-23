@@ -1,4 +1,6 @@
-// @ts-nocheck
+import type { ParsedPdfDocument } from '../pdfTypes.js';
+import type { ParsedPdfPage, PdfDictValue, PdfPageModel, PdfRefValue, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { privateValue } from '../privateEntries.js';
 import { createHash } from 'node:crypto';
 import { isPdfLigature } from '../font/pdfTextRun.js';
@@ -25,30 +27,30 @@ import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef, pdfStream } from '@mokrew
 import { assertNonTextDisjoint, boxPolygon, covers, expandedPolygon, normalizedBox, outlinePolygon,
     overlaps, point, strokePadding } from './pdfRedactionCoverage.js';
 
-const refKey = ref => isPdfRef(ref) ? objectKey(ref.objectNumber,ref.generationNumber) : '';
+const refKey = (ref: PdfValue | undefined) => isPdfRef(ref) ? objectKey(ref.objectNumber,ref.generationNumber) : '';
 const textAliases = new Set(['ActualText','Alt','E','T']);
-const withoutAliases = entries => Object.fromEntries(Object.entries(entries).filter(([key]) => !textAliases.has(key)));
-const operation = (operator, operands = []) => ({ operator, operands });
+const withoutAliases = (entries: Record<string, PdfValue>) => Object.fromEntries(Object.entries(entries).filter(([key]) => !textAliases.has(key)));
+const operation = (operator: string, operands: readonly PdfValue[] = []) => ({ operator, operands });
 const failure = 'This mark includes PDF content that cannot be safely removed as text. No copy was created.';
 
-function assertWritable(model) {
+function assertWritable(model: PdfDocumentModel) {
     if (model.security.encrypted || countPdfSignatures(model)) throw new Error('Open an unsigned and unencrypted PDF to redact text');
 }
 
-function listMarks(model) {
+function listMarks(model: PdfDocumentModel) {
     return model.getPages().flatMap(page => resolvePdfArray(model,page.dict.entries.Annots).flatMap((ref,index) => {
-        const annotation = model.resolve(ref);
+        const annotation = model.resolve(ref) as PdfDictValue;
         const entries = annotation?.entries;
         if (!isPdfRef(ref) || !isPdfDict(annotation) || pdfNameValue(model.resolve(entries.Subtype)) !== 'Redact') return [];
-        const rect = normalizedBox(model.resolve(entries.Rect));
-        if (!rect || rect[0] >= rect[2] || rect[1] >= rect[3]) return [];
+        const rect = normalizedBox(model.resolve(entries.Rect) as PdfValue[]);
+        if (!rect || rect[0]! >= rect[2]! || rect[1]! >= rect[3]!) return [];
         const annotationId = 'annot:' + pdfStructureRefKey(ref);
         return [{ id:page.pageNumber + '/' + annotationId, annotationId, page:page.pageNumber, index:index+1,
             rect, ref, annotation }];
     }));
 }
 
-export function pdfTextRedactionOptions(model) {
+export function pdfTextRedactionOptions(model: PdfDocumentModel) {
     assertWritable(model);
     return {
         marks:listMarks(model).map(({ id, annotationId, page, index, rect }) => ({ id, annotationId, page, index, rect })),
@@ -56,26 +58,26 @@ export function pdfTextRedactionOptions(model) {
     };
 }
 
-function contentsOf(model, page) {
-    const raw = page.dict.entries.Contents;
+function contentsOf(model: PdfDocumentModel, page: PdfPageModel | undefined) {
+    const raw = page!.dict.entries.Contents;
     if (raw === undefined) return [];
     const resolved = model.resolve(raw);
     return Array.isArray(resolved) ? resolved : [raw];
 }
 
-function assertExclusive(model, page, ref) {
+function assertExclusive(model: PdfDocumentModel, page: PdfPageModel, ref: PdfRefValue) {
     const contentsRef = page.dict.entries.Contents;
-    const direct = refKey(page.pageRef);
+    const direct = refKey(page.pageRef!);
     const owner = Array.isArray(model.resolve(contentsRef)) && isPdfRef(contentsRef) ? refKey(contentsRef) : direct;
-    const matching = (key, parent, entry) => {
+    const matching = (key: string, parent: string, entry: string | undefined) => {
         const uses = model.objectReferences.incoming.get(key) ?? [];
-        return uses.length === 1 && uses[0].fromKey === parent && (entry === undefined || uses[0].path[0] === entry);
+        return uses.length === 1 && uses[0]!.fromKey === parent && (entry === undefined || uses[0]!.path[0] === entry);
     };
     if (!matching(refKey(ref), owner, owner === direct ? 'Contents' : undefined)
         || owner !== direct && !matching(owner,direct,'Contents')) throw new Error('The selected page shares its PDF content stream. No copy was created.');
 }
 
-function glyphReplacements(run, groups, selectedGroup) {
+function glyphReplacements(run: Record<string, any>, groups: any[], selectedGroup?: (...args: any[]) => any) {
     const { decoded, font, rawText, outlines, ctm, textState } = run;
     const { renderingMode, fontSize, charSpacing, wordSpacing, horizontalScale } = textState;
     const scale = fontSize * horizontalScale / 100;
@@ -86,7 +88,7 @@ function glyphReplacements(run, groups, selectedGroup) {
     const selected = new Set();
     const glyphs = decoded.glyphs;
     if (!supported || !glyphs.length) throw new Error(failure);
-    const positions = glyphs.map((glyph, index) => {
+    const positions = glyphs.map((glyph: Record<string, any>, index: number) => {
         if (font.subtype === 'Type0' && glyph.codeBytes.length !== 2) throw new Error(failure);
         const outline = outlines[index];
         if (outline) {
@@ -99,12 +101,12 @@ function glyphReplacements(run, groups, selectedGroup) {
         throw new Error(failure);
     });
     for (const group of groups) for (const region of group.regions) {
-        const hits = positions.flatMap((polygon,index) => polygon && overlaps(polygon,region) ? [index] : []);
+        const hits = positions.flatMap((polygon: unknown,index: number) => polygon && overlaps(polygon,region) ? [index] : []);
         if (!hits.length) continue;
         group.hits += hits.length;
         if (group.effects) {
             group.effects[renderingMode === 3 ? 'invisibleGlyphHits' : 'glyphHits'] += hits.length;
-            group.effects.wholeGlyphHits += hits.filter(i => isPdfLigature(glyphs[i])).length;
+            group.effects.wholeGlyphHits += hits.filter((i: any) => isPdfLigature(glyphs[i])).length;
             selectedGroup?.(group);
         }
         for (const index of hits) selected.add(index);
@@ -113,7 +115,7 @@ function glyphReplacements(run, groups, selectedGroup) {
         }
     }
     if (!selected.size) return undefined;
-    if (Buffer.from(glyphs.flatMap(glyph => glyph.codeBytes)).toString('latin1') !== rawText) throw new Error(failure);
+    if (Buffer.from(glyphs.flatMap((glyph: Record<string, unknown>) => glyph.codeBytes)).toString('latin1') !== rawText) throw new Error(failure);
     const replacement = [];
     for (const [index,glyph] of glyphs.entries()) {
         const bytes = Buffer.from(glyph.codeBytes).toString('latin1');
@@ -121,14 +123,14 @@ function glyphReplacements(run, groups, selectedGroup) {
         const value = selected.has(index) ? -1000*actualAdvance/scale : bytes;
         if (typeof value === 'number' && (!Number.isFinite(value) || Math.abs(value) >= 1e10)) throw new Error(failure);
         const previous = replacement.at(-1);
-        if (typeof value === 'number' && typeof previous === 'number') replacement[replacement.length-1] += value;
+        if (typeof value === 'number' && typeof previous === 'number') (replacement[replacement.length-1]! as number) += value;
         else if (typeof value === 'string' && typeof previous === 'string') replacement[replacement.length-1] += value;
         else replacement.push(value);
     }
     return { replacement, count:selected.size };
 }
 
-function rewriteText(node, replacements) {
+function rewriteText(node: Record<string, any>, replacements: Map<number, any>) {
     const input = node.operator === 'TJ' ? node.operands[0] : [node.operands.at(-1)];
     if (!Array.isArray(input) || !['Tj','TJ',"'",'"'].includes(node.operator)) throw new Error(failure);
     let index = 0;
@@ -143,7 +145,7 @@ function rewriteText(node, replacements) {
     return [show];
 }
 
-function rewriteStream(ast, text, aliasIndexes, paths) {
+function rewriteStream(ast: Record<string, any>, text: Map<number, any>, aliasIndexes: Set<number>, paths: any[]) {
     if (!ast || ast.opaque) throw new Error(failure);
     const nodes = [...ast.nodes];
     const edits = [...paths];
@@ -163,16 +165,16 @@ function rewriteStream(ast, text, aliasIndexes, paths) {
         nodes.splice(first, index - first + 1, ...replacement);
         previous = first;
     }
-    return replacePdfContentStreamAstNodes(ast, nodes);
+    return replacePdfContentStreamAstNodes(ast as Parameters<typeof replacePdfContentStreamAstNodes>[0], nodes);
 }
 
-function structureAliases(model, targets) {
+function structureAliases(model: PdfDocumentModel, targets: Map<string, any>) {
     const affected = new Set();
     if (!targets.size) return affected;
     const active = new Set();
     // Propagate the region identities up the structure tree. One semantic
     // alias can describe several MCIDs, possibly from different pages.
-    const visit = (raw, page, depth = 0) => {
+    const visit = (raw: PdfValue | undefined, page: string, depth = 0) => {
         if (depth > 128) throw new Error(failure);
         const value = model.resolve(raw);
         if (Number.isSafeInteger(value)) return targets.get(page)?.get(value);
@@ -180,7 +182,7 @@ function structureAliases(model, targets) {
         if (active.has(value)) throw new Error(failure);
         active.add(value);
         const hit = new Set();
-        const merge = groups => { for (const group of groups ?? []) hit.add(group); };
+        const merge = (groups: any[]) => { for (const group of groups ?? []) hit.add(group); };
         if (Array.isArray(value)) {
             for (const child of value) merge(visit(child,page,depth+1));
         } else {
@@ -192,21 +194,21 @@ function structureAliases(model, targets) {
             merge(visit(entries.K,location,depth+1));
             if (hit.size && Object.keys(entries).some(key => textAliases.has(key))) {
                 affected.add(value);
-                for (const group of hit) group.aliases.add(value);
+                for (const group of hit) (group as Record<string, any>).aliases.add(value);
             }
         }
         active.delete(value);
         return hit;
     };
     const root = model.resolve(model.catalog.entries.StructTreeRoot);
-    visit(root?.entries?.K,'');
+    visit((root as PdfDictValue)?.entries?.K,'');
     return affected;
 }
 
-function scrubStructureAliases(value, aliases) {
+function scrubStructureAliases(value: PdfValue, aliases: Set<unknown>): any {
     if (Array.isArray(value)) {
         const entries = value.map(entry => scrubStructureAliases(entry, aliases));
-        return entries.every((entry, index) => entry === value[index]) ? value : entries;
+        return entries.every((entry: unknown, index: number) => entry === value[index]) ? value : entries;
     }
     if (isPdfStream(value)) {
         const dict = scrubStructureAliases(value.dict, aliases);
@@ -228,12 +230,12 @@ function scrubStructureAliases(value, aliases) {
     return changed ? pdfDict(entries) : value;
 }
 
-function analyzePage(model, document, page, marks, environmentBonds, canvas, imagePlan, labelWriter) {
-    const pageMatrix = pdfPageUserSpaceTransform(page);
+function analyzePage(model: PdfDocumentModel, document: ParsedPdfDocument, page: PdfPageModel | undefined, marks: any[], environmentBonds: Record<string, any>, canvas: any, imagePlan: Record<string, any>, labelWriter: any) {
+    const pageMatrix = pdfPageUserSpaceTransform(page!);
     const layers = createPdfOptionalContentVisibilityContext(document,{usage:'View'});
     const groups = marks.flatMap(mark => {
-        const read = key => model.resolve(mark.annotation.entries[key]);
-        if (read('RO') || ((read('F') ?? 0) & (64 | 128))) throw new Error('This PDF redaction mark has a custom appearance or is locked');
+        const read = (key: string) => model.resolve(mark.annotation.entries[key]);
+        if (read('RO') || (((read('F') ?? 0) as number) & (64 | 128))) throw new Error('This PDF redaction mark has a custom appearance or is locked');
         const color = read('IC');
         if (color !== undefined && (!Array.isArray(color) || color.length !== 3 || color.some(channel => !Number.isFinite(channel) || channel < 0 || channel > 1))) {
             throw new Error('Invalid PDF redaction fill color');
@@ -252,10 +254,10 @@ function analyzePage(model, document, page, marks, environmentBonds, canvas, ima
     });
     const regions = groups.flatMap(group => group.regions);
     const selected = new Set(marks.map(mark => mark.annotation));
-    for (const annotationRef of resolvePdfArray(model,page.dict.entries.Annots)) {
-        const annotation = model.resolve(annotationRef);
+    for (const annotationRef of resolvePdfArray(model,page!.dict.entries.Annots)) {
+        const annotation = model.resolve(annotationRef) as PdfDictValue;
         if (selected.has(annotation)) continue;
-        const rect = normalizedBox(model.resolve(annotation?.entries?.Rect));
+        const rect = normalizedBox(model.resolve(annotation?.entries?.Rect) as PdfValue[]);
         if (!rect) throw new Error(failure);
         const polygon = boxPolygon(rect).map(p => point(pageMatrix,p));
         if (regions.some(region => overlaps(region,polygon))) throw new Error('This redaction mark intersects a PDF annotation. No copy was created.');
@@ -263,12 +265,12 @@ function analyzePage(model, document, page, marks, environmentBonds, canvas, ima
     const targetStreams = new Map();
     const removedOcr = new Set();
     const changedMcids = new Map();
-    const tags = [];
-    const target = stream => {
+    const tags: any[] = [];
+    const target = (stream: PdfRefValue) => {
         if (!stream) throw new Error(failure);
         const key = refKey(stream);
         if (!targetStreams.has(key)) {
-            assertExclusive(model,page,stream);
+            assertExclusive(model,page!,stream);
             targetStreams.set(key,{ stream, edits:new Map(), aliases:new Set(), paths:[] });
         }
         return targetStreams.get(key);
@@ -278,7 +280,7 @@ function analyzePage(model, document, page, marks, environmentBonds, canvas, ima
     let textOpen = false;
     const planner = createPdfPathRedactionPlanner(groups,canvas);
     const verifiedPaints = new Set();
-    const noteTaggedContent = group => {
+    const noteTaggedContent = (group: Record<string, any>) => {
         for (const tag of tags) {
             if (isPdfName(tag.property)) throw new Error(failure);
             const entries = tag.property?.entries ?? {};
@@ -300,26 +302,26 @@ function analyzePage(model, document, page, marks, environmentBonds, canvas, ima
     };
     const analysis = {
         includeHidden:true,
-        content(ast) {
+        content(ast: Record<string, unknown>) {
             if (ast.trailingOperandCount) throw new Error('The PDF has text operands split across streams. No copy was created.');
         },
-        skipStream(source, ref, state) {
+        skipStream(source: PdfStreamValue, ref: PdfRefValue, state: Record<string, unknown>) {
             if (privateValue(source.dict.entries, 'MokrewOCR') !== true) return false;
             if (textOpen || state.pathOpen) throw new Error(failure);
-            const shape = verifyNativePdfOcrBounds(model,page,source,state,pageMatrix).map(p => point(pageMatrix,p));
+            const shape = verifyNativePdfOcrBounds(model,page!,source,state,pageMatrix).map(p => point(pageMatrix,p));
             const hit = groups.filter(group => group.regions.some(polygon => overlaps(polygon,shape)));
             if (!hit.length) return true;
             // Native OCR stores a line in one isolated stream. Visible blocks may also record
             // the original line as metadata, so a partial hit cannot be edited by glyph alone.
             if (!hit.some(group => group.regions.some(polygon => covers(polygon,shape))) || !ref || tags.length) {
-                throw new Error('Select the complete OCR line before applying its redaction mark. ['+hit[0].id+']');
+                throw new Error('Select the complete OCR line before applying its redaction mark. ['+hit[0]!.id+']');
             }
-            assertExclusive(model,page,ref);
+            assertExclusive(model,page!,ref);
             removedOcr.add(refKey(ref));
             for (const group of hit) { group.hits++; group.effects.ocrBlocks++; }
             return true;
         },
-        operator(node, source, index, resources, graphics, path) {
+        operator(node: Record<string, any>, source: Record<string, any>, index: number, resources: PdfDictValue, graphics: any[], path: Record<string, any>) {
             const { operator:op, operands } = node;
             if (!node.supported || op === 'sh' || op === 'gs'
                 || (op === 'scn' || op === 'SCN') && operands.some(isPdfName)) throw new Error(failure);
@@ -335,12 +337,12 @@ function analyzePage(model, document, page, marks, environmentBonds, canvas, ima
                 || operands[0].some(value => typeof value !== 'string' && !Number.isFinite(value)))) throw new Error(failure);
             if (op === 'Do') {
                 const xObjects = model.resolve(resources?.entries.XObject);
-                const object = model.resolve(xObjects?.entries[pdfNameValue(operands[0])]);
+                const object = model.resolve((xObjects as PdfDictValue)?.entries[pdfNameValue(operands[0])!]) as Record<string, any>;
                 const type = pdfNameValue(model.resolve(object?.dict?.entries.Subtype));
                 if (object?.dict?.entries.OC!==undefined) {
                     const layer=model.resolve(object.dict.entries.OC);
                     if (type!=='Image' || !imagePlan || !isPdfDict(layer) ||
-                        !['OCG','OCMD'].includes(pdfNameValue(layer.entries.Type)) ||
+                        !['OCG','OCMD'].includes(pdfNameValue(layer.entries.Type)!) ||
                         Object.keys(layer.entries).some(key=>textAliases.has(key))) throw new Error(failure);
                 }
                 if (!isPdfStream(object) || type !== 'Image' && !(type === 'Form' && imagePlan?.images)) {
@@ -359,8 +361,8 @@ function analyzePage(model, document, page, marks, environmentBonds, canvas, ima
                     // Never silently skip hidden operators. Only accept independent layer scopes;
                     // a layer modifying a shared transform can move a target when toggled.
                     const properties=model.resolve(resources?.entries.Properties);
-                    const layer=model.resolve(isPdfName(property) ? properties?.entries[pdfNameValue(property)] : property);
-                    if (textOpen || !isPdfDict(layer) || !['OCG','OCMD'].includes(pdfNameValue(layer.entries.Type))
+                    const layer=model.resolve(isPdfName(property) ? (properties as PdfDictValue)?.entries[pdfNameValue(property)!] : property);
+                    if (textOpen || !isPdfDict(layer) || !['OCG','OCMD'].includes(pdfNameValue(layer.entries.Type)!)
                         || Object.keys(layer.entries).some(key=>textAliases.has(key))) throw new Error(failure);
                 }
                 tags.push({ source,index,property:optional ? undefined : property, optional,
@@ -383,23 +385,23 @@ function analyzePage(model, document, page, marks, environmentBonds, canvas, ima
                 paths += 1;
             }
         },
-        pathPaint: planner && (operation => planner.markPaint(operation)),
-        imagePaint(ref, ctm, operation) {
+        pathPaint: planner && ((operation: unknown) => planner.markPaint(operation)),
+        imagePaint(ref: PdfRefValue, ctm: any, operation: any) {
             const marks = imagePlan?.matches(page,ref,ctm);
             if (!marks) return;
             verifiedPaints.add(operation);
-            const layer=model.resolve(ref)?.dict?.entries.OC;
+            const layer=(model.resolve(ref) as PdfStreamValue)?.dict?.entries.OC;
             for (const group of groups) if (marks.has(group.key)) {
                 group.hits++;
                 group.effects.imagePaints++;
                 if (layer!==undefined) {
                     group.effects.optionalContent=true;
-                    if (!layers.isOptionalContentVisible(layer,page.resources)) group.effects.hiddenByDefault=true;
+                    if (!layers.isOptionalContentVisible(layer,page!.resources)) group.effects.hiddenByDefault=true;
                 }
                 noteTaggedContent(group);
             }
         },
-        text(run) {
+        text(run: Record<string, any>) {
             const match = glyphReplacements(run,groups,noteTaggedContent);
             if (!match) return;
             const state = target(run.stream);
@@ -410,7 +412,7 @@ function analyzePage(model, document, page, marks, environmentBonds, canvas, ima
             glyphs += match.count;
         },
     };
-    const interpretation = interpretPdfPage('redaction.pdf',document,page,undefined,environmentBonds,undefined,undefined,analysis);
+    const interpretation = interpretPdfPage('redaction.pdf',document,page as ParsedPdfPage,undefined,environmentBonds,undefined,undefined,analysis);
     if (tags.length || textOpen || interpretation.diagnostics.some(diagnostic => diagnostic.severity === 'error')) throw new Error(failure);
     for (const operation of planner?.verifiedPaints ?? []) verifiedPaints.add(operation);
     assertNonTextDisjoint(interpretation.renderOps,regions,verifiedPaints);
@@ -419,13 +421,13 @@ function analyzePage(model, document, page, marks, environmentBonds, canvas, ima
     return { groups, targetStreams, removedOcr, changedMcids, glyphs, paths };
 }
 
-export function createPdfTextRedactedCopy(model, request, environmentBonds) {
+export function createPdfTextRedactedCopy(model: PdfDocumentModel, request: Record<string, unknown>, environmentBonds: Record<string, unknown>) {
     return createPdfContentRedactedCopy(model,request,environmentBonds);
 }
 
-export function planPdfContentRedaction(source, request, environmentBonds, canvas, labelWriter) {
-    const ast = source.kind === PDF_DOCUMENT_AST_KIND ? source : createPdfDocumentAst(source, { repairPageTree: false });
-    const { model } = ast;
+export function planPdfContentRedaction(source: PdfDocumentModel | ReturnType<typeof createPdfDocumentAst>, request: Record<string, any>, environmentBonds: Record<string, any>, canvas: any, labelWriter?: (...args: any[]) => any) {
+    const ast = (source as {kind?: string}).kind === PDF_DOCUMENT_AST_KIND ? source as ReturnType<typeof createPdfDocumentAst> : createPdfDocumentAst(source as PdfDocumentModel, { repairPageTree: false });
+    const { model } = ast as Record<string, any>;
     assertWritable(model);
     const known = new Map(listMarks(model).map(mark => [mark.id,mark]));
     if (!Array.isArray(request.markIds) || !request.markIds.length || request.markIds.length > 250
@@ -434,14 +436,14 @@ export function planPdfContentRedaction(source, request, environmentBonds, canva
     }
     const byPage = new Map();
     for (const id of request.markIds) {
-        const mark = known.get(id);
+        const mark = known.get(id)!;
         const group = byPage.get(mark.page) ?? [];
         group.push(mark);
         byPage.set(mark.page,group);
     }
     const document = createParsedPdfDocumentFromModel(model);
     const imagePlan = canvas && preparePdfImageRedaction(model,document.pages,new Map([...byPage].map(([number,marks])=>[number,
-        marks.flatMap(mark=>pdfRedactionPolygons(mark.rect,model.resolve(mark.annotation.entries.QuadPoints))
+        marks.flatMap((mark: Record<string, any>)=>pdfRedactionPolygons(mark.rect,model.resolve(mark.annotation.entries.QuadPoints))
             .map((polygon,index)=>({id:mark.id+'#'+index,polygons:[polygon]})))])));
     const changes = [...imagePlan?.changes ?? []];
     const staleThumbnails = new Set();
@@ -452,14 +454,14 @@ export function planPdfContentRedaction(source, request, environmentBonds, canva
     let glyphs = 0;
     let paths = 0;
     let ocrBlocks = 0;
-    const addContent = operations => {
+    const addContent = (operations: any[]) => {
         const ref = pdfRef(++sequence);
         changes.push({ ref, value: pdfStream(Buffer.alloc(0)) });
         contentStreams.push({ ref, ast: createPdfAuthoredContentStreamAst(model, ref, operations) });
         return ref;
     };
     for (const [pageNumber,marks] of byPage) {
-        const page = document.pages[pageNumber-1];
+        const page = document.pages[pageNumber-1]!;
         const result = analyzePage(model,document,page,marks,environmentBonds,canvas,imagePlan,labelWriter);
         coverage.push(...result.groups.map(group=>({page:pageNumber,group})));
         glyphs += result.glyphs;
@@ -468,19 +470,19 @@ export function planPdfContentRedaction(source, request, environmentBonds, canva
         if (result.changedMcids.size) markedMcids.set(refKey(page.pageRef),result.changedMcids);
         for (const change of result.targetStreams.values()) {
             const source = readPdfAstContentStream(ast, change.stream);
-            contentStreams.push({ ref: change.stream, ast: rewriteStream(source, change.edits, change.aliases, change.paths) });
+            contentStreams.push({ ref: change.stream, ast: rewriteStream(source!, change.edits, change.aliases, change.paths) });
         }
         const contents = contentsOf(model,page).filter(value => !result.removedOcr.has(refKey(value)));
         const fill = result.groups.filter(group => group.fill).flatMap(group => [
             operation('rg', group.fill), ...group.polygons.flatMap(polygon => [
-                operation('m', polygon[0]), ...polygon.slice(1).map(point => operation('l', point)), operation('h'),
+                operation('m', polygon[0]!), ...polygon.slice(1).map(point => operation('l', point)), operation('h'),
             ]), operation('f'),
         ]);
         let pictures;
         for (const group of result.groups) {
             if (!group.caption) continue;
-            const polygon=group.polygons[0];
-            const {width,height,bytes,matrix}=labelWriter(polygon,group.fill,group.caption);
+            const polygon=group.polygons[0]!;
+            const {width,height,bytes,matrix}=labelWriter!(polygon,group.fill,group.caption);
             pictures??={...model.resolve(page.resources?.entries.XObject)?.entries};
             const ref=pdfRef(++sequence);
             let name='RedactionCaption'+sequence;
@@ -495,7 +497,7 @@ export function planPdfContentRedaction(source, request, environmentBonds, canva
             contents.unshift(addContent([operation('q')]));
             contents.push(addContent([operation('Q'), operation('q'), ...fill, operation('Q')]));
         }
-        const removed = new Set(marks.map(mark => refKey(mark.ref)));
+        const removed = new Set(marks.map((mark: Record<string, any>) => refKey(mark.ref)));
         const entries = { ...page.dict.entries, Contents:contents,
             Annots:resolvePdfArray(model,page.dict.entries.Annots).filter(annot => !removed.has(refKey(annot))) };
         if (!entries.Annots.length) delete entries.Annots;
@@ -532,19 +534,19 @@ export function planPdfContentRedaction(source, request, environmentBonds, canva
             });
         }
     }
-    const removedMarks = new Set(request.markIds.map(id => known.get(id).annotation));
-    const filter = value => removedMarks.has(value) ? omitPdfValue : undefined;
+    const removedMarks = new Set(request.markIds.map(id => known.get(id)!.annotation));
+    const filter = (value: any) => removedMarks.has(value) ? omitPdfValue : undefined;
     const candidate=applyPdfDocumentAstMutation(ast, { objects: [...objects.values()], contentStreams });
     if (staleThumbnails.size) {
-        const reachable=new Set();
+        const reachable=new Set<string>();
         inspectReachablePdfValues(candidate.model,reachable);
-        if ([...staleThumbnails].some(ref=>reachable.has(ref)))
+        if ([...staleThumbnails].some(ref=>reachable.has(ref as string)))
             throw new Error('The original page thumbnail is shared by another object. No copy was created.');
     }
     return {
         ast: candidate, filter,
         ranges: request.markIds.map(id=>{
-            const mark=known.get(id);
+            const mark=known.get(id)!;
             return {page:mark.page,polygons:pdfRedactionPolygons(mark.rect,model.resolve(mark.annotation.entries.QuadPoints))};
         }),
         report: { glyphs, ocrBlocks, paths, images: imagePlan?.images ?? 0, imageMasks: imagePlan?.masks ?? 0,
@@ -567,7 +569,7 @@ export function planPdfContentRedaction(source, request, environmentBonds, canva
 
 // Include masked and inactive image variants. A page-render digest alone
 // cannot detect a changed print fallback or a hidden transparency plane.
-export function inspectRedactedImageStreams(model,signal) {
+export function inspectRedactedImageStreams(model: PdfDocumentModel,signal: AbortSignal | undefined) {
     const images=[];
     for (const value of inspectReachablePdfValues(model)) {
         signal?.throwIfAborted();
@@ -577,23 +579,23 @@ export function inspectRedactedImageStreams(model,signal) {
     return images.sort();
 }
 
-export function verifyRedactedPage(model,pageNumber,ranges,environmentBonds) {
+export function verifyRedactedPage(model: PdfDocumentModel,pageNumber: number,ranges: any[],environmentBonds: Record<string, any>) {
     const document=createParsedPdfDocumentFromModel(model);
     const page=document.pages[pageNumber-1];
     if (!page || !ranges.length) throw new Error('无法定位脱敏核验范围。');
     if (page.dict.entries.Thumb!==undefined) throw new Error('脱敏页仍有旧缩略图，无法确认内容已移除。');
     const matrix=pdfPageUserSpaceTransform(page);
-    const groups=ranges.map(({polygons})=>({regions:polygons.map(polygon=>polygon.map(p=>point(matrix,p))),hits:0}));
-    const glyphs=[];
+    const groups=ranges.map(({polygons})=>({regions:polygons.map((polygon: any[])=>polygon.map((p: any)=>point(matrix,p))),hits:0}));
+    const glyphs: any[]=[];
     const analysis={
         includeHidden:true,
-        skipStream(stream,source,state) {
+        skipStream(stream: PdfStreamValue,source: Record<string, any>,state: Record<string, any>) {
             if (privateValue(stream.dict.entries, 'MokrewOCR')!==true) return false;
             const shape=verifyNativePdfOcrBounds(model,page,stream,state,matrix).map(p=>point(matrix,p));
-            for (const group of groups) if (group.regions.some(region=>overlaps(region,shape))) group.hits++;
+            for (const group of groups) if (group.regions.some((region: any)=>overlaps(region,shape))) group.hits++;
             return true;
         },
-        text(run) {
+        text(run: Record<string, any>) {
             glyphReplacements(run,groups);
             glyphs.push([run.decoded.text,run.ctm,run.textMatrix,run.textState.renderingMode]);
         },
@@ -603,7 +605,7 @@ export function verifyRedactedPage(model,pageNumber,ranges,environmentBonds) {
     return {remaining:groups.filter(group=>group.hits>0).length,glyphs};
 }
 
-export function createPdfContentRedactedCopy(source, request, environmentBonds, canvas) {
+export function createPdfContentRedactedCopy(source: PdfDocumentModel, request: Record<string, unknown>, environmentBonds: Record<string, unknown>, canvas?: unknown) {
     const { ast, filter, report } = planPdfContentRedaction(source, request, environmentBonds, canvas);
     return compilePdfFullCopy(ast, () => ({filter, report}));
 }

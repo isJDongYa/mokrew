@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
+import type { OoxmlXmlAttribute, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { posix as path } from 'node:path';
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
@@ -22,43 +23,43 @@ const THEME_FONT_SCRIPTS = [['Latin', 'latin'], ['EastAsian', 'ea'], ['ComplexSc
 const THEME_COLOR_ROLES = new Set(['dk1', 'lt1', 'dk2', 'lt2', 'accent1', 'accent2', 'accent3',
   'accent4', 'accent5', 'accent6', 'hlink', 'folHlink']);
 
-export function writePptxSlideDesign(previous, ast, command, plan) {
+export function writePptxSlideDesign(previous: Map<string, any>, ast: PresentationSnapshot, command: PresentationEdit, plan: Record<string, any>) {
   const entries = new Map(previous);
   const inspection = inspectPptxPackage(previous);
   const { profile, packageModel } = inspection;
   const { presentationml: pml, drawingml: dml, relationshipAttributes: rel } = profile;
-  const p = (name, attributes = [], children = []) => ooxmlElement(ooxmlName('p', name, pml), attributes, children);
-  const a = (name, attributes = [], children = []) => ooxmlElement(ooxmlName('a', name, dml), attributes, children);
-  const ns = (prefix, value) => ({ name: ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns), value });
-  const plain = (name, value) => ({ name: ooxmlName('', name, ''), value: String(value) });
-  const child = (parent, name, namespace = pml) => firstChildInNamespace(parent, name, namespace);
-  const elements = (parent, name) => elementChildrenInNamespace(parent, name, pml);
-  const rels = part => pptxRelationshipsFor(packageModel, part);
-  const type = kind => profile.documentRelationships + '/' + kind;
-  const attributes = (name, value) => getOoxmlAttribute(name, '', value);
+  const p = (name: string, attributes: OoxmlXmlAttribute[] = [], children: OoxmlXmlElement[] = []) => ooxmlElement(ooxmlName('p', name, pml), attributes, children);
+  const a = (name: string, attributes: OoxmlXmlAttribute[] = [], children: OoxmlXmlNode[] = []) => ooxmlElement(ooxmlName('a', name, dml), attributes, children);
+  const ns = (prefix: string, value: string) => ({ name: ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns), value });
+  const plain = (name: string, value: number | string) => ({ name: ooxmlName('', name, ''), value: String(value) });
+  const child = (parent: OoxmlXmlElement | undefined, name: string | undefined, namespace: string = pml) => firstChildInNamespace(parent, name!, namespace);
+  const elements = (parent: OoxmlXmlElement | undefined, name?: string) => elementChildrenInNamespace(parent, name, pml);
+  const rels = (part: string) => pptxRelationshipsFor(packageModel, part);
+  const type = (kind: string) => profile.documentRelationships + '/' + kind;
+  const attributes = (name: OoxmlXmlElement | undefined, value: string) => getOoxmlAttribute(name, '', value);
   const mainPart = inspection.parts.presentation;
   const main = load(mainPart);
   const mainRoot = root(main);
   const masterList = child(mainRoot, 'sldMasterIdLst');
   const occupiedParts = new Set([...entries.keys()].map(partKey));
-  const contentTypes = {};
-  const changes = [];
+  const contentTypes: Record<string, any> = {};
+  const changes: any[] = [];
   let mainChanged = false;
   let partPosition = 0;
   let idPosition = 0;
 
-  function load(part) {
+  function load(part: string) {
     return parseOoxmlXml(readArchiveText(entries, part), part);
   }
-  function save(part, document) {
+  function save(part: string, document: OoxmlXmlDocument) {
     writeArchiveText(entries, part, serializeOoxmlXml(document));
   }
-  function set(node, name, value) {
+  function set(node: OoxmlXmlElement | undefined, name: string, value: string | undefined) {
     if (attributes(node, name) === value) return false;
-    setOoxmlAttribute(node, ooxmlName('', name, ''), value);
+    setOoxmlAttribute(node!, ooxmlName('', name, ''), value);
     return true;
   }
-  function allocatePart(folder, stem) {
+  function allocatePart(folder: string, stem: string) {
     let suffix = 1;
     let part;
     do { part = path.join(path.dirname(mainPart), folder, stem + suffix++ + '.xml') }
@@ -73,17 +74,17 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
     occupiedParts.add(partKey(relationshipPart(part)));
     return part;
   }
-  function addRelation(owner, destination, kind) {
-    const id = plan?.relations.find(relation => relation.owner === owner && relation.destination === destination)?.id
+  function addRelation(owner: string, destination: string, kind: string) {
+    const id = plan?.relations.find((relation: Record<string, any>) => relation.owner === owner && relation.destination === destination)?.id
       ?? allocateRelationshipId(rels(owner));
     if (rels(owner).some(relation => relation.id === id)) throw new Error('PPTX planned design relationship already exists: ' + id);
     updateOoxmlRelationships(entries, owner, { upsert: [{ id, type: type(kind), target: relativeTarget(owner, destination) }] });
     return id;
   }
-  function declaration(name, id, relationshipId) {
+  function declaration(name: string, id: number, relationshipId: string) {
     return p(name, [ns('p', pml), ns('r', rel), plain('id', id), { name: ooxmlName('r', 'id', rel), value: relationshipId }]);
   }
-  function registerMaster(master, id) {
+  function registerMaster(master: string, id: number) {
     const list = masterList ?? p('sldMasterIdLst', [ns('p', pml)]);
     if (!masterList) insertBeforeNamedChildren(mainRoot, list, ['notesMasterIdLst', 'handoutMasterIdLst', 'sldIdLst', 'sldSz', 'notesSz']);
     list.children.push(declaration('sldMasterId', id, addRelation(mainPart, master, 'slideMaster')));
@@ -110,16 +111,16 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
       p('nvGrpSpPr', [], [p('cNvPr', [plain('id', 1), plain('name', '')]), p('cNvGrpSpPr'), p('nvPr')]), p('grpSpPr'),
     ]);
   }
-  function document(kind, name, attributes, elementsAfter) {
+  function document(kind: string, name: string, attributes: any[], elementsAfter: OoxmlXmlElement[]) {
     return { kind: 'document', children: [p(kind, [ns('p', pml), ns('a', dml), ...attributes],
       [p('cSld', [plain('name', name)], [shapeTree()]), ...elementsAfter])] };
   }
-  function blankLayout(part, master, name, layoutType) {
-    save(part, document('sldLayout', name, [plain('type', layoutType)], [p('clrMapOvr', [], [a('masterClrMapping')])]));
+  function blankLayout(part: string, master: string, name: string, layoutType: string) {
+    save(part, document('sldLayout', name, [plain('type', layoutType)], [p('clrMapOvr', [], [a('masterClrMapping')])]) as OoxmlXmlDocument);
     contentTypes[part] = PART_TYPE + 'slideLayout+xml';
     addRelation(part, master, 'slideMaster');
   }
-  function copyRelations(from, to, replacements) {
+  function copyRelations(from: string, to: string, replacements: Map<string, any>) {
     const relationships = rels(from).map(relation => {
       if (relation.targetMode === 'External') return relation;
       const targetPart = relation.resolvedTarget.replace(/[?#].*$/u, '');
@@ -127,7 +128,7 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
     });
     if (relationships.length) updateOoxmlRelationships(entries, to, { upsert: relationships });
   }
-  function copyTheme(base, replacements) {
+  function copyTheme(base: string, replacements: Map<string, any>) {
     const theme = rels(base).find(relation => relation.type === type('theme'));
     if (!theme) return;
     const copied = allocatePart('theme', 'theme');
@@ -144,7 +145,7 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
     const name = [plain('name', 'mokrew')];
     const colors = a('clrScheme', name, Object.entries(PPTX_DEFAULT_DESIGN_COLORS)
       .map(([key, color]) => a(key, [], [a('srgbClr', [plain('val', color)])])));
-    const fontSet = family => a(family + 'Font', [], [
+    const fontSet = (family: string) => a(family + 'Font', [], [
       a('latin', [plain('typeface', 'Arial')]), a('ea', [plain('typeface', '')]), a('cs', [plain('typeface', '')]),
     ]);
     const fonts = a('fontScheme', name, [fontSet('major'), fontSet('minor')]);
@@ -159,25 +160,25 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
     contentTypes[part] = 'application/vnd.openxmlformats-officedocument.theme+xml';
     return part;
   }
-  function record(kind, design, property) {
+  function record(kind: string, design: string, property?: string) {
     const nodeId = typeof design === 'string' && design.startsWith('pptx:') ? design : 'pptx:design:' + design;
     changes.push(Object.freeze({ kind, nodeId, ...(property ? { property } : {}) }));
   }
-  function removeParts(parts) {
+  function removeParts(parts: Iterable<string>) {
     for (const part of parts) {
       deletePart(entries, part);
       contentTypes[part] = null;
     }
   }
-  function hasExternalUse(parts, exceptions = []) {
+  function hasExternalUse(parts: Set<string>, exceptions: any[] = []) {
     return packageModel.relationshipSets.some(set => !parts.has(set.sourcePart) && !exceptions.includes(set.sourcePart)
       && set.relationships.some(relation => relation.targetMode === 'Internal' && parts.has(relation.resolvedTarget.replace(/[?#].*$/u, ''))));
   }
-  function rename(document, name) {
+  function rename(document: OoxmlXmlDocument, name: string) {
     return set(child(root(document), 'cSld'), 'name', validatedName(name));
   }
 
-  function addMaster(duplicate) {
+  function addMaster(duplicate: boolean) {
     const name = validatedName(command.name);
     const base = command.masterPartPath || duplicate
       ? required(inspection.parts.slideMasters, command.masterPartPath ?? inspection.parts.slideMasters[0]?.partPath, 'slide master')
@@ -208,16 +209,16 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
       const layoutRel = 'rId1';
       const list = p('sldLayoutIdLst', [], [declaration('sldLayoutId', allocateId(), layoutRel)]);
       const design = document('sldMaster', name, [], [p('clrMap', colors), list]);
-      const tree = child(child(root(design), 'cSld'), 'spTree');
+      const tree = child(child(root(design as OoxmlXmlDocument), 'cSld'), 'spTree');
       for (const sample of plan.masterSamples ?? []) {
-        const paragraphs = sample.textBody.paragraphs.map(paragraph => a('p', [], [
+        const paragraphs = sample.textBody.paragraphs.map((paragraph: Record<string, any>) => a('p', [], [
           a('pPr', [plain('lvl', paragraph.level), plain('marL', paragraph.marginLeft * 12700), plain('algn', 'l')]),
-          ...paragraph.runs.map(run => a('r', [], [
+          ...paragraph.runs.map((run: Record<string, any>) => a('r', [], [
             a('rPr', [plain('lang', run.language), plain('sz', run.fontSize * 100)]),
             a('t', [], [{ kind: 'text', value: run.text }]),
           ])),
         ]));
-        tree.children.push(p('sp', [], [
+        tree!.children.push(p('sp', [], [
           p('nvSpPr', [], [
             p('cNvPr', [plain('id', sample.id), plain('name', sample.name)]),
             p('cNvSpPr', [], [a('spLocks', [plain('noGrp', 1)])]),
@@ -227,7 +228,7 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
           p('txBody', [], [a('bodyPr'), a('lstStyle'), ...paragraphs]),
         ]));
       }
-      save(master, design);
+      save(master, design as OoxmlXmlDocument);
       blankLayout(layout, master, 'Blank', 'blank');
       updateOoxmlRelationships(entries, master, { upsert: [
         { id: layoutRel, type: type('slideLayout'), target: relativeTarget(master, layout) },
@@ -245,7 +246,7 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
     const document = load(part);
     if (command.kind === 'presentation.deleteSlideMaster') {
       const owned = new Set([part, ...master.layoutPartPaths]);
-      if (inspection.parts.slides.some(slide => slide.master?.partPath === part) || hasExternalUse(owned, [mainPart])) {
+      if (inspection.parts.slides.some((slide: PresentationSlide) => slide.master?.partPath === part) || hasExternalUse(owned, [mainPart])) {
         throw new Error('A PPTX slide master in use cannot be deleted');
       }
       const declared = elements(masterList, 'sldMasterId').find(node => getOoxmlAttribute(node, rel, 'id') === master.relationshipId);
@@ -304,23 +305,23 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
     const { partPath } = required(inspection.parts.themes, command.themePartPath, 'theme');
     const available = [...inspection.parts.slideMasters, ...inspection.parts.notesMasters, ...inspection.parts.handoutMasters];
     const targets = plan?.masterPaths ?? (command.masterPartPath ? [command.masterPartPath] : undefined);
-    for (const master of targets ? targets.map(path => required(available, path, 'master')) : inspection.parts.slideMasters) {
+    for (const master of targets ? targets.map((path: string) => required(available, path, 'master')) : inspection.parts.slideMasters) {
       const current = rels(master.partPath).find(relation => relation.type === type('theme'));
       if (current?.resolvedTarget === partPath) continue;
       if (command.component) {
         if (!current) throw new Error('Cannot change a theme component without a base theme');
         const document = load(current.resolvedTarget);
-        const slot = { colors: 'clrScheme', fonts: 'fontScheme', effects: 'fmtScheme' }[command.component];
+        const slot = ({ colors: 'clrScheme', fonts: 'fontScheme', effects: 'fmtScheme' } as Record<string, string>)[command.component];
         const source = root(load(partPath));
         const schemes = child(source, 'themeElements', dml);
         const donor = child(schemes, slot, dml);
-        const destination = child(root(document), 'themeElements', dml);
+        const destination = child(root(document), 'themeElements', dml)!;
         const previousScheme = child(destination, slot, dml);
         if (!donor || !previousScheme || !slot) throw new Error('Missing PPTX theme component: ' + command.component);
         const replacement = structuredClone(donor);
         // Prefixes on the imported subtree can be inherited from either ancestor.
         for (const ancestor of [schemes, source]) {
-          for (const attr of ancestor.attributes) {
+          for (const attr of ancestor!.attributes) {
             if (attr.name.namespaceUri === OOXML_NAMESPACE.xmlns && !replacement.attributes.some(item =>
               item.name.namespaceUri === OOXML_NAMESPACE.xmlns && item.name.localName === attr.name.localName)) {
               replacement.attributes.push(attr);
@@ -379,7 +380,7 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
       if (!THEME_COLOR_ROLES.has(role)) throw new TypeError('Unknown PPTX color role ' + role);
       const slot = child(scheme, role, dml);
       if (!slot) throw new Error('Incomplete PPTX theme color scheme: ' + role);
-      const color = validateColor(value).slice(1);
+      const color = validateColor(value as string | undefined).slice(1);
       const current = child(slot, 'srgbClr', dml);
       if (attributes(current, 'val') === color && !elementChildrenInNamespace(current, undefined, dml).length) continue;
       const previous = elementChildrenInNamespace(slot, undefined, dml)[0];
@@ -428,7 +429,7 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
     const master = required(inspection.parts.slideMasters, masterPath, 'slide master');
     const masterDocument = load(master.partPath);
     const masterRoot = root(masterDocument);
-    const list = child(masterRoot, 'sldLayoutIdLst');
+    const list = child(masterRoot, 'sldLayoutIdLst')!;
     const layoutRels = rels(master.partPath).filter(relation => relation.type === type('slideLayout'));
     const relation = layoutRels.find(item => item.resolvedTarget === part);
     const declared = elements(list, 'sldLayoutId').find(node => getOoxmlAttribute(node, rel, 'id') === relation?.id);
@@ -442,23 +443,23 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
       record('insert', part);
     } else if (command.kind === 'presentation.moveSlideLayout') {
       const ordered = elements(list, 'sldLayoutId');
-      const current = ordered.indexOf(declared);
+      const current = ordered.indexOf(declared!);
       const destination = command.position;
       if (current < 0 || !Number.isSafeInteger(destination) || destination < 0 || destination >= ordered.length) {
         throw new RangeError('PPTX layout position is outside the slide master');
       }
       if (plan?.layoutOrder) {
-        const key = node => getOoxmlAttribute(node, rel, 'id');
+        const key = (node: OoxmlXmlElement) => getOoxmlAttribute(node, rel, 'id');
         const targets = new Set(plan.layoutOrder);
         const members = new Map(ordered.filter(node => targets.has(key(node))).map(node => [key(node), node]));
         if (members.size !== targets.size) throw new Error('PPTX planned layout order no longer names the same declarations');
         const positions = ordered.filter(node => members.has(key(node))).map(node => list.children.indexOf(node));
-        for (const [index, id] of plan.layoutOrder.entries()) list.children[positions[index]] = members.get(id);
+        for (const [index, id] of plan.layoutOrder.entries()) list.children[positions[index]!] = members.get(id)!;
         save(master.partPath, masterDocument);
         record('move', part);
       } else if (current !== destination) {
         removeNode(list, declared);
-        insertElementAt(list, 'sldLayoutId', destination, declared);
+        insertElementAt(list, 'sldLayoutId', destination, declared!);
         save(master.partPath, masterDocument);
         record('move', part);
       }
@@ -474,7 +475,7 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
     }
   }
 
-  function placeholderNode(shape) {
+  function placeholderNode(shape: OoxmlXmlElement) {
     const metadata = elements(shape).find(node => ['nvSpPr', 'nvPicPr', 'nvGraphicFramePr'].includes(node.name.localName));
     return child(child(metadata, 'nvPr'), 'ph');
   }
@@ -501,10 +502,10 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
           p('cNvSpPr', [], [a('spLocks', [plain('noGrp', 1)])]),
           p('nvPr', [], [p('ph', [plain('type', kind), plain('idx', placeholderId), ...(command.vertical ? [plain('orient', 'vert')] : [])])]),
         ]),
-        p('spPr', [], [transformElement(bounds, profile)]),
+        p('spPr', [], [transformElement(bounds!, profile)]),
         p('txBody', [], [a('bodyPr', command.vertical ? [plain('vert', 'eaVert')] : []), a('lstStyle'), a('p')]),
       ]);
-      insertBeforeNamedChildren(tree, shape, ['extLst']);
+      insertBeforeNamedChildren(tree!, shape, ['extLst']);
       save(partPath, document);
       record('insert', partPath, 'placeholder');
       return;
@@ -525,7 +526,7 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
         const value = attributes(previous, property);
         if (value !== undefined) next.attributes.push(plain(property, value));
       }
-      if (previous) props.children.splice(props.children.indexOf(previous), 1, next);
+      if (previous) props!.children.splice(props!.children.indexOf(previous), 1, next);
       else if (props) insertBeforeNamedChildren(props, next, graph ? ['graphic'] : ['prstGeom', 'custGeom', 'noFill', 'solidFill', 'gradFill', 'blipFill', 'pattFill', 'grpFill', 'ln', 'effectLst', 'effectDag', 'scene3d', 'sp3d', 'extLst']);
       else insertBeforeNamedChildren(shape, p('spPr', [ns('p', pml)], [next]), ['style', 'txBody', 'extLst']);
       changed = true;
@@ -553,7 +554,7 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
       const slideDocument = load(target.partPath);
       applyPptxSlideBackgroundEdit(entries, command, undefined, {
         entries, inspection, slide: target, slideDocument, slideRoot: root(slideDocument),
-      });
+      } as Parameters<typeof applyPptxSlideBackgroundEdit>[3]);
       record('property', target.partPath, 'background');
       break;
     }
@@ -570,19 +571,19 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
   return { entries, changes };
 }
 
-export function isPptxMasterDesignDeletion(edit) {
+export function isPptxMasterDesignDeletion(edit: Record<string, any>) {
   return edit.command.kind === 'presentation.deleteSlideMaster' || edit.command.kind === 'presentation.deleteSlideLayout';
 }
 
-export function writePptxMasterDesign(entries, ast, edit) {
+export function writePptxMasterDesign(entries: Map<string, Uint8Array>, ast: PresentationSnapshot, edit: Record<string, any>) {
   return writePptxSlideDesign(entries, ast, edit.command, edit).entries;
 }
 
-export function writePptxThemeDesign(entries, ast, edit) {
+export function writePptxThemeDesign(entries: Map<string, Uint8Array>, ast: PresentationSnapshot, edit: Record<string, any>) {
   return writePptxSlideDesign(entries, ast, edit.command, edit).entries;
 }
 
-export function writePptxPlaceholderTransformReset(entries, slideId, shapeId) {
+export function writePptxPlaceholderTransformReset(entries: Map<string, Uint8Array>, slideId: string, shapeId: string) {
   const { slide, slideDocument, slideRoot, inspection } = slideEditContext(entries, slideId);
   const profile = inspection.profile;
   const shape = requiredShape(slideRoot, shapeId);
@@ -593,17 +594,17 @@ export function writePptxPlaceholderTransformReset(entries, slideId, shapeId) {
   writeArchiveText(entries, slide.partPath, serializeOoxmlXml(slideDocument));
 }
 
-function required(records, partPath, label) {
+function required(records: any[], partPath: string, label: string) {
   const record = records.find(record => record.partPath === partPath);
   if (!record) throw new Error('PPTX ' + label + ' was not found: ' + String(partPath));
   return record;
 }
 
-function validatedName(name) {
+function validatedName(name: string) {
   if (typeof name !== 'string' || !name.trim() || name.trim().length > 255) throw new TypeError('PPTX master and layout names must contain 1–255 characters');
   return name.trim();
 }
 
-function partKey(part) {
+function partKey(part: string) {
   return decodeURIComponent(part).normalize('NFC').toLocaleLowerCase('en-US');
 }

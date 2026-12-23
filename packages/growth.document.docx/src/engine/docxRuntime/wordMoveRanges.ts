@@ -1,14 +1,15 @@
-// @ts-nocheck
+import type { WordMoveRange } from './wordTypes.js';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 
-const namespaces = new Set([OOXML_NAMESPACE.wordprocessingml, OOXML_NAMESPACE.strictWordprocessingml]);
+const namespaces = new Set<string>([OOXML_NAMESPACE.wordprocessingml, OOXML_NAMESPACE.strictWordprocessingml]);
 
 /** Range starts and ends can be inside different paragraphs in the same story. */
-export function collectWordMoveRanges(root) {
+export function collectWordMoveRanges(root: OoxmlXmlElement) {
     const active = { moveFrom: new Map(), moveTo: new Map() };
-    const complete = [];
+    const complete: any[] = [];
     let order = 0;
-    function visit(parent) {
+    function visit(parent: OoxmlXmlElement) {
         for (const node of parent.children) {
             if (node.kind !== 'element') continue;
             const index = order++;
@@ -28,7 +29,7 @@ export function collectWordMoveRanges(root) {
                         active[kind].delete(id);
                         if (!range.duplicates) complete.push({
                             ...range, end: node, endParent: parent, endIndex: index,
-                            revisionIds: range.members.map(member => member.id),
+                            revisionIds: range.members.map((member: Record<string, unknown>) => member.id),
                         });
                     }
                 } else if (local === kind && id) {
@@ -42,7 +43,7 @@ export function collectWordMoveRanges(root) {
     return complete.sort((a, b) => a.startIndex - b.startIndex);
 }
 
-export function completeWordMovePairs(ranges) {
+export function completeWordMovePairs(ranges: WordMoveRange[]) {
     const groups = new Map();
     for (const range of ranges) {
         const group = groups.get(range.name) ?? [];
@@ -57,7 +58,7 @@ export function completeWordMovePairs(ranges) {
     for (const group of groups.values()) {
         const [first, second] = group;
         if (group.length === 2 && first.kind !== second.kind && first.endIndex < second.startIndex
-            && group.every(range => range.members.length && range.revisionIds.every(id => memberships.get(id) === 1))) {
+            && group.every((range: Record<string, any>) => range.members.length && range.revisionIds.every((id: string) => memberships.get(id) === 1))) {
             pairs.push(group);
         }
     }

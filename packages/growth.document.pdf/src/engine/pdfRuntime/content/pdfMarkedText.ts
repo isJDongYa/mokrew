@@ -1,10 +1,11 @@
-// @ts-nocheck
+import type { PdfMatrix, PdfPageOperationSnapshot, PdfTextItemSnapshot } from '../pdfTypes.js';
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { privateValue } from '../privateEntries.js';
 import { pdfShapeMap } from './pdfShapedSpan.js';
 
 // ActualText by itself never grants editability. Only recognise a complete
 // native positioned span. The writer checks its raw instructions again.
-function attachShapedSpan(item,runs,properties) {
+function attachShapedSpan(item: Record<string, any>,runs: any[],properties: Record<string, unknown>) {
     if(!properties || !runs.length)return;
     const shape=pdfShapeMap(item.text,properties,runs.length);
     const anchor=runs[0],target=anchor.editTarget;
@@ -36,12 +37,12 @@ function attachShapedSpan(item,runs,properties) {
     if(anchor.astSelection)item.astSelection={...anchor.astSelection,start:0,end:item.text.length};
 }
 
-const points=(a,b,c,d) => [[a,b],[c,b],[a,d],[c,d]];
-const transformed=(matrix,x,y)=>[matrix[0]*x+matrix[2]*y+matrix[4],matrix[1]*x+matrix[3]*y+matrix[5]];
-function expand(box,x,y){
-    return box ? [Math.min(box[0],x),Math.min(box[1],y),Math.max(box[2],x),Math.max(box[3],y)] : [x,y,x,y];
+const points=(a: number,b: number,c: number,d: number) => [[a,b],[c,b],[a,d],[c,d]];
+const transformed=(matrix: number[],x: number,y: number)=>[matrix[0]!*x+matrix[2]!*y+matrix[4]!,matrix[1]!*x+matrix[3]!*y+matrix[5]!];
+function expand(box: number[],x: number,y: number){
+    return box ? [Math.min(box[0]!,x),Math.min(box[1]!,y),Math.max(box[2]!,x),Math.max(box[3]!,y)] : [x,y,x,y];
 }
-function coordinatesOfPaint(operator, operands) {
+function coordinatesOfPaint(operator: string, operands: any[]) {
     if(operator==='re'){
         const [x,y,w,h]=operands;
         return points(x,y,x+w,y+h);
@@ -52,10 +53,10 @@ function coordinatesOfPaint(operator, operands) {
     }
     return [];
 }
-export function substitutePdfTextItems(items, actualText, bounds, provenance) {
+export function substitutePdfTextItems(items: any[], actualText: string, bounds?: any[], provenance?: any) {
     if(actualText==='') return [];
     for(const item of items){
-        bounds=expand(bounds,item.x,item.y);
+        bounds=expand(bounds!,item.x,item.y);
         bounds=expand(bounds,item.x+item.width,item.y+item.height);
     }
     const [x,y,right,upper]=bounds ?? [0,0,1,1];
@@ -79,10 +80,10 @@ export function substitutePdfTextItems(items, actualText, bounds, provenance) {
     }];
 }
 export function createPdfMarkedTextState(){
-    const stack=[];
+    const stack: any[]=[];
     let floor=0;
     return {
-        begin(record,items,visible,language){
+        begin(record: PdfPageOperationSnapshot,items: PdfTextItemSnapshot[],visible: boolean,language: string | undefined){
             if(!record) return;
             const mark=record.markedContent;
             const scope=record.scope;
@@ -97,9 +98,9 @@ export function createPdfMarkedTextState(){
                 segments:0,
                 artifact:mark?.tag==='Artifact',
                 editorStyle:Array.isArray(privateValue(mark?.properties, 'MokrewTypography')) ? {
-                    underline:mark.properties.Underline===true, strike:mark.properties.Strike===true,
+                    underline:mark!.properties.Underline===true, strike:mark!.properties.Strike===true,
                 } : undefined,
-                mcid:Number.isSafeInteger(mark?.properties?.MCID) ? mark.properties.MCID : undefined,
+                mcid:Number.isSafeInteger(mark?.properties?.MCID) ? mark!.properties.MCID : undefined,
                 streamRef:source ?? (owner!==undefined ? [owner,nested.generationNumber].join(':') : undefined),
                 local:!scope?.resources?.length,
                 bounds:null,
@@ -119,12 +120,12 @@ export function createPdfMarkedTextState(){
                 const language=frame.language ?? stack.findLast(entry=>entry.language!==undefined)?.language;
                 if (language!==undefined) item.language=language;
                 if (!runs.length && frame.pathPaint) {
-                    item.vectorAlternative={nodeId:frame.paintNode,streamRef:frame.streamRef,segments:frame.segments,operatorIndex:frame.paintIndex};
+                    (item as Record<string, any>).vectorAlternative={nodeId:frame.paintNode,streamRef:frame.streamRef,segments:frame.segments,operatorIndex:frame.paintIndex};
                 }
             }
             frame.items.splice(frame.point,runs.length,...replacements);
         },
-        observe(operator,operands,matrix,operatorIndex?,nodeId?){
+        observe(operator: string,operands: PdfValue[],matrix: PdfMatrix,operatorIndex?: number,nodeId?: string){
             const active=stack.filter(entry=>entry.visible && entry.actualText!==undefined);
             if(!active.length) return;
             if (['l','v','c','y'].includes(operator)) for (const frame of active) frame.segments++;
@@ -134,7 +135,7 @@ export function createPdfMarkedTextState(){
                 frame.paintNode=nodeId;
             }
             for(const [x,y] of coordinatesOfPaint(operator,operands)){
-                const [u,v]=transformed(matrix,x,y);
+                const [u,v]=(transformed(matrix,x,y)) as [number, number];
                 for(const frame of active) frame.bounds=expand(frame.bounds,u,v);
             }
         },

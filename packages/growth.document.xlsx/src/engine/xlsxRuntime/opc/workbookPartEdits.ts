@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { SpreadsheetEdit, SpreadsheetSnapshot, XlsxWorksheetEdit } from '../spreadsheet/spreadsheetTypes.js';
+import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { synchronizeGridBranch } from '../ast/worksheetBranches.js';
 import { synchronizeSharedStringCounts } from '../spreadsheet/sharedStrings.js';
 import { registerPassiveGridParts } from '../spreadsheet/gridSource.js';
@@ -40,7 +41,7 @@ import { readXlsxPartTree, writeXlsxPartTree, xlsxPartDrafts } from './partTrees
 
 // Resolve staged edits only for matching worksheet branches. The AST
 // operation sees a detached draft, never an archive or a publication writer.
-export function synchronizeGridBranches(parts, entries, prior) {
+export function synchronizeGridBranches(parts: ReadonlyMap<string, import('../ast/xmlPart.js').XlsxXmlPart>, entries: Map<string, Uint8Array>, prior?: Map<string, any>) {
   for (const [path, original] of parts) {
     if (!entries.has(path)) continue;
     const staged = prior?.get(path);
@@ -50,14 +51,14 @@ export function synchronizeGridBranches(parts, entries, prior) {
   }
 }
 
-export function writeXlsxWorkbookChanges(entries, ast, options = {}, keepMetadataIndexBase = false) {
+export function writeXlsxWorkbookChanges(entries: Map<string, Uint8Array>, ast: SpreadsheetSnapshot, options: Record<string, unknown> = {}, keepMetadataIndexBase = false) {
   if(ast.paged)registerPassiveGridParts(entries,ast.worksheets.values());
   return projectDomainEdits(entries, ast, options, keepMetadataIndexBase);
 }
 
 // Only a command which needs the same mutable source can consume pending
 // domain patches. This target accepts XML trees and does not emit an archive.
-export function bindXlsxDomainEdits(entries, ast, options) {
+export function bindXlsxDomainEdits(entries: Map<string, Uint8Array>, ast: SpreadsheetSnapshot, options: Record<string, unknown>) {
   if (!xlsxPartDrafts(entries)) throw new TypeError('Expected XLSX source node drafts');
   if(ast.paged)registerPassiveGridParts(entries,ast.worksheets.values());
   if (!ast.sheetOrderDirty && !Object.keys(ast).some(key =>
@@ -66,7 +67,7 @@ export function bindXlsxDomainEdits(entries, ast, options) {
   projectDomainEdits(entries, ast, options, false);
 }
 
-function projectDomainEdits(entries, ast, options, keepMetadataIndexBase) {
+function projectDomainEdits(entries: Map<string, Uint8Array>, ast: SpreadsheetSnapshot, options: Record<string, any>, keepMetadataIndexBase: boolean) {
   assertAst(ast);
   const metadataIndexBase = ast.metadataCatalog?.indexBase;
   setXlsxMetadataIndexBaseHint(entries, metadataIndexBase);
@@ -87,8 +88,8 @@ function projectDomainEdits(entries, ast, options, keepMetadataIndexBase) {
       const changed = applyXlsxWorksheetEdit(entries, {
         kind:'scalarWrites', sheet:first.sheet, writes:ast.gridEdits.slice(i,end),
       }, undefined, true);
-      if (changed.length && !ast.gridEdits.slice(i,end).every(edit => edit.scalarCacheCurrent))
-        invalidateXlsxCalculationChain(entries, ast.gridEdits.slice(i,end).every(edit=>edit.preserveChain));
+      if (changed.length && !ast.gridEdits.slice(i,end).every((edit: SpreadsheetEdit) => edit.scalarCacheCurrent))
+        invalidateXlsxCalculationChain(entries, ast.gridEdits.slice(i,end).every((edit: SpreadsheetEdit)=>edit.preserveChain));
     }
     i = end;
   }
@@ -99,18 +100,18 @@ function projectDomainEdits(entries, ast, options, keepMetadataIndexBase) {
     if (edit.kind === 'sheet.setDataValidation') applyXlsxSetDataValidationEdit(entries, edit, uid);
     else applyXlsxDeleteDataValidationEdit(entries, edit);
   }
-  for (const [sheetId, edits] of Map.groupBy(ast.filterEdits, edit => edit.sheetId)) {
+  for (const [sheetId, edits] of Map.groupBy(ast.filterEdits, (edit: Record<string, any>) => edit.sheetId)) {
     applyXlsxAutoFilterColumnEdits(entries, sheetId, edits);
-    const database = edits.findLast(edit => edit.database)?.database;
+    const database = (edits.findLast((edit: Record<string, any>) => edit.database) as Record<string, any>)?.database;
     if (database) applyXlsxDefinedNameEdit(entries, { kind: 'setDefinedName', scopeSheetId: sheetId, ...database });
   }
-  for (const edits of Map.groupBy(ast.rowEdits, edit => edit.sheetId).values()) {
+  for (const edits of Map.groupBy(ast.rowEdits, (edit: Record<string, any>) => edit.sheetId).values()) {
     applyXlsxWorksheetRowPropertiesEdits(entries, edits);
   }
   const visibilityEdits = new Set([
     ...[...ast.worksheets.values()].filter(sheet=>sheet.filterVisibilityDirty).map(sheet=>sheet.id),
-    ...ast.filterEdits.map(edit => edit.sheetId),
-    ...ast.rowEdits.filter(edit => 'hidden' in edit).map(edit => edit.sheetId),
+    ...ast.filterEdits.map((edit: SpreadsheetEdit) => edit.sheetId),
+    ...ast.rowEdits.filter((edit: SpreadsheetEdit) => 'hidden' in edit).map((edit: SpreadsheetEdit) => edit.sheetId),
   ]);
   for (const sheetId of visibilityEdits) {
     const worksheet = ast.worksheets.get(sheetId);
@@ -128,7 +129,7 @@ function projectDomainEdits(entries, ast, options, keepMetadataIndexBase) {
     }, options);
   }
   materializeWorkbookProperties(entries, ast, options);
-  writeXlsxFormulaCaches(entries, ast.workbook, ast.formulaCacheEdits);
+  writeXlsxFormulaCaches(entries, ast.workbook as Parameters<typeof writeXlsxFormulaCaches>[1], ast.formulaCacheEdits);
   if (!keepMetadataIndexBase) {
     preserveXlsxMetadataIndexDialect(entries, metadataIndexBase);
     setXlsxMetadataIndexBaseHint(entries, undefined);
@@ -137,7 +138,7 @@ function projectDomainEdits(entries, ast, options, keepMetadataIndexBase) {
   return entries;
 }
 
-export function applyXlsxMaterializedGridEdit(entries, edit, options) {
+export function applyXlsxMaterializedGridEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit, options: Record<string, unknown>) {
   if (edit.kind === 'sheet.formulaCacheBindings') return writeXlsxCacheBindings(entries, edit);
   if (edit.kind === 'sheet.addPivotDefinition') return applyXlsxPivotDefinition(entries,edit);
   if (edit.kind === 'sheet.writeAnalysisCells') {
@@ -156,48 +157,48 @@ export function applyXlsxMaterializedGridEdit(entries, edit, options) {
     return;
   }
   if (edit.kind === 'sheet.setCell') {
-    const changed = applyXlsxWorksheetEdit(entries, { ...edit, kind: 'setCell' }, edit.metadataPlan, true);
+    const changed = applyXlsxWorksheetEdit(entries, { ...edit, kind: 'setCell' } as XlsxWorksheetEdit, edit.metadataPlan, true);
     if (changed.length && !edit.scalarCacheCurrent) invalidateXlsxCalculationChain(entries,edit.preserveChain);
     return changed;
   }
   if (edit.kind === 'sheet.setTypedCell' && (edit.scalarCacheCurrent || edit.preserveChain)) {
-    const changed = applyXlsxWorksheetTypedCellEdit(entries, edit, edit.metadataPlan);
+    const changed = applyXlsxWorksheetTypedCellEdit(entries, edit as Parameters<typeof applyXlsxWorksheetTypedCellEdit>[1], edit.metadataPlan);
     if (changed.length && !edit.scalarCacheCurrent) invalidateXlsxCalculationChain(entries,true);
     return changed;
   }
   if (!edit.metadataPlan) return applyXlsxCommand(entries, edit, options);
-  if (edit.kind === 'sheet.unmergeCells') return applyXlsxUnmergeCellsEdit(entries, edit, edit.metadataPlan);
+  if (edit.kind === 'sheet.unmergeCells') return applyXlsxUnmergeCellsEdit(entries, edit as Parameters<typeof applyXlsxUnmergeCellsEdit>[1], edit.metadataPlan);
   let changed;
-  if (edit.kind === 'sheet.mergeCells') changed = applyXlsxMergeCellsEdit(entries, edit, edit.metadataPlan);
-  else if (edit.kind === 'sheet.setTypedCell') changed = applyXlsxWorksheetTypedCellEdit(entries, edit, edit.metadataPlan);
+  if (edit.kind === 'sheet.mergeCells') changed = applyXlsxMergeCellsEdit(entries, edit as Parameters<typeof applyXlsxMergeCellsEdit>[1], edit.metadataPlan);
+  else if (edit.kind === 'sheet.setTypedCell') changed = applyXlsxWorksheetTypedCellEdit(entries, edit as Parameters<typeof applyXlsxWorksheetTypedCellEdit>[1], edit.metadataPlan);
   else return applyXlsxCommand(entries, edit, options);
   if (changed.length) invalidateXlsxCalculationChain(entries);
   return changed;
 }
 
-function materializeWorksheetProperties(entries, ast, options) {
+function materializeWorksheetProperties(entries: OoxmlArchiveEntries, ast: SpreadsheetSnapshot, options: Record<string, any>) {
   for (const [sheetId, fields] of Object.entries(ast.dirtyWorksheetPropertyFields)) {
     const worksheet = ast.worksheets.get(sheetId);
     if (!worksheet) continue;
     applyXlsxCommand(entries, {
       kind: 'sheet.setProperties', sheetId,
-      ...Object.fromEntries(fields.map((field) => [
+      ...Object.fromEntries((fields as Record<string, any>).map((field: any) => [
         field, worksheet.properties[field] === undefined ? null : worksheet.properties[field],
       ])),
     }, options);
   }
 }
 
-function materializeWorksheetViews(entries, ast, options) {
+function materializeWorksheetViews(entries: OoxmlArchiveEntries, ast: SpreadsheetSnapshot, options: Record<string, unknown>) {
   for (const descriptor of Object.values(ast.dirtyWorksheetViewFields)) {
-    const worksheet = ast.worksheets.get(descriptor.sheetId);
-    const view = worksheet?.views.find(({ workbookViewId }) => workbookViewId === descriptor.workbookViewId);
+    const worksheet = ast.worksheets.get((descriptor as Record<string, any>).sheetId);
+    const view = worksheet?.views.find(({ workbookViewId }: Record<string, any>) => workbookViewId === (descriptor as Record<string, any>).workbookViewId);
     if (!view) continue;
     const command = {
-      kind: 'sheet.setViewState', sheetId: descriptor.sheetId, workbookViewId: view.workbookViewId,
+      kind: 'sheet.setViewState' as const, sheetId: (descriptor as Record<string, any>).sheetId, workbookViewId: view.workbookViewId,
     };
-    for (const field of descriptor.fields) {
-      command[field] = view[field] === undefined && NULLABLE_WORKSHEET_VIEW_FIELDS.has(field)
+    for (const field of (descriptor as Record<string, any>).fields) {
+      command[field as keyof typeof command] = view[field] === undefined && NULLABLE_WORKSHEET_VIEW_FIELDS.has(field)
         ? null
         : structuredClone(view[field]);
     }
@@ -205,19 +206,19 @@ function materializeWorksheetViews(entries, ast, options) {
   }
 }
 
-function materializeWorksheetFormats(entries, ast, options) {
+function materializeWorksheetFormats(entries: OoxmlArchiveEntries, ast: SpreadsheetSnapshot, options: Record<string, any>) {
   for (const [sheetId, fields] of Object.entries(ast.dirtyWorksheetFormatFields)) {
     const worksheet = ast.worksheets.get(sheetId);
     if (!worksheet?.format) continue;
     applyXlsxCommand(entries, {
       kind: 'sheet.setFormatProperties', sheetId,
-      ...Object.fromEntries(fields.map((field) => [field, field === 'customHeight'
+      ...Object.fromEntries((fields as Record<string, any>).map((field: any) => [field, field === 'customHeight'
         ? worksheet.format.declaredCustomHeight ?? worksheet.format.customHeight : worksheet.format[field]])),
     }, options);
   }
 }
 
-function materializeSheetOrder(entries, ast, options) {
+function materializeSheetOrder(entries: Map<string, Uint8Array>, ast: SpreadsheetSnapshot, options: Record<string, unknown>) {
   if (ast.sheetOrderDirty) {
     for (const [position, sheet] of ast.workbook.sheets.entries()) {
       applyXlsxCommand(entries, { kind: 'workbook.moveSheet', sheetId: sheet.id, position }, options);
@@ -232,11 +233,11 @@ function materializeSheetOrder(entries, ast, options) {
     for (const sheet of sheets) applyXlsxCommand(entries, {
       kind: 'workbook.setSheetState', sheetId:sheet.id, state:sheet.state,
     }, options);
-    if (ast.workbook.customWorkbookViews.length) writeXlsxCustomViewTargets(entries, ast.workbook);
+    if (ast.workbook.customWorkbookViews.length) writeXlsxCustomViewTargets(entries, ast.workbook as Parameters<typeof writeXlsxCustomViewTargets>[1]);
   }
 }
 
-function materializeColumns(entries, ast, options) {
+function materializeColumns(entries: OoxmlArchiveEntries, ast: SpreadsheetSnapshot, options: Record<string, unknown>) {
   for (const span of ast.dirtyColumnSpans) {
     applyXlsxCommand(entries, {
       kind: 'sheet.setColumnProperties', sheetId: span.sheetId, min: span.min, max: span.max,
@@ -252,22 +253,22 @@ function materializeColumns(entries, ast, options) {
   }
 }
 
-function materializeWorkbookProperties(entries, ast, options) {
+function materializeWorkbookProperties(entries: OoxmlArchiveEntries, ast: SpreadsheetSnapshot, options: Record<string, any>) {
   const properties = xlsxWorkbookPropertiesCommand(ast);
   if (properties) applyXlsxCommand(entries, properties, options);
   for (const [viewId, fields] of Object.entries(ast.dirtyWorkbookViewFields)) {
-    const view = ast.workbook.views.find(({ id }) => id === viewId);
+    const view = ast.workbook.views.find(({ id }: { id: string }) => id === viewId);
     if (!view) continue;
-    const command = { kind: 'workbook.setView', viewId: view.id };
-    for (const field of fields) {
-      command[field] = NULLABLE_WORKBOOK_VIEW_FIELDS.has(field) && view[field] === undefined ? null : view[field];
+    const command = { kind: 'workbook.setView' as const, viewId: view.id };
+    for (const field of fields as string[]) {
+      command[field as keyof typeof command] = NULLABLE_WORKBOOK_VIEW_FIELDS.has(field) && view[field] === undefined ? null : view[field];
     }
     applyXlsxCommand(entries, command, options);
   }
   if (ast.dirtyCalculationFields.length > 0) {
     applyXlsxCommand(entries, {
       kind: 'workbook.setCalculation',
-      ...Object.fromEntries(ast.dirtyCalculationFields.map((field) => [
+      ...Object.fromEntries(ast.dirtyCalculationFields.map((field: any) => [
         field,
         ast.workbook.calculation[field] === undefined && NULLABLE_CALCULATION_FIELDS.has(field)
           ? null
@@ -277,8 +278,8 @@ function materializeWorkbookProperties(entries, ast, options) {
   }
 }
 
-function columnRangeCommand(sheetId, min, max, range) {
-  const command = { kind: 'sheet.setColumnProperties', sheetId, min, max };
+function columnRangeCommand(sheetId: string, min: number, max: number, range: Record<string, any>) {
+  const command: Record<string, any> = { kind: 'sheet.setColumnProperties' as const, sheetId, min, max };
   for (const field of ['width', 'styleIndex']) if (range[field] !== undefined) command[field] = range[field];
   for (const field of ['hidden', 'bestFit', 'customWidth', 'phonetic', 'collapsed']) {
     if (range[field]) command[field] = true;
@@ -287,7 +288,7 @@ function columnRangeCommand(sheetId, min, max, range) {
   return command;
 }
 
-function assertAst(ast) {
+function assertAst(ast: SpreadsheetSnapshot) {
   if (!ast || ast.kind !== 'xlsx.workbook-ast' || !ast.workbook || !(ast.worksheets instanceof Map)) {
     throw new TypeError('XLSX workbook AST is invalid');
   }

@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PdfContentSourceSpan, PdfGraphicsState, PdfOperation, PdfRenderOpSnapshot } from '../pdfTypes.js';
+import type { PdfRefValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { IDENTITY_PDF_MATRIX } from '../geometry/pdfGeometry.js';
 import { appendPdfHitPath } from './pdfGlyphHitGeometry.js';
 
@@ -7,13 +8,13 @@ export const pdfVectorShapeKey = 'MokrewVectorShape';
 const pathParts=new Set(['moveTo','lineTo','curveTo','closePath','rectangle']);
 const paintOps=new Set(['fill','stroke','fillStroke']);
 export function createPdfPathHitCollector(inspectRectangles=false) {
-    const items=[];
-    let stack=[];
-    let clips=[];
-    let textClip;
-    let draft;
+    const items: any[]=[];
+    let stack: any[]=[];
+    let clips: any[] | null=[];
+    let textClip: any;
+    let draft: any;
     let serializedPoints=0;
-    const reserveHit = pointCount => {
+    const reserveHit = (pointCount: number) => {
         if (!clips) return undefined;
         const points = clips.reduce((total, clip) => total + clip.points.length, pointCount);
         if (serializedPoints + points > 320_000) return undefined;
@@ -25,16 +26,16 @@ export function createPdfPathHitCollector(inspectRectangles=false) {
         reserveHit,
         // A form is isolated from its caller, except for inherited clips.
         // Keep one page-wide object and point budget across all invocations.
-        enterForm(box) {
+        enterForm(box: unknown) {
             const saved={clips,draft,stack,textClip};
-            clips=clips && box && clips.length<64 ? [...clips,box] : null;
+            clips=(clips && box && clips.length<64 ? [...clips,box] : null)!;
             stack=[];
             draft=undefined;
             textClip=undefined;
             return ()=>{ ({clips,draft,stack,textClip}=saved); };
         },
         beginText() { textClip=[]; },
-        glyphClip(path,matrix) {
+        glyphClip(path: PdfOperation[],matrix: any) {
             if (!clips || !textClip) return;
             for (const command of path) {
                 if (textClip.length>14_000) {
@@ -48,15 +49,15 @@ export function createPdfPathHitCollector(inspectRectangles=false) {
         // individual glyphs here would erase text with disjoint letters.
         endText() {
             if (textClip===null) clips=null;
-            else if (textClip?.length && clips) clips=clips.length>=64 ? null
-                : [...clips,{points:textClip,matrix:IDENTITY_PDF_MATRIX,rule:'nonzero'}];
+            else if (textClip?.length && clips) clips=(clips.length>=64 ? null
+                : [...clips,{points:textClip,matrix:IDENTITY_PDF_MATRIX,rule:'nonzero'}])!;
             textClip=undefined;
         },
-        stack(operator) {
+        stack(operator: string) {
             if (operator==='q') stack.push(clips);
             else if (operator==='Q') clips=stack.length ? stack.pop() : [];
         },
-        observe(commands,state,reference,operatorIndex,span,vectorLayer,paintOrder,astSelection,operator) {
+        observe(commands: PdfRenderOpSnapshot[],state: PdfGraphicsState,reference: PdfRefValue,operatorIndex: number,span: PdfContentSourceSpan,vectorLayer: boolean,paintOrder: number,astSelection: Record<string, unknown>,operator: string) {
             for (const command of commands) {
                 if (command.type==='beginPath') {
                     draft={reference,first:operatorIndex,span,matrix:[...state.ctm],points:[],free:false,astSelection,vertices:true};
@@ -76,7 +77,7 @@ export function createPdfPathHitCollector(inspectRectangles=false) {
                 }
                 if (paintOps.has(command.type)) {
                     const supported=draft.free && !draft.invalid && draft.reference && draft.reference===reference && !state.softMask && clips;
-                    const fill=command.type!=='stroke' && state.fillAlpha>0 ? command.rule : undefined;
+                    const fill=command.type!=='stroke' && state.fillAlpha>0 ? (command as Record<string, any>).rule : undefined;
                     const stroke=command.type!=='fill' && state.strokeAlpha>0 ? {
                         width:state.lineWidth,cap:state.lineCap,join:state.lineJoin,miter:state.miterLimit,
                         dash:state.dashArray,phase:state.dashPhase,

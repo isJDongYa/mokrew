@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PdfOutputIntentSnapshot } from '../pdfTypes.js';
+import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { inspectPdfPrintContent } from './pdfPrintContent.js';
 import { extractPdfOutputIntents } from './pdfOutputIntentStructure.js';
 
@@ -23,18 +24,18 @@ const editions = new Map([
   ['PDF/X-3:2002','PDF/X-3'], ['PDF/X-3:2003','PDF/X-3'],
   ['PDF/X-4:2010','PDF/X-4'], ['PDF/X-6:2020','PDF/X-6'],
 ]);
-export function supportsPdfPrintProfile(label) {
+export function supportsPdfPrintProfile(label: string) {
   return rules.has(label) || editions.has(label);
 }
 
-function components(space) {
+function components(space: string) {
   if (space === 'GRAY') return 1;
   if (space === 'RGB') return 3;
   if (space === 'CMYK') return 4;
   const count = /^([2-9A-F])CLR$/u.exec(space)?.[1];
   return count ? Number.parseInt(count,16) : undefined;
 }
-function inspectIntent(entry) {
+function inspectIntent(entry: Record<string, any>) {
   const external = entry.externalProfile;
   const embedded = entry.destinationOutputProfile;
   if (external && embedded) return { source:'ambiguous' };
@@ -48,14 +49,14 @@ function inspectIntent(entry) {
   return { source:'missing' };
 }
 
-function wrongStorage(result, rule) {
+function wrongStorage(result: Record<string, any>, rule: Record<string, any>) {
   const acceptable = {
     'registry-or-embedded':['registry','embedded'], 'embedded':['embedded'], 'external':['external'],
     'embedded-or-external':['embedded','external'],
   };
-  return !acceptable[rule.placement].includes(result.source) || result.valid === false;
+  return !(acceptable as Record<string, any>)[rule.placement].includes(result.source) || result.valid === false;
 }
-function wrongColor(result, rule) {
+function wrongColor(result: Record<string, any>, rule: Record<string, any>) {
   if (result.source === 'registry' || result.valid !== true) return false;
   const common = ['GRAY','CMYK','RGB'].includes(result.color);
   const multiple = Boolean(components(result.color ?? '') && !common);
@@ -65,17 +66,17 @@ function wrongColor(result, rule) {
   return !common;
 }
 
-export function inspectPdfPrintProfile(document, label, signal) {
+export function inspectPdfPrintProfile(document: PdfDocumentModel, label: string, signal: AbortSignal) {
   const base=editions.get(label) ?? label;
-  const rule = rules.get(base);
+  const rule = rules.get(base)!;
   const intents = extractPdfOutputIntents(document).filter(item=>item.subtype === 'GTS_PDFX');
-  const global = intents.filter(item=>!item.pageNumber);
+  const global = intents.filter(item=>!(item as PdfOutputIntentSnapshot & { pageNumber?: number }).pageNumber);
   const pages = document.getPages();
   const byPage = new Map();
-  for (const intent of intents) if (intent.pageNumber) {
-    const list = byPage.get(intent.pageNumber) ?? [];
+  for (const intent of intents) if ((intent as PdfOutputIntentSnapshot & { pageNumber?: number }).pageNumber) {
+    const list = byPage.get((intent as PdfOutputIntentSnapshot & { pageNumber?: number }).pageNumber) ?? [];
     list.push(intent);
-    byPage.set(intent.pageNumber,list);
+    byPage.set((intent as PdfOutputIntentSnapshot & { pageNumber?: number }).pageNumber,list);
   }
   const missingCoverage = [];
   const covered = new Map();

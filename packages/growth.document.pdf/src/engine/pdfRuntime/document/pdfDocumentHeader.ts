@@ -50,7 +50,7 @@ export function pdfExtensionDeclarations(document: PdfDocumentModel, effectiveVe
                 if (!versionParts(baseVersion) || !Number.isSafeInteger(level)) continue;
                 const published = publishedExtensions[(prefix + '/' + baseVersion + '/' + level) as keyof typeof publishedExtensions];
                 const revision = decodePdfTextString(entry.entries.ExtensionRevision);
-                const versionMatches = !versionIsHigher(baseVersion, effectiveVersion);
+                const versionMatches = !versionIsHigher(baseVersion, effectiveVersion!);
                 const revisionMatches = (published as typeof published & { revision: string | undefined })?.revision === revision || (published as typeof published & { revision: number })?.revision === undefined;
                 extensions.push({
                     prefix, baseVersion, level,

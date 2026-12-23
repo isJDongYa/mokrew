@@ -17,14 +17,14 @@ function functionShading(objects: Map<string, PdfIndirectObject>, dict: PdfDictV
     const space = resolvePdfShadingColorSpace(objects, pdfDictValue(objects, dict, 'ColorSpace'), resources!, environmentBonds, renderingIntent);
     const domain = pdfNumberArray(pdfDictValue(objects, dict, 'Domain')) ?? [0, 1, 0, 1];
     const matrix = pdfNumberArray(pdfDictValue(objects, dict, 'Matrix')) ?? [1, 0, 0, 1, 0, 0];
-    if (!space || domain.length !== 4 || domain[0] >= domain[1] || domain[2] >= domain[3] || matrix.length !== 6) return null;
+    if (!space || domain.length !== 4 || domain[0]! >= domain[1]! || domain[2]! >= domain[3]! || matrix.length !== 6) return null;
     const context = createPdfShadingColorContext(objects, environmentBonds, renderingIntent);
     const side = 48;
     const rgba = Buffer.alloc(side * side * 4, 255);
     for (let row = 0; row < side; row++) {
-        const y = domain[3] - (row + 0.5) * (domain[3] - domain[2]) / side;
+        const y = domain[3]! - (row + 0.5) * (domain[3]! - domain[2]!) / side;
         for (let col = 0; col < side; col++) {
-            const x = domain[0] + (col + 0.5) * (domain[1] - domain[0]) / side;
+            const x = domain[0]! + (col + 0.5) * (domain[1]! - domain[0]!) / side;
             const values = context.evaluateFunction(functionValue, [x,y]);
             if (!values) return null;
             const rgb = colorFromPdfPaintingSpace(context, space, values);
@@ -59,7 +59,7 @@ export function resolvePdfShading(objects: Map<string, PdfIndirectObject>, value
     const coords = pdfNumberArray(pdfDictValue(objects, dict, 'Coords')) ?? [];
     const extend = pdfBooleanPair(pdfDictValue(objects, dict, 'Extend'));
     const domain = pdfNumberArray(pdfDictValue(objects, dict, 'Domain')) ?? [0,1];
-    if (domain.length !== 2 || !Number.isFinite(domain[1]-domain[0])) return null;
+    if (domain.length !== 2 || !Number.isFinite(domain[1]!-domain[0]!)) return null;
     const stops = pdfShadingGradientStops(objects, pdfDictValue(objects, dict, 'ColorSpace'), functionValue, resources, domain, environmentBonds, renderingIntent);
     if (!stops || stops.length < 2) {
         return null;

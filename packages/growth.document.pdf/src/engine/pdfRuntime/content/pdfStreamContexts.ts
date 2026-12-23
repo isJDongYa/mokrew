@@ -11,7 +11,7 @@ export function decodePdfStream(stream: PdfStreamValue, objects: Map<string, Pdf
 export function createPdfFunctionContext(objects: Map<string, PdfIndirectObject>): PdfFunctionContext {
     return {
         resolveValue(value: unknown) {
-            return typeof value === 'undefined' ? undefined : resolveValue(objects, value);
+            return typeof value === 'undefined' ? undefined : resolveValue(objects, value as PdfValue | undefined);
         },
         decodeStream(stream: PdfFunctionStream) {
             return decodePdfStream(stream, objects);
@@ -62,7 +62,7 @@ export function createPdfImageEncodingContext(objects: Map<string, PdfIndirectOb
     const imageFilters = (dict: any) => resolveValues(pdfStreamStorageDictionary(dict).entries.Filter);
     const decodeStream = (stream: PdfFunctionStream, options: Record<string, any> = {}) => {
         const source = resolvePdfStreamStorage(objects, stream, { environmentBonds });
-        const dict = filterDictionary(source.dict);
+        const dict = filterDictionary(source.dict as PdfDictValue);
         if (options.withoutLastFilter) {
             const rawFilters = dict.entries.Filter;
             dict.entries.Filter = (Array.isArray(rawFilters) ? rawFilters : [rawFilters]).slice(0,-1);

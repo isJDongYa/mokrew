@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { SpreadsheetEdit } from './spreadsheetTypes.js';
 import { resizeRecordTable } from './recordFormEditor.js';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { firstOoxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -9,7 +9,7 @@ import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { selectedSheetData, ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, resolveXlsxRows, updateXlsxWorksheetDimension,
   xlsxCellHasNoSemanticContent, xlsxRowHasNoSemanticContent } from './worksheetGridXml.js';
 
-export function compactXlsxNativeRows(entries, edit) {
+export function compactXlsxNativeRows(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
   const inspection = inspectXlsxPackage(entries);
   const ns = inspection.profile.spreadsheetml;
   const sheet = parseXlsxWorkbookModel(entries).sheets.find(sheet => sheet.id === edit.sheetId);
@@ -18,7 +18,7 @@ export function compactXlsxNativeRows(entries, edit) {
   const root = worksheet.children.find(node => node.kind === 'element');
   const sheetData = selectedSheetData(root, ns);
   const range = parseXlsxCellRangeReference(edit.range);
-  const inColumns = column => column >= range.start.column && column <= range.end.column;
+  const inColumns = (column: number) => column >= range.start.column && column <= range.end.column;
   const originalRows = new Map(resolveXlsxRows(sheetData, ns).filter(row => row.index >= edit.first && row.index <= range.end.row)
     .map(({element,index}) => [index,{ row:element, cells:new Map(resolveXlsxCells(element,index,ns).filter(cell => inColumns(cell.reference.column))
       .map(cell => [cell.reference.column,structuredClone(cell.element)])) }]));

@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { PdfOperation } from '../pdfTypes.js';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import {pdfPlayableMediaType} from '../document/pdfSpecialAnnotationStructure.js';
 import {decodePdfAttachmentBase64,validatePdfAttachmentFilename} from './pdfAttachmentEditing.js';
@@ -6,7 +6,7 @@ import {encodeFormValue} from './pdfTextAppearanceEditing.js';
 import {pdfAnnotationTimestampEntries} from './pdfAnnotationReviewEditing.js';
 import { pdfDict as dict, pdfName as name, pdfStream as stream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
-function mediaData(command) {
+function mediaData(command: PdfOperation) {
     const bytes=decodePdfAttachmentBase64(command.dataBase64);
     const mimeType=pdfPlayableMediaType(bytes.subarray(0,96),command.mimeType);
     if (!['audio','video'].includes(command.mediaKind) || !mimeType?.startsWith(command.mediaKind+'/')) {
@@ -15,7 +15,7 @@ function mediaData(command) {
     return {bytes,mimeType};
 }
 
-export function validatePdfEmbeddedMediaCommand(command) {
+export function validatePdfEmbeddedMediaCommand(command: PdfOperation) {
     validatePdfAttachmentFilename(command.filename);
     mediaData(command);
     const {x,y,width,height}=command;
@@ -24,7 +24,7 @@ export function validatePdfEmbeddedMediaCommand(command) {
     }
 }
 
-export function addPdfEmbeddedMediaAnnotation({command,annotationRef,pageRef,nextRef,addObject}) {
+export function addPdfEmbeddedMediaAnnotation({command,annotationRef,pageRef,nextRef,addObject}: Record<string, any>) {
     const {bytes,mimeType}=mediaData(command);
     const dataRef=nextRef();
     const fileRef=nextRef();

@@ -272,13 +272,13 @@ export function applyXlsxTextToColumnsEdit(entries: OoxmlArchiveEntries, edit: R
     checkDelimitedTarget(plan,edit,'split');
     const {sheet,dateRanges,textRanges}=plan;
     const writes=plan.rows.flatMap(row=>row.fields);
-    const strings=applyXlsxNativeReportCellWrites(entries,{sheetId:sheet.id,writes});
+    const strings=applyXlsxNativeReportCellWrites(entries as Map<string, Uint8Array<ArrayBufferLike>>,{sheetId:sheet.id,writes});
     const changed=new Set([sheet.partPath]);
     if(strings)changed.add(strings);
     for(const [ranges,numberFormat] of [[dateRanges,'yyyy-mm-dd'],[textRanges,'@']]){
         if(!ranges!.length)continue;
         const [range,...additionalRanges]=ranges!;
-        for(const part of applyXlsxRangeStyleEdit(entries,{sheetId:sheet.id,range,additionalRanges,style:{numberFormat}}))
+        for(const part of applyXlsxRangeStyleEdit(entries as Map<string, Uint8Array<ArrayBufferLike>>,{sheetId:sheet.id,range,additionalRanges,style:{numberFormat}}))
             changed.add(part);
     }
     return Object.freeze([...changed].sort());
@@ -287,7 +287,7 @@ export function applyXlsxTextToColumnsEdit(entries: OoxmlArchiveEntries, edit: R
 function dataContext(entries: OoxmlArchiveEntries, edit: SpreadsheetEdit, allowFormulas = false) {
     if (!edit.sheetId)
         throw new TypeError('XLSX data tool sheetId must not be empty');
-    const workbook = parseXlsxWorkbookModel(entries);
+    const workbook = parseXlsxWorkbookModel(entries as Map<string, Uint8Array<ArrayBufferLike>>);
     const sheet = workbook.sheets.find(({ id }: { id: string }) => id === edit.sheetId);
     if (!sheet || sheet.kind !== 'worksheet')
         throw new Error(`XLSX editable worksheet was not found: ${edit.sheetId}`);

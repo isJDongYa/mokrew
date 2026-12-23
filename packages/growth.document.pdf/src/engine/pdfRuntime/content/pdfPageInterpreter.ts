@@ -270,8 +270,8 @@ export function interpretPdfPage(filePath: string, document: ParsedPdfDocument, 
             if (pathHit && (!activeResourceScope.length || inspectForm())) {
                 const anchor=document.inspectObjectPaths ? {...astSelection,...nestedSource()} : document.inspectLayerGeometry ? astSelection : editSelection;
                 pathHit.observe(renderOps.slice(nextCommand),graphicsState,
-                    hitSource(),activeOperatorIndex,operation.sourceSpan,activeVectorLayer,operations.length,activeVectorLayer && activeContentSource ?
-                        {...anchor,groupId:membership.get(objectKey(activeContentSource.objectNumber,activeContentSource.generationNumber))} : anchor,operator);
+                    hitSource(),activeOperatorIndex,operation.sourceSpan,activeVectorLayer,operations.length,(activeVectorLayer && activeContentSource ?
+                        {...anchor,groupId:membership.get(objectKey(activeContentSource.objectNumber,activeContentSource.generationNumber))} : anchor)!,operator);
             }
             if (analysis?.pathPaint) {
                 const paint = renderOps.slice(nextCommand).find(command => ['fill', 'stroke', 'fillStroke'].includes(command.type));
@@ -523,8 +523,8 @@ export function interpretPdfPage(filePath: string, document: ParsedPdfDocument, 
             }
             if (stencil && operation.operator==='Do') {
                 const xobjects=resolvePdfValue(document.objects,currentResources()?.entries.XObject);
-                const target=resolvePdfValue(document.objects,xobjects?.entries?.[operation.operands[0].value]);
-                if (isPdfStream(target) && resolvePdfValue(document.objects,target.dict.entries.Subtype)?.value==='Image'
+                const target=resolvePdfValue(document.objects,(xobjects as PdfDictValue | undefined)?.entries?.[operation.operands[0].value]);
+                if (isPdfStream(target) && (resolvePdfValue(document.objects,target.dict.entries.Subtype) as {value: string} | undefined)?.value==='Image'
                     && resolvePdfValue(document.objects,target.dict.entries.ImageMask)!==true) {
                     glyphIssue('color',operation,'Only a masked image may paint a d1 glyph');
                     continue;

@@ -1,10 +1,10 @@
-// @ts-nocheck
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { PPTX_HANDOUT_EXTENSION, PPTX_PRINT_ATTRIBUTES } from '../ast/printProperties.js';
 import { elementChildrenInNamespace, firstChildInNamespace, insertBeforeNamedChildren } from '../presentation/editorXmlSupport.js';
 import { openPptxPresentationPropertiesPart } from '../presentation/presentationPropertiesPart.js';
 
-function writeHandoutOrder(print, value) {
+function writeHandoutOrder(print: OoxmlXmlElement, value: string) {
   const { prefix, namespaceUri } = print.name;
   const list = firstChildInNamespace(print, 'extLst', namespaceUri);
   const slot = elementChildrenInNamespace(list, 'ext', namespaceUri)
@@ -24,7 +24,7 @@ function writeHandoutOrder(print, value) {
   setOoxmlAttribute(order, ooxmlName('', 'val', ''), value);
 }
 
-export function writePptxPrintProperties(entries, values, fields) {
+export function writePptxPrintProperties(entries: Map<string, Uint8Array>, values: Record<string, any>, fields: any[]) {
   const part = openPptxPresentationPropertiesPart(entries);
   const { settings, profile } = part;
   const namespace = profile.presentationml;
@@ -38,7 +38,7 @@ export function writePptxPrintProperties(entries, values, fields) {
       writeHandoutOrder(print, values.handoutOrder);
       continue;
     }
-    const name = PPTX_PRINT_ATTRIBUTES[field];
+    const name = PPTX_PRINT_ATTRIBUTES[field as keyof typeof PPTX_PRINT_ATTRIBUTES];
     if (!name) throw new TypeError('Unknown PPTX print property: ' + field);
     const value = values[field];
     const token = typeof value === 'boolean' ? (value ? '1' : '0') : value;

@@ -47,7 +47,7 @@ export function pdfProtectionSource(input: ProtectionSource, currentPassword?: s
     ? createPdfDocumentAst(authenticate(input),{repairPageTree:false}) : input;
   if(tree.source.ending?.incompleteAt!==undefined) throw new Error('未完成的 PDF 修订只允许读取。');
   const policy=tree.baseModel.security;
-  if (policy.integrity || policy.extensionAlgorithms?.includes('AES-GCM'))
+  if (policy.integrity || (policy as Record<string, any>).extensionAlgorithms?.includes('AES-GCM'))
     throw new Error('Changing protection would remove the PDF AES-GCM or document integrity protections.');
   if(countPdfSignatures(tree.baseModel)) throw new Error('Changing encryption would invalidate a digital signature.');
   // Verify the supplied current owner credential against the original security
@@ -112,7 +112,7 @@ export function removePdfPassword(tree: ReturnType<typeof createPdfDocumentAst>,
     objects.push({ref:info,value:Info});
   }
   const id=hex(cryptography.randomBytes(16));
-  const bytes=writePdfWithFullCrossReference(objects,{Root,...(isPdfRef(info)?{Info:info}:{}),ID:[id,id]},source.header.version);
+  const bytes=writePdfWithFullCrossReference(objects as Parameters<typeof writePdfWithFullCrossReference>[0],{Root,...(isPdfRef(info)?{Info:info}:{}),ID:[id,id]},source.header.version);
   const reopened=parsePdfDocumentModel(bytes,pdfCryptographyOptions);
   if(reopened.security.encrypted || reopened.trailer.entries.Prev!==undefined || reopened.getPages().length!==source.getPages().length)
     throw new Error('无法校验移除密码保护后的副本。');
@@ -156,7 +156,7 @@ export function writePdfAes256ProtectedCopy(source: ReturnType<typeof parsePdfDo
   if (isPdfDict(Info)) { info = next(); entries.push({ref:info,value:protect(Info)}); }
   const encryption = next();
   entries.push({ref:encryption,value:encryptionDictionary});
-  return writePdfWithFullCrossReference(entries, {Root,...(isPdfRef(info) ? {Info:info} : {}),Encrypt:encryption, ID:[hex(id),hex(id)]});
+  return writePdfWithFullCrossReference(entries as Parameters<typeof writePdfWithFullCrossReference>[0], {Root,...(isPdfRef(info) ? {Info:info} : {}),Encrypt:encryption, ID:[hex(id),hex(id)]});
 }
 
 export function protectPdfPassword(input: ProtectionSource, plan: PdfPasswordProtectionSettings) {

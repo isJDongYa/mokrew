@@ -96,7 +96,7 @@ export function readXlsxSurveyIntake(workbook:Workbook,request:DocumentFields) {
     throw new Error('Select one to 100 complete form responses');
   const selected=responses.filter(item=>ids.includes(item.id));
   if(selected.length!==ids.length||selected.some(item=>item.missing.length)) throw new Error('An incomplete response cannot be imported');
-  const form=planXlsxRecordForm(workbook,{sheetId:source.sheetId,range:source.table.range});
+  const form=planXlsxRecordForm(workbook as Parameters<typeof planXlsxRecordForm>[0],{sheetId:source.sheetId,range:source.table.range});
   if(form.blockers.length) throw new Error(form.blockers.join(' · '));
   const lookup=new Map(source.fields.map((field,index)=>[field.index,index]));
   const commands=selected.map((response,offset)=>({kind:'sheet.appendRecord',sheetId:source.sheetId,sheet:source.sheetId,range:source.table.range,

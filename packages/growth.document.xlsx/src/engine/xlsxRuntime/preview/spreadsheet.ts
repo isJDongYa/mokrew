@@ -40,7 +40,7 @@ export function parseWorkbookPreview(entries: OoxmlArchiveEntries, addResource: 
     const workbookRelationships = parseRelationships(pkg, workbookPart);
     const sharedStrings = parsed.sharedStrings ?? parseXlsxSharedStringTable(entries)?.items ?? [];
     const textResources = parsed.textResources ?? xlsxTextResources(entries);
-    const workbookModel = parsed.workbookModel ?? parseXlsxWorkbookModel(entries, parsed);
+    const workbookModel = parsed.workbookModel ?? parseXlsxWorkbookModel(entries as Map<string, Uint8Array<ArrayBufferLike>>, parsed);
     const sheetNodes = getChildren(findDescendant(workbookDocument, 'sheets'), 'sheet');
     const sheets = sheetNodes.flatMap((sheetNode, position) => {
         const relationshipId = getRelationshipId(sheetNode) ?? '';

@@ -1,4 +1,8 @@
-// @ts-nocheck
+import type {
+  PresentationDrawing, PresentationEdit, PresentationNamespaces, PresentationSlide,
+  PresentationSnapshot,
+} from '../presentationTypes.js';
+import type { OoxmlArchiveEntries, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { changeDiagramHierarchy, deleteDiagramHierarchyNode, insertDiagramHierarchyNode, setPptxDiagramBranchLayout } from '@mokrew/document/drawing/hierarchy-diagram';
 import { deleteProcessNode, insertProcessNode, movePptxProcessNode } from '@mokrew/document/drawing/process-diagram';
 import { cloneOoxmlNode, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -24,7 +28,7 @@ export const diagramEditCommands = new Set([
   'presentation.setDiagramLayout', 'presentation.setDiagramPalette', 'presentation.resetDiagramStyle',
 ]);
 
-export function editPptxDiagramAst(ast, slide, shape, command, sourceEntries) {
+export function editPptxDiagramAst(ast: PresentationSnapshot, slide: PresentationSlide, shape: PresentationDrawing, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries) {
   if (shape.diagram?.readOnlyReason) throw new Error('Unsupported PPTX diagram layout is read-only');
   const original = shape.diagramMarkup;
   if (!original?.drawing || !original.data) throw new Error('Native diagram source or drawing is unavailable');
@@ -35,25 +39,25 @@ export function editPptxDiagramAst(ast, slide, shape, command, sourceEntries) {
   const targeted = nodeOnly && command.anchor === undefined && command.format === undefined &&
     Object.isFrozen(original.data.syntax) && Object.isFrozen(original.drawing.syntax);
   const docs = Object.fromEntries(Object.entries(original).map(([slot, part]) => {
-    if (targeted) return [slot, part.syntax];
+    if (targeted) return [slot, (part as Record<string, any>).syntax];
     // A picture held only by the drawing has no image relationship in the
     // model. Its existing syntax can be inspected directly. The picture edit
     // still checks the model for dangling and conflicting image sources.
     const modelReadOnly = command.kind === 'presentation.replaceImage' && slot === 'data' &&
-      !part.relationships.some(relation => relation.type.endsWith('/image'));
+      !(part as Record<string, any>).relationships.some((relation: Record<string, any>) => relation.type.endsWith('/image'));
     const mutable = !nodeOnly || slot === 'drawing' || slot === 'data' && !modelReadOnly;
-    return [slot, mutable ? cloneOoxmlNode(part.syntax) : part.syntax];
+    return [slot, mutable ? cloneOoxmlNode((part as Record<string, any>).syntax) : (part as Record<string, any>).syntax];
   }));
   const parts = Object.fromEntries(Object.entries(docs).map(([slot, doc]) => [slot, root(doc)]));
   const { data, drawing } = parts;
   const viewport = { ...shape.diagram.viewport, pptxBranchLayout: true };
-  const editProcess = action => {
+  const editProcess = (action: (...args: any[]) => any) => {
     const reverse = shape.diagram.appearance.direction === 'rtl';
     if (reverse) reflectProcess(drawing, viewport);
     action();
     if (reverse) reflectProcess(drawing, viewport);
   };
-  let edited, picture;
+  let edited, picture: any;
   switch (command.kind) {
     case 'presentation.replaceImage':
       picture=replaceDiagramNodePicture(ast,slide,shape,docs,profile,command,sourceEntries,targeted);
@@ -63,26 +67,26 @@ export function editPptxDiagramAst(ast, slide, shape, command, sourceEntries) {
       const aligned = command.anchor !== undefined && setNodeAnchor(data, drawing, command.nodeId, command.anchor);
       const formatted = command.format !== undefined && setNodeFormat(data, drawing, command.nodeId, command.format, profile);
       const renamed = ((command.anchor === undefined && command.format === undefined) || command.text !== undefined)
-        && editText(data, drawing, command.nodeId, command.text, profile, false, targeted ? docs : undefined);
+        && editText(data, drawing, command.nodeId, command.text, profile, false, (targeted ? docs : undefined) as Parameters<typeof editText>[6]);
       edited = aligned || formatted || renamed ? ['data', 'drawing'] : [];
       break;
     }
     case 'presentation.insertDiagramNode':
       if (shape.diagram.hierarchy) {
         if (!['before', 'after', 'child', 'parent'].includes(command.position)) throw new TypeError('Select a valid SmartArt insertion position');
-        const id = insertDiagramHierarchyNode(data, drawing, viewport, command);
+        const id = insertDiagramHierarchyNode(data, drawing, viewport, command as Parameters<typeof insertDiagramHierarchyNode>[3]);
         editText(data, drawing, id, command.text, profile, command.emptyNode === true);
       } else {
         if (!['before', 'after'].includes(command.position)) throw new TypeError('Select a valid SmartArt insertion position');
         const blank = command.emptyNode === true && command.text === '';
         const previous = blank && new Set(modelRecords(data).map(item => item.id));
-        editProcess(() => insertProcessNode(data, drawing, blank ? '[Text]' : command.text,
+        editProcess(() => insertProcessNode(data, drawing!, blank ? '[Text]' : command.text,
           { id: command.nodeId, before: command.position === 'before' }));
         if (blank) {
           const records = modelRecords(data);
-          const node = records.find(item => item.type === 'node' && !previous.has(item.id));
+          const node = records.find(item => item.type === 'node' && !(previous as Exclude<typeof previous, "" | false | 0>).has(item.id))!;
           replaceText(firstChild(node.point, 't'), '', profile);
-          for (const card of textShapes(records, drawing, node.id)) replaceText(firstChild(card, 'txBody'), '', profile);
+          for (const card of textShapes(records, drawing, node.id)) replaceText(firstChild(card as OoxmlXmlElement, 'txBody'), '', profile);
         }
       }
       edited = ['data', 'drawing'];
@@ -95,7 +99,7 @@ export function editPptxDiagramAst(ast, slide, shape, command, sourceEntries) {
     case 'presentation.changeDiagramNodeLevel':
       if (command.draftText !== undefined) editText(data,drawing,command.nodeId,command.draftText,profile);
       if (command.parentId !== undefined) {
-        const levels = new Map((shape.diagram.hierarchy ?? []).map(item => [item.id, item.parentId]));
+        const levels = new Map((shape.diagram.hierarchy ?? []).map((item: Record<string, unknown>) => [item.id, item.parentId]));
         for (let id = command.parentId; id; id = levels.get(id)) {
           if (id === command.nodeId) throw new Error('A SmartArt node cannot be moved below its descendant (cycle)');
         }
@@ -113,29 +117,29 @@ export function editPptxDiagramAst(ast, slide, shape, command, sourceEntries) {
       } else edited = editDiagramAppearance(parts, viewport, profile, command);
   }
   if (!edited.length) return undefined;
-  if (['presentation.insertDiagramNode','presentation.deleteDiagramNode','presentation.changeDiagramNodeLevel'].includes(command.kind))
+  if (['presentation.insertDiagramNode','presentation.deleteDiagramNode','presentation.changeDiagramNodeLevel'].includes(command.kind!))
     refreshDiagramColors(data,drawing);
   const revised = Object.freeze(Object.fromEntries(Object.entries(original).map(([slot, part]) => [
-    slot, edited.includes(slot) ? Object.freeze({ ...part,...picture?.bindings[slot], syntax: targeted ? docs[slot] : freezePptxTextMarkup(docs[slot]) }) : part,
+    slot, edited.includes(slot) ? Object.freeze({ ...(part as Record<string, any>),...picture?.bindings[slot], syntax: targeted ? docs[slot] : freezePptxTextMarkup(docs[slot]) }) : part,
   ])));
-  const markup = splitSharedDiagramMarkup(ast,slide,shape,revised,edited);
+  const markup = splitSharedDiagramMarkup(ast,slide,shape,revised as Parameters<typeof splitSharedDiagramMarkup>[3],edited as Parameters<typeof splitSharedDiagramMarkup>[4]);
   const diagram = projectCurrentPptxDiagram(picture?{...ast,...picture.resources}:ast,slide,markup,sourceEntries);
   return Object.freeze({ diagram, diagramMarkup: markup,...(picture?{resources:picture.resources}:{}),
     diagramChangedSlots: Object.freeze([...new Set([...(shape.diagramChangedSlots ?? []), ...edited])]),
   });
 }
 
-export function splitPptxDiagramAst(ast, slide, shape, sourceEntries, target = 'shapes') {
+export function splitPptxDiagramAst(ast: PresentationSnapshot, slide: PresentationSlide, shape: PresentationDrawing, sourceEntries: OoxmlArchiveEntries, target = 'shapes') {
   if (!['shapes','text'].includes(target)) throw new Error('Unknown SmartArt conversion target');
   const drawing = shape.diagramMarkup?.drawing;
   if (!drawing) throw new Error('Native diagram drawing is unavailable');
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);
-  const activePart = part => part && root(processMarkupCompatibility(part.syntax, SUPPORTED_PPTX_NAMESPACES));
-  const { drawing: active } = resolveDiagramDrawing(modelRecords(activePart(shape.diagramMarkup.data)),
+  const activePart = (part: Record<string, any>) => part && root(processMarkupCompatibility(part.syntax, SUPPORTED_PPTX_NAMESPACES));
+  const { drawing: active } = resolveDiagramDrawing(modelRecords(activePart(shape.diagramMarkup.data)) as Parameters<typeof resolveDiagramDrawing>[0],
     activePart(drawing), activePart(shape.diagramMarkup.quickStyle));
   const reserved = new Set(['1', ...(ast.authoredShapeIdsBySlide?.[slide.id] ?? []),
     ...(ast.retiredIdentities.shapes[slide.id] ?? [])]);
-  const collect = item => {
+  const collect = (item: PresentationDrawing) => {
     reserved.add(item.id);
     for (const child of item.children ?? []) collect(child);
     if (item.embeddedObject?.fallback) collect(item.embeddedObject.fallback);
@@ -147,7 +151,7 @@ export function splitPptxDiagramAst(ast, slide, shape, sourceEntries, target = '
     return id;
   };
   const group = target === 'text' ? makePptxDiagramTextBox(shape, profile)
-    : makePptxDiagramSplitGroup(active, shape, shape.diagram.viewport, profile, allocate);
+    : makePptxDiagramSplitGroup(active as OoxmlXmlElement, shape, shape.diagram.viewport, profile, allocate);
   const declarations = new Map(drawingNamespaces(profile).map(item => [item.name.localName, item]));
   for (const item of root(drawing.syntax).attributes) {
     if (item.name.namespaceUri === OOXML_NAMESPACE.xmlns && !declarations.has(item.name.localName)) {
@@ -155,20 +159,20 @@ export function splitPptxDiagramAst(ast, slide, shape, sourceEntries, target = '
     }
   }
   group.attributes.push(...declarations.values());
-  const slideRelations = ast.importedRelationships?.[slide.partPath] ?? ast.source.relationshipSets.find(set => set.sourcePart === slide.partPath)?.relationships ?? [];
+  const slideRelations = ast.importedRelationships?.[slide.partPath] ?? ast.source.relationshipSets.find((set: Record<string, unknown>) => set.sourcePart === slide.partPath)?.relationships ?? [];
   const { dependencies } = rebasePptxDiagramSplitRelationships(group, drawing.relationships, slideRelations, slide.partPath);
   const syntax = freezePptxTextMarkup(group);
-  const textBoxes = {};
+  const textBoxes: Record<string, any> = {};
   const [projection] = parsePptxShapeTree({
     ...projectionContext(ast, slide, sourceEntries, dependencies), shapeTree: { children: [syntax] }, relationships: dependencies,
-    captureTextBody(id, body) {
+    captureTextBody(id: string, body: Record<string, unknown>) {
       if (!id || !body) return;
-      textBoxes[id] = Object.freeze({ syntax: freezePptxTextMarkup(body),
+      textBoxes[id] = Object.freeze({ syntax: freezePptxTextMarkup(body as Parameters<typeof freezePptxTextMarkup>[0]),
         inheritedListStyles: Object.freeze([]), inheritedBoxProperties: Object.freeze({}) });
     },
   });
-  const nodeIds = [];
-  const decorate = (item, original) => {
+  const nodeIds: string[] = [];
+  const decorate = (item: PresentationDrawing, original?: PresentationDrawing) : PresentationDrawing => {
     const nodeId = 'pptx:shape:' + slide.id + ':' + item.id;
     nodeIds.push(nodeId);
     return Object.freeze({ ...item, ...(original ? {
@@ -180,11 +184,11 @@ export function splitPptxDiagramAst(ast, slide, shape, sourceEntries, target = '
     edit: Object.freeze({ kind:'splitDiagram', slideId:slide.id, shapeId:shape.id, syntax, relationships:Object.freeze(dependencies) }) };
 }
 
-export function projectCurrentPptxDiagram(ast, slide, markup, sourceEntries) {
+export function projectCurrentPptxDiagram(ast: PresentationSnapshot, slide: PresentationSlide, markup: Record<string, any>, sourceEntries: OoxmlArchiveEntries) {
   return projectPptxDiagramDrawingMarkup(markup, projectionContext(ast, slide, sourceEntries, markup.drawing?.relationships));
 }
 
-function projectionContext(ast, slide, sourceEntries, relationships = []) {
+function projectionContext(ast: PresentationSnapshot, slide: PresentationSlide, sourceEntries: OoxmlArchiveEntries, relationships: any[] = []) {
   const entries = new Map(sourceEntries);
   const overrides = { ...ast.source.contentTypes.overrides };
   for (const { resolvedTarget } of relationships) {
@@ -197,11 +201,11 @@ function projectionContext(ast, slide, sourceEntries, relationships = []) {
   return {
     entries, packageModel: { relationshipSets: ast.source.relationshipSets,
       contentTypes: { ...ast.source.contentTypes, overrides, overrideKeys: new Map() } },
-    addResource: part => part, theme: slide.theme,
+    addResource: (part: Record<string, unknown>) => part, theme: slide.theme,
   };
 }
 
-function setNodeAnchor(model, drawing, nodeId, anchor) {
+function setNodeAnchor(model: OoxmlXmlElement | undefined, drawing: OoxmlXmlElement | undefined, nodeId: string, anchor: string) {
   const values = new Map([['top','t'], ['middle','ctr'], ['bottom','b']]);
   if (!values.has(anchor)) throw new TypeError('Invalid SmartArt text alignment');
   const records = modelRecords(model);
@@ -209,7 +213,7 @@ function setNodeAnchor(model, drawing, nodeId, anchor) {
   const linked = textShapes(records, drawing, nodeId);
   if (!selected || !linked.length) throw new Error('PPTX diagram node has no matching editable drawing text');
   let changed = false;
-  for (const body of [firstChild(selected.point, 't'), ...linked.map(shape => firstChild(shape, 'txBody'))]) {
+  for (const body of [firstChild(selected.point, 't'), ...linked.map(shape => firstChild(shape as OoxmlXmlElement, 'txBody'))]) {
     const properties = firstChild(body, 'bodyPr');
     if (!properties) throw new Error('Missing SmartArt node text properties');
     if (attribute(properties,'anchor') === values.get(anchor)) continue;
@@ -219,7 +223,7 @@ function setNodeAnchor(model, drawing, nodeId, anchor) {
   return changed;
 }
 
-function editText(model, drawing, nodeId, value, profile, allowEmpty = false, docs = undefined) {
+function editText(model: OoxmlXmlElement | undefined, drawing: OoxmlXmlElement | undefined, nodeId: string, value: string, profile: Pick<PresentationNamespaces, 'presentationml' | 'drawingml' | 'relationshipAttributes'>, allowEmpty = false, docs = undefined) {
   const records = modelRecords(model);
   const selected = records.find(item => item.id === nodeId && ['node', 'asst'].includes(item.type));
   if (!selected) throw new Error('PPTX diagram semantic node does not exist');
@@ -229,16 +233,16 @@ function editText(model, drawing, nodeId, value, profile, allowEmpty = false, do
   if (typeof value !== 'string' || (!value.trim() && !(allowEmpty && value === '')) || value.length > 4096 || /[\x00-\x1f]/u.test(value)) {
     throw new TypeError('PPTX diagram text must contain 1–4096 printable characters');
   }
-  if (selected.text === value && linked.every(shape => diagramText(firstChild(shape, 'txBody')) === value)) return false;
-  const cached = linked.map(shape => firstChild(shape, 'txBody'));
+  if (selected.text === value && linked.every(shape => diagramText(firstChild(shape as OoxmlXmlElement, 'txBody')) === value)) return false;
+  const cached = linked.map(shape => firstChild(shape as OoxmlXmlElement, 'txBody'));
   if (docs) {
-    const rewrite = (source, bodies) => replacePptxDiagramNodes(source, new Map(bodies.map(target => {
+    const rewrite = (source: Record<string, any>, bodies: any[]) => replacePptxDiagramNodes(source as Parameters<typeof replacePptxDiagramNodes>[0], new Map(bodies.map(target => {
       const edited = cloneOoxmlNode(target);
       replaceText(edited, value, profile);
       return [target, edited];
     })));
-    docs.data = rewrite(docs.data, [body]);
-    docs.drawing = rewrite(docs.drawing, cached);
+    (docs as Record<string, any>).data = rewrite((docs as Record<string, any>).data, [body]);
+    (docs as Record<string, any>).drawing = rewrite((docs as Record<string, any>).drawing, cached);
   } else {
     replaceText(body, value, profile);
     for (const target of cached) replaceText(target, value, profile);
@@ -246,22 +250,22 @@ function editText(model, drawing, nodeId, value, profile, allowEmpty = false, do
   return true;
 }
 
-function replaceText(body, value, profile) {
+function replaceText(body: OoxmlXmlElement | undefined, value: string, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   const runs = allDescendants(body).filter(node => node.name.namespaceUri === profile.drawingml && node.name.localName === 'r');
   const targets = runs.map(run => firstChild(run, 't')).filter(Boolean);
   if (!targets.length) {
     const paragraph = firstChild(body, 'p');
     if (!paragraph) throw new Error('PPTX diagram text body has no editable paragraph');
-    const run = { kind: 'element', name: { prefix: 'a', localName: 'r', namespaceUri: profile.drawingml }, attributes: [],
+    const run = { kind: 'element' as const, name: { prefix: 'a', localName: 'r', namespaceUri: profile.drawingml }, attributes: [],
       children: [textElement(value, profile)] };
     const ending = firstChild(paragraph, 'endParaRPr');
-    paragraph.children.splice(ending ? paragraph.children.indexOf(ending) : paragraph.children.length, 0, run);
+    paragraph.children.splice(ending ? paragraph.children.indexOf(ending) : paragraph.children.length, 0, run as typeof run & OoxmlXmlNode);
     return;
   }
-  for (const [index, target] of targets.entries()) setElementText(target, index === 0 ? value : '');
+  for (const [index, target] of targets.entries()) setElementText(target!, index === 0 ? value : '');
 }
 
-function setNodeFormat(model, drawing, nodeId, format, profile) {
+function setNodeFormat(model: OoxmlXmlElement | undefined, drawing: OoxmlXmlElement | undefined, nodeId: string, format: Record<string, any>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   const keys = ['fill','line','textColor','fontFamily','fontSize','bold','italic','underline','alignment'];
   if (!format || typeof format !== 'object' || !Object.keys(format).length || Object.keys(format).some(key => !keys.includes(key)))
     throw new TypeError('Unsupported SmartArt node formatting');
@@ -269,10 +273,10 @@ function setNodeFormat(model, drawing, nodeId, format, profile) {
   const selected = records.find(node => node.id === nodeId && ['node','asst'].includes(node.type));
   const cards = textShapes(records, drawing, nodeId);
   if (!selected || !cards.length) throw new Error('PPTX diagram node has no matching editable drawing text');
-  const a = name => ooxmlElement(ooxmlName('a',name,profile.drawingml));
-  const set = (node,key,value) => setOoxmlAttribute(node,ooxmlName('',key,''),String(value));
+  const a = (name: string) => ooxmlElement(ooxmlName('a',name,profile.drawingml));
+  const set = (node: OoxmlXmlElement,key: string,value: string | number) => setOoxmlAttribute(node,ooxmlName('',key,''),String(value));
   const before = JSON.stringify([selected.point,cards]);
-  const first = (parent,name) => {
+  const first = (parent: OoxmlXmlElement,name: string) => {
     const existing = firstChild(parent,name);
     if (existing) return existing;
     const created = a(name);
@@ -296,19 +300,19 @@ function setNodeFormat(model, drawing, nodeId, format, profile) {
       logical = ooxmlElement(ooxmlName(selected.point.name.prefix,'spPr',selected.point.name.namespaceUri));
       insertBeforeNamedChildren(selected.point,logical,['t','extLst']);
     }
-    for (const properties of [logical,...cards.map(card=>firstChild(card,'spPr'))]) {
-      if (fill !== undefined) setSolidFill(properties,fill,profile);
+    for (const properties of [logical,...cards.map(card=>firstChild(card as OoxmlXmlElement,'spPr'))]) {
+      if (fill !== undefined) setSolidFill(properties!,fill,profile);
       if (line !== undefined) {
         if (!line || line.kind === 'none') {
           setLine(properties,{},profile);
-          setSolidFill(firstChild(properties,'ln'),null,profile);
+          setSolidFill(firstChild(properties,'ln')!,null,profile);
         } else setLine(properties,{...line,color:line.color ?? '#000000'},profile);
       }
     }
   }
   const runs = ['textColor','fontFamily','fontSize','bold','italic','underline'].some(key => format[key] !== undefined);
   if (runs || alignment !== undefined) {
-    for (const body of [firstChild(selected.point,'t'), ...cards.map(card=>firstChild(card,'txBody'))]) {
+    for (const body of [firstChild(selected.point,'t'), ...cards.map(card=>firstChild(card as OoxmlXmlElement,'txBody'))]) {
       for (const paragraph of elementChildren(body,'p')) {
         if (alignment !== undefined) set(first(paragraph,'pPr'),'algn',paragraphAlignment(alignment));
         if (!runs) continue;

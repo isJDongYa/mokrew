@@ -50,7 +50,7 @@ import { bookmarkContains, type Bookmark } from './ast/bookmarkRange.js';
 type NoteNumbering = Record<string, { restart?: string; start?: number; format?: string }>;
 type NoteSection = { endBlockIndex: number; noteNumbering?: NoteNumbering };
 export type FieldAst = {
-  container: { documentPart: string; properties: { core: Record<string, unknown>; extended: Record<string, unknown>; custom: Array<{ name: string; value: unknown }> } };
+  container: { documentPart: string; properties: { core: Record<string, unknown>; extended: Record<string, unknown>; custom: ReadonlyArray<{ name: string; value: unknown }> } };
   word: {
     fields: FieldRecord[]; blocks: Block[]; bookmarks: Bookmark[];
     glossary?: Array<{ name: string; blocks: Block[] }>;

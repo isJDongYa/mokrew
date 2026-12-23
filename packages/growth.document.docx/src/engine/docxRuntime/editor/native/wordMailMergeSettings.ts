@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { WordAstContext, WordDocumentEditCommand, WordSettingsPart } from '../../wordTypes.js';
+import type { OoxmlDraftEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { posix } from 'node:path';
 import { childOoxmlElements, getOoxmlAttribute, OOXML_NAMESPACE, ooxmlName, visitOoxmlElements } from '@mokrew/document/opc/ooxml/index';
 import { ensureWordSettingsPart, openWordSettingsPart, wordSettingsContext, writeWordSettingsPart } from './wordDocumentEditor.part04.js';
@@ -11,7 +12,7 @@ import { removePartIfUnreferenced } from './wordDocumentEditor.part08.js';
 import { wordMergeRelationshipRole, maxWordRecipientRuleCharacters, wordMergeRowHash, wordUniqueTagFallback } from '../../wordRecipientRules.js';
 import { defaultWordMergeMappings, readWordMergeInput, wordMailMergeMappings, wordRecipientRoles } from '../../wordMailMergeSource.js';
 
-export function writeWordMailMergeSettings(entries, docPart, context, command) {
+export function writeWordMailMergeSettings(entries: OoxmlDraftEntries, docPart: string, context: WordAstContext, command: WordDocumentEditCommand) {
     const importing = command.kind === 'word.setMailMergeSource';
     if (importing && command.clear === true) return removeWordMailMergeSettings(docPart, context);
     const settings = importing ? ensureWordSettingsPart(docPart, context) : openWordSettingsPart(docPart, context);
@@ -41,7 +42,7 @@ export function writeWordMailMergeSettings(entries, docPart, context, command) {
         const relId = ensurePartRelationship(parts, settings.partPath, namespace + '/mailMergeSource',
             posix.relative(posix.dirname(settings.partPath), partPath), 'Internal');
         const idName = relationshipIdName(settings.root, namespace);
-        const link = name => wordElement(context, name, [attribute(idName, relId)]);
+        const link = (name: string) => wordElement(context, name, [attribute(idName, relId)]);
         const odso = wordElement(context, 'odso', [], [
             link('src'),
             wordValElement(context, 'colDelim', String(suffix.charCodeAt(0))),
@@ -64,7 +65,7 @@ export function writeWordMailMergeSettings(entries, docPart, context, command) {
     writeWordSettingsPart(context, settings);
 }
 
-export function removeWordMailMergeSettings(docPart, context) {
+export function removeWordMailMergeSettings(docPart: string, context: WordAstContext) {
     const settings = openWordSettingsPart(docPart, context);
     if (!settings) return;
     const merge = directWordChild(settings.root, 'mailMerge');
@@ -74,7 +75,7 @@ export function removeWordMailMergeSettings(docPart, context) {
     writeWordSettingsPart(context, settings);
 }
 
-function relationshipIdName(root, namespace) {
+function relationshipIdName(root: OoxmlXmlElement, namespace: string) {
     const attributes = root.attributes.filter(({ name }) => name.namespaceUri === OOXML_NAMESPACE.xmlns && name.prefix === 'xmlns');
     let prefix = attributes.find(({ value }) => value === namespace)?.name.localName;
     if (!prefix) {
@@ -85,7 +86,7 @@ function relationshipIdName(root, namespace) {
     return ooxmlName(prefix, 'id', namespace);
 }
 
-function removeUnreferencedMergeLinks(settings, context, merge) {
+function removeUnreferencedMergeLinks(settings: WordSettingsPart, context: WordAstContext, merge: OoxmlXmlElement) {
     const parts = context.partChanges;
     const odso = directWordChild(merge, 'odso');
     const links = [...childOoxmlElements(merge), ...(odso ? childOoxmlElements(odso) : [])];
@@ -110,7 +111,7 @@ function removeUnreferencedMergeLinks(settings, context, merge) {
     }
 }
 
-function writeWordRecipientPart(settings, context, odso, command) {
+function writeWordRecipientPart(settings: WordSettingsPart, context: WordAstContext, odso: OoxmlXmlElement, command: WordDocumentEditCommand) {
     const parts = context.partChanges;
     const references = childOoxmlElements(odso, context.wordNamespace, 'recipientData');
     if (references.length > 1) throw new Error('Ambiguous DOCX recipient data references');
@@ -132,12 +133,12 @@ function writeWordRecipientPart(settings, context, odso, command) {
     if (!command.excluded.length) return;
     const { records, columns, mappings } = command.source;
     const candidate = columns.indexOf(mappings.Unique);
-    const unique = candidate >= 0 && records.every(row => row[candidate])
-        && new Set(records.map(row => row[candidate])).size === records.length ? candidate : undefined;
+    const unique = candidate >= 0 && records.every((row: any) => row[candidate])
+        && new Set(records.map((row: any) => row[candidate])).size === records.length ? candidate : undefined;
     const hashes = unique === undefined ? records.map(wordMergeRowHash) : [];
     const counts = new Map();
     for (const hash of hashes) counts.set(hash, (counts.get(hash) ?? 0) + 1);
-    const stored = command.excluded.map(index => {
+    const stored = command.excluded.map((index: number) => {
         if (unique !== undefined) return { column: unique, tag: Buffer.from(records[index][unique], 'utf8').toString('base64') };
         if (counts.get(hashes[index]) !== 1) throw new Error('Map a unique recipient column before selecting indistinguishable source rows');
         return { column: 62, tag: wordUniqueTagFallback(hashes[index]) };
@@ -145,12 +146,12 @@ function writeWordRecipientPart(settings, context, odso, command) {
     // Every generated rule has the same Word markup, with ASCII column and tag values.
     const ruleMarkup = '<w:recipientData><w:active w:val="0"/><w:column w:val=""/><w:uniqueTag w:val=""/></w:recipientData>';
     const rootMarkup = `<w:recipients xmlns:w="${context.wordNamespace}"></w:recipients>`;
-    if (stored.reduce((length, rule) => length + ruleMarkup.length + String(rule.column).length + rule.tag.length,
+    if (stored.reduce((length: number, rule: Record<string, any>) => length + ruleMarkup.length + String(rule.column).length + rule.tag.length,
         rootMarkup.length) > maxWordRecipientRuleCharacters) {
         throw new RangeError('The DOCX recipient rules exceed 5 MiB');
     }
     const recipientContext = { ...context, wordPrefix: 'w' };
-    const root = wordElement(recipientContext, 'recipients', [], stored.map(({ column, tag }) =>
+    const root = wordElement(recipientContext, 'recipients', [], stored.map(({ column, tag }: Record<string, any>) =>
         wordElement(recipientContext, 'recipientData', [], [wordValElement(recipientContext, 'active', '0'),
             wordValElement(recipientContext, 'column', String(column)), wordValElement(recipientContext, 'uniqueTag', tag)])));
     ensureNamespace(root, 'w', context.wordNamespace);
@@ -159,14 +160,14 @@ function writeWordRecipientPart(settings, context, odso, command) {
     const type = previousType ?? namespace + (context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml ? '/mailMergeRecipientData' : '/recipientData');
     const relId = ensurePartRelationship(parts, settings.partPath, type, posix.relative(directory, partPath), 'Internal');
     odso.children.push(wordElement(context, 'recipientData', [attribute(relationshipIdName(settings.root, namespace), relId)]));
-    const document = { kind: 'document', children: [root] };
+    const document = { kind: 'document' as const, children: [root] };
     parts.write(partPath, document);
     ensureContentTypeOverride(parts, '/' + partPath, 'application/vnd.openxmlformats-officedocument.wordprocessingml.mailMergeRecipientData+xml');
 }
 
-function mappingElements(context, mappings, columns) {
+function mappingElements(context: WordAstContext, mappings: Record<string, any>, columns: string[]) {
     // Standard role positions stay fixed. Name-only bindings follow them.
-    const aliases = Object.keys(mappings).filter(name => name !== 'Courtesy Title' && !wordRecipientRoles.includes(name));
+    const aliases = Object.keys(mappings).filter(name => name !== 'Courtesy Title' && !(wordRecipientRoles as readonly string[]).includes(name));
     return [...wordRecipientRoles, ...aliases].map(role => {
         const name = role === 'Title' ? mappings.Title || mappings['Courtesy Title'] : mappings[role];
         const index = columns.indexOf(name);

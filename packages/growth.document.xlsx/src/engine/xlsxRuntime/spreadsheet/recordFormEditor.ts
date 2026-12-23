@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { SpreadsheetEdit } from './spreadsheetTypes.js';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference } from './cellReference.js';
@@ -8,9 +9,9 @@ import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { selectedSheetData, ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, resolveXlsxRows, updateXlsxWorksheetDimension,
   xlsxRowHasNoSemanticContent } from './worksheetGridXml.js';
 
-const attr = name => ooxmlName('',name,'');
+const attr = (name: string) => ooxmlName('',name,'');
 
-export function appendXlsxNativeRecordGrid(entries, edit) {
+export function appendXlsxNativeRecordGrid(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
   const ns = inspectXlsxPackage(entries).profile.spreadsheetml;
   const sheet = parseXlsxWorkbookModel(entries).sheets.find(({id}) => id === edit.sheetId);
   if (!sheet) throw new Error('XLSX record worksheet is unavailable');
@@ -19,7 +20,7 @@ export function appendXlsxNativeRecordGrid(entries, edit) {
   const sheetData = selectedSheetData(root, ns);
   const rows = new Map(resolveXlsxRows(sheetData,ns).filter(({index})=>index>=edit.row && index<=edit.expansion)
     .map(({element,index})=>[index,element]));
-  const inColumns = column => column >= edit.startColumn && column <= edit.endColumn;
+  const inColumns = (column: number) => column >= edit.startColumn && column <= edit.endColumn;
   const source = new Map([...rows].map(([row,element]) => {
     const cells = [];
     for (const {element:cell,reference} of resolveXlsxCells(element,row,ns)) {
@@ -62,16 +63,16 @@ export function appendXlsxNativeRecordGrid(entries, edit) {
   resizeRecordTable(entries,edit,ns);
 }
 
-export function resizeRecordTable(entries,edit,ns) {
+export function resizeRecordTable(entries: Map<string, Uint8Array>,edit: SpreadsheetEdit,ns: string) {
   if (!edit.tablePart) return;
   const part = readXlsxPartTree(entries, edit.tablePart);
   const table = part.children.find(node => node.kind === 'element');
   if (getOoxmlAttribute(table,undefined,'ref') !== edit.previousRange) throw new Error('The native table range changed before the records could be updated');
-  setOoxmlAttribute(table,attr('ref'),edit.nextRange);
-  const children=(parent,name)=>childOoxmlElements(parent).filter(n=>n.name.namespaceUri===ns&&n.name.localName===name);
+  setOoxmlAttribute(table!,attr('ref'),edit.nextRange);
+  const children=(parent: OoxmlXmlElement | undefined,name: string)=>childOoxmlElements(parent!).filter(n=>n.name.namespaceUri===ns&&n.name.localName===name);
   const [filter] = children(table,'autoFilter');
   if (filter) setOoxmlAttribute(filter,attr('ref'),edit.filterRange);
-  function resizeSort(parent,state) {
+  function resizeSort(parent: OoxmlXmlElement | undefined,state: Record<string, any>) {
     if (!state) return;
     const sort=parent&&children(parent,'sortState')[0];
     const keys=sort&&children(sort,'sortCondition');

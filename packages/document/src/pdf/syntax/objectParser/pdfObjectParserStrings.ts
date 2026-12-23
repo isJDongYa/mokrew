@@ -1,7 +1,6 @@
-// @ts-nocheck
 import { isPdfDelimiter, isPdfWhitespace } from './pdfObjectParserChars.js';
 import { PdfSyntaxError } from '../pdfSyntaxError.js';
-export function readPdfLiteralString(text, index, baseOffset = 0) {
+export function readPdfLiteralString(text: string, index: number, baseOffset = 0) {
     let cursor = index + 1;
     let depth = 1;
     let output = '';
@@ -58,11 +57,11 @@ export function readPdfLiteralString(text, index, baseOffset = 0) {
     }
     return { value: output, nextIndex: cursor };
 }
-export function readPdfHexString(text, index, baseOffset = 0) {
+export function readPdfHexString(text: string, index: number, baseOffset = 0) {
     let cursor = index + 1;
     let hex = '';
     while (cursor < text.length && text[cursor] !== '>') {
-        const char = text[cursor++];
+        const char = text[cursor++]!;
         if (!isPdfWhitespace(char)) {
             if (!/[0-9a-fA-F]/.test(char)) {
                 throw new PdfSyntaxError('PDF hex string contains non-hexadecimal data', baseOffset + cursor - 1);
@@ -79,7 +78,7 @@ export function readPdfHexString(text, index, baseOffset = 0) {
     }
     return { value: Buffer.from(hex, 'hex').toString('latin1'), nextIndex: cursor };
 }
-export function readPdfName(text, index) {
+export function readPdfName(text: string, index: number) {
     let cursor = index + 1;
     let value = '';
     while (cursor < text.length && !isPdfDelimiter(text[cursor] ?? '')) {
@@ -94,7 +93,7 @@ export function readPdfName(text, index) {
     }
     return { value: { kind: 'name', value }, nextIndex: cursor };
 }
-export function readPdfNumber(text, index) {
+export function readPdfNumber(text: string, index: number) {
     let cursor = index;
     if (text[cursor] === '+' || text[cursor] === '-') {
         cursor += 1;
@@ -119,7 +118,7 @@ export function readPdfNumber(text, index) {
     if (!Number.isFinite(value)) throw new Error('PDF numeric object exceeds the representable range');
     return { value, nextIndex: cursor, raw: token };
 }
-export function readPdfKeyword(text, index) {
+export function readPdfKeyword(text: string, index: number) {
     let cursor = index;
     while (cursor < text.length && !isPdfDelimiter(text[cursor] ?? '')) {
         cursor += 1;

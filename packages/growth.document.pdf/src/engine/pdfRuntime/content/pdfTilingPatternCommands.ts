@@ -26,7 +26,7 @@ function lastPdfNameOperand(operands: PdfValue[]): string | null {
     return null;
 }
 function resolvePatternValue(objects: Map<string, PdfIndirectObject>, value: unknown): unknown {
-    return typeof value === 'undefined' ? undefined : resolveValue(objects, value);
+    return typeof value === 'undefined' ? undefined : resolveValue(objects, value as PdfValue | undefined);
 }
 function uncoloredPatternBaseColor(context: PdfTilingPatternCommandContext, activeColorSpace: string, operands: PdfValue[]): [number, number, number] | null {
     return colorFromOperandsForColorSpace(createPdfColorContext(context.objects,context.environmentBonds,context.renderingIntent), context.resources, activeColorSpace, operands);

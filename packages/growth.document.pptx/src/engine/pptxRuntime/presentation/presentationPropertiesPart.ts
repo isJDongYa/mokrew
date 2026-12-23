@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
@@ -7,7 +6,7 @@ import { allocatePptxPresentationPropertiesPath } from '../ast/printProperties.j
 import { allocateRelationshipId, relativeTarget, root } from './editorXmlSupport.js';
 import { inspectPptxPackage, pptxRelationshipsFor } from './package.js';
 
-export function openPptxPresentationPropertiesPart(entries, inspection = inspectPptxPackage(entries)) {
+export function openPptxPresentationPropertiesPart(entries: Map<string, Uint8Array>, inspection = inspectPptxPackage(entries)) {
   const presentationPart = inspection.parts.presentation;
   const authored = inspection.parts.presentationProperties;
   const profile = inspection.profile;

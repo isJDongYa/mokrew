@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { posix } from 'node:path';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { childOoxmlElements, cloneOoxmlNode, ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -11,9 +12,9 @@ import { pptxStartTransitionSoundElement, pptxStopTransitionSoundElement } from 
 import { audioBytes } from '../presentation/editorSlideLifecycle.js';
 import { allocatePart, insertBeforeNamedChildren, nonemptyString, relativeTarget, requiredBoolean } from '../presentation/editorXmlSupport.js';
 
-export function editPptxTransitionSound(ast, command) {
+export function editPptxTransitionSound(ast: PresentationSnapshot, command: PresentationEdit) {
   const { slides } = ast.presentation;
-  const slide = slides.find(({ id }) => id === command.slideId);
+  const slide = slides.find(({ id }: { id: string }) => id === command.slideId);
   if (!slide) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const { action } = command;
   if (action !== null && (!action || typeof action !== 'object' || Array.isArray(action))) {
@@ -22,16 +23,16 @@ export function editPptxTransitionSound(ast, command) {
   const previous = slide.transitionMarkup ?? emptyPptxTransitionMarkup(ast, slide);
   const containers = previous.containers.map(cloneOoxmlNode);
   const namespace = previous.rootName.namespaceUri;
-  const slots = pptxTransitionSlots({ children: containers }, namespace);
-  const sounds = slots.map(({ node }) => childOoxmlElements(node, namespace, 'sndAc')[0]);
+  const slots = pptxTransitionSlots({ children: containers } as OoxmlXmlElement, namespace);
+  const sounds = slots.map(({ node }: Record<string, any>) => childOoxmlElements(node, namespace, 'sndAc')[0]);
   if (action === null && !sounds.some(Boolean)) return undefined;
-  if (action?.kind === 'stop' && sounds.length && sounds.every(sound => sound && childOoxmlElements(sound, namespace, 'endSnd').length)) {
+  if (action?.kind === 'stop' && sounds.length && sounds.every((sound: unknown) => sound && childOoxmlElements(sound, namespace, 'endSnd').length)) {
     return undefined;
   }
 
   let replacement;
   let asset;
-  let relationships = [];
+  let relationships: any[] = [];
   if (action?.kind === 'start') {
     ({ asset, relationships, replacement } = startSound(ast, slide, previous, action));
   } else if (action?.kind === 'stop') {
@@ -49,8 +50,8 @@ export function editPptxTransitionSound(ast, command) {
     if (sound) node.children.splice(node.children.indexOf(sound), 1);
     if (replacement) insertBeforeNamedChildren(node, cloneOoxmlNode(replacement), ['extLst']);
   }
-  const references = new Set(pptxTransitionSoundReferences({ children: containers }).map(({ value }) => value));
-  const preserved = previous.relationships.filter(({ id }) => references.has(id));
+  const references = new Set(pptxTransitionSoundReferences({ children: containers } as OoxmlXmlElement).map(({ value }) => value));
+  const preserved = previous.relationships.filter(({ id }: { id: string }) => references.has(id));
   const markup = Object.freeze({
     ...previous,
     containers: Object.freeze(containers.map(freezePptxTiming)),
@@ -59,13 +60,13 @@ export function editPptxTransitionSound(ast, command) {
   });
   const projection = projectPptxTransitionMarkup(markup);
   const nodeId = `pptx:slide:${slide.id}`;
-  const markDirty = meta => createNodeMeta({ ...meta, dirtyState: meta.dirtyState === 'created' ? 'created' : 'modified' });
+  const markDirty = (meta: Record<string, unknown>) => createNodeMeta({ ...meta, dirtyState: meta.dirtyState === 'created' ? 'created' : 'modified' });
   const meta = markDirty(ast.meta);
   const changed = Object.freeze({ ...slide, transitionFallback: undefined, ...projection,
     transitionMarkup: markup, meta: markDirty(slide.meta) });
   const nextAst = Object.freeze({
     ...ast, meta,
-    presentation: Object.freeze({ ...ast.presentation, meta, slides: Object.freeze(slides.map(item => item === slide ? changed : item)) }),
+    presentation: Object.freeze({ ...ast.presentation, meta, slides: Object.freeze(slides.map((item: PresentationSlide) => item === slide ? changed : item)) }),
     dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, nodeId])]),
     dirtyFields: Object.freeze({
       ...ast.dirtyFields,
@@ -88,17 +89,17 @@ export function editPptxTransitionSound(ast, command) {
   });
 }
 
-function startSound(ast, slide, markup, action) {
+function startSound(ast: PresentationSnapshot, slide: PresentationSlide, markup: Record<string, any>, action: Record<string, any>) {
   if (action.mimeType !== 'audio/wav') throw new TypeError('PPTX transition sounds must be WAV files');
   const name = nonemptyString(action.name, 'transition sound name');
   audioBytes(action);
   const loop = action.loop === undefined ? false : requiredBoolean(action.loop, 'transition sound loop');
   const directory = posix.join(posix.dirname(ast.presentation.partPath), 'media');
-  const usedParts = new Set([...ast.source.parts.map(part => part.partPath), ...ast.resourcePaths]);
+  const usedParts = new Set<string>([...ast.source.parts.map((part: Record<string, unknown>) => part.partPath), ...ast.resourcePaths]);
   const partPath = allocatePart(usedParts, directory, 'mokrewTransitionSound', '.wav');
   const existingIds = new Set([
-    ...ast.source.relationshipSets.flatMap(set => set.relationships.map(({ id }) => id)),
-    ...markup.relationships.map(({ id }) => id),
+    ...ast.source.relationshipSets.flatMap((set: Record<string, any>) => set.relationships.map(({ id }: { id: string }) => id)),
+    ...markup.relationships.map(({ id }: { id: string }) => id),
   ]);
   let number = 1;
   while (existingIds.has(`rIdMokrewTransitionSound${number}`)) number += 1;
@@ -115,6 +116,6 @@ function startSound(ast, slide, markup, action) {
   };
 }
 
-function soundProjection(slide) {
+function soundProjection(slide: PresentationSlide) {
   return slide.transition?.sound ?? (slide.transition?.stopSound ? Object.freeze({ kind: 'stop' }) : undefined);
 }

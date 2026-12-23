@@ -1,3 +1,4 @@
+import type { ResourceSnapshot } from './ast/resourceBytes.js';
 import type { DrawingTransform } from '@mokrew/pptx-shared/drawing-frame';
 import type { PptxPlaceholder } from './ast/placeholder.js';
 
@@ -49,18 +50,42 @@ export interface PresentationDrawing extends DrawingTransform {
   readonly children?: readonly PresentationDrawing[];
   readonly placeholder?: PptxPlaceholder;
   readonly transformExplicit?: boolean;
-  readonly textBody?: { properties?: { overflow?: string; fontScale?: number; lineSpaceReduction?: number }; text?: string; paragraphs?: readonly unknown[] };
+  readonly textBody?: { properties?: { overflow?: string; fontScale?: number; lineSpaceReduction?: number }; text?: string; paragraphs?: readonly Record<string, any>[] };
   readonly meta?: Record<string, unknown>;
   readonly [property: string]: any;
 }
 
 export interface PresentationSlide {
+  readonly elements: readonly PresentationDrawing[];
+  readonly name?: string;
+  readonly title?: string;
   id: string;
   partPath: string;
   [property: string]: any;
 }
 
-export interface PresentationSnapshot {
-  presentation: Record<string, any>;
+export interface PresentationSnapshot extends ResourceSnapshot {
+  readonly kind: 'pptx.presentation-ast';
+  readonly retiredIdentities: import('./ast/nodeIdentity.js').PptxRetiredIdentities;
+  readonly dirtyFields: Record<string, any>;
+  readonly dirtyNodeIds: readonly string[];
+  readonly source: any;
+  readonly meta: any;
+  readonly resourcePaths: readonly string[];
+  presentation: Record<string, any> & {
+    slides: readonly PresentationSlide[];
+    partPath: string;
+    package: any;
+    meta: any;
+    tableStyles: any;
+    themes: readonly any[];
+    masters: readonly any[];
+    layouts: readonly any[];
+    notesMasters: readonly any[];
+    handoutMasters: readonly any[];
+    slideSize: any;
+    notesSize: any;
+    conformance: 'transitional' | 'strict';
+  };
   [property: string]: any;
 }

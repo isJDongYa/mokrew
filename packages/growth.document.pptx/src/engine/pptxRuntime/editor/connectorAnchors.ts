@@ -152,7 +152,7 @@ export function editPptxConnectorAnchors(ast: Ast, command: Command) {
   const changes: NonNullable<ReturnType<typeof applyPptxAstCommand>>[] = [];
   let current = ast;
   const apply = (edit: Record<string, unknown>) => {
-    const change = applyPptxAstCommand(current, edit);
+    const change = applyPptxAstCommand(current as typeof current & Parameters<typeof applyPptxAstCommand>[0], edit);
     if (change?.changed) {
       current = change.ast;
       changes.push(Object.freeze({ ...change, changedParts: Object.freeze([slide.partPath]) }));

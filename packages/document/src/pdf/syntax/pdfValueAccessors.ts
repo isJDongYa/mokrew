@@ -1,6 +1,6 @@
-// @ts-nocheck
+import type { PdfDictValue, PdfIndirectObject, PdfValue } from './valueTypes.js';
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream, objectKey, } from './pdfValues.js';
-export function resolvePdfValue(objects, value, depth = 0) {
+export function resolvePdfValue(objects: ReadonlyMap<string, PdfIndirectObject>, value: PdfValue | undefined, depth = 0): PdfValue | undefined {
     if (typeof value === 'undefined') {
         return undefined;
     }
@@ -13,41 +13,41 @@ export function resolvePdfValue(objects, value, depth = 0) {
     }
     return value;
 }
-export function pdfDictValue(objects, dict, key) {
+export function pdfDictValue(objects: ReadonlyMap<string, PdfIndirectObject>, dict: PdfDictValue | null | undefined, key: string) {
     // A null dictionary value is semantically absent. Keep the parsed
     // entries and array positions intact for source inspection and writing.
     if (!dict || !Object.hasOwn(dict.entries, key)) return undefined;
     return resolvePdfValue(objects, dict.entries[key]) ?? undefined;
 }
-export function pdfBooleanValue(value) {
+export function pdfBooleanValue(value: unknown) {
     return typeof value === 'boolean' ? value : null;
 }
-export function pdfNumericValue(value) {
+export function pdfNumericValue(value: unknown) {
     return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
-export function pdfIntegerValue(value) {
+export function pdfIntegerValue(value: unknown) {
     return typeof value === 'number' && Number.isInteger(value) ? value : null;
 }
-export function pdfNameValue(value) {
+export function pdfNameValue(value: unknown) {
     return isPdfName(value) ? value.value : null;
 }
-export function pdfArrayValue(value) {
+export function pdfArrayValue(value: unknown): PdfValue[] {
     return Array.isArray(value) ? value : [];
 }
-export function pdfDictFromValue(value) {
+export function pdfDictFromValue(value: unknown) {
     return isPdfDict(value) ? value : null;
 }
-export function pdfStreamFromValue(value) {
+export function pdfStreamFromValue(value: unknown) {
     return isPdfStream(value) ? value : null;
 }
-export function pdfNumberArray(value) {
+export function pdfNumberArray(value: unknown): number[] | null {
     if (!Array.isArray(value)) {
         return null;
     }
     const values = value.filter((entry) => typeof entry === 'number' && Number.isFinite(entry));
     return values.length === value.length ? values : null;
 }
-export function pdfNameArray(value) {
+export function pdfNameArray(value: unknown) {
     if (!Array.isArray(value)) {
         return null;
     }

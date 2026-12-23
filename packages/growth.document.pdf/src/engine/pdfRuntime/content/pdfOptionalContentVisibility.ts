@@ -163,7 +163,7 @@ export function createPdfOptionalContentVisibilityContext(document: ParsedPdfDoc
             if (matching.length>128) throw new Error('PDF 图层条件层级过深');
             return matching.length ? matching : undefined;
         },
-        version: Number(document.version ?? effectivePdfVersion(document)),
+        version: Number(document.version ?? effectivePdfVersion(document as typeof document & Parameters<typeof effectivePdfVersion>[0])),
         usage: options?.usage ?? 'View',
         beginMarkedContent(operands, resources) {
             stack.push(optionalContentVisible(document.objects, state, resources, operands[1]));

@@ -34,7 +34,7 @@ export function importPptxPictureSlides(ast: Ast, command: Command, sourceEntrie
     const slide = addPptxAstSlide(current, { position: at + 1 + index, name, layoutPartPath: layout?.partPath });
     const picture = editPptxAstPictureSources(slide.ast, { kind: 'presentation.addImage', slideId: slide.inverse.slideId,
       name, mimeType, dataBase64, bounds, fitImage: true }, sourceEntries)!;
-    current = picture.ast;
+    current = picture.ast as typeof picture.ast & Ast;
     return [slide, picture];
   });
   return Object.freeze({ ast: current, changed: true, reportChangedParts: true,

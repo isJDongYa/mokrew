@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { SpreadsheetEdit, SpreadsheetSnapshot, XlsxWorksheetCellModel } from '../spreadsheet/spreadsheetTypes.js';
 import { assertAvailableSheetName } from '../spreadsheet/workbookEditor.js';
 import { rewriteXlsxFormulaSheetReference } from '../spreadsheet/formulaReferences.js';
 import { projectGridLinks } from './hyperlinks.js';
@@ -10,7 +10,7 @@ import { formatXlsxCellReference, MAX_XLSX_ROW, MAX_XLSX_COLUMN } from '../sprea
 
 // Objects with additional reference owners still use the source transaction.
 // Never publish a partial move of such a workbook.
-function supported(ast, target, axis) {
+function supported(ast: SpreadsheetSnapshot, target: Record<string, any>, axis?: string) {
   const book = ast.workbook;
   if (book.volatileDependencies || ast.metadataCatalog || ast.sheetOrderDirty || book.calculationChain || book.revisionHistory ||
       book.calculation?.referenceMode === 'R1C1' || book.pivotCaches?.length || book.advancedData?.pivotTables?.length ||
@@ -18,25 +18,25 @@ function supported(ast, target, axis) {
       book.customWorkbookViews?.length || book.advancedData?.artifacts?.length || book.extensions?.activeContent?.length ||
       ast.rowEdits.length || ast.filterEdits.length || ast.validationEdits.length || ast.conditionalEdits.length ||
       ast.numberFormatRanges.length || ast.dirtyColumnSpans.length ||
-      book.definedNames.some(name => name.type !== 'name') ||
+      book.definedNames.some((name: Record<string, unknown>) => name.type !== 'name') ||
       book.sheets.some(sheet => sheet.kind !== 'worksheet')) return false;
-  if (target.views.some(view => view.pane || view.selections?.length || view.topLeftCell) ||
+  if (target.views.some((view: Record<string, any>) => view.pane || view.selections?.length || view.topLeftCell) ||
       Object.keys(ast.dirtyWorksheetViewFields).length ||
-      axis === 'column' && target.rows.some(row=>row.spans?.length)) return false;
+      axis === 'column' && target.rows.some((row: Record<string, any>)=>row.spans?.length)) return false;
   for (const sheet of ast.worksheets.values()) {
     if(sheet.pages && sheet!==target && !sheet.pages.formulas)continue;
     if (sheet.opaqueSource || sheet.autoFilter || sheet.tables.length || sheet.comments.length || sheet.drawings.length ||
         sheet.reviewConversations.length || sheet.cellWatches.length || sheet.ignoredErrors.length ||
         sheet.protectedRanges.length || sheet.customViews.length || sheet.sparklineGroups.length || sheet.extensions.length ||
         sheet.smartTags.length || sheet.rowBreaks || sheet.columnBreaks || groupedFormulas(sheet.cells).length ||
-        sheet.dataValidations.some(rule => rule.source !== 'base') ||
-        sheet.conditionalFormattingRules.some(rule => !['cellIs','expression'].includes(rule.type))) return false;
+        sheet.dataValidations.some((rule: Record<string, unknown>) => rule.source !== 'base') ||
+        sheet.conditionalFormattingRules.some((rule: Record<string, any>) => !['cellIs','expression'].includes(rule.type))) return false;
   }
   return true;
 }
 
 // Reuse a node and its identity whenever the transform has no effect.
-function transformList(items, fn) {
+function transformList(items: Record<string, any>, fn: (...args: any[]) => any) {
   let result;
   for (const [index,item] of items.entries()) {
     const next = fn(item);
@@ -48,7 +48,7 @@ function transformList(items, fn) {
   return result ? Object.freeze(result) : items;
 }
 
-function transformRules(rules, local, transform, rewrite) {
+function transformRules(rules: any[], local: string, transform: Record<string, any>, rewrite: (...args: any[]) => any) {
   return transformList(rules, rule => {
     const ranges = local ? transformList(rule.ranges, ref=>transform.range(ref).reference) : rule.ranges;
     const formulas = rule.formulas && transformList(rule.formulas,rewrite);
@@ -60,7 +60,7 @@ function transformRules(rules, local, transform, rewrite) {
   });
 }
 
-function transformGeometry(sheet, transform, cells, normalizeColumns) {
+function transformGeometry(sheet: Record<string, any>, transform: Record<string, any>, cells: any[], normalizeColumns: (...args: any[]) => any) {
   const {axis,start} = transform.mutation;
   const rows = axis !== 'row' ? sheet.rows : transformList(sheet.rows, row => {
     if (row.index < start) return row;
@@ -79,7 +79,7 @@ function transformGeometry(sheet, transform, cells, normalizeColumns) {
     for (const range of columnRanges) {
       for (let i=range.min; i<=range.max; i++) effective.set(transform.coordinate(i),range);
     }
-    columnRanges = Object.freeze(normalizeColumns(effective).map((range,index) =>
+    columnRanges = Object.freeze(normalizeColumns(effective).map((range: Record<string, unknown>,index: number) =>
       Object.freeze({...range,id:sheet.id+':column-range:'+index})));
     layout.columns = new Map();
     for (const range of columnRanges) {
@@ -98,9 +98,9 @@ function transformGeometry(sheet, transform, cells, normalizeColumns) {
     dimension:gridExtent(cells,mergedRanges).dimension};
 }
 
-function updateSheet(sheet, local, transform, normalizeColumns) {
+function updateSheet(sheet: Record<string, any>, local: string, transform: Record<string, any>, normalizeColumns: (effective: Record<string, any>) => readonly any[]) {
   const {axis,start} = transform.mutation;
-  const rewrite = text=>transform.formula(text,{transformUnqualified:local});
+  const rewrite = (text: string)=>transform.formula(text,{transformUnqualified:local});
   const cells = transformList(sheet.cells, cell => {
     const moved = local && cell[axis] >= start;
     const text = cell.formula && rewrite(cell.formula.text);
@@ -133,21 +133,21 @@ function updateSheet(sheet, local, transform, normalizeColumns) {
 
 // Preserve the renderer's style information, taking coordinates and formulas
 // from the committed grid. No calculation or binding reads a preview value.
-function projectSheet(view, sheet, local, transform) {
+function projectSheet(view: Record<string, any>, sheet: Record<string, any>, local: string, transform: Record<string, any>) {
   const {axis} = transform.mutation;
-  const byRef = new Map(sheet.cells.map(cell=>[cell.reference,cell]));
+  const byRef = new Map(sheet.cells.map((cell: XlsxWorksheetCellModel)=>[cell.reference,cell]));
   const rows = transformList(view.rows,row => {
     const index = local && axis === 'row' ? transform.coordinate(row.index) : row.index;
     const cells = transformList(row.cells,old => {
       const column = local && axis === 'column' ? transform.coordinate(old.column) : old.column;
       const ref = formatXlsxCellReference({row:index,column});
-      const formula = byRef.get(ref)?.formula?.text;
+      const formula = (byRef.get(ref) as Record<string, any>)?.formula?.text;
       if (ref === old.ref && formula === old.formula) return old;
       return Object.freeze({...old,ref,row:index,column,...(formula !== undefined && {formula,formulaBarValue:'='+formula})});
     });
     return row.index === index && row.cells === cells ? row : Object.freeze({...row,index,cells});
   });
-  const updateRules = (views,rules) => {
+  const updateRules = (views: any[],rules: any[]) => {
     const current = new Map(rules.map(rule=>[rule.id,rule]));
     return transformList(views, view => {
       const rule = current.get(view.id);
@@ -155,7 +155,7 @@ function projectSheet(view, sheet, local, transform) {
         ['ranges','formula1','formula2','formulas'].filter(k=>k in rule).map(k=>[k,rule[k]]))});
     });
   };
-  const next = {...view,rows,dataValidations:updateRules(view.dataValidations,sheet.dataValidations),
+  const next: Record<string, any> = {...view,rows,dataValidations:updateRules(view.dataValidations,sheet.dataValidations),
     conditionalFormattingRules:updateRules(view.conditionalFormattingRules,sheet.conditionalFormattingRules)};
   if (local) {
     const {maxRow,maxColumn} = gridExtent(sheet.cells,sheet.mergedRanges);
@@ -167,7 +167,7 @@ function projectSheet(view, sheet, local, transform) {
   return sheet.hyperlinks.length ? projectGridLinks(next,sheet) : Object.freeze(next);
 }
 
-export function insertWorksheetAxis(ast, command, normalizeColumns) {
+export function insertWorksheetAxis(ast: SpreadsheetSnapshot, command: SpreadsheetEdit, normalizeColumns: (effective: Record<string, any>) => readonly any[]) {
   const {sheetId,count} = command;
   const axis = command.kind === 'sheet.insertRows' ? 'row' : 'column';
   const start = axis === 'row' ? command.beforeRow : command.beforeColumn;
@@ -177,16 +177,16 @@ export function insertWorksheetAxis(ast, command, normalizeColumns) {
   const maximum = axis === 'row' ? MAX_XLSX_ROW : MAX_XLSX_COLUMN;
   const transform = createXlsxReferenceTransform({mutation:'insert',axis,start,count},{targetSheetName:target.name});
   if (start+count-1 > maximum) throw new RangeError('XLSX '+axis+' mutation exceeds '+maximum);
-  const overflow = n=>n >= start && n+count > maximum;
-  if (target.cells.some(cell=>overflow(cell[axis])) || (axis === 'row'
-      ? target.rows.some(row=>overflow(row.index)) : target.columnRanges.some(range=>overflow(range.max)))) {
+  const overflow = (n: number)=>n >= start && n+count > maximum;
+  if (target.cells.some((cell: any)=>overflow(cell[axis])) || (axis === 'row'
+      ? target.rows.some((row: Record<string, any>)=>overflow(row.index)) : target.columnRanges.some((range: Record<string, any>)=>overflow(range.max)))) {
     throw new RangeError('XLSX '+axis+' insertion overflows '+axis+' '+maximum);
   }
   const edit = Object.freeze({kind:command.kind,sheetId,count,[axis==='row'?'beforeRow':'beforeColumn']:start});
   return applyTransform(ast,edit,transform,normalizeColumns);
 }
 
-export function renameWorksheet(ast, command) {
+export function renameWorksheet(ast: SpreadsheetSnapshot, command: SpreadsheetEdit) {
   const {sheetId,name}=command;
   const target=ast.worksheets.get(sheetId);
   if (!target || target.opaqueSource || !supported(ast,target)) return undefined;
@@ -194,11 +194,11 @@ export function renameWorksheet(ast, command) {
   if (name === target.name) return {ast,changed:false};
   return applyTransform(ast,Object.freeze({kind:command.kind,sheetId,name}),{
     mutation:{},
-    formula:text=>rewriteXlsxFormulaSheetReference(text,target.name,name),
+    formula:(text: string)=>rewriteXlsxFormulaSheetReference(text,target.name,name),
   });
 }
 
-function applyTransform(ast,edit,transform,normalizeColumns) {
+function applyTransform(ast: SpreadsheetSnapshot,edit: SpreadsheetEdit,transform: Record<string, any>,normalizeColumns?: (effective: Record<string, any>) => readonly any[]) {
   const {axis,start,count}=transform.mutation;
   const {sheetId,name}=edit;
   const target=ast.worksheets.get(sheetId);
@@ -209,7 +209,7 @@ function applyTransform(ast,edit,transform,normalizeColumns) {
       worksheets.set(id,sheet);
       continue;
     }
-    let updated = updateSheet(sheet,axis && id===sheetId,transform,normalizeColumns);
+    let updated = updateSheet(sheet,axis && id===sheetId,transform,normalizeColumns!);
     if (sheet.dataConsolidate) {
       const refs = transformList(sheet.dataConsolidate.refs,source => {
         if (source.relationshipId!==undefined || source.sheet?.toLowerCase()!==target.name.toLowerCase()) return source;

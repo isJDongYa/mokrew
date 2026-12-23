@@ -1,13 +1,14 @@
-// @ts-nocheck
+import type { WordAstContext, WordDocumentEditCommand } from '../../wordTypes.js';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { requireParagraph } from './wordDocumentEditor.part04.js';
 import { createParagraph } from './wordDocumentEditor.part05.js';
 import { insertWordPropertyChild } from './wordDocumentEditor.part06.js';
 import { directWordChild, ensureWordChild, isWord, removeNode, findParent, visit } from './wordDocumentEditor.part09.js';
 
-export function moveWordChapter(context, command) {
+export function moveWordChapter(context: WordAstContext, command: WordDocumentEditCommand) {
   const body = context.body;
-  const at = id => {
+  const at = (id: string) => {
     const node = requireParagraph(context, id);
     if (findParent(context.root, node) !== body) throw new Error('DOCX chapter headings must belong to the body');
     return node;
@@ -15,8 +16,8 @@ export function moveWordChapter(context, command) {
   const source = at(command.sourceHeadingId), target = at(command.targetHeadingId);
   const blocks = childOoxmlElements(body);
   const start = blocks.indexOf(source), next = blocks.indexOf(target);
-  const sectionMark = node => isWord(node, 'p') && directWordChild(
-    directWordChild(node, 'pPr') ?? node, 'sectPr');
+  const sectionMark = (node: OoxmlXmlElement | undefined) => isWord(node!, 'p') && directWordChild(
+    directWordChild(node!, 'pPr')! ?? node, 'sectPr');
   const first = blocks.slice(0, start).findLastIndex(sectionMark) + 1;
   const end = blocks.findIndex((block, index) => index >= start && (sectionMark(block) || isWord(block, 'sectPr')));
   const inlineSection = end >= 0 && sectionMark(blocks[end]);
@@ -35,10 +36,10 @@ export function moveWordChapter(context, command) {
   });
   if (fields !== 0) throw new Error('The chapter crosses a DOCX field boundary');
   const nextSection = blocks[limit];
-  const rawIndex = index => blocks[index] ? body.children.indexOf(blocks[index]) : body.children.length;
+  const rawIndex = (index: number) => blocks[index] ? body.children.indexOf(blocks[index]) : body.children.length;
   const startIndex = rawIndex(start), stopIndex = rawIndex(stop);
   const destination = blocks[insert];
-  if (inlineSection && (stop === limit || insert === limit)) removeNode(directWordChild(blocks[end], 'pPr'), inlineSection);
+  if (inlineSection && (stop === limit || insert === limit)) removeNode(directWordChild(blocks[end]!, 'pPr')!, inlineSection);
   const chapter = body.children.splice(startIndex, stopIndex - startIndex);
   body.children.splice(destination ? body.children.indexOf(destination) : body.children.length, 0, ...chapter);
   if (inlineSection && (stop === limit || insert === limit)) {

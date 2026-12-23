@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { cleanPolicy, cleanScopes, inspectCleanScope, stripHiddenSections } from './pdfCleanScope.js';
 import { parsePdfDocumentAst } from '../document/pdfDocumentAst.js';
 import { inspectReachablePdfValues, omitPdfValue } from '../document/pdfFullRewrite.js';
@@ -10,7 +11,7 @@ import { isPdfDict, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { countPdfSignatures } from './pdfSignatureEditingPolicy.js';
 import { encodeFormValue } from './pdfTextAppearanceEditing.js';
 
-function inspection(model) {
+function inspection(model: PdfDocumentModel) {
     const values = inspectReachablePdfValues(model);
     const payloadFiles = new Map();
     const filePayloads = new Map();
@@ -33,7 +34,7 @@ function inspection(model) {
     const seen = new Set();
     for (const stream of payloads) {
         if (seen.has(stream)) continue;
-        const group = { id:'embedded-' + (groups.length+1), streams:new Set(), files:new Set(), names:[] };
+        const group: Record<string, any> = { id:'embedded-' + (groups.length+1), streams:new Set(), files:new Set(), names:[] };
         const queue = [stream];
         while (queue.length) {
             const current = queue.pop();
@@ -55,12 +56,12 @@ function inspection(model) {
     return { values, groups, info:isPdfDict(info) ? info : undefined, xmp:isPdfStream(xmp) ? xmp : undefined };
 }
 
-function assertCanRewrite(model) {
+function assertCanRewrite(model: PdfDocumentModel) {
     if (model.security.encrypted) throw new Error('Encrypted PDF copies require a writable security policy');
     if (countPdfSignatures(model)) throw new Error('A PDF full rewrite invalidates existing signatures');
 }
 
-export function pdfCleanCopyOptions(source) {
+export function pdfCleanCopyOptions(source: Record<string, any>) {
     const model = source.kind === PDF_DOCUMENT_AST_KIND ? source.model : source;
     if (model.security.encrypted) throw new Error('Encrypted PDF copies require a writable security policy');
     if (countPdfSignatures(model)) return {
@@ -74,7 +75,7 @@ export function pdfCleanCopyOptions(source) {
     };
 }
 
-function selectedStrings(value, known, message) {
+function selectedStrings(value: any[], known: Set<string>, message: string) {
     if (value === undefined) return new Set();
     if (!Array.isArray(value) || new Set(value).size !== value.length || value.some(key => typeof key !== 'string' || !known.has(key))) {
         throw new RangeError(message);
@@ -82,24 +83,24 @@ function selectedStrings(value, known, message) {
     return new Set(value);
 }
 
-export function createPdfCleanCopy(source, request) {
-    const ast = source.kind === PDF_DOCUMENT_AST_KIND ? source : createPdfDocumentAst(source, { repairPageTree:false });
+export function createPdfCleanCopy(source: PdfDocumentModel | ReturnType<typeof createPdfDocumentAst>, request: Record<string, any>) {
+    const ast = (source as {kind?: string}).kind === PDF_DOCUMENT_AST_KIND ? source as ReturnType<typeof createPdfDocumentAst> : createPdfDocumentAst(source as PdfDocumentModel, { repairPageTree:false });
     assertCanRewrite(ast.model);
     const selected=selectedStrings(request.scopes,new Set(cleanScopes),'The PDF cleanup scope is stale');
     const candidate=selected.has('hiddenLayers') ? stripHiddenSections(ast) : ast;
     const result=compilePdfFullCopy(candidate, model => planCleanCopy(model, request, selected));
     const copy=parsePdfDocumentAst(result.bytes,{strictPageTree:true});
     const after=pdfCleanCopyOptions(copy);
-    const audit=result.coverage;
+    const audit=(result as Record<string, any>).coverage;
     if(after.revisions!==1 || copy.model.objectReferences.unresolved.length ||
         after.metadataKeys.some(key=>request.metadataKeys?.includes(key)) || request.xmp && after.xmp ||
         after.attachments.length!==audit.remainingAttachments ||
-        [...selected].some(scope=>after.scopes[scope]!==0))
+        [...selected].some(scope=>(after.scopes! as Record<string, any>)[scope]!==0))
         throw new Error('副本重开检查未通过，无法确认清理结果。');
     return {...result,coverage:{...audit,verified:true,remaining:after.scopes}};
 }
 
-function planCleanCopy(model, request, selected) {
+function planCleanCopy(model: PdfDocumentModel, request: Record<string, any>, selected: Set<string>) {
     const { values, groups, info, xmp } = inspection(model);
     const keys = selectedStrings(request.metadataKeys, new Set(Object.keys(info?.entries ?? {})), 'The PDF metadata selection is stale');
     const chosen = selectedStrings(request.attachmentIds, new Set(groups.map(group => group.id)), 'The PDF attachment selection is stale');
@@ -117,7 +118,7 @@ function planCleanCopy(model, request, selected) {
             && removed.has(model.resolve(value.entries.Parent))) removed.add(value);
     }
     const names = model.resolve(model.catalog.entries.Names);
-    const embeddedValue = names?.entries?.EmbeddedFiles;
+    const embeddedValue = (names as PdfDictValue)?.entries?.EmbeddedFiles;
     const embeddedTree = chosen.size ? model.resolve(embeddedValue) : undefined;
     const entries = embeddedTree ? collectPdfNameTree(model, embeddedValue).entries : [];
     const removedNames = new Set(entries.filter(({ value }) => removed.has(model.resolve(value))).map(({ name }) => name));
@@ -125,14 +126,14 @@ function planCleanCopy(model, request, selected) {
         for (const value of values) {
             if (!isPdfDict(value)) continue;
             const action = pdfNameValue(model.resolve(value.entries.S));
-            if (['GoToE','GoToR','Launch','SubmitForm','ImportData'].includes(action) && removed.has(model.resolve(value.entries.F))) {
+            if (['GoToE','GoToR','Launch','SubmitForm','ImportData'].includes(action!) && removed.has(model.resolve(value.entries.F))) {
                 removed.add(value);
                 continue;
             }
             if (action !== 'GoToE' || value.entries.F !== undefined) continue;
             const target = model.resolve(value.entries.T);
             if (isPdfDict(target) && pdfNameValue(model.resolve(target.entries.R)) === 'C'
-                && removedNames.has(pdfStructureStringValue(model.resolve(target.entries.N)))) removed.add(value);
+                && removedNames.has(pdfStructureStringValue(model.resolve(target.entries.N))!)) removed.add(value);
         }
     }
     const remainingNames = entries.filter(({ value }) => !removed.has(model.resolve(value)))
@@ -140,7 +141,7 @@ function planCleanCopy(model, request, selected) {
         .flatMap(({ name, value }) => [encodeFormValue(name),value]);
     const newInfo = info && keys.size ? Object.fromEntries(Object.entries(info.entries).filter(([key]) => !keys.has(key))) : undefined;
     const policy=cleanPolicy(model,values,selected,removed);
-    const filter = value => {
+    const filter = (value: any) => {
         if (removed.has(value)) return omitPdfValue;
         if (value === embeddedTree && embeddedTree) {
             return remainingNames.length ? { kind:'dict', entries:{ Names:remainingNames } } : omitPdfValue;
@@ -156,7 +157,7 @@ function planCleanCopy(model, request, selected) {
         retained:[...(metadataCount>metadataRemoved?['metadata']:[]),...(groups.length>chosen.size?['embeddedFiles','attachmentReferences']:[]),
             ...cleanScopes.filter(name=>!selected.has(name)&&policy.counts[name]>0)],
         uncovered:['page-text-and-images','ocr','non-javascript-actions','private-extensions','external-files','form-options',
-            'metadata-outside-info-and-catalog-xmp',...(model.resolve(model.catalog.entries.AcroForm)?.entries.XFA!==undefined?['xfa']:[])],
+            'metadata-outside-info-and-catalog-xmp',...((model.resolve(model.catalog.entries.AcroForm) as PdfDictValue)?.entries.XFA!==undefined?['xfa']:[])],
         counts:policy.counts,remainingAttachments:groups.length-chosen.size,
     };
     return { filter, report:{ coverage, removedMetadata:keys.size + Number(request.xmp === true),

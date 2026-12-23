@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
+import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { posix } from 'node:path';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { createOfficeFileAttachment } from '@mokrew/document/opc/ooxml/embeddedFile';
@@ -12,10 +13,10 @@ import { fitPptxPicture, pptxNaturalPictureSize, pptxPictureMeasurements } from 
 
 const attachmentLimit = 20 * 1024 * 1024;
 
-export function addPptxAstAttachment(ast, command, sourceEntries) {
-  const slideIndex = ast.presentation.slides.findIndex(slide => slide.id === command.slideId);
+export function addPptxAstAttachment(ast: PresentationSnapshot, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries) {
+  const slideIndex = ast.presentation.slides.findIndex((slide: PresentationSlide) => slide.id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
-  const slide = ast.presentation.slides[slideIndex];
+  const slide = ast.presentation.slides[slideIndex]!;
   const { fileName } = command;
   const attachment = attachmentBytes(fileName, command.base64);
   const png = imageBytes({ mimeType: PPTX_ATTACHMENT_PNG_TYPE, dataBase64: command.previewBase64 });
@@ -29,10 +30,10 @@ export function addPptxAstAttachment(ast, command, sourceEntries) {
   const folder = posix.dirname(ast.presentation.partPath);
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);
   const relationships = new Set([
-    ...(ast.importedRelationships?.[slide.partPath] ?? ast.source.relationshipSets.find(set => set.sourcePart === slide.partPath)?.relationships ?? []),
+    ...(ast.importedRelationships?.[slide.partPath] ?? ast.source.relationshipSets.find((set: Record<string, unknown>) => set.sourcePart === slide.partPath)?.relationships ?? []),
     ...(ast.mediaSourcesBySlide?.[slide.id]?.relationships ?? []),
   ].map(relation => relation.id));
-  const existingPart = candidate => sourceEntries?.has(candidate) || Object.hasOwn(ast.attachmentAssets ?? {}, candidate);
+  const existingPart = (candidate: any) => sourceEntries?.has(candidate) || Object.hasOwn(ast.attachmentAssets ?? {}, candidate);
   const source = asset(freeId(posix.join(folder, 'embeddings', 'oleObject-' + assetPrefix), '.bin', existingPart),
     freeId(relationPrefix + 'Object', '', id => relationships.has(id)), PPTX_OLE_CONTENT_TYPE, attachment);
   const thumbnail = asset(freeId(posix.join(folder, 'media', 'image-' + assetPrefix), '.png', existingPart),

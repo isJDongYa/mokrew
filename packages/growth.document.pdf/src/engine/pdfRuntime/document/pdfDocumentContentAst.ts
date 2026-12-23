@@ -379,7 +379,7 @@ function decodeContentAst(model: RefModel, stream: PdfStream, ref: PdfRef | unde
     const filter=Filter as {kind?:string;value?:string}|undefined;
     const empty=Length===0 && stream.data.length===0 && filter?.kind==='name' &&
       filter.value==='FlateDecode' && DecodeParms===undefined && DP===undefined;
-    source.decoded = empty ? Buffer.alloc(0) : decodePdfEmbeddedStreamData(model.objects, stream);
+    source.decoded = empty ? Buffer.alloc(0) : decodePdfEmbeddedStreamData(model.objects as Parameters<typeof decodePdfEmbeddedStreamData>[0], stream as Parameters<typeof decodePdfEmbeddedStreamData>[1]);
     const parsed = parsePdfContentStreamAst(source.decoded);
     let leadingStart = 0;
     const nodes = parsed.nodes.map((operation: OperationInput, index: number) => {

@@ -220,7 +220,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
   let rtdConnection: any;
   let rtdProjection: any;
   const feedEnvironment = (reader: any) => ({ documentPath: filePath, ...options.formulaEnvironment, rtd: reader });
-  const calculateFeed = (ast: Record<string, any>, reader: any) => recalculateXlsxAst(ast, { references: xlsxRtdReferences(ast as Parameters<typeof xlsxRtdReferences>[0]), providerRefresh: true },
+  const calculateFeed = (ast: Record<string, any>, reader: any) => recalculateXlsxAst(ast as Parameters<typeof recalculateXlsxAst>[0], { references: xlsxRtdReferences(ast as Parameters<typeof xlsxRtdReferences>[0]), providerRefresh: true },
     { ...options, formulaEnvironment: feedEnvironment(reader) });
   const liveWorkbook = () => {
     if (missing || !rtd || documentAst.workbook.calculation?.mode === 'manual') return documentAst;
@@ -251,7 +251,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
   const printWorkbook = (ast: Record<string, any>) => {
     if (!ast.preview.deferred) return ast;
     if (printCache?.source === ast) return printCache.view;
-    const preview = withSourceView(draft => projectDeferredPrint(filePath, draft, ast, xlsxPreviewSource(draft)), ast);
+    const preview = withSourceView(draft => projectDeferredPrint(filePath, draft, ast, xlsxPreviewSource(draft)), ast as Parameters<typeof withSourceView>[1]);
     return {...ast,preview};
   };
   const materializedEntries = () => preserveCompatibility(materializeXlsxWorkbookAst(documentAst, sourceEntries, options));
@@ -542,7 +542,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
         ast=Object.freeze({...ast,relocation});
         for (const link of relocation) planned.add(link.part);
       }
-      if(calculated||relocation?.length)checkWorkbookSave(ast,planned);
+      if(calculated||relocation?.length)checkWorkbookSave(ast as Parameters<typeof checkWorkbookSave>[0],planned);
       const compatibility=inspectCompatibility ? compatibilitySummary(ast,signal) : undefined;
       let report: any;
       const inspect = (output: ReadonlyMap<string, Uint8Array>) => {
@@ -570,7 +570,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
         if(projected!==ast)planned.add(ast.source.workbookPart);
         ast=projected;
       }
-      const bytes = compileXlsxArchive(ast,inputs,{...options,signal},{mode,preserveCompatibility,inspect});
+      const bytes = compileXlsxArchive(ast as Parameters<typeof compileXlsxArchive>[0],inputs,{...options,signal},{mode,preserveCompatibility,inspect});
       signal?.throwIfAborted();
       return finish(bytes);
     }
@@ -616,8 +616,8 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
         filePath,options:{...options,cellLocator},validationGeneration,calculateFeed,
         allocateObjectIdentity:xlsxObjectIdentityAllocation().allocate,planValidation:true} as Parameters<typeof applyXlsxTransaction>[2]);
       if(plan.validationIssues.length)throw new Error('压缩图片未通过校验');
-      const copy=reserveXlsxWorkbookSheetIds(plan.working.ast,issuedSheetIdCeiling);
-      output=compileXlsxArchive(withoutExcelRevisionPointer(copy),plan.working.sourceEntries,options,{mode:'incremental',preserveCompatibility});
+      const copy=reserveXlsxWorkbookSheetIds(plan.working!.ast,issuedSheetIdCeiling);
+      output=compileXlsxArchive(withoutExcelRevisionPointer(copy),plan.working!.sourceEntries,options,{mode:'incremental',preserveCompatibility});
     }
     const best = recompressXlsxArchive(output, data =>
       openXlsxPackage(data,options.archiveLimits,options.signal).entries);
@@ -890,7 +890,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
         {kind:'selection-only',sheet:output.sheet,range:output.reference},
         {kind:'values-and-formats',detail:'Only values, supported formatting and column widths are copied. Formulas are not live.'},
         {kind:'excluded',detail:'Drawings, links, relationships, names, reviews, protections and unknown extensions are excluded.'},
-        ...documentAst.parseDiagnostics.map(({partPath,message}: Record<string, any>)=>({kind:'unreadable',partPath,message})),
+        ...documentAst.parseDiagnostics!.map(({partPath,message}: Record<string, any>)=>({kind:'unreadable',partPath,message})),
       ];
       return {name:'Recovered-'+output.name,bytes:Buffer.from(output.base64!,'base64'),
         fidelity:'partial',losses,revision:state()};
@@ -929,7 +929,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
         if (encryptedSource || documentAst.source.signatureParts.length)
           throw new Error('带相对链接的加密或签名工作簿需要另存到原目录');
         const {bytes}=compileSnapshot({relocation},true,true);
-        const baseline=initial.length ? compileXlsxArchive(Object.freeze({...originalAst,relocation:initial}),
+        const baseline=initial.length ? compileXlsxArchive(Object.freeze({...originalAst,relocation:initial}) as Parameters<typeof compileXlsxArchive>[0],
           originalEntries,options,{mode:'incremental',preserveCompatibility}) : undefined;
         return {bytes,baseline,history};
       }
@@ -1040,7 +1040,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
           const address=typeof parameters?.cell==='string' ? sheetAddress(parameters.cell) : undefined;
           const cellEdit=['sheet.setCell','sheet.setTypedCell'].includes(commandKind) && address && sheet;
           const checkBox=commandKind==='sheet.setCellCheckbox' && address && sheet;
-          const final=commandKind!=='workbook.setFinal'&&workbookIsFinal(documentAst.workbook);
+          const final=commandKind!=='workbook.setFinal'&&workbookIsFinal(documentAst.workbook as Parameters<typeof workbookIsFinal>[0]);
           const restricted=documentAst.workbook.security?.protection?.lockStructure&&changesWorkbookStructure(commandKind)||
             protectedSheetCommand(sheet?.protection,commandKind)||
             checkBox&&sheet.protection?.sheet&&!sheet.cellPresentations?.get(parameters.cell.toUpperCase())?.resolvedStyle?.cellControl||
@@ -1050,7 +1050,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
             commandKind==='sheet.setTypedCell' && parameters?.content!==undefined;
           if (scalar && typeof parameters.cell==='string' && sheet && !final && !restricted && !signature && !sheet.opaqueSource) {
             try { validateScalarInput(documentAst,probe); }
-            catch (e) { invalid=scalarFailure(e,probe); }
+            catch (e) { invalid=scalarFailure(e!,probe); }
           }
           const status=!entry?.agent?'unsupported':options.authorize&&!options.authorize(commandKind)?'forbidden':
             signature&&commandKind!=='document.removeDigitalSignatures'?'signed':
@@ -1118,7 +1118,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
       }
       if (request.view === 'shareRange') return readXlsxRangeSharing(documentAst,request,createEmptyXlsxDocumentSession);
       if (request.view === 'surveyIntake') return readXlsxSurveyIntake(documentAst,request);
-      if (request.view === 'textConnectionImport') return planTextConnectionImport(documentAst.workbook,request as Parameters<typeof planTextConnectionImport>[1]);
+      if (request.view === 'textConnectionImport') return planTextConnectionImport(documentAst.workbook as Parameters<typeof planTextConnectionImport>[0],request as Parameters<typeof planTextConnectionImport>[1]);
       if (request.view === 'xmlMap') return withSourceView(entries=>readXlsxXmlMap(entries,documentAst,request));
       if (request.view === 'foreign-clipboard') return { content: readForeignClipboardSource(documentAst,request,options.formulaEnvironment) };
       if (request.view === 'foreign-paste') return planForeignClipboardPaste(documentAst.workbook.properties.dateSystem,request,
@@ -1232,7 +1232,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
       const sheet=documentAst.worksheets.get(sheetId);
       if (!sheet) return {state:'unsupported'};
       if (sheet.opaqueSource) {
-        const problem=documentAst.parseDiagnostics.find((item: Record<string, any>)=>item.partPath===sheet.partPath);
+        const problem=documentAst.parseDiagnostics!.find((item: Record<string, any>)=>item.partPath===sheet.partPath);
         return {state:problem?'failed':'unsupported',partPath:sheet.partPath,...(problem && {reason:problem.message})};
       }
       if (sheet.pages) return {state:sheet.pages.rowStatus(row)};
@@ -1279,7 +1279,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
       verified=observationConflict=undefined;
       publications.clear();
       audit.length = 0;
-      originalAst = undefined;
+      originalAst = undefined!;
       originalEntries = undefined!;
       originalBytes = undefined;
       physicalEntries = undefined!;
@@ -1298,7 +1298,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
       publication = {direction:'closed',result:{}};
       printCache = undefined;
       pendingCalculation = saveCandidate = receipt = savedParts = undefined;
-      documentAst = undefined;
+      documentAst = undefined!;
       history = [];
       cursor = 0;
       cleanCursor = 0;

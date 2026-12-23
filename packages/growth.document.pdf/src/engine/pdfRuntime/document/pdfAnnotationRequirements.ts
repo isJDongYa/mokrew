@@ -9,7 +9,7 @@ export type AnnotationCondition = 'AP' | 'AS' | 'IRT' | 'Vertices';
 // An appearance stream has its own dictionary. Only a separate dictionary
 // of named streams represents user-selectable appearance states.
 export function annotationEntryRequired(model: Model, entries: Entries, key: AnnotationCondition,
-                                      version = Number(effectivePdfVersion(model))) {
+                                      version = Number(effectivePdfVersion(model as Parameters<typeof effectivePdfVersion>[0]))) {
     const subtype = model.resolve(entries.Subtype)?.value;
     if (key === 'Vertices') {
         return (subtype==='Polygon' || subtype==='PolyLine') &&
@@ -35,7 +35,7 @@ export function annotationEntryRequired(model: Model, entries: Entries, key: Ann
 }
 
 export function missingAnnotationEntries(model: Model, entries: Entries) {
-    const version = Number(effectivePdfVersion(model));
+    const version = Number(effectivePdfVersion(model as Parameters<typeof effectivePdfVersion>[0]));
     const keys: AnnotationCondition[] = ['AP','AS','IRT','Vertices'];
     return keys.filter(key => model.resolve(entries[key]) == null && annotationEntryRequired(model, entries, key, version));
 }

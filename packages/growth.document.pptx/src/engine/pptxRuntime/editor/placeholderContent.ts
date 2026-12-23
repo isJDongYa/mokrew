@@ -1,15 +1,15 @@
-// @ts-nocheck
+import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { pptxPlaceholderContent } from '@mokrew/pptx-shared/pptx-placeholders';
 import { allocatePptxSlideShapeId } from '../ast/nodeIdentity.js';
 import { validateBounds } from '../presentation/editorXmlSupport.js';
 
-export function pptxContentPlacement(ast, slide, command, kind) {
+export function pptxContentPlacement(ast: PresentationSnapshot, slide: PresentationSlide, command: PresentationEdit, kind: string) {
   if (command.placeholderId === undefined) {
     return { id: allocatePptxSlideShapeId(ast, slide, command.shapeId), bounds: validateBounds(command.bounds) };
   }
-  const source = slide.elements.find(shape => shape.id === command.placeholderId);
-  if (!source || !pptxPlaceholderContent(source).includes(kind)
-      || !(slide.directElements ?? slide.elements).some(shape => shape.id === source.id)) {
+  const source = slide.elements.find((shape: PresentationDrawing) => shape.id === command.placeholderId);
+  if (!source || !(pptxPlaceholderContent(source) as readonly string[]).includes(kind)
+      || !(slide.directElements ?? slide.elements).some((shape: Record<string, unknown>) => shape.id === source.id)) {
     throw new Error('The target is no longer an empty PPTX content placeholder');
   }
   if (command.shapeId !== undefined && command.shapeId !== source.id) {
@@ -20,7 +20,7 @@ export function pptxContentPlacement(ast, slide, command, kind) {
       flipHorizontal: source.flipHorizontal, flipVertical: source.flipVertical }) };
 }
 
-export function withPptxContentPlaceholder(drawing, placement) {
+export function withPptxContentPlaceholder(drawing: PresentationDrawing, placement: Record<string, any>) {
   const source = placement.source;
   if (!source) return drawing;
   return Object.freeze({
@@ -32,18 +32,18 @@ export function withPptxContentPlaceholder(drawing, placement) {
   });
 }
 
-export function putPptxContentDrawing(elements, drawing, placement) {
+export function putPptxContentDrawing(elements: readonly PresentationDrawing[], drawing: PresentationDrawing, placement: Record<string, unknown>) {
   return Object.freeze(placement?.placeholder
     ? elements.map(element => element.id === drawing.id ? drawing : element)
     : [...elements, drawing]);
 }
 
-export function withoutPptxPlaceholderShapeEdits(ast, slideId, placement) {
+export function withoutPptxPlaceholderShapeEdits(ast: PresentationSnapshot, slideId: string, placement: Record<string, any>) {
   if (!placement?.placeholder) return {};
   const id = placement.id;
   const nodeId = `pptx:shape:${slideId}:${id}`;
   const { [nodeId]: fields, ...remaining } = ast.dirtyFields ?? {};
-  const compatible = (fields ?? []).filter(field => ['hidden', 'title', 'description', 'decorative', 'clickAction', 'hoverAction'].includes(field));
+  const compatible = (fields ?? []).filter((field: any) => ['hidden', 'title', 'description', 'decorative', 'clickAction', 'hoverAction'].includes(field));
   const dirtyFields = Object.freeze(compatible.length ? { ...remaining, [nodeId]: Object.freeze(compatible) } : remaining);
   const source = ast.textBodiesBySlide?.[slideId];
   if (!source || !Object.hasOwn(source.boxes, id)) return { dirtyFields };

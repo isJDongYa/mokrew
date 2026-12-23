@@ -133,7 +133,7 @@ function chartRange(ast: WorkbookAst, source: Sheet, address: unknown, keepEmpty
   const values: unknown[] = Array.from({ length: (last.row - start.row + 1) * width }, () => null);
   for (const cell of model.cells) {
     if (cell.row < start.row || cell.row > last.row || cell.column < start.column || cell.column > last.column) continue;
-    values[(cell.row - start.row) * width + cell.column - start.column] = xlsxNumberFormatSource(cell, ast.sharedStrings ?? []);
+    values[(cell.row - start.row) * width + cell.column - start.column] = xlsxNumberFormatSource(cell as Parameters<typeof xlsxNumberFormatSource>[0], ast.sharedStrings ?? []);
   }
   if (keepEmpty || values.some(value => value !== null && value !== undefined && value !== '')) return values;
 }
@@ -173,8 +173,8 @@ function sheetDrawings(ast: WorkbookAst, sheet: Sheet, drawings: Drawing[], visi
       const table=source?.tables?.find(item=>item.numericId===link?.tableId);
       const columnId=table?.columns.findIndex(item=>item.id===link?.tableColumn)??-1;
       if (link && view && table?.filter && source && columnId>=0) {
-        const choices=(worksheet:unknown)=>xlsxFilterChoices(worksheet,columnId,ast.sharedStrings??[],ast.conditionalStyles,
-          ()=>undefined,ast.workbook.properties.dateSystem,table.id,ast).choices as {key:string;label:string;selected:boolean;count:number}[];
+        const choices=(worksheet:unknown)=>xlsxFilterChoices(worksheet as Parameters<typeof xlsxFilterChoices>[0],columnId,ast.sharedStrings??[],ast.conditionalStyles,
+          ()=>undefined,ast.workbook.properties.dateSystem,table.id,ast as typeof ast & Parameters<typeof xlsxFilterChoices>[7]).choices as {key:string;label:string;selected:boolean;count:number}[];
         const visible=new Set(choices(source).filter(item=>item.count>0).map(item=>item.key.toLocaleLowerCase('und')));
         const all=choices({...source,tables:[{...table,filter:{...table.filter,columns:table.filter.columns.filter(col=>col.columnId===columnId)}}]});
         const items=all.map((item,index)=>({...item,index,value:item.label||null,noData:!visible.has(item.key.toLocaleLowerCase('und'))}));
@@ -312,7 +312,7 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
   const ranges: NumberFormatRange[] = sheetNumberFormatRanges(ast, sheet.id);
   const sourceRows: Row[] = preview?.rows ?? [];
   const numberRows: Row[] = model && !pages ? projectXlsxNumberFormatRows(ast, model, sourceRows, ranges) : sourceRows;
-  const paintedRows: Row[] = pages ? sourceRows : projectXlsxConditionalRows(ast, model, numberRows);
+  const paintedRows: Row[] = pages ? sourceRows : projectXlsxConditionalRows(ast, model!, numberRows);
   const view = model?.views?.[0];
   const visible = view?.showDataTypeIcons ?? true;
   let hasDataTypeIcons = false;
@@ -360,7 +360,7 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
   const autoFilter = model?.autoFilter && { ...model.autoFilter, columns:model.autoFilter.columns.map(column => {
     const { criteria } = column;
     const color = criteria?.kind === 'color' && criteria.differentialFormatId !== undefined
-      ? xlsxFilterRgb(ast.conditionalStyles[criteria.differentialFormatId],criteria.cellColor !== false)
+      ? xlsxFilterRgb(ast.conditionalStyles[criteria.differentialFormatId]!,criteria.cellColor !== false)
       : undefined;
     return color ? { ...column, criteria:{ ...criteria,displayColor:'#'+color } } : column;
   }) };
@@ -527,7 +527,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
   if (request.view === 'selection-spelling') return readXlsxSpelling(ast,request);
   if (request.view === 'formula-group') return readXlsxFormulaGroup(ast,request);
   if (request.view === 'solver') return readXlsxSolver(ast, request, formulaEnvironment);
-  if (request.view === 'what-if') return readXlsxWhatIf(ast, request, formulaEnvironment);
+  if (request.view === 'what-if') return readXlsxWhatIf(ast, request, formulaEnvironment!);
   if (request.view === 'formula-steps') {
     if (typeof request.sheet !== 'string' || typeof request.cell !== 'string') throw new Error('请选择公式单元格');
     const address = sheetAddress(request.cell);
@@ -543,7 +543,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     return {reference,expression,steps:formulaTrace.steps,limited:formulaTrace.limit};
   }
   if (request.view === 'formulaAudit') {
-    const audit = readXlsxFormulaAudit(ast,request,formulaEnvironment);
+    const audit = readXlsxFormulaAudit(ast,request,formulaEnvironment!);
     const projection=workbookFormulaProjection(ast,formulaEnvironment);
     if (request.direction==='errors' && projection?.issues.size) {
       // A cached error is also an uncalculated value. Keep one entry with both facts.
@@ -608,7 +608,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
         const target=addressRange(sheets,sheets.find(sheet=>sheet.id===name.scope.sheetId),name.formula);
         const model=target && ast.worksheets.get(target.fromSheet.id);
         const cell=model && !model.opaqueSource && target && cellAt(model.cells,target.start);
-        const value=cell ? xlsxNumberFormatSource(cell,ast.sharedStrings??[]) : undefined;
+        const value=cell ? xlsxNumberFormatSource(cell as Parameters<typeof xlsxNumberFormatSource>[0],ast.sharedStrings??[]) : undefined;
         const literal=/^[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)|^"(?:[^"]|"")*"$/u.test(name.formula);
         return {name:name.name,formula:name.formula,scopeSheetId:name.scope.sheetId,comment:name.comment,
           value:value??(literal?name.formula:''),multiple:target && (target.start.row!==target.last.row||target.start.column!==target.last.column)};
@@ -716,9 +716,9 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
       parseXlsxHeaderFooterContent(raw),number,count,name,images,kind,variant);
     return {number,count,header:sections(header,'header'),footer:sections(footer,'footer')};
   }
-  if (request.view === 'filter-values') return xlsxFilterChoices(ast.worksheets.get(String(request.sheet)),request.columnId,
+  if (request.view === 'filter-values') return xlsxFilterChoices(ast.worksheets.get(String(request.sheet)) as NonNullable<ReturnType<typeof ast.worksheets.get>> & Parameters<typeof xlsxFilterChoices>[0],request.columnId as number,
     ast.sharedStrings ?? [],ast.conditionalStyles,(row: number,column: number) => view.byIndex.get(row)?.cells.find(cell=>cell.column===column),
-    ast.workbook.properties.dateSystem, request.tableId,ast);
+    ast.workbook.properties.dateSystem, request.tableId as string,ast as typeof ast & Parameters<typeof xlsxFilterChoices>[7]);
   if (request.view === 'selection-summary') {
     const manual=manualCalculationPending(ast,ast.workbook.calculation,view.outline.id);
     const model = ast.worksheets.get(view.outline.id);
@@ -832,7 +832,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     const authored: unknown[] = [...view.outline.tables.map(table => (table as { range?: string }).range), model?.autoFilter?.reference];
     if (request.view === 'selection-sort') {
       if(model && request.palette===true && typeof request.range==='string')
-        return xlsxSortPalette(model,ast,request.range,request.column,request.hasHeader===true);
+        return xlsxSortPalette(model,ast,request.range,request.column as number,request.hasHeader===true);
       if(!request.sortDialog)authored.push(model?.sortState?.reference);
     }
     // A partial selection inside a structured table sorts all its records.
@@ -868,7 +868,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
       ...state,conditions:state.conditions.map((key:DocumentFields)=>{
         const fill=key.sortBy==='cellColor';
         const rgb=(fill||key.sortBy==='fontColor')&&typeof key.differentialFormatId==='number'
-          && xlsxFilterRgb(ast.conditionalStyles[key.differentialFormatId],fill);
+          && xlsxFilterRgb(ast.conditionalStyles[key.differentialFormatId]!,fill);
         return rgb ? {...key,color:'#'+rgb} : key;
       }),
     }:undefined;

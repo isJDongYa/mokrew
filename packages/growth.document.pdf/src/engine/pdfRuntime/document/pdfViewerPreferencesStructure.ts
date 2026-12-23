@@ -28,7 +28,7 @@ function pageBoundary(value: any) {
 function printPageRange(value: any) {
     const range = pdfNumberArray(value);
     if (!range || range.length % 2 !== 0 || range.some((entry) => !Number.isSafeInteger(entry) || entry < 1)) return [];
-    for (let index = 0; index < range.length; index += 2) if (range[index] > range[index + 1]) return [];
+    for (let index = 0; index < range.length; index += 2) if (range[index]! > range[index + 1]!) return [];
     return range;
 }
 

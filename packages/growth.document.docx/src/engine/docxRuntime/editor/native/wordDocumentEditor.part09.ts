@@ -33,7 +33,7 @@ const CHART_PLOT_LOCAL_NAMES = new Set([
     'scatterChart', 'stockChart', 'surfaceChart', 'surface3DChart',
 ]);
 
-function requireWordDrawing(context: WordAstContext, drawingId: string, requiredDescendant: 'chart' | 'relIds' | 'blip', selectedRelationship?: string): OoxmlXmlElement {
+function requireWordDrawing(context: WordAstContext, drawingId: string, requiredDescendant: 'chart' | 'relIds' | 'blip' | 'pic' | 'wsp' | 'wpc', selectedRelationship?: string): OoxmlXmlElement {
     if (!drawingId || drawingId.length > 512)
         throw new TypeError('DOCX drawingId is invalid');
     const placements = descendantElementsByLocalName(context.root, 'docPr')
@@ -317,7 +317,7 @@ function addImageRelationship(partChanges: WordPartChanges, sourcePartPath: stri
         : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image', target, undefined);
 }
 
-function ensurePartRelationship(partChanges: OoxmlPartDrafts, sourcePartPath: string, type: string, target: string, targetMode?: 'External'): string {
+function ensurePartRelationship(partChanges: OoxmlPartDrafts, sourcePartPath: string, type: string, target: string, targetMode?: 'Internal' | 'External'): string {
     const relationshipsPath = relationshipPartPath(sourcePartPath);
     const document = partChanges.has(relationshipsPath)
         ? partChanges.read(relationshipsPath)
@@ -509,7 +509,7 @@ function ensureImageContentType(partChanges: WordPartChanges, extension: string,
     partChanges.write(partPath, document);
 }
 
-function patchValChild(context: WordAstContext, parent: OoxmlXmlElement, localName: string, value: string | null | undefined): void {
+function patchValChild(context: Pick<WordAstContext, 'wordNamespace' | 'wordPrefix'>, parent: OoxmlXmlElement, localName: string, value: string | null | undefined): void {
     if (value === undefined)
         return;
     const child = directWordChild(parent, localName);
@@ -522,7 +522,7 @@ function patchValChild(context: WordAstContext, parent: OoxmlXmlElement, localNa
     setOoxmlAttribute(target, wordName(context, 'val'), value);
 }
 
-function patchToggleChild(context: WordAstContext, parent: OoxmlXmlElement, localName: string, value: boolean | null | undefined): void {
+function patchToggleChild(context: Pick<WordAstContext, 'wordNamespace' | 'wordPrefix'>, parent: OoxmlXmlElement, localName: string, value: boolean | null | undefined): void {
     if (value === undefined)
         return;
     const child = directWordChild(parent, localName);
@@ -547,7 +547,7 @@ function patchNumericProperty(context: WordAstContext, parent: OoxmlXmlElement, 
         removeNode(parent, child);
 }
 
-function ensureWordChild(context: WordAstContext, parent: OoxmlXmlElement, localName: string, index?: number): OoxmlXmlElement {
+function ensureWordChild(context: Pick<WordAstContext, 'wordNamespace' | 'wordPrefix'>, parent: OoxmlXmlElement, localName: string, index?: number): OoxmlXmlElement {
     const existing = directWordChild(parent, localName);
     if (existing)
         return existing;

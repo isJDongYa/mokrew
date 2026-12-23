@@ -1,11 +1,10 @@
-// @ts-nocheck
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { cloneOoxmlNode, serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { firstChildInNamespace, insertBeforeNamedChildren, requiredShape, shapeIdentity, slideEditContext } from '../presentation/editorXmlSupport.js';
 
-export function writePptxClipboardDrawings(entries, edit) {
+export function writePptxClipboardDrawings(entries: Map<string, Uint8Array>, edit: Record<string, any>) {
   const context = slideEditContext(entries, edit.slideId);
   const { presentationml } = context.inspection.profile;
   const common = firstChildInNamespace(context.slideRoot, 'cSld', presentationml);
@@ -21,8 +20,8 @@ export function writePptxClipboardDrawings(entries, edit) {
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 
-export function writePptxClipboardDependencies(entries, context, edit) {
-  const overrides = {};
+export function writePptxClipboardDependencies(entries: Map<string, Uint8Array>, context: Record<string, any>, edit: Record<string, any>) {
+  const overrides: Record<string, any> = {};
   for (const part of edit.parts) {
     const decoded = Buffer.from(part.dataBase64, 'base64');
     const existing = entries.get(part.partPath);
@@ -35,8 +34,8 @@ export function writePptxClipboardDependencies(entries, context, edit) {
     if (part.relationships.length) updateOoxmlRelationships(entries, part.partPath, { upsert: part.relationships });
   }
   if (edit.relationships.length) {
-    const existing = new Set(context.slide.relationships.map(relation => relation.id));
-    if (edit.relationships.some(relation => existing.has(relation.id))) throw new Error('PPTX clipboard relationship ID is already in use');
+    const existing = new Set(context.slide.relationships.map((relation: Record<string, any>) => relation.id));
+    if (edit.relationships.some((relation: Record<string, any>) => existing.has(relation.id))) throw new Error('PPTX clipboard relationship ID is already in use');
     updateOoxmlRelationships(entries, context.slide.partPath, { upsert: edit.relationships });
   }
 }

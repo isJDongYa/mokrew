@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { XlsxWorksheetCellModel } from '../spreadsheet/spreadsheetTypes.js';
+import type { XlsxCellRangeReference } from '@mokrew/document/opc/ooxml/index';
 import { xlsxSerialToDateTime } from '../spreadsheet/dateSerial.js';
 import { formatXlsxCellReference } from '../spreadsheet/cellReference.js';
 
@@ -7,8 +8,8 @@ const quarterLabels=['Q1','Q2','Q3','Q4'];
 const calendarKinds=new Set(['calendar']);
 export const pivotDateUnits=new Set(['months','quarters','years']);
 
-export function findPivotDateFields(source,range,fields,lastRow=range.end.row) {
-  const typedDates=new Set(source.cells.filter(cell=>cell.content?.kind==='date').map(cell=>cell.reference));
+export function findPivotDateFields(source: Record<string, any>,range: XlsxCellRangeReference,fields: any[],lastRow=range.end.row) {
+  const typedDates=new Set(source.cells.filter((cell: XlsxWorksheetCellModel)=>cell.content?.kind==='date').map((cell: XlsxWorksheetCellModel)=>cell.reference));
   return fields.flatMap((field,index)=>{
     const column=range.start.column+index;
     for(let row=range.start.row+1;row<=lastRow;row++){
@@ -21,13 +22,13 @@ export function findPivotDateFields(source,range,fields,lastRow=range.end.row) {
   });
 }
 
-function calendarIso(calendar) {
-  const pad=(value,places=2)=>String(value).padStart(places,'0');
+function calendarIso(calendar: Record<string, unknown>) {
+  const pad=(value: unknown,places=2)=>String(value).padStart(places,'0');
   const second=pad(calendar.second)+(calendar.nanosecond?'.'+pad(calendar.nanosecond,9).replace(/0+$/u,''):'');
   return pad(calendar.year,4)+'-'+pad(calendar.month)+'-'+pad(calendar.day)+'T'+pad(calendar.hour)+':'+pad(calendar.minute)+':'+second;
 }
 
-export function pivotDateValue(value,dateSystem) {
+export function pivotDateValue(value: Record<string, any>,dateSystem: '1900' | '1904' | 'strict1900') {
   if(value.kind==='date') return value;
   if(value.kind==='number') {
     const calendar=xlsxSerialToDateTime(value.value,dateSystem);
@@ -36,7 +37,7 @@ export function pivotDateValue(value,dateSystem) {
   throw new Error('Pivot date grouping requires genuine calendar dates in every source row');
 }
 
-export function planPivotDateGrouping(field,unit,records) {
+export function planPivotDateGrouping(field: string,unit: string,records: any[]) {
   if(!Number.isInteger(field)||!pivotDateUnits.has(unit)||!records.length) throw new Error('Select a valid pivot date field');
   const dates=records.map(record=>record[field].value).sort();
   const start=dates[0];
@@ -54,6 +55,6 @@ export function planPivotDateGrouping(field,unit,records) {
     return [date,caption];
   }));
   return {field,unit,start,end,labels,
-    label:value=>({kind:'text',value:memo.get(value.value)}),
-    position:value=>labels.indexOf(value.value)};
+    label:(value: Record<string, unknown>)=>({kind:'text',value:memo.get(value.value)}),
+    position:(value: Record<string, any>)=>labels.indexOf(value.value)};
 }

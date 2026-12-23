@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { posix } from 'node:path';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { projectInkMl } from '@mokrew/document/opc/ooxml/ink-ml';
@@ -7,8 +7,8 @@ import { allocatePptxSlideShapeId } from '../ast/nodeIdentity.js';
 import { preparePptxPictureInput } from '../ast/pictureCreation.js';
 import { validateBounds } from '../presentation/editorXmlSupport.js';
 
-export function addPptxAstInk(ast, command) {
-  const slide = ast.presentation.slides.find(({ id }) => id === command.slideId);
+export function addPptxAstInk(ast: PresentationSnapshot, command: PresentationEdit) {
+  const slide = ast.presentation.slides.find(({ id }: { id: string }) => id === command.slideId);
   if (!slide) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const bounds = validateBounds(command.bounds);
   const ink = createPptxInkSyntax(command.points, command.color, command.width, bounds, command.highlighter === true, command.transparency);
@@ -17,12 +17,12 @@ export function addPptxAstInk(ast, command) {
   const folder = posix.dirname(ast.presentation.partPath);
   const key = `${slide.id}-${id}`;
   const assetIds = new Set([
-    ...ast.source.relationshipSets.flatMap(({ relationships }) => relationships.map(relation => relation.id)),
-    ...(ast.shapeStructureEdits ?? []).filter(edit => edit.kind === 'insertInk')
-      .flatMap(edit => [edit.source.relationshipId, edit.thumbnail.relationshipId]),
+    ...ast.source.relationshipSets.flatMap(({ relationships }: Record<string, any>) => relationships.map((relation: Record<string, unknown>) => relation.id)),
+    ...(ast.shapeStructureEdits ?? []).filter((edit: Record<string, unknown>) => edit.kind === 'insertInk')
+      .flatMap((edit: Record<string, any>) => [edit.source.relationshipId, edit.thumbnail.relationshipId]),
   ]);
   const assets = new Set([
-    ...ast.source.parts.map(({ partPath }) => partPath), ...ast.resourcePaths, ...Object.keys(ast.importedSlideAssets ?? {}),
+    ...ast.source.parts.map(({ partPath }: Record<string, any>) => partPath), ...ast.resourcePaths, ...Object.keys(ast.importedSlideAssets ?? {}),
   ]);
   for (const edit of ast.shapeStructureEdits) {
     if (edit.kind !== 'insertInk') continue;
@@ -54,7 +54,7 @@ export function addPptxAstInk(ast, command) {
   return Object.freeze({
     ast: Object.freeze({
       ...ast, meta, presentation: Object.freeze({
-        ...ast.presentation, meta, slides: Object.freeze(ast.presentation.slides.map(item => item === slide ? touched : item)),
+        ...ast.presentation, meta, slides: Object.freeze(ast.presentation.slides.map((item: PresentationSlide) => item === slide ? touched : item)),
       }),
       dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, ...changedNodeIds])]),
       shapeStructureEdits: Object.freeze([...ast.shapeStructureEdits, insertion]),
@@ -65,7 +65,7 @@ export function addPptxAstInk(ast, command) {
   });
 }
 
-function allocate(stem, extension, occupied) {
+function allocate(stem: string, extension: string, occupied: Set<string>) {
   let candidate = stem + extension;
   let suffix = 1;
   while (occupied.has(candidate)) candidate = stem + '-' + suffix++ + extension;

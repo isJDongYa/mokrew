@@ -71,7 +71,7 @@ export function applyXlsxSetCustomSheetViewsEdit(entries: Map<string, Uint8Array
             worksheetPart: sheet.partPath,
             relationshipAttributeNamespace: inspection.profile.relationshipAttributes,
             documentRelationshipNamespace: inspection.profile.documentRelationships,
-            workbookViewGuids: new Set(workbook.customWorkbookViews.map(({ guid }) => guid.toUpperCase())),
+            workbookViewGuids: new Set(workbook.customWorkbookViews.map(({ guid }: { guid: string }) => guid.toUpperCase())),
         });
         insertWorksheetElement(root, inspection.profile.spreadsheetml, container);
     }

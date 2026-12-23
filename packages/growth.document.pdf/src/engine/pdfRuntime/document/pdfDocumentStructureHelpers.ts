@@ -4,10 +4,10 @@ import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { pdfArrayValue, pdfDictFromValue, pdfDictValue, pdfNameArray, pdfNameValue, pdfNumberArray, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfRef, isPdfStream, objectKey, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { decodePdfTextString } from '@mokrew/document/pdf/syntax/pdfTextString';
-export function pdfStructureResolvedValue(document: PdfDocumentModel, value: unknown): PdfValue | undefined {
+export function pdfStructureResolvedValue(document: Pick<PdfDocumentModel, 'objects'>, value: unknown): PdfValue | undefined {
     return resolvePdfValue(document.objects, value as PdfValue | undefined);
 }
-export function pdfStructureResolvedDict(document: PdfDocumentModel, value: unknown): PdfDictValue | null {
+export function pdfStructureResolvedDict(document: Pick<PdfDocumentModel, 'objects'>, value: unknown): PdfDictValue | null {
     return pdfDictFromValue(pdfStructureResolvedValue(document, value));
 }
 export function pdfStructureStringValue(value: unknown): string | undefined {
@@ -32,7 +32,7 @@ export function pdfStructureNormalizedRect(value: PdfValue | undefined): [number
     const rect = pdfNumberArray(value);
     return rect && rect.length >= 4 ? [rect[0] ?? 0, rect[1] ?? 0, rect[2] ?? 0, rect[3] ?? 0] : undefined;
 }
-export function pdfStructureResolvedArray(document: PdfDocumentModel, value: unknown): PdfValue[] {
+export function pdfStructureResolvedArray(document: Pick<PdfDocumentModel, 'objects'>, value: unknown): PdfValue[] {
     return pdfArrayValue(pdfStructureResolvedValue(document, value));
 }
 export function pdfStructureRefSnapshot(value: PdfRefValue | null): string | undefined {

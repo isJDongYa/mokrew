@@ -1,49 +1,49 @@
-// @ts-nocheck
+import type { OoxmlXmlDocument, OoxmlXmlElement } from './types.js';
 import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml, visitOoxmlElements } from './xmlAst.js';
 
 export const INKML_NAMESPACE = 'http://www.w3.org/2003/InkML';
-const optional = (name, value) => value === undefined ? {} : { [name]: value };
-const elementAttribute = (element, name) => getOoxmlAttribute(element, undefined, name);
-function allElements(root) {
+const optional = <K extends string, V>(name: K, value: V | undefined): Partial<Record<K, V>> => value === undefined ? {} : { [name]: value } as Record<K, V>;
+const elementAttribute = (element: OoxmlXmlElement, name: string) => getOoxmlAttribute(element, undefined, name);
+function allElements(root: OoxmlXmlElement) {
     const elements = [root];
     for (const child of childOoxmlElements(root)) visitOoxmlElements({ kind: 'document', children: [child] }, element => elements.push(element));
     return elements;
 }
-function descendantsByLocalName(root, name) {
+function descendantsByLocalName(root: OoxmlXmlElement, name: string) {
     return allElements(root).slice(1).filter(element => element.name.localName === name);
 }
-function elementText(node) {
+function elementText(node: OoxmlXmlElement): string {
     return node.children.map(child => child.kind === 'element' ? elementText(child)
         : child.kind === 'text' || child.kind === 'cdata' ? child.value : '').join('');
 }
 
-export function parseInkMl(source, partPath) {
+export function parseInkMl(source: string | OoxmlXmlDocument, partPath: string) {
     if (!source)
         return undefined;
     const document = typeof source === 'string' ? parseOoxmlXml(source, partPath) : source;
-    const root = document.children.find((node) => node.kind === 'element' && node.name.namespaceUri === INKML_NAMESPACE && node.name.localName === 'ink');
+    const root = document.children.find((node): node is OoxmlXmlElement => node.kind === 'element' && node.name.namespaceUri === INKML_NAMESPACE && node.name.localName === 'ink');
     if (!root)
         return undefined;
     return projectInkMl(root, partPath);
 }
 
-export function projectInkMl(root, partPath) {
+export function projectInkMl(root: OoxmlXmlElement, partPath: string) {
     const traceFormats = allElements(root)
         .filter((element) => element.name.namespaceUri === INKML_NAMESPACE && element.name.localName === 'traceFormat')
         .map((format) => ({
-        ...optional('id', xmlId(format)),
+        ...optional('id', xmlId(format)!),
         channels: descendantsByLocalName(format, 'channel')
             .filter((channel) => channel.name.namespaceUri === INKML_NAMESPACE)
             .map((channel) => ({
-            ...optional('id', xmlId(channel)),
+            ...optional('id', xmlId(channel)!),
             name: elementAttribute(channel, 'name') ?? '',
-            ...optional('type', elementAttribute(channel, 'type')),
-            ...optional('defaultValue', elementAttribute(channel, 'default')),
+            ...optional('type', elementAttribute(channel, 'type')!),
+            ...optional('defaultValue', elementAttribute(channel, 'default')!),
             ...optional('min', finiteNumber(elementAttribute(channel, 'min'))),
             ...optional('max', finiteNumber(elementAttribute(channel, 'max'))),
-            ...optional('orientation', elementAttribute(channel, 'orientation')),
-            ...optional('respectTo', elementAttribute(channel, 'respectTo')),
-            ...optional('units', elementAttribute(channel, 'units')),
+            ...optional('orientation', elementAttribute(channel, 'orientation')!),
+            ...optional('respectTo', elementAttribute(channel, 'respectTo')!),
+            ...optional('units', elementAttribute(channel, 'units')!),
         })).filter(({ name }) => Boolean(name)),
     }));
     const brushes = allElements(root)
@@ -57,32 +57,32 @@ export function projectInkMl(root, partPath) {
             return name && value !== undefined ? [{
                     name,
                     value,
-                    ...optional('units', elementAttribute(property, 'units')),
+                    ...optional('units', elementAttribute(property, 'units')!),
                 }] : [];
         });
-        const value = (name) => properties.find((property) => property.name === name)?.value;
+        const value = (name: string) => properties.find((property) => property.name === name)?.value;
         const width = finiteNumber(value('width'));
         return {
-            ...optional('id', xmlId(brush)),
-            ...optional('brushRef', elementAttribute(brush, 'brushRef')),
+            ...optional('id', xmlId(brush)!),
+            ...optional('brushRef', elementAttribute(brush, 'brushRef')!),
             properties,
-            ...optional('color', value('color')),
+            ...optional('color', value('color')!),
             ...optional('width', width),
             ...optional('height', finiteNumber(value('height')) ?? width),
-            ...optional('tip', value('tip')),
+            ...optional('tip', value('tip')!),
         };
     });
     const contexts = allElements(root)
         .filter((element) => element.name.namespaceUri === INKML_NAMESPACE && element.name.localName === 'context')
         .map((context) => ({
-        ...optional('id', xmlId(context)),
-        ...optional('contextRef', elementAttribute(context, 'contextRef')),
-        ...optional('canvasRef', elementAttribute(context, 'canvasRef')),
-        ...optional('canvasTransformRef', elementAttribute(context, 'canvasTransformRef')),
-        ...optional('traceFormatRef', elementAttribute(context, 'traceFormatRef')),
-        ...optional('inkSourceRef', elementAttribute(context, 'inkSourceRef')),
-        ...optional('brushRef', elementAttribute(context, 'brushRef')),
-        ...optional('timestampRef', elementAttribute(context, 'timestampRef')),
+        ...optional('id', xmlId(context)!),
+        ...optional('contextRef', elementAttribute(context, 'contextRef')!),
+        ...optional('canvasRef', elementAttribute(context, 'canvasRef')!),
+        ...optional('canvasTransformRef', elementAttribute(context, 'canvasTransformRef')!),
+        ...optional('traceFormatRef', elementAttribute(context, 'traceFormatRef')!),
+        ...optional('inkSourceRef', elementAttribute(context, 'inkSourceRef')!),
+        ...optional('brushRef', elementAttribute(context, 'brushRef')!),
+        ...optional('timestampRef', elementAttribute(context, 'timestampRef')!),
     }));
     const traceFormatById = new Map(traceFormats.flatMap((format) => format.id ? [[`#${format.id}`, format]] : []));
     const contextById = new Map(contexts.flatMap((context) => context.id ? [[`#${context.id}`, context]] : []));
@@ -95,12 +95,12 @@ export function projectInkMl(root, partPath) {
             ?? traceFormats[0];
         const samples = parseInkTraceSamples(raw);
         return {
-            ...optional('id', xmlId(trace)),
-            ...optional('type', elementAttribute(trace, 'type')),
-            ...optional('continuation', elementAttribute(trace, 'continuation')),
-            ...optional('priorRef', elementAttribute(trace, 'priorRef')),
-            ...optional('contextRef', contextRef),
-            ...optional('brushRef', elementAttribute(trace, 'brushRef')),
+            ...optional('id', xmlId(trace)!),
+            ...optional('type', elementAttribute(trace, 'type')!),
+            ...optional('continuation', elementAttribute(trace, 'continuation')!),
+            ...optional('priorRef', elementAttribute(trace, 'priorRef')!),
+            ...optional('contextRef', contextRef!),
+            ...optional('brushRef', elementAttribute(trace, 'brushRef')!),
             ...optional('duration', finiteNumber(elementAttribute(trace, 'duration'))),
             ...optional('timeOffset', finiteNumber(elementAttribute(trace, 'timeOffset'))),
             raw,
@@ -131,7 +131,7 @@ export function projectInkMl(root, partPath) {
     };
 }
 
-export function parseInkElement(element) {
+export function parseInkElement(element: OoxmlXmlElement): any {
     return {
         kind: 'element',
         name: element.name.localName,
@@ -151,17 +151,17 @@ export function parseInkElement(element) {
     };
 }
 
-export function parseInkTraceSamples(raw) {
-    const previous = [];
-    const beforePrevious = [];
-    const previousMode = [];
-    const previousEncoded = [];
+export function parseInkTraceSamples(raw: string) {
+    const previous: any[] = [];
+    const beforePrevious: any[] = [];
+    const previousMode: any[] = [];
+    const previousEncoded: any[] = [];
     return raw.split(/\s*,\s*/u).filter(Boolean).map((point) => {
         const tokens = [...point.matchAll(/([!'"]?)([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[?*TF])/gu)];
         const values = [];
         const modes = [];
         for (let index = 0; index < tokens.length; index += 1) {
-            const [, prefix, source] = tokens[index];
+            const [, prefix, source] = tokens[index]!;
             const encoding = prefix === '!' ? 'explicit' : prefix === "'" ? 'single-difference'
                 : prefix === '"' ? 'second-difference' : previousMode[index] ?? 'explicit';
             const mode = source === '?' ? 'missing' : encoding;
@@ -188,7 +188,7 @@ export function parseInkTraceSamples(raw) {
     });
 }
 
-export function inkTracePoints(samples, channels) {
+export function inkTracePoints(samples: any[], channels: any[]) {
     const names = channels.length > 0 ? channels.map(({ name }) => name.toUpperCase()) : ['X', 'Y', 'F', 'T'];
     const xIndex = Math.max(0, names.indexOf('X'));
     const yIndex = names.indexOf('Y') >= 0 ? names.indexOf('Y') : 1;
@@ -210,11 +210,11 @@ export function inkTracePoints(samples, channels) {
     });
 }
 
-export function xmlId(element) {
+export function xmlId(element: OoxmlXmlElement) {
     return element.attributes.find(({ name }) => name.localName === 'id')?.value;
 }
 
-export function finiteNumber(value) {
+export function finiteNumber(value: string | undefined) {
     const parsed = value === undefined ? Number.NaN : Number(value);
     return Number.isFinite(parsed) ? parsed : undefined;
 }

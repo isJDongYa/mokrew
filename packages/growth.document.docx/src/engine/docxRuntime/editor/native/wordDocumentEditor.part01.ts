@@ -107,7 +107,7 @@ export function projectWordReviewNodes(entries: OoxmlDraftEntries, partPath: str
     }
 }
 
-export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: WordDocumentEditCommand, clock: { now(): Date } | undefined, mainPartDraft: OoxmlXmlDocument, partChanges: WordPartChanges): void {
+export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: WordDocumentEditCommand, clock: { now(): Date } | undefined, mainPartDraft: OoxmlXmlDocument, partChanges: WordPartChanges): void | string {
     if (command.revisionDate === undefined && typeof clock?.now === 'function') {
         command = { ...command, revisionDate: clock.now().toISOString() };
     }

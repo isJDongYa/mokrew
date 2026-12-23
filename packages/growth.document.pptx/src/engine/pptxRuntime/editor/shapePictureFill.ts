@@ -160,7 +160,7 @@ function setShapeFill(elements: readonly Shape[], id: string, fill: ShapePicture
   return changed ? Object.freeze(items) : elements;
 }
 
-export function stagePptxPictureFill(ast: Snapshot, slide: Slide, previous: ShapePictureFill | undefined,
+export function stagePptxPictureFill(ast: Snapshot, slide: Pick<Slide, 'partPath' | 'id'>, previous: ShapePictureFill | undefined,
   input: NonNullable<Command['fill']>, options: {
     placement: ReturnType<typeof normalizePictureFillPlacement>;
     partStem: string;
@@ -207,7 +207,7 @@ function picturePartPath(ast: Snapshot, prefix: string, digest: string, extensio
   return candidate;
 }
 
-function pictureRelationshipId(ast: Snapshot, slide: Slide, base: string): string {
+function pictureRelationshipId(ast: Snapshot, slide: Pick<Slide, 'partPath' | 'id'>, base: string): string {
   const source = ast.source.relationshipSets.find(set => set.sourcePart === slide.partPath);
   const occupied = new Set(source?.relationships.map(item => item.id) ?? []);
   let candidate = base;

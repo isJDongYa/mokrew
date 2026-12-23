@@ -64,7 +64,7 @@ const REPEATABLE_WORKSHEET_CHILDREN: ReadonlySet<XlsxWorksheetChildKind> = new S
 ]);
 export function parseXlsxWorksheetModel(entries: OoxmlArchiveEntries, stableSheetId: string, sharedMetadata?: XlsxMetadataModel, options: Record<string, any> = {}): XlsxWorksheetModel {
     const inspection = inspectXlsxPackage(entries, undefined, options.readXmlPart);
-    const workbook = options.workbook ?? parseXlsxWorkbookModel(entries, options);
+    const workbook = options.workbook ?? parseXlsxWorkbookModel(entries as Map<string, Uint8Array<ArrayBufferLike>>, options);
     const sheet = workbook.sheets.find(({ id }: { id: string }) => id === stableSheetId);
     if (!sheet)
         throw new Error(`XLSX worksheet was not found: ${stableSheetId}`);
@@ -730,10 +730,10 @@ export function bindXlsxPreferredFormats(workbook: ReturnType<typeof parseXlsxWo
                     codes.set(cell.reference,(point: Record<string, any>) => {
                         const row = a.row === b.row ? a.row : a.row + point.row - cell.row;
                         const column = a.column === b.column ? a.column : a.column + point.column - cell.column;
-                        if (row <= b.row && column <= b.column) return validated(textAt(sheet,formatXlsxCellReference({row,column})));
+                        if (row <= b.row && column <= b.column) return validated(textAt(sheet!,formatXlsxCellReference({row,column})));
                     });
                 } else {
-                    const code = validated(format.kind === 'reference' ? textAt(sheet,format.reference) : format.value);
+                    const code = validated(format.kind === 'reference' ? textAt(sheet!,format.reference) : format.value);
                     codes.set(cell.reference,() => code);
                 }
             } catch { /* Keep the original numeric cache until explicit recalculation. */ }

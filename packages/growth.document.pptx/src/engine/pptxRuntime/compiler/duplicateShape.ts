@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { writePptxDrawingId } from '../presentation/drawingCreationId.js';
 import { remapPptxCopiedImages } from '../ast/copiedImages.js';
 import { writePptxClipboardDependencies } from './clipboardPaste.js';
@@ -9,7 +8,7 @@ import {
   insertBeforeNamedChildren, requiredShape, slideEditContext, pairedModelDrawing, synchronizeModelFrame,
 } from '../presentation/editorXmlSupport.js';
 
-export function writePptxGroupCopy(entries, edit) {
+export function writePptxGroupCopy(entries: Map<string, Uint8Array>, edit: Record<string, any>) {
   const context = slideEditContext(entries, edit.slideId);
   const source = requiredShape(context.slideRoot, edit.shapeId);
   const original = edit.pairedModel ? pairedModelDrawing(context.slideRoot, source)?.wrapper : source;
@@ -22,7 +21,7 @@ export function writePptxGroupCopy(entries, edit) {
   const duplicate = edit.pairedModel ? firstChild(firstChild(envelope, 'Fallback'), 'pic') : envelope;
   const pair = edit.pairedModel && pairedModelDrawing(envelope, duplicate);
   if (edit.pairedModel && !pair) throw new Error('PPTX model copy has an ambiguous fallback');
-  const shapeIds = new Map(Object.entries(edit.identities));
+  const shapeIds = new Map(Object.entries(edit.identities as Record<string,string>));
   const liveIds = new Set(edit.availableShapeIds);
   const present = new Set();
   for (const element of [envelope, ...allShapeNodes(envelope)]) {
@@ -38,18 +37,18 @@ export function writePptxGroupCopy(entries, edit) {
     if (creation) writePptxDrawingId(identity, context.inspection.profile.drawingml, creation);
     setOoxmlAttribute(identity, plain('id'), copyId);
   }
-  if (edit.activeShapeIds.some(id => !present.has(id))) {
+  if (edit.activeShapeIds.some((id: string) => !present.has(id))) {
     throw new Error(`PPTX copied group no longer matches its native drawing subtree: ${edit.shapeId}`);
   }
   for (const endpoint of allDescendants(duplicate).filter(node =>
     node.name.namespaceUri === context.inspection.profile.drawingml && ['stCxn', 'endCxn'].includes(node.name.localName))) {
     const sourceId = attribute(endpoint, 'id');
-    const copyId = shapeIds.get(sourceId);
+    const copyId = shapeIds.get(sourceId!);
     if (copyId) setOoxmlAttribute(endpoint, plain('id'), copyId);
     else if (!liveIds.has(sourceId)) removeNode(findParent(duplicate, endpoint), endpoint);
   }
-  setOoxmlAttribute(directShapeIdentity(duplicate), plain('name'), edit.name);
-  if (pair) setOoxmlAttribute(directShapeIdentity(pair.frame), plain('name'), edit.name);
+  setOoxmlAttribute(directShapeIdentity(duplicate)!, plain('name'), edit.name);
+  if (pair) setOoxmlAttribute(directShapeIdentity(pair.frame)!, plain('name'), edit.name);
   if (edit.bounds) {
     const transform = source.name.localName === 'grpSp'
       ? firstChild(firstChild(duplicate, 'grpSpPr'), 'xfrm') : ensureTransform(duplicate, context.inspection.profile);
@@ -71,15 +70,15 @@ export function writePptxGroupCopy(entries, edit) {
 
 // A copied slide can include object insertions or copies that existed only
 // in the source AST at copy time. Re-key them after materializing that snapshot.
-export function writePptxCopiedSlideDrawingIds(entries, edit) {
+export function writePptxCopiedSlideDrawingIds(entries: Map<string, Uint8Array>, edit: Record<string, any>) {
   const context = slideEditContext(entries, edit.allocatedSlideId);
   for (const drawing of allShapeNodes(context.slideRoot)) {
     if (drawing.name.namespaceUri !== context.inspection.profile.presentationml) continue;
     const identity = directShapeIdentity(drawing);
-    const creation = identity && edit.drawingCreationIds[attribute(identity, 'id')];
+    const creation = identity && edit.drawingCreationIds[attribute(identity, 'id')!];
     if (creation) writePptxDrawingId(identity, context.inspection.profile.drawingml, creation);
   }
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 
-const plain = name => ooxmlName('', name, '');
+const plain = (name: string) => ooxmlName('', name, '');

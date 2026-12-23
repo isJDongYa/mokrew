@@ -58,7 +58,7 @@ function verifyPptxArchive(bytes: Uint8Array, expected: Parts) {
 export function compilePptxArchive(ast: Snapshot, sourceEntries: Parts, originalEntries: Parts = sourceEntries,
   options: { readonly incrementalFrom?: Uint8Array } = {}) {
   const slideBindings = new Map<string, { partPath: string; relationshipId: string }>();
-  const entries = materializePptxPresentationAst(ast, sourceEntries, slideBindings) as Map<string, Uint8Array>;
+  const entries = materializePptxPresentationAst(ast as typeof ast & Parameters<typeof materializePptxPresentationAst>[0], sourceEntries, slideBindings);
   const rewritten = restorePptxOpaqueMarkup(entries, sourceEntries, ast.source?.opaqueMarkup, ast.presentation.slides);
   if (ast.deliveryCopy) writeDeliveryCopy(entries, ast.deliveryCopy);
   const validated = validatePptxPackageForSave(entries, slideBindings, ast.source, rewritten);

@@ -11,7 +11,7 @@ import type {PdfDocumentModel} from './pdfDocumentModel.js';
 export function pdfBatesPropertyList(properties:unknown,objects:PdfDocumentModel['objects']) {
     if (!isPdfDict(properties)) return;
     const {entries}=properties as {entries:Record<string,unknown>};
-    const read=(key:string)=>resolvePdfValue(objects,entries[key]);
+    const read=(key:string)=>resolvePdfValue(objects,entries[key] as import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined);
     const subtype=pdfNameValue(read('Subtype'));
     const type=pdfNameValue(read('Type'));
     if(subtype!=='BatesN' && type!=='BatesN') return;

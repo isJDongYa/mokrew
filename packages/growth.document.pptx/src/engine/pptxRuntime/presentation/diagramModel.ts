@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PresentationDrawing } from '../presentationTypes.js';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { pptxDiagramComposites, pptxDiagramLayoutId } from '@mokrew/pptx-shared/pptx-diagram-layouts';
 import { readDiagramHierarchy } from '@mokrew/document/drawing/hierarchy-diagram';
 import { canDeleteProcessNode, canInsertProcessNode } from '@mokrew/document/drawing/process-diagram';
@@ -9,36 +10,36 @@ import { hasPptxCompatibilityMarkup } from '../parser/markup.js';
 import { canSplitPptxDiagram } from './diagramSplit.js';
 import { readPptxDiagramLayout } from './diagramLayout.js';
 import { diagramAppearance, logicalProcessDrawing } from './diagramAppearance.js';
-import { diagramSource, drawingNamespace } from './diagramParts.js';
+import { diagramSource } from './diagramParts.js';
 import { pptxRelationshipsFor } from './package.js';
-import { allDescendants, attribute, elementChildren, firstChild, root } from './editorXmlSupport.js';
+import { attribute, elementChildren, firstChild, root } from './editorXmlSupport.js';
 
 import { diagramExtensions, diagramTints } from './diagramExtensions.js';
 import { cachedShapes, diagramText, resolveDiagramDrawing } from './diagramText.js';
 export { diagramText } from './diagramText.js';
 
-export function modelRecords(part) {
+export function modelRecords(part: OoxmlXmlElement | undefined) {
   return elementChildren(firstChild(part, 'ptLst'), 'pt').map(point => {
     const properties = firstChild(point, 'prSet');
     return {
       id: attribute(point, 'modelId'), type: attribute(point, 'type') ?? 'node',
       association: attribute(properties, 'presAssocID'), presentationName: attribute(properties, 'presName'),
       ...(properties ? {
-        placeholder: ['1', 'true'].includes(attribute(properties, 'phldr')),
-        coherent3DOff: ['1', 'true'].includes(attribute(properties, 'coherent3DOff')),
+        placeholder: ['1', 'true'].includes(attribute(properties, 'phldr')!),
+        coherent3DOff: ['1', 'true'].includes(attribute(properties, 'coherent3DOff')!),
       } : {}),
       text: diagramText(firstChild(point, 't')), point,
     };
   });
 }
 
-export function textShapes(records, drawing, id) {
+export function textShapes(records: any[], drawing: OoxmlXmlElement | undefined, id: string | undefined) {
   const ids = new Set([id, ...records.filter(item => item.association === id).map(item => item.id)]);
-  return cachedShapes(drawing).filter(shape => ids.has(attribute(shape, 'modelId'))
-    && firstChild(shape, 'txBody'));
+  return cachedShapes(drawing).filter(shape => ids.has(attribute(shape as OoxmlXmlElement, 'modelId'))
+    && firstChild(shape as OoxmlXmlElement, 'txBody'));
 }
 
-function modelConnections(part) {
+function modelConnections(part: OoxmlXmlElement) {
   return elementChildren(firstChild(part, 'cxnLst'), 'cxn').map(link => Object.freeze({
     id: attribute(link, 'modelId'), type: attribute(link, 'type') ?? 'parOf',
     sourceId: attribute(link, 'srcId'), destinationId: attribute(link, 'destId'),
@@ -46,8 +47,8 @@ function modelConnections(part) {
   }));
 }
 
-function orderSemanticLabels(nodes, connections) {
-  const labels = nodes.filter(node => ['node', 'asst'].includes(node.type));
+function orderSemanticLabels(nodes: Record<string, any>[] | undefined, connections: any[]) {
+  const labels = nodes!.filter(node => ['node', 'asst'].includes(node.type));
   const byId = new Map(labels.map(node => [node.id, node]));
   const children = new Map();
   for (const edge of connections) {
@@ -57,26 +58,26 @@ function orderSemanticLabels(nodes, connections) {
     children.set(edge.sourceId, group);
   }
   const seen = new Set();
-  const output = [];
-  const visit = (id, depth = 0) => {
+  const output: any[] = [];
+  const visit = (id: string, depth = 0) => {
     if (seen.has(id) || depth > 64) return;
     seen.add(id);
     const node = byId.get(id);
     if (node) output.push(node);
     for (const edge of [...(children.get(id) ?? [])].sort((left, right) => left.sourceOrder - right.sourceOrder)) visit(edge.destinationId, depth + 1);
   };
-  for (const root of nodes.filter(node => node.type === 'doc')) visit(root.id);
+  for (const root of nodes!.filter(node => node.type === 'doc')) visit(root.id);
   for (const label of labels) visit(label.id);
   return output;
 }
 
-export function parsePptxDiagram(graphic, context, parseDrawing, readColor) {
+export function parsePptxDiagram(graphic: OoxmlXmlElement | undefined, context: Record<string, any>, parseDrawing: any, readColor: any) {
   const source = diagramSource(graphic, context);
   if (!source) return undefined;
   const markup = Object.freeze(Object.fromEntries(Object.entries(source).filter(([, part]) => part).map(([slot, part]) => [
     slot, Object.freeze({
-      partPath: part.partPath, syntax: freezePptxTextMarkup(part.document),
-      relationships: Object.freeze(pptxRelationshipsFor(context.packageModel, part.partPath)),
+      partPath: part!.partPath, syntax: freezePptxTextMarkup(part!.document),
+      relationships: Object.freeze(pptxRelationshipsFor(context.packageModel, part!.partPath)),
     }),
   ])));
   return { diagram: projectPptxDiagramMarkup(markup, parseDrawing, readColor, source), diagramMarkup: markup };
@@ -86,7 +87,7 @@ export function parsePptxDiagram(graphic, context, parseDrawing, readColor) {
 // read-only, frozen design markup from the native source. Edits that replace
 // markup get a new key. Each projection still resolves colors for its slide.
 const designElements = new WeakMap();
-function diagramPartElement(part, slot, parsed) {
+function diagramPartElement(part: Record<string, any>, slot: string, parsed: Record<string, any>) {
   const syntax = part.syntax;
   const design = (slot === 'layout' || slot === 'quickStyle' || slot === 'colors') && Object.isFrozen(syntax);
   const cached = design && designElements.get(syntax);
@@ -99,20 +100,20 @@ function diagramPartElement(part, slot, parsed) {
   return element;
 }
 
-export function projectPptxDiagramMarkup(markup, parseDrawing, readColor, parsed?) {
+export function projectPptxDiagramMarkup(markup: Record<string, any>, parseDrawing: (...args: any[]) => any, readColor: any, parsed?: any) {
   const parts = Object.fromEntries(Object.entries(markup).map(([slot, part]) => [slot, {
     ...part, element: diagramPartElement(part, slot, parsed),
   }]));
   const records = modelRecords(parts.data.element);
   const drawing = parts.drawing?.element;
-  const resolved = drawing && resolveDiagramDrawing(records, drawing, parts.quickStyle?.element);
+  const resolved = drawing && resolveDiagramDrawing(records as Parameters<typeof resolveDiagramDrawing>[0], drawing, parts.quickStyle?.element);
   const tree = firstChild(resolved?.drawing, 'spTree');
   const relationships = parts.drawing?.relationships ?? [];
   const native = root(markup.data.syntax);
-  const extensionProperties = diagramExtensions(native,readColor);
-  const tints = extensionProperties?.recolorImages && diagramTints(native,parts.colors?.element,readColor);
-  const rawShapes = tree ? parseDrawing(tree, new Map(relationships.map(relation => [relation.id, relation]))) : [];
-  const shapes = !tints ? rawShapes : rawShapes.map(shape=>{
+  const extensionProperties = diagramExtensions(native as Parameters<typeof diagramExtensions>[0],readColor);
+  const tints = extensionProperties?.recolorImages && diagramTints(native as Parameters<typeof diagramTints>[0],parts.colors?.element,readColor);
+  const rawShapes = tree ? parseDrawing(tree, new Map(relationships.map((relation: Record<string, unknown>) => [relation.id, relation]))) : [];
+  const shapes = !tints ? rawShapes : rawShapes.map((shape: PresentationDrawing)=>{
     const diagramTint=shape.fill?.kind==='image' && tints.get(shape.diagramModelId);
     return !diagramTint ? shape : Object.freeze({...shape,fill:Object.freeze({...shape.fill,diagramTint})});
   });
@@ -120,11 +121,11 @@ export function projectPptxDiagramMarkup(markup, parseDrawing, readColor, parsed
   const offset = firstChild(group, 'chOff') ?? firstChild(group, 'off');
   const extent = firstChild(group, 'chExt') ?? firstChild(group, 'ext');
   const x = Number(attribute(offset, 'x')) || 0, y = Number(attribute(offset, 'y')) || 0;
-  const width = Number(attribute(extent, 'cx')) || Math.max(1, ...shapes.map(shape => shape.bounds.x + shape.bounds.width - x));
-  const height = Number(attribute(extent, 'cy')) || Math.max(1, ...shapes.map(shape => shape.bounds.y + shape.bounds.height - y));
+  const width = Number(attribute(extent, 'cx')) || Math.max(1, ...shapes.map((shape: PresentationDrawing) => shape.bounds.x + shape.bounds.width - x));
+  const height = Number(attribute(extent, 'cy')) || Math.max(1, ...shapes.map((shape: PresentationDrawing) => shape.bounds.y + shape.bounds.height - y));
   const layout = parts.layout?.element;
-  const drawingIds = new Set(cachedShapes(drawing).filter(shape => firstChild(shape, 'txBody'))
-    .map(shape => attribute(shape, 'modelId')));
+  const drawingIds = new Set(cachedShapes(drawing).filter(shape => firstChild(shape as OoxmlXmlElement, 'txBody'))
+    .map(shape => attribute(shape as OoxmlXmlElement, 'modelId')));
   const matches = new Map();
   for (const item of records) if (drawingIds.has(item.id)) {
     const key = item.association ?? item.id;
@@ -137,11 +138,11 @@ export function projectPptxDiagramMarkup(markup, parseDrawing, readColor, parsed
   const supported = !!appearance.layout || id === 'urn:microsoft.com/office/officeart/2005/8/layout/hierarchy1'
     || id === 'urn:mokrew:drawingml:layout/picture-caption-list/1'
     || id === 'urn:echoink:drawingml:layout/picture-caption-list/1'
-    || Object.keys(pptxDiagramComposites).some(kind => id === pptxDiagramLayoutId(kind));
-  const anchors = new Map(shapes.filter(shape => shape.diagramModelId)
-    .map(shape => [shape.diagramModelId, shape.textBody?.properties?.anchor]));
+    || Object.keys(pptxDiagramComposites).some(kind => id === pptxDiagramLayoutId(kind as Parameters<typeof pptxDiagramLayoutId>[0]));
+  const anchors = new Map(shapes.filter((shape: PresentationDrawing) => shape.diagramModelId)
+    .map((shape: PresentationDrawing) => [shape.diagramModelId, (shape.textBody?.properties as Record<string, any>)?.anchor]));
   const pointProperties = new Map(elementChildren(firstChild(native,'ptLst'),'pt')
-    .map(point => [attribute(point,'modelId'), diagramExtensions(point,readColor)]));
+    .map(point => [attribute(point,'modelId'), diagramExtensions(point as Parameters<typeof diagramExtensions>[0],readColor)]));
   const imageViews = new Map();
   for (const shape of shapes) {
     if (shape.fill?.kind !== 'image' || !shape.fill.resourceId || shape.fill.externalSource) continue;

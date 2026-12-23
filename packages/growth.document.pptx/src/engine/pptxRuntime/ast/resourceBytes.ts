@@ -1,7 +1,7 @@
 import { workbookPreview, type EmbeddedWorkbookEdit } from '../presentation/embeddedWorkbookPreview.js';
 
-type StagedAssets = Readonly<Record<string, { readonly dataBase64: string }>>;
-type ResourceSnapshot = {
+type StagedAssets = Readonly<Record<string, { readonly dataBase64: string; readonly byteLength?: number; readonly partPath?: string; readonly mimeType?: string; readonly slideIds?: readonly string[] }>>;
+export type ResourceSnapshot = {
   readonly embeddedWorkbookEdits?: Readonly<Record<string, EmbeddedWorkbookEdit>>;
   readonly pictureFillAssets?: StagedAssets;
   readonly mediaAssets?: StagedAssets;

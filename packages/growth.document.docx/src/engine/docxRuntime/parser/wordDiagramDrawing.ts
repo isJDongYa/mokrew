@@ -64,7 +64,7 @@ export function readWordDiagramCache(pkg: Package, dataPart: string, dataModel: 
     const tree = child(root, 'spTree', diagramDrawing);
     if (!tree) return { partPath };
     const drawing = shapeList(tree, theme, 0, { remaining: 2_000 });
-    return { partPath, drawing, canAppendNode: canAppendWordProcessNode(dataModel, root), hierarchy: readWordDiagramHierarchy(dataModel, root, size) };
+    return { partPath, drawing, canAppendNode: canAppendWordProcessNode(dataModel as Parameters<typeof canAppendWordProcessNode>[0], root as Parameters<typeof canAppendWordProcessNode>[1]), hierarchy: readWordDiagramHierarchy(dataModel, root, size) };
   } catch {
     return { partPath };
   }

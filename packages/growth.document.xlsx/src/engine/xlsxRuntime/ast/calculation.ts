@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { SpreadsheetEdit, SpreadsheetSnapshot, XlsxWorksheetCellModel } from '../spreadsheet/spreadsheetTypes.js';
 import { lostDynamicSection, restoreDynamicBinding } from '../compatibility/source.js';
 import { xlsxCalendarSystem } from '../spreadsheet/dateSerial.js';
 import { calculatedDisplayImage, displayImagePreview } from '../compatibility/displayImages.js';
@@ -15,7 +15,7 @@ import { recalculateXlsxWhatIfTables } from './whatIfAnalysis.js';
 import { applyXlsxNumberFormatToPreviewCell } from './numberFormatView.js';
 
 /** Recover modern spill errors when SpreadsheetML omitted their legacy-incompatible caches. */
-export function deriveUncachedXlsxSpillErrors(ast) {
+export function deriveUncachedXlsxSpillErrors(ast: SpreadsheetSnapshot) {
   if (independentPages(ast) || !ast.workbook.calculation?.forceFullCalculation) return ast;
   const references = [];
   const uncached = new Map();
@@ -53,15 +53,15 @@ export function deriveUncachedXlsxSpillErrors(ast) {
   const worksheets = new Map(ast.worksheets);
   for (const [sheetId, errors] of spills) {
     const sheet = worksheets.get(sheetId);
-    worksheets.set(sheetId, Object.freeze({ ...sheet, cells: Object.freeze(sheet.cells.map(cell => errors.has(cell.reference)
+    worksheets.set(sheetId, Object.freeze({ ...sheet, cells: Object.freeze(sheet.cells.map((cell: XlsxWorksheetCellModel) => errors.has(cell.reference)
       ? Object.freeze({ ...cell, content: errors.get(cell.reference), formulaResultSource: 'derived-on-open' }) : cell)) }));
   }
   const workbook = ast.preview.workbook;
-  const sheets = workbook.sheets.map(sheet => {
+  const sheets = workbook.sheets.map((sheet: Record<string, any>) => {
     const errors = spills.get(sheet.id);
     if (!errors) return sheet;
-    const rows = sheet.rows.map(row => !row.cells.some(cell => errors.has(cell.ref)) ? row : Object.freeze({ ...row,
-      cells: Object.freeze(row.cells.map(cell => errors.has(cell.ref) ? Object.freeze({ ...cell, value: '#SPILL!',
+    const rows = sheet.rows.map((row: Record<string, any>) => !row.cells.some((cell: Record<string, any>) => errors.has(cell.ref)) ? row : Object.freeze({ ...row,
+      cells: Object.freeze(row.cells.map((cell: Record<string, any>) => errors.has(cell.ref) ? Object.freeze({ ...cell, value: '#SPILL!',
         rawValue: '#SPILL!', occupied: true, textKind: 'error' }) : cell)),
     }));
     return Object.freeze({ ...sheet, rows: Object.freeze(rows) });
@@ -75,20 +75,20 @@ const dependencyPlans = new WeakMap();
 
 // Only a pending calculation of the same scalar formula can fall back to
 // the original part. Replacing the formula or moving it breaks that link.
-function sourceCache(key, cell, edit) {
+function sourceCache(key: string, cell: XlsxWorksheetCellModel, edit: SpreadsheetEdit) {
   if (!cell.formula || cell.formula.kind !== 'normal' || cell.formulaMembership ||
       cell.metadata || cell.displayImage || cell.cellMetadataIndex !== undefined ||
-      cell.valueMetadataIndex !== undefined || cell.content?.fallbackCode) return;
+      cell.valueMetadataIndex !== undefined || (cell.content as Record<string, any>)?.fallbackCode) return;
   if (edit) {
     const saved = edit.sourceCache;
     if (saved?.key === key && saved.formula === cell.formula && !edit.fieldError) return saved;
     return;
   }
-  if (cell.formulaResultSource || !['boolean', 'error', 'number', 'formulaString'].includes(cell.content?.kind)) return;
+  if ((cell as Record<string, any>).formulaResultSource || !['boolean', 'error', 'number', 'formulaString'].includes(cell.content?.kind!)) return;
   return Object.freeze({ key, formula: cell.formula, content: cell.content, storageType: cell.storageType });
 }
 
-export function recalculateXlsxAst(ast, selection, options) {
+export function recalculateXlsxAst(ast: SpreadsheetSnapshot, selection: Record<string, any>, options: Record<string, any>) {
   if(independentPages(ast)) return recalculatePages(ast,selection,options);
   let plan = selection.references && selection.previousScalarAst
     ? dependencyPlans.get(selection.previousScalarAst) : undefined;
@@ -96,21 +96,21 @@ export function recalculateXlsxAst(ast, selection, options) {
   const inputWorksheets = new Map(ast.worksheets);
   for (const [id,outputs] of whatIfTables) {
     const sheet=ast.worksheets.get(id);
-    inputWorksheets.set(id,{...sheet,cells:sheet.cells.map(cell=>{
+    inputWorksheets.set(id,{...sheet,cells:sheet.cells.map((cell: XlsxWorksheetCellModel)=>{
       const value=outputs.get(cell.reference);
       const content=value?.kind==='text' ? {kind:'formulaString',value:value.value} : value;
       return content ? {...cell,content} : cell;
     })});
   }
-  const pending = new Map(ast.formulaCacheEdits.map(edit => [edit.sheetId + '!' + edit.reference, edit]));
-  const originalCache = (key, cell) => {
+  const pending = new Map<string, SpreadsheetEdit>(ast.formulaCacheEdits.map((edit: SpreadsheetEdit) => [edit.sheetId + '!' + edit.reference, edit]));
+  const originalCache = (key: string, cell: XlsxWorksheetCellModel) => {
     const edit = pending.get(key);
     return edit && sourceCache(key, cell, edit);
   };
   const calculation = calculateXlsxModel(ast.workbook, inputWorksheets, ast.sharedStrings, {
     ...options, ...selection, preserveUnavailable: true, numberFormatRanges: ast.numberFormatRanges,
-    unavailableCache: (key, cell) => originalCache(key, cell)?.content,
-    bindingPlan: plan, captureBindings: next => { plan = next; },
+    unavailableCache: (key: string, cell: Record<string, any>) => originalCache(key, cell as XlsxWorksheetCellModel)?.content,
+    bindingPlan: plan, captureBindings: (next: unknown) => { plan = next; },
     skipDataTables: (selection.automatic || selection.references !== undefined) && ast.workbook.calculation?.mode === 'autoNoTable',
   });
   if (plan) dependencyPlans.set(ast,plan);
@@ -129,7 +129,7 @@ export function recalculateXlsxAst(ast, selection, options) {
   let omittedSpill = false;
   let dynamicMetadataPart;
   const missingDynamicSection = lostDynamicSection(metadataCatalog, ast.workbook.documentProperties?.extended?.Application);
-  const dirty = meta => meta.dirtyState === 'modified' ? meta : createNodeMeta({ ...meta, dirtyState: 'modified' });
+  const dirty = (meta: Record<string, unknown>) => meta.dirtyState === 'modified' ? meta : createNodeMeta({ ...meta, dirtyState: 'modified' });
   for (const [sheetId, sheet] of worksheets) {
     if (selection.sheetId && selection.sheetId !== sheetId) continue;
     if(sheet.pages?.formulas===0 && !whatIfTables.has(sheetId) && !arraysBySheet.has(sheetId))continue;
@@ -145,13 +145,13 @@ export function recalculateXlsxAst(ast, selection, options) {
     const originals = sheet.cells.slice();
     const indices = subset?.map(key => cellOffset(originals,parseXlsxCellReference(key.slice(key.lastIndexOf('!')+1))));
     if (followerEdits.size) {
-      const retained = new Set(originals.map(cell => cell.reference));
+      const retained = new Set(originals.map((cell: Record<string, unknown>) => cell.reference));
       for (const reference of followerEdits.keys()) {
         if (retained.has(reference)) continue;
-        const { row, column } = parseXlsxCellReference(reference);
+        const { row, column } = parseXlsxCellReference(reference as string);
         originals.push({ id: sheet.id + ':cell:' + reference, reference, row, column, phonetic: false });
       }
-      if (originals.length !== sheet.cells.length) originals.sort((a, b) => a.row - b.row || a.column - b.column);
+      if (originals.length !== sheet.cells.length) originals.sort((a: Record<string, any>, b: Record<string, any>) => a.row - b.row || a.column - b.column);
     }
     for (const cell of indices ? indices.map(index => originals[index]) : originals) {
       const key = sheetId + '!' + cell.reference;
@@ -180,9 +180,9 @@ export function recalculateXlsxAst(ast, selection, options) {
       const changedRange = range && (!original || range.start.row !== original.start.row ||
         range.start.column !== original.start.column || range.end.row !== original.end.row || range.end.column !== original.end.column);
       const fieldError = result.code === '#FIELD!' && calculation.fieldError(key,result);
-      const priorError = fieldError && pending.get(key)?.fieldError;
+      const priorError = fieldError && (pending.get(key) as Record<string, any>)?.fieldError;
       const priorKey = priorError?.field ?? (fieldError && cell.content?.errorType===12
-        ? cell.metadata?.richValue?.entries.find(entry=>entry.key==='field')?.value : undefined);
+        ? cell.metadata?.richValue?.entries.find((entry: Record<string, unknown>)=>entry.key==='field')?.value : undefined);
       const fieldChanged = fieldError && priorKey !== undefined && (fieldError.field !== priorKey ||
         fieldError.propagated !== (priorError?.propagated ?? cell.content.propagated));
       const sameCache = !fieldChanged && ((!cell.content && content.kind === 'blank')
@@ -194,15 +194,15 @@ export function recalculateXlsxAst(ast, selection, options) {
       // A propagated error alone does not establish a blocker at this
       // anchor. Neither do spelling changes such as E10:E10 -> E10.
       const restore = missingDynamicSection && dynamicRange && restoreDynamicBinding(cell,
-        calculation.spillSources.get(key)?.blocked, changedRange, result.kind);
+        calculation.spillSources.get(key)?.blocked, changedRange!, result.kind);
       if (!restore && !changedRange && !changedMembership && sameCache) continue;
-      const savedRange = dynamicRange ?? pending.get(key)?.dynamicRange;
+      const savedRange = dynamicRange ?? (pending.get(key) as Record<string, any>)?.dynamicRange;
       const metadata = cell.formula?.dynamicMetadata;
       const normalize = needsXlsxDynamicUriEdit(metadata);
       if (normalize) dynamicMetadataPart = metadata.partPath;
       // For an imported t=array the evaluator only emits dynamicRange for
       // a spill-capable call with an explicit # / ANCHORARRAY consumer.
-      const restoreDynamic = restore || pending.get(key)?.restoreDynamic;
+      const restoreDynamic = restore || (pending.get(key) as Record<string, any>)?.restoreDynamic;
       if (restore) structuralChanges.push(Object.freeze({kind:'property',nodeId,property:'formulaKind',
         before:'array',after:'dynamicArray'}));
       const metadataOnly = restore && !changedRange && sameCache && !pending.has(key);
@@ -216,7 +216,7 @@ export function recalculateXlsxAst(ast, selection, options) {
       if(retire)vacated.add(cell.reference);
       // A successful provider refresh supplies the new cache. Disconnection
       // must keep the captured values, including their resolved dependents.
-      const saved = selection.providerRefresh ? undefined : sourceCache(key, cell, pending.get(key));
+      const saved = selection.providerRefresh ? undefined : sourceCache(key, cell, pending.get(key) as SpreadsheetEdit);
       pending.set(key, { sheetId, reference: cell.reference, result,
         ...(saved ? { sourceCache: saved } : {}),
         ...(fieldError && !sameCache ? {fieldError} : {}),
@@ -234,12 +234,12 @@ export function recalculateXlsxAst(ast, selection, options) {
       // resurrect the previous rich error on reopen. Retain unrelated cm and vm records.
       // Direct references can inherit the source's vm via assign. Replace
       // only a resolved field error when recording its propagated value.
-      const inherited = fieldError?.propagated && cell.metadata?.richValue &&
+      const inherited = (fieldError as Exclude<typeof fieldError, "" | false | 0>)?.propagated && cell.metadata?.richValue &&
         resolveRichError({kind:'error',code:'#VALUE!'},cell.metadata).errorType === 12;
       if (!sameCache && (cell.content?.fallbackCode || inherited) && metadataCatalog) {
         bindings??=createMetadataBindingPlanner(metadataCatalog);
         const records=bindings.filter(cell,()=>true);
-        records.valueMetadata=records.valueMetadata.filter(r=>r.type.name!==XLSX_RICH_VALUE_METADATA_NAME);
+        records.valueMetadata=records.valueMetadata.filter((r: Record<string, any>)=>r.type.name!==XLSX_RICH_VALUE_METADATA_NAME);
         bindings.update(cell.reference,cell,records);
       }
       if (!sameCache) structuralChanges.push(Object.freeze({ kind: 'property', nodeId, property: 'formulaCache', before: cell.content, after: content }));
@@ -253,7 +253,7 @@ export function recalculateXlsxAst(ast, selection, options) {
     }
     changes.set(sheetId, cells);
     changedParts.push(sheet.partPath);
-    const update = cell => {
+    const update = (cell: XlsxWorksheetCellModel) => {
         const value = cells.get(cell.reference);
         if (!value) return cell;
         const content = value.kind === 'text' ? Object.freeze({ kind: 'formulaString', value: value.value })
@@ -261,16 +261,16 @@ export function recalculateXlsxAst(ast, selection, options) {
         cell=binding?.cells.get(cell.reference)??cell;
         const saved = recovered.get(cell.reference);
         if (saved) {
-          const { formulaResultSource, ...rest } = cell;
+          const { formulaResultSource, ...rest } = cell as Record<string, any>;
           return Object.freeze({ ...rest, content: saved.content, storageType: saved.storageType });
         }
         const range = ranges.get(cell.reference);
-        const restore = pending.get(sheetId+'!'+cell.reference)?.restoreDynamic;
+        const restore = (pending.get(sheetId+'!'+cell.reference) as Record<string, any>)?.restoreDynamic;
         const formula = restore || range ? Object.freeze({ ...cell.formula,
           ...(restore ? { kind:'dynamicArray' } : {}), ...(range ? {range} : {}) }) : cell.formula;
-        const storageType = { text: 'str', error: 'e', boolean: 'b' }[value.kind];
+        const storageType = ({ text: 'str', error: 'e', boolean: 'b' } as Record<string, string>)[value.kind];
         const member=calculation.arrayFollowers.get(sheetId+'!'+cell.reference);
-        const next={...cell,content,storageType,formulaResultSource:'calculated',...(formula?{formula}:{})};
+        const next: Record<string, any>={...cell,content,storageType,formulaResultSource:'calculated',...(formula?{formula}:{})};
         if (cell.formula && (!cell.displayImage || cell.displayImage.derived)) {
           const image = calculatedDisplayImage(ast.workbook.displayImages,value);
           if (image) next.displayImage = image;
@@ -291,7 +291,7 @@ export function recalculateXlsxAst(ast, selection, options) {
     } else {
       for (let i=0; i<originals.length; i++) originals[i] = update(originals[i]);
     }
-    const updated = Object.freeze(vacated.size ? originals.filter(cell=>!vacated.has(cell.reference)) : originals);
+    const updated = Object.freeze(vacated.size ? originals.filter((cell: Record<string, unknown>)=>!vacated.has(cell.reference)) : originals);
     let cellPresentations=sheet.cellPresentations;
     if(vacated.size && cellPresentations){
       cellPresentations=new Map(cellPresentations);
@@ -304,7 +304,7 @@ export function recalculateXlsxAst(ast, selection, options) {
   // The workbook is part of this edit even for a standalone recalculate.
   if (omittedSpill) changedParts.push(ast.source.workbookPart);
   if (dynamicMetadataPart) changedParts.push(dynamicMetadataPart);
-  if (pending.values().some(edit => edit.fieldError)) changedParts.push(...xlsxErrorCacheParts(ast));
+  if ((pending.values() as MapIterator<SpreadsheetEdit> & { some(predicate: (edit: SpreadsheetEdit) => boolean): boolean }).some((edit: SpreadsheetEdit) => edit.fieldError)) changedParts.push(...xlsxErrorCacheParts(ast));
   const calculationFinished = unavailable.size === 0;
   const previous = selection.previousScalarAst;
   const mode = previous?.workbook.calculation;
@@ -313,18 +313,18 @@ export function recalculateXlsxAst(ast, selection, options) {
   if (mode?.mode === 'auto' && mode.calculationCompleted && !mode.fullCalculationOnLoad &&
       !mode.forceFullCalculation && !previous.workbook.calculationChain?.omissions &&
       !previous.parseDiagnostics.length &&
-      !previous.metadataCatalog && previous.gridEdits.every(edit => edit.scalarCacheCurrent) &&
+      !previous.metadataCatalog && previous.gridEdits.every((edit: SpreadsheetEdit) => edit.scalarCacheCurrent) &&
       calculation.scalarCaches && !omittedSpill && !metadataEdits.length &&
-      ast.gridEdits.every(edit => (edit.kind === 'sheet.setCell' || edit.kind === 'sheet.setTypedCell') &&
+      ast.gridEdits.every((edit: SpreadsheetEdit) => (edit.kind === 'sheet.setCell' || edit.kind === 'sheet.setTypedCell') &&
         !edit.formula && !edit.metadataPlan)) {
-    const gridEdits = Object.freeze(ast.gridEdits.map(edit => edit.scalarCacheCurrent ? edit :
+    const gridEdits = Object.freeze(ast.gridEdits.map((edit: SpreadsheetEdit) => edit.scalarCacheCurrent ? edit :
       Object.freeze({ ...edit, scalarCacheCurrent: true })));
     ast = Object.freeze({ ...ast, gridEdits });
     if (plan) dependencyPlans.set(ast, plan);
   }
   if (!changes.size) return { ast, changed: false, changedParts: [], calculationFinished, metrics };
   const dateSystem = xlsxCalendarSystem(ast.workbook);
-  const projectCell = (cell, result, model) => {
+  const projectCell = (cell: Record<string, any>, result: Record<string, any>, model: Record<string, any>) => {
     let value = result.value ?? result.code ?? '';
     let rawValue = String(value);
     if (result.kind === 'boolean') {
@@ -336,7 +336,7 @@ export function recalculateXlsxAst(ast, selection, options) {
     if (ast.workbook.displayImages && (cell.cellImage?.displayMode!==undefined || result.kind==='text')) {
       const slot=cellOffset(model.cells,parseXlsxCellReference(cell.ref));
       const binding=model.cells[slot]?.displayImage;
-      if (binding?.picture) next.cellImage=displayImagePreview(binding);
+      if (binding?.picture) (next as Record<string, any>).cellImage=displayImagePreview(binding);
       else if (cell.cellImage?.displayMode!==undefined) delete next.cellImage;
     }
     if (result.kind !== 'number' && result.kind !== 'text') return Object.freeze(next);
@@ -349,7 +349,7 @@ export function recalculateXlsxAst(ast, selection, options) {
     return Object.freeze(display);
   };
   const workbookPreview = ast.preview.workbook;
-  const sheets = workbookPreview.sheets.map(sheet => {
+  const sheets = workbookPreview.sheets.map((sheet: Record<string, any>) => {
     const cells = changes.get(sheet.id);
     if (!cells) return sheet;
     const model = worksheets.get(sheet.id);
@@ -360,30 +360,30 @@ export function recalculateXlsxAst(ast, selection, options) {
         const at = rowOffset(rows,index);
         const row = rows[at];
         if (row?.index !== index) continue;
-        rows[at] = Object.freeze({ ...row, cells: Object.freeze(row.cells.map(cell => cells.has(cell.ref)
+        rows[at] = Object.freeze({ ...row, cells: Object.freeze(row.cells.map((cell: Record<string, unknown>) => cells.has(cell.ref)
           ? projectCell(cell, cells.get(cell.ref), model) : cell)) });
       }
       return Object.freeze({ ...sheet, rows: Object.freeze(rows) });
     }
-    const rows = new Map(sheet.rows.map(row => [row.index, { ...row, cells: [...row.cells] }]));
+    const rows = new Map<number, Record<string, any>>(sheet.rows.map((row: Record<string, any>) => [row.index, { ...row, cells: [...row.cells] }]));
     const existing = new Set();
     for (const row of rows.values()) {
-      row.cells = row.cells.filter(cell=>!pending.get(sheet.id+'!'+cell.ref)?.retireFollower).map(cell => {
+      (row).cells = (row).cells.filter((cell: Record<string, unknown>)=>!(pending.get(sheet.id+'!'+cell.ref) as Record<string, any>)?.retireFollower).map((cell: Record<string, unknown>) => {
         if (!cells.has(cell.ref)) return cell;
         existing.add(cell.ref);
         return projectCell(cell, cells.get(cell.ref), model);
       });
     }
     for (const [ref, result] of cells) {
-      if (existing.has(ref) || pending.get(sheet.id+'!'+ref)?.retireFollower) continue;
+      if (existing.has(ref) || (pending.get(sheet.id+'!'+ref) as Record<string, any>)?.retireFollower) continue;
       const { row, column } = parseXlsxCellReference(ref);
-      const current = rows.get(row) ?? { index: row, cells: [] };
+      const current = (rows.get(row) ?? { index: row, cells: [] });
       current.cells.push(projectCell({ ref, row, column }, result, model));
-      current.cells.sort((a, b) => a.column - b.column);
+      current.cells.sort((a: Record<string, any>, b: Record<string, any>) => a.column - b.column);
       rows.set(row, current);
     }
-    return Object.freeze({ ...sheet, rows: Object.freeze([...rows.values()].sort((a, b) => a.index - b.index)
-      .map(row => Object.freeze({ ...row, cells: Object.freeze(row.cells) }))) });
+    return Object.freeze({ ...sheet, rows: Object.freeze([...rows.values()].sort((a: Record<string, any>, b: Record<string, any>) => a.index - b.index)
+      .map((row: Record<string, unknown>) => Object.freeze({ ...row, cells: Object.freeze(row.cells) }))) });
   });
   const meta = dirty(ast.meta);
   const changedNodeIds = Object.freeze([...new Set(structuralChanges.map(change => change.nodeId))]);

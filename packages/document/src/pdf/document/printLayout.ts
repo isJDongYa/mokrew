@@ -1,3 +1,4 @@
+import type { PdfDocumentMutation, PdfValue } from '../syntax/valueTypes.js';
 import { PdfParseBudget } from './pdfParseBudget.js';
 import { parsePdfDocumentHeader } from './pdfVersion.js';
 import { findLatestXrefMarker, parseClassicXrefSection } from './xref/classic.js';
@@ -28,7 +29,7 @@ export function parsePrintedPages(input: Uint8Array) {
   const revisions = buildPdfXrefRevisions(sections);
   const xref = { entries: mergePdfXrefEntries(sections, revisions), revisions };
   const { objects } = parsePdfObjectGraphFromXref(originalBytes, xref, budget);
-  const resolve = (value: unknown) => resolvePdfValue(objects, value);
+  const resolve = (value: unknown) => resolvePdfValue(objects, value as PdfValue | undefined);
   const catalog = resolve(trailer.entries.Root);
   if (!isPdfRef(trailer.entries.Root) || !isPdfDict(catalog) || pdfNameValue(catalog.entries.Type) !== 'Catalog')
     throw new Error('Invalid PDF print catalog.');
@@ -44,6 +45,6 @@ export function compilePrintedPages(document: PrintedDocument & {
   trailerEntries: Record<string, unknown>;
 }) {
   return createPdfIncrementalUpdate(document, {
-    objects: document.objectsToWrite, trailerEntries: document.trailerEntries,
+    objects: document.objectsToWrite as PdfDocumentMutation['objects'], trailerEntries: document.trailerEntries as Record<string, PdfValue>,
   });
 }

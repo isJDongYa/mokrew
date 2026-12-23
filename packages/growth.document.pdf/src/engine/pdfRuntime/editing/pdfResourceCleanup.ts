@@ -307,7 +307,7 @@ function scanResources(model:PdfDocumentModel,signal?:AbortSignal): Usage {
 type CleanupSource = PdfDocumentModel | ReturnType<typeof createPdfDocumentAst>;
 
 function cleanupModel(source:CleanupSource) {
-  const ast = source.kind===PDF_DOCUMENT_AST_KIND ? source : createPdfDocumentAst(source,{repairPageTree:false});
+  const ast = (source as {kind?: string}).kind===PDF_DOCUMENT_AST_KIND ? source : createPdfDocumentAst(source as PdfDocumentModel,{repairPageTree:false});
   return materializePdfDocumentAst(ast) as PdfDocumentModel;
 }
 

@@ -1,24 +1,24 @@
-// @ts-nocheck
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { cloneOoxmlNode, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import {
   allDescendants, attribute, descendants, elementChildren, findParent, firstChild, firstDescendant, insertBeforeNamedChildren, removeNode,
 } from '../presentation/editorXmlSupport.js';
 
 const timeLists = new Set(['childTnLst', 'subTnLst']);
-const plainName = name => ooxmlName('', name, '');
-const shapeReference = node => node.attributes.find(({ name }) => name.localName === 'spid' && !name.namespaceUri);
+const plainName = (name: string) => ooxmlName('', name, '');
+const shapeReference = (node: OoxmlXmlElement) => node.attributes.find(({ name }) => name.localName === 'spid' && !name.namespaceUri);
 
-function timeline(timing) {
-  const root = descendants(timing, 'cTn').find(node => attribute(node, 'nodeType') === 'tmRoot');
+function timeline(timing: OoxmlXmlElement | undefined) {
+  const root = descendants(timing!, 'cTn').find(node => attribute(node, 'nodeType') === 'tmRoot');
   return root ? { root, children: firstChild(root, 'childTnLst') } : undefined;
 }
 
-function pruneTimeBranch(node, shapes) {
+function pruneTimeBranch(node: OoxmlXmlElement, shapes: Pick<ReadonlySet<string>, 'has'>) {
   let refersToSelection = false;
   let hasForeignShape = false;
   let authoredChildTime = false;
   let retainedChildTime = false;
-  const prune = current => {
+  const prune = (current: OoxmlXmlElement) => {
     const ref = shapeReference(current);
     if (ref) {
       if (shapes.has(ref.value)) refersToSelection = true;
@@ -38,7 +38,7 @@ function pruneTimeBranch(node, shapes) {
   return !hasForeignShape && (retainedChildTime || !authoredChildTime && refersToSelection);
 }
 
-export function captureSelectedTiming(sourceTiming, shapes) {
+export function captureSelectedTiming(sourceTiming: OoxmlXmlElement | undefined, shapes: Pick<ReadonlySet<string>, 'has'>) {
   if (!sourceTiming) return undefined;
   const timing = cloneOoxmlNode(sourceTiming);
   const root = timeline(timing);
@@ -46,20 +46,20 @@ export function captureSelectedTiming(sourceTiming, shapes) {
   root.children.children = elementChildren(root.children).filter(node => pruneTimeBranch(node, shapes));
   const builds = firstChild(timing, 'bldLst');
   if (builds) {
-    builds.children = elementChildren(builds).filter(node => shapes.has(shapeReference(node)?.value));
+    builds.children = elementChildren(builds).filter(node => shapes.has(shapeReference(node)?.value!));
     if (!builds.children.length) removeNode(timing, builds);
   }
   if (!root.children.children.length && !builds?.children.length) return undefined;
   return timing;
 }
 
-function mainSequence(children) {
+function mainSequence(children: OoxmlXmlElement | undefined) {
   return elementChildren(children).flatMap(node => descendants(node, 'cTn'))
     .find(node => attribute(node, 'nodeType') === 'mainSeq');
 }
 
-export function replacePaintedTiming(slideRoot, shapeId) {
-  const timing = firstChild(slideRoot, 'timing');
+export function replacePaintedTiming(slideRoot: OoxmlXmlElement, shapeId: string) {
+  const timing = firstChild(slideRoot, 'timing')!;
   const positions = new Map();
   const effects = descendants(timing, 'cTn').filter(node => attribute(node, 'presetID')
     && attribute(firstDescendant(firstDescendant(node, 'cBhvr'), 'spTgt'), 'spid') === shapeId);
@@ -85,7 +85,7 @@ export function replacePaintedTiming(slideRoot, shapeId) {
   return positions;
 }
 
-export function mergeSelectedTiming(source, targetRoot, shapeIds, copyNamespaces, positions = new Map()) {
+export function mergeSelectedTiming(source: OoxmlXmlElement, targetRoot: OoxmlXmlElement, shapeIds: Map<string, any>, copyNamespaces: (...args: any[]) => any, positions = new Map()) {
   if (!source) return;
   for (const node of allDescendants(source)) {
     const ref = shapeReference(node);
@@ -101,7 +101,7 @@ export function mergeSelectedTiming(source, targetRoot, shapeIds, copyNamespaces
   const remap = new Map();
   const originalRootId = attribute(original.root, 'id');
   if (current?.root) remap.set(originalRootId, attribute(current.root, 'id'));
-  const used = new Set(descendants(target, 'cTn').map(node => attribute(node, 'id')));
+  const used = new Set(descendants(target!, 'cTn').map(node => attribute(node, 'id')));
   const srcMain = mainSequence(original.children);
   const destMain = mainSequence(current?.children);
   const srcMainChildren = firstChild(srcMain, 'childTnLst');
@@ -138,7 +138,7 @@ export function mergeSelectedTiming(source, targetRoot, shapeIds, copyNamespaces
     return;
   }
   if (!current?.children) throw new Error('PPTX destination timing tree has no root child list');
-  const moveFrom = parent => elementChildren(parent).map(node => {
+  const moveFrom = (parent: OoxmlXmlElement) => elementChildren(parent).map(node => {
     const ancestors = [];
     for (let ancestor = parent; ancestor; ancestor = findParent(source, ancestor)) {
       ancestors.push(ancestor);
@@ -147,10 +147,10 @@ export function mergeSelectedTiming(source, targetRoot, shapeIds, copyNamespaces
     copyNamespaces(node, ancestors);
     return node;
   });
-  const insert = (from, into) => into.children.splice(positions.get(into) ?? into.children.length, 0, ...moveFrom(from));
+  const insert = (from: OoxmlXmlElement, into: OoxmlXmlElement) => into.children.splice(positions.get(into) ?? into.children.length, 0, ...moveFrom(from));
   if (srcMainChildren && destMainChildren) {
     insert(srcMainChildren, destMainChildren);
-    const sequenceBranch = elementChildren(original.children).find(branch => descendants(branch, 'cTn').includes(srcMain));
+    const sequenceBranch = elementChildren(original.children).find(branch => descendants(branch, 'cTn').includes(srcMain!));
     if (sequenceBranch) removeNode(original.children, sequenceBranch);
   }
   insert(original.children, current.children);

@@ -71,7 +71,7 @@ function createDocumentSnapshot(filePath: string, document: ParsedPdfDocument, o
         const astSelection = pageSelection(page);
         const size = pageSize(page);
         const presentation = extractPdfPagePresentation(document as typeof document & PdfDocumentModel, page.dict, document.structure.namedDestinations,
-            page.inheritance.ancestors, document.version);
+            page.inheritance.ancestors, document.version!);
         return {
             pageNumber: page.pageNumber,
             width: size.width,
@@ -167,7 +167,7 @@ function createDocumentSnapshot(filePath: string, document: ParsedPdfDocument, o
         format: 'pdf',
         parser: 'native',
         filePath,
-        version: document.version,
+        version: document.version!,
         astRevision: document.astRevision,
         pageCount: document.pages.length,
         pageOffset,
@@ -368,7 +368,7 @@ class ParsedPdfPreviewDocumentSource {
         return text;
     }
     readFormData() {
-        return serializePdfXfdfFields(this.document.structure.formFields,this.document.model);
+        return serializePdfXfdfFields(this.document.structure.formFields,this.document.model as PdfDocumentModel | undefined);
     }
     readAnnotationData(selection: Record<string, any>) {
         return exportPdfAnnotations(this.document, selection, this.filePath.split(/[\\/]/u).at(-1) || 'Document.pdf');

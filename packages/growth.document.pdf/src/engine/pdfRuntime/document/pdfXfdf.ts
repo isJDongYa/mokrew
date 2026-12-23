@@ -1,31 +1,33 @@
-// @ts-nocheck
+import type { PdfFormFieldSnapshot } from '../pdfTypes.js';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 
 export const xfdfNamespace = 'http://ns.adobe.com/xfdf/';
-export const xfdfChildren = (node, name) => childOoxmlElements(node, xfdfNamespace, name);
+export const xfdfChildren = (node: unknown, name: string | undefined) => childOoxmlElements(node!, xfdfNamespace, name);
 
-function identifiers(model) {
+function identifiers(model: PdfDocumentModel) {
     const raw=model?.resolve(model.trailer?.entries.ID);
     return Array.isArray(raw)?raw.slice(0,2).map(id=>typeof id==='string'?Buffer.from(id,'latin1').toString('hex'):undefined):[];
 }
 
-export function pdfExchangeIds(model) {
-    const [original,modified]=identifiers(model);
+export function pdfExchangeIds(model: PdfDocumentModel | undefined) {
+    const [original,modified]=identifiers(model!);
     if(!original||!modified)return '';
     return '  <ids original="'+original+'" modified="'+modified+'"/>\n';
 }
 
-export function validatePdfExchangeIds(model,values) {
-    if(!model || !values.length)return;
+export function validatePdfExchangeIds(model: PdfDocumentModel,values: readonly (string | undefined)[] | undefined) {
+    if(!model || !values!.length)return;
     const target=identifiers(model);
-    for(const [index,value] of values.entries()){
+    for(const [index,value] of values!.entries()){
         if(value===undefined&&index===1)continue;
         if(!value || !/^(?:[a-f0-9]{2})+$/iu.test(value)||value.toLowerCase()!==target[index])
             throw new Error(index===0?'交换文件的原始文档标识不匹配。':'交换文件对应的文档版本已变化。');
     }
 }
 
-export function parsePdfXfdfRoot(bytes,model?:unknown) {
+export function parsePdfXfdfRoot(bytes: Uint8Array,model?:PdfDocumentModel) {
     const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le'
         : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8';
     const xml = new TextDecoder(encoding, { fatal: true }).decode(bytes);
@@ -38,15 +40,15 @@ export function parsePdfXfdfRoot(bytes,model?:unknown) {
     if (!root) throw new TypeError('The file does not contain an XFDF document');
     const ids=xfdfChildren(root,'ids');
     if(ids.length>1)throw new TypeError('XFDF 文档标识重复。');
-    if(ids.length)validatePdfExchangeIds(model,['original','modified'].map(key=>getOoxmlAttribute(ids[0],'',key)));
+    if(ids.length)validatePdfExchangeIds(model!,['original','modified'].map(key=>getOoxmlAttribute(ids[0],'',key)));
     return root;
 }
 
-export function parsePdfXfdfFields(bytes,model) {
+export function parsePdfXfdfFields(bytes: Buffer<ArrayBuffer>,model: PdfDocumentModel) {
     const root = parsePdfXfdfRoot(bytes,model);
     const children = xfdfChildren;
     const fields = new Map();
-    function visit(node, parents) {
+    function visit(node: OoxmlXmlElement, parents: string[]) {
         const name = getOoxmlAttribute(node, '', 'name');
         if (!name) throw new TypeError('XFDF field requires a name');
         const qualifiers = [...parents, name];
@@ -65,17 +67,17 @@ export function parsePdfXfdfFields(bytes,model) {
     return fields;
 }
 
-export function escapePdfXfdfText(text, attribute = false) {
+export function escapePdfXfdfText(text: string, attribute = false) {
     const value = text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/gu, '\ufffd')
         .replace(/&/gu, '&amp;').replace(/</gu, '&lt;').replace(/>/gu, '&gt;').replace(/\r/gu, '&#13;');
     return attribute ? value.replace(/"/gu, '&quot;').replace(/\n/gu, '&#10;').replace(/\t/gu, '&#9;') : value;
 }
 
-export function serializePdfXfdfFields(fields,model) {
+export function serializePdfXfdfFields(fields: PdfFormFieldSnapshot[],model: PdfDocumentModel | undefined) {
     const escapeXml = escapePdfXfdfText;
     const root = new Map();
     for (const field of fields) {
-        if (!field.terminal || !field.name || (field.flags ?? 0) & 4 || !['Tx', 'Ch', 'Btn'].includes(field.type)
+        if (!field.terminal || !field.name || (field.flags ?? 0) & 4 || !['Tx', 'Ch', 'Btn'].includes(field.type!)
             || field.type === 'Btn' && (field.flags ?? 0) & (1 << 16)) continue;
         const values = Array.isArray(field.value) ? field.value : [field.value];
         if (!values.length || !values.every(value => typeof value === 'string')) continue;
@@ -89,12 +91,12 @@ export function serializePdfXfdfFields(fields,model) {
         if (leaf.value && JSON.stringify(leaf.value) !== JSON.stringify(values)) throw new Error(`Ambiguous PDF field: ${field.name}`);
         leaf.value = values;
     }
-    function elements(branch, indent) {
+    function elements(branch: ReadonlyMap<string, { children: Map<string, any>; value?: string[] }>, indent: string): any {
         return [...branch].map(([name, node]) => {
             const children = elements(node.children, indent + '  ');
-            const values = (node.value ?? []).map(value => `<value>${escapeXml(value)}</value>`).join('');
+            const values = (node.value ?? []).map((value: string) => `<value>${escapeXml(value)}</value>`).join('');
             return `${indent}<field name="${escapeXml(name, true)}">${values}${children ? '\n' + children + '\n' + indent : ''}</field>`;
         }).join('\n');
     }
-    return `<?xml version="1.0" encoding="UTF-8"?>\n<xfdf xmlns="${xfdfNamespace}" xml:space="preserve">\n${pdfExchangeIds(model)}  <fields>\n${elements(root, '    ')}\n  </fields>\n</xfdf>\n`;
+    return `<?xml version="1.0" encoding="UTF-8"?>\n<xfdf xmlns="${xfdfNamespace}" xml:space="preserve">\n${pdfExchangeIds(model!)}  <fields>\n${elements(root, '    ')}\n  </fields>\n</xfdf>\n`;
 }

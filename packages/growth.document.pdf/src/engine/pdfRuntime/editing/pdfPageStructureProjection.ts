@@ -29,7 +29,7 @@ function kids(model:Model,value:unknown):unknown[]{
 }
 function parentPairs(model:Model,root:Entries) {
     const pairs=new Map<number,unknown>();
-    for(const {key,value} of collectPdfNumberTree(model,root.ParentTree).entries){
+    for(const {key,value} of collectPdfNumberTree(model,root.ParentTree as PdfValue | undefined).entries){
         if(!Number.isSafeInteger(key)||key<0||pairs.has(key))throw new Error('结构父树包含重复或无效的键。');
         pairs.set(key,value);
     }

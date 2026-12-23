@@ -18,7 +18,7 @@ export function arrangePptxAstShapes(ast: PresentationSnapshot, command: Present
   if (!isPptxShapeArrangement(command.kind!)) return undefined;
   const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
-  const slide = ast.presentation.slides[slideIndex];
+  const slide = ast.presentation.slides[slideIndex]!;
   const alignToSlide = command.kind === 'presentation.alignShapes' && command.relativeTo === 'slide';
   const minimum = alignToSlide ? 1 : command.kind === 'presentation.distributeShapes' ? 3 : 2;
   const ids = validatedIds(command.shapeIds, minimum);
@@ -33,8 +33,8 @@ export function arrangePptxAstShapes(ast: PresentationSnapshot, command: Present
   for (const shape of changed) assertTransformUnlocked(shape, transforms.get(shape.id)!);
 
   const changedIds = new Set(changed.map(({ id }) => id));
-  const elements = Object.freeze(slide.elements.map((shape: Record<string, any>) => changedIds.has(shape.id)
-    ? Object.freeze({ ...shape, ...transforms.get(shape.id), transformExplicit: true, meta: dirtyNodeMeta(shape.meta) })
+  const elements = Object.freeze(slide.elements.map(shape => changedIds.has(shape.id)
+    ? Object.freeze({ ...shape, ...transforms.get(shape.id), transformExplicit: true, meta: dirtyNodeMeta(shape.meta!) })
     : shape));
   const slides = [...ast.presentation.slides];
   const directElements = slide.directElements && Object.freeze(slide.directElements.map((shape: Record<string, any>) =>

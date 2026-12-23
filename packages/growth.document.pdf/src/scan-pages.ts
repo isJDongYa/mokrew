@@ -91,7 +91,7 @@ export async function scanCommands(source:ScanSource, canvas:CanvasEnvironment, 
     if (!input.mimeType.startsWith('image/')) throw new Error('The selected scan does not have a readable raster format');
     const ref=isPdfDict(table)?table.entries[image.name]:undefined;
     const stream=resolvePdfValue(source.document.objects,ref);
-    const masked=!!(stream?.dict?.entries.Mask || stream?.dict?.entries.SMask);
+    const masked=!!((stream as {dict?: {entries:Record<string,unknown>}} | undefined)?.dict?.entries.Mask || (stream as {dict?: {entries:Record<string,unknown>}} | undefined)?.dict?.entries.SMask);
     const hidden=Array.isArray(view.textItems) && view.textItems.some(raw=>{
       const item=record(raw);
       return item.source==='ocr'||item.paintsVisibleInk===false||item.glyphOutlineStatus==='not-painted';

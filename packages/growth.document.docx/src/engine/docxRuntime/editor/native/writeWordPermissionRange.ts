@@ -1,26 +1,26 @@
-// @ts-nocheck
+import type { WordAstContext, WordDocumentEditCommand } from '../../wordTypes.js';
 import { getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { insertCommentBoundary } from './wordDocumentEditor.part02.js';
 import { validatedTextOffset, wordVisibleTextLength } from './wordDocumentEditor.part03.js';
 import { requireParagraph } from './wordDocumentEditor.part04.js';
 import { descendantElementsByLocalName, findParent, isWord, removeNode, wordAttribute, wordElement } from './wordDocumentEditor.part09.js';
 
-export function writeWordPermissionRange(context, command) {
-  const all = name => descendantElementsByLocalName(context.root, name).filter(node => isWord(node, name));
+export function writeWordPermissionRange(context: WordAstContext, command: WordDocumentEditCommand) {
+  const all = (name: string) => descendantElementsByLocalName(context.root, name).filter(node => isWord(node, name));
   if (command.remove === true) {
     const id = typeof command.id === 'string' ? command.id : '';
     const pair = ['permStart', 'permEnd'].map(tag => all(tag).filter(node => getOoxmlAttribute(node, node.name.namespaceUri, 'id') === id));
     if (!id || pair.some(nodes => nodes.length !== 1)) throw new Error('允许编辑的区间已经变化，请重新选择');
     for (const [node] of pair) {
-      const parent = findParent(context.root, node);
-      if (parent) removeNode(parent, node);
+      const parent = findParent(context.root, node!);
+      if (parent) removeNode(parent, node!);
     }
     return;
   }
   const { start, end } = command.range ?? {};
   // The legacy unqualified command explicitly grants the selected span to
   // everyone. Never widen a named or malformed recipient to that default.
-  const recipient = key => {
+  const recipient = (key: string) => {
     if (command[key] !== undefined && command.range?.[key] !== undefined && command[key] !== command.range[key])
       throw new Error('允许编辑的用户或组存在冲突');
     return command[key] === undefined ? command.range?.[key] : command[key];

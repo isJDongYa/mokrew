@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { WordAstContext, WordDocumentEditCommand } from '../../wordTypes.js';
 import { newWordPart } from '../../ast/wordNodes.js';
 import path from 'node:path';
 import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
@@ -10,10 +10,10 @@ import { directWordChild, ensureContentTypeOverride, ensureNamespace, ensurePart
 
 const beforeNumbering = new Set(['pStyle', 'keepNext', 'keepLines', 'pageBreakBefore', 'framePr', 'widowControl']);
 
-export function writeWordListEdits(context, command) {
+export function writeWordListEdits(context: WordAstContext, command: WordDocumentEditCommand) {
   if (!context.root.name.prefix) ensureNamespace(context.root, context.wordPrefix, context.wordNamespace);
   const newId = command.create ? appendNumberingInstance(context, command.create) : undefined;
-  const continuations = (command.continuations ?? []).map(item => appendNumberingInstance(context, item));
+  const continuations = (command.continuations ?? []).map((item: any) => appendNumberingInstance(context, item));
   for (const edit of command.edits) {
     const paragraph = requireParagraph(context, edit.paragraphId);
     const properties = ensureWordChild(context, paragraph, 'pPr', 0);
@@ -36,8 +36,8 @@ export function writeWordListEdits(context, command) {
   }
 }
 
-function appendNumberingInstance(context, create) {
-  const { entries, partPath, wordNamespace, partChanges } = context;
+function appendNumberingInstance(context: WordAstContext, create: Record<string, any>) {
+  const { entries: _entries, partPath, wordNamespace, partChanges } = context;
   const folder = path.posix.dirname(partPath);
   const conventional = path.posix.join(folder, 'numbering.xml');
   const relation = partChanges.definitionPart('numbering', conventional);

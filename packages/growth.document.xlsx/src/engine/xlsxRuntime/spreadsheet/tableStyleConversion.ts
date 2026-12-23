@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { XlsxWorkbookSheetModel, XlsxWorksheetModel } from './spreadsheetTypes.js';
+import type { OoxmlXmlElement, XlsxCellRangeReference } from '@mokrew/document/opc/ooxml/index';
 import { ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { formatXlsxCellReference } from './cellReference.js';
@@ -9,7 +10,7 @@ import { resolveXlsxCells, resolveXlsxRows, selectedSheetData, updateXlsxWorkshe
 
 // Merge only the missing, newly styled cells and rows into the selected source
 // grid. Do not repeatedly enumerate the worksheet for each blank in a band.
-function insertMissing(parent, existing, missing) {
+function insertMissing(parent: OoxmlXmlElement, existing: readonly any[], missing: any) {
     if (!missing.length) return;
     const indices = new Map(existing.map(({element,index}) => [element,index]));
     const children = [];
@@ -23,7 +24,7 @@ function insertMissing(parent, existing, missing) {
     parent.children = children;
 }
 
-export function preserveTableAppearance(entries, sheet, worksheet, table, range) {
+export function preserveTableAppearance(entries: Map<string, Uint8Array>, sheet: XlsxWorkbookSheetModel, worksheet: XlsxWorksheetModel, table: Record<string, any>, range: XlsxCellRangeReference) {
     if (!table.style) return;
     const parsed = parseXlsxStylesModel(entries);
     const styles = parsed?.cellFormats.length ? parsed : defaultXlsxStylesModel();
@@ -48,7 +49,7 @@ export function preserveTableAppearance(entries, sheet, worksheet, table, range)
     const formats = new Map();
     const newRows = [];
     let changed = false, expanded = false;
-    const create = (parent,tag,r) => ooxmlElement(ooxmlName(parent.name.prefix,tag,ns),
+    const create = (parent: OoxmlXmlElement,tag: string,r: string) => ooxmlElement(ooxmlName(parent.name.prefix,tag,ns),
         [{name:ooxmlName('','r',''),value:r}]);
     for (let row=start.row;row<=end.row;row++) {
         const line = rowMap.get(row) ?? create(data,'row',String(row));

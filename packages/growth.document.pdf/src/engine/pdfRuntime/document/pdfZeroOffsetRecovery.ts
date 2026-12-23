@@ -99,7 +99,7 @@ export function preparePdfZeroOffsetRecovery(source:Uint8Array) {
         detached.push({object:edge.fromKey,field:'Parent',target:edge.toKey});
     }
     const ast = applyPdfDocumentAstMutation(original,{objects});
-    const expected = graphIdentity(ast);
+    const expected = graphIdentity(ast as Parameters<typeof graphIdentity>[0]);
     const retained = new Set(expected.keys);
     const unreachable = [...model.objects.keys()].filter(key=>!retained.has(key));
     const recovery = {

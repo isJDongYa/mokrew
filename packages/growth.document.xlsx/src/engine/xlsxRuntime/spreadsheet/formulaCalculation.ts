@@ -245,7 +245,7 @@ function indexXlsxModel(workbook: ReturnType<typeof parseXlsxWorkbookModel>, mod
                     for(const topic of tags) sensitive.get(topic).push([item.sheet.id,cell.reference]);
                 }
                 let volatile = false;
-                const areas = collectXlsxReferenceAreas(ast, item, cell, referenceContext, (name: string) => {
+                const areas = collectXlsxReferenceAreas(ast as Parameters<typeof collectXlsxReferenceAreas>[0], item, cell, referenceContext, (name: string) => {
                     volatile = true;
                     if (name !== 'GETPIVOTDATA') volatileInputs = true;
                 });

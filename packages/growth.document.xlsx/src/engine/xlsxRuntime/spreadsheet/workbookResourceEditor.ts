@@ -142,7 +142,7 @@ function editConnection(entries: Map<string, Uint8Array>, edit: Extract<XlsxWork
 function editPivotCache(entries: Map<string, Uint8Array>, edit: Extract<XlsxWorkbookResourceEdit, { kind: 'setPivotCache' | 'removePivotCache' }>): readonly string[] {
     validatePositiveId(edit.cacheId, 'pivot cache id');
     const context = workbookContext(entries);
-    const cache = context.model.pivotCaches.find(({ cacheId }) => cacheId === edit.cacheId);
+    const cache = context.model.pivotCaches.find(({ cacheId }: { cacheId: number }) => cacheId === edit.cacheId);
     if (!cache)
         throw new Error(`XLSX pivot cache was not found: ${edit.cacheId}`);
     if (edit.kind === 'setPivotCache') {
@@ -171,7 +171,7 @@ function editPivotCache(entries: Map<string, Uint8Array>, edit: Extract<XlsxWork
 }
 function removeExternalReference(entries: Map<string, Uint8Array>, { externalReferenceId, keepValues, part }: Record<string, any>): readonly string[] {
     const context = workbookContext(entries);
-    const reference = context.model.externalReferences.find(({ id }) => id === externalReferenceId);
+    const reference = context.model.externalReferences.find(({ id }: { id: string }) => id === externalReferenceId);
     if (!reference)
         throw new Error(`XLSX external reference was not found: ${externalReferenceId}`);
     const externalReferenceIndex = context.model.externalReferences.indexOf(reference) + 1;
@@ -257,7 +257,7 @@ function editCustomView(entries: Map<string, Uint8Array>, edit: Extract<XlsxWork
             container.children.push(element);
         setOptional(element, 'name', edit.name);
         setOptional(element, 'guid', edit.guid.toUpperCase());
-        setOptional(element, 'activeSheetId', context.model.sheets[edit.activeSheet].sheetId);
+        setOptional(element, 'activeSheetId', context.model.sheets[edit.activeSheet]!.sheetId);
         // Leave dimensions captured by the original window alone. Required
         // extents default to the current view, or zero for a headless book.
         if (getOoxmlAttribute(element, undefined, 'windowWidth') === undefined)

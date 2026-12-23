@@ -1,9 +1,9 @@
-// @ts-nocheck
+import type { PdfIndirectReadOptions } from '../valueTypes.js';
 import { PdfObjectParser } from './pdfObjectParser.js';
 import { matchesPdfKeyword, parsePdfStreamBoundary, skipPdfTrivia, } from './pdfStreamBoundaries.js';
 import { isPdfDict, isPdfRef } from '../pdfValues.js';
 import { PdfSyntaxError } from '../pdfSyntaxError.js';
-function endobjOffset(buffer, offset) {
+function endobjOffset(buffer: Buffer, offset: number) {
     const endOffset = skipPdfTrivia(buffer, offset);
     if (!matchesPdfKeyword(buffer, endOffset, 'endobj')) {
         throw new PdfSyntaxError('PDF indirect object must terminate with endobj', endOffset,
@@ -11,11 +11,11 @@ function endobjOffset(buffer, offset) {
     }
     return endOffset;
 }
-function readUnsignedInteger(buffer, offset) {
+function readUnsignedInteger(buffer: Buffer, offset: number) {
     let end = offset;
     let value = 0;
-    while (buffer[end] >= 0x30 && buffer[end] <= 0x39) {
-        value = value * 10 + buffer[end] - 0x30;
+    while (buffer[end]! >= 0x30 && buffer[end]! <= 0x39) {
+        value = value * 10 + buffer[end]! - 0x30;
         if (!Number.isSafeInteger(value)) throw new PdfSyntaxError('PDF indirect-object identity is out of range', offset);
         end += 1;
     }
@@ -24,15 +24,15 @@ function readUnsignedInteger(buffer, offset) {
 // Latin-1 has exactly one code unit per input byte. Share the same immutable
 // view throughout a graph walk, including indirect stream lengths. Creating a
 // new suffix for every xref entry otherwise copies quadratic amounts of data.
-export function createPdfIndirectObjectReader(buffer) {
-    let text;
-    return (offset,options={})=>readAt(buffer,offset,options,text ??= buffer.toString('latin1'));
+export function createPdfIndirectObjectReader(buffer: Buffer) {
+    let text: string | undefined;
+    return (offset: number,options: PdfIndirectReadOptions = {})=>readAt(buffer,offset,options,text ??= buffer.toString('latin1'));
 }
 
-export function parsePdfIndirectObjectAt(buffer, offset, options = {}) {
-    return readAt(buffer,offset,options);
+export function parsePdfIndirectObjectAt(buffer: Uint8Array, offset: number, options: Record<string, unknown> = {}) {
+    return readAt(buffer as Buffer,offset,options);
 }
-function readAt(buffer,offset,options,text) {
+function readAt(buffer: Buffer,offset: number,options: PdfIndirectReadOptions,text?: string) {
     if (!Number.isSafeInteger(offset) || offset < 0 || offset >= buffer.length) return null;
     const first = readUnsignedInteger(buffer, skipPdfTrivia(buffer, offset));
     if (!first) return null;
@@ -80,7 +80,7 @@ function readAt(buffer,offset,options,text) {
         }
         const endOffset = endobjOffset(buffer, boundary.endOffset);
         const value = {
-            kind: 'stream',
+            kind: 'stream' as const,
             dict: parsedValue,
             data: boundary.data,
             source: {

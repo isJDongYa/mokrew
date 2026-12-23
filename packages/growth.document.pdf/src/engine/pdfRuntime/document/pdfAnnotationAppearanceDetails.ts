@@ -49,7 +49,7 @@ export function extractPdfAnnotationBorderEffect(document: PdfDocumentModel, val
     }
     return Object.keys(snapshot).length > 0 ? snapshot : undefined;
 }
-export function extractPdfAnnotationIconFit(document: PdfDocumentModel, value: PdfValue | undefined) {
+export function extractPdfAnnotationIconFit(document: Pick<PdfDocumentModel, 'objects'>, value: PdfValue | undefined) {
     const fit = pdfStructureResolvedDict(document, value);
     if (!fit) return undefined;
     const resolve = (key: string) => pdfStructureResolvedValue(document, fit.entries[key]);

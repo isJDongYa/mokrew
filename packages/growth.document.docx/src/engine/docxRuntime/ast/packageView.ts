@@ -39,7 +39,7 @@ export type DocxPackageView = {
     parts: readonly { path: string; contentType?: string; representation: 'xml-ast' | 'deferred-resource' | 'opaque-part' }[];
   };
   xmlParts: readonly DocxXmlPart[];
-  container?: { auxiliary?: { attachments: readonly Attachment[] }; propertyParts?:{core?:string};properties?:{core?:Record<string,string>};coreDiagnostics?:readonly unknown[];
+  container?: { auxiliary?: { attachments: readonly Attachment[] }; propertyParts?:{core?:string};properties?:{core?:Record<string,unknown>};coreDiagnostics?:readonly unknown[];
     parts?:readonly {path:string;contentType?:string;retainedDigest?:string}[];relationshipSets:Parameters<typeof docxReferenceProblems>[1]; missingTargets?:readonly MissingDocxTarget[] };
   sourceMissingTargets?:readonly MissingDocxTarget[];
   sourceReferenceProblems?:readonly ReferenceProblem[];

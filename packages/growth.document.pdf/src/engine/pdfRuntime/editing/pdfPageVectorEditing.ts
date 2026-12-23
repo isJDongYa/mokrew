@@ -147,7 +147,7 @@ function selectedVectorPath(model: PdfDocument, { pageNumber, target }: VectorSe
     const resolved = model.resolve(raw);
     const contents: unknown[] = Array.isArray(resolved) ? [...resolved] : [raw];
     const source = { objectNumber: target.streamObjectNumber, generationNumber: target.streamGenerationNumber, kind: 'ref' };
-    const matching = contents.filter(entry => samePdfRef(entry, source));
+    const matching = contents.filter(entry => samePdfRef(entry as import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined, source as Parameters<typeof samePdfRef>[1]));
     if (matching.length !== 1) throw new RangeError('PDF vector path does not identify one stream occurrence on the selected page');
     const reference = matching[0] as StreamRef;
     const stream = model.resolve(reference) as Stream;
@@ -387,7 +387,7 @@ export function planPdfVectorGroup(model:PdfDocument,command:{kind:string;pageNu
 export function planPdfVectorOrder(model: PdfDocument, command: VectorOrder) {
     if (!['front', 'back'].includes(command.order)) throw new TypeError('Unknown PDF vector stacking order');
     const {page,contents,reference}=independentVectorPath(model,command);
-    const ordered = contents.filter(entry => !samePdfRef(entry, reference));
+    const ordered = contents.filter(entry => !samePdfRef(entry as import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined, reference));
     const objects: { ref: StreamRef; value: ReturnType<typeof pdfStream> | ReturnType<typeof pdfDict> }[] = [];
     const contentStreams: { ref: StreamRef; ast: ContentAst }[] = [];
     if (command.order === 'back') ordered.unshift(reference);

@@ -1,8 +1,8 @@
-// @ts-nocheck
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 
-export function pageStoryParagraphs(root, namespace) {
-  const word = (node, name) => node.name.namespaceUri === namespace && node.name.localName === name;
+export function pageStoryParagraphs(root: OoxmlXmlElement, namespace: string) {
+  const word = (node: OoxmlXmlElement, name: string) => node.name.namespaceUri === namespace && node.name.localName === name;
   return childOoxmlElements(root).filter(node => word(node, 'p')).map(paragraph => {
     const slots = [];
     let fieldDepth = 0;
@@ -21,6 +21,6 @@ export function pageStoryParagraphs(root, namespace) {
   });
 }
 
-export function pageStoryText(node) {
+export function pageStoryText(node: OoxmlXmlElement) {
   return node.children.filter(child => child.kind === 'text').map(child => child.value).join('');
 }

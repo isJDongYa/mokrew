@@ -1,4 +1,6 @@
-// @ts-nocheck
+import type { PdfOperation } from '../pdfTypes.js';
+import type { PdfDictValue, PdfRefValue, PdfStreamValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { privateValue } from '../privateEntries.js';
 import { createPdfAuthoredContentStreamAst, readEditedPdfContentStreams,
     readPdfDocumentContentStreamAst, replacePdfContentStreamAstNodes } from '../document/pdfDocumentContentAst.js';
@@ -18,40 +20,40 @@ import { isolatedFormTextNodes } from './pdfPageTextEditing.js';
 const shapeMarker = 'MokrewReusableShape';
 const privateMarker = 'MokrewFormInstance';
 const fillMarker = 'MokrewFormFill';
-const operator = (operator, operands = []) => ({ operator, operands });
+const operator = (operator: string, operands: any[] = []) => ({ operator, operands });
 
-function editingPage(model, pageNumber) {
+function editingPage(model: PdfDocumentModel, pageNumber: number) {
     const page = Number.isInteger(pageNumber) ? model.getPages()[pageNumber - 1] : undefined;
     if (!page || !isPdfRef(page.pageRef)) throw new RangeError('PDF Form edit requires an indirect page');
     const raw = page.dict.entries.Contents;
     const resolved = model.resolve(raw);
     const contents = Array.isArray(resolved) ? [...resolved] : raw == null ? [] : [raw];
     const resourceEntries = { ...page.resources.entries };
-    const xObjectEntries = { ...model.resolve(resourceEntries.XObject)?.entries };
+    const xObjectEntries = { ...(model.resolve(resourceEntries.XObject) as PdfDictValue)?.entries };
     return { page, contents, resourceEntries, xObjectEntries };
 }
 
-function mutation(model, context) {
+function mutation(model: PdfDocumentModel, context: Record<string, any>) {
     const { page, contents, resourceEntries, xObjectEntries } = context;
     let objectNumber = maxPdfObjectNumber(model);
-    const objects = [];
-    const contentStreams = [];
+    const objects: any[] = [];
+    const contentStreams: any[] = [];
     const pending = new Map();
     const next = () => pdfRef(++objectNumber);
-    const put = (reference, value) => {
+    const put = (reference: PdfRefValue, value: unknown) => {
         pending.set(objectKey(reference.objectNumber, reference.generationNumber), value);
         objects.push({ ref: reference, value });
         return reference;
     };
-    const resolve = value => (isPdfRef(value) ? pending.get(objectKey(value.objectNumber, value.generationNumber)) : undefined) ?? model.resolve(value);
-    const setContent = (ref, ast) => contentStreams.push({ ref, ast });
-    const author = (ref, operations, source) => setContent(ref, createPdfAuthoredContentStreamAst(model, ref, operations, source));
-    const stream = (program, metadata) => {
+    const resolve = (value: PdfRefValue) => (isPdfRef(value) ? pending.get(objectKey(value.objectNumber, value.generationNumber)) : undefined) ?? model.resolve(value);
+    const setContent = (ref: PdfRefValue, ast: Record<string, unknown>) => contentStreams.push({ ref, ast });
+    const author = (ref: PdfRefValue, operations: readonly any[], source?: Record<string, any>) => setContent(ref, createPdfAuthoredContentStreamAst(model, ref, operations, source as Parameters<typeof createPdfAuthoredContentStreamAst>[3]));
+    const stream = (program: any, metadata: Record<string, unknown>) => {
         const reference = put(next(), pdfStream(Buffer.alloc(0), metadata));
         author(reference, program);
         return reference;
     };
-    const attach = reference => {
+    const attach = (reference: PdfRefValue) => {
         let suffix = 1;
         while (Object.hasOwn(xObjectEntries, 'MokrewForm' + suffix)) suffix += 1;
         const name = 'MokrewForm' + suffix;
@@ -63,11 +65,11 @@ function mutation(model, context) {
         put(page.pageRef, pdfDict({ ...page.dict.entries, Resources:pdfDict(resourceEntries),
             Contents:contents.length === 1 ? contents[0] : contents }));
     };
-    const place = (name, x, y) => {
+    const place = (name: string, x: number, y: number) => {
         if (![x,y].every(value => Number.isFinite(value) && Math.abs(value) < 1e10)) {
             throw new RangeError('PDF Form placement needs finite coordinates');
         }
-        isolateVectorPaint(contents, resolve, stream);
+        isolateVectorPaint(contents, resolve as Parameters<typeof isolateVectorPaint>[1], stream as Parameters<typeof isolateVectorPaint>[2]);
         contents.push(stream([operator('q'), operator('cm', [1, 0, 0, 1, Number(x.toFixed(6)), Number(y.toFixed(6))]),
             operator('Do', [pdfName(name)]), operator('Q')],
             { MokrewFormPlacement:true }));
@@ -75,14 +77,14 @@ function mutation(model, context) {
     return { changes: { objects, contentStreams }, next, put, setContent, author, stream, attach, place, persistPage };
 }
 
-export function planPdfAddReusableForm(model, command) {
-    validatePdfVectorShape(command);
-    const context = editingPage(model, command.pageNumber);
+export function planPdfAddReusableForm(model: PdfDocumentModel, command: PdfOperation) {
+    validatePdfVectorShape(command as Parameters<typeof validatePdfVectorShape>[0]);
+    const context = editingPage(model, command.pageNumber!);
     const native = mutation(model, context);
     // The stream's axis-aligned BBox is also a clip. Reserve room for the authored
     // stroke, including the initial miter limit, before referencing the same stream.
     const padding = command.strokeColor ? command.strokeWidth * 5 : 0;
-    const root = native.stream(vectorProgram({ ...command, x:0, y:0 }), {
+    const root = native.stream(vectorProgram({ ...command, x:0, y:0 } as Parameters<typeof vectorProgram>[0]), {
         Type:pdfName('XObject'), Subtype:pdfName('Form'), FormType:1,
         BBox:[-padding, -padding, command.width + padding, command.height + padding],
         Resources:pdfDict({}), [shapeMarker]:pdfName(command.shape),
@@ -93,13 +95,13 @@ export function planPdfAddReusableForm(model, command) {
     return native.changes;
 }
 
-function selectedForm(model, command) {
-    const context = editingPage(model, command.pageNumber);
+function selectedForm(model: PdfDocumentModel, command: PdfOperation) {
+    const context = editingPage(model, command.pageNumber!);
     const target = command.target;
     if (!target || !Number.isSafeInteger(target.operatorIndex) || target.operatorIndex < 0) {
         throw new TypeError('PDF Form editing requires an occurrence target');
     }
-    const expected = { kind:'ref', objectNumber:target.streamObjectNumber, generationNumber:target.streamGenerationNumber };
+    const expected = { kind:'ref' as const, objectNumber:target.streamObjectNumber, generationNumber:target.streamGenerationNumber };
     const position = target.streamIndex;
     if (!Number.isSafeInteger(position) || position < 0 || !samePdfRef(context.contents[position], expected)) {
         throw new Error('PDF Form edit needs a uniquely identifiable page occurrence');
@@ -121,11 +123,11 @@ function selectedForm(model, command) {
     return { ...context, source, pageStream, ast, operatorIndex: target.operatorIndex, operation, name, reference, form, position };
 }
 
-export function validatePdfFormInstanceTarget(model,command) {
+export function validatePdfFormInstanceTarget(model: PdfDocumentModel,command: PdfOperation) {
     selectedForm(model,command);
 }
 
-export function planPdfPlaceReusableForm(model, command) {
+export function planPdfPlaceReusableForm(model: PdfDocumentModel, command: PdfOperation) {
     const context = selectedForm(model, command);
     if (!pdfNameValue(privateValue(context.form.dict.entries, shapeMarker))) throw new Error('The selected Form is not an authored reusable shape');
     const native = mutation(model, context);
@@ -134,17 +136,17 @@ export function planPdfPlaceReusableForm(model, command) {
     return native.changes;
 }
 
-function resourceCopy(model, value, native, copies, depth = 0) {
+function resourceCopy(model: PdfDocumentModel, value: PdfStreamValue, native: Record<string, any>, copies: Map<string, any>, depth = 0): any {
     if (depth > 96 || copies.size > 20_000) throw new RangeError('PDF Form resource graph exceeds editing limits');
     if (isPdfRef(value)) {
-        const key = objectKey(value.objectNumber, value.generationNumber);
+        const key = objectKey((value as Record<string, any>).objectNumber, (value as Record<string, any>).generationNumber);
         const original = model.resolve(value);
         if (original === undefined) throw new Error('PDF Form resource refers to a missing object');
-        if (['OCG', 'OCMD'].includes(pdfNameValue(original?.entries?.Type))) return value;
+        if (['OCG', 'OCMD'].includes(pdfNameValue((original as PdfDictValue)?.entries?.Type)!)) return value;
         if (copies.has(key)) return copies.get(key);
         const copy = native.next();
         copies.set(key, copy);
-        native.put(copy, resourceCopy(model, original, native, copies, depth + 1));
+        native.put(copy, resourceCopy(model, original as PdfStreamValue, native, copies, depth + 1));
         const edited = readEditedPdfContentStreams(model).get(key);
         if (edited) native.author(copy, edited.nodes, edited);
         return copy;
@@ -153,20 +155,20 @@ function resourceCopy(model, value, native, copies, depth = 0) {
     if (isPdfStream(value) || isPdfDict(value)) {
         const data = isPdfStream(value) ? value.data : undefined;
         const dictionary = data ? value.dict : value;
-        const { Length, ...entries } = dictionary.entries;
+        const { Length, ...entries } = (dictionary as PdfDictValue).entries;
         const type = pdfNameValue(entries.Type);
-        if (['Catalog', 'Page', 'Pages', 'StructTreeRoot', 'DPart', 'DPartRoot', 'Annot'].includes(type)
+        if (['Catalog', 'Page', 'Pages', 'StructTreeRoot', 'DPart', 'DPartRoot', 'Annot'].includes(type!)
             || entries.StructParent !== undefined || entries.StructParents !== undefined || data && entries.F !== undefined) {
             throw new Error('PDF Form resource includes a document-level or external association');
         }
-        const cloned = Object.fromEntries(Object.entries(data ? entries : dictionary.entries)
-            .map(([key, field]) => [key, key === 'OC' ? field : resourceCopy(model, field, native, copies, depth + 1)]));
+        const cloned = Object.fromEntries(Object.entries(data ? entries : (dictionary as PdfDictValue).entries)
+            .map(([key, field]) => [key, key === 'OC' ? field : resourceCopy(model, field as PdfStreamValue, native, copies, depth + 1)]));
         return data ? pdfStream(data, cloned) : pdfDict(cloned);
     }
     return value;
 }
 
-export function planPdfDetachFormInstance(model, command) {
+export function planPdfDetachFormInstance(model: PdfDocumentModel, command: PdfOperation) {
     const context = selectedForm(model, command);
     const { form, page } = context;
     const native = mutation(model, context);
@@ -192,21 +194,21 @@ export function planPdfDetachFormInstance(model, command) {
     return native.changes;
 }
 
-function replaceFormInvocation(model, context, native, replacementName) {
+function replaceFormInvocation(model: PdfDocumentModel, context: Record<string, any>, native: any, replacementName?: string) {
     const { ast, operation, operatorIndex } = context;
     const operators = replacementName === undefined ? ast.nodes.toSpliced(operatorIndex, 1)
         : ast.nodes.toSpliced(operatorIndex, 1, { ...operation, operands: [pdfName(replacementName)] });
     commitFormProgram(model,context,native,operators);
 }
 
-function transformCall(ast,i,matrix) {
+function transformCall(ast: Record<string, any>,i: number,matrix: any) {
     const nodes=ast.nodes,prior=nodes[i-1];
     const isolated=nodes[i-2]?.operator==='q' && prior?.operator==='cm' && nodes[i+1]?.operator==='Q';
     return isolated ? nodes.toSpliced(i-1,1,{...prior,operands:objectMatrix(multiplyPdfMatrix(prior.operands,matrix))}) :
         nodes.toSpliced(i,1,operator('q'),operator('cm',matrix),nodes[i],operator('Q'));
 }
 
-export function planPdfTransformFormInstance(model,command) {
+export function planPdfTransformFormInstance(model: PdfDocumentModel,command: PdfOperation) {
     const context=selectedForm(model,command);
     if(command.target.formPath)return isolateFormBranch(model,context,command,command.target.formPath);
     const native=mutation(model,context);
@@ -216,11 +218,11 @@ export function planPdfTransformFormInstance(model,command) {
     return native.changes;
 }
 
-function commitFormProgram(model,context,native,operators) {
+function commitFormProgram(model: PdfDocumentModel,context: Record<string, any>,native: Record<string, any>,operators: any[]) {
     const {ast,position,pageStream,contents,source,page}=context;
     const pageKey = objectKey(page.pageRef.objectNumber, page.pageRef.generationNumber);
     const incoming = model.objectReferences.incoming.get(objectKey(source.objectNumber, source.generationNumber)) ?? [];
-    const exclusive = contents.filter(ref => samePdfRef(ref, source)).length === 1 && incoming.every(owner => owner.fromKey === pageKey);
+    const exclusive = contents.filter((ref: any) => samePdfRef(ref, source)).length === 1 && incoming.every(owner => owner.fromKey === pageKey);
     if (!exclusive && page.dict.entries.StructParents !== undefined) throw new Error('PDF Form occurrence has shared tagged page content');
     if (exclusive) native.setContent(source, replacePdfContentStreamAstNodes(ast, operators));
     else {
@@ -232,14 +234,14 @@ function commitFormProgram(model,context,native,operators) {
     native.persistPage();
 }
 
-export function planPdfDeleteFormInstance(model, command) {
+export function planPdfDeleteFormInstance(model: PdfDocumentModel, command: PdfOperation) {
     const context = selectedForm(model, command);
     const native = mutation(model, context);
     replaceFormInvocation(model, context, native);
     return native.changes;
 }
 
-export function planPdfSetFormInstanceFill(model, command) {
+export function planPdfSetFormInstanceFill(model: PdfDocumentModel, command: PdfOperation) {
     validateRgb(command.fillColor);
     const context = selectedForm(model, command);
     const { form, reference } = context;
@@ -260,11 +262,11 @@ export function planPdfSetFormInstanceFill(model, command) {
     const colors = ast.nodes.filter(node => node.operator === 'rg' && !node.operandError);
     if (colors.length !== 1) throw new Error('The selected Form shape has no single editable RGB fill');
     const nodes = ast.nodes.map(node => node === colors[0]
-        ? { ...node, operands: command.fillColor.map(value => Number(value.toFixed(6))) } : node);
+        ? { ...node, operands: command.fillColor.map((value: number) => Number(value.toFixed(6))) } : node);
     return { objects: [], contentStreams: [{ ref: reference, ast: replacePdfContentStreamAstNodes(ast, nodes) }] };
 }
 
-export function pdfFormOccurrenceProperties(stream) {
+export function pdfFormOccurrenceProperties(stream: PdfStreamValue) {
     return {
         reusableShape: pdfNameValue(privateValue(stream.dict.entries, shapeMarker)),
         privateResources: privateValue(stream.dict.entries, privateMarker) === true,
@@ -274,7 +276,7 @@ export function pdfFormOccurrenceProperties(stream) {
 
 // Isolate only the selected chain of Do operations. Untouched resource
 // definitions (including very large image and mask streams) keep their refs.
-export function planPdfNestedImageReplacement(model, command) {
+export function planPdfNestedImageReplacement(model: PdfDocumentModel, command: PdfOperation) {
     const context = selectedForm(model,command);
     const path=command.target.nested;
     if (!path?.leaf || path.leaf.imageName!==command.imageName ||
@@ -282,12 +284,12 @@ export function planPdfNestedImageReplacement(model, command) {
     return isolateFormBranch(model,context,command,path,pdfImportedImage(command));
 }
 
-export function planPdfFormTextReplacement(model,command,environmentBonds) {
+export function planPdfFormTextReplacement(model: PdfDocumentModel,command: PdfOperation,environmentBonds: Record<string, unknown>) {
     const context=selectedForm(model,command);
     return isolateFormBranch(model,context,command,command.target.formText,undefined,environmentBonds);
 }
 
-function isolateFormBranch(model,context,command,path,replacement,environmentBonds) {
+function isolateFormBranch(model: PdfDocumentModel,context: Record<string, any>,command: PdfOperation,path: Record<string, any>,replacement?: Record<string, any> | undefined,environmentBonds?: Record<string, any>) {
     const {calls,leaf}=path;
     const transform=command.kind==='pdf.transformFormInstance';
     const reject=()=>{throw new Error(transform?'PDF 表单对象的调用路径已变化或无法安全分离':
@@ -299,7 +301,7 @@ function isolateFormBranch(model,context,command,path,replacement,environmentBon
         outer.streamGenerationNumber !== context.source.generationNumber || outer.formName !== context.name) reject();
     const native = mutation(model,context);
     const visited = new Set();
-    function copy(ref, depth,delta) {
+    function copy(ref: PdfRefValue, depth: number,delta: number[] | undefined) {
         const call = calls[depth];
         const key = objectKey(ref.objectNumber,ref.generationNumber);
         if (visited.has(key) || call.formObjectNumber !== ref.objectNumber ||
@@ -308,18 +310,18 @@ function isolateFormBranch(model,context,command,path,replacement,environmentBon
         const form = model.resolve(ref);
         if (!isPdfStream(form) || pdfNameValue(form.dict.entries.Subtype) !== 'Form'
             || ['F','Ref','StructParent','StructParents','OPI'].some(k=>Object.hasOwn(form.dict.entries,k))) reject();
-        const resources = model.resolve(form.dict.entries.Resources);
-        const xobjects = model.resolve(resources?.entries?.XObject);
+        const resources = model.resolve((form! as PdfStreamValue).dict.entries.Resources);
+        const xobjects = model.resolve((resources as PdfDictValue)?.entries?.XObject) as PdfDictValue;
         if (!isPdfDict(resources)) reject();
-        const ast = readPdfDocumentContentStreamAst(model,form,{ref});
+        const ast = readPdfDocumentContentStreamAst(model,form as Parameters<typeof readPdfDocumentContentStreamAst>[1],{ref});
         const last = depth+1 === calls.length;
         if (!replacement && !transform) {
             if (ast.opaque || ast.nodes.some(node=>node.operator==='W'||node.operator==='W*')) reject();
             if (last) {
                 const nodes=isolatedFormTextNodes(model,context.page,ref,ast,command,environmentBonds);
                 if (!nodes) return;
-                const {Length,...metadata}=form.dict.entries;
-                const clone=native.put(native.next(),pdfStream(form.data,metadata));
+                const {Length,...metadata}=(form! as PdfStreamValue).dict.entries;
+                const clone=native.put(native.next(),pdfStream((form! as PdfStreamValue).data,metadata));
                 native.author(clone,nodes,ast);
                 return clone;
             }
@@ -332,17 +334,17 @@ function isolateFormBranch(model,context,command,path,replacement,environmentBon
         if (ast.opaque || next.streamObjectNumber !== ref.objectNumber || next.streamGenerationNumber !== ref.generationNumber
             || !Number.isSafeInteger(index) || !node || node.operator !== 'Do' || node.operandError ||
             node.meta?.nodeId !== next.nodeId || node.operands.length!==1 || pdfNameValue(node.operands[0]) !== name) reject();
-        const original = xobjects.entries[name];
+        const original: PdfRefValue = xobjects.entries[name]! as PdfRefValue;
         if (!isPdfRef(original)) reject();
         if (transform) {
-            delta=localFormMatrix(ast,model.resolve(form.dict.entries.Matrix)??[1,0,0,1,0,0],index,delta);
+            delta=localFormMatrix(ast,model.resolve((form! as PdfStreamValue).dict.entries.Matrix)??[1,0,0,1,0,0],index,delta);
             if(last) {
                 const part=model.resolve(original);
                 if(!isPdfStream(part) || pdfNameValue(part.dict.entries.Subtype)!=='Form' ||
                    original.objectNumber!==leaf.formObjectNumber || original.generationNumber!==leaf.formGenerationNumber ||
                    ['F','Ref','StructParent','StructParents','OPI'].some(k=>Object.hasOwn(part.dict.entries,k))) reject();
-                const {Length,...metadata}=form.dict.entries;
-                const clone=native.put(native.next(),pdfStream(form.data,metadata));
+                const {Length,...metadata}=(form! as PdfStreamValue).dict.entries;
+                const clone=native.put(native.next(),pdfStream((form! as PdfStreamValue).data,metadata));
                 native.author(clone,transformCall(ast,index,delta),ast);
                 return clone;
             }
@@ -356,7 +358,7 @@ function isolateFormBranch(model,context,command,path,replacement,environmentBon
             if (!local || original.objectNumber!==leaf.imageObjectNumber || original.generationNumber!==leaf.imageGenerationNumber
                 || !isPdfStream(image) || pdfNameValue(image.dict.entries.Subtype)!=='Image'
                 || ['StructParent','Alternates','ImageMask','OPI','F'].some(k=>image.dict.entries[k]!==undefined)) reject();
-            child = addPdfImageObjects(replacement,native.next,native.put,image,model);
+            child = addPdfImageObjects(replacement!,native.next,native.put,image,model);
         } else {
             child=copy(original,depth+1,delta);
             if (!child) return;
@@ -366,14 +368,14 @@ function isolateFormBranch(model,context,command,path,replacement,environmentBon
         while (Object.hasOwn(entries,prefix+suffix)) suffix++;
         const alias=prefix+suffix;
         entries[alias]=child;
-        nodes[index]={...node,operands:[pdfName(alias)]};
+        nodes[index]={...node!,operands:[pdfName(alias)]};
         if (last && (command.fit==='contain' || command.fit==='cover')) {
-            const local=pdfImageEditContext(ref,index,ast.nodes,name);
-            fitReplacement(nodes,{fit:command.fit,target:local.target},replacement);
+            const local=pdfImageEditContext(ref,index,ast.nodes as Parameters<typeof pdfImageEditContext>[2],name);
+            fitReplacement(nodes,{fit:command.fit,target:local!.target},replacement!);
         }
-        const {Length,...metadata}=form.dict.entries;
-        const cloned = native.put(native.next(),pdfStream(form.data,{...metadata,
-            Resources:pdfDict({...resources.entries,XObject:pdfDict(entries)})}));
+        const {Length,...metadata}=(form! as PdfStreamValue).dict.entries;
+        const cloned = native.put(native.next(),pdfStream((form! as PdfStreamValue).data,{...metadata,
+            Resources:pdfDict({...(resources as PdfDictValue).entries,XObject:pdfDict(entries)})}));
         native.author(cloned,nodes,ast);
         return cloned;
     }

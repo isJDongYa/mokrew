@@ -1,15 +1,16 @@
-// @ts-nocheck
+import type { PresentationNamespaces } from '../presentationTypes.js';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { cloneOoxmlNode } from '@mokrew/document/opc/ooxml/xmlAst';
 import { elementChildren, firstChild, insertBeforeNamedChildren, removeNode } from '../presentation/editorXmlSupport.js';
 
 const styleSlots = new Set(['noFill', 'solidFill', 'gradFill', 'blipFill', 'pattFill', 'grpFill', 'ln',
   'effectLst', 'effectDag', 'scene3d', 'sp3d']);
 
-export function pptxDrawingFormatProperties(shape) {
+export function pptxDrawingFormatProperties(shape: OoxmlXmlElement | undefined) {
   return firstChild(shape, 'spPr') ?? firstChild(shape, 'grpSpPr');
 }
 
-export function capturePptxShapeFormat(source, profile, group, inheritNamespaces) {
+export function capturePptxShapeFormat(source: OoxmlXmlElement | undefined, profile: Pick<PresentationNamespaces, 'presentationml' | 'drawingml' | 'relationshipAttributes'>, group: boolean, inheritNamespaces: (...args: any[]) => any) {
   const sourceProperties = pptxDrawingFormatProperties(source);
   if (!sourceProperties) throw new Error('PPTX format painting requires drawing objects with native shape properties');
   const properties = elementChildren(sourceProperties).filter(node => isStyle(node, profile)
@@ -21,7 +22,7 @@ export function capturePptxShapeFormat(source, profile, group, inheritNamespaces
   return { properties, style };
 }
 
-export function applyPptxShapeFormat(target, format, profile) {
+export function applyPptxShapeFormat(target: OoxmlXmlElement, format: Record<string, any>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   const properties = pptxDrawingFormatProperties(target);
   if (!properties) throw new Error('PPTX format painting requires drawing objects with native shape properties');
   properties.children = properties.children.filter(node => node.kind !== 'element' || !isStyle(node, profile));
@@ -31,6 +32,6 @@ export function applyPptxShapeFormat(target, format, profile) {
   if (format.style) insertBeforeNamedChildren(target, cloneOoxmlNode(format.style), ['txBody', 'extLst']);
 }
 
-function isStyle({ name }, profile) {
+function isStyle({ name }: Pick<OoxmlXmlElement, 'name'>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   return name.namespaceUri === profile.drawingml && styleSlots.has(name.localName);
 }

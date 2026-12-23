@@ -1,8 +1,8 @@
-// @ts-nocheck
+import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { pdfDocumentPartIndex } from '../document/pdfDocumentPartStructure.js';
 import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 
-export function planPdfDocumentPartRanges(model, changes, pages = model.getPages()) {
+export function planPdfDocumentPartRanges(model: PdfDocumentModel, changes: any[], pages = model.getPages()) {
   if (!Array.isArray(changes) || !changes.length || changes.length > pages.length) {
     throw new TypeError('PDF document parts require a range edit');
   }
@@ -22,7 +22,7 @@ export function planPdfDocumentPartRanges(model, changes, pages = model.getPages
   const intervals = [];
   let next = 1;
   for (const leaf of leaves) {
-    const { start, end } = byId.get(leaf.id);
+    const { start, end } = byId.get(leaf.id) as Record<string, any>;
     if (start !== next) throw new RangeError('PDF document parts must cover every page once in tree order');
     next = end + 1;
     const leafRef = tree.references.get(leaf.id);
@@ -36,7 +36,7 @@ export function planPdfDocumentPartRanges(model, changes, pages = model.getPages
   return { assignments, intervals };
 }
 
-export function writePdfDocumentPartRanges(context, ranges) {
+export function writePdfDocumentPartRanges(context: Record<string, any>, ranges: any[]) {
   const { model, pendingDict, replaceEntries, virtualPages, sameRef } = context;
   const { assignments, intervals } = planPdfDocumentPartRanges(model, ranges, virtualPages);
   for (const { leafRef, first, last } of intervals) {

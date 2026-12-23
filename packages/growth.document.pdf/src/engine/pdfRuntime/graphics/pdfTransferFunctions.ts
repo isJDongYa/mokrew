@@ -10,7 +10,7 @@ function sourceSnapshot(value: PdfValue | undefined): string | undefined {
 function sampledPdfTransferFunction(objects: Map<string, PdfIndirectObject>, value: PdfValue, minimum: number): PdfScalarTransferFunctionSnapshot | null {
     const context = {
         resolveValue(input: unknown) {
-            return typeof input === 'undefined' ? undefined : resolvePdfValue(objects, input);
+            return typeof input === 'undefined' ? undefined : resolvePdfValue(objects, input as PdfValue | undefined);
         },
         decodeStream(stream: PdfFunctionStream) {
             const pdfStream = stream;

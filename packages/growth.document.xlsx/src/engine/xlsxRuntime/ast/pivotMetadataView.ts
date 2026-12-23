@@ -193,7 +193,7 @@ export function xlsxPivotOutline(catalog: XlsxPivotMetadata | undefined, partPat
           return item.kind==='grand'||cacheIndex===undefined?null:cache?.fields[row]?.sharedItems?.[cacheIndex];
         }),
         names:cache?.fields.map(f=>f.name),source:cache?.source,cacheId:cache?.cacheId,
-        hierarchy:table.rowAxis&&table.rowAxis.fields.length>1&&canRebuildPivotRows(table,cache)?
+        hierarchy:table.rowAxis&&table.rowAxis.fields.length>1&&canRebuildPivotRows(table,cache!)?
           table.rowAxis.items?.map((item,index,rows)=>{
             const field=table.rowAxis!.fields[item.repeat],next=rows[index+1];
             if(field===undefined||item.repeat>=table.rowAxis!.fields.length-1||item.kind==='grand'||item.kind==='blank')return null;

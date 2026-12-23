@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { PdfValue, PdfXrefSectionSource } from '../../syntax/valueTypes.js';
 import { PdfObjectParser } from '../../syntax/objectParser/pdfObjectParser.js';
 import { pdfNumericValue as numericValue } from '../../syntax/pdfValueAccessors.js';
 import { isPdfDict, objectKey } from '../../syntax/pdfValues.js';
@@ -8,42 +8,42 @@ import type { PdfParseBudget } from '../pdfParseBudget.js';
 
 type ClassicOptions = { parseBudget?: PdfParseBudget; tableText?: () => string };
 
-export function isWhitespace(char) {
+export function isWhitespace(char: string) {
     return char === '\x00' || char === '\t' || char === '\n' || char === '\f' || char === '\r' || char === ' ';
 }
-export function skipWhitespace(text, index) {
+export function skipWhitespace(text: string, index: number) {
     while (index < text.length && isWhitespace(text[index] ?? '')) {
         index += 1;
     }
     return index;
 }
-export function readToken(text, index) {
+export function readToken(text: string, index: number) {
     index = skipWhitespace(text, index);
     const start = index;
     // "trailer<<" is legal. PDF delimiters terminate a keyword without
     // whitespace. Leave the dictionary delimiter to the object parser.
-    while (index < text.length && !isPdfDelimiter(text[index])) {
+    while (index < text.length && !isPdfDelimiter(text[index]!)) {
         index += 1;
     }
     return { token: text.slice(start, index), next: index };
 }
-export function findLatestXrefMarker(buffer, text = buffer.toString('latin1')) {
+export function findLatestXrefMarker(buffer: Buffer, text = buffer.toString('latin1')) {
     const pattern = /(?:^|[\r\n])[\t ]*startxref[\x00\t\n\f\r ]+(\d+)[\x00\t\n\f\r ]+%%EOF(?=[\x00\t\n\f\r ]|$)/gu;
     let latest = null;
     let match;
     while ((match = pattern.exec(text)) !== null) {
         const keywordOffset = match.index + match[0].indexOf('startxref');
-        const offsetStart = match.index + match[0].indexOf(match[1], match[0].indexOf('startxref') + 9);
+        const offsetStart = match.index + match[0].indexOf(match[1]!, match[0].indexOf('startxref') + 9);
         latest = { offset: Number(match[1]), keywordOffset, endOffset: pattern.lastIndex,
-            offsetSpan: { startOffset: offsetStart, endOffset: offsetStart + match[1].length } };
+            offsetSpan: { startOffset: offsetStart, endOffset: offsetStart + match[1]!.length } };
     }
     return latest;
 }
-export function pdfOffsetFromValue(value) {
+export function pdfOffsetFromValue(value: PdfValue | undefined) {
     const offset = numericValue(value);
     return offset !== null && Number.isSafeInteger(offset) && offset >= 0 ? offset : null;
 }
-export function parseClassicXrefSection(buffer, startOffset, source, options: ClassicOptions = {}) {
+export function parseClassicXrefSection(buffer: Buffer, startOffset: number, source: PdfXrefSectionSource, options: ClassicOptions = {}) {
     if (buffer.toString('latin1',startOffset,startOffset + 4) !== 'xref') {
         return null;
     }
@@ -105,7 +105,7 @@ export function parseClassicXrefSection(buffer, startOffset, source, options: Cl
     }
     throw new PdfSyntaxError('PDF xref table is missing its trailer', buffer.length, 'unexpected-end');
 }
-function unsignedXrefInteger(token) {
+function unsignedXrefInteger(token: string) {
     if (!/^\d+$/u.test(token)) return null;
     const value = Number(token);
     return Number.isSafeInteger(value) ? value : null;

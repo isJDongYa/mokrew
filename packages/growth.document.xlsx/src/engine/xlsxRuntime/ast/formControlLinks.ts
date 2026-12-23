@@ -8,7 +8,7 @@ type Control = {
   value?:number; min?:number; max?:number; items?:string[]; readOnly?:boolean; radioIndex?:number; disabled?:boolean;
 };
 
-function area(ast:XlsxReadAst, owner:string, address:string) {
+function area(ast:Omit<XlsxReadAst, "kind">, owner:string, address:string) {
   const range=typeof address==='string' && sheetRange(address);
   if (!range) return;
   const sheet=range.sheet===undefined ? ast.worksheets.get(owner) :
@@ -22,7 +22,7 @@ function area(ast:XlsxReadAst, owner:string, address:string) {
   return {sheet,start,end,length,reference:prefix+absolute(start)+(length===1 ? '' : ':'+absolute(end))};
 }
 
-function inputItems(ast:XlsxReadAst, owner:string,address:string) {
+function inputItems(ast:Omit<XlsxReadAst, "kind">, owner:string,address:string) {
   const range=area(ast,owner,address);
   if (!range) return;
   const {sheet,start,end,length}=range;
@@ -41,7 +41,7 @@ export function prepareXlsxFormControl(ast:XlsxReadAst,command:Record<string,unk
   return {...command,...list};
 }
 
-function linkedValue(ast:XlsxReadAst, owner:string, address:string) {
+function linkedValue(ast:Omit<XlsxReadAst, "kind">, owner:string, address:string) {
   const range=area(ast,owner,address);
   if (range?.length!==1) return;
   const {sheet,start}=range;
@@ -70,7 +70,7 @@ function state(control:Control,value:ReturnType<typeof linkedValue>) {
 
 // Linked cells and list ranges are the live values. Preserve a conflicting
 // source cache for the editor without changing the part on a read-only open.
-export function bindXlsxControlState(ast:XlsxReadAst,worksheets:Map<string,unknown>,options:{deferInputRanges?:boolean}={}) {
+export function bindXlsxControlState(ast:Omit<XlsxReadAst, "kind"> & {conditionalStyles?: readonly unknown[]},worksheets:Map<string,unknown>,options:{deferInputRanges?:boolean}={}) {
   for (const owner of ast.worksheets.values()) {
     if (!owner.drawings?.some(obj=>obj.control)) continue;
     let changed=false;

@@ -35,7 +35,7 @@ export function inspectPdfPublicKeyHandler(objects: Map<string, import('@mokrew/
   }
   const recipientEnvelopes: PdfPublicKeyHandler['recipientEnvelopes'] = [];
   for (const [location, reference] of candidates) {
-    const envelopes = resolvePdfValue(objects,reference);
+    const envelopes = resolvePdfValue(objects,reference as import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined);
     for (const entry of Array.isArray(envelopes) ? envelopes : [envelopes]) {
       const body = resolvePdfValue(objects,entry);
       if (typeof body !== 'string') continue;

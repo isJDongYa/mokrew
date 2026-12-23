@@ -1,19 +1,30 @@
-// @ts-nocheck
+import type { OoxmlXmlElement, OoxmlXmlNode } from '../opc/ooxml/types.js';
 import { ooxmlElement, ooxmlName, serializeOoxmlXml } from '../opc/ooxml/xmlAst.js';
 import { createChartWorkbook, officeChartSeriesReferences } from './chartWorkbookCreation.js';
 export { CHART_WORKBOOK_TYPE, createChartWorkbook, officeChartSeriesReferences, newChartWorkbookAst, stagedOfficeChartWorksheet } from './chartWorkbookCreation.js';
 export type { OfficeChartSeriesData } from './chartWorkbookCreation.js';
 
+import type { OfficeChartSeriesData } from './chartWorkbookCreation.js';
+
+type ChartOptions = {
+  profile: { conformance: string; chart: string; drawingml: string; relationshipAttributes: string };
+  workbookRelationshipId: string;
+  chartType: keyof typeof CHART_TYPES;
+  title?: string;
+  series: readonly OfficeChartSeriesData[];
+  explicitPaint?: boolean;
+};
+
 const XMLNS = 'http://www.w3.org/2000/xmlns/';
 const CHART_TYPES = Object.freeze({ bar: 'barChart', line: 'lineChart', pie: 'pieChart' });
 const COLORS = ['4279B5', 'D27645', '408370', '8A63A1', 'B79C46', '6890A1'];
 
-export function createOfficeChart(options) {
+export function createOfficeChart(options: ChartOptions) {
   const { chart, workbook } = createOfficeChartParts(options);
   return Object.freeze({ chartXml: serializeOoxmlXml(chart), workbook });
 }
 
-export function createOfficeChartParts({ profile, workbookRelationshipId, chartType, title = '', series, explicitPaint = false }, stageWorkbook?) {
+export function createOfficeChartParts({ profile, workbookRelationshipId, chartType, title = '', series, explicitPaint = false }: ChartOptions, stageWorkbook?: (series: OfficeChartSeriesData[], strict: boolean) => unknown) {
   const typeName = CHART_TYPES[chartType];
   if (!typeName) throw new TypeError(`Office chart type is unsupported: ${chartType}`);
   const values = validateOfficeChartSeries(series);
@@ -29,7 +40,7 @@ export function createOfficeChartParts({ profile, workbookRelationshipId, chartT
   if (chartType === 'line') plot.children.push(valueElement(c, 'grouping', 'standard'));
   if (chartType === 'pie') plot.children.push(valueElement(c, 'varyColors', '1'));
   plot.children.push(...values.map((item, index) => {
-    const child = seriesElement(c, item, index, workbook.references[index]);
+    const child = seriesElement(c, item, index, workbook.references[index]!);
     if (explicitPaint) applyOfficeChartSeriesPaint(child, a, chartType, index, item.values.length);
     return child;
   }));
@@ -54,18 +65,18 @@ export function createOfficeChartParts({ profile, workbookRelationshipId, chartT
   ], [valueElement(c, 'autoUpdate', '0')])]);
 
   return Object.freeze({
-    chart: { kind: 'document', declarations: [], children: [chartSpace] },
-    workbook: stageWorkbook ? stageWorkbook(values, strict) : workbook.bytes,
+    chart: { kind: 'document' as const, declarations: [], children: [chartSpace] },
+    workbook: stageWorkbook ? stageWorkbook(values, strict) : (workbook as ReturnType<typeof createChartWorkbook>).bytes,
   });
 }
 
-export function applyOfficeChartSeriesPaint(series, a, type, index, count = 0) {
+export function applyOfficeChartSeriesPaint(series: OoxmlXmlElement, a: string, type: string, index: number, count = 0) {
   const { namespaceUri: c, prefix } = series.name;
-  const chartNode = (name, children = []) => ooxmlElement(ooxmlName(prefix, name, c), [], children);
-  const color = index => ooxmlElement(ooxmlName('a', 'solidFill', a), [], [
+  const chartNode = (name: string, children: OoxmlXmlElement[] = []) => ooxmlElement(ooxmlName(prefix, name, c), [], children);
+  const color = (index: number) => ooxmlElement(ooxmlName('a', 'solidFill', a), [], [
     ooxmlElement(ooxmlName('a', 'srgbClr', a), [unqualified('val', COLORS[index % COLORS.length])]),
   ]);
-  const chartPaint = name => name.kind === 'element' && name.name.namespaceUri === c && name.name.localName === 'spPr';
+  const chartPaint = (name: OoxmlXmlNode): name is OoxmlXmlElement => name.kind === 'element' && name.name.namespaceUri === c && name.name.localName === 'spPr';
   const beforeData = series.children.findIndex(node => node.kind === 'element' && !['idx', 'order', 'tx'].includes(node.name.localName));
   if (type === 'pie') {
     series.children.splice(beforeData, 0, ...Array.from({ length: count }, (_, item) => chartNode('dPt', [
@@ -78,7 +89,7 @@ export function applyOfficeChartSeriesPaint(series, a, type, index, count = 0) {
     properties = chartNode('spPr');
     series.children.splice(beforeData < 0 ? series.children.length : beforeData, 0, properties);
   }
-  const fill = properties.children.find(child => child.kind === 'element' && child.name.namespaceUri === a
+  const fill = properties.children.find((child): child is OoxmlXmlElement => child.kind === 'element' && child.name.namespaceUri === a
       && ['noFill', 'solidFill', 'gradFill', 'blipFill', 'pattFill', 'grpFill'].includes(child.name.localName));
   if (type === 'bar' && !fill) {
     const afterGeometry = properties.children.findIndex(child => child.kind === 'element'
@@ -94,7 +105,7 @@ export function applyOfficeChartSeriesPaint(series, a, type, index, count = 0) {
   }
 }
 
-function seriesElement(c, item, index, references) {
+function seriesElement(c: string, item: OfficeChartSeriesData, index: number, references: ReturnType<typeof officeChartSeriesReferences>) {
   return ooxmlElement(ooxmlName('c', 'ser', c), [], [
     valueElement(c, 'idx', index),
     valueElement(c, 'order', index),
@@ -104,7 +115,7 @@ function seriesElement(c, item, index, references) {
   ]);
 }
 
-function seriesReference(c, formula, values, numeric) {
+function seriesReference(c: string, formula: string, values: readonly (number | string)[], numeric: boolean) {
   return ooxmlElement(ooxmlName('c', numeric ? 'numRef' : 'strRef', c), [], [
     textElement('c', 'f', c, formula),
     ooxmlElement(ooxmlName('c', numeric ? 'numCache' : 'strCache', c), [], [
@@ -117,7 +128,7 @@ function seriesReference(c, formula, values, numeric) {
   ]);
 }
 
-function chartTitle(c, a, value) {
+function chartTitle(c: string, a: string, value: string) {
   return ooxmlElement(ooxmlName('c', 'title', c), [], [
     ooxmlElement(ooxmlName('c', 'tx', c), [], [
       ooxmlElement(ooxmlName('c', 'rich', c), [], [
@@ -132,7 +143,7 @@ function chartTitle(c, a, value) {
   ]);
 }
 
-function axis(c, kind, id, cross, position) {
+function axis(c: string, kind: string, id: string, cross: string, position: string) {
   return ooxmlElement(ooxmlName('c', kind, c), [], [
     valueElement(c, 'axId', id),
     ooxmlElement(ooxmlName('c', 'scaling', c), [], [valueElement(c, 'orientation', 'minMax')]),
@@ -143,9 +154,9 @@ function axis(c, kind, id, cross, position) {
   ]);
 }
 
-export function validateOfficeChartSeries(value) {
+export function validateOfficeChartSeries(value: readonly OfficeChartSeriesData[]): OfficeChartSeriesData[] {
   if (!Array.isArray(value) || value.length === 0) throw new TypeError('Office chart series must be a non-empty array');
-  return value.map((item, index) => {
+  return value.map((item: OfficeChartSeriesData, index) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) throw new TypeError(`Office chart series ${index} must be an object`);
     const name = requiredString(item.name, `series[${index}].name`);
     if (!Array.isArray(item.categories) || !Array.isArray(item.values) || item.categories.length !== item.values.length || item.values.length === 0) {
@@ -160,19 +171,19 @@ export function validateOfficeChartSeries(value) {
   });
 }
 
-function requiredString(value, name) {
+function requiredString(value: string, name: string) {
   if (typeof value !== 'string') throw new TypeError(`Office chart ${name} must be a string`);
   return value;
 }
 
-function unqualified(name, value) {
+function unqualified(name: string, value: string | number | undefined) {
   return { name: ooxmlName('', name, ''), value: String(value) };
 }
 
-function textElement(prefix, name, namespace, value) {
+function textElement(prefix: string, name: string, namespace: string, value: string | number) {
   return ooxmlElement(ooxmlName(prefix, name, namespace), [], [{ kind: 'text', value: String(value) }]);
 }
 
-function valueElement(c, name, value) {
+function valueElement(c: string, name: string, value: string | number) {
   return ooxmlElement(ooxmlName('c', name, c), [unqualified('val', value)]);
 }

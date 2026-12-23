@@ -37,7 +37,7 @@ export function planPdfLinearizedFirstWindow(prefix:Buffer,totalLength:number,
         if (!first || first.trailer.entries.Encrypt || first.trailer.entries.XRefStm) return fallback('xref');
         const {Size,Prev}=first.trailer.entries;
         if (!positive(Size as number)|| (Size! as number)>2_000_000 || !positive(Prev as number)|| Prev!<E! || (Prev! as number)>L) return fallback('xref');
-        const entries=mergePdfXrefEntries([first],[{index:0,sections:[first]}]);
+        const entries=mergePdfXrefEntries([first],[{index:0,sections:[first]}] as Parameters<typeof mergePdfXrefEntries>[1]);
         for (const e of entries.values()) {
             if (e.kind==='compressed' || e.kind==='in-use' && !(e.offset>0 && e.offset<E!)) return fallback('out-of-window');
         }
@@ -50,7 +50,7 @@ export function planPdfLinearizedFirstWindow(prefix:Buffer,totalLength:number,
             if (source.objectNumber===O) pageKey=key;
         }
         if (!pageKey || graph.objects.get(pageKey)?.value?.entries?.Type?.value!=='Page') return fallback('page');
-        const hints=readLinearizedHints({...graph,originalBytes:bytes},byOffset,H,N,Size);
+        const hints=readLinearizedHints({...graph,originalBytes:bytes} as Parameters<typeof readLinearizedHints>[0],byOffset,H,N,Size as number);
         const pageOffset=graph.objectSources.get(pageKey).offset;
         const size=hints.pageHints.pages[0]?.byteLength;
         if (hints.pageHints.firstPageOffset!==pageOffset || !size || pageOffset+size!==E)

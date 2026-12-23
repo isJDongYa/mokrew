@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PresentationDrawing, PresentationNamespaces, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
+import type { OoxmlPackageRelationship, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { ooxmlContentTypeForPart, parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
@@ -15,9 +16,9 @@ import {
 import { appendPptxCaptionMarkup, createPptxMediaExtension, createPptxMediaPicture } from '../presentation/mediaMarkup.js';
 import { writePptxContentDrawing } from './placeholderContent.js';
 
-export function writePptxMediaInsertion(entries, ast, { slideId, shapeId }, transient) {
+export function writePptxMediaInsertion(entries: Map<string, Uint8Array>, ast: PresentationSnapshot, { slideId, shapeId }: Record<string, any>, transient: Record<string, any>) {
   const changes = ast.mediaResourceChanges?.[slideId]?.[shapeId];
-  const slide = ast.presentation.slides.find(candidate => candidate.id === slideId);
+  const slide = ast.presentation.slides.find((candidate: PresentationSlide) => candidate.id === slideId);
   const shape = slide && findMediaShape(slide.elements, shapeId);
   if (shape && changes?.inserted !== undefined) {
     writeMediaShape(entries, slideId, shape, changes, ast.mediaAssets);
@@ -28,21 +29,21 @@ export function writePptxMediaInsertion(entries, ast, { slideId, shapeId }, tran
   }
 }
 
-export function writePptxMediaResources(entries, ast) {
+export function writePptxMediaResources(entries: Map<string, Uint8Array>, ast: {presentation: {slides: readonly {id: string; elements: readonly PresentationDrawing[]}[]}; mediaResourceChanges?: any; mediaAssets?: any}) {
   for (const slide of ast.presentation.slides) {
     const changes = ast.mediaResourceChanges?.[slide.id];
     if (!changes) continue;
     const media = new Map();
     collectMedia(slide.elements, media);
     for (const [shapeId, edit] of Object.entries(changes)) {
-      if (edit.inserted !== undefined) continue;
+      if ((edit as Record<string, any>).inserted !== undefined) continue;
       const element = media.get(shapeId);
-      if (element) writeMediaShape(entries, slide.id, element, edit, ast.mediaAssets);
+      if (element) writeMediaShape(entries, slide.id, element, edit as Record<string, any>, ast.mediaAssets);
     }
   }
 }
 
-function findMediaShape(elements, id) {
+function findMediaShape(elements: readonly any[], id: string): any {
   for (const element of elements) {
     if (element.id === id && (element.type === 'audio' || element.type === 'video')) return element;
     const nested = element.children && findMediaShape(element.children, id);
@@ -50,18 +51,18 @@ function findMediaShape(elements, id) {
   }
 }
 
-function collectMedia(elements, media) {
+function collectMedia(elements: readonly any[], media: Map<string, any>) {
   for (const element of elements) {
     if (element.type === 'video' || element.type === 'audio') media.set(element.id, element);
     if (element.children) collectMedia(element.children, media);
   }
 }
 
-function writeMediaShape(entries, slideId, element, edit, assets) {
+function writeMediaShape(entries: Map<string, Uint8Array>, slideId: string, element: PresentationDrawing, edit: Record<string, any>, assets: Record<string, any> | undefined) {
   const context = slideEditContext(entries, slideId);
   const { profile } = context.inspection;
   const upsert = [];
-  const retire = new Set();
+  const retire = new Set<string>();
   const displaced = new Set();
   let picture;
   if (edit.inserted !== undefined) {
@@ -78,7 +79,7 @@ function writeMediaShape(entries, slideId, element, edit, assets) {
   }
 
   if (edit.source && !edit.source.externalSource) {
-    writeAsset(context, assets, edit.source.resourceId);
+    writeAsset(context, assets!, edit.source.resourceId);
     if (edit.inserted === undefined) {
       replaceMediaLinks(context, picture, element, edit.source, upsert, retire, displaced);
     }
@@ -92,7 +93,7 @@ function writeMediaShape(entries, slideId, element, edit, assets) {
     writeRelationshipAttribute(blip, profile, 'embed', edit.poster?.relationshipId, edit.poster !== null);
     setOoxmlAttribute(blip, ooxmlName('r', 'link', profile.relationshipAttributes), undefined);
     if (edit.poster) {
-      writeAsset(context, assets, edit.poster.resourceId);
+      writeAsset(context, assets!, edit.poster.resourceId);
       upsert.push(relationship(context, edit.poster.relationshipId, profile.documentRelationships + '/image', edit.poster.resourceId));
     }
   }
@@ -100,7 +101,7 @@ function writeMediaShape(entries, slideId, element, edit, assets) {
   if (edit.captions?.length) {
     const extension = powerpoint2010Media(picture) ?? installCaptionMedia(context, picture, element, edit, upsert);
     for (const caption of edit.captions) {
-      writeAsset(context, assets, caption.resourceId);
+      writeAsset(context, assets!, caption.resourceId);
       appendPptxCaptionMarkup(profile, picture, extension, caption);
       upsert.push(relationship(context, caption.relationshipId, PPTX_MEDIA_TRACK_RELATIONSHIP, caption.resourceId));
     }
@@ -108,7 +109,7 @@ function writeMediaShape(entries, slideId, element, edit, assets) {
   if (edit.captionOrder) writeCaptionOrder(context, picture, edit.captionOrder, displaced, retire);
   const references = referencedPptxRelationshipIds(context.slideRoot);
   const removeIds = [...displaced].filter(id => !references.has(id));
-  updateOoxmlRelationships(entries, context.slide.partPath, { upsert, removeIds });
+  updateOoxmlRelationships(entries, context.slide.partPath, { upsert: upsert as OoxmlPackageRelationship[], removeIds: removeIds as string[] });
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
   removeUnusedPptxResourceRelationship(context, previousPoster);
   discardUnreferencedPptxAssets(entries, retire, { cleanupUnusedDefaults: true });
@@ -116,7 +117,7 @@ function writeMediaShape(entries, slideId, element, edit, assets) {
 
 // Reorder complete authored nodes, including any unrecognised attributes and
 // alternate blob relationships. Never reconstruct a track from the active URL.
-function writeCaptionOrder(context, picture, order, displaced, retire) {
+function writeCaptionOrder(context: Record<string, any>, picture: OoxmlXmlElement, order: any[], displaced: Set<unknown>, retire: Set<unknown>) {
   const { profile } = context.inspection;
   const ns = OOXML_NAMESPACE.powerpoint2017MediaTracks;
   const media = powerpoint2010Media(picture);
@@ -136,7 +137,7 @@ function writeCaptionOrder(context, picture, order, displaced, retire) {
     if (selected.has(id)) continue;
     for (const { name, value } of node.attributes) {
       if (name.namespaceUri !== profile.relationshipAttributes || !['embed', 'link'].includes(name.localName)) continue;
-      const link = context.slide.relationships.find(item => item.id === value && item.type === PPTX_MEDIA_TRACK_RELATIONSHIP);
+      const link = context.slide.relationships.find((item: Record<string, any>) => item.id === value && item.type === PPTX_MEDIA_TRACK_RELATIONSHIP);
       if (!link) continue;
       displaced.add(link.id);
       if (link.targetMode === 'Internal' && link.resolvedTarget) retire.add(link.resolvedTarget.replace(/[?#].*$/u, ''));
@@ -144,13 +145,13 @@ function writeCaptionOrder(context, picture, order, displaced, retire) {
   }
   const trackNodes = new Set(nodes);
   let cursor = 0;
-  list.children = list.children.flatMap(node => !trackNodes.has(node) ? [node]
-    : cursor < order.length ? [byId.get(order[cursor++])] : []);
+  list.children = list.children.flatMap(node => !trackNodes.has(node as OoxmlXmlElement) ? [node]
+    : cursor < order.length ? [byId.get(order[cursor++])] : []) as OoxmlXmlNode[];
 }
 
-function installCaptionMedia(context, picture, element, edit, upsert) {
+function installCaptionMedia(context: Record<string, any>, picture: OoxmlXmlElement, element: PresentationDrawing, edit: Record<string, any>, upsert: any[]) {
   const primary = upsert.find(item => item.id === element.relationshipId)
-    ?? context.slide.relationships.find(item => item.id === element.relationshipId);
+    ?? context.slide.relationships.find((item: Record<string, any>) => item.id === element.relationshipId);
   if (!primary || !edit.captionMediaRelationshipId) {
     throw new Error(`PPTX captioned video has no native media relationship: ${element.id}`);
   }
@@ -160,7 +161,7 @@ function installCaptionMedia(context, picture, element, edit, upsert) {
   return createPptxMediaExtension(context.inspection.profile, picture, edit.captionMediaRelationshipId, primary.targetMode === 'External');
 }
 
-function replaceMediaLinks(context, picture, element, source, upsert, retire, displaced) {
+function replaceMediaLinks(context: Record<string, any>, picture: OoxmlXmlElement, element: Record<string, any>, source: Record<string, any>, upsert: any[], retire: Set<unknown>, displaced: Set<unknown>) {
   const { profile } = context.inspection;
   const pml = profile.presentationml;
   const nonVisual = firstChildInNamespace(firstChildInNamespace(picture, 'nvPicPr', pml), 'nvPr', pml);
@@ -178,12 +179,12 @@ function replaceMediaLinks(context, picture, element, source, upsert, retire, di
   for (const [authored, nextId, kind, extension] of selected) {
     if (!nextId) continue;
     if (!authored) throw new Error('PPTX source media relationship disappeared before writeback');
-    const nativeLinks = authored.attributes.filter(({ name }) => name.namespaceUri === profile.relationshipAttributes
+    const nativeLinks = authored.attributes.filter(({ name }: Record<string, any>) => name.namespaceUri === profile.relationshipAttributes
       && ['link', 'embed'].includes(name.localName));
     if (!nativeLinks.length) throw new Error('PPTX source media relationship disappeared before writeback');
     for (const { name, value } of nativeLinks) {
       if (value !== nextId) displaced.add(value);
-      const previous = context.slide.relationships.find(item => item.id === value);
+      const previous = context.slide.relationships.find((item: Record<string, any>) => item.id === value);
       if (previous?.targetMode === 'Internal' && previous.resolvedTarget) retire.add(previous.resolvedTarget.replace(/[?#].*$/u, ''));
       setOoxmlAttribute(authored, name, undefined);
     }
@@ -196,7 +197,7 @@ function replaceMediaLinks(context, picture, element, source, upsert, retire, di
   }
 }
 
-function useAudioFile(picture, wavAudioFile) {
+function useAudioFile(picture: OoxmlXmlNode, wavAudioFile: OoxmlXmlElement) {
   const owner = findParent(picture, wavAudioFile);
   const { prefix, namespaceUri } = wavAudioFile.name;
   const replacement = ooxmlElement(ooxmlName(prefix, 'audioFile', namespaceUri),
@@ -205,16 +206,16 @@ function useAudioFile(picture, wavAudioFile) {
   return replacement;
 }
 
-function writeRelationshipAttribute(node, profile, name, id, declare) {
+function writeRelationshipAttribute(node: OoxmlXmlElement, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, name: string, id: string, declare: boolean) {
   if (declare) setOoxmlAttribute(node, ooxmlName('xmlns', 'r', OOXML_NAMESPACE.xmlns), profile.relationshipAttributes);
   setOoxmlAttribute(node, ooxmlName('r', name, profile.relationshipAttributes), id);
 }
 
-function relationship(context, id, type, part) {
+function relationship(context: Record<string, any>, id: string, type: string, part: string) {
   return { id, type, target: relativeTarget(context.slide.partPath, part), targetMode: 'Internal' };
 }
 
-function writeAsset(context, assets, part) {
+function writeAsset(context: Record<string, any>, assets: Record<string, any>, part: string) {
   const asset = assets[part];
   if (!asset) throw new Error('PPTX staged media bytes are missing: ' + part);
   const bytes = Buffer.from(asset.dataBase64, 'base64');
@@ -225,7 +226,7 @@ function writeAsset(context, assets, part) {
   if (mime !== asset.mimeType) updateOoxmlContentTypes(context.entries, { overrides: { [part]: asset.mimeType } });
 }
 
-export function discardUnreferencedPptxAssets(entries, candidates, { cleanupUnusedDefaults = false } = {}) {
+export function discardUnreferencedPptxAssets(entries: Map<string, Uint8Array>, candidates: ReadonlySet<string>, { cleanupUnusedDefaults = false }: Record<string, any> = {}) {
   if (!candidates.size) return;
   const referenced = new Set();
   for (const set of parseOoxmlPackageModel(entries, { allowUnnamedCustomProperties: true, packIri: true }).relationshipSets) {

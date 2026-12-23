@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
+import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { isPptxDiagramComposite } from '@mokrew/pptx-shared/pptx-diagram-layouts';
 import { randomUUID } from 'node:crypto';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -13,14 +14,14 @@ import { projectCurrentPptxDiagram } from './diagram.js';
 import { currentPptxDiagramPicture } from './diagramPicture.js';
 import { removePptxShapeTiming } from './removeShapeTiming.js';
 
-const label = value => Array.from(String(value ?? '').replace(/[\u0000-\u001f\ufffe\uffff]/gu,' ').trim()).slice(0,280).join('');
+const label = (value: string) => Array.from(String(value ?? '').replace(/[\u0000-\u001f\ufffe\uffff]/gu,' ').trim()).slice(0,280).join('');
 const editableMetadata = new Set(['clickAction','hoverAction','hidden','decorative']);
 
-export function createPptxAstDiagram(ast, command, sourceEntries) {
-  const slide = ast.presentation.slides.find(item => item.id === command.slideId);
+export function createPptxAstDiagram(ast: PresentationSnapshot, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries) {
+  const slide = ast.presentation.slides.find((item: PresentationSlide) => item.id === command.slideId);
   if (!slide) throw new Error('PPTX slide was not found: ' + command.slideId);
   const direct = slide.directElements ?? slide.elements;
-  const directIds = new Set(direct.map(shape => shape.id));
+  const directIds = new Set(direct.map((shape: Record<string, unknown>) => shape.id));
   const picture = command.kind === 'presentation.convertPicturesToDiagram';
   const placement = command.placeholderId === undefined ? undefined : pptxContentPlacement(ast,slide,command,'diagram');
   if (placement && (picture || !Array.isArray(command.labels) || command.labels.some(text => typeof text !== 'string' || !label(text)))) {
@@ -30,18 +31,18 @@ export function createPptxAstDiagram(ast, command, sourceEntries) {
   if (!Array.isArray(ids) || ids.length < (picture ? 2 : 1) || ids.length > 12 || new Set(ids).size !== ids.length) {
     throw new Error('Select a text list or between two and twelve embedded pictures');
   }
-  const selected = slide.elements.filter(shape => ids.includes(shape.id));
-  if (selected.length !== ids.length || selected.some(shape => !directIds.has(shape.id) || shape.placeholder && !placement
+  const selected = slide.elements.filter((shape: PresentationDrawing) => ids.includes(shape.id));
+  if (selected.length !== ids.length || selected.some((shape) => !directIds.has(shape.id) || shape.placeholder && !placement
     || shape.locks?.noSelect || shape.type !== (picture ? 'image' : 'shape')
     || shape.bounds.width <= 0 || shape.bounds.height <= 0)) {
     throw new Error('SmartArt conversion requires editable top-level objects with native bounds');
   }
-  const anchor = selected[0];
+  const anchor = selected[0]!;
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);
-  const cards = placement ? command.labels.map(text => ({ label:label(text), level:0 })) : picture ? selected.map(shape => ({
+  const cards = placement ? command.labels.map((text: string) => ({ label:label(text), level:0 })) : picture ? selected.map((shape: PresentationDrawing) => ({
     label:label(shape.description || shape.title || shape.name), size:shape.bounds,
     ...currentPptxDiagramPicture(ast,slide,shape,profile,sourceEntries),
-  })) : (anchor.textBody?.paragraphs ?? []).filter(item => item.text?.trim()).map(item => ({
+  })) : (anchor.textBody?.paragraphs ?? []).filter((item: Record<string, any>) => item.text?.trim()).map((item: Record<string, any>) => ({
     label: item.text, level: item.level ?? 0,
   }));
   if (cards.length < 2 || cards.length > 12) throw new Error('Select a text shape with two to twelve items');
@@ -50,9 +51,9 @@ export function createPptxAstDiagram(ast, command, sourceEntries) {
     if (picture ? layout !== 'picture' : !['process','hierarchy'].includes(layout) && !isPptxDiagramComposite(layout)) {
       throw new TypeError('The diagram layout does not match the source objects');
     }
-    if (layout === 'hierarchy' && !cards.some(card => card.level > 0)) {
+    if (layout === 'hierarchy' && !cards.some((card: Record<string, any>) => card.level > 0)) {
       for (const card of cards.slice(1)) card.level = 1;
-    } else if (!picture && layout !== 'hierarchy' && cards.some(card => card.level > 0)) {
+    } else if (!picture && layout !== 'hierarchy' && cards.some((card: Record<string, any>) => card.level > 0)) {
       throw new Error('Select a hierarchy layout to preserve a multi-level outline');
     }
   }
@@ -70,19 +71,19 @@ export function createPptxAstDiagram(ast, command, sourceEntries) {
   });
   const markup = Object.freeze(Object.fromEntries(Object.entries(documents).map(([slot, element]) => {
     const relationships = ['data','drawing'].includes(slot) ? images.map(({ id,relation }) => Object.freeze({
-      ...relation,id,target:relation.targetMode === 'External' ? relation.target : relativeTarget(parts[slot],relation.resolvedTarget),
+      ...relation,id,target:relation.targetMode === 'External' ? relation.target : relativeTarget(parts[slot as keyof typeof parts],relation.resolvedTarget),
     })) : [];
     if (slot === 'data') relationships.push(Object.freeze({
       id:relationshipIds.drawing,type:pptxDiagramCreationSlots.drawing.type,targetMode:'Internal',
       resolvedTarget:parts.drawing,target:relativeTarget(parts.data,parts.drawing),
     }));
     return [slot, Object.freeze({
-      partPath:parts[slot], syntax:freezePptxTextMarkup({kind:'document',children:[element]}),
+      partPath:parts[slot as keyof typeof parts], syntax:freezePptxTextMarkup({kind:'document',children:[element]}),
       relationships:Object.freeze(relationships),
     })];
   })));
   const diagram = projectCurrentPptxDiagram(ast,slide,markup,sourceEntries);
-  const shapeKey = id => 'pptx:shape:' + slide.id + ':' + id;
+  const shapeKey = (id: string) => 'pptx:shape:' + slide.id + ':' + id;
   const slideKey = 'pptx:slide:' + slide.id;
   const shape = withPptxContentPlaceholder(Object.freeze({
     type:'diagram',id:anchor.id,name:identity.name,title:anchor.title,description:anchor.description,
@@ -90,25 +91,25 @@ export function createPptxAstDiagram(ast, command, sourceEntries) {
     bounds,rotation:0,flipHorizontal:false,flipVertical:false,transformExplicit:true,locks:Object.freeze({}),
     graphicUri:profile.drawingml.replace(/\/main$/u,'/diagram'),
     relationshipIds:Object.freeze(Object.entries(relationshipIds).filter(([slot])=>slot!=='drawing').map(([,id])=>id)),
-    text:'',diagram,diagramMarkup:markup,meta:modified(anchor.meta),
+    text:'',diagram,diagramMarkup:markup,meta:modified(anchor.meta!),
   }), placement ? { ...placement, source:{ ...anchor,
     placeholderSources:Object.freeze({ ...anchor.placeholderSources, transform:'direct' }),
   } } : {});
-  const removed = new Set(selected.slice(1).map(item=>item.id));
+  const removed = new Set<string>(selected.slice(1).map((item)=>item.id));
   const changed = new Map();
-  const replace = (elements, changes) => Object.freeze(removeDrawings(elements,removed,changes)
-    .map(item=>item.id===anchor.id ? shape : item));
+  const replace = (elements: readonly PresentationDrawing[], changes?: ReadonlyMap<string, any>) => Object.freeze(removeDrawings(elements,removed,changes as Parameters<typeof removeDrawings>[2])
+    .map((item)=>item.id===anchor.id ? shape : item));
   const timing = removed.size ? removePptxShapeTiming(slide,removed) : undefined;
-  const slides = Object.freeze(ast.presentation.slides.map(item=>item===slide ? Object.freeze({
+  const slides = Object.freeze(ast.presentation.slides.map((item: PresentationSlide)=>item===slide ? Object.freeze({
     ...slide,...timing,elements:replace(slide.elements,changed),directElements:replace(direct),meta:modified(slide.meta),
   }) : item));
   const removedKeys = new Set([...removed].map(shapeKey));
   const anchorKey = shapeKey(anchor.id);
   const dirtyFields = Object.fromEntries(Object.entries(ast.dirtyFields).filter(([id])=>!removedKeys.has(id)));
-  dirtyFields[anchorKey] = Object.freeze((dirtyFields[anchorKey] ?? []).filter(field=>editableMetadata.has(field)));
-  dirtyFields[slideKey] = Object.freeze([...new Set([...(dirtyFields[slideKey] ?? []),'shapeTree',...(timing ? ['animations'] : [])])]);
+  dirtyFields[anchorKey] = Object.freeze(((dirtyFields[anchorKey] ?? []) as Record<string, any>).filter((field: any)=>editableMetadata.has(field)));
+  dirtyFields[slideKey] = Object.freeze([...new Set([...(dirtyFields[slideKey] ?? []) as any[],'shapeTree',...(timing ? ['animations'] : [])])]);
   const edits = Object.freeze({
-    kind:'insertDiagram',slideId:slide.id,shapeId:anchor.id,sourceIds:Object.freeze(selected.map(item=>item.id)),
+    kind:'insertDiagram',slideId:slide.id,shapeId:anchor.id,sourceIds:Object.freeze(selected.map((item)=>item.id)),
     identity, syntax:freezePptxTextMarkup(graphic), markup, relationshipIds,
     ...(placement ? { placeholder:placement.placeholder } : {}),
   });
@@ -120,7 +121,7 @@ export function createPptxAstDiagram(ast, command, sourceEntries) {
       ...(text ? { textBodiesBySlide:Object.freeze({...ast.textBodiesBySlide,[slide.id]:Object.freeze({...text,
         boxes:Object.freeze(Object.fromEntries(Object.entries(text.boxes).filter(([id])=>!ids.includes(id)))),
       })}) } : {}),
-      dirtyNodeIds:Object.freeze([...new Set([...ast.dirtyNodeIds.filter(id=>!removedKeys.has(id)),...changedNodeIds])]),
+      dirtyNodeIds:Object.freeze([...new Set([...ast.dirtyNodeIds.filter((id: string)=>!removedKeys.has(id)),...changedNodeIds])]),
       dirtyFields:Object.freeze(dirtyFields),
       shapeStructureEdits:Object.freeze([...ast.shapeStructureEdits,edits]),
     }),
@@ -133,11 +134,11 @@ export function createPptxAstDiagram(ast, command, sourceEntries) {
   });
 }
 
-function modified(meta) {
+function modified(meta: Record<string, unknown>) {
   return meta.dirtyState === 'created' || meta.dirtyState === 'modified' ? meta : createNodeMeta({...meta,dirtyState:'modified'});
 }
 
-function unionBounds(shapes) {
+function unionBounds(shapes: readonly PresentationDrawing[]) {
   const boxes = shapes.map(shape=>shape.bounds);
   const x = Math.min(...boxes.map(box=>box.x)), y = Math.min(...boxes.map(box=>box.y));
   const width = Math.max(...boxes.map(box=>box.x+box.width)) - x;
@@ -145,8 +146,8 @@ function unionBounds(shapes) {
   return Object.freeze({x,y,width,height});
 }
 
-function allocateDiagramRelationshipIds(ast, slideId, shapeId) {
-  const used = new Set(ast.source.relationshipSets.flatMap(set=>set.relationships.map(relation=>relation.id)));
+function allocateDiagramRelationshipIds(ast: PresentationSnapshot, slideId: string, shapeId: string) {
+  const used = new Set(ast.source.relationshipSets.flatMap((set: Record<string, any>)=>set.relationships.map((relation: Record<string, any>)=>relation.id)));
   for (const edit of ast.shapeStructureEdits) {
     if (edit.kind === 'insertDiagram') for (const id of Object.values(edit.relationshipIds)) used.add(id);
   }

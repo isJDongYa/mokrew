@@ -60,7 +60,7 @@ export const PPTX_STANDARD_COLOR_MAP: Readonly<Record<string, string>> = Object.
   hlink: 'hlink', folHlink: 'folHlink',
 });
 
-export function pptxTableThemeColors(theme: PresentationTheme) {
+export function pptxTableThemeColors(theme: PresentationTheme | undefined) {
   const colors: Readonly<Record<string, string | undefined>> = theme?.colors ?? {};
   return Object.freeze({ ...colors, ...Object.fromEntries(Object.entries(theme?.colorMap ?? PPTX_STANDARD_COLOR_MAP)
     .map(([role, key]) => [role, colors[key as string]])) });
@@ -82,7 +82,7 @@ export function parsePptxTableStyleCatalog(entries: OoxmlArchiveEntries, part: R
   return projectPptxTableStyleCatalog(source!, themes, { entries, packageModel, addResource });
 }
 
-export function projectPptxTableStyleCatalog(source: Record<string, any>, themes: any[], resources: any) {
+export function projectPptxTableStyleCatalog(source: Record<string, any>, themes: Map<string, PresentationTheme>, resources: any) {
   const root = source?.root;
   const nodes = elementChildren(root, 'tblStyle');
   const context = source && withPptxPartRelationships(resources, source.partPath);
@@ -90,7 +90,7 @@ export function projectPptxTableStyleCatalog(source: Record<string, any>, themes
     .map(node => [attribute(node, 'styleId')!.toUpperCase(), node]));
   const choices = new Map([[BUILTIN_MEDIUM_TABLE, 'Medium Style 2 – Accent 1'], [BUILTIN_GRID_TABLE, 'No Style, Table Grid']]);
   for (const [id, node] of definitions) choices.set(id, attribute(node, 'styleName') || id);
-  const resolve = (theme: PresentationTheme) => Object.freeze({
+  const resolve = (theme: PresentationTheme | undefined) => Object.freeze({
     [BUILTIN_MEDIUM_TABLE]: builtinTableStyle(theme, true),
     [BUILTIN_GRID_TABLE]: builtinTableStyle(theme, false),
     ...Object.fromEntries([...definitions].map(([id, node]) => [id, parseTableStyleRegions(node, theme, context)])),
@@ -99,11 +99,11 @@ export function projectPptxTableStyleCatalog(source: Record<string, any>, themes
     ...(source ? { source } : {}),
     defaultId: attribute(root, 'def')?.toUpperCase(),
     choices: Object.freeze([...choices].map(([id, name]) => Object.freeze({ id, name }))),
-    themes: Object.freeze(Object.fromEntries([...themes, ['default', undefined]].map(([path, theme]) => [path, resolve(theme)]))),
+    themes: Object.freeze(Object.fromEntries([...themes, ['default', undefined] as const].map(([path, theme]) => [path, resolve(theme)]))),
   });
 }
 
-function builtinTableStyle(theme: PresentationTheme, medium: boolean) {
+function builtinTableStyle(theme: PresentationTheme | undefined, medium: boolean) {
   const colors = pptxTableThemeColors(theme);
   const color = (scheme: string, fallback: string) => Object.freeze({ kind: 'solid', color: colors[scheme] ?? fallback, scheme });
   const ink = color('tx1', '#000000');
@@ -121,7 +121,7 @@ function builtinTableStyle(theme: PresentationTheme, medium: boolean) {
   });
 }
 
-function parseTableStyleRegions(style: OoxmlXmlElement, theme: PresentationTheme, context: Record<string, any> | undefined) {
+function parseTableStyleRegions(style: OoxmlXmlElement, theme: PresentationTheme | undefined, context: Record<string, any> | undefined) {
   const themeWithAliases = tableReferenceTheme(theme);
   const tableContext = { ...context, tablePaint: true };
   const background = firstChild(style, 'tblBg');
@@ -156,9 +156,9 @@ function parseTableStyleRegions(style: OoxmlXmlElement, theme: PresentationTheme
   return Object.freeze(Object.fromEntries(regions));
 }
 
-function tableReferenceTheme(theme: PresentationTheme) {
+function tableReferenceTheme(theme: PresentationTheme | undefined) {
   const effective = { ...theme, colors:pptxTableThemeColors(theme) };
-  const source = themeFormatNodes.get(theme);
+  const source = themeFormatNodes.get(theme!);
   if (source) themeFormatNodes.set(effective, source);
   return effective;
 }
@@ -418,7 +418,7 @@ export function parsePptxBackground(container: OoxmlXmlElement | undefined, them
   return Object.freeze({ kind: 'none', fill: Object.freeze({ kind: 'none' }) });
 }
 
-export function parsePptxTextBody(textBody: OoxmlXmlElement | undefined, theme?: PresentationTheme, relationships: Map<string, any> | Record<string, any>[] = new Map(), addResource = () => undefined, sourceContext?: any,
+export function parsePptxTextBody(textBody: OoxmlXmlElement | undefined, theme?: PresentationTheme, relationships: Map<string, any> | Record<string, any>[] = new Map(), addResource: (...args: any[]) => any = () => undefined, sourceContext?: any,
   inheritedListStyles: any[] = []) {
   if (!textBody) return Object.freeze({ paragraphs: Object.freeze([]), text: '' });
   const relationshipMap = relationships instanceof Map
@@ -461,7 +461,7 @@ export function parsePptxTextBody(textBody: OoxmlXmlElement | undefined, theme?:
       compatibleLineSpacing: optionalBoolean(attribute(bodyProperties, 'compatLnSpc')),
       spaceFirstLastParagraph: optionalBoolean(attribute(bodyProperties, 'spcFirstLastPara')),
       textWarp: readDrawingTextWarpProperties(bodyProperties),
-      ...projectPptxTextScene(bodyProperties, theme, { drawingml: bodyProperties?.name.namespaceUri }, parseColorNode, emuPoints, angle),
+      ...projectPptxTextScene(bodyProperties, theme, { drawingml: bodyProperties?.name.namespaceUri! }, parseColorNode, emuPoints, angle),
       rightToLeftColumns: optionalBoolean(attribute(bodyProperties, 'rtlCol')),
       overflow: firstChild(bodyProperties, 'spAutoFit') ? 'shape-autofit'
         : normalAutofit ? 'text-autofit'

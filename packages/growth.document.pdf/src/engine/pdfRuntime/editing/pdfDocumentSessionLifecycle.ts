@@ -116,8 +116,8 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
         } : {}),
       });
       const {ast:after, structuralChanges}=result;
-      const affectedPages=before===after?Object.freeze([]):pdfAffectedPages(before,after,structuralChanges,result.replayCommand as Parameters<typeof pdfAffectedPages>[3]);
-      return {...result, affectedPages, changes:pdfChangeLinks(before,after,structuralChanges)};
+      const affectedPages=before===after?Object.freeze([]):pdfAffectedPages(before,after as Parameters<typeof pdfAffectedPages>[1],structuralChanges,result.replayCommand as Parameters<typeof pdfAffectedPages>[3]);
+      return {...result, affectedPages, changes:pdfChangeLinks(before,after as Parameters<typeof pdfChangeLinks>[1],structuralChanges)};
     }
 
     // A stored command already owns its original timestamps, including the
@@ -137,7 +137,7 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
       }));
       clearOcrCandidates(before);
       attachmentResources.retire(before);
-      this.documentAst = after;
+      this.documentAst = after as typeof this.documentAst;
       this.model = after.model;
       this.cursor += 1;
       return Object.freeze({
@@ -266,8 +266,8 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
       }
       this.#protection?.close();
       this.history.splice(0);
-      this.documentAst = undefined;
-      this.#initialAst = undefined;
+      this.documentAst = undefined!;
+      this.#initialAst = undefined!;
       this.model = undefined;
       this.cursor = 0;
       this.cleanCursor = 0;

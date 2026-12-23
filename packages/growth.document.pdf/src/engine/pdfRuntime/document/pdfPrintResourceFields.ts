@@ -86,7 +86,7 @@ export function inspectPdfPrintResource(model:PdfDocumentModel,item:PdfPrintReso
         if(!Number.isSafeInteger(bytes) || dl!=null && (dl!==bytes || version<1.5))fail('DL',version<1.5?'version':'dimensions');
         if(resolve((e as Record<string, PdfValue>).F)==null){
             try {
-                if(decodePdfEmbeddedStreamData(model.objects,raw).length!==bytes)fail('Length','threshold-data');
+                if(decodePdfEmbeddedStreamData(model.objects,raw as Parameters<typeof decodePdfEmbeddedStreamData>[1]).length!==bytes)fail('Length','threshold-data');
             }catch{fail('Length','threshold-data')}
         }
         return {...basic,bytes,declared:dl,external:resolve((e as Record<string, PdfValue>).F)!=null};

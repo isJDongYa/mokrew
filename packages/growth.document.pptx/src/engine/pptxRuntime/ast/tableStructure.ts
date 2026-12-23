@@ -195,7 +195,7 @@ export function editPptxAstTableStructure(ast: PresentationSnapshot, command: Pr
   const promotions = Object.freeze(ranges.filter(range => (range as typeof range & { promote: any }).promote).map(({ top, left, origin }) => Object.freeze({
     row: top, column: left, fromRow: origin.row, fromColumn: origin.column,
   })));
-  const delta = pptxTableGridDelta(context.slide.id, table, { mergedText, promotions, clearedCells: Object.freeze(clearedCells),
+  const delta = pptxTableGridDelta(context.slide!.id, table, { mergedText, promotions, clearedCells: Object.freeze(clearedCells),
     gridChange: ['insert', 'delete', 'move', 'duplicate'].includes(structuralChange.kind) ? Object.freeze({ ...structuralChange }) : undefined,
     mergeChanged: true,
     frameHeight: table.bounds.height === previousTable.bounds.height ? undefined : table.bounds.height,
@@ -505,7 +505,7 @@ function tableContext(ast: PresentationSnapshot, slideId: string, shapeId: strin
   const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${slideId}`);
   const slide = ast.presentation.slides[slideIndex];
-  const table = findElement(slide.elements, shapeId);
+  const table = findElement(slide!.elements, shapeId);
   if (!table) throw new Error(`PPTX shape was not found: ${shapeId}`);
   if (table.type !== 'table') throw new TypeError(`PPTX shape is not a table: ${shapeId}`);
   return { slideIndex, slide, table };

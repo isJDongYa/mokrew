@@ -45,7 +45,7 @@ export function nativeMarkupSites(document: { children: Node[] }, choices: WeakM
   const p = root.name.namespaceUri;
   const a = p === ns.presentationml ? ns.drawingml : ns.strictDrawingml;
   const transitions = new WeakSet<Node>((presentation as ReadonlySet<string>).has(p) && root.name.localName === 'sld'
-    ? pptxTransitionSlots(root, p).map(({ parent }: { parent: Node }) => parent) : []);
+    ? pptxTransitionSlots(root as OoxmlXmlElement, p).map(({ parent }: { parent: Node }) => parent) : []);
   const picturePairs = new WeakSet<Node>();
   function content(source: Node, chart = false) {
     for (const { remove, summary } of drawingPartSites(source, chart)) {

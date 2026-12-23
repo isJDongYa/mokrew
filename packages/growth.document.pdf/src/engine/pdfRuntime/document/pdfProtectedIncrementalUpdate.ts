@@ -99,7 +99,7 @@ export function createPdfProtectedIncrementalUpdate(
   if (standard && method === 'AESV2') {
     const version = effectivePdfVersion(authenticated);
     const standardFilter = security.cryptFilters.find(filter => filter.name === 'StdCF');
-    if (!['1.6','1.7','2.0'].includes(version) || standardFilter?.method !== 'AESV2'
+    if (!['1.6','1.7','2.0'].includes(version!) || standardFilter?.method !== 'AESV2'
       || (standardFilter.authEvent ?? 'DocOpen') !== 'DocOpen') return;
   }
 

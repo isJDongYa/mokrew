@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, getOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -14,25 +14,25 @@ const standardRelationships = [
 const extension = OOXML_NAMESPACE.powerpoint2010;
 const mediaFiles = ['audioFile', 'wavAudioFile', 'videoFile', 'quickTimeFile'];
 
-function child(parent, namespace, name) {
+function child(parent: OoxmlXmlElement | undefined, namespace: string, name: string) {
   return parent && childOoxmlElements(parent, namespace, name)[0];
 }
-function read(node, name) {
+function read(node: OoxmlXmlElement | undefined, name: string) {
   return getOoxmlAttribute(node, '', name);
 }
-function link(node, name) {
+function link(node: OoxmlXmlElement, name: string) {
   return node?.attributes.find(({ name: key }) => key.localName === name
-    && standardRelationships.includes(key.namespaceUri))?.value;
+    && (standardRelationships as readonly string[]).includes(key.namespaceUri))?.value;
 }
-function compact(fields) {
+function compact(fields: Record<string, unknown>) {
   return Object.freeze(Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)));
 }
-function blobRelationship(node) {
+function blobRelationship(node: OoxmlXmlElement | undefined) {
   // CT_Media and CT_Track give r:link precedence when both attributes exist.
-  return link(node, 'link') ?? link(node, 'embed');
+  return link(node!, 'link') ?? link(node!, 'embed');
 }
 
-function readSource(context, relationshipId, expectedKinds, allowMediaExtension = false) {
+function readSource(context: Record<string, any>, relationshipId: string, expectedKinds: string[], allowMediaExtension = false) {
   const relation = context.relationshipMap.get(relationshipId);
   if (!relation || !expectedKinds.some(kind => standardRelationships.some(namespace => relation.type === namespace + '/' + kind))
       && !(allowMediaExtension && relation.type === MEDIA_RELATIONSHIP_TYPE)) return undefined;
@@ -43,7 +43,7 @@ function readSource(context, relationshipId, expectedKinds, allowMediaExtension 
   return { part, mimeType, relationshipId };
 }
 
-function readCaptions(tracks, context) {
+function readCaptions(tracks: OoxmlXmlElement | undefined, context: Record<string, any>) {
   const ns = OOXML_NAMESPACE.powerpoint2017MediaTracks;
   const list = child(tracks, ns, 'trackLst');
   if (!tracks) return undefined;
@@ -63,7 +63,7 @@ function readCaptions(tracks, context) {
   }));
 }
 
-export function parsePptxMediaPicture(picture, blip, context) {
+export function parsePptxMediaPicture(picture: OoxmlXmlElement, blip: OoxmlXmlElement | undefined, context: Record<string, any>) {
   const pml = picture.name.namespaceUri;
   const drawing = pml === OOXML_NAMESPACE.strictPresentationml ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
   const { nonVisual, media, narration, tracks } = mediaExtensionSites(picture);
@@ -74,15 +74,15 @@ export function parsePptxMediaPicture(picture, blip, context) {
   const mediaExtensionRelationshipId = blobRelationship(media);
   const explicitType = authored?.name.localName.toLowerCase().includes('audio') ? 'audio' : authored ? 'video' : undefined;
   const kinds = explicitType ? [explicitType] : ['audio', 'video'];
-  const legacy = readSource(context, legacyId, kinds, true);
-  const modern = readSource(context, mediaExtensionRelationshipId, kinds, true);
+  const legacy = readSource(context, legacyId!, kinds, true);
+  const modern = readSource(context, mediaExtensionRelationshipId!, kinds, true);
   const sameSource = modern && legacy && (modern.part ? modern.part === legacy.part : modern.externalSource === legacy.externalSource);
   const active = sameSource ? legacy : modern ?? legacy;
   const type = explicitType ?? (active?.mimeType?.startsWith('audio/')
     || context.relationshipMap.get(active?.relationshipId)?.type.endsWith('/audio') ? 'audio' : 'video');
   const relationshipId = legacyId ?? mediaExtensionRelationshipId;
-  const posterRelationshipId = link(blip, 'embed') ?? link(blip, 'link');
-  const poster = readSource(context, posterRelationshipId, ['image']);
+  const posterRelationshipId = link(blip!, 'embed') ?? link(blip!, 'link');
+  const poster = readSource(context, posterRelationshipId!, ['image']);
   const trim = child(media, extension, 'trim');
   const fade = child(media, extension, 'fade');
   const marks = child(media, extension, 'bmkLst');
@@ -115,21 +115,21 @@ export function parsePptxMediaPicture(picture, blip, context) {
   });
 }
 
-function unsigned(value) {
+function unsigned(value: string | undefined) {
   if (!/^\d+$/u.test(value ?? '')) return undefined;
   const numeric = Number(value);
   return Number.isSafeInteger(numeric) ? numeric : undefined;
 }
-function boolean(value, fallback) {
+function boolean(value: string | undefined, fallback: boolean) {
   return value === undefined ? fallback : ['1', 'true'].includes(value);
 }
-function volumePercentage(value, fallback) {
+function volumePercentage(value: string | undefined, fallback: number) {
   if (value === undefined) return fallback;
   const parsed = value.endsWith('%') ? Number(value.slice(0, -1)) : Number(value) / 1000;
   return Number.isFinite(parsed) ? Math.max(0, Math.min(100, Math.round(parsed * 1000) / 1000)) : fallback;
 }
 
-export function parsePptxMediaPlayback(timing) {
+export function parsePptxMediaPlayback(timing: OoxmlXmlElement | undefined) {
   const output = new Map();
   if (!timing) return output;
   const pml = timing.name.namespaceUri;
@@ -151,7 +151,7 @@ export function parsePptxMediaPlayback(timing) {
     const startTarget = child(child(start, pml, 'tgtEl'), pml, 'spTgt');
     const canStartOnLoad = start && !read(start, 'evt') && !childOoxmlElements(start).length && delay !== undefined;
     const startsOnClick = read(start, 'evt') === 'onClick' && read(startTarget, 'spid') === shapeId;
-    const defaults = pptxMediaPlaybackDefaults(kind);
+    const defaults: Record<string, any> = pptxMediaPlaybackDefaults(kind);
     output.set(shapeId, compact({
       ...defaults,
       volume: volumePercentage(read(common, 'vol'), defaults.volume),

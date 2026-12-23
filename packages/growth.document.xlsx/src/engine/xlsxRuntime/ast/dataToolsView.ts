@@ -1,4 +1,8 @@
-// @ts-nocheck
+import type {
+  CalculationContext, SpreadsheetDataToolView, SpreadsheetEdit, SpreadsheetReadView,
+  SpreadsheetSnapshot, XlsxWorksheetCellModel,
+} from '../spreadsheet/spreadsheetTypes.js';
+import type { XlsxCellReference } from '@mokrew/document/opc/ooxml/index';
 import { duplicateKey } from './duplicateRules.js';
 import { selectionRemovalPlan } from './validationView.js';
 import { calculateXlsxModel } from '../spreadsheet/formulaCalculation.js';
@@ -10,20 +14,20 @@ import { xlsxDateTimeToSerial } from '../spreadsheet/dateSerial.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference, MAX_XLSX_COLUMN, MAX_XLSX_ROW } from '../spreadsheet/cellReference.js';
 
 const limit = 1_000_000;
-const address = (row, column) => formatXlsxCellReference({ row, column });
+const address = (row: number, column: number) => formatXlsxCellReference({ row, column });
 const supportedTypes = new Set(['auto', 'text', 'number', 'date', 'logical', 'skip']);
 
-export function dataToolContext(ast, edit) {
+export function dataToolContext(ast: SpreadsheetReadView, edit: SpreadsheetEdit) {
   const sheet = ast.worksheets.get(edit.sheetId);
   if (!sheet || sheet.opaqueSource) throw new Error(`XLSX worksheet is unavailable: ${edit.sheetId}`);
   const range = parseXlsxCellRangeReference(edit.range);
   const width = range.end.column - range.start.column + 1;
   const height = range.end.row - range.start.row + 1;
   if (width * height > limit) throw new RangeError(`XLSX data tool range exceeds ${limit} cells`);
-  const cells = new Map(sheet.cells.map(cell => [cell.reference, cell]));
+  const cells = new Map(sheet.cells.map((cell: XlsxWorksheetCellModel) => [cell.reference, cell]));
   let calculation;
-  function value(ref) {
-    const cell = cells.get(ref);
+  function value(ref: string) {
+    const cell = cells.get(ref) as Record<string, any>;
     if (!cell?.content && !cell?.formula) return { kind: 'blank' };
     calculation ??= calculateXlsxModel(ast.workbook, ast.worksheets, ast.sharedStrings, { references: [] });
     return calculation.readAt(sheet.id, ref);
@@ -34,10 +38,10 @@ export function dataToolContext(ast, edit) {
 import {fixedWidthColumns} from './columnBreaks.js';
 import {smartSplitter} from './smartSplit.js';
 
-export function planTextToColumns(ast, edit, formulaEnvironment?) {
-  const { sheet, range, cells, width } = dataToolContext(ast, edit);
+export function planTextToColumns(ast: SpreadsheetDataToolView | undefined, edit: SpreadsheetEdit, formulaEnvironment?: CalculationContext) {
+  const { sheet, range, cells, width } = dataToolContext(ast!, edit);
   if (width !== 1) throw new Error('XLSX text-to-columns source must contain exactly one column');
-  assertXlsxPasteValues(ast,sheet.id,range,formulaEnvironment);
+  assertXlsxPasteValues(ast!,sheet.id,range,formulaEnvironment);
   if (edit.columns!==undefined && (!Array.isArray(edit.columns) || edit.columns.some(type=>!supportedTypes.has(type))))
     throw new Error('Unknown XLSX text-to-columns column type');
   if (edit.collapse!==undefined && typeof edit.collapse!=='boolean') throw new TypeError('Invalid delimiter collapse option');
@@ -68,15 +72,15 @@ export function planTextToColumns(ast, edit, formulaEnvironment?) {
     const ref = address(row, range.start.column);
     let tokens;
     const cell=cells.get(ref);
-    const text=cell?String(scalarValue(cell,ast.sharedStrings)??''):'';
+    const text=cell?String(scalarValue(cell as Parameters<typeof scalarValue>[0],ast!.sharedStrings)??''):'';
     try {
       // In the wizard, a row without the selected separator is a single field.
       // A quoted comma list must remain readable while only Tab is selected.
-      tokens=fixed?fixed(text):edit.delimiters&&!delimiters.some(c=>text.includes(c))
+      tokens=fixed?fixed(text):edit.delimiters&&!delimiters.some((c: any)=>text.includes(c))
         ? [text] : tokenize(text,separators,qualifier,edit.collapse===true);
     }
-    catch (error) { throw new Error(ref + ' · ' + error.message) }
-    if(joined.size)tokens=tokens.reduce((output,part,i)=>{
+    catch (error) { throw new Error(ref + ' · ' + (error as Error).message) }
+    if(joined.size)tokens=tokens.reduce<string[]>((output,part,i)=>{
       if(joined.has(i))output[output.length-1]+=delimiters[0]+part;
       else output.push(part);
       return output;
@@ -93,7 +97,7 @@ export function planTextToColumns(ast, edit, formulaEnvironment?) {
   if (target.row + rowCount - 1 > MAX_XLSX_ROW || target.column + widthOutput - 1 > MAX_XLSX_COLUMN
       || rowCount * widthOutput > limit) throw new RangeError('XLSX text-to-columns output exceeds the worksheet or operation size');
   const destination=address(target.row,target.column);
-  const review=delimitedTarget(ast,{sheetId:sheet.id,startCell:destination,rowCount,columnCount:widthOutput},
+  const review=delimitedTarget(ast!,{sheetId:sheet.id,startCell:destination,rowCount,columnCount:widthOutput},
     {inPlace:destination===range.startCell,input:[range.reference,types,raw,edit.dateOrders,edit.trailingMinus,edit.detectDates]});
   let hasFormattedTarget=false;
   const rows = raw.map(({ref,tokens}, row) => {
@@ -101,8 +105,8 @@ export function planTextToColumns(ast, edit, formulaEnvironment?) {
       const slot = address(target.row + row, target.column + column);
       const token=tokens[index] ?? '';
       try {
-        const type=types[index],dateSystem=ast.workbook.properties.dateSystem;
-        const existing=cells.get(slot);
+        const type=types[index],dateSystem=ast!.workbook.properties.dateSystem;
+        const existing=cells.get(slot) as Record<string, any>;
         if(edit.reviewFormatted&&existing?.styleIndex&&slot!==ref)hasFormattedTarget=true;
         let value=type==='date'&&token&&edit.dateOrders?.[index]?orderedDate(token,edit.dateOrders[index]):token;
         if(edit.trailingMinus&&(type==='number'||type==='auto')&&/^\s*\d+(?:\.\d+)?-\s*$/u.test(value))
@@ -111,14 +115,14 @@ export function planTextToColumns(ast, edit, formulaEnvironment?) {
           const match=/^(\d{4})([-/.])(\d{1,2})\2(\d{1,2})$/u.exec(value.trim());
           if(match){
             try{
-              const serial=xlsxDateTimeToSerial({year:+match[1],month:+match[3],day:+match[4]},dateSystem);
+              const serial=xlsxDateTimeToSerial({year:+match[1]!,month:+match[3]!,day:+match[4]!},dateSystem);
               return {cell:slot,token,content:{kind:'number',value:serial},date:true};
             }catch{ /* An unrecognized calendar date stays text in General. */ }
           }
         }
         return {cell:slot,token,content:splitContent(value,type,dateSystem)};
       }
-      catch (error) { throw new Error(ref + ' · ' + slot + ' · ' + error.message) }
+      catch (error) { throw new Error(ref + ' · ' + slot + ' · ' + (error as Error).message) }
     });
     return { ref, fields };
   });
@@ -127,7 +131,7 @@ export function planTextToColumns(ast, edit, formulaEnvironment?) {
     // A column explicitly set to Text must remain text on later edits.
     // Don't reformat implicit string columns in older agent commands.
     if (edit.columns?.[index]==='text') {
-      const first=rows[0].fields[column].cell,last=rows.at(-1).fields[column].cell;
+      const first=rows[0]!.fields[column]!.cell,last=rows.at(-1)!.fields[column]!.cell;
       textRanges.push(first===last?first:first+':'+last);
     }
     if (types[index]!=='date'&&!(edit.detectDates&&types[index]==='auto')) continue;
@@ -136,7 +140,7 @@ export function planTextToColumns(ast, edit, formulaEnvironment?) {
       const field=rows[row]?.fields[column];
       if(field&&field.content.kind!=='blank'&&(field.date||types[index]==='date')){first??=field.cell;continue}
       if(first){
-        const last=rows[row-1].fields[column].cell;
+        const last=rows[row-1]!.fields[column]!.cell;
         dateRanges.push(first===last?first:first+':'+last);
         first=undefined;
       }
@@ -145,14 +149,14 @@ export function planTextToColumns(ast, edit, formulaEnvironment?) {
   return { sheet, range, rows, ...review, types, outputIndexes, destination, dateRanges, textRanges, hasFormattedTarget };
 }
 
-function tokenize(value, separators, qualifier, collapse) {
+function tokenize(value: string, separators: Set<unknown> | undefined, qualifier: any, collapse: boolean) {
   const characters = Array.from(value);
   const tokens = [];
   let current = '';
   let quoted = false;
   let closed = false;
   for (let cursor = 0; cursor < characters.length; cursor += 1) {
-    const character = characters[cursor];
+    const character = characters[cursor]!;
     if (quoted) {
       if (character === qualifier) {
         if (characters[cursor + 1] === qualifier) { current += character; cursor += 1; }
@@ -160,11 +164,11 @@ function tokenize(value, separators, qualifier, collapse) {
       } else current += character;
       continue;
     }
-    if (separators.has(character)) {
+    if (separators!.has(character)) {
       tokens.push(current);
       current = '';
       closed = false;
-      while (collapse && separators.has(characters[cursor + 1])) cursor += 1;
+      while (collapse && separators!.has(characters[cursor + 1])) cursor += 1;
       continue;
     }
     if (closed || /[\r\n]/u.test(character)) throw new Error('Unexpected content after a quoted field or unquoted line break');
@@ -176,7 +180,7 @@ function tokenize(value, separators, qualifier, collapse) {
   return tokens.map(token=>token.replace(/\r\n?/gu,'\n'));
 }
 
-function orderedDate(token, order) {
+function orderedDate(token: string, order: string) {
   const text=token.trim();
   const match=/^(\d{1,4})([-/.])(\d{1,4})\2(\d{1,4})$/u.exec(text);
   let parts;
@@ -186,15 +190,15 @@ function orderedDate(token, order) {
     parts=Array.from(order,c=>{const start=pos;pos+=c==='Y'?4:2;return text.slice(start,pos)});
   }else throw new Error('Invalid split date for '+order);
   const [y,m,d]=Array.from('YMD',c=>parts[order.indexOf(c)]);
-  if(y.length!==4||m.length>2||d.length>2)throw new Error('Invalid split date for '+order);
+  if(y!.length!==4||m!.length>2||d!.length>2)throw new Error('Invalid split date for '+order);
   return [y,m,d].join('-');
 }
 
-export function splitContent(token, type, dateSystem=undefined) {
+export function splitContent(token: string, type: string, dateSystem: '1900' | '1904' | 'strict1900' | undefined=undefined) {
   if (token === '') return { kind:'blank' };
   const numeric = token.trim();
   const isNumber = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/iu.test(numeric) && Number.isFinite(Number(numeric));
-  const preserveDigits = dateSystem && numeric.split(/[eE]/u)[0].replace(/\D/gu,'').replace(/^0+/u,'').length>15;
+  const preserveDigits = dateSystem && numeric.split(/[eE]/u)[0]!.replace(/\D/gu,'').replace(/^0+/u,'').length>15;
   if (type === 'number' || type === 'auto' && isNumber && !preserveDigits && !/^[-+]?0\d/u.test(numeric)) {
     if (!isNumber) throw new Error('Value is not a number');
     return { kind:'number', value:Number(numeric) };
@@ -211,7 +215,7 @@ export function splitContent(token, type, dateSystem=undefined) {
       const year=Number(match[1]),month=Number(match[3]),day=Number(match[4]);
       const serial=xlsxDateTimeToSerial({year,month,day},dateSystem);
       if(dateSystem==='1900'&&serial===60)return {kind:'number',value:serial};
-      return {kind:'date',iso:match[1]+'-'+match[3].padStart(2,'0')+'-'+match[4].padStart(2,'0')+'T00:00:00.000Z'};
+      return {kind:'date',iso:match[1]+'-'+match[3]!.padStart(2,'0')+'-'+match[4]!.padStart(2,'0')+'T00:00:00.000Z'};
     }
     if (!/^\d{4}-\d\d-\d\d$/u.test(numeric)) throw new Error('Date must use YYYY-MM-DD');
     const iso = numeric + 'T00:00:00.000Z';
@@ -222,17 +226,17 @@ export function splitContent(token, type, dateSystem=undefined) {
   return { kind:'inlineString', value:{kind:'plain',text:token} };
 }
 
-function cellValue(value) {
+function cellValue(value: Record<string, any>) {
   return value.kind === 'error' ? value.code : value.kind === 'blank' ? null : value.value;
 }
 
-function identity(value, caseSensitive) {
+function identity(value: Record<string, any>, caseSensitive: any) {
   if (value.kind === 'blank' || value.kind === 'text' && value.value === '') return ['blank'];
   const result = cellValue(value);
   return [value.kind, value.kind === 'text' && !caseSensitive ? result.toLocaleLowerCase('und') : result];
 }
 
-export function containsSubtotal(cell) {
+export function containsSubtotal(cell: XlsxWorksheetCellModel) {
   const text = cell?.formula?.text;
   if (!text || !/\bSUBTOTAL\s*\(/iu.test(text)) return false;
   let found = false;
@@ -243,10 +247,10 @@ export function containsSubtotal(cell) {
   return found;
 }
 
-export function planDuplicateRows(ast, edit, options = {}) {
+export function planDuplicateRows(ast: SpreadsheetDataToolView, edit: SpreadsheetEdit, options: Record<string, any> = {}) {
   const { sheet, range, width, cells } = dataToolContext(ast, edit);
   const columns = edit.columns ?? Array.from({length:width}, (_, index) => index + 1);
-  const owners=(sheet.tables??[]).filter(item=>{
+  const owners=(sheet.tables??[]).filter((item: Record<string, any>)=>{
     const box=parseXlsxCellRangeReference(item.range);
     return box.start.row<=range.end.row&&box.end.row>=range.start.row&&
       box.start.column<=range.end.column&&box.end.column>=range.start.column;
@@ -269,10 +273,10 @@ export function planDuplicateRows(ast, edit, options = {}) {
   // low-level adapter need the same check before trusting imported caches.
   if (!options.verified) assertXlsxPasteValues(ast,sheet.id,range,options.formulaEnvironment);
   const first = range.start.row + Number((edit.hasHeader??tableHeader)===true);
-  const selected = cell => cell.row >= first && cell.row <= last
+  const selected = (cell: XlsxCellReference) => cell.row >= first && cell.row <= last
     && cell.column >= range.start.column && cell.column <= range.end.column;
-  if (sheet.rows.some(row => row.index >= first && row.index <= last && row.outlineLevel > 0)
-    || sheet.cells.some(cell => selected(cell) && containsSubtotal(cell))) {
+  if (sheet.rows.some((row: Record<string, any>) => row.index >= first && row.index <= last && row.outlineLevel > 0)
+    || sheet.cells.some((cell: any) => selected(cell) && containsSubtotal(cell))) {
     throw Object.assign(new Error('请先取消所选数据的分级显示和分类汇总。'), {code:'XLSX_OUTLINED_DATA'});
   }
   const groups = new Map();
@@ -281,14 +285,14 @@ export function planDuplicateRows(ast, edit, options = {}) {
     // "17" stays distinct from a number 17, even if both look alike. A text
     // formula, a shared string and an inline string have the same family.
     const entries = columns.map(column => {
-      const cell = cells.get(address(row,range.start.column + column - 1));
-      const raw = cell ? scalarValue(cell,ast.sharedStrings) : null;
-      const text = cell ? formattedXlsxValue(ast,sheet,cell,raw) : '';
+      const cell = cells.get(address(row,range.start.column + column - 1)) as Record<string, any>;
+      const raw = cell ? scalarValue(cell as Parameters<typeof scalarValue>[0],ast.sharedStrings) : null;
+      const text = cell ? formattedXlsxValue(ast as Parameters<typeof formattedXlsxValue>[0],sheet,cell as Parameters<typeof formattedXlsxValue>[2],raw) : '';
       const kind = raw === null || raw === '' ? 'blank' :
         cell.content?.kind === 'error' ? 'error' : cell.content?.kind === 'date' ? 'date' : typeof raw;
       return [kind,text];
     });
-    const key = JSON.stringify(edit.caseSensitive ? entries : entries.map(([kind,text]) => [kind,text.toLocaleLowerCase('und')]));
+    const key = JSON.stringify(edit.caseSensitive ? entries : entries.map(([kind,text]) => [kind,text!.toLocaleLowerCase('und')]));
     const group = groups.get(key);
     if (group) group.rows.push(row);
     else groups.set(key,{ values:entries.map(([,text])=>text), rows:[row] });
@@ -296,22 +300,22 @@ export function planDuplicateRows(ast, edit, options = {}) {
   const retained = [...groups.values()].map(group => group.rows[0]);
   const duplicates = [...groups.values()].filter(group => group.rows.length > 1);
   if (duplicates.length) {
-    if (sheet.mergedRanges?.some(merge => {
+    if (sheet.mergedRanges?.some((merge: Record<string, any>) => {
       const box = parseXlsxCellRangeReference(merge.reference);
       return box.start.row <= range.end.row && box.end.row >= first
         && box.start.column <= range.end.column && box.end.column >= range.start.column;
     })) throw new Error('XLSX duplicate removal intersects merged cells');
-    if (sheet.cells.some(cell => selected(cell) && (cell.formula && cell.formula.kind !== 'normal' || cell.formulaMembership)))
+    if (sheet.cells.some((cell: XlsxWorksheetCellModel) => selected(cell) && (cell.formula && cell.formula.kind !== 'normal' || cell.formulaMembership)))
       throw new Error('XLSX duplicate removal intersects a grouped formula');
   }
   return { sheet, range, first, selected, table, last, retained, duplicates, columns,
     headers:Array.from({length:width}, (_, i) => {
       const cell = cells.get(address(range.start.row,range.start.column+i));
-      return cell ? scalarValue(cell,ast.sharedStrings) : null;
+      return cell ? scalarValue(cell as Parameters<typeof scalarValue>[0],ast.sharedStrings) : null;
     }) };
 }
 
-export function inspectDuplicateCells(ast, edit) {
+export function inspectDuplicateCells(ast: SpreadsheetSnapshot, edit: SpreadsheetEdit) {
   const { range, value } = dataToolContext(ast, edit);
   const groups = new Map();
   for (let row = range.start.row; row <= range.end.row; row += 1) {
@@ -332,15 +336,15 @@ export function inspectDuplicateCells(ast, edit) {
 // Build the same native edits for both ribbon and selection commands.
 // Existing validations outside the replacement area keep their source,
 // relative formulas and identity.
-function duplicatePlan(ast,edit,environment) {
+function duplicatePlan(ast: SpreadsheetSnapshot,edit: SpreadsheetEdit,environment: any) {
   const {action,exact,sheetId}=edit;
   const {sheet,range}=dataToolContext(ast,edit);
   if(sheet.pages)throw new Error('请先完整加载工作表。');
   const ranges=[range.reference];
-  const abs=point=>formatXlsxCellReference(point).replace(/^([A-Z]+)(\d+)$/u,'$$$1$$$2');
+  const abs=(point: XlsxCellReference)=>formatXlsxCellReference(point).replace(/^([A-Z]+)(\d+)$/u,'$$$1$$$2');
   const area=abs(range.start)+(range.startCell!==range.endCell?':'+abs(range.end):'');
   const cell=range.startCell;
-  const clear=scope=>selectionRemovalPlan(ast,{sheet:sheetId,ranges,scope},environment).commands;
+  const clear=(scope: string)=>selectionRemovalPlan(ast,{sheet:sheetId,ranges,scope},environment).commands;
   if(action==='clearHighlight')return {commands:clear('duplicates')};
   if(action==='clearRestriction')return {commands:clear('duplicatesAllowed')};
   if(action==='restrict'){
@@ -353,7 +357,7 @@ function duplicatePlan(ast,edit,environment) {
     }]};
   }
   if(action==='highlight'){
-    const priority=sheet.conditionalFormattingRules.reduce((last,r)=>Math.max(last,r.priority??0),0)+1;
+    const priority=sheet.conditionalFormattingRules.reduce((last: any,r: Record<string, any>)=>Math.max(last,r.priority??0),0)+1;
     const formula='AND(SUMPRODUCT(IFERROR(1*(('+area+'&"x")=('+cell+'&"x")),0))>1,NOT(ISBLANK('+cell+')))';
     return {commands:[{kind:'sheet.setConditionalFormattingRule',sheetId,ranges,priority,
       type:exact?'expression':'duplicateValues',formulas:exact?[formula]:[],stopIfTrue:false,format:{fill:'#FF9900'}}]};
@@ -374,9 +378,9 @@ function duplicatePlan(ast,edit,environment) {
   return {values};
 }
 
-export function readXlsxDataTool(ast, request, formulaEnvironment) {
+export function readXlsxDataTool(ast: SpreadsheetSnapshot, request: Record<string, any>, formulaEnvironment: CalculationContext) {
   const { view, ...edit } = request;
-  if (view === 'delimitedTarget') return delimitedTarget(ast,edit);
+  if (view === 'delimitedTarget') return delimitedTarget(ast,edit as Parameters<typeof delimitedTarget>[1]);
   if (view === 'duplicateCells'&&edit.action)return duplicatePlan(ast,edit,formulaEnvironment);
   if (view === 'duplicateCells') {
     const groups = inspectDuplicateCells(ast, edit);
@@ -393,13 +397,13 @@ export function readXlsxDataTool(ast, request, formulaEnvironment) {
     assertXlsxPasteValues(ast,sheet.id,range,formulaEnvironment);
     const rows=Array.from({length:Math.min(height,80)},(_,i)=>{
       const ref=address(range.start.row+i,range.start.column),cell=cells.get(ref);
-      return {ref,text:cell?String(scalarValue(cell,ast.sharedStrings)??''):''};
+      return {ref,text:cell?String(scalarValue(cell as Parameters<typeof scalarValue>[0],ast.sharedStrings)??''):''};
     });
     return {rows,rowCount:height};
   }
   const { rows, types, outputIndexes, collisions, destination, targetDigest, collisionCount, hasFormattedTarget } = planTextToColumns(ast, edit, formulaEnvironment);
   return { types, outputIndexes, destination, rowCount:rows.length, collisionCount, collisions, targetDigest, hasFormattedTarget,
     rows:rows.slice(0,80).map(({ref,fields}) => ({ref, fields:fields.map(({cell, token, content}) => ({
-      cell, token, type:content.kind, value:content.kind === 'inlineString' ? content.value.text : content.value ?? content.iso ?? null,
+      cell, token, type:content.kind, value:content.kind === 'inlineString' ? (content.value! as {kind: string; [property: string]: any}).text : content.value ?? content.iso ?? null,
     }))})) };
 }

@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PresentationDrawing, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
+import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { posix } from 'node:path';
 import { cloneOoxmlNode } from '@mokrew/document/opc/ooxml/xmlAst';
 import { pptxDrawingMarkupProfile } from '../ast/drawingCreation.js';
@@ -10,20 +11,20 @@ import { partsComparisonKey } from './shapeClipboard.js';
 // The copy may contain an edited raster, vector fallback and retained original.
 // Copy the referenced bytes as-is. Replacing the picture would lose sources,
 // crop/effects or external links that must survive a drag.
-export function copyPptxDrawingPictures(ast, entries, slide, members, ids) {
-  const modelPreviews = new Set((slide.models3d ?? []).map(model => model.drawingId));
+export function copyPptxDrawingPictures(ast: PresentationSnapshot, entries: OoxmlArchiveEntries, slide: PresentationSlide, members: Record<string, any>, ids: Map<string, any>) {
+  const modelPreviews = new Set((slide.models3d ?? []).map((model: Record<string, unknown>) => model.drawingId));
   const images = [...members.values()].map(item => item.shape).filter(shape => shape.type === 'image' && shape.pictureSources &&
     !modelPreviews.has(shape.id));
   if (!images.length) return;
   const taken = new Set([...entries.keys(), ...ast.resourcePaths, ...Object.keys(ast.clipboardAssets ?? {})].map(partsComparisonKey));
-  const usedIds = new Set(ast.source.relationshipSets.flatMap(set => set.relationships.map(link => link.id)));
+  const usedIds = new Set(ast.source.relationshipSets.flatMap((set: Record<string, any>) => set.relationships.map((link: Record<string, any>) => link.id)));
   for (const edit of ast.shapeStructureEdits) {
     if (edit.slideId === slide.id) for (const link of edit.relationships ?? []) usedIds.add(link.id);
   }
   for (const link of ast.importedRelationships?.[slide.partPath] ?? []) usedIds.add(link.id);
   const namespace = pptxDrawingMarkupProfile(ast.source.conformance).relationshipAttributes;
   const byPath = new Map(), byId = new Map(), patches = new Map();
-  function copyReference(reference, image) {
+  function copyReference(reference: Record<string, any>, image: PresentationDrawing) {
     const { relationshipId, resourceId, mimeType } = reference;
     if (!resourceId || !relationshipId || reference.targetMode !== 'Internal') return reference;
     let part = byPath.get(resourceId);
@@ -40,7 +41,7 @@ export function copyPptxDrawingPictures(ast, entries, slide, members, ids) {
     }
     let link = byId.get(relationshipId);
     if (!link) {
-      const type = image.pictureFillMarkup?.relationships.find(link => link.id === relationshipId)?.type ?? namespace + '/image';
+      const type = image.pictureFillMarkup?.relationships.find((link: Record<string, unknown>) => link.id === relationshipId)?.type ?? namespace + '/image';
       let index = 1, id;
       do { id = 'rIdMokrewCopyImage' + ids.get(image.id) + '_' + index++ } while (usedIds.has(id));
       usedIds.add(id);
@@ -57,11 +58,11 @@ export function copyPptxDrawingPictures(ast, entries, slide, members, ids) {
     }
     if (pictureSources.fallbackResourceId) pictureSources.fallbackResourceId = pictureSources.embedded?.resourceId;
     const active = byId.get(image.relationshipId);
-    const patch = { pictureSources, ...(active ? { relationshipId: active.id, resourceId: active.resolvedTarget } : {}) };
+    const patch: Record<string, any> = { pictureSources, ...(active ? { relationshipId: active.id, resourceId: active.resolvedTarget } : {}) };
     if (image.pictureFillMarkup) {
       const syntax = cloneOoxmlNode(image.pictureFillMarkup.syntax);
       remapPptxCopiedImages(syntax, namespace, byId);
-      patch.pictureFillMarkup = { syntax, relationships: image.pictureFillMarkup.relationships.map(link => byId.get(link.id) ?? link) };
+      patch.pictureFillMarkup = { syntax, relationships: image.pictureFillMarkup.relationships.map((link: Record<string, unknown>) => byId.get(link.id) ?? link) };
     }
     patches.set(image.id, patch);
   }

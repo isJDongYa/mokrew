@@ -148,7 +148,7 @@ export function materializePdfPageTreeLeafEntries(model: PdfDocumentModel, page:
         else entries[key] = effectivePageEntry(page, key);
     }
     if (entries.Hid === undefined) {
-        const hidden=readPdfLegacyPresentationHidden(model,page.dict,page.inheritance?.ancestors ?? [],effectivePdfVersion(model));
+        const hidden=readPdfLegacyPresentationHidden(model,page.dict,page.inheritance?.ancestors ?? [],effectivePdfVersion(model)!);
         if (hidden!==undefined) entries.Hid=hidden;
     }
     return entries;

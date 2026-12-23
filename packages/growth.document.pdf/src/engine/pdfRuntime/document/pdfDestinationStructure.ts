@@ -113,7 +113,7 @@ export function extractPdfDestinationSnapshot(document: PdfDocumentModel, value:
     if (name) {
         const named = (namedDestinations ?? collectPdfNamedDestinationContexts(document)).find((entry) => entry.name === name);
         const structureDestination = (authoredStructure === undefined ? undefined
-            : snapshotPdfStructureDestination(document, authoredStructure, pageNumbersByRef(document))) ?? (named as typeof named & { structureDestination: any })?.structureDestination;
+            : snapshotPdfStructureDestination(document, authoredStructure, pageNumbersByRef(document) as Map<string, number>)) ?? (named as typeof named & { structureDestination: any })?.structureDestination;
         return {
             valueType: pdfStructureValueType(resolved),
             name,

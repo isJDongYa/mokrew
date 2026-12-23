@@ -70,9 +70,9 @@ type Word = {
 };
 type Package = {
   documentPart: string;
-  relationshipSets: {
+  relationshipSets: readonly {
     sourcePart?: string;
-    relationships: { type: string; targetMode: string; resolvedTarget: string }[];
+    relationships: readonly { type: string; targetMode: string; resolvedTarget: string }[];
   }[];
 };
 

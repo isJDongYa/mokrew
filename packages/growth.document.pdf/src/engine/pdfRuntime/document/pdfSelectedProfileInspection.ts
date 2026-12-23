@@ -1,4 +1,6 @@
-// @ts-nocheck
+import type { PdfOutputIntentSnapshot } from '../pdfTypes.js';
+import type { PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { extractPdfLogicalStructure } from './pdfLogicalStructure.js';
 import { pdfDeclaredProfileChecks } from './pdfProfileChecks.js';
 import { isStandardPdfStructureRole } from './pdfStructureRoles.js';
@@ -13,17 +15,17 @@ import { hasArchivalGroupSpace, inspectArchivalStructure } from './pdfArchivalIn
 const archival = /^PDF\/A-(?:1[ab]|2[abu]|3[abu]|4[ef]?)$/u;
 const accessibility = new Set(['PDF/UA-1','PDF/UA-2']);
 
-export async function inspectSelectedPdfProfile(document, label, signal) {
+export async function inspectSelectedPdfProfile(document: PdfDocumentModel, label: string, signal: AbortSignal | undefined) {
     if(label==='source-icc')return inspectPdfSourceProfiles(document,signal);
     if (typeof label !== 'string' || !archival.test(label) && !accessibility.has(label) && !supportsPdfPrintProfile(label)) {
         throw new TypeError('Choose a supported PDF/A, PDF/UA, or PDF/X inspection profile');
     }
     signal?.throwIfAborted();
-    if (supportsPdfPrintProfile(label)) return inspectPdfPrintProfile(document,label,signal);
+    if (supportsPdfPrintProfile(label)) return inspectPdfPrintProfile(document,label,signal!);
     if (archival.test(label)) {
-        const { fonts, pagesWithUnreadableContent, mapping } = await inspectPdfFontEmbedding(document,signal,/[au]$/u.test(label));
+        const { fonts, pagesWithUnreadableContent, mapping } = await inspectPdfFontEmbedding(document,signal!,/[au]$/u.test(label));
         const missing = fonts.filter(font => !font.embedded);
-        const checks=[{
+        const checks: {code: string; passed: boolean | null; objects?: readonly unknown[]}[]=[{
             code:'pdfa-embedded-fonts', passed:missing.length ? false : pagesWithUnreadableContent.length ? null : true,
         }];
         const {part,checks:rules,...archive}=inspectArchivalStructure(document,label,signal);
@@ -35,12 +37,12 @@ export async function inspectSelectedPdfProfile(document, label, signal) {
         const transparent=[];
         const unready=[];
         const unknown=[];
-        const invalid=[],unmanaged=[];
+        const invalid=[],unmanaged: any[]=[];
         for (const page of document.getPages()) {
-            const intent=intents.find(i=>!i.pageNumber || part===4 && i.pageNumber===page.pageNumber);
+            const intent=intents.find(i=>!(i as PdfOutputIntentSnapshot & { pageNumber?: number }).pageNumber || part===4 && (i as PdfOutputIntentSnapshot & { pageNumber?: number }).pageNumber===page.pageNumber);
             const result=inspectPdfPageTransparency(document,page,signal,(device,resource,ref)=>{
                 if ((part!==2 && part!==3) || !device || resource) return;
-                const space=intent?.destinationOutputProfile.colorSpace?.trim();
+                const space=intent!?.destinationOutputProfile!.colorSpace?.trim();
                 if (!space || device!=='DeviceGray' && device!=='Device'+space) unmanaged.push(
                     [page.pageNumber,ref,device].filter(Boolean).join(' · '));
             });
@@ -49,7 +51,7 @@ export async function inspectSelectedPdfProfile(document, label, signal) {
             if (result.containsTransparency) {
                 if (part===1) unready.push(page.pageNumber);
                 else if (!hasArchivalGroupSpace(document,page.dict.entries.Group)) {
-                    const group=document.resolve(page.dict.entries.Group);
+                    const group=document.resolve(page.dict.entries.Group) as PdfDictValue;
                     if (!intent) unready.push(page.pageNumber);
                     if (group?.entries?.CS!==undefined) invalid.push(page.pageNumber);
                 }
@@ -66,14 +68,14 @@ export async function inspectSelectedPdfProfile(document, label, signal) {
     }
     const logical = extractPdfLogicalStructure(document);
     const elements = logical?.elements ?? [];
-    const hierarchy = label === 'PDF/UA-2' ? inspectPdfStructureHierarchy(logical) : undefined;
+    const hierarchy = label === 'PDF/UA-2' ? inspectPdfStructureHierarchy(logical as Parameters<typeof inspectPdfStructureHierarchy>[0]) : undefined;
     let checks;
     if (label === 'PDF/UA-2') checks = pdfDeclaredProfileChecks(document,[{label}],logical,new Map());
     else {
-        const invalid = elements.filter(tag => tag.effectiveRole.cycle
-            || !isStandardPdfStructureRole(tag.effectiveRole.role,'PDF1.7') || tag.namespace && tag.namespace.standard !== 'PDF1.7');
-        const rankedHeadings = elements.filter(tag=>/^H[1-6]$/u.test(tag.effectiveRole.role));
-        const genericHeadings = elements.filter(tag=>tag.effectiveRole.role==='H');
+        const invalid = elements.filter(tag => tag.effectiveRole!.cycle
+            || !isStandardPdfStructureRole(tag.effectiveRole!.role,'PDF1.7') || tag.namespace && (tag.namespace as Record<string, any>).standard !== 'PDF1.7');
+        const rankedHeadings = elements.filter(tag=>/^H[1-6]$/u.test(tag.effectiveRole!.role));
+        const genericHeadings = elements.filter(tag=>tag.effectiveRole!.role==='H');
         checks = [
             { label, code:'pdfua2-structure-tree', passed:elements.length > 0 },
             { label, code:'pdfua2-structure-types', passed:elements.length > 0 && !invalid.length, objects:invalid.map(tag=>tag.id) },
@@ -82,11 +84,11 @@ export async function inspectSelectedPdfProfile(document, label, signal) {
         ];
     }
     const byRef = new Set(elements.map(tag=>tag.ref));
-    const broken = elements.filter(tag=>tag.mismatchedParent || tag.kids.some(kid=>kid.kind==='unresolved'
+    const broken = elements.filter(tag=>(tag as Record<string, any>).mismatchedParent || tag.kids.some(kid=>kid.kind==='unresolved'
         || kid.kind==='element' && kid.ref && !byRef.has(kid.ref)));
     checks.push({ label, code:'pdfua-structure-links', passed:elements.length > 0 && !broken.length, objects:broken.map(tag=>tag.id) });
-    if (hierarchy) checks.push({ label, code:'pdfua2-structure-hierarchy', passed:hierarchy.passed });
+    if (hierarchy) checks.push({ label, code:'pdfua2-structure-hierarchy', passed:hierarchy.passed! });
     return { label, checks, elements:elements.map(tag=>({
-        id:tag.id, ref:tag.ref, role:tag.effectiveRole.role, title:tag.title, description:tag.alternateDescription,
+        id:tag.id, ref:tag.ref, role:tag.effectiveRole!.role, title:tag.title, description:tag.alternateDescription,
     })), ...(hierarchy ? { hierarchy } : {}) };
 }

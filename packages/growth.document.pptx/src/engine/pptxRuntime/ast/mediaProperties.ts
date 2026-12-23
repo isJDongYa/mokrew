@@ -14,7 +14,7 @@ export function editPptxAstMediaProperties(ast: PresentationSnapshot, command: P
   const value = property === 'mediaTrim'
     ? command.trim === undefined && command.fade !== undefined ? target.media.mediaTrim : validatedTrim(command.trim)
     : property === 'mediaBookmarks'
-      ? validatedBookmarks(command.bookmarks, target.slide, target.media.id)
+      ? validatedBookmarks(command.bookmarks, target.slide!, target.media.id)
       : validatedPlayback(command, target.media);
   const previous = target.media[property];
   const changes: Record<string, any> = {};
@@ -58,12 +58,12 @@ export function editPptxAstMediaProperties(ast: PresentationSnapshot, command: P
   }
   const fields=Object.keys(changes);
   if (!fields.length) return noChange(ast);
-  const elements = updateElement(target.slide.elements, target.media.id, (element) => Object.freeze({
+  const elements = updateElement(target.slide!.elements, target.media.id, (element) => Object.freeze({
     ...element, ...changes,
     meta: dirtyNodeMeta(element.meta!),
   }));
   const slides = [...ast.presentation.slides];
-  slides[target.slideIndex] = Object.freeze({ ...target.slide, elements });
+  slides[target.slideIndex] = Object.freeze({ ...target.slide!, elements });
   const rootMeta = dirtyNodeMeta(ast.meta);
   return Object.freeze({
     ast: Object.freeze({
@@ -80,7 +80,7 @@ export function editPptxAstMediaProperties(ast: PresentationSnapshot, command: P
     }))),
     inverse: Object.freeze({
       kind: command.kind,
-      slideId: target.slide.id,
+      slideId: target.slide!.id,
       shapeId: target.media.id,
       ...(fields.includes('mediaFade') ? {fade:target.media.mediaFade ?? null} : {}),
       [property === 'mediaTrim' ? 'trim' : property === 'mediaBookmarks' ? 'bookmarks' : 'playback']:
@@ -95,12 +95,12 @@ function mediaContext(ast: PresentationSnapshot, slideId: string, shapeId: strin
   const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${slideId}`);
   const slide = ast.presentation.slides[slideIndex];
-  const media = findElement(slide.elements, shapeId);
+  const media = findElement(slide!.elements, shapeId);
   if (!media) throw new Error(`PPTX shape was not found: ${shapeId}`);
   if (!['audio', 'video'].includes(media.type)) {
     throw new TypeError(`PPTX shape is not audio or video: ${shapeId}`);
   }
-  return { slideIndex, slide, media, nodeId: `pptx:shape:${slide.id}:${media.id}` };
+  return { slideIndex, slide, media, nodeId: `pptx:shape:${slide!.id}:${media.id}` };
 }
 
 function validatedTrim(value: Record<string, any>) {

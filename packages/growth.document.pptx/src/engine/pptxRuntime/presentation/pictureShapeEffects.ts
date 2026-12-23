@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PresentationEdit, PresentationNamespaces } from '../presentationTypes.js';
+import type { OoxmlXmlDocument } from '@mokrew/document/opc/ooxml/index';
 import { ooxmlElement, ooxmlName, serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -7,14 +8,14 @@ import { assertShapeUnlocked, elementChildren, elementChildrenInNamespace, first
 
 import { isPptxDrawingEffect, normalizePptxDrawingEffect, pptxDrawingEffectOrder } from './drawingEffectValues.js';
 
-export function pptxDrawingEffectElement(effect, settings, profile) {
+export function pptxDrawingEffectElement(effect: string, settings: Record<string, unknown>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   return drawingEffectElement(effect, normalizePptxDrawingEffect(effect, settings), profile);
 }
 
-function drawingEffectElement(effect, { attrs, color }, profile) {
+function drawingEffectElement(effect: any, { attrs, color }: Record<string, any>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   const xmlns = { name: ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), value: profile.drawingml };
-  const name = local => ooxmlName('a', local, profile.drawingml);
-  const plain = (local, value) => ({ name: ooxmlName('', local, ''), value: String(value) });
+  const name = (local: string) => ooxmlName('a', local, profile.drawingml);
+  const plain = (local: string, value: unknown) => ({ name: ooxmlName('', local, ''), value: String(value) });
   const colorNode = color && ooxmlElement(name('srgbClr'), [plain('val', color.rgb)], [
     ooxmlElement(name('alpha'), [plain('val', color.opacity)]),
   ]);
@@ -22,12 +23,12 @@ function drawingEffectElement(effect, { attrs, color }, profile) {
     colorNode ? [colorNode] : []);
 }
 
-export function applyPptxDrawingObjectEffectEdit(entries, command) {
+export function applyPptxDrawingObjectEffectEdit(entries: Map<string, Uint8Array>, command: PresentationEdit) {
   const source = command.settings === null ? null : normalizePptxDrawingEffect(command.effect, command.settings);
   return writePptxDrawingObjectEffect(entries, { ...command, source }, { validateLocks: true });
 }
 
-export function writePptxDrawingObjectEffect(entries, command, { validateLocks = false } = {}) {
+export function writePptxDrawingObjectEffect(entries: Map<string, Uint8Array>, command: PresentationEdit, { validateLocks = false }: Record<string, any> = {}) {
   const context = slideEditContext(entries,command.slideId);
   const shape = requiredShape(context.slideRoot,command.shapeId);
   const profile = context.inspection.profile;
@@ -63,14 +64,14 @@ export function writePptxDrawingObjectEffect(entries, command, { validateLocks =
   if (command.source === null) {
     if (!previous) return shapeIdentity(shape);
     removeNode(list,previous);
-    if (!elementChildren(list).length && list.attributes.every(item => item.name.namespaceUri === OOXML_NAMESPACE.xmlns)) {
+    if (!elementChildren(list).length && list!.attributes.every(item => item.name.namespaceUri === OOXML_NAMESPACE.xmlns)) {
       removeNode(properties,list);
     }
   } else {
     const next = drawingEffectElement(effect, command.source, profile);
     const xmlns = { name:ooxmlName('xmlns','a',OOXML_NAMESPACE.xmlns), value:profile.drawingml };
-    const name = local => ooxmlName('a',local,profile.drawingml);
-    if (previous && serializeOoxmlXml({ children:[previous] }) === serializeOoxmlXml({ children:[next] })) return shapeIdentity(shape);
+    const name = (local: string) => ooxmlName('a',local,profile.drawingml);
+    if (previous && serializeOoxmlXml({ children:[previous] } as OoxmlXmlDocument) === serializeOoxmlXml({ children:[next] } as OoxmlXmlDocument)) return shapeIdentity(shape);
     if (!list) {
       list = ooxmlElement(name('effectLst'),[xmlns]);
       insertBeforeNamedChildren(properties,list,table ? ['tableStyle','tableStyleId','extLst'] : ['scene3d','sp3d','extLst']);

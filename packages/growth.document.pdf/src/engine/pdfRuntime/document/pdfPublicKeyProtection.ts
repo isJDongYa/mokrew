@@ -194,7 +194,7 @@ function firstCmsRecipientPayload(envelopes: readonly Buffer[], identities: read
 
 function legacyPdfRecipient(model: PdfDocumentModel, settings: Record<string, unknown>, identities: readonly PdfRecipientMaterial[]): PdfRecipientKey | undefined {
   const bits = settings.Length ?? 40;
-  if (settings.V !== 2 || model.security.integrity || !['1.4', '1.5', '1.6', '1.7'].includes(effectivePdfVersion(model))
+  if (settings.V !== 2 || model.security.integrity || !['1.4', '1.5', '1.6', '1.7'].includes(effectivePdfVersion(model)!)
     || typeof bits !== 'number' || !Number.isInteger(bits) || bits < 40 || bits > 128 || bits % 8 !== 0
     || ['CF', 'StmF', 'StrF', 'EFF', 'EncryptMetadata'].some(name => settings[name] !== undefined)) return;
   const envelopes = cmsRecipientEnvelopes(model, model.resolve(settings.Recipients));

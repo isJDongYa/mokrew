@@ -1,8 +1,8 @@
-// @ts-nocheck
 // Theme definitions from mokrew Work.
+import type { Theme } from './theme.js';
 import { deriveAccentVariant, isDarkPalette, mixHexColors, withAlpha } from './color.js';
 import { CORE_THEME_PALETTES } from './palettes.js';
-export function getMonacoThemeColors(theme) {
+export function getMonacoThemeColors(theme: Theme) {
     const palette = CORE_THEME_PALETTES[theme];
     const darkPalette = isDarkPalette(palette);
     const gutter = mixHexColors(palette.background, palette.bar, darkPalette ? 0.45 : 0.18);

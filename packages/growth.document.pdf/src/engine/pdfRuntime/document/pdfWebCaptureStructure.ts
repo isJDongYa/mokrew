@@ -4,7 +4,7 @@ import {
 import { pdfNameValue, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 
-export function extractPdfWebCapture(document: Parameters<typeof pdfStructureResolvedValue>[0]) {
+export function extractPdfWebCapture(document: import('./pdfDocumentModel.js').PdfDocumentModel) {
     const info = pdfStructureResolvedDict(document,document.catalog.entries.SpiderInfo);
     if (!info) return undefined;
     const names = pdfStructureResolvedDict(document,document.catalog.entries.Names);

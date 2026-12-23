@@ -762,7 +762,7 @@ function patchWordPointMeasure(context: WordAstContext, properties: OoxmlXmlElem
         insertWordPropertyChild(context, properties, target);
 }
 
-function patchWordShading(context: WordAstContext, properties: OoxmlXmlElement, shading: WordShadingEdit | null | undefined): void {
+function patchWordShading(context: Pick<WordAstContext, 'wordNamespace' | 'wordPrefix'>, properties: OoxmlXmlElement, shading: WordShadingEdit | null | undefined): void {
     if (shading === undefined)
         return;
     const existing = directWordChild(properties, 'shd');
@@ -908,7 +908,7 @@ function validateWordTableTextDirection(value: string): void {
         throw new TypeError(`DOCX table cell text direction is unsupported: ${value}`);
 }
 
-function insertWordPropertyChild(context: WordAstContext, properties: OoxmlXmlElement, child: OoxmlXmlElement): void {
+function insertWordPropertyChild(context: Pick<WordAstContext, 'wordNamespace' | 'wordPrefix'>, properties: OoxmlXmlElement, child: OoxmlXmlElement): void {
     const order: Readonly<Record<string, readonly string[]>> = {
         pPr: [
             'pStyle', 'keepNext', 'keepLines', 'pageBreakBefore', 'framePr', 'widowControl', 'numPr',
@@ -1024,7 +1024,7 @@ function deleteWordTableRow(context: WordAstContext, table: OoxmlXmlElement, row
     // Only cells receiving the old master or losing a merge flag are written.
     // An unrelated control in either neighbouring row remains untouched.
     const checked = new Set();
-    const checkNeighbour = (row: number, cell: OoxmlXmlElement) => {
+    const checkNeighbour = (row: OoxmlXmlElement, cell: OoxmlXmlElement) => {
         if (!context.partChanges) return;
         if (!checked.has(row)) {
             for (const owner of controls.get(row) ?? []) assertWordContentControlEditable(owner);
@@ -1053,7 +1053,7 @@ function deleteWordTableRow(context: WordAstContext, table: OoxmlXmlElement, row
         };
         const next = matching(1, 'continue');
         if (merge === 'restart' && next) {
-            checkNeighbour(rows[index + 1], next);
+            checkNeighbour(rows[index + 1]!, next);
             const properties = directWordChild(next, 'tcPr')!;
             const bottom = directWordChild(directWordChild(properties, 'tcBorders')! ?? properties, 'bottom');
             inheritTableCellAppearance(context, next, cell);
@@ -1075,18 +1075,18 @@ function deleteWordTableRow(context: WordAstContext, table: OoxmlXmlElement, row
                 next.children.splice(next.children.indexOf(blank), 1);
             }
             next.children.splice(next.children.indexOf(properties) + 1, 0,
-                ...cell.children.filter((node: OoxmlXmlElement) => node.kind !== 'element' || !isWord(node, 'tcPr')));
+                ...cell.children.filter((node: OoxmlXmlNode) => node.kind !== 'element' || !isWord(node, 'tcPr')));
             transferred.add(cell);
         } else if (merge === 'continue' && !next) {
             const previous = matching(-1, 'restart');
             if (previous) {
-                checkNeighbour(rows[index - 1], previous);
+                checkNeighbour(rows[index - 1]!, previous);
                 setTableCellVerticalMerge(context, previous, undefined);
             }
         }
     }
-    collectWordTableRemoval(context, rows[index], transferred);
-    removeNode(table, rows[index]);
+    collectWordTableRemoval(context, rows[index]!, transferred);
+    removeNode(table, rows[index]!);
 }
 
 function insertWordTableColumn(context: WordAstContext, table: OoxmlXmlElement, columnIndex: number, referenceIndex: number): OoxmlXmlElement[] {

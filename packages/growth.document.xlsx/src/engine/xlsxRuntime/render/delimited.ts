@@ -2,7 +2,7 @@ import { parseXlsxCellRangeReference } from '@mokrew/document/xlsx/cell-referenc
 import { calculationStatus, formattedXlsxValue, scalarValue } from '../ast/agentView.js';
 import { cellAt } from '../ast/gridIndex.js';
 
-type Workbook=Parameters<typeof formattedXlsxValue>[0];
+type Workbook=import('../ast/agentView.js').XlsxReadAst;
 type ExportRequest={sheetId:string;range:string;resultPolicy?: "cached" | "current";delimiter?:','|'\t'|';';formatted?:boolean;signal?:AbortSignal};
 
 // Explicit rectangular export. Bound both coordinate expansion and serialized size.

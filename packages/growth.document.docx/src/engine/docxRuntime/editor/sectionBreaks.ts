@@ -1,9 +1,9 @@
-// @ts-nocheck
+import type { WordDocumentEditCommand, WordSessionSnapshot } from '../wordTypes.js';
 import { findParagraphLocation } from '../ast/documentTree.js';
 
 const sectionStarts = new Set(['continuous', 'nextPage', 'oddPage', 'evenPage']);
 
-export function prepareDocxBreakEdit(ast, command) {
+export function prepareDocxBreakEdit(ast: WordSessionSnapshot, command: WordDocumentEditCommand) {
   if (command.kind === 'word.insertPageBreak') {
     // Standalone page-break paragraphs belong to the body. Resolve the anchor
     // in the current AST, never by treating the last cell as the table end.
@@ -26,7 +26,7 @@ export function prepareDocxBreakEdit(ast, command) {
   if (command.kind === 'word.insertHardBreak') return prepareHardBreak(ast, command);
   if (command.kind === 'word.deleteHardBreak') {
     const location = typeof command.paragraphId === 'string' && findParagraphLocation(ast.word.blocks, command.paragraphId);
-    const run = location?.paragraph.runs.find(item => item.hardBreakOrdinal === command.ordinal && item.break?.kind === command.breakType);
+    const run = (location as Exclude<typeof location, "" | false | 0>)?.paragraph.runs.find((item: Record<string, any>) => item.hardBreakOrdinal === command.ordinal && item.break?.kind === command.breakType);
     if (!location || location.container !== ast.word.blocks || location.paragraph.parentContentControlId
       || !Number.isSafeInteger(command.ordinal) || !['page', 'column'].includes(command.breakType)
       || !run || run.field || run.revision || ast.word.trackChanges) {
@@ -71,7 +71,7 @@ export function prepareDocxBreakEdit(ast, command) {
     { kind: 'word.deleteSectionBreak', sectionId: section.id });
 }
 
-function prepareHardBreak(ast, command) {
+function prepareHardBreak(ast: WordSessionSnapshot, command: WordDocumentEditCommand) {
   const location = typeof command.paragraphId === 'string' ? findParagraphLocation(ast.word.blocks, command.paragraphId) : undefined;
   if (!location || location.container !== ast.word.blocks) throw new Error('DOCX page and column breaks require a body paragraph');
   const { paragraph, index } = location;
@@ -97,7 +97,7 @@ function prepareHardBreak(ast, command) {
   return describeEdit(ast, { ...command, paragraphId: paragraph.id, breakType, count }, 'insert', nodeId, [nodeId]);
 }
 
-function describeEdit(ast, writeCommand, kind, nodeId, changedNodeIds, inverse) {
+function describeEdit(ast: WordSessionSnapshot, writeCommand: Record<string, unknown>, kind: string, nodeId: string, changedNodeIds: any[], inverse?: unknown) {
   const { offset } = writeCommand;
   return Object.freeze({
     ast,

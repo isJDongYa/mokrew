@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PdfOperation } from '../pdfTypes.js';
+import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
 import { parsePdfXfdfFields } from '../document/pdfXfdf.js';
 import { isPdfFdfFormData, readPdfFdfDocument } from '../document/pdfFdfFormData.js';
@@ -6,7 +7,7 @@ import { applyPdfStandardCalculations, validatePdfFormCommand } from './pdfFormE
 import { isPdfMultiSelectChoiceField } from './pdfChoiceFieldEditing.js';
 import { isPdfPushbuttonField } from './pdfButtonFieldEditing.js';
 
-function inspectPdfFormImport(model, command) {
+function inspectPdfFormImport(model: PdfDocumentModel, command: PdfOperation) {
     const source = command.dataBase64;
     if (typeof source !== 'string' || !source || source.length > 12_000_000) throw new TypeError('A supported FDF or XFDF form-data file is required');
     const bytes = Buffer.from(source, 'base64');
@@ -28,12 +29,12 @@ function inspectPdfFormImport(model, command) {
         if(selected && !selected.includes(name))continue;
         const matches = fields.filter(field => field.terminal && field.name === name);
         const [field] = matches;
-        const row={name,values,current:field?.value,masked:field?.type==='Tx' && Boolean(field.flags&(1<<13))};
+        const row: Record<string, any>={name,values,current:field?.value,masked:field?.type==='Tx' && Boolean(field.flags!&(1<<13))};
         rows.push(row);
         if (matches.length>1) {
             row.problem=new TypeError(`${format} field matches multiple PDF fields: ${name}`);
         } else if (!field) row.result='unmatched';
-        else if (!field.ref || (field.flags ?? 0)&1 || !['Tx','Ch','Btn'].includes(field.type) || isPdfPushbuttonField(field)) {
+        else if (!field.ref || (field.flags ?? 0)&1 || !['Tx','Ch','Btn'].includes(field.type!) || isPdfPushbuttonField(field)) {
             row.result='unavailable';
         } else {
             const multiple=isPdfMultiSelectChoiceField(field);
@@ -50,17 +51,17 @@ function inspectPdfFormImport(model, command) {
     return {format,rows,signature:fdf?.signature};
 }
 
-export function previewPdfFormImport(model, command) {
+export function previewPdfFormImport(model: PdfDocumentModel, command: PdfOperation) {
     const {format,rows,signature}=inspectPdfFormImport(model,command);
     const proposed=new Map(rows.filter(row=>row.edit).map(row=>[row.name,row.edit.value]));
     let error;
-    if(proposed.size)try {applyPdfStandardCalculations(model,proposed)}catch(cause){error=cause.message}
+    if(proposed.size)try {applyPdfStandardCalculations(model,proposed)}catch(cause){error=(cause as Error).message}
     return {format,error,...(signature?{signature}:{}),ready:!error&&rows.some(row=>row.edit) && !rows.some(row=>row.problem),
         rows:rows.map(({edit,problem,result,...row})=>({...row,result:problem ? 'invalid' : result,
             ...(problem ? {reason:problem.message} : {})}))};
 }
 
-export function planPdfFormImport(model, command) {
+export function planPdfFormImport(model: PdfDocumentModel, command: PdfOperation) {
     const {format,rows}=inspectPdfFormImport(model,command);
     const rejected=rows.find(row=>row.problem);
     if (rejected) throw rejected.problem;

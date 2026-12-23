@@ -20,7 +20,7 @@ export function editPptxAstShapeTreeStructure(ast: PresentationSnapshot, command
   if (command.kind !== 'presentation.reorderShape') return undefined;
   const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
-  const slide = ast.presentation.slides[slideIndex];
+  const slide = ast.presentation.slides[slideIndex]!;
   const reordered = reorderShape(slide.elements, command);
   if (!reordered.found) throw new Error(`PPTX shape was not found: ${command.shapeId}`);
   if (reordered.previousPosition === reordered.position) return noChange(ast);
@@ -64,7 +64,7 @@ export function editPptxAstShapeTreeStructure(ast: PresentationSnapshot, command
 function setConnectorConnections(ast: PresentationSnapshot, command: PresentationEdit) {
   const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
-  const slide = ast.presentation.slides[slideIndex];
+  const slide = ast.presentation.slides[slideIndex]!;
   const connector = findElement(slide.elements, command.shapeId);
   if (!connector) throw new Error(`PPTX shape was not found: ${command.shapeId}`);
   if (connector.type !== 'connector') {
@@ -127,7 +127,7 @@ function validatedConnection(elements: readonly PresentationDrawing[], connector
   return Object.freeze({ shapeId: value.shapeId, index: value.index });
 }
 
-function reorderShape(elements: any[], command: PresentationEdit): any {
+function reorderShape(elements: readonly any[], command: PresentationEdit): any {
   const current = elements.findIndex(({ id }) => id === command.shapeId);
   if (current >= 0) {
     let { position } = command;

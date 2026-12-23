@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { sheetRange } from '@mokrew/document/sheet-layout';
 import { childOoxmlElements,firstOoxmlElement,findOoxmlElements,getOoxmlAttribute,
   ooxmlElement,ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -7,17 +7,17 @@ export const chart2012='http://schemas.microsoft.com/office/drawing/2012/chart';
 const filterUri='{02D57815-91ED-43cb-92C2-25804820EDAC}';
 const types={bar:'Bar',line:'Line',area:'Area',pie:'Pie',doughnut:'Pie',scatter:'Scatter',bubble:'Bubble',
   radar:'Radar',surface:'Surface',stock:'Line',ofPie:'Pie'};
-const nameOf=plot=>types[plot.name.localName.replace(/(?:3D)?Chart$/u,'')];
-const child=(node,name)=>node&&firstOoxmlElement(node,node.name.namespaceUri,name);
-const text=node=>node?.children.filter(c=>c.kind==='text'||c.kind==='cdata').map(c=>c.value).join('');
-const attr=(name,value)=>({name:ooxmlName('',name,''),value:String(value)});
-const extName=n=>n.kind==='element'&&n.name.namespaceUri===chart2012;
+const nameOf=(plot: OoxmlXmlElement)=>types[plot.name.localName.replace(/(?:3D)?Chart$/u,'') as keyof typeof types];
+const child=(node: OoxmlXmlElement | undefined,name: string)=>node&&firstOoxmlElement(node,node.name.namespaceUri,name);
+const text=(node: OoxmlXmlElement)=>node?.children.filter(c=>c.kind==='text'||c.kind==='cdata').map(c=>c.value).join('');
+const attr=(name: string,value: string)=>({name:ooxmlName('',name,''),value:String(value)});
+const extName=(n: OoxmlXmlElement)=>n.kind==='element'&&n.name.namespaceUri===chart2012;
 // MS-ODRAWXML 2.2.1 binds each filter to a particular plot type.
 // Another plot's wrapper or a future extension must remain untouched.
-const filtered=plot=>n=>extName(n)&&!!nameOf(plot)&&n.name.localName==='filtered'+nameOf(plot)+'Series';
-const references=n=>extName(n)&&['fullRef','formulaRef'].includes(n.name.localName);
-const val=(n,k)=>Number(getOoxmlAttribute(child(n,k)??n,'','val'));
-const extension=(owner,create=false)=>{
+const filtered=(plot: OoxmlXmlElement)=>(n: OoxmlXmlElement)=>extName(n)&&!!nameOf(plot)&&n.name.localName==='filtered'+nameOf(plot)+'Series';
+const references=(n: OoxmlXmlElement)=>extName(n)&&['fullRef','formulaRef'].includes(n.name.localName);
+const val=(n: any,k: string)=>Number(getOoxmlAttribute(child(n,k)??n,'','val'));
+const extension=(owner: OoxmlXmlElement,create=false)=>{
   const ns=owner.name.namespaceUri,p=owner.name.prefix;
   let list=child(owner,'extLst');
   if(!list&&create)owner.children.push(list=ooxmlElement(ooxmlName(p,'extLst',ns)));
@@ -31,7 +31,7 @@ const extension=(owner,create=false)=>{
   return items;
 };
 
-function remove(owner,match){
+function remove(owner: OoxmlXmlElement,match: (...args: any[]) => any){
   const list=child(owner,'extLst');
   if(!list)return;
   for(const ext of extension(owner)){
@@ -42,27 +42,27 @@ function remove(owner,match){
   if(!childOoxmlElements(list).length)owner.children.splice(owner.children.indexOf(list),1);
 }
 
-export function clearNativeSeriesFilter(plot){remove(plot,filtered(plot))}
-export function appendFilteredSeries(plot,series,prefix){
+export function clearNativeSeriesFilter(plot: OoxmlXmlElement){remove(plot,filtered(plot))}
+export function appendFilteredSeries(plot: OoxmlXmlElement,series: OoxmlXmlNode,prefix: string){
   const kind=nameOf(plot);
   if(!kind)return;
   const wrapper=ooxmlElement(ooxmlName(prefix,'filtered'+kind+'Series',chart2012),[],[
-    ooxmlElement(ooxmlName(prefix,'ser',chart2012),series.attributes,series.children),
+    ooxmlElement(ooxmlName(prefix,'ser',chart2012),(series as OoxmlXmlElement).attributes,(series as OoxmlXmlElement).children),
   ]);
-  const ext=extension(plot,true)[0];
+  const ext=extension(plot,true)[0]!;
   ext.children.push(wrapper);
 }
 
-export function setFullReference(reference,original,prefix){
+export function setFullReference(reference: OoxmlXmlElement | undefined,original: string,prefix: string){
   if(!reference||!original.includes('!'))return;
-  const content=ooxmlElement(ooxmlName(prefix,'sqref',chart2012),[],[{kind:'text',value:original}]);
+  const content=ooxmlElement(ooxmlName(prefix,'sqref',chart2012),[],[{kind:'text' as const,value:original}]);
   remove(reference,n=>extName(n)&&n.name.localName==='fullRef');
-  extension(reference,true)[0].children.push(ooxmlElement(ooxmlName(prefix,'fullRef',chart2012),[],[content]));
+  extension(reference,true)[0]!.children.push(ooxmlElement(ooxmlName(prefix,'fullRef',chart2012),[],[content]));
 }
 
 // Projection only for one-dimensional, same-sheet chart formula references.
 // Commas in quoted sheet names must not be mistaken for union operators.
-function excludedIndices(full,selected){
+function excludedIndices(full: any,selected: string){
   if(full.length>8192||selected?.length>8192)return;
   const whole=sheetRange(full);
   if(!whole||!selected)return;
@@ -93,58 +93,58 @@ function excludedIndices(full,selected){
 // The editor keeps the full source in c15:fullRef and, for an excluded series,
 // can omit c:f entirely in favour of c15:formulaRef. Normalize into the same
 // logical series the editor uses, on a private parsed view or a writable draft.
-export function importNativeChartFilter(area){
+export function importNativeChartFilter(area: OoxmlXmlElement){
   const ns=area.name.namespaceUri,p=area.name.prefix;
   const hiddenSeries=[];
   let hiddenCategories,unionHint;
   for(const plot of childOoxmlElements(area,ns)){
     if(!nameOf(plot))continue;
     const visible=childOoxmlElements(plot,ns,'ser');
-    const hidden=extension(plot).flatMap(ext=>ext.children.filter(filtered(plot)))
+    const hidden=extension(plot).flatMap(ext=>(ext.children as OoxmlXmlElement[]).filter(filtered(plot)))
       .map(wrapper=>child(wrapper,'ser')).filter(Boolean);
     if(!visible.length)continue;
     for(const ser of hidden){
-      ser.name=ooxmlName(p,'ser',ns);
+      ser!.name=ooxmlName(p,'ser',ns);
       hiddenSeries.push(val(ser,'idx'));
     }
     const all=[...visible,...hidden];
     if(hidden.length){
-      const at=plot.children.indexOf(visible[0]);
+      const at=plot.children.indexOf(visible[0]!);
       const series=new Set(visible);
-      plot.children=plot.children.filter(n=>!series.has(n));
-      plot.children.splice(at,0,...all.sort((a,b)=>val(a,'order')-val(b,'order')));
+      plot.children=plot.children.filter(n=>!series.has(n as OoxmlXmlElement));
+      plot.children.splice(at,0,...(all as OoxmlXmlElement[]).sort((a,b)=>val(a,'order')-val(b,'order')));
       remove(plot,filtered(plot));
     }
     for(const ser of all){
       const ranges=[];
       for(const type of ['numRef','strRef']){
-        for(const ref of findOoxmlElements(ser,ns,type)){
-          const meta=extension(ref).flatMap(ext=>ext.children.filter(references));
+        for(const ref of findOoxmlElements(ser!,ns,type)){
+          const meta=extension(ref).flatMap(ext=>(ext.children as OoxmlXmlElement[]).filter(references));
           if(!meta.length)continue;
-          const data=k=>text(child(meta.find(n=>n.name.localName===k),'sqref'));
-          const f=child(ref,'f'),full=data('fullRef'),selection=text(f)??data('formulaRef');
+          const data=(k: string)=>text(child(meta.find(n=>(n).name.localName===k),'sqref')!);
+          const f=child(ref,'f'),full=data('fullRef'),selection=text(f!)??data('formulaRef');
           const excluded=full&&excludedIndices(full,selection);
           if(excluded?.length&&!hiddenCategories)hiddenCategories=excluded;
           // External sometimes rewrites the displayed areas as the union of
           // non-hidden rows, dropping a category exclusion. Only flag its
           // specific layout (extension before formula and compact cache).
-          if(excluded?.length&&selection?.startsWith('(')&&f&&ref.children.indexOf(child(ref,'extLst'))<ref.children.indexOf(f)){
+          if(excluded?.length&&selection?.startsWith('(')&&f&&ref.children.indexOf(child(ref,'extLst')!)<ref.children.indexOf(f)){
             const cache=child(ref,type==='strRef'?'strCache':'numCache');
             const points=cache&&childOoxmlElements(cache,ns,'pt');
             if(points?.length&&points.length<=10000&&points.length===val(cache,'ptCount')&&
               points.every((pt,i)=>Number(getOoxmlAttribute(pt,'','idx'))===i))
-              ranges.push({full,excluded,points:points.map(pt=>text(child(pt,'v')))});
+              ranges.push({full,excluded,points:points.map(pt=>text(child(pt,'v')!))});
           }
           const target=excluded?full:selection;
           if(!target)continue;
           const node=f??ooxmlElement(ooxmlName(p,'f',ns));
-          node.children=[{kind:'text',value:target}];
+          node.children=[{kind:'text' as const,value:target}];
           if(!f)ref.children.unshift(node);
           remove(ref,references);
         }
       }
-      if(!unionHint&&ranges.length===2&&ranges[0].points.length===ranges[1].points.length&&
-        ranges[0].excluded.join()===ranges[1].excluded.join())unionHint=ranges;
+      if(!unionHint&&ranges.length===2&&ranges[0]!.points.length===ranges[1]!.points.length&&
+        (ranges[0]!.excluded as number[]).join()===(ranges[1]!.excluded as number[]).join())unionHint=ranges;
     }
   }
   return {hiddenSeries,hiddenCategories:hiddenCategories??[],...(unionHint?{unionHint}:{})};
@@ -153,7 +153,7 @@ export function importNativeChartFilter(area){
 // Resolve only a unique, ordered match of both value and label against the
 // current sheet. A stale cache, duplicate pairs, or a genuine disjoint
 // selection must never override a valid source range.
-export function resolveChartExclusions(excluded,hint,read,visible){
+export function resolveChartExclusions(excluded: any[],hint: any,read: (...args: any[]) => any,visible: number[] | undefined){
   if(!hint||hint.length!==2||!Array.isArray(visible)||!excluded?.length)return excluded;
   const [a,b]=hint;
   const left=read(a.full),right=read(b.full);
@@ -161,7 +161,7 @@ export function resolveChartExclusions(excluded,hint,read,visible){
     visible.length<=a.points.length||excluded.join()!==a.excluded.join())return excluded;
   const masked=new Set(excluded);
   const positions=new Map();
-  const key=(v,w)=>v==null||w==null?undefined:JSON.stringify([String(v),String(w)]);
+  const key=(v: unknown,w: number)=>v==null||w==null?undefined:JSON.stringify([String(v),String(w)]);
   for(const i of visible){
     if(masked.has(i))return excluded;
     const id=key(left[i],right[i]);

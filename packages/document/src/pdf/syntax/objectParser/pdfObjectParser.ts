@@ -1,11 +1,11 @@
-// @ts-nocheck
+import type { PdfDictValue, PdfKeywordValue, PdfNameValue, PdfSourceSpan, PdfValue } from '../valueTypes.js';
 import { isPdfDelimiter, isPdfWhitespace } from './pdfObjectParserChars.js';
 import { readPdfHexString, readPdfKeyword, readPdfLiteralString, readPdfName, readPdfNumber, } from './pdfObjectParserStrings.js';
 import { isPdfKeyword, isPdfName, } from '../pdfValues.js';
 import { findPdfInlineImageBoundary } from './pdfInlineImageBoundary.js';
 import { PdfSyntaxError } from '../pdfSyntaxError.js';
 
-function setEntry(entries, name, value) {
+function setEntry(entries: Record<string, PdfValue>, name: string, value: PdfValue) {
     if (name === '__proto__') {
         Object.defineProperty(entries, name, { value, enumerable: true, configurable: true, writable: true });
     } else entries[name] = value;
@@ -17,10 +17,10 @@ export class PdfObjectParser {
     baseOffset;
     maxDepth;
     depth = 0;
-    locations;
-    commentStarts;
-    duplicateKeys;
-    constructor(text, index = 0, options = {}) {
+    locations?: { kind: string; span: PdfSourceSpan; raw?: string }[];
+    commentStarts?: Set<number>;
+    duplicateKeys?: { key: string; firstOffset: number; offset: number }[];
+    constructor(text: string, index = 0, options: { baseOffset?: number; maxDepth?: number; trackSource?: boolean } = {}) {
         this.text = text;
         this.index = index;
         this.baseOffset = options.baseOffset ?? 0;
@@ -37,7 +37,7 @@ export class PdfObjectParser {
         this.skipTrivia();
         return this.index >= this.text.length;
     }
-    readValue() {
+    readValue(): PdfValue {
         this.skipTrivia();
         const start = this.index;
         if (this.depth >= this.maxDepth) {
@@ -51,13 +51,13 @@ export class PdfObjectParser {
         }
         catch (error) {
             if (error instanceof PdfSyntaxError) throw error;
-            throw this.syntaxError(error.message);
+            throw this.syntaxError((error as Error).message);
         }
         finally {
             this.depth -= 1;
         }
     }
-    readValueToken() {
+    readValueToken(): PdfValue {
         const char = this.text[this.index];
         if (!char) {
             throw this.syntaxError('PDF object token expected', 'unexpected-end');
@@ -75,20 +75,20 @@ export class PdfObjectParser {
             return this.readHexString();
         }
         if (char === '/') {
-            return this.readName();
+            return this.readName() as PdfNameValue;
         }
         if (char === '+' || char === '-' || char === '.' || /\d/.test(char)) {
             return this.readNumberOrRef();
         }
-        return this.readKeyword();
+        return this.readKeyword() as boolean | null | PdfKeywordValue;
     }
-    syntaxError(message, code) {
+    syntaxError(message: string, code?: PdfSyntaxError['code']) {
         return new PdfSyntaxError(message, this.baseOffset + this.index, code);
     }
-    sourceSpan(start, end) {
+    sourceSpan(start: number, end: number) {
         return { startOffset: this.baseOffset + start, endOffset: this.baseOffset + end };
     }
-    recordValue(start, value) {
+    recordValue(start: number, value: PdfValue) {
         const first = this.text[start];
         const raw = typeof value === 'number' ? this.text.slice(start, this.index) : undefined;
         const kind = raw !== undefined ? (raw.includes('.') ? 'real' : 'integer')
@@ -96,15 +96,15 @@ export class PdfObjectParser {
                 : value === null ? 'null'
                     : typeof value === 'boolean' ? 'boolean'
                         : typeof value === 'string' ? (first === '(' ? 'literal-string' : 'hex-string')
-                            : value.kind;
-        this.locations.push({ kind, span: this.sourceSpan(start, this.index), ...(raw !== undefined ? { raw } : {}) });
+                            : (value as PdfNameValue).kind;
+        this.locations!.push({ kind, span: this.sourceSpan(start, this.index), ...(raw !== undefined ? { raw } : {}) });
     }
     sourceLocations() {
         return this.locations?.sort((a, b) => a.span.startOffset - b.span.startOffset
             || b.span.endOffset - a.span.endOffset) ?? [];
     }
     readInlineImage() {
-        const entries = {};
+        const entries: Record<string, PdfValue> = {};
         this.skipTrivia();
         const dictionaryStart = this.index;
         let idStart;
@@ -145,7 +145,7 @@ export class PdfObjectParser {
     }
     skipTrivia() {
         while (this.index < this.text.length) {
-            const char = this.text[this.index];
+            const char = this.text[this.index]!;
             if (isPdfWhitespace(char)) {
                 this.index += 1;
                 continue;
@@ -155,8 +155,8 @@ export class PdfObjectParser {
                 while (this.index < this.text.length && this.text[this.index] !== '\n' && this.text[this.index] !== '\r') {
                     this.index += 1;
                 }
-                if (this.locations && !this.commentStarts.has(start)) {
-                    this.commentStarts.add(start);
+                if (this.locations && !this.commentStarts!.has(start)) {
+                    this.commentStarts!.add(start);
                     this.locations.push({ kind: 'comment', span: this.sourceSpan(start, this.index) });
                 }
                 continue;
@@ -164,9 +164,9 @@ export class PdfObjectParser {
             break;
         }
     }
-    readDict() {
+    readDict(): PdfDictValue {
         this.index += 2;
-        const entries = {};
+        const entries: Record<string, PdfValue> = {};
         const positions = new Map();
         while (this.index < this.text.length) {
             this.skipTrivia();
@@ -195,7 +195,7 @@ export class PdfObjectParser {
         }
         throw this.syntaxError('PDF dictionary must terminate with >>', 'unexpected-end');
     }
-    readArray() {
+    readArray(): PdfValue[] {
         this.index += 1;
         const items = [];
         while (this.index < this.text.length) {
@@ -238,7 +238,7 @@ export class PdfObjectParser {
         if (/^\d+$/u.test(second.raw) && Number.isSafeInteger(second.value) && second.value <= 65535
             && this.text[this.index] === 'R' && isPdfDelimiter(this.text[this.index + 1] ?? ' ')) {
             this.index += 1;
-            return { kind: 'ref', objectNumber: first.value, generationNumber: second.value };
+            return { kind: 'ref' as const, objectNumber: first.value, generationNumber: second.value };
         }
         this.index = afterFirst;
         return first.value;

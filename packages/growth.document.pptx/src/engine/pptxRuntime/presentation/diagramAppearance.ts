@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PresentationEdit, PresentationNamespaces } from '../presentationTypes.js';
+import type { OoxmlXmlAttribute, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { processDiagramLayout } from '@mokrew/document/drawing/process-diagram';
 import { cloneOoxmlNode, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -17,28 +18,28 @@ const styles = Object.freeze({
   raised: { id: 'urn:mokrew:drawingml:quickstyle/raised', title: 'Raised', effect: 2, blur: 2, distance: 5, opacity: 45 },
 });
 
-function colorKey(properties) {
+function colorKey(properties: OoxmlXmlElement | undefined) {
   const id = attribute(properties,'csTypeId') ?? '';
   return id.startsWith(paletteId) ? id.slice(paletteId.length) : attribute(properties,'csCatId');
 }
-const schemes = value => cycle.test(value) ? value.slice(5).split('').map(number => 'accent' + number) : [value];
+const schemes = (value: string) => cycle.test(value) ? value.slice(5).split('').map(number => 'accent' + number) : [value];
 const coordinates = Object.freeze({
   w: 'h', h: 'w', ctrX: 'ctrY', ctrY: 'ctrX', l: 't', t: 'l', r: 'b', b: 'r',
   lMarg: 'tMarg', tMarg: 'lMarg', rMarg: 'bMarg', bMarg: 'rMarg',
 });
 const arrows = Object.freeze({ rightArrow: 'downArrow', downArrow: 'rightArrow', leftArrow: 'upArrow', upArrow: 'leftArrow' });
-const logicalProperties = model => firstChild(elementChildren(firstChild(model, 'ptLst'), 'pt')
+const logicalProperties = (model: OoxmlXmlElement) => firstChild(elementChildren(firstChild(model, 'ptLst'), 'pt')
   .find(point => attribute(point, 'type') === 'doc'), 'prSet');
-const put = (node, key, value) => {
+const put = (node: OoxmlXmlElement | undefined, key: string, value: number | string) => {
   if (!node || attribute(node, key) === String(value)) return false;
   setOoxmlAttribute(node, ooxmlName('', key, ''), String(value));
   return true;
 };
-const plain = (key, value) => ({ name: ooxmlName('', key, ''), value: String(value) });
-const cachedCards = drawing => elementChildren(firstChild(drawing, 'spTree'), 'sp')
+const plain = (key: string, value: string | number) => ({ name: ooxmlName('', key, ''), value: String(value) });
+const cachedCards = (drawing: OoxmlXmlElement) => elementChildren(firstChild(drawing, 'spTree'), 'sp')
   .filter(node => node.name.namespaceUri === drawingNamespace);
 
-function presentationRoot(model) {
+function presentationRoot(model: OoxmlXmlElement) {
   const points = elementChildren(firstChild(model, 'ptLst'), 'pt');
   const doc = attribute(points.find(point => attribute(point, 'type') === 'doc'), 'modelId');
   const root = elementChildren(firstChild(model, 'cxnLst'), 'cxn').find(edge =>
@@ -46,15 +47,15 @@ function presentationRoot(model) {
   return root && firstChild(points.find(point => attribute(point, 'modelId') === attribute(root, 'destId')), 'prSet');
 }
 
-function processDirection(model) {
+function processDirection(model: OoxmlXmlElement) {
   const vars = firstChild(presentationRoot(model), 'presLayoutVars');
   return attribute(firstChild(vars, 'dir'), 'val') === 'rev' ? 'rtl' : 'ltr';
 }
 
 // Mirror the card rectangle and the optional text rectangle independently.
 // The glyphs and semantic order themselves must never be reflected.
-export function reflectProcess(drawing, viewport) {
-  for (const shape of cachedCards(drawing)) {
+export function reflectProcess(drawing: OoxmlXmlElement | undefined, viewport: Record<string, any>) {
+  for (const shape of cachedCards(drawing!)) {
     const properties = firstChild(shape, 'spPr');
     for (const frame of [firstChild(properties, 'xfrm'), firstChild(shape, 'txXfrm')]) {
       if (!frame) continue;
@@ -70,16 +71,16 @@ export function reflectProcess(drawing, viewport) {
   return drawing;
 }
 
-export function logicalProcessDrawing(appearance, drawing, viewport) {
-  return appearance.direction === 'rtl' ? reflectProcess(cloneOoxmlNode(drawing), viewport) : drawing;
+export function logicalProcessDrawing(appearance: Record<string, any>, drawing: Record<string, any>, viewport: any) {
+  return appearance.direction === 'rtl' ? reflectProcess(cloneOoxmlNode(drawing) as OoxmlXmlElement | undefined, viewport) : drawing;
 }
 
-function changeDirection(model, drawing, layout, viewport, direction, profile) {
+function changeDirection(model: OoxmlXmlElement, drawing: OoxmlXmlElement, layout: OoxmlXmlElement, viewport: any, direction: string, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   const root = presentationRoot(model);
   if (!root || attribute(layout, 'uniqueId') !== processDiagramLayout || !['rtl', 'ltr'].includes(direction))
     throw new Error('Select a horizontal SmartArt process before changing its direction');
   if (processDirection(model) === direction) return [];
-  const d = name => ooxmlElement(ooxmlName(root.name.prefix, name, root.name.namespaceUri));
+  const d = (name: string) => ooxmlElement(ooxmlName(root.name.prefix, name, root.name.namespaceUri));
   let variables = firstChild(root, 'presLayoutVars');
   if (!variables) {
     variables = d('presLayoutVars');
@@ -100,28 +101,28 @@ function changeDirection(model, drawing, layout, viewport, direction, profile) {
   if (definition.some(node => node.name.localName === 'if' && attribute(node, 'arg') === 'dir')) return ['data', 'drawing'];
   for (const node of definition) {
     if (node.name.localName === 'param' && attribute(node, 'type') === 'linDir') put(node, 'val', rtl ? 'fromR' : 'fromL');
-    if (node.name.localName === 'shape' && ['leftArrow', 'rightArrow'].includes(attribute(node, 'type')))
+    if (node.name.localName === 'shape' && ['leftArrow', 'rightArrow'].includes(attribute(node, 'type')!))
       put(node, 'type', rtl ? 'leftArrow' : 'rightArrow');
   }
   return ['data', 'drawing', 'layout'];
 }
 
-export function diagramAppearance(model, drawing, layout, colors, quickStyle) {
+export function diagramAppearance(model: OoxmlXmlElement, drawing: Record<string, any>, layout: OoxmlXmlElement, colors?: any[], quickStyle?: any) {
   const layoutId = attribute(layout, 'uniqueId');
   const source = logicalProperties(model);
   const palette = colorKey(source);
-  const style = Object.keys(styles).find(key => styles[key].id === attribute(source,'qsTypeId'));
+  const style = Object.keys(styles).find(key => styles[key as keyof typeof styles].id === attribute(source,'qsTypeId'));
   const mode = layoutId === processDiagramLayout ? 'horizontal' : (layoutId === verticalProcess || layoutId === 'urn:echoink:drawingml:layout/vertical-process/1') ? 'vertical' : undefined;
   return Object.freeze({
     ...(mode && drawing ? { layout: mode } : {}),
     ...(mode === 'horizontal' && drawing && presentationRoot(model) ? { direction: processDirection(model) } : {}),
     ...(mode === 'vertical' && drawing ? { reversed: processDirection(model) === 'rtl' } : {}),
     ...(source && drawing && quickStyle && style ? { quickStyle: style } : {}),
-    ...(source && drawing && colors && (accent.test(palette) || cycle.test(palette)) ? { palette, reset: !!quickStyle } : {}),
+    ...(source && drawing && colors && (accent.test(palette!) || cycle.test(palette!)) ? { palette, reset: !!quickStyle } : {}),
   });
 }
 
-function transposeFrame(frame, viewport) {
+function transposeFrame(frame: OoxmlXmlElement | undefined, viewport: Record<string, any>) {
   const offset = firstChild(frame, 'off'), extent = firstChild(frame, 'ext');
   if (!offset || !extent) return;
   const x = Number(attribute(offset, 'x')), y = Number(attribute(offset, 'y'));
@@ -133,20 +134,20 @@ function transposeFrame(frame, viewport) {
   put(extent, 'cy', Math.max(1, Math.round(width * viewport.height / viewport.width)));
 }
 
-export function ensureViewport(drawing, size, profile) {
+export function ensureViewport(drawing: OoxmlXmlElement | undefined, size: Record<string, any>, profile: Pick<PresentationNamespaces, 'drawingml'>) {
   const tree = firstChild(drawing, 'spTree');
   let properties = firstChild(tree, 'grpSpPr');
   if (!properties) {
     properties = ooxmlElement(ooxmlName('dsp', 'grpSpPr', drawingNamespace));
-    insertBeforeNamedChildren(tree, properties, ['sp', 'grpSp', 'cxnSp', 'extLst']);
+    insertBeforeNamedChildren(tree!, properties, ['sp', 'grpSp', 'cxnSp', 'extLst']);
   }
   if (firstChild(properties, 'xfrm')) return;
-  const a = (name, attributes = [], children = []) => ooxmlElement(ooxmlName('a', name, profile.drawingml), attributes, children);
+  const a = (name: string, attributes: OoxmlXmlAttribute[] = [], children: OoxmlXmlElement[] = []) => ooxmlElement(ooxmlName('a', name, profile.drawingml), attributes, children);
   const offset = [plain('x', size.x), plain('y', size.y)], extent = [plain('cx', size.width), plain('cy', size.height)];
   properties.children.unshift(a('xfrm', [], [a('off', offset), a('ext', extent), a('chOff', offset), a('chExt', extent)]));
 }
 
-function changeLayout(model, drawing, layout, viewport, profile, value) {
+function changeLayout(model: OoxmlXmlElement, drawing: OoxmlXmlElement, layout: OoxmlXmlElement, viewport: Record<string, any>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, value: string) {
   const current = diagramAppearance(model, drawing, layout).layout;
   if (!current || !viewport?.width || !viewport.height || !['horizontal', 'vertical'].includes(value)) {
     throw new Error('This SmartArt layout cannot change its process orientation');
@@ -163,13 +164,13 @@ function changeLayout(model, drawing, layout, viewport, profile, value) {
     if (kind === 'constr' || kind === 'rule') {
       for (const field of ['type', 'refType']) {
         const entry = attribute(item, field);
-        if (coordinates[entry]) put(item, field, coordinates[entry]);
+        if (coordinates[entry! as keyof typeof coordinates]) put(item, field, coordinates[entry! as keyof typeof coordinates]);
       }
     }
-    if (kind === 'shape' && arrows[attribute(item, 'type')]) put(item, 'type', arrows[attribute(item, 'type')]);
+    if (kind === 'shape' && arrows[attribute(item, 'type')! as keyof typeof arrows]) put(item, 'type', arrows[attribute(item, 'type')! as keyof typeof arrows]);
     if (kind !== 'alg' || attribute(item, 'type') !== 'lin') continue;
     let direction = elementChildren(item, 'param').find(parameter => attribute(parameter, 'type') === 'linDir');
-    const reversed = ['fromR', 'fromB'].includes(attribute(direction, 'val'));
+    const reversed = ['fromR', 'fromB'].includes(attribute(direction, 'val')!);
     if (!direction) {
       direction = ooxmlElement(ooxmlName('dgm', 'param', item.name.namespaceUri), [plain('type', 'linDir')]);
       item.children.push(direction);
@@ -182,7 +183,7 @@ function changeLayout(model, drawing, layout, viewport, profile, value) {
     transposeFrame(firstChild(card, 'txXfrm'), viewport);
     const geometry = firstChild(paint, 'prstGeom');
     const type = attribute(geometry, 'prst');
-    if (arrows[type]) put(geometry, 'prst', arrows[type]);
+    if (arrows[type! as keyof typeof arrows]) put(geometry, 'prst', arrows[type! as keyof typeof arrows]);
   }
   ensureViewport(drawing, viewport, profile);
   return ['data', 'drawing', 'layout'];
@@ -190,15 +191,15 @@ function changeLayout(model, drawing, layout, viewport, profile, value) {
 
 // Presentation point indices specify the native color sequence. Never override
 // a fill, outline or text color authored directly on the semantic point.
-function paintPalette(model, drawing, current, value) {
+function paintPalette(model: OoxmlXmlElement, drawing: OoxmlXmlElement | undefined, current: string | undefined, value: string | undefined) {
   let changed = false;
-  const from = new Set(schemes(current)), to = schemes(value);
+  const from = new Set(schemes(current!)), to = schemes(value!);
   const points = new Map(elementChildren(firstChild(model, 'ptLst'), 'pt').map(point => [attribute(point,'modelId'),point]));
-  for (const shape of cachedCards(drawing)) {
+  for (const shape of cachedCards(drawing!)) {
     const view = points.get(attribute(shape,'modelId'));
     const props = firstChild(view,'prSet');
     const index = Number(attribute(props,'presStyleIdx')) || 0;
-    const color = to[index % to.length];
+    const color = to[index % to.length]!;
     const source = points.get(attribute(props,'presAssocID')) ?? view;
     const authored = firstChild(source,'spPr');
     const cached = firstChild(shape,'spPr');
@@ -210,30 +211,30 @@ function paintPalette(model, drawing, current, value) {
       for (const item of allDescendants(firstChild(shape,'txBody'))) direct.add(item);
     }
     for (const item of allDescendants(shape)) {
-      if (item.name.localName === 'schemeClr' && !direct.has(item) && from.has(attribute(item,'val')) && put(item,'val',color)) changed = true;
+      if (item.name.localName === 'schemeClr' && !direct.has(item) && from.has(attribute(item,'val')!) && put(item,'val',color)) changed = true;
     }
   }
   return changed;
 }
 
-export function refreshDiagramColors(model, drawing) {
-  const key = colorKey(logicalProperties(model));
-  if (cycle.test(key)) paintPalette(model, drawing, key, key);
+export function refreshDiagramColors(model: OoxmlXmlElement | undefined, drawing: OoxmlXmlElement | undefined) {
+  const key = colorKey(logicalProperties(model!));
+  if (cycle.test(key!)) paintPalette(model!, drawing!, key, key);
 }
 
-function changePalette(model, drawing, colors, value) {
+function changePalette(model: OoxmlXmlElement, drawing: OoxmlXmlElement, colors: OoxmlXmlElement, value: string) {
   const properties = logicalProperties(model);
   const current = colorKey(properties);
   if (!colors || ![current,value].every(key => typeof key === 'string' && (accent.test(key) || cycle.test(key))))
     throw new Error('This SmartArt source has no editable accent palette');
   if (current === value) return false;
   let changed = paintPalette(model,drawing,current,value);
-  const from = new Set(schemes(current)), to = schemes(value);
+  const from = new Set(schemes(current!)), to = schemes(value);
   for (const label of elementChildren(colors,'styleLbl')) {
     for (const list of elementChildren(label)) {
       const entries = elementChildren(list);
-      if (!entries.length || !entries.every(item => item.name.localName === 'schemeClr' && from.has(attribute(item,'val')))) continue;
-      const first = entries[0];
+      if (!entries.length || !entries.every(item => item.name.localName === 'schemeClr' && from.has(attribute(item,'val')!))) continue;
+      const first = entries[0]!;
       list.children = to.map(role => {
         const color = cloneOoxmlNode(first);
         put(color,'val',role);
@@ -254,16 +255,16 @@ function changePalette(model, drawing, colors, value) {
   return true;
 }
 
-function changeStyle(model, drawing, quickStyle, profile, key) {
+function changeStyle(model: OoxmlXmlElement, drawing: OoxmlXmlElement, quickStyle: OoxmlXmlElement, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, key: string) {
   if (!quickStyle || !Object.hasOwn(styles,key)) throw new Error('Select a native SmartArt quick style');
-  const style = styles[key], properties = logicalProperties(model);
+  const style: Record<string, any> = styles[key as keyof typeof styles], properties = logicalProperties(model);
   if (attribute(properties,'qsTypeId') === style.id) return [];
   put(properties,'qsTypeId',style.id);
   put(properties,'qsCatId','simple');
   put(quickStyle,'uniqueId',style.id);
   put(firstChild(quickStyle,'title'),'val',style.title);
   for (const node of allDescendants(quickStyle)) if (node.name.localName === 'effectRef') put(node,'idx',style.effect);
-  const a = (name, attrs = [], children = []) => ooxmlElement(ooxmlName('a', name, profile.drawingml), attrs, children);
+  const a = (name: string, attrs: OoxmlXmlAttribute[] = [], children: OoxmlXmlElement[] = []) => ooxmlElement(ooxmlName('a', name, profile.drawingml), attrs, children);
   for (const card of cachedCards(drawing)) {
     const paint = firstChild(card,'spPr');
     if (!paint) continue;
@@ -284,7 +285,7 @@ function changeStyle(model, drawing, quickStyle, profile, key) {
   return ['data','drawing','quickStyle'];
 }
 
-function resetStyle(model, drawing, colors, quickStyle, profile) {
+function resetStyle(model: OoxmlXmlElement, drawing: OoxmlXmlElement, colors: OoxmlXmlElement, quickStyle: OoxmlXmlElement, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   if (!quickStyle) throw new Error('This SmartArt source has no native style');
   const affected = new Set();
   const properties = logicalProperties(model);
@@ -298,7 +299,7 @@ function resetStyle(model, drawing, colors, quickStyle, profile) {
   for (const node of allDescendants(quickStyle)) {
     if (node.name.localName === 'effectRef' && put(node, 'idx', 0)) affected.add('quickStyle');
   }
-  const a = (name, attrs = [], children = []) => ooxmlElement(ooxmlName('a', name, profile.drawingml), attrs, children);
+  const a = (name: string, attrs: OoxmlXmlAttribute[] = [], children: OoxmlXmlElement[] = []) => ooxmlElement(ooxmlName('a', name, profile.drawingml), attrs, children);
   for (const card of cachedCards(drawing)) {
     const properties = firstChild(card, 'spPr');
     if (!properties) continue;
@@ -319,7 +320,7 @@ function resetStyle(model, drawing, colors, quickStyle, profile) {
   return [...affected];
 }
 
-export function editDiagramAppearance(parts, viewport, profile, command) {
+export function editDiagramAppearance(parts: Record<string, any>, viewport: any, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, command: PresentationEdit) {
   const { data, drawing, layout, quickStyle, colors } = parts;
   if (command.kind === 'presentation.setDiagramLayout') {
     if (command.direction !== undefined) {

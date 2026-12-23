@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
@@ -11,7 +11,7 @@ import { removePptxInkDrawing } from '../presentation/slideInk.js';
 import { attribute, elementChildren, findParent, removeNode, requiredShape, pairedModelDrawing, shapeIdentity, slideEditContext } from '../presentation/editorXmlSupport.js';
 
 /** Write a previously planned AST deletion and return its candidate resource relations. */
-export function writePptxDeletedShape(entries, deletion) {
+export function writePptxDeletedShape(entries: Map<string, Uint8Array>, deletion: Record<string, any>) {
   const context = slideEditContext(entries, deletion.slideId);
   const target = requiredShape(context.slideRoot, deletion.shapeId);
   const drawing = deletion.pairedModel ? pairedModelDrawing(context.slideRoot, target)?.wrapper
@@ -26,10 +26,10 @@ export function writePptxDeletedShape(entries, deletion) {
   }
 
   const removed = new Set(deletion.removedShapeIds.map(pptxLocalReferenceId));
-  const detachedEndpoints = [];
+  const detachedEndpoints: any[] = [];
   processMarkupCompatibility({ kind:'document', children:[context.slideRoot] }, SUPPORTED_PPTX_NAMESPACES, {
     ignorePreservation:true,
-    onElement(source, node) {
+    onElement(source: Record<string, unknown>, node: OoxmlXmlElement) {
       if (node.name.namespaceUri === context.inspection.profile.drawingml
         && ['stCxn', 'endCxn'].includes(node.name.localName)
         && removed.has(pptxLocalReferenceId(attribute(node, 'id')))) detachedEndpoints.push(source);
@@ -43,19 +43,19 @@ export function writePptxDeletedShape(entries, deletion) {
   return relationships;
 }
 
-function previewEnvelope(slideRoot,target,kind) {
+function previewEnvelope(slideRoot: OoxmlXmlElement,target: OoxmlXmlElement,kind: string) {
   let owner;
   processMarkupCompatibility({kind:'document',children:[slideRoot]},SUPPORTED_PPTX_NAMESPACES,{
     ignorePreservation:true,
-    onAlternate(info,wrapper) {
-      const match=matchedAlternative(info,wrapper);
+    onAlternate(info: Record<string, any>,wrapper: any) {
+      const match=matchedAlternative(info as Parameters<typeof matchedAlternative>[0],wrapper);
       if(match?.picture===target&&match.selected.name.localName===kind)owner=wrapper;
     },
   });
   return owner;
 }
 
-function mathDrawingEnvelope(slideRoot, shape) {
+function mathDrawingEnvelope(slideRoot: OoxmlXmlElement, shape: OoxmlXmlElement) {
   const mc = OOXML_NAMESPACE.markupCompatibility;
   const choice = findParent(slideRoot, shape);
   if (choice?.name.namespaceUri !== mc || choice.name.localName !== 'Choice') return undefined;
@@ -67,14 +67,14 @@ function mathDrawingEnvelope(slideRoot, shape) {
   // Remove the envelope only when every branch represents this same single drawing.
   return branches.every(branch => {
     const alternatives = elementChildren(branch);
-    const candidate = alternatives[0];
+    const candidate = alternatives[0]!;
     return branch.name.namespaceUri === mc && ['Choice', 'Fallback'].includes(branch.name.localName)
       && alternatives.length === 1 && candidate.name.namespaceUri === shape.name.namespaceUri
       && candidate.name.localName === 'sp' && shapeIdentity(candidate) === id;
   }) ? container : undefined;
 }
 
-export function reconcilePptxDeletedShapeResources(entries, slideId, relationships) {
+export function reconcilePptxDeletedShapeResources(entries: Map<string, Uint8Array>, slideId: string, relationships: ReadonlySet<string>) {
   if (!relationships.size) return;
   removeUnusedPptxDeletedShapeRelationships(slideEditContext(entries, slideId), [...relationships]);
 }

@@ -1,3 +1,4 @@
+import type { PdfPageModel } from '@mokrew/document/pdf/syntax/pdfValues';
 import { createHash } from 'node:crypto';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
@@ -8,7 +9,7 @@ import { inspectPdfPageTransparency } from './pdfPageTransparencyInspection.js';
 type Props = Record<string,unknown>;
 type Dict = {kind:'dict';entries:Props};
 type Stream = {kind:'stream';dict:Dict;data:Buffer};
-type Page = {pageNumber:number;dict:Dict;mediaBox:number[];cropBox:number[];trimBox:number[];bleedBox:number[];artBox:number[]};
+type Page = PdfPageModel & {pageNumber:number;dict:Dict;mediaBox:number[];cropBox:number[];trimBox:number[];bleedBox:number[];artBox:number[]};
 type Paint = {
   node:{operator:string;nodeId?:string;operands:readonly unknown[];sourceSpan:{start:number;end:number}}; index:number;
   stream:Stream; kind:string; space:unknown; pool:Dict; object?:Stream;
@@ -28,7 +29,7 @@ const channels=new Map([['GRAY',1],['RGB',3],['CMYK',4]]);
 function iccInfo(document:PdfDocumentModel,value:Stream,ref?:string):Icc {
   const invalid={ref,valid:false};
   try {
-    const data:Buffer=decodePdfEmbeddedStreamData(document.objects,value);
+    const data:Buffer=decodePdfEmbeddedStreamData(document.objects,value as Parameters<typeof decodePdfEmbeddedStreamData>[1]);
     const end=data.readUInt32BE(0), count=data.readUInt32BE(128);
     if (data.toString('latin1',36,40)!=='acsp' || end>data.length || end<132 || !count || count>(end-132)/12) return invalid;
     const color=data.toString('latin1',16,20).trim();
@@ -157,7 +158,7 @@ export function inspectPdfPrintContent(document:PdfDocumentModel,edition:string,
     for(const annotation of Array.isArray(annotations)?annotations:[]){
       const entry=fields(annotation);
       if (asName(resolve(entry.Subtype))!=='PrinterMark' || !(Number(resolve(entry.F))&4)) continue;
-      const mark=pdfPrinterMarkDetails(document,resolve(annotation),page);
+      const mark=pdfPrinterMarkDetails(document,resolve(annotation) as Parameters<typeof pdfPrinterMarkDetails>[1],page);
       marks.push(mark);
       const finished = mark.linkedBoxes?.find(box=>box.name===(trim?'TrimBox':'ArtBox'));
       const detached = mark.markName==='CropMarks' && (!finished?.alignedEdges.length || finished.position==='inside');
@@ -218,7 +219,7 @@ export function inspectPdfPrintContent(document:PdfDocumentModel,edition:string,
   const version=effectivePdfVersion(document);
   const year=edition.split(':')[1];
   const ceiling=year==='2001'||year==='2002'?'1.3':year==='2003'?'1.4':undefined;
-  if (ceiling) pressChecks.push(report('pdfx-version-limit',Number(version)>Number(ceiling)?[version,ceiling]:[]));
+  if (ceiling) pressChecks.push(report('pdfx-version-limit',(Number(version)>Number(ceiling)?[version,ceiling]:[]) as string[]));
   if (legacy || base==='PDF/X-3') pressChecks.push(report('pdfx-opaque',
     pageReports.filter(p=>p.transparency.containsTransparency).map(p=>String(p.page)),
     pageReports.some(p=>p.transparency.containsTransparency===null)));

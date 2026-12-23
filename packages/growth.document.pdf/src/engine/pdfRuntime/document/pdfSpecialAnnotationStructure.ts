@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PdfPageModel, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDocumentModel } from './pdfDocumentModel.js';
 // ISO 32000-2 clauses 12.5.6, 13.2–13.7 and ISO/TS 32007.
 // Media is described from PDF objects. No action is launched by parsing an annotation.
 import {pdfNameValue,pdfNumericValue,pdfNumberArray,pdfBooleanValue} from '@mokrew/document/pdf/syntax/pdfValueAccessors';
@@ -21,8 +22,8 @@ const maxMediaEntries=128;
 const inspected=new Set(['Sound','Movie','Screen','3D','RichMedia','PrinterMark','TrapNet','Watermark','Projection']);
 const playableAnnotations=new Set(['Sound','Movie','Screen','RichMedia']);
 export const pdfMediaMaxBytes=25*1024*1024;
-const compact = value => Object.fromEntries(Object.entries(value).filter(([,entry])=>entry!==undefined && entry!==null));
-const mapped = (table,key) => Object.hasOwn(table,key) ? table[key] : undefined;
+const compact = (value: any) => Object.fromEntries(Object.entries(value).filter(([,entry])=>entry!==undefined && entry!==null));
+const mapped = (table: Readonly<Record<string, string>>, key: string | undefined | null) => Object.hasOwn(table,key!) ? table[key!] : undefined;
 const extensionTypes = {
     u3d:'U3D',prc:'PRC',step:'STEP',stp:'STEP',gltf:'glTF',glb:'glTF',wav:'WAV',mp3:'MP3',mp4:'MP4',m4v:'MP4',
     mov:'QuickTime',webm:'WebM',avi:'AVI',ogg:'Ogg',flac:'FLAC',aiff:'AIFF',aif:'AIFF',flv:'FLV',swf:'SWF',
@@ -34,31 +35,31 @@ const embeddedMime = {
     'audio/aiff':'AIFF','audio/ogg':'Ogg','video/ogg':'Ogg',
     'application/x-shockwave-flash':'SWF','video/x-flv':'FLV',
 };
-const ref = value => isPdfRef(value) ? pdfStructureRefKey(value) : undefined;
+const ref = (value: PdfValue | undefined) => isPdfRef(value) ? pdfStructureRefKey(value) : undefined;
 const timelines = new WeakMap();
 
-function reader(document, value) {
+function reader(document: Pick<PdfDocumentModel, 'objects'>, value: unknown) {
     const resolved=pdfStructureResolvedValue(document,value);
     const dict=isPdfStream(resolved) ? resolved.dict : pdfStructureResolvedDict(document,value);
-    const raw=key=>dict?.entries[key];
-    const get=key=>pdfStructureResolvedValue(document,raw(key));
-    return {dict,raw,get,name:key=>pdfNameValue(get(key)),numeric:key=>pdfNumericValue(get(key)),
-        text:key=>pdfStructureStringValue(get(key)), numbers:key=>pdfNumberArray(get(key)), boolean:key=>pdfBooleanValue(get(key)),
-        list:key=>pdfStructureResolvedArray(document,raw(key)).slice(0,maxMediaEntries) };
+    const raw=(key: string | undefined)=>dict?.entries[key!];
+    const get=(key: string)=>pdfStructureResolvedValue(document,raw(key));
+    return {dict,raw,get,name:(key: string)=>pdfNameValue(get(key)),numeric:(key: string)=>pdfNumericValue(get(key)),
+        text:(key: string)=>pdfStructureStringValue(get(key)), numbers:(key: string)=>pdfNumberArray(get(key)), boolean:(key: string)=>pdfBooleanValue(get(key)),
+        list:(key: string)=>pdfStructureResolvedArray(document,raw(key)).slice(0,maxMediaEntries) };
 }
-function safeMediaPrefix(stream) {
+function safeMediaPrefix(stream: PdfStreamValue) {
     if (!stream.dict.entries.Filter) return stream.data.subarray(0,96);
     if (stream.data.length>262_144) return Buffer.alloc(0);
     try {
         return decodePdfStreamData(stream.data,stream.dict,{limits:{maxDecodedBytes:1_048_576}}).subarray(0,96);
     } catch { return Buffer.alloc(0); }
 }
-function identifyPrefix(data) {
+function identifyPrefix(data: Buffer) {
     const magic=data.toString('latin1',0,96);
     if (magic.startsWith('RIFF') && magic.slice(8,12)==='WAVE') return 'WAV';
     if (magic.startsWith('RIFF') && magic.slice(8,12)==='AVI ') return 'AVI';
     if (magic.slice(4,8)==='ftyp') return magic.slice(8,12)==='qt  ' ? 'QuickTime' : 'MP4';
-    if (magic.startsWith('ID3') || data[0]===255 && (data[1]&224)===224) return 'MP3';
+    if (magic.startsWith('ID3') || data[0]===255 && (data[1]!&224)===224) return 'MP3';
     if (magic.startsWith('OggS')) return 'Ogg';
     if (magic.startsWith('fLaC')) return 'FLAC';
     if (magic.startsWith('FORM') && ['AIFF','AIFC'].includes(magic.slice(8,12))) return 'AIFF';
@@ -71,13 +72,13 @@ function identifyPrefix(data) {
     if (magic.startsWith('FLV') && data[3]===1) return 'FLV';
     return undefined;
 }
-export function pdfPlayableMediaType(data, explicitMime) {
-    const format=identifyPrefix(data);
+export function pdfPlayableMediaType(data: Record<string, any>, explicitMime: string) {
+    const format=identifyPrefix(data as Buffer);
     if (format==='WebM') return explicitMime==='audio/webm' ? 'audio/webm' : 'video/webm';
     if (format==='MP4') return explicitMime==='audio/mp4' ? 'audio/mp4' : 'video/mp4';
     return mapped({WAV:'audio/wav',MP3:'audio/mpeg',FLAC:'audio/flac'},format);
 }
-function streamMedia(document, value, declaredMime, filename) {
+function streamMedia(document: PdfDocumentModel, value: PdfValue | undefined, declaredMime?: any, filename?: string) {
     const stream=pdfStructureResolvedValue(document,value);
     if (!isPdfStream(stream)) return undefined;
     const type=reader(document,value).name('Subtype');
@@ -94,7 +95,7 @@ function streamMedia(document, value, declaredMime, filename) {
         prefix=safeMediaPrefix(stream);
     }
     const detected=identifyPrefix(prefix);
-    const extension=typeof filename==='string' ? /\.([a-z0-9]+)$/iu.exec(filename)?.[1].toLowerCase() : undefined;
+    const extension=typeof filename==='string' ? /\.([a-z0-9]+)$/iu.exec(filename)?.[1]!.toLowerCase() : undefined;
     const format=detected ?? mapped(embeddedMime,mimeType) ?? mapped({U3D:'U3D',PRC:'PRC',glTF:'glTF',Gltf:'glTF',STEP:'STEP'},type) ?? mapped(extensionTypes,extension);
     const playbackMime=pdfPlayableMediaType(prefix,mimeType);
     const streamRef=ref(value);
@@ -105,21 +106,21 @@ function streamMedia(document, value, declaredMime, filename) {
         embedded:!externalModel || detected==='U3D',playback,modelPreview});
 }
 
-function renditionAssets(rendition) {
+function renditionAssets(rendition: Record<string, any>) {
     return rendition ? [rendition.asset,...(rendition.options ?? []).flatMap(renditionAssets)].filter(Boolean) : [];
 }
 
-export function readPdfEmbeddedMediaResource(document,resourceId) {
+export function readPdfEmbeddedMediaResource(document: PdfDocumentModel,resourceId: string) {
     const match=/^embedded-media:(\d+):(\d+)$/u.exec(resourceId);
     if (!match) return undefined;
     for (const page of document.getPages()) {
         for (const pointer of pdfStructureResolvedArray(document,page.dict.entries.Annots)) {
             const annotation=reader(document,pointer);
             const subtype=annotation.name('Subtype');
-            if (!playableAnnotations.has(subtype) || !pdfAnnotationIsVisible(annotation.dict,'View',document.objects)) continue;
-            const details=snapshotPdfSpecialAnnotation(document,pointer,subtype);
+            if (!playableAnnotations.has(subtype!) || !pdfAnnotationIsVisible(annotation.dict!,'View',document.objects)) continue;
+            const details: Record<string, any>=snapshotPdfSpecialAnnotation(document,pointer,subtype)!;
             if (!details) continue;
-            const assets=[details.asset,details.stream,...(details.assets ?? []),...(details.renditions ?? []).flatMap(item=>renditionAssets(item.rendition))];
+            const assets=[details.asset,details.stream,...(details.assets ?? []),...(details.renditions ?? []).flatMap((item: Record<string, any>)=>renditionAssets(item.rendition))];
             const media=assets.find(asset=>asset?.playback?.resourceId===resourceId);
             if (!media) continue;
             if (subtype==='Sound' && media.playback.decodeSound) {
@@ -135,7 +136,7 @@ export function readPdfEmbeddedMediaResource(document,resourceId) {
     }
     return undefined;
 }
-function fileMedia(document,value,declaredMime,assetName) {
+function fileMedia(document: PdfDocumentModel,value: PdfValue | undefined,declaredMime?: string,assetName?: string) {
     const direct=streamMedia(document,value,declaredMime,assetName);
     if (direct) return {...direct, ...(assetName ? {filename:assetName} : {})};
     const readerFile=reader(document,value);
@@ -147,7 +148,7 @@ function fileMedia(document,value,declaredMime,assetName) {
     if (!readerFile.dict && !filename) return undefined;
     return compact({fileRef:ref(value),filename,mimeType:declaredMime,embedded:false});
 }
-function poster(document,value) {
+function poster(document: PdfDocumentModel,value: PdfValue | undefined) {
     const resolved=pdfStructureResolvedValue(document,value);
     if (typeof resolved==='boolean') return { requested:resolved };
     const stream=streamMedia(document,value);
@@ -155,10 +156,10 @@ function poster(document,value) {
     const info=reader(document,value);
     return compact({ref:stream.ref,width:info.numeric('Width'),height:info.numeric('Height')});
 }
-function projection(document,value) {
+function projection(document: PdfDocumentModel,value: PdfValue | undefined) {
     const source=reader(document,value);
     if (!source.dict) return undefined;
-    const active=key=>usesPdfMember('projection',key,source.get);
+    const active=(key: string)=>usesPdfMember('projection',key,source.get);
     return compact({ type:source.name('Subtype'), clipping:source.name('CS'),
         near:active('N')?source.numeric('N'):undefined,far:active('F')?source.numeric('F'):undefined,
         fieldOfView:active('FOV')?source.numeric('FOV'):undefined,
@@ -166,7 +167,7 @@ function projection(document,value) {
         orthographicScale:active('OS')?source.numeric('OS'):undefined,
         orthographicBehavior:active('OB')?source.name('OB'):undefined });
 }
-function view3D(document,value,instances) {
+function view3D(document: PdfDocumentModel,value: PdfValue,instances?: Set<string>) {
     const view=reader(document,value);
     if (!view.dict) return undefined;
     const pdf2=Number(effectivePdfVersion(document))>=2;
@@ -176,7 +177,7 @@ function view3D(document,value,instances) {
         const transform=node.numbers('M');
         const opacity=node.numeric('O');
         return name ? [compact({name,visible:node.boolean('V'),transform:transform?.length===12 ? transform : undefined,
-            opacity:opacity>=0 && opacity<=1 ? opacity : undefined,
+            opacity:opacity!>=0 && opacity!<=1 ? opacity : undefined,
             renderMode:pdf2 ? pdfModelRenderMode(document,node.raw('RM')) : undefined,
             state:pdf2 && instances ? describePdfRichMediaInstanceState(document,value,instances) : undefined})] : [];
     });
@@ -199,21 +200,21 @@ function view3D(document,value,instances) {
         backgroundColor:reader(document,view.raw('BG')).numbers('C'),renderingMode:mode?.type,renderMode:mode,
         lightingScheme:reader(document,view.raw('LS')).name('Subtype')});
 }
-function chooseView(document,raw,views) {
+function chooseView(document: PdfDocumentModel,raw: PdfValue | undefined,views: any[]) {
     const selected=pdfStructureResolvedValue(document,raw);
-    const direct=view3D(document,raw);
+    const direct=view3D(document,raw!);
     if (direct) return direct;
-    if (Number.isSafeInteger(selected)) return views[selected];
+    if (Number.isSafeInteger(selected)) return views[selected! as number];
     const name=pdfNameValue(selected);
     if (name==='F') return views[0];
     if (name==='L') return views.at(-1);
     const alias=pdfStructureStringValue(selected);
     return alias ? views.find(value=>value.internalName===alias) : undefined;
 }
-function richMediaWindow(document,value) {
+function richMediaWindow(document: PdfDocumentModel,value: PdfValue | undefined) {
     const window=reader(document,value);
     if (!window.dict) return undefined;
-    const dimensions=key=>{
+    const dimensions=(key: string)=>{
         const size=reader(document,window.raw(key));
         return size.dict && compact({default:size.numeric('Default'),min:size.numeric('Min'),max:size.numeric('Max')});
     };
@@ -222,7 +223,7 @@ function richMediaWindow(document,value) {
         horizontal:position.name('HAlign'),vertical:position.name('VAlign'),x:position.numeric('HOffset'),y:position.numeric('VOffset'),
     })});
 }
-function richMediaAnimation(document,controls) {
+function richMediaAnimation(document: PdfDocumentModel,controls: Record<string, any>) {
     const value=controls?.animation;
     if (!value || !['Linear','Oscillating'].includes(value.mode) || Number(effectivePdfVersion(document))<2) return undefined;
     const extensions=reader(document,document.catalog.entries.Extensions);
@@ -237,7 +238,7 @@ function richMediaAnimation(document,controls) {
         || !Number.isFinite(speed) || speed<=0) return undefined;
     return {mode:value.mode,index,playCount,speed};
 }
-function classicModelAnimation(document,stream) {
+function classicModelAnimation(document: PdfDocumentModel,stream: Record<string, any>) {
     if (Number(effectivePdfVersion(document))<1.7 || stream.name('Subtype')!=='U3D') return undefined;
     const style=reader(document,stream.raw('AN'));
     const mode=style.name('Subtype');
@@ -246,14 +247,14 @@ function classicModelAnimation(document,stream) {
     if (!usesPdfMember('modelAnimation','PC',style.get) || (mode!=='Linear' && mode!=='Oscillating') || !Number.isSafeInteger(playCount) || !Number.isFinite(speed) || speed<=0) return undefined;
     return {mode,playCount,speed,index:0};
 }
-function richMedia(document,annotation) {
+function richMedia(document: PdfDocumentModel,annotation: Record<string, any>) {
     const content=reader(document,annotation.raw('RichMediaContent'));
     const settings=reader(document,annotation.raw('RichMediaSettings'));
     const legacy=hasAdobeRichMediaExtension(document);
     const pdf2=Number(effectivePdfVersion(document))>=2;
     const assets=collectPdfNameTree(document,content.raw('Assets')).entries.slice(0,maxMediaEntries)
         .flatMap(item=>{
-            const asset=fileMedia(document,item.value,undefined,item.name);
+            const asset=fileMedia(document,item.value as PdfValue | undefined,undefined,item.name);
             if (!asset) return [];
             if (!pdf2) delete asset.modelPreview;
             return [asset];
@@ -271,12 +272,12 @@ function richMedia(document,annotation) {
     const presentation=reader(document,activation.raw('Presentation'));
     const animation=reader(document,activation.raw('Animation'));
     const deactivation=reader(document,settings.raw('Deactivation'));
-    const instanceRefs=new Set(configurations.flatMap(config=>config.instances).map(instance=>instance.ref).filter(Boolean));
-    const viewWithState=value=>{
-        const basic=view3D(document,value,instanceRefs);
+    const instanceRefs=new Set<string | undefined>(configurations.flatMap(config=>config.instances).map((instance: unknown)=>(instance as {ref?: string}).ref).filter(Boolean));
+    const viewWithState=(value: PdfValue | undefined)=>{
+        const basic=view3D(document,value!,instanceRefs as Set<string>);
         if (!basic) return undefined;
         if (!pdf2 && !legacy) return basic;
-        const states=describePdfRichMediaViewStates(document,value,instanceRefs);
+        const states=describePdfRichMediaViewStates(document,value,instanceRefs as Set<string>);
         return states.length ? {...basic,states} : basic;
     };
     return compact({assets,configurations,views:content.list('Views').map(viewWithState).filter(Boolean),
@@ -292,7 +293,7 @@ function richMedia(document,annotation) {
     })});
 }
 
-export function pdfAnnotationEmbeddedPoster(document,value,subtype) {
+export function pdfAnnotationEmbeddedPoster(document: Pick<PdfDocumentModel, 'objects'>,value: unknown,subtype: string) {
     if (subtype!=='Movie' && subtype!=='RichMedia') return undefined;
     const annotation=reader(document,value);
     if (subtype==='Movie') return reader(document,annotation.raw('Movie')).get('Poster');
@@ -304,7 +305,7 @@ export function pdfAnnotationEmbeddedPoster(document,value,subtype) {
 const renditionPreferences={A:'audioDescription',C:'captions',O:'audioOverdubs',S:'subtitles'};
 const knownMediaCriteria=new Set(['Type',...Object.keys(renditionPreferences),'R','D','Z','V','P','L']);
 
-function screenCriteria(document,value,higherPriority,mustHonor=false) {
+function screenCriteria(document: PdfDocumentModel,value: PdfValue | undefined,higherPriority: PdfValue | undefined,mustHonor=false) {
     const source=reader(document,value);
     if (!source.dict) return value===undefined ? undefined : {unavailable:true};
     const primary=reader(document,higherPriority);
@@ -324,30 +325,30 @@ function screenCriteria(document,value,higherPriority,mustHonor=false) {
         minimumBitrate,software,pdfVersions,
         unavailable:mustHonor && Object.keys(entries).some(key=>!knownMediaCriteria.has(key))
             || Object.keys(renditionPreferences).some(key=>Object.hasOwn(entries,key) && criteria.boolean(key)===null)
-            || Object.hasOwn(entries,'R') && !(Number.isSafeInteger(minimumBitrate) && minimumBitrate>0)
+            || Object.hasOwn(entries,'R') && !(Number.isSafeInteger(minimumBitrate) && minimumBitrate!>0)
             || Object.hasOwn(entries,'V') && (!Array.isArray(criteria.get('V')) || software.some(value=>!value))
             || Object.hasOwn(entries,'P') && (!Array.isArray(criteria.get('P')) || pdfVersions.length>2 || pdfVersions.some(value=>!value))
-            || Boolean(criteria.raw('D') && !(bitDepth.numeric('V')>0))
+            || Boolean(criteria.raw('D') && !(bitDepth.numeric('V')!>0))
             || Boolean(criteria.raw('Z') && screenSize.numbers('V')?.length!==2),
     });
 }
-function mediaSeconds(document,value) {
+function mediaSeconds(document: PdfDocumentModel,value: PdfValue | undefined) {
     const time=reader(document,value);
     const seconds=time.numeric('V');
     return time.name('S')==='S' && typeof seconds==='number' && seconds>=0 ? seconds : undefined;
 }
 
-function movieSeconds(document, value) {
+function movieSeconds(document: PdfDocumentModel, value: PdfValue | undefined) {
     const timing=pdfStructureResolvedArray(document,value);
     if (timing.length!==2) return undefined;
     const [amount,scale]=timing.map(entry=>pdfStructureResolvedValue(document,entry));
-    if (!Number.isSafeInteger(scale) || scale<=0) return undefined;
+    if (!Number.isSafeInteger(scale) || (scale! as number)<=0) return undefined;
     const units=typeof amount==='string' && amount.length===8
         ? Number(Buffer.from(amount,'latin1').readBigInt64BE()) : amount;
-    return Number.isSafeInteger(units) && units>=0 ? units/scale : undefined;
+    return Number.isSafeInteger(units) && (units! as number)>=0 ? (units! as number)/(scale! as number) : undefined;
 }
 
-function assetTimeline(document,asset) {
+function assetTimeline(document: PdfDocumentModel,asset: Record<string, any>) {
     if (asset?.format!=='WebM' || !asset.ref || asset.storageBytes>pdfMediaMaxBytes) return undefined;
     const [objectNumber,generationNumber]=asset.ref.split(':').map(Number);
     const stream=pdfStructureResolvedValue(document,{kind:'ref',objectNumber,generationNumber});
@@ -363,7 +364,7 @@ function assetTimeline(document,asset) {
     return timelines.get(stream);
 }
 
-function mediaClipOffset(document,value,source,property) {
+function mediaClipOffset(document: PdfDocumentModel,value: PdfValue,source: Record<string, any>,property: string | undefined) {
     const offset=reader(document,value);
     const type=offset.name('S');
     const start=source.range?.start ?? 0;
@@ -375,8 +376,8 @@ function mediaClipOffset(document,value,source,property) {
     const timed=assetTimeline(document,source.asset);
     if (type==='F' && timed?.frames) {
         const frame=offset.numeric('F');
-        if (!Number.isSafeInteger(frame) || frame<0) return undefined;
-        const first=timed.frames.findIndex(time=>time>=start);
+        if (!Number.isSafeInteger(frame) || frame!<0) return undefined;
+        const first=timed.frames.findIndex((time: any)=>time>=start);
         const time=first===-1 ? undefined : timed.frames[first+frame];
         const bounded=time===undefined ? Math.min(end,timed.duration ?? Infinity) : Math.min(time,end);
         return Number.isFinite(bounded) ? bounded : undefined;
@@ -388,7 +389,7 @@ function mediaClipOffset(document,value,source,property) {
     }
     return undefined;
 }
-function mediaClipSource(document,value,depth=0,inheritedOffsets=[]) {
+function mediaClipSource(document: PdfDocumentModel,value: PdfValue | undefined,depth=0,inheritedOffsets: string[]=[]): any {
     if (depth>8) return undefined;
     const clip=reader(document,value);
     const subtype=clip.name('S');
@@ -410,17 +411,17 @@ function mediaClipSource(document,value,depth=0,inheritedOffsets=[]) {
         if (value===undefined) continue;
         const offset=mediaClipOffset(document,value,source,property);
         if (offset===undefined) {
-            if (mandatoryOffsets.includes(key)) section.unavailable=true;
-        } else if (offset!==null) section[property]=offset;
+            if (mandatoryOffsets.includes(key!)) section.unavailable=true;
+        } else if (offset!==null) section[property!]=offset;
     }
     if (section.end!==undefined && section.end<=(section.start ?? 0)) section.empty=true;
     return {...source,range:section};
 }
 
-function mediaPlayerList(document,value) {
+function mediaPlayerList(document: PdfDocumentModel,value: PdfValue | undefined) {
     const players=reader(document,value);
     if (!players.dict) return undefined;
-    const entries=key=>players.list(key).map(item=>{
+    const entries=(key: string)=>players.list(key).map(item=>{
         const info=reader(document,item);
         const id=reader(document,info.raw('PID'));
         return compact({id:id.text('U'),lower:id.numbers('L'),upper:id.numbers('H'),includeLower:id.boolean('LI'),
@@ -431,7 +432,7 @@ function mediaPlayerList(document,value) {
     return {required:entries('MU'),alternatives:usesPdfMember('players','A',players.get)?entries('A'):[],excluded:entries('NU')};
 }
 
-function mediaScreen(document,value) {
+function mediaScreen(document: PdfDocumentModel,value: PdfValue | undefined) {
     const layout=reader(document,value);
     if (!layout.dict) return undefined;
     const required=reader(document,layout.raw('MH'));
@@ -447,7 +448,7 @@ function mediaScreen(document,value) {
             titles:usesPdfMember('floatingWindow','TT',floating.get)?floating.list('TT').map(pdfStructureStringValue):[],required:Object.keys(floatingRequired.dict?.entries ?? {}),
         })});
 }
-function screenRendition(document,value,depth=0,budget={ remaining:maxMediaEntries }) {
+function screenRendition(document: PdfDocumentModel,value: PdfValue,depth=0,budget={ remaining:maxMediaEntries }): any {
     if (depth>8 || budget.remaining--<=0) return undefined;
     const rendition=reader(document,value);
     if (!rendition.dict) return undefined;
@@ -470,7 +471,7 @@ function screenRendition(document,value,depth=0,budget={ remaining:maxMediaEntri
     const seconds=mediaSeconds(document,duration.raw('T'));
     const durationUnrecognized=duration.dict && !(durationMode==='I' || durationMode==='F' || durationMode==='T' && seconds!==undefined);
     const fit=play.numeric('F');
-    const fitRecognized=fit!==undefined && [0,1,2,3,4,5].includes(fit);
+    const fitRecognized=fit!==undefined && [0,1,2,3,4,5].includes(fit!);
     const unavailable=required.raw('D')!==undefined && durationUnrecognized
         || required.raw('F')!==undefined && !fitRecognized;
     return compact({kind,name,criteria,preferences,section:Boolean(source?.range),range:source?.range,
@@ -484,8 +485,8 @@ function screenRendition(document,value,depth=0,budget={ remaining:maxMediaEntri
         })});
 }
 
-export function snapshotPdfSpecialAnnotation(document,value,subtype,page) {
-    if (!inspected.has(subtype)) return undefined;
+export function snapshotPdfSpecialAnnotation(document: PdfDocumentModel,value: any,subtype: string | null,page?: PdfPageModel) {
+    if (!inspected.has(subtype!)) return undefined;
     const annotation=reader(document,value);
     if (subtype==='RichMedia') return richMedia(document,annotation);
     if (subtype==='Sound') {
@@ -507,7 +508,7 @@ export function snapshotPdfSpecialAnnotation(document,value,subtype,page) {
         const asset=fileMedia(document,movie.raw('F'));
         const start=movieSeconds(document,action.raw('Start'));
         const duration=movieSeconds(document,action.raw('Duration'));
-        const timing=compact({start,duration:duration>0 ? duration : undefined});
+        const timing=compact({start,duration:duration!>0 ? duration : undefined});
         return compact({asset:enabled===false && asset ? compact({...asset,playback:undefined}) : asset,aspect:movie.numbers('Aspect'),
             timing:Object.keys(timing).length ? timing : undefined,
             rotation:movie.numeric('Rotate') ?? 0,poster:poster(document,movie.raw('Poster')),controls:compact({
@@ -520,8 +521,8 @@ export function snapshotPdfSpecialAnnotation(document,value,subtype,page) {
         const primary=reader(document,annotation.raw('A'));
         const additional=reader(document,annotation.raw('AA'));
         return compact({title:annotation.text('T'),renditions:[['A',primary],...Object.entries(additional.dict?.entries ?? {}).slice(0,maxMediaEntries)
-            .map(([key,item])=>[key,reader(document,item)])].flatMap(([condition,action])=>action.name('S')==='Rendition' ? [
-                compact({condition,operation:action.numeric('OP'),rendition:screenRendition(document,action.raw('R'))}),
+            .map(([key,item])=>[key,reader(document,item)])].flatMap(([condition,action])=>(action! as Record<string, any>).name('S')==='Rendition' ? [
+                compact({condition,operation:(action! as Record<string, any>).numeric('OP'),rendition:screenRendition(document,(action! as Record<string, any>).raw('R'))}),
             ] : [])});
     }
     if (subtype==='3D') {
@@ -540,9 +541,9 @@ export function snapshotPdfSpecialAnnotation(document,value,subtype,page) {
         const nodeVisibilityEditable=Number(effectivePdfVersion(document))>=1.7 && asset?.modelPreview==='static-u3d'
             && isPdfDict(annotation.get('3DV')) && initial?.nodes?.length>0;
         return compact({asset,displayBox:pdfStructureNormalizedRect(annotation.get('3DB') ?? annotation.get('Rect')),
-            artworkColorSpace:['DeviceRGB','CalRGB','ICCBased'].includes(artworkColorSpace) ? artworkColorSpace : undefined,
+            artworkColorSpace:['DeviceRGB','CalRGB','ICCBased'].includes(artworkColorSpace!) ? artworkColorSpace : undefined,
             resources:resources ? collectPdfNameTree(document,resources,true).entries.slice(0,maxMediaEntries)
-                .map(item=>compact({name:item.name,ref:ref(item.value)})) : undefined,
+                .map(item=>compact({name:item.name,ref:ref(item.value as PdfValue | undefined)})) : undefined,
             initializationScript:isPdfStream(script) ? compact({ref:ref(source.raw('OnInstantiate')),storageBytes:script.data.length}) : undefined,
             units:pdfModelUnits(document,annotation.raw('3DU')),geospatial:pdfModelGeospatial(document,annotation.raw('GEO')),
             interactive:annotation.boolean('3DI'), initial,views:included,controls:compact({activation:activation.name('A'),
@@ -554,9 +555,9 @@ export function snapshotPdfSpecialAnnotation(document,value,subtype,page) {
                 style:placementEditable ? activation.name('Style') ?? 'Embedded' : 'Embedded',
                 window:placementEditable ? richMediaWindow(document,activation.raw('Window')) : undefined})});
     }
-    if (subtype==='PrinterMark') return pdfPrinterMarkDetails(document,annotation.dict,page);
+    if (subtype==='PrinterMark') return pdfPrinterMarkDetails(document,annotation.dict,page!);
     if (subtype==='TrapNet') {
-        const appearance=reader(document,normalPdfAnnotationAppearanceValue(document.objects,annotation.dict));
+        const appearance=reader(document,normalPdfAnnotationAppearanceValue(document.objects,annotation.dict!));
         return compact({lastModified:annotation.text('LastModified'),versions:annotation.list('Version').map(ref).filter(Boolean),
             annotationStates:annotation.list('AnnotStates').map(item=>pdfNameValue(pdfStructureResolvedValue(document,item)) ?? null),
             fonts:annotation.list('FontFauxing').map(ref).filter(Boolean),processColorModel:appearance.name('PCM'),
@@ -576,18 +577,18 @@ export function snapshotPdfSpecialAnnotation(document,value,subtype,page) {
 }
 
 const modelPreviewMaxBytes=12*1024*1024;
-export function readPdfInitialModelSource(document,annotationId,requestedRef) {
+export function readPdfInitialModelSource(document: PdfDocumentModel,annotationId: string,requestedRef: string) {
     if (!/^annot:\d+:\d+$/u.test(annotationId) || !/^\d+:\d+$/u.test(requestedRef)) return undefined;
     for (const page of document.getPages()) {
         const value=pdfStructureResolvedArray(document,page.dict.entries.Annots).find(pointer=>annotationId==='annot:'+ref(pointer));
         if (!value) continue;
         const annotation=reader(document,value);
         const subtype=annotation.name('Subtype');
-        if (!['3D','RichMedia'].includes(subtype) || !pdfAnnotationIsVisible(annotation.dict,'View',document.objects)) return undefined;
-        const details=snapshotPdfSpecialAnnotation(document,value,subtype);
+        if (!['3D','RichMedia'].includes(subtype!) || !pdfAnnotationIsVisible(annotation.dict!,'View',document.objects)) return undefined;
+        const details: Record<string, any>=snapshotPdfSpecialAnnotation(document,value,subtype)!;
         const configurations=details.configurations ?? [];
-        const instances=configurations.flatMap(config=>config.instances);
-        const assets=[details.asset,...(details.assets ?? []),...instances.map(instance=>instance.asset)];
+        const instances=configurations.flatMap((config: Record<string, unknown>)=>config.instances);
+        const assets=[details.asset,...(details.assets ?? []),...instances.map((instance: Record<string, unknown>)=>instance.asset)];
         const asset=assets.find(item=>item?.ref===requestedRef && (['glTF','STEP'].includes(item.format)
             || item.format==='U3D' && (subtype==='3D' || Number(effectivePdfVersion(document))>=2)));
         if (!asset) return undefined;
@@ -607,9 +608,9 @@ export function readPdfInitialModelSource(document,annotationId,requestedRef) {
         }
         if (asset.format!=='glTF' && identifyPrefix(bytes.subarray(0,96))!==asset.format) return undefined;
         const activeConfig=details.controls?.configuration
-            ? configurations.find(config=>config.ref===details.controls.configuration) : configurations[0];
-        const activated=activeConfig?.instances.find(instance=>instance.asset?.ref===requestedRef);
-        const scene=(activated??instances.find(instance=>instance.asset?.ref===requestedRef))?.scene;
+            ? configurations.find((config: Record<string, unknown>)=>config.ref===details.controls.configuration) : configurations[0];
+        const activated=activeConfig?.instances.find((instance: Record<string, any>)=>instance.asset?.ref===requestedRef);
+        const scene=(activated??instances.find((instance: Record<string, any>)=>instance.asset?.ref===requestedRef))?.scene;
         const animation=asset.format==='glTF' && activated ? richMediaAnimation(document,details.controls)
             : asset.format==='U3D' ? details.controls?.animation : undefined;
         const view=details.initial ?? details.controls?.view ?? details.views?.[0];

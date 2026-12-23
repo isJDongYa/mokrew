@@ -1,12 +1,13 @@
-// @ts-nocheck
+import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
+import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { createPptxSlideFooterMarkup, setPptxSlideFooterText } from '../ast/slideFooter.js';
 import { addPptxAstDrawing } from './addDrawing.js';
 import { deletePptxAstShape } from './deleteShape.js';
 import { editPptxAstTextRange } from './textRange.js';
 
-export function editPptxSlideFooter(ast, command, sourceEntries) {
+export function editPptxSlideFooter(ast: PresentationSnapshot, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries) {
   const { slideId, showNumber, footer, date, dateAutomatic } = command;
-  const index = ast.presentation.slides.findIndex(slide => slide.id === slideId);
+  const index = ast.presentation.slides.findIndex((slide: PresentationSlide) => slide.id === slideId);
   if (index < 0) throw new Error('PPTX slide was not found: ' + slideId);
   if (showNumber !== undefined && typeof showNumber !== 'boolean') throw new TypeError('Invalid PPTX slide number setting');
   if (footer !== undefined && footer !== null && (typeof footer !== 'string' || !footer.trim() || footer.length > 512
@@ -15,21 +16,21 @@ export function editPptxSlideFooter(ast, command, sourceEntries) {
     || /[\x00-\x1f]/u.test(date))) throw new TypeError('PPTX footer date must contain 1–128 printable characters');
   if (dateAutomatic !== undefined && (typeof dateAutomatic !== 'boolean' || typeof date !== 'string'))
     throw new TypeError('PPTX automatic date requires a cached date value');
-  const slide = ast.presentation.slides[index];
-  const layout = ast.presentation.layouts.find(item => item.partPath === slide.layout?.partPath);
-  const master = ast.presentation.masters.find(item => item.partPath === slide.master?.partPath);
+  const slide = ast.presentation.slides[index]!;
+  const layout = ast.presentation.layouts.find((item: Record<string, unknown>) => item.partPath === slide.layout?.partPath);
+  const master = ast.presentation.masters.find((item: Record<string, unknown>) => item.partPath === slide.master?.partPath);
   const { width, height } = ast.presentation.slideSize;
   const changed = [];
   let current = ast;
   const pageNumber = showNumber === undefined ? undefined : showNumber ? String(ast.presentation.properties.firstSlideNumber + index) : null;
   for (const [field, value] of [['sldNum', pageNumber], ['ftr', footer], ['dt', date]]) {
     if (value === undefined) continue;
-    const existing = slide.elements.find(item => item.placeholder?.type === field && item.type === 'shape');
+    const existing = slide.elements.find((item: PresentationDrawing) => item.placeholder?.type === field && item.type === 'shape');
     let result;
     if (value === null) {
       if (existing) result = deletePptxAstShape(current, { kind: 'presentation.deleteShape', slideId, shapeId: existing.id });
     } else if (existing) {
-      const runs = existing.textBody?.paragraphs.flatMap(paragraph => paragraph.runs) ?? [];
+      const runs = existing.textBody?.paragraphs!.flatMap((paragraph: { runs?: readonly { fieldType?: string }[] }) => paragraph.runs!) ?? [];
       if (field === 'sldNum' ? runs.some(run => run.fieldType === 'slidenum')
         : existing.text === value && (field !== 'dt' || runs.some(run => run.fieldType?.startsWith('datetime')) === Boolean(dateAutomatic))) continue;
       result = editPptxAstTextRange(current, { kind: command.kind, slideId, shapeId: existing.id }, sourceEntries,
@@ -53,7 +54,7 @@ export function editPptxSlideFooter(ast, command, sourceEntries) {
   return Object.freeze({ ast: current, changed: Boolean(changed.length), reportChangedParts: Boolean(changed.length),
     changedNodeIds: Object.freeze([...new Set(changed.flatMap(item => item.changedNodeIds))]),
     structuralChanges: Object.freeze(changed.flatMap(item => item.structuralChanges)),
-    ...(changed.some(item => item.textRelationshipsRemoved) ? { textRelationshipsRemoved: true } : {}),
+    ...(changed.some(item => (item as Record<string, any>).textRelationshipsRemoved) ? { textRelationshipsRemoved: true } : {}),
     inverse: Object.freeze({ kind: 'pptx.internal.restore', commandKind: command.kind }),
   });
 }

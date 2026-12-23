@@ -29,7 +29,7 @@ export function createPdfFontDefinition(objects: Map<string, PdfIndirectObject>,
     const baseFont = nameValue(dictValue(objects, fontDict, 'BaseFont')) ?? resourceName;
     const encodingValue=dictValue(objects,fontDict,'Encoding');
     const predefinedCMap=nameValue(encodingValue);
-    const cidCmap=parsePdfCidCmap(objects,encodingValue);
+    const cidCmap=parsePdfCidCmap(objects,encodingValue as Parameters<typeof parsePdfCidCmap>[1]);
     const writingMode=cidCmap?.writingMode ?? (predefinedCMap?.endsWith('-V') ? 1 : 0);
     const cidVerticalMetrics=parsePdfCidVerticalMetrics(dictValue(objects,metricsDict,'W2'));
     const verticalDefault=parsePdfCidDefaultVerticalMetrics(dictValue(objects,metricsDict,'DW2'));

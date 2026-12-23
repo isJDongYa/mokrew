@@ -41,7 +41,7 @@ function recommendation(settings: OoxmlXmlNode | undefined, p: string) {
 }
 
 function writeRecommendation(entries: OoxmlArchiveEntries, inspection: Record<string, any>, value: boolean) {
-  const part = openPptxPresentationPropertiesPart(entries, inspection as Parameters<typeof openPptxPresentationPropertiesPart>[1]);
+  const part = openPptxPresentationPropertiesPart(entries as Map<string, Uint8Array<ArrayBufferLike>>, inspection as Parameters<typeof openPptxPresentationPropertiesPart>[1]);
   const { settings, profile } = part;
   const p = profile.presentationml;
   const { slot, node, conflict } = recommendation(settings, p);

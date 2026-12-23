@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { WordAstContext } from '../../wordTypes.js';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { posix } from 'node:path';
 import {
   OOXML_NAMESPACE, cloneOoxmlNode, findOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute, visitOoxmlElements,
@@ -9,10 +10,10 @@ import {
   directWordChild, ensurePartRelationship, findParent, isWord, partRelationshipById, removeNode,
 } from './wordDocumentEditor.part09.js';
 
-const relationNamespaces = new Set([OOXML_NAMESPACE.relationshipAttributes, OOXML_NAMESPACE.strictRelationshipAttributes]);
+const relationNamespaces = new Set<string>([OOXML_NAMESPACE.relationshipAttributes, OOXML_NAMESPACE.strictRelationshipAttributes]);
 const officeVml = 'urn:schemas-microsoft-com:office:office';
 
-export function convertWordNote(documentPart, context, noteId, reverse) {
+export function convertWordNote(documentPart: string, context: WordAstContext, noteId: string, reverse: boolean) {
     const from = reverse ? 'endnote' : 'footnote';
     const to = reverse ? 'footnote' : 'endnote';
     const footnotes = openWordNotesPart(documentPart, context, from);
@@ -29,7 +30,7 @@ export function convertWordNote(documentPart, context, noteId, reverse) {
     setOoxmlAttribute(moved, ooxmlName(old.name.prefix, 'id', old.name.namespaceUri), endnoteId);
     preservePartContext(footnotes.root, moved);
     const copied = new Map();
-    const convertAttributes = node => {
+    const convertAttributes = (node: OoxmlXmlElement) => {
         for (const attribute of node.attributes) {
             const { namespaceUri, localName } = attribute.name;
             if (relationNamespaces.has(namespaceUri) || namespaceUri === officeVml && localName === 'relid') {
@@ -42,7 +43,7 @@ export function convertWordNote(documentPart, context, noteId, reverse) {
                     const address = external || relationship.target.startsWith('/') ? relationship.target
                         : posix.join('/', posix.dirname(footnotes.partPath), relationship.target);
                     copied.set(previous, ensurePartRelationship(context.partChanges, endnotes.partPath, relationship.type, address,
-                        external ? 'External' : 'Internal'));
+                        (external ? 'External' : 'Internal') as Parameters<typeof ensurePartRelationship>[4]));
                 }
                 attribute.value = copied.get(previous);
             }
@@ -69,7 +70,7 @@ export function convertWordNote(documentPart, context, noteId, reverse) {
     writeWordNotePart(context, endnotes);
 }
 
-function nextNoteId(root, context, requested, type) {
+function nextNoteId(root: OoxmlXmlElement, context: WordAstContext, requested: string, type: string) {
     const occupied = new Set(directWordChildrenInEngine(root, type)
         .map(note => getOoxmlAttribute(note, context.wordNamespace, 'id')));
     if (!occupied.has(requested)) return requested;
@@ -81,12 +82,12 @@ function nextNoteId(root, context, requested, type) {
     return String(largest + 1);
 }
 
-function rename(node, localName) {
+function rename(node: OoxmlXmlElement, localName: string) {
     const { prefix, namespaceUri } = node.name;
     node.name = ooxmlName(prefix, localName, namespaceUri);
 }
 
-function patchStyle(node, namespace, reverse) {
+function patchStyle(node: OoxmlXmlElement, namespace: string, reverse: boolean) {
     if (node.name.namespaceUri !== namespace) return;
     const attribute = node.attributes.find(item => item.name.namespaceUri === namespace && item.name.localName === 'val');
     const from = reverse ? 'Endnote' : 'Footnote';
@@ -94,7 +95,7 @@ function patchStyle(node, namespace, reverse) {
     for (const part of ['Text','Reference']) if (attribute?.value === from + part) attribute.value = to + part;
 }
 
-function preservePartContext(source, target) {
+function preservePartContext(source: OoxmlXmlElement, target: OoxmlXmlElement) {
     for (const attribute of source.attributes) {
         const { namespaceUri, localName } = attribute.name;
         if (namespaceUri !== OOXML_NAMESPACE.xmlns && namespaceUri !== OOXML_NAMESPACE.markupCompatibility && namespaceUri !== OOXML_NAMESPACE.xml) continue;

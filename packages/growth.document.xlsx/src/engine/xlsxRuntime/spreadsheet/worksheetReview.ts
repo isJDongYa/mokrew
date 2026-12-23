@@ -243,7 +243,7 @@ export function parseXlsxModernPasswordVerifier(element: OoxmlXmlElement, label:
         salt: salt,
         spinCount: Number(spinRaw),
     });
-    validateXlsxPasswordVerifier(verifier, `${label} password verifier`);
+    validateXlsxPasswordVerifier(verifier as XlsxPasswordVerifier | undefined, `${label} password verifier`);
     return verifier as XlsxPasswordVerifier;
 }
 function elementText(element: OoxmlXmlElement): string {

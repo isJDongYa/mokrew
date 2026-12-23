@@ -1,4 +1,6 @@
-// @ts-nocheck
+import type { PdfFormFieldSnapshot, PdfOperation } from '../pdfTypes.js';
+import type { PdfDictValue, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
 import { createPdfAnnotationSnapshot } from '../document/pdfAnnotationStructure.js';
 import { pdfStructureRefKey, pdfStructureStringValue } from '../document/pdfDocumentStructureHelpers.js';
@@ -9,9 +11,9 @@ import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { resolvePdfArray as array, resolvedPdfDict as dictionary } from './pdfSessionMutationValues.js';
 import { pdfDict as dict } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
-export function isPdfFlattenCommand(kind) { return kind === 'pdf.deleteFormFields' || kind === 'pdf.flattenFields' || kind === 'pdf.flattenAnnotations'; }
+export function isPdfFlattenCommand(kind: string) { return kind === 'pdf.deleteFormFields' || kind === 'pdf.flattenFields' || kind === 'pdf.flattenAnnotations'; }
 
-export function planPdfFlatten(model, command) {
+export function planPdfFlatten(model: PdfDocumentModel, command: PdfOperation) {
     const deleting = command.kind === 'pdf.deleteFormFields';
     const flattenFields = deleting || command.kind === 'pdf.flattenFields';
     const ids = flattenFields ? command.fieldIds : command.annotationIds;
@@ -36,7 +38,7 @@ export function planPdfFlatten(model, command) {
         if (!field.calculation)continue;
         const rule=field.calculation.rule;
         const unknown=!rule && field.additionalActions?.find(action=>action.event==='C')?.action?.script;
-        if (rule?.names.some(name=>names.has(name)) || unknown && [...names].some(name=>unknown.includes(name)))
+        if (rule?.names.some((name: string)=>names.has(name)) || unknown && [...names].some(name=>unknown.includes(name!)))
             throw new Error('保留的计算字段 '+field.name+' 仍引用所选字段，请一并处理。');
     }
     const widgetOwners = new Map();
@@ -44,7 +46,7 @@ export function planPdfFlatten(model, command) {
         if (!widget.pageNumber || !widget.ref) throw new Error(`PDF field has a Widget without an editable page reference: ${field.name}`);
         widgetOwners.set(`${widget.pageNumber}:${widget.id}`, field);
     }
-    if (!flattenFields && (!Number.isSafeInteger(command.pageNumber) || !pages[command.pageNumber - 1])) {
+    if (!flattenFields && (!Number.isSafeInteger(command.pageNumber) || !pages[command.pageNumber! - 1])) {
         throw new RangeError('Select a PDF page with annotations');
     }
     const changes = new Map();
@@ -65,7 +67,7 @@ export function planPdfFlatten(model, command) {
             if (!field && (flattenFields || snapshot.subtype === 'Widget' || !requested.has(key))) continue;
             const annotation = dictionary(model, value);
             if (!isPdfRef(page.pageRef)) throw new Error('PDF page has no editable indirect dictionary');
-            if (deleting && annotation.entries.StructParent!==undefined)throw new Error('不能删除仍与结构树关联的表单控件。');
+            if (deleting && annotation!.entries.StructParent!==undefined)throw new Error('不能删除仍与结构树关联的表单控件。');
             const placement = deleting ? undefined : planPdfFlattenAppearance(model, annotation, field, snapshot,command.includeLinkBorder===true);
             selected.set(index, { value, placement });
             located.add(key);
@@ -79,7 +81,7 @@ export function planPdfFlatten(model, command) {
         const annotations = array(model, page.dict.entries.Annots);
         for (const [index, value] of annotations.entries()) {
             const item = dictionary(model, value);
-            if (pdfNameValue(item?.entries.Subtype) !== 'Popup' || !removed.has(pdfStructureRefKey(item.entries.Parent))) continue;
+            if (pdfNameValue(item?.entries.Subtype) !== 'Popup' || !removed.has(pdfStructureRefKey(item!.entries.Parent as PdfRefValue | null))) continue;
             const change = changes.get(page.pageNumber) ?? { page, annotations, selected: new Map() };
             if (!change.selected.has(index)) change.selected.set(index, { value });
             changes.set(page.pageNumber, change);
@@ -89,13 +91,13 @@ export function planPdfFlatten(model, command) {
     return { changes, removed, fields, selectedFields, form };
 }
 
-function removeFormFields(model, form, fields, selected, put) {
+function removeFormFields(model: PdfDocumentModel, form: PdfDictValue | null, fields: PdfFormFieldSnapshot[], selected: PdfFormFieldSnapshot[], put: (...args: any[]) => any) {
     const removed = new Set(selected.map(field => field.ref));
-    function prune(list, ancestors = new Set()) {
+    function prune(list: any, ancestors = new Set()) {
         const kept = [];
         for (const value of list) {
             const key = pdfStructureRefKey(value);
-            if (removed.has(key)) continue;
+            if (removed.has(key!)) continue;
             const node = dictionary(model, value);
             if (!node?.entries.Kids || ancestors.has(node)) { kept.push(value); continue; }
             const current = array(model, node.entries.Kids);
@@ -111,8 +113,8 @@ function removeFormFields(model, form, fields, selected, put) {
         }
         return kept;
     }
-    const entries = { ...form.entries, Fields: prune(array(model, form.entries.Fields)) };
-    if (entries.CO !== undefined) entries.CO = array(model, entries.CO).filter(value => !removed.has(pdfStructureRefKey(value)));
+    const entries: Record<string, any> = { ...form!.entries, Fields: prune(array(model, form!.entries.Fields)) };
+    if (entries.CO !== undefined) entries.CO = array(model, entries.CO).filter(value => !removed.has(pdfStructureRefKey(value)!));
     const ref = model.catalog.entries.AcroForm;
     if (isPdfRef(ref)) put(ref, dict(entries));
     else put(model.trailer.entries.Root, dict({ ...model.catalog.entries, AcroForm: dict(entries) }));
@@ -120,27 +122,27 @@ function removeFormFields(model, form, fields, selected, put) {
     return { removed, names };
 }
 
-function updateReferences(model, source, tags, removed, fieldRefs, fieldNames) {
-    function visit(value, depth) {
+function updateReferences(model: PdfDocumentModel, source: PdfValue, tags: Map<string, any>, removed: Set<unknown>, fieldRefs: Set<unknown>, fieldNames: Set<unknown>) {
+    function visit(value: PdfValue, depth: number): any {
         if (depth > 128) return value;
         if (Array.isArray(value)) {
             const edited = value.map(item => visit(item, depth + 1));
-            return edited.some((item, index) => item !== value[index]) ? edited : value;
+            return edited.some((item: unknown, index: number) => item !== value[index]) ? edited : value;
         }
         if (!isPdfDict(value)) return value;
-        const entries = {};
+        const entries: Record<string, any> = {};
         let changed = false;
         for (const [key, child] of Object.entries(value.entries)) {
             entries[key] = visit(child, depth + 1);
             changed ||= entries[key] !== child;
         }
         if (pdfNameValue(model.resolve(entries.Type)) === 'OBJR') {
-            const replacement = tags.get(pdfStructureRefKey(entries.Obj));
+            const replacement = tags.get(pdfStructureRefKey(entries.Obj)!);
             if (replacement) { entries.Obj = replacement; changed = true; }
         }
         if (removed.has(pdfStructureRefKey(entries.IRT))) { delete entries.IRT; delete entries.RT; changed = true; }
         const action = pdfNameValue(model.resolve(entries.S));
-        if (entries.Fields !== undefined && ['ResetForm', 'SubmitForm'].includes(action)) {
+        if (entries.Fields !== undefined && ['ResetForm', 'SubmitForm'].includes(action!)) {
             const old = array(model, entries.Fields);
             const kept = old.filter(item => !fieldRefs.has(pdfStructureRefKey(item)) && !fieldNames.has(pdfStructureStringValue(model.resolve(item))));
             if (kept.length !== old.length) { entries.Fields = kept; changed = true; }
@@ -150,10 +152,10 @@ function updateReferences(model, source, tags, removed, fieldRefs, fieldNames) {
     return visit(source, 0);
 }
 
-export function writePdfFlatten(model, command, addObject, addContentStream, nextRef) {
+export function writePdfFlatten(model: PdfDocumentModel, command: PdfOperation, addObject: (...args: any[]) => any, addContentStream: any, nextRef: (...args: any[]) => any) {
     const plan = planPdfFlatten(model, command);
     const edits = new Map();
-    const put = (ref, value) => {
+    const put = (ref: PdfRefValue, value: unknown) => {
         if (!isPdfRef(ref)) throw new Error('PDF appearance flattening requires an editable indirect dictionary');
         edits.set(objectKey(ref.objectNumber, ref.generationNumber), { ref, value });
     };
@@ -162,7 +164,7 @@ export function writePdfFlatten(model, command, addObject, addContentStream, nex
     const tags = new Map();
     for (const { page, annotations, selected } of plan.changes.values()) {
         const entries = { ...page.dict.entries };
-        const kept = annotations.filter((_, index) => !selected.has(index));
+        const kept = annotations.filter((_: unknown, index: number) => !selected.has(index));
         if (kept.length) entries.Annots = kept;
         else delete entries.Annots;
         const resources = page.resources?.entries ?? {};
@@ -181,7 +183,7 @@ export function writePdfFlatten(model, command, addObject, addContentStream, nex
                 properties[alias] = placement.optionalContent;
                 operations.push(`/OC /${alias} BDC`);
             }
-            operations.push('q', `${placement.fit.map(number => Number(number.toFixed(10))).join(' ')} cm`, `/${alias} Do`, 'Q');
+            operations.push('q', `${placement.fit.map((number: number) => Number(number.toFixed(10))).join(' ')} cm`, `/${alias} Do`, 'Q');
             if(placement.frame?.length)operations.push(...placement.frame);
             if (placement.optionalContent !== undefined) operations.push('EMC');
         }

@@ -4,6 +4,26 @@ import type {
 } from '@mokrew/document/opc/ooxml/index';
 import type { OoxmlPartDrafts } from '@mokrew/document/opc/ooxml/xmlAst';
 type WordExtensionKind =
+  | 'word.addDropCap'
+  | 'word.autoFitTable'
+  | 'word.convertTableToText'
+  | 'word.convertTextToTable'
+  | 'word.distributeTableColumns'
+  | 'word.distributeTableRows'
+  | 'word.editTextBoxParagraph'
+  | 'word.linkTextBoxes'
+  | 'word.moveTable'
+  | 'word.positionTable'
+  | 'word.reshapeTable'
+  | 'word.resizeTable'
+  | 'word.resizeTableColumn'
+  | 'word.setTableOuterBorders'
+  | 'word.setTextBoxDirection'
+  | 'word.setTextBoxText'
+  | 'word.sortParagraphs'
+  | 'word.sortTableRows'
+  | 'word.splitTable'
+  | 'word.updateStyle'
   | 'word.moveMath' | 'word.editNoteRange'
   | 'document.batch' | 'document.removeDigitalSignatures'
   | 'word.anonymizeReviewers' | 'word.answerFieldPrompt' | 'word.appendPages'
@@ -668,6 +688,7 @@ export interface WordMathAstTextEdit {
 }
 
 export interface WordParagraphFormatEdit {
+  readonly keepNext?: boolean;
   readonly styleId?: string | null;
   readonly alignment?: 'left' | 'center' | 'right' | 'justify' | null;
   readonly lineSpacing?: number | null;
@@ -916,6 +937,7 @@ export interface WordCommentTaskUserEdit {
 }
 
 export interface WordPartChanges extends OoxmlPartDrafts {
+  report(warning: unknown): void;
   readonly documentPart: string;
   readonly numberingPart?: string;
   readonly stylePart?: string;
@@ -1124,8 +1146,10 @@ export type StableWordNodeKind = 'table' | 'row' | 'cell';
 
 export interface WordSessionSnapshot {
   source: any;
-  xmlParts: any[];
-  word: Record<string, any> & { fields: any[]; bookmarks: any[]; blocks: any[]; sections: any[] };
-  container: Record<string, any> & { documentPart: string; properties: any; relationshipSets: any[] };
+  mainPart: any;
+  sourceMissingTargets: readonly import('./ast/nativeReferences.js').MissingDocxTarget[];
+  xmlParts: readonly any[];
+  word: Record<string, any> & { fields: any[]; bookmarks: any[]; blocks: any[]; sections: any[]; comments: any[]; footnotes: any[]; endnotes: any[]; noteSpecialStories: any[] };
+  container: import('@mokrew/document/opc/ooxml/index').OoxmlPackageModel & Record<string, any> & { documentPart: string; properties: any };
   [property: string]: any;
 }

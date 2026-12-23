@@ -1,4 +1,6 @@
-// @ts-nocheck
+import type { PdfEditParameters, PdfOperation } from '../pdfTypes.js';
+import type { PdfPageModel, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
 import { pageLineage } from '../document/pdfChangeImpact.js';
 import { verifyPdfTextClearance } from './pdfTextClearance.js';
@@ -12,11 +14,11 @@ import { applyPdfDocumentAstMutation, readPdfAstContentStream, readPdfAstOperati
 import { isPdfRef, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { freezePdfDocumentCommand, preparePdfDocumentOperation } from './pdfDocumentCommand.js';
 
-function conflict(message, code = 'PDF_AST_REVISION_CONFLICT') {
+function conflict(message: string, code = 'PDF_AST_REVISION_CONFLICT') {
     return Object.assign(new Error(message), { code });
 }
 
-function checkRevision(base, selection) {
+function checkRevision(base: Record<string, unknown>, selection: Record<string, unknown>) {
     if (selection.signedRevision!==undefined || selection.view==='signed-revision')
         throw conflict('PDF 签名历史修订只允许查看。','PDF_AST_INVALID_SELECTION');
     if (selection.documentId !== undefined && selection.documentId !== base.documentId) {
@@ -27,18 +29,18 @@ function checkRevision(base, selection) {
     }
 }
 
-function sameReference(left, right) {
+function sameReference(left: PdfValue | undefined, right: PdfRefValue) {
     return isPdfRef(left) && isPdfRef(right)
         && left.objectNumber === right.objectNumber && left.generationNumber === right.generationNumber;
 }
 
-function pageContents(model, page) {
+function pageContents(model: PdfDocumentModel, page: PdfPageModel) {
     const contents = page.dict.entries.Contents;
     const resolved = model.resolve(contents);
     return Array.isArray(resolved) ? resolved : [contents];
 }
 
-function normalizeAstTarget(base, staged, command) {
+function normalizeAstTarget(base: Record<string, any>, staged: Record<string, any>, command: PdfOperation) {
     checkRevision(base, command);
     if (command.objectHandle!==undefined) {
         const {objectHandle:handle,...edit}=command;
@@ -48,7 +50,7 @@ function normalizeAstTarget(base, staged, command) {
         let ref;
         if (command.kind==='pdf.setFormFieldValue') {
             const matches=extractPdfAcroFormFields(staged.model).filter(field=>field.terminal && field.name===command.fieldName);
-            if (matches.length===1) ref=matches[0].ref;
+            if (matches.length===1) ref=matches[0]!.ref;
         } else if (typeof command.annotationId==='string' && command.annotationId.startsWith('annot:')) {
             ref=command.annotationId.slice(6);
         }
@@ -59,22 +61,22 @@ function normalizeAstTarget(base, staged, command) {
     if ((command.kind==='pdf.writeOcrTextLayer'||command.kind==='pdf.writeOcrEditableBlocks') && Array.isArray(command.pages)) {
       if (command.kind==='pdf.writeOcrEditableBlocks' && base!==staged)
         throw new Error('先前编辑改变了 PDF 识别背景，请在新版本中复核后再写入可编辑文字');
-      command={...command,pages:resolveOcrCandidates(base,staged,command.pages,command.ocrChannel)};
+      command={...command,pages:resolveOcrCandidates(base as ReturnType<typeof import('../document/pdfDocumentAst.js').createPdfDocumentAst>,staged as Parameters<typeof resolveOcrCandidates>[1],command.pages,command.ocrChannel)};
     }
     if (command.pageId!==undefined) {
-        const original=base.pages.find(page=>page.meta.nodeId===command.pageId);
-        const present=staged.pages.find(page=>page.meta.nodeId===command.pageId);
+        const original=base.pages.find((page: Record<string, any>)=>page.meta.nodeId===command.pageId);
+        const present=staged.pages.find((page: Record<string, any>)=>page.meta.nodeId===command.pageId);
         if (!original || !present || (command.pageNumber!==undefined && command.pageNumber!==original.pageNumber)) {
             throw conflict('PDF page identity no longer matches its original position', 'PDF_AST_INVALID_SELECTION');
         }
         command={...command,pageNumber:command.target?.nodeId ? original.pageNumber : present.pageNumber};
-        delete command.pageId;
+        delete (command as Record<string, unknown>).pageId;
     }
     if (command.kind==='pdf.setPageGeometry' && command.rotationDelta!==undefined) {
         if (command.rotation!==undefined || ![-270,-180,-90,90,180,270].includes(command.rotationDelta)) {
             throw new RangeError('旋转请选择绝对角度或一个直角倍数的相对转角。');
         }
-        const page=staged.pages[command.pageNumber-1];
+        const page=staged.pages[command.pageNumber!-1];
         if (!page) throw new RangeError('PDF 页码无效');
         const {rotationDelta,...other}=command;
         command={...other,rotation:(page.rotation+rotationDelta+360)%360};
@@ -111,7 +113,7 @@ function normalizeAstTarget(base, staged, command) {
     if (typeof target.nodeId !== 'string' || target.documentId === undefined || target.revision === undefined) {
         throw conflict('PDF AST target requires a document ID, revision, and node ID', 'PDF_AST_INVALID_SELECTION');
     }
-    const original = readPdfAstOperation(base, target.nodeId);
+    const original = readPdfAstOperation(base, target.nodeId)!;
     const selected = original && readPdfAstOperation(staged, target.nodeId);
     if (selected?.operation?.fragments) throw conflict('跨内容流的指令不能独立替换','PDF_AST_INVALID_SELECTION');
     if (!selected?.ref) throw conflict('PDF AST target no longer identifies a live content node', 'PDF_AST_INVALID_SELECTION');
@@ -119,15 +121,15 @@ function normalizeAstTarget(base, staged, command) {
     const { documentId, revision, nodeId, ...position } = target;
     let pageNumber = command.pageNumber;
     if (Number.isSafeInteger(pageNumber)) {
-        const original = base.model.getPages()[pageNumber - 1];
+        const original = base.model.getPages()[pageNumber! - 1];
         const pages = staged.model.getPages();
-        const pageIndex = original && pages.findIndex(page => sameReference(page.pageRef, original.pageRef));
+        const pageIndex = original && pages.findIndex((page: PdfPageModel) => sameReference(page.pageRef, original.pageRef));
         if (pageIndex === undefined || pageIndex < 0) {
             throw conflict('PDF AST target page no longer exists', 'PDF_AST_INVALID_SELECTION');
         }
         pageNumber = pageIndex + 1;
         const current = pageContents(staged.model, pages[pageIndex]);
-        const hits = current.flatMap((value, index) => sameReference(value, ref) ? [index] : []);
+        const hits = current.flatMap((value, index) => sameReference(value as PdfRefValue, ref) ? [index] : []);
         if (hits.length === 0) {
             throw conflict('PDF AST target is outside the selected page', 'PDF_AST_INVALID_SELECTION');
         }
@@ -136,7 +138,7 @@ function normalizeAstTarget(base, staged, command) {
         }
         if (position.streamIndex !== undefined) {
             const prior = pageContents(base.model, original);
-            if (!sameReference(prior[position.streamIndex], ref)) {
+            if (!sameReference(prior[position.streamIndex] as PdfRefValue, ref)) {
                 throw conflict('PDF AST target does not match its page occurrence', 'PDF_AST_INVALID_SELECTION');
             }
             if (hits.length === 1) position.streamIndex = hits[0];
@@ -145,7 +147,7 @@ function normalizeAstTarget(base, staged, command) {
             }
         }
     }
-    if (command.kind === 'pdf.replaceText' && position.textOperandIndex === undefined && operation.operator !== 'TJ') {
+    if (command.kind === 'pdf.replaceText' && position.textOperandIndex === undefined && operation!.operator !== 'TJ') {
         position.textOperandIndex = 0;
     }
     if (position.transformOperatorIndex !== undefined) {
@@ -159,21 +161,21 @@ function normalizeAstTarget(base, staged, command) {
         position.startOperatorIndex = selected.contentAst.nodes.findIndex(node => node.meta.nodeId === start?.meta.nodeId);
     }
     if (position.start !== undefined) position.start = position.startOperatorIndex === undefined
-        ? operation.sourceSpan.start : selected.contentAst.nodes[position.startOperatorIndex]?.sourceSpan.start;
-    if (position.end !== undefined) position.end = operation.sourceSpan.end;
+        ? operation!.sourceSpan.start : selected.contentAst.nodes[position.startOperatorIndex]?.sourceSpan.start;
+    if (position.end !== undefined) position.end = operation!.sourceSpan.end;
     return { ...command, pageNumber, target: { ...position, ...(position.clip?{nodeId}:{}), operatorIndex,
         streamObjectNumber: ref.objectNumber, streamGenerationNumber: ref.generationNumber } };
 }
 
-function operationState(node) {
+function operationState(node: unknown) {
     if (!node) return undefined;
-    const { operator, operands, inlineImage } = node;
+    const { operator, operands, inlineImage } = node as Record<string, any>;
     return { operator, operands, inlineImage };
 }
 
-function contentChanges(before, after) {
-    const previous = new Map((before?.nodes ?? []).map(node => [node.meta.nodeId, node]));
-    const current = new Map((after?.nodes ?? []).map(node => [node.meta.nodeId, node]));
+function contentChanges(before: Record<string, any>, after: Record<string, any> | undefined) {
+    const previous = new Map((before?.nodes ?? []).map((node: Record<string, any>) => [node.meta.nodeId, node]));
+    const current = new Map((after?.nodes ?? []).map((node: Record<string, any>) => [node.meta.nodeId, node]));
     const changes = [];
     for (const id of new Set([...previous.keys(), ...current.keys()])) {
         const oldNode = previous.get(id);
@@ -181,7 +183,7 @@ function contentChanges(before, after) {
         if (isDeepStrictEqual(operationState(oldNode), operationState(newNode))) continue;
         changes.push({ kind: oldNode ? newNode ? 'replace-operation' : 'remove-operation' : 'insert-operation', nodeId: id });
     }
-    const surviving = nodes => nodes.map(node => node.meta.nodeId).filter(id => previous.has(id) && current.has(id));
+    const surviving = (nodes: any[]) => nodes.map(node => node.meta.nodeId).filter(id => previous.has(id) && current.has(id));
     const from = surviving(before?.nodes ?? []);
     const to = surviving(after?.nodes ?? []);
     if (!isDeepStrictEqual(from, to)) {
@@ -195,7 +197,7 @@ function contentChanges(before, after) {
 const editorOperationName = /^[a-z][A-Za-z0-9]*$/u;
 
 // These commands describe persisted replay, which stays internal to the PDF editor.
-export function pdfEditorIntent(command) {
+export function pdfEditorIntent(command: PdfOperation) {
     if (command.kind === 'document.batch') {
         return { operation: 'batch', edits: command.commands.map(pdfEditorIntent) };
     }
@@ -204,11 +206,11 @@ export function pdfEditorIntent(command) {
     return { ...details, operation: kind.slice(4) };
 }
 
-export function resolvePdfEditorSelection(ast, edit) {
+export function resolvePdfEditorSelection(ast: Record<string, unknown>, edit: Record<string, unknown>) {
     return normalizeAstTarget(ast, ast, editorReplayInput(edit));
 }
 
-function editorReplayInput(edit, nested = false) {
+function editorReplayInput(edit: Record<string, any>, nested = false): any {
     if (!edit || typeof edit !== 'object' || Array.isArray(edit) || typeof edit.operation !== 'string'
         || !editorOperationName.test(edit.operation) || Object.hasOwn(edit, 'kind')) {
         throw new TypeError('Expected a PDF editor operation');
@@ -229,14 +231,14 @@ function editorReplayInput(edit, nested = false) {
     return { ...scope, kind: 'document.batch', commands: edits.map(item => editorReplayInput(item, true)) };
 }
 
-export function editPdfDocumentAst(before, edit, { clock, replay = false, environmentBonds, validateCommand, buildMutation, preflight, validateResult }: {clock?: unknown; replay?: boolean; environmentBonds?: unknown; validateCommand: Function; buildMutation: Function; preflight?: Function; validateResult?: Function}) {
+export function editPdfDocumentAst(before: Record<string, any>, edit: PdfEditParameters, { clock, replay = false, environmentBonds, validateCommand, buildMutation, preflight, validateResult }: {clock?: unknown; replay?: boolean; environmentBonds?: unknown; validateCommand: Function; buildMutation: Function; preflight?: Function; validateResult?: Function}) {
     if (before.source.ending?.incompleteAt!==undefined) throw new Error('未完成的 PDF 修订只允许读取。');
     const command = edit && Object.hasOwn(edit, 'operation') ? editorReplayInput(edit) : edit;
     if (!command || typeof command.kind !== 'string') throw new TypeError('PDF edit command requires a kind');
     checkRevision(before, command);
     const transforming=command.kind==='pdf.transformPageObjects';
     const batch = transforming || command.kind === 'document.batch';
-    const commands = transforming ? planPdfObjectTransforms(before,command,environmentBonds) : batch ? command.commands : [command];
+    const commands = transforming ? planPdfObjectTransforms(before as ReturnType<typeof import('../document/pdfDocumentAst.js').createPdfDocumentAst>,command,environmentBonds) : batch ? command.commands : [command];
     if (transforming && !commands.length) return {ast:before,structuralChanges:[]};
     if (!Array.isArray(commands) || commands.length === 0) throw new RangeError('PDF document batch commands must not be empty');
     if (commands.length > 1_000) throw new RangeError('PDF document batch cannot contain more than 1,000 commands');
@@ -248,22 +250,22 @@ export function editPdfDocumentAst(before, edit, { clock, replay = false, enviro
     const references = new Map();
     const content = new Set();
     const lineage=commands.some(c=>['pdf.duplicatePage','pdf.movePage','pdf.deletePage','pdf.keepPages','pdf.insertBlankPage','pdf.importPages','pdf.stitchPages'].includes(c.kind))
-      ? pageLineage(before) : undefined;
+      ? pageLineage(before as ReturnType<typeof import('../document/pdfDocumentAst.js').createPdfDocumentAst>) : undefined;
     const normalized = [];
     for (const [index, operation] of commands.entries()) {
       try {
         if (batch && operation.kind==='pdf.replaceTableCellText') throw new Error('推断表格修改需逐格确认。');
-        const cellPlan=operation.kind==='pdf.replaceTableCellText' ? planPdfTableEdit(before,operation,environmentBonds) : undefined;
+        const cellPlan=operation.kind==='pdf.replaceTableCellText' ? planPdfTableEdit(before as ReturnType<typeof import('../document/pdfDocumentAst.js').createPdfDocumentAst>,operation,environmentBonds) : undefined;
         let resolved = normalizeAstTarget(before, after, cellPlan?.command ?? operation);
         if(!replay&&resolved.kind==='pdf.appendText'){
             if(resolved.watermarkGlyphs!==undefined)throw new Error('水印字形只能由编辑器生成。');
             if(resolved.decoration?.role==='watermark'){
-                validatePdfDecoration(resolved);
+                validatePdfDecoration(resolved as Parameters<typeof validatePdfDecoration>[0]);
                 if(resolved.decoration.face||/[^\x20-\xff]/u.test(resolved.text))
-                    resolved={...resolved,watermarkGlyphs:pdfSystemGlyphs([resolved.text],environmentBonds,resolved.decoration.face)};
+                    resolved={...resolved,watermarkGlyphs:pdfSystemGlyphs([resolved.text],environmentBonds!,resolved.decoration.face)};
             }
         }
-        const prepared = replay ? resolved : preparePdfDocumentOperation(resolved, clock);
+        const prepared = replay ? resolved : preparePdfDocumentOperation(resolved, clock as Parameters<typeof preparePdfDocumentOperation>[1]);
         validateCommand(after.model, prepared);
         const mutation = buildMutation(after.model, [prepared]);
         const parent=after;
@@ -273,9 +275,9 @@ export function editPdfDocumentAst(before, edit, { clock, replay = false, enviro
                 if (entry.maintenance) references.set(id,entry.ref);
             }
         }
-        verifyPdfTextClearance(parent,after,prepared,environmentBonds);
-        lineage?.step(parent,after,prepared,mutation.pageOrigins);
-        cellPlan?.verify(after);
+        verifyPdfTextClearance(parent as ReturnType<typeof import('../document/pdfDocumentAst.js').createPdfDocumentAst>,after as Parameters<typeof verifyPdfTextClearance>[1],prepared as Parameters<typeof verifyPdfTextClearance>[2],environmentBonds);
+        lineage?.step(parent as ReturnType<typeof import('../document/pdfDocumentAst.js').createPdfDocumentAst>,after as ReturnType<typeof import('../document/pdfDocumentAst.js').createPdfDocumentAst>,prepared as Parameters<NonNullable<typeof lineage>["step"]>[2],mutation.pageOrigins);
+        cellPlan?.verify(after as ReturnType<typeof import('../document/pdfDocumentAst.js').createPdfDocumentAst>);
         for (const { ref } of mutation.objects ?? []) references.set(objectKey(ref.objectNumber, ref.generationNumber), ref);
         for (const { ref } of mutation.contentStreams ?? []) {
             const id = objectKey(ref.objectNumber, ref.generationNumber);
@@ -288,7 +290,7 @@ export function editPdfDocumentAst(before, edit, { clock, replay = false, enviro
       } catch (error) {
         if (!batch || !(error instanceof Error)) throw error;
         throw Object.assign(new Error('PDF 批量编辑第 ' + (index + 1) + ' 项失败，' + error.message, {cause:error}),
-          { code:error.code, operationIndex:index });
+          { code:(error as Error & { code?: string }).code, operationIndex:index });
       }
     }
     const structuralChanges = [];
@@ -296,7 +298,7 @@ export function editPdfDocumentAst(before, edit, { clock, replay = false, enviro
         const oldObject = before.objectNodes.get(id);
         const newObject = after.objectNodes.get(id);
         const operations = content.has(id) ? contentChanges(
-            readPdfAstContentStream(before, ref), readPdfAstContentStream(after, ref)) : [];
+            readPdfAstContentStream(before, ref)!, readPdfAstContentStream(after, ref)) : [];
         if (operations.length === 0 && isDeepStrictEqual(oldObject?.value, newObject?.value)) continue;
         const { objectNumber, generationNumber } = ref;
         // Detaching a reference does not remove its object from an incremental revision.
@@ -312,14 +314,14 @@ export function editPdfDocumentAst(before, edit, { clock, replay = false, enviro
     if (structuralChanges.length === 0) return { ast: before, structuralChanges };
     validatePdfEditResult(before,after);
     validateResult?.(after);
-    return { ast: after, structuralChanges, pageRelations:lineage?.finish(after),
-        replayCommand: freezePdfDocumentCommand(batch ? { kind: 'document.batch', commands: normalized } : normalized[0]) };
+    return { ast: after, structuralChanges, pageRelations:lineage?.finish(after as ReturnType<typeof import('../document/pdfDocumentAst.js').createPdfDocumentAst>),
+        replayCommand: freezePdfDocumentCommand((batch ? { kind: 'document.batch', commands: normalized } : normalized[0])!) };
 }
 
 // An existing vendor extension may already refer to a missing object. An edit
 // must never introduce a new unresolved edge or multiply page identities.
-function validatePdfEditResult(before, after) {
-    const signature=edge=>JSON.stringify([edge.fromKey,edge.path,edge.toKey]);
+function validatePdfEditResult(before: Record<string, any>, after: Record<string, any>) {
+    const signature=(edge: Record<string, unknown>)=>JSON.stringify([edge.fromKey,edge.path,edge.toKey]);
     const missing=new Set(before.model.objectReferences.unresolved.map(signature));
     for(const edge of after.model.objectReferences.unresolved) {
         if (!missing.has(signature(edge))) throw conflict('PDF 候选修改出现未解析的引用 '+edge.toKey,'PDF_AST_DANGLING_REFERENCE');

@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PdfOperation } from '../pdfTypes.js';
+import type { PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { privateValue } from '../privateEntries.js';
 import { isPdfName, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { validateRgb } from './pdfEditingValidation.js';
@@ -6,14 +7,14 @@ import { addPdfImageObjects, pdfImportedImage } from './pdfImageReplacement.js';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { pdfDict, pdfName } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
-export function isPdfPageBackground(stream) {
+export function isPdfPageBackground(stream: PdfStreamValue) {
     return isPdfStream(stream) && privateValue(stream.dict.entries, 'MokrewPageBackground') === true;
 }
 
 const backgroundKey = 'MokrewBackground';
 const watermarkKey = 'MokrewWatermark';
 
-export function validatePdfPageSurfaceCommand(command) {
+export function validatePdfPageSurfaceCommand(command: PdfOperation) {
     if (command.kind === 'pdf.setPageBackground' && Object.hasOwn(command, 'color')) {
         if (command.color !== null) validateRgb(command.color);
         if (command.mimeType !== undefined || command.dataBase64 !== undefined) throw new TypeError('PDF background requires one source');
@@ -41,17 +42,17 @@ export function validatePdfPageSurfaceCommand(command) {
     pdfImportedImage(command);
 }
 
-const num = value => String(Number(value.toFixed(6)));
-const matrix = values => values.map(num).join(' ') + ' cm';
-const draw = (name, transform = '') => ['/Artifact BMC', 'q', transform, `/${name} Do`, 'Q', 'EMC'].filter(Boolean).join('\n');
+const num = (value: number) => String(Number(value.toFixed(6)));
+const matrix = (values: number[]) => values.map(num).join(' ') + ' cm';
+const draw = (name: string, transform = '') => ['/Artifact BMC', 'q', transform, `/${name} Do`, 'Q', 'EMC'].filter(Boolean).join('\n');
 
-function reserveName(entries, prefix) {
+function reserveName(entries: Record<string, PdfValue>, prefix: string) {
     let index = 1;
     while (Object.hasOwn(entries, `${prefix}${index}`)) index += 1;
     return `${prefix}${index}`;
 }
 
-export function writePdfPageSurfaces({ page, entries, background, watermarks, imageCache, nextRef, addObject, resolveValue, resolveDictionary }) {
+export function writePdfPageSurfaces({ page, entries, background, watermarks, imageCache, nextRef, addObject, resolveValue, resolveDictionary }: Record<string, any>) {
     if (!background && !watermarks.length) return;
     const source = resolveValue(entries.Contents);
     const contents = Array.isArray(source) ? [...source] : entries.Contents ? [entries.Contents] : [];
@@ -61,12 +62,12 @@ export function writePdfPageSurfaces({ page, entries, background, watermarks, im
     const rotation=resolveValue(entries.Rotate) ?? page.rotation;
     const resourceEntries = resolveDictionary(entries.Resources)?.entries ?? page.resources.entries;
     const xObjects = { ...resolveDictionary(resourceEntries.XObject)?.entries };
-    const makeStream = (program, metadata) => {
+    const makeStream = (program: string, metadata?: Record<string, unknown>) => {
         const reference = nextRef();
         addObject(reference, pdfAuthoredContentDraft(program, metadata));
         return reference;
     };
-    const imageFrom = command => {
+    const imageFrom = (command: PdfOperation) => {
         const cached = imageCache.get(command);
         if (cached) return cached;
         const image = pdfImportedImage(command);
@@ -106,7 +107,7 @@ export function writePdfPageSurfaces({ page, entries, background, watermarks, im
         }
     }
     if (watermarks.length) {
-        const behind=[],above=[];
+        const behind: any[]=[],above: any[]=[];
         for (const command of watermarks) {
             const image = imageFrom(command);
             const scale = Math.min(width * .58 / image.width, height * .58 / image.height);

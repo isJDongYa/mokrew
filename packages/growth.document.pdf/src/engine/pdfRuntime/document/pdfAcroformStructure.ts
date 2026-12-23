@@ -179,7 +179,7 @@ function extractFormFields(document: PdfDocumentModel, values: PdfValue[], outpu
         const selectedIndexes = type === 'Ch' && authoredIndexes && options
             && (authoredIndexes.length === values.length || !authoredIndexes.length && valueSnapshot === undefined)
             && authoredIndexes.every((index: number, i: number) => Number.isInteger(index) && index >= 0 && index < options.length
-                && (i === 0 || index > authoredIndexes[i-1]) && options[index].exportValue === values[i])
+                && (i === 0 || index > authoredIndexes[i-1]!) && options[index].exportValue === values[i])
             ? authoredIndexes : undefined;
         const firstVisible = pdfIntegerValue(entry('TI')) ?? inherited.topIndex;
         const topIndex = type === 'Ch' && firstVisible! >= 0 && firstVisible! < options?.length ? firstVisible : undefined;

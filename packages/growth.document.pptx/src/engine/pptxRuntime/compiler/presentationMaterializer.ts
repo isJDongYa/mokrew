@@ -161,12 +161,12 @@ export function materializePptxPresentationAst(ast: PresentationSnapshot, source
   materializePresentationProperties(entries, ast, dirtyNodeIds);
   if (ast.dirtyFields?.['pptx:presentation:slide-size']?.includes('frames')) writePptxSlideFrames(entries, ast.presentation as Parameters<typeof writePptxSlideFrames>[1]);
   writePptxAuxiliaryPaper(entries, ast.auxiliaryPaperEdits ?? []);
-  writePptxCustomProperties(entries, ast as Parameters<typeof writePptxCustomProperties>[1]);
-  writePptxExtendedProperties(entries, ast as Parameters<typeof writePptxExtendedProperties>[1]);
+  writePptxCustomProperties(entries, ast);
+  writePptxExtendedProperties(entries, ast);
   writePptxCustomXml(entries,ast.customXmlEdits,ast.presentation.conformance);
   materializePptxRetiredIdentities(entries, ast.retiredIdentities);
   discardUnreferencedPptxAssets(entries, copiedAssets);
-  discardUnreferencedPptxAssets(entries, retiredTransitionParts, { cleanupUnusedDefaults: true });
+  discardUnreferencedPptxAssets(entries, retiredTransitionParts as Set<string>, { cleanupUnusedDefaults: true });
   retainPptxCompatibilityBranches(sourceEntries, entries);
   if (ast.packageIdentity) {
     updateOoxmlContentTypes(entries,{overrides:{[ast.presentation.partPath]:ast.packageIdentity.contentType}});
@@ -212,7 +212,7 @@ function materializeSlideChanges(entries: Map<string, Uint8Array>, ast: Presenta
       for (const id of writePptxDiagramCreation(entries, edit)) ids.add(id);
       if (ids.size) deletionResources.set(edit.slideId, ids);
     }
-    else if (edit.kind === 'insertMedia') writePptxMediaInsertion(entries, ast, edit, removedMedia.get(edit.slideId + ':' + edit.shapeId));
+    else if (edit.kind === 'insertMedia') writePptxMediaInsertion(entries, ast, edit, removedMedia.get(edit.slideId + ':' + edit.shapeId)!);
     else if (edit.kind === 'presentation.setConnectorConnections') applyPptxConnectorConnectionsEdit(entries, edit);
     else if (edit.kind === 'groupDrawing' || edit.kind === 'ungroupDrawing') {
       const removed = writePptxDrawingGroup(entries, edit);
@@ -291,7 +291,7 @@ function materializeSlide(entries: Map<string, Uint8Array>, ast: PresentationSna
   if (dirtyNodeIds.has(slideNodeId) && fields.has('notes')) applyPptxNotesTextEdit(entries, {
     kind: 'presentation.setNotesText', slideId: slide.id, paragraphs: slide.notes.paragraphs, paragraphOrigins: slide.notes.paragraphOrigins,
   });
-  if (dirtyNodeIds.has(slideNodeId) && fields.has('background')) writePptxSlideBackground(entries, slide, ast.pictureFillAssets);
+  if (dirtyNodeIds.has(slideNodeId) && fields.has('background')) writePptxSlideBackground(entries, slide, ast.pictureFillAssets as Parameters<typeof writePptxSlideBackground>[2]);
   if (dirtyNodeIds.has(slideNodeId) && fields.has('transition')) writePptxSlideTransition(entries, slide, retiredTransitionParts);
   if (fields.has('animations')) writePptxTiming(entries, slide);
   const direct = new Map(flattenElements(slide.directElements ?? []).map((element) => [element.id, element]));

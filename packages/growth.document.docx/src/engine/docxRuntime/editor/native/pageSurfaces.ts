@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { WordAstContext, WordDocumentEditCommand } from '../../wordTypes.js';
+import type { OoxmlDraftEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { isWordArtBorder } from '@mokrew/docx-shared/word-art-borders';
 import { OOXML_NAMESPACE, ooxmlElement, ooxmlName, childOoxmlElements, getOoxmlAttribute, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { insertWordPropertyChild } from './wordDocumentEditor.part06.js';
@@ -12,18 +13,18 @@ const strokeStyles = new Set(['single', 'thick', 'double', 'dotted', 'dashed']);
 
 // A color-only command keeps any background picture. A drawing change must
 // name the image explicitly, so a partial edit never retires an imported part.
-function replacePageDrawing(existing, old) {
+function replacePageDrawing(existing: OoxmlXmlElement, old: OoxmlXmlElement) {
     const [fill,...extra] = childOoxmlElements(old);
     if (!fill || extra.length || fill.name.namespaceUri !== OOXML_NAMESPACE.vml || fill.name.localName !== 'fill'
         || childOoxmlElements(fill).length || childOoxmlElements(existing).length !== 1) {
         throw new Error('Cannot replace a complex DOCX page background drawing');
     }
-    const preserved = (node,plain) => node.attributes.some(({name})=> {
+    const preserved = (node: OoxmlXmlElement,plain: string[]) => node.attributes.some(({name})=> {
         if (name.namespaceUri === OOXML_NAMESPACE.xmlns) return false;
         if (!name.namespaceUri) return !plain.includes(name.localName);
         if (node !== fill) return true;
         if (name.namespaceUri === OOXML_NAMESPACE.officeVml) return name.localName !== 'relid';
-        return ![OOXML_NAMESPACE.relationshipAttributes,OOXML_NAMESPACE.strictRelationshipAttributes].includes(name.namespaceUri)
+        return ![OOXML_NAMESPACE.relationshipAttributes,OOXML_NAMESPACE.strictRelationshipAttributes].includes(name.namespaceUri as typeof OOXML_NAMESPACE.relationshipAttributes)
             || name.localName !== 'id';
     });
     if (preserved(old,['id','fillcolor']) || preserved(fill,['type']))
@@ -41,7 +42,7 @@ function replacePageDrawing(existing, old) {
     return ids[0];
 }
 
-export function patchWordPageBackground(context, color, options={}, entries, partPath) {
+export function patchWordPageBackground(context: WordAstContext, color: string, options: Record<string, any>={}, entries: OoxmlDraftEntries, partPath: string) {
     const existing = directWordChild(context.root, 'background');
     const old = existing && childOoxmlElements(existing).find(n => n.name.namespaceUri === OOXML_NAMESPACE.vml && n.name.localName === 'background');
     const picture = options.image;
@@ -93,7 +94,7 @@ export function patchWordPageBackground(context, color, options={}, entries, par
         const end = normalizeColor(options.gradient.endColor), angle = options.gradient.angle;
         if (!end || options.themeColor || ![0,45,90,135].includes(angle)) throw new Error('Invalid DOCX page gradient');
         ensureNamespace(context.root,'v',OOXML_NAMESPACE.vml);
-        const name = local => ooxmlName('v',local,OOXML_NAMESPACE.vml);
+        const name = (local: string) => ooxmlName('v',local,OOXML_NAMESPACE.vml);
         const attr = unqualifiedAttribute;
         background.children.push(ooxmlElement(name('background'),[
             attr('id','_mokrew_page_gradient'),attr('fillcolor','#'+rgb),
@@ -110,7 +111,7 @@ export function patchWordPageBackground(context, color, options={}, entries, par
     }
 }
 
-function sectionAt(context, id) {
+function sectionAt(context: WordAstContext, id: string) {
     const sections = [];
     for (const node of childOoxmlElements(context.body)) {
         const paragraph = isWord(node, 'p') ? directWordChild(node, 'pPr') : undefined;
@@ -120,7 +121,7 @@ function sectionAt(context, id) {
     }
     const index = typeof id === 'string' ? /^word:section:(\d+)$/u.exec(id)?.[1] : undefined;
     if (index !== undefined && sections[Number(index)]) return sections[Number(index)];
-    if (index === undefined || Number(index) !== sections.length || sections.includes(directWordChild(context.body, 'sectPr'))) {
+    if (index === undefined || Number(index) !== sections.length || sections.includes(directWordChild(context.body, 'sectPr')!)) {
         throw new Error('DOCX section was not found');
     }
     const section = wordElement(context, 'sectPr');
@@ -128,30 +129,30 @@ function sectionAt(context, id) {
     return section;
 }
 
-function ensureProperty(context, section, name) {
-    const original = directWordChild(section, name);
+function ensureProperty(context: WordAstContext, section: OoxmlXmlElement | undefined, name: string) {
+    const original = directWordChild(section!, name);
     if (original) return original;
     const item = wordElement(context, name);
-    insertWordPropertyChild(context, section, item);
+    insertWordPropertyChild(context, section!, item);
     return item;
 }
 
-function updateAttribute(context, node, name, value) {
+function updateAttribute(context: WordAstContext, node: OoxmlXmlElement, name: string, value: number | string | undefined) {
     setOoxmlAttribute(node, wordName(context, name), value === undefined ? undefined : String(value));
 }
 
-function bounded(value, minimum, maximum, field, whole = false) {
+function bounded(value: number, minimum: number, maximum: number, field: string, whole = false) {
     if (typeof value !== 'number' || !Number.isFinite(value) || value < minimum || value > maximum || whole && !Number.isInteger(value)) {
         throw new RangeError('Invalid DOCX ' + field);
     }
     return value;
 }
 
-export function patchWordSectionLineNumbers(context, command) {
+export function patchWordSectionLineNumbers(context: WordAstContext, command: WordDocumentEditCommand) {
     const section = sectionAt(context, command.sectionId);
-    const existing = directWordChild(section, 'lnNumType');
+    const existing = directWordChild(section!, 'lnNumType');
     if (command.numbering === null) {
-        if (existing) removeNode(section, existing);
+        if (existing) removeNode(section!, existing);
         return;
     }
     const { start, countBy, distance, restart } = command.numbering ?? {};
@@ -166,11 +167,11 @@ export function patchWordSectionLineNumbers(context, command) {
     updateAttribute(context, node, 'restart', restart);
 }
 
-export function patchWordSectionPageBorders(context, command) {
+export function patchWordSectionPageBorders(context: WordAstContext, command: WordDocumentEditCommand) {
     const section = sectionAt(context, command.sectionId);
-    const current = directWordChild(section, 'pgBorders');
+    const current = directWordChild(section!, 'pgBorders');
     if (command.borders === null) {
-        if (current) removeNode(section, current);
+        if (current) removeNode(section!, current);
         return;
     }
     const { edges, display, offsetFrom, zOrder } = command.borders ?? {};
@@ -208,5 +209,5 @@ export function patchWordSectionPageBorders(context, command) {
         updateAttribute(context, node, 'space', gap);
         updateAttribute(context, node, 'color', color);
     }
-    if (!sides.some(side => directWordChild(borders, side)) && !borders.children.some(child => child.kind === 'element')) removeNode(section, borders);
+    if (!sides.some(side => directWordChild(borders, side)) && !borders.children.some(child => child.kind === 'element')) removeNode(section!, borders);
 }

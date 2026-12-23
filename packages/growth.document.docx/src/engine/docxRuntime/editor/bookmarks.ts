@@ -1,7 +1,7 @@
-// @ts-nocheck
+import type { WordDocumentEditCommand, WordSessionSnapshot } from '../wordTypes.js';
 import { findParagraph } from '../ast/documentTree.js';
 
-export function applyDocxBookmarkCommand(ast, command) {
+export function applyDocxBookmarkCommand(ast: WordSessionSnapshot, command: WordDocumentEditCommand) {
   const inserting = command.kind === 'word.insertBookmark';
   if (!inserting && command.kind !== 'word.deleteBookmark') return;
   const bookmarks = ast.word.bookmarks;
@@ -45,7 +45,7 @@ export function applyDocxBookmarkCommand(ast, command) {
   });
 }
 
-function endpoint(ast, id, offset) {
+function endpoint(ast: WordSessionSnapshot, id: string, offset: number) {
   if (typeof id !== 'string') throw new TypeError('DOCX bookmark requires a paragraph identity');
   const target = findParagraph(ast.word.blocks, id);
   if (!target) throw new Error(`DOCX bookmark paragraph was not found: ${id}`);
@@ -55,9 +55,9 @@ function endpoint(ast, id, offset) {
   return { id: target.paragraph.id, offset, order: paragraphOrder(ast.word.blocks, target.paragraph) };
 }
 
-function paragraphOrder(blocks, target) {
+function paragraphOrder(blocks: any[], target: Record<string, any>) {
   let seen = 0;
-  function find(items) {
+  function find(items: any[]) {
     for (const block of items) {
       if (block.type === 'paragraph') {
         if (block === target) return true;

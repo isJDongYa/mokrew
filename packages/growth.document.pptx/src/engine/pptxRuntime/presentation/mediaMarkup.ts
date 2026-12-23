@@ -1,10 +1,11 @@
-// @ts-nocheck
+import type { PresentationNamespaces } from '../presentationTypes.js';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
 import { MEDIA_EXTENSION_URI, PPTX_MEDIA_TRACK_EXTENSION } from './editorConstants.js';
 import { attribute, elementChildrenInNamespace, ensureChild, firstChild, firstChildInNamespace, transformElement } from './editorXmlSupport.js';
 
-export function createPptxMediaPicture(profile, shape) {
+export function createPptxMediaPicture(profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, shape: Record<string, any>) {
   const p = profile.presentationml;
   const a = profile.drawingml;
   return ooxmlElement(ooxmlName('p', 'pic', p), [
@@ -38,7 +39,7 @@ export function createPptxMediaPicture(profile, shape) {
   ]);
 }
 
-export function createPptxMediaExtension(profile, picture, relationshipId, external) {
+export function createPptxMediaExtension(profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, picture: OoxmlXmlElement, relationshipId: string, external: boolean) {
   const nonVisual = firstChild(firstChild(picture, 'nvPicPr'), 'nvPr');
   if (!nonVisual) throw new Error('PPTX media shape has no non-visual properties');
   const prefix = picture.name.prefix;
@@ -54,7 +55,7 @@ export function createPptxMediaExtension(profile, picture, relationshipId, exter
   return media;
 }
 
-export function appendPptxCaptionMarkup(profile, picture, media, caption) {
+export function appendPptxCaptionMarkup(profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, picture: OoxmlXmlElement, media: OoxmlXmlElement, caption: Record<string, any>) {
   const ns = OOXML_NAMESPACE.powerpoint2017MediaTracks;
   const extList = ensureChild(media, 'extLst', media.name.prefix, OOXML_NAMESPACE.powerpoint2010);
   const ext = elementChildrenInNamespace(extList, 'ext', profile.presentationml)
@@ -78,7 +79,7 @@ export function appendPptxCaptionMarkup(profile, picture, media, caption) {
   ]));
 }
 
-function append(container, child) {
+function append(container: OoxmlXmlElement, child: OoxmlXmlElement) {
   container.children.push(child);
   return child;
 }

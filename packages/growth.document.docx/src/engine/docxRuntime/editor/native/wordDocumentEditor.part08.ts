@@ -277,7 +277,7 @@ export function editWordDiagramTree(documentPartPath: string, context: WordAstCo
     if (!cache) throw new Error('A compatible native SmartArt drawing was not found');
     if (command.kind === 'word.insertDiagramNode') {
         if (command.nodeId === undefined && command.position === undefined) {
-            appendWordProcessNode(root, cache.drawing, command.text, undefined, nextDocumentGuid);
+            appendWordProcessNode(root, cache.drawing as OoxmlXmlElement | undefined, command.text, undefined, nextDocumentGuid);
         } else {
             if (!['child','before','after'].includes(command.position!) || typeof command.nodeId !== 'string'
                 || typeof command.text !== 'string' || !command.text.trim()) throw new TypeError('Invalid SmartArt node insertion');

@@ -303,7 +303,7 @@ function query(ast: PdfAst, value: unknown, options: Options) {
     const key=objectKey(ref.objectNumber,ref.generationNumber);
     const current=ast.objectNodes.get(key)!.value;
     const changed=ast.contentStreams.has(key);
-    const data=changed ? {...current,dict:{kind:'dict',entries:Object.fromEntries(Object.entries(current.dict.entries)
+    const data=changed ? {...(current as Record<string, any>),dict:{kind:'dict',entries:Object.fromEntries(Object.entries((current as Record<string, any>).dict.entries)
       .filter(([name])=>!['Length','Filter','DecodeParms','DP','F','FFilter','FDecodeParms','DL'].includes(name)))}} : current;
     const expansion=expand(data,request,changed);
     const section=expansion.section;

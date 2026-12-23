@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { PdfDocumentMutation } from '@mokrew/document/pdf/syntax/pdfValues';
 import { assertPdfDocumentAst } from './pdfDocumentAst.js';
 import { encodeEditedPdfContentStream } from './pdfDocumentContentAst.js';
 import { applyPdfMutationToDocumentModel } from './pdfDocumentModel.js';
@@ -17,7 +17,7 @@ type PdfCompileOptions = {
   filter?: Parameters<typeof rewritePdfDocument>[1];
 };
 
-export function pdfAstCompilationChanges(ast) {
+export function pdfAstCompilationChanges(ast: Record<string, any>) {
   assertPdfDocumentAst(ast);
   return Object.freeze({
     objects: Object.freeze([...new Set([...ast.pendingObjects.keys(), ...ast.contentStreams.keys()])]),
@@ -31,7 +31,7 @@ type OutputPurpose = 'save' | 'copy' | 'remove-content' | 'sign';
 
 /** Resolve before materializing any content streams. The writer and read-only
  * preflight use the same revision, protection and removal decisions. */
-export function pdfWritePolicy(ast, options: { mode?: WriteMode; purpose?: OutputPurpose } = {}) {
+export function pdfWritePolicy(ast: Record<string, any>, options: { mode?: WriteMode; purpose?: OutputPurpose } = {}) {
   assertPdfDocumentAst(ast);
   const fresh = ast.baseModel.originalBytes.length === 0;
   const purpose = options.purpose ?? 'save';
@@ -41,7 +41,7 @@ export function pdfWritePolicy(ast, options: { mode?: WriteMode; purpose?: Outpu
   const unchanged = !ast.pendingObjects.size && !ast.contentStreams.size && !Object.keys(ast.trailerEntries).length;
   const signing = countPdfSignatures(ast.baseModel) > 0;
   const blockers: {code:string; message:string}[] = [];
-  const ambiguous = ast.source.dictionaryConflicts?.find(({owner}) => rewrite || owner === 'trailer'
+  const ambiguous = ast.source.dictionaryConflicts?.find(({owner}: Record<string, any>) => rewrite || owner === 'trailer'
     || ast.pendingObjects.has(owner) || ast.contentStreams.has(owner));
   if (ambiguous && (rewrite || !unchanged)) {
     blockers.push({code:'duplicate-key', message:'PDF 字典键重复，不能重写含歧义的对象 ' + ambiguous.owner +
@@ -59,14 +59,14 @@ export function pdfWritePolicy(ast, options: { mode?: WriteMode; purpose?: Outpu
     strategy: !rewrite && unchanged ? 'original' : mode, preservePrefix: !rewrite};
 }
 
-function requireWriter(ast, mode: WriteMode | undefined, removing: boolean) {
+function requireWriter(ast: Record<string, unknown>, mode: WriteMode | undefined, removing: boolean) {
   const policy = pdfWritePolicy(ast, {mode, purpose: removing ? 'remove-content' : 'save'});
   const first = policy.blockers[0];
   if (first) throw Object.assign(new Error(first.message), {code: first.code});
   return policy;
 }
 
-export function planPdfCompilation(ast, mode?: WriteMode, purpose: OutputPurpose = 'save', inventory = false) {
+export function planPdfCompilation(ast: Record<string, any>, mode?: WriteMode, purpose: OutputPurpose = 'save', inventory = false) {
   const {fresh, rewrite, signing, blockers, strategy, unchanged} = pdfWritePolicy(ast, {mode, purpose});
   const edits=pdfAstCompilationChanges(ast);
   const updates=new Set(edits.objects);
@@ -92,12 +92,12 @@ export function planPdfCompilation(ast, mode?: WriteMode, purpose: OutputPurpose
     const node=ast.objectNodes.get(key);
     if (!node) throw new Error('无法解析拟写出的 PDF 引用 ' + key);
     const disposition=blockers.length ? 'refuse' : writing.has(key) ? 'encode'
-      : rewrite || freed.has(key) ? 'release' : 'reuse';
-    const reason=disposition==='refuse' ? blockers[0].code : disposition==='reuse' ? 'unchanged-prefix'
+      : rewrite || freed.has(key as string) ? 'release' : 'reuse';
+    const reason=disposition==='refuse' ? blockers[0]!.code : disposition==='reuse' ? 'unchanged-prefix'
       : disposition==='release' ? (rewrite?'unreachable':'retired-linearization') : undefined;
     return {key,nodeId:node.meta.nodeId,...(inventory?{disposition}:{}),reason:reason ?? (ast.contentStreams.has(key) ? 'content-operations'
       : ast.pendingObjects.get(key)?.maintenance ?? (updates.has(key) ? node.meta.dirtyState : fresh ? 'new-file' : 'reachable-on-rewrite')),
-      dependencies:(ast.model.objectReferences.incoming.get(key) ?? []).map(edge=>({from:edge.fromKey,path:[...edge.path]}))};
+      dependencies:(ast.model.objectReferences.incoming.get(key) ?? []).map((edge: Record<string, any>)=>({from:edge.fromKey,path:[...edge.path]}))};
   }).filter(Boolean);
   return {documentId:ast.documentId,revision:ast.revision,digest:ast.source.digest,
     strategy, purpose, objects,contentStreams:edits.contentStreams,
@@ -109,7 +109,7 @@ export function planPdfCompilation(ast, mode?: WriteMode, purpose: OutputPurpose
     invalidatesLinearization:!!ast.source.linearization && (rewrite || !unchanged)};
 }
 
-function encodedContentObjects(ast) {
+function encodedContentObjects(ast: Record<string, any>) {
   const objects = [];
   for (const [key, contentAst] of ast.contentStreams) {
     const source = ast.model.objects.get(key)?.value;
@@ -122,7 +122,7 @@ function encodedContentObjects(ast) {
   return objects;
 }
 
-export function materializePdfDocumentAst(ast) {
+export function materializePdfDocumentAst(ast: Record<string, any>) {
   assertPdfDocumentAst(ast);
   const encoded = encodedContentObjects(ast);
   return encoded.length ? applyPdfMutationToDocumentModel(ast.model, { objects: encoded }, { retainContentLineage: false }) : ast.model;
@@ -130,7 +130,7 @@ export function materializePdfDocumentAst(ast) {
 
 // A full-copy filter can depend on object identity (for example Filespec / EF).
 // Build it from the very same materialization that will be visited by the writer.
-export function compilePdfFullCopy(ast, prepare: (model:typeof ast.model) => {
+export function compilePdfFullCopy(ast: Record<string, any>, prepare: (model:typeof ast.model) => {
   filter?: PdfCompileOptions['filter']; report?: Record<string,unknown>;
 }, preservePageTree = false, linearized = false) {
   requireWriter(ast, 'full', false);
@@ -143,7 +143,7 @@ export function compilePdfFullCopy(ast, prepare: (model:typeof ast.model) => {
   return { ...report, ...rewritePdfDocument(model, filter, { preservePageTree, linearized }) };
 }
 
-export function compilePdfDocumentAst(ast, { mode, protection, filter, preservePageTree = true, linearized = false }: PdfCompileOptions = {}) {
+export function compilePdfDocumentAst(ast: Record<string, any>, { mode, protection, filter, preservePageTree = true, linearized = false }: PdfCompileOptions = {}) {
   // An unspecified v1 mode with a removal filter must still fail closed.
   const requested = mode ?? (ast.baseModel.originalBytes.length === 0 ? 'full' : 'incremental');
   if(linearized && requested!=='full')throw new TypeError('Linearized PDF requires full compilation');
@@ -161,12 +161,12 @@ export function compilePdfDocumentAst(ast, { mode, protection, filter, preserveP
   for (const object of encoded) objects.set(`${object.ref.objectNumber} ${object.ref.generationNumber}`, object);
   const records = [...objects.values()];
   return createPdfIncrementalUpdate(ast.baseModel, {
-    objects: records,
+    objects: records as PdfDocumentMutation['objects'],
     freedObjects: retirePdfLinearization(ast.baseModel, records),
     ...(Object.keys(trailerEntries).length ? { trailerEntries } : {}),
   }, protection, model);
 }
 
-export function serializePdfDocumentAst(ast, protection?: PdfCompileOptions['protection']) {
+export function serializePdfDocumentAst(ast: Record<string, unknown>, protection?: PdfCompileOptions['protection']) {
   return compilePdfDocumentAst(ast, { protection });
 }

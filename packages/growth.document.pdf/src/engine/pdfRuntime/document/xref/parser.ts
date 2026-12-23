@@ -126,7 +126,7 @@ export function parseXrefStreamSection(buffer: Buffer, startOffset: number, sour
     // Index must not quietly expose superseded objects from a prior revision.
     if ((dict.entries.Index != null && parsedIndex === null)
         || indexArray.length === 0 || indexArray.length % 2 !== 0
-        || indexArray.some(value => !Number.isSafeInteger(value) || value < 0)) {
+        || indexArray.some(value => !Number.isSafeInteger(value) || value! < 0)) {
         throw new PdfSyntaxError('PDF xref stream Index must contain integer pairs', startOffset);
     }
     const external = hasExternalFile && decodeExternalXref(buffer, dict, indexArray, entryWidth, options, startOffset);

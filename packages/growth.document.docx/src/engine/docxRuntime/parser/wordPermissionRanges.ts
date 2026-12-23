@@ -1,10 +1,10 @@
-// @ts-nocheck
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { bookmarkOffsetsInParagraph } from './word.part03.js';
 
-export function registerWordPermissionRanges(paragraph, paragraphId, ranges) {
-  const text = (node, name) => getOoxmlAttribute(node, node.name.namespaceUri, name);
-  const number = (node, name) => {
+export function registerWordPermissionRanges(paragraph: OoxmlXmlElement, paragraphId: string, ranges: Map<string, any>) {
+  const text = (node: OoxmlXmlElement, name: string) => getOoxmlAttribute(node, node.name.namespaceUri, name);
+  const number = (node: OoxmlXmlElement, name: string) => {
     const value = text(node, name);
     return /^\d+$/u.test(value ?? '') ? Number(value) : undefined;
   };

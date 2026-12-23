@@ -227,7 +227,7 @@ function structureAttributes(document: PdfDocumentModel, value: PdfValue | undef
         const revision = Number.isSafeInteger(values[index+1]) ? values[index+1] : undefined;
         return snapshot ? [{ ...snapshot, ...(revision === undefined ? {} : { revision }) }] : [];
     });
-    return attributes.length > 0 ? attributes : undefined;
+    return (attributes.length > 0 ? attributes : undefined) as PdfStructureAttributeSnapshot[] | undefined;
 }
 function collectStructureElements(document: PdfDocumentModel, value: PdfValue | undefined, output: PdfStructureElementSnapshot[], visited: Set<string>, context: Record<string, any> = {}, depth = 0): void {
     if (depth > 80) return;

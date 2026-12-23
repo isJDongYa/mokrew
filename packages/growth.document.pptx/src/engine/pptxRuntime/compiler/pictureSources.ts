@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
@@ -10,7 +10,7 @@ import { firstDescendant,
 import { activePptxPictureBlip } from './pictureMarkup.js';
 import { writePptxContentDrawing } from './placeholderContent.js';
 
-export function writePptxPictureSources(entries, edit) {
+export function writePptxPictureSources(entries: Map<string, Uint8Array>, edit: Record<string, any>) {
   const context = slideEditContext(entries, edit.slideId);
   const { profile, packageModel } = context.inspection;
   const retired = [];
@@ -22,10 +22,10 @@ export function writePptxPictureSources(entries, edit) {
     const picture = requiredShape(context.slideRoot, edit.shapeId);
     const blip = activePptxPictureBlip(context.slideRoot, picture, profile.presentationml, profile.drawingml);
     if (picture.name.localName !== 'pic' || !blip) throw new Error(`PPTX shape is not a still image: ${edit.shapeId}`);
-    retired.push(...replacePptxPictureBlip(blip, profile, edit));
+    retired.push(...replacePptxPictureBlip(blip as OoxmlXmlElement, profile, edit));
   }
 
-  const upsert = edit.sources.map(source => {
+  const upsert = edit.sources.map((source: Record<string, any>) => {
     const bytes = Buffer.from(source.dataBase64, 'base64');
     const existing = entries.get(source.partPath);
     if (existing && !bytes.equals(Buffer.from(existing))) throw new Error(`PPTX picture part conflicts with another asset: ${source.partPath}`);

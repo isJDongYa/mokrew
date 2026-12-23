@@ -23,7 +23,7 @@ function evaluateStitchedPdfFunction(context: PdfFunctionContext, dict: PdfFunct
     const encode = numberArray(dict.entries.Encode) ?? [];
     if (functions.length === 0 || bounds.length !== functions.length - 1 || encode.length !== functions.length * 2) return null;
     let functionIndex = 0;
-    while (functionIndex < bounds.length && input >= bounds[functionIndex]) {
+    while (functionIndex < bounds.length && input >= bounds[functionIndex]!) {
         functionIndex += 1;
     }
     const segmentStart = functionIndex === 0 ? domain[0] ?? 0 : bounds[functionIndex - 1] ?? domain[0] ?? 0;

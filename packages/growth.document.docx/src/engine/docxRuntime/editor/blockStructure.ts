@@ -1,6 +1,6 @@
-// @ts-nocheck
+import type { WordDocumentEditCommand, WordSessionSnapshot } from '../wordTypes.js';
 import { chapterMoves } from '@mokrew/docx-shared/chapter-move';
-export function prepareDocxBlockMove(ast, command) {
+export function prepareDocxBlockMove(ast: WordSessionSnapshot, command: WordDocumentEditCommand) {
   if (command.kind === 'word.moveChapter') return prepareChapterMove(ast, command);
   if (command.kind !== 'word.moveParagraphs') return undefined;
   if (!Array.isArray(command.paragraphIds)
@@ -51,33 +51,33 @@ export function prepareDocxBlockMove(ast, command) {
     }
   }
 
-  const changedNodeIds = Object.freeze(container.slice(firstIndex, lastIndex + 1).map(({ meta }) => meta.nodeId));
+  const changedNodeIds = Object.freeze(container.slice(firstIndex, lastIndex + 1).map(({ meta }: Record<string, any>) => meta.nodeId));
   return Object.freeze({
     ast,
     changed: true,
     changedNodeIds,
-    structuralChanges: Object.freeze(changedNodeIds.map(nodeId => Object.freeze({ kind: 'move', nodeId }))),
+    structuralChanges: Object.freeze(changedNodeIds.map((nodeId: unknown) => Object.freeze({ kind: 'move', nodeId }))),
     inverse: Object.freeze(inverseMove(container, firstIndex, lastIndex, requestedIds)
       ?? { kind: 'docx.internal.restore', commandKind: command.kind }),
   });
 }
 
-function prepareChapterMove(ast, command) {
+function prepareChapterMove(ast: WordSessionSnapshot, command: WordDocumentEditCommand) {
   const result = chapterMoves(ast.word).plan(normalizedId(command.sourceHeadingId),
     normalizedId(command.targetHeadingId), command.position);
   if ('error' in result) throw new Error(result.error);
-  const { start, end, endBeforeId, insertBeforeId } = result;
+  const { start, end, endBeforeId, insertBeforeId } = result as Record<string, any>;
   const { blocks } = ast.word;
   const changedNodeIds = blocks.slice(start, end).filter(block => !block.inParagraph && block.meta?.nodeId).map(block => block.meta.nodeId);
   return Object.freeze({
     ast, changed: true, changedNodeIds: Object.freeze(changedNodeIds),
-    writeCommand: Object.freeze({ ...command, ...result.command, endBeforeId, insertBeforeId }),
+    writeCommand: Object.freeze({ ...command, ...(result as Record<string, any>).command, endBeforeId, insertBeforeId }),
     structuralChanges: Object.freeze(changedNodeIds.map(nodeId => Object.freeze({ kind: 'move', nodeId }))),
     inverse: Object.freeze({ kind: 'docx.internal.restore', commandKind: command.kind }),
   });
 }
 
-function inverseMove(container, firstIndex, lastIndex, paragraphIds) {
+function inverseMove(container: Record<string, any>, firstIndex: number, lastIndex: number, paragraphIds: string[]) {
   const previous = container[firstIndex - 1];
   if (previous?.type === 'paragraph') return {
     kind: 'word.moveParagraphs', paragraphIds: [...paragraphIds],
@@ -91,7 +91,7 @@ function inverseMove(container, firstIndex, lastIndex, paragraphIds) {
   return undefined;
 }
 
-function paragraphLocations(blocks, result = new Map()) {
+function paragraphLocations(blocks: Record<string, any>, result = new Map()) {
   for (const [index, block] of blocks.entries()) {
     if (block.type === 'paragraph') result.set(normalizedId(block.id), { container: blocks, index });
     if (block.type !== 'table') continue;
@@ -100,13 +100,13 @@ function paragraphLocations(blocks, result = new Map()) {
   return result;
 }
 
-function requiredLocation(locations, id) {
+function requiredLocation(locations: Map<string, any>, id: string) {
   const location = locations.get(id);
   if (!location) throw new Error(`DOCX paragraph was not found: ${id}`);
   return location;
 }
 
-function normalizedId(value) {
+function normalizedId(value: string) {
   if (typeof value !== 'string' || !value.trim()) {
     throw new TypeError('DOCX paragraph id must be non-empty text');
   }

@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PresentationNamespaces } from '../presentationTypes.js';
+import type { OoxmlXmlAttribute, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { INKML_NAMESPACE } from '@mokrew/document/opc/ooxml/ink-ml';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { cloneOoxmlNode, ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -6,11 +7,11 @@ import { firstChild } from '../presentation/editorXmlSupport.js';
 import { freezePptxTextMarkup } from './textBody.js';
 
 export const PPTX_INK_MIME = 'application/inkml+xml';
-const ns = (prefix, value) => ({ name: ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns), value });
-const attr = (localName, value) => ({ name: ooxmlName('', localName, ''), value: String(value) });
-const xmlId = value => ({ name: ooxmlName('xml', 'id', OOXML_NAMESPACE.xml), value });
+const ns = (prefix: string, value: any) => ({ name: ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns), value });
+const attr = (localName: string, value: string | number) => ({ name: ooxmlName('', localName, ''), value: String(value) });
+const xmlId = (value: string) => ({ name: ooxmlName('xml', 'id', OOXML_NAMESPACE.xml), value });
 
-export function createPptxInkSyntax(points, color, width, bounds, highlighter = false, transparency = 62) {
+export function createPptxInkSyntax(points: any[], color: string, width: number, bounds: Record<string, any>, highlighter = false, transparency = 62) {
   if (!Number.isInteger(transparency) || transparency < 0 || transparency > 100) {
     throw new TypeError('PPTX ink transparency must be a percentage between 0 and 100');
   }
@@ -22,7 +23,7 @@ export function createPptxInkSyntax(points, color, width, bounds, highlighter = 
   if (typeof color !== 'string' || !/^#[0-9a-f]{6}$/iu.test(color) || !Number.isFinite(width) || width < .1 || width > 100) {
     throw new TypeError('PPTX ink requires an RGB brush and a positive width in points');
   }
-  const ink = (tag, attrs, children) => ooxmlElement(ooxmlName('', tag, INKML_NAMESPACE), attrs, children);
+  const ink = (tag: string, attrs: OoxmlXmlAttribute[], children?: OoxmlXmlNode[]) => ooxmlElement(ooxmlName('', tag, INKML_NAMESPACE), attrs, children);
   const traceWidth = Math.max(1, bounds.width / 360);
   const traceHeight = Math.max(1, bounds.height / 360);
   const withPressure = !highlighter && points.some(point => point.pressure !== undefined);
@@ -31,13 +32,13 @@ export function createPptxInkSyntax(points, color, width, bounds, highlighter = 
     return withPressure ? position + ' ' + Math.round((pressure ?? 1) * 100) : position;
   }).join(',');
   const brushSize = (width * 2.54 / 72).toFixed(6);
-  const channel = (name, maximum) => ink('channel', [
+  const channel = (name: string, maximum: number) => ink('channel', [
     attr('name', name), attr('type', 'integer'), attr('units', 'cm'), attr('max', Math.ceil(maximum)),
   ]);
-  const resolution = name => ink('channelProperty', [
+  const resolution = (name: string) => ink('channelProperty', [
     attr('channel', name), attr('name', 'resolution'), attr('value', 1000), attr('units', '1/cm'),
   ]);
-  const brushDimension = name => ink('brushProperty', [attr('name', name), attr('value', brushSize), attr('units', 'cm')]);
+  const brushDimension = (name: string) => ink('brushProperty', [attr('name', name), attr('value', brushSize), attr('units', 'cm')]);
   return freezePptxTextMarkup(ink('ink', [{ name: ooxmlName('', 'xmlns', OOXML_NAMESPACE.xmlns), value: INKML_NAMESPACE }], [
     ink('definitions', [], [
       ink('context', [xmlId('penContext')], [ink('inkSource', [], [
@@ -60,11 +61,11 @@ export function createPptxInkSyntax(points, color, width, bounds, highlighter = 
   ]));
 }
 
-export function createPptxInkDrawing(profile, id, sourceId, fallback) {
+export function createPptxInkDrawing(profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, id: string, sourceId: string, fallback: OoxmlXmlElement) {
   const { presentationml: p, drawingml: a, relationshipAttributes: r } = profile;
   const mc = OOXML_NAMESPACE.markupCompatibility;
   const p14 = OOXML_NAMESPACE.powerpoint2010;
-  const modern = (name, attrs, children) => ooxmlElement(ooxmlName('p14', name, p14), attrs, children);
+  const modern = (name: string, attrs?: OoxmlXmlAttribute[], children?: OoxmlXmlNode[]) => ooxmlElement(ooxmlName('p14', name, p14), attrs, children);
   const transform = firstChild(firstChild(fallback, 'spPr'), 'xfrm');
   if (!transform) throw new Error('PPTX ink fallback geometry is unavailable');
   const native = ooxmlElement(ooxmlName('p', 'contentPart', p), [

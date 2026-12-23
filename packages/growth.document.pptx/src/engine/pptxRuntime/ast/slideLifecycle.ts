@@ -133,7 +133,7 @@ export function movePptxAstSlides(ast: PresentationSnapshot, command: Presentati
 // Choose the same vacant sibling as the lifecycle writer, including parts
 // which exist in the OPC source without being in the slide list. A deletion
 // in this transaction frees its slot for subsequent additions.
-function nextSlidePart(ast: PresentationSnapshot, source = undefined) {
+function nextSlidePart(ast: PresentationSnapshot, source: string | undefined = undefined) {
   const directory = source ? path.dirname(source) : path.join(path.dirname(ast.presentation.partPath), 'slides');
   const extension = source ? path.extname(source) || '.xml' : '.xml';
   const occupied = new Set(ast.source.parts.map((part: Record<string, any>) => part.partPath));
@@ -288,7 +288,7 @@ export function duplicatePptxAstSlide(ast: PresentationSnapshot, command: Presen
   const diagramParts = new Map(ast.shapeStructureEdits.filter((edit: Record<string, any>) => edit.kind === 'insertDiagram' && edit.slideId === source.id)
     .map((edit: Record<string, any>) => [edit.shapeId, allocatePptxDiagramParts(ast.source, slideId, edit.shapeId)]));
   const drawingCreationIds = Object.create(null);
-  const rebaseDrawings = (drawings: any[]): any => drawings.map(drawing => {
+  const rebaseDrawings = (drawings: readonly any[]): any => drawings.map(drawing => {
     if (drawing.drawingCreationId) {
       const drawingCreationId = drawingCreationIds[drawing.id] ??= newPptxDrawingId();
       drawing = { ...drawing, drawingCreationId };
@@ -493,8 +493,8 @@ export function deletePptxAstSlide(ast: PresentationSnapshot, command: Presentat
   }
   const position = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === command.slideId);
   if (position < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
-  const slide = ast.presentation.slides[position];
-  const removal = pptxSlideRemoval(ast.presentation as Parameters<typeof pptxSlideRemoval>[0], slide);
+  const slide = ast.presentation.slides[position]!;
+  const removal = pptxSlideRemoval(ast.presentation as Parameters<typeof pptxSlideRemoval>[0], slide as Parameters<typeof pptxSlideRemoval>[1]);
   if (!removal.allowed) {
     const first = removal.blocked[0]!;
     throw new Error(`Cannot delete PPTX slide ${slide.id}: ${first.reason} (${first.source} ${first.id}${first.shapeId ? '/' + first.shapeId : ''}, ${removal.blocked.length} blocked)`);

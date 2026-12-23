@@ -1319,7 +1319,7 @@ export interface XlsxWorkbookSheetModel {
 export type XlsxSheetKind = 'worksheet' | 'chartSheet' | 'dialogSheet' | 'macroSheet';
 
 export interface XlsxSheetCapabilities {
-  readonly content: 'grid-read-write' | 'preserve-only';
+  readonly content: 'grid-read-write' | 'chart-read-only' | 'preserve-only';
   readonly structuralEditing: true;
   readonly execution: 'not-applicable' | 'blocked';
   readonly limitation?:
@@ -1647,6 +1647,7 @@ export interface XlsxCellMutation {
 }
 
 export interface XlsxExtensionCatalogModel {
+  readonly featureBags?: any;
   readonly features: readonly XlsxExtensionFeatureModel[];
   readonly unknownSpreadsheetNamespaces: readonly string[];
   readonly activeContent: readonly XlsxActiveContentModel[];
@@ -1688,6 +1689,7 @@ export interface XlsxFormulaResolution {
 }
 
 export interface XlsxPackageInspection {
+  readonly documentProperties?: any;
   readonly profile: XlsxNamespaceProfile;
   readonly parts: {
     readonly workbook: string;
@@ -1704,6 +1706,7 @@ export interface XlsxPackageInspection {
 }
 
 export interface XlsxSheetPart {
+  readonly macroLocale?: string;
   readonly relationshipId: string;
   readonly name: string;
   readonly kind: XlsxSheetKind;
@@ -2573,7 +2576,7 @@ export interface OfficeSpreadsheetDataType {
 export interface OfficeSpreadsheetDataTypeField {
   key: string;
   valueType: string;
-  value: string | number | boolean;
+  value: XlsxRichValueScalar;
 }
 
 export interface OfficeSpreadsheetHyperlink {
@@ -2700,6 +2703,42 @@ export interface OfficeWorkbookPreview {
 
 // Extension fields are supplied by the active formula provider or workbook editor.
 // Internal editing helpers also accept the payload after dispatch has consumed the command kind.
+export interface SpreadsheetReadView {
+  readonly workbook: Record<string, any>;
+  readonly worksheets: ReadonlyMap<string, any>;
+  readonly [field: string]: any;
+}
+
+export interface SpreadsheetDataToolView {
+  readonly workbook: Record<string, any> & {properties: {dateSystem: '1900' | '1904'}};
+  readonly sharedStrings: readonly any[];
+  readonly worksheets: ReadonlyMap<string, any>;
+  readonly [field: string]: any;
+}
+
+export interface SpreadsheetSnapshot {
+  readonly kind: 'xlsx.workbook-ast';
+  readonly source: import('../ast/packageSource.js').XlsxPackageSource;
+  readonly parseDiagnostics?: readonly Record<string, any>[];
+  readonly metadataCatalog?: any;
+  readonly numberFormatRanges: readonly any[];
+  readonly workbook: Record<string, any> & {
+    readonly partPath: string;
+    readonly conformance: 'strict' | 'transitional';
+    readonly externalReferences: readonly any[];
+    readonly extensions?: any;
+    readonly security: any;
+    readonly connections?: readonly any[];
+    readonly sheets: readonly XlsxWorkbookSheetModel[];
+    readonly properties: { dateSystem: '1900' | '1904' };
+    readonly definedNames: readonly any[];
+  };
+  readonly worksheets: ReadonlyMap<string, any>;
+  readonly sharedStrings: readonly any[];
+  readonly dirtyNodeIds: readonly string[];
+  readonly [field: string]: any;
+}
+
 export interface SpreadsheetEdit {
   readonly kind?: string;
   readonly [field: string]: any;

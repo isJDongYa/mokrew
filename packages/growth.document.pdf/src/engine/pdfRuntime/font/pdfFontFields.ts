@@ -38,7 +38,7 @@ function latinGlyph(model:PdfDocumentModel,font:any,role:string):Repertoire|unde
     } else if (role==='CIDFontType0') {
         if (!['Identity-H','Identity-V'].includes((resolve(font.entries.Encoding) as { value: any })?.value)) return;
         const cff=cffFontForDefinition(model.objects,font);
-        const cmap=parsePdfToUnicodeCMap(resolve(font.entries.ToUnicode),model.objects);
+        const cmap=parsePdfToUnicodeCMap(resolve(font.entries.ToUnicode) as Parameters<typeof parsePdfToUnicodeCMap>[0],model.objects);
         if (!cff || !cmap) return;
         for (let cid=0;cid<=0xffff;cid++) {
             const character=cmap.get(cid.toString(16).padStart(4,'0').toUpperCase());

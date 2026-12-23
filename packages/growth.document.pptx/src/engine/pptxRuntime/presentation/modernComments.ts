@@ -796,7 +796,7 @@ function requiredInternalPart(entries: OoxmlArchiveEntries, relationship: OoxmlP
   return relationship.resolvedTarget;
 }
 
-export function allocatePptxModernCommentPath(entries: OoxmlArchiveEntries, presentation: string, kind: string) {
+export function allocatePptxModernCommentPath(entries: Pick<OoxmlArchiveEntries, 'has'>, presentation: string, kind: string) {
   const directory = path.posix.join(path.posix.dirname(presentation), kind);
   if (kind === 'authors') {
     const preferred = path.posix.join(directory, 'authors.xml');

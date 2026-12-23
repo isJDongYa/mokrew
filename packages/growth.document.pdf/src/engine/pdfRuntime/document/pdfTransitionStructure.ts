@@ -5,7 +5,7 @@ import type { PdfDocumentModel } from './pdfDocumentModel.js';
 export const pdfTransitionStyles = new Set(['Split', 'Blinds', 'Box', 'Wipe', 'Dissolve', 'Glitter', 'R', 'Fly', 'Push', 'Cover', 'Uncover', 'Fade']);
 
 export function extractTransition(document: PdfDocumentModel, transition: { entries: Record<string, unknown> }) {
-  const raw = (key: string) => pdfDictValue(document.objects, transition, key);
+  const raw = (key: string) => pdfDictValue(document.objects, transition as Parameters<typeof pdfDictValue>[1], key);
   const get = (key: string) => pdfActiveMember('transition',key,raw);
   const style = pdfNameValue(get('S')) ?? 'R';
   const duration = pdfNumericValue(get('D'));

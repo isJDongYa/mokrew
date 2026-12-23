@@ -378,7 +378,7 @@ export function planXlsxAstFill(ast:FillWorkbook, request:DocumentFields) {
   const area = rangeOf(request.doubleClick===true ? request.source ?? request.range : request.range);
   if (members(area)>1_000) throw new RangeError('Worksheet fill exceeds 1,000 cells');
   const dateSystem=ast.workbook.properties.dateSystem ?? '1900';
-  const overrides:{range:Range;format:{source:string}}[] = sheetNumberFormatRanges(ast,id);
+  const overrides:{range:Range;format:{source:string}}[] = sheetNumberFormatRanges(ast,id as string);
   const {columns}=sheetAxes({...sheet.format,columns:sheet.columnRanges,columnDigitWidth:ast.columnDigitWidth});
   const axes = {columns,rows:{size(index:number) {
     const row=sheet.rows[rowOffset(sheet.rows,index)];

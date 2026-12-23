@@ -1,8 +1,8 @@
-// @ts-nocheck
+import type { PdfGlyphPathCommandSnapshot, PdfMatrix, PdfOperation, PdfRenderOpSnapshot } from '../pdfTypes.js';
 import { multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
 
-export function appendPdfHitPath(output, command, [a,b,c,d,e,f]) {
-    const point = (x,y) => [a*x+c*y+e,b*x+d*y+f];
+export function appendPdfHitPath(output: any[], command: PdfOperation, [a,b,c,d,e,f]: any[]) {
+    const point = (x: number,y: number) => [a*x+c*y+e,b*x+d*y+f];
     switch (command.type) {
         case 'moveTo': output.push(0,...point(command.x,command.y)); break;
         case 'lineTo': output.push(1,...point(command.x,command.y)); break;
@@ -16,9 +16,9 @@ export function appendPdfHitPath(output, command, [a,b,c,d,e,f]) {
     }
 }
 
-export function outlinePdfGlyphHit(path, matrix) {
+export function outlinePdfGlyphHit(path: PdfGlyphPathCommandSnapshot[], matrix: PdfMatrix) {
     if (path.length > 2000) return undefined;
-    const points = [];
+    const points: any[] = [];
     for (const command of path) appendPdfHitPath(points,command,matrix);
     return [{ points, rule:'nonzero' }];
 }
@@ -27,11 +27,11 @@ const complexPaintOps = new Set([
     'stroke','fillStroke','paintShading','showGlyphRun','drawImage','drawImageMask','drawInlineImage',
     'beginTransparencyGroup','setSoftMask','clip',
 ]);
-export function type3PdfGlyphHit(commands, matrix) {
+export function type3PdfGlyphHit(commands: PdfRenderOpSnapshot[], matrix: PdfMatrix) {
     if (commands.length > 2000) return undefined;
     const matrices = [];
     const fills = [];
-    let points = [];
+    let points: any[] = [];
     for (const command of commands) {
         if (complexPaintOps.has(command.type)) return undefined;
         switch (command.type) {

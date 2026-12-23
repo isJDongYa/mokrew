@@ -1,8 +1,8 @@
-// @ts-nocheck
+import type { PdfRawXrefEntry, PdfValue, PdfXrefRevision, PdfXrefSection } from '../../syntax/valueTypes.js';
 import { parsePdfIndirectObjectAt } from '../../syntax/objectParser/pdfIndirectObjectParser.js';
 import { isPdfDict } from '../../syntax/pdfValues.js';
 import { pdfOffsetFromValue } from './classic.js';
-function entryKeysForRevision(sections) {
+function entryKeysForRevision(sections: PdfXrefSection[]) {
     const entries = new Map();
     for (const section of sections) {
         for (const [key, entry] of section.entries) {
@@ -16,7 +16,7 @@ function entryKeysForRevision(sections) {
 // Linearized PDFs link the first-page section forward to a main xref.
 // Verify the *original* length and closing startxref, including for files
 // later updated incrementally. A forward /Prev alone is not evidence.
-function linearizedBase(buffer,sections) {
+function linearizedBase(buffer: Buffer | undefined,sections: any[]) {
     if (!buffer || sections.length<2) return;
     const front=sections.at(-2), main=sections.at(-1);
     if (main.source.kind!=='previous' || main.source.fromOffset!==front.startOffset ||
@@ -29,14 +29,14 @@ function linearizedBase(buffer,sections) {
     try { object=parsePdfIndirectObjectAt(buffer,first.index); }
     catch { return; }
     if (!object || !isPdfDict(object.value))return;
-    const {Linearized,L,H,N,T}=object.value.entries;
+    const {Linearized,L,H,N,T}=object.value.entries as Record<string, PdfValue> & { L: number; N: number; T: number };
     if (typeof Linearized!=='number' || Math.floor(Linearized)!==1 || !Number.isSafeInteger(L) || L>buffer.length || L<=main.startOffset ||
         !Array.isArray(H) || !(N>0) || !(T>=0&&T<L))return;
-    const end=buffer.toString('latin1',Math.max(main.startOffset,L-1024),L);
+    const end=buffer.toString('latin1',Math.max(main.startOffset,L-1024),L as number | undefined);
     const footer=/[\r\n]startxref\s+(\d+)\s+%%EOF[\0\t\n\f\r ]*$/u.exec(end);
     if (footer && Number(footer[1])===front.startOffset)return front;
 }
-export function buildPdfXrefRevisions(sections,buffer: Buffer | undefined = undefined) {
+export function buildPdfXrefRevisions(sections: PdfXrefSection[],buffer: Buffer | undefined = undefined) {
     const linearized=linearizedBase(buffer,sections);
     const revisions = [];
     let sectionIndex = 0;
@@ -58,7 +58,7 @@ export function buildPdfXrefRevisions(sections,buffer: Buffer | undefined = unde
             nextSectionIndex += 1;
         }
         if (section===linearized) {
-            revisionSections.push(sections[nextSectionIndex++]);
+            revisionSections.push(sections[nextSectionIndex++]!);
         }
         revisions.push({
             index: revisions.length,
@@ -73,7 +73,7 @@ export function buildPdfXrefRevisions(sections,buffer: Buffer | undefined = unde
     }
     return revisions;
 }
-function sourcedXrefEntry(entry, revisionIndex, sectionIndex, section) {
+function sourcedXrefEntry(entry: PdfRawXrefEntry, revisionIndex: number, sectionIndex: number, section: PdfXrefSection) {
     return {
         ...entry,
         source: {
@@ -85,7 +85,7 @@ function sourcedXrefEntry(entry, revisionIndex, sectionIndex, section) {
         },
     };
 }
-export function mergePdfXrefEntries(sections, revisions) {
+export function mergePdfXrefEntries(sections: PdfXrefSection[], revisions: PdfXrefRevision[]) {
     const entries = new Map();
     const selectedNumbers = new Set();
     const sectionIndexes = new Map();

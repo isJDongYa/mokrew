@@ -1,10 +1,10 @@
-// @ts-nocheck
+import type { WordDocumentEditCommand, WordSessionSnapshot } from '../wordTypes.js';
 import { graphemeBoundary } from '../ast/textPositions.js';
 import { findParagraph } from '../ast/documentTree.js';
 
 const operations = new Set(['word.insertNote', 'word.updateNote', 'word.deleteNote']);
 
-export function applyDocxNoteCommand(ast, command) {
+export function applyDocxNoteCommand(ast: WordSessionSnapshot, command: WordDocumentEditCommand) {
   if (!operations.has(command.kind)) return;
   const type = command.noteType;
   if (type !== 'footnote' && type !== 'endnote') throw new TypeError('DOCX note type is invalid');
@@ -12,12 +12,12 @@ export function applyDocxNoteCommand(ast, command) {
   const notes = ast.word[collection];
   const inserting = command.kind === 'word.insertNote';
   const deleting = command.kind === 'word.deleteNote';
-  const before = inserting ? undefined : notes.find(note => note.id === command.noteId);
+  const before = inserting ? undefined : notes.find((note: Record<string, unknown>) => note.id === command.noteId);
   if (!inserting && !before) throw new Error(`DOCX ${type} was not found: ${command.noteId}`);
   const paragraphId = inserting ? command.paragraphId : before.paragraphId;
   const paragraph = paragraphId && findParagraph(ast.word.blocks, paragraphId)?.paragraph;
   if (!paragraph && (inserting || deleting)) throw new Error('DOCX note requires a reference in the document body');
-  const previousReference = run => run.noteReference?.noteType === type && run.noteReference.noteId === command.noteId;
+  const previousReference = (run: Record<string, any>) => run.noteReference?.noteType === type && run.noteReference.noteId === command.noteId;
   const markerIndex = paragraph?.runs.findIndex(previousReference) ?? -1;
   if (deleting && markerIndex < 0) throw new Error('DOCX note reference could not be found in its paragraph');
   if (command.kind === 'word.updateNote' && command.moveTo !== undefined) {
@@ -33,7 +33,7 @@ export function applyDocxNoteCommand(ast, command) {
         throw new Error('Invalid DOCX note destination inside a note mark');
       position = end;
     }
-    const origin = paragraph.runs.slice(0,markerIndex).reduce((n,r)=>n+r.text.length,0);
+    const origin = paragraph.runs.slice(0,markerIndex).reduce((n: any,r: Record<string, any>)=>n+r.text.length,0);
     // The requested coordinate belongs to the pre-move paragraph. Native
     // compilation removes a visible custom mark before inserting its run.
     const width = paragraph.runs[markerIndex].text.length;
@@ -64,14 +64,14 @@ export function applyDocxNoteCommand(ast, command) {
   const after = deleting ? undefined : noteStory(noteId, noteText, paragraphId, type);
 
   if (inserting) {
-    const size = paragraph.runs.reduce((count, run) => count + run.text.length, 0);
+    const size = paragraph.runs.reduce((count: number, run: Record<string, any>) => count + run.text.length, 0);
     if (!Number.isSafeInteger(command.offset) || command.offset < 0 || command.offset > size) {
       throw new RangeError('DOCX note offset is outside the paragraph');
     }
   }
   const nodeId = `docx:${type}:${noteId}`;
   const changedNodeIds = Object.freeze(paragraph && (inserting || deleting) ? [nodeId, paragraph.meta.nodeId] : [nodeId]);
-  const offset = deleting ? paragraph.runs.slice(0, markerIndex).reduce((total, run) => total + run.text.length, 0) : command.offset;
+  const offset = deleting ? paragraph.runs.slice(0, markerIndex).reduce((total: any, run: Record<string, any>) => total + run.text.length, 0) : command.offset;
   const inverse = inserting ? { kind: 'word.deleteNote', noteType: type, noteId }
     : deleting ? { kind: 'word.insertNote', noteType: type, paragraphId, offset, text: before.text }
       : { kind: 'word.updateNote', noteType: type, noteId, text: before.text };
@@ -88,20 +88,20 @@ export function applyDocxNoteCommand(ast, command) {
 // An update supplies the note's plain text, without paragraph separators. If
 // only a span in one paragraph changed, retain the original note and its rich
 // runs. Only map offsets when the visible note and projected text agree.
-function noteTextChange(note, text, noteType) {
-  if (!note.blocks.length || note.blocks.some(block=>block.type !== 'paragraph')) return;
+function noteTextChange(note: Record<string, any>, text: string | undefined, noteType: any) {
+  if (!note.blocks.length || note.blocks.some((block: Record<string, any>)=>block.type !== 'paragraph')) return;
   const source = note.text;
-  const visible = note.blocks.map(block=>block.text).join('');
+  const visible = note.blocks.map((block: Record<string, any>)=>block.text).join('');
   const shift = visible.length - source.length;
   if (visible !== source && visible !== '\t' + source) return;
-  let start = 0, stop = source.length, next = text.length;
-  while (start < stop && start < next && source[start] === text[start]) start++;
-  while (stop > start && next > start && source[stop-1] === text[next-1]) { stop--; next--; }
-  if (!graphemeBoundary(source,start) || !graphemeBoundary(text,start) ||
-      !graphemeBoundary(source,stop) || !graphemeBoundary(text,next)) {
+  let start = 0, stop = source.length, next = text!.length;
+  while (start < stop && start < next && source[start] === text![start]) start++;
+  while (stop > start && next > start && source[stop-1] === text![next-1]) { stop--; next--; }
+  if (!graphemeBoundary(source,start) || !graphemeBoundary(text!,start) ||
+      !graphemeBoundary(source,stop) || !graphemeBoundary(text!,next)) {
     // A common surrogate or combining mark may not be a whole grapheme.
     // Expand both sides equally so replacement never cuts a character.
-    const cuts = value => new Set([value.length,...Array.from(
+    const cuts = (value: any) => new Set([value.length,...Array.from(
       new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(value),part=>part.index)]);
     const oldCuts = cuts(source), newCuts = cuts(text);
     while (start && !(oldCuts.has(start) && newCuts.has(start))) start--;
@@ -114,7 +114,7 @@ function noteTextChange(note, text, noteType) {
       if (start === stop && paragraph + 1 < note.blocks.length && edge === start)
         throw new Error('注释段落交界处请指定插入的段落和位置');
       return Object.freeze({kind:'word.editNoteRange',noteType,noteId:note.id,paragraph,
-        startOffset:start-base,endOffset:stop-base,text:text.slice(start,next)});
+        startOffset:start-base,endOffset:stop-base,text:text!.slice(start,next)});
     }
     base = edge;
   }
@@ -122,19 +122,19 @@ function noteTextChange(note, text, noteType) {
     throw new Error('请分段更新注释，以保留段落格式和引用');
 }
 
-function validatedNoteText(value) {
+function validatedNoteText(value: string) {
   if (typeof value !== 'string' || !value.trim() || value.length > 100_000) throw new TypeError('DOCX note text is invalid');
   return value;
 }
 
-function nextNoteId(notes, special, type) {
+function nextNoteId(notes: any[], special: any[], type: string) {
   const maximum = [...notes.map(note => note.id), ...special.filter(note => note.noteType === type).map(note => note.id)]
     .reduce((previous, value) => Number.isSafeInteger(Number(value)) ? Math.max(previous, Number(value)) : previous, 0);
   if (maximum >= 2_147_483_647) throw new RangeError('DOCX note identities have been exhausted');
   return String(maximum + 1);
 }
 
-function noteStory(id, text, paragraphId, type) {
+function noteStory(id: string, text: string | undefined, paragraphId: string, type: string) {
   const styleId = type === 'footnote' ? 'FootnoteText' : 'EndnoteText';
   const block = Object.freeze({
     type: 'paragraph', text, styleId,

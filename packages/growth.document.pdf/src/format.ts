@@ -622,7 +622,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         const page=Number(request.page);
         const total=proofModel.getPages().length;
         if (!Number.isSafeInteger(page) || page<1 || page>total) throw new RangeError('Select a page within the PDF');
-        const { profile, proofSpace } = selectPdfProofProfile(proofModel,page,request.outputIntent,engineOptions.environmentBonds);
+        const { profile, proofSpace } = selectPdfProofProfile(proofModel,page,request.outputIntent as string,engineOptions.environmentBonds);
         if (request.overprint===true) {
           if(proofSpace.components!==4)throw new Error('叠印预览需要 CMYK 输出配置。');
           const cancel=signal??new AbortController().signal;
@@ -679,7 +679,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
       }
       if (request.view === 'profile-inspection') {
         if (!readingModel) throw new Error('Open a readable PDF to inspect its profile');
-        return inspectSelectedPdfProfile(readingModel, request.profile, signal);
+        return inspectSelectedPdfProfile(readingModel, request.profile as string, signal);
       }
       const document = pdf.createPdfPreviewDocumentSourceFromAst(source.name,readingTree,optionsForRead,!!ast);
       if (request.view==='pdf-display-tile') {
@@ -776,7 +776,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           import('./engine/pdfRuntime/editing/pdfPageImportForm.js'),import('./engine/pdfRuntime/document/pdfDocumentStructure.js'),
         ]);
         const cancel=signal ?? new AbortController().signal;
-        let candidate=ast;
+        let candidate: Record<string, any>=ast;
         const summaries=[];
         const positions:{source:number;label:string;destination:number;file:string}[]=[];
         for (const entry of request.sources) {
@@ -923,7 +923,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         if (!original) throw new Error('Open an unencrypted PDF to inspect cleanup');
         if (request.view === 'clean-copy-options') return pdfCleanCopyOptions(original);
         signal?.throwIfAborted();
-        const { bytes, ...report } = createPdfCleanCopy(original, request);
+        const { bytes, ...report } = createPdfCleanCopy(original as PdfDocumentModel, request);
         const origin=ast && {documentId:ast.documentId,revision:ast.revision,pageCount:ast.pages.length};
         return { ...report, origin, digest:createHash('sha256').update(bytes).digest('hex'),
           size: bytes.length, base64: bytes.toString('base64') };
@@ -1305,7 +1305,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           }
           const { resolvePdfEditorSelection }=await import('./engine/pdfRuntime/editing/pdfDocumentEditor.js');
           const resolved=resolvePdfEditorSelection(ast,{...command,operation:'replaceTextWithFont'});
-          const measured=planPdfTextStyle(model,resolved,engineOptions.environmentBonds,'replacement').replacement;
+          const measured=planPdfTextStyle(model,resolved as Parameters<typeof planPdfTextStyle>[1],engineOptions.environmentBonds,'replacement').replacement;
           if (measured?.fits && command.replacement?.missingOnly) {
             const {previewPdfDocumentAstCommand}=await import('./engine/pdfRuntime/editing/pdfDocumentSession.js');
             previewPdfDocumentAstCommand(ast,{...command,operation:'replaceTextWithFont'});
@@ -1358,9 +1358,9 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         if (!model) throw new Error('Open the PDF in edit mode to write recognized text');
         if (request.blockRef !== undefined) {
           const command = { kind: 'pdf.editOcrBlock', pageNumber: page, blockRef: request.blockRef, text: request.text };
-          const plan = planPdfOcrBlockEdit(model, command);
+          const plan = planPdfOcrBlockEdit(model, command as Parameters<typeof planPdfOcrBlockEdit>[1]);
           const prepared = { ...command, glyphs: editableOcrGlyphs(plan.runs.map(run => run.text), engineOptions.environmentBonds) };
-          return { command: prepared, edit: pdfEditorIntent(prepared) };
+          return { command: prepared, edit: pdfEditorIntent(prepared as Parameters<typeof pdfEditorIntent>[0]) };
         }
         type Run = { text: string; rect: number[]; confidence: number };
         const plan = planPdfOcrLayers(model, request) as { pageNumber: number; candidateId?:string; region?: number[]; runs: Run[] }[];

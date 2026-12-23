@@ -19,7 +19,7 @@ import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { applyXlsxFormulaMetadataAssignment, applyXlsxMetadataCellOperation, writeXlsxPlannedMetadata, } from './metadataEditor.js';
 import { enforceXlsxDataValidationInputs } from './dataSemantics.js';
 import { expandXlsxSharedFollowers, addXlsxSharedFollowers } from './formulaGroupEditor.js';
-export function applyXlsxWorksheetEdit(entries: Map<string, Uint8Array>, edit: XlsxWorksheetEdit, nativeMetadata?: Record<string, any>, validated = false): readonly string[] {
+export function applyXlsxWorksheetEdit(entries: Map<string, Uint8Array>, edit: XlsxWorksheetEdit | {kind:'scalarWrites'; sheet:string; writes:XlsxWorksheetEdit[]}, nativeMetadata?: Record<string, any>, validated = false): readonly string[] {
     const inspection = inspectXlsxPackage(entries);
     const workbook = parseXlsxWorkbookModel(entries);
     const worksheet = workbook.sheets.find(({ id, name }: Record<string, any>) => id === edit.sheet || name === edit.sheet);
@@ -52,7 +52,7 @@ export function applyXlsxWorksheetEdit(entries: Map<string, Uint8Array>, edit: X
     const sheetData = active?.originalData ?? ensureSheetData(root, namespace);
     if (model && model.cells.some(c=>c.formula?.kind==='shared' && c.formula.role==='master')) {
         const targets=new Set(mutations.map(change=>formatXlsxCellReference(change.reference)));
-        expandXlsxSharedFollowers(sheetData,namespace,model,targets,active,(edit as typeof edit & { formula: Record<string, any> }).formula?.sharedIndex);
+        expandXlsxSharedFollowers(sheetData,namespace,model,targets,active!,(edit as typeof edit & { formula: Record<string, any> }).formula?.sharedIndex);
     }
     let changedCoordinates = false;
     if (validated && !compatible && !nativeMetadata) {
@@ -62,7 +62,7 @@ export function applyXlsxWorksheetEdit(entries: Map<string, Uint8Array>, edit: X
     }
     if (model && (edit as typeof edit & { formula: Record<string, any> }).formula?.kind==='shared') {
         if (active) throw new Error('不能在兼容分支内创建共享公式组。');
-        addXlsxSharedFollowers(sheetData,namespace,model,formatXlsxCellReference(mutations[0]!.reference),(edit as typeof edit & { formula: string }).formula);
+        addXlsxSharedFollowers(sheetData,namespace,model,formatXlsxCellReference(mutations[0]!.reference),(edit as typeof edit & { formula: import('./spreadsheetTypes.js').SpreadsheetEdit }).formula);
         changedCoordinates=true;
     }
     if (nativeMetadata) writeXlsxPlannedMetadata(entries, sheetData, namespace, nativeMetadata);

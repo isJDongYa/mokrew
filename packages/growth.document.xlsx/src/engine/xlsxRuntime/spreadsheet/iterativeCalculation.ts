@@ -1,7 +1,6 @@
-// @ts-nocheck
 const maximumFormulaPasses=200_000;
 
-export function calculateXlsxNumericIterations(settings,active,graph,reverseGraph,formulas,initial,evaluate,commit,diagnose,signal) {
+export function calculateXlsxNumericIterations(settings: Record<string, any>,active: string[],graph: Map<string, any>,reverseGraph: Map<string, any>,formulas: Pick<Map<string, any>, 'has' | 'get'>,initial: Map<string, any>,evaluate: (...args: any[]) => any,commit: (...args: any[]) => any,diagnose: (...args: any[]) => any,signal: AbortSignal) {
   if (!settings?.iterate || !active.length) return;
   const keys = new Set();
   const order = [];
@@ -12,7 +11,7 @@ export function calculateXlsxNumericIterations(settings,active,graph,reverseGrap
     keys.add(root);
     const stack=[{key:root,index:0,edges:graph.get(root)??[]}];
     while(stack.length) {
-      const item=stack.at(-1);
+      const item=stack.at(-1)!;
       const next=item.edges[item.index++];
       if(next===undefined) {order.push(item.key);stack.pop();continue}
       if(!formulas.has(next)||keys.has(next)) continue;
@@ -31,7 +30,7 @@ export function calculateXlsxNumericIterations(settings,active,graph,reverseGrap
     while(todo.length) {
       const key=todo.pop();
       group.push(key);
-      for(const next of reverseGraph.get(key)??[]) {
+      for(const next of reverseGraph.get(key!)??[]) {
         if(!keys.has(next)||seen.has(next)) continue;
         seen.add(next);
         todo.push(next);
@@ -44,14 +43,14 @@ export function calculateXlsxNumericIterations(settings,active,graph,reverseGrap
   const tolerance=settings.iterationDelta??0.001;
   let budget=maximumFormulaPasses;
   for(const group of cycles.reverse()) {
-    if(group.some(key=>!formulas.get(key)?.ast || !['normal','shared'].includes(formulas.get(key).cell.formula.kind))) continue;
+    if(group.some(key=>!formulas.get(key!)?.ast || !['normal','shared'].includes(formulas.get(key!).cell.formula.kind))) continue;
     const count=Math.min(maxIteration,Math.floor(budget/group.length));
     if (!Number.isSafeInteger(count)||count<1) {
       diagnose?.({kind:'iteration-limit',cell:group[0],code:'XLSX_ITERATION_BUDGET',iterations:0});
       continue;
     }
     let previous=new Map(group.map(key=>{
-      const value=initial.get(key);
+      const value=initial.get(key!);
       return [key,value?.kind==='number'?value:{kind:'number',value:0}];
     }));
     let valid=true,converged=false,lastDelta;

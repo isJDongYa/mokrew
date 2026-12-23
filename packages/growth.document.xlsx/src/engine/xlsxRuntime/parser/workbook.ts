@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { SpreadsheetSnapshot, XlsxSharedStringItemModel, XlsxWorkbookSheetModel, XlsxWorksheetModel } from '../spreadsheet/spreadsheetTypes.js';
 import { missingArrayDiagnostic, missingArrayProblem } from '../spreadsheet/missingArray.js';
 import { XLSX_WORKBOOK_AST_KIND, createXlsxNodeMeta, freezeXlsxTree } from '../ast/workbookAst.js';
 import { calculateXlsxModel } from '../spreadsheet/formulaCalculation.js';
@@ -22,18 +22,18 @@ import { parseXlsxStylesModel, resolveXlsxDifferentialFormat } from '../spreadsh
 import { parseXlsxThemeModel } from '../spreadsheet/theme.js';
 import { measureXlsxColumnDigitWidth } from '../spreadsheet/layoutMetrics.js';
 
-export function parseXlsxWorkbookAst(resources, filePath, options = {}, authoredParts = new Map()) {
+export function parseXlsxWorkbookAst(resources: Map<string, Uint8Array>, filePath: string, options: Record<string, unknown> = {}, authoredParts = new Map()) {
   return bindWorkbook(resources, filePath, options, authoredParts);
 }
 
-export function bindXlsxSourceChanges(previous, draft, filePath, options) {
+export function bindXlsxSourceChanges(previous: Record<string, any>, draft: Record<string, any>, filePath: string, options: Record<string, any>) {
   if (!draft.changedParts.length) return previous;
   return bindWorkbook(draft.entries, filePath, options, draft.xmlParts, previous, draft.changedParts);
 }
 
 // Follow both graphs: an edge removed by this transaction still invalidates
 // its former owner. A workbook is not a dependency of every other sheet.
-function affectedParts(previous, next, changedParts) {
+function affectedParts(previous: Record<string, any>, next: any, changedParts: readonly string[]) {
   const owners = new Map();
   const affected = new Set(changedParts);
   let global = false;
@@ -58,11 +58,11 @@ function affectedParts(previous, next, changedParts) {
   return { affected, global };
 }
 
-function bindWorkbook(resources, filePath, options, authoredParts, previous, changedParts) {
+function bindWorkbook(resources: Map<string, any>, filePath: string, options: Record<string, any>, authoredParts: ReadonlyMap<string, import('../ast/xmlPart.js').XlsxXmlPart>, previous?: Record<string, any>, changedParts?: readonly string[]) {
   const xmlParts = new Map(authoredParts);
   const entries = xmlParts.size ? xlsxArchiveView(resources, xmlParts) : resources;
   const grids = new Map();
-  const readXmlPart = path => {
+  const readXmlPart = (path: string) => {
     if (grids.has(path)) return grids.get(path).header();
     let part = xmlParts.get(path);
     if (!part) {
@@ -72,10 +72,10 @@ function bindWorkbook(resources, filePath, options, authoredParts, previous, cha
     return part.tree;
   };
   const graph = previous && readXlsxPackageSource(entries, previous.workbook, xmlParts,previous.source);
-  const impact = previous && affectedParts(previous.source, graph, changedParts);
-  const refreshBook = !previous || impact.affected.has(previous.workbook.partPath)
-    || changedParts.some(path => /^(?:_rels\/|docProps\/|\[Content_Types\])/u.test(path));
-  const workbookModel = refreshBook ? parseXlsxWorkbookModel(entries, { readXmlPart }) : previous.workbook;
+  const impact = previous && affectedParts(previous.source, graph, changedParts!);
+  const refreshBook = !previous || impact!.affected.has(previous.workbook.partPath)
+    || changedParts!.some((path: string) => /^(?:_rels\/|docProps\/|\[Content_Types\])/u.test(path));
+  const workbookModel = refreshBook ? parseXlsxWorkbookModel(entries as Map<string, Uint8Array<ArrayBufferLike>>, { readXmlPart }) : previous.workbook;
   for (const sheet of workbookModel.sheets) {
     if (sheet.kind !== 'worksheet' || xmlParts.has(sheet.partPath)) continue;
     if (options.paged === false || !options.paged && resources.get(sheet.partPath)?.byteLength < 20*1024*1024) continue;
@@ -84,41 +84,41 @@ function bindWorkbook(resources, filePath, options, authoredParts, previous, cha
   }
   const reuse = new Map();
   const parseDiagnostics = [];
-  if (previous && !impact.global && workbookModel.properties.dateSystem === previous.workbook.properties.dateSystem) {
-    const existing = new Map(previous.preview.workbook.sheets.map(sheet => [sheet.id, sheet]));
+  if (previous && !impact!.global && workbookModel.properties.dateSystem === previous.workbook.properties.dateSystem) {
+    const existing = new Map(previous.preview.workbook.sheets.map((sheet: XlsxWorkbookSheetModel) => [sheet.id, sheet]));
     for (const sheet of workbookModel.sheets) {
       const prior = existing.get(sheet.id);
-      if (!prior || impact.affected.has(sheet.partPath) || !previous.worksheets.has(sheet.id)
-        || ['name','position','state','partPath','sheetId'].some(field => prior[field] !== sheet[field])) continue;
+      if (!prior || impact!.affected.has(sheet.partPath) || !previous.worksheets.has(sheet.id)
+        || ['name','position','state','partPath','sheetId'].some(field => (prior as Record<string, any>)[field] !== sheet[field])) continue;
       reuse.set(sheet.id, prior);
       for (const diagnostic of previous.parseDiagnostics) {
         if (diagnostic.partPath === sheet.partPath || diagnostic.sourceNodeId &&
             (previous.worksheets.get(sheet.id).background?.id === diagnostic.sourceNodeId ||
-              previous.worksheets.get(sheet.id).drawings?.some(d => d.id === diagnostic.sourceNodeId)))
+              previous.worksheets.get(sheet.id).drawings?.some((d: Record<string, any>) => d.id === diagnostic.sourceNodeId)))
           parseDiagnostics.push(diagnostic);
       }
     }
   }
-  let metadataCatalog;
+  let metadataCatalog: any;
   try {
     metadataCatalog = parseXlsxMetadataModel(entries);
   } catch (error) {
-    parseDiagnostics.push(Object.freeze({ partPath: 'metadata', message: error.message }));
+    parseDiagnostics.push(Object.freeze({ partPath: 'metadata', message: (error as Error).message }));
   }
-  const worksheets = new Map(workbookModel.sheets
-    .filter(({ kind }) => kind === 'worksheet')
-    .map((sheet) => {
-      if (reuse.has(sheet.id)) return [sheet.id, previous.worksheets.get(sheet.id)];
+  const worksheets = new Map<string, any>(workbookModel.sheets
+    .filter(({ kind }: { kind: string }) => kind === 'worksheet')
+    .map((sheet: Record<string, any>) => {
+      if (reuse.has(sheet.id)) return [sheet.id, previous!.worksheets.get(sheet.id)];
       let worksheet;
       try {
         worksheet = parseXlsxWorksheetModel(entries, sheet.id, metadataCatalog, {
           workbook: workbookModel, readXmlPart, inspectMissingArray: !previous,
         });
-        for (const address of worksheet.missingArrays ?? [])
-          parseDiagnostics.push(missingArrayDiagnostic(sheet,address));
-        if (worksheet.background?.resourceDiagnostic) {
-          const issue = worksheet.background.resourceDiagnostic;
-          parseDiagnostics.push(Object.freeze({ ...issue, sourceNodeId: worksheet.background.id,
+        for (const address of (worksheet as XlsxWorksheetModel & Record<string, any>).missingArrays ?? [])
+          parseDiagnostics.push(missingArrayDiagnostic(sheet as Parameters<typeof missingArrayDiagnostic>[0],address));
+        if ((worksheet as XlsxWorksheetModel & Record<string, any>).background?.resourceDiagnostic) {
+          const issue = (worksheet as XlsxWorksheetModel & Record<string, any>).background.resourceDiagnostic;
+          parseDiagnostics.push(Object.freeze({ ...issue, sourceNodeId: (worksheet as XlsxWorksheetModel & Record<string, any>).background.id,
             partPath: issue.partPath ?? sheet.partPath }));
         }
         for (const drawing of worksheet.drawings ?? []) {
@@ -128,10 +128,10 @@ function bindWorkbook(resources, filePath, options, authoredParts, previous, cha
         }
       } catch (error) {
         if (previous && !previous.worksheets.get(sheet.id)?.opaqueSource) {
-          throw Object.assign(new Error('Invalid XLSX worksheet candidate ' + sheet.partPath + ' · ' + error.message,
+          throw Object.assign(new Error('Invalid XLSX worksheet candidate ' + sheet.partPath + ' · ' + (error as Error).message,
             { cause: error }), { code: 'XLSX_INVALID_CANDIDATE', partPath: sheet.partPath });
         }
-        parseDiagnostics.push(Object.freeze({ partPath: sheet.partPath, message: error.message }));
+        parseDiagnostics.push(Object.freeze({ partPath: sheet.partPath, message: (error as Error).message }));
         worksheet = Object.freeze({
           id: sheet.id,
           sheetId: sheet.sheetId,
@@ -152,16 +152,16 @@ function bindWorkbook(resources, filePath, options, authoredParts, previous, cha
     sheets: bindSpecialSheets(entries, workbookModel, readXmlPart),
     meta: createXlsxNodeMeta('xlsx:workbook', workbookModel.partPath),
   });
-  let conditionalStyles = [];
+  let conditionalStyles: any[] = [];
   try {
     const styles = parseXlsxStylesModel(entries);
     if (styles?.diagnostics) parseDiagnostics.push(...styles.diagnostics);
     if (styles?.differentialFormats.length) {
       const theme = parseXlsxThemeModel(entries);
-      conditionalStyles = styles.differentialFormats.map((_, index) => resolveXlsxDifferentialFormat(styles, theme, index));
+      conditionalStyles = styles.differentialFormats.map((_, index) => resolveXlsxDifferentialFormat(styles, theme!, index));
     }
   } catch { /* Unreadable worksheet styles are diagnosed by the worksheet parser. */ }
-  let sharedStrings = [];
+  let sharedStrings: readonly XlsxSharedStringItemModel[] = [];
   try {
     const table = parseXlsxSharedStringTable(entries);
     sharedStrings = table?.items ?? [];
@@ -177,14 +177,14 @@ function bindWorkbook(resources, filePath, options, authoredParts, previous, cha
       }
     }
   } catch (error) {
-    parseDiagnostics.push(Object.freeze({ partPath: 'sharedStrings', message: error.message }));
+    parseDiagnostics.push(Object.freeze({ partPath: 'sharedStrings', message: (error as Error).message }));
   }
   if (!grids.size) bindXlsxPreferredFormats(workbook, worksheets, sharedStrings, reuse);
   // Only derive indirect pictures when the actual formula evaluates to
   // the same display token. Never turn a stale cached string into a picture.
   if (workbook.displayImages?.partPath && !grids.size) {
     const references=[];
-    for (const [id,model] of worksheets) for (const cell of model.cells??[]) {
+    for (const [id,model] of worksheets) for (const cell of (model as Record<string, any>).cells??[]) {
       if (cell.formula && !cell.displayImage && cell.content?.kind==='formulaString' &&
         cell.content.value.startsWith('=DISPIMG(')) references.push([id,cell.reference]);
     }
@@ -194,7 +194,7 @@ function bindWorkbook(resources, filePath, options, authoredParts, previous, cha
       });
       for (const [id,model] of worksheets) {
         let changed=false;
-        const cells=model.cells?.map(cell=>{
+        const cells=(model as Record<string, any>).cells?.map((cell: Record<string, any>)=>{
           if (!cell.formula || cell.displayImage || cell.content?.kind!=='formulaString') return cell;
           const key=id+'!'+cell.reference;
           const value=result.results.get(key);
@@ -224,22 +224,22 @@ function bindWorkbook(resources, filePath, options, authoredParts, previous, cha
       parsed: { workbookModel:workbook, worksheets, sharedStrings, textResources, reuse },
     }));
   } catch (error) {
-    parseDiagnostics.push(Object.freeze({ partPath: 'preview', message: error.message }));
+    parseDiagnostics.push(Object.freeze({ partPath: 'preview', message: (error as Error).message }));
     preview = freezeXlsxTree(minimalPreview(filePath, workbookModel));
   }
   if (grids.size) {
-    const sheets=preview.workbook.sheets.map(sheet=>{
+    const sheets=preview.workbook.sheets.map((sheet: Record<string, any>)=>{
       const source=grids.get(sheet.partPath);
-      const model=worksheets.get(sheet.id);
+      const model=worksheets.get(sheet.id) as Record<string, any>;
       if(!source || !model || model.opaqueSource) return sheet;
       const pages=previous?.worksheets.get(sheet.id)?.pages?.source===source
-        ? previous.worksheets.get(sheet.id).pages : new XlsxRowPages(source,sheet.id);
+        ? previous!.worksheets.get(sheet.id).pages : new XlsxRowPages(source,sheet.id);
       worksheets.set(sheet.id,Object.freeze({...model,pages,cells:pages.cells,rows:pages.rows,dimension:pages.dimension}));
       return Object.freeze({...sheet,rows:pages.preview(),maxRow:pages.number(pages.rowCount-1),maxColumn:pages.last});
     });
     preview=Object.freeze({...preview,workbook:Object.freeze({...preview.workbook,sheets:Object.freeze(sheets)})});
   }
-  const ast = Object.freeze({
+  const ast: SpreadsheetSnapshot = Object.freeze({
     kind: XLSX_WORKBOOK_AST_KIND,
     modelVersion: 1,
     paged: grids.size>0,
@@ -249,7 +249,7 @@ function bindWorkbook(resources, filePath, options, authoredParts, previous, cha
     worksheets,
     metadataCatalog,
     columnDigitWidth: measureXlsxColumnDigitWidth(
-      [...worksheets.values()].find(sheet => sheet.layout)?.layout.normalFont, options.layoutMetrics),
+      ([...worksheets.values()].find((sheet: Record<string, unknown>) => sheet.layout) as Record<string, any>)?.layout.normalFont, options.layoutMetrics),
     sharedStrings: Object.freeze(sharedStrings),
     textResources,
     preview,
@@ -275,10 +275,10 @@ function bindWorkbook(resources, filePath, options, authoredParts, previous, cha
     numberFormatRanges: Object.freeze([]),
     parseDiagnostics: Object.freeze(parseDiagnostics),
   });
-  return missingArrayProblem(ast) ? ast : deriveUncachedXlsxSpillErrors(ast);
+  return missingArrayProblem(ast) ? ast : deriveUncachedXlsxSpillErrors(ast) as SpreadsheetSnapshot;
 }
 
-function minimalPreview(filePath, workbook) {
+function minimalPreview(filePath: string, workbook: Record<string, any>) {
   return {
     kind: 'office',
     path: filePath,
@@ -288,7 +288,7 @@ function minimalPreview(filePath, workbook) {
     warnings: ['Some workbook structures could not be projected and remain preserved in source backing.'],
     resources: {},
     workbook: {
-      sheets: workbook.sheets.map((sheet) => ({
+      sheets: workbook.sheets.map((sheet: Record<string, any>) => ({
         id: sheet.id, sheetId: sheet.sheetId, name: sheet.name, position: sheet.position,
         state: sheet.state, partPath: sheet.partPath, maxRow: 0, maxColumn: 0, rows: [],
       })),

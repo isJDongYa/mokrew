@@ -110,7 +110,7 @@ export function appendPdfAnnotationAppearanceCommands(context: PdfAnnotationAppe
         const appearance = authoredAppearance ?? transient ?? (subtype === 'Widget' && rect
             ? createPdfPushButtonIconAppearance(document, annotation, rect, phase)
             : null);
-        const bbox = pdfNumberArray(pdfDictValue(document.objects, appearance?.dict, 'BBox'));
+        const bbox = pdfNumberArray(pdfDictValue(document.objects, appearance?.dict as Parameters<typeof pdfDictValue>[1], 'BBox'));
         if (!rect) {
             continue;
         }
@@ -118,18 +118,18 @@ export function appendPdfAnnotationAppearanceCommands(context: PdfAnnotationAppe
             if (!appendEmbeddedPoster(context,value,subtype,rect)) appendGeneratedAnnotationAppearance(context, annotation, rect);
             continue;
         }
-        if (!context.optionalContent!.isOptionalContentVisible(appearance.dict.entries.OC,context.currentResources())) continue;
-        const matrix = pdfAnnotationAppearancePlacement(rect, bbox, pdfNumberArray(pdfDictValue(document.objects, appearance.dict, 'Matrix'))!,
-            annotation,page,value=>resolvePdfValue(document.objects,value));
+        if (!context.optionalContent!.isOptionalContentVisible((appearance.dict.entries as Record<string, PdfValue>).OC,context.currentResources())) continue;
+        const matrix = pdfAnnotationAppearancePlacement(rect, bbox, pdfNumberArray(pdfDictValue(document.objects, appearance.dict as Parameters<typeof pdfDictValue>[1], 'Matrix'))!,
+            annotation,page,value=>resolvePdfValue(document.objects,value as PdfValue | undefined));
         if (!matrix) {
             continue;
         }
         const previousGraphicsState = snapshotPdfGraphicsState(context.graphicsState);
         const previousPathState = { ...context.pathState };
-        const appearanceResources = pdfDictFromValue(pdfDictValue(document.objects, appearance.dict, 'Resources'))
+        const appearanceResources = pdfDictFromValue(pdfDictValue(document.objects, appearance.dict as Parameters<typeof pdfDictValue>[1], 'Resources'))
             ?? context.currentResources();
         const blend=pdfBlendModeFromValue(pdfDictValue(document.objects,annotation,'BM')) ?? 'Normal';
-        const authoredGroup=resolvePdfTransparencyGroup(document.objects,appearance.dict.entries.Group,bbox as [number, number, number, number]);
+        const authoredGroup=resolvePdfTransparencyGroup(document.objects,(appearance.dict.entries as Record<string, PdfValue>).Group,bbox as [number, number, number, number]);
         const group=authoredGroup ?? (blend!=='Normal' ? {bbox,isolated:true,knockout:false} : undefined);
         context.renderOps.push({ type: 'save' }, { type: 'transform', matrix: [...matrix] });
         context.renderOps.push({ type: 'beginPath' }, {

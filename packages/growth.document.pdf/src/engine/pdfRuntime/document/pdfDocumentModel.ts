@@ -85,7 +85,7 @@ export class PdfDocumentModel {
             },
         });
         this.security = securityContext.snapshot;
-        try { decryptPdfObjects(this.objects, securityContext.decryptValue, securityContext.encryptObjectKey); }
+        try { decryptPdfObjects(this.objects, securityContext.decryptValue!, securityContext.encryptObjectKey); }
         finally { securityContext.close?.(); }
         const locked = this.security.encrypted && this.security.decryption.status !== 'authenticated';
         if (!locked) {
@@ -122,7 +122,7 @@ export class PdfDocumentModel {
         }
         const rootEntry = isPdfRef(root) ? this.xref.entries.get(objectKey(root.objectNumber,root.generationNumber)) : undefined;
         this.catalog = locked && rootEntry?.kind === 'compressed' ? {kind:'dict' as const,entries:{}} : findPdfCatalog(this.objects, this.trailer);
-        if (this.xref.sections.some(section => section.externalFile !== undefined) && !/^1\.[5-7]$/u.test(effectivePdfVersion(this))) {
+        if (this.xref.sections.some(section => section.externalFile !== undefined) && !/^1\.[5-7]$/u.test(effectivePdfVersion(this)!)) {
             throw new Error('External cross-reference streams require an effective PDF version from 1.5 to 1.7');
         }
         this.objectReferences = indexPdfObjectReferences(this.objects, this.trailer);
@@ -149,7 +149,7 @@ export class PdfDocumentModel {
         if (source.kind === 'compressed') {
             const objStreamKey = objectKey(source.objectStreamNumber, source.objectStreamGenerationNumber);
             const stream = this.objects.get(objStreamKey)!.value;
-            bytes = decodePdfEmbeddedStreamData(this.objects,stream);
+            bytes = decodePdfEmbeddedStreamData(this.objects,stream as Parameters<typeof decodePdfEmbeddedStreamData>[1]);
             space = 'decoded-object-stream';
             objectStreamRef = objStreamKey.replace(' ', ':');
         }

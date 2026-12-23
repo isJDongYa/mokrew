@@ -11,8 +11,8 @@ const styledBorders=new Set(['Circle','Ink','Line','Polygon','PolyLine','Square'
 // paths must agree even for /BS << >> with its implicit width.
 type PaintSource = Pick<PdfDocumentModel,'objects'> & {version:string};
 export function usePdfBorderStyle(model: PdfDocumentModel|PaintSource,entries:Entries) {
-    const type=resolvePdfValue(model.objects,entries.Subtype)?.value;
-    if (!styledBorders.has(type) || !isPdfDict(resolvePdfValue(model.objects,entries.BS))) return false;
+    const type=(resolvePdfValue(model.objects,entries.Subtype) as {value?: string} | undefined)?.value;
+    if (!styledBorders.has(type!) || !isPdfDict(resolvePdfValue(model.objects,entries.BS))) return false;
     if (type==='FreeText' || type==='Link') {
         const version='version' in model ? model.version : effectivePdfVersion(model);
         return Number(version)>=(type==='FreeText'?1.7:1.2);

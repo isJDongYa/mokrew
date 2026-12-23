@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { SpreadsheetSnapshot } from './spreadsheetTypes.js';
+import type { OoxmlArchiveEntries, OoxmlPackageModel, OoxmlXmlElement, XlsxConformance, XlsxNamespaceProfile } from '@mokrew/document/opc/ooxml/index';
 import { inspectXlsxPartTree, readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlName, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -16,7 +17,7 @@ import { validateXlsxPackageForSave } from './validation.js';
 
 // Match the two editions of each Office vocabulary by its schema file.
 // OPC itself uses the same namespaces in both conformance classes.
-function schemaNames(family) {
+function schemaNames(family: XlsxConformance) {
     return new Map([...ooxmlSchemaProfile(family).paths].map(([uri, path]) => [path.split('/').pop(), uri]));
 }
 
@@ -32,15 +33,15 @@ const roleSchema = new Map([
     ...['officeDocument','worksheet','chartsheet','dialogsheet','sharedStrings','styles','calcChain','sheetMetadata',
         'table','tableSingleCells','comments','pivotTable','pivotCacheDefinition','pivotCacheRecords','connections',
         'queryTable','externalLink','revisionHeaders','revisionLog','usernames','volatileDependencies','xmlMaps']
-        .map(role => [role,'sml.xsd']),
+        .map(role => [role,'sml.xsd'] as const),
     ['drawing','dml-spreadsheetDrawing.xsd'], ['chart','dml-chart.xsd'], ['chartUserShapes','dml-chart.xsd'],
     ['theme','dml-main.xsd'], ['themeOverride','dml-main.xsd'],
     ['extendedProperties','shared-documentPropertiesExtended.xsd'], ['customProperties','shared-documentPropertiesCustom.xsd'],
     ['customXmlProps','shared-customXmlDataProperties.xsd'],
-    ...[...diagramRoots.keys()].map(role => [role,'dml-diagram.xsd']),
+    ...[...diagramRoots.keys()].map(role => [role,'dml-diagram.xsd'] as const),
 ]);
 
-function relationshipType(type, source, target) {
+function relationshipType(type: string, source: string, target: string) {
     if (!type.startsWith(source+'/')||isCustomDataRelationship(type)) return type;
     const role = type.slice(source.length+1);
     if(role==='metadata/thumbnail')return packageThumbnail;
@@ -51,8 +52,8 @@ function relationshipType(type, source, target) {
 
 // Follow actual relationships, including cycles and non-.xml part names.
 // Do not convert orphaned parts, foreign business XML or external targets.
-function reachableParts(entries, model, profile, issues) {
-    const sets = new Map(model.relationshipSets.map(set=>[set.sourcePart,set]));
+function reachableParts(entries: OoxmlArchiveEntries, model: OoxmlPackageModel | undefined, profile: XlsxNamespaceProfile, issues: any[]) {
+    const sets = new Map(model!.relationshipSets.map(set=>[set.sourcePart,set]));
     const pending = new Set(['']);
     const custom = new Set();
     const schemas = new Map();
@@ -64,16 +65,16 @@ function reachableParts(entries, model, profile, issues) {
         parts.set(set.relationshipPart,{path:set.relationshipPart, relationships:true});
         for (const link of set.relationships) {
             const {type,id} = link;
-            const fail = detail => issues.push({part:set.relationshipPart,detail:id+' '+detail});
+            const fail = (detail: string) => issues.push({part:set.relationshipPart,detail:id+' '+detail});
             if (type.startsWith(opposite+'/')&&!isCustomDataRelationship(type)) fail('relationship namespace conflicts with workbook: '+type);
             if (link.diagnostic) fail(link.diagnostic);
             if (link.targetMode!=='Internal') continue;
-            const path = link.resolvedTarget.split('#',1)[0];
+            const path = link.resolvedTarget.split('#',1)[0]!;
             if (!entries.has(path)) {
                 fail('missing target '+path);
                 continue;
             }
-            const contentType = ooxmlContentTypeForPart(model.contentTypes,path);
+            const contentType = ooxmlContentTypeForPart(model!.contentTypes,path);
             if (!contentType) fail('missing content type for '+path);
             const role = type.startsWith(profile.documentRelationships+'/') ? type.slice(profile.documentRelationships.length+1) : '';
             if (role==='customXml') custom.add(path);
@@ -105,7 +106,7 @@ function reachableParts(entries, model, profile, issues) {
     for (const path of custom) {
         if (schemas.has(path)) issues.push({part:path,detail:'customXml also used as a standard Office part'});
         else {
-            const root = childOoxmlElements(inspectXlsxPartTree(entries,path))[0];
+            const root = childOoxmlElements(inspectXlsxPartTree(entries,path as string))[0];
             const shared = sharedXmlSchema(root?.name.namespaceUri ?? '');
             if (shared) parts.get(path).schema = shared;
             else parts.get(path).custom = true;
@@ -116,13 +117,13 @@ function reachableParts(entries, model, profile, issues) {
 
 // XSD validates r:id as a string. It cannot check what the relationship
 // points at, or whether a header/footer slot still identifies a shape.
-function checkDrawingReferences(entries, graph, {profile,parts}, issues) {
+function checkDrawingReferences(entries: OoxmlArchiveEntries, graph: OoxmlPackageModel | undefined, {profile,parts}: Record<string, any>, issues: any[]) {
     const drawingNamespace = profile.conformance==='strict' ? ns.strictSpreadsheetDrawing : ns.spreadsheetDrawing;
-    const sets = new Map(graph.relationshipSets.map(set=>[set.sourcePart,set.relationships]));
+    const sets = new Map(graph!.relationshipSets.map(set=>[set.sourcePart,set.relationships]));
     for (const {partPath} of parts.sheets) {
         const links = sets.get(partPath) ?? [];
         const tree = processMarkupCompatibility(inspectXlsxPartTree(entries,partPath),SUPPORTED_XLSX_NAMESPACES);
-        for (const element of childOoxmlElements(childOoxmlElements(tree)[0],profile.spreadsheetml)) {
+        for (const element of childOoxmlElements(childOoxmlElements(tree)[0]!,profile.spreadsheetml)) {
             const kind = element.name.localName;
             if (kind!=='drawing' && kind!=='drawingHF') continue;
             const id = getOoxmlAttribute(element,profile.relationshipAttributes,'id');
@@ -150,7 +151,7 @@ function checkDrawingReferences(entries, graph, {profile,parts}, issues) {
     }
 }
 
-function rejectMigration(target, issues) {
+function rejectMigration(target: string, issues: any[]) {
     if (!issues.length) return;
     const summary = [...new Set(issues.map(({part,detail})=>part+': '+detail))];
     throw Object.assign(new Error('Cannot convert XLSX to '+target+'\n'+summary.join('\n')),
@@ -160,14 +161,14 @@ function rejectMigration(target, issues) {
 // P1 §18.3.1.29–31, P4 §15.4.1.3. Both alias spellings are allowed in
 // Transitional. Never resolve two contradictory aliases or choose between
 // two different consolidation sources on the author's behalf.
-function convertConsolidation(element, strict) {
-    const read = (node, name) => getOoxmlAttribute(node, '', name);
+function convertConsolidation(element: OoxmlXmlElement, strict: boolean) {
+    const read = (node: OoxmlXmlElement, name: string) => getOoxmlAttribute(node, '', name);
     const left = element.attributes.find(a=>!a.name.namespaceUri && a.name.localName==='leftLabels');
     if (strict && left) {
         const start = read(element, 'startLabels');
-        if (start===undefined) left.name = ooxmlName('','startLabels','');
+        if (start===undefined) (left as { name: typeof left.name }).name = ooxmlName('','startLabels','');
         else {
-            const boolean = value => {
+            const boolean = (value: string) => {
                 if (['true','1'].includes(value.trim())) return true;
                 if (['false','0'].includes(value.trim())) return false;
                 throw new Error('Invalid dataConsolidate label switch: '+value);
@@ -191,7 +192,7 @@ function convertConsolidation(element, strict) {
     }
 }
 
-export function convertXlsxConformance(entries, target, ast) {
+export function convertXlsxConformance(entries: Map<string, Uint8Array>, target: 'strict' | 'transitional', ast: SpreadsheetSnapshot) {
     if (target !== 'strict' && target !== 'transitional') {
         throw new TypeError('XLSX conformance must be strict or transitional: '+target);
     }
@@ -203,9 +204,9 @@ export function convertXlsxConformance(entries, target, ast) {
     const strict = target === 'strict';
     const schemas = schemaNames(profile.conformance);
     const destination = schemaNames(target);
-    const rename = new Map([...schemas].map(([file,uri])=>[uri,destination.get(file)]).filter(([,uri])=>uri));
+    const rename = new Map([...schemas].map(([file,uri])=>[uri,destination.get(file)] as const).filter(([,uri])=>uri));
     const toRelationships = rename.get(profile.documentRelationships);
-    const issues = [];
+    const issues: any[] = [];
     const parts = reachableParts(entries, model, profile, issues);
     const dateParts = new Set(layout.sheets.map(sheet=>sheet.partPath));
     const changedParts = new Set();
@@ -219,7 +220,7 @@ export function convertXlsxConformance(entries, target, ast) {
         }
         try {
             const tree = readXlsxPartTree(entries,path);
-            const root = childOoxmlElements(tree)[0];
+            const root = childOoxmlElements(tree)[0]!;
             if (part.custom) {
                 if (rename.has(root.name.namespaceUri) || ooxmlSchemaProfile(target).paths.has(root.name.namespaceUri)) {
                     throw new Error('customXml uses a reserved Office vocabulary and cannot be rewritten');
@@ -249,18 +250,18 @@ export function convertXlsxConformance(entries, target, ast) {
                     if (element.name.localName==='dynamicFilter') convertDynamicFilter(element,ast.workbook.properties.dateSystem);
                 }
                 const name = element.name;
-                if (rename.has(name.namespaceUri)) name.namespaceUri = rename.get(name.namespaceUri);
+                if (rename.has(name.namespaceUri)) name.namespaceUri = rename.get(name.namespaceUri) as string;
                 if (strict) convertStrictDrawingPercentages(element);
                 for (const attribute of element.attributes) {
                     const key = attribute.name;
-                    if (rename.has(key.namespaceUri)) key.namespaceUri = rename.get(key.namespaceUri);
+                    if (rename.has(key.namespaceUri)) key.namespaceUri = rename.get(key.namespaceUri) as string;
                     if (key.namespaceUri===ns.xmlns) {
-                        attribute.value = rename.get(attribute.value) ?? attribute.value;
+                        attribute.value = (rename.get(attribute.value) ?? attribute.value);
                     } else if (!key.namespaceUri) {
                         if (relationships && name.namespaceUri===ns.relationships && name.localName==='Relationship' && key.localName==='Type') {
-                            attribute.value = relationshipType(attribute.value,profile.documentRelationships,toRelationships);
+                            attribute.value = relationshipType(attribute.value,profile.documentRelationships,toRelationships as string);
                         } else if (name.namespaceUri===destination.get('dml-main.xsd') && name.localName==='graphicData' && key.localName==='uri') {
-                            attribute.value = rename.get(attribute.value) ?? attribute.value;
+                            attribute.value = (rename.get(attribute.value) ?? attribute.value);
                         } else if (path===layout.workbook && element===root && key.localName==='conformance') {
                             attribute.value = target;
                         } else if (metadataDelta && dateParts.has(path) && name.namespaceUri===destination.get('sml.xsd')
@@ -275,7 +276,7 @@ export function convertXlsxConformance(entries, target, ast) {
             if (dateParts.has(path)) visitOoxmlElements(tree, cell=>convertXlsxIsoCell(cell,ast.workbook.properties.dateSystem));
             if (writeXlsxPartTree(entries,path,tree)) changedParts.add(path);
         } catch (error) {
-            issues.push({part:path,detail:error.message});
+            issues.push({part:path,detail:(error as Error).message});
         }
     }
     rejectMigration(target,issues);
@@ -289,12 +290,12 @@ export function convertXlsxConformance(entries, target, ast) {
         converted = readXlsxPackageGraph(entries);
         result = inspectXlsxPackage(entries,converted);
     } catch (error) {
-        issues.push({part:layout.workbook,detail:error.message});
+        issues.push({part:layout.workbook,detail:(error as Error).message});
         rejectMigration(target,issues);
     }
-    if (result.profile.conformance!==target) throw new Error('XLSX conversion did not produce '+target);
-    const outputs = reachableParts(entries,converted,result.profile,issues);
-    const readDraft = path => inspectXlsxPartTree(entries, path);
+    if (result!.profile.conformance!==target) throw new Error('XLSX conversion did not produce '+target);
+    const outputs = reachableParts(entries,converted,result!.profile,issues);
+    const readDraft = (path: string) => inspectXlsxPartTree(entries, path);
     for (const part of outputs.values()) {
         if (part.relationships || part.custom) continue;
         const report = validateOoxmlSchema(readDraft, [part], target);
@@ -303,17 +304,17 @@ export function convertXlsxConformance(entries, target, ast) {
     }
     if (!issues.length) {
         try {
-            checkDrawingReferences(entries,converted,result,issues);
+            checkDrawingReferences(entries,converted,result!,issues);
             validateXlsxPackageForSave(entries);
         } catch (error) {
-            issues.push({part:layout.workbook,detail:error.message});
+            issues.push({part:layout.workbook,detail:(error as Error).message});
         }
     }
     rejectMigration(target,issues);
     return Object.freeze({changed:changedParts.size>0,changedParts:Object.freeze([...changedParts].sort())});
 }
 
-function addMissingDateFormats(entries,ast,changedParts) {
+function addMissingDateFormats(entries: Map<string, Uint8Array>,ast: SpreadsheetSnapshot,changedParts: Set<unknown>) {
     for (const [sheetId, sheet] of ast.worksheets) {
         if (sheet.pages || sheet.opaqueSource) continue;
         const groups = new Map();

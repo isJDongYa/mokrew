@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { randomUUID } from 'node:crypto';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import {
@@ -22,10 +22,10 @@ const empty = Object.freeze([]);
 
 // Resolve by relationship type, including vendor paths. Reapply staged
 // ownership changes so two unsaved slides cannot be assigned the same part.
-function planModernCommentParts(ast, slide, threads, nextAuthors) {
+function planModernCommentParts(ast: PresentationSnapshot, slide: PresentationSlide, threads: any[], nextAuthors: any[]) {
   const main = ast.presentation.partPath;
   const graph = pptxSourceGraph(ast.source);
-  const target = (owner, type) => graph.outgoing(owner).find(edge => edge.link.type === type)?.destination;
+  const target = (owner: string, type: string) => graph.outgoing(owner).find(edge => edge.link.type === type)?.destination;
   let comments = slide.modernComments[0]?.partPath ?? target(slide.partPath, PPTX_MODERN_COMMENTS_RELATIONSHIP);
   let authors = target(main, PPTX_MODERN_AUTHORS_RELATIONSHIP);
   const occupied = new Map();
@@ -37,10 +37,10 @@ function planModernCommentParts(ast, slide, threads, nextAuthors) {
     if (prior.slideId === slide.id) comments = plan.removed ? undefined : plan.comments;
     authors = plan.pruned ? undefined : plan.authors;
   }
-  const paths = { has: path => occupied.get(path) ?? Boolean(graph.part(path)) };
+  const paths = { has: (path: string) => occupied.get(path) ?? Boolean(graph.part(path)) };
   const removed = !threads.length, pruned = !nextAuthors.length;
   const parts = new Set();
-  const binding = owner => {
+  const binding = (owner: string) => {
     parts.add('[Content_Types].xml');
     parts.add(relationshipPart(owner));
   };
@@ -56,12 +56,12 @@ function planModernCommentParts(ast, slide, threads, nextAuthors) {
   return { ownership:Object.freeze({ comments, authors, removed, pruned }), parts:Object.freeze([...parts]) };
 }
 
-export function editPptxAstModernComment(ast, command, options = {}) {
-  if (!pptxModernCommentCommands.has(command.kind)) return;
+export function editPptxAstModernComment(ast: PresentationSnapshot, command: PresentationEdit, options: Record<string, any> = {}) {
+  if (!pptxModernCommentCommands.has(command.kind!)) return;
   const slides = ast.presentation.slides;
-  const slideIndex = slides.findIndex(({ id }) => id === String(command.slideId));
+  const slideIndex = slides.findIndex(({ id }: { id: string }) => id === String(command.slideId));
   if (slideIndex === -1) throw new Error(`PPTX slide was not found: ${command.slideId}`);
-  const slide = slides[slideIndex];
+  const slide = slides[slideIndex]!;
   const threads = slide.modernComments.slice();
   const authors = ast.presentation.modernCommentAuthors;
   let result;
@@ -70,7 +70,7 @@ export function editPptxAstModernComment(ast, command, options = {}) {
     threads.push(result.change.node);
   } else {
     const commentId = pptxModernCommentId(command.commentId, 'modern comment id');
-    const index = threads.findIndex(({ id }) => id === commentId);
+    const index = threads.findIndex(({ id }: { id: string }) => id === commentId);
     if (index === -1) throw new Error(`PPTX modern comment was not found: ${commentId}`);
     result = editThread(ast, slide, threads[index], command, options.clock);
     if (!result) return Object.freeze({ ast, changed: false, changedNodeIds: empty, structuralChanges: empty });
@@ -78,11 +78,11 @@ export function editPptxAstModernComment(ast, command, options = {}) {
     else threads.splice(index, 1);
   }
   const changedSlide = Object.freeze({ ...slide, modernComments: Object.freeze(threads), meta: dirtyMeta(slide.meta) });
-  const nextSlides = Object.freeze(slides.map((previous, index) => index === slideIndex ? changedSlide : previous));
-  const nextAuthors = result.removeUnusedAuthors
+  const nextSlides = Object.freeze(slides.map((previous, index: number) => index === slideIndex ? changedSlide : previous));
+  const nextAuthors = (result as Record<string, any>).removeUnusedAuthors
     ? retainReferencedAuthors(authors, nextSlides)
-    : result.change.author && !authors.includes(result.change.author)
-      ? Object.freeze([...authors, result.change.author]) : authors;
+    : (result.change as Record<string, any>).author && !authors.includes((result.change as Record<string, any>).author)
+      ? Object.freeze([...authors, (result.change as Record<string, any>).author]) : authors;
   const { ownership, parts } = planModernCommentParts(ast, slide, threads, nextAuthors);
   const rootMeta = dirtyMeta(ast.meta);
   const changedNodeIds = Object.freeze([result.nodeId]);
@@ -102,7 +102,7 @@ export function editPptxAstModernComment(ast, command, options = {}) {
   });
 }
 
-function addThread(ast, slide, command, clock) {
+function addThread(ast: PresentationSnapshot, slide: PresentationSlide, command: PresentationEdit, clock: { now(): Date }) {
   const author = resolveAuthor(ast, command);
   const id = newId();
   const nodeId = `pptx:modern-comment:${slide.id}:${id}`;
@@ -120,8 +120,8 @@ function addThread(ast, slide, command, clock) {
   return { change: { kind: 'insertThread', node, author }, nodeId, operation: 'insert' };
 }
 
-function editThread(ast, slide, thread, command, clock) {
-  const target = { commentId: thread.id };
+function editThread(ast: PresentationSnapshot, slide: PresentationSlide, thread: Record<string, any>, command: PresentationEdit, clock: { now(): Date }) {
+  const target: Record<string, any> = { commentId: thread.id };
   if (command.kind === 'presentation.replyModernComment') {
     assertPptxModernCommentReplyFields(command);
     const author = resolveAuthor(ast, command);
@@ -137,7 +137,7 @@ function editThread(ast, slide, thread, command, clock) {
   }
 
   const replyId = command.replyId === undefined ? undefined : pptxModernCommentId(command.replyId, 'modern comment reply id');
-  const replyIndex = replyId === undefined ? -1 : thread.replies.findIndex(({ id }) => id === replyId);
+  const replyIndex = replyId === undefined ? -1 : thread.replies.findIndex(({ id }: { id: string }) => id === replyId);
   if (replyId !== undefined && replyIndex === -1) throw new Error(`PPTX modern comment reply was not found: ${replyId}`);
   const node = replyIndex === -1 ? thread : thread.replies[replyIndex];
   const nodeId = node.meta.nodeId;
@@ -146,7 +146,7 @@ function editThread(ast, slide, thread, command, clock) {
   if (command.kind === 'presentation.deleteModernComment') {
     if (replyId !== undefined) assertPptxModernCommentReplyFields(command);
     return {
-      thread: replyIndex === -1 ? undefined : withReplies(thread, thread.replies.filter((_, index) => index !== replyIndex)),
+      thread: replyIndex === -1 ? undefined : withReplies(thread, thread.replies.filter((_: unknown, index: number) => index !== replyIndex)),
       change: { kind: 'delete', ...target },
       nodeId,
       operation: 'delete',
@@ -164,7 +164,7 @@ function editThread(ast, slide, thread, command, clock) {
     updated = { ...node, ...fields };
     if (Object.hasOwn(fields, 'text') && fields.text === undefined) delete updated.text;
     if (fields.assignedAuthorIds) {
-      updated.assignedAuthors = Object.freeze(fields.assignedAuthorIds.map((id) => authors.find((author) => author.id === id)));
+      updated.assignedAuthors = Object.freeze(fields.assignedAuthorIds.map((id: string) => authors.find((author: Record<string, unknown>) => author.id === id)));
     }
     change = { kind: 'update', ...target, fields };
   } else {
@@ -172,21 +172,21 @@ function editThread(ast, slide, thread, command, clock) {
     const reactions = node.reactions.slice();
     if (command.kind === 'presentation.addModernCommentReaction') {
       const author = resolveAuthor(ast, command);
-      if (reactions.some((reaction) => reaction.type === type && reaction.authorId === author.id)) {
+      if (reactions.some((reaction: Record<string, unknown>) => reaction.type === type && reaction.authorId === author.id)) {
         throw new Error(`PPTX modern comment author ${author.id} already reacted with ${type}`);
       }
       const reaction = Object.freeze({
         type, ...authorFields(author), createdAt: pptxModernCommentTimestamp(command.createdAt, clock),
       });
-      const lastMatching = reactions.findLastIndex((reaction) => reaction.type === type);
+      const lastMatching = reactions.findLastIndex((reaction: Record<string, unknown>) => reaction.type === type);
       reactions.splice(lastMatching === -1 ? reactions.length : lastMatching + 1, 0, reaction);
       change = { kind: 'insertReaction', ...target, node: reaction, author };
     } else {
       const authorId = pptxModernCommentId(command.authorId, 'modern comment reaction author id');
-      if (!authors.some(({ id }) => id === authorId)) throw new Error(`PPTX modern comment reaction references an unknown author: ${authorId}`);
-      const index = reactions.findIndex((reaction) => reaction.type === type && reaction.authorId === authorId);
+      if (!authors.some(({ id }: { id: string }) => id === authorId)) throw new Error(`PPTX modern comment reaction references an unknown author: ${authorId}`);
+      const index = reactions.findIndex((reaction: Record<string, unknown>) => reaction.type === type && reaction.authorId === authorId);
       if (index === -1) throw new Error(`PPTX modern comment reaction was not found: ${type} by ${authorId}`);
-      reactions.splice(0, reactions.length, ...reactions.filter((reaction) => reaction.type !== type || reaction.authorId !== authorId));
+      reactions.splice(0, reactions.length, ...reactions.filter((reaction: Record<string, unknown>) => reaction.type !== type || reaction.authorId !== authorId));
       change = { kind: 'deleteReaction', ...target, authorId, type };
     }
     updated = { ...node, reactions: Object.freeze(reactions) };
@@ -194,7 +194,7 @@ function editThread(ast, slide, thread, command, clock) {
 
   const next = Object.freeze({ ...updated, meta: dirtyMeta(node.meta) });
   return {
-    thread: replyIndex === -1 ? next : withReplies(thread, thread.replies.map((reply, index) => index === replyIndex ? next : reply)),
+    thread: replyIndex === -1 ? next : withReplies(thread, thread.replies.map((reply: any, index: number) => index === replyIndex ? next : reply)),
     change,
     nodeId,
     operation: 'replace',
@@ -202,25 +202,25 @@ function editThread(ast, slide, thread, command, clock) {
   };
 }
 
-function commentNode(id, nodeId, author, content) {
+function commentNode(id: string, nodeId: string, author: Record<string, unknown>, content: Record<string, unknown>) {
   return Object.freeze({ id, ...authorFields(author), ...content, reactions: empty, meta: createdMeta(nodeId) });
 }
 
-function authorFields({ id, name, initials, userId, providerId }) {
+function authorFields({ id, name, initials, userId, providerId }: Record<string, any>) {
   return { authorId: id, authorName: name, ...(initials === undefined ? {} : { authorInitials: initials }),
     authorUserId: userId, authorProviderId: providerId };
 }
 
-function resolveAuthor(ast, command) {
+function resolveAuthor(ast: PresentationSnapshot, command: PresentationEdit) {
   const values = normalizePptxModernCommentAuthor(command);
   const authors = ast.presentation.modernCommentAuthors;
-  const existing = authors.find(({ userId, providerId }) => userId === values.userId && providerId === values.providerId);
+  const existing = authors.find(({ userId, providerId }: Record<string, any>) => userId === values.userId && providerId === values.providerId);
   if (existing) return existing;
   const id = newId();
   return Object.freeze({ id, ...values, partPath: authors[0]?.partPath, meta: createdMeta(`pptx:modern-comment-author:${id}`) });
 }
 
-function retainReferencedAuthors(authors, slides) {
+function retainReferencedAuthors(authors: any[], slides: readonly any[]) {
   const ids = new Set();
   for (const { modernComments } of slides) {
     for (const thread of modernComments) {
@@ -237,7 +237,7 @@ function retainReferencedAuthors(authors, slides) {
   return Object.freeze(authors.filter(({ id }) => ids.has(id)));
 }
 
-function withReplies(thread, replies) {
+function withReplies(thread: Record<string, any>, replies: any[]) {
   return Object.freeze({ ...thread, meta: dirtyMeta(thread.meta), replies: Object.freeze(replies) });
 }
 
@@ -245,10 +245,10 @@ function newId() {
   return `{${randomUUID().toUpperCase()}}`;
 }
 
-function createdMeta(nodeId) {
+function createdMeta(nodeId: string) {
   return createNodeMeta({ nodeId, dirtyState: 'created', extensionSlots: [] });
 }
 
-function dirtyMeta(meta) {
+function dirtyMeta(meta: Record<string, unknown>) {
   return meta.dirtyState === 'clean' ? createNodeMeta({ ...meta, dirtyState: 'modified' }) : meta;
 }

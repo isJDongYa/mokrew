@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { SpreadsheetEdit, XlsxPackageInspection, XlsxPasswordVerifier, XlsxSheetKind } from './spreadsheetTypes.js';
+import type { OoxmlArchiveEntries, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { worksheetNameIssue } from '@mokrew/xlsx-shared/worksheet-name';
 import { fixedArrayChains, isArrayChainChild } from '../compatibility/arrayChain.js';
 import { hasChainPayload } from './chainPayload.js';
@@ -16,7 +17,7 @@ import { parseXlsxAdvancedDataCatalog } from './advancedData.js';
 import { parseXlsxWorkbookRevisionHistory } from './revisionHistory.js';
 import { parseXlsxSmartTagProperties, parseXlsxSmartTagTypes, } from './smartTag.js';
 import { inspectXlsxPartTree, readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
-export function parseXlsxWorkbookModel(entries, { readXmlPart = path => inspectXlsxPartTree(entries, path) } = {}) {
+export function parseXlsxWorkbookModel(entries: OoxmlArchiveEntries, { readXmlPart = (path: string) => inspectXlsxPartTree(entries, path) }: Record<string, any> = {}) {
     const inspection = inspectXlsxPackage(entries, undefined, readXmlPart);
     const document = processMarkupCompatibility(readXmlPart(inspection.parts.workbook), SUPPORTED_XLSX_NAMESPACES);
     const root = workbookRoot(document.children, inspection.profile.spreadsheetml, inspection.parts.workbook);
@@ -47,7 +48,7 @@ export function parseXlsxWorkbookModel(entries, { readXmlPart = path => inspectX
     const calculationFeatures = readCalculationFeatures(root);
     const calculationChain = parseCalculationChain(readXmlPart, inspection, sheets);
     const security = parseWorkbookSecurity(root, inspection.profile.spreadsheetml);
-    const resources = parseXlsxWorkbookResourceCatalog(entries, inspection, root, sheets);
+    const resources: Record<string, any> = parseXlsxWorkbookResourceCatalog(entries, inspection, root, sheets);
     const smartTagProperties = parseXlsxSmartTagProperties(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'smartTagPr'));
     const smartTagTypes = parseXlsxSmartTagTypes(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'smartTagTypes'), inspection.profile.spreadsheetml);
     const advancedData = parseXlsxAdvancedDataCatalog(entries, inspection);
@@ -95,7 +96,7 @@ export function parseXlsxWorkbookModel(entries, { readXmlPart = path => inspectX
         ...(revisionHistory ? { revisionHistory } : {}),
     });
 }
-function parseWorkbookSecurity(root, namespaceUri) {
+function parseWorkbookSecurity(root: OoxmlXmlElement, namespaceUri: string) {
     const fileSharing = firstOoxmlElement(root, namespaceUri, 'fileSharing');
     const workbookProperties = firstOoxmlElement(root, namespaceUri, 'workbookPr');
     const protection = firstOoxmlElement(root, namespaceUri, 'workbookProtection');
@@ -127,10 +128,10 @@ function parseWorkbookSecurity(root, namespaceUri) {
             : false,
     });
 }
-function parsePasswordVerifier(element, prefix, legacyAttribute) {
+function parsePasswordVerifier(element: OoxmlXmlElement | undefined, prefix: '' | 'workbook' | 'revisions', legacyAttribute: 'reservationPassword' | 'workbookPassword' | 'revisionsPassword') {
     if (!element)
         return undefined;
-    const attributeName = (suffix) => prefix ? `${prefix}${suffix[0].toUpperCase()}${suffix.slice(1)}` : suffix;
+    const attributeName = (suffix: string) => prefix ? `${prefix}${suffix[0]!.toUpperCase()}${suffix.slice(1)}` : suffix;
     // P4 §15.8.2 inherits the hexBinary whitespace rules.
     const legacyHash = getOoxmlAttribute(element, undefined, legacyAttribute);
     const algorithm = getOoxmlAttribute(element, undefined, attributeName('algorithmName'));
@@ -152,11 +153,11 @@ function parsePasswordVerifier(element, prefix, legacyAttribute) {
         throw new Error(`XLSX ${prefix || 'sharing'} modern password verifier is incomplete`);
     }
     const spinCount = optionalUnsignedInteger(element, attributeName('spinCount'));
-    const verifier = { kind: 'modern', algorithm, hash:hash.replace(/[\t\n\r ]/gu,''), salt:salt.replace(/[\t\n\r ]/gu,''), spinCount };
-    validateXlsxPasswordVerifier(verifier, `${prefix || 'sharing'} password verifier`);
+    const verifier = { kind: 'modern' as const, algorithm, hash:hash.replace(/[\t\n\r ]/gu,''), salt:salt.replace(/[\t\n\r ]/gu,''), spinCount };
+    validateXlsxPasswordVerifier(verifier as XlsxPasswordVerifier | undefined, `${prefix || 'sharing'} password verifier`);
     return Object.freeze(verifier);
 }
-export function applyXlsxWorkbookSecurityEdit(entries, edit) {
+export function applyXlsxWorkbookSecurityEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
     validateWorkbookSecurityEdit(edit);
     const inspection = inspectXlsxPackage(entries);
     if (inspection.profile.conformance !== 'transitional' &&
@@ -197,7 +198,7 @@ export function applyXlsxWorkbookSecurityEdit(entries, edit) {
     parseXlsxWorkbookModel(entries);
     return Object.freeze([partPath]);
 }
-function validateWorkbookSecurityEdit(edit) {
+function validateWorkbookSecurityEdit(edit: SpreadsheetEdit) {
     for (const [name, value] of Object.entries({
         readOnlyRecommended: edit.readOnlyRecommended,
         removePersonalInformationOnSave: edit.removePersonalInformationOnSave,
@@ -222,31 +223,31 @@ function validateWorkbookSecurityEdit(edit) {
         throw new TypeError('XLSX sharing password verifier requires a user name');
     }
 }
-export function validateXlsxPasswordVerifier(verifier, label) {
-    if (verifier.kind === 'legacy') {
-        if (!/^[0-9A-F]{4}$/iu.test(verifier.hash))
+export function validateXlsxPasswordVerifier(verifier: XlsxPasswordVerifier | undefined, label: string) {
+    if (verifier!.kind === 'legacy') {
+        if (!/^[0-9A-F]{4}$/iu.test(verifier!.hash))
             throw new TypeError(`XLSX ${label} legacy hash is invalid`);
         return;
     }
-    if (verifier.kind !== 'modern' || !validStateText(verifier.algorithm) || !verifier.algorithm.trim())
+    if (verifier!.kind !== 'modern' || !validStateText(verifier!.algorithm) || !verifier!.algorithm.trim())
         throw new TypeError(`XLSX ${label} algorithm is invalid`);
-    if (!isCanonicalBase64(verifier.hash) || !isCanonicalBase64(verifier.salt)) {
+    if (!isCanonicalBase64(verifier!.hash) || !isCanonicalBase64(verifier!.salt)) {
         throw new TypeError(`XLSX ${label} hash and salt must be canonical base64`);
     }
-    if (!Number.isSafeInteger(verifier.spinCount) || verifier.spinCount <= 0 || verifier.spinCount > 10_000_000) {
+    if (!Number.isSafeInteger(verifier!.spinCount) || verifier!.spinCount <= 0 || verifier!.spinCount > 10_000_000) {
         throw new TypeError(`XLSX ${label} spin count is invalid`);
     }
 }
-function isCanonicalBase64(value) {
+function isCanonicalBase64(value: string) {
     return typeof value === 'string' && value.length > 0 && Buffer.from(value, 'base64').toString('base64') === value;
 }
-function setPasswordVerifier(element, prefix, legacyAttribute, verifier) {
-    const attributeName = (suffix) => prefix ? `${prefix}${suffix[0].toUpperCase()}${suffix.slice(1)}` : suffix;
+function setPasswordVerifier(element: OoxmlXmlElement, prefix: '' | 'workbook' | 'revisions', legacyAttribute: 'reservationPassword' | 'workbookPassword' | 'revisionsPassword', verifier: XlsxPasswordVerifier | null) {
+    const attributeName = (suffix: string) => prefix ? `${prefix}${suffix[0]!.toUpperCase()}${suffix.slice(1)}` : suffix;
     for (const name of [legacyAttribute, attributeName('algorithmName'), attributeName('hashValue'), attributeName('saltValue'), attributeName('spinCount')]) {
         setOoxmlAttribute(element, ooxmlName('', name, ''), undefined);
     }
     if (prefix) {
-        const characterSet = verifier?.kind === 'legacy' ? verifier.characterSet : undefined;
+        const characterSet = verifier?.kind === 'legacy' ? (verifier as Record<string, any>).characterSet : undefined;
         if (characterSet !== undefined && !validStateText(characterSet))
             throw new TypeError('Invalid XLSX protection character set');
         setOoxmlAttribute(element, ooxmlName('', legacyAttribute + 'CharacterSet', ''), characterSet);
@@ -262,7 +263,7 @@ function setPasswordVerifier(element, prefix, legacyAttribute, verifier) {
     setOoxmlAttribute(element, ooxmlName('', attributeName('saltValue'), ''), verifier.salt);
     setOoxmlAttribute(element, ooxmlName('', attributeName('spinCount'), ''), String(verifier.spinCount));
 }
-function parseCalculationChain(readXmlPart, inspection, sheets) {
+function parseCalculationChain(readXmlPart: (...args: any[]) => any, inspection: XlsxPackageInspection, sheets: any[]) {
     const partPath = inspection.parts.calcChain;
     if (!partPath)
         return undefined;
@@ -274,14 +275,14 @@ function parseCalculationChain(readXmlPart, inspection, sheets) {
     }
     const elements = root.children.filter(node => node.kind === 'element');
     const ns = inspection.profile.spreadsheetml;
-    if (elements.at(-1)?.name.localName === 'extLst' && elements.at(-1).name.namespaceUri === ns)
+    if (elements.at(-1)?.name.localName === 'extLst' && elements.at(-1)!.name.namespaceUri === ns)
         elements.pop();
     if (!elements.length || elements.some(({name}) => name.namespaceUri !== ns || name.localName !== 'c'))
         throw new Error('XLSX calculation chain requires one or more cells followed by at most one extLst');
-    const listed = new Set(elements.map(element => getOoxmlAttribute(element, undefined, 'r')?.toUpperCase()));
+    const listed = new Set<string | undefined>(elements.map(element => getOoxmlAttribute(element, undefined, 'r')?.toUpperCase()));
     const formulas = new Map(sheets.filter(sheet => sheet.kind === 'worksheet')
-        .map(sheet => [sheet.sheetId, {sheet, ...calculationFormulaCells(readXmlPart(sheet.partPath), ns, listed)}]));
-    let currentSheetId, childChain = false, previousArray;
+        .map(sheet => [sheet.sheetId, {sheet, ...calculationFormulaCells(readXmlPart(sheet.partPath), ns, listed as Set<string>)}]));
+    let currentSheetId: any, childChain = false, previousArray: any;
     const arrays = fixedArrayChains();
     const identities = new Set();
     const cells = elements.map((element, index) => {
@@ -312,10 +313,10 @@ function parseCalculationChain(readXmlPart, inspection, sheets) {
         const newThread = calculationFlag(element, 't', false);
         const member = {identity, sheetId:sheet.id, cell:address, declaredChild, childChain, declaredArray, newDependencyLevel, newThread};
         const repeated = identities.has(identity);
-        const resultOwner = arrays.consume(member, !!reference, cached.has(address) && !repeated, elements.length-index);
-        let formula = resultOwner ?? sheetCells.get(address);
+        const resultOwner = arrays.consume(member as Parameters<typeof arrays.consume>[0], !!reference, cached!.has(address) && !repeated, elements.length-index);
+        let formula = resultOwner ?? sheetCells!.get(address);
         if (!resultOwner && repeated) {
-            if (!reference || !isArrayChainChild(previousArray, member))
+            if (!reference || !isArrayChainChild(previousArray, member as Parameters<typeof isArrayChainChild>[1]))
                 throw new Error(`Duplicate XLSX calculation chain cell: ${identity}`);
             arrays.retire(previousArray);
             formula = previousArray.formula;
@@ -323,7 +324,7 @@ function parseCalculationChain(readXmlPart, inspection, sheets) {
         if (!formula)
             throw new Error(`XLSX calculation chain cell does not contain a formula: ${identity}`);
         identities.add(identity);
-        sheetCells.delete(address);
+        sheetCells!.delete(address);
         previousArray = reference && declaredArray
             ? {identity, sheetId:sheet.id, cell:address, formula, declaredChild, newThread, newDependencyLevel} : undefined;
         if (previousArray) arrays.declare(previousArray, elements.length-index-1);
@@ -348,10 +349,10 @@ function parseCalculationChain(readXmlPart, inspection, sheets) {
     }
     return Object.freeze({partPath, cells:Object.freeze(cells), ...(hasChainPayload(raw) && {opaquePayload:true}), ...(omissions.length && {omissions:Object.freeze(omissions)})});
 }
-function calculationFormulaCells(document, namespace, listed) {
+function calculationFormulaCells(document: OoxmlXmlDocument, namespace: string, listed: Set<string> | undefined) {
     const source = processMarkupCompatibility(document, SUPPORTED_XLSX_NAMESPACES);
     const root = source.children.find(node => node.kind === 'element');
-    const data = firstOoxmlElement(root, namespace, 'sheetData');
+    const data = firstOoxmlElement(root!, namespace, 'sheetData');
     const formulas = new Map(), cached = new Set();
     if (data) for (const row of resolveXlsxRows(data, namespace)) {
         for (const {element,address} of resolveXlsxCells(row.element, row.index, namespace)) {
@@ -362,32 +363,32 @@ function calculationFormulaCells(document, namespace, listed) {
                     fixed:getOoxmlAttribute(element, undefined, 'cm') === undefined &&
                         formula.children.some(node => node.kind === 'text' && node.value.trim()),
                     cached:!!firstOoxmlElement(element, namespace, 'v')} : {type});
-            } else if (listed.has(address) && getOoxmlAttribute(element, undefined, 'cm') === undefined &&
+            } else if (listed!.has(address) && getOoxmlAttribute(element, undefined, 'cm') === undefined &&
                 firstOoxmlElement(element, namespace, 'v')) cached.add(address);
         }
     }
     return {cells:formulas, cached};
 }
-function calculationFlag(element, name, fallback) {
+function calculationFlag(element: OoxmlXmlElement, name: string, fallback: boolean | undefined) {
     const raw = getOoxmlAttribute(element, undefined, name)?.trim();
     if (raw === undefined) return fallback;
     if (raw === '1' || raw === 'true') return true;
     if (raw === '0' || raw === 'false') return false;
     throw new Error(`XLSX calculation ${name} boolean is invalid: ${raw}`);
 }
-function validateCalculationCellReference(value) {
+function validateCalculationCellReference(value: string) {
     const match = /^([A-Z]+)([1-9]\d*)$/iu.exec(value);
     if (!match)
         throw new Error(`XLSX calculation chain cell reference is invalid: ${value || '<empty>'}`);
     let column = 0;
-    for (const character of match[1].toUpperCase())
+    for (const character of match[1]!.toUpperCase())
         column = column * 26 + character.charCodeAt(0) - 64;
     const row = Number(match[2]);
     if (column < 1 || column > 16_384 || row < 1 || row > 1_048_576) {
         throw new Error(`XLSX calculation chain cell reference is outside the worksheet range: ${value}`);
     }
 }
-function parseCalculationProperties(element) {
+function parseCalculationProperties(element: OoxmlXmlElement | undefined) {
     const mode = getOoxmlAttribute(element, undefined, 'calcMode') ?? 'auto';
     if (mode !== 'auto' && mode !== 'autoNoTable' && mode !== 'manual') {
         throw new Error(`XLSX calculation mode is invalid: ${mode}`);
@@ -414,7 +415,7 @@ function parseCalculationProperties(element) {
         forceFullCalculation: element ? calculationFlag(element, 'forceFullCalc', false) : false,
     });
 }
-export function applyXlsxCalculationPropertiesEdit(entries, edit) {
+export function applyXlsxCalculationPropertiesEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
     validateCalculationPropertiesEdit(edit);
     const inspection = inspectXlsxPackage(entries);
     const partPath = inspection.parts.workbook;
@@ -438,7 +439,7 @@ export function applyXlsxCalculationPropertiesEdit(entries, edit) {
         return Object.freeze([]);
     return Object.freeze([partPath]);
 }
-export function validateCalculationPropertiesEdit(edit) {
+export function validateCalculationPropertiesEdit(edit: SpreadsheetEdit) {
     if (edit.iterationCount === null) throw new TypeError('XLSX calculation iteration count cannot be null');
     validateOptionalUnsignedInteger('calculation id', edit.calculationId, 0xFFFF_FFFF);
     if (edit.mode !== undefined && edit.mode !== 'auto' && edit.mode !== 'autoNoTable' && edit.mode !== 'manual') {
@@ -465,7 +466,7 @@ export function validateCalculationPropertiesEdit(edit) {
         throw new TypeError('XLSX calculation iteration delta must be a finite non-negative number');
     }
 }
-function parseWorkbookDefinedNames(root, namespaceUri, sheets) {
+function parseWorkbookDefinedNames(root: OoxmlXmlElement, namespaceUri: string, sheets: any[]) {
     const container = firstOoxmlElement(root, namespaceUri, 'definedNames');
     if (!container)
         return Object.freeze([]);
@@ -493,7 +494,7 @@ function parseWorkbookDefinedNames(root, namespaceUri, sheets) {
         identities.add(identity);
         // Preserve authored metadata on the name, including an explicit false.
         // These flags alone never activate a procedure or publish a value.
-        const metadata = {};
+        const metadata: Record<string, any> = {};
         for (const key of ['customMenu', 'description', 'help', 'statusBar', 'shortcutKey']) {
             const value = getOoxmlAttribute(element, '', key);
             if (value !== undefined) metadata[key] = value;
@@ -523,13 +524,13 @@ function parseWorkbookDefinedNames(root, namespaceUri, sheets) {
         });
     });
 }
-function elementText(element) {
+function elementText(element: OoxmlXmlElement) {
     return element.children
         .filter((node) => node.kind === 'text' || node.kind === 'cdata')
         .map(({ value }) => value)
         .join('');
 }
-export function validateXlsxDefinedName(name) {
+export function validateXlsxDefinedName(name: string) {
     if (!name || [...name].length > 255 || !/^[\p{L}_\\][\p{L}\p{N}_.\\]*$/u.test(name)) {
         throw new TypeError(`XLSX defined name is invalid: ${name || '<empty>'}`);
     }
@@ -537,7 +538,7 @@ export function validateXlsxDefinedName(name) {
         throw new TypeError(`XLSX defined name cannot be a cell reference: ${name}`);
     }
 }
-function parseWorkbookSheets(elements, inspection) {
+function parseWorkbookSheets(elements: OoxmlXmlElement[], inspection: XlsxPackageInspection) {
     if (elements.length === 0)
         throw new Error(`XLSX workbook contains no sheets: ${inspection.parts.workbook}`);
     const ids = new Set();
@@ -586,7 +587,7 @@ function parseWorkbookSheets(elements, inspection) {
         });
     });
 }
-function sheetCapabilities(kind) {
+function sheetCapabilities(kind: XlsxSheetKind) {
     if (kind === 'worksheet') {
         return Object.freeze({ content: 'grid-read-write', structuralEditing: true, execution: 'not-applicable' });
     }
@@ -612,12 +613,12 @@ function sheetCapabilities(kind) {
         limitation: 'macro-sheet-content-unsafe',
     });
 }
-export function validateXlsxSheetName(name) {
+export function validateXlsxSheetName(name: string) {
     if (worksheetNameIssue(name)) {
         throw new Error(`XLSX sheet name is invalid: ${name || '<empty>'}`);
     }
 }
-export function applyXlsxWorkbookPropertiesEdit(entries, edit) {
+export function applyXlsxWorkbookPropertiesEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
     validateWorkbookPropertiesEdit(edit);
     const inspection = inspectXlsxPackage(entries);
     const partPath = inspection.parts.workbook;
@@ -648,7 +649,7 @@ export function applyXlsxWorkbookPropertiesEdit(entries, edit) {
         return Object.freeze([]);
     return Object.freeze([partPath]);
 }
-export function applyXlsxWorkbookViewEdit(entries, edit) {
+export function applyXlsxWorkbookViewEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
     validateWorkbookViewEdit(edit);
     const inspection = inspectXlsxPackage(entries);
     const partPath = inspection.parts.workbook;
@@ -691,7 +692,7 @@ export function applyXlsxWorkbookViewEdit(entries, edit) {
         return Object.freeze([]);
     return Object.freeze([partPath]);
 }
-function parseWorkbookView(element, index) {
+function parseWorkbookView(element: OoxmlXmlElement, index: number) {
     const visibility = getOoxmlAttribute(element, undefined, 'visibility') ?? 'visible';
     if (visibility !== 'visible' && visibility !== 'hidden' && visibility !== 'veryHidden') {
         throw new Error(`XLSX workbook view visibility is invalid: ${visibility}`);
@@ -717,7 +718,7 @@ function parseWorkbookView(element, index) {
         autoFilterDateGrouping: parseBooleanAttribute(element, 'autoFilterDateGrouping', true),
     });
 }
-function validateWorkbookViewEdit(edit) {
+function validateWorkbookViewEdit(edit: SpreadsheetEdit) {
     workbookViewIndex(edit.viewId);
     if (edit.visibility !== undefined
         && edit.visibility !== 'visible'
@@ -743,7 +744,7 @@ function validateWorkbookViewEdit(edit) {
     validateOptionalUnsignedInteger('workbook view first sheet', edit.firstSheet, 0xFFFF_FFFF);
     validateOptionalUnsignedInteger('workbook view active sheet', edit.activeSheet, 0xFFFF_FFFF);
 }
-function workbookViewIndex(viewId) {
+function workbookViewIndex(viewId: string) {
     const match = /^workbook:view:(0|[1-9]\d*)$/u.exec(viewId);
     if (!match)
         throw new TypeError(`Invalid XLSX workbook view id: ${viewId}`);
@@ -757,7 +758,7 @@ const workbookStateSingletons = ['fileVersion','fileSharing','workbookPr','workb
     'functionGroups','smartTagPr','smartTagTypes','webPublishing','webPublishObjects'];
 const recoveryFields = ['autoRecover','crashSave','dataExtractLoad','repairLoad'];
 const fileVersionGuid = /^\{[A-F\d]{8}-(?:[A-F\d]{4}-){3}[A-F\d]{12}\}$/iu;
-function workbookState(root, namespace) {
+function workbookState(root: OoxmlXmlElement, namespace: string) {
     for (const name of workbookStateSingletons) {
         if (childOoxmlElements(root, namespace, name).length > 1)
             throw new Error('Duplicate XLSX workbook element: ' + name);
@@ -767,7 +768,7 @@ function workbookState(root, namespace) {
         // CT_FileRecoveryPr schemas default autoRecover to true. Preserve the
         // difference between an authored flag and a schema default.
         const explicit = [];
-        const flags = {};
+        const flags: Record<string, any> = {};
         for (const key of recoveryFields) {
             const raw = getOoxmlAttribute(element, '', key)?.trim();
             if (raw !== undefined) {
@@ -792,7 +793,7 @@ function workbookState(root, namespace) {
     };
 }
 
-function applyRecoveryChanges(root, namespace, changes) {
+function applyRecoveryChanges(root: OoxmlXmlElement, namespace: string, changes: any[]) {
     const records = childOoxmlElements(root, namespace, 'fileRecoveryPr');
     if (changes === null) {
         for (const record of records) root.children.splice(root.children.indexOf(record), 1);
@@ -819,11 +820,11 @@ function applyRecoveryChanges(root, namespace, changes) {
     }
 }
 
-function validStateText(value) {
+function validStateText(value: string) {
     return typeof value === 'string' && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/u.test(value);
 }
 
-function applyFunctionGroups(root, namespace, edit) {
+function applyFunctionGroups(root: OoxmlXmlElement, namespace: string, edit: SpreadsheetEdit) {
     if (edit === null) {
         const existing = firstOoxmlElement(root, namespace, 'functionGroups');
         if (existing) root.children.splice(root.children.indexOf(existing), 1);
@@ -845,8 +846,8 @@ function applyFunctionGroups(root, namespace, edit) {
     for (const element of existing.slice(edit.names.length)) groups.children.splice(groups.children.indexOf(element), 1);
 }
 
-function parseFileVersion(element) {
-    const values = {};
+function parseFileVersion(element: OoxmlXmlElement) {
+    const values: Record<string, any> = {};
     for (const [field, attribute] of Object.entries({
         applicationName:'appName', lastEdited:'lastEdited', lowestEdited:'lowestEdited', build:'rupBuild', codeName:'codeName',
     })) {
@@ -859,7 +860,7 @@ function parseFileVersion(element) {
     }
     return Object.freeze(values);
 }
-function validateWorkbookPropertiesEdit(edit) {
+function validateWorkbookPropertiesEdit(edit: SpreadsheetEdit) {
     if (edit.dateSystem !== undefined && edit.dateSystem !== '1900' && edit.dateSystem !== '1904') {
         throw new TypeError(`XLSX date system is invalid: ${edit.dateSystem}`);
     }
@@ -874,21 +875,21 @@ function validateWorkbookPropertiesEdit(edit) {
         if (value == null) continue;
         if ((field === 'lastEdited' || field === 'lowestEdited') && typeof value === 'number')
             validateOptionalUnsignedInteger('fileVersion ' + field, value, 0xFFFF_FFFF);
-        else if (!validStateText(value) || (field === 'codeName' && !fileVersionGuid.test(value)))
+        else if (!validStateText(value as string) || (field === 'codeName' && !fileVersionGuid.test(value as string)))
             throw new TypeError('Invalid XLSX fileVersion ' + field);
     }
 }
-function validateOptionalString(label, value) {
+function validateOptionalString(label: string, value: string | null | undefined) {
     if (value !== undefined && value !== null && (typeof value !== 'string' || value.length === 0)) {
         throw new TypeError(`XLSX ${label} must be a non-empty string or null`);
     }
 }
-function validateOptionalUnsignedInteger(label, value, max) {
+function validateOptionalUnsignedInteger(label: string, value: number | null | undefined, max: number) {
     if (value !== undefined && value !== null && (!Number.isSafeInteger(value) || value < 0 || value > max)) {
         throw new TypeError(`XLSX ${label} must be an unsigned integer no greater than ${max}`);
     }
 }
-function optionalUnsignedInteger(element, name) {
+function optionalUnsignedInteger(element: OoxmlXmlElement | undefined, name: string) {
     const raw = getOoxmlAttribute(element, undefined, name)?.trim();
     if (raw === undefined)
         return undefined;
@@ -899,7 +900,7 @@ function optionalUnsignedInteger(element, name) {
         throw new Error(`XLSX ${name} is out of range: ${raw}`);
     return value || 0;
 }
-function optionalSignedInteger(element, name) {
+function optionalSignedInteger(element: OoxmlXmlElement | undefined, name: string) {
     const raw = getOoxmlAttribute(element, undefined, name)?.trim();
     if (raw === undefined)
         return undefined;
@@ -911,7 +912,7 @@ function optionalSignedInteger(element, name) {
     }
     return value;
 }
-function optionalFiniteNumber(element, name) {
+function optionalFiniteNumber(element: OoxmlXmlElement | undefined, name: string) {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         return undefined;
@@ -920,13 +921,13 @@ function optionalFiniteNumber(element, name) {
         throw new Error(`XLSX ${name} must be a finite number: ${raw}`);
     return value;
 }
-function validateOptionalSignedInteger(label, value) {
+function validateOptionalSignedInteger(label: string, value: number | null | undefined) {
     if (value !== undefined && value !== null
         && (!Number.isSafeInteger(value) || value < -0x8000_0000 || value > 0x7FFF_FFFF)) {
         throw new TypeError(`XLSX ${label} must be a signed 32-bit integer or null`);
     }
 }
-function parseBooleanAttribute(element, name, fallback) {
+function parseBooleanAttribute(element: OoxmlXmlElement | undefined, name: string, fallback: boolean | undefined) {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         return fallback;
@@ -936,7 +937,7 @@ function parseBooleanAttribute(element, name, fallback) {
         return false;
     throw new Error(`XLSX ${name} boolean is invalid: ${raw}`);
 }
-function ensureWorkbookChild(root, namespaceUri, localName, append = false) {
+function ensureWorkbookChild(root: OoxmlXmlElement, namespaceUri: string, localName: 'fileRecoveryPr' | 'functionGroups' | 'fileVersion' | 'fileSharing' | 'workbookPr' | 'workbookProtection' | 'bookViews' | 'calcPr', append = false) {
     const existing = firstOoxmlElement(root, namespaceUri, localName);
     if (existing && !append)
         return existing;
@@ -969,17 +970,17 @@ function ensureWorkbookChild(root, namespaceUri, localName, append = false) {
     root.children.splice(insertionIndex >= 0 ? insertionIndex : root.children.length, 0, element);
     return element;
 }
-function setOptionalAttribute(element, name, value) {
+function setOptionalAttribute(element: OoxmlXmlElement, name: string, value: string | number | null | undefined) {
     if (value === undefined)
         return;
     setOoxmlAttribute(element, ooxmlName('', name, ''), value === null ? undefined : String(value));
 }
-function setBooleanAttribute(element, name, value) {
+function setBooleanAttribute(element: OoxmlXmlElement, name: string, value: boolean | undefined) {
     if (value === undefined)
         return;
     setOoxmlAttribute(element, ooxmlName('', name, ''), value ? '1' : '0');
 }
-function workbookRoot(nodes, namespaceUri, partPath) {
+function workbookRoot(nodes: OoxmlXmlNode[], namespaceUri: string, partPath: string) {
     const root = nodes.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== namespaceUri || root.name.localName !== 'workbook') {
         throw new Error(`XLSX workbook root is invalid: ${partPath}`);

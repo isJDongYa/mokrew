@@ -1,44 +1,44 @@
-// @ts-nocheck
+import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { removePptxShapeTiming } from './removeShapeTiming.js';
 
-export function deletePptxAstShape(ast, command) {
-  const slide = ast.presentation.slides.find(candidate => candidate.id === command.slideId);
+export function deletePptxAstShape(ast: PresentationSnapshot, command: PresentationEdit) {
+  const slide = ast.presentation.slides.find((candidate: PresentationSlide) => candidate.id === command.slideId);
   if (!slide) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const located = locate(slide.elements, command.shapeId);
   if (!located) throw new Error(`PPTX shape was not found: ${command.shapeId}`);
   if (command.kind === 'presentation.eraseInk' && located.shape.type !== 'ink') throw new TypeError('PPTX eraser target is not ink');
-  const removed = new Set();
-  function collect(element) {
+  const removed = new Set<string>();
+  function collect(element: PresentationDrawing) {
     if (element.id) removed.add(element.id);
     for (const child of element.children ?? []) collect(child);
   }
   collect(located.shape);
-  const models = slide.models3d?.filter(model => removed.has(model.drawingId)) ?? [];
+  const models = slide.models3d?.filter((model: Record<string, any>) => removed.has(model.drawingId)) ?? [];
   for (const model of models) {
     if (!model.pairedDrawing || !model.primaryDrawingId || (model.primaryDrawingId !== model.drawingId && locate(slide.elements, model.primaryDrawingId))) {
       throw new Error('Cannot delete an ambiguous 3D model branch');
     }
     removed.add(model.primaryDrawingId);
   }
-  const survivingModels = models.length ? { models3d: Object.freeze(slide.models3d.filter(model => !models.includes(model))) } : {};
+  const survivingModels = models.length ? { models3d: Object.freeze(slide.models3d.filter((model: unknown) => !models.includes(model))) } : {};
   const connectorChanges = new Map();
   const patchedElements = removeDrawings(slide.elements, removed, connectorChanges);
   const directElements = slide.directElements && removeDrawings(slide.directElements, removed);
   const timing = removePptxShapeTiming(slide, removed);
   const slideKey = `pptx:slide:${slide.id}`;
-  const shapeKey = id => `pptx:shape:${slide.id}:${id}`;
+  const shapeKey = (id: string) => `pptx:shape:${slide.id}:${id}`;
   const removedKeys = new Set([...removed].map(shapeKey));
   const dirtyFields = Object.fromEntries(Object.entries(ast.dirtyFields).filter(([id]) => !removedKeys.has(id)));
   const authoredGroups = ast.authoredGroupShapeIdsBySlide?.[slide.id];
   const remainingGroups = authoredGroups && Object.freeze(Object.fromEntries(Object.entries(authoredGroups)
     .filter(([id]) => !removed.has(id))
-    .map(([id, members]) => [id, Object.freeze(members.filter(member => !removed.has(member)))])));
+    .map(([id, members]) => [id, Object.freeze((members as Record<string, any>).filter((member: any) => !removed.has(member)))])));
   dirtyFields[slideKey] = Object.freeze([...new Set([
-    ...(dirtyFields[slideKey] ?? []), 'shapeTree', ...(timing ? ['animations'] : []),
+    ...(dirtyFields[slideKey] ?? []) as any[], 'shapeTree', ...(timing ? ['animations'] : []),
   ])]);
   const boxes = ast.textBodiesBySlide[slide.id];
-  const filterEdits = edits => Object.freeze(edits.filter(edit =>
+  const filterEdits = (edits: any[]) => Object.freeze(edits.filter(edit =>
     edit.slideId !== slide.id || !removed.has(edit.shapeId)));
   const root = modified(ast.meta);
   const survivors = [...connectorChanges.keys()].map(shapeKey);
@@ -49,14 +49,14 @@ export function deletePptxAstShape(ast, command) {
     shape:located.shape,
     changes:pendingMedia,
     assets:Object.freeze(Object.fromEntries([pendingMedia.source, pendingMedia.poster, ...(pendingMedia.captions ?? [])]
-      .filter(Boolean).map(item => [item.resourceId, ast.mediaAssets[item.resourceId]]))),
+      .filter(Boolean).map(item => [item.resourceId, ast.mediaAssets![item.resourceId]]))),
   }) : undefined;
   const structuralChanges = [
     { kind:'delete', nodeId:shapeKey(located.shape.id), parentNodeId:located.parentId ? shapeKey(located.parentId) : slideKey, position:located.index },
     ...[...connectorChanges].map(([id, changed]) => ({
       kind:'property', nodeId:shapeKey(id), property:'connections', ...changed,
     })),
-    ...(timing ? slide.animations.flatMap((animation, position) => survivingAnimationIds.has(animation.id) ? [] : [{
+    ...(timing ? slide.animations.flatMap((animation: Record<string, unknown>, position: number) => survivingAnimationIds.has(animation.id) ? [] : [{
       kind:'delete', nodeId:`pptx:animation:${slide.id}:${animation.id}`, parentNodeId:slideKey + ':animations', position,
     }]) : []),
   ];
@@ -64,10 +64,10 @@ export function deletePptxAstShape(ast, command) {
     ast: Object.freeze({
       ...ast, meta:root,
       presentation: Object.freeze({
-        ...ast.presentation, meta:root, slides:Object.freeze(ast.presentation.slides.map(item => item !== slide ? item
+        ...ast.presentation, meta:root, slides:Object.freeze(ast.presentation.slides.map((item: PresentationSlide) => item !== slide ? item
           : Object.freeze({ ...slide, ...timing, ...survivingModels, elements:patchedElements, directElements, meta:modified(slide.meta) }))),
       }),
-      dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds.filter(id => !removedKeys.has(id)), slideKey, ...survivors])]),
+      dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds.filter((id: string) => !removedKeys.has(id)), slideKey, ...survivors])]),
       dirtyFields: Object.freeze(dirtyFields),
       ...(remainingGroups ? { authoredGroupShapeIdsBySlide: Object.freeze({ ...ast.authoredGroupShapeIdsBySlide,
         [slide.id]: remainingGroups }) } : {}),
@@ -79,12 +79,12 @@ export function deletePptxAstShape(ast, command) {
       drawingEffectEdits:filterEdits(ast.drawingEffectEdits ?? []),
       shapeStructureEdits: Object.freeze([...ast.shapeStructureEdits, Object.freeze({
         kind:'presentation.deleteShape', slideId:slide.id, shapeId:located.shape.id, ink:located.shape.type === 'ink',
-        ...(located.shape.textBody?.paragraphs.some(paragraph => paragraph.runs.some(run => run.math)) ? { math: true } : {}),
+        ...(located.shape.textBody!?.paragraphs!.some((paragraph: Record<string, any>) => paragraph.runs.some((run: Record<string, any>) => run.math)) ? { math: true } : {}),
         ...(located.shape.zoom && !located.shape.zoom.summaryItem ?
           {alternate:located.shape.zoom.kind==='slide'?'sldZm':located.shape.zoom.kind+'Zm'} : {}),
         ...(located.shape.officeAddIn ? { alternate:'webextensionref' } : {}),
-        ...(located.shape.drawingExtensions?.some(item=>item.summary.host==='inkAlternative') ? {alternate:'contentPart'} : {}),
-        ...(models.some(model => model.drawingId === located.shape.id) ? { pairedModel: true } : {}),
+        ...(located.shape.drawingExtensions?.some((item: Record<string, any>)=>item.summary.host==='inkAlternative') ? {alternate:'contentPart'} : {}),
+        ...(models.some((model: Record<string, unknown>) => model.drawingId === located.shape.id) ? { pairedModel: true } : {}),
         removedShapeIds:Object.freeze([...removed]), ...(transientMedia ? { transientMedia } : {}),
       })]),
     }),
@@ -96,7 +96,7 @@ export function deletePptxAstShape(ast, command) {
   });
 }
 
-function locate(elements, id, parentId) {
+function locate(elements: readonly PresentationDrawing[], id: string, parentId?: string): { shape: PresentationDrawing; index: number; parentId?: string } | undefined {
   for (const [index, shape] of elements.entries()) {
     if (shape.id === id) return { shape, index, parentId };
     if (shape.children) {
@@ -106,7 +106,7 @@ function locate(elements, id, parentId) {
   }
 }
 
-export function removeDrawings(elements, removed, connectorChanges) {
+export function removeDrawings(elements: readonly PresentationDrawing[], removed: Set<unknown>, connectorChanges?: Map<string, any>): readonly PresentationDrawing[] {
   const next = elements.flatMap(element => {
     if (removed.has(element.id)) return [];
     const children = element.children && removeDrawings(element.children, removed, connectorChanges);
@@ -122,9 +122,9 @@ export function removeDrawings(elements, removed, connectorChanges) {
       ...(detached ? { startConnection, endConnection } : {}), ...(element.meta ? { meta:modified(element.meta) } : {}),
     })];
   });
-  return next.length === elements.length && next.every((item, index) => item === elements[index]) ? elements : Object.freeze(next);
+  return next.length === elements.length && next.every((item, index: number) => item === elements[index]) ? elements : Object.freeze(next);
 }
 
-function modified(meta) {
+function modified(meta: Record<string, unknown>) {
   return meta.dirtyState === 'modified' ? meta : createNodeMeta({ ...meta, dirtyState:'modified' });
 }

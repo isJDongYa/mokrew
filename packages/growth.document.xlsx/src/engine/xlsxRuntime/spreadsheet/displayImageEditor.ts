@@ -41,7 +41,7 @@ function ensureCatalog(entries:Entries, inspection:Inspection):string {
 
 // Count formula references in the current XML AST, including other sheets.
 // A duplicate reference needs a detached picture, even when the media only has one link.
-function exclusive(entries:Entries, inspection:Inspection, sheets:Sheet[], name:string) {
+function exclusive(entries:Entries, inspection:Inspection, sheets:readonly Sheet[], name:string) {
     const namespace = inspection.profile.spreadsheetml;
     const mentions = (node:XmlElement) => node.children.map(n=>n.kind==='element'?'':n.value).join('').includes(name);
     if ((findOoxmlElements(inspectXlsxPartTree(entries,inspection.parts.workbook),namespace,'definedName') as XmlElement[]).some(mentions)) return false;
@@ -98,7 +98,7 @@ function imageSize(bytes:Uint8Array, type:string) {
     return [];
 }
 
-export function writeDisplayImage(entries:Entries, edit:Edit, inspection:Inspection, sheets:Sheet[], prior?:DisplayImageBinding) {
+export function writeDisplayImage(entries:Entries, edit:Edit, inspection:Inspection, sheets:readonly Sheet[], prior?:DisplayImageBinding) {
     if (prior?.issue) throw new Error('Cannot replace unresolved cell image: '+prior.issue);
     const old = prior?.derived ? undefined : prior?.picture;
     const reuse = old && exclusive(entries,inspection,sheets,old.imageId);
@@ -155,7 +155,7 @@ export function writeDisplayImage(entries:Entries, edit:Edit, inspection:Inspect
 
 // "Delete objects" clears the selected formula. A cell using the same image
 // on a different sheet, or a floating picture, must keep its own binding.
-export function clearDisplayImage(entries:Entries, sheetId:string, cell:string, inspection:Inspection, sheets:Sheet[], prior?:DisplayImageBinding) {
+export function clearDisplayImage(entries:Entries, sheetId:string, cell:string, inspection:Inspection, sheets:readonly Sheet[], prior?:DisplayImageBinding) {
     const old = prior?.picture;
     if (!old || prior?.derived) return false;
     if (exclusive(entries,inspection,sheets,old.imageId)) {

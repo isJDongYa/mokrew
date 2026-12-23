@@ -1,4 +1,3 @@
-// @ts-nocheck
 const PDF_DOC_ENCODING = new Map([
     [0x18, 0x02d8], [0x19, 0x02c7], [0x1a, 0x02c6], [0x1b, 0x02d9],
     [0x1c, 0x02dd], [0x1d, 0x02db], [0x1e, 0x02da], [0x1f, 0x02dc],
@@ -12,19 +11,19 @@ const PDF_DOC_ENCODING = new Map([
     [0x9c, 0x0153], [0x9d, 0x0161], [0x9e, 0x017e], [0xa0, 0x20ac],
 ]);
 
-function decodeUtf16(bytes, littleEndian) {
+function decodeUtf16(bytes: Buffer<ArrayBuffer>, littleEndian: boolean) {
     if ((bytes.length - 2) % 2 !== 0) return null;
     let output = '';
     for (let index = 2; index < bytes.length; index += 2) {
         const code = littleEndian
-            ? bytes[index] | (bytes[index + 1] << 8)
-            : (bytes[index] << 8) | bytes[index + 1];
+            ? bytes[index]! | (bytes[index + 1]! << 8)
+            : (bytes[index]! << 8) | bytes[index + 1]!;
         output += String.fromCharCode(code);
     }
     return output;
 }
 
-function decodeUtf8(bytes) {
+function decodeUtf8(bytes: Buffer<ArrayBuffer>) {
     try {
         return new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(3));
     }
@@ -33,7 +32,7 @@ function decodeUtf8(bytes) {
     }
 }
 
-export function decodePdfTextString(value) {
+export function decodePdfTextString(value: unknown) {
     if (typeof value !== 'string') return undefined;
     const bytes = Buffer.from(value, 'latin1');
     if (bytes[0] === 0xfe && bytes[1] === 0xff) {
@@ -48,7 +47,7 @@ export function decodePdfTextString(value) {
     return [...bytes].map((byte) => String.fromCodePoint(PDF_DOC_ENCODING.get(byte) ?? byte)).join('');
 }
 
-export function encodePdfTextStringHex(value) {
+export function encodePdfTextStringHex(value: string) {
     if (typeof value !== 'string') throw new TypeError('PDF text string must be a string');
     for (let index = 0; index < value.length; index += 1) {
         const code = value.charCodeAt(index);

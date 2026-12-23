@@ -1,8 +1,8 @@
-// @ts-nocheck
+import type { WordDocumentEditCommand, WordSessionSnapshot } from '../wordTypes.js';
 import { findParagraphLocation } from '../ast/documentTree.js';
 import { bindDerivedPlan } from './derivedPlan.js';
 
-export function applyWordListCommand(ast, command) {
+export function applyWordListCommand(ast: WordSessionSnapshot, command: WordDocumentEditCommand) {
   const { action, startParagraphId, endParagraphId = startParagraphId } = command;
   if (!['set', 'level', 'continue', 'restart'].includes(action)) throw new TypeError('Unknown DOCX list action');
   if (typeof startParagraphId !== 'string' || typeof endParagraphId !== 'string') throw new TypeError('DOCX list edits require paragraph endpoints');
@@ -22,12 +22,12 @@ export function applyWordListCommand(ast, command) {
   }
   const selection = blocks.slice(from, to + 1);
   if (selection.some(block => block.type !== 'paragraph')) throw new Error('Select a range consisting of DOCX paragraphs');
-  const instances = new Map((ast.word.numbering?.instances ?? []).map(instance => [instance.id, instance]));
-  const hasLevel = (id, level) => instances.get(id)?.levels.some(item => item.index === level);
+  const instances = new Map<string, any>((ast.word.numbering?.instances ?? []).map((instance: Record<string, unknown>) => [instance.id, instance]));
+  const hasLevel = (id: string, level: unknown) => (instances.get(id) as Record<string, any>)?.levels.some((item: Record<string, unknown>) => item.index === level);
   const firstParagraph = selection[0];
   const source = firstParagraph.numberingId;
   const level = firstParagraph.numberingLevel ?? 0;
-  let edits;
+  let edits: any;
   let create;
   let restarted;
   if (action === 'set') {
@@ -44,7 +44,7 @@ export function applyWordListCommand(ast, command) {
           || !Number.isInteger(start) || start<0 || start>2147483647
           || !Number.isInteger(restart) || restart<0 || restart>i
           || !Number.isFinite(indent) || indent<0 || indent>720 || !Number.isFinite(hanging) || hanging<0 || hanging>indent
-          || (styleId && !ast.word.styles.some(s=>s.id===styleId&&s.type==='paragraph'))
+          || (styleId && !ast.word.styles.some((s: Record<string, unknown>)=>s.id===styleId&&s.type==='paragraph'))
           || (font && (typeof font!=='string'||font.length>100))) throw new TypeError('Invalid DOCX list definition at level '+(i+1));
         return {format,pattern,start,restart,suffix,indent,hanging,font,styleId};
       });
@@ -72,15 +72,15 @@ export function applyWordListCommand(ast, command) {
     edits = selection.flatMap(block => {
       const currentLevel=block.numberingLevel ?? 0;
       const nextLevel = command.targetLevel ?? currentLevel + command.delta;
-      const levels = instances.get(block.numberingId)?.levels ?? [];
-      const target = levels.find(item => item.index === nextLevel);
+      const levels = (instances.get(block.numberingId) as Record<string, any>)?.levels ?? [];
+      const target = levels.find((item: Record<string, unknown>) => item.index === nextLevel);
       if (!target || nextLevel === currentLevel) return [];
-      const value = edit(block, block.numberingId, nextLevel);
+      const value: Record<string, any> = edit(block, block.numberingId, nextLevel);
       // Move a linked heading with its list level without restyling paragraphs
       // whose style did not come from this list in the first place.
-      const owner = levels.find(item => item.index === currentLevel)?.paragraphStyleId;
+      const owner = levels.find((item: Record<string, unknown>) => item.index === currentLevel)?.paragraphStyleId;
       if (owner && owner===block.styleId && target.paragraphStyleId &&
-        ast.word.styles.some(s=>s.id===target.paragraphStyleId && s.type==='paragraph')) value.styleId=target.paragraphStyleId;
+        ast.word.styles.some((s: Record<string, unknown>)=>s.id===target.paragraphStyleId && s.type==='paragraph')) value.styleId=target.paragraphStyleId;
       return [value];
     });
   } else {
@@ -117,23 +117,23 @@ export function applyWordListCommand(ast, command) {
   if (!edits.length) return { ast, changed: false, skipWrite: true, changedNodeIds: [], structuralChanges: [] };
   const continuations = restarted || (create?.levels && command.scope)
     ? preserveFollowingCounters(ast.word.blocks, restarted ?? selection, instances, edits) : [];
-  const changedNodeIds = Object.freeze(edits.map(({ nodeId }) => nodeId));
+  const changedNodeIds = Object.freeze(edits.map(({ nodeId }: { nodeId: string }) => nodeId));
   // The writer allocates numbering instances before editing the paragraphs.
   // Bind both the selected run and its following counters to this snapshot.
-  if (create?.levels) create.levels = freezeItems(create.levels);
+  if (create?.levels) create.levels = freezeItems(create.levels) as typeof create.levels;
   if (create?.starts) Object.freeze(create.starts);
   for (const item of continuations) Object.freeze(item.starts);
   const writeCommand = bindDerivedPlan(ast, { kind: 'word.applyListEdits',
     edits: freezeItems(edits), create: create && Object.freeze(create),
     continuations: freezeItems(continuations) });
   return Object.freeze({ ast, changed: true, reparseAfterWrite: true, changedNodeIds,
-    structuralChanges: Object.freeze(changedNodeIds.map(nodeId => Object.freeze({ kind: 'replace', nodeId }))),
+    structuralChanges: Object.freeze(changedNodeIds.map((nodeId: string) => Object.freeze({ kind: 'replace', nodeId }))),
     inverse: Object.freeze({ kind: 'docx.internal.restore', commandKind: command.kind }),
     writeCommand,
   });
 }
 
-function freezeItems(items) {
+function freezeItems(items: any[]) {
   for (const item of items) Object.freeze(item);
   return Object.freeze(items);
 }
@@ -141,18 +141,18 @@ function freezeItems(items) {
 // Removing paragraphs from a numId changes later counters even across ordinary paragraphs.
 // Reuse the old instance until a visible number would drift. At that point continue the
 // original abstract definition with local starts, leaving other instances unmodified.
-function preserveFollowingCounters(blocks, selection, instances, edits) {
+function preserveFollowingCounters(blocks: any[], selection: any[], instances: Map<string, any>, edits: any[]) {
   const changed = new Set(selection.map(p => p.id));
   const sources = new Map();
   for (const p of selection) {
     const instance = instances.get(p.numberingId);
     if (instance && p.listMarker?.fieldCounters) sources.set(instance.id, {
-      definitions: new Map(instance.levels.map(def => [def.index, def])), counters: [], starts: {},
+      definitions: new Map(instance.levels.map((def: Record<string, unknown>) => [def.index, def])), counters: [], starts: {},
     });
   }
-  const continuations = [];
+  const continuations: any[] = [];
   if (!sources.size) return continuations;
-  function visit(blocks) {
+  function visit(blocks: any[]) {
     for (const p of blocks) {
       if (p.type === 'table') {
         for (const row of p.rows) for (const cell of row.cells) visit(cell.blocks);
@@ -170,7 +170,7 @@ function preserveFollowingCounters(blocks, selection, instances, edits) {
       const def = state.definitions.get(level);
       if (!def || !expected || def.format === 'bullet') continue;
       const counters = state.counters;
-      const start = index => state.starts[index] ?? state.definitions.get(index)?.start ?? 1;
+      const start = (index: number) => state.starts[index] ?? state.definitions.get(index)?.start ?? 1;
       for (let deeper = level + 1; deeper < counters.length; deeper++) {
         const restart = state.definitions.get(deeper)?.restartAfterLevel;
         if (restart !== null && level <= (restart ?? deeper - 1)) counters[deeper] = undefined;
@@ -180,7 +180,7 @@ function preserveFollowingCounters(blocks, selection, instances, edits) {
       // Use the same implicit parent starts as the list marker renderer.
       for (const i of references) if (i < level && state.definitions.has(i)) counters[i] ??= start(i);
       if (references.some(i => (counters[i] ?? start(i)) !== (expected[i] ?? state.definitions.get(i)?.start ?? 1))) {
-        const starts = {};
+        const starts: Record<string, any> = {};
         for (let i = 0; i <= level; i++) {
           if (Number.isSafeInteger(expected[i]) && expected[i] !== state.definitions.get(i)?.start) starts[i] = expected[i];
         }
@@ -198,6 +198,6 @@ function preserveFollowingCounters(blocks, selection, instances, edits) {
   return continuations;
 }
 
-function edit(block, numberingId, level = block.numberingLevel ?? 0) {
+function edit(block: Record<string, any>, numberingId?: string, level = block.numberingLevel ?? 0) {
   return { paragraphId: block.id, nodeId: block.meta.nodeId, numberingId, level };
 }

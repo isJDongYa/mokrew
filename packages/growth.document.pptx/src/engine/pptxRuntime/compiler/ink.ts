@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { OoxmlPackageRelationship } from '@mokrew/document/opc/ooxml/index';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { ooxmlElement, ooxmlName, serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -7,7 +7,7 @@ import { createPptxInkDrawing } from '../ast/ink.js';
 import { createPptxPictureMarkup, writePptxPictureSourceMarkup } from '../ast/pictureCreation.js';
 import { firstDescendant, insertBeforeNamedChildren, relativeTarget, slideEditContext } from '../presentation/editorXmlSupport.js';
 
-export function writePptxInkInsertion(entries, insertion) {
+export function writePptxInkInsertion(entries: Map<string, Uint8Array>, insertion: any) {
   const { slideId, shapeId, bounds, source, thumbnail } = insertion;
   const context = slideEditContext(entries, slideId);
   const { profile } = context.inspection;
@@ -21,7 +21,7 @@ export function writePptxInkInsertion(entries, insertion) {
   ];
   const upsert = resources.map(({ asset, role, bytes }) => {
     const type = `${profile.documentRelationships}/${role}`;
-    const existing = context.slide.relationships.find(({ id }) => id === asset.relationshipId);
+    const existing = context.slide.relationships.find(({ id }: { id: string }) => id === asset.relationshipId);
     if (existing && (existing.targetMode !== 'Internal' || existing.type !== type || existing.resolvedTarget !== asset.partPath)) {
       throw new Error(`PPTX ink relationship already exists: ${asset.relationshipId}`);
     }
@@ -31,7 +31,7 @@ export function writePptxInkInsertion(entries, insertion) {
     return { id: asset.relationshipId, type, targetMode: 'Internal', target: relativeTarget(context.slide.partPath, asset.partPath) };
   });
   updateOoxmlContentTypes(entries, { overrides: Object.fromEntries(resources.map(({ asset }) => [asset.partPath, asset.mimeType])) });
-  updateOoxmlRelationships(entries, context.slide.partPath, { upsert });
+  updateOoxmlRelationships(entries, context.slide.partPath, { upsert: upsert as OoxmlPackageRelationship[] });
   const blip = ooxmlElement(ooxmlName('a', 'blip', profile.drawingml));
   writePptxPictureSourceMarkup(blip, profile, thumbnail.relationshipId);
   const picture = createPptxPictureMarkup(profile, { id: shapeId, bounds, name: 'Ink', description: 'Ink stroke' }, blip);

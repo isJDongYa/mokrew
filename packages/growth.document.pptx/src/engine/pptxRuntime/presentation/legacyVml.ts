@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PresentationDrawing } from '../presentationTypes.js';
+import type { OoxmlArchiveEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
@@ -14,53 +15,53 @@ const activeX = 'http://schemas.microsoft.com/office/2006/activeX';
 const shapeKinds = new Set(['shape', 'rect', 'roundrect', 'oval', 'image']);
 const absoluteUnits = Object.freeze({ pt: 12_700, px: 9_525, in: 914_400, cm: 360_000, mm: 36_000, pc: 152_400 });
 const pictureExtensions = Object.freeze({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', tif: 'image/tiff', tiff: 'image/tiff' });
-const attr = (item, namespace, name) => getOoxmlAttribute(item, namespace, name);
-const relationshipId = (item, name = 'id') => item?.attributes.find(attribute =>
+const attr = (item: OoxmlXmlElement | undefined, namespace: string, name: string) => getOoxmlAttribute(item, namespace, name);
+const relationshipId = (item: OoxmlXmlElement | undefined, name = 'id') => item?.attributes.find(attribute =>
   attribute.name.localName === name && attribute.name.namespaceUri.endsWith('/relationships'))?.value;
 
-function xmlRoot(entries, part) {
+function xmlRoot(entries: OoxmlArchiveEntries, part: string) {
   try { return root(parseOoxmlXml(readArchiveText(entries, part), part)) }
   catch { return undefined }
 }
 
-function styleMap(element) {
+function styleMap(element: OoxmlXmlElement) {
   return new Map((attribute(element, 'style') ?? '').split(';').flatMap(entry => {
     const index = entry.indexOf(':');
     return index > 0 ? [[entry.slice(0, index).trim().toLowerCase(), entry.slice(index + 1).trim()]] : [];
   }));
 }
 
-function readLength(value, extent, viewport, origin = 0, position = false) {
+function readLength(value: string, extent: number, viewport: number, origin = 0, position = false) {
   const match = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(pt|px|in|cm|mm|pc|%)?$/iu.exec(value ?? '');
   if (!match) return undefined;
   const magnitude = Number(match[1]);
   const unit = match[2]?.toLowerCase();
   const emu = unit === '%' ? magnitude * extent / 100
-    : unit ? magnitude * absoluteUnits[unit]
+    : unit ? magnitude * absoluteUnits[unit as keyof typeof absoluteUnits]
       : viewport ? (magnitude - (position ? origin : 0)) * extent / viewport : magnitude * absoluteUnits.px;
   return Number.isFinite(emu) && Math.abs(emu) <= 2_147_483_647 ? Math.round(emu) : undefined;
 }
 
-function coordinates(value, fallbackX, fallbackY) {
+function coordinates(value: string | undefined, fallbackX: number, fallbackY: number) {
   const pair = String(value ?? '').trim().split(/[\s,]+/u).map(Number);
   return pair.length === 2 && pair.every(Number.isFinite) ? pair : [fallbackX, fallbackY];
 }
 
-function boundsFor(style, base, viewport) {
+function boundsFor(style: Map<string, any>, base: Record<string, any>, viewport: Record<string, any>) {
   const x = readLength(style.get('left') ?? style.get('margin-left'), base.width, viewport?.width, viewport?.x, true) ?? 0;
   const y = readLength(style.get('top') ?? style.get('margin-top'), base.height, viewport?.height, viewport?.y, true) ?? 0;
   const width = readLength(style.get('width'), base.width, viewport?.width);
   const height = readLength(style.get('height'), base.height, viewport?.height);
-  return width > 0 && height > 0 ? Object.freeze({ x: base.x + x, y: base.y + y, width, height }) : undefined;
+  return width! > 0 && height! > 0 ? Object.freeze({ x: base.x + x, y: base.y + y, width, height }) : undefined;
 }
 
-function embeddedAsset(context, relations, id) {
+function embeddedAsset(context: Record<string, any>, relations: readonly any[], id: string) {
   const relation = relations.find(item => item.id === id && item.type.endsWith('/image') && item.targetMode === 'Internal');
   const partPath = relation?.resolvedTarget;
   const bytes = partPath && context.entries.get(partPath);
   if (!bytes) return undefined;
   const mime = ooxmlContentTypeForPart(context.packageModel.contentTypes, partPath)
-    ?? pictureExtensions[partPath.split('.').at(-1)?.toLowerCase()];
+    ?? pictureExtensions[partPath.split('.').at(-1)?.toLowerCase() as keyof typeof pictureExtensions];
   if (!mime?.startsWith('image/')) return undefined;
   const measurements = pptxPictureMeasurements(bytes, mime);
   return Object.freeze({
@@ -70,7 +71,7 @@ function embeddedAsset(context, relations, id) {
   });
 }
 
-function readShapes(node, context, relations, base, viewport, clips = [], depth = 0) {
+function readShapes(node: OoxmlXmlElement | undefined, context: Record<string, any>, relations: readonly any[], base: Record<string, any>, viewport?: any, clips: any[] = [], depth = 0): any[] {
   if (depth > 24) return [];
   return elementChildren(node).flatMap(element => {
     if (element.name.namespaceUri !== vml) return [];
@@ -81,27 +82,27 @@ function readShapes(node, context, relations, base, viewport, clips = [], depth 
     if (kind === 'group') {
       if (!bounds) return [];
       const [x, y] = coordinates(attribute(element, 'coordorigin'), 0, 0);
-      const [width, height] = coordinates(attribute(element, 'coordsize'), 1000, 1000);
+      const [width, height] = (coordinates(attribute(element, 'coordsize'), 1000, 1000)) as [number, number];
       const space = Object.freeze({ x, y, width: Math.max(1, width), height: Math.max(1, height) });
       const source = elementChildren(element, 'clippath').find(child => child.name.namespaceUri === office);
       const path = attr(source, office, 'v');
       const clip = path ? Object.freeze({ path, bounds, coordinates: space,
-        outlines: Object.freeze(readVmlClipPaths(path, space) ?? []) }) : undefined;
+        outlines: Object.freeze(readVmlClipPaths(path, space as Parameters<typeof readVmlClipPaths>[1]) ?? []) }) : undefined;
       return readShapes(element, context, relations, bounds, space, clip ? [...clips, clip] : clips, depth + 1);
     }
     const shapeId = attr(element, office, 'spid') || attribute(element, 'id');
     const image = elementChildren(element).find(child => child.name.namespaceUri === vml && child.name.localName === 'imagedata');
-    const imagePart = embeddedAsset(context, relations, relationshipId(image) ?? attr(image, office, 'relid'));
+    const imagePart = embeddedAsset(context, relations, relationshipId(image)! ?? attr(image, office, 'relid'));
     const rotation = Number(style.get('rotation') ?? 0);
     return [Object.freeze({
-      shapeId, kind, bounds, ...(clips.length ? { clips: Object.freeze(clips) } : {}), hidden: ['hidden', 'collapse'].includes(style.get('visibility')) || style.get('display') === 'none',
+      shapeId, kind, bounds, ...(clips.length ? { clips: Object.freeze(clips) } : {}), hidden: ['hidden', 'collapse'].includes(style.get('visibility')!) || style.get('display') === 'none',
       rotation: Number.isFinite(rotation) ? rotation : 0, title: attribute(element, 'alt') ?? attr(image, office, 'title'),
       image: imagePart, originalStyle: attribute(element, 'style'),
     })];
   });
 }
 
-function controlPersistence(context, relation) {
+function controlPersistence(context: Record<string, any>, relation: Record<string, any>) {
   const partPath = relation?.targetMode === 'Internal' ? relation.resolvedTarget : undefined;
   if (!partPath || !context.entries.has(partPath)) return undefined;
   const element = xmlRoot(context.entries, partPath);
@@ -117,11 +118,11 @@ function controlPersistence(context, relation) {
   });
 }
 
-function legacyShapeKey(id) {
+function legacyShapeKey(id: string | undefined) {
   return id?.replace(/^_x0000_s(?=\d+$)/iu, '');
 }
 
-function shapeReferences(shapeTree, byShape) {
+function shapeReferences(shapeTree: OoxmlXmlElement | undefined, byShape: Map<string, any>) {
   return allDescendants(shapeTree).filter(node =>
     node.name.namespaceUri === OOXML_NAMESPACE.presentationml && node.name.localName === 'cNvPr',
   ).flatMap(node => elementChildren(firstChild(node, 'extLst'), 'ext').flatMap(extension =>
@@ -132,31 +133,31 @@ function shapeReferences(shapeTree, byShape) {
       const legacyShapeId = attr(child, '', 'spid');
       if (!legacyShapeId) return [];
       return [Object.freeze({ drawingId: attr(node, '', 'id'), legacyShapeId, namespaceUri,
-        name: attr(node, '', 'name'), reference: byShape.get(legacyShapeKey(legacyShapeId)) })];
+        name: attr(node, '', 'name'), reference: byShape.get(legacyShapeKey(legacyShapeId)!) })];
     }),
   ));
 }
 
-export function readLegacyPptx(context, commonSlide, slideSize, parsePicture) {
-  const drawings = context.relationships.filter(relation => relation.type.endsWith('/vmlDrawing')
-    && relation.targetMode === 'Internal' && context.entries.has(relation.resolvedTarget)).map(relation => {
+export function readLegacyPptx(context: Record<string, any>, commonSlide: OoxmlXmlElement | undefined, slideSize: {width: number; height: number}, parsePicture: (...args: any[]) => any) {
+  const drawings = context.relationships.filter((relation: Record<string, any>) => relation.type.endsWith('/vmlDrawing')
+    && relation.targetMode === 'Internal' && context.entries.has(relation.resolvedTarget)).map((relation: Record<string, any>) => {
     const partPath = relation.resolvedTarget;
     const element = xmlRoot(context.entries, partPath);
     const relations = pptxRelationshipsFor(context.packageModel, partPath);
     return Object.freeze({ partPath, relationshipId: relation.id,
       shapes: Object.freeze(readShapes(element, context, relations, { x: 0, y: 0, ...slideSize })) });
   });
-  const byShape = new Map(drawings.flatMap(drawing => drawing.shapes.filter(shape => shape.shapeId).map(shape => [legacyShapeKey(shape.shapeId),
+  const byShape = new Map<string, any>(drawings.flatMap((drawing: PresentationDrawing) => drawing.shapes.filter((shape: PresentationDrawing) => shape.shapeId).map((shape: PresentationDrawing) => [legacyShapeKey(shape.shapeId),
     Object.freeze({ shape, drawingPart: drawing.partPath, drawingRelationshipId: drawing.relationshipId })])));
   const references = shapeReferences(firstChild(commonSlide, 'spTree'), byShape);
   const preview = [];
   const declared = firstChild(commonSlide, 'controls');
   const controls = elementChildren(declared, 'control').map((node, index) => {
     const id = relationshipId(node);
-    const relationship = context.relationships.find(candidate => candidate.id === id && candidate.type.endsWith('/control'));
+    const relationship = context.relationships.find((candidate: Record<string, any>) => candidate.id === id && candidate.type.endsWith('/control'));
     const persistence = controlPersistence(context, relationship);
     const shapeId = attribute(node, 'spid');
-    const shape = byShape.get(legacyShapeKey(shapeId))?.shape;
+    const shape = (byShape.get(legacyShapeKey(shapeId)!) as Record<string, any>)?.shape;
     const title = attribute(node, 'name') || shape?.title || '';
     const pictureNode = firstChild(node, 'pic');
     const authored = pictureNode ? parsePicture(pictureNode) : undefined;
@@ -169,7 +170,7 @@ export function readLegacyPptx(context, commonSlide, slideSize, parsePicture) {
         description: title || shape?.title, legacyVml: true, ...(shape?.clips ? { legacyVmlClips: shape.clips } : {}) }));
     }
     return Object.freeze({
-      name: title, shapeId, relationshipId: id, showAsIcon: ['1', 'true'].includes(attribute(node, 'showAsIcon')),
+      name: title, shapeId, relationshipId: id, showAsIcon: ['1', 'true'].includes(attribute(node, 'showAsIcon')!),
       persistence,
     });
   });

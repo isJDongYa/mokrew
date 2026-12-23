@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { WordDocumentEditCommand, WordSessionSnapshot } from './wordTypes.js';
+import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { basename, extname } from 'node:path';
 import { compileDocxArchive } from './compiler/package.js';
 import { bindDerivedPlan, fieldEditPlan } from './editor/derivedPlan.js';
@@ -9,7 +10,7 @@ import { validatedWordFieldAnswer } from './wordInteractiveFields.js';
 import { evaluateWordFieldResults } from './wordFieldEvaluation.js';
 import { wordMailMergeRows, wordMergeOpcodes } from './wordMailMergeRules.js';
 
-export function wordMailMergeSelection(ast, request) {
+export function wordMailMergeSelection(ast: WordSessionSnapshot, request: Record<string, unknown>) {
   const source = ast.word.mailMergeSource;
   if (source?.kind !== 'table') throw new Error('Select an available DOCX mail merge source');
   const rows = wordMailMergeRows(source, request.rows);
@@ -18,7 +19,7 @@ export function wordMailMergeSelection(ast, request) {
 
 // Answers are scoped to a single output job and indexed in recipient selection order.
 // Validate them against this AST before computing any dependent field or writing a copy.
-function answersForRecord(ast, supplied, count, index) {
+function answersForRecord(ast: WordSessionSnapshot, supplied: Record<string, unknown>, count: number, index: number) {
   const answers = new Map();
   if (supplied === undefined) return answers;
   if (!supplied || typeof supplied !== 'object' || Array.isArray(supplied))
@@ -37,18 +38,18 @@ function answersForRecord(ast, supplied, count, index) {
   return answers;
 }
 
-function relevantFields(ast, answers) {
+function relevantFields(ast: WordSessionSnapshot, answers: Record<string, any>) {
   const fields = ast.word.fields.filter(field => field.sourcePartPath === ast.container.documentPart);
   const active = new Set(fields.filter(field => wordMergeOpcodes.has(field.instruction.trim().split(/\s/u, 1)[0]?.toUpperCase()))
     .map(field => field.id));
   for (const id of answers.keys()) active.add(id);
   for (const field of fields) {
-    if (field.instructionSegments?.some(segment => typeof segment !== 'string' && active.has(segment.fieldId))) active.add(field.id);
+    if (field.instructionSegments?.some((segment: Record<string, unknown>) => typeof segment !== 'string' && active.has(segment.fieldId))) active.add(field.id);
   }
   return fields.filter(field => active.has(field.id));
 }
 
-export function materializeWordMailMergeRecord(ast, entries, filePath, request, clock) {
+export function materializeWordMailMergeRecord(ast: WordSessionSnapshot, entries: OoxmlArchiveEntries, filePath: string, request: Record<string, any>, clock: { now(): Date }) {
   const { source, rows } = wordMailMergeSelection(ast, request);
   const index = request.index ?? 0;
   if (!Number.isSafeInteger(index) || index < 0 || index >= rows.length) throw new Error('Choose a DOCX mail merge recipient');
@@ -70,24 +71,24 @@ export function materializeWordMailMergeRecord(ast, entries, filePath, request, 
   return {
     ...materialized, fields, unresolved,
     merge: { index, record: rows[index], count: rows.length, skipped: result.skipped === true,
-      values: Object.fromEntries(source.columns.map((name, indexInRow) => [name, source.records[rows[index]][indexInRow]])),
+      values: Object.fromEntries(source.columns.map((name: string, indexInRow: number) => [name, source.records[rows[index]!][indexInRow]])),
       ...(result.unresolved.length ? { unresolvedFields: result.unresolved } : {}),
     },
   };
 }
 
-export function projectWordMailMergeRecord(ast, entries, filePath, request, clock, resourceUrlBuilder) {
+export function projectWordMailMergeRecord(ast: WordSessionSnapshot, entries: Map<string, Uint8Array>, filePath: string, request: Record<string, any>, clock: { now(): Date }, resourceUrlBuilder: any) {
   const record = materializeWordMailMergeRecord(ast, entries, filePath, request, clock);
-  return { ...projectDocxDocumentAst(record.ast, filePath, resourceUrlBuilder), mailMergePreview: record.merge };
+  return { ...projectDocxDocumentAst(record.ast as WordSessionSnapshot, filePath, resourceUrlBuilder), mailMergePreview: record.merge };
 }
 
-export function wordMergeFileName(filePath, suffix) {
+export function wordMergeFileName(filePath: string, suffix: string) {
   const extension = extname(filePath);
   const title = basename(filePath, extension).replace(/[^a-z0-9\p{L}._-]/giu, '_').slice(0, 128) || 'Word';
   return title + '-' + suffix + extension;
 }
 
-export function* individualWordMergeFiles(ast, entries, filePath, request, clock, signal) {
+export function* individualWordMergeFiles(ast: WordSessionSnapshot, entries: OoxmlArchiveEntries, filePath: string, request: Record<string, unknown>, clock: { now(): Date }, signal: AbortSignal) {
   const { rows } = wordMailMergeSelection(ast, request);
   if (!rows.length || rows.length > 1000) throw new Error('Choose between 1 and 1,000 DOCX mail merge recipients per export');
   let sequence = 1;
@@ -105,22 +106,22 @@ export function* individualWordMergeFiles(ast, entries, filePath, request, clock
   if (!produced) throw new Error('No selected DOCX recipients produced mail merge output');
 }
 
-export function flattenWordMailMergeRecord(record, filePath, clock) {
-  const fieldSet = new Set(record.fields.map(field => field.id));
-  const edits = record.ast.word.fields.filter(field => fieldSet.has(field.id) && !field.hiddenByParent)
-    .map(field => ({ paragraphId: field.paragraphId, ordinal: field.ordinal, instruction: field.instruction, result: field.result }));
+export function flattenWordMailMergeRecord(record: Record<string, any>, filePath: string, clock: { now(): Date }) {
+  const fieldSet = new Set(record.fields.map((field: Record<string, any>) => field.id));
+  const edits = record.ast.word.fields.filter((field: Record<string, any>) => fieldSet.has(field.id) && !field.hiddenByParent)
+    .map((field: Record<string, unknown>) => ({ paragraphId: field.paragraphId, ordinal: field.ordinal, instruction: field.instruction, result: field.result }));
   const plan = bindDerivedPlan(record.ast, { kind: 'word.flattenMailMergeFields', edits: Object.freeze(edits.map(Object.freeze)) });
   return editMergeSnapshot(record.ast, record.entries, filePath, plan, clock);
 }
 
-export function documentBytesAfterMerge(record, filePath, clock) {
+export function documentBytesAfterMerge(record: Record<string, any>, filePath: string, clock: { now(): Date }) {
   const flattened = flattenWordMailMergeRecord(record, filePath, clock);
   return { name: wordMergeFileName(filePath, 'recipient-' + (record.merge.record + 1)),
-    bytes: compileDocxArchive(flattened.ast, flattened.entries) };
+    bytes: compileDocxArchive(flattened.ast as Parameters<typeof compileDocxArchive>[0], flattened.entries) };
 }
 
-function editMergeSnapshot(ast, entries, filePath, command, clock) {
-  const next = editDocxParts(ast, entries, command, clock);
+function editMergeSnapshot(ast: WordSessionSnapshot, entries: OoxmlArchiveEntries, filePath: string, command: WordDocumentEditCommand, clock: { now(): Date }) {
+  const next = editDocxParts(ast as Parameters<typeof editDocxParts>[0], entries, command, clock);
   return next.changedParts.length ? {
     entries: next.entries, ast: parseDocxDocumentAst(next.entries, filePath,
       { xmlParts: next.xmlParts, source: ast, embeddedWorkbooks: next.embeddedWorkbooks }),

@@ -1,10 +1,13 @@
-// @ts-nocheck
+import type {
+  PdfCrossReference, PdfDictValue, PdfIndirectObject, PdfObjectReference, PdfObjectReferenceIndex,
+  PdfRefValue, PdfValue, PdfXrefEntry,
+} from '../syntax/valueTypes.js';
 import { createPdfIndirectObjectReader } from '../syntax/objectParser/pdfIndirectObjectParser.js';
-import { pdfDictFromValue, pdfNameValue, resolvePdfValue, } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfRef, isPdfStream, objectKey, } from '../syntax/pdfValues.js';
+import { pdfDictFromValue, pdfNameValue, resolvePdfValue } from '../syntax/pdfValueAccessors.js';
+import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
 import { PdfSyntaxError } from '../syntax/pdfSyntaxError.js';
 const PDF_STREAM_LENGTH_DEPTH = 64;
-export function findPdfCatalog(objects, trailer) {
+export function findPdfCatalog(objects: Map<string, PdfIndirectObject>, trailer: PdfDictValue) {
     const root = pdfDictFromValue(resolvePdfValue(objects, trailer.entries.Root));
     if (root) {
         return root;
@@ -17,10 +20,10 @@ export function findPdfCatalog(objects, trailer) {
     }
     throw new Error('PDF catalog was not found');
 }
-function createPdfStreamLengthResolver(readObject, xref) {
+function createPdfStreamLengthResolver(readObject: (...args: any[]) => any, xref: Pick<PdfCrossReference, 'entries'>) {
     const resolving = new Set();
     const cache = new Map();
-    const resolveLength = (value, streamOffset) => {
+    const resolveLength = (value: PdfValue, streamOffset: number) => {
         if (typeof value === 'number') {
             return Number.isSafeInteger(value) && value >= 0 ? value : null;
         }
@@ -60,7 +63,7 @@ function createPdfStreamLengthResolver(readObject, xref) {
     };
     return resolveLength;
 }
-function objectSourceFromParsedObject(parsed, entry) {
+function objectSourceFromParsedObject(parsed: NonNullable<ReturnType<ReturnType<typeof createPdfIndirectObjectReader>>>, entry: Extract<PdfXrefEntry, {kind: 'in-use'}>) {
     return {
         kind: 'in-use',
         objectNumber: parsed.objectNumber,
@@ -80,7 +83,7 @@ function objectSourceFromParsedObject(parsed, entry) {
         syntaxSpan: parsed.syntaxSpan,
     };
 }
-function xrefObjectError(entry, parsed) {
+function xrefObjectError(entry: Extract<PdfXrefEntry, {kind: 'in-use'}>, parsed?: Pick<PdfRefValue, 'objectNumber' | 'generationNumber'> | null) {
     const {objectNumber, generationNumber, offset} = entry;
     const failure = offset === 0 ? 'zero-offset' : parsed ? 'identity-mismatch' : 'missing-object';
     const actual = parsed ? {objectNumber: parsed.objectNumber, generationNumber: parsed.generationNumber} : undefined;
@@ -92,7 +95,7 @@ function xrefObjectError(entry, parsed) {
         generationNumber, offset, revision:entry.source.revisionIndex, section:entry.source.sectionIndex,
         ...(actual ? {actual} : {})});
 }
-export function parsePdfObjectGraphFromXref(buffer, xref, budget?: import('./pdfParseBudget.js').PdfParseBudget) {
+export function parsePdfObjectGraphFromXref(buffer: Buffer, xref: Pick<PdfCrossReference, 'entries'>, budget?: import('./pdfParseBudget.js').PdfParseBudget) {
     const objects = new Map();
     const objectSources = new Map();
     const readObject=createPdfIndirectObjectReader(buffer);
@@ -120,11 +123,11 @@ export function parsePdfObjectGraphFromXref(buffer, xref, budget?: import('./pdf
     return { objects, objectSources };
 }
 /** Walk in-use objects replaced or retired by a later revision using their own Length references. */
-export function visitSupersededPdfObjects(buffer, xref, visitor) {
+export function visitSupersededPdfObjects(buffer: Buffer, xref: PdfCrossReference, visitor: (value: PdfValue) => void) {
     const readObject=createPdfIndirectObjectReader(buffer);
     const live = new Map();
     const keyByNumber = new Map();
-    const seen = new Set([...xref.entries.values()].filter(({ kind }) => kind === 'in-use').map(({ offset }) => offset));
+    const seen = new Set([...xref.entries.values()].filter(({ kind }) => kind === 'in-use').map(({ offset }: {offset?: number} & {kind: string}) => offset));
     for (const revision of [...xref.revisions].reverse()) {
         const changes = new Map();
         for (const section of revision.sections) {
@@ -139,7 +142,7 @@ export function visitSupersededPdfObjects(buffer, xref, visitor) {
         const resolveStreamLength = createPdfStreamLengthResolver(readObject,{entries:live});
         for (const entry of changes.values()) {
             if (entry.kind !== 'in-use' || seen.has(entry.offset)) continue;
-            const parsed = readObject(entry.offset,{resolveStreamLength});
+            const parsed = readObject(entry.offset,{resolveStreamLength})!;
             if (parsed?.objectNumber !== entry.objectNumber || parsed.generationNumber !== entry.generationNumber) {
                 throw new Error('The PDF contains an invalid historical cross-reference entry');
             }
@@ -148,7 +151,7 @@ export function visitSupersededPdfObjects(buffer, xref, visitor) {
         }
     }
 }
-export function decryptPdfObjects(objects, decryptValue, encryptObjectKey) {
+export function decryptPdfObjects(objects: Map<string, PdfIndirectObject>, decryptValue: (value: PdfValue, objectNumber: number, generationNumber: number) => unknown, encryptObjectKey: string | undefined) {
     if (!decryptValue) {
         return;
     }
@@ -156,10 +159,10 @@ export function decryptPdfObjects(objects, decryptValue, encryptObjectKey) {
         if (key === encryptObjectKey || isPdfStream(object.value) && pdfNameValue(object.value.dict.entries.Type) === 'XRef') {
             continue;
         }
-        object.value = decryptValue(object.value, object.objectNumber, object.generationNumber);
+        object.value = decryptValue(object.value, object.objectNumber, object.generationNumber) as PdfValue;
     }
 }
-function addObjectReference(index, reference) {
+function addObjectReference(index: PdfObjectReferenceIndex, reference: PdfObjectReference) {
     index.edges.push(reference);
     if (reference.fromKey !== null) {
         const outgoing = index.outgoing.get(reference.fromKey) ?? [];
@@ -173,7 +176,7 @@ function addObjectReference(index, reference) {
         index.unresolved.push(reference);
     }
 }
-function collectPdfReferences(value, path, onReference) {
+function collectPdfReferences(value: PdfValue | undefined, path: string[], onReference: (to: PdfRefValue, path: string[]) => void) {
     if (typeof value === 'undefined') {
         return;
     }
@@ -195,7 +198,7 @@ function collectPdfReferences(value, path, onReference) {
         }
     }
 }
-export function indexPdfObjectReferences(objects, trailer) {
+export function indexPdfObjectReferences(objects: Map<string, PdfIndirectObject>, trailer: PdfDictValue) {
     const index = {
         edges: [],
         outgoing: new Map(),
@@ -203,7 +206,7 @@ export function indexPdfObjectReferences(objects, trailer) {
         unresolved: [],
     };
     for (const object of objects.values()) {
-        const from = {
+        const from: PdfRefValue = {
             kind: 'ref',
             objectNumber: object.objectNumber,
             generationNumber: object.generationNumber,
@@ -237,12 +240,12 @@ export function indexPdfObjectReferences(objects, trailer) {
     return index;
 }
 
-export function inspectPdfReferenceCycles(index, limit = 256) {
+export function inspectPdfReferenceCycles(index: PdfObjectReferenceIndex, limit = 256) {
     const finished = new Set();
     const active = new Map();
     const cycles = [];
-    const stack = [];
-    const push = key => {
+    const stack: any[] = [];
+    const push = (key: string) => {
         active.set(key, stack.length);
         stack.push({ key, edges: (index.outgoing.get(key) ?? []).values() });
     };

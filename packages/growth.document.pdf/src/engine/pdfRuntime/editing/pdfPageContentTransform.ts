@@ -69,7 +69,7 @@ export function planPdfContentTransform(model:PdfDocumentModel,command:Transform
     const value=resolve(item);
     if(!ref(item)||!dict(value)) throw new Error('页面批注不可解析。');
     const e={...value.entries};
-    if(e.P!==undefined && !samePdfRef(e.P,page.pageRef)) throw new Error('批注与页面归属不符。');
+    if(e.P!==undefined && !samePdfRef(e.P as import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined,page.pageRef)) throw new Error('批注与页面归属不符。');
     if((Number(resolve(e.F))&128) || e.FixedPrint!==undefined)
       throw new Error('页面含锁定或固定打印位置的批注，已取消整个变换。');
     const box=points(e.Rect);

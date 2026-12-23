@@ -223,7 +223,7 @@ function annotation(node: XmlElement, parentPage?: number): XfdfAnnotation {
 }
 
 export function parsePdfXfdfAnnotations(bytes: Uint8Array,model?:unknown): XfdfAnnotation[] {
-  const root = parsePdfXfdfRoot(bytes,model);
+  const root = parsePdfXfdfRoot(bytes,model as Parameters<typeof parsePdfXfdfRoot>[1]);
   const nodes = elements(root, 'annots').flatMap(container => elements(container));
   if (nodes.length > 1000) throw new RangeError('An XFDF file can import up to 1,000 annotations at a time');
   return nodes.map(node => annotation(node));

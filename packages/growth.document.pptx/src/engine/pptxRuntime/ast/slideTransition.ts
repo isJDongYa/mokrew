@@ -20,11 +20,11 @@ export function applyPptxAstSlideTransition(ast: PresentationSnapshot, command: 
   let dirtyFields = ast.dirtyFields;
   const slides = ast.presentation.slides.map((slide: Record<string, any>) => {
     if (!targetSet.has(slide.id)) return slide;
-    const currentMarkup = slide.transitionMarkup ?? emptyPptxTransitionMarkup(ast, slide);
+    const currentMarkup = slide.transitionMarkup ?? emptyPptxTransitionMarkup(ast, slide as Parameters<typeof emptyPptxTransitionMarkup>[1]);
     const transitionMarkup = copyPptxTransitionMarkup(sourceMarkup, currentMarkup);
     if (JSON.stringify(currentMarkup.containers) === JSON.stringify(transitionMarkup.containers)
       && JSON.stringify(currentMarkup.relationships) === JSON.stringify(transitionMarkup.relationships)
-      && JSON.stringify(currentMarkup.scope) === JSON.stringify(transitionMarkup.scope)) return slide;
+      && JSON.stringify(currentMarkup.scope) === JSON.stringify((transitionMarkup as {scope?: unknown}).scope)) return slide;
     const { transition, transitionFallback } = projectPptxTransitionMarkup(transitionMarkup) as {transition?: any; transitionFallback?: any};
     const nodeId = `pptx:slide:${slide.id}`;
     const previous = slide.transition;

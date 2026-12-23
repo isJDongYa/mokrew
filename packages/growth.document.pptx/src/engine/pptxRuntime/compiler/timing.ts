@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PresentationSlide } from '../presentationTypes.js';
+import type { OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { cloneOoxmlNode, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -14,7 +15,7 @@ const bookmarkPrefix = 'mkPptxBookmark';
 // MS-PPTX §2.2.2 places the alternative at slide level, not inside tgtEl.
 // Base consumers cannot seek to a bookmark. They can start the same effect
 // by clicking its media shape. Preserve every effect, delay and time-node ID.
-function timingCarrier(timing) {
+function timingCarrier(timing: any) {
   if (!timing || !findOoxmlElements(timing, p14, 'bmkTgt').length) return timing;
   const base = cloneOoxmlNode(timing);
   const pml = base.name.namespaceUri;
@@ -25,7 +26,7 @@ function timingCarrier(timing) {
     if (!bookmark) continue;
     const spid = getOoxmlAttribute(bookmark, '', 'spid');
     target.children.splice(target.children.indexOf(bookmark), 1, ooxmlElement(ooxmlName(target.name.prefix, 'spTgt', pml), [
-      { name: ooxmlName('', 'spid', ''), value: spid },
+      { name: ooxmlName('', 'spid', ''), value: spid! },
     ]));
     setOoxmlAttribute(condition, ooxmlName('', 'evt', ''), 'onClick');
   }
@@ -42,17 +43,17 @@ function timingCarrier(timing) {
 
 // Only regenerate the fallback when the entire carrier still matches the one
 // we derive from the AST. Keep independent choices authored by other editors.
-function generatedTimingCarrier(root, parent, previous) {
+function generatedTimingCarrier(root: OoxmlXmlElement, parent: OoxmlXmlElement, previous: OoxmlXmlElement) {
   if (parent.name.namespaceUri !== mc || parent.name.localName !== 'Choice'
     || getOoxmlAttribute(parent, '', 'Requires') !== bookmarkPrefix) return;
   const carrier = findParent(root, parent);
-  if (carrier && serializeOoxmlXml({ children: [carrier] }) === serializeOoxmlXml({ children: [timingCarrier(previous)] })) {
+  if (carrier && serializeOoxmlXml({ children: [carrier] } as OoxmlXmlDocument) === serializeOoxmlXml({ children: [timingCarrier(previous)] } as OoxmlXmlDocument)) {
     return carrier;
   }
 }
 
 /** Replace the timing subtree of the current native slide with the edited AST. */
-export function writePptxTiming(entries, slide) {
+export function writePptxTiming(entries: Map<string, Uint8Array>, slide: PresentationSlide) {
   const inspection = inspectPptxPackage(entries);
   const { partPath } = requiredSlide(inspection, slide.id);
   const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
@@ -61,16 +62,16 @@ export function writePptxTiming(entries, slide) {
   if (!previous) {
     const effectiveSources = new WeakMap();
     const projected = root(processMarkupCompatibility(document, SUPPORTED_PPTX_NAMESPACES, {
-      onElement(source, effective) {
+      onElement(source: Record<string, unknown>, effective: OoxmlXmlElement) {
         if (effective.name.localName === 'timing' && effective.name.namespaceUri === target.name.namespaceUri) {
           effectiveSources.set(effective, source);
         }
       },
     }));
-    previous = effectiveSources.get(firstOoxmlElement(projected, projected.name.namespaceUri, 'timing'));
+    previous = effectiveSources.get(firstOoxmlElement(projected, projected.name.namespaceUri, 'timing')!);
   }
   const timing = slide.timing && cloneOoxmlNode(slide.timing);
-  if (timing) writeParagraphClicks(timing, slide.elements, new Set(slide.paragraphClickIds));
+  if (timing) writeParagraphClicks(timing, slide.elements as Parameters<typeof writeParagraphClicks>[1], new Set(slide.paragraphClickIds));
   if (previous) {
     const parent = findParent(target, previous);
     const generated = generatedTimingCarrier(target, parent, previous);

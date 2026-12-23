@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
@@ -13,7 +13,7 @@ export const pptxShapeClipboardLimits = Object.freeze({
 export const pptxShapeClipboardManifestPath = 'mokrew/shape-clipboard.json';
 export const legacyClipboardManifestPath = 'echoink/shape-clipboard.json';
 
-export function decodePptxShapeClipboard(dataBase64, native) {
+export function decodePptxShapeClipboard(dataBase64: string, native: any) {
   if (native) {
     const { manifest, source, relationships, assets } = native;
     if (manifest.version !== 1) throw new Error('Unsupported PPTX drawing snapshot');
@@ -21,7 +21,7 @@ export function decodePptxShapeClipboard(dataBase64, native) {
     const contentTypes = { overrides: {}, overrideKeys: new Map(), defaults: {} };
     const relationshipSets = [{ sourcePart: manifest.slidePart, relationships }];
     for (const asset of assets) {
-      contentTypes.overrides['/' + asset.part] = asset.mimeType;
+      (contentTypes.overrides as Record<string, any>)['/' + asset.part] = asset.mimeType;
       relationshipSets.push({ sourcePart: asset.part, relationships: asset.relationships });
       fragment.set(asset.part, Buffer.from(asset.dataBase64, 'base64'));
     }
@@ -48,22 +48,22 @@ export function decodePptxShapeClipboard(dataBase64, native) {
   return { fragment, manifest, sourceModel, source };
 }
 
-export function parsePptxClipboardDrawings(drawings, { entries, relationships, model, theme, presentationml }) {
+export function parsePptxClipboardDrawings(drawings: OoxmlXmlElement[], { entries, relationships, model, theme, presentationml }: Record<string, any>) {
   const raw = new WeakMap();
   const tree = ooxmlElement(ooxmlName('p', 'spTree', presentationml), [], drawings);
   const [shapeTree] = processMarkupCompatibility({ kind: 'document', children: [tree] }, SUPPORTED_PPTX_NAMESPACES, {
-    ignorePreservation: true, onElement(source, node) { raw.set(node, source); },
+    ignorePreservation: true, onElement(source: Record<string, unknown>, node: OoxmlXmlElement) { raw.set(node, source); },
   }).children;
   const resources = new Map();
-  const boxes = {};
+  const boxes: Record<string, any> = {};
   const shapes = parsePptxShapeTree({
     entries, relationships, packageModel: model, shapeTree, theme,
-    pictureMarkupSource: node => raw.get(node),
-    addResource(partPath, mime) {
+    pictureMarkupSource: (node: OoxmlXmlElement) => raw.get(node),
+    addResource(partPath: string, mime: unknown) {
       resources.set(partPath, mime);
       return partPath;
     },
-    captureTextBody(id, body) {
+    captureTextBody(id: string, body: Record<string, unknown>) {
       // A native shape can omit txBody. Keep a text-box entry for later
       // edits, but do not fabricate (or try to freeze) missing syntax.
       if (!id) return;

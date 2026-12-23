@@ -178,7 +178,7 @@ export function availableXlsxCellStyles(styles: Record<string, any>, theme: Reco
     return [...authored, ...presets];
 }
 
-export function resolveXlsxTableStyle(styles: Record<string, any>, theme: Record<string, any>, name: string, pivot: boolean, native = false) {
+export function resolveXlsxTableStyle(styles: Record<string, any>, theme: Record<string, any> | undefined, name: string, pivot: boolean, native = false) {
     const fallback = pivot ? styles.tableStyles.defaultPivotStyle : styles.tableStyles.defaultTableStyle;
     for (const candidate of new Set([name, fallback].filter(Boolean))) {
         const key = candidate.toLocaleLowerCase('und');
@@ -190,7 +190,7 @@ export function resolveXlsxTableStyle(styles: Record<string, any>, theme: Record
         return { name: definition.name, regions: Object.fromEntries(definition.elements.map((item: Record<string, any>) => [item.type, {
             size: Math.max(1, item.size ?? 1),
             format: item.dxfId === undefined ? Object.freeze({}) : native
-                ? source.differentialFormats[item.dxfId] : resolveXlsxDifferentialFormat(source, theme, item.dxfId),
+                ? source.differentialFormats[item.dxfId] : resolveXlsxDifferentialFormat(source, theme!, item.dxfId),
         }])) };
     }
 }

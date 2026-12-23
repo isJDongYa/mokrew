@@ -47,7 +47,7 @@ export function editPptxAstIconPaint(ast: IconSnapshot, command: IconPaintComman
   if (Math.abs(rasterWidth - width * scale) > 2 || Math.abs(rasterHeight - height * scale) > 2) {
     throw new RangeError('PPTX SVG compatibility image does not match the vector aspect ratio');
   }
-  return stagePptxAstPaintedPicture(ast, { ...command, svgBase64 }, sourceEntries, asset);
+  return stagePptxAstPaintedPicture(ast as Parameters<typeof stagePptxAstPaintedPicture>[0], { ...command, svgBase64 }, sourceEntries, asset);
 }
 
 function preparePptxSvgPaint(ast: IconSnapshot, sourceEntries: SourceEntries, selector: IconPaintSelector) {

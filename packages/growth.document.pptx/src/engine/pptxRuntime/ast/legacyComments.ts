@@ -16,8 +16,8 @@ export function editPptxAstLegacyComment(ast: PresentationSnapshot, command: Pre
   const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = ast.presentation.slides[slideIndex];
-  if (command.kind === 'presentation.addComment') return addComment(ast, command, options, slideIndex, slide);
-  return editComment(ast, command, slideIndex, slide);
+  if (command.kind === 'presentation.addComment') return addComment(ast, command, options, slideIndex, slide!);
+  return editComment(ast, command, slideIndex, slide!);
 }
 
 function addComment(ast: PresentationSnapshot, command: PresentationEdit, options: Record<string, any>, slideIndex: number, slide: PresentationSlide) {
@@ -183,8 +183,8 @@ function restoreComment(ast: PresentationSnapshot, command: PresentationEdit) {
   }
   const slide = ast.presentation.slides[slideIndex];
   const slides = replaceSlide(ast.presentation.slides, slideIndex, Object.freeze({
-    ...slide, comments: command.comments, meta: dirtyMeta(slide.meta),
-  }));
+    ...slide, comments: command.comments, meta: dirtyMeta(slide!.meta),
+  }) as Parameters<typeof replaceSlide>[2]);
   const rootMeta = dirtyMeta(ast.meta);
   const next = Object.freeze({
     ...ast,
@@ -196,9 +196,9 @@ function restoreComment(ast: PresentationSnapshot, command: PresentationEdit) {
       meta: rootMeta,
     }),
     commentEdits: command.commentEdits,
-    dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, `pptx:slide:${slide.id}`])]),
+    dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, `pptx:slide:${slide!.id}`])]),
   });
-  return changeResult(next, 'restore', `pptx:slide:${slide.id}`, command.redo);
+  return changeResult(next, 'restore', `pptx:slide:${slide!.id}`, command.redo);
 }
 
 function snapshotInverse(ast: PresentationSnapshot, slide: PresentationSlide, redo: any) {
@@ -287,7 +287,7 @@ function nonnegativeInteger(value: number, name: string) {
   return value;
 }
 
-function replaceSlide(slides: any[], index: number, slide: PresentationSlide) {
+function replaceSlide(slides: readonly any[], index: number, slide: PresentationSlide) {
   const output = [...slides];
   output[index] = slide;
   return Object.freeze(output);

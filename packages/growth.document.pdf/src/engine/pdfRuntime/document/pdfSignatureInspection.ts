@@ -176,7 +176,7 @@ export async function inspectPdfSignatures(
       { legacyCertificates: original.entries.Cert },
     );
     options.signal?.throwIfAborted();
-    const declaredQuality = crypto.integrity === 'valid' && ['1.7', '2.0'].includes(effectivePdfVersion(coveredDocument))
+    const declaredQuality = crypto.integrity === 'valid' && ['1.7', '2.0'].includes(effectivePdfVersion(coveredDocument)!)
       ? declaredSignatureQuality(original.entries.Prop_Build) : undefined;
     const { cadesAttributes, ...checked } = crypto;
     const row: SignatureResult = { ...signed, ...rules, ...checked,

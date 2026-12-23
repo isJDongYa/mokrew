@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PresentationNamespaces } from '../presentationTypes.js';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { randomUUID } from 'node:crypto';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { firstOoxmlElement, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -6,13 +7,13 @@ import { insertBeforeNamedChildren, textElement, transformElement } from '../pre
 import { drawingNamespaces } from './drawingCreation.js';
 
 const tokens = new Set(['r', 'br', 'fld']);
-const attrs = values => Object.entries(values).map(([key, value]) => ({ name: ooxmlName('', key, ''), value: String(value) }));
-const shapeElement = (profile, name, values = {}, children = []) =>
+const attrs = (values: Record<string, any>) => Object.entries(values).map(([key, value]) => ({ name: ooxmlName('', key, ''), value: String(value) }));
+const shapeElement = (profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, name: string, values: Record<string, any> = {}, children: OoxmlXmlElement[] = []) =>
   ooxmlElement(ooxmlName('p', name, profile.presentationml), attrs(values), children);
-const textNode = (profile, name, values = {}, children = []) =>
+const textNode = (profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, name: string, values: Record<string, any> = {}, children: OoxmlXmlElement[] = []) =>
   ooxmlElement(ooxmlName('a', name, profile.drawingml), attrs(values), children);
 
-export function createPptxSlideFooterMarkup(profile, id, { field, value, bounds, placeholderIndex, dateAutomatic }) {
+export function createPptxSlideFooterMarkup(profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, id: string, { field, value, bounds, placeholderIndex, dateAutomatic }: Record<string, any>) {
   const numbered = field === 'sldNum';
   const placeholder = { type: field, ...(placeholderIndex === undefined ? {} : { idx: placeholderIndex }) };
   const properties = textNode(profile, 'pPr', { algn: numbered ? 'r' : 'l' }, [textNode(profile, 'defRPr', { sz: 1200 })]);
@@ -27,7 +28,7 @@ export function createPptxSlideFooterMarkup(profile, id, { field, value, bounds,
   return shape;
 }
 
-export function setPptxSlideFooterText(body, profile, field, value, dateAutomatic) {
+export function setPptxSlideFooterText(body: OoxmlXmlElement, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, field: string, value: string, dateAutomatic: unknown) {
   const drawing = profile.drawingml;
   let paragraph = firstOoxmlElement(body, drawing, 'p');
   if (!paragraph) {
@@ -35,11 +36,11 @@ export function setPptxSlideFooterText(body, profile, field, value, dateAutomati
     body.children.push(paragraph);
   }
   setOoxmlAttribute(paragraph, ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), drawing);
-  body.children = body.children.filter(node => node === paragraph || node.name?.namespaceUri !== drawing || node.name.localName !== 'p');
+  body.children = body.children.filter(node => node === paragraph || (node as OoxmlXmlElement).name?.namespaceUri !== drawing || (node as OoxmlXmlElement).name.localName !== 'p');
   const oldField = firstOoxmlElement(paragraph, drawing, 'fld');
   const oldRun = firstOoxmlElement(paragraph, drawing, 'r') ?? oldField;
   const style = (oldRun && firstOoxmlElement(oldRun, drawing, 'rPr')) ?? textNode(profile, 'rPr', { sz: 1_200 });
-  paragraph.children = paragraph.children.filter(node => node.name?.namespaceUri !== drawing || !tokens.has(node.name.localName));
+  paragraph.children = paragraph.children.filter(node => (node as OoxmlXmlElement).name?.namespaceUri !== drawing || !tokens.has((node as OoxmlXmlElement).name.localName));
   const text = textElement(value, profile);
   const type = field === 'sldNum' ? 'slidenum' : field === 'dt' && dateAutomatic ? 'datetime1' : undefined;
   const previousId = oldField?.attributes.find(attr => attr.name.qualifiedName === 'id')?.value;

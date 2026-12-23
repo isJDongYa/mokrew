@@ -1,4 +1,22 @@
-import type { PdfDictValue, PdfIndirectObject, PdfRefValue, PdfSourceSpan, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type {
+  ParsedPdfPage, PdfIndirectObjectSource, PdfObjectReferenceIndex, PdfPageInheritanceModel,
+  PdfXrefEntry,
+} from '@mokrew/document/pdf/syntax/pdfValues';
+export type {
+  ParsedPdfPage, PdfCompressedObjectSource, PdfCrossReference, PdfDocumentHeader,
+  PdfDocumentMutation, PdfInUseObjectSource, PdfIndirectObjectSource, PdfObjectReference,
+  PdfObjectReferenceIndex, PdfObjectSourceBase, PdfPageInheritanceModel,
+  PdfPageInheritedAttributeName, PdfPageInheritedAttributeSource, PdfPageModel, PdfRawXrefEntry,
+  PdfXrefEntry, PdfXrefEntrySource, PdfXrefRevision, PdfXrefSection, PdfXrefSectionKind,
+  PdfXrefSectionSource,
+} from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDictValue, PdfIndirectObject, PdfRefValue, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+export interface PdfOperation {
+  readonly operation?: string;
+  readonly pageNumber?: number;
+  readonly [property: string]: any;
+}
+
 export interface PdfCcittDecodeParams {
   columns: number;
   rows: number;
@@ -152,7 +170,7 @@ export interface PdfAnnotationAppearanceCommandContext {
 }
 
 export interface ParsedPdfDocument {
-  version: string;
+  version: string | null;
   objects: Map<string, PdfIndirectObject>;
   objectSources: Map<string, PdfIndirectObjectSource>;
   objectReferences: PdfObjectReferenceIndex;
@@ -176,86 +194,6 @@ export interface ParsedPdfDocument {
   measureInk?: boolean;
   astPages?: Record<string, any>;
   model?: Record<string, any>;
-}
-
-export type PdfIndirectObjectSource = PdfInUseObjectSource | PdfCompressedObjectSource;
-
-export interface PdfInUseObjectSource extends PdfObjectSourceBase {
-  kind: 'in-use';
-  offset: number;
-  objectSpan: {
-    startOffset: number;
-    endOffset: number;
-  };
-}
-
-export interface PdfObjectSourceBase {
-  readonly syntaxSpan?: PdfSourceSpan;
-  readonly valueSpan?: PdfSourceSpan;
-  readonly duplicateKeys?: readonly string[];
-  objectNumber: number;
-  generationNumber: number;
-  revisionIndex: number;
-  sectionIndex: number;
-  sectionStartOffset: number;
-  sectionKind: PdfXrefSectionKind;
-  sectionSource: PdfXrefSectionSource;
-}
-
-export type PdfXrefSectionKind = 'table' | 'stream';
-
-export type PdfXrefSectionSource =
-  | { kind: 'startxref' }
-  | { kind: 'linearized' }
-  | { kind: 'previous'; fromOffset: number }
-  | { kind: 'hybrid-reference'; tableOffset: number };
-
-export interface PdfCompressedObjectSource extends PdfObjectSourceBase {
-  kind: 'compressed';
-  objectStreamNumber: number;
-  objectStreamGenerationNumber: 0;
-  objectStreamIndex: number;
-  decodedSpan: {
-    startOffset: number;
-    endOffset: number;
-  };
-}
-
-export interface PdfObjectReferenceIndex {
-  edges: PdfObjectReference[];
-  outgoing: Map<string, PdfObjectReference[]>;
-  incoming: Map<string, PdfObjectReference[]>;
-  unresolved: PdfObjectReference[];
-}
-
-export interface PdfObjectReference {
-  source: 'object' | 'trailer';
-  from: PdfRefValue | null;
-  fromKey: string | null;
-  to: PdfRefValue;
-  toKey: string;
-  path: string[];
-  resolved: boolean;
-}
-
-export interface ParsedPdfPage extends PdfPageModel {
-  bleedBox: number[];
-  trimBox: number[];
-  artBox: number[];
-  userUnit: number;
-}
-
-export interface PdfPageInheritanceModel {
-  ancestors: PdfRefValue[];
-  attributes: Record<PdfPageInheritedAttributeName, PdfPageInheritedAttributeSource>;
-}
-
-export type PdfPageInheritedAttributeName = 'Resources' | 'MediaBox' | 'CropBox' | 'Rotate';
-
-export interface PdfPageInheritedAttributeSource {
-  objectType: 'Page' | 'Pages' | 'default';
-  objectRef: PdfRefValue | null;
-  inherited: boolean;
 }
 
 export interface PdfCapabilityReport {
@@ -674,6 +612,7 @@ export interface PdfOutputIntentSnapshot {
 }
 
 export interface PdfDestinationOutputProfileSnapshot {
+  colorSpace?: string;
   ref?: string;
   byteLength: number;
   colorComponents?: number;
@@ -1908,20 +1847,6 @@ export interface PdfAnnotationRenderingCapabilitySummary {
   hasFormWidgets: boolean;
 }
 
-export interface PdfPageModel {
-  userUnit?: number;
-  pageNumber: number;
-  pageRef: PdfRefValue | null;
-  dict: PdfDictValue;
-  resources: PdfDictValue;
-  mediaBox: number[];
-  cropBox: number[];
-  rotation: 0 | 90 | 180 | 270;
-  inheritance: PdfPageInheritanceModel;
-  contents: PdfStreamValue[];
-  blank?: boolean;
-}
-
 export type PdfExtGStateSupportStatus = 'supported' | 'unsupported';
 
 export interface UnsupportedExtGStateResource {
@@ -1980,56 +1905,6 @@ export interface PdfSecurityOptions {
   originalBytes?: Uint8Array;
   environmentBonds?: Record<string, any>;
   attachedMacCoverage?: (...args: any[]) => any;
-}
-
-export interface PdfDocumentHeader {
-  version: string;
-  span?: Record<string, any>;
-}
-
-export interface PdfCrossReference {
-  trailer: PdfDictValue;
-  sections: PdfXrefSection[];
-  revisions: PdfXrefRevision[];
-  entries: Map<string, PdfXrefEntry>;
-  repairs?: any[];
-  ending?: Record<string, any>;
-}
-
-export interface PdfXrefSection {
-  kind: PdfXrefSectionKind;
-  source: PdfXrefSectionSource;
-  startOffset: number;
-  trailer: PdfDictValue;
-  entries: Map<string, PdfRawXrefEntry>;
-  duplicateKeys?: any;
-  externalFile?: string;
-}
-
-export type PdfRawXrefEntry =
-  | { kind: 'unknown'; objectNumber: number; generationNumber: 0; type: number; [key: string]: unknown }
-  | { kind: 'free'; objectNumber: number; generationNumber: number; nextFreeObjectNumber: number }
-  | { kind: 'in-use'; objectNumber: number; generationNumber: number; offset: number }
-  | { kind: 'compressed'; objectNumber: number; generationNumber: 0; objectStreamNumber: number; objectStreamIndex: number };
-
-export interface PdfXrefRevision {
-  index: number;
-  startOffset: number;
-  previousOffset: number | null;
-  trailer: PdfDictValue;
-  sections: PdfXrefSection[];
-  entryKeys: string[];
-  linearized?: boolean;
-}
-
-export type PdfXrefEntry = PdfRawXrefEntry & { source: PdfXrefEntrySource };
-
-export interface PdfXrefEntrySource {
-  revisionIndex: number;
-  sectionIndex: number;
-  sectionStartOffset: number;
-  sectionKind: PdfXrefSectionKind;
-  sectionSource: PdfXrefSectionSource;
 }
 
 export interface PdfNameTreeTraversal {
@@ -2185,14 +2060,6 @@ export type Pdf2DocumentEditCommand =
       readonly height: number;
       readonly text: string;
     }>;
-
-export interface PdfDocumentMutation {
-  objects: Array<{
-    ref: PdfRefValue;
-    value: PdfValue;
-  }>;
-  trailerEntries?: Record<string, PdfValue>;
-}
 
 export interface PdfFilterDict {
   kind?: 'dict';

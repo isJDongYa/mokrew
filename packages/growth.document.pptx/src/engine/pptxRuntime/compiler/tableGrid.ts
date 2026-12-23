@@ -1,11 +1,12 @@
-// @ts-nocheck
+import type { PresentationNamespaces } from '../presentationTypes.js';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { cloneOoxmlNode, ooxmlName, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { clearTableCell, tableCellMatrix, writePptxMergedCellParagraphs } from '../presentation/editorImagesTables.js';
 import { attribute, elementChildren, firstChild, firstDescendant, removeNode, requiredShape, slideEditContext } from '../presentation/editorXmlSupport.js';
 import { preparePptxTableTrackClone, writePptxTableTrackId } from '../presentation/tableTracks.js';
 
-export function writePptxTableGrid(entries, edit) {
+export function writePptxTableGrid(entries: Map<string, Uint8Array>, edit: Record<string, any>) {
   const { slideId, shapeId, table, gridChange, mergedText, promotions, clearedCells, mergeChanged, frameHeight } = edit;
   const context = slideEditContext(entries, slideId);
   const frame = requiredShape(context.slideRoot, shapeId);
@@ -32,8 +33,8 @@ export function writePptxTableGrid(entries, edit) {
   if (mergeChanged) {
     const matrix = tableCellMatrix(native);
     if (mergedText) writePptxMergedCellParagraphs(native, matrix, mergedText, profile);
-    for (const { row, column } of clearedCells) clearTableCell(matrix[row][column], profile);
-    for (const row of table.rows) for (const cell of row.cells) writeMerge(matrix[cell.row][cell.column], cell);
+    for (const { row, column } of clearedCells) clearTableCell(matrix[row]![column], profile);
+    for (const row of table.rows) for (const cell of row.cells) writeMerge(matrix[cell.row]![cell.column], cell);
   }
   if (frameHeight !== undefined) {
     const extent = firstChild(firstChild(frame, 'xfrm'), 'ext');
@@ -43,7 +44,7 @@ export function writePptxTableGrid(entries, edit) {
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 
-function changeTrackMarkup(table, grid, change, promotions, profile) {
+function changeTrackMarkup(table: OoxmlXmlElement, grid: OoxmlXmlElement | undefined, change: any, promotions: any[], profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   const previousRows = elementChildren(table, 'tr');
   const previousCells = tableCellMatrix(table);
   const { collection, kind, position, template, nativeTrackId } = change;
@@ -57,16 +58,16 @@ function changeTrackMarkup(table, grid, change, promotions, profile) {
     return;
   }
   if (kind === 'insert' || kind === 'duplicate') {
-    const clone = cloneOoxmlNode(tracks[template]);
+    const clone = cloneOoxmlNode(tracks[template]!);
     preparePptxTableTrackClone(clone, tracks, rowChange ? 'row' : 'column', nativeTrackId);
     insertAt(container, tracks, position, clone);
     if (kind === 'duplicate') return;
     if (rowChange) {
-      for (const cell of elementChildren(clone, 'tc')) clearTableCell(cell, profile);
+      for (const cell of elementChildren(clone, 'tc')) clearTableCell(cell, profile as PresentationNamespaces);
     } else {
       for (const [row, cells] of previousCells.entries()) {
-        const cell = cloneOoxmlNode(cells[template]);
-        clearTableCell(cell, profile);
+        const cell = cloneOoxmlNode(cells[template]!);
+        clearTableCell(cell, profile as PresentationNamespaces);
         insertAt(previousRows[row], cells, position, cell);
       }
     }
@@ -81,30 +82,30 @@ function changeTrackMarkup(table, grid, change, promotions, profile) {
   const rows = elementChildren(table, 'tr');
   const cells = tableCellMatrix(table);
   for (const { row, column, fromRow, fromColumn } of promotions) {
-    const target = cells[row][column];
-    rows[row].children.splice(rows[row].children.indexOf(target), 1, cloneOoxmlNode(previousCells[fromRow][fromColumn]));
+    const target = cells[row]![column]!;
+    rows[row]!.children.splice(rows[row]!.children.indexOf(target), 1, cloneOoxmlNode(previousCells[fromRow]![fromColumn]!));
   }
 }
 
-function insertAt(container, siblings, position, node) {
+function insertAt(container: OoxmlXmlElement | undefined, siblings: OoxmlXmlElement[], position: number, node: OoxmlXmlElement | undefined) {
   const insertion = position === siblings.length
-    ? container.children.indexOf(siblings[position - 1]) + 1
-    : container.children.indexOf(siblings[position]);
-  container.children.splice(insertion, 0, node);
+    ? container!.children.indexOf(siblings[position - 1]!) + 1
+    : container!.children.indexOf(siblings[position]!);
+  container!.children.splice(insertion, 0, node!);
 }
 
-function writeSize(node, name, value) {
+function writeSize(node: OoxmlXmlElement, name: string, value: number) {
   if (Number(attribute(node, name)) !== value) setOoxmlAttribute(node, ooxmlName('', name, ''), String(value));
 }
 
-function writeMerge(markup, cell) {
+function writeMerge(markup: OoxmlXmlElement | undefined, cell: Record<string, any>) {
   for (const [name, value] of [['rowSpan', cell.rowSpan ?? 1], ['gridSpan', cell.columnSpan ?? 1]]) {
     if (Number(attribute(markup, name) ?? 1) !== value) {
-      setOoxmlAttribute(markup, ooxmlName('', name, ''), value > 1 ? String(value) : undefined);
+      setOoxmlAttribute(markup!, ooxmlName('', name, ''), value > 1 ? String(value) : undefined);
     }
   }
   for (const [name, merged] of [['hMerge', cell.horizontalMerge === true], ['vMerge', cell.verticalMerge === true]]) {
-    const current = ['1', 'true'].includes(attribute(markup, name));
-    if (current !== merged) setOoxmlAttribute(markup, ooxmlName('', name, ''), merged ? '1' : undefined);
+    const current = ['1', 'true'].includes(attribute(markup, name as string | undefined)!);
+    if (current !== merged) setOoxmlAttribute(markup!, ooxmlName('', name as string, ''), merged ? '1' : undefined);
   }
 }

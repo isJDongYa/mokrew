@@ -1,27 +1,28 @@
-// @ts-nocheck
+import type { PdfDictValue, PdfPageModel, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { collectPdfNumberTree } from '../document/pdfCatalogResources.js';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { samePdfRef } from './pdfSessionMutationValues.js';
 import { pdfDict } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
-const refId = value => isPdfRef(value) ? value.objectNumber + ':' + value.generationNumber : undefined;
+const refId = (value: PdfValue | undefined) => isPdfRef(value) ? value.objectNumber + ':' + value.generationNumber : undefined;
 
-function kidList(model, value) {
+function kidList(model: PdfDocumentModel, value: PdfValue | undefined) {
     const resolved = model.resolve(value);
     return Array.isArray(resolved) ? resolved : value === undefined ? [] : [value];
 }
 
-function unsafeTagReferences(dictionary) {
+function unsafeTagReferences(dictionary: PdfDictValue) {
     return ['ID','Ref','AF'].some(key => dictionary.entries[key] !== undefined);
 }
 
-export function planPdfTaggedPageDuplication(model,page) {
+export function planPdfTaggedPageDuplication(model: PdfDocumentModel,page: PdfPageModel) {
     const key = model.resolve(page.dict.entries.StructParents);
     if (key === undefined) return undefined;
     const rootRef = model.catalog.entries.StructTreeRoot;
     const root = model.resolve(rootRef);
-    if (!Number.isSafeInteger(key) || key < 0 || !isPdfRef(rootRef) || !isPdfDict(root)) {
+    if (!Number.isSafeInteger(key) || (key! as number) < 0 || !isPdfRef(rootRef) || !isPdfDict(root)) {
         throw new Error('PDF tagged page duplication requires a valid structure root and StructParents key');
     }
     const parentTree = collectPdfNumberTree(model,root.entries.ParentTree);
@@ -51,21 +52,21 @@ export function planPdfTaggedPageDuplication(model,page) {
             const dict = model.resolve(cursor);
             if (!isPdfDict(dict)) throw new Error('PDF structure tag ancestry has a missing element');
             const parent = dict.entries.P;
-            if (samePdfRef(parent,rootRef) && pdfNameValue(dict.entries.S) === 'Document' && child) {
-                if (!knownRoots.some(value => samePdfRef(value,cursor))) throw new Error('PDF structure document is unreachable');
+            if (samePdfRef(parent as PdfRefValue,rootRef) && pdfNameValue(dict.entries.S) === 'Document' && child) {
+                if (!knownRoots.some(value => samePdfRef(value as PdfRefValue,cursor))) throw new Error('PDF structure document is unreachable');
                 branches.set(refId(child),{ ref:child, parent:cursor });
                 break;
             }
             if (unsafeTagReferences(dict)) throw new Error('PDF structure hierarchy has semantic references that require repair before page duplication');
             elements.set(id,{ ref:cursor, dict });
-            if (samePdfRef(parent,rootRef)) {
-                if (!knownRoots.some(value => samePdfRef(value,cursor))) throw new Error('PDF structure element is unreachable');
+            if (samePdfRef(parent as PdfRefValue,rootRef)) {
+                if (!knownRoots.some(value => samePdfRef(value as PdfRefValue,cursor))) throw new Error('PDF structure element is unreachable');
                 branches.set(id,{ ref:cursor, parent:rootRef });
                 break;
             }
             if (!isPdfRef(parent)) throw new Error('PDF structure hierarchy has no reachable parent');
             const owner = model.resolve(parent);
-            if (!kidList(model,owner?.entries?.K).some(value => samePdfRef(value,cursor))) throw new Error('PDF structure tag is absent from its declared parent');
+            if (!kidList(model,(owner as PdfDictValue)?.entries?.K).some(value => samePdfRef(value as PdfRefValue,cursor))) throw new Error('PDF structure tag is absent from its declared parent');
             child = cursor;
             cursor = parent;
         }
@@ -77,11 +78,11 @@ export function planPdfTaggedPageDuplication(model,page) {
         for (const kid of kidList(model,source.dict.entries.K)) {
             const item = model.resolve(kid);
             const type = isPdfDict(item) ? pdfNameValue(item.entries.Type) : null;
-            if (type === 'MCR' && item.entries.Stm !== undefined) {
+            if (type === 'MCR' && (item! as PdfDictValue).entries.Stm !== undefined) {
                 throw new Error('PDF tagged page duplication requires marked content in page content streams');
             }
-            const number = Number.isSafeInteger(item) ? item : type === 'MCR' ? item.entries.MCID : undefined;
-            const ownsPage = samePdfRef(type === 'MCR' ? item.entries.Pg ?? source.dict.entries.Pg : source.dict.entries.Pg,page.pageRef);
+            const number = Number.isSafeInteger(item) ? item : type === 'MCR' ? (item! as PdfDictValue).entries.MCID : undefined;
+            const ownsPage = samePdfRef(type === 'MCR' ? (item! as PdfDictValue).entries.Pg ?? source.dict.entries.Pg : source.dict.entries.Pg,page.pageRef!);
             if (ownsPage && mcids.has(number)) found.add(number);
         }
         if (found.size !== mcids.size) throw new Error('PDF ParentTree entries cannot be matched to marked content on the source page');
@@ -89,7 +90,7 @@ export function planPdfTaggedPageDuplication(model,page) {
     return { rootRef, root, parentTree, branches:[...branches.values()], parents, elements, leaves };
 }
 
-export function cloneTaggedPageAssociations({ model, sourcePage, pageRef, addObject, nextRef }) {
+export function cloneTaggedPageAssociations({ model, sourcePage, pageRef, addObject, nextRef }: Record<string, any>) {
     const plan = planPdfTaggedPageDuplication(model,sourcePage);
     if (!plan) return undefined;
     const { rootRef,root,parentTree,branches,parents,elements,leaves } = plan;
@@ -99,7 +100,7 @@ export function cloneTaggedPageAssociations({ model, sourcePage, pageRef, addObj
         const key = refId(parent);
         const owner = updates.get(key) ?? { ref:parent, entries:{ ...model.resolve(parent).entries } };
         owner.entries.K = kidList(model,owner.entries.K).flatMap(child =>
-            samePdfRef(child,ref) ? [child,cloned.get(refId(ref))] : [child]);
+            samePdfRef(child as PdfRefValue,ref) ? [child,cloned.get(refId(ref))] : [child]);
         updates.set(key,owner);
     }
     for (const [id,{ dict }] of elements) {
@@ -108,7 +109,7 @@ export function cloneTaggedPageAssociations({ model, sourcePage, pageRef, addObj
         entries.Pg = pageRef;
         const marked = leaves.get(id);
         entries.K = kidList(model,entries.K).flatMap(kid => {
-            const node = cloned.get(refId(kid));
+            const node = cloned.get(refId(kid as PdfRefValue));
             if (node) return [node];
             const item = model.resolve(kid);
             if (typeof item === 'number' && marked?.has(item)) return [item];
@@ -127,11 +128,11 @@ export function cloneTaggedPageAssociations({ model, sourcePage, pageRef, addObj
     entries.set(index,parents.map(ref => cloned.get(refId(ref)) ?? null));
     const treeRef = nextRef();
     const oldTree = model.resolve(root.entries.ParentTree);
-    const tree = { ...(isPdfDict(oldTree) ? oldTree.entries : {}), Nums:[...entries].sort(([left],[right]) => left - right).flat() };
+    const tree: Record<string, any> = { ...(isPdfDict(oldTree) ? oldTree.entries : {}), Nums:[...entries].sort(([left],[right]) => left - right).flat() };
     delete tree.Kids;
     delete tree.Limits;
     addObject(treeRef,pdfDict(tree));
-    const rootPatch = updates.get(refId(rootRef)).entries;
+    const rootPatch = updates.get(refId(rootRef))!.entries;
     rootPatch.ParentTree = treeRef;
     rootPatch.ParentTreeNextKey = index + 1;
     for (const { ref,entries } of updates.values()) addObject(ref,pdfDict(entries));

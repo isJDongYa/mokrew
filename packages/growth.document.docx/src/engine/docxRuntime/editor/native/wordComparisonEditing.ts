@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { WordAstContext } from '../../wordTypes.js';
+import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements } from '@mokrew/document/opc/ooxml/index';
 import { splitWordChildrenAtOffset } from './wordDocumentEditor.part02.js';
 import { wordVisibleTextLength } from './wordDocumentEditor.part03.js';
@@ -11,22 +12,22 @@ import { ensureWordChild, findParent, isWord } from './wordDocumentEditor.part09
 import { writeWordTextSelectionEdit } from './wordTextSelection.js';
 import { formatWordRunRange } from './runFormatting.js';
 
-export function writeWordComparisonEdits(context, edits, trackChanges, { revisionAuthor, revisionDate }) {
-    const word = name => node => node.kind === 'element' && isWord(node, name);
-    const textOnly = run => word('r')(run) && childOoxmlElements(run).every(node => word('rPr')(node) || word('t')(node));
-    const permission = node => word('permStart')(node) || word('permEnd')(node);
-    const editableParagraph = (paragraph,keepPermissions=false) => childOoxmlElements(paragraph).every(node =>
+export function writeWordComparisonEdits(context: WordAstContext, edits: any[], trackChanges: boolean, { revisionAuthor, revisionDate }: Record<string, any>) {
+    const word = (name: string) => (node: OoxmlXmlNode): node is OoxmlXmlElement => node.kind === 'element' && isWord(node, name);
+    const textOnly = (run: OoxmlXmlNode) => word('r')(run) && childOoxmlElements(run).every(node => word('rPr')(node) || word('t')(node));
+    const permission = (node: OoxmlXmlElement) => word('permStart')(node) || word('permEnd')(node);
+    const editableParagraph = (paragraph: OoxmlXmlElement,keepPermissions=false) => childOoxmlElements(paragraph).every(node =>
         word('pPr')(node) && !childOoxmlElements(node).some(word('sectPr')) || textOnly(node) || keepPermissions && permission(node));
     const date = trackChanges ? validatedRevisionMetadata({ author: revisionAuthor, date: revisionDate }) : undefined;
     const ids = trackChanges ? usedWordRevisionIds(context) : undefined;
-    const revision = (kind, children = []) => {
-        const id = nextNumericId(ids, 0);
-        ids.add(id);
-        return wordRevisionElement(context, kind, id, date.author, date.date, children);
+    const revision = (kind: string, children: OoxmlXmlElement[] = []) => {
+        const id = nextNumericId(ids!, 0);
+        ids!.add(id);
+        return wordRevisionElement(context, kind as Parameters<typeof wordRevisionElement>[1], id, date!.author, date!.date, children);
     };
     const paragraphIds = new Set(wordParagraphs(context).map((paragraph, index) => paragraphId(paragraph, index).toLowerCase()));
     let collisionId = 0x7F000000;
-    const newId = (proposed) => {
+    const newId = (proposed: string) => {
         let id = proposed;
         while (paragraphIds.has(id.toLowerCase())) id = 'word:para:' + (collisionId++).toString(16).toUpperCase();
         paragraphIds.add(id.toLowerCase());
@@ -61,7 +62,7 @@ export function writeWordComparisonEdits(context, edits, trackChanges, { revisio
         return { edit, paragraph, retainsPermissions };
     });
 
-    const markParagraph = (paragraph, kind) => {
+    const markParagraph = (paragraph: OoxmlXmlElement, kind: string) => {
         const properties = ensureWordChild(context, paragraph, 'pPr', 0);
         const paragraphMark = ensureWordChild(context, properties, 'rPr', properties.children.length);
         paragraphMark.children.push(revision(kind));
@@ -88,53 +89,53 @@ export function writeWordComparisonEdits(context, edits, trackChanges, { revisio
             }, trackChanges);
             continue;
         }
-        if (edit.start < 0 || edit.end < edit.start || edit.end > wordVisibleTextLength(paragraph)) {
+        if (edit.start < 0 || edit.end < edit.start || edit.end > wordVisibleTextLength(paragraph!)) {
             throw new RangeError('DOCX comparison edit is outside its paragraph');
         }
-        const prefix = splitWordChildrenAtOffset(context, paragraph.children, edit.start);
+        const prefix = splitWordChildrenAtOffset(context, paragraph!.children, edit.start);
         const middle = splitWordChildrenAtOffset(context, prefix.after, edit.end - edit.start);
-        const modified = edit.runs.map(run => createEditableRunNode(context, run));
+        const modified = edit.runs.map((run: any) => createEditableRunNode(context, run));
         if (!middle.before.filter(item => item.kind === 'element').every(textOnly)) {
             throw new Error('DOCX comparison replacement overlaps protected content');
         }
-        const deleted = trackChanges ? middle.before.filter(textOnly).map(run => deletedWordRun(context, run)) : [];
-        paragraph.children = [...prefix.before, ...(deleted.length ? [revision('del', deleted)] : []),
+        const deleted = trackChanges ? middle.before.filter(textOnly).map(run => deletedWordRun(context, run as OoxmlXmlElement)) : [];
+        paragraph!.children = [...prefix.before, ...(deleted.length ? [revision('del', deleted)] : []),
             ...(trackChanges && modified.length ? [revision('ins', modified)] : modified), ...middle.after];
     }
 
     const insertedAfter = new Map();
     for (const { edit, paragraph, before, after } of targets) {
         if (edit.kind === 'paragraph-format') {
-            if (trackChanges) patchTrackedParagraphFormat(context, paragraph, edit.format, { author: revisionAuthor, date: revisionDate });
-            else patchParagraphFormat(context, paragraph, edit.format);
+            if (trackChanges) patchTrackedParagraphFormat(context, paragraph!, edit.format, { author: revisionAuthor, date: revisionDate });
+            else patchParagraphFormat(context, paragraph!, edit.format);
         } else if (edit.kind === 'insert-paragraph' || edit.kind === 'move-paragraph') {
             let created;
             if (edit.kind === 'move-paragraph') {
                 if (trackChanges) {
                     created = structuredClone(paragraph);
-                    const attr = created.attributes.find(a => a.name.localName === 'paraId');
+                    const attr = created!.attributes.find(a => a.name.localName === 'paraId');
                     if (!attr) throw new Error('Tracked paragraph moves require a stable paragraph ID');
-                    attr.value = newId(edit.paragraphId).split(':').at(-1);
-                    markParagraph(paragraph, 'del');
+                    attr.value = newId(edit.paragraphId).split(':').at(-1)!;
+                    markParagraph(paragraph!, 'del');
                 } else {
-                    const source = context.body.children.indexOf(paragraph);
+                    const source = context.body.children.indexOf(paragraph!);
                     if (source < 0) throw new Error('DOCX comparison duplicate move');
                     context.body.children.splice(source, 1);
                     created = paragraph;
                 }
             } else created = createParagraph(context, edit.runs, edit.format, newId(edit.paragraphId));
-            if (trackChanges) markParagraph(created, 'ins');
+            if (trackChanges) markParagraph(created!, 'ins');
             const anchor = insertedAfter.get(after) ?? after;
             const siblingIndex = before ? context.body.children.indexOf(before) : context.body.children.indexOf(anchor) + 1;
             if (siblingIndex < 0 || !before && siblingIndex === 0) throw new Error('DOCX comparison insertion target changed');
-            context.body.children.splice(siblingIndex, 0, created);
+            context.body.children.splice(siblingIndex, 0, created!);
             if (!before) insertedAfter.set(after, created);
         }
     }
     for (const { edit, paragraph } of targets) {
         if (edit.kind !== 'delete-paragraph') continue;
-        if (trackChanges) markParagraph(paragraph, 'del');
-        else context.body.children.splice(context.body.children.indexOf(paragraph), 1);
+        if (trackChanges) markParagraph(paragraph!, 'del');
+        else context.body.children.splice(context.body.children.indexOf(paragraph!), 1);
     }
     if (!childOoxmlElements(context.body).some(node => word('p')(node) || word('tbl')(node))) {
         throw new Error('A DOCX comparison must retain a document body');

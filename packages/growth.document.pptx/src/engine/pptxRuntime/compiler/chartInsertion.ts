@@ -34,6 +34,6 @@ export function writePptxChartInsertion(entries: Map<string, Uint8Array>, insert
     id: relationshipId, type: profile.documentRelationships + '/chart',
     target: relativeTarget(context.slide.partPath, chartPart), targetMode: 'Internal',
   }] });
-  writePptxContentDrawing(tree, created.frame, insertion.placeholder);
+  writePptxContentDrawing(tree, created.frame, insertion.placeholder!);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }

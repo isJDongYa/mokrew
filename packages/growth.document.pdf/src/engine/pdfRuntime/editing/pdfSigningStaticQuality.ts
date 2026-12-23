@@ -105,7 +105,7 @@ function checkStaticRevision(model: PdfDocumentModel, fieldRef: Ref, signatureRe
   let matchedPage = false;
   for (const ref of pages.Kids) {
     const page = entriesOf(take(ref), 'Type Parent MediaBox Resources Contents Annots');
-    if (!page || !isName(page.Type, 'Page') || !samePdfRef(page.Parent, catalog?.Pages)
+    if (!page || !isName(page.Type, 'Page') || !samePdfRef(page.Parent as import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined, catalog?.Pages as Parameters<typeof samePdfRef>[1])
       || !rect(page.MediaBox) || page.MediaBox[0] !== 0 || page.MediaBox[1] !== 0 || page.MediaBox[2]! <= 0 || page.MediaBox[3]! <= 0
       || !entriesOf(page.Resources, '')) return false;
     const value = take(page.Contents);
@@ -113,14 +113,14 @@ function checkStaticRevision(model: PdfDocumentModel, fieldRef: Ref, signatureRe
     const stream = value as { dict: unknown; data: Buffer };
     if (entriesOf(stream.dict, 'Length')?.Length !== stream.data.length
       || !paintOnly(stream.data, page.MediaBox[2]!, page.MediaBox[3]!)) return false;
-    if (samePdfRef(ref, widget.P)) {
+    if (samePdfRef(ref, widget.P as import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined)) {
       if (!Array.isArray(page.Annots) || page.Annots.length !== 1 || !samePdfRef(page.Annots[0], fieldRef)) return false;
       matchedPage = true;
     } else if (page.Annots !== undefined) return false;
   }
 
   if (signatureRef) {
-    if (!samePdfRef(widget.V, signatureRef)) return false;
+    if (!samePdfRef(widget.V as import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined, signatureRef)) return false;
     const signature = entriesOf(take(signatureRef), 'Type Filter SubFilter M Name Reason ByteRange Contents Prop_Build');
     if (!isName(signature?.Type, 'Sig') || !isName(signature?.SubFilter, staticQualitySubFilter)
       || !signingBuildMatches(signature?.Prop_Build)) return false;
@@ -135,7 +135,7 @@ export function checkedStaticSigningSource(model: PdfDocumentModel, fieldRef: Re
   }));
   // The ordinary parser recovers certain ambiguous structures. Requiring an exact canonical byte roundtrip also
   // checks classic xref offsets, duplicate keys, unreferenced syntax and both file boundaries for this subset.
-  const canonical = writePdfWithFullCrossReference(objects, { Root: model.trailer.entries.Root }, '1.7');
+  const canonical = writePdfWithFullCrossReference(objects as Parameters<typeof writePdfWithFullCrossReference>[0], { Root: model.trailer.entries.Root }, '1.7');
   return canonical.equals(model.originalBytes);
 }
 

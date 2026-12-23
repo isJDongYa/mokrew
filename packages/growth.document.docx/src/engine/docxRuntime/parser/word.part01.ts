@@ -256,7 +256,7 @@ function parseOwnedWordStories(pkg: OfficePackage, owner: string, relationships:
     return { comments, footnotes, endnotes, noteSpecialStories };
 }
 
-export function parseWordContent(pkg: OfficePackage<import('../ast/xmlPart.js').DocxXmlPart>, addResource: (...args: any[]) => any, documentPart = resolveOfficeDocumentPart(pkg, 'word/document.xml')) {
+export function parseWordContent(pkg: OfficePackage<import('../ast/xmlPart.js').DocxXmlPart> & { restorableBodyOutlines?: Set<string>; pictureBytes?: (path: string) => Uint8Array | undefined }, addResource: (...args: any[]) => any, documentPart = resolveOfficeDocumentPart(pkg, 'word/document.xml')) {
     const namespaceAudit = wordNamespaceAudit();
     pkg = { ...pkg, namespaceAudit };
     const schemaFamilies = {};
@@ -710,7 +710,7 @@ function collapseWordMoveRevisionSide(revisions: any[], type: string) {
 
 function parseWordMovePairMetadata(body: unknown) {
     const output = new Map();
-    for (const group of completeWordMovePairs(collectWordMoveRanges(body))) {
+    for (const group of completeWordMovePairs(collectWordMoveRanges(body as OoxmlXmlElement))) {
         for (const range of group) {
             for (const id of range.revisionIds) output.set(id, { moveName: range.name });
         }

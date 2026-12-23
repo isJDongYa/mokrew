@@ -10,10 +10,7 @@ import { retainWorkbookCompatibilityLexicals } from '../spreadsheet/compatibilit
 import { validateXlsxPackageForSave } from '../spreadsheet/validation.js';
 import { materializeXlsxWorkbookAst } from './workbook.js';
 
-type WorkbookSnapshot = {
-  kind: 'xlsx.workbook-ast';
-  source: XlsxPackageSource;
-};
+type WorkbookSnapshot = import('../spreadsheet/spreadsheetTypes.js').SpreadsheetSnapshot & { source: XlsxPackageSource };
 type CompilationOptions = {
   mode?: 'incremental' | 'full';
   inspect?: (output: ReadonlyMap<string,Uint8Array>) => void;

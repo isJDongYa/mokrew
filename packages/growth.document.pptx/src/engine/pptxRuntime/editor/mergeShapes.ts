@@ -154,7 +154,7 @@ function planPptxShapeMerge(ast: Parameters<typeof deletePptxAstShape>[0], comma
   const slide = ast.presentation.slides.find((item: { id: string }) => item.id === command.slideId);
   if (!slide) throw new Error('PPTX slide was not found');
   const located = ids.map(id => {
-    const entry = locateShape(slide.elements, id);
+    const entry = locateShape(slide.elements as Parameters<typeof locateShape>[0], id);
     if (!entry) throw new Error('PPTX shape was not found: ' + id);
     return entry;
   });
@@ -164,7 +164,7 @@ function planPptxShapeMerge(ast: Parameters<typeof deletePptxAstShape>[0], comma
   }
   const selected = new Set(ids.map(pptxLocalReferenceId));
   const consumed = new Set(ids.slice(1).map(pptxLocalReferenceId));
-  if (hasAttachedEndpoints(slide.elements, selected) || hasTimingTargets(slide.timing,command.operation==='fragment'?selected:consumed)) {
+  if (hasAttachedEndpoints(slide.elements as Parameters<typeof hasAttachedEndpoints>[0], selected) || hasTimingTargets(slide.timing,command.operation==='fragment'?selected:consumed)) {
     throw new Error('Disconnect attached connectors or move effects from the other selected shapes before merging');
   }
   const models = located.map(({ shape }) => {
@@ -243,10 +243,10 @@ export function editPptxAstMergeShapes(ast: Parameters<typeof deletePptxAstShape
     for (const changed of duplicate.changedNodeIds) changedNodeIds.add(changed);
     if (original.text) {
       const target = next.presentation.slides.find((page:typeof slide)=>page.id===slide.id);
-      const clear = replaceDrawingText(next,target,{ kind:'presentation.setShapeText',slideId:slide.id,shapeId:id,
+      const clear = replaceDrawingText(next,target!,{ kind:'presentation.setShapeText',slideId:slide.id,shapeId:id,
         paragraphs:[{runs:[{text:''}]}] },undefined);
       if (!clear || !('ast' in clear)) throw new Error('Unable to separate the fragment caption');
-      next = clear.ast;
+      next = clear.ast as typeof next;
     }
   }
   const nodeId = `pptx:shape:${slide.id}:${shapeId}`;
@@ -258,7 +258,7 @@ export function editPptxAstMergeShapes(ast: Parameters<typeof deletePptxAstShape
     return result;
   };
   const slides = next.presentation.slides.map((page: typeof slide) => page.id === slide.id ? Object.freeze({ ...page,
-    elements: replace(page.elements),
+    elements: replace(page.elements as Parameters<typeof replace>[0]),
     ...(page.directElements ? { directElements: replace(page.directElements) } : {}),
   }) : page);
   changedNodeIds.add(nodeId);

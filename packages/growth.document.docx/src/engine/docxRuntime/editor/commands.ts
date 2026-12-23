@@ -717,7 +717,7 @@ export function prepareDocxCommand(ast: WordSessionSnapshot, command: WordDocume
     }
     const target=readWordReferenceTarget(ast,command,fieldContext.filePath);
     const value=evaluateWordReferenceField(ast as Parameters<typeof evaluateWordReferenceField>[0],result.instruction,command,
-      {document:target.document,pagination:command.referencePagination});
+      {document:target.document as Parameters<typeof evaluateWordReferenceField>[0],pagination:command.referencePagination});
     if (value===undefined) throw new Error('请先为主文档和引用文档分页，并核对索引标记');
     const writes=[{paragraphId:result.paragraphId,ordinal:result.ordinal,instruction:result.instruction,result:value,dirty:false}];
     assertWordFieldPermissions(ast.word as Parameters<typeof assertWordFieldPermissions>[0],ast.container.documentPart,writes,[result.id,command.fieldId]);

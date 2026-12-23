@@ -29,7 +29,7 @@ function appendQuartzShadow(context: PdfExtGStateContext,graphics: PdfDictValue)
     if (!space || components.length!==pdfColorComponentCount(space)+1) return;
     const color=colorFromPdfPaintingSpace(colorContext,space,components.slice(0,-1));
     if (!color?.every(Number.isFinite)) return;
-    renderOps.push({type:'setQuartzShadow',shadow:{offset,radius,color,alpha:clampPdfUnitInterval(components.at(-1))}});
+    renderOps.push({type:'setQuartzShadow',shadow:{offset,radius,color,alpha:clampPdfUnitInterval(components.at(-1)!)}});
 }
 export function applyPdfExtGState(context: PdfExtGStateContext, name: string): void {
     const { renderOps, state, textOperationState, objects, resources, resolveSoftMaskGroupCommands, } = context;
@@ -52,7 +52,7 @@ export function applyPdfExtGState(context: PdfExtGStateContext, name: string): v
     if (Array.isArray(dash) && Array.isArray(dash[0])) {
         const dashArray = dash[0].filter((entry) => typeof entry === 'number' && Number.isFinite(entry));
         const dashPhase = typeof dash[1] === 'number' ? dash[1] : 0;
-        applyPdfDash(renderOps, state, dashArray, dashPhase);
+        applyPdfDash(renderOps, state, dashArray as number[], dashPhase);
     }
     const renderingIntent = nameValue(dictValue(objects, extGState, 'RI'));
     if (renderingIntent) {

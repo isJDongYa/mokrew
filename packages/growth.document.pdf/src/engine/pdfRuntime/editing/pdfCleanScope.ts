@@ -136,7 +136,7 @@ function valuesHaveNestedContent(ast:Parameters<typeof readPdfAstContentStream>[
 }
 
 export function cleanPolicy(model:Model, values:unknown[], selected:Set<string>, removed:Set<unknown>){
-    const state=inspectCleanScope(model,values);
+    const state=inspectCleanScope(model,values as Parameters<typeof inspectCleanScope>[1]);
     const {fields,notes,scripts,hidden,names,form,counts}=state;
     const edits=new Map<Dictionary,Dictionary>();
     const dropKeys=(d:Dictionary,keys:string[])=>{

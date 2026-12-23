@@ -143,7 +143,7 @@ export function applyXlsxAddAttachmentEdit(entries: Map<string, Uint8Array>, edi
 }
 
 export function applyXlsxAddCheckboxEdit(entries: OoxmlArchiveEntries, edit: Record<string, any>) {
-    insertXlsxCheckbox(entries,edit,(archive: any,context: Record<string, any>,command: Record<string, any>,anchor: any,shapeId: string)=>{
+    insertXlsxCheckbox(entries as Map<string, Uint8Array<ArrayBufferLike>>,edit,(archive: any,context: Record<string, any>,command: Record<string, any>,anchor: any,shapeId: string)=>{
         const drawing=ensureDrawing(archive,{inspection:context.pack,sheet:context.sheet});
         const id=String(shapeId);
         const xdr=drawing.root.name.namespaceUri;
@@ -536,7 +536,7 @@ function chartEditingContext(entries: OoxmlArchiveEntries, edit: SpreadsheetEdit
         const flag=firstOoxmlElement(firstOoxmlElement(root,ns,'chart')!,ns,'plotVisOnly');
         if(unionHint&&!['0','false'].includes(getOoxmlAttribute(flag,'','val')!)){
             const {visible}=chartSourcePositions(entries,context,unionHint[0]!.full,true,new Map())??{};
-            hiddenCategories=resolveChartExclusions(excluded,unionHint,chartReferenceReader(entries,context),visible);
+            hiddenCategories=resolveChartExclusions(excluded as Parameters<typeof resolveChartExclusions>[0],unionHint,chartReferenceReader(entries,context),visible);
         }
         if(hiddenSeries.length||hiddenCategories.length){
             const descriptor={root,area,ns,prefix:root.name.prefix,context};
@@ -553,7 +553,7 @@ function chartEditingContext(entries: OoxmlArchiveEntries, edit: SpreadsheetEdit
             // change) projects the same exclusions a second time.
             if(!firstOoxmlElement(root,ns,'pivotSource'))
                 populateChartCaches(descriptor,chartReferenceReader(entries,context));
-            projectChartPointIndices(entries,descriptor,undefined,new Set(hiddenCategories));
+            projectChartPointIndices(entries,descriptor,undefined,new Set(hiddenCategories as number[]));
             editChartSelection(descriptor,{series:hiddenSeries,categories:hiddenCategories});
         }
     }
@@ -1598,7 +1598,7 @@ function qualifyStandaloneChartReferences(entries: Map<string, Uint8Array>,part:
 function drawingContext(entries: OoxmlArchiveEntries, sheetId: string, allowChartSheet=false) {
     if (!sheetId) throw new TypeError('XLSX drawing sheetId must not be empty');
     const inspection = inspectXlsxPackage(entries);
-    const workbook = parseXlsxWorkbookModel(entries);
+    const workbook = parseXlsxWorkbookModel(entries as Map<string, Uint8Array<ArrayBufferLike>>);
     const sheet = workbook.sheets.find(({ id }: { id: string }) => id === sheetId);
     if (!sheet || sheet.kind !== 'worksheet' && !(allowChartSheet && sheet.kind==='chartSheet')) throw new Error(`XLSX editable worksheet was not found: ${sheetId}`);
     return { inspection, workbook, sheet };
@@ -2221,7 +2221,7 @@ function chartSourcePositions(entries: OoxmlArchiveEntries,context: Record<strin
     return {visible,hidden};
 }
 
-function projectChartPointIndices(entries: OoxmlArchiveEntries,{context,root,area,ns,prefix}: Record<string, any>,seriesIndex?: number,importExclusions?: Set<string>) {
+function projectChartPointIndices(entries: OoxmlArchiveEntries,{context,root,area,ns,prefix}: Record<string, any>,seriesIndex?: number,importExclusions?: Set<number>) {
     if(firstOoxmlElement(root,ns,'pivotSource'))return;
     const flag=firstOoxmlElement(firstOoxmlElement(root,ns,'chart')!,ns,'plotVisOnly');
     const visibleOnly=!flag||!['0','false'].includes(getOoxmlAttribute(flag,'','val')!);

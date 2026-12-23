@@ -45,7 +45,7 @@ export function createPdfFromTemplate(source: Uint8Array | undefined, previewOnl
       : blocker.code === 'encryption' ? '重写受保护的文件需要明确的加密策略。' : blocker.message;
     throw new Error('PDF 模板不可用。' + reason);
   }
-  const structure = describePdfStart(ast);
+  const structure = describePdfStart(ast as Parameters<typeof describePdfStart>[0]);
   const description = planRecovery ? {structure,recovery:planRecovery.recovery} : {structure};
   if (previewOnly) return description;
   const bytes = compilePdfDocumentAst(ast, { mode: 'full' });

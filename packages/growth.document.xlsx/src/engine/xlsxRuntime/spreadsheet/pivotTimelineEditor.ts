@@ -1,8 +1,10 @@
-// @ts-nocheck
+import type { SpreadsheetEdit, SpreadsheetSnapshot } from './spreadsheetTypes.js';
+import type { OoxmlArchiveEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
-import { readArchiveText,writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { childOoxmlElements,firstOoxmlElement,getOoxmlAttribute,ooxmlElement,ooxmlName,parseOoxmlXml,
-  serializeOoxmlXml,setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import '@mokrew/document/opc/opc/package';
+import {
+  childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute,
+} from '@mokrew/document/opc/ooxml/xmlAst';
 import { readXlsxTimelineDrawing } from '../ast/pivotMetadataView.js';
 import { planXlsxPivotRevision } from '../ast/pivotRevision.js';
 import { applyXlsxPivotRevisionParts } from './pivotDefinitionEditor.js';
@@ -11,19 +13,19 @@ import { timelineDay } from './timelineDate.js';
 import { xlsxDateTimeToSerial } from './dateSerial.js';
 
 const filterName='MokrewTimelineRange';
-const key=local=>ooxmlName('',local,'');
-const get=(node,local)=>getOoxmlAttribute(node,'',local);
-const set=(node,local,value)=>setOoxmlAttribute(node,key(local),String(value));
-const same=(left,right)=>left.toLocaleLowerCase('und')===right.toLocaleLowerCase('und');
+const key=(local: string)=>ooxmlName('',local,'');
+const get=(node: OoxmlXmlElement,local: string)=>getOoxmlAttribute(node,'',local);
+const set=(node: OoxmlXmlElement | undefined,local: string,value: string)=>setOoxmlAttribute(node!,key(local),String(value));
+const same=(left: Record<string, any>,right: Record<string, any>)=>left.toLocaleLowerCase('und')===right.toLocaleLowerCase('und');
 
-function readPart(entries,part){
+function readPart(entries: OoxmlArchiveEntries,part: string){
   const document=readXlsxPartTree(entries, part);
   const root=document.children.find(node=>node.kind==='element');
   if(!root)throw new Error('Missing native timeline XML part '+part);
   return {document,root};
 }
 
-function calendar(raw){
+function calendar(raw: string){
   if(typeof raw!=='string'||!/^\d{4}-\d{2}-\d{2}$/u.test(raw)) throw new Error('Choose valid dates for this timeline');
   const date=new Date(raw+'T00:00:00Z');
   if(!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==raw||date.getUTCFullYear()<1900)
@@ -31,22 +33,22 @@ function calendar(raw){
   return {year:date.getUTCFullYear(),month:date.getUTCMonth()+1,day:date.getUTCDate()};
 }
 
-export function applyXlsxPivotTimeline(entries,ast,command){
+export function applyXlsxPivotTimeline(entries: Map<string, Uint8Array>,ast: SpreadsheetSnapshot,command: SpreadsheetEdit){
   const {pivotLinks,pivotTables,pivotCacheDefinitions}=ast.workbook.advancedData??{};
   const sheet=ast.worksheets.get(command.sheetId);
   const drawing=sheet&&readXlsxTimelineDrawing(ast.workbook.advancedData,sheet.partPath,command.name,ast.workbook.sheets);
   const control=drawing?.selectable&&drawing.cachePart===command.cachePart
-    ? pivotLinks?.timelines.find(item=>item.partPath===drawing.cachePart) : undefined;
+    ? pivotLinks?.timelines.find((item: Record<string, unknown>)=>item.partPath===drawing.cachePart) : undefined;
   if(!sheet||sheet.protection?.sheet||!control) throw new Error('This timeline is not available for range editing');
   // Select by the consumer's own shared item order. The separate
   // timeline cache can contain the same dates at different indices.
-  const cache=pivotCacheDefinitions.find(item=>item.partPath===drawing.consumers[0].cachePart);
-  const field=cache?.fields.find(item=>same(item.name,control.field));
-  const reports=control.references.map(reference=>pivotTables.find(table=>{
+  const cache=pivotCacheDefinitions.find((item: Record<string, unknown>)=>item.partPath===drawing.consumers[0].cachePart);
+  const field=cache?.fields.find((item: Record<string, any>)=>same(item.name,control.field));
+  const reports=control.references.map((reference: Record<string, any>)=>pivotTables.find((table: Record<string, any>)=>{
     const owner=ast.workbook.sheets.find(item=>item.partPath===table.sourcePart);
     return owner?.sheetId===reference.sheetId&&same(table.name,reference.name);
   }));
-  if(!cache||!field||!reports.length||reports.some(report=>!report)) throw new Error('The timeline references an unavailable PivotTable cache');
+  if(!cache||!field||!reports.length||reports.some((report: unknown)=>!report)) throw new Error('The timeline references an unavailable PivotTable cache');
   const firstDate=calendar(command.start);
   const lastDate=calendar(command.end);
   const {start,end}=command;
@@ -66,9 +68,9 @@ export function applyXlsxPivotTimeline(entries,ast,command){
   }
   const primary=reports[0];
   const destination=ast.workbook.sheets.find(item=>item.partPath===primary.sourcePart);
-  const plan=planXlsxPivotRevision(ast,{...command,sheetId:destination.id,pivotId:primary.id},{
-    cachePart:cache.partPath,controlPart:control.partPath,field:field.index,pivots:new Set(reports.map(item=>item.id)),
-    axisSelections:new Map([[field.index,new Set(field.sharedItems.flatMap((value,index)=>{
+  const plan=planXlsxPivotRevision(ast,{...command,sheetId:destination!.id,pivotId:primary.id},{
+    cachePart:cache.partPath,controlPart:control.partPath,field:field.index,pivots:new Set(reports.map((item: Record<string, unknown>)=>item.id)),
+    axisSelections:new Map([[field.index,new Set(field.sharedItems.flatMap((value: unknown,index: number)=>{
       if(field.sharedItemTypes?.[index]!=='d')return [];
       const day=timelineDay(String(value));
       return day>=start&&day<=end?[index]:[];
@@ -77,7 +79,7 @@ export function applyXlsxPivotTimeline(entries,ast,command){
   applyXlsxPivotRevisionParts(entries,plan);
   for(const report of reports) writeDateFilter(entries,report.partPath,field.index,firstSerial,lastSerial,clear);
   const {document,root}=readPart(entries,control.partPath);
-  const state=firstOoxmlElement(root,x15,'state');
+  const state=firstOoxmlElement(root,x15,'state')!;
   let selection=firstOoxmlElement(state,x15,'selection');
   if(clear){
     if(selection)state.children.splice(state.children.indexOf(selection),1);
@@ -94,10 +96,10 @@ export function applyXlsxPivotTimeline(entries,ast,command){
   writeXlsxPartTree(entries, control.partPath, document);
 }
 
-function writeDateFilter(entries,part,field,min,max,clear){
+function writeDateFilter(entries: Map<string, Uint8Array>,part: string,field: string,min: number,max: number,clear: boolean){
   const {document,root}=readPart(entries,part);
   const ns=root.name.namespaceUri;
-  const create=(local,children=[],attributes={})=>ooxmlElement(ooxmlName(root.name.prefix,local,ns),
+  const create=(local: string,children: OoxmlXmlElement[]=[],attributes: Record<string, unknown>={})=>ooxmlElement(ooxmlName(root.name.prefix,local,ns),
     Object.entries(attributes).map(([name,value])=>({name:key(name),value:String(value)})),children);
   const comparisons=create('customFilters',[
     create('customFilter',[],{operator:'greaterThanOrEqual',val:min}),

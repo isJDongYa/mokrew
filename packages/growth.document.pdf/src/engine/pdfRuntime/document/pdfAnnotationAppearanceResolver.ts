@@ -33,7 +33,7 @@ export function pdfAnnotationRequiresPaintedAppearance(document: PdfAnnotationAp
 }
 export function pdfAnnotationAppearanceValue(objects: Map<string, PdfIndirectObject>,annotation: Record<string, any>,phase='N') {
     // A popup is shown by the viewer and cannot have an appearance stream of its own.
-    if (pdfNameValue(pdfDictValue(objects, annotation, 'Subtype')) === 'Popup') return null;
+    if (pdfNameValue(pdfDictValue(objects, annotation as PdfDictValue | null | undefined, 'Subtype')) === 'Popup') return null;
     const appearance = pdfDictFromValue(resolvePdfValue(objects, annotation.entries.AP));
     const entry=appearance?.entries[phase] ?? appearance?.entries.N;
     const direct = pdfStreamFromValue(resolvePdfValue(objects, entry));
@@ -44,7 +44,7 @@ export function pdfAnnotationAppearanceValue(objects: Map<string, PdfIndirectObj
     if (!states) {
         return null;
     }
-    const stateName = pdfNameValue(pdfDictValue(objects, annotation, 'AS'));
+    const stateName = pdfNameValue(pdfDictValue(objects, annotation as PdfDictValue | null | undefined, 'AS'));
     const matches=(value: PdfValue | undefined)=>Boolean(pdfStreamFromValue(resolvePdfValue(objects,value)));
     if (stateName) return matches(states.entries[stateName]) ? states.entries[stateName] : null;
     if (matches(states.entries.Off)) return states.entries.Off;
@@ -125,7 +125,7 @@ export function pdfGeneratedFreeTextInputs(document: Record<string, any>, annota
     if (typeof Contents!=='string' || !/^[\x09\x0a\x0d\x20-\x7e\xa0-\xff]{1,8192}$/u.test(Contents)
         || typeof DA!=='string' || DA.length>256 || !/^\/(?:Helv|Helvetica)\s+\d+(?:\.\d+)?\s+Tf(?:\s+[\d.]+){1,3}\s+(?:rg|g)\s*$/u.test(DA.trim())
         || !Array.isArray(Rect) || Rect.length!==4 || !Rect.every(Number.isFinite)
-        || Rect[2]<=Rect[0] || Rect[3]<=Rect[1]) return;
+        || Rect[2]!<=Rect[0]! || Rect[3]!<=Rect[1]!) return;
     return values;
 }
 

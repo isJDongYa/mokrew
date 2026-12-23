@@ -11,7 +11,7 @@ export function editPptxAstImageProperties(ast: PresentationSnapshot, command: P
   const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = ast.presentation.slides[slideIndex];
-  const image = findElement(slide.elements, command.shapeId);
+  const image = findElement(slide!.elements, command.shapeId);
   if (!image) throw new Error(`PPTX shape was not found: ${command.shapeId}`);
   if (effectEdit) {
     if (image.type !== 'image' || !image.pictureEffectMarkup) {
@@ -20,7 +20,7 @@ export function editPptxAstImageProperties(ast: PresentationSnapshot, command: P
     const markup = editPptxPictureEffectMarkup(image.pictureEffectMarkup, command as Parameters<typeof editPptxPictureEffectMarkup>[1]);
     if (markup === image.pictureEffectMarkup) return noChange(ast);
     const projection = projectPptxPictureEffectMarkup(markup.effects.map(({ value }) => value));
-    return updateImage(ast, slide, slideIndex, image, 'pictureEffectMarkup', { pictureEffectMarkup: markup, ...projection },
+    return updateImage(ast, slide!, slideIndex, image, 'pictureEffectMarkup', { pictureEffectMarkup: markup, ...projection },
       { property: 'pictureEffects', before: image.pictureEffects, after: projection.pictureEffects },
       { kind: 'pptx.internal.restore', commandKind: command.kind });
   }
@@ -40,9 +40,9 @@ export function editPptxAstImageProperties(ast: PresentationSnapshot, command: P
     const placement=normalizePictureFillPlacement({mode:command.fillMode,tile:{...image.tile,...command.tile}});
     const after={fillMode:placement.mode,tile:(placement as typeof placement & { tile: any }).tile};
     if (JSON.stringify(before)===JSON.stringify(after)) return noChange(ast);
-    return updateImage(ast,slide,slideIndex,image,'fillMode',after,
+    return updateImage(ast,slide!,slideIndex,image,'fillMode',after,
       {property:'fillMode',before,after},
-      {kind:command.kind,slideId:slide.id,shapeId:image.id,...before});
+      {kind:command.kind,slideId:slide!.id,shapeId:image.id,...before});
   }
   const property='crop';
   const value=validatedDrawingCrop(command.crop);
@@ -58,11 +58,11 @@ export function editPptxAstImageProperties(ast: PresentationSnapshot, command: P
   }
   if (frame && Object.entries(frame).every(([key, value]) => image.bounds[key as keyof typeof image.bounds] === value)) frame = undefined;
   if (!changedValue && !frame) return noChange(ast);
-  return updateImage(ast, slide, slideIndex, image, changedValue ? property : 'transform',
+  return updateImage(ast, slide!, slideIndex, image, changedValue ? property : 'transform',
     { ...(changedValue ? { [property]: value } : {}), ...(frame ? { bounds: frame, transformExplicit: true } : {}) },
     changedValue ? { property, before: previous, after: value } : undefined, frame
       ? { kind: 'pptx.internal.restore', commandKind: command.kind }
-      : { kind: command.kind, slideId: slide.id, shapeId: image.id, [property]: previous }, frame);
+      : { kind: command.kind, slideId: slide!.id, shapeId: image.id, [property]: previous }, frame);
 }
 
 function updateImage(ast: PresentationSnapshot, slide: PresentationSlide, slideIndex: number, image: Record<string, any>, dirtyField: string, values: Record<string, any>, change: Record<string, any> | undefined, inverse: any, frame?: Record<string, any>) {

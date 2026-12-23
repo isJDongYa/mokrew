@@ -1,7 +1,8 @@
-// @ts-nocheck
+import type { PresentationSlide } from '../presentationTypes.js';
+import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
-import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, firstOoxmlElement, ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
 import { capturePptxTiming, pptxTimingNodeIds } from '../ast/timingModel.js';
 import { pptxLocalReferenceId, pptxTimingNodeReference, pptxTimingTargetReference } from '../ast/timingReferences.js';
 
@@ -9,13 +10,13 @@ const timeLists = new Set(['tnLst', 'childTnLst', 'subTnLst']);
 const conditionalLists = new Set(['stCondLst', 'endCondLst', 'prevCondLst', 'nextCondLst']);
 const behaviorNodes = new Set(['anim', 'animClr', 'animEffect', 'animMotion', 'animRot', 'animScale', 'cmd', 'set']);
 
-export function removePptxShapeTiming(slide, deleted) {
+export function removePptxShapeTiming(slide: PresentationSlide, deleted: ReadonlySet<string>) {
   const before = slide.timing;
   if (!before) return;
   const namespace = before.name.namespaceUri;
   const removedShapes = new Set([...deleted].map(pptxLocalReferenceId));
   const removedTimeNodes = new Set();
-  const timeIds = node => new Set(pptxTimingNodeIds(node).map(pptxLocalReferenceId));
+  const timeIds = (node: Record<string, unknown>) => new Set(pptxTimingNodeIds(node).map(pptxLocalReferenceId));
   let timing = before;
   for (;;) {
     const previous = timing;
@@ -29,26 +30,26 @@ export function removePptxShapeTiming(slide, deleted) {
   const root = ooxmlElement(ooxmlName(slide.timingPrefix ?? 'p', 'sld', namespace),
     slide.timingAttributes ?? [], timing ? [timing] : []);
   const [effective] = processMarkupCompatibility({ kind:'document', children:[root] }, SUPPORTED_PPTX_NAMESPACES).children;
-  const presentationTiming = firstOoxmlElement(effective, namespace, 'timing');
+  const presentationTiming = firstOoxmlElement(effective!, namespace, 'timing');
   return capturePptxTiming(timing, presentationTiming);
 
-  function prune(node) {
+  function prune(node: OoxmlXmlNode): any {
     if (node.kind !== 'element') return node;
     const name = node.name.namespaceUri === namespace ? node.name.localName : '';
     if (removedShapes.has(pptxTimingTargetReference(node, namespace))
       || removedTimeNodes.has(pptxTimingNodeReference(node, namespace))) return;
 
     const edited = node.children.map(prune);
-    if (edited.every((child, i) => child === node.children[i])) return node;
+    if (edited.every((child: unknown, i: number) => child === node.children[i])) return node;
     const next = { ...node, children:edited.filter(Boolean) };
-    const child = (parent, key) => firstOoxmlElement(parent, namespace, key);
-    const lost = key => child(node, key) && !child(next, key);
+    const child = (parent: any, key: string) => firstOoxmlElement(parent, namespace, key);
+    const lost = (key: string) => child(node, key) && !child(next, key);
     const oldElements = childOoxmlElements(node);
     const noElements = childOoxmlElements(next).length === 0;
 
     // Preserve unrelated branches and end handles. A surviving start condition still
     // starts its own timing node. An empty targeted effect must never become a generic click.
-    if (['cond', 'endSync'].includes(name) && edited.some(item => !item)) return;
+    if (['cond', 'endSync'].includes(name) && edited.some((item: unknown) => !item)) return;
     if (name === 'spTgt' && lost('subSp')) return;
     if (name === 'tgtEl' && oldElements.length && noElements) return;
     if (conditionalLists.has(name) || timeLists.has(name) || name === 'bldLst' || name === 'timing') {

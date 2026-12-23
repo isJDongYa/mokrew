@@ -1,13 +1,13 @@
-// @ts-nocheck
+import type { PdfDictValue, PdfIndirectObject, PdfRefValue, PdfValue } from '../syntax/valueTypes.js';
 import { pdfDictFromValue, pdfDictValue, pdfNumberArray, pdfNumericValue, pdfStreamFromValue, resolvePdfValue, } from '../syntax/pdfValueAccessors.js';
 import { isPdfDict, isPdfName, isPdfRef, objectKey, } from '../syntax/pdfValues.js';
 const PAGE_TREE_DEPTH_LIMIT = 256;
 const PAGE_TREE_NODE_LIMIT = 100_000;
-function normalizePdfRotation(value) {
+function normalizePdfRotation(value: number) {
     const normalized = ((Math.round(value / 90) * 90) % 360 + 360) % 360;
     return normalized === 90 || normalized === 180 || normalized === 270 ? normalized : 0;
 }
-function collectPageContentStreams(objects, page) {
+function collectPageContentStreams(objects: Map<string, PdfIndirectObject>, page: PdfDictValue) {
     const contents = pdfDictValue(objects, page, 'Contents');
     if (Array.isArray(contents)) {
         return contents
@@ -17,10 +17,10 @@ function collectPageContentStreams(objects, page) {
     const stream = pdfStreamFromValue(contents);
     return stream ? [stream] : [];
 }
-function hasPdfDictEntry(dict, key) {
+function hasPdfDictEntry(dict: PdfDictValue, key: string) {
     return Object.prototype.hasOwnProperty.call(dict.entries, key);
 }
-function pageAttributeSource(objectType, objectRef) {
+function pageAttributeSource(objectType: 'Page' | 'Pages', objectRef: PdfRefValue | null) {
     return {
         objectType,
         objectRef,
@@ -34,7 +34,7 @@ function defaultPageAttributeSource() {
         inherited: false,
     };
 }
-function pageInheritance(ancestors, resources, mediaBox, cropBox, rotation) {
+function pageInheritance(ancestors: PdfRefValue[], resources: Record<string, any>, mediaBox: Record<string, any>, cropBox: Record<string, any>, rotation: Record<string, any>) {
     return {
         ancestors: ancestors.map((entry) => ({ ...entry })),
         attributes: {
@@ -45,7 +45,7 @@ function pageInheritance(ancestors, resources, mediaBox, cropBox, rotation) {
         },
     };
 }
-function backEdge(owner,kids,index,target,empty = false) {
+function backEdge(owner: PdfRefValue,kids: PdfValue,index: number,target: PdfRefValue,empty = false) {
     const objectRef = refKey(owner).replace(' ',':');
     const targetRef = refKey(target).replace(' ',':');
     const kidsRef = isPdfRef(kids) ? refKey(kids).replace(' ',':') : undefined;
@@ -54,22 +54,22 @@ function backEdge(owner,kids,index,target,empty = false) {
         + (empty ? ' without any readable pages' : '') + ' at ' + details),
         {code:'pdf-pages.back-edge',objectRef,index,targetRef,...(kidsRef ? {kidsRef} : {})});
 }
-function pageTreeFieldError(ref,key,message) {
+function pageTreeFieldError(ref: PdfRefValue | null,key: string,message: string) {
     return Object.assign(new Error(message),{code:'pdf-pages.invalid-field',
         objectRef:ref?refKey(ref).replace(' ',':'):'Catalog',key});
 }
-export function recoverPdfPageTree(objects, catalog, strict = false) {
-    const repairs = [];
-    const pages = collectPdfPages(objects, catalog, strict ? undefined : repairs);
+export function recoverPdfPageTree(objects: Map<string, PdfIndirectObject>, catalog: PdfDictValue, strict = false) {
+    const repairs: any[] = [];
+    const pages = collectPdfPages(objects, catalog, (strict ? undefined : repairs)!);
     if (repairs.length && !pages.length) {
         const repair = repairs.find(item=>item.diagnostic.omitted.length);
-        const kids = referencedDict(objects,repair.ref).entries.Kids;
+        const kids = referencedDict(objects,repair.ref)!.entries.Kids;
         const index = repair.diagnostic.omitted[0].index;
-        throw backEdge(repair.ref,kids,index,resolvePdfValue(objects,kids)[index],true);
+        throw backEdge(repair.ref,kids!,index,(resolvePdfValue(objects,kids) as PdfRefValue[])[index]!,true);
     }
     return { pages, repairs };
 }
-export function collectPdfPages(objects, catalog, repairs) {
+export function collectPdfPages(objects: Map<string, PdfIndirectObject>, catalog: PdfDictValue, repairs: any[]) {
     const pagesRootRef = catalog?.entries?.Pages;
     if (pagesRootRef === undefined) {
         if (!repairs) throw pageTreeFieldError(null,'Pages','PDF Catalog Pages is missing');
@@ -81,13 +81,13 @@ export function collectPdfPages(objects, catalog, repairs) {
         if (!repairs) throw pageTreeFieldError(null,'Pages','PDF Catalog Pages reference is unresolved');
         return [];
     }
-    const pages = [];
+    const pages: any[] = [];
     const visiting = new Set();
     const visited = new Set();
     let visitedCount = 0;
-    const walk = (node, nodeRef, parentRef, inherited, depth) => {
+    const walk = (node: PdfDictValue, nodeRef: PdfRefValue | null, parentRef: PdfRefValue | null, inherited: Record<string, any>, depth: number) => {
         if (depth > PAGE_TREE_DEPTH_LIMIT) throw new Error(`PDF Page Tree exceeds depth limit ${PAGE_TREE_DEPTH_LIMIT}`);
-        const key = refKey(nodeRef);
+        const key = refKey(nodeRef!);
         if (visiting.has(key)) throw new Error('PDF Page Tree contains a cycle');
         if (visited.has(key)) throw new Error('PDF Page Tree contains a duplicate Page or Pages reference');
         visiting.add(key);
@@ -96,7 +96,7 @@ export function collectPdfPages(objects, catalog, repairs) {
         if (visitedCount > PAGE_TREE_NODE_LIMIT) throw new Error(`PDF Page Tree exceeds node limit ${PAGE_TREE_NODE_LIMIT}`);
         const type = isPdfName(node.entries.Type) ? node.entries.Type.value : undefined;
         if (type !== 'Page' && type !== 'Pages') throw pageTreeFieldError(nodeRef,'Type',`PDF Page Tree node has invalid Type: ${type ?? 'missing'}`);
-        if (parentRef ? !sameRef(node.entries.Parent, parentRef) : pdfDictValue(objects, node, 'Parent') !== undefined) {
+        if (parentRef ? !sameRef(node.entries.Parent as PdfRefValue, parentRef) : pdfDictValue(objects, node, 'Parent') !== undefined) {
             assertAcyclicParents(objects, nodeRef);
             throw pageTreeFieldError(nodeRef,'Parent',parentRef ? 'PDF Page Tree Parent does not match its containing Kids array'
                 : 'PDF Page Tree root must not have a Parent');
@@ -126,7 +126,7 @@ export function collectPdfPages(objects, catalog, repairs) {
             const pageMediaBox = mediaBox ?? defaultMediaBox;
             const pageCropBox = cropBox ?? {value:pageMediaBox.value,
                 source:{...pageMediaBox.source,defaultFrom:'MediaBox'}};
-            const boxSource=key=>hasPdfDictEntry(node,key) && pdfNumberArray(pdfDictValue(objects,node,key))
+            const boxSource=(key: string)=>hasPdfDictEntry(node,key) && pdfNumberArray(pdfDictValue(objects,node,key))
                 ? {...source} : {...defaultPageAttributeSource(),defaultFrom:'CropBox'};
             const pageBleedBox = hasPdfDictEntry(node, 'BleedBox')
                 ? pdfNumberArray(pdfDictValue(objects, node, 'BleedBox')) ?? pageCropBox.value
@@ -147,7 +147,7 @@ export function collectPdfPages(objects, catalog, repairs) {
                 source: rotation?.source ?? defaultPageAttributeSource(),
             };
             const inheritance=pageInheritance(inherited.ancestors,pageResources,pageMediaBox,pageCropBox,pageRotation);
-            for (const key of ['BleedBox','TrimBox','ArtBox']) inheritance.attributes[key]=boxSource(key);
+            for (const key of ['BleedBox','TrimBox','ArtBox']) (inheritance.attributes as Record<string, unknown>)[key]=boxSource(key);
             pages.push({
                 pageNumber: pages.length + 1,
                 pageRef: nodeRef,
@@ -177,7 +177,7 @@ export function collectPdfPages(objects, catalog, repairs) {
         for (const [index, kidRef] of kids.entries()) {
             if (!isPdfRef(kidRef)) throw new Error('PDF Page Tree Kids must contain indirect references');
             if (visiting.has(refKey(kidRef))) {
-                if (!repairs) throw backEdge(nodeRef,node.entries.Kids,index,kidRef);
+                if (!repairs) throw backEdge(nodeRef!,node.entries.Kids!,index,kidRef);
                 omitted.push({ index, targetRef: refKey(kidRef).replace(' ', ':') });
                 continue;
             }
@@ -188,7 +188,7 @@ export function collectPdfPages(objects, catalog, repairs) {
         }
         const declaredCount = pdfNumericValue(pdfDictValue(objects, node, 'Count'));
         const affected = omitted.length > 0 || repairs?.length > repairStart;
-        if (!Number.isSafeInteger(declaredCount) || declaredCount < 0 || (declaredCount !== count && !affected)) {
+        if (!Number.isSafeInteger(declaredCount) || declaredCount! < 0 || (declaredCount !== count && !affected)) {
             throw pageTreeFieldError(nodeRef,'Count','PDF Pages Count at object ' + key + ' does not match descendant pages'
                 + ' (' + (declaredCount ?? 'missing') + ' declared, ' + count + ' found)');
         }
@@ -207,9 +207,9 @@ export function collectPdfPages(objects, catalog, repairs) {
     return pages;
 }
 
-function assertAcyclicParents(objects, start) {
+function assertAcyclicParents(objects: Map<string, PdfIndirectObject>, start: PdfRefValue | null) {
     const ancestors = new Set();
-    let nodeRef = start;
+    let nodeRef: PdfValue | undefined = start;
     // A valid Parent chain mirrors Kids. Follow explicit links only for a mismatched edge.
     while (isPdfRef(nodeRef)) {
         const key = refKey(nodeRef);
@@ -220,16 +220,16 @@ function assertAcyclicParents(objects, start) {
     }
 }
 
-function referencedDict(objects, value) {
+function referencedDict(objects: Map<string, PdfIndirectObject>, value: PdfRefValue) {
     const object = objects.get(refKey(value));
     return isPdfDict(object?.value) ? object.value : null;
 }
 
-function refKey(value) {
+function refKey(value: PdfRefValue) {
     return objectKey(value.objectNumber, value.generationNumber);
 }
 
-function sameRef(left, right) {
+function sameRef(left: PdfValue | undefined, right: PdfRefValue) {
     return isPdfRef(left) && isPdfRef(right)
         && left.objectNumber === right.objectNumber
         && left.generationNumber === right.generationNumber;

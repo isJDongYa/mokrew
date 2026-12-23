@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
+import type { OoxmlArchiveEntries, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { writeArchiveText, writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -7,7 +8,7 @@ import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { cloneOoxmlNode, ooxmlName, serializeOoxmlXml, setOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import {
-  allocateRelationshipId, allDescendants, allShapeNodes, attribute, elementChildren, findParent, firstChild, firstDescendant,
+  allDescendants, allShapeNodes, attribute, elementChildren, findParent, firstChild, firstDescendant,
   removeNode, slideEditContext,
 } from '../presentation/editorXmlSupport.js';
 import { applyPptxShapeTransformEdit } from '../presentation/editorTextTransition.js';
@@ -22,20 +23,20 @@ const { maxArchiveBytes, maxContentBytes, maxParts } = pptxShapeClipboardLimits;
 const contentTypes = '[Content_Types].xml';
 const shapeKinds = new Set(['sp', 'pic', 'graphicFrame', 'grpSp', 'cxnSp']);
 const sourceOnlyParts = /\.(?:presentation(?:\.main)?|slideLayout|slideMaster|notesSlide|notesMaster|handoutMaster|comments|commentAuthors)\+xml$/u;
-const relationTarget = relationship => relationship.resolvedTarget.split(/[?#]/u, 1)[0];
-const localAttribute = name => ooxmlName('', name, '');
-const partsComparisonKey = part => decodeURIComponent(part).normalize('NFC').toLowerCase();
+const relationTarget = (relationship: Record<string, any>) => relationship.resolvedTarget.split(/[?#]/u, 1)[0];
+const localAttribute = (name: string) => ooxmlName('', name, '');
+const partsComparisonKey = (part: string) => decodeURIComponent(part).normalize('NFC').toLowerCase();
 
-function shapeIdentity(node) {
+function shapeIdentity(node: OoxmlXmlElement) {
   return attribute(firstDescendant(node, 'cNvPr'), 'id');
 }
 
-function identityNodes(node) {
+function identityNodes(node: OoxmlXmlElement | undefined) {
   return allDescendants(node).filter(item => item.name.localName === 'cNvPr'
     && item.name.namespaceUri.includes('/presentationml/'));
 }
 
-function copyNamespaces(copy, ancestors) {
+function copyNamespaces(copy: OoxmlXmlElement, ancestors: OoxmlXmlElement[]) {
   for (const ancestor of ancestors) {
     for (const { name, value } of ancestor.attributes.filter(item => item.name.namespaceUri === OOXML_NAMESPACE.xmlns)) {
       if (!copy.attributes.some(item => item.name.namespaceUri === name.namespaceUri && item.name.localName === name.localName)) {
@@ -45,10 +46,10 @@ function copyNamespaces(copy, ancestors) {
   }
 }
 
-function pruneShapeLinks(node, ids) {
+function pruneShapeLinks(node: OoxmlXmlElement, ids: Map<string, any>) {
   let detachedEndpoints = 0;
   for (const connection of allDescendants(node).filter(item => ['stCxn', 'endCxn'].includes(item.name.localName))) {
-    const destination = ids.get(attribute(connection, 'id'));
+    const destination = ids.get(attribute(connection, 'id')!);
     if (destination) setOoxmlAttribute(connection, localAttribute('id'), destination);
     else {
       removeNode(findParent(node, connection), connection);
@@ -58,15 +59,15 @@ function pruneShapeLinks(node, ids) {
   return detachedEndpoints;
 }
 
-function partTypes(model, part) {
+function partTypes(model: Record<string, any>, part: string) {
   return ooxmlContentTypeForPart(model.contentTypes, part);
 }
 
-function directShapes(tree, namespace) {
+function directShapes(tree: OoxmlXmlElement | undefined, namespace: string) {
   return elementChildren(tree).filter(({ name }) => name.namespaceUri === namespace && shapeKinds.has(name.localName));
 }
 
-function remapRelationshipAttributes(node, namespace, remap) {
+function remapRelationshipAttributes(node: OoxmlXmlElement, namespace: string, remap: Map<string, any>) {
   for (const item of [node, ...allDescendants(node)]) {
     const incoming = item.attributes.filter(({ name }) => name.namespaceUri === namespace);
     for (const { name, value } of incoming) {
@@ -81,9 +82,9 @@ function remapRelationshipAttributes(node, namespace, remap) {
   }
 }
 
-function usedRelationships(nodes, relationshipNamespace) {
+function usedRelationships(nodes: any[], relationshipNamespace: string) {
   const found = new Set();
-  const read = element => {
+  const read = (element: OoxmlXmlElement) => {
     for (const { name, value } of element.attributes) {
       if (name.namespaceUri === relationshipNamespace) found.add(value);
     }
@@ -92,11 +93,11 @@ function usedRelationships(nodes, relationshipNamespace) {
   return found;
 }
 
-function trackParts(entries, model, primary, reserve) {
+function trackParts(entries: OoxmlArchiveEntries, model: Record<string, any>, primary: any, reserve: (...args: any[]) => any) {
   const queue = new Set();
-  function add(part) {
+  function add(part: string) {
     if (queue.has(part)) return;
-    if (queue.size >= maxParts - 5 || !entries.has(part) || !partTypes(model, part) || sourceOnlyParts.test(partTypes(model, part))) {
+    if (queue.size >= maxParts - 5 || !entries.has(part) || !partTypes(model, part) || sourceOnlyParts.test(partTypes(model, part)!)) {
       throw new Error('PPTX clipboard cannot include the referenced part: ' + part);
     }
     queue.add(part);
@@ -104,15 +105,15 @@ function trackParts(entries, model, primary, reserve) {
   }
   for (const part of primary) add(part);
   for (const part of queue) {
-    for (const relationship of pptxRelationshipsFor(model, part)) {
+    for (const relationship of pptxRelationshipsFor(model as Parameters<typeof pptxRelationshipsFor>[0], part as string)) {
       if (relationship.targetMode === 'Internal') add(relationTarget(relationship));
     }
   }
   return queue;
 }
 
-export function capturePptxShapes(entries, ast, request, preserveParents = false) {
-  const slide = ast.presentation.slides.find(item => item.id === request.slideId);
+export function capturePptxShapes(entries: OoxmlArchiveEntries, ast: PresentationSnapshot, request: Record<string, any>, preserveParents = false) {
+  const slide = ast.presentation.slides.find((item: PresentationSlide) => item.id === request.slideId);
   const shapeIds = request.shapeIds;
   if (!slide || !Array.isArray(shapeIds) || !shapeIds.length || shapeIds.length > 500
       || shapeIds.some(id => typeof id !== 'string') || new Set(shapeIds).size !== shapeIds.length) {
@@ -120,12 +121,12 @@ export function capturePptxShapes(entries, ast, request, preserveParents = false
   }
   let editableEntries = entries;
   const requested = new Set(shapeIds);
-  function includeInheritedTransform(shapes) {
+  function includeInheritedTransform(shapes: readonly any[]) {
     for (const shape of shapes) {
       if (requested.has(shape.id) && !shape.transformExplicit && shape.bounds.width > 0 && shape.bounds.height > 0) {
         if (editableEntries === entries) editableEntries = new Map(entries);
-        applyPptxShapeTransformEdit(editableEntries, {
-          kind: 'presentation.setShapeTransform', slideId: slide.id, shapeId: shape.id,
+        applyPptxShapeTransformEdit(editableEntries as Map<string, Uint8Array<ArrayBufferLike>>, {
+          kind: 'presentation.setShapeTransform', slideId: slide!.id, shapeId: shape.id,
           bounds: shape.bounds, rotation: shape.rotation, flipHorizontal: shape.flipHorizontal, flipVertical: shape.flipVertical,
         }, { validateLocks: false });
       }
@@ -138,12 +139,12 @@ export function capturePptxShapes(entries, ast, request, preserveParents = false
   const { slideRoot, slideDocument } = context;
   const slidePart = context.slide.partPath;
   const common = firstChild(slideRoot, 'cSld');
-  const tree = firstChild(common, 'spTree');
+  const tree = firstChild(common, 'spTree')!;
   // Inactive AlternateContent branches may repeat the same cNvPr id.
   // Keep the native drawing for the branch that owns the selected AST node.
   const active = new WeakSet();
   processMarkupCompatibility({ kind: 'document', children: [slideRoot] }, SUPPORTED_PPTX_NAMESPACES, {
-    ignorePreservation: true, onElement(source) { active.add(source); },
+    ignorePreservation: true, onElement(source: Record<string, unknown>) { active.add(source); },
   });
   const available = allShapeNodes(slideRoot).filter(shape => active.has(shape));
   if (shapeIds.some(id => !available.some(shape => shapeIdentity(shape) === id))) {
@@ -170,14 +171,14 @@ export function capturePptxShapes(entries, ast, request, preserveParents = false
   }
   // A brush never needs the source object's text, embedded file or image.
   if (request.native && request.purpose === 'format') {
-    const shape = copied[0];
+    const shape = copied[0]!;
     const style = capturePptxShapeFormat(shape, profile, false, copyNamespaces);
     const properties = pptxDrawingFormatProperties(shape);
-    properties.children = style.properties;
-    shape.children = style.style ? [properties, style.style] : [properties];
+    properties!.children = style.properties;
+    shape.children = (style.style ? [properties, style.style] : [properties]) as OoxmlXmlNode[];
   } else if (request.native && request.purpose === 'animation') {
-    const shape = copied[0];
-    const identity = identityNodes(shape)[0];
+    const shape = copied[0]!;
+    const identity = identityNodes(shape)[0]!;
     identity.children = [];
     identity.attributes = identity.attributes.filter(({ name }) => name.localName === 'id');
     shape.children = [identity];
@@ -186,32 +187,32 @@ export function capturePptxShapes(entries, ast, request, preserveParents = false
     const id = attribute(node, 'id');
     return [id, id];
   })));
-  const detachedEndpoints = copied.reduce((total, shape) => total + pruneShapeLinks(shape, retained), 0);
-  const omittedTriggers = request.includeTiming === false ? 0 : (slide.animations ?? []).filter(effect =>
+  const detachedEndpoints = copied.reduce((total, shape) => total + pruneShapeLinks(shape, retained as Parameters<typeof pruneShapeLinks>[1]), 0);
+  const omittedTriggers = request.includeTiming === false ? 0 : (slide.animations ?? []).filter((effect: Record<string, any>) =>
     retained.has(effect.targetShapeId) && effect.triggerShapeId && !retained.has(effect.triggerShapeId)).length;
   const timing = request.includeTiming === false ? undefined : captureSelectedTiming(firstChild(slideRoot, 'timing'), retained);
   if (timing) copyNamespaces(timing, [slideRoot]);
-  const originalSlideParts = new Set(parts.slides.map(item => item.partPath));
+  const originalSlideParts = new Set(parts.slides.map((item: PresentationSlide) => item.partPath));
   const relationshipIds = usedRelationships(timing ? [...copied, timing] : copied, profile.relationshipAttributes);
-  const relationships = context.slide.relationships.filter(({ id }) => relationshipIds.has(id));
+  const relationships = context.slide.relationships.filter(({ id }: { id: string }) => relationshipIds.has(id));
   if (relationships.length !== relationshipIds.size) throw new Error('PPTX clipboard drawing references a missing source relationship');
   tree.children = elementChildren(tree).filter(({ name }) => ['nvGrpSpPr', 'grpSpPr'].includes(name.localName)).concat(copied);
-  common.children = [tree];
-  slideRoot.children = timing ? [common, timing] : [common];
+  common!.children = [tree];
+  slideRoot.children = (timing ? [common, timing] : [common]) as OoxmlXmlNode[];
   const result = { count: copied.length, hasTiming: !!timing,
     ...(detachedEndpoints || omittedTriggers ? { loss: { detachedEndpoints, omittedTriggers } } : {}) };
   const manifest = { version: 1, conformance: profile.conformance, slidePart };
   let contentBytes = Buffer.byteLength(JSON.stringify(slideRoot));
   if (contentBytes > maxContentBytes) throw new Error('PPTX copied object data is too large');
-  const resources = trackParts(editableEntries, packageModel, relationships.filter(value =>
+  const resources = trackParts(editableEntries, packageModel, relationships.filter((value: Record<string, unknown>) =>
     value.targetMode === 'Internal' && !originalSlideParts.has(relationTarget(value))).map(relationTarget), part => {
-    contentBytes += editableEntries.get(part).byteLength;
+    contentBytes += editableEntries.get(part)!.byteLength;
     if (contentBytes > maxContentBytes) throw new Error('PPTX copied object data is too large');
   });
   if (request.native) {
     const assets = [...resources].map(part => ({
-      part, mimeType: partTypes(packageModel, part), relationships: pptxRelationshipsFor(packageModel, part),
-      dataBase64: Buffer.from(editableEntries.get(part)).toString('base64'),
+      part, mimeType: partTypes(packageModel, part as string), relationships: pptxRelationshipsFor(packageModel, part as string),
+      dataBase64: Buffer.from(editableEntries.get(part as string)!).toString('base64'),
     }));
     return { ...result, fragment: { manifest, source: slideRoot, relationships, assets } };
   }
@@ -219,16 +220,16 @@ export function capturePptxShapes(entries, ast, request, preserveParents = false
   writeArchiveText(fragment, contentTypes, '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>');
   writeArchiveText(fragment, manifestPath, JSON.stringify(manifest));
   writeArchiveText(fragment, slidePart, serializeOoxmlXml(slideDocument));
-  const overrides = { [manifestPath]: 'application/json', [slidePart]: partTypes(packageModel, slidePart) };
+  const overrides = { [manifestPath]: 'application/json', [slidePart]: partTypes(packageModel, slidePart)! };
   for (const part of resources) {
-    fragment.set(part, editableEntries.get(part));
-    overrides[part] = partTypes(packageModel, part);
+    fragment.set(part, editableEntries.get(part as string));
+    overrides[part as keyof typeof overrides] = partTypes(packageModel, part as string) as string;
   }
   updateOoxmlContentTypes(fragment, { overrides });
   if (relationships.length) updateOoxmlRelationships(fragment, slidePart, { upsert: relationships });
   for (const resource of resources) {
-    const relations = pptxRelationshipsFor(packageModel, resource);
-    if (relations.length) updateOoxmlRelationships(fragment, resource, { upsert: relations });
+    const relations = pptxRelationshipsFor(packageModel, resource as string);
+    if (relations.length) updateOoxmlRelationships(fragment, resource as string, { upsert: relations });
   }
   const bytes = writeOoxmlArchive(fragment);
   if (bytes.byteLength > maxArchiveBytes) throw new Error('PPTX copied object data is too large');

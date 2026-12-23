@@ -180,8 +180,8 @@ export function editInlineParagraph(ast: any, command: any) {
     : editDocxSubtree(mainPart, target.xml, draft => {
     updated = draft;
     if (leaf) leaf.path.reduce((n:any,i:number)=>n.children[i],draft).value=leaf.result;
-    else if (command.kind === 'word.setRunFormat') formatWordRunRange(context, draft, command, false);
-    else if (command.kind === 'word.editTextSelection') writeWordTextSelectionEdit(context, command, draft);
+    else if (command.kind === 'word.setRunFormat') formatWordRunRange(context as Parameters<typeof formatWordRunRange>[0], draft, command, false);
+    else if (command.kind === 'word.editTextSelection') writeWordTextSelectionEdit(context as Parameters<typeof writeWordTextSelectionEdit>[0], command, draft);
     else {
       if (command.kind === 'word.setParagraph') replaceEditableParagraphContent(context as Parameters<typeof replaceEditableParagraphContent>[0], draft, command.runs);
       if (properties) patchParagraphFormat(context as Parameters<typeof patchParagraphFormat>[0], draft, properties);

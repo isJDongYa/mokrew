@@ -191,13 +191,13 @@ function insertWordTableCellAtGridColumn(context: WordAstContext, row: OoxmlXmlE
         }
         if (columnIndex === gridCursor) {
             const inserted = createTableCell(context, width);
-            insertWordTableMember(row, shape.cells, shape.cells.indexOf(cell), inserted);
+            insertWordTableMember(row, shape.cells as OoxmlXmlElement[], shape.cells.indexOf(cell), inserted);
             return inserted;
         }
         gridCursor += span;
     }
     const inserted = createTableCell(context, width);
-    insertWordTableMember(row, shape.cells, shape.cells.length, inserted);
+    insertWordTableMember(row, shape.cells as OoxmlXmlElement[], shape.cells.length, inserted);
     return inserted;
 }
 

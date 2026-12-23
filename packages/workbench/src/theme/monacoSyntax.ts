@@ -1,10 +1,10 @@
-// @ts-nocheck
 // Theme definitions from mokrew Work.
+import type { ThemePalette } from './color.js';
 import { deriveAccentVariant, isDarkPalette, mixHexColors, normalizeHex } from './color.js';
-function toMonacoTokenColor(hex) {
+function toMonacoTokenColor(hex: string) {
     return normalizeHex(hex);
 }
-export function buildMonacoSyntaxRules(palette) {
+export function buildMonacoSyntaxRules(palette: ThemePalette) {
     const darkPalette = isDarkPalette(palette);
     const comment = deriveAccentVariant(palette, {
         targetHue: 122,

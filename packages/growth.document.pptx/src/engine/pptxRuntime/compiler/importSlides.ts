@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -7,7 +7,7 @@ import { cloneOoxmlNode, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlX
 import { firstChildInNamespace, insertBeforeNamedChildren, insertElementAt, root } from '../presentation/editorXmlSupport.js';
 
 /** Compile an already allocated native slide import into the presentation's OPC parts. */
-export function writePptxImportedSlides(entries, edit) {
+export function writePptxImportedSlides(entries: Map<string, Uint8Array>, edit: Record<string, any>) {
   for (const part of edit.parts) {
     if (entries.has(part.partPath)) throw new Error('PPTX imported part already exists: ' + part.partPath);
     if (part.syntax) writeArchiveText(entries, part.partPath, serializeOoxmlXml(part.syntax));
@@ -23,19 +23,19 @@ export function writePptxImportedSlides(entries, edit) {
     for (const author of authors) insertBeforeNamedChildren(root(document), cloneOoxmlNode(author), ['extLst']);
     writeArchiveText(entries, partPath, serializeOoxmlXml(document));
   }
-  updateOoxmlContentTypes(entries, { overrides: Object.fromEntries(edit.parts.map(part => [part.partPath, part.contentType])) });
+  updateOoxmlContentTypes(entries, { overrides: Object.fromEntries(edit.parts.map((part: Record<string, any>) => [part.partPath, part.contentType])) });
 
   const document = parseOoxmlXml(readArchiveText(entries, edit.presentationPart), edit.presentationPart);
   const presentation = root(document);
   const pml = presentation.name.namespaceUri;
-  function list(name, before) {
+  function list(name: string, before: string[]) {
     const current = firstChildInNamespace(presentation, name, pml);
     if (current) return current;
     const created = ooxmlElement(ooxmlName(presentation.name.prefix, name, pml));
     insertBeforeNamedChildren(presentation, created, before);
     return created;
   }
-  function declaration(owner, name, { id, relationshipId }) {
+  function declaration(owner: OoxmlXmlElement, name: string, { id, relationshipId }: Record<string, any>) {
     const prefix = owner.name.prefix === 'r' ? 'rel' : 'r';
     return ooxmlElement(ooxmlName(owner.name.prefix, name, pml), [
       { name: ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns), value: edit.relationshipAttributes },

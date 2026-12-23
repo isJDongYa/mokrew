@@ -31,7 +31,7 @@ export function extensionChange(shape: Fields, command: Fields, dirty: string[])
       const [site]=inkContextSites(syntax);
       if (!site) throw new Error('PPTX ink recognition context is missing');
       site.owner.children.splice(site.owner.children.indexOf(site.remove),1);
-      patch.ink=Object.freeze(projectInkMl(syntax,item.partPath));
+      patch.ink=Object.freeze(projectInkMl(syntax as Parameters<typeof projectInkMl>[0],item.partPath));
     }
     if(summary.host==='gvml'&&summary.kind==='contentPart'){
       const rid=summary.attributes.relationshipId;

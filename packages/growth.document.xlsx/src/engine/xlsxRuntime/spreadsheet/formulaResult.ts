@@ -92,7 +92,7 @@ export function authoredArrayResult(root:Expression, dynamicContext:boolean):boo
       return args[1] && ['HASFIELD','SETICON','SETENTITYTEXT','SETNUMBERFORMAT'].includes(name!) &&
         shape(args[1],scope,depth)==='array' ? 'array' : 'scalar';
     }
-    const local=node.callee ? shape(node.callee,scope,depth) : scope.get(lexicalXlsxName(name));
+    const local=node.callee ? shape(node.callee,scope,depth) : scope.get(lexicalXlsxName(name!));
     if (local || node.kind==='invoke') {
       if (typeof local!=='object' || args.length!==local.params.length || depth>=128 || remainingCalls<=0) return 'scalar';
       remainingCalls--;
@@ -117,7 +117,7 @@ export function authoredArrayResult(root:Expression, dynamicContext:boolean):boo
     if (name==='LAMBDA' && args.length) {
       const params=args.slice(0,-1).map(xlsxParameterName);
       if (params.some(p=>!p) || new Set(params).size!==params.length) return 'scalar';
-      return { params,body:args.at(-1)!,captured:new Map(scope) };
+      return { params: params as string[],body:args.at(-1)!,captured:new Map(scope) };
     }
     if (xlsxReturnsArray(name!,dynamicContext && !node.namespace)) return 'array';
     // Aggregates consume arrays. Only functions forwarding a result pass
