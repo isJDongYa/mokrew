@@ -400,7 +400,7 @@ async function checkDesktop(expectedMode = 'persistent', dockCheck, { mode = 'au
     }
     const evaluate = async expression => (await request('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result?.value;
     if (show) {
-      await checkOnboarding(evaluate, dismiss, mode === '1' ? '512K' : '256K', mode === '1' ? 'model-default' : '512K');
+      await checkOnboarding(evaluate, dismiss, mode === '1' ? '256K' : '512K', mode === '1' ? 'model-default' : '256K');
       if (dismiss) {
         await waitFor(() => child.exitCode !== null, '右上角关闭导览退出桌面');
         assert.equal(child.exitCode, 0);

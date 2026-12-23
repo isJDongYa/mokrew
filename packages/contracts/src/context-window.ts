@@ -15,7 +15,7 @@ function isContextWindowLimit(value: unknown): value is ContextWindowLimit {
 }
 
 export function contextWindowLimit(value: unknown): ContextWindowLimit {
-  return isContextWindowLimit(value) ? value : '256K';
+  return isContextWindowLimit(value) ? value : '512K';
 }
 
 export function readContextWindowLimit(settings: unknown): ContextWindowLimit {

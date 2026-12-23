@@ -51,7 +51,7 @@ export async function checkConversation(web, project, navigation, markdown, fixt
   const contextChoice = 'document.querySelector(\'select[aria-label="Context window limit"]\')';
   assert.deepEqual(await evaluate(`[...${contextChoice}.options].map(option => option.textContent)`),
     ['256K', '512K', '768K', '1M', 'Model default']);
-  assert.equal(await evaluate(`${contextChoice}.value`), '256K');
+  assert.equal(await evaluate(`${contextChoice}.value`), '512K');
   const selectContext = value => evaluate(`(() => {
     const select = ${contextChoice};
     select.value = ${JSON.stringify(value)};
@@ -62,8 +62,8 @@ export async function checkConversation(web, project, navigation, markdown, fixt
     && await evaluate(`!${contextChoice}.disabled`), 'Web saves the context window in the runtime');
   await runtime.dispatch('settings.set', { values: { contextWindowLimit: 'model-default' } });
   await until(() => evaluate(`${contextChoice}.value === 'model-default'`), 'Web receives the model-default setting');
-  await selectContext('256K');
-  await until(async () => await runtime.dispatch('settings.get', { key: 'contextWindowLimit' }) === '256K'
+  await selectContext('512K');
+  await until(async () => await runtime.dispatch('settings.get', { key: 'contextWindowLimit' }) === '512K'
     && await evaluate(`!${contextChoice}.disabled`), 'Web restores the default context cap');
   await until(() => evaluate('Boolean(document.querySelector("section[aria-label=Unconnected] [data-preset-id=deepseek]"))'),
     'provider catalog group has loaded');

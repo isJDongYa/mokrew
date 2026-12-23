@@ -1261,10 +1261,10 @@ test('the saved context setting caps a large model and follows a smaller model i
     assert.equal(turn.model.modelId, modelId);
     assert.equal(turn.inputBudget, inputBudget);
   }
-  assert.equal(await get(), '256K');
+  assert.equal(await get(), '512K');
   await assert.rejects(set('128K'), /上下文窗口上限无效/u);
-  await checkBudget(216_320, 'large-window');
-  for (const [choice, budget] of [['512K', 464_640], ['768K', 720_000], ['model-default', 1_000_576], ['1M', 952_000]]) {
+  await checkBudget(464_640, 'large-window');
+  for (const [choice, budget] of [['768K', 720_000], ['model-default', 1_000_576], ['1M', 952_000], ['256K', 216_320]]) {
     await set(choice);
     assert.equal(await get(), choice);
     await checkBudget(budget, 'large-window');
@@ -1273,7 +1273,7 @@ test('the saved context setting caps a large model and follows a smaller model i
   await checkBudget(92_160, 'small-window');
   await runtime.close();
   const reopened = new RunningTree(join(folder, 'data'));
-  try { assert.equal(await get(reopened), '1M') }
+  try { assert.equal(await get(reopened), '256K') }
   finally { await reopened.close() }
 });
 
