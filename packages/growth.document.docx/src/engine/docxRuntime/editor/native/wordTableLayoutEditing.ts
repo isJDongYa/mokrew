@@ -1,4 +1,4 @@
-import type { WordAstContext, WordCommand } from '../../wordTypes.js';
+import type { WordAstContext, WordCommand, WordTableBorderEdit } from '../../wordTypes.js';
 import type { OoxmlXmlElement, OoxmlXmlParent } from '@mokrew/document/opc/ooxml/index';
 import { nextDocumentIdentifierBytes, reidentifyWordText } from './wordIdentifiers.js';
 import { reidentifyWordDrawing, remapCopiedDrawingExtensions } from './wordNativeVersions.js';
@@ -45,7 +45,7 @@ const uniqueBandElements = new Set(['drawing', 'pict', 'object', 'footnoteRefere
 
 // Explicit table deletion and deletion of a last band remove one table only. Keep surrounding
 // paragraphs separate, and refuse ambiguous, stale or range-bearing targets.
-function removeSelectedTable(context: WordAstContext, table: OoxmlXmlElement, { kind, axis, rowId, cellId }: Record<string, any>) {
+function removeSelectedTable(context: WordAstContext, table: OoxmlXmlElement, { kind, axis, rowId, cellId }: WordCommand<'word.deleteTable'|'word.deleteLastTableBand'>) {
   const parent=findParent(context.root,table);
   if (parent!==context.body) throw new Error('请先选择正文中的独立表格。');
   if (typeof rowId !== 'string' || typeof cellId !== 'string') throw new TypeError('请选择有效的表格行和单元格。');
@@ -69,7 +69,7 @@ function removeSelectedTable(context: WordAstContext, table: OoxmlXmlElement, { 
   removeNode(parent,table);
 }
 
-function reorderTableBand(context: WordAstContext, table: OoxmlXmlElement, { axis, fromId, toId, position, copy = false }: Record<string, any>) {
+function reorderTableBand(context: WordAstContext, table: OoxmlXmlElement, { axis, fromId, toId, position, copy = false }: WordCommand<'word.reorderTableBand'>) {
   if (!['row', 'column'].includes(axis) || !['before', 'after'].includes(position)
     || typeof fromId !== 'string' || typeof toId !== 'string' || typeof copy !== 'boolean') {
     throw new TypeError('Invalid DOCX table band operation');
@@ -79,7 +79,7 @@ function reorderTableBand(context: WordAstContext, table: OoxmlXmlElement, { axi
   const rows = tableRows(table);
   const cells = rows.map(row => wordTableRowGrid(row, columns.length));
   if (!columns.length || !rows.length || cells.some(row => row.before || row.after ||
-    row.cells.reduce((n: any,cell) => n + wordTableCellSpan(cell),0) !== columns.length)) {
+    row.cells.reduce((n,cell) => n + wordTableCellSpan(cell),0) !== columns.length)) {
     throw new Error('此表格含有不规则单元格，无法拖动重排行列。');
   }
   let hasBoundaries = false;
@@ -93,8 +93,8 @@ function reorderTableBand(context: WordAstContext, table: OoxmlXmlElement, { axi
   // A row may carry horizontal merges and a column may carry vertical
   // merges. The source and insertion cuts must not bisect a merged area.
   const tracks = byRow ? [] : cells.map(row => {
-    const slots = row.cells.flatMap((cell) => Array(wordTableCellSpan(cell)).fill(cell));
-    if (wordTableCellSpan(slots[source]) !== 1 ||
+    const slots = row.cells.flatMap((cell) => Array<OoxmlXmlElement>(wordTableCellSpan(cell)).fill(cell));
+    if (!slots[source] || wordTableCellSpan(slots[source]) !== 1 ||
         insertion > 0 && insertion < slots.length && slots[insertion-1] === slots[insertion]) {
       throw new Error('移动列会拆开横向合并的单元格。');
     }
@@ -117,12 +117,17 @@ function reorderTableBand(context: WordAstContext, table: OoxmlXmlElement, { axi
   const groups = byRow ? [{ parent: table, items: rows }] : [
     { parent: grid, items: columns }, ...rows.map((parent, index) => ({ parent, items: tracks[index] })),
   ];
-  const duplicate = copy ? copyTableBandNodes(context, groups.map(group => group.items![source])) : undefined;
-  for (const [index, { parent, items }] of groups.entries()) {
-    const node = duplicate?.[index] ?? items![source];
-    if (!copy) removeNode(parent!, node);
-    if (position === 'before') parent!.children.splice(parent!.children.indexOf(items![target]), 0, node);
-    else insertAfter(parent!, items![target], node);
+  const locations = groups.map(({parent, items}) => {
+    const original=items?.[source], anchor=items?.[target];
+    if (!parent || !original || !anchor) throw new Error('Invalid DOCX table band location');
+    return {parent, original, anchor};
+  });
+  const duplicate = copy ? copyTableBandNodes(context, locations.map(group => group.original)) : undefined;
+  for (const [index, { parent, original, anchor }] of locations.entries()) {
+    const node = duplicate?.[index] ?? original;
+    if (!copy) removeNode(parent, node);
+    if (position === 'before') parent.children.splice(parent.children.indexOf(anchor), 0, node);
+    else insertAfter(parent, anchor, node);
   }
   if (!byRow && copy) {
     const properties = directWordChild(table, 'tblPr');
@@ -155,10 +160,12 @@ export function copyWordTable(context: WordAstContext, table: OoxmlXmlElement) {
     if (tableBandBoundaries.has(node.name.localName))
       throw new Error('Cannot paste a DOCX table with range markers, fields or tracked content');
   });
-  return copyTableBandNodes(context, [table], true)[0];
+  const [copy] = copyTableBandNodes(context, [table], true);
+  if (!copy) throw new Error('Missing DOCX table copy');
+  return copy;
 }
 
-function copyTableBandNodes(context: WordAstContext, items: any[], wholeTable = false) {
+function copyTableBandNodes(context: WordAstContext, items: OoxmlXmlElement[], wholeTable = false) {
   const drawings = new Set<string>();
   if (wholeTable) visit(context.root, node => {
     if (node.name.localName === 'docPr') drawings.add(getOoxmlAttribute(node, '', 'id')!);
@@ -209,7 +216,7 @@ function positionTable(context: WordAstContext, table: OoxmlXmlElement, position
 }
 
 // Move whole tc elements, including relationships and formatting. Never split a merge or a range marker.
-function reshapeTable(context: WordAstContext,table: OoxmlXmlElement,{action,cellId,repeatHeader}: Record<string, any>) {
+function reshapeTable(context: WordAstContext,table: OoxmlXmlElement,{action,cellId,repeatHeader}: WordCommand<'word.reshapeTable'>) {
   const rows = tableRows(table);
   const grid = directWordChild(table,'tblGrid')!;
   const columns = grid ? childOoxmlElements(grid).filter(n=>isWord(n,'gridCol')) : [];
@@ -221,7 +228,7 @@ function reshapeTable(context: WordAstContext,table: OoxmlXmlElement,{action,cel
     // the rows from the target down. Preserve complete merges outside the path.
     const affected = action==='insertRight'||action==='deleteLeft' ? i===r :
       action==='insertDown'||action==='deleteUp' ? i>=r : true;
-    if (!nc || shape.before || shape.after || shape.cells.reduce((n: any,cell)=>n+wordTableCellSpan(cell),0)!==nc ||
+    if (!nc || shape.before || shape.after || shape.cells.reduce((n,cell)=>n+wordTableCellSpan(cell),0)!==nc ||
         action!=='splitColumn' && affected && shape.cells.some((cell)=>wordTableCellSpan(cell)!==1 || tableCellVerticalMerge(cell)!=='none') ||
         childOoxmlElements(row).some(n=>!['tc','trPr','tblPrEx'].some(k=>isWord(n,k)))) {
       throw new Error('请先拆开合并单元格或补齐不规则的网格。');
@@ -403,7 +410,7 @@ function moveTable(context: WordAstContext, table: OoxmlXmlElement, paragraphId:
   if (nested && childOoxmlElements(parent).at(-1) === table) parent.children.push(createParagraph(context, []));
 }
 
-function resizeTable(context: WordAstContext, table: OoxmlXmlElement, { measuredColumns, measuredRows, widthScale, heightScale }: Record<string, any>) {
+function resizeTable(context: WordAstContext, table: OoxmlXmlElement, { measuredColumns, measuredRows, widthScale, heightScale }: WordCommand<'word.resizeTable'>) {
   if (![widthScale, heightScale].every(value => Number.isFinite(value) && value > 0 && value <= 100)
     || !Array.isArray(measuredColumns) || !Array.isArray(measuredRows)) throw new Error('Invalid DOCX table dimensions');
   const columns = childOoxmlElements(ensureWordTableGrid(context, table)).filter(node => isWord(node, 'gridCol'));
@@ -498,7 +505,7 @@ function distributeColumns(context: WordAstContext, table: OoxmlXmlElement, comm
   writeColumnWidths(context, table, columns, widths, left, right);
 }
 
-function resizeColumn(context: WordAstContext, table: OoxmlXmlElement, { column, delta, measuredColumns, growTable, edge }: Record<string, any>) {
+function resizeColumn(context: WordAstContext, table: OoxmlXmlElement, { column, delta, measuredColumns, growTable, edge }: WordCommand<'word.resizeTableColumn'>) {
   const grid = ensureWordTableGrid(context, table);
   const columns = childOoxmlElements(grid).filter(node => isWord(node, 'gridCol'));
   if (!Number.isSafeInteger(column) || column < 0 || column >= columns.length
@@ -591,14 +598,14 @@ function autoFit(context: WordAstContext, table: OoxmlXmlElement, mode: string, 
   }
 }
 
-const tableBorderEdges = {
+const tableBorderEdges: Record<string, [string, string?]> = {
   top: ['top'], left: ['left', 'start'], bottom: ['bottom'], right: ['right', 'end'],
   insideHorizontal: ['insideH'], insideVertical: ['insideV'],
 };
-function outerBorders(context: WordAstContext, table: OoxmlXmlElement, border: Record<string, any>, edges = ['top', 'left', 'bottom', 'right']) {
+function outerBorders(context: WordAstContext, table: OoxmlXmlElement, border: WordTableBorderEdit, edges = ['top', 'left', 'bottom', 'right']) {
   if (!border || !['single', 'double', 'thick', 'dotted', 'dashed', 'nil'].includes(border.style)) throw new TypeError('Invalid DOCX outer border style');
   if (edges.some(edge => !Object.hasOwn(tableBorderEdges, edge))) throw new TypeError('Select a valid DOCX table border');
-  if (border.style !== 'nil' && (!Number.isFinite(border.size) || border.size < .25 || border.size > 12
+  if (border.style !== 'nil' && (border.size === undefined || !Number.isFinite(border.size) || border.size < .25 || border.size > 12
       || typeof border.color !== 'string' || !/^#[0-9a-f]{6}$/iu.test(border.color))) throw new TypeError('Invalid DOCX outer border width or color');
   const properties = ensureWordChild(context, table, 'tblPr', 0);
   const existing = directWordChild(properties, 'tblBorders');
@@ -606,11 +613,13 @@ function outerBorders(context: WordAstContext, table: OoxmlXmlElement, border: R
   const order = new Map([['top', 0], ['left', 1], ['start', 1], ['bottom', 2], ['right', 3], ['end', 3], ['insideH', 4], ['insideV', 5]]);
   const strict = context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml;
   for (const edge of edges) {
-    const [primary, alias] = (tableBorderEdges as Record<string, any>)[edge];
-    const existingSide = directWordChild(borders, primary) ?? (alias && directWordChild(borders, alias));
+    const mapping = tableBorderEdges[edge];
+    if (!mapping) throw new TypeError('Select a valid DOCX table border');
+    const [primary, alias] = mapping;
+    const existingSide = directWordChild(borders, primary) ?? (alias ? directWordChild(borders, alias) : undefined);
     const name = existingSide?.name.localName ?? (strict && alias ? alias : primary);
     const attrs = [wordAttribute(context, 'val', border.style)];
-    if (border.style !== 'nil') attrs.push(wordAttribute(context, 'sz', String(Math.round(border.size * 8))),
+    if (border.style !== 'nil' && border.size !== undefined && border.color !== undefined) attrs.push(wordAttribute(context, 'sz', String(Math.round(border.size * 8))),
       wordAttribute(context, 'color', border.color.slice(1).toUpperCase()));
     const replacement = wordElement(context, name, attrs);
     removeDirectWordChild(borders, primary);

@@ -1,5 +1,5 @@
 import type {
-  WordAstContext, WordDocumentEditCommand, WordMoveRange, WordPartChanges, WordSettingsPart,
+  WordAstContext, WordAstView, WordDocumentEditCommand, WordMoveRange, WordPartChanges, WordSettingsPart,
   WordTextRunEdit,
 } from '../../wordTypes.js';
 import type { OoxmlDraftEntries, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode, OoxmlXmlParent } from '@mokrew/document/opc/ooxml/index';
@@ -40,7 +40,7 @@ function replaceMovedParagraphKind(context: WordAstContext, paragraph: OoxmlXmlE
     }
 }
 
-function resolveWordRevision(context: WordAstContext, revisionId: string, resolution: 'accept' | 'reject', { projection = false, allowMissing = false } = {}): void {
+function resolveWordRevision(context: WordAstView, revisionId: string, resolution: 'accept' | 'reject', { projection = false, allowMissing = false } = {}): void {
     const normalizedId = revisionId.trim();
     if (!normalizedId)
         throw new TypeError('DOCX revision id must not be empty');
@@ -143,7 +143,7 @@ function mergeWordParagraphMark(paragraph: OoxmlXmlElement, properties: OoxmlXml
     container.children.splice(currentIndex + 1, followingIndex - currentIndex);
 }
 
-function resolveWordTableStructureRevision(context: WordAstContext, revisionId: string, resolution: 'accept' | 'reject', projection = false): boolean {
+function resolveWordTableStructureRevision(context: WordAstView, revisionId: string, resolution: 'accept' | 'reject', projection = false): boolean {
     const matches: Array<Readonly<{
     marker: OoxmlXmlElement;
     kind: 'row-insert' | 'row-delete' | 'cell-insert' | 'cell-delete';
@@ -217,7 +217,7 @@ function resolveWordTableStructureRevision(context: WordAstContext, revisionId: 
     return true;
 }
 
-function unwrapWordMoveRange(context: WordAstContext, parent: OoxmlXmlParent, start: OoxmlXmlElement, end: OoxmlXmlElement, revisionIds: ReadonlySet<string>): void {
+function unwrapWordMoveRange(context: WordAstView, parent: OoxmlXmlParent, start: OoxmlXmlElement, end: OoxmlXmlElement, revisionIds: ReadonlySet<string>): void {
     let index = parent.children.indexOf(start) + 1;
     while (index < parent.children.indexOf(end)) {
         const child = parent.children[index];
@@ -243,7 +243,7 @@ function unwrapWordMoveRange(context: WordAstContext, parent: OoxmlXmlParent, st
     }
 }
 
-function unwrapWordMoveRevisions(context: WordAstContext, parent: OoxmlXmlParent, revisionIds: ReadonlySet<string>): void {
+function unwrapWordMoveRevisions(context: WordAstView, parent: OoxmlXmlParent, revisionIds: ReadonlySet<string>): void {
     for (let index = 0; index < parent.children.length; index += 1) {
         const child = parent.children[index]!;
         if (child.kind !== 'element')
@@ -265,13 +265,13 @@ function unwrapWordMoveRevisions(context: WordAstContext, parent: OoxmlXmlParent
     }
 }
 
-function retainedWordMoveChildren(context: WordAstContext, member: OoxmlXmlElement | undefined) {
+function retainedWordMoveChildren(context: WordAstView, member: OoxmlXmlElement | undefined) {
     const kind = member && wordRevisionContainerKind(member);
     if (!member || !kind) throw new Error('Missing DOCX move revision');
     return member.children.map(node => restoreRejectedDeletionText(context, cloneOoxmlNode(node), kind, true));
 }
 
-function resolveWordCrossParagraphMove(context: WordAstContext, range: WordMoveRange, removesRange: boolean) {
+function resolveWordCrossParagraphMove(context: WordAstView, range: WordMoveRange, removesRange: boolean) {
     removeNode(context.root, range.start);
     removeNode(context.root, range.end);
     for (const { node } of [...range.members!].reverse()) {
@@ -289,11 +289,11 @@ function resolveWordCrossParagraphMove(context: WordAstContext, range: WordMoveR
     }
 }
 
-function collectWordMoveRanges(context: WordAstContext): WordMoveRange[] {
+function collectWordMoveRanges(context: WordAstView): WordMoveRange[] {
     return collectMoveRanges(context.body);
 }
 
-function pairedWordMoveRevision(context: WordAstContext, revisionId: string, projection = false): Readonly<{ revisionIds: ReadonlySet<string>; ranges: readonly WordMoveRange[] }> | undefined {
+function pairedWordMoveRevision(context: WordAstView, revisionId: string, projection = false): Readonly<{ revisionIds: ReadonlySet<string>; ranges: readonly WordMoveRange[] }> | undefined {
     const ranges = collectWordMoveRanges(context);
     const pairRanges = completeWordMovePairs(ranges).find(group => group.some((range) => range.revisionIds.includes(revisionId)));
     if (pairRanges) return { revisionIds: new Set(pairRanges.flatMap((range) => range.revisionIds)), ranges: pairRanges };
@@ -480,7 +480,7 @@ function wordRevisionContainerKind(element: OoxmlXmlElement): 'ins' | 'del' | 'm
     return undefined;
 }
 
-function restoreRejectedDeletionText(context: WordAstContext, node: OoxmlXmlNode, revisionKind: 'ins' | 'del' | 'moveFrom' | 'moveTo', preserveNested = false): OoxmlXmlNode {
+function restoreRejectedDeletionText(context: WordAstView, node: OoxmlXmlNode, revisionKind: 'ins' | 'del' | 'moveFrom' | 'moveTo', preserveNested = false): OoxmlXmlNode {
     if (node.kind !== 'element')
         return node;
     if (preserveNested && wordRevisionContainerKind(node)) return node;
@@ -517,11 +517,11 @@ function parseWordAst(document: OoxmlXmlDocument, partPath: string, entries: Oox
     };
 }
 
-function wordParagraphs(context: WordAstContext): OoxmlXmlElement[] {
+function wordParagraphs(context: WordAstView): OoxmlXmlElement[] {
     return findOoxmlElements(context.document, context.wordNamespace, 'p');
 }
 
-export function activeWordElements(context: WordAstContext, onAlternate?: NonNullable<Parameters<typeof processMarkupCompatibility>[2]>['onAlternate']) {
+export function activeWordElements(context: WordAstView, onAlternate?: NonNullable<Parameters<typeof processMarkupCompatibility>[2]>['onAlternate']) {
     const elements = new Set<OoxmlXmlElement>();
     const locked: OoxmlXmlElement[] = [];
     processMarkupCompatibility(context.document, new Set([...SUPPORTED_DOCX_NAMESPACES,...modelNamespaces]), {
@@ -768,7 +768,7 @@ function paragraphId(element: OoxmlXmlElement, index: number): string {
     return `word:para:${nativeId ?? syntheticWordParagraphId(index)}`;
 }
 
-function ensureStableParagraphIdentifiers(context: WordAstContext) {
+function ensureStableParagraphIdentifiers(context: WordAstView) {
     const active = activeWordElements(context);
     const seen = new Set<string>();
     const native = ooxmlName('w14', 'paraId', OOXML_NAMESPACE.word2010);
@@ -815,7 +815,7 @@ function ensureStableParagraphIdentifiers(context: WordAstContext) {
     return active;
 }
 
-function ensureStableContextStructuralIdentifiers(context: WordAstContext, active = activeWordElements(context)): void {
+function ensureStableContextStructuralIdentifiers(context: WordAstView, active = activeWordElements(context)): void {
     ensureIgnorableNamespace(context.root, 'mkid', OOXML_NAMESPACE.mokrewWordIdentifiers);
     const seen = new Set<string>();
     for (const [localName, kind] of [['tbl', 'table'], ['tr', 'row'], ['tc', 'cell']]) {

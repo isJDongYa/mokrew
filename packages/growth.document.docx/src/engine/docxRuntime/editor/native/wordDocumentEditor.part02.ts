@@ -205,7 +205,7 @@ function wordCommentContext(context: WordAstContext, document: OoxmlXmlDocument,
     return { ...context, document, root, body: root, wordNamespace: root.name.namespaceUri, wordPrefix };
 }
 
-function createReviewPart(prefix: string, localName: string, namespace: string) {
+function createReviewPart(prefix: string, localName: string, namespace: string): OoxmlXmlDocument {
     const root = ooxmlElement(ooxmlName(prefix, localName, namespace));
     ensureNamespace(root, prefix, namespace);
     return { kind: 'document', children: [root] };
@@ -289,7 +289,7 @@ function deleteWordBookmark(context: WordAstContext, bookmarkId: string, rename?
             }
         }
         for (const p of findOoxmlElements(context.root,ns,'p')) {
-            let parts: any[]=[];
+            let parts: Extract<OoxmlXmlNode, {kind:'text'|'cdata'}>[]=[];
             const flush=()=>{
                 const code=parts.map(n=>n.value).join('');
                 const target=reference(code);
@@ -452,7 +452,7 @@ function updateWordComment(documentPartPath: string, context: WordAstContext, co
 
 // Ownership is given by the last comment paragraph and its w15 parent,
 // never by the comment's position, author, body anchor or durable id.
-function wordCommentSelection(documentPartPath: string, context: WordAstContext, targets: any[]) {
+function wordCommentSelection(documentPartPath: string, context: WordAstContext, targets: readonly string[]) {
     const parts = context.partChanges;
     const ids = new Set(targets.map((id: string) => id.trim()));
     if (!ids.size || ids.has('')) throw new TypeError('DOCX comment id must not be empty');
@@ -467,7 +467,7 @@ function wordCommentSelection(documentPartPath: string, context: WordAstContext,
     if (!commentsRoot)
         throw new Error(`DOCX comments root is missing: ${commentsPartPath}`);
     const extended = openCommentsExtended(parts, documentPartPath);
-    const comments = new Map(), paragraphIdByCommentId = new Map(), owners = new Map();
+    const comments = new Map<string,OoxmlXmlElement>(), paragraphIdByCommentId = new Map<string,string>(), owners = new Map<string,string>();
     for (const comment of childOoxmlElements(commentsRoot, context.wordNamespace, 'comment')) {
         const id = getOoxmlAttribute(comment, context.wordNamespace, 'id');
         if (!id) continue;
@@ -482,19 +482,20 @@ function wordCommentSelection(documentPartPath: string, context: WordAstContext,
     for (const id of ids) {
         if (!comments.has(id)) throw new Error(`DOCX comment was not found: ${id}`);
     }
-    const replies = new Map(), extensions = new Map();
+    const replies = new Map<string,string[]>(), extensions = new Map<string,OoxmlXmlElement>();
     const ns = OOXML_NAMESPACE.word2012;
     if (extended) {
         if (extended.root.name.namespaceUri !== ns) throw new Error('DOCX commentsEx root is missing');
         for (const entry of childOoxmlElements(extended.root, ns, 'commentEx')) {
-            const id = owners.get(getOoxmlAttribute(entry, ns, 'paraId')?.toUpperCase());
+            const id = owners.get(getOoxmlAttribute(entry, ns, 'paraId')?.toUpperCase() ?? '');
             if (!id) continue;
             if (extensions.has(id)) throw new Error('Ambiguous DOCX comment thread ownership');
             extensions.set(id, entry);
-            const parent = owners.get(getOoxmlAttribute(entry, ns, 'paraIdParent')?.toUpperCase());
+            const parent = owners.get(getOoxmlAttribute(entry, ns, 'paraIdParent')?.toUpperCase() ?? '');
             if (!parent) continue;
-            if (!replies.has(parent)) replies.set(parent, []);
-            replies.get(parent).push(id);
+            const children = replies.get(parent) ?? [];
+            children.push(id);
+            replies.set(parent, children);
         }
     }
     for (const id of ids) {
@@ -519,7 +520,7 @@ function deleteWordComment(documentPartPath: string, context: WordAstContext, co
             }
         });
     }
-    commentsRoot.children = (commentsRoot.children as OoxmlXmlElement[]).filter((node: OoxmlXmlElement) => !(node.kind === 'element'
+    commentsRoot.children = commentsRoot.children.filter(node => !(node.kind === 'element'
         && wordNamespaces.has(node.name.namespaceUri)
         && node.name.localName === 'comment'
         && deletedIds.has(getOoxmlAttribute(node, context.wordNamespace, 'id') ?? '')));
@@ -634,12 +635,14 @@ function setWordCommentResolved(documentPartPath: string, context: WordAstContex
         if (['1', 'true', 'on'].includes(current!) === resolved) continue;
         if (!extension) {
             const comment = comments.get(member);
+            if (!comment) throw new Error('Missing DOCX comment');
             const paragraphId = ensureCommentParagraphIdentifier(commentsRoot, comment);
             parts.write(commentsPartPath, commentsDocument);
             target ??= ensureCommentsExtended(parts, documentPartPath);
             extension = ensureCommentExtension(target.root, paragraphId);
         }
-        const prefix = extension.attributes.find((a: Record<string, any>) => a.name.namespaceUri === ns && a.name.localName === 'paraId').name.prefix;
+        const prefix = extension.attributes.find(a => a.name.namespaceUri === ns && a.name.localName === 'paraId')?.name.prefix;
+        if (prefix === undefined) throw new Error('Missing DOCX comment paragraph identifier');
         setOoxmlAttribute(extension, ooxmlName(prefix, 'done', ns), resolved ? '1' : '0');
         changed = true;
     }
@@ -712,14 +715,17 @@ const documentTasksPart = {
     contentType: 'application/vnd.ms-office.documenttasks+xml',
 };
 
-function openWordReviewPart(documentPartPath: string, parts: WordPartChanges, spec: Record<string, any>, ensure = false) {
+type ReviewPartSpec = typeof commentsExtendedPart | typeof commentsIdsPart | typeof documentTasksPart;
+function openWordReviewPart(documentPartPath: string, parts: WordPartChanges, spec: ReviewPartSpec, ensure: true): CommentsExtendedPart;
+function openWordReviewPart(documentPartPath: string, parts: WordPartChanges, spec: ReviewPartSpec): CommentsExtendedPart|undefined;
+function openWordReviewPart(documentPartPath: string, parts: WordPartChanges, spec: ReviewPartSpec, ensure = false) {
     const directory = path.posix.dirname(documentPartPath);
     const relatedPart = findRelatedWordPart(parts, documentPartPath, spec.match);
     const partPath = relatedPart ?? path.posix.join(directory, spec.fileName);
     const exists = parts.has(partPath);
     if (!exists && !ensure) return undefined;
-    const document = exists ? parts.read(partPath) : createReviewPart(spec.prefix, spec.localName, spec.namespace);
-    const root = document.children.find(node => node.kind === 'element' && node.name.localName === spec.localName);
+    const document: OoxmlXmlDocument = exists ? parts.read(partPath) : createReviewPart(spec.prefix, spec.localName, spec.namespace);
+    const root = document.children.find((node):node is OoxmlXmlElement => node.kind === 'element' && node.name.localName === spec.localName);
     if (!root) throw new Error(`DOCX ${spec.localName} root is missing: ${partPath}`);
     if (ensure) {
         if (!relatedPart) ensurePartRelationship(parts, documentPartPath, spec.relationship,
@@ -730,11 +736,11 @@ function openWordReviewPart(documentPartPath: string, parts: WordPartChanges, sp
 }
 
 function openCommentsExtended(parts: WordPartChanges, documentPartPath: string): CommentsExtendedPart | undefined {
-    return openWordReviewPart(documentPartPath, parts, commentsExtendedPart) as CommentsExtendedPart;
+    return openWordReviewPart(documentPartPath, parts, commentsExtendedPart);
 }
 
 function ensureCommentsExtended(parts: WordPartChanges, documentPartPath: string): CommentsExtendedPart {
-    return openWordReviewPart(documentPartPath, parts, commentsExtendedPart, true) as CommentsExtendedPart;
+    return openWordReviewPart(documentPartPath, parts, commentsExtendedPart, true);
 }
 
 function ensureCommentExtension(root: OoxmlXmlElement, paragraphId: string): OoxmlXmlElement {
@@ -919,19 +925,19 @@ function ensureWordCommentDurableId(documentPartPath: string, context: WordAstCo
 }
 
 function openCommentsIdsPart(parts: WordPartChanges, documentPartPath: string): CommentsIdsPart | undefined {
-    return openWordReviewPart(documentPartPath, parts, commentsIdsPart) as CommentsIdsPart;
+    return openWordReviewPart(documentPartPath, parts, commentsIdsPart);
 }
 
 function ensureCommentsIdsPart(parts: WordPartChanges, documentPartPath: string): CommentsIdsPart {
-    return openWordReviewPart(documentPartPath, parts, commentsIdsPart, true) as CommentsIdsPart;
+    return openWordReviewPart(documentPartPath, parts, commentsIdsPart, true);
 }
 
 function openDocumentTasksPart(parts: WordPartChanges, documentPartPath: string): DocumentTasksPart | undefined {
-    return openWordReviewPart(documentPartPath, parts, documentTasksPart) as DocumentTasksPart;
+    return openWordReviewPart(documentPartPath, parts, documentTasksPart);
 }
 
 function ensureDocumentTasksPart(parts: WordPartChanges, documentPartPath: string): DocumentTasksPart {
-    return openWordReviewPart(documentPartPath, parts, documentTasksPart, true) as DocumentTasksPart;
+    return openWordReviewPart(documentPartPath, parts, documentTasksPart, true);
 }
 
 function deleteWordCommentTaskMetadata(documentPartPath: string, parts: WordPartChanges, paragraphIds: ReadonlySet<string>): void {
@@ -1133,7 +1139,8 @@ function validateCommentTaskUser(user: WordCommentTaskUserEdit, field: string): 
 }
 
 function validateCommentTaskUsers(users: readonly WordCommentTaskUserEdit[]): WordCommentTaskUserEdit[] {
-    if (!Array.isArray(users) || users.length > 1_000) {
+    const isList: boolean = Array.isArray(users);
+    if (!isList || users.length > 1_000) {
         throw new TypeError('DOCX comment task assignees must be an array with at most 1,000 entries');
     }
     const unique = new Map<string, WordCommentTaskUserEdit>();

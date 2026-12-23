@@ -3,7 +3,7 @@ import type {
   WordAltChunkTarget, WordAstContext, WordCommand, WordDocumentEditCommand, WordPartChanges, WordTextRunEdit,
 } from '../../wordTypes.js';
 import type {
-  OfficePackage, OoxmlDraftEntries, OoxmlEntrySource, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlParent,
+  OfficePackage, OoxmlDraftEntries, OoxmlEntrySource, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode, OoxmlXmlParent,
 } from '@mokrew/document/opc/ooxml/index';
 import { nextDocumentIdentifierBytes, reidentifyWordText } from './wordIdentifiers.js';
 import { bindingChecksumNamespace } from '../../wordBindingChecksum.js';
@@ -99,11 +99,11 @@ const wordNamespaces = new Set<string>([
     OOXML_NAMESPACE.strictWordprocessingml,
 ]);
 
-export function projectWordReviewNodes(entries: OoxmlDraftEntries, partPath: string, document: OoxmlXmlDocument, revisions: any[], resolution: string) {
-    const context = parseWordAst(document, partPath, entries) as WordAstContext;
+export function projectWordReviewNodes(entries: OoxmlDraftEntries, partPath: string, document: OoxmlXmlDocument, revisions: readonly Pick<import('../../ast/wordModel.js').Revision,'id'>[], resolution: 'accept' | 'reject') {
+    const context = parseWordAst(document, partPath, entries);
     ensureStableContextStructuralIdentifiers(context, ensureStableParagraphIdentifiers(context));
     for (const id of new Set(revisions.map(({ id }) => id))) {
-        resolveWordRevision(context, id, resolution as Parameters<typeof resolveWordRevision>[2], { projection: true });
+        resolveWordRevision(context, id, resolution, { projection: true });
     }
 }
 
@@ -199,7 +199,7 @@ export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: Wo
         return writeWordHyperlink(context, requireParagraph(context, command.paragraphId), command);
     }
     if (command.kind === 'word.applyComparisonEdits') {
-        writeWordComparisonEdits(context, command.edits, trackChanges, command as Parameters<typeof writeWordComparisonEdits>[3]);
+        writeWordComparisonEdits(context, command.edits, trackChanges, command);
         return;
     }
     if (command.kind === 'word.applyListEdits') {
@@ -732,14 +732,14 @@ export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: Wo
     // Both bookmark endpoints may leave together in different cells.
     // Reject a partial deletion while the edit is still transactional.
     for (const markers of context.removedBookmarks?.values() ?? []) {
-        if ((markers as typeof markers & { start: number }).start !== 1 || (markers as typeof markers & { end: number }).end !== 1)
+        if (markers.start !== 1 || markers.end !== 1)
             throw new Error(`A DOCX bookmark crosses the deleted ${boundary} boundary or has incomplete anchors`);
     }
     // Collect complete threads only after all affected physical cells have
     // been removed. A range may span several cells of the same deleted row.
     if (context.removedComments?.size) {
         for (const markers of context.removedComments.values()) {
-            if ((markers as typeof markers & { reference: any }).reference !== 1 || (markers as typeof markers & { start: number }).start !== (markers as typeof markers & { end: number }).end || (markers as typeof markers & { start: number }).start > 1) {
+            if (markers.reference !== 1 || markers.start !== markers.end || markers.start > 1) {
                 throw new Error(`A DOCX comment crosses the deleted ${boundary} boundary or has incomplete anchors`);
             }
         }
@@ -750,7 +750,7 @@ export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: Wo
     if (!preserveStructure) ensureStableContextStructuralIdentifiers(context);
 }
 
-function materializeWordAltChunk(entries: OoxmlDraftEntries, documentPartPath: string, context: WordAstContext, source: Record<string, any>): void {
+function materializeWordAltChunk(entries: OoxmlDraftEntries, documentPartPath: string, context: WordAstContext, source: WordCommand<'word.materializeAltChunk'>): void {
     const { altChunkId } = source;
     const target = requireWordAltChunkTarget(entries, documentPartPath, context, altChunkId);
     if (target.partPath !== source.partPath || !Array.isArray(source.materialized))
@@ -978,27 +978,27 @@ function insertWordContentControl(entries: OoxmlDraftEntries, documentPart: stri
 function wrapWordControls(context: WordAstContext, command: WordCommand<'word.insertContentControl'>, id: string, used: ReadonlySet<string | undefined>) {
     const grouping = command.controlType==='group';
     const root = context.body;
-    const selected: Record<string, any>[] = [];
     const locate = (controlId: string) => {
         const target = openWordContentControl(context, controlId);
         if (target.root !== context.root) throw new Error('Select DOCX controls in the main body');
         const parent = findParent(root, target.sdt);
-        selected.push({parent,sdt:target.sdt});
-        return root.children.indexOf((parent === root ? target.sdt : parent)!);
+        if (!parent) throw new Error('Missing DOCX content control parent');
+        return {parent, sdt:target.sdt, index:root.children.indexOf(parent === root ? target.sdt : parent)};
     };
     if (!command.firstControlId || !command.lastControlId) throw new Error('Missing DOCX content control bounds');
-    const start = locate(command.firstControlId), end = locate(command.lastControlId);
+    const first = locate(command.firstControlId), last = locate(command.lastControlId);
+    const start=first.index, end=last.index;
     if (start < 0 || end < start) throw new Error('按正文顺序选择起始和结束控件。');
-    if (grouping && selected[0]!.sdt===selected[1]!.sdt)
+    if (grouping && first.sdt===last.sdt)
         throw new Error('请选择至少两个内容控件。');
-    const shared = grouping && selected[0]!.parent===selected[1]!.parent && isWord(selected[0]!.parent,'p');
-    const container=shared ? selected[0]!.parent : root;
-    const left=shared ? container.children.indexOf(selected[0]!.sdt) : start;
-    const right=shared ? container.children.indexOf(selected[1]!.sdt) : end;
+    const shared = grouping && first.parent===last.parent && isWord(first.parent,'p');
+    const container=shared ? first.parent : root;
+    const left=shared ? container.children.indexOf(first.sdt) : start;
+    const right=shared ? container.children.indexOf(last.sdt) : end;
     if(left<0||right<left)throw new Error('按正文顺序选择起始和结束控件。');
     const blocks = container.children.slice(left,right+1);
     const members: OoxmlXmlElement[]=[];
-    const check = (node: OoxmlXmlElement) => {
+    const check = (node: OoxmlXmlNode) => {
         if (node.kind !== 'element') return;
         if (isWord(node,'sdt')) {
             const props = directWordChild(node,'sdtPr');
@@ -1010,7 +1010,7 @@ function wrapWordControls(context: WordAstContext, command: WordCommand<'word.in
             'commentReference','commentRangeStart','commentRangeEnd','permStart','permEnd','fldChar','fldSimple','dataBinding',
             'lock','footnoteReference','endnoteReference','altChunk','customXml'].includes(node.name.localName))
             throw new Error('所选区域包含跨段标记、锁定、绑定或对象，请仅选择可重复的表单段落。');
-        for (const child of node.children) check(child as OoxmlXmlElement);
+        for (const child of node.children) check(child);
     };
     for (const block of blocks) {
         if (block.kind !== 'element') continue;
@@ -1018,7 +1018,7 @@ function wrapWordControls(context: WordAstContext, command: WordCommand<'word.in
         check(block);
     }
     if (grouping) {
-        if (members[0]!==selected[0]!.sdt || members.at(-1)!==selected[1]!.sdt)
+        if (members[0]!==first.sdt || members.at(-1)!==last.sdt)
             throw new Error('选区边界有其他控件，请先选中完整范围。');
         const properties=wordElement(context,'sdtPr',[],[
             ...(command.title ? [wordValElement(context,'alias',command.title)] : []),
@@ -1031,7 +1031,7 @@ function wrapWordControls(context: WordAstContext, command: WordCommand<'word.in
     }
     const ns = OOXML_NAMESPACE.word2012;
     ensureIgnorableNamespace(context.root,'w15',ns);
-    const wrap = (type: string,identifier: string,children: OoxmlXmlElement[],alias?: string) => wordElement(context,'sdt',[],[
+    const wrap = (type: string,identifier: string,children: OoxmlXmlNode[],alias?: string) => wordElement(context,'sdt',[],[
         wordElement(context,'sdtPr',[],[
             ...(alias ? [wordValElement(context,'alias',alias)] : []),
             wordValElement(context,'id',identifier),ooxmlElement(ooxmlName('w15',type,ns),[],[]),
@@ -1200,7 +1200,7 @@ function updateWordContentControl(entries: OoxmlDraftEntries, pkg: ReturnType<ty
 // Preserve an authored fallback even when the source only stores its text
 // in sdtContent. Use a native glossary part so clearing still works after a
 // cold open. Never persist an entered value as the placeholder.
-function contentControlPlaceholder(entries: OoxmlDraftEntries, pkg: OfficePackage, context: WordAstContext, target: Record<string, any>, properties: OoxmlXmlElement, replacement?: string) {
+function contentControlPlaceholder(entries: OoxmlDraftEntries, pkg: OfficePackage, context: WordAstContext, target: Pick<OpenWordContentControl,'sdt'>, properties: OoxmlXmlElement, replacement?: string) {
     const parts = context.partChanges;
     const reference = directWordChild(properties,'placeholder');
     const marker = directWordChild(properties,'showingPlcHdr');
@@ -1474,7 +1474,7 @@ function updateWordContentControlValue(entries: OoxmlDraftEntries, pkg: OfficePa
                 if (!ref || !['plain-text','date','checkbox','dropdown','combo-box'].includes(wordContentControlType(props))) continue;
                 const peer=inspectWordCustomXmlBinding(stores,wordDataBinding(ref)).resolved;
                 const slot=peer?.selections[repeatingSectionItemIndex(story.root,sdt)??0];
-                if (!slot || slot.kind!==selection.kind || slot.element!==selection.element || (slot as typeof slot & { attribute: any }).attribute!==(selection as typeof selection & { attribute: any }).attribute) continue;
+                if (!slot || slot.kind!==selection.kind || slot.element!==selection.element || slot.kind==='attribute' && selection.kind==='attribute' && slot.attribute!==selection.attribute) continue;
                 assertWordContentControlEditable(sdt);
                 story.changed=true;
                 updateWordContentControlValue(entries,pkg,mainContext,{...story,sdt,write:()=>{}},{value:storedValue},false);
@@ -1628,7 +1628,7 @@ function wordContentControlType(properties: OoxmlXmlElement | undefined): string
 // belongs to a different row. Check controls at the affected coordinates.
 function editableTableGrid(context: WordAstContext, command: WordCommand<'word.insertTableRow'|'word.deleteTableRow'|'word.insertTableColumn'|'word.deleteTableColumn'|'word.mergeTableCells'|'word.splitTableCell'>) {
     const table = requireTable(context, command.tableId);
-    const controls = new Map();
+    const controls = new Map<OoxmlXmlElement,OoxmlXmlElement[]>();
     const rows = wordTableMembers(table, 'tr', controls);
     const wrappedCells = rows.some((row: OoxmlXmlParent) => childOoxmlElements(row).some(child => isWord(child, 'sdt') || isWord(child, 'customXml')));
     if (!controls.size && !wrappedCells) return table;
@@ -1657,7 +1657,7 @@ function editableTableGrid(context: WordAstContext, command: WordCommand<'word.i
 }
 
 function editableTableMember(table: OoxmlXmlElement, kind: string, id: string) {
-    const controls = new Map();
+    const controls = new Map<OoxmlXmlElement,OoxmlXmlElement[]>();
     const target = id.toLowerCase();
     for (const row of wordTableMembers(table, 'tr', controls)) {
         const cells = kind === 'row' ? [row] : wordTableMembers(row, 'tc', controls);
@@ -1815,7 +1815,7 @@ function assertArrayIndex(index: number, length: number, label: string): void {
     }
 }
 
-function resolveRepeatingSectionBinding(pkg: ReturnType<typeof officePackageFromArchive>, properties: OoxmlXmlElement, readData: any) {
+function resolveRepeatingSectionBinding(pkg: ReturnType<typeof officePackageFromArchive>, properties: OoxmlXmlElement, readData: Parameters<typeof parseWordCustomXmlStores>[1]) {
     const binding = wordControlBinding(properties);
     if (!binding)
         return undefined;

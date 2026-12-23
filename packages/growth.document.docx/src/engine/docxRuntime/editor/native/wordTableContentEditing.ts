@@ -67,7 +67,7 @@ export function writeWordTableContentEdit(context: WordAstContext, command: Word
         const right = splitWordChildrenAtOffset(context, first === last ? left.after : paragraphRuns(last), first === last ? ending - beginning : ending);
         const rows = paragraphs.map((paragraph, index) => {
             const runs = paragraph === last ? right.before : index === 0 ? left.after : paragraphRuns(paragraph);
-            return splitCells(context, paragraph, runs as OoxmlXmlElement[], separator);
+            return splitCells(context, paragraph, runs, separator);
         });
         const table = makeTable(context, rows);
         const before = beginning ? [paragraphWithRuns(context, first, left.before, first)] : [];
@@ -136,7 +136,7 @@ export function writeWordTableContentEdit(context: WordAstContext, command: Word
 
 // A caret can grow the bottom of the table. A rectangular selection is
 // a hard boundary, even when the two corners were picked in reverse order.
-function pasteTableIntoCells(context: WordAstContext, command: WordCommand<'word.pasteTable'>, values: any[], width: number) {
+function pasteTableIntoCells(context: WordAstContext, command: WordCommand<'word.pasteTable'>, values: string[][], width: number) {
     if (!command.tableId || !command.startCellId) throw new Error('Missing DOCX table paste target');
     const table = requireTable(context, command.tableId);
     const first = requireTableCellPosition(table, command.startCellId);
@@ -159,9 +159,9 @@ function pasteTableIntoCells(context: WordAstContext, command: WordCommand<'word
     for (let owner = findParent(context.root, table); owner && owner !== context.body; owner = findParent(context.root, owner)) {
         if (isWord(owner, 'sdt')) throw new Error('无法在内容控件中覆盖表格区域。');
     }
-    const edits: any[] = [];
-    const plan = (row: OoxmlXmlElement | undefined, line: any) => {
-        if (!table.children.includes(row!) || childOoxmlElements(row!).some(n => isWord(n, 'sdt') || isWord(n, 'customXml')))
+    const edits: {cell:OoxmlXmlElement; blocks:OoxmlXmlElement[]; text:string}[] = [];
+    const plan = (row: OoxmlXmlElement | undefined, line: string[] | undefined) => {
+        if (!row || !line || !table.children.includes(row) || childOoxmlElements(row).some(n => isWord(n, 'sdt') || isWord(n, 'customXml')))
             throw new Error('无法覆盖带内容控件或自定义标记的行。');
         const { cells, before } = wordTableRowGrid(row, columns);
         let column = before;
@@ -169,14 +169,14 @@ function pasteTableIntoCells(context: WordAstContext, command: WordCommand<'word
             const start = column;
             column += wordTableCellSpan(cell);
             if (column <= left || start >= left + width) continue;
-            const props = child(cell as OoxmlXmlElement | undefined, 'tcPr');
+            const props = child(cell, 'tcPr');
             if (column !== start + 1 || child(props, 'vMerge') || child(props, 'hMerge'))
                 throw new Error('粘贴区域不能包含合并单元格。');
             const blocks = childOoxmlElements(cell).filter(node => node !== props);
             if (!blocks.length || blocks.some(p => !isWord(p, 'p') || child(p, 'hyperlink')))
                 throw new Error('无法覆盖含有嵌套表格、链接或控件的单元格。');
             for (const block of blocks) assertPlainParagraph(block);
-            edits.push({cell, blocks, text:line[start - left]});
+            edits.push({cell, blocks, text:line[start - left] ?? ''});
         }
         if (before > left || column < left + width) throw new Error('粘贴区域缺少单元格。');
     };
@@ -187,7 +187,7 @@ function pasteTableIntoCells(context: WordAstContext, command: WordCommand<'word
         const [first, ...removed] = blocks;
         const run = child(first, 'r');
         paragraphWithRuns(context, first, text || run ? [createReplacementRun(context, text, run)] : [], first);
-        if (removed.length) cell.children = cell.children.filter((node: unknown) => !removed.includes(node));
+        if (removed.length) cell.children = cell.children.filter(node => node.kind!=='element' || !removed.includes(node));
     }
 }
 
@@ -206,7 +206,7 @@ function requiredSeparator(separator: unknown) {
 function assertSortableRows(rows: OoxmlXmlElement[]) {
     const blocked=new Set(['permStart','permEnd','moveFromRangeStart','moveFromRangeEnd','moveToRangeStart',
         'moveToRangeEnd','moveFrom','moveTo','ins','del','tbl','sdt']);
-    const marks=new Map();
+    const marks=new Map<string,{row:OoxmlXmlElement;tags:Set<string>}>();
     const reject=()=>{throw new Error('Resolve DOCX review ranges, nested tables or locked controls before sorting the table')};
     function visit(node: OoxmlXmlElement,row: OoxmlXmlElement) {
         const tag=node.name.localName;
@@ -215,7 +215,7 @@ function assertSortableRows(rows: OoxmlXmlElement[]) {
             const id=node.attributes.find(a=>a.name.localName==='id')?.value;
             if (!id) reject();
             const key=(tag.startsWith('bookmark')?'b':'c')+id;
-            const record=marks.get(key)??{row,tags:new Set()};
+            const record=marks.get(key)??{row,tags:new Set<string>()};
             if(record.row!==row || record.tags.has(tag)) reject();
             record.tags.add(tag);
             marks.set(key,record);
@@ -275,12 +275,12 @@ function splitCells(context: WordAstContext, paragraph: OoxmlXmlElement, nodes: 
     return lengths.map((length, index) => {
         if (index === lengths.length - 1) return paragraphWithRuns(context, paragraph, remaining);
         const { before, after } = splitWordChildrenAtOffset(context, remaining, length);
-        remaining = splitWordChildrenAtOffset(context, after, 1).after as OoxmlXmlElement[];
+        remaining = splitWordChildrenAtOffset(context, after, 1).after;
         return paragraphWithRuns(context, paragraph, before);
     });
 }
 
-function tableDimensions(rows: any[]) {
+function tableDimensions<T>(rows: readonly (readonly T[])[]) {
     const columns = rows.reduce((maximum, row) => Math.max(maximum, row.length), 0);
     if (!rows.length || rows.length > 1000 || columns < 1 || columns > 63 || rows.length * columns > 20_000) {
         throw new RangeError('DOCX table conversion exceeds supported dimensions');
@@ -288,12 +288,12 @@ function tableDimensions(rows: any[]) {
     return columns;
 }
 
-function makeTable(context: WordAstContext, rows: any[]) {
+function makeTable(context: WordAstContext, rows: OoxmlXmlElement[][]) {
     const columns = tableDimensions(rows);
     const table = createTable(context, rows.length, columns);
     for (const [index, row] of tableRows(table).entries()) {
         for (const [column, cell] of childOoxmlElements(row).entries()) {
-            const paragraph = rows[index][column];
+            const paragraph = rows[index]?.[column];
             if (paragraph) cell.children.splice(1, 1, paragraph);
         }
     }

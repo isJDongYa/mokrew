@@ -1,4 +1,4 @@
-import type { WordAstContext, WordCommand, WordDocumentEditCommand, WordNotesPart, WordPartChanges } from '../../wordTypes.js';
+import type { WordAstContext, WordAstView, WordCommand, WordDocumentEditCommand, WordNotesPart, WordPartChanges } from '../../wordTypes.js';
 import type { OoxmlDraftEntries, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode, OoxmlXmlParent } from '@mokrew/document/opc/ooxml/index';
 import { setNativeParagraphId } from './wordAttributeNames.js';
 import { iconColorChange, iconTheme, photoProperties, vectorProperties } from '../../parser/wordPictureSources.js';
@@ -100,7 +100,7 @@ function tableCellAtGridColumn(row: OoxmlXmlElement | undefined, column: number,
     return undefined;
 }
 
-function setTableCellVerticalMerge(context: WordAstContext, cell: OoxmlXmlElement, value: 'restart' | 'continue' | undefined): void {
+function setTableCellVerticalMerge(context: WordAstView, cell: OoxmlXmlElement, value: 'restart' | 'continue' | undefined): void {
     const properties = ensureWordChild(context, cell, 'tcPr', 0);
     const previous = directWordChild(properties, 'vMerge');
     if (!value) removeDirectWordChild(properties, 'vMerge');
@@ -116,7 +116,7 @@ function tableCellVerticalMerge(cell: OoxmlXmlElement): string {
     return getOoxmlAttribute(merge, merge.name.namespaceUri, 'val') ?? 'continue';
 }
 
-function ensureWordTableGrid(context: WordAstContext, table: OoxmlXmlElement): OoxmlXmlElement {
+function ensureWordTableGrid(context: WordAstView, table: OoxmlXmlElement): OoxmlXmlElement {
     const existing = childOoxmlElements(table).find((element) => isWord(element, 'tblGrid'));
     const declared = existing && childOoxmlElements(existing).filter(column => isWord(column, 'gridCol')).length;
     const columns = Math.max(1, ...tableRows(table)
@@ -143,7 +143,7 @@ function tableCellGridSpan(cell: OoxmlXmlElement): number {
     return wordTableCellSpan(cell);
 }
 
-function setTableCellGridSpan(context: WordAstContext, cell: OoxmlXmlElement, span: number): void {
+function setTableCellGridSpan(context: WordAstView, cell: OoxmlXmlElement, span: number): void {
     const properties = ensureWordChild(context, cell, 'tcPr', 0);
     const previous = directWordChild(properties, 'gridSpan');
     if (span <= 1) removeDirectWordChild(properties, 'gridSpan');
@@ -203,12 +203,12 @@ function insertWordTableCellAtGridColumn(context: WordAstContext, row: OoxmlXmlE
 
 // Only inspect material that is actually leaving the table. A vertical
 // merge start can move into its successor and must keep all of its anchors.
-export function collectWordTableRemoval(context: WordAstContext, node: OoxmlXmlElement, preserved = new Set()) {
+export function collectWordTableRemoval(context: WordAstView, node: OoxmlXmlElement, preserved = new Set()) {
     collectWordRemoval(context, node, 'table', preserved);
 }
 
 // Repeated items and table members must not strand a field, comment or bookmark.
-export function collectWordRemoval(context: WordAstContext, node: OoxmlXmlElement | undefined, boundary: string, preserved = new Set()) {
+export function collectWordRemoval(context: WordAstView, node: OoxmlXmlElement | undefined, boundary: string, preserved = new Set()) {
     if (!context.partChanges) return;
     let depth = 0;
     const walk = (current: OoxmlXmlElement) => {
@@ -229,7 +229,7 @@ export function collectWordRemoval(context: WordAstContext, node: OoxmlXmlElemen
             if (key === 'bookmarkStart' || key === 'bookmarkEnd') {
                 const id = attr('id');
                 if (!id) throw new Error(`Missing DOCX ${boundary} bookmark identifier`);
-                const bookmarks = context.removedBookmarks ??= new Map();
+                const bookmarks = context.removedBookmarks ??= new Map<string,{start:number; end:number}>();
                 const markers = bookmarks.get(id) ?? { start: 0, end: 0 };
                 markers[key === 'bookmarkStart' ? 'start' : 'end']++;
                 bookmarks.set(id, markers);
@@ -237,7 +237,7 @@ export function collectWordRemoval(context: WordAstContext, node: OoxmlXmlElemen
             if (key === 'commentReference' || key === 'commentRangeStart' || key === 'commentRangeEnd') {
                 const id = attr('id');
                 if (!id) throw new Error(`Missing DOCX ${boundary} comment identifier`);
-                const comments = context.removedComments ??= new Map();
+                const comments = context.removedComments ??= new Map<string,{start:number; end:number; reference:number}>();
                 const markers = comments.get(id) ?? { start: 0, end: 0, reference: 0 };
                 markers[key === 'commentReference' ? 'reference' : key === 'commentRangeStart' ? 'start' : 'end']++;
                 comments.set(id, markers);
@@ -249,7 +249,7 @@ export function collectWordRemoval(context: WordAstContext, node: OoxmlXmlElemen
     if (depth) throw new Error(`A field crosses the deleted ${boundary} boundary`);
 }
 
-function deleteWordTableCellAtGridColumn(context: WordAstContext, row: OoxmlXmlElement, columnIndex: number, width: string, columns: number): void {
+function deleteWordTableCellAtGridColumn(context: WordAstView, row: OoxmlXmlElement, columnIndex: number, width: string, columns: number): void {
     const shape = wordTableRowGrid(row, columns);
     if (columnIndex < shape.before || columnIndex >= shape.before + shape.occupied && shape.after > 0) {
         const side = columnIndex < shape.before ? 'Before' : 'After';
@@ -274,7 +274,7 @@ function deleteWordTableCellAtGridColumn(context: WordAstContext, row: OoxmlXmlE
     }
 }
 
-export function changeWordRowGap(context: WordAstContext, row: OoxmlXmlElement, side: string, count: number, delta: number) {
+export function changeWordRowGap(context: WordAstView, row: OoxmlXmlElement, side: string, count: number, delta: number) {
     const property = ensureWordChild(context, row, 'trPr', directWordChild(row, 'tblPrEx') ? 1 : 0);
     const gap = 'grid' + side;
     const width = 'w' + side;
@@ -290,11 +290,11 @@ export function changeWordRowGap(context: WordAstContext, row: OoxmlXmlElement, 
     offsetWordGridWidth(context, preferred, delta);
 }
 
-function offsetWordCellWidth(context: WordAstContext, cell: OoxmlXmlParent, delta: number) {
+function offsetWordCellWidth(context: WordAstView, cell: OoxmlXmlParent, delta: number) {
     offsetWordGridWidth(context, directWordChild(directWordChild(cell, 'tcPr') ?? cell, 'tcW'), delta);
 }
 
-function offsetWordGridWidth(context: WordAstContext, element: OoxmlXmlElement | undefined, delta: number) {
+function offsetWordGridWidth(context: Pick<WordAstContext,'wordNamespace'|'wordPrefix'>, element: OoxmlXmlElement | undefined, delta: number) {
     if (!element || !Number.isFinite(delta) || getOoxmlAttribute(element, context.wordNamespace, 'type') !== 'dxa') return;
     const points = wordMeasure(getOoxmlAttribute(element, context.wordNamespace, 'w'), 20, { signed: false });
     if (points !== undefined) setOoxmlAttribute(element, wordName(context, 'w'), wordTableWidthLexical(

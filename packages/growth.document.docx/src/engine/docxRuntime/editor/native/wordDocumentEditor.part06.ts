@@ -1,6 +1,6 @@
 import type { WordDirectRunPatch } from '../../wordCommandInputs.js';
 import type {
-  WordAstContext, WordCommand, WordMathAstNodeEdit, WordShadingEdit, WordTableBordersEdit, WordTableCellMarginsEdit,
+  WordAstContext, WordAstView, WordCommand, WordMathAstNodeEdit, WordShadingEdit, WordTableBordersEdit, WordTableCellMarginsEdit,
   WordTableCellPropertiesEdit, WordTablePropertiesEdit, WordTableRowPropertiesEdit, WordTableWidthEdit,
   WordTextRunEdit,
 } from '../../wordTypes.js';
@@ -958,7 +958,7 @@ function insertWordPropertyChild(context: Pick<WordAstContext, 'wordNamespace' |
 
 // Copy direct appearance only. Identity, grid structure, conditional style flags,
 // revisions, fields and the contents of the reference cell stay with its owner.
-function inheritTableCellAppearance(context: WordAstContext, target: OoxmlXmlElement, source: OoxmlXmlElement | undefined) {
+function inheritTableCellAppearance(context: WordAstView, target: OoxmlXmlElement, source: OoxmlXmlElement | undefined) {
     const base = source && directWordChild(source, 'tcPr');
     if (!base) return;
     const properties = ensureWordChild(context, target, 'tcPr', 0);
@@ -1024,7 +1024,7 @@ function assignNewStructuralIdentity(element: OoxmlXmlElement) {
     );
 }
 
-function deleteWordTableRow(context: WordAstContext, table: OoxmlXmlElement, rowIndex: number): void {
+function deleteWordTableRow(context: WordAstView, table: OoxmlXmlElement, rowIndex: number): void {
     const controls = new Map<OoxmlXmlElement,OoxmlXmlElement[]>();
     const rows = wordTableMembers(table, 'tr', controls);
     // Only cells receiving the old master or losing a merge flag are written.
@@ -1120,7 +1120,7 @@ function insertWordTableColumn(context: WordAstContext, table: OoxmlXmlElement, 
     return insertedCells;
 }
 
-function deleteWordTableColumn(context: WordAstContext, table: OoxmlXmlElement, columnIndex: number): void {
+function deleteWordTableColumn(context: WordAstView, table: OoxmlXmlElement, columnIndex: number): void {
     const grid = ensureWordTableGrid(context, table);
     const columns = childOoxmlElements(grid).filter((element) => isWord(element, 'gridCol'));
     if (columns.length <= 1)
@@ -1134,7 +1134,7 @@ function deleteWordTableColumn(context: WordAstContext, table: OoxmlXmlElement, 
     offsetWordTableWidth(context, table, -Number(width));
 }
 
-function offsetWordTableWidth(context: WordAstContext, table: OoxmlXmlElement, delta: number) {
+function offsetWordTableWidth(context: WordAstView, table: OoxmlXmlElement, delta: number) {
     const properties = directWordChild(table, 'tblPr');
     const width = properties && directWordChild(properties, 'tblW');
     const points = wordMeasure(getOoxmlAttribute(width, context.wordNamespace, 'w'), 20, { signed: false });

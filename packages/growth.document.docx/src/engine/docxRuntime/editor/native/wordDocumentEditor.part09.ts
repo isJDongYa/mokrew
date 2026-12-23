@@ -583,7 +583,7 @@ function wordElement(context: Pick<WordAstContext, 'wordNamespace' | 'wordPrefix
     return ooxmlElement(ooxmlName(context.wordPrefix, localName, context.wordNamespace), attributes, children);
 }
 
-function wordValElement(context: WordAstContext, localName: string, value: string): OoxmlXmlElement {
+function wordValElement(context: Pick<WordAstContext,'wordNamespace'|'wordPrefix'>, localName: string, value: string): OoxmlXmlElement {
     return wordElement(context, localName, [wordAttribute(context, 'val', value)]);
 }
 

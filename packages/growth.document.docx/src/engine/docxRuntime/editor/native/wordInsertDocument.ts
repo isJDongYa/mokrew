@@ -1,4 +1,4 @@
-import type { WordAstContext, WordCommand } from '../../wordTypes.js';
+import type { WordAstContext, WordCommand, WordDonor } from '../../wordTypes.js';
 import type { OoxmlDraftEntries, OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { wordAttributePrefix, ensureIgnorableNamespace, setNativeParagraphId } from './wordAttributeNames.js';
 import { reidentifyWordDrawing, remapCopiedDrawingExtensions } from './wordNativeVersions.js';
@@ -23,15 +23,23 @@ const styleRefs=new Set(['pStyle','rStyle','tblStyle','basedOn','next','link','s
 const unsupported=new Set(['altChunk','object','subDoc','footnoteReference','endnoteReference','commentReference',
   'commentRangeStart','commentRangeEnd','dataBinding','permStart','permEnd','ins','del','moveFrom','moveTo']);
 const xmlns='http://www.w3.org/2000/xmlns/';
-const rootOf=(doc: any)=>childOoxmlElements(doc)[0];
+function rootOf(doc: OoxmlXmlDocument | undefined) {
+  const root=doc && childOoxmlElements(doc)[0];
+  if (!root) throw new Error('Missing DOCX part root');
+  return root;
+}
+type ImportedPart = {
+  source: string; original: OoxmlXmlElement; target: string; tree: OoxmlXmlDocument; destination: OoxmlXmlElement;
+};
 const children=(parent: OoxmlXmlElement | undefined,kind: string)=>parent?childOoxmlElements(parent).filter(node=>isWord(node,kind)):[];
 // Decode only the supplied document here. Destination edits always use its current draft.
-const digest=(bytes: Buffer<ArrayBuffer>)=>createHash('sha256').update(bytes).digest('hex');
-function readDonor(base64: string,cache: Map<string, any>,expected: string|undefined) {
+const digest=(bytes: Uint8Array)=>createHash('sha256').update(bytes).digest('hex');
+function readDonor(base64: string,cache: Map<string, WordDonor>,expected: string|undefined): WordDonor {
   const bytes=Buffer.from(base64,'base64');
   const key=digest(bytes);
   if (expected!==undefined && expected!==key) throw new Error('源文件版本已变化，请重新选择文件');
-  if (cache?.has(key)) return cache.get(key);
+  const cached=cache?.get(key);
+  if (cached) return cached;
   docxStage('external-source-start');
   try {
     const archive=readOoxmlArchive(bytes);
@@ -50,8 +58,8 @@ function clone(node: OoxmlXmlElement,owner: OoxmlXmlElement) {
   return inherit(cloneOoxmlNode(node),owner);
 }
 
-function inherit(copy: OoxmlXmlElement,owner: OoxmlXmlElement | undefined) {
-  for (const attr of owner!.attributes) if (attr.name.namespaceUri===xmlns&&
+function inherit(copy: OoxmlXmlElement,owner: OoxmlXmlElement) {
+  for (const attr of owner.attributes) if (attr.name.namespaceUri===xmlns&&
       !copy.attributes.some(a=>a.name.namespaceUri===xmlns&&a.name.localName===attr.name.localName)) copy.attributes.push({...attr});
   // A prefix declared ignorable on the donor's root still scopes a picture
   // extension after importing into a document with a different root.
@@ -71,11 +79,11 @@ export function insertWordDocument(entries: OoxmlDraftEntries,dest: string,conte
   checkWordReferenceCycle(ast,command.destination,command.sourceAddress ?? command.sourceName);
   const append=command.kind==='word.appendPages';
   const styleKey=key.slice(0,20);
-  const stagedStyles: any[]=[];
+  const stagedStyles: OoxmlXmlElement[]=[];
   const pkg=ast.container;
-  const relationships=new Map(pkg.relationshipSets.map((set: Record<string, unknown>)=>[set.sourcePart,set.relationships]));
-  const donorParts=new Map(ast.xmlParts.map((part: Record<string, unknown>)=>[part.path,part.tree]));
-  const src=pkg.documentPart, root=rootOf(ast.mainPart.tree)!;
+  const relationships=new Map(pkg.relationshipSets.map(set=>[set.sourcePart,set.relationships]));
+  const donorParts=new Map(ast.xmlParts.map(part=>[part.path,part.tree]));
+  const src=pkg.documentPart, root=rootOf(ast.mainPart.tree);
   if (root.name.namespaceUri!==context.wordNamespace||pkg.identity!=='document') throw new Error('请选择与当前格式一致的 DOCX 文件');
   const body=directWordChild(root,'body');
   if (!body) throw new Error('Missing DOCX body');
@@ -90,11 +98,12 @@ export function insertWordDocument(entries: OoxmlDraftEntries,dest: string,conte
   const read=(node: OoxmlXmlElement | undefined,key: string)=>node&&getOoxmlAttribute(node,ns,key);
   const write=(node: OoxmlXmlElement,key: string,value: string)=>setOoxmlAttribute(node,wordName(context,key),String(value));
   const token=randomWordId();
-  const parts=new Map();
+  const parts=new Map<string,ImportedPart>();
   function part(name: string) {
-    if (parts.has(name)) return parts.get(name);
+    const existing=parts.get(name);
+    if (existing) return existing;
     const pattern=new RegExp('/'+name+'$','u');
-    const source=(relationships.get(src) as Record<string, any>)?.find((item: Record<string, any>)=>item.targetMode==='Internal'&&pattern.test(item.type))?.resolvedTarget;
+    const source=relationships.get(src)?.find(item=>item.targetMode==='Internal'&&pattern.test(item.type))?.resolvedTarget;
     if (!source||!archive.has(source)) return;
     if (!donorParts.has(source)) throw new Error('无法读取插入文档的部件 '+source);
     const target=findRelatedWordPart(draft,dest,pattern)??uniquePartPath(entries,posix.dirname(dest),name+'.xml');
@@ -107,17 +116,18 @@ export function insertWordDocument(entries: OoxmlDraftEntries,dest: string,conte
     parts.set(name,item);
     return item;
   }
-  const styleIds=new Map(),numIds=new Map(),abstractIds=new Map(),relationIds=new Map(),bookmarkIds=new Map(),names=new Map();
+  const styleIds=new Map<string,string>(),numIds=new Map<string,string>(),abstractIds=new Map<string,string>();
+  const relationIds=new Map<string,string>(),bookmarkIds=new Map<string|undefined,string>(),names=new Map<string,string>();
   const used=(node: string,key: string)=>new Set(descendantElementsByLocalName(context.root,node).map(el=>getOoxmlAttribute(el,node==='docPr'?'':ns,key)));
   const controlIds=new Set(descendantElementsByLocalName(context.root,'sdtPr')
     .map(pr=>read(directWordChild(pr,'id'),'val')).filter(Boolean));
   let controlNumber=1;
   const drawingIds=used('docPr','id'), bookmarks=used('bookmarkStart','id');
-  function style(old: any) {
+  function style(old: string) {
     if (!old||styleIds.has(old)) return styleIds.get(old)??old;
     const styles=part('styles');
     const def=children(styles?.original,'style').find(s=>read(s,'styleId')===old);
-    if (!def) return old;
+    if (!def || !styles) return old;
     const id='Import'+styleKey+'_'+styleIds.size;
     styleIds.set(old,id);
     const copy=clone(def,styles.original);
@@ -129,12 +139,13 @@ export function insertWordDocument(entries: OoxmlDraftEntries,dest: string,conte
     stagedStyles.push(copy);
     return id;
   }
-  const pictureBullets=new Map();
-  function pictureBullet(old: unknown) {
-    if (pictureBullets.has(old)) return pictureBullets.get(old);
+  const pictureBullets=new Map<string|undefined,string>();
+  function pictureBullet(old: string | undefined) {
+    const prior = pictureBullets.get(old);
+    if (prior) return prior;
     const numbering=part('numbering');
     const def=children(numbering?.original,'numPicBullet').find(n=>read(n,'numPicBulletId')===old);
-    if (!def) throw new Error('找不到图片项目符号');
+    if (!def || !numbering) throw new Error('找不到图片项目符号');
     const used=new Set([...pictureBullets.values(),...children(numbering.destination,'numPicBullet').map(n=>read(n,'numPicBulletId'))]);
     const id=nextNumericId(used,1);
     pictureBullets.set(old,id);
@@ -151,11 +162,12 @@ export function insertWordDocument(entries: OoxmlDraftEntries,dest: string,conte
   function list(old: string,abstract: boolean) {
     if (!old||!abstract&&old==='0') return old;
     const map=abstract?abstractIds:numIds;
-    if (map.has(old)) return map.get(old);
+    const prior = map.get(old);
+    if (prior) return prior;
     const numbering=part('numbering');
     const type=abstract?'abstractNum':'num',key=type+'Id';
     const def=children(numbering?.original,type).find(n=>read(n,key)===old);
-    if (!def) throw new Error('找不到原文档中的编号定义');
+    if (!def || !numbering) throw new Error('找不到原文档中的编号定义');
     const allocated=new Set([...map.values(),...children(numbering.destination,type).map(n=>read(n,key))]);
     const id=nextNumericId(allocated,1);
     map.set(old,id);
@@ -165,17 +177,18 @@ export function insertWordDocument(entries: OoxmlDraftEntries,dest: string,conte
     if (nsid) write(nsid,'val',randomWordId());
     walk(copy,numbering.source,numbering.target);
     const all=numbering.destination.children;
-    const next=all.findIndex((n: OoxmlXmlElement)=>n.kind==='element'&&(abstract&&isWord(n,'num')||isWord(n,'numIdMacAtCleanup')));
+    const next=all.findIndex(n=>n.kind==='element'&&(abstract&&isWord(n,'num')||isWord(n,'numIdMacAtCleanup')));
     all.splice(next<0?all.length:next,0,copy);
     return id;
   }
-  const noteIds=new Map();
+  const noteIds=new Map<string,string>();
   function note(kind: string,old: string) {
     const key=kind+'#'+old;
-    if(noteIds.has(key))return noteIds.get(key);
+    const prior = noteIds.get(key);
+    if (prior) return prior;
     const notes=part(kind+'s');
     const def=children(notes?.original,kind).find(n=>read(n,'id')===old);
-    if(!def)throw new Error('原稿中的注释引用已失效。');
+    if(!def || !notes)throw new Error('原稿中的注释引用已失效。');
     if(!children(notes.destination,kind).length){
       for(const n of children(notes.original,kind))if(['separator','continuationSeparator','continuationNotice'].includes(read(n,'type')!))
         notes.destination.children.push(clone(n,notes.original));
@@ -195,23 +208,24 @@ export function insertWordDocument(entries: OoxmlDraftEntries,dest: string,conte
     if(source&&!tree)throw new Error('原稿中的页眉或页脚无法读取。');
     const copy=tree?cloneOoxmlNode(tree):newWordPart(ns,kind==='header'?'hdr':'ftr','w',true);
     if(source)walk(rootOf(copy),source,file);
-    draft.write(file,copy as OoxmlXmlDocument);
+    draft.write(file,copy);
     ensureContentTypeOverride(draft,'/'+file,'application/vnd.openxmlformats-officedocument.wordprocessingml.'+kind+'+xml');
     return posix.relative(posix.dirname(dest),file);
   }
   function relationship(owner: string,target: string,old: string,node: OoxmlXmlElement,attribute: string) {
     const ink=node.name.namespaceUri===OOXML_NAMESPACE.word2010 && node.name.localName==='contentPart' && attribute==='id';
     const key=owner+'#'+old+(ink?'#ink':'');
-    if (relationIds.has(key)) return relationIds.get(key);
-    const relation=(relationships.get(owner) as Record<string, any>)?.find((item: Record<string, unknown>)=>item.id===old);
+    const prior = relationIds.get(key);
+    if (prior) return prior;
+    const relation=relationships.get(owner)?.find(item=>item.id===old);
     let address;
     if(append && relation?.targetMode==='Internal' && (relation.type===rel+'/header'||relation.type===rel+'/footer')){
       address=story(relation.type.slice(rel.length+1),relation.resolvedTarget);
     } else if (ink) {
       const media=relation?.type===rel+'/customXml' && relation.targetMode!=='External' && relation.resolvedTarget;
-      const mime=media && pkg.parts.find((p: Record<string, unknown>)=>p.path===media)?.contentType;
+      const mime=media && pkg.parts.find(p=>p.path===media)?.contentType;
       const data=media && donorParts.get(media);
-      if (!data || mime?.split(';')[0].trim().toLowerCase()!=='application/inkml+xml' || (relationships.get(media) as Record<string, any>)?.length || !parseInkMl(data,media))
+      if (!media || !data || !mime || mime.split(';')[0]?.trim().toLowerCase()!=='application/inkml+xml' || relationships.get(media)?.length || !parseInkMl(data,media))
         throw new Error('原稿墨迹部件关系无效或包含无法复制的关联数据');
       const file=uniquePartPath(entries,'customXml','ink-'+randomWordId()+'.xml');
       draft.write(file,cloneOoxmlNode(data));
@@ -219,12 +233,14 @@ export function insertWordDocument(entries: OoxmlDraftEntries,dest: string,conte
       address=posix.relative(posix.dirname(target),file);
     } else if (relation?.type===rel+'/image'&&relation.targetMode!=='External') {
       const media=resolveOoxmlInternalRelationshipTarget(owner,relation.target);
-      const mime=pkg.parts.find((p: Record<string, unknown>)=>p.path===media)?.contentType;
+      const mime=pkg.parts.find(p=>p.path===media)?.contentType;
       if (!mime?.startsWith('image/')||!archive.has(media)) throw new Error('原稿图片关系不完整');
       const bytes=archive.get(media), folder=posix.join(posix.dirname(dest),'media');
+      if (!bytes) throw new Error('原稿图片关系不完整');
       const basename='import-'+digest(bytes).slice(0,32)+posix.extname(media);
       let file=posix.join(folder,basename);
-      if (!entries.has(file) || !Buffer.from(bytes).equals(entries.get(file)!)) {
+      const existing = entries.get(file);
+      if (!existing || !Buffer.from(bytes).equals(existing)) {
         file=uniquePartPath(entries,folder,basename);
         entries.set(file,bytes);
         ensureContentTypeOverride(draft,'/'+file,mime);
@@ -239,17 +255,18 @@ export function insertWordDocument(entries: OoxmlDraftEntries,dest: string,conte
   const paragraphIds=new Set<string | undefined>(descendantElementsByLocalName(context.root,'p')
     .map(p=>getOoxmlAttribute(p,OOXML_NAMESPACE.word2010,'paraId')));
   const ancestors=[context.root,context.body];
-  function walk(node: OoxmlXmlElement | undefined,owner: string,target: string) {
-    const kind=node!.name.localName;
-    if (node!.name.namespaceUri===ns) {
+  function walk(node: OoxmlXmlElement,owner: string,target: string) {
+    const kind=node.name.localName;
+    if (node.name.namespaceUri===ns) {
       if(append && ['footnoteReference','endnoteReference'].includes(kind)){
-        write(node!,'id',note(kind.slice(0,-'Reference'.length),read(node,'id')!));
+        write(node,'id',note(kind.slice(0,-'Reference'.length),read(node,'id')!));
       } else if (unsupported.has(kind)) throw new Error('原稿含有修订、注释或嵌入部件，请先处理这些内容或插入附件');
-      if (styleRefs.has(kind)&&read(node,'val')) write(node!,'val',style(read(node,'val')));
-      if (kind==='lvlPicBulletId') write(node!,'val',pictureBullet(read(node,'val')));
-      if (kind==='numId'||kind==='abstractNumId') write(node!,'val',list(read(node,'val')!,kind==='abstractNumId'));
+      const value=read(node,'val');
+      if (styleRefs.has(kind) && value) write(node,'val',style(value));
+      if (kind==='lvlPicBulletId') write(node,'val',pictureBullet(read(node,'val')));
+      if (kind==='numId'||kind==='abstractNumId') write(node,'val',list(read(node,'val')!,kind==='abstractNumId'));
       if (kind==='sdtPr') {
-        const id=directWordChild(node!,'id');
+        const id=directWordChild(node,'id');
         const previous=read(id,'val');
         if (previous && !controlIds.has(previous)) controlIds.add(previous);
         else if (id) {
@@ -261,44 +278,52 @@ export function insertWordDocument(entries: OoxmlDraftEntries,dest: string,conte
       }
       if (kind==='bookmarkStart'||kind==='bookmarkEnd') {
         const id=read(node,'id');
-        if (!bookmarkIds.has(id)) {
-          const next=nextNumericId(bookmarks,0);
-          bookmarks.add(next);bookmarkIds.set(id,next);
+        let next=bookmarkIds.get(id);
+        if (next === undefined) {
+          next=nextNumericId(bookmarks,0);
+          bookmarks.add(next);
+          bookmarkIds.set(id,next);
         }
-        write(node!,'id',bookmarkIds.get(id));
-        if (kind==='bookmarkStart') write(node!,'name',names.get(read(node,'name')));
+        write(node,'id',next);
+        const name=read(node,'name');
+        const mapped=name && names.get(name);
+        if (kind==='bookmarkStart' && mapped !== undefined) write(node,'name',mapped);
       }
-      if (kind==='hyperlink'&&names.has(read(node,'anchor'))) write(node!,'anchor',names.get(read(node,'anchor')));
-      if (!append && kind==='pPr') node!.children=node!.children.filter(child=>child.kind!=='element'||!isWord(child,'sectPr'));
+      if (kind==='hyperlink') {
+        const anchor=read(node,'anchor');
+        const mapped=anchor && names.get(anchor);
+        if (mapped !== undefined) write(node,'anchor',mapped);
+      }
+      if (!append && kind==='pPr') node.children=node.children.filter(child=>child.kind!=='element'||!isWord(child,'sectPr'));
     }
-    for (const attr of node!.attributes) {
-      if (attr.name.namespaceUri===rel) attr.value=relationship(owner,target,attr.value,node!,attr.name.localName);
-      if (node!.name.localName==='docPr'&&attr.name.localName==='id') {
+    for (const attr of node.attributes) {
+      if (attr.name.namespaceUri===rel) attr.value=relationship(owner,target,attr.value,node,attr.name.localName);
+      if (node.name.localName==='docPr'&&attr.name.localName==='id') {
         attr.value=nextNumericId(drawingIds,1);drawingIds.add(attr.value);
       }
       if (attr.name.namespaceUri===OOXML_NAMESPACE.word2010&&['paraId','textId'].includes(attr.name.localName)) attr.value=randomWordId();
     }
-    reidentifyWordDrawing(node!);
+    reidentifyWordDrawing(node);
     // A paragraph without a native ID used to reuse its ordinal in the source
     // and collide with a stabilized destination paragraph after insertion.
-    if (owner===src && isWord(node!,'p')) {
+    if (owner===src && isWord(node,'p')) {
       let id=randomWordId();
       while (paragraphIds.has(id)) id=randomWordId();
       paragraphIds.add(id);
-      setOoxmlAttribute(node!,ooxmlName('mkid','id',OOXML_NAMESPACE.mokrewWordIdentifiers),undefined);
-      setNativeParagraphId(node!,id,ancestors);
+      setOoxmlAttribute(node,ooxmlName('mkid','id',OOXML_NAMESPACE.mokrewWordIdentifiers),undefined);
+      setNativeParagraphId(node,id,ancestors);
     }
-    ancestors.push(node!);
-    for (const child of childOoxmlElements(node!)) walk(child,owner,target);
+    ancestors.push(node);
+    for (const child of childOoxmlElements(node)) walk(child,owner,target);
     ancestors.pop();
   }
   const existingNames=used('bookmarkStart','name');
   for (const start of descendantElementsByLocalName(body,'bookmarkStart')) {
     const name=read(start,'name');
-    names.set(name,existingNames.has(name)?'_Import'+token+'_'+names.size:name);
+    if (name !== undefined) names.set(name,existingNames.has(name)?'_Import'+token+'_'+names.size:name);
   }
   // The body itself is not copied, but its bindings still scope each block.
-  const sourceScope=inherit({attributes:body.attributes.map(a=>({...a}))} as OoxmlXmlElement,root);
+  const sourceScope=inherit({...body,attributes:body.attributes.map(a=>({...a})),children:[]},root);
   const imported=blocks.map(block=>{
     const copy=clone(block,sourceScope);
     walk(copy,src,dest);
@@ -312,7 +337,9 @@ export function insertWordDocument(entries: OoxmlDraftEntries,dest: string,conte
   }
   remapCopiedDrawingExtensions(imported);
   if (stagedStyles.length) {
-    const {destination}=parts.get('styles');
+    const styles=parts.get('styles');
+    if (!styles) throw new Error('Missing imported DOCX styles');
+    const {destination}=styles;
     const existing=new Map(children(destination,'style').map(s=>[read(s,'styleId'),s]));
     const collided=stagedStyles.some(style=>{
       const prior=existing.get(read(style,'styleId'));
@@ -321,7 +348,7 @@ export function insertWordDocument(entries: OoxmlDraftEntries,dest: string,conte
     // The user may have customized an imported base style. Never overwrite
     // it or attach fresh text to a dependency graph with a changed meaning.
     if (collided) {
-      const renamed=new Map();
+      const renamed=new Map<string|undefined,string>();
       for (const style of stagedStyles) {
         const old=read(style,'styleId');
         let id=old+'_'+token;
@@ -364,7 +391,7 @@ export function insertWordDocument(entries: OoxmlDraftEntries,dest: string,conte
     // which never declared them. Later sections may still inherit these.
     for(const kind of ['header','footer']){
       const role=kind+'Reference';
-      const earlier=new Set(descendantElementsByLocalName({children:destination} as OoxmlXmlElement,role).map(n=>read(n,'type')));
+      const earlier=new Set(descendantElementsByLocalName({...context.body,children:destination},role).map(n=>read(n,'type')));
       for(const ref of children(first,role))earlier.delete(read(ref,'type'));
       if(!earlier.size)continue;
       const id=ensurePartRelationship(draft,dest,rel+'/'+kind,story(kind),undefined);

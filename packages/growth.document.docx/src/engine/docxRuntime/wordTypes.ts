@@ -460,6 +460,7 @@ type WordCoreCommand =
     }>
   | Readonly<{
       readonly kind: 'word.insertField';
+      readonly marker?:boolean;
       readonly paragraphId: string;
       readonly offset: number;
       readonly representation: 'simple' | 'complex';
@@ -906,15 +907,16 @@ export type WordMathExpressionEdit =
   | Readonly<{ kind: 'sequence'; items: readonly WordMathExpressionEdit[] }>
   | Readonly<{ kind: 'unicodeMath'; text: string }>
   | Readonly<{ readonly kind: 'text'; readonly text: string }>
-  | Readonly<{ readonly kind: 'fraction'; readonly numerator: string; readonly denominator: string }>
-  | Readonly<{ readonly kind: 'radical'; readonly radicand: string; readonly degree?: string }>
-  | Readonly<{ readonly kind: 'superscript'; readonly base: string; readonly superscript: string }>
-  | Readonly<{ readonly kind: 'subscript'; readonly base: string; readonly subscript: string }>
+  | Readonly<{ readonly kind: 'fraction'; readonly style?: 'small' | 'lin' | 'skw' | 'noBar' | 'bar'; readonly numerator: string | WordMathExpressionEdit; readonly denominator: string | WordMathExpressionEdit }>
+  | Readonly<{ readonly kind: 'radical'; readonly radicand: string | WordMathExpressionEdit; readonly degree?: string }>
+  | Readonly<{ readonly kind: 'superscript'; readonly base: string | WordMathExpressionEdit; readonly superscript: string | WordMathExpressionEdit }>
+  | Readonly<{ readonly kind: 'subscript'; readonly base: string | WordMathExpressionEdit; readonly subscript: string | WordMathExpressionEdit }>
   | Readonly<{ readonly kind: 'matrix'; readonly rows: readonly (readonly string[])[] }>
   | Readonly<{
       readonly kind: 'nary';
-      readonly operator: 'sum' | 'product' | 'integral';
-      readonly operand: string;
+      readonly placement?: 'stack'|'side';
+      readonly operator: 'sum' | 'product' | 'integral' | '∑'|'∏'|'∐'|'∫'|'∬'|'∭'|'∮'|'∯'|'∰'|'⋃'|'⋂'|'⋁'|'⋀'|'⨁'|'⨂';
+      readonly operand: string | WordMathExpressionEdit;
       readonly lower?: string;
       readonly upper?: string;
     }>
@@ -926,31 +928,32 @@ export type WordMathExpressionEdit =
     }>
   | Readonly<{
       readonly kind: 'accent';
-      readonly base: string;
-      readonly accent: 'hat' | 'bar' | 'tilde' | 'dot' | 'doubleDot' | 'vector';
+      readonly position?: 'bottom'|'top';
+      readonly base: string | WordMathExpressionEdit;
+      readonly accent: 'hat' | 'bar' | 'tilde' | 'dot' | 'doubleDot' | 'vector' | 'tripleDot' | 'arrow' | 'breve' | 'check' | 'acute' | 'grave' | 'left' | 'both';
     }>
-  | Readonly<{ readonly kind: 'function'; readonly name: string; readonly argument: string }>
+  | Readonly<{ readonly kind: 'function'; readonly name: string | WordMathExpressionEdit; readonly argument: string | WordMathExpressionEdit }>
   | Readonly<{
       readonly kind: 'limit';
       readonly position: 'lower' | 'upper';
-      readonly expression: string;
-      readonly limit: string;
+      readonly expression: string | WordMathExpressionEdit;
+      readonly limit: string | WordMathExpressionEdit;
     }>
   | Readonly<{
       readonly kind: 'group';
       readonly position: 'top' | 'bottom';
       readonly character: 'brace' | 'parenthesis';
-      readonly expression: string;
+      readonly expression: string | WordMathExpressionEdit;
     }>
   | Readonly<{
       readonly kind: 'subsup';
-      readonly base: string;
-      readonly subscript: string;
-      readonly superscript: string;
+      readonly base: string | WordMathExpressionEdit;
+      readonly subscript: string | WordMathExpressionEdit;
+      readonly superscript: string | WordMathExpressionEdit;
     }>
   | Readonly<{
       readonly kind: 'presubsup';
-      readonly base: string;
+      readonly base: string | WordMathExpressionEdit;
       readonly preSubscript: string;
       readonly preSuperscript: string;
     }>
@@ -964,7 +967,7 @@ export type WordMathExpressionEdit =
       readonly zeroDescent: boolean;
     }>
   | Readonly<{ readonly kind: 'equationArray'; readonly rows: readonly string[] }>
-  | Readonly<{ readonly kind: 'box'; readonly style: 'plain' | 'bordered'; readonly expression: string }>;
+  | Readonly<{ readonly kind: 'box'; readonly style: 'plain' | 'bordered'; readonly expression: string | WordMathExpressionEdit }>;
 
 export interface WordCommentTaskUserEdit {
   readonly userId: string;
@@ -1005,10 +1008,13 @@ export interface WordPartChanges extends OoxmlPartDrafts {
   } | undefined;
 }
 
+// Review projections edit a detached XML tree without staging package changes.
+export type WordAstView = Omit<WordAstContext,'partChanges'> & {partChanges?:WordPartChanges};
+
 export interface WordAstContext {
   partChanges: WordPartChanges;
-  removedComments?: Map<string, OoxmlXmlElement[]>;
-  removedBookmarks?: Map<string, OoxmlXmlElement[]>;
+  removedComments?: Map<string, {start:number; end:number; reference:number}>;
+  removedBookmarks?: Map<string, {start:number; end:number}>;
   readonly entries: OoxmlDraftEntries;
   readonly partPath: string;
   readonly document: OoxmlXmlDocument;
@@ -1078,20 +1084,8 @@ export interface DocumentTasksPart {
 }
 
 export type WordFieldTarget =
-  | Readonly<{
-      kind: 'simple';
-      paragraph: OoxmlXmlElement;
-      field: OoxmlXmlElement;
-    }>
-  | Readonly<{
-      kind: 'complex';
-      paragraph: OoxmlXmlElement;
-      begin: OoxmlXmlElement;
-      end: OoxmlXmlElement;
-      separate?: OoxmlXmlElement;
-      instructionTexts: readonly OoxmlXmlElement[];
-      resultTexts: readonly OoxmlXmlElement[];
-    }>;
+  | (import('./wordFieldNodes.js').SimpleField & {paragraph:OoxmlXmlElement})
+  | (import('./wordFieldNodes.js').ComplexField & {paragraph:OoxmlXmlElement; instructionTexts:OoxmlXmlElement[]});
 
 export interface WordMoveRange {
   readonly kind: 'moveFrom' | 'moveTo';

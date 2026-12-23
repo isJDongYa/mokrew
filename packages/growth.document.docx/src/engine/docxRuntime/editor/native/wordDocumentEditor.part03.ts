@@ -97,12 +97,13 @@ function insertWordField(context: WordAstContext, command: Extract<WordDocumentE
     const split = splitWordChildrenAtOffset(context, paragraph.children, offset);
     if (command.representation === 'simple' && /^(?:REF|PAGEREF|NOTEREF)\s/iu.test(instruction)) {
         const visible = (node: OoxmlXmlNode) => wordVisibleTextLength(node) > 0;
-        const adjacent = split.before.findLast(visible) ?? (split.after as OoxmlXmlElement[]).find(visible);
-        const properties = adjacent && isWord(adjacent as OoxmlXmlElement, 'r') && directWordChild(adjacent as OoxmlXmlElement, 'rPr');
+        const adjacent = split.before.findLast(visible) ?? split.after.find(visible);
+        const properties = adjacent?.kind==='element' && isWord(adjacent, 'r') && directWordChild(adjacent, 'rPr');
         if (properties) {
             const format = cloneOoxmlNode(properties);
-            format.children = (format.children as OoxmlXmlElement[]).filter((node: OoxmlXmlElement) => node.kind !== 'element' || !isWord(node, 'rPrChange'));
-            if (format.children.length) ((nodes[0]! as OoxmlXmlElement).children[0] as { children: Record<string, any> }).children.unshift(format);
+            format.children = format.children.filter(node => node.kind !== 'element' || !isWord(node, 'rPrChange'));
+            const run = nodes[0]?.kind==='element' && nodes[0].children[0];
+            if (format.children.length && run && run.kind==='element') run.children.unshift(format);
         }
     }
     paragraph.children = [...split.before, ...nodes, ...split.after];
@@ -135,7 +136,7 @@ function updateWordField(context: WordAstContext, command: import('../../wordCom
         setOptionalWordBooleanAttribute(context, target.field, 'fldLock', command.locked);
         setOptionalWordBooleanAttribute(context, target.field, 'dirty', command.dirty);
         if (result !== undefined) {
-            if ((target as typeof target & { resultTexts: any[] }).resultTexts.length) {
+            if (target.resultTexts.length) {
                 replaceWordCachedFieldResult(context, target, result);
             } else if (result) target.field.children.push(createRun(context, { text: result }));
         }
@@ -175,8 +176,9 @@ function updateWordField(context: WordAstContext, command: import('../../wordCom
 
 // Only the separator and the cache's own text nodes can be removed. The
 // enclosing runs may carry unrelated text, bookmarks and character style.
-function removeIntrinsicCache(target: Record<string, any>) {
-    if (target.preserveReason || target.resultParts?.some((part: any)=>typeof part==='string')
+function removeIntrinsicCache(target: Extract<WordFieldTarget, {kind:'complex'}>) {
+    if (!target.separate) return;
+    if (target.preserveReason || target.resultParts?.some(part=>typeof part==='string')
         || target.resultTexts.some((node: OoxmlXmlElement)=>!isWord(node,'t')) || childOoxmlElements(target.separate).length)
         throw new Error('Cannot remove a protected or structured DOCX field result');
     for (const node of [target.separate,...target.resultTexts]) {
@@ -188,25 +190,26 @@ function removeIntrinsicCache(target: Record<string, any>) {
 
 // CHARFORMAT uses the run carrying the first non-space instruction letter.
 // MERGEFORMAT leaves the existing cache's formatting intact.
-function applyFieldCharacterFormat(target: Record<string, any>, run: OoxmlXmlElement) {
+function applyFieldCharacterFormat(target: WordFieldTarget, run: OoxmlXmlElement) {
     if (target.kind !== 'complex' || !run || !isWord(run,'r')) return;
     const code = target.instructionTexts.map(wordFieldText).join('');
     const formats = parseWordFieldInstruction(code)?.switches.get('*');
     if (!formats?.some(value=>typeof value==='string' && value.toLowerCase()==='charformat')) return;
-    const letter = target.instructionTexts.find((node: any)=>wordFieldText(node).trim());
+    const letter = target.instructionTexts.find(node=>wordFieldText(node).trim());
     const owner = letter && findParent(target.paragraph,letter);
     if (!owner || !isWord(owner,'r')) return;
     const style = directWordChild(owner,'rPr');
-    run.children = (run.children as OoxmlXmlElement[]).filter((node: OoxmlXmlElement)=>node.kind!=='element' || !isWord(node,'rPr'));
+    run.children = run.children.filter(node=>node.kind!=='element' || !isWord(node,'rPr'));
     if (style) {
         const copy = cloneOoxmlNode(style);
-        copy.children = (copy.children as OoxmlXmlElement[]).filter((node: OoxmlXmlElement)=>node.kind!=='element' || !isWord(node,'rPrChange'));
+        copy.children = copy.children.filter(node=>node.kind!=='element' || !isWord(node,'rPrChange'));
         run.children.unshift(copy);
     }
 }
 
-function replaceWordCachedFieldResult(context: WordAstContext, target: Record<string, any>, result: string) {
+function replaceWordCachedFieldResult(context: WordAstContext, target: WordFieldTarget, result: string) {
     const [first, ...rest] = target.resultTexts;
+    if (!first) throw new Error('Missing DOCX field cache');
     if (target.kind==='complex') {
         const run = findParent(target.paragraph,first);
         // Do not restyle an adjacent literal in a shared run.
@@ -223,7 +226,7 @@ function replaceWordCachedFieldResult(context: WordAstContext, target: Record<st
     const deleted = isWord(first, 'delText');
     const content = createRun(context, { text: result }).children;
     if (deleted) {
-        for (const node of content) if (isWord(node as OoxmlXmlElement, 't')) (node as OoxmlXmlElement).name = wordName(context, 'delText');
+        for (const node of content) if (node.kind==='element' && isWord(node, 't')) node.name = wordName(context, 'delText');
     }
     parent.children.splice(parent.children.indexOf(first), 1, ...content);
     for (const extra of rest) removeNode(target.paragraph, extra);
@@ -233,7 +236,7 @@ function deleteWordField(context: WordAstContext, fieldId: string, target = requ
     const paragraph = target.paragraph;
     const start = target.kind === 'simple' ? target.field : target.begin;
     const unsafe = () => { throw new Error('Cannot remove a locked, nested, revised or wrapped DOCX field'); };
-    if (/^(?:1|on|true)$/iu.test(wordFieldValue(start, 'fldLock') ?? '') || (target as typeof target & { hiddenByParent: any }).hiddenByParent) unsafe();
+    if (/^(?:1|on|true)$/iu.test(wordFieldValue(start, 'fldLock') ?? '') || target.kind === 'complex' && target.hiddenByParent) unsafe();
 
     // Do not unwrap a field inside another field's result, including a
     // simple field between a complex field's separate and end controls.
@@ -251,15 +254,15 @@ function deleteWordField(context: WordAstContext, fieldId: string, target = requ
         return false;
     };
     if (!inspect(paragraph) || depth !== 0) unsafe();
-    const supported = (node: OoxmlXmlElement) => {
+    const supported = (node: OoxmlXmlNode) => {
         if (node.kind !== 'element') return;
         if (wordNamespaces.has(node.name.namespaceUri) && /^(?:fldSimple|fldChar|fldData|instrText|delInstrText|delText|ins|del|moveFrom|moveTo|.*Change|.*RangeStart|.*RangeEnd|bookmarkStart|bookmarkEnd)$/u.test(node.name.localName)) unsafe();
-        for (const child of node.children) supported(child as OoxmlXmlElement);
+        for (const child of node.children) supported(child);
     };
     if (target.kind === 'simple') {
         const index = paragraph.children.indexOf(target.field);
         if (index < 0) unsafe();
-        for (const child of target.field.children) supported(child as OoxmlXmlElement);
+        for (const child of target.field.children) supported(child);
         paragraph.children.splice(index, 1, ...(keepResult ? target.field.children : []));
         return;
     }
@@ -281,7 +284,7 @@ function deleteWordField(context: WordAstContext, fieldId: string, target = requ
             if (child === target.separate) { phase = 'result'; continue; }
             if (child === target.end) { phase = 'after'; continue; }
             if (child.kind !== 'element' || isWord(child,'rPr')) {
-                supported(child as OoxmlXmlElement);
+                supported(child);
                 children.push(child);
                 continue;
             }
@@ -304,12 +307,12 @@ function deleteWordField(context: WordAstContext, fieldId: string, target = requ
     paragraph.children.splice(begin,end-begin+1,...replacement);
 }
 
-function createComplexFieldNodes(context: WordAstContext, instruction: string, result: string, state: Readonly<{ locked?: boolean; dirty?: boolean }>): OoxmlXmlNode[] {
+function createComplexFieldNodes(context: WordAstContext, instruction: string, result: string, state: Readonly<{ locked?: boolean; dirty?: boolean; marker?:boolean }>): OoxmlXmlElement[] {
     if (usesIntrinsicResult(instruction)) {
         return [fieldControlRun(context, 'begin', state), fieldTextRun(context, 'instrText', instruction),
             fieldControlRun(context, 'end')];
     }
-    if ((state as typeof state & { marker: any }).marker === true && /^XE(?:\s|$)/iu.test(instruction)) {
+    if (state.marker === true && /^XE(?:\s|$)/iu.test(instruction)) {
         const runs = [fieldControlRun(context, 'begin', state), fieldTextRun(context, 'instrText', instruction),
             fieldControlRun(context, 'end')];
         for (const run of runs) run.children.unshift(wordElement(context, 'rPr', [], [wordElement(context, 'vanish')]));
@@ -338,16 +341,15 @@ function fieldTextRun(context: WordAstContext, localName: 'instrText', value: st
         ], [{ kind: 'text', value }])]);
 }
 
-export function fieldTargets(paragraph: OoxmlXmlElement, active: ReadonlySet<OoxmlXmlElement>) {
-    return scanWordParagraphFields(paragraph, node => active.has(node)).fields.map(field => ({
-        ...field, paragraph,
-        ...(field.kind === 'complex' ? { instructionTexts: field.instructionParts.filter(part => part.kind !== 'complex') } : {}),
-    }));
+export function fieldTargets(paragraph: OoxmlXmlElement, active: ReadonlySet<OoxmlXmlElement>): WordFieldTarget[] {
+    return scanWordParagraphFields(paragraph, node => active.has(node)).fields.map(field => field.kind === 'simple'
+        ? {...field, paragraph}
+        : {...field, paragraph, instructionTexts: field.instructionParts.filter(part => part.kind !== 'complex')});
 }
 
 function enumerateWordFieldTargets(context: WordAstContext): WordFieldTarget[] {
     const active = activeWordElements(context);
-    return wordParagraphs(context).filter(paragraph => active.has(paragraph)).flatMap(paragraph => fieldTargets(paragraph, active)) as WordFieldTarget[];
+    return wordParagraphs(context).filter(paragraph => active.has(paragraph)).flatMap(paragraph => fieldTargets(paragraph, active));
 }
 
 function requireWordFieldTarget(context: WordAstContext, fieldId: string): WordFieldTarget {
@@ -360,11 +362,11 @@ function requireWordFieldTarget(context: WordAstContext, fieldId: string): WordF
 
 export function applyWordFieldEdits(context: WordAstContext, edits: readonly import('../../wordCommandInputs.js').WordFieldChange[]) {
     const active = activeWordElements(context);
-    const paragraphs = new Map();
+    const paragraphs = new Map<string,OoxmlXmlElement>();
     for (const [index, paragraph] of wordParagraphs(context).entries()) {
         if (active.has(paragraph)) paragraphs.set(paragraphId(paragraph, index).toLowerCase(), paragraph);
     }
-    const fields = new Map();
+    const fields = new Map<string, WordFieldTarget[]>();
     for (const edit of edits) {
         const { paragraphId, ordinal, instruction, remove, changes } = edit;
         const key = paragraphId.toLowerCase();
@@ -382,11 +384,11 @@ export function applyWordFieldEdits(context: WordAstContext, edits: readonly imp
             continue;
         }
         if (!fields.has(key)) fields.set(key, fieldTargets(paragraph, active));
-        const target = fields.get(key)[ordinal];
+        const target = fields.get(key)?.[ordinal];
         const start = target?.kind === 'simple' ? target.field : target?.begin;
         const source = target?.kind === 'simple' ? wordFieldValue(target.field, 'instr')
             : target?.instructionTexts.map(wordFieldText).join('');
-        if (!start || source?.trim() !== instruction) throw new Error('DOCX field changed before it could be updated');
+        if (!target || !start || source?.trim() !== instruction) throw new Error('DOCX field changed before it could be updated');
         const locked = /^(?:1|on|true)$/iu.test(wordFieldValue(start, 'fldLock') ?? '');
         if (remove) deleteWordField(context, '', target, changes?.keepResult === true);
         else if (!locked || changes.locked === false || changes.instruction === undefined && changes.result === undefined) {
@@ -401,7 +403,7 @@ export function applyWordFieldEdits(context: WordAstContext, edits: readonly imp
             if (edit.glossaryRuns) {
                 const updated = fieldTargets(paragraph, activeWordElements(context))[ordinal]!;
                 const texts = new Set(updated.resultTexts);
-                const runs = [...new Set([...texts].map(n => findParent(paragraph, n as OoxmlXmlNode)))];
+                const runs = [...new Set([...texts].map(n => findParent(paragraph, n)))];
                 const parent = runs[0] && findParent(paragraph, runs[0]);
                 if (!parent || runs.some((run, i) => !run || !isWord(run,'r') ||
                     parent.children[parent.children.indexOf(runs[0]!)+i] !== run ||
@@ -418,12 +420,12 @@ export function applyWordFieldEdits(context: WordAstContext, edits: readonly imp
     }
 }
 
-function bindWordFieldAnswer(context: WordAstContext, paragraph: OoxmlXmlElement, target: Record<string, any>, ordinal: number, name: string | undefined) {
+function bindWordFieldAnswer(context: WordAstContext, paragraph: OoxmlXmlElement, target: WordFieldTarget, ordinal: number, name: string | undefined) {
     const updated = fieldTargets(paragraph, activeWordElements(context))[ordinal];
     const results = new Set(updated?.resultTexts ?? []);
-    const runs = new Set([...results].map(node => findParent(paragraph, node as OoxmlXmlNode)).filter(node => node && isWord(node, 'r')));
+    const runs = new Set([...results].map(node => findParent(paragraph, node)).filter((node):node is OoxmlXmlElement => !!node && isWord(node, 'r')));
     for (const run of runs) {
-        if (!run!.children.every(node => node.kind === 'element' && (isWord(node, 'rPr') || isWord(node, 'fldChar') || results.has(node)))) continue;
+        if (!run.children.every(node => node.kind === 'element' && (isWord(node, 'rPr') || isWord(node, 'fldChar') || results.has(node)))) continue;
         const props = ensureWordChild(context, run!, 'rPr', 0);
         const hidden = ensureWordChild(context, props, 'vanish');
         setOoxmlAttribute(hidden, wordName(context, 'val'), '1');
@@ -443,7 +445,7 @@ function bindWordFieldAnswer(context: WordAstContext, paragraph: OoxmlXmlElement
 
 export function flattenWordMailMergeFields(context: WordAstContext, edits: readonly import('../../wordCommandInputs.js').WordMergeResult[]) {
     const active = activeWordElements(context);
-    const sources = new Map();
+    const sources = new Map<string, WordFieldTarget[]>();
     for (const [index, paragraph] of wordParagraphs(context).entries()) {
         if (active.has(paragraph)) sources.set(paragraphId(paragraph, index).toLowerCase(), fieldTargets(paragraph, active));
     }
@@ -828,9 +830,9 @@ function updateWordMathSlot(context: WordAstContext, command: WordCommand<'word.
     if (command.expression) {
         if (hasWordMathRevision(root)) throw new Error('Resolve the equation revision before nesting a formula');
         const content = createWordMathExpression(context,command.expression).children;
-        if (target.name.localName === 't' && target.children.every(n=>(n as { kind: string }).kind==='text'||(n as { kind: string }).kind==='cdata')
-          && target.children.map(n=>(n as { value: any }).value).join('')===expected) {
-            const run = findParent(root,target as OoxmlXmlNode), owner = run && findParent(root,run);
+        if (target.name.localName === 't' && target.children.every(n=>n.kind==='text'||n.kind==='cdata')
+          && target.children.map(n=>n.value).join('')===expected) {
+            const run = findParent(root,target), owner = run && findParent(root,run);
             if (owner && run.name.localName==='r' && childOoxmlElements(run).every(n=>['rPr','t'].includes(n.name.localName))
               && childOoxmlElements(run).filter(n=>n.name.localName==='t').length===1) {
                 owner.children.splice(owner.children.indexOf(run),1,...content);
@@ -838,15 +840,15 @@ function updateWordMathSlot(context: WordAstContext, command: WordCommand<'word.
             }
         }
         if (expected || !isEmptyMathArgument(target)) throw new Error('Reopen the selected equation slot');
-        const last=target.children.find(n=>(n as OoxmlXmlElement).name?.localName==='ctrlPr');
+        const last=target.children.find(n=>n.kind==='element' && n.name.localName==='ctrlPr');
         target.children.splice(last?target.children.indexOf(last):target.children.length,0,...content);
         return;
     }
     const text = validatedMathText(command.text, 'slot text');
     if (/[\u0000-\u001f\uFFFE\uFFFF]/u.test(text) || /[\uD800-\uDFFF]/u.test(text))
         throw new TypeError('DOCX equation slot expects text on a single line');
-    if (target.name.localName === 't' && target.children.every(child => (child as { kind: string }).kind === 'text' || (child as { kind: string }).kind === 'cdata')) {
-        if (target.children.map(child => (child as { value: any }).value).join('') !== expected)
+    if (target.name.localName === 't' && target.children.every(child => child.kind === 'text' || child.kind === 'cdata')) {
+        if (target.children.map(child => child.value).join('') !== expected)
             throw new Error('DOCX equation content changed; reopen the slot');
         if (text === expected) return;
         target.children = text ? [{ kind: 'text', value: text }] : [];
@@ -922,10 +924,12 @@ function enumerateWordMathTargets(context: WordAstContext): OoxmlXmlElement[] {
 function createWordMathExpression(context: WordAstContext, expression: WordMathExpressionEdit, depth = 0): OoxmlXmlElement {
     if (depth > 32) throw new RangeError('DOCX equation nesting exceeds 32 levels');
     if (!depth) ensureNamespace(context.root, 'm', wordMathNamespace(context));
-    if (expression.kind === 'unicodeMath') return createOfficeMath(wordMathNamespace(context), expression.text) as OoxmlXmlElement;
-    const argument = (value: string, label: string) => value && typeof value === 'object' && !Array.isArray(value)
-        ? createWordMathExpression(context, value, depth + 1).children
-        : [mathTextRun(context, validatedMathText(value, label))];
+    if (expression.kind === 'unicodeMath') return createOfficeMath(wordMathNamespace(context), expression.text);
+    const argument = (value: string | WordMathExpressionEdit, label: string) => {
+        if (typeof value === 'string') return [mathTextRun(context, validatedMathText(value, label))];
+        if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('Invalid DOCX equation argument');
+        return createWordMathExpression(context, value, depth + 1).children;
+    };
     const root = mathElement(context, 'oMath');
     const val=(key: string,value: string)=>mathElement(context,key,[mathAttribute(context,'val',value)]);
     if (expression.kind==='sequence') {
@@ -936,10 +940,10 @@ function createWordMathExpression(context: WordAstContext, expression: WordMathE
         root.children.push(mathTextRun(context, validatedMathText(expression.text, 'text')));
     }
     else if (expression.kind === 'fraction') {
-        const style=(expression as typeof expression & { style: any }).style;
+        const style=expression.style;
         const argSize=()=>style==='small'?[mathElement(context,'argPr',[],[val('argSz','-1')])]:[];
         root.children.push(mathElement(context, 'f', [], [
-            ...(['lin','skw','noBar'].includes(style)?[mathElement(context,'fPr',[],[val('type',style)])]:[]),
+            ...(style && ['lin','skw','noBar'].includes(style)?[mathElement(context,'fPr',[],[val('type',style)])]:[]),
             mathElement(context, 'num', [], [...argSize(),...argument(expression.numerator, 'numerator')]),
             mathElement(context, 'den', [], [...argSize(),...argument(expression.denominator, 'denominator')]),
         ]));
@@ -974,8 +978,8 @@ function createWordMathExpression(context: WordAstContext, expression: WordMathE
         const character = ['∑','∏','∐','∫','∬','∭','∮','∯','∰','⋃','⋂','⋁','⋀','⨁','⨂'].includes(expression.operator)
             ? expression.operator : expression.operator === 'sum' ? '∑' : expression.operator === 'product' ? '∏' : '∫';
         root.children.push(mathElement(context, 'nary', [], [
-            mathElement(context, 'naryPr', [], [val('chr',character),...((expression as typeof expression & { placement: any }).placement ? [
-                val('limLoc',(expression as typeof expression & { placement: any }).placement==='stack'?'undOvr':'subSup'),
+            mathElement(context, 'naryPr', [], [val('chr',character),...(expression.placement ? [
+                val('limLoc',expression.placement==='stack'?'undOvr':'subSup'),
                 val('subHide',expression.lower===undefined?'1':'0'),val('supHide',expression.upper===undefined?'1':'0'),
             ]:[])]),
             mathElement(context, 'sub', [], expression.lower === undefined ? [] : [mathTextRun(context, validatedMathText(expression.lower, 'lower'))]),
@@ -989,7 +993,7 @@ function createWordMathExpression(context: WordAstContext, expression: WordMathE
             || !Array.isArray(items)||!items.length||items.length>16) throw new TypeError('Invalid formula fence');
         root.children.push(mathElement(context,'d',[],[
           mathElement(context,'dPr',[],[val('begChr',open),...(items.length>1?[val('sepChr','|')]:[]),val('endChr',close),val('grow','1')]),
-          ...items.map((item: any)=>mathElement(context,'e',[],argument(item,'fenced expression'))),
+          ...items.map((item: WordMathExpressionEdit)=>mathElement(context,'e',[],argument(item,'fenced expression'))),
         ]));
     }
     else if (expression.kind === 'delimiter') {
@@ -1006,7 +1010,7 @@ function createWordMathExpression(context: WordAstContext, expression: WordMathE
         const base = mathElement(context, 'e', [], argument(expression.base,'base'));
         if (expression.accent === 'bar') {
             root.children.push(mathElement(context, 'bar', [], [
-                mathElement(context, 'barPr', [], [mathElement(context, 'pos', [mathAttribute(context, 'val', (expression as typeof expression & { position: string }).position==='bottom'?'bot':'top')])]),
+                mathElement(context, 'barPr', [], [mathElement(context, 'pos', [mathAttribute(context, 'val', expression.position==='bottom'?'bot':'top')])]),
                 base,
             ]));
         }
@@ -1088,14 +1092,15 @@ function createWordMathExpression(context: WordAstContext, expression: WordMathE
 }
 
 function validatedMathMatrix(rows: readonly (readonly string[])[]): readonly (readonly string[])[] {
-    if (!Array.isArray(rows) || rows.length < 1 || rows.length > 12) {
+    const isMatrix: boolean = Array.isArray(rows);
+    if (!isMatrix || rows.length < 1 || rows.length > 12) {
         throw new TypeError('DOCX equation matrix must contain between 1 and 12 rows');
     }
     const columnCount = rows[0]?.length ?? 0;
     if (columnCount < 1 || columnCount > 12 || rows.some((row) => !Array.isArray(row) || row.length !== columnCount)) {
         throw new TypeError('DOCX equation matrix must contain between 1 and 12 equally sized columns');
     }
-    return rows.map((row) => row.map((cell: string) => validatedMathText(cell, 'matrix cell')));
+    return rows.map((row: readonly string[]) => row.map(cell => validatedMathText(cell, 'matrix cell')));
 }
 
 function validateMathDelimiterPair(open: string, close: string): void {
@@ -1133,12 +1138,12 @@ function validatedMathText(value: string | undefined, field: string): string {
     return value;
 }
 
-function cloneWordElement(element: Record<string, any>, children: OoxmlXmlNode[]): OoxmlXmlElement {
+function cloneWordElement(element: import('../../wordAnchor.js').WordPlacement, children: OoxmlXmlNode[]): OoxmlXmlElement {
     return {
         kind: 'element',
         name: element.name,
         ...(element.formerAnchor ? { formerAnchor: structuredClone(element.formerAnchor) } : {}),
-        attributes: element.attributes.map(({ name, value }: Record<string, any>) => ({ name, value })),
+        attributes: element.attributes.map(({ name, value }) => ({ name, value })),
         children,
     };
 }
@@ -1259,9 +1264,10 @@ function checkInlineMoveRanges(context: WordAstContext, paragraph: OoxmlXmlEleme
     const names = ['bookmarkStart', 'bookmarkEnd', 'commentRangeStart', 'commentRangeEnd', 'commentReference'];
     const markers = names.flatMap(name => findOoxmlElements(paragraph, context.wordNamespace, name));
     if (!markers.length) return;
-    const invalid = () => { throw new Error('Move complete DOCX bookmarks and comment ranges with their references without tracking changes'); };
+    const invalid: () => never = () => { throw new Error('Move complete DOCX bookmarks and comment ranges with their references without tracking changes'); };
     if (trackChanges) invalid();
-    const ranges = new Map();
+    type InlineRange = { comment:boolean; start?:number; end?:number; reference?:number; startNode?:OoxmlXmlElement; endNode?:OoxmlXmlElement };
+    const ranges = new Map<string, InlineRange>();
     const pending = new Set(markers);
     let offset = 0;
     function remember(node: OoxmlXmlElement) {
@@ -1269,11 +1275,12 @@ function checkInlineMoveRanges(context: WordAstContext, paragraph: OoxmlXmlEleme
         const name = node.name.localName;
         const comment = name.startsWith('comment');
         const key = (comment ? 'comment:' : 'bookmark:') + id;
-        const range = ranges.get(key) ?? { comment };
+        const range: InlineRange = ranges.get(key) ?? { comment };
         const role = name.endsWith('Start') ? 'start' : name.endsWith('End') ? 'end' : 'reference';
         if (!id || range[role] !== undefined) invalid();
         range[role] = offset;
-        if (!comment) range[role + 'Node'] = node;
+        if (!comment && role==='start') range.startNode=node;
+        if (!comment && role==='end') range.endNode=node;
         pending.delete(node);
         ranges.set(key, range);
     }
@@ -1301,9 +1308,10 @@ function checkInlineMoveRanges(context: WordAstContext, paragraph: OoxmlXmlEleme
             if (start === targetOffset) {
                 for (const other of ranges.values()) {
                     if (other.startNode === startNode) continue;
-                    if (other.start <= (other.comment ? start : end) && start <= other.end) invalid();
+                    if (other.start === undefined || other.end === undefined || other.start <= (other.comment ? start : end) && start <= other.end) invalid();
                 }
             }
+            if (!startNode || !endNode) invalid();
             fixed.add(startNode);
             fixed.add(endNode);
             continue;

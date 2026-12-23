@@ -3,7 +3,7 @@ import { getOoxmlAttribute, OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/i
 export type WordFieldElement = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
 type WordFieldNode = WordFieldElement | { kind: string; value?: string };
 type FieldPolicy = { preserveReason?: 'field-deleted' | 'field-invalid-boundary' | 'field-cross-paragraph' | 'field-nested-result' };
-type ComplexField = FieldPolicy & {
+export type ComplexField = FieldPolicy & {
   kind: 'complex';
   startParagraph: WordFieldElement;
   endParagraph: WordFieldElement;
@@ -18,7 +18,7 @@ type ComplexField = FieldPolicy & {
   boundaries: WordFieldElement[];
   hiddenByParent: boolean;
 };
-type SimpleField = FieldPolicy & { kind: 'simple'; field: WordFieldElement; resultTexts: WordFieldElement[] };
+export type SimpleField = FieldPolicy & { kind: 'simple'; field: WordFieldElement; resultTexts: WordFieldElement[] };
 type Pending = Omit<ComplexField,'end'|'endParagraph'>;
 type Issue = {reason:string; ordinal?:number; command?:'INDEX'};
 type Scan = {
