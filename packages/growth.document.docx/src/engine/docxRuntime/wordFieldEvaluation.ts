@@ -22,7 +22,7 @@ type FieldRecord = {
   boundaries?: Array<{ ordinal: number; kind?:string }>; hiddenByParent?: boolean;
   representation?:string; intrinsic?:{text:string}; indexRows?:string[][];
   instructionSegments?: Array<string | { fieldId: string }>;
-  legacyForm?: { type: string; enabled?: boolean; inputType?: string; maxLength?: number; defaultValue?: string | boolean; checked?: boolean; selectedIndex?: number; defaultIndex?: number; options?: string[] };
+  legacyForm?: { type: string; enabled?: boolean; inputType?: string; maxLength?: number; defaultValue?: string | boolean; checked?: boolean; selectedIndex?: number; defaultIndex?: number; options?: (string|undefined)[] };
 };
 export function validFormText(input: {inputType?: string; maxLength?: number}, value: string) {
   if (input.maxLength && [...value].length > input.maxLength) return false;
@@ -42,9 +42,9 @@ export function validFormText(input: {inputType?: string; maxLength?: number}, v
 
 type Block = {
   type: string; id?: string; text?: string; styleId?: string; outlineLevel?: number;
-  numberingId?: string; numberingLevel?: number; listMarker?: { fieldCounters?: number[]; text?:string; label?:string };
+  numberingId?: string; numberingLevel?: number; listMarker?: { fieldCounters?: (number|undefined)[]; kind?:string; text?:string; label?:string };
   runs?: Array<{ text?: string; fieldId?: string; field?: string; language?: string; noteReference?: { noteId: string; noteType: string; customMark?: string; brackets?: boolean } }>;
-  rows?: Array<{ cells?: Array<{ blocks: Block[] }> }>;
+  rows?: readonly { cells?: readonly { blocks: readonly Block[] }[] }[];
 };
 import { bookmarkContains, type Bookmark } from './ast/bookmarkRange.js';
 type NoteNumbering = Record<string, { restart?: string; start?: number; format?: string }>;
@@ -52,7 +52,7 @@ type NoteSection = { endBlockIndex: number; noteNumbering?: NoteNumbering };
 export type FieldAst = {
   container: { documentPart: string; properties: { core: Record<string, unknown>; extended: Record<string, unknown>; custom: ReadonlyArray<{ name: string; value: unknown }> } };
   word: {
-    fields: FieldRecord[]; blocks: Block[]; bookmarks: Bookmark[];
+    fields: FieldRecord[]; blocks: readonly Block[]; bookmarks: Bookmark[];
     glossary?: Array<{ name: string; blocks: Block[] }>;
     styles?: Array<{ id: string; name: string }>;
     bibliography?: WordBibliography;
@@ -61,7 +61,7 @@ export type FieldAst = {
     mailMergeSource?: WordMailMergeSource;
     settings?: { documentVariables?: Array<{ name: string; value: string }>; template?: { target?: string }; };
     noteNumbering?: NoteNumbering;
-    sections?: NoteSection[];
+    sections?: readonly NoteSection[];
   };
 };
 type RefreshInput = {
@@ -89,7 +89,7 @@ const dateCommands = new Set(['CREATEDATE', 'PRINTDATE', 'SAVEDATE', 'DATE', 'TI
 const sectionFields = new Set(['SECTION', 'SECTIONPAGES']);
 const userFieldNames = { USERNAME: 'name', USERINITIALS: 'initials', USERADDRESS: 'address' } as const;
 
-function paragraphs(blocks: Block[]): Block[] {
+function paragraphs(blocks: readonly Block[]): Block[] {
   return blocks.flatMap(block => block.type === 'table'
     ? (block.rows ?? []).flatMap(row => (row.cells ?? []).flatMap(cell => paragraphs(cell.blocks)))
     : block.type === 'paragraph' ? [block] : []);

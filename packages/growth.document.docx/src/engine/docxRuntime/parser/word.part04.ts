@@ -432,7 +432,7 @@ function nextListMarker(context: ListContext, numberingId: string, level: number
         }
     }
     return {
-        kind: 'text',
+        kind: 'text' as const,
         text,
         ...(referenceNumbers.length ? { referenceNumbers } : {}),
         ...optional('chapterNumber', chapterNumber),
@@ -995,7 +995,7 @@ function onOffProperty<K extends string>(element: OoxmlXmlElement | undefined, k
     return optional(key, onOffValue(element));
 }
 
-function underlineProperty(element: OoxmlXmlElement | undefined) {
+function underlineProperty(element: OoxmlXmlElement | undefined): {underline?:boolean;underlineStyle?:string;underlineColor?:string} {
     if (!element)
         return {};
     const style = wordAttribute(element, 'val') ?? 'single';

@@ -95,7 +95,7 @@ export function wordInfrastructureAst(element: OoxmlXmlElement): OfficeWordInfra
         }),
     };
 }
-export function parseWordDocumentSettings(partPath: string, root: OoxmlXmlElement, relationships: ReadonlyMap<string, Relationship>, pkg: OfficePackage): OfficeWordDocumentSettings {
+export function parseWordDocumentSettings(partPath: string, root: OoxmlXmlElement, relationships: ReadonlyMap<string, Relationship>, pkg: OfficePackage): OfficeWordDocumentSettings & {compatibilityMode?:string} {
     const flags: Record<string, boolean> = {};
     const values: Record<string, string | number> = {};
     for (const child of infrastructureChildren(root)) {

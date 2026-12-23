@@ -176,8 +176,12 @@ export function editInlineParagraph(ast: any, command: any) {
   const leaf = textLeaf(source, previous, command);
   if (leaf?.unchanged) return ast;
   const next = leaf && !hasTextVersion(source)
-    ? editDocxSubtree(mainPart, [...target.xml, ...leaf.path], node => { node.value = leaf.result })
+    ? editDocxSubtree(mainPart, [...target.xml, ...leaf.path], node => {
+      if (node.kind !== 'text') throw new Error('DOCX text leaf changed');
+      node.value = leaf.result;
+    })
     : editDocxSubtree(mainPart, target.xml, draft => {
+    if (draft.kind !== 'element') throw new Error('DOCX paragraph changed');
     updated = draft;
     if (leaf) leaf.path.reduce((n:any,i:number)=>n.children[i],draft).value=leaf.result;
     else if (command.kind === 'word.setRunFormat') formatWordRunRange(context as Parameters<typeof formatWordRunRange>[0], draft, command, false);

@@ -1,8 +1,9 @@
-import type { WordDocumentEditCommand, WordSessionSnapshot, WordTextRunEdit } from '../wordTypes.js';
+import type { WordRun, WordParagraph } from '../parser/model.js';
+import type { WordDocumentEditCommand, WordSessionSnapshot } from '../wordTypes.js';
 import { findParagraph } from '../ast/documentTree.js';
 
 export function applyDocxInlineSymbolCommand(ast: WordSessionSnapshot, command: WordDocumentEditCommand) {
-  if (!['word.insertSymbol', 'word.updateSymbol', 'word.deleteSymbol'].includes(command.kind)) return undefined;
+  if (command.kind!=='word.insertSymbol' && command.kind!=='word.updateSymbol' && command.kind!=='word.deleteSymbol') return undefined;
   const found = findParagraph(ast.word.blocks, command.paragraphId);
   if (!found) throw new Error(`DOCX paragraph was not found: ${command.paragraphId}`);
   if (!safeSymbolParagraph(found.paragraph)) return undefined;
@@ -16,27 +17,27 @@ export function applyDocxInlineSymbolCommand(ast: WordSessionSnapshot, command: 
     inverse = { kind: 'word.deleteSymbol', paragraphId: paragraph.id, offset: command.offset };
   } else {
     const located = symbolAtOffset(paragraph.runs, command.offset);
-    if (!located) throw new Error(`DOCX symbol was not found at offset ${command.offset}`);
+    if (!located?.run.symbol) throw new Error(`DOCX symbol was not found at offset ${command.offset}`);
     const previous = located.run.symbol;
     if (command.kind === 'word.deleteSymbol') {
       runs = paragraph.runs.filter((_: unknown, index: number) => index !== located.index);
       inverse = {
         kind: 'word.insertSymbol', paragraphId: paragraph.id, offset: command.offset,
-        codePoint: previous!.codePoint, fontFamily: previous!.fontFamily,
+        codePoint: previous.codePoint, fontFamily: previous.fontFamily,
       };
     } else {
       const symbol = validatedSymbol(command.codePoint, command.fontFamily);
-      runs = paragraph.runs.map((run: any, index: number) => index === located.index
+      runs = paragraph.runs.map((run, index) => index === located.index
         ? symbolRun(symbol, run)
         : run);
       inverse = {
         kind: 'word.updateSymbol', paragraphId: paragraph.id, offset: command.offset,
-        codePoint: previous!.codePoint, fontFamily: previous!.fontFamily,
+        codePoint: previous.codePoint, fontFamily: previous.fontFamily,
       };
     }
   }
 
-  const frozenRuns = Object.freeze(runs.map((run: any) => Object.freeze(run)));
+  const frozenRuns = Object.freeze(runs.map(run => Object.freeze(run)));
   if (JSON.stringify(frozenRuns) === JSON.stringify(paragraph.runs)) return noChange(ast);
   const nodeId = paragraph.meta.nodeId;
   return Object.freeze({
@@ -54,7 +55,7 @@ export function applyDocxInlineSymbolCommand(ast: WordSessionSnapshot, command: 
   });
 }
 
-function insertSymbol(runs: readonly WordTextRunEdit[], offset: number, symbol: Record<string, any>) {
+function insertSymbol(runs: readonly WordRun[], offset: number, symbol: ReturnType<typeof validatedSymbol>) {
   const length = textLength(runs);
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > length) {
     throw new TypeError(`DOCX symbol offset must be an integer between 0 and ${length}`);
@@ -79,7 +80,7 @@ function insertSymbol(runs: readonly WordTextRunEdit[], offset: number, symbol: 
   return output;
 }
 
-function symbolAtOffset(runs: readonly WordTextRunEdit[], offset: number) {
+function symbolAtOffset(runs: readonly WordRun[], offset: number) {
   const length = textLength(runs);
   if (!Number.isSafeInteger(offset) || offset < 0 || offset >= length) {
     throw new TypeError(`DOCX symbol offset must be an integer between 0 and ${Math.max(0, length - 1)}`);
@@ -92,11 +93,11 @@ function symbolAtOffset(runs: readonly WordTextRunEdit[], offset: number) {
   return undefined;
 }
 
-function textLength(runs: readonly WordTextRunEdit[]) {
+function textLength(runs: readonly WordRun[]) {
   return runs.reduce((total, run) => total + run.text.length, 0);
 }
 
-function symbolRun(symbol: Record<string, any>, template: Record<string, any> = {}) {
+function symbolRun(symbol: ReturnType<typeof validatedSymbol>, template: Partial<WordRun> = {}) {
   return Object.freeze({
     ...template,
     text: symbol.character,
@@ -116,8 +117,8 @@ function validatedSymbol(codePoint: number, requestedFontFamily: string | undefi
   return Object.freeze({ codePoint, character: String.fromCodePoint(codePoint), fontFamily });
 }
 
-function safeSymbolParagraph(paragraph: Record<string, any>) {
-  return paragraph.runs.every((run: Record<string, any>) => !run.revision && !run.math && !run.noteReference
+function safeSymbolParagraph(paragraph: Pick<WordParagraph,'runs'>) {
+  return paragraph.runs.every(run => !run.revision && !run.math && !run.noteReference
     && !run.storyReferenceMark && !run.noteSeparatorMark && !run.dynamicBlock
     && !run.lastRenderedPageBreak && !run.ruby && !run.break && !run.hyphen
     && !run.positionalTab && (!run.symbol || run.text === run.symbol.character));

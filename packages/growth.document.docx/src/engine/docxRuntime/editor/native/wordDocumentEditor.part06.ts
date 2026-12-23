@@ -601,11 +601,11 @@ function patchTrackedWordProperties(context: WordAstContext, owner: OoxmlXmlElem
     ], [snapshot]));
 }
 
-function patchWordTableLook(context: WordAstContext, properties: OoxmlXmlElement, look: Record<string, any>) {
+function patchWordTableLook(context: WordAstContext, properties: OoxmlXmlElement, look: WordTablePropertiesEdit['look']) {
     if (look === undefined) return;
     // A full six-flag snapshot prevents masked transitional bits from
     // re-enabling a checkbox when the file is opened in another editor.
-    const keys = ['firstRow','lastRow','firstColumn','lastColumn','horizontalBanding','verticalBanding'];
+    const keys = ['firstRow','lastRow','firstColumn','lastColumn','horizontalBanding','verticalBanding'] as const;
     if (!look || Object.keys(look).length !== 6 || !keys.every(k => typeof look[k] === 'boolean'))
         throw new TypeError('Specify all six DOCX table style flags');
     const present = directWordChild(properties,'tblLook');

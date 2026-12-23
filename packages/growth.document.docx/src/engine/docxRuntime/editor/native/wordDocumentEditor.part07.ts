@@ -1202,8 +1202,8 @@ function directWordChildrenInEngine(parent: OoxmlXmlElement, localName: string):
     return childOoxmlElements(parent).filter((child) => isWord(child, localName));
 }
 
-function validatedWordNoteText(text: string): string {
-    if (!text.trim() || text.length > 100_000) {
+function validatedWordNoteText(text: string | undefined): string {
+    if (!text?.trim() || text.length > 100_000) {
         throw new TypeError('DOCX note text must contain between 1 and 100,000 characters');
     }
     return text;
@@ -1660,7 +1660,7 @@ export function insertWordChart(documentPartPath: string, context: WordAstContex
     const created = createOfficeChartParts({
         profile: { conformance: strict ? 'strict' : 'transitional', chart: c, drawingml: a, relationshipAttributes: r },
         workbookRelationshipId, chartType: command.chartType, title, series, explicitPaint: true,
-    }, (values: any, strict: any) => partChanges.createWorkbook(workbookPath, values, strict));
+    }, (values, strict) => partChanges.createWorkbook(workbookPath, values, strict));
     ensureContentTypeOverride(partChanges, '/' + chartPath, 'application/vnd.openxmlformats-officedocument.drawingml.chart+xml');
     ensureContentTypeOverride(partChanges, '/' + workbookPath, CHART_WORKBOOK_TYPE);
     partChanges.write(chartPath, created.chart as OoxmlXmlDocument);
@@ -2190,13 +2190,14 @@ function patchWordEmbeddedChartSeries(partChanges: WordPartChanges, part: string
                 throw new Error('The category range overlaps another chart data source');
         }
         const vertical=range.start.column===range.end.column;
-        const lookup=staged.sheet(range.sheet);
+        const {sheet}=range;
+        const lookup=staged.sheet(sheet);
         const changes=labels.flatMap((value,i)=>{
             const row=range.start.row+(vertical?i:0),column=range.start.column+(vertical?0:i);
             const cell=sheetColumn(column)+row;
-            const prior=lookup(row,column,staged.pending[range.sheet!.toLowerCase()+'!'+cell])?.value;
+            const prior=lookup(row,column,staged.pending[sheet.toLowerCase()+'!'+cell])?.value;
             if(typeof prior!=='string')throw new Error('Chart category source is not a text cell: '+cell);
-            return prior===value?[]:[{sheet:range.sheet,cell,value}];
+            return prior===value?[]:[{sheet,cell,value}];
         });
         if(changes.length)staged.update(changes);
         for(const group of plots)for(const ser of childOoxmlElements(group).filter(n=>n.name.localName==='ser')){
@@ -2218,19 +2219,21 @@ function patchWordEmbeddedChartSeries(partChanges: WordPartChanges, part: string
     }
     if (edit.values !== undefined && values.some((value, index) => value !== currentValues[index])) {
         const range = sheetRange(previous);
+        if (!range?.sheet) throw new Error('Editing chart values requires a local source range');
+        const {sheet} = range;
         const originalFormula = formula;
         const overlap = descendantElementsByLocalName(root, 'f').find(node => {
             if (node === originalFormula) return false;
             const other = sheetRange(textContentInEngine(node));
-            return other?.sheet?.toLowerCase() === range!.sheet!.toLowerCase()
-                && other.start.column <= range!.end.column && range!.start.column <= other.end.column
-                && other.start.row <= range!.end.row && range!.start.row <= other.end.row;
+            return other?.sheet?.toLowerCase() === sheet.toLowerCase()
+                && other.start.column <= range.end.column && range.start.column <= other.end.column
+                && other.start.row <= range.end.row && range.start.row <= other.end.row;
         });
         if (overlap) throw new Error('Multiple chart sources share these cells. Change the values in the source workbook.');
-        const columnSeries = range!.start.column === range!.end.column;
+        const columnSeries = range.start.column === range.end.column;
         const changes = values.flatMap((value, index) => value === currentValues[index] ? [] : [{
-            sheet: range!.sheet,
-            cell: sheetColumn(range!.start.column + (columnSeries ? 0 : index)) + (range!.start.row + (columnSeries ? index : 0)),
+            sheet,
+            cell: sheetColumn(range.start.column + (columnSeries ? 0 : index)) + (range.start.row + (columnSeries ? index : 0)),
             value,
         }]);
         staged.update(changes);

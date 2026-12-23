@@ -82,8 +82,40 @@ export type WordFileReplacement = Pick<WordFileInsertion, 'fileName' | 'base64'>
 
 export type WordEmbeddedPreview = { drawingId: string; previewImage: WordAttachmentImage };
 
+export type NumberingLevel = {
+    format: string;
+    pattern: string;
+    start: number;
+    restart: number;
+    suffix: string;
+    indent: number;
+    hanging: number;
+    styleId?: string;
+    font?: string;
+};
+
+export type WordListRequest = {
+  action:'set'|'level'|'continue'|'restart'; startParagraphId:string; endParagraphId?:string;
+  scope?:'selected'|'entire'|'following'; listType?:'bullet'|'number'|'none'; levels?:readonly NumberingLevel[];
+  paragraphLevels?:readonly number[];targetLevel?:number;delta?:number;start?:number;
+};
+export type WordNumberingChange = {
+  paragraphId:string;nodeId:string;numberingId?:string;level:number;styleId?:string;continuation?:number;
+};
+export type WordListInstance = {
+  listType?:'bullet'|'number';levels?:readonly NumberingLevel[];source?:string;starts?:Record<number,number>;level?:number;start?:number;
+};
+type WordListPlan = {edits:readonly WordNumberingChange[];create?:WordListInstance;continuations:readonly WordListInstance[]};
+
 // Commands implemented by the individual editors carry editor-specific fields.
 type WordEditorInputs = {
+  'word.insertHardBreak': {paragraphId:string;offset:number;breakType:'page'|'column'|'blank';count?:number};
+  'word.deleteHardBreak': {paragraphId:string;ordinal:number;breakType:'page'|'column'};
+  'word.moveChapter': {sourceHeadingId:string;targetHeadingId:string;position:'before'|'after';endBeforeId?:string;insertBeforeId?:string};
+  'word.insertBookmark': {name:string;startParagraphId:string;startOffset:number;endParagraphId:string;endOffset:number;bookmarkId?:string};
+  'word.deleteBookmark': {bookmarkId:string};
+  'word.editList':WordListRequest;
+  'word.applyListEdits':WordListPlan;
   'word.insertFileAttachment': WordFileInsertion;
   'word.replaceFileAttachment': WordFileReplacement;
   'word.setEmbeddedObjectPreview': WordEmbeddedPreview;
@@ -100,6 +132,8 @@ export type WordDocumentEditCommand = (WordExtensionCommand | WordCoreCommand) &
   readonly revisionDate?: string;
   readonly revisionAuthor?: string;
 };
+
+export type WordCommand<K extends WordDocumentEditCommand['kind']> = Extract<WordDocumentEditCommand,{kind:K}>;
 
 type WordCoreCommand =
   | Readonly<{
@@ -142,6 +176,8 @@ type WordCoreCommand =
     }>
   | Readonly<{
       readonly kind: 'word.insertParagraph';
+      readonly paragraphId?:string;
+      readonly position?:'before'|'after';
       readonly afterParagraphId?: string;
       readonly text: string;
       readonly styleId?: string;
@@ -245,7 +281,11 @@ type WordCoreCommand =
     }>
   | Readonly<{
       readonly kind: 'word.insertSectionBreak';
-      readonly afterParagraphId: string;
+      readonly afterParagraphId?: string;
+      readonly paragraphId?: string;
+      readonly offset?:number;
+      readonly blankOrientation?: 'portrait'|'landscape';
+      readonly atDocumentEnd?:boolean;
       readonly sectionStart: 'nextPage' | 'continuous' | 'evenPage' | 'oddPage';
     }>
   | Readonly<{
@@ -278,7 +318,9 @@ type WordCoreCommand =
       readonly kind: 'word.updateNote';
       readonly noteType: 'footnote' | 'endnote';
       readonly noteId: string;
-      readonly text: string;
+      readonly moveTo?: { paragraphId: string; offset: number };
+      readonly fromParagraphId?: string;
+      readonly text?: string;
     }>
   | Readonly<{
       readonly kind: 'word.updateNoteSpecialStory';
@@ -734,7 +776,7 @@ export interface WordParagraphFormatEdit {
   textAlignment?: string;
   suppressLineNumbers?: boolean;
   suppressAutoHyphens?: boolean;
-  borders?: any;
+  borders?: Partial<Record<'top'|'left'|'bottom'|'right'|'between'|'bar',WordTableBorderEdit|null>> | null;
   shading?: WordShadingEdit;
 }
 
@@ -774,7 +816,7 @@ export interface WordTablePropertiesEdit {
   readonly cellSpacing?: number | null;
   readonly shading?: WordShadingEdit | null;
   readonly borders?: WordTableBordersEdit | null;
-  look?: any;
+  look?: Record<'firstRow'|'lastRow'|'firstColumn'|'lastColumn'|'horizontalBanding'|'verticalBanding',boolean>;
   caption?: string;
   description?: string;
   cellMargins?: WordTableCellMarginsEdit;
@@ -949,8 +991,12 @@ export interface WordPartChanges extends OoxmlPartDrafts {
   fork(source: string, target: string): void;
   definitionPart(role: 'numbering' | 'styles', conventional: string): string;
   boundControlIds(): string[];
-  createWorkbook: (...args: any[]) => any;
-  workbook: (...args: any[]) => any;
+  createWorkbook(path:string,series:readonly import('@mokrew/document/drawing/chart-creation').OfficeChartSeriesData[],strict:boolean):void;
+  workbook(path:string):{
+    sheet:ReturnType<typeof import('@mokrew/document/drawing/chart-creation').stagedOfficeChartWorksheet>;
+    pending:Record<string,number|string>;
+    update(changes:readonly import('./ast/chartWorkbook.js').ChartCell[]):void;
+  } | undefined;
 }
 
 export interface WordAstContext {
@@ -1146,12 +1192,4 @@ export interface InlineFormat {
 
 export type StableWordNodeKind = 'table' | 'row' | 'cell';
 
-export interface WordSessionSnapshot {
-  source: any;
-  mainPart: any;
-  sourceMissingTargets: readonly import('./ast/nativeReferences.js').MissingDocxTarget[];
-  xmlParts: readonly any[];
-  word: Record<string, any> & { fields: any[]; bookmarks: any[]; blocks: any[]; sections: any[]; comments: any[]; footnotes: any[]; endnotes: any[]; noteSpecialStories: any[] };
-  container: import('@mokrew/document/opc/ooxml/index').OoxmlPackageModel & Record<string, any> & { documentPart: string; properties: any };
-  [property: string]: any;
-}
+export type WordSessionSnapshot = ReturnType<typeof import('./ast/documentAst.js').createDocxDocumentAst>;

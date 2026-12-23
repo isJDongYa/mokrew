@@ -27,6 +27,7 @@ export function exportWordMailMerge(ast: WordSessionSnapshot, entries: Map<strin
   if (request.destination==='separate' && request.report===true)
     return separateWithReport(ast,entries,filePath,request,clock,signal);
   const source = ast.word.mailMergeSource;
+  if (!source) throw new Error('No DOCX mail merge source');
   const outputs = individualWordMergeFiles(ast, entries, filePath, request, clock, signal);
   if (request.destination === 'email') return previewMergeEmails(outputs, source, request.subject, ast);
   if (request.destination === 'envelope') {
@@ -277,7 +278,7 @@ function renderEnvelope(record: Record<string, unknown>, filePath: string, lines
 }
 
 function previewMergeEmails(records: Iterable<Record<string, any>> | undefined, source: Record<string, any>, subject: any, ast: WordSessionSnapshot) {
-  const line = subject ?? ast.word.settings.mailMerge?.mailSubject ?? '';
+  const line = subject ?? ast.word.settings?.mailMerge?.mailSubject ?? '';
   if (typeof line !== 'string' || line.length > 256 || /[\u0000-\u001f]/u.test(line)) throw new Error('Invalid DOCX mail merge subject');
   const column = source.columns.indexOf(source.mappings['E-mail Address']);
   if (column < 0) throw new Error('Map the email column before generating a DOCX mail merge preview');

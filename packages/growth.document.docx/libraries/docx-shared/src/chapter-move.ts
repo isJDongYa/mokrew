@@ -1,6 +1,6 @@
 interface Block {
   type: string;
-  id: string;
+  id?: string;
   outlineLevel?: number;
   parentContentControlId?: string;
   rows?: readonly { cells: readonly { blocks: readonly Block[] }[] }[];
@@ -28,7 +28,7 @@ export function chapterMoves(word: Structure) {
   const blocks = word.blocks ?? [];
   const locations = new Map<string, number>();
   function indexBlock(block: Block, index: number) {
-    if (block.type === 'paragraph') locations.set(key(block.id), index);
+    if (block.type === 'paragraph' && block.id) locations.set(key(block.id), index);
     if (block.type === 'table') for (const row of block.rows ?? []) for (const cell of row.cells)
       for (const child of cell.blocks) indexBlock(child, index);
   }
@@ -41,7 +41,7 @@ export function chapterMoves(word: Structure) {
     const index = locate(id);
     if (index === undefined) return;
     const block = blocks[index];
-    if (!block || block.type !== 'paragraph' || block.parentContentControlId || typeof block.outlineLevel !== 'number'
+    if (!block?.id || block.type !== 'paragraph' || block.parentContentControlId || typeof block.outlineLevel !== 'number'
       || block.outlineLevel < 0 || block.outlineLevel > 8) return;
     const section = word.sections?.find(s => s.startBlockIndex <= index && index < s.endBlockIndex);
     if (section) return { index, section, id: block.id, level: block.outlineLevel };
@@ -68,7 +68,7 @@ export function chapterMoves(word: Structure) {
   function plan(sourceId: string, targetId: string, position: Position) {
     if (position !== 'before' && position !== 'after') return { error: editable } as const;
     const chapter = source(sourceId);
-    if ('error' in chapter) return chapter;
+    if ('error' in chapter) return { error: chapter.error };
     const destination = heading(targetId);
     if (!destination || chapter.level !== destination.level || chapter.index === destination.index
       || chapter.section !== destination.section) return { error: peer } as const;
@@ -92,7 +92,7 @@ export function chapterMoves(word: Structure) {
     const { section, index, level } = block;
     for (let at = index + step; at >= section.startBlockIndex && at < section.endBlockIndex; at += step) {
       const candidate = blocks[at]!;
-      if (typeof candidate.outlineLevel !== 'number' || candidate.outlineLevel > level) continue;
+      if (!candidate.id || typeof candidate.outlineLevel !== 'number' || candidate.outlineLevel > level) continue;
       const result = plan(id, candidate.id, step > 0 ? 'after' : 'before');
       if ('command' in result) return result.command;
       return;

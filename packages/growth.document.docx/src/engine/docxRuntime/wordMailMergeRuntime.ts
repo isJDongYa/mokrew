@@ -40,11 +40,11 @@ function answersForRecord(ast: WordSessionSnapshot, supplied: Record<string, unk
 
 function relevantFields(ast: WordSessionSnapshot, answers: Record<string, any>) {
   const fields = ast.word.fields.filter(field => field.sourcePartPath === ast.container.documentPart);
-  const active = new Set(fields.filter(field => wordMergeOpcodes.has(field.instruction.trim().split(/\s/u, 1)[0]?.toUpperCase()))
+  const active = new Set(fields.filter(field => wordMergeOpcodes.has(field.instruction.trim().split(/\s/u, 1)[0]?.toUpperCase() ?? ""))
     .map(field => field.id));
   for (const id of answers.keys()) active.add(id);
   for (const field of fields) {
-    if (field.instructionSegments?.some((segment: Record<string, unknown>) => typeof segment !== 'string' && active.has(segment.fieldId))) active.add(field.id);
+    if (field.instructionSegments?.some(segment => typeof segment !== 'string' && active.has(segment.fieldId))) active.add(field.id);
   }
   return fields.filter(field => active.has(field.id));
 }
@@ -71,7 +71,7 @@ export function materializeWordMailMergeRecord(ast: WordSessionSnapshot, entries
   return {
     ...materialized, fields, unresolved,
     merge: { index, record: rows[index], count: rows.length, skipped: result.skipped === true,
-      values: Object.fromEntries(source.columns.map((name: string, indexInRow: number) => [name, source.records[rows[index]!][indexInRow]])),
+      values: Object.fromEntries(source.columns.map((name: string, indexInRow: number) => [name, source.records[rows[index]!]?.[indexInRow]])),
       ...(result.unresolved.length ? { unresolvedFields: result.unresolved } : {}),
     },
   };

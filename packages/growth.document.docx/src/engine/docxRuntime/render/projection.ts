@@ -4,11 +4,17 @@ import { assertDocxDocumentAst, freezeDocxTree } from '../ast/documentAst.js';
 import { stripBlockMetadata, stripSectionMetadata } from '../ast/documentTree.js';
 import { wordStories } from '../ast/wordStories.js';
 
-const wordProjections = new WeakMap();
+const wordProjections = new WeakMap<WordSessionSnapshot, ReturnType<typeof buildProjection>>();
 
 function wordProjection(ast: WordSessionSnapshot) {
   const cached = wordProjections.get(ast);
   if (cached) return cached;
+  const projection = buildProjection(ast);
+  wordProjections.set(ast, projection);
+  return projection;
+}
+
+function buildProjection(ast: WordSessionSnapshot) {
   const source = {
     ...ast.word,
     blocks: stripBlockMetadata(ast.word.blocks),
@@ -19,9 +25,7 @@ function wordProjection(ast: WordSessionSnapshot) {
   const word = lastSection && lastSection.endBlockIndex < source.blocks.length
     ? { ...source, sections: [...source.sections.slice(0, -1), { ...lastSection, endBlockIndex: source.blocks.length }] }
     : source;
-  const projection = freezeDocxTree({ ...word, stories: wordStories(word as Parameters<typeof wordStories>[0], ast.container) });
-  wordProjections.set(ast, projection);
-  return projection;
+  return freezeDocxTree({ ...word, stories: wordStories(word, ast.container) });
 }
 
 export function projectDocxDocumentAst(ast: WordSessionSnapshot, filePath: string, resourceUrlBuilder = defaultResourceUrl) {
@@ -37,7 +41,7 @@ export function projectDocxDocumentAst(ast: WordSessionSnapshot, filePath: strin
     title: filePath.split(/[\\/]/u).at(-1) ?? filePath,
     resources: Object.fromEntries(Object.entries(ast.preview.resources).map(([resourceId, resource]) => [
       resourceId,
-      { ...(resource as Record<string, any>), url: resourceUrlBuilder(filePath, (resource as Record<string, any>).path) },
+      { ...resource, url: resourceUrlBuilder(filePath, resource.path) },
     ])),
   };
 }

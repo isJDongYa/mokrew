@@ -70,7 +70,7 @@ export function create(device?: DocumentDevice, {maxUndoEntries=100, maxUndoReso
       }
       if (request.view==='word-clipboard-fragment' && native) {
         const doc=native as WordSession;
-        return {fragment:docxClipboardFragment(doc.ast(),request.range as Record<string,unknown>,name=>doc.readPreviewResource(name).bytes)};
+        return {fragment:docxClipboardFragment(doc.ast(),request.range,name=>doc.readPreviewResource(name).bytes)};
       }
       if (request.view === 'word-paper-positions') {
         if (!native || typeof request.snapshotKey !== 'string') throw new Error('Word 文稿未打开');

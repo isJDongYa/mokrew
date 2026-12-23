@@ -1,11 +1,10 @@
+import type { WordRecipientProblem, WordRecipientRule } from './ast/mailMerge.js';
+export type { WordRecipientProblem, WordRecipientRule } from './ast/mailMerge.js';
 import { childOoxmlElements, getOoxmlAttribute, OOXML_NAMESPACE, parseOoxmlXml } from '@mokrew/document/opc/ooxml/index';
 import { parseRelationships } from '@mokrew/document/opc/projection/xml';
 import { internalDocxTarget } from './opc/internalTarget.js';
 import type { DocxXmlPart } from './ast/xmlPart.js';
 
-type Key = { column: number; tag: string };
-type Digest = { hash: number };
-export type WordRecipientRule = { active: boolean } & (Key | Digest);
 type WordChild = Parameters<typeof getOoxmlAttribute>[0];
 type Relationship = { id: string; type: string; target: string; resolvedTarget?: string; targetMode?: string };
 export type WordMergePartReader = {
@@ -47,7 +46,6 @@ export function readWordMergeRelationship(pkg: WordMergePartReader, settingsPart
 
 const standardType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.mailMergeRecipientData+xml';
 const legacyType = 'application/vnd.ms-word.mailMergeRecipientData+xml';
-export type WordRecipientProblem = 'ambiguous' | 'unresolved' | 'invalid-target' | 'invalid-part';
 type RecipientBinding = { path?: string; root?: NonNullable<WordChild>; problem?: WordRecipientProblem };
 
 // A missing selection means all rows. An invalid selection cannot imply consent

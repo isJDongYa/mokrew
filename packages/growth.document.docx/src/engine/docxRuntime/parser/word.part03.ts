@@ -637,7 +637,7 @@ function parseNotes(story: StoryPart | undefined, context: ParseContext, element
     });
 }
 
-function parseNoteSpecialStories(story: StoryPart | undefined, context: ParseContext, noteType: string) {
+function parseNoteSpecialStories(story: StoryPart | undefined, context: ParseContext, noteType: 'footnote'|'endnote') {
     if (!story) return [];
     const { part, items, links: partRelationships } = story;
     return items.flatMap((note: OoxmlXmlElement) => {
@@ -1032,7 +1032,7 @@ function parseLegacyFieldForm(data: OoxmlXmlElement | undefined, instruction: st
     const opcode = instruction.trim().split(/\s+/u,1)[0]!.toUpperCase();
     if (Number(!!textInput) + Number(!!checkBox) + Number(!!dropdown) !== 1 ||
         opcode !== (textInput ? 'FORMTEXT' : checkBox ? 'FORMCHECKBOX' : 'FORMDROPDOWN')) return;
-    if (textInput) return { type: 'text', ...common,
+    if (textInput) return { type: 'text' as const, ...common,
         ...optional('inputType', value(directWordChild(textInput, 'type'))),
         ...optional('maxLength', numberAttribute(directWordChild(textInput, 'maxLength'), 'val')),
         ...optional('format', value(directWordChild(textInput, 'format'))),
@@ -1040,10 +1040,10 @@ function parseLegacyFieldForm(data: OoxmlXmlElement | undefined, instruction: st
     if (checkBox) {
         const defaultValue = directWordChild(checkBox, 'default');
         const checked = directWordChild(checkBox, 'checked');
-        return { type: 'checkbox', ...common, ...optional('defaultValue', defaultValue && wordToggleEnabled(defaultValue)),
+        return { type: 'checkbox' as const, ...common, ...optional('defaultValue', defaultValue && wordToggleEnabled(defaultValue)),
             ...optional('checked', checked && wordToggleEnabled(checked)) };
     }
-    if (dropdown) return { type: 'dropdown', ...common,
+    if (dropdown) return { type: 'dropdown' as const, ...common,
         ...optional('defaultIndex', numberAttribute(directWordChild(dropdown, 'default'), 'val')),
         ...optional('selectedIndex', numberAttribute(directWordChild(dropdown, 'result'), 'val')),
         options: directWordChildren(dropdown, 'listEntry').map(value) };

@@ -15,16 +15,16 @@ import { wordLogicalGrid } from './tableGrid.js';
 import { wordStories } from './wordStories.js';
 import { createHash } from 'node:crypto';
 import { docxObjectScopes, readDocxAgentObjects } from './agentObjects.js';
-import type { DocxAgentDrawing, DocxAgentObjectWord } from './agentObjects.js';
-import { readDocxPackageView, type DocxPackageView } from './packageView.js';
+import type { DocxAgentDrawing } from './agentObjects.js';
+import { readDocxPackageView } from './packageView.js';
 
 const sha256Hex = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex');
 type Fields = Record<string, unknown>;
 
-type Run = Fields & { text: string; image?: DocxAgentDrawing; revision?: { id?: string; type?: string } };
+type Run = Fields & { text: string; ruby?:import('./wordModel.js').Ruby; image?: DocxAgentDrawing; revision?: { id?: string; type?: string } };
 type ListLevel = Fields & {index:number};
 type ListSource = {
-  partPath:string;
+  partPath?:string;
   instances:readonly {id:string;abstractId:string;linkedNumberingId?:string;
     overrides:readonly {index:number;level?:ListLevel;startOverride?:number}[]}[];
   abstracts:readonly {id:string;levels:readonly ListLevel[];numberingStyleLink?:string}[];
@@ -34,10 +34,12 @@ type Paragraph = Fields & {
   outlineLevel?: number; styleId?: string; paragraphFormat?: Fields;
 };
 type Cell = {
+  reviewMarkers?:readonly {type:string;id:string}[];
   id: string; parentContentControlId?: string; gridColumnIndex: number; colSpan?: number; verticalMerge?: string; blocks: readonly Block[];
 };
-type Row = { id: string; paraId?: string; textId?: string; parentContentControlId?: string; repeatHeader?: boolean; gridBefore?: number; gridAfter?: number; cells: readonly Cell[] };
+type Row = { id: string; reviewMarkers?:readonly {type:string;id:string}[]; paraId?: string; textId?: string; parentContentControlId?: string; repeatHeader?: boolean; gridBefore?: number; gridAfter?: number; cells: readonly Cell[] };
 type Table = {
+  reviewMarkers?:readonly {type:string;id:string}[];
   type: 'table'; id: string; parentContentControlId?: string; caption?: string; columnWidths: readonly number[]; rows: readonly Row[];
 };
 type Block = Paragraph | Table | { type: string; id?: string; recovery?: {state:string}; text?: string; drawingId?: string; anchorParagraphId?: string };
@@ -47,15 +49,7 @@ type Section = {
   id: string; startBlockIndex: number; endBlockIndex: number; pageLayout: Fields;
   differentFirstPage?: boolean; headers?: readonly Story[]; footers?: readonly Story[];
 };
-export type DocxReadAst = DocxPackageView & {
-  container: Parameters<typeof wordStories>[1];
-  word: Omit<DocxAgentObjectWord, 'blocks'> & {
-    blocks: readonly Block[]; sections: readonly Section[]; trackChanges?: boolean; revisions?: readonly unknown[];
-    numbering?:ListSource;
-    editableRanges?: readonly (Fields & {editor?:string})[];
-    settings?: { legacyCompatibility?: Record<string,boolean>; documentProtection?: { enforcement?: boolean; edit?: string } };
-  };
-};
+export type DocxReadAst = import('../wordTypes.js').WordSessionSnapshot;
 type Location = { tablePath?: string[]; storyId?: string; storyKind?: string; partPath?: string; sectionId?: string; tableId?: string; rowId?: string; cellId?: string };
 type LocatedNode = { kind: 'paragraph'; node: Paragraph; location: Location }
   | { kind: 'table'; node: Table; location: Location }
@@ -254,9 +248,9 @@ function *matches(nodes: Iterable<LocatedNode>, word:DocxReadAst['word'], reques
 
 // A compact reading is sufficient here. Do not expose nested run properties
 // or include the entire annotation tree in every paragraph slice.
-function rubySummary(ruby:Fields){
+function rubySummary(ruby:import('./wordModel.js').Ruby){
   let annotation='';
-  if(Array.isArray(ruby.annotationRuns))for(const run of ruby.annotationRuns){
+  for(const run of ruby.annotationRuns){
     if(typeof run.text==='string')annotation+=run.text.slice(0,513-annotation.length);
     if(annotation.length>512)break;
   }
@@ -300,7 +294,7 @@ function readParagraph(paragraph: Paragraph, offset: number, limit: number, expl
       ...(explain?{runIndex:index}:{}), startOffset: from, endOffset: to, text: text.slice(from, to),
       ...pickProperties(run, textProperties), directFormat: run.directFormat,
       ...(run.break?{break:run.break}:{}),...(run.symbol?{symbol:run.symbol}:{}),
-      ...(run.ruby?{ruby:rubySummary(run.ruby as Fields)}:{}),
+      ...(run.ruby?{ruby:rubySummary(run.ruby)}:{}),
       formatSources: wordFormatSources(paragraph, run, textProperties),
       fontReferences: run.fontReferences, language: run.language, fieldId: run.fieldId,
       drawingId: run.image?.drawingId, noteReference: run.noteReference, revision: run.revision && { id: run.revision.id, type: run.revision.type },
@@ -358,12 +352,11 @@ function readTable(table: Table, offset: number, limit: number, column?: number,
   };
 }
 
-function contentsOverview(word:Fields,offset:number,limit:number) {
-  const tables=[...(Array.isArray(word.contentsTables)?word.contentsTables:[]),
-    ...(Array.isArray(word.manualContents)?word.manualContents:[])];
+function contentsOverview(word:DocxReadAst['word'],offset:number,limit:number) {
+  const tables=[...word.contentsTables??[],...word.manualContents??[]];
   return tables.length?{contents:arrayPage(tables,offset,limit,t=>({
     id:t.id,startParagraphId:t.startParagraphId,paragraphCount:t.paragraphIds.length,
-    page:!!t.page,manual:!!t.manual,locked:!!t.locked,
+    page:!!t.page,manual:'manual' in t && !!t.manual,locked:!!t.locked,
   }))}:{};
 }
 
@@ -373,9 +366,8 @@ const indexes = new WeakMap<DocxReadAst, StoryIndex>();
 function storyIndex(ast: DocxReadAst): StoryIndex {
   let value = indexes.get(ast);
   if (value) return value;
-  const blocks = new Map();
-  const list = wordStories(ast.word as unknown as Parameters<typeof wordStories>[0],
-    ast.container, blocks);
+  const blocks = new Map<string,Block[]>();
+  const list = wordStories(ast.word, ast.container, blocks);
   value = { list, blocks };
   indexes.set(ast, value);
   return value;
@@ -490,16 +482,15 @@ function readAdditional(ast: DocxReadAst, scope: string, id: string | undefined,
     const { blockIds, ...info } = story;
     return { story: info, ...arrayPage(blocks.get(id)!, offset, limit, summarizeBlock) };
   }
-  const word = ast.word as unknown as Record<string, Fields[]>;
+  const word = ast.word;
   const items: Fields[] = [];
   if (scope === 'resources') {
-    const preview = (ast as unknown as { preview: { resources: Record<string, Fields> } }).preview;
+    const preview = ast.preview;
     for (const [path, resource] of Object.entries(preview.resources)) items.push({ ...resource, id: resource.id ?? path, path });
   } else if (scope === 'revisions') {
     const ownership = new Map<string,Fields[]>();
-    const add = (owner:Fields,location:Fields) => {
-      if (!Array.isArray(owner.reviewMarkers)) return;
-      for (const marker of owner.reviewMarkers) {
+    const add = (owner:Table | Row | Cell,location:Fields) => {
+      for (const marker of owner.reviewMarkers??[]) {
         const key = marker.type + '/' + marker.id;
         const locations = ownership.get(key) ?? [];
         locations.push(location);
@@ -532,9 +523,11 @@ function readAdditional(ast: DocxReadAst, scope: string, id: string | undefined,
     }
     // Keep every native marker addressable, but use the same logical
     // identity as the review pane for a move and its paired endpoint.
-    const owners=new Map<unknown,unknown>();
+    const owners=new Map<string,string>();
     for(const entry of wordLogicalRevisions(word.revisions ?? [])){
-      for(const member of wordRevisionMembers(entry))owners.set(member.id,entry.id);
+      for(const member of wordRevisionMembers(entry)) {
+        if (typeof member.id==='string' && typeof entry.id==='string') owners.set(member.id,entry.id);
+      }
     }
     for (const revision of word.revisions ?? []) {
       const locations = ownership.get(revision.type + '/' + revision.id);
@@ -562,7 +555,10 @@ function readAdditional(ast: DocxReadAst, scope: string, id: string | undefined,
       }
     }
   } else {
-    for (const [i, item] of (word[scope] ?? []).entries()) items.push({ ...item, id: String(item.id ?? item.name ?? i) });
+    if (scope==='bookmarks') for (const item of word.bookmarks) items.push({...item});
+    if (scope==='fonts') for (const [i,item] of word.fonts.entries()) {
+      items.push({...item,id:String(('id' in item ? item.id : undefined) ?? item.name ?? i)});
+    }
   }
   if (id) {
     const selected = items.filter(item => String(item.id) === id);
@@ -575,10 +571,10 @@ function readAdditional(ast: DocxReadAst, scope: string, id: string | undefined,
     return { item };
   }
   if (scope==='fonts') {
-    const {themeFonts,fontTable,partDiagnostics,themePalette}=ast.word as Fields;
-    const options=(themePalette as Fields|undefined)?.drawingOptions;
-    const themeOptions=Array.isArray(options)?arrayPage(options,offset,limit,item=>item):undefined;
-    const diagnostics=Array.isArray(partDiagnostics)?partDiagnostics.filter(d=>d.role==='fontTable'||d.role==='font'):[];
+    const {themeFonts,fontTable,partDiagnostics,themePalette}=ast.word;
+    const options=themePalette?.drawingOptions;
+    const themeOptions=options?arrayPage(options,offset,limit,item=>item):undefined;
+    const diagnostics=partDiagnostics?.filter(d=>d.role==='fontTable'||d.role==='font')??[];
     return {themeFonts,fontTable,...(themeOptions?{themeOptions}:{}),...(diagnostics.length?{diagnostics}:{}),...arrayPage(items,offset,limit,item=>({
       id:item.id,name:item.name,alternateName:item.alternateName,
       embeddingCount:Array.isArray(item.embeddings)?item.embeddings.length:0,
@@ -660,7 +656,7 @@ function readSelection(ast: DocxReadAst, request: Fields, scope: typeof scopes[n
     return {...digest(ast,signal), ...(layout ? { layout:layout.fingerprint } : {})};
   }
   if (scope === 'readingOrder') return { offsetUnit:'utf-16',
-    ...scanPage(docxReadingOrder(word as unknown as Parameters<typeof docxReadingOrder>[0],signal),offset,limit) };
+    ...scanPage(docxReadingOrder(word,signal),offset,limit) };
   if (scope === 'page' || scope === 'selection') return readDocxLayout(ast, currentDocxLayout(ast, snapshotKey,viewId), scope,
     boundedInteger(request.page, 'page', 1, Number.MAX_SAFE_INTEGER, 1), offset, limit,!!access);
   if (otherScopes.has(scope)) return readAdditional(ast, scope, id as string | undefined, offset, limit, storyId as string | undefined);
@@ -679,7 +675,7 @@ function readSelection(ast: DocxReadAst, request: Fields, scope: typeof scopes[n
   if (scope === 'overview') return {
     ...pickProperties(word as Fields,['pageBackground','pageBackgroundTheme','pageBackgroundGradient','pageBackgroundImage']),
     ...((word as Fields).themePalette?{themePalette:pickProperties((word as Fields).themePalette as Fields,['colorName','fontName','palette','mappings','formats','family','obsoleteId'])}:{}),
-    ...contentsOverview(word as Fields,offset,limit),
+    ...contentsOverview(word,offset,limit),
     firstEditablePosition:firstEditablePosition(word,request.reviewMode,signal),
     blockCount: word.blocks.length, trackChanges: word.trackChanges === true, revisionCount: word.revisions?.length ?? 0,
     ...(word.editableRanges?.length ? {
@@ -780,7 +776,7 @@ function overviewFromAst(ast:DocxReadAst, snapshotKey?:string, signal?:AbortSign
       });
       return {...result.table,rows,nextOffset:result.nextOffset};
     }
-    if (block.text && block.text.length>160) truncated = true;
+    if ("text" in block && block.text && block.text.length>160) truncated = true;
     return summarizeBlock(block);
   });
   return {kind:'office',format:'docx',officeKind:'word',word:{
@@ -858,7 +854,10 @@ export function readDocxAgentView(ast: DocxReadAst, selector: unknown, snapshotK
     request.reviewMode as string|undefined);
   const refs = snapshotKey && typeof request.id === 'string' ? {nodeRef:ref(request.id)}
     : snapshotKey && scope === 'resources' && Array.isArray(result.items) ? {
-      items:result.items.map(item=>({...item,nodeRef:ref(item.id)})),
+      items:result.items.map((item:unknown)=>{
+        if (!item||typeof item!=='object'||!('id' in item)||typeof item.id!=='string') throw new Error('Invalid Word resource id');
+        return {...item,nodeRef:ref(item.id)};
+      }),
     } : {};
   return { kind: 'docx.ast-selection', word: { scope, ...result, ...refs,
     ...(maxBytes?{complete:nextOffset===undefined}:{}),
@@ -907,8 +906,9 @@ export function readDocxAgentView(ast: DocxReadAst, selector: unknown, snapshotK
       output=render(data);
       if(fits(output))return output;
     }
-    const cells=scope==='table' && data.items[0]?.cells;
-    while(cells?.length>1){
+    const row:unknown=data.items[0];
+    const cells=scope==='table' && row && typeof row==='object' && 'cells' in row && Array.isArray(row.cells) ? row.cells : undefined;
+    while(cells && cells.length>1){
       cells.length=Math.floor(cells.length/2);
       data.nextOffset=offset;
       output=render(data,cellOffset+cells.length);

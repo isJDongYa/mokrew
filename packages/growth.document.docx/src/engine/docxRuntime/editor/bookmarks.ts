@@ -32,7 +32,8 @@ export function applyDocxBookmarkCommand(ast: WordSessionSnapshot, command: Word
     before = bookmarks.find(bookmark => bookmark.id === command.bookmarkId);
     if (!before?.endParagraphId) throw new Error(`DOCX bookmark range is incomplete or missing: ${command.bookmarkId}`);
   }
-  const id = (after ?? before).id;
+  const id = after?.id ?? before?.id;
+  if (id===undefined) throw new Error('Missing DOCX bookmark id');
   const nodeId = `docx:bookmark:${id}`;
   return Object.freeze({
     ast,
@@ -55,9 +56,9 @@ function endpoint(ast: WordSessionSnapshot, id: string, offset: number) {
   return { id: target.paragraph.id, offset, order: paragraphOrder(ast.word.blocks, target.paragraph) };
 }
 
-function paragraphOrder(blocks: any[], target: Record<string, any>) {
+function paragraphOrder(blocks: WordSessionSnapshot['word']['blocks'], target: import('../ast/documentAst.js').DocxParagraph) {
   let seen = 0;
-  function find(items: any[]) {
+  function find(items: WordSessionSnapshot['word']['blocks']) {
     for (const block of items) {
       if (block.type === 'paragraph') {
         if (block === target) return true;

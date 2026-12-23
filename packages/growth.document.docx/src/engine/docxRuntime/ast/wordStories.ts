@@ -13,7 +13,7 @@ type WordStory = {
 };
 
 type Drawing = {
-  id: string;
+  id?: string;
   drawingId?: string;
   drawingKind?: string;
   text?: string;
@@ -24,10 +24,11 @@ type Drawing = {
   };
 };
 type Block = {
+  type:string;
   id?: string;
-  runs?: { image?: Drawing; text?: string }[];
-  rows?: { cells?: { blocks?: Block[] }[] }[];
-  blocks?: Block[];
+  runs?: readonly { image?: Drawing; text?: string }[];
+  rows?: readonly { cells?: readonly { blocks?: readonly Block[] }[] }[];
+  blocks?: readonly Block[];
 };
 type SeparateStory = { id: string; blocks: Block[]; paragraphId?: string; startParagraphId?: string };
 type PageStory = { partPath: string; type: string; inherited?: boolean; blocks: Block[] };
@@ -61,8 +62,8 @@ export function storySource(sections: Sections, sectionId: string, kind: 'header
 }
 
 type Word = {
-  blocks: Block[];
-  sections: { id: string; headers: PageStory[]; footers: PageStory[] }[];
+  blocks: readonly Block[];
+  sections: readonly { id: string; headers: PageStory[]; footers: PageStory[] }[];
   footnotes: SeparateStory[];
   endnotes: SeparateStory[];
   comments: SeparateStory[];
@@ -82,7 +83,7 @@ export function wordStories(word: Word, container: Package, blocksByStory?: Map<
   const shapeStories = new Map<string, WordStory>();
   const related = container.relationshipSets.find(set => set.sourcePart === container.documentPart)?.relationships ?? [];
 
-  function indexBlocks(blocks: Block[], story: WordStory): void {
+  function indexBlocks(blocks: readonly Block[], story: WordStory): void {
     for (const block of blocks) {
       if (block.id) story.blockIds.push(block.id);
       else story.blockIds.push(story.id + ':block:' + story.blockIds.length);
@@ -90,6 +91,7 @@ export function wordStories(word: Word, container: Package, blocksByStory?: Map<
         const shape = run.image;
         if (shape?.drawingKind !== 'text-box') continue;
         const drawingId = shape.drawingId ?? shape.id;
+        if (drawingId === undefined) continue;
         const box = shape.box;
         const chain = box?.story === undefined ? drawingId : 'thread:' + box.story;
         const id = story.id + ':text-box:' + chain;
@@ -120,10 +122,10 @@ export function wordStories(word: Word, container: Package, blocksByStory?: Map<
     }
   }
 
-  function add(kind: StoryKind, key: string, partPath: string, blocks: Block[], anchorParagraphId?: string): WordStory {
+  function add(kind: StoryKind, key: string, partPath: string, blocks: readonly Block[], anchorParagraphId?: string): WordStory {
     const story = { id: 'word:story:' + kind + (key ? ':' + key : ''), kind, partPath, blockIds: [],
       ...(anchorParagraphId ? { anchorParagraphId } : {}) };
-    blocksByStory?.set(story.id, blocks);
+    blocksByStory?.set(story.id, [...blocks]);
     indexBlocks(blocks, story);
     result.push(story);
     return story;

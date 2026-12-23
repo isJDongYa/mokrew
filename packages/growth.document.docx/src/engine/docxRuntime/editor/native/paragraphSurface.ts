@@ -8,7 +8,7 @@ import { directWordChild, isWord, patchToggleChild, removeNode, wordAttribute, w
 
 const borderSides = ['top', 'left', 'bottom', 'right', 'between', 'bar'];
 
-export function patchWordParagraphBorders(context: WordAstContext, properties: OoxmlXmlElement, patch: Record<string, any>) {
+export function patchWordParagraphBorders(context: WordAstContext, properties: OoxmlXmlElement, patch: import('../../wordTypes.js').WordParagraphFormatEdit['borders']) {
     if (patch === undefined) return;
     const existing = directWordChild(properties, 'pBdr');
     if (patch === null) {

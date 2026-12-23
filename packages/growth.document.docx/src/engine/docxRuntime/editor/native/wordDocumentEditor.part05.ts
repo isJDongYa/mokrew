@@ -1,3 +1,4 @@
+import type { NumberingLevel } from '../../wordTypes.js';
 import type {
   WordAstContext, WordListDefinitionEdit, WordMathAstExpressionEdit, WordParagraphFormatEdit,
   WordPartChanges, WordTabStopEdit, WordTextRunEdit,
@@ -901,18 +902,6 @@ function findCompatibleNumbering(root: OoxmlXmlElement, wordNamespace: string, f
     }
     return undefined;
 }
-
-type NumberingLevel = {
-    format: string;
-    pattern: string;
-    start: number;
-    restart: number;
-    suffix: string;
-    indent: number;
-    hanging: number;
-    styleId?: string;
-    font?: string;
-};
 
 function createListAbstract(context: WordAstContext, id: string, format: 'bullet' | 'number', definitions?: readonly NumberingLevel[]): OoxmlXmlElement {
     const abstract = wordElement(context, 'abstractNum', [wordAttribute(context, 'abstractNumId', id)]);

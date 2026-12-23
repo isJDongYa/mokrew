@@ -509,7 +509,7 @@ export function parseWordContent(pkg: WordPackage, addResource: AddResource, doc
         contentControls: context.contentControls,
         customXmlParts,
         bookmarks: context.bookmarks,
-        editableRanges: [...context.wordPermissions.values()].filter(range => range.end && !range.duplicate),
+        editableRanges: [...context.wordPermissions.values()].filter((range): range is typeof range & Required<Pick<typeof range,'end'>> => !!range.end && !range.duplicate),
         fields: context.fields,
         ...(context.fieldDiagnostics.length ? { fieldDiagnostics: context.fieldDiagnostics } : {}),
         ...(contentsTables.length ? { contentsTables } : {}),

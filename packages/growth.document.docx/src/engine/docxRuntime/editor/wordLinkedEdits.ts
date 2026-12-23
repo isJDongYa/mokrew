@@ -110,6 +110,7 @@ export function checkWordReferenceCycle(source: WordSessionSnapshot, destination
   const refs = [...subDocuments(source), ...source.word.fields.map((f: Record<string, any>) => readWordLinkedField(f.instruction))
     .filter((field) => field && field.mode !== 'picture')];
   for (const ref of refs) {
+    if (!ref) continue;
     const target = address(child,ref.source);
     if (target===parent || target===child) throw cycle(target);
   }
@@ -117,7 +118,7 @@ export function checkWordReferenceCycle(source: WordSessionSnapshot, destination
 
 export function readWordReferencedDocument(ast: WordSessionSnapshot, command: WordDocumentEditCommand, filePath: string) {
   if (command.relationshipId) {
-    const ref = subDocuments(ast).find((item: Record<string, unknown>) => item.relationshipId === command.relationshipId);
+    const ref = subDocuments(ast).find(item => item?.relationshipId === command.relationshipId);
     if (!ref) throw new Error('Select a local DOCX subdocument relationship');
     const bytes = readWordLinkedSource(ref, command.sourceName, command.base64, command.sourceAddress);
     fieldSourceStamp(bytes,command.sourceName,command as Parameters<typeof fieldSourceStamp>[2]);

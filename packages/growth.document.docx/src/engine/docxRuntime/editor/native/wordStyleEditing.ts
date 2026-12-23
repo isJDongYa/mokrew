@@ -312,7 +312,7 @@ function copyStyleInto(part: Record<string, any>, source: OoxmlXmlElement) {
     return clone;
 }
 
-export function ensureTableStyleBands(context: WordAstContext, table: OoxmlXmlElement, look: any) {
+export function ensureTableStyleBands(context: WordAstContext, table: OoxmlXmlElement, look: import('../../wordTypes.js').WordTablePropertiesEdit['look']) {
     const definition = directWordChild(table, 'tblPr');
     const defaults = bandDefaults(look,definition);
     if (!defaults) return;

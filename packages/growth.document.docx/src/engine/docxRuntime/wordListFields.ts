@@ -8,7 +8,7 @@ type ListLevel = {
 type AbstractList = { id: string; name?: string; levels: ListLevel[] };
 type ListInstance = { id: string; abstractId: string; levels: ListLevel[] };
 export type FieldNumbering = { abstracts: AbstractList[]; instances: ListInstance[] };
-type ListParagraph = { numberingId?: string; numberingLevel?: number; listMarker?: { fieldCounters?: number[] } };
+type ListParagraph = { numberingId?: string; numberingLevel?: number; listMarker?: { fieldCounters?: (number|undefined)[] } };
 type ListInstruction = NonNullable<ReturnType<typeof parseWordFieldInstruction>>;
 type Counter = { lastLevel?: number; values: Map<number, number> };
 const builtin = new Map<string, ListLevel[]>([
@@ -53,7 +53,7 @@ export function createWordListFieldCounter(numbering: FieldNumbering | undefined
         lastList = { id, levels: instance.levels };
         if (paragraph.listMarker?.fieldCounters) {
           counters.set(id, { lastLevel: paragraph.numberingLevel ?? 0,
-            values: new Map(paragraph.listMarker.fieldCounters.flatMap((value, index) => Number.isSafeInteger(value) ? [[index, value]] : [])) });
+            values: new Map(paragraph.listMarker.fieldCounters.flatMap((value, index) => value!==undefined && Number.isSafeInteger(value) ? [[index, value]] : [])) });
         }
       }
     }

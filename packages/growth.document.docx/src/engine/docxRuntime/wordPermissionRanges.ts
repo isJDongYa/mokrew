@@ -3,9 +3,9 @@ import { canStopWordRestriction } from './editRestriction.js';
 
 type Point = { paragraphId: string; offset: number };
 type PermissionRange = { id: string; group?: string; editor?: string; colFirst?: number; colLast?: number; start: Point; end: Point };
-type Block = { runs?:Array<{fieldId?:string;text?:string}>; type?: string; id?: string; text?: string; rows?: Array<{ cells?: Array<{ blocks?: Block[] }> }> };
+type Block = { runs?:Array<{fieldId?:string;text?:string}>; type?: string; id?: string; text?: string; rows?: readonly { cells?: readonly { blocks?: readonly Block[] }[] }[] };
 type Word = {
-  blocks: Block[];
+  blocks: readonly Block[];
   fields?: Array<{id:string;sourcePartPath:string;paragraphId:string;ordinal:number;result?:string;hiddenByParent?:boolean;nestedFieldIds?:string[]}>;
   contentControls?: Array<{ contentControlId?: string; type?: string; lock?: string }>;
   editableRanges?: PermissionRange[];
@@ -80,7 +80,7 @@ export function assertWordFieldPermissions(word:Word,part:string,writes:Write[],
   for (const [key,field] of bodyFields) if(requested.has(field.id)) checked.add(key);
   const targets=new Set([...checked].map(key=>bodyFields.get(key)?.paragraphId));
   const spans=new Map<string,{from:number;to:number;text:string}>();
-  function visit(blocks:Block[]) {
+  function visit(blocks:readonly Block[]) {
     for (const block of blocks) {
       if(block.id && targets.has(block.id)){
         let at=0;

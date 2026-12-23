@@ -33,7 +33,7 @@ type Attachment = Readonly<{
 }>;
 
 export type DocxPackageView = {
-  word?: DefinitionWord & { partDiagnostics?: readonly { part: string }[] };
+  word?: DefinitionWord & { partDiagnostics?: readonly { part?: string }[] };
   source: {
     standard: ReturnType<typeof docxStandardProfile>;
     parts: readonly { path: string; contentType?: string; representation: 'xml-ast' | 'deferred-resource' | 'opaque-part' }[];

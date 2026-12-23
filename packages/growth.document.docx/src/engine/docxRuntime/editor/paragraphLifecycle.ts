@@ -1,4 +1,4 @@
-import type { WordDocumentEditCommand, WordSessionSnapshot } from '../wordTypes.js';
+import type { WordDocumentEditCommand, WordSessionSnapshot, WordCommand } from '../wordTypes.js';
 import { nextDocumentParagraphId } from './native/wordIdentifiers.js';
 import { findParagraphLocation } from '../ast/documentTree.js';
 
@@ -11,7 +11,7 @@ export function prepareDocxParagraphLifecycleEdit(ast: WordSessionSnapshot, comm
   return undefined;
 }
 
-function insertParagraph(ast: WordSessionSnapshot, command: WordDocumentEditCommand) {
+function insertParagraph(ast: WordSessionSnapshot, command: WordCommand<'word.insertParagraph'>) {
   if (command.position!==undefined && (!['before','after'].includes(command.position) || !command.afterParagraphId)) {
     throw new TypeError('DOCX paragraph position requires a paragraph anchor and before or after');
   }
@@ -33,14 +33,14 @@ function insertParagraph(ast: WordSessionSnapshot, command: WordDocumentEditComm
   }, `docx:${id}`, 'insert', { kind: 'word.deleteParagraph', paragraphId: id });
 }
 
-function deleteParagraph(ast: WordSessionSnapshot, command: WordDocumentEditCommand) {
+function deleteParagraph(ast: WordSessionSnapshot, command: WordCommand<'word.deleteParagraph'>) {
   const location = findParagraphLocation(ast.word.blocks, command.paragraphId);
   if (!location) throw new Error(`DOCX paragraph was not found: ${command.paragraphId}`);
   if (paragraphCount(ast.word.blocks) <= 1) throw new Error('A DOCX document must retain at least one paragraph');
   if (!isSimpleParagraph(location.paragraph)) return undefined;
   // A paragraph ending a section must be restored from the original AST.
   if (location.container === ast.word.blocks
-    && ast.word.sections.slice(0, -1).some((section: Record<string, any>) => section.endBlockIndex === location.index + 1)) return undefined;
+    && ast.word.sections.slice(0, -1).some(section => section.endBlockIndex === location.index + 1)) return undefined;
   const previous = location.container[location.index - 1];
   if (previous && previous.type !== 'paragraph') return undefined;
   if (!previous && location.container !== ast.word.blocks) return undefined;
@@ -56,7 +56,7 @@ function deleteParagraph(ast: WordSessionSnapshot, command: WordDocumentEditComm
   return describeEdit(ast, { ...command, paragraphId: paragraph.id }, paragraph.meta.nodeId, 'remove', inverse);
 }
 
-function describeEdit(ast: WordSessionSnapshot, writeCommand: any, nodeId: string, kind: string, inverse: any) {
+function describeEdit<W extends WordDocumentEditCommand, I extends {kind:string}>(ast: WordSessionSnapshot, writeCommand: W, nodeId: string, kind: string, inverse: I) {
   return Object.freeze({
     ast,
     changed: true,
@@ -67,16 +67,16 @@ function describeEdit(ast: WordSessionSnapshot, writeCommand: any, nodeId: strin
   });
 }
 
-function isSimpleParagraph(paragraph: Record<string, any>) {
+function isSimpleParagraph(paragraph: import('../ast/documentAst.js').DocxParagraph) {
   if (paragraph.runs.length !== 1) return false;
   const run = paragraph.runs[0];
-  return !run.revision && !run.math && !run.noteReference && !run.storyReferenceMark
+  return !!run && !run.revision && !run.math && !run.noteReference && !run.storyReferenceMark
     && !run.noteSeparatorMark && !run.dynamicBlock && !run.lastRenderedPageBreak
     && !run.symbol && !run.ruby && !run.break && !run.hyphen && !run.positionalTab
     && Object.keys(run.directFormat ?? {}).length === 0;
 }
 
-function paragraphCount(blocks: any[]) {
+function paragraphCount(blocks: WordSessionSnapshot['word']['blocks']) {
   let count = 0;
   for (const block of blocks) {
     if (block.type === 'paragraph') count += 1;
@@ -87,15 +87,15 @@ function paragraphCount(blocks: any[]) {
   return count;
 }
 
-function validatedNewParagraphId(blocks: unknown, value: string) {
+function validatedNewParagraphId(blocks: WordSessionSnapshot['word']['blocks'], value: string) {
   const match = /^word:para:([0-9a-f]{8})$/iu.exec(value);
   if (!match) throw new TypeError(`DOCX paragraph id is invalid: ${value}`);
   const normalized = match[1]!.toUpperCase();
-  if (paragraphIds(blocks as unknown[]).has(normalized)) throw new Error(`DOCX paragraph id already exists: ${value}`);
+  if (paragraphIds(blocks).has(normalized)) throw new Error(`DOCX paragraph id already exists: ${value}`);
   return `word:para:${normalized}`;
 }
 
-function paragraphIds(blocks: any[], result = new Set()) {
+function paragraphIds(blocks: WordSessionSnapshot['word']['blocks'], result = new Set<string>()) {
   for (const block of blocks) {
     if (block.type === 'paragraph') result.add(block.id.slice('word:para:'.length).toUpperCase());
     else if (block.type === 'table') {

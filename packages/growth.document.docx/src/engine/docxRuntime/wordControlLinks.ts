@@ -3,7 +3,8 @@ import {wordBoolean} from './parser/wordSchemaValues.js';
 
 import type { OoxmlXmlElement as Node, OoxmlXmlParent as Xml } from '@mokrew/document/opc/ooxml/index';
 type Binding = {partPath:string;id:string;type:string};
-type Control = {id?:string;webExtension?:{created?:boolean;linked?:boolean;state:string;bindings?:Binding[]}};
+type WebExtension = {created?:boolean;linked?:boolean;state:string;bindings?:Binding[]};
+type Control = {id?:string;webExtension?:WebExtension};
 type Package = {
   relationshipsBySource?: ReadonlyMap<string,readonly {type:string;targetMode:string;resolvedTarget?:string}[]>;
   partTypes:ReadonlyMap<string,string>;
@@ -15,7 +16,7 @@ const relation='http://schemas.microsoft.com/office/2011/relationships/';
 const children=(node:Xml,ns:string,name:string):Node[]=>childOoxmlElements(node,ns,name);
 const attr=(node:Node,key:string):string|undefined=>getOoxmlAttribute(node,'',key);
 
-export function controlWebExtension(properties:Node){
+export function controlWebExtension(properties:Node): WebExtension | undefined {
   // MS-DOCX §2.5.1.12–13. The presence of the creation flag wins,
   // including an explicit false. CT_OnOff uses Word's val attribute.
   const created=children(properties,OOXML_NAMESPACE.word2012,'webExtensionCreated')[0];

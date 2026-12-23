@@ -7,7 +7,7 @@ type Command = { kind: string; paragraphId?: string; nextParagraphId?: string; n
   startParagraphId?: string; endParagraphId?: string; targetParagraphId?: string; targetOffset?: number;
   replacementCandidate?: boolean; replacement?: string; ranges?: readonly (Omit<Command, 'kind' | 'ranges'> & { expected?: string })[];
   target?: { storyId?: string; tableId?: string; rowId?: string; cellId?: string; kind?: string } };
-type Word = { blocks: readonly unknown[]; trackChanges?: boolean };
+type Word = { blocks: readonly import('./documentAst.js').DocxBlock[]; trackChanges?: boolean };
 const ranges = new Set(['word.editTextSelection', 'word.splitAtSelection', 'word.setRunFormat',
   'word.replaceTextAsRevision', 'word.transformText', 'word.joinParagraphs']);
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -39,7 +39,8 @@ export function checkTextTarget(word: Word, command: Command) {
   const { kind, startOffset: start, endOffset: end, target, expectedText } = command;
   if (kind === 'word.replaceFoundRanges') {
     if (word.trackChanges) throw new Error('Stop tracking changes before replacing DOCX search results');
-    if (!Array.isArray(command.ranges) || command.ranges.length > 20_000) throw new TypeError('Invalid Word replacement preview');
+    const isList = Array.isArray(command.ranges);
+    if (!command.ranges || !isList || command.ranges.length > 20_000) throw new TypeError('Invalid Word replacement preview');
     for (const range of command.ranges) {
       if (!range || typeof range !== 'object') throw new TypeError('Invalid Word replacement range');
       if (range.replacementCandidate === false) throw new Error('This DOCX search result is read-only');
@@ -64,9 +65,9 @@ export function checkTextTarget(word: Word, command: Command) {
   const text: string = found.paragraph.text;
   if (target !== undefined) {
     if (!target || typeof target !== 'object' || Array.isArray(target)) throw new TypeError('Invalid Word target');
-    const actual = { kind: 'paragraph', storyId: 'word:story:body', tableId: found.tableId, rowId: found.rowId, cellId: found.cellId };
+    const actual: Record<string, string | undefined> = { kind: 'paragraph', storyId: 'word:story:body', tableId: found.tableId, rowId: found.rowId, cellId: found.cellId };
     for (const [key, value] of Object.entries(target)) {
-      if (!Object.hasOwn(actual, key) || value !== actual[key as keyof typeof actual]) throw new Error('Word edit target changed');
+      if (!Object.hasOwn(actual, key) || value !== actual[key]) throw new Error('Word edit target changed');
     }
   }
   if (kind === 'word.replaceTextAsRevision' && command.endParagraphId !== undefined) {
@@ -77,7 +78,7 @@ export function checkTextTarget(word: Word, command: Command) {
         || !graphemeBoundary(last.paragraph.text, end)) throw new RangeError('Word range splits a grapheme cluster');
       if (typeof command.text === 'string' && /[\uD800-\uDFFF]/u.test(command.text)) throw new Error('Unpaired UTF-16 surrogate');
       if (expectedText !== undefined && found.container.slice(found.index, last.index + 1)
-        .map((block: {text?: string}, index: number) => block.text?.slice(index ? 0 : start, block === last.paragraph ? end : undefined)).join('\n') !== expectedText)
+        .map((block, index) => 'text' in block ? block.text?.slice(index ? 0 : start, block === last.paragraph ? end : undefined) : undefined).join('\n') !== expectedText)
         throw new Error('Word selection text changed');
       return;
     }

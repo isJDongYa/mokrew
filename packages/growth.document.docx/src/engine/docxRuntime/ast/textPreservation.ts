@@ -28,11 +28,13 @@ function fingerprint(part:DocxXmlPart, model:Package) {
   const projection = alternatives.size ? labelProjection(part,alternatives) : undefined;
   // Keep the order and multiplicity of the markup, even when two occurrences
   // point to the same local relationship. Source offsets can change on edit.
-  const xml = JSON.stringify(items,(key,value)=>{
+  const xml = JSON.stringify(items,(key,value:unknown)=>{
     if (key==='sourceSpan') return;
-    const uri = value?.name?.namespaceUri;
+    if (!value || typeof value!=='object') return value;
+    const uri = 'name' in value && value.name && typeof value.name==='object' && 'namespaceUri' in value.name
+      ? value.name.namespaceUri : undefined;
     if ((uri===ns.relationshipAttributes || uri===ns.strictRelationshipAttributes)
-      && typeof value.value==='string') references.add(value.value);
+      && 'value' in value && typeof value.value==='string') references.add(value.value);
     return projection?.get(value) ?? value;
   });
   const {bindings,targets}=retainedOoxmlReferences(model.relationshipSets,part.path,references,

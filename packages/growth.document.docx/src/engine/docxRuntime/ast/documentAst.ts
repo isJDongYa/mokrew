@@ -1,3 +1,5 @@
+import type { DocumentContent, DocumentContainer } from './wordPackage.js';
+import type { WordBlock, WordParagraph, WordTable, WordCell, WordRow, WordDrawing, WordChunk } from './wordModel.js';
 import type { WordSessionSnapshot } from '../wordTypes.js';
 import type { DocxArchiveReader, DocxXmlPart } from './xmlPart.js';
 import { retainTextMarkup } from './textPreservation.js';
@@ -17,12 +19,14 @@ export type DocxSourceState = Readonly<{
   embeddedWorkbooks?: readonly DocxWorkbook[];
 }>;
 
-type DocumentContainer = WordSessionSnapshot['container'] & Parameters<typeof retainTextMarkup>[1] & {
-  readonly missingTargets: readonly MissingDocxTarget[];
-  readonly signatureInspection: ReturnType<typeof import('@mokrew/document/opc/ooxml/digitalSignatures').inspectOoxmlDigitalSignatures>;
-};
+type Annotated<Node> = Omit<Node, 'sourceSpan'> & {meta: ReturnType<typeof nodeMeta>};
+export type DocxParagraph = Annotated<WordParagraph>;
+export type DocxCell = Annotated<Omit<WordCell, 'blocks'>> & { blocks: readonly DocxBlock[] };
+export type DocxRow = Annotated<Omit<WordRow, 'cells'>> & { cells: readonly DocxCell[] };
+export type DocxTable = Annotated<Omit<WordTable, 'rows'>> & { rows: readonly DocxRow[] };
+export type DocxBlock = DocxParagraph | DocxTable | WordDrawing | WordChunk;
 
-export function createDocxDocumentAst(container: DocumentContainer, mainPart: DocxXmlPart, parts: ReadonlyMap<string, DocxXmlPart>, content: Record<string, any>, embeddedWorkbooks: readonly DocxWorkbook[], entries: DocxArchiveReader, source?: DocxSourceState) {
+export function createDocxDocumentAst(container: DocumentContainer, mainPart: DocxXmlPart, parts: ReadonlyMap<string, DocxXmlPart>, content: DocumentContent, embeddedWorkbooks: readonly DocxWorkbook[], entries: DocxArchiveReader, source?: DocxSourceState) {
   const { documentPart } = container;
   const { word, standard, ...view } = content;
   const resourcePaths = Object.keys(view.resources).sort();
@@ -32,7 +36,7 @@ export function createDocxDocumentAst(container: DocumentContainer, mainPart: Do
   }));
   freezeDocxTree(word);
   const blocks = annotateBlocks(word.blocks, documentPart);
-  const sections = Object.freeze(word.sections.map((section: Record<string, any>) => Object.freeze({
+  const sections = Object.freeze(word.sections.map(section => Object.freeze({
     ...section,
     meta: nodeMeta(`docx:${section.id}`, documentPart),
   })));
@@ -60,7 +64,7 @@ export function assertDocxDocumentAst(ast: WordSessionSnapshot) {
   assertDocxProjection(ast);
 }
 
-function annotateBlocks(blocks: any[], documentPart: string) {
+function annotateBlocks(blocks: WordBlock[], documentPart: string): readonly DocxBlock[] {
   return Object.freeze(blocks.map(source => {
     // Inline images may also appear as top-level display blocks. Keep the
     // already frozen object shared with its run and its deferred source.
@@ -71,10 +75,10 @@ function annotateBlocks(blocks: any[], documentPart: string) {
     return Object.freeze({
       ...block,
       meta: nodeMeta(`docx:${block.id}`, documentPart, sourceSpan),
-      rows: Object.freeze(block.rows.map(({ sourceSpan: rowSpan, ...row }: Record<string, any>) => Object.freeze({
+      rows: Object.freeze(block.rows.map(({ sourceSpan: rowSpan, ...row }) => Object.freeze({
         ...row,
         meta: nodeMeta(`docx:${row.id}`, documentPart, rowSpan),
-        cells: Object.freeze(row.cells.map(({ sourceSpan: cellSpan, ...cell }: Record<string, any>) => Object.freeze({
+        cells: Object.freeze(row.cells.map(({ sourceSpan: cellSpan, ...cell }) => Object.freeze({
           ...cell,
           meta: nodeMeta(`docx:${cell.id}`, documentPart, cellSpan),
           blocks: annotateBlocks(cell.blocks, documentPart),
@@ -92,10 +96,12 @@ export function freezeDocxTree<T>(value: T): T {
   if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value;
   // Image accessors publish frozen metadata on demand. Walking those
   // values here would decompress the whole archive during an overview.
-  if ((value as {type?: string}).type === 'image') {
-    for (const descriptor of Object.values(Object.getOwnPropertyDescriptors(value))) freezeDocxTree((descriptor).value);
+  if ('type' in value && value.type === 'image') {
+    const descriptors: Record<string, TypedPropertyDescriptor<unknown>> = Object.getOwnPropertyDescriptors(value);
+    for (const descriptor of Object.values(descriptors)) freezeDocxTree(descriptor.value);
   } else {
-    for (const nested of Object.values(value)) freezeDocxTree(nested);
+    const nestedValues: readonly unknown[] = Object.values(value);
+    for (const nested of nestedValues) freezeDocxTree(nested);
   }
   return Object.freeze(value);
 }

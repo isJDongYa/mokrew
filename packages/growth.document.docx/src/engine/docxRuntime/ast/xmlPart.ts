@@ -1,3 +1,4 @@
+import type { OoxmlXmlNode, OoxmlXmlParent } from '@mokrew/document/opc/ooxml/index';
 import type { parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 
 type XmlTree = ReturnType<typeof parseOoxmlXml>;
@@ -48,39 +49,50 @@ export function docxXmlPartLocations(part: Pick<DocxXmlPart,'tree'>) {
 
 /** Copy just the requested subtree and its ancestors. The location map is append-only:
  * new nodes have fresh identities and old nodes keep their immutable source spans. */
-export function editDocxSubtree(part: DocxXmlPart, path: readonly number[], edit: (draft: any) => void) {
+export function editDocxSubtree(part: DocxXmlPart, path: readonly number[], edit: (draft: OoxmlXmlNode) => void) {
   const locations = locationsByTree.get(part.tree);
-  function remember(source: any, copy: any) {
+  function remember<T extends object>(source: object, copy: T): T {
     const span = locations?.get(source);
-    if (span) locations!.set(copy, span);
+    if (span && locations) locations.set(copy, span);
     return copy;
   }
-  function clone(node: any): any {
+  function clone(node: OoxmlXmlNode): OoxmlXmlNode {
     if (node.kind === 'text') return remember(node, { ...node });
     const copy = structuredClone(node);
-    function map(source: any, target: any) {
+    function map(source: OoxmlXmlNode, target: OoxmlXmlNode) {
       remember(source, target);
-      source.children?.forEach((child: any, i: number) => map(child, target.children[i]));
+      if (source.kind === 'element' && target.kind === 'element') {
+        source.children.forEach((child, i) => {
+          const copied = target.children[i];
+          if (copied) map(child, copied);
+        });
+      }
     }
     map(node, copy);
     return copy;
   }
-  function descend(node: any, depth: number): any {
-    if (depth === path.length) {
-      const draft = clone(node);
-      edit(draft);
-      freezeXml(draft);
-      return draft;
-    }
-    const i = path[depth]!;
+  function descend<T extends OoxmlXmlParent>(node: T, depth: number): T {
+    const i = path[depth];
+    const child = i === undefined ? undefined : node.children[i];
+    if (i === undefined || !child) throw new Error('Invalid DOCX subtree path');
     // The XML child lists are dense frozen arrays. The array iterator
     // avoids the generic per-index slice path on frozen V8 arrays.
     const children = [...node.children];
-    children[i] = descend(children[i], depth + 1);
+    if (depth + 1 === path.length) {
+      const draft = clone(child);
+      edit(draft);
+      freezeXml(draft);
+      children[i] = draft;
+    } else {
+      if (child.kind !== 'element') throw new Error('Invalid DOCX subtree path');
+      children[i] = descend(child, depth + 1);
+    }
     // All siblings and the parent's attributes belong to the frozen input snapshot.
     // Walking the entire body again here makes each keystroke visit every paragraph.
     Object.freeze(children);
-    return remember(node, Object.freeze({ ...node, children }));
+    const copy = { ...node, children };
+    Object.freeze(copy);
+    return remember(node, copy);
   }
   const tree = descend(part.tree, 0);
   inheritSource(part,tree);

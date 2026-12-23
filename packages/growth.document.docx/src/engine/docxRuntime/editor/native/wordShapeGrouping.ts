@@ -237,8 +237,8 @@ export function checkDrawingLocks(root: Xml, operations: string[]) {
 // separate until both placements can be expressed in the same coordinates.
 type PageSection={startBlockIndex:number;endBlockIndex:number;pageLayout:{
   margins:{left:number;top:number};gutter?:number;rightToLeftGutter?:boolean}};
-export function bindGroupOrigins(word:{sections:PageSection[];blocks:{drawingId?:string}[];
-  settings?:{mirrorMargins?:boolean;gutterAtTop?:boolean}},command:Command) {
+export function bindGroupOrigins(word:{sections:readonly PageSection[];blocks:readonly {type:string;drawingId?:string}[];
+  settings?:{mirrorMargins?:boolean;gutterAtTop?:boolean;flags?:Record<string,boolean>}},command:Command) {
   const origins=new Map<string,SectionOrigin>(),selected=new Set(command.drawingIds);
   if(word.settings?.mirrorMargins)return origins;
   for(const [section,part] of word.sections.entries()){

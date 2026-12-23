@@ -432,7 +432,7 @@ export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: Wo
     else if (command.kind === 'word.insertHardBreak') {
         const paragraph = requireParagraph(context, command.paragraphId);
         const offset = validatedTextOffset(command.offset, wordVisibleTextLength(paragraph), 'offset');
-        if (!['page', 'column'].includes(command.breakType) || ![1, 2].includes(command.count)) {
+        if (!['page', 'column'].includes(command.breakType) || command.count===undefined || ![1, 2].includes(command.count)) {
             throw new TypeError('Invalid DOCX hard break');
         }
         const { before, after } = splitWordChildrenAtOffset(context, paragraph.children, offset);

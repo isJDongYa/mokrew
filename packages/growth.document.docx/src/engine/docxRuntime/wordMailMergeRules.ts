@@ -1,5 +1,5 @@
 import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
-import type { WordMailMergeSource } from './wordMailMergeSource.js';
+import type { WordMailMergeSource } from './ast/mailMerge.js';
 
 type MergeTable = Extract<WordMailMergeSource, { kind: 'table' }>;
 type Instruction = NonNullable<ReturnType<typeof parseWordFieldInstruction>>;

@@ -8,8 +8,10 @@ export const officeChild = (node: Node, ns: string, name: string) =>
     node && childOoxmlElements(node, ns, name)[0];
 const val = (node: Node, ns: string) => getOoxmlAttribute(node, ns, 'val');
 const enabled = (value?: string) => value === undefined ? true : wordBoolean(value, OOXML_NAMESPACE.wordprocessingml);
-const defined = (entries: Record<string, unknown>) => Object.fromEntries(Object.entries(entries)
-    .filter(([, value]) => value !== undefined));
+function defined<T extends object>(entries: T): Partial<T> {
+    for (const key in entries) if (entries[key] === undefined) delete entries[key];
+    return entries;
+}
 
 // Children typed by a WML complex type use WML attributes, even though the
 // extension element itself belongs to another namespace.

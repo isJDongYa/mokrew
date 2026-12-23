@@ -1,6 +1,8 @@
+import type { WordMailMergeSource, MergeMappings, HeaderProblem } from './ast/mailMerge.js';
+export type { WordMailMergeSource } from './ast/mailMerge.js';
 import { posix } from 'node:path';
 import { firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
-import { parseWordRecipientRules, readWordMergeRelationship, wordMergeReferenceId, wordMergeRelationshipRole, wordExcludedRecipients, type WordMergePartReader, type WordRecipientProblem, type WordRecipientRule } from './wordRecipientRules.js';
+import { parseWordRecipientRules, readWordMergeRelationship, wordMergeReferenceId, wordMergeRelationshipRole, wordExcludedRecipients, type WordMergePartReader, type WordRecipientProblem } from './wordRecipientRules.js';
 
 export const maxWordMailMergeSourceBytes = 4 * 1024 * 1024;
 // Word reads its predefined data mappings by their position in w:odso.
@@ -12,12 +14,6 @@ export const wordRecipientRoles = [
 ] as const;
 type RecipientRole = typeof wordRecipientRoles[number];
 type WordMergeTable = { columns: string[]; records: string[][] };
-type MergeMappings = Record<string, string>;
-type HeaderProblem = { field: number; column: number; reason: 'missing-column' | 'different-name' };
-export type WordMailMergeSource = { kind: 'missing' | 'external' | 'unsupported'; sourceName: string } | {
-  headerProblems?: HeaderProblem[];
-  kind: 'table'; sourceName: string; partPath: string; columns: string[]; records: string[][]; mappings: MergeMappings; recipientProblem?: WordRecipientProblem; recipientRules?: WordRecipientRule[]; excludedRecords?: number[];
-};
 type WordPackage = WordMergePartReader & { readBuffer(path: string): Uint8Array | null };
 type NativeMergeSettings = { headerSource?: { id: string }; odso?: { recipientProblem?: WordRecipientProblem; fieldMappings?: Array<{ name?: string; column?: number; mappedName?: string }> } };
 const knownRoles = new Set<string>([...wordRecipientRoles, 'Courtesy Title']);

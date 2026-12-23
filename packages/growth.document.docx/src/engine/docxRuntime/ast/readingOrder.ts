@@ -8,7 +8,7 @@ type Run = {
 };
 type Block = {
   type: string;
-  id: string;
+  id?: string;
   text?: string;
   runs?: readonly Run[];
   paragraphFormat?: { numberingId?: string; numberingLevel?: number };
@@ -69,7 +69,7 @@ export function *docxReadingOrder(word: Word, signal?: AbortSignal): Generator<I
         }
         continue;
       }
-      if (block.type !== 'paragraph') continue;
+      if (block.type !== 'paragraph' || !id) continue;
       const heading = levels.get(id) ?? block.outlineLevel;
       const numbering = block.paragraphFormat?.numberingId;
       const role = heading !== undefined && heading < 9 ? 'heading' :

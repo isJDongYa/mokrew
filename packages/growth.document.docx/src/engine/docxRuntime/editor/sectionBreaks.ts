@@ -1,4 +1,4 @@
-import type { WordDocumentEditCommand, WordSessionSnapshot } from '../wordTypes.js';
+import type { WordDocumentEditCommand, WordSessionSnapshot, WordCommand } from '../wordTypes.js';
 import { findParagraphLocation } from '../ast/documentTree.js';
 
 const sectionStarts = new Set(['continuous', 'nextPage', 'oddPage', 'evenPage']);
@@ -20,13 +20,13 @@ export function prepareDocxBreakEdit(ast: WordSessionSnapshot, command: WordDocu
     const type = tableId === undefined ? 'paragraph' : 'table';
     const anchor = typeof target === 'string' && ast.word.blocks.find(block =>
       block.type === type && block.id.toLowerCase() === target.toLowerCase());
-    if (!anchor) throw new Error('Select a body paragraph or table for a DOCX page break');
+    if (!anchor || !("meta" in anchor)) throw new Error('Select a body paragraph or table for a DOCX page break');
     return describeEdit(ast, command, 'insert', anchor.meta.nodeId, [anchor.meta.nodeId]);
   }
   if (command.kind === 'word.insertHardBreak') return prepareHardBreak(ast, command);
   if (command.kind === 'word.deleteHardBreak') {
     const location = typeof command.paragraphId === 'string' && findParagraphLocation(ast.word.blocks, command.paragraphId);
-    const run = (location as Exclude<typeof location, "" | false | 0>)?.paragraph.runs.find((item: Record<string, any>) => item.hardBreakOrdinal === command.ordinal && item.break?.kind === command.breakType);
+    const run = location && location.paragraph.runs.find(item => item.hardBreakOrdinal === command.ordinal && item.break?.kind === command.breakType);
     if (!location || location.container !== ast.word.blocks || location.paragraph.parentContentControlId
       || !Number.isSafeInteger(command.ordinal) || !['page', 'column'].includes(command.breakType)
       || !run || run.field || run.revision || ast.word.trackChanges) {
@@ -39,8 +39,9 @@ export function prepareDocxBreakEdit(ast: WordSessionSnapshot, command: WordDocu
   const { sections, blocks } = ast.word;
   if (command.kind === 'word.deleteSectionBreak') {
     const index = sections.findIndex(section => section.id.toLowerCase() === command.sectionId?.toLowerCase());
-    if (index < 0 || index >= sections.length - 1) throw new Error('Select a removable DOCX section break');
-    return describeEdit(ast, command, 'remove', sections[index].meta.nodeId,
+    const selected = sections[index];
+    if (!selected || index >= sections.length - 1) throw new Error('Select a removable DOCX section break');
+    return describeEdit(ast, command, 'remove', selected.meta.nodeId,
       sections.slice(index).map(section => section.meta.nodeId));
   }
 
@@ -53,6 +54,7 @@ export function prepareDocxBreakEdit(ast: WordSessionSnapshot, command: WordDocu
   const index = sections.findIndex(section => paragraphIndex >= section.startBlockIndex && paragraphIndex < section.endBlockIndex);
   const section = sections[index];
   const paragraph = blocks[paragraphIndex];
+  if (paragraph?.type!=='paragraph') throw new Error('DOCX section breaks require a body paragraph');
   const { offset } = command;
   if (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0 || offset > paragraph.text.length)) {
     throw new RangeError('DOCX section break offset is outside the paragraph');
@@ -71,7 +73,7 @@ export function prepareDocxBreakEdit(ast: WordSessionSnapshot, command: WordDocu
     { kind: 'word.deleteSectionBreak', sectionId: section.id });
 }
 
-function prepareHardBreak(ast: WordSessionSnapshot, command: WordDocumentEditCommand) {
+function prepareHardBreak(ast: WordSessionSnapshot, command: WordCommand<'word.insertHardBreak'>) {
   const location = typeof command.paragraphId === 'string' ? findParagraphLocation(ast.word.blocks, command.paragraphId) : undefined;
   if (!location || location.container !== ast.word.blocks) throw new Error('DOCX page and column breaks require a body paragraph');
   const { paragraph, index } = location;
@@ -97,7 +99,7 @@ function prepareHardBreak(ast: WordSessionSnapshot, command: WordDocumentEditCom
   return describeEdit(ast, { ...command, paragraphId: paragraph.id, breakType, count }, 'insert', nodeId, [nodeId]);
 }
 
-function describeEdit(ast: WordSessionSnapshot, writeCommand: Record<string, unknown>, kind: string, nodeId: string, changedNodeIds: any[], inverse?: unknown) {
+function describeEdit(ast: WordSessionSnapshot, writeCommand: Record<string, unknown>, kind: string, nodeId: string, changedNodeIds: string[], inverse?: unknown) {
   const { offset } = writeCommand;
   return Object.freeze({
     ast,

@@ -316,7 +316,8 @@ export function readDocxPageFields(ast:DocxReadAst,layout:Layout,physical:number
       if(!fragments)continue;
       const p=findParagraphLocation(ast.word.blocks,field.paragraphId)?.paragraph;
       let cursor=0,found=false;
-      for(const run of p?.runs??[]) {
+      if (!p) continue;
+    for(const run of p.runs) {
         if (run.fieldId===field.id && fragments.some(f=>cursor>=f.start &&
           (f.end===undefined||cursor<f.end || cursor===f.end&&cursor===p.text.length))) {
           found=true;

@@ -2,28 +2,28 @@ import type { BibliographySource, WordBibliography } from '../wordBibliography.j
 import { fieldDependencies } from './fieldDependencies.js';
 
 type Fields = Record<string, unknown>;
-type ChartSeries = Fields & {
-  name?: string; categories?: readonly string[]; values?: readonly number[];
+type ChartSeries = {
+  name?: string; categories?: readonly (string|{index:number;value:string})[]; values?: readonly (number|{index:number;value:number})[];
   valueIndexes?: readonly number[]; valuePointCount?: number;
   categoryIndexes?: readonly number[]; categoryPointCount?: number;
-  categoryLevels?: readonly (readonly {index:number;value:string}[])[];
+  categoryLevels?: readonly (readonly (string|{index:number;value:string|number})[])[];
   xIndexes?: readonly number[]; xPointCount?: number;
   yIndexes?: readonly number[]; yPointCount?: number;
   bubbleSizeIndexes?: readonly number[]; bubbleSizePointCount?: number;
-  xValues?: readonly number[]; yValues?: readonly number[]; bubbleSizes?: readonly number[];
+  xValues?: readonly (string|number)[]; yValues?: readonly (string|number)[]; bubbleSizes?: readonly (string|number)[];
 };
 type PointSelection = { plotIndex: number; seriesIndex: number };
-type Chart = { format: string; title?: string; workbook?: Fields; axes?: readonly Fields[]; options?: readonly Fields[];
+type Chart = { format: string; title?: string; workbook?: Fields; axes?: readonly object[]; options?: readonly Fields[];
   drawingOptions?: readonly Fields[]; extensions?: readonly Fields[];
   userShapes?: { relationshipId:string; partPath?:string; issue?:string; members?:readonly Fields[] };
-  plots: readonly (Fields & { type: string; series: readonly ChartSeries[]; filteredSeries?: readonly ChartSeries[] })[] };
-type Diagram = Fields & {
+  plots: readonly ({ type: string; series: readonly ChartSeries[]; filteredSeries?: readonly ChartSeries[] })[] };
+type Diagram = {
   definitions?: readonly {part:string; issue?:string; options: readonly Fields[]}[];
   parts?: Fields;
-  nodes: readonly (Fields & { id: string; type: string })[];
+  nodes: readonly { id: string; type: string }[];
   connections: readonly { type: string; sourceId: string; destinationId: string; sourceOrder?: number }[];
 };
-export type DocxAgentDrawing = { id: string; drawingId?: string; partPath?: string; chart?: Chart; diagram?: Diagram };
+export type DocxAgentDrawing = { id?: string; drawingId?: string; partPath?: string; chart?: Chart; diagram?: Diagram };
 type Block = { id?: string; runs?: readonly { image?: DocxAgentDrawing; text?:string; fieldId?:string }[]; rows?: readonly { cells: readonly { blocks: readonly Block[] }[] }[] };
 type Control = Fields & { contentControlId: string; text: string; dataBinding?: Fields; listItems?: readonly Fields[] };
 type Style = Fields & { id: string; paragraphFormat?: Fields; runFormat?: Fields };
@@ -35,7 +35,7 @@ type WordField = Fields & {
   instructionSegments?: readonly (string | { fieldId: string })[];
   boundaries?: readonly Fields[];
   interactive?: Fields & { options?: readonly Fields[] };
-  legacyForm?: Fields & { options?: readonly string[] };
+  legacyForm?: Fields & { options?: readonly (string|undefined)[] };
   mergeField?: Fields;
 };
 export type DocxAgentObjectWord = {
@@ -54,10 +54,11 @@ export { docxObjectScopes };
 import { docxObjectScopes } from '@mokrew/contracts/docx-read';
 export type DocxObjectScope = typeof docxObjectScopes[number];
 
-function compact(record: Fields | undefined, keys: readonly string[]) {
+function compact(record: object | undefined, keys: readonly string[]) {
   const output: Fields = {};
   for (const key of keys) {
-    const value = record?.[key];
+    const descriptor:TypedPropertyDescriptor<unknown>|undefined=record && Object.getOwnPropertyDescriptor(record,key);
+    const value=descriptor?.value;
     if (typeof value === 'string') output[key] = excerpt(value);
     else if (typeof value === 'number' || typeof value === 'boolean') output[key] = value;
   }
@@ -74,7 +75,7 @@ function page<T>(items: readonly T[], offset: number, limit: number) {
   return { offset, total: items.length, nextOffset: end < items.length ? end : undefined, items: items.slice(offset, end) };
 }
 
-function requireObject<T>(items: readonly T[], id: string, key: (item: T) => string, scope: DocxObjectScope) {
+function requireObject<T>(items: readonly T[], id: string, key: (item: T) => string|undefined, scope: DocxObjectScope) {
   const [result, duplicate] = items.filter(item => key(item) === id);
   if (duplicate) throw Object.assign(new Error(`当前 Word AST 的 ${scope} 中对象 ${id} 不唯一，请重新定位`),
     {code:'docx-ambiguous-reference'});
@@ -267,8 +268,17 @@ export function readDocxAgentObjects(word: DocxAgentObjectWord, scope: DocxObjec
       const size = vector(bubbleSizes, series.bubbleSizeIndexes);
       const levels = series.categoryLevels?.slice(0,64).map(points => {
         let slot=0;
-        while (points[slot] && points[slot]!.index<offset) slot++;
-        return (index:number) => points[slot]?.index===index ? points[slot++]!.value : undefined;
+        for (const point of points) {
+          if (typeof point==='string' || point.index>=offset) break;
+          slot++;
+        }
+        return (index:number) => {
+          const point=points[slot];
+          if (point && typeof point==='object' && point.index===index) {
+            slot++;
+            return point.value;
+          }
+        };
       });
       const end = Math.min(total, offset + limit);
       const items = [];
@@ -294,7 +304,7 @@ export function readDocxAgentObjects(word: DocxAgentObjectWord, scope: DocxObjec
       ...list, items: list.items.map(({ item, plotIndex, seriesIndex }) => ({
       plotIndex, seriesIndex, ...compact(drawing.chart.plots[plotIndex], ['gapWidth', 'gapDepth', 'overlap']),
       ...compact(item, ['name', 'nameFormula', 'categoryFormula', 'valueFormula', 'xFormula', 'yFormula', 'bubbleSizeFormula']),
-      categories: item.categories?.slice(0, 8).map(value => excerpt(value, 80)), categoryCount: item.categoryPointCount ?? item.categories?.length ?? 0,
+      categories: item.categories?.slice(0, 8).map(value => excerpt(typeof value==='string' ? value : value.value, 80)), categoryCount: item.categoryPointCount ?? item.categories?.length ?? 0,
       ...(item.categoryIndexes ? { categoryIndexes:item.categoryIndexes.slice(0, 8) } : {}),
       values: item.values?.slice(0, 8), valueCount: item.valuePointCount ?? item.values?.length ?? 0,
       ...(item.valueIndexes ? { valueIndexes:item.valueIndexes.slice(0, 8) } : {}),
