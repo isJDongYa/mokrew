@@ -14,7 +14,7 @@ import { pictureRewrite, validText, finite } from '../presentation/pictureRewrit
 type Snapshot = Parameters<typeof resolvePptxPictureSelection>[0] & Parameters<typeof readPptxResourceBytes>[0] & {
   readonly presentation: { readonly slideSize?: { readonly width: number; readonly height: number } };
 };
-type Command = Readonly<Record<string, unknown>> & { readonly slideId: unknown; readonly shapeIds: unknown };
+type Command = Readonly<Record<string, unknown>> & { readonly slideId: unknown; readonly shapeIds: unknown; readonly bounds?: {x:number; y:number; width:number; height:number} };
 
 export function planPptxPictureBatch(ast: Snapshot, sourceEntries: ReadonlyMap<string, Uint8Array>, command: Command) {
   const { mode, slideId } = command;

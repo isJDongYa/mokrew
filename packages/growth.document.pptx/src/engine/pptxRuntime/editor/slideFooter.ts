@@ -23,7 +23,7 @@ export function editPptxSlideFooter(ast: PresentationSnapshot, command: Presenta
   const changed = [];
   let current = ast;
   const pageNumber = showNumber === undefined ? undefined : showNumber ? String(ast.presentation.properties.firstSlideNumber + index) : null;
-  for (const [field, value] of [['sldNum', pageNumber], ['ftr', footer], ['dt', date]]) {
+  for (const [field, value] of [['sldNum', pageNumber], ['ftr', footer], ['dt', date]] as const) {
     if (value === undefined) continue;
     const existing = slide.elements.find((item: PresentationDrawing) => item.placeholder?.type === field && item.type === 'shape');
     let result;

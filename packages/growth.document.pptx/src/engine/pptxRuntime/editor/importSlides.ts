@@ -42,7 +42,7 @@ export function pptxSlideImportBytes(dataBase64: string | undefined) {
 }
 
 export function importPptxAstSlides(entries: OoxmlArchiveEntries, previousAst: Record<string, any>, command: PresentationEdit, selected: Record<string, any>) {
-  if (!['source', 'destination'].includes(command.theme)) throw new TypeError('PPTX import requires a theme choice');
+  if (!command.theme || !['source', 'destination'].includes(command.theme)) throw new TypeError('PPTX import requires a theme choice');
   const source = selected ? new Map(selected.parts.map(([path, data]: [any, any]) => [path, Buffer.from(data, 'base64')]))
     : readOoxmlArchive(pptxSlideImportBytes(command.dataBase64), { packIri: true, maxCompressedBytes: maxPptxSlideImportBytes });
   validatePptxPackageForSave(source as Map<string, Uint8Array>);
@@ -446,7 +446,7 @@ function partKey(part: string) {
   return decodeURIComponent(part).normalize('NFC').toLocaleLowerCase('en-US');
 }
 
-function selectSlides<T>(slides: readonly T[], numbers?: number[]) {
+function selectSlides<T>(slides: readonly T[], numbers?: readonly number[]) {
   if (!slides.length) throw new Error('PPTX source has no slides');
   if (numbers === undefined) return slides;
   if (!Array.isArray(numbers) || !numbers.length || numbers.some(page => !Number.isSafeInteger(page) || page < 1 || page > slides.length)

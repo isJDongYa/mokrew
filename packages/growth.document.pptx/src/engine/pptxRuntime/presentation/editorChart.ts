@@ -31,7 +31,7 @@ import {
 } from './editorXmlSupport.js';
 import { pptxChartSeriesNodes } from './chartSeriesFilter.js';
 
-export function applyPptxChartDataEdit(entries: Map<string, Uint8Array>, command: PresentationEdit, publications: Map<string, any>, copied: boolean) {
+export function applyPptxChartDataEdit(entries: Map<string, Uint8Array>, command: PresentationEdit, publications: Map<NonNullable<PresentationEdit['sharedBinding']>['publication'], Map<string,string>>, copied: boolean) {
   const context = slideEditContext(entries, command.slideId);
   const frame = requiredShape(context.slideRoot, command.shapeId);
   if (frame.name.localName !== 'graphicFrame') throw new TypeError(`PPTX shape is not a chart: ${command.shapeId}`);
@@ -53,7 +53,7 @@ export function applyPptxChartDataEdit(entries: Map<string, Uint8Array>, command
   if (command.literalEdits) {
     const ns = chartSpace.name.namespaceUri;
     const area = firstDescendant(chartSpace,'plotArea');
-    const plot = elementChildren(area).filter(({name})=>/Chart$/u.test(name.localName))[command.plotIndex];
+    const plot = elementChildren(area).filter(({name})=>/Chart$/u.test(name.localName))[command.plotIndex ?? 0];
     if (!plot || plot.name.namespaceUri!==ns) throw new Error('PPTX literal plot target changed');
     const series = pptxChartSeriesNodes(plot);
     for (const edit of command.literalEdits) {
@@ -123,11 +123,11 @@ export function applyPptxChartDataEdit(entries: Map<string, Uint8Array>, command
       if (workbook) assignWorkbookCells(assignments, firstChild(seriesNode, 'tx'), [item.name]);
       setChartSeriesName(seriesNode, item.name, chartSpace);
     }
-    const fields = xy ? [['xValues','xVal'], ['values','yVal'], ['bubbleSizes','bubbleSize']]
-      : [['categories','cat'], ['values','val']];
-    for (const [key, node] of fields) if (item[key!] !== undefined) {
-      if (workbook) assignWorkbookCells(assignments, firstChild(seriesNode, node), item[key!]);
-      setChartSeriesValues(seriesNode, node, item[key!], node === 'cat' ? 'string' : 'number', chartSpace);
+    const fields = xy ? [['xValues','xVal'], ['values','yVal'], ['bubbleSizes','bubbleSize']] as const
+      : [['categories','cat'], ['values','val']] as const;
+    for (const [key, node] of fields) if (item[key] !== undefined) {
+      if (workbook) assignWorkbookCells(assignments, firstChild(seriesNode, node), item[key]);
+      setChartSeriesValues(seriesNode, node, item[key], node === 'cat' ? 'string' : 'number', chartSpace);
     }
   }
   if (command.title !== undefined) {
@@ -222,33 +222,39 @@ function assignWorkbookCells(assignments: Map<string, any>, source: OoxmlXmlElem
   }
 }
 
-export function validateChartSeries(value: Record<string, any>) {
+export type ValidatedSeries = {
+  index: number; name?: string; categories?: readonly string[];
+  values?: readonly (string | number)[]; xValues?: readonly (string | number)[]; bubbleSizes?: readonly (string | number)[];
+};
+
+export function validateChartSeries(value: PresentationEdit['series']) {
   if (!Array.isArray(value) || value.length === 0) throw new TypeError('PPTX chart series must be a non-empty array');
   const seen = new Set();
-  const series = new Array(value.length);
+  const series = new Array<ValidatedSeries>(value.length);
   for (let position = 0; position < series.length; position++) {
     if (!(position in value)) continue;
-    const item = value[position];
+    const item: NonNullable<PresentationEdit['series']>[number] | undefined = value[position];
     if (!item || typeof item !== 'object' || Array.isArray(item)) throw new TypeError(`PPTX chart series ${position} must be an object`);
     const index = nonnegativeInteger(item.index, `series[${position}].index`);
     if (seen.has(index)) throw new TypeError(`PPTX chart series index is duplicated: ${index}`);
     seen.add(index);
-    const categories = item.categories === undefined ? undefined : item.categories.map((entry: any, valueIndex: number) => string(entry, `series[${position}].categories[${valueIndex}]`));
-    const result: Record<string, any> = { index };
+    const categories = item.categories === undefined ? undefined : item.categories.map((entry, valueIndex) => string(entry, `series[${position}].categories[${valueIndex}]`));
+    const result: ValidatedSeries = { index };
     if (item.name !== undefined) result.name = string(item.name, 'name');
     if (categories) result.categories = categories;
     // Check lengths while copying. Report invalid points before any length
     // mismatch, as the original full validation did.
     let length = Array.isArray(categories) ? categories.length : undefined;
     let mismatch = false;
-    for (const field of ['values', 'xValues', 'bubbleSizes']) {
+    for (const field of ['values', 'xValues', 'bubbleSizes'] as const) {
       const data = item[field] ?? (field === 'values' ? item.yValues : undefined);
       if (data === undefined) continue;
       if (!Array.isArray(data)) throw new TypeError('PPTX chart data must be an array');
-      const values = [];
+      const values: (string | number)[] = [];
       for (const entry of data) {
         if (entry === null || entry === '') values.push('');
         else {
+          if (typeof entry !== 'number') throw new TypeError('PPTX numeric series contains a nonnumeric value');
           if (!Number.isFinite(entry)) finite(entry, 'series[' + position + '].' + field + '[' + values.length + ']');
           if (field === 'bubbleSizes' && entry < 0) throw new RangeError('Bubble sizes cannot be negative');
           values.push(entry);
@@ -291,7 +297,7 @@ function setChartSeriesName(seriesNode: OoxmlXmlElement, value: string, chartSpa
   else tx.children = [ooxmlElement(ooxmlName(prefix, 'v', namespace), [], [{ kind: 'text', value }])];
 }
 
-function setChartSeriesValues(seriesNode: OoxmlXmlElement, localName: string | undefined, values: any[], dataKind: string, chartSpace: OoxmlXmlNode | undefined) {
+function setChartSeriesValues(seriesNode: OoxmlXmlElement, localName: string | undefined, values: readonly (number | string)[], dataKind: string, chartSpace: OoxmlXmlNode | undefined) {
   const namespace = (chartSpace! as OoxmlXmlElement).name.namespaceUri;
   const prefix = (chartSpace! as OoxmlXmlElement).name.prefix || 'c';
   const container = firstChild(seriesNode, localName) ?? ooxmlElement(ooxmlName(prefix, localName!, namespace));
@@ -308,7 +314,7 @@ function setChartSeriesValues(seriesNode: OoxmlXmlElement, localName: string | u
   else container.children.splice(insertion < 0 ? container.children.length : insertion, 0, replacement);
 }
 
-export function replaceChartCache(reference: OoxmlXmlElement | undefined, values: any[], dataKind: string, prefix: string, namespace: string) {
+export function replaceChartCache(reference: OoxmlXmlElement | undefined, values: readonly (number | string)[], dataKind: string, prefix: string, namespace: string) {
   const expected = dataKind === 'number' ? 'numCache' : 'strCache';
   const current = firstChild(reference, expected);
   if (current) {

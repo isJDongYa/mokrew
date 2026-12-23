@@ -132,7 +132,7 @@ function stagePictureSources(ast: PresentationSnapshot, command: PresentationEdi
       ? { kind: 'property', nodeId, property: 'type', before: 'shape', after: 'image' }
       : insertion
       ? { kind: 'insert', nodeId, parentNodeId, position: slide.elements.length }
-      : painted ? { kind: 'property', nodeId, property: command.paint.channel, before: current?.pictureSources, after: picture.pictureSources }
+      : painted ? { kind: 'property', nodeId, property: command.paint?.channel, before: current?.pictureSources, after: picture.pictureSources }
         : { kind: 'property', nodeId, property: 'resourceId', before: current!.resourceId, after: picture.resourceId })]),
     inverse: Object.freeze(insertion && !placeholder ? { kind: 'presentation.deleteShape', slideId: slide.id, shapeId: id }
       : { kind: 'pptx.internal.restore', commandKind: command.kind }),
@@ -154,7 +154,7 @@ function validateReplacement(picture: PresentationDrawing | undefined, command: 
   const { embedded, link, vector, vectorLink, original } = picture.pictureSources;
   const source = embedded?.resourceId;
   const bytes = readPptxResourceBytes(ast, entries, source);
-  const resizingPreview = original?.resourceId && ['retain', 'discard'].includes(command.compressionEditData)
+  const resizingPreview = original?.resourceId && ['retain', 'discard'].includes(command.compressionEditData ?? '')
     && !command.svgBase64 && command.originalResource === original.resourceId;
   if (!bytes || source !== command.sourceResource || sha256Hex(bytes) !== command.sourceHash || link || vector || vectorLink
     || (original || command.compressionEditData !== undefined) && !resizingPreview) {

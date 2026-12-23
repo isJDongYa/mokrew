@@ -22,6 +22,7 @@ export function copyPptxModernCommentChanges(changes: readonly import('../presen
     if (commentId !== undefined) copy.commentId = copyId(commentId);
     if (replyId !== undefined) copy.replyId = copyId(replyId);
     if (kind === 'insertThread' || kind === 'insertReply') {
+      if (!node?.id) throw new Error('PPTX copied comment node is missing its ID');
       copy.node = Object.freeze({ ...copyAnchor(node), id: copyId(node.id) });
     }
     if (fields) copy.fields = Object.freeze(copyAnchor(fields));

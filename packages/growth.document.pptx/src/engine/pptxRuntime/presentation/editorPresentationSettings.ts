@@ -122,7 +122,7 @@ export function applyPptxShowOrganizationEdit(entries: Map<string, Uint8Array>, 
   writeArchiveText(entries, inspection.parts.presentation, serializeOoxmlXml(document));
 }
 
-function writeSectionRoster(presentation: OoxmlXmlNode | undefined, inspection: Record<string, any>, sections: any[]) {
+function writeSectionRoster(presentation: OoxmlXmlNode | undefined, inspection: Record<string, any>, sections: PresentationEdit['sections'] = []) {
   let list = presentationSectionList(presentation as OoxmlXmlElement, inspection.profile.presentationml);
   if (!list && !sections.length) return;
   if (!list) list = createPresentationSectionList(presentation as OoxmlXmlElement, inspection);
@@ -307,7 +307,7 @@ function cleanupEmptySectionList(presentation: OoxmlXmlElement, list: OoxmlXmlEl
   }
 }
 
-function setSectionSlides(section: OoxmlXmlElement, slideIds: string[]) {
+function setSectionSlides(section: OoxmlXmlElement, slideIds: readonly string[]) {
   let list = firstChildInNamespace(section, 'sldIdLst', OOXML_NAMESPACE.powerpoint2010);
   if (!list) {
     list = ooxmlElement(ooxmlName(section.name.prefix, 'sldIdLst', OOXML_NAMESPACE.powerpoint2010));
@@ -373,7 +373,7 @@ function presentationCollectionName(value: string | undefined, label: string) {
   return name;
 }
 
-function validateShowSelection(value: Record<string, any>, inspection: Record<string, any>, presentation: OoxmlXmlElement) {
+function validateShowSelection(value: PresentationEdit['selection'], inspection: Record<string, any>, presentation: OoxmlXmlElement) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('PPTX show selection must be an object');
   if (value.kind === 'all') return Object.freeze({ kind: 'all' });
   if (value.kind === 'range') {
@@ -388,7 +388,7 @@ function validateShowSelection(value: Record<string, any>, inspection: Record<st
     if (!customShows.some((show) => attribute(show, 'id') === id)) throw new Error(`PPTX custom show was not found: ${id}`);
     return Object.freeze({ kind: 'customShow', id });
   }
-  throw new TypeError(`PPTX show selection kind is invalid: ${value.kind}`);
+  throw new TypeError('PPTX show selection kind is invalid');
 }
 
 function showSelectionElement(selection: Record<string, any>, profile: PresentationNamespaces, prefix: string) {

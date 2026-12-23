@@ -104,7 +104,7 @@ function editSections(ast: PresentationSnapshot, command: PresentationEdit) {
       const slides = ast.presentation.slides.map(({ id }: { id: string }) => id);
       const start = slides.indexOf(command.startSlideId);
       if (start < 0) throw new Error('PPTX section start slide was not found');
-      const owner = sections.findIndex((section) => section.slideIds.includes(command.startSlideId));
+      const owner = sections.findIndex((section) => section.slideIds.includes(command.startSlideId ?? ''));
       if (owner >= 0) {
         const previous = sections[owner];
         if (!previous) throw new Error('Missing PPTX section owner');
@@ -135,7 +135,7 @@ function editSections(ast: PresentationSnapshot, command: PresentationEdit) {
   if (!previous) throw new Error(`PPTX section was not found: ${command.sectionId}`);
   if (command.kind === 'presentation.moveSection') {
     const destination = command.position;
-    if (!Number.isSafeInteger(destination) || destination < 0 || destination >= sections.length) throw new RangeError('PPTX section position is out of range');
+    if (typeof destination !== 'number' || !Number.isSafeInteger(destination) || destination < 0 || destination >= sections.length) throw new RangeError('PPTX section position is out of range');
     if (destination === index) return noChange(ast);
     const after = [...sections];
     after.splice(index, 1);

@@ -42,7 +42,7 @@ export function editPptxAstMasterDesign(ast: PresentationSnapshot, command: Pres
       const isLayout = command.layoutPartPath !== undefined;
       const target = isLayout ? requirePart(layout, command.layoutPartPath, 'slide layout')
         : requirePart(master, command.masterPartPath, 'slide master');
-      const scheme = command.background?.scheme;
+      const scheme = command.background && 'scheme' in command.background ? command.background.scheme : undefined;
       const color = scheme && target.theme?.colors?.[target.theme.colorMap?.[scheme] ?? scheme];
       if (scheme && !color) throw new TypeError('PPTX design background theme color does not exist');
       const fill = command.background === null ? null : normalizeSlideBackground(color ? { ...command.background, color } : command.background);
@@ -180,7 +180,7 @@ export function editPptxAstMasterDesign(ast: PresentationSnapshot, command: Pres
         const { position } = command;
         const declared = declarations.filter(part => part.id);
         const selected = declarations[index];
-        if (!selected?.id || !Number.isSafeInteger(position) || position < 0 || position >= declared.length) {
+        if (!selected?.id || typeof position !== 'number' || !Number.isSafeInteger(position) || position < 0 || position >= declared.length) {
           throw new RangeError('PPTX layout position is outside the slide master');
         }
         if (index === position) return unchanged(ast);
@@ -208,13 +208,13 @@ export function editPptxAstMasterDesign(ast: PresentationSnapshot, command: Pres
       if (!layout) throw new Error('PPTX slide layout was not found: ' + String(command.layoutPartPath));
       const adding = command.kind === 'presentation.addLayoutPlaceholder';
       const type = command.type;
-      if ((adding || type !== undefined) && !PPTX_LAYOUT_PLACEHOLDER_TYPES.has(type)) throw new TypeError('Invalid PPTX placeholder type');
+      if ((adding || type !== undefined) && (!type || !PPTX_LAYOUT_PLACEHOLDER_TYPES.has(type))) throw new TypeError('Invalid PPTX placeholder type');
       const bounds = command.bounds === undefined && !adding ? undefined : validateBounds(command.bounds);
       if (!bounds && type === undefined) throw new TypeError('PPTX placeholder update requires a type or bounds');
       const reserved = ast.masterDesignIdentities[layout.partPath];
       let elements;
       let masterDesignIdentities = ast.masterDesignIdentities;
-      if (adding) {
+      if (adding && type) {
         const drawingIds = [...(reserved?.shapeIds ?? []), ...layout.elements.map((shape: PresentationDrawing) => shape.id)].map(Number);
         const indices = [...(reserved?.indices ?? []), ...layout.elements.flatMap((shape: PresentationDrawing) => shape.placeholder ? [shape.placeholder.index] : [])];
         // The max unsigned placeholder index is the reserved field sentinel, not an authored slot.
@@ -280,13 +280,13 @@ export function newPptxDesignPlan(ast: PresentationSnapshot) {
   const ids: number[] = [];
   const relations: { owner: string; destination: string; id: string }[] = [];
   const designEdits = ast.structuralEdits.filter((edit) => edit.kind === 'pptx.masterDesign' || edit.kind === 'pptx.themeDesign');
-  const designParts = [...ast.presentation.masters, ...ast.presentation.layouts, ...ast.presentation.themes].map(part => part.partPath);
+  const designParts = [...ast.presentation.masters, ...ast.presentation.layouts, ...ast.presentation.themes].flatMap(part => part.partPath ?? []);
   const key = (part: string) => decodeURIComponent(part).normalize('NFC').toLocaleLowerCase('en-US');
-  const reserved = new Set([...ast.source.parts.map((part) => part.partPath), ...designParts, ...designEdits.flatMap((edit) => edit.parts)]
+  const reserved = new Set([...ast.source.parts.map((part) => part.partPath), ...designParts, ...designEdits.flatMap(edit => (edit.parts ?? []).filter(part => typeof part === 'string'))]
     .map(key));
   const used = new Set([
     ...ast.presentation.masters.flatMap((part) => [part.id, ...part.layoutDeclarations.map((item) => item.id)]),
-    ...designEdits.flatMap((edit) => edit.ids),
+    ...designEdits.flatMap(edit => edit.ids ?? []),
   ].map(Number));
   return {
     parts, ids, relations,
@@ -312,7 +312,7 @@ export function newPptxDesignPlan(ast: PresentationSnapshot) {
     relation(owner: string, destination: string, stem: string) {
       const used = new Set([
         ...(ast.source.relationshipSets.find((set) => set.sourcePart === owner)?.relationships ?? []),
-        ...designEdits.flatMap((edit) => edit.relations.filter((relation: Record<string, any>) => relation.owner === owner)),
+        ...designEdits.flatMap((edit) => (edit.relations ?? []).filter((relation) => relation.owner === owner)),
       ].map(relation => relation.id));
       const base = 'rIdMokrew' + stem;
       let id = base;
@@ -471,7 +471,7 @@ export function isPptxThemeShared(ast: PresentationSnapshot, themePart: string, 
   const all = [...ast.presentation.masters, ...ast.presentation.notesMasters, ...ast.presentation.handoutMasters];
   const current = new Set(all.map(({ partPath }) => partPath));
   const retired = new Set(ast.structuralEdits.filter((edit) => edit.kind === 'pptx.masterDesign'
-    && edit.command.kind === 'presentation.deleteSlideMaster').map((edit) => edit.command.masterPartPath));
+    && edit.command?.kind === 'presentation.deleteSlideMaster').map((edit) => edit.command?.masterPartPath));
   if (all.some(master => master.partPath !== sourceMaster && master.theme?.partPath === themePart)) return true;
   return pptxSourceGraph(ast.source).incoming(themePart).some(({ owner, link }) => owner !== sourceMaster
     && owner !== themePart && !retired.has(owner) && !(current.has(owner) && link.type.endsWith('/theme')));

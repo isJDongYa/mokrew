@@ -84,7 +84,7 @@ export function validatePptxExtensionTransition(effect: Record<string, any>) {
 
 // A type change is a replacement of the effect child. The slide timing and
 // sound belong to the parent transition, not to the old effect.
-export function patchPptxTransition(previous: import('../ast/transitionMarkup.js').ProjectedTransition | undefined, patch: Record<string, any>) {
+export function patchPptxTransition(previous: import('../ast/transitionMarkup.js').ProjectedTransition | undefined, patch: Partial<import('../ast/transitionMarkup.js').ProjectedTransition>): Partial<import('../ast/transitionMarkup.js').ProjectedTransition> {
   const prior = patch.type === undefined || patch.type === previous?.type ? previous :
     Object.fromEntries(Object.entries(previous ?? {}).filter(([name]) =>
       ['durationMs', 'advanceAfterMs', 'advanceOnClick', 'speed', 'sound', 'stopSound'].includes(name)));

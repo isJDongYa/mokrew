@@ -18,7 +18,7 @@ export function addPptxAstInk(ast: PresentationSnapshot, command: PresentationEd
   const key = `${slide.id}-${id}`;
   const assetIds = new Set([
     ...ast.source.relationshipSets.flatMap(({ relationships }) => relationships.map(relation => relation.id)),
-    ...(ast.shapeStructureEdits ?? []).filter((edit: Record<string, unknown>) => edit.kind === 'insertInk')
+    ...(ast.shapeStructureEdits ?? []).filter(edit => edit.kind === 'insertInk')
       .flatMap((edit) => [edit.source.relationshipId, edit.thumbnail.relationshipId]),
   ]);
   const assets = new Set([

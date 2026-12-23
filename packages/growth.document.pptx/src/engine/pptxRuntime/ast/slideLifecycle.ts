@@ -92,7 +92,7 @@ export function movePptxAstSlides(ast: PresentationSnapshot, command: Presentati
   const positions = new Map(slides.map((slide, index: number) => [slide.id, index]));
   for (const id of moving) if (!positions.has(id)) throw new Error(`PPTX slide was not found: ${id}`);
   const limit = slides.length - Number(single);
-  if (!Number.isSafeInteger(command.position) || command.position < 0 || command.position > limit) {
+  if (typeof command.position !== 'number' || !Number.isSafeInteger(command.position) || command.position < 0 || command.position > limit) {
     throw new TypeError(`PPTX slide position must be between 0 and ${limit}`);
   }
   const previousPosition = positions.get(ids[0] ?? '');
@@ -140,8 +140,10 @@ function nextSlidePart(ast: PresentationSnapshot, source: string | undefined = u
   const extension = source ? path.extname(source) || '.xml' : '.xml';
   const occupied = new Set(ast.source.parts.map((part) => part.partPath));
   for (const edit of ast.structuralEdits) {
-    if (edit.kind === 'presentation.deleteSlide') occupied.delete(edit.removedPart);
-    if (edit.kind === 'presentation.importSlides') for (const part of edit.parts) occupied.add(part.partPath);
+    if (edit.kind === 'presentation.deleteSlide' && edit.removedPart) occupied.delete(edit.removedPart);
+    if (edit.kind === 'presentation.importSlides') for (const part of edit.parts ?? []) {
+      occupied.add(typeof part === 'string' ? part : part.partPath);
+    }
   }
   for (const slide of ast.presentation.slides) occupied.add(slide.partPath);
   for (let index = 1; ; index++) {
@@ -150,7 +152,7 @@ function nextSlidePart(ast: PresentationSnapshot, source: string | undefined = u
   }
 }
 
-function insertSlide(presentation: Record<string, any>, slide: PresentationSlide, position: number, sectionId: string) {
+function insertSlide(presentation: Record<string, any>, slide: PresentationSlide, position: number, sectionId: string | undefined) {
   const slides = [...presentation.slides];
   const neighbor = slides[position - 1] ?? slides[position];
   const destination = destinationSection(presentation.sections, sectionId, neighbor?.id);
@@ -165,7 +167,7 @@ function insertSlide(presentation: Record<string, any>, slide: PresentationSlide
 export function addPptxAstSlide(ast: PresentationSnapshot, command: PresentationEdit) {
   const slides = ast.presentation.slides;
   const position = command.position ?? slides.length;
-  if (!Number.isSafeInteger(position) || position < 0 || position > slides.length) {
+  if (typeof position !== 'number' || !Number.isSafeInteger(position) || position < 0 || position > slides.length) {
     throw new TypeError(`PPTX slide insertion position must be between 0 and ${slides.length}: ${position}`);
   }
   if (command.name !== undefined && (typeof command.name !== 'string' || command.name.length === 0)) {
@@ -267,7 +269,7 @@ export function duplicatePptxAstSlide(ast: PresentationSnapshot, command: Presen
   const source = ast.presentation.slides.find(({ id }: { id: string }) => id === command.slideId);
   if (!source) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const position = command.position ?? ast.presentation.slides.length;
-  if (!Number.isSafeInteger(position) || position < 0 || position > ast.presentation.slides.length) {
+  if (typeof position !== 'number' || !Number.isSafeInteger(position) || position < 0 || position > ast.presentation.slides.length) {
     throw new TypeError(`PPTX slide insertion position must be between 0 and ${ast.presentation.slides.length}: ${position}`);
   }
   if (command.name !== undefined && (typeof command.name !== 'string' || command.name.length === 0)) {

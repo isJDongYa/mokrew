@@ -60,20 +60,24 @@ export function editPptxDiagramAst(ast: PresentationSnapshot, slide: Presentatio
     if (reverse) reflectProcess(drawing, viewport);
   };
   let edited: string[], picture: ReturnType<typeof replaceDiagramNodePicture> | undefined;
+  const nodeId = command.nodeId;
   switch (command.kind) {
     case 'presentation.replaceImage':
       picture=replaceDiagramNodePicture(ast,slide,shape,docs,profile,command,sourceEntries,targeted);
       edited=Object.keys(picture.bindings);
       break;
     case 'presentation.setDiagramNodeText': {
-      const aligned = command.anchor !== undefined && setNodeAnchor(data, drawing, command.nodeId, command.anchor);
-      const formatted = command.format !== undefined && setNodeFormat(data, drawing, command.nodeId, command.format, profile);
+      if (!nodeId) throw new TypeError('PPTX diagram node ID is required');
+      if (command.anchor !== undefined && typeof command.anchor !== 'string') throw new TypeError('Invalid PPTX diagram anchor');
+      const aligned = command.anchor !== undefined && setNodeAnchor(data, drawing, nodeId, command.anchor);
+      const formatted = command.format !== undefined && setNodeFormat(data, drawing, nodeId, command.format, profile);
       const renamed = ((command.anchor === undefined && command.format === undefined) || command.text !== undefined)
-        && editText(data, drawing, command.nodeId, command.text, profile, false, (targeted ? docs : undefined) as Parameters<typeof editText>[6]);
+        && editText(data, drawing, nodeId, command.text, profile, false, (targeted ? docs : undefined) as Parameters<typeof editText>[6]);
       edited = aligned || formatted || renamed ? ['data', 'drawing'] : [];
       break;
     }
     case 'presentation.insertDiagramNode':
+      if (!nodeId || typeof command.position !== 'string') throw new TypeError('Select a valid SmartArt insertion position');
       if (shape.diagram.hierarchy) {
         if (!['before', 'after', 'child', 'parent'].includes(command.position)) throw new TypeError('Select a valid SmartArt insertion position');
         const id = insertDiagramHierarchyNode(data, drawing, viewport, command as Parameters<typeof insertDiagramHierarchyNode>[3]);
@@ -85,7 +89,7 @@ export function editPptxDiagramAst(ast: PresentationSnapshot, slide: Presentatio
         const blank = command.emptyNode === true && text === '';
         const previous = blank && new Set(modelRecords(data).map(item => item.id));
         editProcess(() => insertProcessNode(data, drawing!, blank ? '[Text]' : text,
-          { id: command.nodeId, before: command.position === 'before' }));
+          { id: nodeId, before: command.position === 'before' }));
         if (blank) {
           const records = modelRecords(data);
           const node = records.find(item => item.type === 'node' && !(previous as Exclude<typeof previous, "" | false | 0>).has(item.id))!;
@@ -96,27 +100,38 @@ export function editPptxDiagramAst(ast: PresentationSnapshot, slide: Presentatio
       edited = ['data', 'drawing'];
       break;
     case 'presentation.deleteDiagramNode':
-      if (shape.diagram.hierarchy) deleteDiagramHierarchyNode(data, drawing, viewport, command.nodeId);
-      else editProcess(() => deleteProcessNode(data, drawing, command.nodeId));
+      if (!nodeId) throw new TypeError('PPTX diagram node ID is required');
+      if (shape.diagram.hierarchy) deleteDiagramHierarchyNode(data, drawing, viewport, nodeId);
+      else editProcess(() => deleteProcessNode(data, drawing, nodeId));
       edited = ['data', 'drawing'];
       break;
     case 'presentation.changeDiagramNodeLevel':
-      if (command.draftText !== undefined) editText(data,drawing,command.nodeId,command.draftText,profile);
+      if (!nodeId || !command.direction) throw new TypeError('PPTX diagram node ID and level direction are required');
+      if (command.draftText !== undefined) editText(data,drawing,nodeId,command.draftText,profile);
       if (command.parentId !== undefined) {
         const levels = new Map((shape.diagram.hierarchy ?? []).map(item => [item.id, item.parentId]));
         for (let id: string | undefined = command.parentId; id; id = levels.get(id)) {
-          if (id === command.nodeId) throw new Error('A SmartArt node cannot be moved below its descendant (cycle)');
+          if (id === nodeId) throw new Error('A SmartArt node cannot be moved below its descendant (cycle)');
         }
         throw new Error('Change the level by direction only, without an explicit parent');
       }
       if (!shape.diagram.hierarchy && ['earlier','later'].includes(command.direction)) {
-        editProcess(() => movePptxProcessNode(data,drawing,command.nodeId,command.direction === 'earlier' ? -1 : 1));
-      } else changeDiagramHierarchy(data, drawing, viewport, { nodeId: command.nodeId, direction: command.direction });
+        editProcess(() => movePptxProcessNode(data,drawing,nodeId,command.direction === 'earlier' ? -1 : 1));
+      } else {
+        const { direction } = command;
+        if (direction !== 'earlier' && direction !== 'later' && direction !== 'promote' && direction !== 'demote') {
+          throw new TypeError('Invalid SmartArt hierarchy direction');
+        }
+        changeDiagramHierarchy(data, drawing, viewport, { nodeId, direction });
+      }
       edited = ['data', 'drawing'];
       break;
     default:
       if (command.kind === 'presentation.setDiagramLayout' && command.branchLayout !== undefined) {
-        edited = setPptxDiagramBranchLayout(data, drawing, viewport, command.nodeId, command.branchLayout) ? ['data', 'drawing'] : [];
+        if (!nodeId) throw new TypeError('PPTX diagram branch layout requires a node ID');
+        const layout = command.branchLayout;
+        if (layout !== 'std' && layout !== 'hang' && layout !== 'l' && layout !== 'r') throw new TypeError('Invalid SmartArt branch layout');
+        edited = setPptxDiagramBranchLayout(data, drawing, viewport, nodeId, layout) ? ['data', 'drawing'] : [];
         if (edited.length) ensureViewport(drawing, viewport, profile);
       } else edited = editDiagramAppearance(parts, viewport, profile, command);
   }

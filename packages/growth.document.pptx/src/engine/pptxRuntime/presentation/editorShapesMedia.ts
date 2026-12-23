@@ -147,14 +147,14 @@ export function applyPptxConnectorConnectionsEdit(entries: Map<string, Uint8Arra
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 
-function validatedConnectorConnection(slideRoot: unknown, connectorId: string, value: Record<string, any>, field: string) {
+function validatedConnectorConnection(slideRoot: OoxmlXmlElement, connectorId: string, value: PresentationEdit['startConnection'], field: string) {
   if (value === null) return null;
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new TypeError(`PPTX ${field} must be a connection object or null`);
   }
   const targetShapeId = validatedId(value.shapeId, `${field}.shapeId`);
   if (targetShapeId === connectorId) throw new TypeError(`PPTX ${field} cannot target its own connector shape`);
-  requiredShape(slideRoot as OoxmlXmlElement, targetShapeId);
+  requiredShape(slideRoot, targetShapeId);
   return Object.freeze({ shapeId: targetShapeId, index: nonnegativeInteger(value.index, `${field}.index`) });
 }
 

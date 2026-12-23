@@ -18,6 +18,7 @@ export function addPptxAstAttachment(ast: PresentationSnapshot, command: Present
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = ast.presentation.slides[slideIndex]!;
   const { fileName } = command;
+  if (!fileName || !command.base64) throw new TypeError('PPTX attachment requires a file name and base64 data');
   const attachment = attachmentBytes(fileName, command.base64);
   const png = imageBytes({ mimeType: PPTX_ATTACHMENT_PNG_TYPE, dataBase64: command.previewBase64 });
   const dimensions = pptxPictureMeasurements(png, PPTX_ATTACHMENT_PNG_TYPE);
@@ -33,7 +34,7 @@ export function addPptxAstAttachment(ast: PresentationSnapshot, command: Present
     ...(ast.importedRelationships?.[slide.partPath] ?? ast.source.relationshipSets.find((set) => set.sourcePart === slide.partPath)?.relationships ?? []),
     ...(ast.mediaSourcesBySlide?.[slide.id]?.relationships ?? []),
   ].map(relation => relation.id));
-  const existingPart = (candidate: any) => sourceEntries?.has(candidate) || Object.hasOwn(ast.attachmentAssets ?? {}, candidate);
+  const existingPart = (candidate: string) => sourceEntries?.has(candidate) || Object.hasOwn(ast.attachmentAssets ?? {}, candidate);
   const source = asset(freeId(posix.join(folder, 'embeddings', 'oleObject-' + assetPrefix), '.bin', existingPart),
     freeId(relationPrefix + 'Object', '', id => relationships.has(id)), PPTX_OLE_CONTENT_TYPE, attachment);
   const thumbnail = asset(freeId(posix.join(folder, 'media', 'image-' + assetPrefix), '.png', existingPart),

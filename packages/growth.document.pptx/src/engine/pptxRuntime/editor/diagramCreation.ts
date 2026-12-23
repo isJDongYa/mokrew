@@ -39,7 +39,7 @@ export function createPptxAstDiagram(ast: PresentationSnapshot, command: Present
   }
   const anchor = selected[0]!;
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);
-  const cards = placement ? command.labels.map((text: string) => ({ label:label(text), level:0 })) : picture ? selected.map((shape: PresentationDrawing) => ({
+  const cards = placement && command.labels ? command.labels.map((text: string) => ({ label:label(text), level:0 })) : picture ? selected.map((shape: PresentationDrawing) => ({
     label:label(shape.description || shape.title || shape.name || ''), size:shape.bounds,
     ...currentPptxDiagramPicture(ast,slide,shape,profile,sourceEntries),
   })) : (anchor.textBody?.paragraphs ?? []).filter((item) => item.text?.trim()).map((item) => ({
@@ -51,9 +51,9 @@ export function createPptxAstDiagram(ast: PresentationSnapshot, command: Present
     if (picture ? layout !== 'picture' : !['process','hierarchy'].includes(layout) && !isPptxDiagramComposite(layout)) {
       throw new TypeError('The diagram layout does not match the source objects');
     }
-    if (layout === 'hierarchy' && !cards.some((card: Record<string, any>) => card.level > 0)) {
-      for (const card of cards.slice(1)) card.level = 1;
-    } else if (!picture && layout !== 'hierarchy' && cards.some((card: Record<string, any>) => card.level > 0)) {
+    if (layout === 'hierarchy' && !cards.some(card => 'level' in card && card.level > 0)) {
+      for (const card of cards.slice(1)) if ('level' in card) card.level = 1;
+    } else if (!picture && layout !== 'hierarchy' && cards.some(card => 'level' in card && card.level > 0)) {
       throw new Error('Select a hierarchy layout to preserve a multi-level outline');
     }
   }

@@ -96,8 +96,8 @@ function calculateTransforms(shapes: any[], command: PresentationEdit, slideSize
   return distributeTransforms(shapes, command.direction);
 }
 
-function alignTransforms(shapes: any[], alignment: string, reference: any) {
-  if (!['left', 'center', 'right', 'top', 'middle', 'bottom'].includes(alignment)) {
+function alignTransforms(shapes: any[], alignment: string | undefined, reference: any) {
+  if (!alignment || !['left', 'center', 'right', 'top', 'middle', 'bottom'].includes(alignment)) {
     throw new TypeError(`PPTX shape alignment is unsupported: ${alignment}`);
   }
   const visuals = new Map(shapes.map(shape => [shape.id, projectedBounds(shape)]));
@@ -115,8 +115,8 @@ function alignTransforms(shapes: any[], alignment: string, reference: any) {
   }));
 }
 
-function distributeTransforms(shapes: any[], direction: string) {
-  if (!['horizontal', 'vertical'].includes(direction)) {
+function distributeTransforms(shapes: any[], direction: string | undefined) {
+  if (!direction || !['horizontal', 'vertical'].includes(direction)) {
     throw new TypeError(`PPTX shape distribution direction is unsupported: ${direction}`);
   }
   const horizontal = direction === 'horizontal';
@@ -262,7 +262,7 @@ function normalizedDegrees(value: number) {
   return Math.round(normalized * 10) / 10;
 }
 
-function safeInteger(value: number, label: string) {
+function safeInteger(value: number | undefined, label: string) {
   const number = Number(value);
   if (!Number.isSafeInteger(number)) throw new TypeError(`PPTX shape ${label} must be a safe integer`);
   return number;

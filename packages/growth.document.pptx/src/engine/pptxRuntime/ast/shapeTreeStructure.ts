@@ -111,7 +111,7 @@ function setConnectorConnections(ast: PresentationSnapshot, command: Presentatio
   });
 }
 
-function validatedConnection(elements: readonly PresentationDrawing[], connectorId: unknown, value: Record<string, any>, field: string) {
+function validatedConnection(elements: readonly PresentationDrawing[], connectorId: string, value: PresentationEdit['startConnection'], field: string) {
   if (value === null) return undefined;
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new TypeError(`PPTX ${field} must be a connection object or null`);
@@ -135,7 +135,7 @@ function reorderShape(elements: readonly any[], command: PresentationEdit): any 
       const anchor = elements.findIndex(({ id }) => id === command.relativeToShapeId);
       position = relativePptxShapePosition(current, anchor, command.placement);
     }
-    if (!Number.isSafeInteger(position) || position < 0 || position >= elements.length) {
+    if (typeof position !== 'number' || !Number.isSafeInteger(position) || position < 0 || position >= elements.length) {
       throw new RangeError(`PPTX shape z-order position must be between 0 and ${elements.length - 1}: ${position}`);
     }
     if (current === position) return { found: true, previousPosition: current, position, elements };

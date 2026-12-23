@@ -3,7 +3,7 @@ import { validateColor } from './editorXmlSupport.js';
 export const pptxDrawingEffectOrder = Object.freeze(['blur', 'fillOverlay', 'glow', 'innerShdw', 'outerShdw', 'prstShdw', 'reflection', 'softEdge']);
 const supported = new Set(['innerShdw', 'outerShdw', 'softEdge', 'glow', 'reflection']);
 
-export const isPptxDrawingEffect = (effect: string) => supported.has(effect);
+export const isPptxDrawingEffect = (effect: string | undefined): effect is string => typeof effect === 'string' && supported.has(effect);
 
 function effectNumber(value: number, minimum: number, maximum: number, label: string) {
   if (!Number.isFinite(value) || value < minimum || value > maximum) {

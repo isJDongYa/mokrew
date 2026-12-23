@@ -179,7 +179,7 @@ function replacementRoles(info: import('../presentation/presentationModel.js').S
   };
 }
 
-function editPoster(ast: PresentationSnapshot, slide: PresentationSlide, shape: PresentationDrawing, input: Record<string, any>, occupied: Set<unknown>) {
+function editPoster(ast: PresentationSnapshot, slide: PresentationSlide, shape: PresentationDrawing, input: PresentationEdit['poster'], occupied: Set<unknown>) {
   if (input === null) {
     if (!shape.posterRelationshipId) return undefined;
     return {
@@ -207,7 +207,7 @@ function editTrackOrder(shape: PresentationDrawing, pending: Record<string, any>
   }
   if (command.kind === 'presentation.moveMediaCaption') {
     const { position } = command;
-    if (!Number.isSafeInteger(position) || position < 0 || position >= tracks.length) {
+    if (typeof position !== 'number' || !Number.isSafeInteger(position) || position < 0 || position >= tracks.length) {
       throw new RangeError('PPTX media caption position is out of range');
     }
     if (position === index) return undefined;

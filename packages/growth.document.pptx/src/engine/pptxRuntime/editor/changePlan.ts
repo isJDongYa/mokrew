@@ -328,9 +328,9 @@ export function planPptxEdit(before: Record<string, any>, after: PresentationSna
     add(paper && paper.kind !== 'resize' ? paper.partPath : next.partPath);
   }
   if (after.structuralEdits !== before.structuralEdits && last?.kind === 'presentation.importSlides') {
-    if (last.commentAuthors) add(last.commentAuthors.partPath);
+    if (last.commentAuthors && 'partPath' in last.commentAuthors && typeof last.commentAuthors.partPath === 'string') add(last.commentAuthors.partPath);
     if (last.modernCommentAuthors) add(last.modernCommentAuthors.partPath);
-    for (const part of last.parts) { add(part.partPath); if (part.relationships.length) rel(part.partPath); }
+    for (const part of last.parts ?? []) { if (typeof part === 'string') continue; add(part.partPath); if (part.relationships.length) rel(part.partPath); }
   }
   if (kind === 'presentation.addInk') {
     const ink = after.shapeStructureEdits.at(-1);

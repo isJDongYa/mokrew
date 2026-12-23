@@ -38,7 +38,7 @@ const COMMENT_STATUSES = new Set(['active', 'resolved', 'closed']);
 const GUID = /^\{[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}\}$/u;
 const ROOT_COMMENT_FIELDS = Object.freeze([
   'x', 'y', 'title', 'startDate', 'dueDate', 'assignedAuthorIds', 'completionPercent', 'anchor',
-]);
+] as const);
 const UINT32_MAX = 4_294_967_295;
 const ANCHOR_NAMESPACE_BY_LOCAL_NAME = Object.freeze({
   sldMkLst: OOXML_NAMESPACE.powerpoint2013Command,
@@ -219,7 +219,7 @@ export function normalizePptxModernCommentUpdate(command: PresentationEdit, slid
     fields.position = command.x === null ? undefined : optionalPosition(command);
   }
   if (command.title !== undefined) fields.title = string(command.title, 'modern comment title');
-  for (const field of ['startDate', 'dueDate']) {
+  for (const field of ['startDate', 'dueDate'] as const) {
     if (command[field] === undefined) continue;
     fields[field] = command[field] === null ? undefined : normalizedDateTime(command[field], `modern comment ${field}`);
   }
@@ -848,7 +848,7 @@ function optionalPosition(command: PresentationEdit) {
   });
 }
 
-function commentTimestamp(value: number, clock?: { now(): Date } | undefined) {
+function commentTimestamp(value: string | undefined, clock?: { now(): Date } | undefined) {
   const candidate = value === undefined ? clock?.now?.() : new Date(nonemptyString(value, 'modern comment createdAt'));
   if (!(candidate instanceof Date) || !Number.isFinite(candidate.valueOf())) throw new TypeError('PPTX modern comment createdAt must be a valid date-time');
   return candidate.toISOString();
@@ -1033,7 +1033,7 @@ function parseSlideMonikerSequence(node: OoxmlXmlElement, slideRecord: ModernCom
   });
 }
 
-function normalizedAnchorCommand(value: Record<string, any>, slideRecord: ModernCommentSlide, elements: readonly PresentationDrawing[]): any {
+function normalizedAnchorCommand(value: PresentationEdit['anchor'], slideRecord: ModernCommentSlide, elements: readonly PresentationDrawing[]): any {
   if (value === undefined) return Object.freeze({ kind: 'unknown' });
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new TypeError('PPTX modern comment anchor must be an object');
@@ -1042,7 +1042,7 @@ function normalizedAnchorCommand(value: Record<string, any>, slideRecord: Modern
   if (kind === 'multiple') {
     const { targets } = value;
     const firstKind = targets?.[0]?.kind;
-    if (!Array.isArray(targets) || targets.length < 2 || !['drawing', 'text'].includes(firstKind)
+    if (!Array.isArray(targets) || targets.length < 2 || !firstKind || !['drawing', 'text'].includes(firstKind)
       || targets.some(target => target?.kind !== firstKind)) {
       throw new TypeError('PPTX multiple modern comment anchors must contain at least two drawing anchors or at least two text anchors');
     }
@@ -1202,8 +1202,8 @@ function textRangeInteger(value: string | undefined, label: string) {
   return Number(text);
 }
 
-function textRangeCommandInteger(value: number, label: string) {
-  if (!Number.isSafeInteger(value) || value < 0 || value > 2_147_483_647) {
+function textRangeCommandInteger(value: number | undefined, label: string) {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > 2_147_483_647) {
     throw new TypeError(`PPTX ${label} must be a non-negative 32-bit integer`);
   }
   return value;

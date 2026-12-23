@@ -618,7 +618,7 @@ function updateAnimation(context: AnimationContext, command: PresentationEdit, p
   const animationId = validatedId(command.animationId, 'animationId');
   const animation = animationById(timing, animationId);
   if (!animation) throw new Error(`PPTX animation was not found: ${animationId}`);
-  if (!['preset', 'presetSubtype', 'trigger', 'triggerShapeId', 'delayMs', 'durationMs', 'repeatTimes', 'accelerate', 'decelerate', 'bounceEnd', 'presetBounceEnd', 'autoReverse', 'paragraphBuild', 'paragraphStart', 'paragraphEnd', 'textIntervalMs', 'motionPath', 'color', 'mediaShapeId', 'bookmarkName']
+  if (!(['preset', 'presetSubtype', 'trigger', 'triggerShapeId', 'delayMs', 'durationMs', 'repeatTimes', 'accelerate', 'decelerate', 'bounceEnd', 'presetBounceEnd', 'autoReverse', 'paragraphBuild', 'paragraphStart', 'paragraphEnd', 'textIntervalMs', 'motionPath', 'color', 'mediaShapeId', 'bookmarkName'] as const)
     .some(field => command[field] !== undefined)) throw new TypeError('PPTX animation update requires timing, trigger, or effect fields');
   if (command.preset!==undefined || command.presetSubtype!==undefined) {
     replaceEffect(context,timing,animation,previous,command);
@@ -915,6 +915,7 @@ function moveAnimation(context: AnimationContext, command: PresentationEdit) {
   const animationId = validatedId(command.animationId, 'animationId');
   const animation = animationById(timing, animationId);
   if (!animation) throw new Error(`PPTX animation was not found: ${animationId}`);
+  if (typeof command.position !== 'number') throw new TypeError('Invalid animation position');
   const position = nonnegativeInteger(command.position, 'position');
   const effects = animationNodes(timing);
   const sourceIndex = effects.indexOf(animation);

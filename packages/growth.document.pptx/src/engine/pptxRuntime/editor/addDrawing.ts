@@ -1,3 +1,4 @@
+import { validateBounds } from '../presentation/editorXmlSupport.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
@@ -53,7 +54,7 @@ export function addPptxAstDrawing(ast: PresentationSnapshot, command: Presentati
     : makeMarkup(profile, id, drawingCommand));
   if (!nativeDrawing && typeof drawingCommand.text !== 'string') throw new TypeError('PPTX math drawing requires text');
   const syntax = nativeDrawing ?? freezePptxTextMarkup(createPptxMathDrawingMarkup(profile, id, {
-    text: drawingCommand.text ?? '', bounds: drawingCommand.bounds, name: drawingCommand.name,
+    text: drawingCommand.text ?? '', bounds: validateBounds(drawingCommand.bounds), name: drawingCommand.name,
   }));
   const math = isMath ? activePptxMathDrawing(syntax) : undefined;
   const fallbacks = math ? createPptxMathFallbackIndex(syntax, profile) : undefined;

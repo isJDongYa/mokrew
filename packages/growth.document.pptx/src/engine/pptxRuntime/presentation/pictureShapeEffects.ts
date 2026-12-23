@@ -24,6 +24,7 @@ function drawingEffectElement(effect: any, { attrs, color }: Record<string, any>
 }
 
 export function applyPptxDrawingObjectEffectEdit(entries: Map<string, Uint8Array>, command: PresentationEdit) {
+  if (!command.effect || command.settings === undefined) throw new TypeError('Missing PPTX drawing effect');
   const source = command.settings === null ? null : normalizePptxDrawingEffect(command.effect, command.settings);
   return writePptxDrawingObjectEffect(entries, { ...command, source }, { validateLocks: true });
 }
@@ -68,6 +69,7 @@ export function writePptxDrawingObjectEffect(entries: Map<string, Uint8Array>, c
       removeNode(properties,list);
     }
   } else {
+    if (!command.source) throw new TypeError('Missing PPTX drawing effect settings');
     const next = drawingEffectElement(effect, command.source, profile);
     const xmlns = { name:ooxmlName('xmlns','a',OOXML_NAMESPACE.xmlns), value:profile.drawingml };
     const name = (local: string) => ooxmlName('a',local,profile.drawingml);

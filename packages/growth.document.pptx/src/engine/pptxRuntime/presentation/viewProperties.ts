@@ -203,7 +203,7 @@ export function applyPptxViewPropertiesEdit(entries: Map<string, Uint8Array>, co
   if (!view) throw new Error(`PPTX view properties root is missing: ${partPath}`);
   const profile = inspection.profile;
   if (dirty.has('lastView')) setOoxmlAttribute(view, ooxmlName('', 'lastView', ''), value.lastView);
-  if (dirty.has('normalView')) writePaneSettings(view, command.normalView, profile);
+  if (dirty.has('normalView') && command.normalView) writePaneSettings(view, command.normalView, profile);
   // Notes have their own legacy and extension lists. A notes edit must not
   // regenerate a slide list or rewrite the user's original zoom or grid.
   for (const notes of [false, true]) {
@@ -216,7 +216,7 @@ export function applyPptxViewPropertiesEdit(entries: Map<string, Uint8Array>, co
       : ensureChild(view as OoxmlXmlElement, 'slideViewPr', profile.presentationml, ['outlineViewPr', 'notesTextViewPr', 'sorterViewPr', 'notesViewPr', 'gridSpacing', 'extLst']);
     const common = ensureChild(parent, 'cSldViewPr', profile.presentationml, ['extLst']);
     ensureCommonViewProperties(common, profile);
-    if (!notes && dirty.has('slideViewport')) writeViewportSettings(common, command.slideViewport, profile);
+    if (!notes && dirty.has('slideViewport') && command.slideViewport) writeViewportSettings(common, command.slideViewport, profile);
     if (!existing || dirty.has(flag)) setOoxmlAttribute(common, ooxmlName('', 'showGuides', ''), value[flag] ? '1' : '0');
     if (!notes) for (const name of ['snapToGrid','snapToObjects']) {
       if (!existing || dirty.has(name)) setOoxmlAttribute(common, ooxmlName('', name, ''), value[name as keyof typeof value] ? '1' : '0');
@@ -398,7 +398,7 @@ function gridCoordinate(value: number, label: string) {
   return value;
 }
 
-function requiredBoolean(value: boolean, label: string): boolean {
+function requiredBoolean(value: boolean | undefined, label: string): boolean {
   if (typeof value !== 'boolean') throw new TypeError(`PPTX ${label} must be a boolean`);
   return value;
 }

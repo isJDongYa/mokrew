@@ -327,7 +327,7 @@ function createCommentElement(profile: PresentationNamespaces, comment: Record<s
   ]);
 }
 
-function commentTimestamp(value: string, clock?: { now(): Date } | undefined) {
+function commentTimestamp(value: string | undefined, clock?: { now(): Date } | undefined) {
   const candidate = value === undefined ? clock?.now?.() : new Date(nonemptyString(value, 'comment createdAt'));
   if (!(candidate instanceof Date) || !Number.isFinite(candidate.valueOf())) throw new TypeError('PPTX comment createdAt must be a valid date-time');
   return candidate.toISOString();

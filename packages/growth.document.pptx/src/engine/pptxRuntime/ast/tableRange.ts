@@ -70,7 +70,7 @@ export function pastePptxAstTableRange(ast: PresentationSnapshot, command: Prese
   });
 }
 
-function validateValues(value: any[]) {
+function validateValues(value: PresentationEdit['values']) {
   if (!Array.isArray(value) || value.length === 0 || value.length > 1_000) {
     throw new TypeError('PPTX pasted table values must be a non-empty matrix with at most 1000 rows');
   }
@@ -91,7 +91,7 @@ function validateValues(value: any[]) {
   });
 }
 
-function tableCellPosition(value: string, shapeId: string, rows: any[]) {
+function tableCellPosition(value: string | undefined, shapeId: string, rows: any[]) {
   const prefix = `${shapeId}:cell:`;
   const parts = typeof value === 'string' && value.startsWith(prefix)
     ? value.slice(prefix.length).split(':')

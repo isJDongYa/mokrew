@@ -73,7 +73,7 @@ function textMap(body: OoxmlXmlElement, profile: Pick<PresentationNamespaces, 'd
   return { paragraphs, end, text: paragraphs.map(({ runs }) => runs.map(run => run.content).join('')).join('\n') };
 }
 
-function checkedRange(range: Record<string, any>, map: Record<string, any>, append: boolean) {
+function checkedRange(range: PresentationEdit['range'], map: Record<string, any>, append: boolean) {
   const { start, end } = range ?? { start: append ? map.end : 0, end: map.end };
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || end > map.end) {
     throw new RangeError('PPTX text selection is out of range');
@@ -213,7 +213,7 @@ function applyHyperlink(body: OoxmlXmlElement, profile: Pick<PresentationNamespa
   const link = command.hyperlink === null ? undefined : linkFor(command.hyperlink);
   const properties = link && textCharacterPropertiesElement('rPr', { hyperlink: link,
     ...(link.kind === 'internal' ? { action: 'ppaction://hlinksldjump' } : {}),
-    ...(command.hyperlink.tooltip !== undefined ? { tooltip: command.hyperlink.tooltip } : {}),
+    ...(command.hyperlink?.tooltip !== undefined ? { tooltip: command.hyperlink.tooltip } : {}),
   }, profile, { hyperlink: true });
   const click = properties && firstChild(properties, 'hlinkClick');
   applyToRuns(map, range, run => {
@@ -471,7 +471,7 @@ function textSibling(template: OoxmlXmlElement, attributes: OoxmlXmlAttribute[],
 // a restart number. Joining keeps the leading paragraph's list style.
 function paragraphBoundary(map: Record<string, any>, range: Record<string, any>, command: PresentationEdit, context: Record<string, any>) {
   const {body,inspection:{profile}} = context;
-  const split = command.token.kind === 'paragraphBreak';
+  const split = command.token?.kind === 'paragraphBreak';
   const index = map.paragraphs.findIndex((row: Record<string, any>)=>range.start >= row.start && range.start <= row.end);
   const row = map.paragraphs[index], following = map.paragraphs[index+1];
   if (!row || (split ? range.start !== range.end : range.start !== row.end || following?.start !== range.end)) {
@@ -544,7 +544,7 @@ function insertBetweenEquations(body: OoxmlXmlElement, element: PresentationDraw
 }
 
 function insertToken(map: Record<string, any>, range: Record<string, any>, command: PresentationEdit, context: Record<string, any>) {
-  if (['paragraphBreak','joinParagraph'].includes(command.token?.kind)) return paragraphBoundary(map,range,command,context);
+  if (['paragraphBreak','joinParagraph'].includes(command.token?.kind ?? '')) return paragraphBoundary(map,range,command,context);
   const info = map.paragraphs.find((item: Record<string, any>) => range.start >= item.start && range.end <= item.end);
   if (!info) throw new RangeError('PPTX insert a symbol or date in one paragraph');
   const { paragraph, runs } = info;
@@ -584,7 +584,7 @@ export function textMarkupProfile(ast: PresentationSnapshot) {
 }
 
 export function writePptxCellTextRange(body: OoxmlXmlElement, command: PresentationEdit, profile: Pick<PresentationNamespaces, 'presentationml' | 'drawingml' | 'relationshipAttributes'>) {
-  if (!pptxCellTextRangeCommands.has(command.kind!) || command.style?.textPaint?.kind === 'image') {
+  if (!pptxCellTextRangeCommands.has(command.kind!) || (typeof command.style === 'object' && command.style.textPaint?.kind === 'image')) {
     throw new TypeError('Unsupported PPTX table-cell text format');
   }
   mutatePptxTextMarkup(body, { inspection: { profile } }, command, command.style);
@@ -662,12 +662,13 @@ export function editPptxAstTextRange(ast: PresentationSnapshot, command: Present
       links = { ...ast.textLinks, [slide.id]: plan.links };
     }
   }
+  const style = typeof command.style === 'object' ? command.style : undefined;
   const pictureBullet = command.kind === 'presentation.setParagraphProperties' && command.properties?.bullet?.kind === 'picture';
-  const paint = pictureBullet ? {...command.properties.bullet,kind:'image'}
-    : command.kind === 'presentation.formatTextRange' ? command.style?.textPaint : undefined;
+  const paint = pictureBullet ? {...command.properties?.bullet,kind:'image'}
+    : command.kind === 'presentation.formatTextRange' ? style?.textPaint : undefined;
   const picture = preparePptxTextPictures(links ? { ...ast, textLinks: links } : ast, slide, nativeSlide?.sourcePart ?? slide.partPath,
     resourceEntries!, paint, profile);
-  const formatting = picture.prepared === command.style?.textPaint ? command.style : { ...command.style, textPaint: picture.prepared };
+  const formatting = picture.prepared === style?.textPaint ? style : { ...style, textPaint: picture.prepared };
   const mathEdit = command.kind === 'presentation.setMathSlot';
   let mathFallback;
   let changedParagraphs = false;
@@ -733,7 +734,7 @@ export function editPptxAstTextRange(ast: PresentationSnapshot, command: Present
   });
   const meta = dirtyMeta(ast.meta);
   const changedNodeIds = Object.freeze([nodeId]);
-  const paragraphEdit = changedParagraphs || command.kind === 'presentation.setParagraphProperties' || ['paragraphBreak','joinParagraph'].includes(command.token?.kind);
+  const paragraphEdit = changedParagraphs || command.kind === 'presentation.setParagraphProperties' || ['paragraphBreak','joinParagraph'].includes(command.token?.kind ?? '');
   const property = boxChange ? 'textBody.properties'
     : mathEdit || inlineMath ? 'textBody.math' : paragraphEdit ? 'textBody.paragraphs' : 'textBody.runs';
   const after = boxChange ? textBody.properties : textBody.paragraphs;
@@ -796,7 +797,7 @@ function projectTextBodyMarkup(body: OoxmlXmlElement, nativeSlide: Record<string
   return firstOoxmlElement(projected.children[0]!, body.name.namespaceUri, 'txBody');
 }
 
-export function replaceEditableCharacters(body: OoxmlXmlElement, nativeSlide: any, profile: Pick<PresentationNamespaces, 'drawingml'>, replacements: any[], shapeText = false) {
+export function replaceEditableCharacters(body: OoxmlXmlElement, nativeSlide: any, profile: Pick<PresentationNamespaces, 'drawingml'>, replacements: PresentationEdit['replacements'], shapeText = false) {
   if (!Array.isArray(replacements) || !replacements.length) throw new TypeError('PPTX text replacements must be an array');
   const sourceNodes = new WeakMap();
   const effective = projectTextBodyMarkup(body, nativeSlide, sourceNodes);
@@ -902,8 +903,9 @@ function mutatePptxTextMarkup(body: OoxmlXmlElement, context: Record<string, any
       throw new Error('The PPTX selection contains alternate markup');
     return replaceTextRange(map!,range!,command,profile);
   }
-  return boxChange ? setTextBoxProperties(body, command.properties, profile)
-    : paragraphChange ? setParagraphProperties(map!, range, command.properties, profile, preparedBullet)
+  if ((boxChange || paragraphChange) && !command.properties) throw new TypeError('PPTX text properties are required');
+  return boxChange ? setTextBoxProperties(body, command.properties ?? {}, profile)
+    : paragraphChange ? setParagraphProperties(map!, range, command.properties ?? {}, profile, preparedBullet)
       : insertion ? insertToken(map!, range!, command, context)
         : command.kind === 'presentation.clearTextFormatting' ? clearFormatting(map, range!, profile)
           : applyFormatting(map, range!, formatting, profile);

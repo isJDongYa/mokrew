@@ -131,7 +131,7 @@ export function replacePptxAstTypefaces(ast: PresentationSnapshot, command: Pres
   return { ...next, command: { kind: command.kind, ...(from === null ? { all: true } : { from }), to } };
 }
 
-function fontName(value: string) {
+function fontName(value: string | undefined) {
   if (typeof value !== 'string' || !value.trim() || value.trim().length > 255 || /[\u0000-\u001f]/u.test(value)) {
     throw new TypeError('PPTX font names must contain 1–255 characters');
   }

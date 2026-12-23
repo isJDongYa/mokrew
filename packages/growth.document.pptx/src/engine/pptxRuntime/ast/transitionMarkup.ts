@@ -319,7 +319,7 @@ function addExtensionCarrier(markup: Omit<TransitionMarkup, "containers"> & { co
   return node;
 }
 
-export function editPptxTransitionMarkup(markup: TransitionMarkup, transition: Record<string, any>, changed: Set<string>) {
+export function editPptxTransitionMarkup(markup: TransitionMarkup, transition: Record<string, any> | undefined, changed: Set<string>) {
   if (!markup) return undefined;
   if (!transition) return Object.freeze({ ...markup, containers: Object.freeze([]) });
   const working = { ...markup, containers: markup.containers.map(cloneOoxmlNode) };
@@ -352,7 +352,7 @@ export function editPptxTransitionMarkup(markup: TransitionMarkup, transition: R
   return Object.freeze({ ...working, containers: Object.freeze(working.containers.map(freezePptxTiming)) });
 }
 
-export function validatePptxMorphOption(transition: Record<string, any>) {
+export function validatePptxMorphOption(transition: Partial<ProjectedTransition> | undefined) {
   if (transition?.morphOption !== undefined && (transition.type !== 'morph' || !modes.has(transition.morphOption))) {
     throw new TypeError(`PPTX Morph matching is invalid: ${transition.morphOption}`);
   }

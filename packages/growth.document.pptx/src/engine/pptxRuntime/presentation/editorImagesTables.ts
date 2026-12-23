@@ -137,7 +137,7 @@ export function applyPptxTableCellStyleEdit(entries: Map<string, Uint8Array>, co
   const matrix = tableCellMatrix(table);
   const position = tableCellPosition(command.cellId, command.shapeId, matrix);
   const cell = matrix[position.row]![position.column]!;
-  const fields = ['marginLeft', 'marginRight', 'marginTop', 'marginBottom', 'verticalAlignment', 'textDirection', 'fill'];
+  const fields = ['marginLeft', 'marginRight', 'marginTop', 'marginBottom', 'verticalAlignment', 'textDirection', 'fill'] as const;
   if (!fields.some((field) => command[field] !== undefined)) {
     throw new TypeError('PPTX table-cell style edit must contain at least one property');
   }
@@ -148,9 +148,9 @@ export function applyPptxTableCellStyleEdit(entries: Map<string, Uint8Array>, co
   }
   for (const [field, attributeName] of [
     ['marginLeft', 'marL'], ['marginRight', 'marR'], ['marginTop', 'marT'], ['marginBottom', 'marB'],
-  ]) {
-    if (command[field!] === undefined) continue;
-    const value = command[field!] === null ? undefined : String(pptxTableMarginInEmu(command[field!], field!));
+  ] as const) {
+    if (command[field] === undefined) continue;
+    const value = command[field] === null ? undefined : String(pptxTableMarginInEmu(command[field], field!));
     setOoxmlAttribute(properties, ooxmlName('', attributeName!, ''), value);
   }
   if (command.verticalAlignment !== undefined) {
@@ -288,8 +288,8 @@ export function applyPptxTableStyleEdit(entries: Map<string, Uint8Array>, comman
     ['bandedRows', 'bandRow'],
     ['bandedColumns', 'bandCol'],
     ['rightToLeft', 'rtl'],
-  ];
-  if (command.styleId === undefined && !options.some(([field]) => command[field!] !== undefined)) {
+  ] as const;
+  if (command.styleId === undefined && !options.some(([field]) => command[field] !== undefined)) {
     throw new TypeError('PPTX table style edit must contain at least one property');
   }
   let properties = firstChild(table, 'tblPr');
@@ -314,8 +314,8 @@ export function applyPptxTableStyleEdit(entries: Map<string, Uint8Array>, comman
     }
   }
   for (const [field, attributeName] of options) {
-    if (command[field!] === undefined) continue;
-    setOoxmlAttribute(properties, ooxmlName('', attributeName!, ''), requiredBoolean(command[field!], field!) ? '1' : '0');
+    if (command[field] === undefined) continue;
+    setOoxmlAttribute(properties, ooxmlName('', attributeName!, ''), requiredBoolean(command[field], field!) ? '1' : '0');
   }
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
@@ -368,7 +368,7 @@ function tableCellIsMerged(cell: OoxmlXmlElement | undefined) {
     || ['1', 'true'].includes(attribute(cell, 'hMerge')!) || ['1', 'true'].includes(attribute(cell, 'vMerge')!);
 }
 
-function validateTablePasteValues(value: any[]) {
+function validateTablePasteValues(value: PresentationEdit['values']) {
   if (!Array.isArray(value) || value.length === 0 || value.length > 1_000) {
     throw new TypeError('PPTX pasted table values must be a non-empty matrix with at most 1000 rows');
   }

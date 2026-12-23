@@ -11,7 +11,7 @@ const ns = (prefix: string, value: any) => ({ name: ooxmlName('xmlns', prefix, O
 const attr = (localName: string, value: string | number) => ({ name: ooxmlName('', localName, ''), value: String(value) });
 const xmlId = (value: string) => ({ name: ooxmlName('xml', 'id', OOXML_NAMESPACE.xml), value });
 
-export function createPptxInkSyntax(points: any[], color: string, width: number, bounds: Record<string, any>, highlighter = false, transparency = 62) {
+export function createPptxInkSyntax(points: import('../presentationTypes.js').PresentationEdit['points'], color: string | undefined, width: number | undefined, bounds: import('../presentationTypes.js').PresentationDrawing['bounds'], highlighter = false, transparency = 62) {
   if (!Number.isInteger(transparency) || transparency < 0 || transparency > 100) {
     throw new TypeError('PPTX ink transparency must be a percentage between 0 and 100');
   }
@@ -20,7 +20,7 @@ export function createPptxInkSyntax(points: any[], color: string, width: number,
     || point.pressure !== undefined && (!Number.isFinite(point.pressure) || point.pressure < 0 || point.pressure > 1))) {
     throw new TypeError('PPTX ink requires 2 to 8192 normalized pen points');
   }
-  if (typeof color !== 'string' || !/^#[0-9a-f]{6}$/iu.test(color) || !Number.isFinite(width) || width < .1 || width > 100) {
+  if (typeof color !== 'string' || !/^#[0-9a-f]{6}$/iu.test(color) || typeof width !== 'number' || !Number.isFinite(width) || width < .1 || width > 100) {
     throw new TypeError('PPTX ink requires an RGB brush and a positive width in points');
   }
   const ink = (tag: string, attrs: OoxmlXmlAttribute[], children?: OoxmlXmlNode[]) => ooxmlElement(ooxmlName('', tag, INKML_NAMESPACE), attrs, children);

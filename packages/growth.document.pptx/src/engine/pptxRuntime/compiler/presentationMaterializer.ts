@@ -106,8 +106,8 @@ function materializeStructure(ast: PresentationSnapshot, sourceEntries: OoxmlArc
           for (const part of Object.keys(assets ?? {})) if (!sourceEntries.has(part)) copiedAssets.add(part);
         }
         for (const shapeEdit of snapshot.shapeStructureEdits) {
-          const sources = ['insertAttachment', 'insertInk'].includes(shapeEdit.kind) ? [shapeEdit.source, shapeEdit.thumbnail]
-            : ['insertPicture', 'replacePicture', 'paintPicture'].includes(shapeEdit.kind) ? shapeEdit.sources : [];
+          const sources = shapeEdit.kind === 'insertAttachment' || shapeEdit.kind === 'insertInk' ? [shapeEdit.source, shapeEdit.thumbnail]
+            : shapeEdit.kind === 'insertPicture' || shapeEdit.kind === 'replacePicture' || shapeEdit.kind === 'paintPicture' ? shapeEdit.sources : [];
           for (const { partPath } of sources) if (!sourceEntries.has(partPath)) copiedAssets.add(partPath);
         }
       }
@@ -381,7 +381,7 @@ function materializeElement(entries: Map<string, Uint8Array>, ast: ElementState,
   }
   if (fields.has('drawing3dMarkup')) writePptxDrawing3d(entries, slide.id, element.id, requiredChange(direct.drawing3dMarkup, 'drawing3dMarkup', element.id));
   if (fields.has('diagramMarkup') && direct.diagramMarkup) writePptxDiagram(entries,slide.id,element.id,direct.diagramMarkup,direct.diagramChangedSlots ?? [],ast.pictureFillAssets,ast.resourcePaths);
-  for (const reset of ['theme','fill','line']) {
+  for (const reset of ['theme','fill','line'] as const) {
     if (!fields.has('reset'+reset[0]!.toUpperCase()+reset.slice(1)) || fields.has(reset)
         || reset === 'fill' && fields.has('pictureFill')) continue;
     applyPptxShapeStyleEdit(entries, { kind:'presentation.setShapeStyle',slideId:slide.id,shapeId:element.id,reset });

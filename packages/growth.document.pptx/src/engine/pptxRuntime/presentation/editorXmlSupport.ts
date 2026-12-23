@@ -202,7 +202,7 @@ function assertShapeArrangementUnlocked(shapes: readonly OoxmlXmlElement[], comm
     const right = Math.max(...sources.map(({ bounds }) => bounds.x + bounds.width));
     const bottom = Math.max(...sources.map(({ bounds }) => bounds.y + bounds.height));
     const source = { x: left, y: top, width: right - left, height: bottom - top };
-    const target = command.bounds;
+    const target = validateBounds(command.bounds);
     const coordinate = (value: number, start: number, size: number, nextStart: number, nextSize: number) => (
       nextStart + Math.round((value - start) * nextSize / size)
     );
@@ -274,7 +274,7 @@ function projectedArrangementBounds(sources: any[], command: PresentationEdit) {
   if (command.kind === 'presentation.rotateShapes') {
     const centerX = (left + right) / 2;
     const centerY = (top + bottom) / 2;
-    const radians = command.deltaDegrees * Math.PI / 180;
+    const radians = safeInteger(command.deltaDegrees, 'rotation delta') * Math.PI / 180;
     const cosine = Math.cos(radians), sine = Math.sin(radians);
     for (const { shape, bounds } of sources) {
       const relativeX = bounds.x + bounds.width / 2 - centerX;
@@ -826,17 +826,18 @@ function distributeText(elements: OoxmlXmlElement[], value: string, originalValu
   }
 }
 
-export function replaceTextBodyCharacters(body: OoxmlXmlElement, paragraphs: any[]) {
+export function replaceTextBodyCharacters(body: OoxmlXmlElement, paragraphs: PresentationEdit['paragraphs']) {
   const source = elementChildren(body, 'p');
-  if (source.length !== paragraphs.length) throw new Error('PPTX paragraph structure has changed');
+  if (!paragraphs || source.length !== paragraphs.length) throw new Error('PPTX paragraph structure has changed');
   for (const [index, paragraph] of source.entries()) {
     const nodes = elementChildren(paragraph).filter((node: OoxmlXmlElement) => ['r', 'br', 'fld'].includes(node.name.localName));
-    const runs = paragraphs[index].runs.filter((run: Record<string, any>) => !run.math);
+    const runs = paragraphs[index]?.runs.filter(run => !run.math) ?? [];
     if (nodes.length !== runs.length) throw new Error('PPTX run structure has changed');
     for (const [runIndex, node] of nodes.entries()) {
       const value = firstChild(node, 't');
-      if (node.name.localName !== 'r' || !value || elementText(value) === runs[runIndex].text) continue;
-      setElementText(value, runs[runIndex].text);
+      if (node.name.localName !== 'r' || !value || elementText(value) === runs[runIndex]?.text) continue;
+      const run = runs[runIndex];
+      if (run) setElementText(value, run.text);
     }
   }
 }
@@ -851,7 +852,7 @@ function setElementText(element: OoxmlXmlElement, value: string): void {
     !drawingText && !chartText && (value.startsWith(' ') || value.endsWith(' ')) ? 'preserve' : undefined);
 }
 
-function validateParagraphs(value: any[]) {
+function validateParagraphs(value: PresentationEdit['paragraphs']) {
   if (!Array.isArray(value) || value.length === 0) throw new TypeError('PPTX paragraphs must be a non-empty array');
   return value.map((paragraph, paragraphIndex) => {
     if (!paragraph || typeof paragraph !== 'object' || Array.isArray(paragraph)) throw new TypeError(`PPTX paragraph ${paragraphIndex} must be an object`);
@@ -893,7 +894,7 @@ function validateParagraphs(value: any[]) {
   });
 }
 
-function validateBounds(value: Record<string, any>, flatLine = false) {
+function validateBounds(value: PresentationEdit['bounds'], flatLine = false) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('PPTX bounds must be an object');
   const extent = flatLine ? nonnegativeInteger : positiveSafeInteger;
   const bounds = {
@@ -944,14 +945,14 @@ function deletePart(entries: Map<string, Uint8Array>, partPath: string) {
   entries.delete(relationshipPart(partPath));
 }
 
-function insertionPosition(value: number, length: number): number {
+function insertionPosition(value: number | string | undefined, length: number): number {
   const position = value ?? length;
-  if (!Number.isSafeInteger(position) || position < 0 || position > length) throw new TypeError(`PPTX slide insertion position must be between 0 and ${length}: ${position}`);
+  if (typeof position !== 'number' || !Number.isSafeInteger(position) || position < 0 || position > length) throw new TypeError(`PPTX slide insertion position must be between 0 and ${length}: ${position}`);
   return position;
 }
 
-function existingPosition(value: number, length: number): number {
-  if (!Number.isSafeInteger(value) || value < 0 || value >= length) throw new TypeError(`PPTX slide position must be between 0 and ${length - 1}: ${value}`);
+function existingPosition(value: number | string | undefined, length: number): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value >= length) throw new TypeError(`PPTX slide position must be between 0 and ${length - 1}: ${value}`);
   return value;
 }
 
@@ -1080,23 +1081,23 @@ function nonemptyString(value: string | undefined, name: string) {
   return result;
 }
 
-function string(value: string | undefined, name: string | undefined) {
+function string(value: unknown, name: string | undefined) {
   if (typeof value !== 'string') throw new TypeError(`PPTX ${name} must be a string`);
   return value;
 }
 
-function safeInteger(value: number, name: string) {
-  if (!Number.isSafeInteger(value)) throw new TypeError(`PPTX ${name} must be a safe integer`);
+function safeInteger(value: number | undefined, name: string) {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value)) throw new TypeError(`PPTX ${name} must be a safe integer`);
   return value;
 }
 
-function positiveSafeInteger(value: number, name: string) {
+function positiveSafeInteger(value: number | undefined, name: string) {
   const result = safeInteger(value, name);
   if (result <= 0) throw new TypeError(`PPTX ${name} must be positive`);
   return result;
 }
 
-function nonnegativeInteger(value: number, name: string) {
+function nonnegativeInteger(value: number | undefined, name: string) {
   const result = safeInteger(value, name);
   if (result < 0) throw new TypeError(`PPTX ${name} must be nonnegative`);
   return result;
@@ -1131,7 +1132,7 @@ function percentageNumber(value: unknown, name: string) {
   return result;
 }
 
-function requiredBoolean(value: boolean, name: string): boolean {
+function requiredBoolean(value: boolean | undefined, name: string): boolean {
   if (typeof value !== 'boolean') throw new TypeError(`PPTX ${name} must be a boolean`);
   return value;
 }

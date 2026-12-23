@@ -230,7 +230,7 @@ function changeAst(ast: PresentationSnapshot, slides: readonly PresentationSlide
   });
 }
 
-function changeResult(ast: PresentationSnapshot, kind: string, nodeId: string, inverse: PresentationEdit) {
+function changeResult(ast: PresentationSnapshot, kind: string, nodeId: string, inverse: PresentationEdit | undefined) {
   return Object.freeze({
     ast,
     changed: true,
@@ -273,7 +273,7 @@ function sameAuthor(left: LegacyAuthor, right: LegacyAuthor) {
     && left.userId === right.userId && left.providerId === right.providerId;
 }
 
-function nonemptyText(value: string | undefined, name: string) {
+function nonemptyText(value: string | null | undefined, name: string) {
   if (typeof value !== 'string' || value.length === 0) throw new TypeError(`PPTX ${name} must be non-empty text`);
   return value;
 }
@@ -283,8 +283,8 @@ function string(value: string | undefined, name: string) {
   return value;
 }
 
-function nonnegativeInteger(value: number, name: string) {
-  if (!Number.isSafeInteger(value) || value < 0) throw new TypeError(`PPTX ${name} must be a nonnegative integer`);
+function nonnegativeInteger(value: number | undefined, name: string) {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new TypeError(`PPTX ${name} must be a nonnegative integer`);
   return value;
 }
 

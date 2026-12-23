@@ -72,7 +72,7 @@ export function applyPptxAstSlideTransition(ast: PresentationSnapshot, command: 
   });
 }
 
-function targetIds(value: string[], sourceSlideId: string) {
+function targetIds(value: readonly string[] | undefined, sourceSlideId: string) {
   if (!Array.isArray(value) || value.length === 0) {
     throw new TypeError('PPTX transition targetSlideIds must be a non-empty array');
   }
@@ -86,7 +86,7 @@ function targetIds(value: string[], sourceSlideId: string) {
   return ids;
 }
 
-function requiredId(value: string, label: string) {
+function requiredId(value: string | undefined, label: string) {
   if (typeof value !== 'string' || value.length === 0) {
     throw new TypeError(`PPTX ${label} must be a non-empty string`);
   }

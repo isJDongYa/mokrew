@@ -1,4 +1,4 @@
-import type { PresentationEdit, PresentationNamespaces } from '../presentationTypes.js';
+import type { PresentationDrawing, PresentationEdit, PresentationNamespaces } from '../presentationTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry-core';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -80,25 +80,26 @@ export function createPptxPresetShapeMarkup(profile: Pick<PresentationNamespaces
   return shapeMarkup(profile, shapeId, command.name ?? `${preset} ${shapeId}`, properties, body, false);
 }
 
-function createPptxFreeformMarkup(profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, shapeId: string, bounds: Record<string, any>, command: PresentationEdit) {
+function createPptxFreeformMarkup(profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, shapeId: string, bounds: PresentationDrawing['bounds'], command: PresentationEdit) {
   const { commands, closed } = command.path ?? {};
   if (!Array.isArray(commands) || commands.length < (closed ? 3 : 2) || commands.length > 2048 || typeof closed !== 'boolean')
     throw new TypeError('Specify a valid freeform path');
-  const a = (name: string, pairs: any[] = [], children: OoxmlXmlElement[] = []) => ooxmlElement(ooxmlName('a', name, profile.drawingml),
+  const a = (name: string, pairs: [string, string | number][] = [], children: OoxmlXmlElement[] = []) => ooxmlElement(ooxmlName('a', name, profile.drawingml),
     pairs.map(([key, value]) => ({ name: plain(key), value: String(value) })), children);
   const sizes = { moveTo: 1, lnTo: 1, quadBezTo: 2, cubicBezTo: 3 };
-  const endpoints = new Set();
+  const endpoints = new Set<string>();
   const path = commands.map((part, index) => {
     const kind = part?.kind;
     if ((index === 0) !== (kind === 'moveTo') || !Object.hasOwn(sizes, kind) || !Array.isArray(part.points)
-      || part.points.length !== sizes[kind as keyof typeof sizes]) throw new TypeError('Invalid freeform path segment');
-    const points = part.points.map((point: Record<string, any>) => {
+      || part.points.length !== sizes[kind]) throw new TypeError('Invalid freeform path segment');
+    const points = part.points.map(point => {
       if (!point || !Number.isSafeInteger(point.x) || !Number.isSafeInteger(point.y)
         || point.x < 0 || point.y < 0 || point.x > bounds.width || point.y > bounds.height)
         throw new RangeError('Freeform path coordinate is outside its drawing bounds');
       return a('pt', [['x', point.x], ['y', point.y]]);
     });
     const end = part.points.at(-1);
+    if (!end) throw new TypeError('PPTX drawing path has no endpoint');
     endpoints.add(end.x + ':' + end.y);
     return a(kind, [], points);
   });
@@ -124,8 +125,8 @@ export function createPptxConnectorMarkup(profile: Pick<PresentationNamespaces, 
   const p = profile.presentationml;
   const properties = drawingProperties(profile, bounds, preset);
   const transform = firstChild(properties, 'xfrm');
-  for (const [field, name] of [['flipHorizontal', 'flipH'], ['flipVertical', 'flipV']]) {
-    if (command[field!] !== undefined && requiredBoolean(command[field!], field!)) {
+  for (const [field, name] of [['flipHorizontal', 'flipH'], ['flipVertical', 'flipV']] as const) {
+    if (command[field] !== undefined && requiredBoolean(command[field], field)) {
       setOoxmlAttribute(transform!, plain(name), '1');
     }
   }

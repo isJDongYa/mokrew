@@ -207,7 +207,7 @@ function captureShapeCopy(ast: PresentationSnapshot, slide: PresentationSlide, c
     const sourceId = edit.shapeId;
     const shapeId = ids.get(sourceId);
     if (shapeId === undefined) return [];
-    const cells = Object.fromEntries(['cellId', 'startCellId'].flatMap(field => edit[field] === undefined
+    const cells = Object.fromEntries((['cellId', 'startCellId'] as const).flatMap(field => edit[field] === undefined
       ? [] : [[field, remapTableId(edit[field], sourceId, shapeId)]]));
     return [Object.freeze({
       ...edit, shapeId, ...cells,

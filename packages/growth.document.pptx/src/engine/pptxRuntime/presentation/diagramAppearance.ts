@@ -337,13 +337,14 @@ export function editDiagramAppearance(parts: Record<string, OoxmlXmlElement>, vi
       for (const part of changeLayout(data,drawing,layout,viewport,profile,command.layout)) changed.add(part);
       return [...changed];
     }
+    if (!command.layout) throw new Error('Select a native SmartArt layout');
     return changeLayout(data, drawing, layout, viewport, profile, command.layout);
   }
   if (command.kind === 'presentation.setDiagramPalette') {
     if (command.quickStyle !== undefined && !quickStyle) throw new Error('Select a native SmartArt quick style');
     const slots = command.quickStyle !== undefined && quickStyle ? changeStyle(data,drawing,quickStyle,profile,command.quickStyle) : [];
     if (command.palette === undefined && command.quickStyle !== undefined) return slots;
-    if (!colors) throw new Error('Select a native SmartArt palette');
+    if (!colors || !command.palette) throw new Error('Select a native SmartArt palette');
     return changePalette(data,drawing,colors,command.palette) ? [...new Set([...slots,'data','drawing','colors'])] : slots;
   }
   if (!colors || !quickStyle) throw new Error('Missing SmartArt palette or style');

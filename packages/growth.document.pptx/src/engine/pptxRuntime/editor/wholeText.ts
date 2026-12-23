@@ -8,7 +8,7 @@ import { editPptxAstTextRange, textMarkupProfile } from './textRange.js';
 
 // Bind relationship identities to the live slide. The original .rels bytes are
 // read-only. Newly introduced references are emitted only for surviving runs.
-export function planWholeText(ast: PresentationSnapshot, slide: PresentationSlide, input: Record<string, any>, entries: OoxmlArchiveEntries) {
+export function planWholeText(ast: PresentationSnapshot, slide: PresentationSlide, input: PresentationEdit['paragraphs'], entries: OoxmlArchiveEntries) {
   const profile = textMarkupProfile(ast);
   const part = ast.textBodiesBySlide[slide.id]?.sourcePart ?? slide.partPath;
   const { linkFor, links } = pptxTextLinks(ast, slide, part, profile);

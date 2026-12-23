@@ -279,7 +279,7 @@ export function writePptxSlideDesign(previous: Map<string, any>, ast: Presentati
     for (const family of ['major', 'minor']) {
       const collection = child(scheme, family + 'Font', dml);
       for (const [property, localName] of THEME_FONT_SCRIPTS) {
-        const requested = command.fonts?.[family + property];
+        const requested = Object.entries(command.fonts ?? {}).find(([key]) => key === family + property)?.[1];
         if (requested === undefined) continue;
         if (typeof requested !== 'string' || requested.length > 255 || /[\u0000-\u001f]/u.test(requested)) {
           throw new TypeError('Invalid PPTX theme font name');
@@ -445,7 +445,7 @@ export function writePptxSlideDesign(previous: Map<string, any>, ast: Presentati
       const ordered = elements(list, 'sldLayoutId');
       const current = ordered.indexOf(declared!);
       const destination = command.position;
-      if (current < 0 || !Number.isSafeInteger(destination) || destination < 0 || destination >= ordered.length) {
+      if (current < 0 || typeof destination !== 'number' || !Number.isSafeInteger(destination) || destination < 0 || destination >= ordered.length) {
         throw new RangeError('PPTX layout position is outside the slide master');
       }
       if (plan?.layoutOrder) {
@@ -486,9 +486,9 @@ export function writePptxSlideDesign(previous: Map<string, any>, ast: Presentati
     const adding = command.kind === 'presentation.addLayoutPlaceholder';
     const shapes = allShapeNodes(slideRoot);
     const kind = command.type;
-    if ((adding || kind !== undefined) && !PPTX_LAYOUT_PLACEHOLDER_TYPES.has(kind)) throw new TypeError('Invalid PPTX placeholder type');
+    if ((adding || kind !== undefined) && (!kind || !PPTX_LAYOUT_PLACEHOLDER_TYPES.has(kind))) throw new TypeError('Invalid PPTX placeholder type');
     const bounds = command.bounds === undefined && !adding ? undefined : validateBounds(command.bounds);
-    if (adding) {
+    if (adding && kind) {
       const tree = child(child(slideRoot, 'cSld'), 'spTree');
       const indices = shapes.map(shape => placeholderNode(shape)).filter(Boolean).map(node => Number(attributes(node, 'idx') ?? '0'));
       const shapeId = plan?.placeholder?.shapeId ?? Math.max(1, ...shapes.map(shapeIdentity).map(Number).filter(Number.isSafeInteger)) + 1;
@@ -594,7 +594,7 @@ export function writePptxPlaceholderTransformReset(entries: Map<string, Uint8Arr
   writeArchiveText(entries, slide.partPath, serializeOoxmlXml(slideDocument));
 }
 
-function required<T extends { partPath: string }>(records: readonly T[], partPath: string, label: string) {
+function required<T extends { partPath: string }>(records: readonly T[], partPath: string | undefined, label: string) {
   const record = records.find(record => record.partPath === partPath);
   if (!record) throw new Error('PPTX ' + label + ' was not found: ' + String(partPath));
   return record;

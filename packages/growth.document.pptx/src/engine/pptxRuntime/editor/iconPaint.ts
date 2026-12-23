@@ -47,7 +47,12 @@ export function editPptxAstIconPaint(ast: IconSnapshot, command: IconPaintComman
   if (Math.abs(rasterWidth - width * scale) > 2 || Math.abs(rasterHeight - height * scale) > 2) {
     throw new RangeError('PPTX SVG compatibility image does not match the vector aspect ratio');
   }
-  return stagePptxAstPaintedPicture(ast as Parameters<typeof stagePptxAstPaintedPicture>[0], { ...command, dataBase64: command.dataBase64, mimeType: command.mimeType, svgBase64 }, sourceEntries, asset);
+  if (typeof command.sourceHash !== 'string' || !command.paint || typeof command.paint !== 'object'
+      || !('channel' in command.paint) || typeof command.paint.channel !== 'string') throw new TypeError('Invalid PPTX SVG paint channel');
+  const {slideId, shapeId, kind, sourceHash, dataBase64, mimeType} = command;
+  return stagePptxAstPaintedPicture(ast as Parameters<typeof stagePptxAstPaintedPicture>[0], {
+    slideId, shapeId, kind, sourceHash, dataBase64, mimeType, svgBase64, paint: {channel:command.paint.channel},
+  }, sourceEntries, asset);
 }
 
 function preparePptxSvgPaint(ast: IconSnapshot, sourceEntries: SourceEntries, selector: IconPaintSelector) {

@@ -291,7 +291,7 @@ function distributeTracks(ast: PresentationSnapshot, command: PresentationEdit, 
     context.table, [...ast.tableEdits, pptxTableGridDelta(context.slide.id, table)]);
 }
 
-export function pptxTableGridDelta(slideId: string, table: Record<string, any>, markup = {}) {
+export function pptxTableGridDelta(slideId: string, table: import('../presentationTypes.js').PresentationTable, markup = {}) {
   return Object.freeze({ kind: 'writeTableGrid', slideId, shapeId: table.id, table, ...markup });
 }
 
@@ -314,7 +314,7 @@ function restoreSnapshot(ast: PresentationSnapshot, command: PresentationEdit) {
   }, context.table, command.tableEdits, command.inverse);
 }
 
-function tableChange(ast: PresentationSnapshot, context: Record<string, any>, table: PresentationDrawing, command: PresentationEdit | undefined, structuralChange: any, previousTable: any, tableEdits: any[], inverse = undefined) {
+function tableChange(ast: PresentationSnapshot, context: Record<string, any>, table: PresentationDrawing, command: PresentationEdit | undefined, structuralChange: any, previousTable: any, tableEdits: any[], inverse?: PresentationEdit) {
   const slides = [...ast.presentation.slides];
   slides[context.slideIndex] = Object.freeze({
     ...withPptxSlideTable(context.slide, table), meta: dirtyNodeMeta(context.slide.meta),
@@ -519,7 +519,7 @@ function tableContext(ast: PresentationSnapshot, slideId: string | undefined, sh
   return { slideIndex, slide, table };
 }
 
-function tableMemberIndex(value: string, shapeId: string, kind: string, length: number) {
+function tableMemberIndex(value: string | undefined, shapeId: string, kind: string, length: number) {
   const prefix = `${shapeId}:${kind}:`;
   const index = typeof value === 'string' && value.startsWith(prefix)
     ? Number(value.slice(prefix.length)) : Number.NaN;
@@ -529,7 +529,7 @@ function tableMemberIndex(value: string, shapeId: string, kind: string, length: 
   return index;
 }
 
-function tableCellPosition(value: string, table: Record<string, any>) {
+function tableCellPosition(value: string | undefined, table: Record<string, any>) {
   const prefix = `${table.id}:cell:`;
   const parts = typeof value === 'string' && value.startsWith(prefix)
     ? value.slice(prefix.length).split(':') : [];
@@ -541,7 +541,7 @@ function tableCellPosition(value: string, table: Record<string, any>) {
   return { row, column };
 }
 
-function insertionPosition(value: string) {
+function insertionPosition(value: string | number | undefined) {
   if (value !== 'before' && value !== 'after') {
     throw new TypeError(`PPTX table insertion position is invalid: ${value}`);
   }

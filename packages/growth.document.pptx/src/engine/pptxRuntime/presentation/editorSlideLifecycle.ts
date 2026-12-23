@@ -99,7 +99,7 @@ function duplicateSlide(entries: Map<string, Uint8Array>, command: PresentationE
   writeArchiveText(entries, inspection.parts.presentation, serializeOoxmlXml(main));
 }
 
-function cloneOwnedSlideParts(entries: Map<string, Uint8Array>, inspection: Record<string, any>, source: Record<string, any>, newSlidePart: string, newSlideId: string, creationId: number) {
+function cloneOwnedSlideParts(entries: Map<string, Uint8Array>, inspection: Record<string, any>, source: Record<string, any>, newSlidePart: string, newSlideId: string, creationId: number | undefined) {
   const charts = new Map();
   for (const relationship of source.relationships) {
     if (isPptxChartRelationship(relationship.type) && relationship.targetMode === 'Internal'

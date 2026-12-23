@@ -142,16 +142,17 @@ export function applyPptxShapeActionEdit(entries: Map<string, Uint8Array>, comma
     setOoxmlAttribute(link, ooxmlName('', 'tooltip', ''), tooltip);
     const sound = firstChildInNamespace(link, 'snd', profile.drawingml);
     if (sound && !action.sound) removeNode(link, sound);
-    if (action.sound?.resourceId && (!sound || !referencedPptxRelationshipIds(sound).has(action.sound.relationshipId))) {
+    const soundSource = action.sound;
+    if (soundSource?.resourceId && (!sound || !soundSource.relationshipId || !referencedPptxRelationshipIds(sound).has(soundSource.relationshipId))) {
       const cue = context.slide.relationships.find((item) => item.type === profile.documentRelationships + '/audio'
-        && item.id === action.sound.relationshipId && item.targetMode === 'Internal' && item.resolvedTarget === action.sound.resourceId);
+        && item.id === soundSource.relationshipId && item.targetMode === 'Internal' && item.resolvedTarget === soundSource.resourceId);
       if (!cue) throw new TypeError('Missing PPTX action sound');
       const node = sound ?? ooxmlElement(ooxmlName('a','snd',profile.drawingml));
       setOoxmlAttribute(node,ooxmlName('xmlns','a',OOXML_NAMESPACE.xmlns),profile.drawingml);
       setOoxmlAttribute(node,ooxmlName('xmlns','r',OOXML_NAMESPACE.xmlns),profile.relationshipAttributes);
       setOoxmlAttribute(node,ooxmlName('r','embed',profile.relationshipAttributes),cue.id);
-      setOoxmlAttribute(node,ooxmlName('','name',''),action.sound.name);
-      setOoxmlAttribute(node,ooxmlName('','builtIn',''),action.sound.builtIn ? '1' : undefined);
+      setOoxmlAttribute(node,ooxmlName('','name',''),soundSource.name);
+      setOoxmlAttribute(node,ooxmlName('','builtIn',''),soundSource.builtIn ? '1' : undefined);
       if (!sound) insertBeforeNamedChildren(link,node,['extLst']);
     }
     if (!previous) insertBeforeNamedChildren(identity, link, event === 'hlinkClick' ? ['hlinkHover', 'extLst'] : ['extLst']);
@@ -388,7 +389,7 @@ export function applyPptxShapeMetadataEdit(entries: Map<string, Uint8Array>, com
   } else if (command.kind === 'presentation.setShapeAltText') {
     const identity = directShapeIdentity(shape);
     if (!identity) throw new Error(`PPTX shape has no non-visual identity: ${command.shapeId}`);
-    for (const [field, name] of [['title', 'title'], ['description', 'descr']]) {
+    for (const [field, name] of [['title', 'title'], ['description', 'descr']] as const) {
       if (!(field! in command)) continue;
       const value = command[field!];
       setOoxmlAttribute(identity, ooxmlName('', name!, ''), value === null ? undefined : string(value, field));
@@ -625,6 +626,7 @@ export function applyPptxSlideTransitionEdit(entries: Map<string, Uint8Array>, c
   if (transition.throughBlack !== undefined) effectAttributes.push({ name: ooxmlName('', 'thruBlk', ''), value: requiredBoolean(transition.throughBlack, 'transition.throughBlack') ? '1' : '0' });
   if (transition.spokes !== undefined) effectAttributes.push({ name: ooxmlName('', 'spokes', ''), value: String(transition.spokes) });
   const sound = pptxTransitionSoundAction(context, transition);
+  if (!type) throw new TypeError('Missing PPTX transition type');
   const effect = type === 'none' || preservesExtension ? undefined : ooxmlElement(ooxmlName('p', type, profile.presentationml), effectAttributes);
   if (existingTransitions.length) {
     for (const { node, fallback } of existingTransitions) {

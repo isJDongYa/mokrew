@@ -106,7 +106,7 @@ export function applyPptxTransaction(snapshot: Record<string, any>, command: Pre
 // Resolve at the point of use, after preceding row and column edits in the
 // same batch. Only positional addresses enter the ordered compiler deltas.
 function resolveCellKeys(ast: PresentationSnapshot, command: PresentationEdit) {
-  const keys = ['cellId', 'startCellId', 'endCellId'].filter(key => isCellKey(command[key]));
+  const keys = (['cellId', 'startCellId', 'endCellId'] as const).filter(key => isCellKey(command[key]));
   if (!keys.length) return command;
   const slide = ast.presentation.slides.find((s: PresentationSlide) => s.id === command.slideId);
   function locate(shapes: readonly PresentationDrawing[]): Record<string, any> | undefined {
@@ -115,7 +115,7 @@ function resolveCellKeys(ast: PresentationSnapshot, command: PresentationEdit) {
   const matches = locate(slide?.elements ?? []);
   if (matches!.length !== 1 || matches![0].type !== 'table') throw new Error('PPTX 表格不存在或身份不唯一。');
   const identity = tableIdentity(slide!.id, matches![0]);
-  return { ...command, ...Object.fromEntries(keys.map(key => [key, identity.resolve(command[key])])) };
+  return { ...command, ...Object.fromEntries(keys.map(key => [key, identity.resolve(command[key] ?? '')])) };
 }
 
 // Selection locks apply to explicit targets, including descendants. Walk the
@@ -326,7 +326,7 @@ function verifyTarget(ast: PresentationSnapshot, command: PresentationEdit) {
   const { slideId, shapeId, expectedTarget: locator } = command;
   const mismatch = () => { throw new Error('PPTX 编辑目标的页面、对象或父组已变更，请重新定位。') };
   if (!locator || typeof slideId !== 'string' || typeof shapeId !== 'string' || locator.slideId !== slideId ||
-      locator.shapeId !== shapeId || !Array.isArray(locator.groupPath) || typeof locator.nodeId !== 'string') mismatch();
+      locator.shapeId !== shapeId || !Array.isArray(locator.groupPath) || typeof locator.nodeId !== 'string') return mismatch();
   const pages = ast.presentation.slides.filter((s: PresentationSlide) => s.id === slideId);
   if (pages.length !== 1) mismatch();
   let children = pages[0]!.elements;

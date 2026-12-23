@@ -104,12 +104,12 @@ function mediaContext(ast: PresentationSnapshot, slideId: string | undefined, sh
   return { slideIndex, slide, media, nodeId: `pptx:shape:${slide!.id}:${media.id}` };
 }
 
-function validatedTrim(value: Record<string, any>) {
+function validatedTrim(value: PresentationEdit['trim']) {
   if (value === null) return undefined;
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new TypeError('PPTX media trim must be an object or null');
   }
-  for (const field of ['startMs', 'endMs']) {
+  for (const field of ['startMs', 'endMs'] as const) {
     if (!Number.isFinite(value[field]) || value[field] < 0) {
       throw new TypeError(`PPTX trim.${field} must be nonnegative`);
     }
@@ -117,7 +117,7 @@ function validatedTrim(value: Record<string, any>) {
   return Object.freeze({ startMs: value.startMs, endMs: value.endMs });
 }
 
-function validatedBookmarks(value: any[], slide: PresentationSlide, mediaShapeId: unknown) {
+function validatedBookmarks(value: PresentationEdit['bookmarks'], slide: PresentationSlide, mediaShapeId: unknown) {
   if (!Array.isArray(value)) throw new TypeError('PPTX media bookmarks must be an array');
   if (value.length > 1_000) throw new RangeError('PPTX media cannot have more than 1,000 bookmarks');
   const bookmarks = Object.freeze(value.map((bookmark, index) => {
@@ -154,7 +154,7 @@ function validatedPlayback(command: PresentationEdit, media: Record<string, any>
   const input = command.playback && typeof command.playback === 'object' && !Array.isArray(command.playback)
     ? command.playback
     : command;
-  const fields = ['volume', 'muted', 'playAcrossSlides', 'showWhenStopped', 'loop', 'rewind', 'fullScreen', 'narration', 'autoplay', 'startDelayMs'];
+  const fields = ['volume', 'muted', 'playAcrossSlides', 'showWhenStopped', 'loop', 'rewind', 'fullScreen', 'narration', 'autoplay', 'startDelayMs'] as const;
   const touched = fields.filter((field) => input[field] !== undefined);
   if (touched.length === 0) throw new TypeError('PPTX media playback edit must change at least one property');
   if (input.fullScreen !== undefined && media.type !== 'video') {
@@ -168,15 +168,15 @@ function validatedPlayback(command: PresentationEdit, media: Record<string, any>
   for (const field of touched) {
     const candidate = input[field];
     if (field === 'volume') {
-      if (!Number.isFinite(candidate) || candidate < 0 || candidate > 100) {
+      if (typeof candidate !== 'number' || !Number.isFinite(candidate) || candidate < 0 || candidate > 100) {
         throw new TypeError('PPTX volume must be between 0 and 100');
       }
     } else if (field === 'playAcrossSlides') {
-      if (!Number.isSafeInteger(candidate) || candidate <= 0) {
+      if (typeof candidate !== 'number' || !Number.isSafeInteger(candidate) || candidate <= 0) {
         throw new TypeError('PPTX playAcrossSlides must be a positive integer');
       }
     } else if (field === 'startDelayMs') {
-      if (!Number.isSafeInteger(candidate) || candidate < 0) throw new TypeError('PPTX startDelayMs must be a nonnegative integer');
+      if (typeof candidate !== 'number' || !Number.isSafeInteger(candidate) || candidate < 0) throw new TypeError('PPTX startDelayMs must be a nonnegative integer');
     } else if (typeof candidate !== 'boolean') {
       throw new TypeError(`PPTX ${field} must be a boolean`);
     }
