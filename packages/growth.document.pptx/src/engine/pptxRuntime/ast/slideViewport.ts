@@ -16,8 +16,8 @@ type State = 'minimized' | 'restored' | 'maximized';
 type PlainView = Readonly<{
   left?: Position;
   top?: Position;
-  horizontalSplitter: State;
-  verticalSplitter: State;
+  horizontalSplitter: string;
+  verticalSplitter: string;
   showOutlineIcons: boolean;
   snapVerticalSplitter: boolean;
   preferSingleView: boolean;
@@ -37,7 +37,7 @@ function position(value: number | undefined, old: Position | undefined, fallback
   return Object.freeze({ percentage: value, autoAdjust: old?.autoAdjust ?? true });
 }
 
-function bar(value: State | undefined, old?: State) {
+function bar(value: State | undefined, old?: string) {
   if (value === undefined) return old ?? 'restored';
   if (value !== 'minimized' && value !== 'restored' && value !== 'maximized') {
     throw new TypeError('Invalid PPTX splitter state');

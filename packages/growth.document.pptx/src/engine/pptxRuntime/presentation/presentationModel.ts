@@ -82,8 +82,8 @@ type ParseContext = {
   addResource: AddResource;
   defaultTextStyle?: OoxmlXmlElement;
 };
-type InheritedPartInput = ParseContext & {
-  record: PptxRelatedPart;
+type InheritedPartInput<T extends PptxRelatedPart> = ParseContext & {
+  record: T;
   master?: DesignPart;
   theme?: PresentationTheme;
   masterColorMap?: PresentationTheme['colorMap'];
@@ -100,19 +100,16 @@ export type TextInheritance = Readonly<{
 }>;
 export type SlideTextSource = Readonly<{
   sourcePart: string;
-  rootName: OoxmlXmlElement['name'];
-  scope: readonly OoxmlXmlAttribute[];
+  rootName?: OoxmlXmlElement['name'];
+  scope?: readonly OoxmlXmlAttribute[];
   boxes: Readonly<Record<string, {
     syntax?: OoxmlXmlElement;
     mathFallback?: OoxmlXmlElement;
-    inheritedListStyles: readonly (OoxmlXmlElement | undefined)[];
-    inheritedBoxProperties: NonNullable<PresentationDrawing['textBody']>['properties'];
+    inheritedListStyles?: readonly (OoxmlXmlElement | undefined)[];
+    inheritedBoxProperties?: NonNullable<PresentationDrawing['textBody']>['properties'];
   }>>;
 }>;
-export type SlideMediaSource = Readonly<{
-  relationships: readonly OoxmlPackageRelationship[];
-  references: Readonly<Record<string, number>>;
-}>;
+export type SlideMediaSource = import('../ast/mediaResources.js').MediaSource;
 type SlideInput = ParseContext & {
   record: PptxSlidePart & {designTags?: ReturnType<typeof designSlideTags>};
   index: number;
@@ -331,7 +328,7 @@ export function* parsePptxPresentationModelSteps(entries: OoxmlArchiveEntries, a
       properties: {
         ...pptxPackageProperties(packageModel.properties, () => packageModel.propertyParts.custom ? root(readMarkup(packageModel.propertyParts.custom)) : undefined),
         ...(packageModel.propertyParts.extended ? readPptxExtendedProperties(
-          root(readMarkup(packageModel.propertyParts.extended)), profile.conformance) : {}),
+          root(readMarkup(packageModel.propertyParts.extended)), profile.conformance) : { extended: {} }),
       },
       propertyParts: packageModel.propertyParts,
       specialParts: Object.freeze({ ...packageModel.specialParts, thumbnails: Object.freeze([...new Set(
@@ -626,8 +623,8 @@ export function pptxPartReference(part: PartReference) {
   return partReference(part);
 }
 
-function parseInheritedPart({ readMarkup, addResource, entries, packageModel, record, rootName, theme: baseTheme, masterColorMap, textStylesByPart,
-  master, defaultTextStyle, trackChanges }: InheritedPartInput) {
+function parseInheritedPart<T extends PptxRelatedPart>({ readMarkup, addResource, entries, packageModel, record, rootName, theme: baseTheme, masterColorMap, textStylesByPart,
+  master, defaultTextStyle, trackChanges }: InheritedPartInput<T>) {
   const document = readMarkup(record.partPath);
   const partRoot = root(document);
   const commonSlide = firstChild(partRoot, 'cSld');
@@ -866,7 +863,11 @@ function parseCustomShows(rootElement: OoxmlXmlElement, slides: readonly Pick<Pp
   }));
 }
 
-function parseShowProperties(show: OoxmlXmlElement | undefined, theme: PresentationTheme | undefined) {
+function parseShowProperties(show: OoxmlXmlElement | undefined, theme: PresentationTheme | undefined): Readonly<{
+  mode: string; loop: boolean; showNarration: boolean; showAnimation: boolean; useTimings: boolean;
+  showScrollbar?: boolean; restartMilliseconds?: number; penColor?: string;
+  selection: { kind: 'range'; start: number; end: number } | { kind: 'customShow'; id: string } | { kind: 'all' };
+}> & ReturnType<typeof readShowExtensions> {
   if (!show) return Object.freeze({
     mode: 'present', loop: false, showNarration: false, showAnimation: true, useTimings: true,
     selection: Object.freeze({ kind: 'all' }),

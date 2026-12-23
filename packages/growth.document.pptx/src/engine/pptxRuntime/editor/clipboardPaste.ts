@@ -284,7 +284,7 @@ export function duplicatePptxDrawingTiming(slide: PresentationSlide, ids: Readon
 
 function mergeDrawingTiming(slide: PresentationSlide, timing: any, ids: ReadonlyMap<string, any>, profile: Pick<PresentationNamespaces, 'presentationml'>, brushTarget?: any) {
   const frame = ooxmlElement(ooxmlName(slide.timingPrefix ?? 'p', 'sld', profile.presentationml),
-    slide.timingAttributes ?? [], slide.timing ? [cloneOoxmlNode(slide.timing)] : []);
+    [...slide.timingAttributes ?? []], slide.timing ? [cloneOoxmlNode(slide.timing)] : []);
   const positions = brushTarget && replacePaintedTiming(frame, brushTarget);
   mergeSelectedTiming(timing, frame, ids as Parameters<typeof mergeSelectedTiming>[2], copyNamespaces, positions || undefined);
   const [effective] = processMarkupCompatibility({ kind: 'document', children: [frame] }, SUPPORTED_PPTX_NAMESPACES).children;

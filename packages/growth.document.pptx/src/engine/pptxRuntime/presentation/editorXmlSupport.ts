@@ -126,7 +126,7 @@ function assertShapeUnlocked(shape: OoxmlXmlElement, lockName: string, operation
 
 // A single native model and its fallback are two representations of one
 // drawing. Keep the compatibility envelope intact when copying or removing it.
-export function pairedModelDrawing(root: OoxmlXmlElement | undefined, picture: Record<string, any>) {
+export function pairedModelDrawing(root: OoxmlXmlElement | undefined, picture: OoxmlXmlElement) {
   const namespace = OOXML_NAMESPACE.markupCompatibility;
   const fallback = findParent(root, picture);
   if (fallback?.name.namespaceUri !== namespace || fallback.name.localName !== 'Fallback') return;
@@ -135,7 +135,7 @@ export function pairedModelDrawing(root: OoxmlXmlElement | undefined, picture: R
   return pair?.picture === picture ? pair : undefined;
 }
 
-export function synchronizeModelFrame(pair: Record<string, any>, transform: OoxmlXmlElement | undefined) {
+export function synchronizeModelFrame(pair: NonNullable<ReturnType<typeof pairedModelDrawing>>, transform: OoxmlXmlElement | undefined) {
   const target = firstChild(pair.frame, 'xfrm');
   if (!target) throw new Error('PPTX model requires a frame transform');
   const inner = firstChild(firstChild(pair.model, 'spPr'), 'xfrm');
@@ -980,9 +980,10 @@ function ensureChild(parent: OoxmlXmlElement, localName: string, prefix: string,
   return child;
 }
 
-function findParent(rootNode: OoxmlXmlNode | undefined, target: any): any {
-  for (const child of (rootNode! as OoxmlXmlElement).children ?? []) {
-    if (child === target) return rootNode;
+function findParent(rootNode: OoxmlXmlNode | OoxmlXmlDocument | undefined, target: OoxmlXmlNode | undefined): OoxmlXmlElement | undefined {
+  if (!rootNode || !('children' in rootNode) || !target) return undefined;
+  for (const child of rootNode.children) {
+    if (child === target && rootNode.kind === 'element') return rootNode;
     if (child.kind === 'element') {
       const parent = findParent(child, target);
       if (parent) return parent;
@@ -1038,7 +1039,7 @@ export function powerpoint2010Media(picture: OoxmlXmlElement) {
       && element.name.namespaceUri === OOXML_NAMESPACE.powerpoint2010);
 }
 
-function descendants(node: OoxmlXmlElement, localName: string) {
+function descendants(node: OoxmlXmlElement | undefined, localName: string) {
   return allDescendants(node).filter(({ name }) => name.localName === localName);
 }
 

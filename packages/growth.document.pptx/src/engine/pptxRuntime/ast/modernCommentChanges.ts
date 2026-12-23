@@ -1,6 +1,6 @@
 import { copiedPptxCommentId } from '../presentation/modernCommentCopies.js';
 
-export function copyPptxModernCommentAnchor(anchor: Record<string, any>, sourceSlideId: any, copySlideId: string, creationId: string) {
+export function copyPptxModernCommentAnchor(anchor: Record<string, any>, sourceSlideId: string, copySlideId: string, creationId: number | undefined) {
   if (anchor?.kind === 'multiple') return Object.freeze({
     ...anchor,
     targets: Object.freeze(anchor.targets.map((target: any) => copyPptxModernCommentAnchor(target, sourceSlideId, copySlideId, creationId))),
@@ -11,14 +11,14 @@ export function copyPptxModernCommentAnchor(anchor: Record<string, any>, sourceS
   }) : anchor;
 }
 
-export function copyPptxModernCommentChanges(changes: any[], sourceSlideId: any, copySlideId: string, creationId: string) {
+export function copyPptxModernCommentChanges(changes: readonly import('../presentationTypes.js').PresentationEdit[], sourceSlideId: string, copySlideId: string, creationId: number | undefined) {
   const copyId = (value: string) => copiedPptxCommentId(value, copySlideId);
   const copyAnchor = (fields: Record<string, any>) => !fields.anchor ? fields : {
     ...fields, anchor: copyPptxModernCommentAnchor(fields.anchor, sourceSlideId, copySlideId, creationId),
   };
   return Object.freeze((changes ?? []).filter(({ slideId }) => slideId === sourceSlideId).map((change) => {
     const { kind, commentId, replyId, node, fields } = change;
-    const copy = { ...change, slideId: copySlideId };
+    const copy: import('../presentationTypes.js').PresentationEdit = { ...change, slideId: copySlideId };
     if (commentId !== undefined) copy.commentId = copyId(commentId);
     if (replyId !== undefined) copy.replyId = copyId(replyId);
     if (kind === 'insertThread' || kind === 'insertReply') {

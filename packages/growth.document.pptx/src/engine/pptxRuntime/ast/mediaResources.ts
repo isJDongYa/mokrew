@@ -24,14 +24,14 @@ type Shape = {
   readonly children?: readonly Shape[];
 };
 
-type MediaRelationship = Readonly<{
+export type MediaRelationship = Readonly<{
   id: string;
   type: string;
   targetMode: string;
   target: string;
   resolvedTarget?: string;
 }>;
-type MediaSource = Readonly<{
+export type MediaSource = Readonly<{
   relationships: readonly MediaRelationship[];
   references: Readonly<Record<string, number>>;
 }>;

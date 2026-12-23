@@ -61,8 +61,8 @@ export function addPptxAstDrawing(ast: PresentationSnapshot, command: Presentati
   const authored = ast.textBodiesBySlide[slide.id];
   const sourcePart = authored?.sourcePart ?? slide.partPath;
   const isPlaceholder = makeMarkup === createPptxSlidePlaceholderMarkup;
-  const layout = isPlaceholder && ast.presentation.layouts.find((item: Record<string, unknown>) => item.partPath === slide.layout?.partPath);
-  const master = isPlaceholder && ast.presentation.masters.find((item: Record<string, unknown>) => item.partPath === slide.master?.partPath);
+  const layout = isPlaceholder ? ast.presentation.layouts.find((item) => item.partPath === slide.layout?.partPath) : undefined;
+  const master = isPlaceholder ? ast.presentation.masters.find((item) => item.partPath === slide.master?.partPath) : undefined;
   const inheritance = isPlaceholder && pptxSlideTextInheritance(command.placeholder, layout, master, ast.textInheritance);
   const { entries, relationshipMap, contentTypes } = preparePptxTextPictures(ast, slide, sourcePart, sourceEntries, undefined, profile);
   const resources = new Set(ast.resourcePaths);
@@ -72,7 +72,7 @@ export function addPptxAstDrawing(ast: PresentationSnapshot, command: Presentati
     entries, shapeTree: { children: [projectedMarkup] }, relationships: [...relationshipMap.values()],
     packageModel: { contentTypes, relationshipSets: ast.source.relationshipSets }, theme: slide.theme,
     ...(inheritance ? { inheritedTextStyles: () => inheritance.styles } : {}),
-    addResource(path: string, mime: unknown) {
+    addResource(path: string, mime?: string) {
       resources.add(path);
       if (mime) mimeTypes[path] = mime;
       return path;

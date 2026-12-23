@@ -1,10 +1,10 @@
-import type { PresentationEdit } from '../presentationTypes.js';
+import type { PresentationEdit, PresentationDrawing, PresentationNamespaces } from '../presentationTypes.js';
 import type { OoxmlXmlAttribute, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { pptxNumericLabel,pptxNumberProperty } from '@mokrew/pptx-shared/pptx-timeline';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { cloneOoxmlNode, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { pptxLocalReferenceId, pptxTimingNodeReference } from '../ast/timingReferences.js';
-import { ANIMATION_TRIGGER_NODE_TYPES, PPTX_EDITABLE_ANIMATIONS } from '../presentation/editorConstants.js';
+import { type PptxAnimationDefinition, ANIMATION_TRIGGER_NODE_TYPES, PPTX_EDITABLE_ANIMATIONS } from '../presentation/editorConstants.js';
 import { validatePptxAnimationSettings } from '../presentation/animationSettings.js';
 import {
   allDescendants, attribute, descendants, elementChildren, elementText, findParent,
@@ -12,7 +12,26 @@ import {
   nonnegativeInteger, removeNode, validatedId,
 } from '../presentation/editorXmlSupport.js';
 
-export function applyPptxTimingTreeEdit(context: Record<string, any>, command: PresentationEdit, previous?: Record<string, any>) {
+type EffectSettings = ReturnType<typeof validatePptxAnimationSettings>;
+type AnimationBehavior = PptxAnimationDefinition & { effectSettings: EffectSettings };
+type NewAnimation = AnimationBehavior & {
+  animationId?: string; behaviorTimeNodeId?: string; shapeId: string;
+  delayMs: number; durationMs: number; trigger: string; triggerShapeId?: string;
+  mediaBookmarkTrigger?: ReturnType<typeof validateAnimationMediaBookmarkTrigger>;
+};
+type TimingContext = {
+  inspection: { profile: Pick<PresentationNamespaces, 'presentationml' | 'drawingml'> };
+  slideRoot: OoxmlXmlElement;
+};
+type AnimationContext = TimingContext & {
+  hasTextShape(id: string): boolean;
+  requireMediaBookmark(shapeId: string, name: string): void;
+} & (
+  { requireShape(id: string, purpose?: string): OoxmlXmlElement; textOf?: undefined } |
+  { requireShape(id: string, purpose?: string): PresentationDrawing; textOf(id: string): string | undefined }
+);
+
+export function applyPptxTimingTreeEdit(context: AnimationContext, command: PresentationEdit, previous?: import('../ast/timingModel.js').ProjectedAnimation) {
   if (command.kind === 'presentation.removeAnimation') {
     removeAnimationById(context.slideRoot, validatedId(command.animationId, 'animationId'));
   } else if (command.kind === 'presentation.updateAnimation') {
@@ -31,7 +50,7 @@ export function applyPptxTimingTreeEdit(context: Record<string, any>, command: P
     const mediaBookmarkTrigger = validateAnimationMediaBookmarkTrigger(context, command, trigger);
     const triggerShapeId = animationTriggerShape(context, trigger, command.triggerShapeId);
     const effectSettings = validatePptxAnimationSettings({
-      ...((definition.effect as string) === 'color' ? { color: '#D97634' } : {}),
+      ...(definition.effect === 'color' ? { color: '#D97634' } : {}),
       ...(definition.effect === 'path' ? { motionPath: 'M 0 0 L 0.25 0 E' } : {}),
       ...command,
     }, preset);
@@ -53,7 +72,7 @@ export function applyPptxTimingTreeEdit(context: Record<string, any>, command: P
   }
 }
 
-export function ensureTimingRoot(context: Record<string, any>) {
+export function ensureTimingRoot(context: TimingContext) {
   const p = context.inspection.profile.presentationml;
   let timing = firstChild(context.slideRoot, 'timing');
   if (!timing) {
@@ -85,7 +104,7 @@ export function ensureTimingRoot(context: Record<string, any>) {
 
 // Media and animation commands share one immutable timing tree in the slide AST.
 // Only change the requested values, preserving unrecognised starts and repeats.
-export function applyPptxMediaTiming(context: Record<string, any>, media: any, previous: Record<string, any> | undefined) {
+export function applyPptxMediaTiming(context: TimingContext, media: Pick<PresentationDrawing, 'id' | 'type' | 'playback'>, previous: PresentationDrawing['playback']) {
   const { id: shapeId, type: kind, playback } = media;
   const pml = context.inspection.profile.presentationml;
   const parentTiming = firstChild(context.slideRoot, 'timing');
@@ -142,7 +161,7 @@ export function applyPptxMediaTiming(context: Record<string, any>, media: any, p
   }
 }
 
-function createMediaTimingNode(context: Record<string, any>, kind: string, shapeId: string, timing: OoxmlXmlElement) {
+function createMediaTimingNode(context: TimingContext, kind: string, shapeId: string, timing: OoxmlXmlElement) {
   const p = context.inspection.profile.presentationml;
   return ooxmlElement(ooxmlName(context.slideRoot.name.prefix, kind, p), [], [
     ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'cMediaNode', p), [
@@ -163,7 +182,7 @@ function createMediaTimingNode(context: Record<string, any>, kind: string, shape
   ]);
 }
 
-function addNativeAnimation(context: Record<string, any>, animation: Record<string, any>) {
+function addNativeAnimation(context: AnimationContext, animation: NewAnimation) {
   const p = context.inspection.profile.presentationml;
   const { timing, rootChildren } = ensureTimingRoot(context);
   const explicitIds = animation.animationId !== undefined || animation.behaviorTimeNodeId !== undefined;
@@ -221,12 +240,13 @@ function addNativeAnimation(context: Record<string, any>, animation: Record<stri
 // A playback engine can discard a preset attached directly to tmRoot when it rewrites a
 // slide. Store the native sequence, click group and navigation conditions
 // on the editable tree so reads, clipboard and both compilers see the same IDs.
-function attachMainEffect(context: Record<string, any>, timing: OoxmlXmlElement | undefined, effect: OoxmlXmlElement) {
+function attachMainEffect(context: AnimationContext, timing: OoxmlXmlElement | undefined, effect: OoxmlXmlElement) {
   const root = firstDescendant(timing, 'childTnLst')!;
   const branch = findParent(timing, effect);
+  if (!branch) return;
   const index = root.children.indexOf(branch);
   if (index < 0 || branch.name.localName !== 'par' || elementChildren(branch).length !== 1) return;
-  const node = (local: string, fields: Record<string, any> = {}, children: OoxmlXmlElement[] = []) => ooxmlElement(
+  const node = (local: string, fields: Record<string, string> = {}, children: OoxmlXmlElement[] = []) => ooxmlElement(
     ooxmlName(context.slideRoot.name.prefix, local, context.inspection.profile.presentationml),
     Object.entries(fields).map(([key, value]) => ({ name: ooxmlName('', key, ''), value })), children);
   const navigation = (list: string, evt: string) => node(list, {}, [
@@ -274,9 +294,10 @@ function isHoldGroup(time: OoxmlXmlElement | undefined) {
     && elementChildren(firstChild(time, 'stCondLst'), 'cond').length === 1;
 }
 
-function effectDefinition(preset: string, subtype: number) {
+function effectDefinition(preset: string, subtype?: number) {
   if (!Object.hasOwn(PPTX_EDITABLE_ANIMATIONS,preset)) throw new TypeError(`PPTX animation preset is unsupported: ${preset}`);
-  const definition=PPTX_EDITABLE_ANIMATIONS[preset as keyof typeof PPTX_EDITABLE_ANIMATIONS];
+  const definition=PPTX_EDITABLE_ANIMATIONS[preset];
+  if (!definition) throw new TypeError('Unknown PPTX animation preset');
   if (subtype===undefined) return definition;
   if (!['fly-in','crawl-in','fly-out','crawl-out'].includes(preset) || ![1,2,3,4,6,8,9,12].includes(subtype)) {
     throw new TypeError('PPTX directional animation requires a supported presetSubtype');
@@ -284,7 +305,7 @@ function effectDefinition(preset: string, subtype: number) {
   return {...definition,presetSubtype:subtype};
 }
 
-function validateEffectTarget(context: Record<string, any>,definition: Record<string, any>,shapeId: string) {
+function validateEffectTarget(context: AnimationContext,definition: PptxAnimationDefinition,shapeId: string) {
   if (!definition.textOnly)return;
   const text=context.textOf?context.textOf(shapeId):descendants(firstChild(context.requireShape(shapeId),'txBody')!,'t').map(elementText).join('');
   if(definition.effect==='count-up'&&!pptxNumericLabel(text))throw new TypeError('PPTX counter requires one numeric label');
@@ -294,7 +315,7 @@ function validateEffectTarget(context: Record<string, any>,definition: Record<st
 const trackNames=Object.freeze({
   x:'ppt_x',y:'ppt_y',stageY:'ppt_y',scaleX:'ppt_w',scaleY:'ppt_h',rotate:'r',opacity:'style.opacity',
 });
-function trackValue(type: string,value: string) {
+function trackValue(type: string,value: number) {
   if (type==='x'||type==='y') return '#ppt_'+type+'+('+value+')*#ppt_'+(type==='x'?'w':'h');
   if (type==='stageY') return '#ppt_y+('+value+')';
   if (type==='scaleX'||type==='scaleY') return '#'+trackNames[type]+'*('+value+')';
@@ -303,9 +324,9 @@ function trackValue(type: string,value: string) {
 
 // Every editable component owns a cBhvr ID and an exact copy of the target,
 // including any paragraph range. All value lists use PML's 0..100000 clock.
-function createTrackBehaviors(context: Record<string, any>, animation: Record<string, any>, time: any, target: Record<string, any>, nextId: (...args: any[]) => any) {
+function createTrackBehaviors(context: AnimationContext, animation: AnimationBehavior, time: OoxmlXmlElement, target: OoxmlXmlElement, nextId: () => string) {
   const namespace=context.inspection.profile.presentationml;
-  const p=(key: string,attrs: Record<string, any>={},children: OoxmlXmlNode[]=[])=>ooxmlElement(ooxmlName(context.slideRoot.name.prefix,key,namespace),
+  const p=(key: string,attrs: Record<string, string | number>={},children: OoxmlXmlNode[]=[])=>ooxmlElement(ooxmlName(context.slideRoot.name.prefix,key,namespace),
     Object.entries(attrs).map(([key,value])=>({name:ooxmlName('',key,''),value:String(value)})),children);
   const nodes=[];
   const common=(key: string)=>{
@@ -326,24 +347,24 @@ function createTrackBehaviors(context: Record<string, any>, animation: Record<st
     nodes.push(p('set',{},[common(key),p('to',{},[p('strVal',{val:value})])]));
   }
   for (const [type,values] of Object.entries(animation.tracks??{})) {
-    const items=(values as Record<string, any>).map((value: any,index: number)=>p('tav',{tm:Math.round(100000*index/((values as Record<string, any>).length-1))},
+    const items=values.map((value,index)=>p('tav',{tm:Math.round(100000*index/(values.length-1))},
       [p('val',{},[p('strVal',{val:trackValue(type,value)})])]));
     nodes.push(p('anim',{calcmode:'lin',valueType:'num'},[common(trackNames[type as keyof typeof trackNames]),p('tavLst',{},items)]));
   }
   return nodes;
 }
 
-function createBehaviors(context: Record<string, any>, animation: Record<string, any>, time: OoxmlXmlElement, target: OoxmlXmlElement, nextId: (...args: any[]) => any) {
+function createBehaviors(context: AnimationContext, animation: AnimationBehavior, time: OoxmlXmlElement, target: OoxmlXmlElement, nextId: () => string) {
   if(animation.tracks||animation.tint||animation.style) return createTrackBehaviors(context,animation,time,target,nextId);
   const first=createBehavior(context,animation,time,target);
-  const flags=animation.presetSubtype;
+  const flags=animation.presetSubtype ?? 0;
   if (!['fly-in','crawl-in','fly-out','crawl-out'].includes(animation.effect) || !(flags&5) || !(flags&10)) return [first];
   const companionTime=cloneOoxmlNode(time);
   setOoxmlAttribute(companionTime,ooxmlName('','id',''),nextId());
   return [first,createBehavior(context,{...animation,presetSubtype:flags&5},companionTime,cloneOoxmlNode(target))];
 }
 
-function createBehavior(context: Record<string, any>, animation: Record<string, any>, time: OoxmlXmlNode, target: OoxmlXmlNode) {
+function createBehavior(context: AnimationContext, animation: AnimationBehavior, time: OoxmlXmlElement, target: OoxmlXmlElement) {
   const p=context.inspection.profile.presentationml;
   return animation.effect === 'fade' || animation.filter
     ? ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'animEffect', p), [
@@ -369,9 +390,10 @@ function createBehavior(context: Record<string, any>, animation: Record<string, 
 
 // Retain the effect's trigger group, timing ID, build and precise text target.
 // Do not reinterpret composite or vendor-specific effects as a single action.
-function replaceEffect(context: Record<string, any>,timing: OoxmlXmlElement | undefined,animation: OoxmlXmlElement,previous: Record<string, any>,command: PresentationEdit) {
+function replaceEffect(context: AnimationContext,timing: OoxmlXmlElement | undefined,animation: OoxmlXmlElement,previous: import('../ast/timingModel.js').ProjectedAnimation,command: PresentationEdit) {
   const preset=command.preset===undefined?previous.preset:nonemptyString(command.preset,'preset');
   const definition=effectDefinition(preset,command.presetSubtype);
+  if (!previous.targetShapeId) throw new Error('PPTX animation has no shape target');
   validateEffectTarget(context,definition,previous.targetShapeId);
   const behaviors=firstChild(animation,'childTnLst');
   const items=elementChildren(behaviors);
@@ -382,8 +404,8 @@ function replaceEffect(context: Record<string, any>,timing: OoxmlXmlElement | un
   const common=firstChild(primary,'cBhvr');
   const target=firstChild(common,'tgtEl');
   const time=firstChild(common,'cTn');
-  const prior: Record<string, any>=PPTX_EDITABLE_ANIMATIONS[previous.preset as keyof typeof PPTX_EDITABLE_ANIMATIONS];
-  const expected=Object.keys(prior?.tracks??{}).map(key=>trackNames[key as keyof typeof trackNames]);
+  const prior=PPTX_EDITABLE_ANIMATIONS[previous.preset];
+  const expected: string[]=Object.keys(prior?.tracks??{}).map(key=>trackNames[key as keyof typeof trackNames]);
   if (prior?.style) expected.unshift(prior.style[0]);
   if (prior?.colorAttribute) expected.unshift(prior.colorAttribute);
   const knownProgram=expected.length===items.length&&items.every((item,index)=>
@@ -394,9 +416,9 @@ function replaceEffect(context: Record<string, any>,timing: OoxmlXmlElement | un
     throw new Error('PPTX cannot safely replace a composite animation');
   }
   const spare=items.slice(1).map(item=>attribute(firstDescendant(item,'cTn'),'id'));
-  const reserved: any[]=[];
+  const reserved: string[]=[];
   const effectSettings=validatePptxAnimationSettings({
-    ...((definition.effect as string)==='color'?{color:previous.color??'#D97634'}:{}),
+    ...(definition.effect==='color'?{color:previous.color??'#D97634'}:{}),
     ...(definition.effect==='path'?{motionPath:previous.motionPath??'M 0 0 L 0.25 0 E'}:{}),
     ...command,
   },preset);
@@ -418,15 +440,15 @@ function replaceEffect(context: Record<string, any>,timing: OoxmlXmlElement | un
   behaviors!.children.push(...replacements);
 }
 
-function createSpecialAnimation(context: Record<string, any>, animation: Record<string, any>, time: any, target: Record<string, any>) {
+function createSpecialAnimation(context: AnimationContext, animation: AnimationBehavior, time: OoxmlXmlElement, target: OoxmlXmlElement) {
   const p = context.inspection.profile.presentationml;
   const name = (local: string) => ooxmlName(context.slideRoot.name.prefix, local, p);
-  const attrs = (fields: Record<string, any>) => Object.entries(fields).map(([field, value]) => ({ name: ooxmlName('', field, ''), value }));
+  const attrs = (fields: Record<string, string>) => Object.entries(fields).map(([field, value]) => ({ name: ooxmlName('', field, ''), value }));
   const children = [time, target];
   if (['fly-in','crawl-in','fly-out','crawl-out'].includes(animation.effect)) {
     // Directions are bit flags for top, right, bottom and left. Diagonal
     // entrances animate both axes with parallel behavior nodes.
-    const flags=animation.presetSubtype;
+    const flags=animation.presetSubtype ?? 0;
     const horizontal=!!(flags&10);
     const axis=horizontal?'ppt_x':'ppt_y';
     const start=(flags&(horizontal?2:4)?'1+':'-')+(horizontal?'#ppt_w/2':'#ppt_h/2');
@@ -442,6 +464,7 @@ function createSpecialAnimation(context: Record<string, any>, animation: Record<
     ]);
   }
   if (animation.effect === 'path') {
+    if (!animation.effectSettings.motionPath) throw new Error('Missing PPTX motion path');
     return ooxmlElement(name('animMotion'), attrs({ origin: 'layout', pathEditMode: 'relative', path: animation.effectSettings.motionPath }), [
       ooxmlElement(name('cBhvr'), [], children),
     ]);
@@ -449,13 +472,14 @@ function createSpecialAnimation(context: Record<string, any>, animation: Record<
   children.push(ooxmlElement(name('attrNameLst'), [], [
     ooxmlElement(name('attrName'), [], [{ kind: 'text', value: animation.colorAttribute??'fillcolor' }]),
   ]));
+  if (!animation.effectSettings.color) throw new Error('Missing PPTX animation color');
   return ooxmlElement(name('animClr'), attrs({ clrSpc: 'rgb', dir: 'cw' }), [
     ooxmlElement(name('cBhvr'), [], children),
     ooxmlElement(name('to'), [], [animationColor(context, animation.effectSettings.color)]),
   ]);
 }
 
-function animationColor(context: Record<string, any>, rgb: string) {
+function animationColor(context: AnimationContext, rgb: string) {
   const drawing = context.inspection.profile.drawingml;
   return ooxmlElement(ooxmlName('a', 'srgbClr', drawing), [
     { name: ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), value: drawing },
@@ -463,7 +487,7 @@ function animationColor(context: Record<string, any>, rgb: string) {
   ]);
 }
 
-function setBouncePercent(target: OoxmlXmlElement | undefined, key: string, value: number) {
+function setBouncePercent(target: OoxmlXmlElement | undefined, key: string, value: number | undefined | null) {
   if (value === undefined) return;
   if (!target) {
     if (value === null) return;
@@ -488,7 +512,7 @@ function setBouncePercent(target: OoxmlXmlElement | undefined, key: string, valu
   setOoxmlAttribute(target,attr,String(Math.round(value*1000)/1000)+'%');
 }
 
-function setAnimationPacing(node: OoxmlXmlElement, settings: Record<string, any>) {
+function setAnimationPacing(node: OoxmlXmlElement, settings: EffectSettings) {
   setBouncePercent(node,'presetBounceEnd',settings.presetBounceEnd);
   if (settings.bounceEnd !== undefined) {
     const targets=elementChildren(firstChild(node,'childTnLst')).filter(child=>child.name.namespaceUri===node.name.namespaceUri
@@ -498,14 +522,14 @@ function setAnimationPacing(node: OoxmlXmlElement, settings: Record<string, any>
   if (settings.autoReverse !== undefined) {
     setOoxmlAttribute(node, ooxmlName('', 'autoRev', ''), settings.autoReverse === null ? undefined : settings.autoReverse ? '1' : '0');
   }
-  for (const [field, attributeName] of [['repeatTimes', 'repeatCount'], ['accelerate', 'accel'], ['decelerate', 'decel']]) {
+  for (const [field, attributeName] of [['repeatTimes', 'repeatCount'], ['accelerate', 'accel'], ['decelerate', 'decel']] as const) {
     const value = settings[field!];
     if (value === undefined) continue;
     setOoxmlAttribute(node, ooxmlName('', attributeName!, ''), value === null ? undefined : String(Math.round(value * 1000)));
   }
 }
 
-function setTextInterval(context: Record<string, any>,effect: OoxmlXmlElement,shapeId: string,milliseconds: string | number | boolean | undefined | null) {
+function setTextInterval(context: AnimationContext,effect: OoxmlXmlElement,shapeId: string,milliseconds: string | number | boolean | undefined | null) {
   if(milliseconds===undefined)return;
   const previous=firstChild(effect,'iterate');
   if(previous)removeNode(effect,previous);
@@ -519,10 +543,11 @@ function setTextInterval(context: Record<string, any>,effect: OoxmlXmlElement,sh
   insertBeforeNamedChildren(effect,iterate,['childTnLst','subTnLst']);
 }
 
-function setParagraphTarget(context: Record<string, any>,effect: OoxmlXmlElement,shapeId: string,{paragraphStart:start,paragraphEnd:end}: Record<string, any>) {
+function setParagraphTarget(context: AnimationContext,effect: OoxmlXmlElement,shapeId: string,{paragraphStart:start,paragraphEnd:end}: EffectSettings) {
   if (start===undefined) return;
-  const count=context.requireShape(shapeId).textBody?.paragraphs?.length;
-  if (start!==null && (!count || end>=count)) throw new RangeError('PPTX animation paragraph is outside the target text');
+  const shape=context.requireShape(shapeId);
+  const count='textBody' in shape ? shape.textBody?.paragraphs?.length : undefined;
+  if (start!==null && (!count || end == null || end>=count)) throw new RangeError('PPTX animation paragraph is outside the target text');
   const name=(key: string)=>ooxmlName(context.slideRoot.name.prefix,key,context.inspection.profile.presentationml);
   const targets=descendants(effect,'cBhvr').map(behaviorTarget);
   if (!targets.length || targets.some(node=>!node || attribute(node,'spid')!==shapeId)) {
@@ -547,7 +572,7 @@ function sharesBuild(timing: OoxmlXmlElement, effect: OoxmlXmlElement, shapeId: 
     descendants(node, 'cBhvr').some(behavior => attribute(behaviorTarget(behavior), 'spid') === shapeId));
 }
 
-function setAnimationTextBuild(context: Record<string, any>, timing: OoxmlXmlElement | undefined, effect: OoxmlXmlElement, shapeId: string, build: string | number | boolean | undefined | null) {
+function setAnimationTextBuild(context: AnimationContext, timing: OoxmlXmlElement | undefined, effect: OoxmlXmlElement, shapeId: string, build: string | number | boolean | undefined | null) {
   if (build === undefined) return;
   const p = context.inspection.profile.presentationml;
   const linked = attribute(effect, 'grpId');
@@ -588,7 +613,7 @@ function setAnimationTextBuild(context: Record<string, any>, timing: OoxmlXmlEle
   if (!previous) buildList.children.push(paragraph);
 }
 
-function updateAnimation(context: Record<string, any>, command: PresentationEdit, previous: Record<string, any>) {
+function updateAnimation(context: AnimationContext, command: PresentationEdit, previous: import('../ast/timingModel.js').ProjectedAnimation) {
   const timing = firstChild(context.slideRoot, 'timing');
   const animationId = validatedId(command.animationId, 'animationId');
   const animation = animationById(timing, animationId);
@@ -629,7 +654,7 @@ function updateAnimation(context: Record<string, any>, command: PresentationEdit
   }
   const gate = interactiveAnimationGate(timing, animation);
   const triggerShapeId = animationClickTarget(gate);
-  if (triggerShapeId) ensureInteractiveSequenceControls(context, timing, gate, triggerShapeId);
+  if (gate && triggerShapeId) ensureInteractiveSequenceControls(context, timing, gate, triggerShapeId);
   if (command.delayMs !== undefined) {
     const condition = ensureAnimationStartCondition(context, animation);
     setOoxmlAttribute(condition, ooxmlName('', 'delay', ''), String(nonnegativeInteger(command.delayMs, 'delayMs')));
@@ -643,7 +668,7 @@ function updateAnimation(context: Record<string, any>, command: PresentationEdit
     }
     const behaviorTime = firstDescendant(firstDescendant(timed, 'cBhvr'), 'cTn');
     if (behaviorTime) setOoxmlAttribute(behaviorTime, ooxmlName('', 'dur', ''), String(durationMs));
-    if((PPTX_EDITABLE_ANIMATIONS[(command.preset??previous.preset) as keyof typeof PPTX_EDITABLE_ANIMATIONS] as Record<string, any>)?.tracks||['fly-in','crawl-in','fly-out','crawl-out'].includes(command.preset??previous.preset)) {
+    if(PPTX_EDITABLE_ANIMATIONS[command.preset??previous.preset]?.tracks||['fly-in','crawl-in','fly-out','crawl-out'].includes(command.preset??previous.preset)) {
       for (const motion of elementChildren(firstChild(animation,'childTnLst'),'anim')) {
         const time=firstChild(firstChild(motion,'cBhvr'),'cTn');
         if(time)setOoxmlAttribute(time,ooxmlName('','dur',''),String(durationMs));
@@ -654,10 +679,13 @@ function updateAnimation(context: Record<string, any>, command: PresentationEdit
   const motionBehavior = firstDescendant(animation, 'animMotion');
   const settings = validatePptxAnimationSettings(command, colorBehavior ? (command.preset??previous.preset) : motionBehavior ? 'motion-path' : '');
   setAnimationPacing(animation, settings);
-  setTextInterval(context,animation,previous.targetShapeId,settings.textIntervalMs);
-  setParagraphTarget(context,animation,previous.targetShapeId,settings);
-  setAnimationTextBuild(context, timing, animation, previous.targetShapeId, settings.paragraphBuild);
-  if (settings.motionPath) setOoxmlAttribute(motionBehavior!, ooxmlName('', 'path', ''), settings.motionPath as string);
+  if (!previous.targetShapeId && (settings.textIntervalMs !== undefined || settings.paragraphStart !== undefined || settings.paragraphBuild !== undefined)) {
+    throw new Error('PPTX text animation has no shape target');
+  }
+  setTextInterval(context,animation,previous.targetShapeId ?? '',settings.textIntervalMs);
+  setParagraphTarget(context,animation,previous.targetShapeId ?? '',settings);
+  setAnimationTextBuild(context, timing, animation, previous.targetShapeId ?? '', settings.paragraphBuild);
+  if (settings.motionPath) setOoxmlAttribute(motionBehavior!, ooxmlName('', 'path', ''), settings.motionPath);
   if (settings.color) {
     const paint = firstChild(colorBehavior, 'to') ?? ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'to', context.inspection.profile.presentationml));
     for (const child of elementChildren(paint)) removeNode(paint, child);
@@ -666,7 +694,7 @@ function updateAnimation(context: Record<string, any>, command: PresentationEdit
   }
 }
 
-function animationTriggerShape(context: Record<string, any>, trigger: string, requestedShapeId: any) {
+function animationTriggerShape(context: AnimationContext, trigger: string, requestedShapeId: string | undefined) {
   if (trigger !== 'shapeClick') {
     if (requestedShapeId != null) throw new TypeError('PPTX shape trigger requires the shapeClick start');
     return undefined;
@@ -676,27 +704,27 @@ function animationTriggerShape(context: Record<string, any>, trigger: string, re
   return id;
 }
 
-function createAnimationShapeTarget(context: Record<string, any>, id: string) {
+function createAnimationShapeTarget(context: AnimationContext, id: string) {
   const p = context.inspection.profile.presentationml;
   return ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'tgtEl', p), [], [ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'spTgt', p), [
     { name: ooxmlName('', 'spid', ''), value: id },
   ])]);
 }
 
-function animationClickTarget(time: OoxmlXmlElement) {
+function animationClickTarget(time: OoxmlXmlElement | undefined) {
   const condition = elementChildren(firstChild(time,'stCondLst'),'cond').find(node =>
     attribute(node,'evt') === 'onClick' && firstDescendant(node,'spTgt'));
   return attribute(firstDescendant(condition,'spTgt'),'spid');
 }
 
-function interactiveClickCondition(context: Record<string, any>, shapeId: string) {
+function interactiveClickCondition(context: AnimationContext, shapeId: string) {
   return ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'cond', context.inspection.profile.presentationml), [
     { name:ooxmlName('', 'evt', ''), value:'onClick' },
     { name:ooxmlName('', 'delay', ''), value:'0' },
   ], [createAnimationShapeTarget(context, shapeId)]);
 }
 
-function ensureInteractiveSequenceControls(context: Record<string, any>, timing: OoxmlXmlElement | undefined, gate: OoxmlXmlElement, triggerShapeId: string) {
+function ensureInteractiveSequenceControls(context: AnimationContext, timing: OoxmlXmlElement | undefined, gate: OoxmlXmlElement, triggerShapeId: string) {
   const sequence = findParent(timing, gate);
   if (sequence?.name.localName !== 'seq') return;
   const name = (local: string) => ooxmlName(context.slideRoot.name.prefix, local, context.inspection.profile.presentationml);
@@ -729,7 +757,7 @@ function ensureInteractiveSequenceControls(context: Record<string, any>, timing:
   for (const effect of descendants(gate,'cTn')) ensureInteractiveFadeVisibility(context,timing,effect);
 }
 
-function ensureInteractiveFadeVisibility(context: Record<string, any>, timing: any, effect: OoxmlXmlElement) {
+function ensureInteractiveFadeVisibility(context: AnimationContext, timing: OoxmlXmlElement | undefined, effect: OoxmlXmlElement) {
   if (attribute(effect,'presetClass') !== 'entr') return;
   const children = firstChild(effect,'childTnLst')!;
   const fade = firstChild(children,'animEffect');
@@ -763,7 +791,7 @@ function interactiveAnimationGate(timing: OoxmlXmlElement | undefined,animation:
   }
 }
 
-function removeEmptyInteractiveGate(timing: any,gate: OoxmlXmlElement) {
+function removeEmptyInteractiveGate(timing: OoxmlXmlElement | undefined,gate: OoxmlXmlElement | undefined) {
   if (!gate) return;
   const references = new Set(descendants(timing,'tn').map(node => attribute(node,'val')));
   const pruneEmptyGroups = (list: OoxmlXmlElement | undefined) => {
@@ -844,7 +872,7 @@ function joinAdjacentMainSequences(timing: OoxmlXmlElement | undefined) {
   }
 }
 
-function setInteractiveAnimationGate(context: Record<string, any>,timing: OoxmlXmlElement | undefined,animation: OoxmlXmlElement,triggerShapeId: string | undefined) {
+function setInteractiveAnimationGate(context: AnimationContext,timing: OoxmlXmlElement | undefined,animation: OoxmlXmlElement,triggerShapeId: string | undefined) {
   const gate = interactiveAnimationGate(timing,animation);
   if ((!gate && !triggerShapeId) || (gate && triggerShapeId && animationClickTarget(gate) === triggerShapeId)) return;
   const parent = findParent(timing,animation);
@@ -882,7 +910,7 @@ function setInteractiveAnimationGate(context: Record<string, any>,timing: OoxmlX
   ensureInteractiveSequenceControls(context, timing, interactive, triggerShapeId);
 }
 
-function moveAnimation(context: Record<string, any>, command: PresentationEdit) {
+function moveAnimation(context: AnimationContext, command: PresentationEdit) {
   const timing = firstChild(context.slideRoot, 'timing');
   const animationId = validatedId(command.animationId, 'animationId');
   const animation = animationById(timing, animationId);
@@ -903,19 +931,23 @@ function moveAnimation(context: Record<string, any>, command: PresentationEdit) 
   }
   const branches = elementChildren(common.list).filter(branch => animationNodes(branch).length > 0);
   const shifted = branches.filter(branch => branch !== common.branch);
-  shifted.splice(shifted.indexOf(destinationBranch) + (position > sourceIndex ? 1 : 0), 0, common.branch!);
+  shifted.splice(shifted.indexOf(destinationBranch) + (position > sourceIndex ? 1 : 0), 0, common.branch);
   const effectOrder = [...effects];
   effectOrder.splice(sourceIndex, 1);
   effectOrder.splice(position, 0, animation);
-  const slots = common.list.children.flatMap((child: any, index: number) => branches.includes(child) ? [index] : []);
-  for (const [index, slot] of slots.entries()) common.list.children[slot] = shifted[index];
+  const slots = common.list.children.flatMap((child, index) => child.kind === 'element' && branches.includes(child) ? [index] : []);
+  for (const [index, slot] of slots.entries()) {
+    const replacement = shifted[index];
+    if (!replacement) throw new Error('Missing PPTX timing branch');
+    common.list.children[slot] = replacement;
+  }
   const actualOrder = animationNodes(timing);
   if (effectOrder.some((effect, index) => actualOrder[index] !== effect)) {
     throw new Error(`PPTX animation cannot be moved independently across native time-node groups: ${animationId}`);
   }
   const gate = interactiveAnimationGate(timing, animation);
   const triggerShapeId = animationClickTarget(gate);
-  if (triggerShapeId) ensureInteractiveSequenceControls(context, timing, gate, triggerShapeId);
+  if (gate && triggerShapeId) ensureInteractiveSequenceControls(context, timing, gate, triggerShapeId);
 }
 
 function animationNodes(root: OoxmlXmlElement | undefined) {
@@ -923,9 +955,9 @@ function animationNodes(root: OoxmlXmlElement | undefined) {
 }
 
 function branchPath(root: OoxmlXmlElement | undefined, effect: OoxmlXmlElement | undefined) {
-  const branches = [];
+  const branches: { list: OoxmlXmlElement; branch: OoxmlXmlElement }[] = [];
   for (let branch = effect, list = findParent(root, branch); list; branch = list, list = findParent(root, branch)) {
-    if (['tnLst', 'childTnLst', 'subTnLst'].includes(list.name.localName)) branches.push({ list, branch });
+    if (branch && ['tnLst', 'childTnLst', 'subTnLst'].includes(list.name.localName)) branches.push({ list, branch });
   }
   return branches;
 }
@@ -943,7 +975,7 @@ function animationTrigger(value = 'onClick') {
   return trigger;
 }
 
-function validateAnimationMediaBookmarkTrigger(context: Record<string, any>, command: PresentationEdit, trigger: string) {
+function validateAnimationMediaBookmarkTrigger(context: AnimationContext, command: PresentationEdit, trigger: string) {
   const hasMediaShapeId = command.mediaShapeId !== undefined;
   const hasBookmarkName = command.bookmarkName !== undefined;
   if (trigger !== 'mediaBookmark') {
@@ -961,7 +993,7 @@ function validateAnimationMediaBookmarkTrigger(context: Record<string, any>, com
   return Object.freeze({ mediaShapeId, bookmarkName });
 }
 
-function ensureAnimationStartCondition(context: Record<string, any>, animation: OoxmlXmlElement) {
+function ensureAnimationStartCondition(context: AnimationContext, animation: OoxmlXmlElement) {
   const p = context.inspection.profile.presentationml;
   const conditionList = firstChild(animation, 'stCondLst')
     ?? ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'stCondLst', p));
@@ -972,7 +1004,7 @@ function ensureAnimationStartCondition(context: Record<string, any>, animation: 
   return condition;
 }
 
-function createAnimationMediaBookmarkTarget(context: Record<string, any>, trigger: Record<string, any>) {
+function createAnimationMediaBookmarkTarget(context: AnimationContext, trigger: {mediaShapeId: string; bookmarkName: string}) {
   const p = context.inspection.profile.presentationml;
   return ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'tgtEl', p), [
     { name: ooxmlName('xmlns', 'p14', OOXML_NAMESPACE.xmlns), value: OOXML_NAMESPACE.powerpoint2010 },
@@ -992,7 +1024,7 @@ function removeAnimationMediaBookmarkTargets(condition: OoxmlXmlElement) {
   }
 }
 
-export function allocateTimeNodeId(timing: OoxmlXmlElement, reserved: any[] = []) {
+export function allocateTimeNodeId(timing: OoxmlXmlElement | undefined, reserved: readonly (string | undefined)[] = []) {
   const ids = [...descendants(timing,'cTn').map(node => attribute(node,'id')),...reserved];
   const maximum = ids.reduce((current,id) => {
     const value = Number(id);

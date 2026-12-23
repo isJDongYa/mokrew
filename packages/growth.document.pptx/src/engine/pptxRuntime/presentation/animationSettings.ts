@@ -2,7 +2,20 @@ import { pptxEffectPreset } from '@mokrew/pptx-shared/pptx-timeline';
 export const optionalAnimationFields = ['triggerShapeId', 'repeatTimes', 'accelerate', 'decelerate', 'bounceEnd', 'presetBounceEnd', 'autoReverse', 'color', 'motionPath', 'paragraphBuild', 'paragraphStart', 'paragraphEnd', 'textIntervalMs'] as const;
 
 export function validatePptxAnimationSettings(source: Record<string, unknown>, preset: string) {
-  const checked: Record<string, string | number | boolean | null> = {};
+  const checked: {
+    autoReverse?: boolean | null;
+    repeatTimes?: number | null;
+    accelerate?: number | null;
+    decelerate?: number | null;
+    bounceEnd?: number | null;
+    presetBounceEnd?: number | null;
+    color?: string;
+    motionPath?: string;
+    textIntervalMs?: number | null;
+    paragraphBuild?: 'p' | 'allAtOnce' | null;
+    paragraphStart?: number | null;
+    paragraphEnd?: number | null;
+  } = {};
   if (source.autoReverse !== undefined) {
     if (typeof source.autoReverse !== 'boolean' && source.autoReverse !== null) throw new TypeError('PPTX autoReverse must be boolean or null');
     checked.autoReverse = source.autoReverse;

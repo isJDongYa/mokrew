@@ -130,10 +130,10 @@ function materializeStructure(ast: PresentationSnapshot, sourceEntries: OoxmlArc
 export function pptxClipboardParts(ast: PresentationSnapshot, sourceEntries: Map<string, Uint8Array>, slideIds: Iterable<unknown>) {
   assertAst(ast);
   const selected = new Set(slideIds);
-  const slides = ast.presentation.slides.filter((slide: Record<string, any>) => selected.has(slide.id));
+  const slides = ast.presentation.slides.filter(slide => selected.has(slide.id));
   if (!slides.length || slides.length !== selected.size) throw new Error('复制的页面已失效。');
   const { entries, dirtyNodeIds, retiredTransitionParts } = materializeStructure(ast, sourceEntries, new Map(sourceEntries));
-  const subset = (edits: any[]) => (edits ?? []).filter(edit => !edit.slideId || selected.has(edit.slideId));
+  const subset = <T extends PresentationEdit>(edits: readonly T[] | undefined) => (edits ?? []).filter(edit => !edit.slideId || selected.has(edit.slideId));
   const pageAst = {
     ...ast, presentation: { ...ast.presentation, slides },
     shapeStructureEdits: subset(ast.shapeStructureEdits), tableEdits: subset(ast.tableEdits),
@@ -286,12 +286,12 @@ function materializeSlide(entries: Map<string, Uint8Array>, ast: PresentationSna
     kind: 'presentation.setSlideMasterShapes', slideId: slide.id, showMasterShapes: slide.showMasterShapes,
   }, boundSlideContext(entries, slide, bindings as Parameters<typeof boundSlideContext>[2]));
   if (dirtyNodeIds.has(slideNodeId) && fields.has('layout')) applyPptxSlideStructureEdit(entries, {
-    kind: 'presentation.setSlideLayout', slideId: slide.id, layoutPartPath: slide.layout.partPath, resetColorMap:fields.has('colorMap'),
+    kind: 'presentation.setSlideLayout', slideId: slide.id, layoutPartPath: slide.layout?.partPath, resetColorMap:fields.has('colorMap'),
   });
   if (dirtyNodeIds.has(slideNodeId) && fields.has('notes')) applyPptxNotesTextEdit(entries, {
     kind: 'presentation.setNotesText', slideId: slide.id, paragraphs: slide.notes.paragraphs, paragraphOrigins: slide.notes.paragraphOrigins,
   });
-  if (dirtyNodeIds.has(slideNodeId) && fields.has('background')) writePptxSlideBackground(entries, slide, ast.pictureFillAssets as Parameters<typeof writePptxSlideBackground>[2]);
+  if (dirtyNodeIds.has(slideNodeId) && fields.has('background')) writePptxSlideBackground(entries, slide, ast.pictureFillAssets);
   if (dirtyNodeIds.has(slideNodeId) && fields.has('transition')) writePptxSlideTransition(entries, slide, retiredTransitionParts);
   if (fields.has('animations')) writePptxTiming(entries, slide);
   const direct = new Map(flattenElements(slide.directElements ?? []).map((element) => [element.id, element]));
@@ -357,8 +357,11 @@ function materializeElement(entries: Map<string, Uint8Array>, ast: Record<string
     writePptxShapeGeometry(entries, slide.id, element.id, element.geometry,
       fields.has('geometryAdjustments'), fields.has('geometryPathPoints'), fields.has('geometryPreset'));
   }
-  if (fields.has('modelCamera')) writePptxModelCamera(entries,slide.id,element.id,
-    slide.models3d.find((model: Record<string, any>)=>model.drawingId===element.id));
+  if (fields.has('modelCamera')) {
+    const model = slide.models3d?.find(item => item.drawingId === element.id);
+    if (!model) throw new Error('Missing camera model for drawing ' + element.id);
+    writePptxModelCamera(entries, slide.id, element.id, model);
+  }
   if (fields.has('drawing3dMarkup')) writePptxDrawing3d(entries, slide.id, element.id, direct.drawing3dMarkup);
   if (fields.has('diagramMarkup') && direct.diagramMarkup) writePptxDiagram(entries,slide.id,element.id,direct.diagramMarkup,direct.diagramChangedSlots,ast.pictureFillAssets,ast.resourcePaths);
   for (const reset of ['theme','fill','line']) {
@@ -433,6 +436,7 @@ function materializePresentationProperties(entries: Map<string, Uint8Array>, ast
     kind: 'presentation.setViewProperties', ...ast.presentation.viewProperties,
   }, { fields: ast.dirtyFields?.[viewPropertiesId] });
   if (dirtyNodeIds.has(PPTX_PRINT_PROPERTIES_NODE)) {
+    if (!ast.presentation.printProperties) throw new Error('Missing edited PPTX print properties');
     writePptxPrintProperties(entries, ast.presentation.printProperties, ast.dirtyFields[PPTX_PRINT_PROPERTIES_NODE] ?? []);
   }
   if (dirtyNodeIds.has(PPTX_DEFAULTS_NODE)) writeDocumentDefaults(entries, ast.presentation as Parameters<typeof writeDocumentDefaults>[1], ast.dirtyFields[PPTX_DEFAULTS_NODE] ?? []);

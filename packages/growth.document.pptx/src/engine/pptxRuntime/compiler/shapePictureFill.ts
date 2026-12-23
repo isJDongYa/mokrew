@@ -4,7 +4,7 @@ import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { cloneOoxmlNode, ooxmlName, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
-import type { PictureFillAsset, ShapePictureFill } from '../ast/pictureFills.js';
+import type { PictureFillAsset, PictureFillProjection, ShapePictureFill } from '../ast/pictureFills.js';
 import { applyPptxSlideBackgroundEdit, reconcilePptxTextRelationships } from '../presentation/editorTextTransition.js';
 import {
   ensureShapeProperties, firstChildInNamespace, referencedPptxRelationshipIds, relativeTarget,
@@ -53,7 +53,7 @@ export function writePptxShapePictureFill(entries: Map<string, Uint8Array>, slid
 
 type ImageRelationship = { id: string; type: string; target: string; targetMode: 'Internal' };
 
-type BackgroundFill = ShapePictureFill | Readonly<{ kind: 'solid' | 'gradient' | 'pattern' | 'none' }>;
+type BackgroundFill = PictureFillProjection | Readonly<{ kind: 'solid' | 'gradient' | 'pattern' | 'none' | 'group' }>;
 
 export function writePptxSlideBackground(entries: Map<string, Uint8Array>,
   slide: { readonly id: string; readonly directBackground?: { readonly fill?: BackgroundFill } },
@@ -69,7 +69,7 @@ export function writePptxSlideBackground(entries: Map<string, Uint8Array>,
 }
 
 export function preparePptxPictureFill(context: ReturnType<typeof slideEditContext>, previous: ReturnType<typeof firstChildInNamespace>,
-  fill: ShapePictureFill, asset: PictureFillAsset | undefined, relationships: ImageRelationship[]) {
+  fill: PictureFillProjection, asset: PictureFillAsset | undefined, relationships: ImageRelationship[]) {
   const { entries } = context;
   const { profile } = context.inspection;
   let picture;

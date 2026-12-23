@@ -47,7 +47,7 @@ import { compileWorkbook } from './compiler/embeddedWorkbook.js';
 import { readPptxResourceBytes } from './ast/resourceBytes.js';
 import { exportPptxPictureSelection } from './render/pictureExport.js';
 import { pptxPagePixels } from './render/pageRaster.js';
-import { defaultPptxAgentScope, readPptxAgentView, readPptxSelection, selectPptxPage } from './ast/agentView.js';
+import { defaultPptxAgentScope, readPptxAgentView, readPptxSelection, selectSlideByIdOrPage } from './ast/agentView.js';
 import { capturePptxShapes } from './editor/shapeClipboard.js';
 import { previewPptxSvgPaint } from './editor/iconPaint.js';
 import { isPptxPreviewFontMime, readPptxEmbeddedFont } from './presentation/embeddedFonts.js';
@@ -102,7 +102,7 @@ function attachSession(filePath: string, input: Uint8Array, options: Record<stri
     if(request.view==='pptx-agent-resource' || !['page','layout','region','slide','shape','text','math','table','chart',
       'playback','diagram','comments','notes'].includes(scope) || !readNotes && scope==='notes' ||
       selector.compareSaved || scope==='slide' && selector.detail) deny();
-    const {slide}=selectPptxPage(ast.presentation as Parameters<typeof selectPptxPage>[0],selector,request.page);
+    const {slide}=selectSlideByIdOrPage(ast.presentation,selector,request.page);
     if(slide.hidden && !readHidden) deny();
   }
   const modificationGate = createPptxModificationGate(initialAst.modifyVerifier);
@@ -790,7 +790,7 @@ function attachSession(filePath: string, input: Uint8Array, options: Record<stri
     const ast = request.view === 'pptx-agent-ast';
     const page = request.view === 'pptx-agent-page';
     const image = request.view === 'pptx-agent-resource';
-    const target = page ? selectPptxPage(documentAst.presentation,request.selector ?? {},request.page) : undefined;
+    const target = page ? selectSlideByIdOrPage(documentAst.presentation,request.selector ?? {},request.page) : undefined;
     const size = page ? pptxPagePixels(documentAst.presentation.slideSize,request.selector ?? {}) : undefined;
     const resourceId = request.resource;
     return (result: Record<string, any>) => {

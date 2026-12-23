@@ -1,6 +1,6 @@
 import type { SlideTextSource, SlideMediaSource, TextInheritance } from '../presentation/presentationModel.js';
 import { pptxDictionary } from '../ast/dictionary.js';
-import type { PresentationDrawing, PresentationSlide } from '../presentationTypes.js';
+import type { PresentationDrawing } from '../presentationTypes.js';
 import type { OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
@@ -206,7 +206,7 @@ function cleanNodeMeta(nodeId: string, locator: string) {
   });
 }
 
-function decorateElements(elements: readonly PresentationDrawing[], slide: Pick<PresentationSlide, 'id' | 'partPath'>): readonly PresentationDrawing[] {
+function decorateElements(elements: readonly PresentationDrawing[], slide: { id: string; partPath: string }): readonly PresentationDrawing[] {
   return Object.freeze(elements.map((element) => Object.freeze({
     ...element,
     ...(element.children ? { children: decorateElements(element.children, slide) } : {}),

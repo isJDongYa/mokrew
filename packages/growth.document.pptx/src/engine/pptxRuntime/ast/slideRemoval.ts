@@ -1,5 +1,18 @@
 import type { Presentation, Shape, Slide } from './agentView.js';
-import type { PptxDrawingAction } from './drawingAction.js';
+type ActionShape = Pick<Shape, 'id' | 'textBody' | 'rows'> & {
+  readonly children?: readonly ActionShape[];
+  readonly clickAction?: Shape['clickAction'];
+  readonly hoverAction?: Shape['hoverAction'];
+};
+type ActionSlide = Pick<Slide, 'id' | 'partPath' | 'notes'> & {
+  readonly elements: readonly ActionShape[];
+  readonly inheritedElements?: readonly ActionShape[];
+  readonly comments?: { readonly length: number };
+  readonly modernComments?: { readonly length: number };
+};
+type ActionPresentation = Pick<Presentation, 'showProperties' | 'sections' | 'customShows'> & {
+  readonly slides: readonly ActionSlide[];
+};
 
 type Impact = Readonly<{
   source: 'section' | 'customShow' | 'range' | 'notes' | 'comments' | 'action' | 'presentation';
@@ -16,7 +29,7 @@ type Impact = Readonly<{
 
 // A page number refers to an ordinal, whereas native slide hyperlinks use
 // part identity. Never let a numeric jump silently follow the successor.
-export function pptxSlideRemoval(presentation: Presentation, target: Slide) {
+export function pptxSlideRemoval(presentation: ActionPresentation, target: ActionSlide) {
   const impacts: Impact[] = [];
   const page = presentation.slides.indexOf(target) + 1;
   if (!page) throw new Error('Unknown PPTX slide');
@@ -48,15 +61,19 @@ export function pptxSlideRemoval(presentation: Presentation, target: Slide) {
   }
   for (const slide of presentation.slides) {
     if (slide.id === target.id) continue;
-    function visit(shapes: readonly Shape[]) {
+    function visit(shapes: readonly ActionShape[]) {
       for (const shape of shapes) {
         const inspect = (owner: Readonly<Record<string, unknown>>, cellId?: string, paragraph?: number, run?: number) => {
           for (const trigger of ['click','hover'] as const) {
-            const action = (trigger === 'click' ? owner.clickAction ?? owner.hyperlink : owner.hoverAction) as PptxDrawingAction | undefined;
-            if (!action) continue;
-            const numeric = action.actionSetting?.kind === 'slideNumber' && action.actionSetting.slideNumber >= page;
-            if (!numeric && !((action.kind === 'slide' || (action as {kind:string}).kind === 'internal') && (action.targetSlideId
-              ? action.targetSlideId === target.id : action.target === target.partPath))) continue;
+            const action = trigger === 'click' ? owner.clickAction ?? owner.hyperlink : owner.hoverAction;
+            if (!action || typeof action !== 'object') continue;
+            const setting = 'actionSetting' in action && action.actionSetting;
+            const numeric = setting && typeof setting === 'object' && 'kind' in setting && setting.kind === 'slideNumber'
+              && 'slideNumber' in setting && typeof setting.slideNumber === 'number' && setting.slideNumber >= page;
+            const incoming = 'kind' in action && (action.kind === 'slide' || action.kind === 'internal')
+              && ('targetSlideId' in action && action.targetSlideId
+                ? action.targetSlideId === target.id : 'target' in action && action.target === target.partPath);
+            if (!numeric && !incoming) continue;
             impacts.push({source:'action', result:'blocked', id:slide.id, shapeId:shape.id, trigger,
               ...(cellId !== undefined ? {cellId} : {}), ...(paragraph !== undefined ? {paragraph, run} : {}),
               reason:numeric ? 'Page-number jump would change destination' : 'Clear or retarget the incoming slide action first'});

@@ -36,8 +36,8 @@ function editCustomShows(ast: PresentationSnapshot, command: PresentationEdit) {
     });
   }
   const index = shows.findIndex(({ id }: { id: string }) => id === command.customShowId);
-  if (index < 0) throw new Error(`PPTX custom show was not found: ${command.customShowId}`);
   const previous = shows[index];
+  if (!previous) throw new Error(`PPTX custom show was not found: ${command.customShowId}`);
   if (command.kind === 'presentation.deleteCustomShow') {
     const showProperties = ast.presentation.showProperties.selection.kind === 'customShow'
       && ast.presentation.showProperties.selection.id === previous.id
@@ -104,18 +104,19 @@ function editSections(ast: PresentationSnapshot, command: PresentationEdit) {
       const slides = ast.presentation.slides.map(({ id }: { id: string }) => id);
       const start = slides.indexOf(command.startSlideId);
       if (start < 0) throw new Error('PPTX section start slide was not found');
-      const owner = sections.findIndex((section: Record<string, any>) => section.slideIds.includes(command.startSlideId));
+      const owner = sections.findIndex((section) => section.slideIds.includes(command.startSlideId));
       if (owner >= 0) {
         const previous = sections[owner];
+        if (!previous) throw new Error('Missing PPTX section owner');
         const split = previous.slideIds.indexOf(command.startSlideId);
         slideIds = previous.slideIds.slice(split);
         after[owner] = Object.freeze({ ...previous, slideIds: Object.freeze(previous.slideIds.slice(0, split)) });
         position = owner + 1;
       } else {
-        const assigned = new Set(sections.flatMap((section: Record<string, any>) => section.slideIds));
-        const end = slides.findIndex((slide: any, index: number) => index > start && assigned.has(slide));
+        const assigned = new Set(sections.flatMap((section) => section.slideIds));
+        const end = slides.findIndex((slide, index: number) => index > start && assigned.has(slide));
         slideIds = slides.slice(start, end < 0 ? undefined : end);
-        if (end >= 0) position = sections.findIndex((section: Record<string, any>) => section.slideIds.includes(slides[end]));
+        if (end >= 0) position = sections.findIndex((section) => section.slideIds.includes(slides[end] ?? ''));
       }
     } else slideIds = sectionSlideIds(ast, command.slideIds, sections);
     const id = allocateSectionId(sections);
@@ -130,8 +131,8 @@ function editSections(ast: PresentationSnapshot, command: PresentationEdit) {
     });
   }
   const index = sections.findIndex(({ id }: { id: string }) => id === command.sectionId);
-  if (index < 0) throw new Error(`PPTX section was not found: ${command.sectionId}`);
   const previous = sections[index];
+  if (!previous) throw new Error(`PPTX section was not found: ${command.sectionId}`);
   if (command.kind === 'presentation.moveSection') {
     const destination = command.position;
     if (!Number.isSafeInteger(destination) || destination < 0 || destination >= sections.length) throw new RangeError('PPTX section position is out of range');
@@ -140,11 +141,11 @@ function editSections(ast: PresentationSnapshot, command: PresentationEdit) {
     after.splice(index, 1);
     after.splice(destination, 0, previous);
     const moving = new Set(previous.slideIds);
-    const slides = ast.presentation.slides.filter((slide: Record<string, any>) => !moving.has(slide.id));
+    const slides = ast.presentation.slides.filter((slide) => !moving.has(slide.id));
     const next = after.slice(destination + 1).find(section => section.slideIds.length)?.slideIds[0];
     const prior = after.slice(0, destination).findLast(section => section.slideIds.length)?.slideIds.at(-1);
-    const insertion = next ? slides.findIndex((slide: Record<string, any>) => slide.id === next) : prior ? slides.findIndex((slide: Record<string, any>) => slide.id === prior) + 1 : slides.length;
-    slides.splice(insertion < 0 ? slides.length : insertion, 0, ...ast.presentation.slides.filter((slide: Record<string, any>) => moving.has(slide.id)));
+    const insertion = next ? slides.findIndex((slide) => slide.id === next) : prior ? slides.findIndex((slide) => slide.id === prior) + 1 : slides.length;
+    slides.splice(insertion < 0 ? slides.length : insertion, 0, ...ast.presentation.slides.filter((slide) => moving.has(slide.id)));
     return collectionChange(ast, {
       collection: 'sections', after: Object.freeze(after), slideOrderDirty: true,
       itemNodeId: `pptx:section:${previous.id}`,
@@ -155,14 +156,14 @@ function editSections(ast: PresentationSnapshot, command: PresentationEdit) {
   }
   if (command.kind === 'presentation.mergeSections') {
     const targetIndex = sections.findIndex(({ id }: { id: string }) => id === command.targetSectionId);
-    if (Math.abs(index - targetIndex) !== 1 || targetIndex < 0) throw new RangeError('PPTX merge requires adjacent sections');
     const target = sections[targetIndex];
+    if (!target || Math.abs(index - targetIndex) !== 1) throw new RangeError('PPTX merge requires adjacent sections');
     const slides = new Set([...previous.slideIds, ...target.slideIds]);
-    const otherSections = sections.filter((section: any) => section !== previous && section !== target);
-    const members = ast.presentation.slides.filter((slide: Record<string, any>) => slides.has(slide.id)).map((slide: Record<string, any>) => slide.id);
+    const otherSections = sections.filter((section) => section !== previous && section !== target);
+    const members = ast.presentation.slides.filter((slide) => slides.has(slide.id)).map((slide) => slide.id);
     if (members.length) sectionSlideIds(ast, members, otherSections);
-    const after = sections.map((section: any) => section === target ? Object.freeze({ ...target, slideIds: Object.freeze(members) }) : section)
-      .filter((section: any) => section !== previous);
+    const after = sections.map((section) => section === target ? Object.freeze({ ...target, slideIds: Object.freeze(members) }) : section)
+      .filter((section) => section !== previous);
     return collectionChange(ast, {
       collection: 'sections', after: Object.freeze(after), itemNodeId: `pptx:section:${previous.id}`,
       structuralChange: { kind: 'delete', nodeId: `pptx:section:${previous.id}`, parentNodeId: 'pptx:presentation:sections' },
@@ -203,7 +204,16 @@ function editSections(ast: PresentationSnapshot, command: PresentationEdit) {
   });
 }
 
-function collectionChange(ast: PresentationSnapshot, options: Record<string, any>) {
+function collectionChange(ast: PresentationSnapshot, options: {
+  collection: 'sections' | 'customShows';
+  after: PresentationSnapshot['presentation']['sections' | 'customShows'];
+  presentationPatch?: Partial<PresentationSnapshot['presentation']>;
+  command?: PresentationEdit;
+  inverse: PresentationEdit;
+  structuralChange: { kind: string; nodeId: string; parentNodeId?: string; before?: number; after?: number };
+  itemNodeId: string;
+  slideOrderDirty?: boolean;
+}) {
   const rootNodeId = `pptx:presentation:${options.collection === 'customShows' ? 'custom-shows' : 'sections'}`;
   const rootMeta = dirtyNodeMeta(ast.meta);
   return Object.freeze({
@@ -228,7 +238,7 @@ function collectionChange(ast: PresentationSnapshot, options: Record<string, any
   });
 }
 
-function presentationSlideIds(ast: PresentationSnapshot, value: any[], label: string) {
+function presentationSlideIds(ast: PresentationSnapshot, value: string[], label: string) {
   if (!Array.isArray(value) || value.length === 0) throw new TypeError(`PPTX ${label} must be a non-empty array`);
   if (value.some((slideId) => typeof slideId !== 'string' || slideId.length === 0)) {
     throw new TypeError(`PPTX ${label} must contain non-empty slide identities`);
@@ -239,7 +249,7 @@ function presentationSlideIds(ast: PresentationSnapshot, value: any[], label: st
   return [...value];
 }
 
-function sectionSlideIds(ast: PresentationSnapshot, value: any, otherSections: any[]) {
+function sectionSlideIds(ast: PresentationSnapshot, value: string[], otherSections: PresentationSnapshot['presentation']['sections']) {
   const slideIds = presentationSlideIds(ast, value, 'section slideIds');
   if (new Set(slideIds).size !== slideIds.length) throw new TypeError('PPTX section slideIds must contain unique slide identities');
   const assigned = new Set(otherSections.flatMap((section) => section.slideIds));
@@ -254,8 +264,8 @@ function sectionSlideIds(ast: PresentationSnapshot, value: any, otherSections: a
   return slideIds;
 }
 
-function slideRelationshipIds(ast: PresentationSnapshot, slideIds: string[]) {
-  const byId = new Map(ast.presentation.slides.map((slide: Record<string, any>) => [slide.id, slide.relationshipId]));
+function slideRelationshipIds(ast: PresentationSnapshot, slideIds: readonly string[]) {
+  const byId = new Map(ast.presentation.slides.map((slide) => [slide.id, slide.relationshipId]));
   return Object.freeze(slideIds.map((slideId: string) => byId.get(slideId)).filter(Boolean));
 }
 
@@ -267,21 +277,21 @@ function collectionName(value: string, label: string) {
   return value;
 }
 
-function assertUniqueName(values: any[], name: string, label: string, excludedId?: unknown) {
+function assertUniqueName(values: readonly { name: string; id: string }[], name: string, label: string, excludedId?: unknown) {
   if (values.some((value) => value.id !== excludedId
     && value.name.toLocaleLowerCase() === name.toLocaleLowerCase())) {
     throw new Error(`PPTX ${label} already exists: ${name}`);
   }
 }
 
-function allocateNumericId(values: any[]) {
+function allocateNumericId(values: readonly { name: string; id: string }[]) {
   const used = new Set(values.map(({ id }) => id));
   let id = 1;
   while (used.has(String(id))) id += 1;
   return String(id);
 }
 
-function allocateSectionId(values: any[]) {
+function allocateSectionId(values: readonly { name: string; id: string }[]) {
   const used = new Set(values.map(({ id }) => id.toUpperCase()));
   for (let value = 1; value <= Number.MAX_SAFE_INTEGER; value += 1) {
     const id = `${SECTION_ID_PREFIX}${value.toString(16).toUpperCase().padStart(12, '0')}}`;

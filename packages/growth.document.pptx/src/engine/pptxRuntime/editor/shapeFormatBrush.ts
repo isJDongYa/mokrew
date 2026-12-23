@@ -53,7 +53,7 @@ export function paintPptxAstShapeFormat(ast: PresentationSnapshot, command: Pres
         overrideKeys: graph.model.contentTypes.overrideKeys },
       relationshipSets: [...destination.relationshipSets, ...graph.model.relationshipSets],
     },
-    addResource(partPath: string, mime: unknown) {
+    addResource(partPath: string, mime?: string) {
       resources.add(partPath);
       if (mime) mimeTypes[partPath] = mime;
       return partPath;

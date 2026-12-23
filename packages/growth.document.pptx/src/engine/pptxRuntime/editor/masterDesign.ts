@@ -22,13 +22,17 @@ const EMPTY = Object.freeze([]);
 export function editPptxAstMasterDesign(ast: PresentationSnapshot, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries) {
   const { presentation } = ast;
   const { masters, layouts } = presentation;
-  const master = masters.find((part: Record<string, any>) => part.partPath === command.masterPartPath);
-  const layout = layouts.find((part: Record<string, any>) => part.partPath === command.layoutPartPath);
-  const plan: Record<string, any> = newPptxDesignPlan(ast);
+  const master = masters.find((part) => part.partPath === command.masterPartPath);
+  const layout = layouts.find((part) => part.partPath === command.layoutPartPath);
+  const plan: ReturnType<typeof newPptxDesignPlan> & {
+    masterSamples?: ReturnType<typeof sampleMasterPlaceholders>;
+    layoutOrder?: readonly string[];
+    placeholder?: { shapeId: number; index: number };
+  } = newPptxDesignPlan(ast);
   const update = (kind: string, partPath: string, property: string | undefined, changes: Record<string, any>, extra: Record<string, any> = {}) =>
     finish(ast, { ...changes }, [{ kind, nodeId: 'pptx:design:' + partPath, ...(property ? { property } : {}) }], command, plan, extra);
-  const replaceMaster = (next: any) => Object.freeze(masters.map((item: any) => item === master ? next : item));
-  const replaceLayout = (next: any) => Object.freeze(layouts.map((item: any) => item === layout ? next : item));
+  const replaceMaster = (next: any) => Object.freeze(masters.map((item) => item === master ? next : item));
+  const replaceLayout = (next: any) => Object.freeze(layouts.map((item) => item === layout ? next : item));
 
   switch (command.kind) {
     case 'presentation.setSlideBackground': {
@@ -50,8 +54,8 @@ export function editPptxAstMasterDesign(ast: PresentationSnapshot, command: Pres
       const nextMasters = isLayout ? masters : replaceMaster(revised);
       const slides = Object.freeze(presentation.slides.map((slide: PresentationSlide) => {
         if ((isLayout ? slide.layout : slide.master)?.partPath !== target.partPath) return slide;
-        const parent = nextMasters.find((m: Record<string, any>) => m.partPath === slide.master?.partPath);
-        const template = nextLayouts.find((l: Record<string, any>) => l.partPath === slide.layout?.partPath);
+        const parent = nextMasters.find((m) => m.partPath === slide.master?.partPath);
+        const template = nextLayouts.find((l) => l.partPath === slide.layout?.partPath);
         const inheritedBackground = template?.background ?? parent?.background ??
           Object.freeze({ kind: 'properties', fill: Object.freeze({ kind: 'solid', color: '#FFFFFF' }) });
         const inheritedBackgroundOrigin = template?.background ? 'layout' : parent?.background ? 'master' : 'default';
@@ -75,35 +79,44 @@ export function editPptxAstMasterDesign(ast: PresentationSnapshot, command: Pres
       const themeSource = findTheme(presentation, original?.theme?.partPath);
       const themePartPath = themeSource || !duplicate ? plan.part('theme', 'theme') : undefined;
       const theme = themePartPath ? themeSource ? copyPptxThemeProjection(themeSource, { partPath: themePartPath }) : defaultTheme(themePartPath) : undefined;
-      const masterTheme = theme ? copyPptxThemeProjection(theme, { colorMap: duplicate ? original.theme?.colorMap ?? PPTX_DEFAULT_DESIGN_COLOR_MAP : PPTX_DEFAULT_DESIGN_COLOR_MAP }) : undefined;
-      const ownedLayouts = duplicate ? original.layoutPartPaths.map((part: string) => requirePart(layouts.find((item: Record<string, any>) => item.partPath === part), part, 'slide layout')) : [];
+      const masterTheme = theme ? copyPptxThemeProjection(theme, { colorMap: duplicate ? original?.theme?.colorMap ?? PPTX_DEFAULT_DESIGN_COLOR_MAP : PPTX_DEFAULT_DESIGN_COLOR_MAP }) : undefined;
+      const ownedLayouts = duplicate && original ? original.layoutPartPaths.map((part: string) => requirePart(layouts.find((item) => item.partPath === part), part, 'slide layout')) : [];
       const newLayoutParts = (duplicate ? ownedLayouts : [undefined]).map(() => plan.part('slideLayouts', 'slideLayout'));
-      const declarations = duplicate ? ownedLayouts.map((part: Record<string, any>, index: number) => {
-        const from = original.layoutDeclarations.find((item: Record<string, any>) => item.partPath === part.partPath);
+      function layoutPart(index: number) {
+        const path = newLayoutParts[index];
+        if (!path) throw new Error('Missing PPTX layout allocation');
+        return path;
+      }
+      const declarations = duplicate ? ownedLayouts.map((part, index: number) => {
+        const from = original?.layoutDeclarations.find((item) => item.partPath === part.partPath);
         if (!from) throw new Error('PPTX slide layout has no owning relationship: ' + part.partPath);
-        return Object.freeze({ ...from, partPath: newLayoutParts[index], ...(from.id ? { id: String(plan.id()) } : {}) });
-      }) : [Object.freeze({ id: String(plan.id()), partPath: newLayoutParts[0], relationshipId: 'rId1' })];
+        return Object.freeze({ ...from, partPath: layoutPart(index), ...(from.id ? { id: String(plan.id()) } : {}) });
+      }) : [Object.freeze({ id: String(plan.id()), partPath: layoutPart(0), relationshipId: 'rId1' })];
       if (command.sampleLanguage !== undefined) {
         if (duplicate || !['zh', 'en'].includes(command.sampleLanguage)) throw new TypeError('Invalid master sample language');
         plan.masterSamples = sampleMasterPlaceholders(presentation.slideSize, command.sampleLanguage);
       }
-      const nextMaster = Object.freeze({ ...(duplicate ? original : emptyDesign()), id: String(id),
+      const nextMaster = Object.freeze({ ...(duplicate && original ? original : emptyDesign()), id: String(id),
         ...(plan.masterSamples ? { elements: plan.masterSamples } : {}),
         relationshipId: plan.relation(ast.source.presentationPart, partPath, 'Master' + id), name, partPath,
         ...(masterTheme ? { theme: masterTheme } : {}), layoutPartPaths: Object.freeze(newLayoutParts), layoutDeclarations: Object.freeze(declarations),
       });
       const stagedLayouts = duplicate ? ownedLayouts.map((from: DesignPart, index: number) => {
-        const { partPath, relationshipId, id } = declarations[index];
+        const declaration = declarations[index];
+        if (!declaration) throw new Error('Missing PPTX layout declaration');
+        const { partPath, relationshipId, id } = declaration;
         const layoutTheme = from.theme && theme ? copyPptxThemeProjection(from.theme, { partPath: theme.partPath }) : from.theme;
         return withLayoutProjection(Object.freeze({ ...from, partPath, relationshipId, id, theme: layoutTheme }), nextMaster);
       }) : [blankLayout(nextMaster, declarations[0], 'Blank', 'blank', plan)];
-      const clonedStyles = { ...ast.textInheritance.parts };
+      const clonedStyles = { ...ast.textInheritance?.parts };
       const identities = { ...ast.masterDesignIdentities };
-      if (duplicate) {
-        clonedStyles[partPath] = clonedStyles[original.partPath];
+      if (duplicate && original) {
+        const originalStyles = clonedStyles[original.partPath];
+        if (originalStyles) clonedStyles[partPath] = originalStyles;
         for (const [index, source] of ownedLayouts.entries()) {
-          clonedStyles[newLayoutParts[index]] = clonedStyles[source.partPath];
-          identities[newLayoutParts[index]] = identities[source.partPath];
+          const styles = clonedStyles[source.partPath], identity = identities[source.partPath];
+          if (styles) clonedStyles[layoutPart(index)] = styles;
+          if (identity) identities[layoutPart(index)] = identity;
         }
       }
       return update('insert', partPath, undefined, { masters: Object.freeze([...masters, nextMaster]),
@@ -112,38 +125,38 @@ export function editPptxAstMasterDesign(ast: PresentationSnapshot, command: Pres
         masterDesignIdentities: Object.freeze(identities) });
     }
     case 'presentation.renameSlideMaster': {
-      requirePart(master, command.masterPartPath, 'slide master');
+      if (!master) throw new Error('PPTX slide master was not found: ' + String(command.masterPartPath));
       const name = designName(command.name);
       if (master.name === name) return unchanged(ast);
       const renamed = Object.freeze({ ...master, name });
       const masterReference = pptxPartReference(renamed);
       return update('property', master.partPath, 'name', { masters: replaceMaster(renamed),
-        layouts: Object.freeze(layouts.map((part: Record<string, any>) => part.master?.partPath === master.partPath ? Object.freeze({ ...part, master: masterReference }) : part)),
+        layouts: Object.freeze(layouts.map((part) => part.master?.partPath === master.partPath ? Object.freeze({ ...part, master: masterReference }) : part)),
         slides: Object.freeze(presentation.slides.map((slide: PresentationSlide) => slide.master?.partPath === master.partPath ? Object.freeze({ ...slide, master: masterReference }) : slide)),
       });
     }
     case 'presentation.setSlideMasterPreserve': {
-      requirePart(master, command.masterPartPath, 'slide master');
+      if (!master) throw new Error('PPTX slide master was not found: ' + String(command.masterPartPath));
       if (typeof command.preserve !== 'boolean') throw new TypeError('PPTX preserve flag must be a boolean');
       if (master.preserve === command.preserve) return unchanged(ast);
       return update('property', master.partPath, 'preserve', { masters: replaceMaster(Object.freeze({ ...master, preserve: command.preserve })) });
     }
     case 'presentation.deleteSlideMaster': {
-      requirePart(master, command.masterPartPath, 'slide master');
+      if (!master) throw new Error('PPTX slide master was not found: ' + String(command.masterPartPath));
       if (!master.relationshipId) throw new Error('PPTX slide master has no independent declaration');
       const owners = new Set([master.partPath, ...master.layoutPartPaths]);
-      if (presentation.slides.some((slide: PresentationSlide) => slide.master?.partPath === master.partPath || owners.has(slide.layout?.partPath))
+      if (presentation.slides.some((slide: PresentationSlide) => slide.master?.partPath === master.partPath || owners.has(slide.layout?.partPath ?? ''))
         || externallyUsed(ast, owners, [ast.source.presentationPart], true)) throw new Error('A PPTX slide master in use cannot be deleted');
       const themePart = master.theme?.partPath;
       const keepTheme = !themePart || [...masters, ...presentation.notesMasters, ...presentation.handoutMasters]
         .some(part => part !== master && part.theme?.partPath === themePart) || externallyUsed(ast, new Set([themePart]), [...owners]);
-      return update('delete', master.partPath, undefined, { masters: Object.freeze(masters.filter((part: Record<string, any>) => part !== master)),
-        layouts: Object.freeze(layouts.filter((part: Record<string, any>) => !owners.has(part.partPath))),
-        themes: keepTheme ? presentation.themes : Object.freeze(presentation.themes.filter((part: Record<string, any>) => part.partPath !== themePart)),
+      return update('delete', master.partPath, undefined, { masters: Object.freeze(masters.filter((part) => part !== master)),
+        layouts: Object.freeze(layouts.filter((part) => !owners.has(part.partPath))),
+        themes: keepTheme ? presentation.themes : Object.freeze(presentation.themes.filter((part) => part.partPath !== themePart)),
       });
     }
     case 'presentation.addSlideLayout': {
-      requirePart(master, command.masterPartPath, 'slide master');
+      if (!master) throw new Error('PPTX slide master was not found: ' + String(command.masterPartPath));
       const name = designName(command.name);
       const partPath = plan.part('slideLayouts', 'slideLayout');
       const id = plan.id();
@@ -154,8 +167,8 @@ export function editPptxAstMasterDesign(ast: PresentationSnapshot, command: Pres
     }
     case 'presentation.moveSlideLayout':
     case 'presentation.deleteSlideLayout': {
-      requirePart(layout, command.layoutPartPath, 'slide layout');
-      const owner = requirePart(masters.find((part: Record<string, any>) => part.partPath === layout.master?.partPath), layout.master?.partPath, 'slide master');
+      if (!layout) throw new Error('PPTX slide layout was not found: ' + String(command.layoutPartPath));
+      const owner = requirePart(masters.find((part) => part.partPath === layout.master?.partPath), layout.master?.partPath, 'slide master');
       const declarations = [...owner.layoutDeclarations];
       const index = declarations.findIndex(part => part.partPath === layout.partPath);
       const deleting = command.kind === 'presentation.deleteSlideLayout';
@@ -166,21 +179,23 @@ export function editPptxAstMasterDesign(ast: PresentationSnapshot, command: Pres
       } else {
         const { position } = command;
         const declared = declarations.filter(part => part.id);
-        if (index < 0 || !declarations[index].id || !Number.isSafeInteger(position) || position < 0 || position >= declared.length) {
+        const selected = declarations[index];
+        if (!selected?.id || !Number.isSafeInteger(position) || position < 0 || position >= declared.length) {
           throw new RangeError('PPTX layout position is outside the slide master');
         }
         if (index === position) return unchanged(ast);
-        declarations.splice(position, 0, declarations.splice(index, 1)[0]);
+        declarations.splice(index, 1);
+        declarations.splice(position, 0, selected);
         plan.layoutOrder = Object.freeze(declarations.filter(part => part.id).map(part => part.relationshipId));
       }
       const next = withDeclarations(owner, declarations);
       return update(deleting ? 'delete' : 'move', layout.partPath, undefined, {
-        masters: Object.freeze(masters.map((part: Record<string, any>) => part === owner ? next : part)),
-        ...(deleting ? { layouts: Object.freeze(layouts.filter((part: Record<string, any>) => part !== layout)) } : {}),
+        masters: Object.freeze(masters.map((part) => part === owner ? next : part)),
+        ...(deleting ? { layouts: Object.freeze(layouts.filter((part) => part !== layout)) } : {}),
       });
     }
     case 'presentation.renameSlideLayout': {
-      requirePart(layout, command.layoutPartPath, 'slide layout');
+      if (!layout) throw new Error('PPTX slide layout was not found: ' + String(command.layoutPartPath));
       const name = designName(command.name);
       if (layout.name === name) return unchanged(ast);
       const next = Object.freeze({ ...layout, name });
@@ -190,7 +205,7 @@ export function editPptxAstMasterDesign(ast: PresentationSnapshot, command: Pres
     }
     case 'presentation.addLayoutPlaceholder':
     case 'presentation.setLayoutPlaceholder': {
-      requirePart(layout, command.layoutPartPath, 'slide layout');
+      if (!layout) throw new Error('PPTX slide layout was not found: ' + String(command.layoutPartPath));
       const adding = command.kind === 'presentation.addLayoutPlaceholder';
       const type = command.type;
       if ((adding || type !== undefined) && !PPTX_LAYOUT_PLACEHOLDER_TYPES.has(type)) throw new TypeError('Invalid PPTX placeholder type');
@@ -205,7 +220,7 @@ export function editPptxAstMasterDesign(ast: PresentationSnapshot, command: Pres
         // The max unsigned placeholder index is the reserved field sentinel, not an authored slot.
         const shapeId = nextUnsigned(drawingIds, 1);
         const titleWithoutSlot = (type === 'title' || type === 'ctrTitle') && !indices.includes(0);
-        const index = titleWithoutSlot ? 0 : nextUnsigned(indices.filter(index => index !== 0xffffffff), 0, 0xfffffffe);
+        const index = titleWithoutSlot ? 0 : nextUnsigned(indices.filter((index): index is number => index !== undefined && index !== 0xffffffff), 0, 0xfffffffe);
         plan.placeholder = Object.freeze({ shapeId, index });
         if (command.vertical !== undefined && (typeof command.vertical !== 'boolean' || !['obj','body'].includes(type))) {
           throw new TypeError('Vertical placeholders require a content or text slot');
@@ -227,7 +242,7 @@ export function editPptxAstMasterDesign(ast: PresentationSnapshot, command: Pres
         if (!target) throw new Error('PPTX design placeholder was not found');
         if (elements === layout.elements) return unchanged(ast);
       }
-      const owner = masters.find((part: Record<string, any>) => part.partPath === layout.master?.partPath);
+      const owner = masters.find((part) => part.partPath === layout.master?.partPath);
       const next = withLayoutProjection(Object.freeze({ ...layout, elements }), owner);
       const nativeBodies = { ...ast.textBodiesBySlide };
       let dirtyFields = ast.dirtyFields;
@@ -261,16 +276,16 @@ export function editPptxAstMasterDesign(ast: PresentationSnapshot, command: Pres
 }
 
 export function newPptxDesignPlan(ast: PresentationSnapshot) {
-  const parts: any[] = [];
+  const parts: string[] = [];
   const ids: number[] = [];
-  const relations: any[] = [];
+  const relations: { owner: string; destination: string; id: string }[] = [];
   const designEdits = ast.structuralEdits.filter((edit: Record<string, any>) => edit.kind === 'pptx.masterDesign' || edit.kind === 'pptx.themeDesign');
   const designParts = [...ast.presentation.masters, ...ast.presentation.layouts, ...ast.presentation.themes].map(part => part.partPath);
   const key = (part: string) => decodeURIComponent(part).normalize('NFC').toLocaleLowerCase('en-US');
-  const reserved = new Set([...ast.source.parts.map((part: Record<string, any>) => part.partPath), ...designParts, ...designEdits.flatMap((edit: Record<string, any>) => edit.parts)]
+  const reserved = new Set([...ast.source.parts.map((part) => part.partPath), ...designParts, ...designEdits.flatMap((edit: Record<string, any>) => edit.parts)]
     .map(key));
   const used = new Set([
-    ...ast.presentation.masters.flatMap((part: Record<string, any>) => [part.id, ...part.layoutDeclarations.map((item: Record<string, any>) => item.id)]),
+    ...ast.presentation.masters.flatMap((part) => [part.id, ...part.layoutDeclarations.map((item) => item.id)]),
     ...designEdits.flatMap((edit: Record<string, any>) => edit.ids),
   ].map(Number));
   return {
@@ -311,12 +326,12 @@ export function newPptxDesignPlan(ast: PresentationSnapshot) {
 function finish(ast: PresentationSnapshot, fields: Record<string, any>, changes: Record<string, any>, command: PresentationEdit, plan: Record<string, any> | undefined, extra: Record<string, any> = {}) {
   const meta = createNodeMeta({ ...ast.meta, dirtyState: 'modified' });
   const changedNodeIds = Object.freeze(changes.map((change: Record<string, any>) => change.nodeId));
-  const presentation: Record<string, any> = { ...ast.presentation, ...fields, meta };
+  const presentation = { ...ast.presentation, ...fields, meta };
   if (fields.layouts || fields.masters) {
-    const layouts = new Map(presentation.layouts.map((layout: Record<string, any>) => [layout.partPath, layout]));
+    const layouts = new Map(presentation.layouts.map((layout) => [layout.partPath, layout]));
     const order = [...new Set([...presentation.slides.flatMap((slide: PresentationSlide) => slide.layout?.partPath ? [slide.layout.partPath] : []),
-      ...presentation.masters.flatMap((master: Record<string, any>) => master.layoutPartPaths), ...layouts.keys()])];
-    presentation.layouts = Object.freeze(order.flatMap(part => layouts.has(part) ? [layouts.get(part)] : []));
+      ...presentation.masters.flatMap((master) => master.layoutPartPaths), ...layouts.keys()])];
+    presentation.layouts = Object.freeze(order.flatMap(part => { const layout = layouts.get(part); return layout ? [layout] : []; }));
   }
   const structuralEdits = !plan ? ast.structuralEdits : Object.freeze([...ast.structuralEdits, Object.freeze({
     kind: 'pptx.masterDesign',
@@ -337,7 +352,7 @@ function unchanged(ast: PresentationSnapshot) {
   return Object.freeze({ ast, changed: false, changedNodeIds: EMPTY });
 }
 
-function requirePart(part: Record<string, any>, path: string, name: string) {
+function requirePart<T extends DesignPart>(part: T | undefined, path: string | undefined, name: string) {
   if (!part) throw new Error('PPTX ' + name + ' was not found: ' + String(path));
   return part;
 }
@@ -353,18 +368,19 @@ function emptyDesign() {
   return { preserve: false, showMasterShapes: true, showMasterPlaceholderAnimations: true, elements: EMPTY };
 }
 
-function withDeclarations(master: Record<string, any>, declarations: any[]) {
+function withDeclarations(master: PresentationSnapshot['presentation']['masters'][number], declarations: readonly import('../presentation/package.js').PptxRelatedPart[]) {
   return Object.freeze({ ...master, layoutDeclarations: Object.freeze(declarations),
     layoutPartPaths: Object.freeze(declarations.map(part => part.partPath)) });
 }
 
-function blankLayout(master: DesignPart, declaration: Record<string, any>, name: string, type: string, plan: Record<string, any>) {
+function blankLayout(master: DesignPart, declaration: import('../presentation/package.js').PptxRelatedPart | undefined, name: string, type: string, plan: ReturnType<typeof newPptxDesignPlan>) {
+  if (!declaration) throw new Error('Missing PPTX layout declaration');
   plan.relations.push(Object.freeze({ owner: declaration.partPath, destination: master.partPath, id: 'rId1' }));
   return Object.freeze({ ...emptyDesign(), ...declaration, name, type, master: pptxPartReference(master),
     ...(master.theme ? { theme: master.theme } : {}), effectiveElements: EMPTY });
 }
 
-function withLayoutProjection(layout: DesignPart, master: DesignPart) {
+function withLayoutProjection(layout: DesignPart, master: DesignPart | undefined) {
   return Object.freeze({ ...layout, ...(master ? { master: pptxPartReference(master),
     effectiveElements: resolvePptxSlidePlaceholders(layout.elements, [], master.elements, {
       directPartPath: layout.partPath, masterPartPath: master.partPath,
@@ -372,7 +388,7 @@ function withLayoutProjection(layout: DesignPart, master: DesignPart) {
   } : {}) });
 }
 
-function projectSlidePlaceholders(slide: PresentationSlide, directElements: readonly any[], layout: Record<string, any>, master: Record<string, any>) {
+function projectSlidePlaceholders(slide: PresentationSlide, directElements: readonly PresentationDrawing[], layout: DesignPart | undefined, master: DesignPart | undefined) {
   return Object.freeze({ ...slide, directElements,
     elements: resolvePptxSlidePlaceholders(directElements, layout?.elements ?? [], master?.elements ?? [], {
       directPartPath: slide.partPath, layoutPartPath: layout?.partPath, masterPartPath: master?.partPath,
@@ -380,7 +396,7 @@ function projectSlidePlaceholders(slide: PresentationSlide, directElements: read
   });
 }
 
-function externallyUsed(ast: PresentationSnapshot, parts: Set<string>, exceptions: any[], ignoreSlides = false) {
+function externallyUsed(ast: PresentationSnapshot, parts: Set<string>, exceptions: string[], ignoreSlides = false) {
   const except = new Set(exceptions);
   if (ignoreSlides) for (const part of ast.source.parts) if (part.contentType?.endsWith('.slide+xml')) except.add(part.partPath);
   const index = pptxSourceGraph(ast.source);
@@ -406,7 +422,7 @@ function nextUnsigned(values: number[], minimum: number, limit = 0xffffffff) {
   return max + 1;
 }
 
-function newPlaceholder(shapeId: number, index: string | number, type: string, bounds: { x: number; y: number; width: number; height: number }, vertical = false) {
+function newPlaceholder(shapeId: number, index: number, type: string, bounds: { x: number; y: number; width: number; height: number }, vertical = false) {
   return Object.freeze({ type: 'shape', id: String(shapeId), name: 'Placeholder ' + index,
     bounds, rotation: 0, flipHorizontal: false, flipVertical: false, transformExplicit: true,
     locks: Object.freeze({ noGrp: true }), placeholder: Object.freeze({ type, index, ...(vertical ? { orientation: 'vert' } : {}) }), text: '',
@@ -415,7 +431,7 @@ function newPlaceholder(shapeId: number, index: string | number, type: string, b
   });
 }
 
-function sampleMasterPlaceholders({ width, height }: Record<string, any>, language: string) {
+function sampleMasterPlaceholders({ width, height }: { width: number; height: number }, language: string) {
   const zh = language === 'zh';
   function sample(index: number, type: string, top: number, extent: number, lines: string[]) {
     const bounds = Object.freeze({ x: Math.round(width * .06), y: Math.round(height * top),
@@ -447,8 +463,8 @@ function defaultTheme(partPath: string) {
   });
 }
 
-function findTheme(presentation: Record<string, any>, partPath: string | undefined) {
-  return presentation.themes.find((part: Record<string, any>) => part.partPath === partPath);
+function findTheme(presentation: PresentationSnapshot['presentation'], partPath: string | undefined) {
+  return presentation.themes.find((part) => part.partPath === partPath);
 }
 
 export function isPptxThemeShared(ast: PresentationSnapshot, themePart: string, sourceMaster: string) {
@@ -461,12 +477,12 @@ export function isPptxThemeShared(ast: PresentationSnapshot, themePart: string, 
     && owner !== themePart && !retired.has(owner) && !(current.has(owner) && link.type.endsWith('/theme')));
 }
 
-function editMasterFonts(ast: PresentationSnapshot, command: PresentationEdit, master: DesignPart, plan: Record<string, any>, update: (...args: any[]) => any) {
-  requirePart(master, command.masterPartPath, 'slide master');
+function editMasterFonts(ast: PresentationSnapshot, command: PresentationEdit, master: DesignPart | undefined, plan: Record<string, any>, update: (...args: any[]) => any) {
+  if (!master) throw new Error('PPTX slide master was not found: ' + String(command.masterPartPath));
   const { presentation } = ast;
   const previous = master.theme;
   const theme = findTheme(presentation, previous?.partPath);
-  if (!theme || !theme.fonts) throw new Error('PPTX master has no independent theme font scheme');
+  if (!theme?.partPath || !theme.fonts) throw new Error('PPTX master has no independent theme font scheme');
   const name = command.name === undefined ? theme.fontSchemeName : designName(command.name);
   const values = { ...theme.fonts };
   for (const field of PPTX_DESIGN_FONT_FIELDS) {
@@ -485,13 +501,13 @@ function editMasterFonts(ast: PresentationSnapshot, command: PresentationEdit, m
   const projectTheme = (value: PresentationTheme | undefined) => value && sameTheme(value) ? copyPptxThemeProjection(value, usesFonts(value) ? patch : { partPath }) : value;
   const projectElements = (elements: readonly PresentationDrawing[], value: PresentationTheme | undefined) => usesFonts(value) ? refreshProjectedFontFaces(elements, fonts) : elements;
   const nextMaster = Object.freeze({ ...master, theme: projectTheme(previous), elements: projectElements(master.elements, previous) });
-  const belongs = (part: Record<string, any>) => part.master?.partPath === master.partPath;
+  const belongs = (part: { master?: { partPath: string } }) => part.master?.partPath === master.partPath;
   const tableThemes = { ...presentation.tableStyles?.themes };
   const slides = Object.freeze(presentation.slides.map((slide: PresentationSlide) => {
     if (!belongs(slide)) return slide;
     const theme = projectTheme(slide.theme);
     const tableStyleThemeKey = pptxTableStyleThemeKey(theme);
-    const tableStyle = tableThemes[slide.tableStyleThemeKey];
+    const tableStyle = slide.tableStyleThemeKey && tableThemes[slide.tableStyleThemeKey];
     if (tableStyle && !tableThemes[tableStyleThemeKey]) tableThemes[tableStyleThemeKey] = tableStyle;
     return Object.freeze({ ...slide, theme, tableStyleThemeKey,
       elements: projectElements(slide.elements, slide.theme), directElements: projectElements(slide.directElements, slide.theme),
@@ -499,14 +515,14 @@ function editMasterFonts(ast: PresentationSnapshot, command: PresentationEdit, m
     });
   }));
   return update('property', master.partPath, 'themeFonts', {
-    masters: Object.freeze(presentation.masters.map((part: Record<string, any>) => part === master ? nextMaster : part)),
-    layouts: Object.freeze(presentation.layouts.map((part: DesignPart) => belongs(part) ? withLayoutProjection(Object.freeze({
+    masters: Object.freeze(presentation.masters.map((part) => part === master ? nextMaster : part)),
+    layouts: Object.freeze(presentation.layouts.map((part) => belongs(part) ? withLayoutProjection(Object.freeze({
       ...part, theme: projectTheme(part.theme), elements: projectElements(part.elements, part.theme),
     }), nextMaster) : part)),
     slides,
     ...(presentation.tableStyles ? { tableStyles: Object.freeze({ ...presentation.tableStyles, themes: Object.freeze(tableThemes) }) } : {}),
     themes: Object.freeze(shared ? [...presentation.themes, copyPptxThemeProjection(theme, patch)]
-      : presentation.themes.map((part: Record<string, any>) => part === theme ? copyPptxThemeProjection(theme, patch) : part)),
+      : presentation.themes.map((part) => part === theme ? copyPptxThemeProjection(theme, patch) : part)),
   });
 }
 
@@ -514,7 +530,7 @@ export function refreshProjectedFontFaces(value: Record<string, any>, fonts: Rec
   if (!value || typeof value !== 'object') return value;
   if (Array.isArray(value)) {
     const items = value.map(item => refreshProjectedFontFaces(item, fonts));
-    return items.some((item: any, index: number) => item !== value[index]) ? Object.freeze(items) : value;
+    return items.some((item, index: number) => item !== value[index]) ? Object.freeze(items) : value;
   }
   let next;
   for (const [key, item] of Object.entries(value)) {
@@ -538,8 +554,8 @@ function resetSlidePlaceholders(ast: PresentationSnapshot, command: Presentation
   const slides = ast.presentation.slides;
   const slide = slides.find((page) => page.id === command.slideId);
   if (!slide) throw new Error('PPTX slide was not found');
-  const layout = ast.presentation.layouts.find((part: Record<string, any>) => part.partPath === slide.layout?.partPath);
-  const master = ast.presentation.masters.find((part: Record<string, any>) => part.partPath === slide.master?.partPath);
+  const layout = ast.presentation.layouts.find((part) => part.partPath === slide.layout?.partPath);
+  const master = ast.presentation.masters.find((part) => part.partPath === slide.master?.partPath);
   const direct = pptxAuthoredElementsForLayout(slide, layout, master, ast.dirtyFields);
   const dirtyFields = { ...ast.dirtyFields };
   const changes: any[] = [];
@@ -549,7 +565,7 @@ function resetSlidePlaceholders(ast: PresentationSnapshot, command: Presentation
   for (const { bound, compatible, ambiguous, owners, shape } of pptxLayoutBindings(direct, layout?.elements ?? [], item => item.placeholder)) {
     if (ambiguous && owners.some(item => item.transformExplicit)) {
       throw new Error('Ambiguous PPTX placeholder: ' + slide.partPath + ', shapes ' + owners.map(item => item.id).join(', ')
-        + ', layout ' + layout.partPath + ', shape ' + shape.id);
+        + ', layout ' + layout?.partPath + ', shape ' + shape.id);
     }
     if (bound && compatible && bound.transformExplicit) targets.add(bound);
   }

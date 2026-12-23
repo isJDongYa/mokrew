@@ -74,8 +74,10 @@ export function writePptxTiming(entries: Map<string, Uint8Array>, slide: Present
   if (timing) writeParagraphClicks(timing, slide.elements as Parameters<typeof writeParagraphClicks>[1], new Set(slide.paragraphClickIds));
   if (previous) {
     const parent = findParent(target, previous);
+    if (!parent) throw new Error('Missing PPTX XML parent');
     const generated = generatedTimingCarrier(target, parent, previous);
     const owner = generated ? findParent(target, generated) : parent;
+    if (!owner) throw new Error('Missing PPTX XML parent');
     const replacement = generated || parent === target ? timingCarrier(timing) : timing;
     owner.children.splice(owner.children.indexOf(generated ?? previous), 1, ...(replacement ? [replacement] : []));
   } else if (timing) {

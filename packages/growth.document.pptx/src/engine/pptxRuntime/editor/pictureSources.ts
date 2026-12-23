@@ -24,7 +24,7 @@ export function editPptxAstPictureSources(ast: PresentationSnapshot, command: Pr
     const path = command.imageResourceId;
     const mimeType = ast.resourceMimeTypes[path];
     if (command.dataBase64 !== undefined || command.svgBase64 !== undefined || typeof path !== 'string' ||
-        !ast.resourcePaths.includes(path) || !Object.hasOwn(IMAGE_FORMATS, mimeType)) {
+        !ast.resourcePaths.includes(path) || !mimeType || !Object.hasOwn(IMAGE_FORMATS, mimeType)) {
       throw new Error('当前快照没有可用的内嵌图像资源。');
     }
     const bytes = readPptxResourceBytes(ast, sourceEntries, path);

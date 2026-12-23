@@ -37,7 +37,9 @@ export function writePptxCustomProperties(entries: Map<string, Uint8Array>, ast:
   for (const { name, valueType, value, propertyId, typedValue } of active) {
     if (!dirtyNames.has(name)) continue;
     if (typedValue) typed.set(name,typedValue);
-    replacements.set(name,{type:valueType as PropertyWrite["type"],value:typedValue ? typedValue.text ?? '' : value,propertyId});
+    const scalar = typedValue ? typedValue.text ?? '' : value;
+    if (scalar === null || typeof scalar === 'object') throw new TypeError('Missing PPTX property markup for ' + name);
+    replacements.set(name,{type:valueType as PropertyWrite["type"],value:scalar,propertyId});
   }
   updateOoxmlPackageProperties(entries, { custom: replacements }, {
     allowUnnamedCustomProperties:true,

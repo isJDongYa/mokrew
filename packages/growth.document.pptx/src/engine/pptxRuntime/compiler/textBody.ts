@@ -32,6 +32,7 @@ export function writePptxTextBody(entries: Map<string, Uint8Array>, slideId: str
   const oldRelationships = previous ? referencedPptxRelationshipIds(previous) : new Set<string>();
   if (previous) {
     const parent = findParent(shape, previous);
+    if (!parent) throw new Error('Missing PPTX XML parent');
     parent.children.splice(parent.children.indexOf(previous), 1, written);
   } else {
     insertBeforeNamedChildren(shape, written, ['extLst']);

@@ -13,7 +13,7 @@ export type PictureFillPlacement = Readonly<
   { mode: 'stretch'; stretchBounds: RelativeRectangle } |
   { mode: 'tile'; tile: Tile }
 >;
-export type ShapePictureFill = Readonly<{
+type PictureFillSource = Readonly<{
   kind: 'image';
   relationshipId?: string;
   resourceId?: string;
@@ -26,7 +26,14 @@ export type ShapePictureFill = Readonly<{
   sourceBounds?: RelativeRectangle;
   transparency?: number;
   layeredOpacity?: boolean;
-}> & PictureFillPlacement;
+}>;
+export type ShapePictureFill = PictureFillSource & PictureFillPlacement;
+// Existing markup can omit placement details that a newly authored fill supplies.
+export type PictureFillProjection = PictureFillSource & Readonly<{
+  mode: 'tile' | 'stretch';
+  stretchBounds?: RelativeRectangle;
+  tile?: Omit<Tile, 'alignment' | 'flip'> & Partial<Pick<Tile, 'alignment' | 'flip'>>;
+}>;
 
 export const emptyPictureFillBounds = Object.freeze({ l: 0, t: 0, r: 0, b: 0 });
 

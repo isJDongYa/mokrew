@@ -18,7 +18,7 @@ export function retainedDrawingOwner(ast: PresentationSnapshot, slide: Presentat
   const edits = ast.shapeStructureEdits;
   for (let i = edits.length - 1; i >= 0; i--) {
     const edit = edits[i];
-    if (edit.kind !== 'presentation.duplicateShape' || edit.slideId !== slide.id) continue;
+    if (edit?.kind !== 'presentation.duplicateShape' || edit.slideId !== slide.id) continue;
     for (const [original, copy] of Object.entries(edit.identities as Record<string, string>)) if (owners.has(copy)) owners.add(original);
   }
   return records.find((item: Record<string, any>) => owners.has(item.previewShapeId) || !previewOnly && item.shapeIds.some((id: string) => owners.has(id)));
@@ -121,10 +121,10 @@ export function duplicatePptxAstDrawing(ast: PresentationSnapshot, command: Pres
   const snapshot = captureShapeCopy(ast, slide, copy, directCopy, ids, nodeKey, boxes);
   const mediaSources = media && registerPptxGroupMedia(ast, slide, copy, media);
   const timeline = plan.last === command.shapeId ? duplicatePptxDrawingTiming(slide, plan.ids, ast.source.conformance) : undefined;
-  const copies = (slide.models3d ?? []).filter((model: Record<string, unknown>) => members.has(model.drawingId)).map((model: Record<string, unknown>) => Object.freeze({
+  const copies = (slide.models3d ?? []).filter(model => members.has(model.drawingId)).map(model => Object.freeze({
     ...model, drawingId: ids.get(model.drawingId), primaryDrawingId: ids.get(model.primaryDrawingId),
   }));
-  const models = copies.length ? { models3d: orderPptxModels(elements as Parameters<typeof orderPptxModels>[0], [...slide.models3d, ...copies]) } : {};
+  const models = copies.length ? { models3d: orderPptxModels(elements, [...slide.models3d ?? [], ...copies]) } : {};
   const changedSlide = Object.freeze({ ...slide, elements, directElements, ...models, ...timeline, meta: modified(slide.meta) });
   const activeIds = Object.freeze([...members.keys()]);
   const changedNodeIds = Object.freeze([source.parentId ? nodeKey(source.parentId) : slideKey, ...activeIds.map(id => nodeKey(ids.get(id))),
@@ -140,7 +140,7 @@ export function duplicatePptxAstDrawing(ast: PresentationSnapshot, command: Pres
         ...ast.presentation, meta,
         slides: Object.freeze(ast.presentation.slides.map((item: PresentationSlide) => item === slide ? changedSlide : item)),
       }),
-      ...(Object.keys(boxes).length > 0 ? {
+      ...(copiedText && Object.keys(boxes).length > 0 ? {
         textBodiesBySlide: Object.freeze({
           ...ast.textBodiesBySlide,
           [slide.id]: Object.freeze({ ...copiedText, boxes: Object.freeze({ ...ast.textBodiesBySlide[slide.id]?.boxes, ...boxes }) }),
@@ -163,7 +163,7 @@ export function duplicatePptxAstDrawing(ast: PresentationSnapshot, command: Pres
         kind: 'presentation.duplicateShape',
         slideId: slide.id,
         shapeId: source.shape.id,
-        ...(copies.some((model: Record<string, unknown>) => model.drawingId === copyId) ? { pairedModel: true } : {}),
+        ...(copies.some(model => model.drawingId === copyId) ? { pairedModel: true } : {}),
         identities: plan.identities, drawingCreationIds, append, pictures: pictures?.dependencies,
         bounds,
         name,
@@ -187,7 +187,7 @@ export function duplicatePptxAstDrawing(ast: PresentationSnapshot, command: Pres
 function captureShapeCopy(ast: PresentationSnapshot, slide: PresentationSlide, copy: any, directCopy: any, ids: Map<string, any>, nodeKey: (...args: any[]) => any, boxes: any[]) {
   const dirtyFields = Object.freeze(Object.fromEntries([...ids].flatMap(([previous, next]) =>
     ast.dirtyFields[nodeKey(previous)]?.length ? [[next, ast.dirtyFields[nodeKey(previous)]]] : [])));
-  const retarget = (edits: any[]) => Object.freeze((edits ?? []).flatMap(edit => {
+  const retarget = (edits: readonly PresentationEdit[] | undefined) => Object.freeze((edits ?? []).flatMap(edit => {
     const shapeId = edit.slideId === slide.id ? ids.get(edit.shapeId) : undefined;
     if (shapeId === undefined) return [];
     const cells = Object.fromEntries(['cellId', 'startCellId'].flatMap(field => edit[field] === undefined

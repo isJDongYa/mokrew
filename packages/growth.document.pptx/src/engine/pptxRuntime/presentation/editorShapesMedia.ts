@@ -175,7 +175,7 @@ export function applyPptxShapeStructureEdit(entries: Map<string, Uint8Array>, co
     if (!Array.isArray(command.shapeIds) || command.shapeIds.length < 2) throw new TypeError('PPTX grouping requires at least two shape identities');
     const selection = command.shapeIds.map((id: string) => requiredShape(context.slideRoot, id));
     const parent = findParent(context.slideRoot, selection[0]);
-    if (!['spTree', 'grpSp'].includes(parent?.name?.localName) || selection.some(shape => !parent.children.includes(shape))) {
+    if (!parent || !['spTree', 'grpSp'].includes(parent.name.localName) || selection.some(shape => !parent.children.includes(shape))) {
       throw new Error('PPTX grouping requires objects from the same drawing parent');
     }
     for (const shape of selection) assertShapeUnlocked(shape, 'noGrp', 'grouping');
@@ -199,7 +199,7 @@ export function applyPptxShapeStructureEdit(entries: Map<string, Uint8Array>, co
   if (command.kind === 'presentation.ungroupShape') {
     const group = requiredShape(context.slideRoot, command.shapeId);
     const parent = findParent(context.slideRoot, group);
-    if (!['spTree', 'grpSp'].includes(parent?.name?.localName)) throw new Error('PPTX group has no drawing parent');
+    if (!parent || !['spTree', 'grpSp'].includes(parent.name.localName)) throw new Error('PPTX group has no drawing parent');
     assertShapeUnlocked(group, 'noUngrp', 'ungrouping');
     ungroupTopLevelPptxShape({ slideRoot: context.slideRoot, shapeTree: parent, group, removeAnimationsForShape });
     writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));

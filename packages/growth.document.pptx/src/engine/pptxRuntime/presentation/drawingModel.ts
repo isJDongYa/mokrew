@@ -376,6 +376,12 @@ export function projectPptxThemeMarkup(root: OoxmlXmlElement | undefined, partPa
   return Object.freeze(theme);
 }
 
+// Font substitutions preserve the format scheme and resource owner of the source theme.
+export function retainPptxThemeFormat(source: { partPath: string }, target: { partPath: string }) {
+  const format = themeFormatNodes.get(source);
+  if (format) themeFormatNodes.set(target, format);
+}
+
 export function copyPptxThemeProjection(theme: PresentationTheme, changes: Partial<PresentationTheme>, keepResourceOwner = false) {
   const copied = Object.freeze({ ...theme, ...changes });
   const format = theme && themeFormatNodes.get(theme);
@@ -1272,9 +1278,9 @@ function parseFill(container: Pick<OoxmlXmlElement, 'children'> | undefined, the
     const tile = firstChild(blip, 'tile');
     const opacity = elementChildren(source,'alphaModFix').filter(item => item.name.namespaceUri === source!.name.namespaceUri);
     return Object.freeze(compact({
-      kind: 'image', relationshipId, resourceId, partPath, ...size,
+      kind: 'image' as const, relationshipId, resourceId, partPath, ...size,
       externalSource: relationship?.targetMode === 'External' ? relationship.target : undefined,
-      mode: tile ? 'tile' : 'stretch',
+      mode: tile ? 'tile' as const : 'stretch' as const,
       dpi: optionalInteger(attribute(blip, 'dpi')),
       rotateWithShape: optionalBoolean(attribute(blip, 'rotWithShape')),
       ...(context?.tablePaint ? compact({
@@ -1305,7 +1311,8 @@ function parseFill(container: Pick<OoxmlXmlElement, 'children'> | undefined, the
 
 function parseRelativeRectangle(node: OoxmlXmlElement, fallback = 0) {
   if (!node) return undefined;
-  return Object.freeze(Object.fromEntries(['l', 't', 'r', 'b'].map(field => [field, percentage(attribute(node, field), fallback)])));
+  const value = (field: string) => percentage(attribute(node, field), fallback);
+  return Object.freeze({ l: value('l'), t: value('t'), r: value('r'), b: value('b') });
 }
 
 function parseLine(shapeProperties: Pick<OoxmlXmlElement, 'children'> | undefined, theme: PresentationTheme | undefined, localName = 'ln', context?: PaintContext, textOutline = false) {

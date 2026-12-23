@@ -81,8 +81,8 @@ export type PresentationDrawing = DrawingTransform & NativeDrawingProperties & {
   };
   readonly diagramChangedSlots?: readonly import('./ast/diagramCreation.js').PptxDiagramPartSlot[];
   readonly playback?: import('./ast/mediaPlayback.js').MediaPlayback;
-  readonly textBody?: { properties?: { anchor?: string; overflow?: string; fontScale?: number; lineSpaceReduction?: number }; text?: string; paragraphs?: readonly import("./presentation/drawingModel.js").PresentationParagraph[] };
-  readonly meta?: PresentationSnapshot['meta'];
+  readonly textBody?: { properties?: { anchor?: string; overflow?: string; fontScale?: number; lineSpaceReduction?: number }; text?: string; paragraphs: readonly import("./presentation/drawingModel.js").PresentationParagraph[] };
+  readonly meta?: ReturnType<typeof import('@mokrew/document/metadata/metadata').createNodeMeta>;
 
 }
 
@@ -92,28 +92,63 @@ export function isPresentationTable(drawing: PresentationDrawing): drawing is Pr
   return drawing.type === 'table' && !!drawing.rows && !!drawing.columns;
 }
 
-export interface PresentationSlide {
-  readonly meta: PresentationSnapshot['meta'];
-  readonly relationshipId?: string;
-  readonly transition?: import('./ast/transitionMarkup.js').ProjectedTransition;
-  readonly transitionFallback?: import('./ast/transitionMarkup.js').ProjectedTransition;
-  readonly transitionMarkup?: import('./ast/transitionMarkup.js').TransitionMarkup;
-  readonly elements: readonly PresentationDrawing[];
-  readonly name?: string;
-  readonly title?: string;
-  id: string;
-  partPath: string;
-  [property: string]: any;
-}
+type ParsedSnapshot = ReturnType<typeof import('./parser/presentation.js').parsePptxPresentationAst>;
+type ParsedPresentation = ParsedSnapshot['presentation'];
+type ParsedSlide = ParsedPresentation['slides'][number];
+type Notes = Extract<ParsedSlide['notes'], { partPath: string }>;
+type PresentationNotes = Pick<ParsedSlide['notes'], 'partPath' | 'text' | 'elements' | 'inheritedElements'> &
+  Partial<Omit<Notes, 'partPath' | 'text' | 'elements' | 'inheritedElements'>> & {
+    readonly themeSource?: import('./presentation/presentationModel.js').DesignPart['themeSource'];
+    readonly paragraphs?: readonly import('./presentation/drawingModel.js').PresentationParagraph[];
+    readonly paragraphOrigins?: readonly (number | null)[];
+  };
+type LegacyComment = ParsedSlide['comments'][number];
+type ModernComment = ParsedSlide['modernComments'][number];
+type Background = ParsedSlide['background'] | Readonly<{
+  kind: 'properties';
+  fill: import('./ast/pictureFills.js').ShapePictureFill |
+    ReturnType<typeof import('./presentation/slideBackground.js').normalizeSlideBackground>;
+}>;
+type EditableSlideFields = 'notes' | 'background' | 'directBackground' | 'comments' | 'modernComments';
+export type PresentationSlide = Partial<Omit<ParsedSlide, EditableSlideFields>> &
+  Pick<ParsedSlide, 'id' | 'partPath' | 'meta' | 'name' | 'elements' | 'directElements' | 'inheritedElements' | 'animations' |
+    'showMasterShapes' | 'showMasterPlaceholderAnimations' | 'hidden' | 'inheritedBackground' | 'inheritedBackgroundOrigin'> & {
+    readonly title?: string;
+    readonly background: Background;
+    readonly directBackground?: Background;
+    readonly notes: PresentationNotes;
+    readonly comments: readonly (Partial<LegacyComment> & Pick<LegacyComment, 'id' | 'meta' | 'text'>)[];
+    readonly modernComments: readonly (Partial<ModernComment> & Pick<ModernComment, 'id' | 'meta' | 'replies'>)[];
+  };
 
 export type PresentationTextLink = {
   id: string; type: string; target: string; targetMode: 'Internal' | 'External';
   resolvedTarget?: string; targetSlideId?: string;
 };
 
-export interface PresentationSnapshot extends ResourceSnapshot {
+export type LegacyAuthor = Partial<ParsedPresentation['commentAuthors'][number]> &
+  Pick<ParsedPresentation['commentAuthors'][number], 'meta'>;
+
+type ShapeStructureKind = 'insertDrawing' | 'insertTable' | 'insertClipboardShapes' | 'paintClipboardFormat' |
+  'insertPicture' | 'replacePicture' | 'paintPicture' | 'insertInk' | 'splitDiagram' | 'insertDiagram' | 'insertMedia' |
+  'groupDrawing' | 'ungroupDrawing' | 'presentation.deleteShape' | 'presentation.duplicateShape' |
+  'presentation.setConnectorConnections' | 'presentation.reorderShape';
+export type ShapeStructureEdit = PresentationEdit & (
+  import('./ast/chartInsertion.js').PptxChartInsertion |
+  import('./ast/attachmentCreation.js').PptxAttachmentInsertion |
+  import('./ast/mergeShapes.js').PptxShapeMergeWrite |
+  { kind: ShapeStructureKind; slideId: string }
+);
+type SourceSnapshot = Pick<ParsedSnapshot,
+  'authoredShapeIdsBySlide' | 'authoredGroupShapeIdsBySlide' | 'masterDesignIdentities' | 'drawingWrappers' |
+  'textBodiesBySlide' | 'textInheritance' | 'mediaSourcesBySlide' | 'authoredTypefaces' | 'typefacesByPart' |
+  'resourceMimeTypes' | 'modifyVerifier'>;
+type DocumentState = Pick<import('./ast/model.js').PptxPresentationSnapshot, 'deliveryCopy' | 'signatureRemoval' | 'identityConflicts'>;
+
+export interface PresentationSnapshot extends ResourceSnapshot, SourceSnapshot, DocumentState {
   readonly kind: 'pptx.presentation-ast';
   readonly retiredIdentities: import('./ast/nodeIdentity.js').PptxRetiredIdentities;
+  readonly pictureFillAssets?: Readonly<Record<string, import('./ast/pictureFills.js').PictureFillAsset>>;
   readonly textPictureAssets?: Readonly<Record<string, import('./ast/textPictureAssets.js').PptxTextPictureAsset>>;
   readonly importedRelationships?: Readonly<Record<string, readonly import('@mokrew/document/opc/ooxml/index').OoxmlPackageRelationship[]>>;
   readonly textLinks?: Readonly<Record<string, Readonly<Record<string, PresentationTextLink>>>>;
@@ -122,20 +157,23 @@ export interface PresentationSnapshot extends ResourceSnapshot {
   readonly source: import('./parser/presentation.js').PptxSource;
   readonly meta: ReturnType<typeof import('@mokrew/document/metadata/metadata').createNodeMeta>;
   readonly resourcePaths: readonly string[];
-  presentation: Record<string, any> & {
-    slides: readonly PresentationSlide[];
-    partPath: string;
-    package: any;
-    meta: PresentationSnapshot['meta'];
-    tableStyles: any;
-    themes: readonly any[];
-    masters: readonly any[];
-    layouts: readonly any[];
-    notesMasters: readonly any[];
-    handoutMasters: readonly any[];
-    slideSize: Readonly<{ width: number; height: number }>;
-    notesSize: Readonly<{ width: number; height: number }>;
-    conformance: 'transitional' | 'strict';
+  readonly presentation: Omit<ParsedPresentation, 'slides' | 'commentAuthors'> & {
+    readonly commentAuthors: readonly LegacyAuthor[];
+    readonly slides: readonly PresentationSlide[];
   };
-  [property: string]: any;
+  readonly customPropertyIdHighWater?: number;
+  readonly slideOrderDirty: boolean;
+  readonly packageIdentity?: { contentType: string };
+  readonly themeCopyOrigins?: Readonly<Record<string, string>>;
+  readonly mediaResourceChanges?: Readonly<Record<string, Readonly<Record<string, import('./ast/mediaResources.js').PptxMediaChanges>>>>;
+  readonly mediaAssets?: Readonly<Record<string, import('./ast/mediaResources.js').PptxMediaAsset>>;
+  readonly customXmlEdits?: readonly import('./ast/customXml.js').CustomXmlEdit[];
+  readonly auxiliaryPaperEdits: readonly import('./ast/auxiliaryPaper.js').PptxAuxiliaryPaperEdit[];
+  readonly shapeStructureEdits: readonly ShapeStructureEdit[];
+  readonly structuralEdits: readonly (PresentationEdit & { kind: string })[];
+  readonly commentEdits: readonly PresentationEdit[];
+  readonly modernCommentEdits: readonly PresentationEdit[];
+  readonly tableEdits: readonly PresentationEdit[];
+  readonly chartDataEdits: readonly PresentationEdit[];
+  readonly drawingEffectEdits?: readonly PresentationEdit[];
 }

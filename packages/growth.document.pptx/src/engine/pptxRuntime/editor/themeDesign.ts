@@ -29,8 +29,8 @@ export function editPptxAstThemeDesign(ast: PresentationSnapshot, command: Prese
   const { presentation } = ast;
   const plan = newPptxDesignPlan(ast);
   if (command.kind === 'presentation.setPresentationTheme') {
-    const theme = presentation.themes.find((part: Record<string, unknown>) => part.partPath === command.themePartPath);
-    if (!theme) throw new Error('PPTX theme was not found: ' + command.themePartPath);
+    const theme = presentation.themes.find((part) => part.partPath === command.themePartPath);
+    if (!theme?.partPath) throw new Error('PPTX theme was not found: ' + command.themePartPath);
     const masters = command.masterPartPath === undefined ? presentation.masters :
       [...presentation.masters, ...presentation.notesMasters, ...presentation.handoutMasters]
         .filter(master => master.partPath === command.masterPartPath);
@@ -40,8 +40,9 @@ export function editPptxAstThemeDesign(ast: PresentationSnapshot, command: Prese
         throw new TypeError('Theme components require a specific PPTX master and a valid scheme');
       }
       const [target] = masters;
-      const base = presentation.themes.find((candidate: Record<string, unknown>) => candidate.partPath === target.theme?.partPath);
-      if (!base) throw new Error('Cannot change a theme component without a base theme');
+      if (!target) throw new Error('PPTX theme target master was not found');
+      const base = presentation.themes.find((candidate) => candidate.partPath === target.theme?.partPath);
+      if (!base?.partPath) throw new Error('Cannot change a theme component without a base theme');
       if (base === theme) return unchanged(ast);
       const fork = isPptxThemeShared(ast, base.partPath, target.partPath);
       const partPath = fork ? plan.part('theme', 'theme') : base.partPath;
@@ -62,28 +63,28 @@ export function editPptxAstThemeDesign(ast: PresentationSnapshot, command: Prese
         { ...plan, masterPaths: Object.freeze([target.partPath]) },
         [{ nodeId: 'pptx:design:' + target.partPath, property: command.component, before: base.partPath, after: theme.partPath }]);
     }
-    const affected = masters.filter((master: Record<string, any>) => master.theme?.partPath !== theme.partPath);
+    const affected = masters.filter((master) => master.theme?.partPath !== theme.partPath);
     if (!affected.length) return unchanged(ast);
     for (const master of affected) {
       if (!master.theme) plan.relation(master.partPath, theme.partPath, 'Theme');
     }
-    const projected = reprojectDesign(ast, new Map(affected.map((master: Record<string, any>) => [master.partPath, theme])), presentation.themes, sourceEntries);
+    const projected = reprojectDesign(ast, new Map(affected.map((master) => [master.partPath, theme])), presentation.themes, sourceEntries);
     return finish(ast, projected, command, {
       ...plan, masterPaths: Object.freeze(affected.map((master: Record<string, unknown>) => master.partPath)),
-    }, affected.map((master: Record<string, any>) => ({ nodeId: 'pptx:design:' + master.partPath, property: 'theme',
+    }, affected.map((master) => ({ nodeId: 'pptx:design:' + master.partPath, property: 'theme',
       before: master.theme?.partPath, after: theme.partPath })));
   }
 
-  const master = presentation.masters.find((part: Record<string, unknown>) => part.partPath === command.masterPartPath);
+  const master = presentation.masters.find((part) => part.partPath === command.masterPartPath);
   if (!master) throw new Error('PPTX slide master was not found: ' + command.masterPartPath);
-  const theme = presentation.themes.find((part: Record<string, unknown>) => part.partPath === master.theme?.partPath);
-  if (!theme) throw new Error('PPTX master has no theme palette');
+  const theme = presentation.themes.find((part) => part.partPath === master.theme?.partPath);
+  if (!theme?.partPath) throw new Error('PPTX master has no theme palette');
   if (!command.colors || typeof command.colors !== 'object' || Array.isArray(command.colors)) {
     throw new TypeError('PPTX theme colors must be an object');
   }
   const colors = Object.fromEntries(Object.entries(command.colors).flatMap(([role, value]) => {
     if (!Object.hasOwn(PPTX_DEFAULT_DESIGN_COLORS, role)) throw new TypeError('Unknown PPTX color role ' + role);
-    if (!Object.hasOwn(theme.colors, role)) throw new Error('Incomplete PPTX theme color scheme: ' + role);
+    if (!theme.colors || !Object.hasOwn(theme.colors, role)) throw new Error('Incomplete PPTX theme color scheme: ' + role);
     const color = validateColor(value as string | undefined);
     return color === theme.colors[role] ? [] : [[role, color]];
   }));
@@ -142,17 +143,18 @@ function reprojectDesign(ast: PresentationSnapshot, replacements: Map<string, an
   const slides = Object.freeze(presentation.slides.map((slide: PresentationSlide) => {
     const masterPath = slide.master?.partPath;
     const layoutPath = slide.layout?.partPath;
-    if (replacements.has(slide.notes?.master?.partPath)) {
-      const master = notesMasters.find(item => item.partPath === slide.notes.master.partPath);
+    const notesMasterPath = slide.notes?.master?.partPath;
+    if (notesMasterPath && replacements.has(notesMasterPath)) {
+      const master = notesMasters.find(item => item.partPath === notesMasterPath);
       const notes = slide.notes;
       const theme = projectPptxSlideTheme(notes.themeSource, undefined, master, master.theme);
       const directElements = projectElements(notes.directElements ?? notes.elements ?? [], theme);
       return Object.freeze({ ...slide, notes: Object.freeze({ ...notes, theme, directElements,
         ...projectPptxNotesDrawing(directElements, master, notes.partPath, notes.showMasterShapes !== false) }) });
     }
-    if (!replacements.has(masterPath)) return slide;
+    if (!masterPath || !replacements.has(masterPath)) return slide;
     const { nextSlide, text, resources: slideResources } = projectPptxSlideDesign({ ...design, dirtyFields }, slide,
-      layouts.get(layoutPath), masters.get(masterPath), oldLayouts.get(layoutPath), oldMasters.get(masterPath), sourceEntries);
+      layoutPath ? layouts.get(layoutPath) : undefined, masters.get(masterPath), oldLayouts.get(layoutPath), oldMasters.get(masterPath), sourceEntries);
     if (text.native) textBodies[slide.id] = text.native;
     dirtyFields = text.dirtyFields;
     for (const [part, mime] of slideResources) addResource(part, mime);

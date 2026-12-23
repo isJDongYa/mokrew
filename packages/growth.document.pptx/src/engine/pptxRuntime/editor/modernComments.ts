@@ -22,7 +22,7 @@ const empty = Object.freeze([]);
 
 // Resolve by relationship type, including vendor paths. Reapply staged
 // ownership changes so two unsaved slides cannot be assigned the same part.
-function planModernCommentParts(ast: PresentationSnapshot, slide: PresentationSlide, threads: any[], nextAuthors: any[]) {
+function planModernCommentParts(ast: PresentationSnapshot, slide: PresentationSlide, threads: readonly { id?: string }[], nextAuthors: readonly { id: string }[]) {
   const main = ast.presentation.partPath;
   const graph = pptxSourceGraph(ast.source);
   const target = (owner: string, type: string) => graph.outgoing(owner).find(edge => edge.link.type === type)?.destination;
@@ -71,7 +71,7 @@ export function editPptxAstModernComment(ast: PresentationSnapshot, command: Pre
   } else {
     const commentId = pptxModernCommentId(command.commentId, 'modern comment id');
     const index = threads.findIndex(({ id }: { id: string }) => id === commentId);
-    if (index === -1) throw new Error(`PPTX modern comment was not found: ${commentId}`);
+    if (index === -1 || !threads[index]) throw new Error(`PPTX modern comment was not found: ${commentId}`);
     result = editThread(ast, slide, threads[index], command, options.clock);
     if (!result) return Object.freeze({ ast, changed: false, changedNodeIds: empty, structuralChanges: empty });
     if (result.thread) threads[index] = result.thread;
@@ -220,17 +220,17 @@ function resolveAuthor(ast: PresentationSnapshot, command: PresentationEdit) {
   return Object.freeze({ id, ...values, partPath: authors[0]?.partPath, meta: createdMeta(`pptx:modern-comment-author:${id}`) });
 }
 
-function retainReferencedAuthors(authors: any[], slides: readonly any[]) {
+function retainReferencedAuthors(authors: PresentationSnapshot['presentation']['modernCommentAuthors'], slides: readonly PresentationSlide[]) {
   const ids = new Set();
   for (const { modernComments } of slides) {
     for (const thread of modernComments) {
-      for (const authorId of thread.assignedAuthorIds) ids.add(authorId);
+      for (const authorId of thread.assignedAuthorIds ?? []) ids.add(authorId);
       for (const event of thread.taskHistory??[]) {
         for(const id of [event.authorId,event.assigneeId]) if(id) ids.add(id.toUpperCase());
       }
       for (const node of [thread, ...thread.replies]) {
         ids.add(node.authorId);
-        for (const reaction of node.reactions) ids.add(reaction.authorId);
+        for (const reaction of node.reactions ?? []) ids.add(reaction.authorId);
       }
     }
   }

@@ -140,7 +140,7 @@ export function mergeSelectedTiming(source: OoxmlXmlElement, targetRoot: OoxmlXm
   if (!current?.children) throw new Error('PPTX destination timing tree has no root child list');
   const moveFrom = (parent: OoxmlXmlElement) => elementChildren(parent).map(node => {
     const ancestors = [];
-    for (let ancestor = parent; ancestor; ancestor = findParent(source, ancestor)) {
+    for (let ancestor: OoxmlXmlElement | undefined = parent; ancestor; ancestor = findParent(source, ancestor)) {
       ancestors.push(ancestor);
       if (ancestor === source) break;
     }

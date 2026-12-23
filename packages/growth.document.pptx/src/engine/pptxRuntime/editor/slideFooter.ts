@@ -44,7 +44,7 @@ export function editPptxSlideFooter(ast: PresentationSnapshot, command: Presenta
         width: Math.round(width * (numbered ? .09 : field === 'dt' ? .24 : .52)), height: Math.round(height * .075),
       };
       result = addPptxAstDrawing(current, { kind: command.kind, slideId, field, value, bounds,
-        dateAutomatic, placeholderIndex: inherited?.placeholder.index }, sourceEntries, createPptxSlideFooterMarkup);
+        dateAutomatic, placeholderIndex: inherited?.placeholder?.index }, sourceEntries, createPptxSlideFooterMarkup);
     }
     if (result?.changed) {
       current = result.ast;

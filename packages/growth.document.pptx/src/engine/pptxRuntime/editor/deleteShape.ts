@@ -21,7 +21,7 @@ export function deletePptxAstShape(ast: PresentationSnapshot, command: Presentat
     }
     removed.add(model.primaryDrawingId);
   }
-  const survivingModels = models.length ? { models3d: Object.freeze(slide.models3d.filter((model: unknown) => !models.includes(model))) } : {};
+  const survivingModels = models.length ? { models3d: Object.freeze((slide.models3d ?? []).filter(model => !models.includes(model))) } : {};
   const connectorChanges = new Map();
   const patchedElements = removeDrawings(slide.elements, removed, connectorChanges);
   const directElements = slide.directElements && removeDrawings(slide.directElements, removed);
@@ -38,7 +38,7 @@ export function deletePptxAstShape(ast: PresentationSnapshot, command: Presentat
     ...(dirtyFields[slideKey] ?? []) as any[], 'shapeTree', ...(timing ? ['animations'] : []),
   ])]);
   const boxes = ast.textBodiesBySlide[slide.id];
-  const filterEdits = (edits: any[]) => Object.freeze(edits.filter(edit =>
+  const filterEdits = (edits: readonly PresentationEdit[]) => Object.freeze(edits.filter(edit =>
     edit.slideId !== slide.id || !removed.has(edit.shapeId)));
   const root = modified(ast.meta);
   const survivors = [...connectorChanges.keys()].map(shapeKey);
@@ -49,14 +49,14 @@ export function deletePptxAstShape(ast: PresentationSnapshot, command: Presentat
     shape:located.shape,
     changes:pendingMedia,
     assets:Object.freeze(Object.fromEntries([pendingMedia.source, pendingMedia.poster, ...(pendingMedia.captions ?? [])]
-      .filter(Boolean).map(item => [item.resourceId, ast.mediaAssets![item.resourceId]]))),
+      .filter(item => item != null).map(item => [item.resourceId, ast.mediaAssets?.[item.resourceId]]))),
   }) : undefined;
   const structuralChanges = [
     { kind:'delete', nodeId:shapeKey(located.shape.id), parentNodeId:located.parentId ? shapeKey(located.parentId) : slideKey, position:located.index },
     ...[...connectorChanges].map(([id, changed]) => ({
       kind:'property', nodeId:shapeKey(id), property:'connections', ...changed,
     })),
-    ...(timing ? slide.animations.flatMap((animation: Record<string, unknown>, position: number) => survivingAnimationIds.has(animation.id) ? [] : [{
+    ...(timing ? slide.animations.flatMap((animation, position) => survivingAnimationIds.has(animation.id) ? [] : [{
       kind:'delete', nodeId:`pptx:animation:${slide.id}:${animation.id}`, parentNodeId:slideKey + ':animations', position,
     }]) : []),
   ];

@@ -42,7 +42,12 @@ const nativeAnimations=Object.fromEntries(pptxEffectPresets.map(item=>[item.key,
 })]));
 export const BASIC_ENTRANCE_ANIMATIONS = Object.freeze(Object.fromEntries(
   Object.entries(nativeAnimations).filter(([,item])=>item.presetClass==='entr')));
-export const PPTX_EDITABLE_ANIMATIONS = Object.freeze({
+export type PptxAnimationDefinition = Pick<(typeof pptxEffectPresets)[number],
+  'presetId' | 'presetSubtype' | 'filter' | 'tracks' | 'textOnly' | 'colorAttribute' | 'style' | 'tint'> & {
+  readonly effect: string;
+  readonly presetClass: string;
+};
+export const PPTX_EDITABLE_ANIMATIONS: Readonly<Record<string, PptxAnimationDefinition>> = Object.freeze({
   ...nativeAnimations,
   'count-up': Object.freeze({...pptxNumberEffect,effect:'count-up'}),
   'motion-path': Object.freeze({ presetId: 1, presetClass: 'path', effect: 'path' }),

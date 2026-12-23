@@ -146,7 +146,7 @@ type SlideMaster = SlideDesign & { readonly layoutPartPaths: readonly string[] }
 type SlideDesignLayout = SlideDesign & { readonly master?: { readonly partPath: string }; readonly effectiveElements?: readonly Shape[] };
 export type Presentation = {
   readonly properties?: Fields;
-  readonly package?: { readonly customXml?: readonly CustomXmlItem[]; readonly properties?: { readonly custom?: readonly Fields[]; readonly extended?: Readonly<Record<string, unknown>> };
+  readonly package?: { readonly customXml?: readonly CustomXmlItem[]; readonly properties?: { readonly custom?: readonly import('./customProperties.js').PptxCustomProperty[]; readonly extended?: Readonly<Record<string, unknown>> };
     readonly specialParts?: { readonly signatures?: readonly unknown[] } };
   readonly conformance: 'strict' | 'transitional';
   readonly declaredConformance?: 'strict' | 'transitional' | 'unknown';
@@ -661,6 +661,10 @@ export function readPptxSelection(input: unknown, selection: unknown) {
 }
 
 export function selectPptxPage(presentation: Presentation, options: Fields, fallbackPage?: unknown) {
+  return selectSlideByIdOrPage(presentation, options, fallbackPage);
+}
+
+export function selectSlideByIdOrPage<T extends { id: string }>(presentation: { slides: readonly T[] }, options: Fields, fallbackPage?: unknown) {
   const requestedSlideId = options.slideId === undefined ? undefined : identifier(options.slideId, '需要有效的 PPTX 幻灯片 ID。');
   let position = -1;
   if (requestedSlideId === undefined) position = integer(options.page ?? fallbackPage, 1, 'PPTX 页码必须为正整数。', 1) - 1;

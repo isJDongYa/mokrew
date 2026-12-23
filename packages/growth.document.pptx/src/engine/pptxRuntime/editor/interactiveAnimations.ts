@@ -27,7 +27,7 @@ function timingContext(ast: PresentationSnapshot, slide: PresentationSlide) {
     ? { presentationml: OOXML_NAMESPACE.strictPresentationml, drawingml: OOXML_NAMESPACE.strictDrawingml }
     : { presentationml: OOXML_NAMESPACE.presentationml, drawingml: OOXML_NAMESPACE.drawingml };
   const slideName = ooxmlName(slide.timingPrefix ?? 'p', 'sld', profile.presentationml);
-  const slideRoot = cloneOoxmlNode(ooxmlElement(slideName, slide.timingAttributes ?? [], slide.timing ? [slide.timing] : []));
+  const slideRoot = cloneOoxmlNode(ooxmlElement(slideName, [...slide.timingAttributes ?? []], slide.timing ? [slide.timing] : []));
   return { inspection: { profile }, slideRoot };
 }
 
@@ -37,37 +37,43 @@ function projectTiming(slideRoot: OoxmlXmlElement, profile: Pick<PresentationNam
   return capturePptxTiming(timing, effectiveTiming);
 }
 
-export function withPptxMediaTiming(result: Record<string, any>, slideId: string, shapeId: string, previous?: Record<string, any>) {
+export function withPptxMediaTiming<T extends { ast: PresentationSnapshot }>(result: T, slideId: string, shapeId: string, previous?: PresentationDrawing['playback']) {
   const { ast } = result;
   const slides = [...ast.presentation.slides];
   const index = slides.findIndex(item => item.id === slideId);
   const slide = slides[index];
+  if (!slide) throw new Error('Missing PPTX slide: ' + slideId);
   const context = timingContext(ast, slide);
   const { slideRoot, inspection: { profile } } = context;
-  applyPptxMediaTiming(context, findShape(slide.elements, shapeId), previous!);
+  const shape = findShape(slide.elements, shapeId);
+  if (!shape) throw new Error('PPTX media shape was not found: ' + shapeId);
+  applyPptxMediaTiming(context, shape, previous);
   return publishTiming(result,slides,index,slideRoot,profile);
 }
 
 // Match unchanged paragraph prefixes and suffixes. Newly inserted leading
 // paragraphs must not acquire the explicit effects of the old first line.
-export function shiftParagraphTiming(before: Record<string, any>,result: Record<string, any>,command: PresentationEdit) {
+export function shiftParagraphTiming<T extends {
+  ast: PresentationSnapshot; changed: boolean; changedNodeIds: readonly string[];
+  structuralChanges?: readonly { kind: string }[];
+}>(before: PresentationSnapshot, result: T, command: PresentationEdit) {
   if (!result?.changed || !command.slideId || !command.shapeId) return result;
   const old=before.presentation.slides.find((s: PresentationSlide)=>s.id===command.slideId);
-  const builds=old?.animations.filter((a: Record<string, unknown>)=>a.targetShapeId===command.shapeId) ?? [];
-  const dynamic=builds.some((a: Record<string, unknown>)=>a.paragraphBuild==='p' && a.presetClass==='entr' && a.trigger==='onClick' && a.paragraphStart===undefined);
-  if(!dynamic && !builds.some((a: Record<string, unknown>)=>a.paragraphStart!==undefined))return result;
+  const builds=old?.animations.filter(a=>a.targetShapeId===command.shapeId) ?? [];
+  const dynamic=builds.some(a=>a.paragraphBuild==='p' && a.presetClass==='entr' && a.trigger==='onClick' && a.paragraphStart===undefined);
+  if(!dynamic && !builds.some(a=>a.paragraphStart!==undefined))return result;
   const {ast}=result;
   const slides=ast.presentation.slides;
   const index=slides.findIndex((s: PresentationSlide)=>s.id===command.slideId);
   const slide=slides[index];
-  if(!slide || slide.timing!==old.timing) return result;
-  const paragraphs=(s: Record<string, any>)=>findShape(s.elements,command.shapeId)?.textBody?.paragraphs;
+  if(!old || !slide || slide.timing!==old.timing) return result;
+  const paragraphs=(s: PresentationSlide)=>findShape(s.elements,command.shapeId)?.textBody?.paragraphs;
   const a=paragraphs(old),b=paragraphs(slide);
   if(!a || !b || a.length===b.length) return result;
   const delta=b.length-a.length;
   let start=0,last=a.length;
-  while(start<a.length && start<b.length && (a[start] as Record<string, any>).text===(b[start] as Record<string, any>).text) start++;
-  while(last>start && last+delta>start && (a[last-1] as Record<string, any>).text===(b[last-1+delta] as Record<string, any>).text) last--;
+  while(start<a.length && start<b.length && a[start]?.text===b[start]?.text) start++;
+  while(last>start && last+delta>start && a[last-1]?.text===b[last-1+delta]?.text) last--;
   if(!dynamic && last===a.length)return result;
   const {inspection:{profile},slideRoot}=timingContext(ast,slide);
   const ns=profile.presentationml;
@@ -88,13 +94,14 @@ export function shiftParagraphTiming(before: Record<string, any>,result: Record<
   const id='pptx:slide:'+command.slideId;
   return publishTiming({...result,
     changedNodeIds:Object.freeze([...new Set([...result.changedNodeIds,id])]),
-    structuralChanges:Object.freeze([...result.structuralChanges,Object.freeze({kind:'property',nodeId:id,property:'paragraphTiming'})]),
+    structuralChanges:Object.freeze([...result.structuralChanges ?? [],Object.freeze({kind:'property',nodeId:id,property:'paragraphTiming'})]),
     inverse:Object.freeze({kind:'pptx.internal.restore',commandKind:command.kind}),
   },[...slides],index,slideRoot,profile);
 }
 
-function publishTiming(result: Record<string, any>,slides: Record<string, any>,index: number,slideRoot: OoxmlXmlElement,profile: Pick<PresentationNamespaces, 'presentationml'>) {
+function publishTiming<T extends { ast: PresentationSnapshot }>(result: T,slides: PresentationSlide[],index: number,slideRoot: OoxmlXmlElement,profile: Pick<PresentationNamespaces, 'presentationml'>) {
   const {ast}=result, slide=slides[index];
+  if (!slide) throw new Error('Missing PPTX slide for timing');
   const timing = firstChildInNamespace(slideRoot, 'timing', profile.presentationml);
   slides[index] = Object.freeze({ ...slide, ...projectTiming(slideRoot, profile, timing), meta: dirtyNodeMeta(slide.meta) });
   const id = `pptx:slide:${slide.id}`;
@@ -116,7 +123,7 @@ export function editPptxAstAnimation(ast: PresentationSnapshot, command: Present
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = ast.presentation.slides[slideIndex]!;
   const before = slide.animations;
-  const beforeIndex = before.findIndex((item: Record<string, unknown>) => item.id === command.animationId);
+  const beforeIndex = before.findIndex(item => item.id === command.animationId);
   const previous = before[beforeIndex];
   if (action !== 'insert' && !previous) throw new Error(`PPTX animation was not found: ${command.animationId}`);
   if (action === 'move' && command.position === beforeIndex) return noChange(ast);
@@ -136,7 +143,7 @@ export function editPptxAstAnimation(ast: PresentationSnapshot, command: Present
     requireMediaBookmark(shapeId: string, name: string) {
       const media = requireShape(shapeId);
       if (!['audio', 'video'].includes(media.type)) throw new TypeError('PPTX media playback target is not audio or video');
-      if (!media.mediaBookmarks?.some((item: Record<string, unknown>) => item.name === name)) throw new Error(`PPTX media bookmark was not found: ${name}`);
+      if (!media.mediaBookmarks?.some(item => item.name === name)) throw new Error(`PPTX media bookmark was not found: ${name}`);
     },
   };
   applyPptxTimingTreeEdit(context, command, previous);
@@ -144,7 +151,7 @@ export function editPptxAstAnimation(ast: PresentationSnapshot, command: Present
   if (isDeepStrictEqual(slide.timing, timing)) return noChange(ast);
   const updatedTiming = projectTiming(slideRoot, profile, timing);
   const { animations } = updatedTiming;
-  const known = new Set(before.map((item: Record<string, unknown>) => item.id));
+  const known = new Set(before.map(item => item.id));
   const animation = action === 'insert' ? animations.find(item => !known.has(item.id))
     : animations.find(item => item.id === command.animationId);
   const animationId = animation?.id ?? previous?.id;
@@ -156,10 +163,10 @@ export function editPptxAstAnimation(ast: PresentationSnapshot, command: Present
   // A native pRg may be one authored click. Only an explicit paragraph
   // build edit or an exactly reconstructed series authorizes expansion.
   const bounded = new Set(slide.paragraphClickIds?.filter((id: string) => known.has(id)));
-  if (animation?.paragraphBuild !== 'p' || !(animation.paragraphEnd > animation.paragraphStart)) {
+  if (animation?.paragraphBuild !== 'p' || animation.paragraphEnd === undefined || animation.paragraphStart === undefined || animation.paragraphEnd <= animation.paragraphStart) {
     bounded.delete(animationId);
   } else if (command.paragraphBuild === 'p' && Number.isInteger(command.paragraphStart) && Number.isInteger(command.paragraphEnd) &&
-      (action === 'insert' || previous.paragraphBuild !== 'p' ||
+      (action === 'insert' || previous?.paragraphBuild !== 'p' ||
        previous.paragraphStart !== animation.paragraphStart || previous.paragraphEnd !== animation.paragraphEnd)) {
     bounded.add(animationId);
   }
@@ -205,11 +212,11 @@ function changeDetails(action: string, nodeId: string, slideNodeId: string, befo
   return { kind: action, nodeId, parentNodeId: slideNodeId + ':animations', position: action === 'insert' ? afterIndex : beforeIndex };
 }
 
-function inverseEdit(command: PresentationEdit, animationId: string, before: Record<string, any>, position: number) {
+function inverseEdit(command: PresentationEdit, animationId: string, before: import('../ast/timingModel.js').ProjectedAnimation | undefined, position: number) {
   const slideId = command.slideId;
+  if (command.kind === 'presentation.addAnimation') return { kind: 'presentation.removeAnimation', slideId, animationId };
+  if (!before) throw new Error('Missing PPTX animation for undo');
   switch (command.kind) {
-    case 'presentation.addAnimation':
-      return { kind: 'presentation.removeAnimation', slideId, animationId };
     case 'presentation.moveAnimation':
       return { kind: command.kind, slideId, animationId, position };
     case 'presentation.updateAnimation':
@@ -218,14 +225,14 @@ function inverseEdit(command: PresentationEdit, animationId: string, before: Rec
       }
       return {
         kind: command.kind, slideId, animationId,
-        ...Object.fromEntries(['trigger', 'delayMs', 'durationMs', ...optionalAnimationFields]
+        ...Object.fromEntries((['trigger', 'delayMs', 'durationMs', ...optionalAnimationFields] as const)
           .filter(field => command[field] !== undefined)
           .map(field => [field, before[field] ?? null])),
         ...(command.trigger !== undefined || command.triggerShapeId !== undefined
           ? { trigger: before.trigger, triggerShapeId: before.triggerShapeId ?? null, ...before.mediaBookmarkTrigger } : {}),
       };
     default:
-      if (!PPTX_EDITABLE_ANIMATIONS[before.preset as keyof typeof PPTX_EDITABLE_ANIMATIONS] || (PPTX_EDITABLE_ANIMATIONS[before.preset as keyof typeof PPTX_EDITABLE_ANIMATIONS] as Record<string, any>).tracks || !before.behaviorTimeNodeId) {
+      if (!PPTX_EDITABLE_ANIMATIONS[before.preset] || PPTX_EDITABLE_ANIMATIONS[before.preset]?.tracks || !before.behaviorTimeNodeId) {
         return { kind: 'pptx.internal.restore', commandKind: command.kind };
       }
       return {

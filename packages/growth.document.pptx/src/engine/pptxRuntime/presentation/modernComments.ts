@@ -70,7 +70,7 @@ const COORDINATE_MIN = -27_273_042_329_600;
 const COORDINATE_MAX = 27_273_042_316_900;
 
 type ModernCommentContext = ReturnType<typeof modernEditContext>;
-type ModernCommentSlide = Pick<PresentationSlide, 'id' | 'partPath'>;
+type ModernCommentSlide = { id: string; partPath: string };
 type ModernCommentAuthor = {
   id: string;
   name: string;
@@ -201,7 +201,7 @@ export function assertPptxModernCommentReplyFields(command: PresentationEdit) {
   }
 }
 
-export function normalizePptxModernCommentUpdate(command: PresentationEdit, slide: PresentationSlide, authors: any[]) {
+export function normalizePptxModernCommentUpdate(command: PresentationEdit, slide: PresentationSlide, authors: readonly { id: string }[]) {
   const fields: Record<string, any> = {};
   if (command.text !== undefined) fields.text = command.text === null ? undefined : string(command.text, 'modern comment text');
   if (command.status !== undefined) {

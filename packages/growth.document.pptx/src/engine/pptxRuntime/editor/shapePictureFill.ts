@@ -4,7 +4,7 @@ import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import {
   emptyPictureFillBounds, normalizePictureFillPlacement, type PictureFillAsset,
-  type ShapePictureFill,
+  type ShapePictureFill, type PictureFillProjection,
 } from '../ast/pictureFills.js';
 import { IMAGE_FORMATS } from '../presentation/editorConstants.js';
 import { imageBytes } from '../presentation/editorSlideLifecycle.js';
@@ -160,7 +160,7 @@ function setShapeFill(elements: readonly Shape[], id: string, fill: ShapePicture
   return changed ? Object.freeze(items) : elements;
 }
 
-export function stagePptxPictureFill(ast: Snapshot, slide: Pick<Slide, 'partPath' | 'id'>, previous: ShapePictureFill | undefined,
+export function stagePptxPictureFill(ast: Snapshot, slide: Pick<Slide, 'partPath' | 'id'>, previous: PictureFillProjection | undefined,
   input: NonNullable<Command['fill']>, options: {
     placement: ReturnType<typeof normalizePictureFillPlacement>;
     partStem: string;
@@ -168,10 +168,8 @@ export function stagePptxPictureFill(ast: Snapshot, slide: Pick<Slide, 'partPath
   }): { fill: ShapePictureFill; asset?: PictureFillAsset } {
   if (input.dataBase64 === undefined) {
     if (!previous) throw new Error('PPTX object has no picture fill to update');
-    const liveFill = { ...previous } as Partial<ShapePictureFill> & { tile?: unknown; stretchBounds?: unknown };
-    delete liveFill.tile;
-    delete liveFill.stretchBounds;
-    return { fill: Object.freeze({ ...liveFill, ...options.placement }) as ShapePictureFill };
+    const { tile, stretchBounds, ...liveFill } = previous;
+    return { fill: Object.freeze({ ...liveFill, ...options.placement }) };
   }
   const bytes = imageBytes(input);
   const mimeType = input.mimeType as keyof typeof IMAGE_FORMATS;

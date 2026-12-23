@@ -315,7 +315,7 @@ function inspectMasterDependencies(entries: OoxmlArchiveEntries, packageModel: P
   const masterRoot = documentRoot(processPptxMarkup(parsePart(entries, master.partPath), master.partPath), 'sldMaster', master.partPath);
   const declarations = childOoxmlElements(firstOoxmlElement(masterRoot, profile.presentationml, 'sldLayoutIdLst') ?? masterRoot,
     profile.presentationml, 'sldLayoutId');
-  const orderedLayouts = new Map(layouts.map(layout => [layout.relationshipId, layout]));
+  const orderedLayouts = new Map<string, PptxRelatedPart>(layouts.map(layout => [layout.relationshipId, layout]));
   const declared = declarations.flatMap(element => {
     const relationshipId = getOoxmlAttribute(element, profile.relationshipAttributes, 'id')!;
     const layout = orderedLayouts.get(relationshipId);

@@ -1,7 +1,7 @@
-import type { PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
+import type { PresentationDrawing, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { copyPptxMediaSources } from '../ast/mediaResources.js';
 
-export function capturePptxGroupMedia(ast: PresentationSnapshot, slide: PresentationSlide, members: Record<string, any>, ids: Map<string, any>) {
+export function capturePptxGroupMedia(ast: PresentationSnapshot, slide: PresentationSlide, members: ReadonlyMap<string, { shape: PresentationDrawing }>, ids: ReadonlyMap<string, string>) {
   const active = [...members.values()].map(({ shape }) => shape)
     .filter(shape => shape.type === 'video' || shape.type === 'audio');
   if (!active.length) return undefined;
@@ -9,15 +9,16 @@ export function capturePptxGroupMedia(ast: PresentationSnapshot, slide: Presenta
   const authored = ast.importedRelationships?.[sourcePart] ?? ast.source.relationshipSets.find((set) => set.sourcePart === sourcePart)?.relationships ?? [];
   const occupied = new Set([
     ...authored.map((link) => link.id),
-    ...(ast.mediaSourcesBySlide[slide.id]?.relationships ?? []).map((link: Record<string, unknown>) => link.id),
+    ...(ast.mediaSourcesBySlide[slide.id]?.relationships ?? []).map(link => link.id),
   ]);
-  const changes: Record<string, any> = {};
+  const changes: Record<string, import('../ast/mediaResources.js').PptxMediaChanges> = {};
   const patches = new Map();
-  const paths = new Set();
+  const paths = new Set<string>();
   for (const shape of active) {
     const previous = ast.mediaResourceChanges?.[slide.id]?.[shape.id];
     if (!previous) continue;
     const id = ids.get(shape.id);
+    if (!id) throw new Error('PPTX media drawing was not allocated: ' + shape.id);
     const reserve = (role: string) => {
       const stem = 'rIdMokrewGroupMedia' + id + role;
       let candidate = stem;
@@ -25,7 +26,7 @@ export function capturePptxGroupMedia(ast: PresentationSnapshot, slide: Presenta
       occupied.add(candidate);
       return candidate;
     };
-    const relink = (link: Record<string, unknown>, role: string) => {
+    const relink = <T extends {resourceId: string}>(link: T, role: string) => {
       paths.add(link.resourceId);
       return Object.freeze({ ...link, relationshipId: reserve(role) });
     };
@@ -39,7 +40,7 @@ export function capturePptxGroupMedia(ast: PresentationSnapshot, slide: Presenta
       source = Object.freeze({ resourceId: old.resourceId, legacyRelationshipId: legacy, extensionRelationshipId: modern });
     }
     const poster = previous.poster ? relink(previous.poster, 'Poster') : previous.poster;
-    const captions = previous.captions?.map((link: any, i: number) => relink(link, 'Caption' + i));
+    const captions = previous.captions?.map((link, i) => relink(link, 'Caption' + i));
     const extension = previous.captionMediaRelationshipId && reserve('CaptionExtension');
     const legacy = source?.legacyRelationshipId ?? shape.mediaLegacyRelationshipId;
     const modern = source?.extensionRelationshipId ?? extension ?? shape.mediaExtensionRelationshipId;
@@ -50,8 +51,8 @@ export function capturePptxGroupMedia(ast: PresentationSnapshot, slide: Presenta
         activeMediaRelationshipId: active === relationshipId ? undefined : active } : {}),
       ...(poster ? { posterRelationshipId: poster.relationshipId } : {}),
       ...(captions?.length ? {
-        mediaCaptions: Object.freeze(shape.mediaCaptions.map((item: Record<string, unknown>) => {
-          const staged = captions.find((link: Record<string, unknown>) => link.id === item.id);
+        mediaCaptions: Object.freeze(shape.mediaCaptions?.map(item => {
+          const staged = captions.find(link => link.id === item.id);
           return staged ? Object.freeze({ ...item, relationshipId: staged.relationshipId }) : item;
         })),
       } : {}),
@@ -63,16 +64,16 @@ export function capturePptxGroupMedia(ast: PresentationSnapshot, slide: Presenta
       ...(extension ? { captionMediaRelationshipId: extension } : {}),
     });
   }
-  const assets = Object.freeze(Object.fromEntries([...paths].map(part => [part, ast.mediaAssets![part as string]])));
+  const assets = Object.freeze(Object.fromEntries([...paths].map(part => [part, ast.mediaAssets?.[part]])));
   return { active, changes: Object.freeze(changes), patches, assets };
 }
 
-export function registerPptxGroupMedia(ast: PresentationSnapshot, slide: PresentationSlide, copiedGroup: any, media: Record<string, any>) {
+export function registerPptxGroupMedia(ast: PresentationSnapshot, slide: PresentationSlide, copiedGroup: PresentationDrawing, media: NonNullable<ReturnType<typeof capturePptxGroupMedia>>) {
   const base = copyPptxMediaSources({
     ...ast, mediaResourceChanges: { [slide.id]: media.changes },
-  } as Parameters<typeof copyPptxMediaSources>[0], { ...slide, elements: [copiedGroup] });
+  }, { ...slide, elements: [copiedGroup] });
   const references = { ...base?.references };
-  const count = (shapes: any[]) => {
+  const count = (shapes: readonly PresentationDrawing[]) => {
     for (const shape of shapes) {
       if (shape.type === 'video' || shape.type === 'audio') {
         for (const id of [shape.relationshipId, shape.mediaExtensionRelationshipId]) {
@@ -83,5 +84,5 @@ export function registerPptxGroupMedia(ast: PresentationSnapshot, slide: Present
     }
   };
   count([copiedGroup]);
-  return Object.freeze({ ...base, references: Object.freeze(references) });
+  return Object.freeze({ relationships: base?.relationships ?? [], references: Object.freeze(references) });
 }

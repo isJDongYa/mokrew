@@ -19,6 +19,7 @@ export function writePptxGroupCopy(entries: Map<string, Uint8Array>, edit: Recor
   }
   const envelope = cloneOoxmlNode(original);
   const duplicate = edit.pairedModel ? firstChild(firstChild(envelope, 'Fallback'), 'pic') : envelope;
+  if (!duplicate) throw new Error('PPTX model copy has no fallback');
   const pair = edit.pairedModel && pairedModelDrawing(envelope, duplicate);
   if (edit.pairedModel && !pair) throw new Error('PPTX model copy has an ambiguous fallback');
   const shapeIds = new Map(Object.entries(edit.identities as Record<string,string>));

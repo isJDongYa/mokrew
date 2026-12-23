@@ -172,8 +172,8 @@ export function planPptxEdit(before: Record<string, any>, after: PresentationSna
   const ids = new Set(), paths = new Set();
   const kind = command.kind;
   const diagramPicture = kind==='presentation.replaceImage' && command.nodeId!==undefined;
-  const last = after.structuralEdits !== before.structuralEdits && after.structuralEdits.at(-1);
-  const design = ['pptx.themeDesign','pptx.masterDesign'].includes(last?.kind)
+  const last = after.structuralEdits !== before.structuralEdits ? after.structuralEdits.at(-1) : undefined;
+  const design = ['pptx.themeDesign','pptx.masterDesign'].includes(last?.kind ?? '')
     || change.changedNodeIds?.some((id: string) => id.startsWith('pptx:design:'));
   if (design) designParts(before, after, command, change, add, rel);
   for (let index = 0; index < next.slides.length; index++) {
@@ -307,7 +307,10 @@ export function planPptxEdit(before: Record<string, any>, after: PresentationSna
     add(item.partPath,item.propertiesPart);
     if (item.hasRelationships) rel(item.partPath);
   }
-  if (kind === 'presentation.setCustomXmlMetadata') add(after.customXmlEdits.at(-1).partPath);
+  if (kind === 'presentation.setCustomXmlMetadata') {
+    const edit = after.customXmlEdits?.at(-1);
+    if (edit) add(edit.partPath);
+  }
   if (kind === 'presentation.setExtendedProperty') {
     add(next.package.propertyParts.extended);
     if (!old.package.propertyParts.extended) add(manifest, '_rels/.rels');
@@ -318,7 +321,10 @@ export function planPptxEdit(before: Record<string, any>, after: PresentationSna
     if (!part) add(manifest, '_rels/.rels');
   }
   if (kind === 'document.removeDigitalSignatures') add(manifest, '_rels/.rels');
-  if (after.auxiliaryPaperEdits !== before.auxiliaryPaperEdits) add(after.auxiliaryPaperEdits.at(-1)?.partPath ?? next.partPath);
+  if (after.auxiliaryPaperEdits !== before.auxiliaryPaperEdits) {
+    const paper = after.auxiliaryPaperEdits.at(-1);
+    add(paper && paper.kind !== 'resize' ? paper.partPath : next.partPath);
+  }
   if (after.structuralEdits !== before.structuralEdits && last?.kind === 'presentation.importSlides') {
     if (last.commentAuthors) add(last.commentAuthors.partPath);
     if (last.modernCommentAuthors) add(last.modernCommentAuthors.partPath);
@@ -326,7 +332,7 @@ export function planPptxEdit(before: Record<string, any>, after: PresentationSna
   }
   if (kind === 'presentation.addInk') {
     const ink = after.shapeStructureEdits.at(-1);
-    add(ink.source.partPath, ink.thumbnail.partPath, manifest);
+    if (ink?.kind === 'insertInk') add(ink.source.partPath, ink.thumbnail.partPath, manifest);
     rel(next.slides.find((slide: PresentationSlide) => slide.id === command.slideId).partPath);
   }
   if (kind === 'presentation.duplicateShape' && after.shapeStructureEdits.at(-1)?.pictures) {

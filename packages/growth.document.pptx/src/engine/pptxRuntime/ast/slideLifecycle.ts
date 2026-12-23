@@ -24,10 +24,11 @@ const DEFAULT_BACKGROUND = Object.freeze({
 });
 
 const slideOrderNode = 'pptx:presentation:slides';
+type Sections = PresentationSnapshot['presentation']['sections'];
 const sectionRosterNode = 'pptx:presentation:sections';
 
-function destinationSection(sections: any[], sectionId: string | undefined, neighboringSlideId: any) {
-  if (sectionId === undefined) return sections.find(section => section.slideIds.includes(neighboringSlideId));
+function destinationSection(sections: Sections, sectionId: string | undefined, neighboringSlideId: string | undefined) {
+  if (sectionId === undefined) return sections.find(section => section.slideIds.includes(neighboringSlideId ?? ''));
   if (sectionId === null) return undefined;
   const target = sections.find(section => section.id === sectionId);
   if (!target) throw new Error(`PPTX section was not found: ${sectionId}`);
@@ -36,16 +37,16 @@ function destinationSection(sections: any[], sectionId: string | undefined, neig
 
 // Check only the placement of the inserted block. Imported decks may already
 // contain gaps which an unrelated edit must not repair or reject.
-function assertSectionPlacement(sections: any[], slides: any[], position: number, count: number, target: Record<string, any>) {
+function assertSectionPlacement(sections: Sections, slides: readonly PresentationSlide[], position: number, count: number, target: Sections[number] | undefined) {
   if (!sections.length) return;
   const left = slides[position - 1]?.id, right = slides[position + count]?.id;
   if (!target) {
-    if (sections.some(section => section.slideIds.includes(left) && section.slideIds.includes(right))) {
+    if (sections.some(section => section.slideIds.includes(left ?? '') && section.slideIds.includes(right ?? ''))) {
       throw new RangeError('PPTX unassigned slides cannot split a section');
     }
     return;
   }
-  if (target.slideIds.includes(left) || target.slideIds.includes(right)) return;
+  if (target.slideIds.includes(left ?? '') || target.slideIds.includes(right ?? '')) return;
 
   // An empty section, including one whose entire contents are moving, fits
   // between the preceding and following sections.
@@ -62,15 +63,15 @@ function assertSectionPlacement(sections: any[], slides: any[], position: number
   }
 }
 
-function assignSlidesToSection(sections: any[], orderedSlides: any, movedIds: Set<string>, destination: Record<string, any>, position: number) {
+function assignSlidesToSection(sections: Sections, orderedSlides: readonly PresentationSlide[], movedIds: Set<string>, destination: Sections[number] | undefined, position: number) {
   let changed = false;
   const updated = sections.map(section => {
     const slideIds = section.slideIds.filter((id: string) => !movedIds.has(id));
     if (section === destination) {
-      const index = slideIds.indexOf(orderedSlides[position - 1]?.id);
-      const next = slideIds.indexOf(orderedSlides[position + movedIds.size]?.id);
+      const index = slideIds.indexOf(orderedSlides[position - 1]?.id ?? '');
+      const next = slideIds.indexOf(orderedSlides[position + movedIds.size]?.id ?? '');
       const offset = index >= 0 ? index + 1 : next >= 0 ? next : slideIds.length;
-      slideIds.splice(offset, 0, ...orderedSlides.slice(position, position + movedIds.size).map((slide: Record<string, any>) => slide.id));
+      slideIds.splice(offset, 0, ...orderedSlides.slice(position, position + movedIds.size).map((slide) => slide.id));
     }
     if (slideIds.length === section.slideIds.length && slideIds.every((id: string, index: number) => id === section.slideIds[index])) return section;
     changed = true;
@@ -88,7 +89,7 @@ export function movePptxAstSlides(ast: PresentationSnapshot, command: Presentati
   }
   const moving = new Set(ids);
   if (moving.size !== ids.length) throw new TypeError('PPTX slide moves require distinct slide IDs');
-  const positions = new Map(slides.map((slide: Record<string, any>, index: number) => [slide.id, index]));
+  const positions = new Map(slides.map((slide, index: number) => [slide.id, index]));
   for (const id of moving) if (!positions.has(id)) throw new Error(`PPTX slide was not found: ${id}`);
   const limit = slides.length - Number(single);
   if (!Number.isSafeInteger(command.position) || command.position < 0 || command.position > limit) {
@@ -98,11 +99,11 @@ export function movePptxAstSlides(ast: PresentationSnapshot, command: Presentati
   if (single && previousPosition === command.position && command.sectionId === undefined) return { ast, changed: false };
   // Single-slide callers use a final index. Dragging a selection supplies the gap in the original order.
   const insertion = single ? command.position
-    : slides.slice(0, command.position).filter((slide: Record<string, any>) => !moving.has(slide.id)).length;
-  const ordered = slides.filter((slide: Record<string, any>) => !moving.has(slide.id));
-  ordered.splice(insertion, 0, ...slides.filter((slide: Record<string, any>) => moving.has(slide.id)));
+    : slides.slice(0, command.position).filter((slide) => !moving.has(slide.id)).length;
+  const ordered = slides.filter((slide) => !moving.has(slide.id));
+  ordered.splice(insertion, 0, ...slides.filter((slide) => moving.has(slide.id)));
   const destination = destinationSection(sections, command.sectionId, (slides[command.position] ?? slides.at(-1))?.id);
-  const orderChanged = ordered.some((slide: any, index: number) => slide !== slides[index]);
+  const orderChanged = ordered.some((slide, index: number) => slide !== slides[index]);
   if (!orderChanged && ids.every(id => destinationSection(sections, undefined, id) === destination)) return { ast, changed: false };
   assertSectionPlacement(sections, ordered, insertion, moving.size, destination);
   const relocated = assignSlidesToSection(sections, ordered, moving, destination, insertion);
@@ -119,10 +120,10 @@ export function movePptxAstSlides(ast: PresentationSnapshot, command: Presentati
     }),
     changed: true,
     changedNodeIds: Object.freeze(changedNodes),
-    structuralChanges: Object.freeze(ordered.flatMap((slide: Record<string, any>, index: number) => moving.has(slide.id) ? [Object.freeze({
+    structuralChanges: Object.freeze(ordered.flatMap((slide, index: number) => moving.has(slide.id) ? [Object.freeze({
       kind: 'move', nodeId: `pptx:slide:${slide.id}`,
       before: positions.get(slide.id), after: index,
-      beforeSectionId: sections.find((section: Record<string, any>) => section.slideIds.includes(slide.id))?.id,
+      beforeSectionId: sections.find((section) => section.slideIds.includes(slide.id))?.id,
       afterSectionId: destination?.id,
     })] : [])),
     inverse: Object.freeze(single && command.sectionId === undefined
@@ -172,14 +173,14 @@ export function addPptxAstSlide(ast: PresentationSnapshot, command: Presentation
   }
   const active = slides[position - 1] ?? slides[position];
   const layouts = ast.presentation.layouts;
-  const sameMaster = (layout: Record<string, any>) => active?.master && layout.master?.partPath === active.master.partPath;
+  const sameMaster = (layout: PresentationSnapshot['presentation']['layouts'][number]) => active?.master && layout.master?.partPath === active.master.partPath;
   const layout = command.layoutPartPath
-    ? layouts.find(({ partPath }: Record<string, any>) => partPath === command.layoutPartPath)
-    : layouts.find((item: Record<string, any>) => item.type === 'blank' && sameMaster(item))
-      ?? layouts.find((item: Record<string, any>) => item.type === 'blank') ?? layouts.find(sameMaster) ?? layouts[0];
+    ? layouts.find(({ partPath }) => partPath === command.layoutPartPath)
+    : layouts.find((item) => item.type === 'blank' && sameMaster(item))
+      ?? layouts.find((item) => item.type === 'blank') ?? layouts.find(sameMaster) ?? layouts[0];
   if (!layout) throw new Error('PPTX cannot add a slide without an available slide layout');
   const master = layout.master
-    ? ast.presentation.masters.find(({ partPath }: Record<string, any>) => partPath === layout.master.partPath)
+    ? ast.presentation.masters.find(({ partPath }) => partPath === layout.master?.partPath)
     : undefined;
   const slideId = allocateSlideId(ast);
   const name = command.name ?? `Slide ${slides.length + 1}`;
@@ -278,16 +279,16 @@ export function duplicatePptxAstSlide(ast: PresentationSnapshot, command: Presen
   const name = command.name ?? `${pptxSlideLabel(source, ast.presentation.slides.indexOf(source))} (Copy)`;
   // Assign the random number once per AST operation, before capturing the
   // slide and comment snapshots. Undo/redo and both writers reuse this ID.
-  let creationId: any;
+  let creationId: number | undefined;
   if (source.creationId !== undefined) {
-    const used = new Set(ast.presentation.slides.map((slide: Record<string, any>) => slide.creationId));
+    const used = new Set(ast.presentation.slides.map((slide) => slide.creationId));
     do { creationId = randomInt(0x1_0000_0000); } while (used.has(creationId));
   }
   const partPath = nextSlidePart(ast, source.partPath);
-  const chartParts = new Map(ast.shapeStructureEdits.filter((edit: Record<string, any>) => edit.kind === 'insertChart' && edit.slideId === source.id)
-    .map((edit: Record<string, any>) => [edit.shapeId, allocatePptxChartParts(ast.source, slideId, edit.shapeId)]));
-  const diagramParts = new Map(ast.shapeStructureEdits.filter((edit: Record<string, any>) => edit.kind === 'insertDiagram' && edit.slideId === source.id)
-    .map((edit: Record<string, any>) => [edit.shapeId, allocatePptxDiagramParts(ast.source, slideId, edit.shapeId)]));
+  const chartParts = new Map(ast.shapeStructureEdits.filter(edit => edit.kind === 'insertChart' && edit.slideId === source.id)
+    .map(edit => [edit.shapeId, allocatePptxChartParts(ast.source, slideId, edit.shapeId)]));
+  const diagramParts = new Map(ast.shapeStructureEdits.filter(edit => edit.kind === 'insertDiagram' && edit.slideId === source.id)
+    .map(edit => [edit.shapeId, allocatePptxDiagramParts(ast.source, slideId, edit.shapeId)]));
   const drawingCreationIds = pptxDictionary<string>();
   const rebaseDrawings = (drawings: readonly any[]): any => drawings.map(drawing => {
     if (drawing.drawingCreationId) {
@@ -320,7 +321,7 @@ export function duplicatePptxAstSlide(ast: PresentationSnapshot, command: Presen
     name,
     directElements: deepFreeze(structuredClone(rebaseDrawings(source.directElements ?? []))),
     elements: decorateElements(deepFreeze(structuredClone(rebaseDrawings(source.elements))), slideId),
-    comments: Object.freeze(source.comments.map((comment: Record<string, any>) => Object.freeze({
+    comments: Object.freeze(source.comments.map((comment) => Object.freeze({
       ...deepFreeze(structuredClone(comment)),
       partPath: undefined,
       meta: createNodeMeta({
@@ -329,7 +330,7 @@ export function duplicatePptxAstSlide(ast: PresentationSnapshot, command: Presen
         extensionSlots: [],
       }),
     }))),
-    modernComments: Object.freeze(source.modernComments.map((comment: number) => {
+    modernComments: Object.freeze(source.modernComments.map(comment => {
       const copy = deepFreeze(structuredClone(comment));
       const commentId = copiedPptxCommentId(copy.id, slideId);
       return Object.freeze({
@@ -437,7 +438,7 @@ function captureCopiedSlideChanges(ast: PresentationSnapshot, source: Record<str
     if (nodeId.startsWith(shapePrefix)) return [[`pptx:shape:${copy.id}:${nodeId.slice(shapePrefix.length)}`, fields]];
     return [];
   })));
-  const editsOnCopy = (edits: any[]) => Object.freeze((edits ?? []).filter(edit => edit.slideId === source.id)
+  const editsOnCopy = <T extends PresentationEdit>(edits: readonly T[] | undefined) => Object.freeze((edits ?? []).filter(edit => edit.slideId === source.id)
     .map(edit => Object.freeze({ ...edit, slideId: copy.id })));
   const shapeStructureEdits = Object.freeze(editsOnCopy(ast.shapeStructureEdits).map(edit => edit.kind === 'insertChart'
     ? Object.freeze({ ...edit, ...(chartParts.get(edit.shapeId) ?? allocatePptxChartParts(ast.source, copy.id, edit.shapeId)) })
@@ -483,7 +484,7 @@ function captureCopiedSlideChanges(ast: PresentationSnapshot, source: Record<str
     mediaResourceChanges: Object.freeze({ [copy.id]: mediaChanges }),
     mediaAssets: pick(ast.mediaAssets, mediaPaths),
     transitionSoundAssets: pick(ast.transitionSoundAssets,
-      new Set(copy.transitionMarkup?.relationships.map(({ resolvedTarget }: Record<string, any>) => resolvedTarget))),
+      new Set(copy.transitionMarkup?.relationships.map(({ resolvedTarget }: { resolvedTarget: string }) => resolvedTarget))),
   });
 }
 
@@ -495,7 +496,7 @@ export function deletePptxAstSlide(ast: PresentationSnapshot, command: Presentat
   const position = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === command.slideId);
   if (position < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = ast.presentation.slides[position]!;
-  const removal = pptxSlideRemoval(ast.presentation as Parameters<typeof pptxSlideRemoval>[0], slide as Parameters<typeof pptxSlideRemoval>[1]);
+  const removal = pptxSlideRemoval(ast.presentation, slide);
   if (!removal.allowed) {
     const first = removal.blocked[0]!;
     throw new Error(`Cannot delete PPTX slide ${slide.id}: ${first.reason} (${first.source} ${first.id}${first.shapeId ? '/' + first.shapeId : ''}, ${removal.blocked.length} blocked)`);
@@ -504,14 +505,14 @@ export function deletePptxAstSlide(ast: PresentationSnapshot, command: Presentat
   const showNode = 'pptx:presentation:show-properties';
   const dependentNodes = removal.range ? [showNode] : [];
   const slides = ast.presentation.slides.filter(({ id }: { id: string }) => id !== slide.id);
-  const sections = Object.freeze(ast.presentation.sections.map((section: Record<string, any>) => Object.freeze({
+  const sections = Object.freeze(ast.presentation.sections.map((section) => Object.freeze({
     ...section,
     slideIds: Object.freeze(section.slideIds.filter((slideId: string) => slideId !== slide.id)),
   })));
-  const customShows = Object.freeze(ast.presentation.customShows.map((show: Record<string, any>) => Object.freeze({
+  const customShows = Object.freeze(ast.presentation.customShows.map((show) => Object.freeze({
     ...show,
     slideIds: Object.freeze(show.slideIds.filter((slideId: string) => slideId !== slide.id)),
-    relationshipIds: Object.freeze(show.relationshipIds.filter((relationshipId: string) =>
+    relationshipIds: Object.freeze(show.relationshipIds.filter((relationshipId) =>
       relationshipId !== slide.relationshipId)),
   })));
   const slideNodeId = `pptx:slide:${slide.id}`;
@@ -592,7 +593,7 @@ function allocateSlideId(ast: PresentationSnapshot) {
   // A dangling section reference must not silently acquire a newly inserted slide.
   return allocatePptxNativeId([
     ...ast.presentation.slides.map(({ id }: { id: string }) => id),
-    ...ast.presentation.sections.flatMap((section: Record<string, any>) => section.slideIds),
+    ...ast.presentation.sections.flatMap((section) => section.slideIds),
     ...ast.retiredIdentities.slides,
   ], 256, PPTX_MAX_SLIDE_ID);
 }
@@ -609,7 +610,7 @@ function decorateElements(elements: readonly PresentationDrawing[], slideId: str
   })));
 }
 
-function filterSlideEdits(edits: any[], slideId: string) {
+function filterSlideEdits<T extends PresentationEdit>(edits: readonly T[], slideId: string) {
   return Object.freeze(edits.filter((edit) => edit.slideId !== slideId));
 }
 

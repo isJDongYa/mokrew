@@ -257,7 +257,8 @@ function drawingGroupIdentities(ast: PresentationSnapshot, slide: PresentationSl
   } else {
     delete groups[id];
     for (const key of Object.keys(groups)) {
-      if (groups[key].includes(id)) groups[key] = Object.freeze(groups[key].flatMap((shapeId: string) => shapeId === id
+      const members = groups[key];
+      if (members?.includes(id)) groups[key] = Object.freeze(members.flatMap((shapeId: string) => shapeId === id
         ? [...wrappers.values()].map(wrapper => wrapper.id) : [shapeId]));
     }
     for (const [memberId, wrapper] of wrappers) {

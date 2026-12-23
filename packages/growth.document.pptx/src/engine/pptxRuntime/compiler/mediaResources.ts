@@ -203,6 +203,7 @@ function replaceMediaLinks(context: SlideEditContext, picture: OoxmlXmlElement, 
 
 function useAudioFile(picture: OoxmlXmlNode, wavAudioFile: OoxmlXmlElement) {
   const owner = findParent(picture, wavAudioFile);
+  if (!owner) throw new Error('Missing PPTX XML parent');
   const { prefix, namespaceUri } = wavAudioFile.name;
   const replacement = ooxmlElement(ooxmlName(prefix, 'audioFile', namespaceUri),
     wavAudioFile.attributes.filter(({ name }) => name.namespaceUri === OOXML_NAMESPACE.xmlns), wavAudioFile.children);

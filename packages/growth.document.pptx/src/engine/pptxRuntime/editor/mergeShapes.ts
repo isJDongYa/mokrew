@@ -18,7 +18,7 @@ type Shape = Readonly<{
   id: string; name?: string; type: string; text?:string; textBox?: boolean; bounds: PptxShapeMergeBounds; rotation?: number;
   flipHorizontal?: boolean; flipVertical?: boolean; transformExplicit?: boolean;
   geometry?: ReturnType<typeof resolveDrawingShapeGeometry>;
-  children?: readonly Shape[]; locks?: Readonly<Record<string, boolean>>;
+  children?: readonly Shape[]; locks?: Readonly<Record<string, boolean | undefined>>;
   startConnection?: { shapeId: string }; endConnection?: { shapeId: string };
   meta?: ReturnType<typeof createNodeMeta>;
 }>;

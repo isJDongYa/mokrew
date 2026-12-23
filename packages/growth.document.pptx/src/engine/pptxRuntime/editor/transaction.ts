@@ -44,7 +44,7 @@ export function applyPptxTransaction(snapshot: Record<string, any>, command: Pre
   command = structuredClone(command);
   const commands = command.kind === 'document.batch' ? validateDocumentBatch(command) : [command];
   const isFinal = (ast: PresentationSnapshot) => ast.presentation.package.properties.custom.some(
-    (property: Record<string, unknown>) => property.name === '_MarkAsFinal' && property.value === true);
+    (property) => property.name === '_MarkAsFinal' && property.value === true);
   const resume = command.kind === 'presentation.setCustomProperty'
     && command.name === '_MarkAsFinal' && command.remove === true && !options.derived;
   let working: Record<string, any> = { ast: snapshot.ast, sourceEntries: snapshot.sourceEntries };

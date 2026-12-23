@@ -1,6 +1,6 @@
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
-import type { PictureFillPlacement, ShapePictureFill } from '../ast/pictureFills.js';
+import type { PictureFillProjection, ShapePictureFill } from '../ast/pictureFills.js';
 import { firstChildInNamespace, removeNode } from './editorXmlSupport.js';
 
 type NamespaceProfile = { readonly drawingml: string; readonly conformance: 'strict' | 'transitional' };
@@ -18,7 +18,7 @@ export function pictureFillRect(profile: NamespaceProfile, name: string, bounds?
   return pictureFillElement(profile, name, values);
 }
 
-export function writePictureFillPlacement(picture: OoxmlXmlElement, placement: PictureFillPlacement, profile: NamespaceProfile) {
+export function writePictureFillPlacement(picture: OoxmlXmlElement, placement: Pick<PictureFillProjection, 'mode' | 'tile' | 'stretchBounds'>, profile: NamespaceProfile) {
   for (const mode of ['tile', 'stretch']) {
     const old = firstChildInNamespace(picture, mode, profile.drawingml);
     if (old) removeNode(picture, old);
@@ -27,11 +27,11 @@ export function writePictureFillPlacement(picture: OoxmlXmlElement, placement: P
     placement.mode==='stretch' ? placement.stretchBounds : undefined));
 }
 
-export function picturePlacementElement(profile: NamespaceProfile, tile?: Extract<PictureFillPlacement,{mode:'tile'}>['tile'], stretch?: Rectangle) {
+export function picturePlacementElement(profile: NamespaceProfile, tile?: PictureFillProjection['tile'], stretch?: Rectangle) {
   if (!tile) return pictureFillElement(profile,'stretch',{},[pictureFillRect(profile,'fillRect',stretch)]);
   return pictureFillElement(profile,'tile',{
     sx:drawingPercentage(tile.scaleX,profile), sy:drawingPercentage(tile.scaleY,profile),
-    tx:tile.offsetX, ty:tile.offsetY, algn:tile.alignment, flip:tile.flip,
+    tx:tile.offsetX, ty:tile.offsetY, algn:tile.alignment ?? 'tl', flip:tile.flip ?? 'none',
   });
 }
 

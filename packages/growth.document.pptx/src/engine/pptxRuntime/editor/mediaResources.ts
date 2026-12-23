@@ -114,7 +114,7 @@ function newMediaShape(command: PresentationEdit, type: string, { id, bounds }: 
   });
 }
 
-function editSource(ast: PresentationSnapshot, slide: PresentationSlide, shape: PresentationDrawing, pending: Record<string, any>, command: PresentationEdit, occupied: Set<unknown>, info: Record<string, any>, inserted: boolean) {
+function editSource(ast: PresentationSnapshot, slide: PresentationSlide, shape: PresentationDrawing, pending: Record<string, any>, command: PresentationEdit, occupied: Set<unknown>, info: import('../presentation/presentationModel.js').SlideMediaSource | undefined, inserted: boolean) {
   if (command.externalSource !== undefined) {
     if (!inserted || shape.type !== 'video' || command.dataBase64 !== undefined)
       throw new TypeError('A linked local video cannot also contain embedded data');
@@ -149,20 +149,20 @@ function editSource(ast: PresentationSnapshot, slide: PresentationSlide, shape: 
   };
 }
 
-function replacementRoles(info: Record<string, any>, shape: PresentationDrawing, occupied: any) {
+function replacementRoles(info: import('../presentation/presentationModel.js').SlideMediaSource | undefined, shape: PresentationDrawing, occupied: any) {
   const relationships = info?.relationships ?? [];
   const activeId = shape.activeMediaRelationshipId ?? shape.relationshipId;
-  const active = relationships.find((link: Record<string, any>) => link.id === activeId && ['media', shape.type].includes(link.type.split('/').at(-1)));
+  const active = relationships.find(link => link.id === activeId && ['media', shape.type].includes(link.type.split('/').at(-1) ?? ''));
   if (!active) {
     throw new Error(`PPTX ${shape.type} relationship is missing: ${shape.id}`);
   }
   const legacyId = shape.mediaLegacyRelationshipId;
   const extensionId = shape.mediaExtensionRelationshipId;
-  const target = (relation: Record<string, unknown>) => relation?.targetMode === 'External' ? relation.target : relation?.resolvedTarget;
+  const target = (relation: import('../ast/mediaResources.js').MediaRelationship) => relation?.targetMode === 'External' ? relation.target : relation?.resolvedTarget;
   const selects = (id: string | undefined): id is string => {
     if (!id) return false;
     if (id === activeId) return true;
-    const other = relationships.find((link: Record<string, any>) => link.id === id && ['media', shape.type].includes(link.type.split('/').at(-1)));
+    const other = relationships.find(link => link.id === id && ['media', shape.type].includes(link.type.split('/').at(-1) ?? ''));
     return other?.targetMode === active.targetMode && target(other) === target(active);
   };
   const takeLegacy = selects(legacyId);

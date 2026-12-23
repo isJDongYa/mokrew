@@ -7,6 +7,6 @@ export type PptxCustomProperty = Readonly<{
   propertyId: number;
   formatId: string;
   valueType: string;
-  value: string | number | boolean;
+  value: import('@mokrew/document/opc/ooxml/index').OoxmlCustomProperty['value'];
   typedValue?: PptxPropertyValue;
 }>;

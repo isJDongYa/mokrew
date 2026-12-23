@@ -1,4 +1,5 @@
-import type { PresentationSlide } from '../presentationTypes.js';
+import type { DesignPart } from '../presentation/presentationModel.js';
+import type { PresentationDrawing, PresentationSlide } from '../presentationTypes.js';
 import { isDeepStrictEqual } from 'node:util';
 import { resolvePptxSlidePlaceholders } from '../presentation/presentationModel.js';
 
@@ -6,13 +7,13 @@ const projectedFields = new Set(['children', 'meta', 'placeholderSources']);
 const transformFields = ['bounds', 'rotation', 'flipHorizontal', 'flipVertical', 'transformExplicit'];
 
 /** Recover committed authored values while ignoring the previous layout's unchanged projection. */
-export function pptxAuthoredElementsForLayout(slide: PresentationSlide, layout: Record<string, any>, master: Record<string, any>, dirtyFields: Record<string, any>) {
+export function pptxAuthoredElementsForLayout(slide: PresentationSlide, layout: DesignPart | undefined, master: DesignPart | undefined, dirtyFields: Readonly<Record<string, readonly string[]>>) {
   const previousDirect = slide.directElements ?? slide.elements;
   const previousEffective = resolvePptxSlidePlaceholders(previousDirect, layout?.elements ?? [], master?.elements ?? []);
   return authoredElements(slide.elements, previousDirect, previousEffective, slide.id, dirtyFields);
 }
 
-function authoredElements(current: readonly any[], direct: any[], effective: readonly any[], slideId: string, dirtyFields: Record<string, any>) {
+function authoredElements(current: readonly any[], direct: readonly PresentationDrawing[], effective: readonly any[], slideId: string, dirtyFields: Readonly<Record<string, readonly string[]>>) {
   const directById = new Map(direct.map(shape => [shape.id, shape]));
   const previousById = new Map(effective.map(shape => [shape.id, shape]));
   return Object.freeze(current.map(shape => {

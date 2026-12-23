@@ -590,7 +590,7 @@ export function writePptxCellTextRange(body: OoxmlXmlElement, command: Presentat
   mutatePptxTextMarkup(body, { inspection: { profile } }, command, command.style);
 }
 
-export function projectPptxCellTextRange(ast: PresentationSnapshot, paragraphs: any[], theme: PresentationTheme, command: PresentationEdit) {
+export function projectPptxCellTextRange(ast: PresentationSnapshot, paragraphs: any[], theme: PresentationTheme | undefined, command: PresentationEdit) {
   const profile = textMarkupProfile(ast);
   const body = createTextBody(paragraphs, profile);
   const before = elementChildren(body, 'p').map(cloneOoxmlNode);
@@ -604,7 +604,7 @@ export function projectPptxCellTextRange(ast: PresentationSnapshot, paragraphs: 
       : { ...paragraph, runs: formatted[index]!.runs })));
 }
 
-function editableTextMarkup(native: Record<string, any>, element: PresentationDrawing, pending: Set<unknown>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
+function editableTextMarkup(native: {syntax?: OoxmlXmlElement} | undefined, element: PresentationDrawing, pending: Set<unknown>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   if (!native?.syntax && !pending.has('textBody')) throw new Error('PPTX object has no text body');
   const body = native?.syntax ? cloneOoxmlNode(native.syntax) : createTextBody([], profile);
   if (pending.has('textBody')) replaceTextBodyParagraphs(body, element.textBody!.paragraphs as Parameters<typeof replaceTextBodyParagraphs>[1], profile);
@@ -616,7 +616,7 @@ export function copyPptxTextBodies(ast: PresentationSnapshot, slide: Presentatio
   const original = ast.textBodiesBySlide?.[slide.id];
   let boxes;
   const profile = textMarkupProfile(ast);
-  const visit = (shapes: readonly any[]) => {
+  const visit = (shapes: readonly PresentationDrawing[]) => {
     for (const shape of shapes) {
       const fields = ast.dirtyFields[`pptx:shape:${slide.id}:${shape.id}`];
       if (fields?.includes('textBody') || fields?.includes('textCharacters')) {
@@ -629,7 +629,7 @@ export function copyPptxTextBodies(ast: PresentationSnapshot, slide: Presentatio
     }
   };
   visit(elements);
-  return boxes ? Object.freeze({ ...original, boxes: Object.freeze(boxes) }) : original;
+  return boxes ? Object.freeze({ sourcePart: slide.partPath, ...original, boxes: Object.freeze(boxes) }) : original;
 }
 
 export function editPptxAstTextRange(ast: PresentationSnapshot, command: PresentationEdit, resourceEntries: OoxmlArchiveEntries | undefined, updateSyntax?: (...args: any[]) => any) {
@@ -749,7 +749,7 @@ export function editPptxAstTextRange(ast: PresentationSnapshot, command: Present
       ...ast, meta, ...(links ? { textLinks: links } : {}),
       presentation: Object.freeze({ ...ast.presentation, meta, slides: Object.freeze(slides) }),
       textBodiesBySlide: Object.freeze({ ...ast.textBodiesBySlide, [slide.id]: Object.freeze({
-        ...nativeSlide, boxes: Object.freeze({ ...nativeSlide?.boxes, [element.id]: nextSource }),
+        sourcePart: slide.partPath, ...nativeSlide, boxes: Object.freeze({ ...nativeSlide?.boxes, [element.id]: nextSource }),
       }) }),
       dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, nodeId])]),
       dirtyFields: Object.freeze({ ...ast.dirtyFields, [nodeId]: Object.freeze([...fields]) }),

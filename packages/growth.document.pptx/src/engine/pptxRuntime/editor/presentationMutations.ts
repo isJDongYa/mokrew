@@ -665,17 +665,18 @@ function setObject3d(ast: PresentationSnapshot, command: PresentationEdit) {
     const paired = models.filter((model: Record<string, unknown>) => model.drawingId === element.id && model.pairedDrawing);
     if (paired.length !== 1 || element.type !== 'image') throw new Error('Missing or ambiguous PPTX model frame');
     const source = paired[0];
+    if (!source) throw new Error("Missing PPTX model frame");
     const updated = withModelFieldOfView(source, command.settings);
     if (updated === source) return noChange(ast);
     const branch = retainedModelBranch(ast, slide, element.id);
     if (branch && !branch.camera)
       throw new Error('PPTX 保留扩展的模型镜头位置不唯一，无法安全调整视野。');
-    const models3d = Object.freeze(models.map((model: unknown) => model === source ? updated : model));
+    const models3d = Object.freeze(models.map(model => model === source ? updated : model));
     const slides = replaceSlide(ast.presentation.slides, target.slideIndex, { ...slide, models3d, meta:dirtyNodeMeta(slide.meta) });
     const result = rootChange(ast, {
       nodeId, dirtyFields:['modelCamera'],
       structuralChange: { kind:'property', nodeId, property:'modelCamera',
-        before:source.display.camera, after:updated.display!.camera },
+        before:source.display?.camera, after:updated.display?.camera },
       inverse: { kind:'pptx.internal.restore', commandKind:command.kind },
       presentation: { ...ast.presentation, slides },
     });
@@ -706,8 +707,8 @@ function setDrawingExtension(ast: PresentationSnapshot, command: PresentationEdi
   let result: any;
   if (command.extension==='animPr' && command.operation==='remove' && (command.host??'embedAnim')==='embedAnim') {
     const candidates=models3d?.filter((item: Record<string, unknown>)=>item.drawingId===target.element.id && item.pairedDrawing && item.embeddedAnimation);
-    if (candidates?.length!==1 || target.element.locks?.noSelect) throw new Error('PPTX model animation is unavailable');
-    models3d=Object.freeze(models3d.map((item: any)=>{
+    if (!models3d || candidates?.length!==1 || target.element.locks?.noSelect) throw new Error('PPTX model animation is unavailable');
+    models3d=Object.freeze(models3d.map(item=>{
       if(item!==candidates[0]) return item;
       const { embeddedAnimation:_old,...rest }=item;
       return Object.freeze(rest);
@@ -985,7 +986,7 @@ function setTablePaint(ast: PresentationSnapshot, command: PresentationEdit) {
     if (!cell) throw new Error(`PPTX table cell was not found: ${command.cellId}`);
     if (command.fill?.kind === 'image') {
       const key = [target.slide.id, element.id, cell.row, cell.column].join('-');
-      image = stagePptxPictureFill(ast as Parameters<typeof stagePptxPictureFill>[0], target.slide, cell.fill?.kind === 'image' ? cell.fill : undefined, command.fill, {
+      image = stagePptxPictureFill(ast, target.slide, cell.fill?.kind === 'image' ? cell.fill : undefined, command.fill, {
         placement:normalizePictureFillPlacement(command.fill), partStem:'mokrew-table-' + key,
         relationshipStem:'rIdMokrewTable' + key + '-' + ast.tableEdits.length,
       });
@@ -1334,7 +1335,7 @@ function editSharedChartOwners(ast: PresentationSnapshot, target: Record<string,
   const first = editChartOwner(ast, target, command, { workbookPart });
   if (!first.changed) return first;
   const primary = shapeContext(first.ast, command.slideId, command.shapeId).element;
-  const publication = first.ast.chartDataEdits.at(-1).sharedBinding.publication;
+  const publication = first.ast.chartDataEdits.at(-1)?.sharedBinding.publication;
   const changes = publication.changes;
   const values = Object.fromEntries(changes.map(({ sheet, cell, value }: Record<string, any>) => [sheet.toLowerCase() + '!' + cell, value]));
   let next = first.ast;
@@ -1875,7 +1876,7 @@ function setSlideBackground(ast: PresentationSnapshot, command: PresentationEdit
   const previousImage = previous?.fill?.kind === 'image' ? previous.fill : undefined;
   if (imageEdit && command.background === null && !previousImage) return noChange(ast);
   const image = imageEdit && command.background !== null
-    ? stagePptxPictureFill(ast as Parameters<typeof stagePptxPictureFill>[0], slide, previousImage, command.background, {
+    ? stagePptxPictureFill(ast, slide, previousImage, command.background, {
       placement: normalizePictureFillPlacement(command.background),
       partStem: 'mokrew-background-' + slide.id,
       relationshipStem: 'rIdMokrewBackground' + slide.id,
@@ -2053,7 +2054,7 @@ const printBooleanFields = [
   ['frameSlides', 'frame slides'],
   ['printHiddenSlides', 'hidden slides'],
   ['scaleToFitPaper', 'scale to fit paper'],
-];
+] as const;
 
 function setPrintProperties(ast: PresentationSnapshot, command: PresentationEdit) {
   const presentation = ast.presentation;
@@ -2069,10 +2070,10 @@ function setPrintProperties(ast: PresentationSnapshot, command: PresentationEdit
     values.printWhat = 'handouts' + command.count;
   }
   const next = { ...(previous ?? DEFAULT_PPTX_PRINT_PROPERTIES) };
-  const fields: any[] = [];
-  const update = (field: string | undefined, value: boolean) => {
-    if (!previous || next[field!] !== value) {
-      next[field!] = value;
+  const fields: string[] = [];
+  const update = <K extends keyof typeof next>(field: K, value: (typeof next)[K]) => {
+    if (!previous || next[field] !== value) {
+      next[field] = value;
       fields.push(field);
     }
   };
@@ -2099,7 +2100,7 @@ function setPrintProperties(ast: PresentationSnapshot, command: PresentationEdit
   const partPath = ast.source.presentationPropertiesPart ?? allocatePptxPresentationPropertiesPath(
     presentation.partPath, ast.source.parts.map((part) => part.partPath),
   );
-  const handoutMasters = fields.includes('printWhat') || fields.includes('handoutOrder') ? Object.freeze(presentation.handoutMasters.map((master: any) =>
+  const handoutMasters = fields.includes('printWhat') || fields.includes('handoutOrder') ? Object.freeze(presentation.handoutMasters.map((master) =>
     Object.freeze({ ...master, printLayout: pptxHandoutPrintLayout(printProperties, partPath) }))) : presentation.handoutMasters;
   const edit = rootChange(ast, {
     nodeId: PPTX_PRINT_PROPERTIES_NODE,

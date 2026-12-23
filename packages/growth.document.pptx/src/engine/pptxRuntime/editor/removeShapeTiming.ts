@@ -16,7 +16,7 @@ export function removePptxShapeTiming(slide: PresentationSlide, deleted: Readonl
   const namespace = before.name.namespaceUri;
   const removedShapes = new Set([...deleted].map(pptxLocalReferenceId));
   const removedTimeNodes = new Set();
-  const timeIds = (node: Record<string, unknown>) => new Set(pptxTimingNodeIds(node).map(pptxLocalReferenceId));
+  const timeIds = (node: OoxmlXmlNode | undefined) => new Set(pptxTimingNodeIds(node).map(pptxLocalReferenceId));
   let timing = before;
   for (;;) {
     const previous = timing;
@@ -28,7 +28,7 @@ export function removePptxShapeTiming(slide: PresentationSlide, deleted: Readonl
   }
   if (timing === before) return;
   const root = ooxmlElement(ooxmlName(slide.timingPrefix ?? 'p', 'sld', namespace),
-    slide.timingAttributes ?? [], timing ? [timing] : []);
+    [...slide.timingAttributes ?? []], timing ? [timing] : []);
   const [effective] = processMarkupCompatibility({ kind:'document', children:[root] }, SUPPORTED_PPTX_NAMESPACES).children;
   const presentationTiming = firstOoxmlElement(effective!, namespace, 'timing');
   return capturePptxTiming(timing, presentationTiming);
