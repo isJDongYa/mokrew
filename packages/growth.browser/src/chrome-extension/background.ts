@@ -1,25 +1,34 @@
 import { hosts } from './native-host.js';
-const ports = new Map();
-const requests = new Map();
+import { isDecision, isEnvelope, isRequest } from './protocol.js';
+import type { Command, ExtensionInventory, Prompt, Scope, Selection } from './protocol.js';
 
-async function inventory() {
+type Pending = Prompt & { url: string; resolve(choice: Selection): void; reject(error: Error): void };
+const ports = new Map<string, chrome.runtime.Port>();
+const requests = new Map<string, Pending>();
+
+async function inventory(): Promise<ExtensionInventory> {
   const [windows, tabs, groups, targets] = await Promise.all([
     chrome.windows.getAll({ windowTypes: ['normal', 'popup'] }),
     chrome.tabs.query({}),
     chrome.tabGroups.query({}),
     chrome.debugger.getTargets(),
   ]);
-  const targetByTab = new Map(targets.filter(target => target.type === 'page' && Number.isInteger(target.tabId))
-    .map(target => [target.tabId, target.id]));
+  const targetByTab = new Map<number, string>();
+  for (const target of targets) {
+    if (target.type === 'page' && target.tabId !== undefined) targetByTab.set(target.tabId, target.id);
+  }
   return {
-    windows: windows.filter(window => !window.incognito).map(({ id, focused }) => ({ id, focused })),
-    tabs: tabs.filter(tab => !tab.incognito && targetByTab.has(tab.id)).map(({ id, windowId, groupId, index, active }) =>
-      ({ id, windowId, groupId, index, active, target: targetByTab.get(id) })),
+    windows: windows.flatMap(({ incognito, id, focused }) => incognito || id === undefined ? [] : [{ id, focused }]),
+    tabs: tabs.flatMap(({ id, windowId, groupId, index, active, incognito }) => {
+      if (incognito || id === undefined) return [];
+      const target = targetByTab.get(id);
+      return target === undefined ? [] : [{ id, windowId, groupId, index, active, target }];
+    }),
     groups: groups.filter(group => windows.some(window => window.id === group.windowId && !window.incognito)),
   };
 }
 
-async function share(kind, title) {
+async function share(kind: Scope, title: string) {
   const state = await inventory();
   const tabs = await chrome.tabs.query({});
   const titles = new Map(tabs.map(tab => [tab.id, tab.title || tab.url]));
@@ -28,14 +37,14 @@ async function share(kind, title) {
   const candidates = kind === 'window' ? state.windows.filter(window => state.tabs.some(tab => tab.windowId === window.id))
     : kind === 'group' ? state.groups : state.tabs;
   const options = candidates.map(item => ({ id: item.id, label: (kind === 'window' ? windowTitles.get(item.id)
-    : kind === 'group' ? item.title : titles.get(item.id)) || prefix + ' ' + item.id }));
+    : kind === 'group' ? ('title' in item ? item.title : undefined) : titles.get(item.id)) || prefix + ' ' + item.id }));
   if (!options.length) throw new Error('No shareable browser resources are open');
   const token = crypto.randomUUID();
   const url = chrome.runtime.getURL('share.html') + '?request=' + token;
-  let expiry;
-  let tab;
+  let expiry: ReturnType<typeof setTimeout> | undefined;
+  let tab: number | undefined;
   try {
-    return await new Promise((resolve, reject) => {
+    return await new Promise<Selection>((resolve, reject) => {
       expiry = setTimeout(() => reject(new Error('Chrome sharing request expired')), 70000);
       requests.set(token, { url, kind, title, options, resolve, reject });
       chrome.tabs.create({ url }).then(created => { tab = created.id; }, reject);
@@ -43,15 +52,16 @@ async function share(kind, title) {
   } finally {
     clearTimeout(expiry);
     requests.delete(token);
-    if (Number.isInteger(tab)) {
+    if (tab !== undefined) {
       const current = await chrome.tabs.get(tab).catch(() => undefined);
       if (current?.url === url) await chrome.tabs.remove(tab).catch(() => {});
     }
   }
 }
 
-chrome.runtime.onMessage.addListener((message, sender, reply) => {
-  const request = requests.get(message?.request);
+chrome.runtime.onMessage.addListener((message: unknown, sender, reply) => {
+  if (!isDecision(message)) return;
+  const request = requests.get(message.request);
   if (!request || sender.id !== chrome.runtime.id || sender.url !== request.url) return;
   if (message.action === 'list') reply({ title: request.title, kind: request.kind, options: request.options });
   if (message.action === 'allow' && request.options.some(item => item.id === message.id)) {
@@ -61,7 +71,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message.action === 'deny') { request.reject(new Error('Chrome sharing was denied')); reply({ ok: true }); }
 });
 
-async function handle(method, params) {
+async function handle({ method, params }: Command) {
   switch (method) {
     case 'inventory': return inventory();
     case 'share': return share(params.kind, params.title);
@@ -94,9 +104,13 @@ function connect() {
     const port = chrome.runtime.connectNative(name);
     ports.set(name, port);
     port.onDisconnect.addListener(() => { void chrome.runtime.lastError; ports.delete(name); });
-    port.onMessage.addListener(async message => {
+    port.onMessage.addListener(async (message: unknown) => {
+      if (!isEnvelope(message)) return;
       let result;
-      try { result = { result: await handle(message.method, message.params ?? {}) }; }
+      try {
+        if (!isRequest(message)) throw new Error('Invalid Chrome operation');
+        result = { result: await handle(message) };
+      }
       catch (error) { result = { error: error instanceof Error ? error.message : String(error) }; }
       if (ports.get(name) === port) port.postMessage({ id: message.id, ...result });
     });

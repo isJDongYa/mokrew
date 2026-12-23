@@ -1,3 +1,4 @@
+import { prepareRuntimeAssets } from './runtime-assets.mjs'
 import ts from 'typescript'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { relative, resolve, sep } from 'node:path'
@@ -127,6 +128,7 @@ export function checkProject(directory, { emit = false, workspaceOutput, reduce 
     const result = program.emit()
     requireClean(result.diagnostics)
     if (result.emitSkipped) throw new Error('TypeScript skipped output in ' + directory)
+    if (!workspaceOutput) prepareRuntimeAssets(directory)
   }
   console.log('Checked ' + config.fileNames.length + ' TypeScript files. No new type violations.')
 }

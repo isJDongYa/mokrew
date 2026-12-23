@@ -12,7 +12,8 @@ import type { ToolKit } from '@mokrew/growth.tools/toolkit';
 import { sessionOwner, tool } from '@mokrew/contracts/tool';
 import type { Tool, ToolAvailability, ToolContext } from '@mokrew/contracts/tool';
 import { ExtensionBridge } from './extension-bridge.js';
-import type { ExtensionInventory, ExtensionTab } from './extension-bridge.js';
+import { groupProperties, tabIds } from './chrome-extension/protocol.js';
+import type { ExtensionInventory, ExtensionTab } from './chrome-extension/protocol.js';
 import { abortable, loopback, Wire } from './devtools.js';
 import type { PageCommands } from './devtools.js';
 
@@ -305,7 +306,7 @@ export class Browser {
     await this.pairExtension();
     const extension = this.extension;
     if (wire !== this.wire || !this.bridge.has(extension)) throw new Error('当前 Chrome 连接需要配套扩展');
-    return { extension, state: await this.bridge.call<ExtensionInventory>(extension, 'inventory', {}, signal) };
+    return { extension, state: await this.bridge.call(extension, { method: 'inventory', params: {} }, signal) };
   }
   private async attach(grant: BrowserGrant, targetId: string, signal: AbortSignal): Promise<Target> {
     const existing = [...this.pages.values()].find(page => page.driver.kind === 'external' &&
@@ -375,7 +376,7 @@ export class Browser {
     if (driver.kind !== 'external') return;
     const grant = this.grant(driver.grant);
     if (grant.extension) {
-      const state = await this.bridge.call<ExtensionInventory>(grant.extension, 'inventory', {}, signal);
+      const state = await this.bridge.call(grant.extension, { method: 'inventory', params: {} }, signal);
       if ((await this.scopedTabs(grant, state, signal)).some(tab => tab.target === driver.targetId)) return;
       throw new Error('Chrome 标签页已移出所授权的范围');
     }
@@ -439,8 +440,8 @@ export class Browser {
     if (this.bridge.has(this.extension)) {
       const { extension, state } = await this.inventory(wire, signal);
       const id = await this.matchNativeWindow(grant, state, signal);
-      if (!state.windows.some(window => window.id === id)) throw new Error('Chrome 窗口已关闭');
-      await this.bridge.call(extension, action === 'focus' ? 'window.focus' : 'window.close', { windowId: id }, signal);
+      if (id === undefined || !state.windows.some(window => window.id === id)) throw new Error('Chrome 窗口已关闭');
+      await this.bridge.call(extension, { method: action === 'focus' ? 'window.focus' : 'window.close', params: { windowId: id } }, signal);
     } else {
       if (grant.cdpWindow === undefined) throw new Error('该窗口的 Chrome 扩展连接已断开');
       const targets = await this.windowTargets(grant, signal);
@@ -453,8 +454,8 @@ export class Browser {
   }
   private async browserShare(wire: Wire, kind: BrowserGrant['kind'], context: ToolContext) {
     const { extension } = await this.inventory(wire, bounded(context.signal));
-    const selected = await this.bridge.call<{ id: number; kind: string }>(extension, 'share',
-      { kind, title: context.session.name }, context.signal, 80_000);
+    const selected = await this.bridge.call(extension, { method: 'share',
+      params: { kind, title: context.session.name } }, context.signal, 80_000);
     if (selected.kind !== kind || !Number.isSafeInteger(selected.id)) throw new Error('Chrome 共享范围无效');
     const { extension: active, state } = await this.inventory(wire, bounded(context.signal));
     if (active !== extension) throw new Error('Chrome 扩展连接已改变');
@@ -481,12 +482,12 @@ export class Browser {
     if (args.action === 'open') {
       const grant = this.windowGrant(args.windowId, owner);
       const windowId = await this.matchNativeWindow(grant, state, signal);
-      if (!state.windows.some(window => window.id === windowId)) throw new Error('Chrome 窗口已关闭');
-      const tab = await this.bridge.call<{ id: number }>(extension, 'tab.create',
-        { windowId, url: webAddress(optionalString(args.url, '网址') ?? 'about:blank') }, signal);
+      if (windowId === undefined || !state.windows.some(window => window.id === windowId)) throw new Error('Chrome 窗口已关闭');
+      const tab = await this.bridge.call(extension, { method: 'tab.create',
+        params: { windowId, url: webAddress(optionalString(args.url, '网址') ?? 'about:blank') } }, signal);
       // Chrome can report the new tab before DevTools publishes the page target.
       for (let attempt = 0; attempt < 4; attempt += 1) {
-        const next = await this.bridge.call<ExtensionInventory>(extension, 'inventory', {}, signal);
+        const next = await this.bridge.call(extension, { method: 'inventory', params: {} }, signal);
         const target = next.tabs.find(item => item.id === tab.id && item.windowId === windowId);
         if (target) return this.publicPage(await this.attach(grant, target.target, signal));
         await abortable(new Promise(resolve => setTimeout(resolve, 150)), signal);
@@ -498,14 +499,14 @@ export class Browser {
       this.windowGrant(grant.id, owner);
       const destination = this.windowGrant(args.windowId, owner);
       const windowId = await this.matchNativeWindow(destination, state, signal);
-      if (!state.windows.some(window => window.id === windowId)) throw new Error('目标 Chrome 窗口已关闭');
+      if (windowId === undefined || !state.windows.some(window => window.id === windowId)) throw new Error('目标 Chrome 窗口已关闭');
       const index = args.index ?? -1;
-      if (!Number.isSafeInteger(index) || Number(index) < -1) throw new Error('标签页位置无效');
-      await this.bridge.call(extension, 'tab.move', { tabId: tab.id, windowId, index }, signal);
+      if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < -1) throw new Error('标签页位置无效');
+      await this.bridge.call(extension, { method: 'tab.move', params: { tabId: tab.id, windowId, index } }, signal);
       if (page.driver.kind === 'external') page.driver.grant = destination.id;
       this.emit();
     } else if (args.action === 'focus' || args.action === 'close') {
-      await this.bridge.call(extension, 'tab.' + args.action, { tabId: tab.id }, signal);
+      await this.bridge.call(extension, { method: args.action === 'focus' ? 'tab.focus' : 'tab.close', params: { tabId: tab.id } }, signal);
     } else throw new Error('未知标签页操作');
     return { id: page.id };
   }
@@ -513,31 +514,36 @@ export class Browser {
     const { extension, state } = await this.inventory(wire, signal);
     const grant = this.grant(args.windowId, owner);
     const tabs = await this.scopedTabs(grant, state, signal);
-    const group = state.groups.find(item => item.id === args.groupId && tabs.some(tab => tab.groupId === item.id)
+    const group = args.action === 'create' ? undefined : state.groups.find(item => item.id === args.groupId && tabs.some(tab => tab.groupId === item.id)
       && state.tabs.every(tab => tab.groupId !== item.id || tabs.some(scoped => scoped.id === tab.id)));
     if (args.action !== 'create' && !group) throw new Error('该标签组已关闭或未授权');
     const properties = { title: args.title, color: args.color, collapsed: args.collapsed };
-    if (args.action === 'update') return this.bridge.call(extension, 'group.update', { groupId: group!.id, properties }, signal);
-    if (args.action === 'ungroup') return this.bridge.call(extension, 'group.ungroup', {
-      tabIds: tabs.filter(tab => tab.groupId === group!.id).map(tab => tab.id),
-    }, signal);
-    if (args.action === 'move') {
+    if (!groupProperties(properties)) throw new Error('标签组属性无效');
+    if (group && args.action === 'update') return this.bridge.call(extension, { method: 'group.update', params: { groupId: group.id, properties } }, signal);
+    if (group && args.action === 'ungroup') {
+      const members = tabs.filter(tab => tab.groupId === group.id).map(tab => tab.id);
+      if (!tabIds(members)) throw new Error('该标签组已关闭或未授权');
+      return this.bridge.call(extension, { method: 'group.ungroup', params: { tabIds: members } }, signal);
+    }
+    if (group && args.action === 'move') {
       const index = args.index ?? -1;
-      if (!Number.isSafeInteger(index) || Number(index) < -1) throw new Error('分组位置无效');
-      return this.bridge.call(extension, 'group.move', { groupId: group!.id, index }, signal);
+      if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < -1) throw new Error('分组位置无效');
+      return this.bridge.call(extension, { method: 'group.move', params: { groupId: group.id, index } }, signal);
     }
     if (args.action !== 'create' && args.action !== 'add') throw new Error('未知标签组操作');
     this.windowGrant(grant.id, owner);
     if (!Array.isArray(args.tabs) || !args.tabs.length) throw new Error('请选择至少一个页面加入标签组');
-    const selected = [];
-    for (const id of new Set(args.tabs)) {
+    const selected: number[] = [];
+    for (const id of new Set<unknown>(args.tabs)) {
       const { tab } = await this.scopedTab(id, owner, state, signal);
       if (!tabs.some(authorized => authorized.id === tab.id)) throw new Error('请选择目标窗口内的标签页');
       selected.push(tab.id);
     }
     const windowId = await this.matchNativeWindow(grant, state, signal);
-    if (group) return this.bridge.call(extension, 'group.add', { groupId: group.id, tabIds: selected }, signal);
-    return this.bridge.call(extension, 'group.create', { windowId, tabIds: selected, properties }, signal);
+    if (!tabIds(selected)) throw new Error('请选择至少一个页面加入标签组');
+    if (group) return this.bridge.call(extension, { method: 'group.add', params: { groupId: group.id, tabIds: selected } }, signal);
+    if (windowId === undefined) throw new Error('Chrome 窗口已关闭');
+    return this.bridge.call(extension, { method: 'group.create', params: { windowId, tabIds: selected, properties } }, signal);
   }
 
   private async run<T>(id: string, action: (wire: PageCommands, page: Target) => Promise<T>, signal?: AbortSignal): Promise<T> {

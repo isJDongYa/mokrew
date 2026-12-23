@@ -28,7 +28,8 @@
   "devDependencies": {
     "@mokrew/growth": "0.5.0",
     "@mokrew/growth.resources": "0.5.0",
-    "@mokrew/growth.tools": "0.5.0"
+    "@mokrew/growth.tools": "0.5.0",
+    "@types/chrome": "0.3.10"
   },
   "files": [
     "LICENSE",

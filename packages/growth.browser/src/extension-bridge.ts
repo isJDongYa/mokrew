@@ -1,23 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { obj } from '@mokrew/contracts/json-values';
-import type { Obj } from '@mokrew/contracts/json-values';
+import { readResult } from './chrome-extension/protocol.js';
+import type { Command, ExtensionInventory, Request, Selection } from './chrome-extension/protocol.js';
 import { abortable } from './devtools.js';
 
-type Request = { id: string; method: string; params: Obj };
+type Result = ReturnType<typeof readResult>;
 type Pending = { request: Request; sent: boolean; finish(error?: Error, value?: unknown): void };
 type Peer = { id: string; seen: number; waiting?: () => void; pending: Map<string, Pending> };
-
-export interface ExtensionTab {
-  id: number;
-  target: string;
-  windowId: number;
-  groupId: number;
-  index: number;
-  active: boolean;
-}
-export interface ExtensionWindow { id: number; focused: boolean }
-export interface ExtensionGroup { id: number; windowId: number; title: string; color: string; collapsed: boolean }
-export interface ExtensionInventory { tabs: ExtensionTab[]; windows: ExtensionWindow[]; groups: ExtensionGroup[] }
 
 export class ExtensionBridge {
   private readonly peers = new Map<string, Peer>();
@@ -82,18 +71,23 @@ export class ExtensionBridge {
     if (!work?.sent) return;
     work.finish(typeof reply.error === 'string' ? new Error(reply.error) : undefined, reply.result);
   }
-  call<T>(id: string, method: string, params: Obj, signal: AbortSignal, timeout = 10_000): Promise<T> {
+  call(id: string, command: Extract<Command, { method: 'inventory' }>, signal: AbortSignal, timeout?: number): Promise<ExtensionInventory>;
+  call(id: string, command: Extract<Command, { method: 'share' }>, signal: AbortSignal, timeout?: number): Promise<Selection>;
+  call(id: string, command: Extract<Command, { method: 'tab.create' }>, signal: AbortSignal, timeout?: number): Promise<{ id: number }>;
+  call(id: string, command: Command, signal: AbortSignal, timeout?: number): Promise<Result>;
+  call(id: string, command: Command, signal: AbortSignal, timeout = 10_000): Promise<Result> {
     signal.throwIfAborted();
     const peer = this.peers.get(id);
     if (!peer) return Promise.reject(new Error('Chrome 扩展已断开'));
     if (peer.pending.size >= 24) return Promise.reject(new Error('Chrome 扩展还有未完成的操作'));
-    const request = { id: randomUUID(), method, params };
-    return new Promise<T>((resolve, reject) => {
+    const request = { id: randomUUID(), ...command };
+    return new Promise<Result>((resolve, reject) => {
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
       const finish = (error?: Error, value?: unknown) => {
         if (!peer.pending.delete(request.id)) return;
         deadline.removeEventListener('abort', expired);
-        if (error) reject(error); else resolve(value as T);
+        if (error) { reject(error); return; }
+        try { resolve(readResult(command, value)); } catch (cause) { reject(cause); }
       };
       const expired = () => finish(deadline.reason);
       peer.pending.set(request.id, { request, sent: false, finish });
@@ -106,7 +100,7 @@ export class ExtensionBridge {
     if (!targets.size) return undefined;
     const matches = await Promise.all([...this.peers.keys()].map(async id => {
       try {
-        const state = await this.call<ExtensionInventory>(id, 'inventory', {}, signal, 2500);
+        const state = await this.call(id, { method: 'inventory', params: {} }, signal, 2500);
         return state.tabs.some(tab => targets.has(tab.target)) ? id : undefined;
       } catch { return undefined }
     }));

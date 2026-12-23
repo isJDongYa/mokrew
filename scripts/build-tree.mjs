@@ -1,3 +1,4 @@
+import { prepareRuntimeAssets } from './runtime-assets.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -169,6 +170,7 @@ function build(name) {
     build(dependency);
   }
   installCompiledPackage(directory);
+  prepareRuntimeAssets(directory);
   if (name === '@mokrew/tree' && process.platform === 'win32') {
     const compiler = join(process.env.SystemRoot || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
     execFileSync(compiler, ['/nologo', '/target:exe', '/platform:x64', '/optimize+',

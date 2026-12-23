@@ -1,6 +1,7 @@
 # 依赖、构建与本地发行包
 node_modules/
 dist/
+/packages/growth.browser/assets/chrome-extension/*.js
 release/
 coverage/
 *.tsbuildinfo
