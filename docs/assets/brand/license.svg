@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="132" height="22" viewBox="0 0 132 22" role="img" aria-label="license Mokrew 1.0">
+  <title>license · Mokrew 1.0</title>
+  <clipPath id="pill"><rect width="100%" height="22" rx="4"/></clipPath>
+  <g clip-path="url(#pill)">
+    <path fill="#31332f" d="M0 0h52v22H0z"/>
+    <path fill="#70523c" d="M52 0h80v22H52z"/>
+  </g>
+  <g fill="#fff" text-anchor="middle" font-family="Verdana,DejaVu Sans,sans-serif" font-size="11">
+    <text x="26" y="15">license</text>
+    <text x="92" y="15">Mokrew 1.0</text>
+  </g>
+</svg>
