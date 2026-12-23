@@ -625,7 +625,7 @@ function parseSpreadsheetCell(cellNode: XmlNode, options: Record<string, any>, f
         ...(formula ? { formula } : {}),
         ...(formulaDiagnostic && !formulaDiagnostic.valid ? { formulaDiagnostic } : {}),
         ...(formulaBarValue ? { formulaBarValue } : {}),
-        ...(imageResource ? { cellImage:{ resourceId:imageResource, alt:localImage.alt ?? '',
+        ...(imageResource && localImage ? { cellImage:{ resourceId:imageResource, alt:localImage.alt ?? '',
             partPath:localImage.partPath, relationshipId:localImage.relationshipId,
             ...(semanticCell?.displayImage?.picture && {displayMode:semanticCell.displayImage.mode}) } }
             : richValue ? { dataType: previewDataType(richValue, showDataTypeIcons) } : {}),

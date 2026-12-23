@@ -112,16 +112,21 @@ export function updateXlsxFilterColumn(previous: Record<string, any>, edit: Spre
   });
 }
 
-export function xlsxFilterVisibility(worksheet: Record<string, any>) {
+type FilterVisibility={manual:ReadonlySet<number>; excluded:ReadonlySet<number>; unattributed:ReadonlySet<number>};
+type FilterExtent = {reference?:string;columns?:readonly {criteria?:unknown}[]};
+export function xlsxFilterVisibility(worksheet: {
+    filterVisibility?:FilterVisibility; rows?:readonly {index:number; hidden?:boolean}[];
+    autoFilter?:FilterExtent; tables?:readonly {filter?:FilterExtent}[];
+}) {
   if (worksheet.filterVisibility) return worksheet.filterVisibility;
-  const manual = new Set();
-  const excluded = new Set();
-  const unattributed = new Set();
-  const workbookFilter = worksheet.autoFilter?.columns.some((column: Record<string, any>) => column.criteria) ? [worksheet.autoFilter.reference] : [];
-  const tableFilters = (worksheet.tables ?? []).flatMap((table: any[])=>(table.filter as Record<string, any>)?.columns.some((column: Record<string, any>)=>column.criteria) ? [(table.filter as Record<string, any>).reference] : []);
+  const manual = new Set<number>();
+  const excluded = new Set<number>();
+  const unattributed = new Set<number>();
+  const workbookFilter = worksheet.autoFilter?.columns?.some(column => column.criteria) ? [worksheet.autoFilter.reference] : [];
+  const tableFilters = (worksheet.tables ?? []).flatMap(table=>table.filter?.columns?.some(column=>column.criteria) ? [table.filter.reference] : []);
   const active = [...workbookFilter, ...tableFilters];
-  const possibleFilters = active.filter(Boolean).map(parseXlsxCellRangeReference);
-  for (const row of worksheet.rows) {
+  const possibleFilters = active.filter(value=>value!==undefined).map(parseXlsxCellRangeReference);
+  for (const row of worksheet.rows ?? []) {
     if (!row.hidden) continue;
     // SpreadsheetML stores one effective flag. An active filter can overlap a manual hide.
     if (active.includes(undefined) || possibleFilters.some(area => row.index > area.start.row && row.index <= area.end.row)) unattributed.add(row.index);
@@ -182,7 +187,7 @@ export function previousTableFilterVisibility(sheet: Record<string, any>,table: 
 
 // Clearing criteria is not permission to unhide an imported row. Record
 // a user's explicit decision only for the rows covered by this filter.
-export function resolveImportedFilterRows(sheet: Record<string, any>,filter: Record<string, any>,previous: Record<string, any>,resolution: Record<string, any>){
+export function resolveImportedFilterRows(sheet: Record<string, any>,filter: Record<string, any>,previous: FilterVisibility,resolution: Record<string, any>){
   if(!resolution||!filter?.reference||!Array.isArray(resolution.manual)||!Array.isArray(resolution.filtered))
     throw new TypeError('请选择要保留隐藏的行。');
   const {start,end}=parseXlsxCellRangeReference(filter.reference);
@@ -206,7 +211,7 @@ export function resolveImportedFilterRows(sheet: Record<string, any>,filter: Rec
 export function nextXlsxFilterVisibility(worksheet: Record<string, any>, autoFilter: any, sharedStrings: readonly any[], styles: readonly any[], dateSystem: '1900' | '1904' | 'strict1900', richValues: any[], ast: SpreadsheetSnapshot) {
   const previous = xlsxFilterVisibility(worksheet);
   const filters = prepareWorksheetFilters(worksheet,autoFilter,sharedStrings,styles,dateSystem,richValues,ast);
-  const excluded = new Set();
+  const excluded = new Set<number>();
   for (const filter of filters) {
     for (let row = filter.start; row <= filter.end; row++) {
       const matches = filter.matches(row);

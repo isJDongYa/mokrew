@@ -1,3 +1,4 @@
+import type { ErrorValue } from './calculationTypes.js';
 import type { ReferenceArea, ReferenceResult } from './formulaAreas.js';
 import type { ArrayMember, Blocker, CalculationCell, CalendarWorkbook, CalculationContext, CalculationIssue, CalculationOptions, CalculationSheet,
     CellContent, DependencyAreas, Follower, FormulaBinding, FormulaLocation, FormulaValue, Graph, Pending,
@@ -300,7 +301,7 @@ function indexXlsxModel(workbook: CalendarWorkbook, models: ReadonlyMap<string, 
         return value;
     };
     // Collect explicit, unambiguous references to spill anchors.
-    const requestedSpills = new Set();
+    const requestedSpills = new Set<string>();
     if (!reuse) for (const {item,cell,ast,text} of parsed.values()) {
         if (!ast || !text || !/(?:ANCHORARRAY|#)/iu.test(text)) continue;
         visitXlsxFormula(ast,node=>{
@@ -664,15 +665,15 @@ function readCalculatedCell(key: string, context: CalculationContext): FormulaVa
     if (result.kind === 'blank' && (formula.ast?.kind === 'reference' || formula.ast?.kind === 'call' && formula.ast.name === 'FIELDVALUE' || context.dynamicArrays.has(key)))
         result = number(0);
     result=memberDisplay(result,key,context);
-    if (result.kind === 'error' && (result as typeof result & { code: string }).code === '#NUM!' && context.state.get(key) === 'visiting') {
+    if (result.kind === 'error' && result.code === '#NUM!' && context.state.get(key) === 'visiting') {
         context.results.set(key,result);
     }
     if (result.kind === 'error') context.hyperlinkTargets.delete(key);
-    if (result.kind === 'error' && (result as typeof result & { code: string }).code === '#BLOCKED!') {
+    if (result.kind === 'error' && result.code === '#BLOCKED!') {
         context.diagnostics.push(Object.freeze({ kind: 'blocked', sheetId: formula.item.sheet.id, cell: formula.cell.reference, formula: formula.text }));
     }
-    if (unavailableError(result)) {
-        const reason = { ...(pending.reason ?? {code:(result as typeof result & { code: string }).code}), source:pending.reason?.source ?? key };
+    if (result.kind==='error' && unavailableError(result)) {
+        const reason = { ...(pending.reason ?? {code:result.code}), source:pending.reason?.source ?? key };
         context.unavailableDetails.set(key,reason);
         context.unavailable.add(key);
         for (const member of context.dynamicArrays.get(key) ?? context.legacyArrays.get(key) ?? []) {
@@ -692,7 +693,7 @@ function readCalculatedCell(key: string, context: CalculationContext): FormulaVa
     return result;
 }
 
-function unavailableError(value: Record<string, any>) {
+function unavailableError(value: FormulaValue):boolean {
     return value.kind === 'error' && !evaluatedErrors.has(value) && ['#NAME?', '#BLOCKED!', '#CALC!'].includes(value.code);
 }
 
@@ -759,7 +760,7 @@ function stageDynamicSpill(anchor: string, formula: FormulaBinding, value: Formu
     return blocked ? evaluatedError('#SPILL!') : value;
 }
 
-function readReferenceAreas(areas: ReferenceArea[], context: CalculationContext, cellOnly = false, sparseAggregate = false) {
+function readReferenceAreas(areas: ReferenceArea[], context: CalculationContext, cellOnly = false, sparseAggregate = false):FormulaValue {
     const read = (area: ReferenceArea, row: number, column: number) => evaluateCell(cellKey(area.sheetId, formatXlsxCellReference({ row, column })), context);
     const area = areas[0]!;
     if (cellOnly && areas.length === 1) return read(area, area.top, area.left);
@@ -823,7 +824,7 @@ function evaluateCellExpression(ast: FormulaExpression, current: ReferenceSheet,
     return evaluateAst(ast, current, { ...context, scalarRanges: operands });
 }
 
-function implicitIntersection(operand: FormulaExpression, current: ReferenceSheet, context: CalculationContext): any {
+function implicitIntersection(operand: FormulaExpression, current: ReferenceSheet, context: CalculationContext): FormulaValue {
     const areas = calculationReference(operand, current, context);
     if (areas?.kind === 'error') return areas;
     if (!areas?.length) return scalar(evaluateAst(operand, current, context));
@@ -835,16 +836,16 @@ function implicitIntersection(operand: FormulaExpression, current: ReferenceShee
     return evaluateCell(cellKey(area.sheetId, formatXlsxCellReference({ row, column })), context);
 }
 
-function evaluateAst(ast: FormulaExpression,current: ReferenceSheet,context: CalculationContext): any {
+function evaluateAst(ast: FormulaExpression,current: ReferenceSheet,context: CalculationContext): FormulaValue {
     const value = traceAst(ast,current,context);
-    if (context.pending && (ast.kind === 'call' || ast.kind === 'name') && unavailableError(value)) {
+    if (value.kind==='error' && context.pending && (ast.kind === 'call' || ast.kind === 'name') && unavailableError(value)) {
         const reason = context.pending.reason;
         if (!reason || /^_xleta\./iu.test(reason.name ?? '')) context.pending.reason = {code:value.code, name:ast.name};
     }
     return value;
 }
 
-function traceAst(ast: FormulaExpression,current: ReferenceSheet,context: CalculationContext): any {
+function traceAst(ast: FormulaExpression,current: ReferenceSheet,context: CalculationContext): FormulaValue {
     const capture=context.formulaTrace;
     if (!capture || capture.sheetId!==current?.sheet.id || capture.reference!==context.cell?.reference) {
         return evaluateAstNode(ast,current,context);
@@ -852,7 +853,7 @@ function traceAst(ast: FormulaExpression,current: ReferenceSheet,context: Calcul
     const depth=context.traceDepth ?? 0;
     const result=evaluateAstNode(ast,current,{...context,traceDepth:depth+1});
     if (capture.steps.length < 384) {
-        const value=result.kind==='range' ? scalar(result) : result;
+        const value=result;
         const display=value.kind==='array' ? String(value.rows.length)+' × '+String(value.rows[0]?.length ?? 0)
             : value.kind==='lambda' ? 'LAMBDA'
             : value.kind==='boolean' ? (value.value?'TRUE':'FALSE') : String(value.value ?? value.code ?? '');
@@ -864,7 +865,7 @@ function traceAst(ast: FormulaExpression,current: ReferenceSheet,context: Calcul
     return result;
 }
 
-function evaluateAstNode(ast: FormulaExpression, current: ReferenceSheet, context: CalculationContext): any {
+function evaluateAstNode(ast: FormulaExpression, current: ReferenceSheet, context: CalculationContext): FormulaValue {
     if (context.scalarRanges?.has(ast)) {
         const value = implicitIntersection(ast, current, { ...context, scalarRanges: undefined });
         return value.kind === 'blank' ? number(0) : value;
@@ -895,9 +896,9 @@ function evaluateAstNode(ast: FormulaExpression, current: ReferenceSheet, contex
     if (ast.kind === 'percent' || ast.kind === 'unary') {
         if (ast.kind === 'unary' && ast.operator === '@') return implicitIntersection(ast.operand, current, context);
         const operand = evaluateAst(ast.operand, current, context);
-        const apply = (value: Record<string, any>) => value.kind === 'error' ? value : numericResult(value,
+        const apply = (value: FormulaValue) => value.kind === 'error' ? value : numericResult(value,
             (n: number) => ast.kind === 'percent' ? n / 100 : ast.operator === '-' ? -n : n);
-        if (context.arrayMode && operand.kind === 'array') return array(operand.rows.map((row: any[]) => row.map(apply)));
+        if (context.arrayMode && operand.kind === 'array') return array(operand.rows.map((row) => row.map(apply)));
         return apply(scalar(operand));
     }
     if (ast.kind === 'binary')
@@ -908,7 +909,7 @@ function evaluateAstNode(ast: FormulaExpression, current: ReferenceSheet, contex
     return error('#CALC!');
 }
 
-function evaluateBinary(ast: Extract<FormulaExpression, { kind: 'binary' }>, current: ReferenceSheet, context: CalculationContext): any {
+function evaluateBinary(ast: Extract<FormulaExpression, { kind: 'binary' }>, current: ReferenceSheet, context: CalculationContext): FormulaValue {
     const first = evaluateAst(ast.left, current, context);
     if (first.kind === 'error') return first;
     const second = evaluateAst(ast.right, current, context);
@@ -918,14 +919,14 @@ function evaluateBinary(ast: Extract<FormulaExpression, { kind: 'binary' }>, cur
         const width = Math.max(left[0]!.length,right[0]!.length);
         const height = Math.max(left.length,right.length);
         if (width * height > MAX_DENSE_CELLS) return evaluatedError('#SPILL!');
-        const at = (matrix: readonly (readonly Record<string, any>[])[],row: number,column: number) => matrix[matrix.length === 1 ? 0 : row]?.[matrix[0]!.length === 1 ? 0 : column] ?? error('#N/A');
+        const at = (matrix: readonly (readonly FormulaValue[])[],row: number,column: number) => matrix[matrix.length === 1 ? 0 : row]?.[matrix[0]!.length === 1 ? 0 : column] ?? error('#N/A');
         return array(Array.from({length:height},(_,row) => Array.from({length:width},(_,column) =>
             evaluateBinaryValues(ast.operator,at(left,row,column),at(right,row,column)))));
     }
     return evaluateBinaryValues(ast.operator,scalar(first),scalar(second));
 }
 
-function evaluateBinaryValues(operator: string, left: Record<string, any>, right: Record<string, any>) {
+function evaluateBinaryValues(operator: string, left: FormulaValue, right: FormulaValue) {
     if (left.kind === 'error') return left;
     if (right.kind === 'error') return right;
     if (left.kind === 'entity' || right.kind === 'entity') return error('#VALUE!');
@@ -944,13 +945,13 @@ function evaluateBinaryValues(operator: string, left: Record<string, any>, right
     return Number.isFinite(value) ? number(value) : error('#NUM!');
 }
 
-function containsUnavailableCubeInput(value: Record<string, any>, unavailable: WeakSet<object>) {
+function containsUnavailableCubeInput(value: FormulaValue, unavailable: WeakSet<object>):boolean {
     if (unavailable.has(value)) return true;
-    if (value.kind === 'array') return value.rows.some((row: any[]) => row.some((item: any) => containsUnavailableCubeInput(item, unavailable)));
-    return value.kind === 'sparse' && value.values.some((item: any) => containsUnavailableCubeInput(item, unavailable));
+    if (value.kind === 'array') return value.rows.some((row) => row.some((item) => containsUnavailableCubeInput(item, unavailable)));
+    return value.kind === 'sparse' && value.values.some((item) => containsUnavailableCubeInput(item, unavailable));
 }
 
-function readFormulaProperty({name,arguments:args}: FormulaCall,current: ReferenceSheet,context: CalculationContext): any {
+function readFormulaProperty({name,arguments:args}: FormulaCall,current: ReferenceSheet,context: CalculationContext) {
     if(args.length>1)return error('#VALUE!');
     const sheets=context.workbook.sheets;
     if(name==='ISOMITTED'){
@@ -958,24 +959,24 @@ function readFormulaProperty({name,arguments:args}: FormulaCall,current: Referen
         return boolean(formulaArgument(args, 0).kind==='missing'||evaluateAst(formulaArgument(args, 0),current,context).omitted===true);
     }
     if(name==='SHEETS'&&!args.length)return number(sheets.length);
-    if(name==='SHEET'&&!args.length)return number(sheets.findIndex((s: Record<string, any>)=>s.id===current.sheet.id)+1);
+    if(name==='SHEET'&&!args.length)return number(sheets.findIndex((s)=>s.id===current.sheet.id)+1);
     if(!args.length)return error('#VALUE!');
     const areas=calculationReference(formulaArgument(args, 0),current,context);
     if(name==='SHEET' && !Array.isArray(areas)){
         const arg=scalar(evaluateAst(formulaArgument(args, 0),current,context));
         if(arg.kind==='error')return arg;
-        const index=sheets.findIndex((s: Record<string, any>)=>s.name.toLowerCase()===toText(arg).toLowerCase());
+        const index=sheets.findIndex((s)=>s.name.toLowerCase()===toText(arg).toLowerCase());
         return index<0 ? error('#N/A') : number(index+1);
     }
     if(areas?.kind==='error')return areas;
     if(!areas?.length)return error(name==='SHEETS'?'#REF!':'#VALUE!');
-    if(name==='SHEETS')return number(new Set(areas.map((a: Record<string, any>)=>a.sheetId)).size);
+    if(name==='SHEETS')return number(new Set(areas.map((a)=>a.sheetId)).size);
     const {sheetId,top,left}=areas[0]!;
-    if(name==='SHEET')return number(sheets.findIndex((s: Record<string, any>)=>s.id===sheetId)+1);
+    if(name==='SHEET')return number(sheets.findIndex((s)=>s.id===sheetId)+1);
     const sheet=context.sheetById.get(sheetId)?.model;
     if(!sheet)return error('#REF!');
     const cell=cellAt(sheet.cells,{row:top,column:left});
-    if (name==='ISFORMULA') return boolean(!!(cell as typeof cell & { formula: string })?.formula);
+    if (name==='ISFORMULA') return boolean(!!cell?.formula);
     // Fixed-array members display their master's expression. A dynamic
     // spill follower has no expression. Respect protection at both cells.
     const address = formatXlsxCellReference({ row: top, column: left });
@@ -994,7 +995,7 @@ function createFormulaArray({name,arguments:args}: FormulaCall,current: Referenc
     const random=name==='RANDARRAY', unit=name==='MUNIT';
     if(random?args.length>5:args.length!==(unit?1:3))return error('#VALUE!');
     const params=args.slice(0,random?5:unit?1:2).map((a: FormulaExpression)=>a.kind==='missing'?undefined:scalar(evaluateAst(a,current,context)));
-    const issue=params.find((v: Record<string, any>)=>v?.kind==='error');
+    const issue=params.find((v)=>v?.kind==='error');
     if(issue)return issue;
     const numeric=(index: number,fallback: number)=>params[index]===undefined?fallback:toNumber(params[index])??NaN;
     const rows=Math.trunc(numeric(0,random?1:NaN)), columns=unit?rows:Math.trunc(numeric(1,random?1:NaN));
@@ -1019,7 +1020,7 @@ function createFormulaArray({name,arguments:args}: FormulaCall,current: Referenc
                         ? min+sample.value*(max-min) : (1-sample.value)*min+sample.value*max));
                 }
             }else{
-                const value=invokeLambda(closure,[number(r+1),number(c+1)],context);
+                const value=invokeLambda(closure!,[number(r+1),number(c+1)],context);
                 if(['array','sparse','lambda'].includes(value.kind))return evaluatedError('#CALC!');
                 row.push(value);
             }
@@ -1039,12 +1040,12 @@ function calculateSeries(ast: FormulaCall,current: ReferenceSheet,context: Calcu
     const interval=ast.name==='FORECAST.ETS.CONFINT';
     const {minimumArguments,maximumArguments}=xlsxFunctionSignature(ast.name);
     if(ast.arguments.length<minimumArguments||ast.arguments.length>maximumArguments)return error('#VALUE!');
-    const args=ast.arguments.map((a: any)=>evaluateAst(a,current,{...context,arrayMode:true}));
+    const args=ast.arguments.map((a)=>evaluateAst(a,current,{...context,arrayMode:true}));
     const failure=flatten(args).find(v=>v.kind==='error');
     if(failure)return failure;
-    const arg=(i: number,d?: number)=>!args[i]||formulaArgument(ast.arguments, i).kind==='missing'?d:toNumber(scalar(args[i]))??NaN;
+    const arg=(i: number,d=NaN)=>!args[i]||formulaArgument(ast.arguments, i).kind==='missing'?d:toNumber(scalar(args[i]))??NaN;
     const data=stat||period?0:1, options=period?2:interval?4:3;
-    const vector=(i: number)=>flatten([args[i]]).map(v=>v.kind==='number'?v.value:NaN);
+    const vector=(i: number)=>flatten([args[i]!]).map(v=>v.kind==='number'?v.value:NaN);
     const times=vector(data+1), values=vector(data);
     if(times.some(Number.isNaN)||values.some(Number.isNaN))return error('#VALUE!');
     if(stat&&!(arg(2)>=1&&arg(2)<=8))return error('#NUM!');
@@ -1058,7 +1059,7 @@ function calculateSeries(ast: FormulaCall,current: ReferenceSheet,context: Calcu
     return typeof result==='number'?finiteNumber(result):error(result);
 }
 
-function localFormula(ast: FormulaCall,current: ReferenceSheet,context: CalculationContext): any {
+function localFormula(ast: FormulaCall,current: ReferenceSheet,context: CalculationContext): FormulaValue {
     const groupIndex=ast.name==='GROUPBY'?2:ast.name==='PIVOTBY'?3:-1;
     const args=ast.arguments.map((node: FormulaExpression,i: number)=>node.kind==='missing' || i===groupIndex ||
         ast.name==='SHEETSNAME' && !i ? undefined : evaluateAst(node,current,{...context,arrayMode:true}));
@@ -1067,20 +1068,20 @@ function localFormula(ast: FormulaCall,current: ReferenceSheet,context: Calculat
         const reference=ast.arguments[0];
         const ids=!reference || reference.kind==='missing' ? undefined : calculationReference(reference,current,context);
         if (ids!==undefined && !Array.isArray(ids) || reference && reference.kind!=='missing' && !ids) return error('#VALUE!');
-        sheetNames=context.workbook.sheets.filter((sheet: Record<string, any>)=>!ids || ids.some(area=>area.sheetId===sheet.id)).map((sheet: Record<string, any>)=>sheet.name);
+        sheetNames=context.workbook.sheets.filter((sheet)=>!ids || ids.some(area=>area.sheetId===sheet.id)).map((sheet)=>sheet.name);
     }
     const operand=ast.arguments[groupIndex];
     if (operand) {
         const id=operand.kind==='name'?operand.name.toUpperCase().replace(/^_XLETA\./u,''):'';
-        if (aggregateFunctions.has(id)) aggregate=(rows: any)=>evaluateAggregate(id,[operand],[array(rows)]);
-        else if (id==='COUNTA') aggregate=(rows: any[])=>number(rows.filter(([v]: any[])=>v.kind!=='blank').length);
+        if (aggregateFunctions.has(id)) aggregate=(rows: FormulaValue[][])=>evaluateAggregate(id,[operand],[array(rows)]);
+        else if (id==='COUNTA') aggregate=(rows: FormulaValue[][])=>number(rows.filter(([v])=>v?.kind!=='blank').length);
         else if (id==='PERCENTOF') {
             relativeAggregate=true;
-            const totals=new WeakMap();
-            const sum=(rows: any[])=>sumNumbers(rows.flatMap(([v])=>v.kind==='number'?[v.value]:[]));
-            aggregate=(rows: any,total: any)=>{
+            const totals=new WeakMap<FormulaValue[][],number>();
+            const sum=(rows: FormulaValue[][])=>sumNumbers(rows.flatMap(([v])=>v?.kind==='number'?[v.value]:[]));
+            aggregate=(rows: FormulaValue[][],total:FormulaValue[][]=[])=>{
                 if (!totals.has(total)) totals.set(total,sum(total));
-                const denominator=totals.get(total);
+                const denominator=totals.get(total)!;
                 if (denominator===0) return error('#DIV/0!');
                 return Number.isFinite(denominator)?finiteNumber(sum(rows)/denominator):error('#NUM!');
             };
@@ -1088,7 +1089,7 @@ function localFormula(ast: FormulaCall,current: ReferenceSheet,context: Calculat
             const closure=evaluateAst(operand,current,context);
             if (closure.kind!=='lambda' || ![1,2].includes(closure.params.length)) return error('#VALUE!');
             relativeAggregate=closure.params.length===2;
-            aggregate=(rows: any,total: any)=>scalar(invokeLambda(closure,relativeAggregate?[array(rows),array(total)]:[array(rows)],context));
+            aggregate=(rows: FormulaValue[][],total:FormulaValue[][]=[])=>scalar(invokeLambda(closure,relativeAggregate?[array(rows),array(total)]:[array(rows)],context));
         }
     }
     return localCall(ast.name,args,{scalar,toNumber,toText,toBoolean,number,text,boolean,array,error:evaluatedError,
@@ -1097,26 +1098,26 @@ function localFormula(ast: FormulaCall,current: ReferenceSheet,context: Calculat
 
 // ECMA-376-1 §§18.17.7.9,147,233,246. Direct logical arguments and
 // referenced text have different conversion rules. Never use string truthiness.
-function logicalOperand(value: Record<string, any>) {
+function logicalOperand(value: FormulaValue) {
     if (value.kind === 'error' || value.kind === 'boolean') return value;
     if (value.kind === 'blank' || value.kind === 'number') return boolean(toBoolean(value));
     if (value.kind === 'text' && /^(true|false)$/iu.test(value.value)) return boolean(value.value.toUpperCase() === 'TRUE');
     return error('#VALUE!');
 }
 
-function evaluateLogical({name, arguments:args}: FormulaCall, current: ReferenceSheet, context: CalculationContext): any {
+function evaluateLogical({name, arguments:args}: FormulaCall, current: ReferenceSheet, context: CalculationContext): FormulaValue {
     if (name === 'NOT') {
         if (args.length !== 1) return error('#VALUE!');
-        const negate = (value: any) => {
+        const negate = (value: FormulaValue) => {
             const test = logicalOperand(value);
-            return test.kind === 'error' ? test : boolean(!(test as typeof test & { value: any }).value);
+            return test.kind === 'error' ? test : boolean(!test.value);
         };
         const value = evaluateAst(formulaArgument(args, 0), current, context);
-        return value.kind === 'array' ? array(value.rows.map((row: any[]) => row.map(negate))) : negate(scalar(value));
+        return value.kind === 'array' ? array(value.rows.map((row) => row.map(negate))) : negate(scalar(value));
     }
     if (!args.length || args.length > 255) return error('#VALUE!');
     // Evaluate every argument, including those after a decisive TRUE or FALSE.
-    const operands = args.map((node: any) => evaluateAst(node, current, context));
+    const operands = args.map((node) => evaluateAst(node, current, context));
     let count = 0, matches = 0;
     for (const [index, operand] of operands.entries()) {
         let node = formulaArgument(args, index);
@@ -1130,7 +1131,7 @@ function evaluateLogical({name, arguments:args}: FormulaCall, current: Reference
             const test = logicalOperand(item);
             if (test.kind === 'error') return test;
             count++;
-            if ((test as typeof test & { value: any }).value) matches++;
+            if (test.value) matches++;
         }
     }
     if (!count) return error('#VALUE!');
@@ -1143,7 +1144,7 @@ function evaluateDecision({name, arguments:args}: FormulaCall, current: Referenc
     const count = args.length;
     if (name === 'IF' ? count < 2 || count > 3 : name === 'IFS' ? count < 2 || count > 254 || count % 2
         : count < 3 || count > 254) return error('#VALUE!');
-    const cache = new Map();
+    const cache = new Map<number,FormulaValue>();
     let height = 1, width = 1, matrix = false;
     const at = (index: number, row: number, col: number) => {
         if (!cache.has(index)) {
@@ -1155,7 +1156,7 @@ function evaluateDecision({name, arguments:args}: FormulaCall, current: Referenc
             }
             cache.set(index, value);
         }
-        const value = cache.get(index);
+        const value = cache.get(index)!;
         if (value.kind !== 'array') return scalar(value);
         const line = value.rows[value.rows.length === 1 ? 0 : row];
         return line?.[line.length === 1 ? 0 : col] ?? error('#N/A');
@@ -1164,14 +1165,14 @@ function evaluateDecision({name, arguments:args}: FormulaCall, current: Referenc
         if (name === 'IF') {
             const test = logicalOperand(at(0,row,col));
             if (test.kind === 'error') return test;
-            if (!(test as typeof test & { value: any }).value && count === 2) return boolean(false);
-            return lookupResult(at((test as typeof test & { value: any }).value ? 1 : 2,row,col));
+            if (!test.value && count === 2) return boolean(false);
+            return lookupResult(at(test.value ? 1 : 2,row,col));
         }
         if (name === 'IFS') {
             for (let i = 0; i < count; i += 2) {
                 const test = logicalOperand(at(i,row,col));
                 if (test.kind === 'error') return test;
-                if ((test as typeof test & { value: any }).value) return lookupResult(at(i+1,row,col));
+                if (test.value) return lookupResult(at(i+1,row,col));
             }
             return error('#N/A');
         }
@@ -1187,7 +1188,7 @@ function evaluateDecision({name, arguments:args}: FormulaCall, current: Referenc
     };
     const first = choose(0,0);
     if (!matrix) return first;
-    const result: any[] = [];
+    const result: FormulaValue[][] = [];
     // A later condition may introduce a wider branch. Fill any newly
     // exposed columns of earlier rows in a second pass.
     let complete = 0;
@@ -1215,7 +1216,7 @@ function memberDisplay(value: FormulaValue,key: string,context: CalculationConte
 
 const memberApi={text,boolean,error:evaluatedError,toText,toNumber,array,withPreferredFormat,maximumCells:MAX_DENSE_CELLS};
 
-function evaluateMember(ast: FormulaCall,current: ReferenceSheet,context: CalculationContext): any {
+function evaluateMember(ast: FormulaCall,current: ReferenceSheet,context: CalculationContext): FormulaValue {
     const [source,...inputs]=ast.arguments;
     if (!source) return evaluatedError('#VALUE!');
     let target=evaluateAst(source,current,context);
@@ -1228,7 +1229,7 @@ function evaluateMember(ast: FormulaCall,current: ReferenceSheet,context: Calcul
             const cell=model && cellAt(model.cells,{row:area.top,column:area.left});
             const rich=cell?.metadata?.richValue;
             if (rich && !cell.formula) {
-                const fields=new Map(),fieldNames=new Map();
+                const fields=new Map<string,FormulaValue>(),fieldNames=new Map<string,string>();
                 for (const item of rich.entries) {
                     if (item.key.startsWith('_') || item.visibility.excludeFromFile || !item.visibility.showInDotNotation) continue;
                     const name=item.key.toLowerCase(),v=item.value;
@@ -1240,26 +1241,26 @@ function evaluateMember(ast: FormulaCall,current: ReferenceSheet,context: Calcul
             }
         }
     }
-    const args=inputs.map((node: any)=>evaluateAst(node,current,context));
-    return entityMember(ast.name,target,args,memberApi as Parameters<typeof entityMember>[3]);
+    const args=inputs.map((node)=>evaluateAst(node,current,context));
+    return entityMember(ast.name,target,args,memberApi);
 }
 
-function evaluateEntity(args: readonly FormulaExpression[],current: ReferenceSheet,context: CalculationContext): any {
+function evaluateEntity(args: readonly FormulaExpression[],current: ReferenceSheet,context: CalculationContext): FormulaValue {
     if (args.length<3 || args.length>253 || args.length%2===0) return error('#VALUE!');
     const label=scalar(evaluateAst(formulaArgument(args, 0),current,context));
-    return localEntity(label,args.slice(1).map(node=>evaluateAst(node,current,context)),memberApi as Parameters<typeof localEntity>[2]);
+    return localEntity(label,args.slice(1).map(node=>evaluateAst(node,current,context)),memberApi);
 }
 
-function euroFormula(args: readonly FormulaExpression[],current: ReferenceSheet,context: CalculationContext): any {
+function euroFormula(args: readonly FormulaExpression[],current: ReferenceSheet,context: CalculationContext): FormulaValue {
     if (args.length<3 || args.length>5 || ['array','dynamicArray'].includes(context.cell?.formula?.kind ?? '')) return error('#VALUE!');
     const values=args.map(node=>lookupArgument(node,current,context));
-    const issue=values.find((v: Record<string, any>)=>v?.kind==='error');
+    const issue=values.find((v)=>v?.kind==='error');
     if (issue) return issue;
     const [value,source,target,option,places]=values;
     if (!value || source?.kind!=='text' || target?.kind!=='text') return error('#VALUE!');
     const full=option ? logicalOperand(option) : boolean(false);
     if (full.kind==='error') return full;
-    const result=convertEuro(toNumber(value),source.value,target.value,(full as typeof full & { value: any }).value,places?toNumber(places)??NaN:undefined);
+    const result=convertEuro(toNumber(value),source.value,target.value,full.value,places?toNumber(places)??NaN:undefined);
     return typeof result==='number'?number(result):error(result);
 }
 
@@ -1274,13 +1275,13 @@ function evaluateOfflineImage(args: readonly FormulaExpression[],current: Refere
     if (source?.kind !== 'text' || !/^https:\/\/[^/\s]+\//iu.test(source.value)
         || alt && !['text','blank'].includes(alt.kind)) return error('#VALUE!');
     const mode = sizing ? toNumber(sizing) : 0;
-    const sizes = dimensions.filter(item => item && item.kind !== 'blank');
-    if (![0,1,2,3].includes(mode) || (mode === 3 ? !sizes.length || sizes.some(item => !(toNumber(item) >= 1)) : sizes.length))
+    const sizes = dimensions.filter(item => item !== undefined && item.kind !== 'blank');
+    if (mode===undefined || ![0,1,2,3].includes(mode) || (mode === 3 ? !sizes.length || sizes.some(item => !((toNumber(item)??NaN) >= 1)) : sizes.length))
         return error('#VALUE!');
     return error('#BLOCKED!');
 }
 
-function evaluateCall(ast: FormulaCall, current: ReferenceSheet, context: CalculationContext): any {
+function evaluateCall(ast: FormulaCall, current: ReferenceSheet, context: CalculationContext): FormulaValue {
     if (ast.member) return evaluateMember(ast,current,context);
     const decision=context.trialRules?.call?.(ast);
     if(decision==='unknown-name')return evaluatedError('#NAME?');
@@ -1295,9 +1296,9 @@ function evaluateCall(ast: FormulaCall, current: ReferenceSheet, context: Calcul
     if (ast.name==='LONGTEXT') {
         // MS-XLSX §2.2.2 describes its argument production only.
         const args=ast.arguments;
-        const valid=args.length>=2 && args.length<=17 && args.every((node: Record<string, any>)=>node.kind==='text' && !node.guid);
+        const valid=args.length>=2 && args.length<=17 && args.every((node)=>node.kind==='text' && !node.guid);
         recordSolver(current,context,{name:ast.name,status:'preserved',reason:valid?'syntax-only':'invalid-literals',
-            ...(valid && {characters:args.reduce((n: any,node: Record<string, any>)=>n+node.value.length,0)})});
+            ...(valid && {characters:args.reduce((n,node)=>n+(node.kind==='text'?node.value.length:0),0)})});
         return error('#NAME?');
     }
     if (localFunctions.has(ast.name)) return localFormula(ast,current,context);
@@ -1305,7 +1306,7 @@ function evaluateCall(ast: FormulaCall, current: ReferenceSheet, context: Calcul
     if (ast.name==='ENTITY') return evaluateEntity(ast.arguments,current,context);
     if (ast.name==='IMAGE') return evaluateOfflineImage(ast.arguments,current,context);
     if (ast.name==='FIELDVALUE'){
-        const fieldResult=(result: Record<string, any>,reason: string)=>{
+        const fieldResult=(result: FormulaValue,reason: string)=>{
             recordSolver(current,context,{name:ast.name,status:result.kind==='error'?result.code:result.kind,reason});
             return result;
         };
@@ -1343,15 +1344,15 @@ function evaluateCall(ast: FormulaCall, current: ReferenceSheet, context: Calcul
     }
     if (ast.name==='FILTERXML'){
         if(ast.arguments.length!==2)return error('#VALUE!');
-        const args=ast.arguments.map((a: any)=>scalar(evaluateAst(a,current,context)));
-        const issue=args.find((a: Record<string, any>)=>a.kind==='error');
+        const args=ast.arguments.map((a)=>scalar(evaluateAst(a,current,context)));
+        const issue=args.find((a)=>a.kind==='error');
         if(issue)return issue;
         const report={};
-        const output=localXmlValues(toText(args[0]),toText(args[1]),report);
+        const output=localXmlValues(toText(args[0]!),toText(args[1]!),report);
         recordSolver(current,context,{name:ast.name,status:output?'computed':'#VALUE!',...report});
         if(!output)return error('#VALUE!');
         const elements=output.map(v=>/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[Ee][+-]?\d+)?$/u.test(v)&&Number.isFinite(Number(v))?number(+v):text(v));
-        return elements.length===1?elements[0]:array(elements.map(v=>[v]));
+        return elements.length===1?elements[0]!:array(elements.map(v=>[v]));
     }
     if ((ast.name === 'NOW' || ast.name === 'TODAY' || ast.name === 'RAND') && ast.arguments.length) return error('#VALUE!');
     if (context.previewing && ['NOW','TODAY','RAND','RANDBETWEEN','RANDARRAY','RTD'].includes(ast.name)) {
@@ -1379,7 +1380,7 @@ function evaluateCall(ast: FormulaCall, current: ReferenceSheet, context: Calcul
         if (input.kind === 'sparse') return evaluatedError('#CALC!');
         const closure = evaluateAst(lambda,current,context);
         if (closure.kind !== 'lambda' || closure.params.length !== 2) return evaluatedError('#VALUE!');
-        const accumulate = (value: any) => {
+        const accumulate = (value: FormulaValue) => {
             last = last === undefined ? value : invokeLambda(closure,[last,value],context);
             return last.kind === 'array' ? evaluatedError('#CALC!') : last;
         };
@@ -1397,17 +1398,17 @@ function evaluateCall(ast: FormulaCall, current: ReferenceSheet, context: Calcul
         const input = evaluateAst(value,current,{...context,arrayMode:true});
         const fmt = format && format.kind !== 'missing' ? evaluateAst(format,current,{...context,arrayMode:true}) : undefined;
         if (input.kind === 'sparse' || fmt?.kind === 'sparse') return evaluatedError('#CALC!');
-        return fmt?.kind === 'array' ? entityMember('SETNUMBERFORMAT',input,[fmt],memberApi as Parameters<typeof entityMember>[3]) : withPreferredFormat(input,fmt);
+        return fmt?.kind === 'array' ? entityMember('SETNUMBERFORMAT',input,[fmt],memberApi) : withPreferredFormat(input,fmt);
     }
     if (localizedText.has(ast.name)) {
-        const args=ast.arguments.map((arg: any)=>evaluateAst(arg,current,ast.name==='TEXTSPLIT'?{...context,arrayMode:true}:context));
-        if (args.some((value: Record<string, any>)=>value.kind==='sparse')) return evaluatedError('#CALC!');
+        const args=ast.arguments.map((arg)=>evaluateAst(arg,current,ast.name==='TEXTSPLIT'?{...context,arrayMode:true}:context));
+        if (args.some((value)=>value.kind==='sparse')) return evaluatedError('#CALC!');
         return evaluateLocalizedText(ast.name,args,{number,text,error:evaluatedError,array,numeric:toNumber,string:toText,
             maximumCells:MAX_DENSE_CELLS},context.formulaEnvironment?.locale);
     }
     if (dynamicXlsxFunctions.has(ast.name)) {
-        const args = ast.arguments.map((argument: any) => evaluateAst(argument, current, { ...context, arrayMode: true }));
-        if (args.some((value: Record<string, any>) => value.kind === 'sparse')) return evaluatedError('#CALC!');
+        const args = ast.arguments.map((argument) => evaluateAst(argument, current, { ...context, arrayMode: true }));
+        if (args.some((value) => value.kind === 'sparse')) return evaluatedError('#CALC!');
         return evaluateXlsxDynamicArray(ast.name, args, {
             number, error: evaluatedError, array, numeric: toNumber, boolean: toBoolean, maximumCells: MAX_DENSE_CELLS,
         });
@@ -1425,12 +1426,12 @@ function evaluateCall(ast: FormulaCall, current: ReferenceSheet, context: Calcul
         return evaluateSubtotal(ast.arguments, current, context, ast.name === 'AGGREGATE');
     if (ast.name === 'RTD' && context.formulaEnvironment?.rtd) {
         if (ast.arguments.length < 3 || ast.arguments.length > 255) return error('#VALUE!');
-        const args = ast.arguments.map((argument: any) => scalar(evaluateAst(argument, current, context)));
-        const failure = args.find((value: Record<string, any>) => value.kind === 'error');
+        const args = ast.arguments.map((argument) => scalar(evaluateAst(argument, current, context)));
+        const failure = args.find((value) => value.kind === 'error');
         if (failure) return failure;
         const [program, host, ...topics] = args;
-        if (program.kind !== 'text' || !['text','blank'].includes(host.kind)) return error('#VALUE!');
-        const match = context.formulaEnvironment.rtd(program.value, host.value ?? '', topics.map((topic: Record<string, any>) => topic.value ?? null));
+        if (program?.kind !== 'text' || !host || host.kind!=='text' && host.kind!=='blank') return error('#VALUE!');
+        const match = context.formulaEnvironment.rtd(program.value, host.kind==='text'?host.value:'', topics.map((topic) => topic.value ?? null));
         if (!match) return error('#BLOCKED!');
         const { value } = match;
         if (value === undefined) return error('#N/A');
@@ -1439,8 +1440,8 @@ function evaluateCall(ast: FormulaCall, current: ReferenceSheet, context: Calcul
         return Array.isArray(value) ? array(value.map(row => row.map(cell))) : cell(value);
     }
     if (context.localCube && localCubeFunctions.has(ast.name)) {
-        const args = ast.arguments.map((argument: any) => evaluateAst(argument, current, context));
-        if (args.some((value: any) => containsUnavailableCubeInput(value, context.unavailableCubeInputs!))) return error('#BLOCKED!');
+        const args = ast.arguments.map((argument) => evaluateAst(argument, current, context));
+        if (args.some((value) => containsUnavailableCubeInput(value, context.unavailableCubeInputs!))) return error('#BLOCKED!');
         return context.localCube(ast.name, args) ?? error('#BLOCKED!');
     }
     if (offlineProviderFunctions.has(ast.name)) return error('#BLOCKED!');
@@ -1456,19 +1457,19 @@ function evaluateCall(ast: FormulaCall, current: ReferenceSheet, context: Calcul
     if (['AND','OR','XOR','NOT'].includes(ast.name)) return evaluateLogical(ast, current, context);
     if (ast.name === 'IFERROR' || ast.name === 'IFNA') {
         if (ast.arguments.length !== 2) return error('#VALUE!');
-        const traps = (value: Record<string, any>) => value.kind === 'error' && (ast.name === 'IFERROR' || value.code === '#N/A');
+        const traps = (value: FormulaValue) => value.kind === 'error' && (ast.name === 'IFERROR' || value.code === '#N/A');
         // ECMA-376 Part 1 §18.17.7.148 treats a referenced empty cell
         // as empty text. An explicitly omitted operand is a zero.
-        const normalize = (value: Record<string, any>) => value.kind === 'blank' ? text('') : value;
+        const normalize = (value: FormulaValue) => value.kind === 'blank' ? text('') : value;
         const operand = (node: FormulaExpression) => node.kind === 'missing' ? number(0) : evaluateAst(node, current, context);
         const source = operand(formulaArgument(ast.arguments, 0));
         if (source.kind !== 'array') {
             const result = traps(source) ? operand(formulaArgument(ast.arguments, 1)) : source;
-            return result.kind === 'array' ? array(result.rows.map((row: any[])=>row.map(normalize))) : normalize(result);
+            return result.kind === 'array' ? array(result.rows.map((row)=>row.map(normalize))) : normalize(result);
         }
         // Evaluate a fallback at most once and only if a matching error exists.
-        let fallback;
-        return array(source.rows.map((line: any[],i: number) => line.map((value: any,j: number) => {
+        let fallback:readonly (readonly FormulaValue[])[]|undefined;
+        return array(source.rows.map((line,i: number) => line.map((value,j: number) => {
             if (!traps(value)) return normalize(value);
             fallback ??= valueRows(operand(formulaArgument(ast.arguments, 1)));
             const row = fallback[fallback.length === 1 ? 0 : i];
@@ -1501,13 +1502,13 @@ function evaluateCall(ast: FormulaCall, current: ReferenceSheet, context: Calcul
     if (matrixFunctions.has(ast.name)) return evaluateMatrixFunction(ast, args);
     if (['ISBLANK', 'ISERR', 'ISERROR', 'ISLOGICAL', 'ISNA', 'ISNONTEXT', 'ISNUMBER', 'ISTEXT', 'TYPE', 'ISREF', 'ERROR.TYPE', 'N'].includes(ast.name)) {
         if (args.length !== 1) return error('#VALUE!');
-        return evaluateInformationFunction(ast.name, args[0], formulaArgument(ast.arguments, 0), current, context);
+        return evaluateInformationFunction(ast.name, requiredValue(args,0), formulaArgument(ast.arguments, 0), current, context);
     }
     if (orderStatisticFunctions.has(ast.name)) return evaluateOrderStatistic(ast, args);
     if (ast.name === 'TRIMMEAN') {
         if (args.length !== 2) return error('#VALUE!');
-        const values = flatten([args[0]]);
-        const percent = scalar(args[1]);
+        const values = flatten([requiredValue(args,0)]);
+        const percent = scalar(requiredValue(args,1));
         const failure = values.find(value => value.kind === 'error') ?? (percent.kind === 'error' ? percent : undefined);
         if (failure) return failure;
         const proportion = toNumber(percent);
@@ -1517,7 +1518,7 @@ function evaluateCall(ast: FormulaCall, current: ReferenceSheet, context: Calcul
     const values = flatten(args);
     if (ast.name === 'COUNTA') return number(values.filter(({ kind }) => kind !== 'blank').length);
     if (ast.name === 'COUNTBLANK') return args.length === 1
-        ? number(values.filter(value => value.kind === 'blank' || value.kind === 'text' && value.value === '').length + (args[0].implicitBlanks ?? 0))
+        ? number(values.filter(value => value.kind === 'blank' || value.kind === 'text' && value.value === '').length + (args[0]?.kind==='sparse'?args[0].implicitBlanks:0))
         : error('#VALUE!');
     if (aggregateFunctions.has(ast.name)) return evaluateAggregate(ast.name, ast.arguments, args);
     const firstError = values.find(({ kind }) => kind === 'error');
@@ -1526,7 +1527,7 @@ function evaluateCall(ast: FormulaCall, current: ReferenceSheet, context: Calcul
         const variadic = variadicEngineeringFunctions.has(ast.name);
         if (variadic && (!args.length || args.length > 255)) return error('#VALUE!');
         const operands = variadic ? values.filter(value => value.kind !== 'blank') : args.map(scalar);
-        const result = evaluateXlsxEngineering(ast.name, operands.map((value: Record<string, any>, index: number) => {
+        const result = evaluateXlsxEngineering(ast.name, operands.map((value, index: number) => {
             if (!variadic && formulaArgument(ast.arguments, index).kind === 'missing') return undefined;
             return value.kind === 'blank' ? null : value.value;
         }));
@@ -1534,7 +1535,7 @@ function evaluateCall(ast: FormulaCall, current: ReferenceSheet, context: Calcul
         return result.startsWith('#') ? error(result) : text(result);
     }
     if (ast.name === 'MODE.MULT') return evaluateAggregate(ast.name, ast.arguments, args);
-    const numbers = args.map((value: any) => toNumber(scalar(value)));
+    const numbers = args.map((value) => toNumber(scalar(value)));
     if (ast.name === 'GCD' || ast.name === 'LCM') {
         // Count arguments, not the cells supplied by a single reference.
         if (args.length > 255) return error('#VALUE!');
@@ -1544,7 +1545,7 @@ function evaluateCall(ast: FormulaCall, current: ReferenceSheet, context: Calcul
     if (['CEILING.MATH','FLOOR.MATH','CEILING.PRECISE','FLOOR.PRECISE','ISO.CEILING'].includes(ast.name)
         && ast.arguments[1]?.kind === 'missing') numbers[1] = 1;
     if(integerFunctions.has(ast.name)){
-        const result=integerFunction(ast.name,numbers,args.length?toText(scalar(args[0])):'');
+        const result=integerFunction(ast.name,numbers,args.length?toText(scalar(requiredValue(args,0))):'');
         return typeof result==='number'?finiteNumber(result):result.startsWith('#')?error(result):text(result);
     }
     if(['COT','COTH','CSC','CSCH'].includes(ast.name)&&args.length===1&&numbers[0]===0)return error('#DIV/0!');
@@ -1566,12 +1567,13 @@ function evaluateCall(ast: FormulaCall, current: ReferenceSheet, context: Calcul
     if (ast.name === 'SERIESSUM') {
         if (args.length !== 4 || numbers.slice(0, 3).includes(undefined)) return error('#VALUE!');
         const [value, start, step] = numbers;
-        const coefficients = flatten([args[3]]).map(toNumber);
-        if (!coefficients.length || coefficients.includes(undefined)) return error('#VALUE!');
+        if(value===undefined || start===undefined || step===undefined)return error('#VALUE!');
+        const coefficients = flatten([requiredValue(args,3)]).map(toNumber);
+        if (!coefficients.length || !coefficients.every(n=>n!==undefined)) return error('#VALUE!');
         return finiteNumber(sumNumbers(coefficients.map((coefficient: number, index: number) => coefficient * value ** (start + step * index))));
     }
     if (isAdditionalXlsxTextFunction(ast.name) || eastAsianTextFunctions.has(ast.name)) {
-        const scalars = args.map((value: any, index: number) => {
+        const scalars = args.map((value, index: number) => {
             if (formulaArgument(ast.arguments, index).kind === 'missing') return undefined;
             const operand = scalar(value);
             return operand.kind === 'blank' ? null : operand.value;
@@ -1582,8 +1584,8 @@ function evaluateCall(ast: FormulaCall, current: ReferenceSheet, context: Calcul
                 context.formulaEnvironment?.locale ?? (/^[（(\s-]*[￥¥]/u.test(String(context.cell?.content && 'value' in context.cell.content ? context.cell.content.value : '')) ? 'zh-CN' : undefined));
     }
     if (isProbabilityFunction(ast.name) || isFinanceFunction(ast.name) || isBondFunction(ast.name) || isSecurityFunction(ast.name)) {
-        const parameters = numbers.map((value: any, index: number) => formulaArgument(ast.arguments, index).kind === 'missing' ? undefined : value);
-        if (parameters.some((value: any, index: number) => value === undefined && formulaArgument(ast.arguments, index).kind !== 'missing')) return error('#VALUE!');
+        const parameters = numbers.map((value, index: number) => formulaArgument(ast.arguments, index).kind === 'missing' ? undefined : value);
+        if (parameters.some((value, index: number) => value === undefined && formulaArgument(ast.arguments, index).kind !== 'missing')) return error('#VALUE!');
         if (isBondFunction(ast.name)) return numericStatistic(evaluateBondFunction(ast.name, parameters, xlsxCalendarSystem(context.workbook)));
         if (isSecurityFunction(ast.name)) return numericStatistic(evaluateSecurityFunction(ast.name, parameters, xlsxCalendarSystem(context.workbook),details=>recordSolver(current,context,details)));
         if (isFinanceFunction(ast.name)) return numericStatistic(evaluateFinanceFunction(ast.name, parameters,details=>recordSolver(current,context,details)));
@@ -1594,10 +1596,10 @@ function evaluateCall(ast: FormulaCall, current: ReferenceSheet, context: Calcul
     if (ast.name === 'TEXT') {
         if (args.length !== 2 || numbers[0] === undefined) return error('#VALUE!');
         try {
-            return text(formatXlsxNumber(numbers[0], toText(scalar(args[1])), { dateSystem: xlsxCalendarSystem(context.workbook) }));
+            return text(formatXlsxNumber(numbers[0], toText(scalar(requiredValue(args,1))), { dateSystem: xlsxCalendarSystem(context.workbook) }));
         } catch { return error('#VALUE!'); }
     }
-    if (ast.name === 'T') return args.length !== 1 ? error('#VALUE!') : scalar(args[0]).kind === 'text' ? scalar(args[0]) : text('');
+    if (ast.name === 'T') return args.length !== 1 ? error('#VALUE!') : scalar(requiredValue(args,0)).kind === 'text' ? scalar(requiredValue(args,0)) : text('');
     if (['CONCAT', 'CONCATENATE', 'EXACT', 'FIND', 'LEFT', 'LEN', 'LOWER', 'MID', 'REPLACE', 'RIGHT', 'SEARCH', 'SUBSTITUTE', 'TEXTJOIN', 'TRIM', 'UPPER'].includes(ast.name)) {
         return evaluateTextFunction(ast.name, args, values);
     }
@@ -1608,7 +1610,7 @@ function evaluateCall(ast: FormulaCall, current: ReferenceSheet, context: Calcul
     if (calendar !== undefined) return typeof calendar === 'number' ? number(calendar) : error(calendar);
     if (ast.name === 'TODAY' || ast.name === 'NOW') return volatileDate(ast.name, context);
     if (ast.name === 'RAND') return randomNumber(context);
-    if (ast.name === 'RANDBETWEEN') return numbers.length !== 2 || numbers.includes(undefined) ? error('#VALUE!') : randomBetween(numbers[0], numbers[1], context);
+    if (ast.name === 'RANDBETWEEN') return numbers.length !== 2 || numbers[0]===undefined || numbers[1]===undefined ? error('#VALUE!') : randomBetween(numbers[0], numbers[1], context);
     if (!ast.namespace) {
         const named = evaluateName({ name: ast.name }, current, context);
         if (named.kind === 'lambda') return invokeLambda(named,args,context);
@@ -1695,7 +1697,7 @@ function evaluateMetadataFormula({ name, arguments: args }: FormulaCall, current
         ?? sheet.model.format?.defaultColumnWidth ?? sheet.model.format?.baseColumnWidth ?? 8.43;
     // Range formats in the AST take precedence until compilation assigns a style ID.
     const inherited = sheet.model.cellPresentations.get(address)?.resolvedStyle;
-    const pending = context.numberFormatRanges?.findLast(({ sheetId, range }: Record<string, any>) => sheetId === sheet.sheet.id
+    const pending = context.numberFormatRanges?.findLast(({ sheetId, range }) => sheetId === sheet.sheet.id
         && row >= range.start.row && row <= range.end.row && column >= range.start.column && column <= range.end.column);
     const style = pending ? { ...inherited, numberFormat: { code: pending.format.source } } : inherited;
     return xlsxCellInformation(key.value, {
@@ -1705,42 +1707,42 @@ function evaluateMetadataFormula({ name, arguments: args }: FormulaCall, current
     });
 }
 
-function chooseIndex(value: Record<string, any>, count: number) {
+function chooseIndex(value: FormulaValue, count: number) {
     if (value.kind === 'error') return value;
     const index = Math.trunc(toNumber(value) ?? NaN);
     return index >= 1 && index < count ? index : error('#VALUE!');
 }
 
-function evaluateChoose(args: readonly FormulaExpression[], current: ReferenceSheet, context: CalculationContext): any {
+function evaluateChoose(args: readonly FormulaExpression[], current: ReferenceSheet, context: CalculationContext): FormulaValue {
     if (args.length < 2 || args.length > 255) return error('#VALUE!');
     const selector = evaluateAst(formulaArgument(args, 0),current,context);
-    const cache = new Map();
-    const choose = (value: any) => {
+    const cache = new Map<number,FormulaValue>();
+    const choose = (value: FormulaValue) => {
         const index = chooseIndex(value,args.length);
         if (typeof index !== 'number') return index;
         if (!cache.has(index)) cache.set(index,lookupResult(evaluateAst(formulaArgument(args, index),current,context)));
-        return cache.get(index);
+        return cache.get(index)!;
     };
     if (selector.kind !== 'array') return choose(scalar(selector));
     // Array selectors such as CHOOSE({1,2},A1:A3,B1:B3) combine whole columns.
-    const selections = selector.rows.map((row: any[]) => row.map(choose));
+    const selections = selector.rows.map((row) => row.map(choose));
     let rows = selections.length, columns = selections[0]?.length ?? 0;
     for (const value of cache.values()) if (value.kind === 'array') {
         rows = Math.max(rows,value.rows.length);
         columns = Math.max(columns,value.rows[0]?.length ?? 0);
     }
     if (rows * columns > MAX_DENSE_CELLS) return evaluatedError('#CALC!');
-    const at = (matrix: readonly (readonly Record<string, any>[])[],i: number,j: number) => {
+    const at = (matrix: readonly (readonly FormulaValue[])[],i: number,j: number) => {
         const row = matrix[matrix.length === 1 ? 0 : i];
         return row?.[row.length === 1 ? 0 : j] ?? error('#N/A');
     };
     return array(Array.from({length:rows},(_,i) => Array.from({length:columns},(_,j) => {
         const value = at(selections,i,j);
-        return value.kind === 'array' ? lookupResult(at((value as {rows: Record<string, any>[][]}).rows,i,j)) : value;
+        return value.kind === 'array' ? lookupResult(at(value.rows,i,j)) : value;
     })));
 }
 
-function evaluateReferenceFunction(ast: FormulaCall, current: ReferenceSheet, context: CalculationContext): any {
+function evaluateReferenceFunction(ast: FormulaCall, current: ReferenceSheet, context: CalculationContext) {
     const { name, arguments: args } = ast;
     if (args.length > 1) return error('#VALUE!');
     if (!args.length) {
@@ -1768,11 +1770,11 @@ function evaluateReferenceFunction(ast: FormulaCall, current: ReferenceSheet, co
     return error('#VALUE!');
 }
 
-function lookupArgument(node: FormulaExpression | undefined, current: ReferenceSheet, context: CalculationContext): any {
+function lookupArgument(node: FormulaExpression | undefined, current: ReferenceSheet, context: CalculationContext): FormulaValue|undefined {
     return !node || node.kind === 'missing' ? undefined : scalar(evaluateAst(node, current, context));
 }
 
-function referenceFlag(value: Record<string, any>, fallback = true) {
+function referenceFlag(value:FormulaValue|undefined, fallback = true) {
     if (value === undefined) return fallback;
     return value.kind === 'text' && /^(?:TRUE|FALSE)$/iu.test(value.value)
         ? value.value.toUpperCase() === 'TRUE' : toBoolean(value);
@@ -1786,23 +1788,23 @@ function evaluateAddress(args: readonly FormulaExpression[], current: ReferenceS
     const row = integerArgument(values[0]);
     const column = integerArgument(values[1]);
     const mode = integerArgument(values[2], 1);
-    if ([row, column, mode].includes(undefined)) return error('#VALUE!');
-    const result = xlsxAddress(row as number, column as number, mode!, referenceFlag(values[3]), values[4] ? toText(values[4]) : '');
+    if (row===undefined || column===undefined || mode===undefined) return error('#VALUE!');
+    const result = xlsxAddress(row, column, mode, referenceFlag(values[3]), values[4] ? toText(values[4]) : '');
     return result === undefined ? error('#NUM!') : text(result);
 }
 
-function lookupReference(node: FormulaCall, current: ReferenceSheet, context: CalculationContext, names?: Set<string>): any {
+function lookupReference(node: FormulaCall, current: ReferenceSheet, context: CalculationContext, names?: Set<string>): Exclude<ReferenceResult,string> {
     const result = resolveLookupReference(node, current, context, names!);
     if (context.resolvedAddresses && context.ownerKey && Array.isArray(result)
         && (node.name === 'INDIRECT' || node.name === 'OFFSET')) {
-        const targets = context.resolvedAddresses.get(context.ownerKey) ?? new Map();
+        const targets = context.resolvedAddresses.get(context.ownerKey) ?? new Map<string,ReferenceArea>();
         for (const area of result) targets.set(areaKey(area), area);
         context.resolvedAddresses.set(context.ownerKey, targets);
     }
     return referenceResult(result);
 }
 
-function resolveLookupReference({ name, arguments: args }: FormulaCall, current: ReferenceSheet, context: CalculationContext, names: Set<string>): any {
+function resolveLookupReference({ name, arguments: args }: FormulaCall, current: ReferenceSheet, context: CalculationContext, names: Set<string>): ReferenceResult {
     if (name === 'CHOOSE') {
         if (args.length < 2 || args.length > 255) return '#VALUE!';
         const selector = evaluateAst(formulaArgument(args, 0),current,context);
@@ -1817,6 +1819,7 @@ function resolveLookupReference({ name, arguments: args }: FormulaCall, current:
         if (args.length < 1 || args.length > 2 || formulaArgument(args, 0).kind === 'missing') return '#VALUE!';
         const input = lookupArgument(args[0], current, context);
         const mode = lookupArgument(args[1], current, context);
+        if (!input) return '#VALUE!';
         if (input.kind === 'error') return input;
         if (mode?.kind === 'error') return mode;
         const source = toText(input).trim();
@@ -1827,8 +1830,8 @@ function resolveLookupReference({ name, arguments: args }: FormulaCall, current:
         try { reference = parseXlsxFormula(translated ?? source); } catch { return '#REF!'; }
         if (!translated && reference.kind !== 'name') return '#REF!';
         if (!['reference', 'axisRange', 'range', 'name', 'structured'].includes(reference.kind)) return '#REF!';
-        const result = calculationReference(reference as FormulaExpression, current, context, names);
-        return !result || (result as typeof result & { code: string }).code === '#BLOCKED!' ? '#REF!' : result;
+        const result = calculationReference(reference, current, context, names);
+        return !result || result.kind==='error' && result.code === '#BLOCKED!' ? '#REF!' : result;
     }
     if (name !== 'OFFSET' && name !== 'INDEX') return;
     const offset = name === 'OFFSET';
@@ -1836,11 +1839,11 @@ function resolveLookupReference({ name, arguments: args }: FormulaCall, current:
     const areas = calculationReference(formulaArgument(args, 0), current, context, names);
     if (areas?.kind === 'error') return areas;
     if (!areas?.length) return offset ? '#VALUE!' : undefined;
-    const options = args.slice(1).map((node: any) => lookupArgument(node, current, context));
-    const failure = options.find((value: Record<string, any>) => value?.kind === 'error');
+    const options = args.slice(1).map((node) => lookupArgument(node, current, context));
+    const failure = options.find((value) => value?.kind === 'error');
     if (failure) return failure;
-    const numbers = options.map((value: any) => integerArgument(value));
-    if (numbers.some((value: any, index: number) => value === undefined && options[index] !== undefined)) return '#VALUE!';
+    const numbers = options.map((value) => integerArgument(value));
+    if (numbers.some((value, index: number) => value === undefined && options[index] !== undefined)) return '#VALUE!';
     if (offset) {
         if (areas.length !== 1) return '#VALUE!';
         const area = areas[0]!;
@@ -1864,29 +1867,30 @@ function resolveLookupReference({ name, arguments: args }: FormulaCall, current:
         left: area.left + axes.left, right: area.left + axes.right }];
 }
 
-function evaluateIndexArray({ arguments: args }: Record<string, any>, current: ReferenceSheet, context: CalculationContext): any {
+function evaluateIndexArray({ arguments: args }: FormulaCall, current: ReferenceSheet, context: CalculationContext) {
     if (args.length > 3) return error('#VALUE!');
-    const grid = formulaGrid(args[0], current, context);
+    const grid = formulaGrid(formulaArgument(args,0), current, context);
     if (grid.kind === 'error') return grid;
     const row = lookupArgument(args[1], current, context);
     const column = lookupArgument(args[2], current, context);
-    if (row?.kind === 'error' || column?.kind === 'error') return row?.kind === 'error' ? row : column;
+    if (row?.kind === 'error') return row;
+    if (column?.kind === 'error') return column;
     const start = integerArgument(row, 0);
     const cross = integerArgument(column);
     if (start === undefined || column && cross === undefined) return error('#VALUE!');
-    const axes = xlsxIndexAxes(grid.rows, grid.columns, start, cross as number);
+    const axes = xlsxIndexAxes(grid.rows, grid.columns, start, cross);
     if (!axes) return error('#REF!');
     if (axes.top === axes.bottom && axes.left === axes.right) return lookupResult(gridCell(grid, axes.top * grid.columns + axes.left));
     return array(Array.from({ length: axes.bottom - axes.top + 1 }, (_, row) =>
         Array.from({ length: axes.right - axes.left + 1 }, (_, column) => gridCell(grid, (axes.top + row) * grid.columns + axes.left + column))));
 }
 
-function evaluateOrderStatistic({ name, arguments: operands }: FormulaCall, args: any) {
+function evaluateOrderStatistic({ name, arguments: operands }: FormulaCall, args: FormulaValue[]) {
     const rank = rankFunctions.has(name);
     const option = rank || percentileRankFunctions.has(name);
     if (args.length < 2 || args.length > (option ? 3 : 2)) return error('#VALUE!');
-    const data = flatten([args[rank ? 1 : 0]]);
-    const selected = scalar(args[rank ? 0 : 1]);
+    const data = flatten([requiredValue(args,rank ? 1 : 0)]);
+    const selected = scalar(requiredValue(args,rank ? 0 : 1));
     const extra = args[2] && formulaArgument(operands, 2).kind !== 'missing' ? scalar(args[2]) : undefined;
     const failure = [selected, extra].find(value => value?.kind === 'error') ?? data.find(value => value.kind === 'error');
     if (failure) return failure;
@@ -1897,15 +1901,15 @@ function evaluateOrderStatistic({ name, arguments: operands }: FormulaCall, args
     return typeof result === 'number' ? finiteNumber(result) : error(result);
 }
 
-function evaluateAggregate(name: string, operands: any, args: any) {
+function evaluateAggregate(name: string, operands: readonly FormulaExpression[], args: FormulaValue[]) {
     if (!args.length || args.length > 255) return error('#VALUE!');
     const includeText = textAggregates.has(name);
     const operation = textAggregates.get(name) ?? name;
-    const usesReference = (node: FormulaExpression): any => node.kind === 'group' ? usesReference(node.expression) :
+    const usesReference = (node: FormulaExpression): boolean => node.kind === 'group' ? usesReference(node.expression) :
         ['reference', 'axisRange', 'range', 'structured', 'name', 'union', 'intersection'].includes(node.kind);
     const numbers = [];
     for (const [index, argument] of args.entries()) {
-        const referenced = argument.kind === 'array' || argument.kind === 'sparse' || usesReference(operands[index]);
+        const referenced = argument.kind === 'array' || argument.kind === 'sparse' || usesReference(formulaArgument(operands,index));
         for (const value of flatten([argument])) {
             if (value.kind === 'error' && operation !== 'COUNT') return value;
             if (value.kind === 'blank') continue;
@@ -1920,7 +1924,7 @@ function evaluateAggregate(name: string, operands: any, args: any) {
         }
     }
     if (operation === 'MODE.MULT') {
-        const counts = new Map();
+        const counts = new Map<number,number>();
         let high = 1;
         for (const n of numbers) {
             const frequency = (counts.get(n) ?? 0) + 1;
@@ -1937,15 +1941,15 @@ const subtotalOperations = [undefined, ...subtotalFunctions.map(entry => entry.n
 const aggregateOperations = [...subtotalOperations,'MEDIAN','MODE.SNGL','LARGE','SMALL',
     'PERCENTILE.INC','QUARTILE.INC','PERCENTILE.EXC','QUARTILE.EXC'];
 
-function evaluateSubtotal([selection, ...operands]: readonly FormulaExpression[], current: ReferenceSheet, context: CalculationContext, aggregate: boolean): any {
+function evaluateSubtotal([selection, ...operands]: readonly FormulaExpression[], current: ReferenceSheet, context: CalculationContext, aggregate: boolean): FormulaValue {
     if (operands.length < 1 || operands.length > 254 || !selection) return error('#VALUE!');
     const argument = scalar(evaluateAst(selection, current, context));
     if (argument.kind === 'error') return argument;
-    const code = toNumber(argument);
+    const code = toNumber(argument) ?? NaN;
     const flag = aggregate ? scalar(evaluateAst(formulaArgument(operands,0), current, context)) : number(code > 100 ? 1 : 0);
     if (aggregate) operands.shift();
     if (flag.kind === 'error') return flag;
-    const option = toNumber(flag);
+    const option = toNumber(flag) ?? NaN;
     if (!operands.length || !Number.isInteger(option) || option < 0 || option > 7) return error('#VALUE!');
     const excludeHidden = (option & 1) !== 0;
     const ignoreErrors = (option & 2) !== 0;
@@ -1964,7 +1968,7 @@ function evaluateSubtotal([selection, ...operands]: readonly FormulaExpression[]
     }
     const values: number[] = [];
     let nonblank = 0;
-    const collect = (value: Record<string, any>) => {
+    const collect = (value: FormulaValue) => {
         if (value.kind === 'error' && ignoreErrors) return;
         if (value.kind !== 'blank') nonblank++;
         if (value.kind === 'number') values.push(value.value);
@@ -1973,7 +1977,7 @@ function evaluateSubtotal([selection, ...operands]: readonly FormulaExpression[]
     const hasSubtotal = (node: FormulaExpression | undefined): boolean => !!node && (node.kind === 'call' && (node.name === 'SUBTOTAL' || node.name === 'AGGREGATE')
         || Object.values(node).some(child => typeof child === 'object'
             && (Array.isArray(child) ? child.flat().some(hasSubtotal) : hasSubtotal(child))));
-    const visibility = new Map();
+    const visibility = new Map<string,Set<number>>();
     for (const operand of operands) {
         const areas = calculationReference(operand, current, context);
         if (areas?.kind === 'error') return areas;
@@ -1994,10 +1998,10 @@ function evaluateSubtotal([selection, ...operands]: readonly FormulaExpression[]
                 // SUBTOTAL excludes filtered rows. Hidden rows that pass the
                 // filter still participate for the 1..11 function numbers.
                 const filtered = aggregate ? [] : xlsxFilterEffectRows(model, context.sharedStrings,undefined,xlsxCalendarSystem(context.workbook));
-                const hiddenRows = excludeHidden ? model.rows.filter((row: Record<string, any>) => row.hidden).map((row: Record<string, any>) => row.index) : [];
+                const hiddenRows = excludeHidden ? model.rows.filter((row) => row.hidden).map((row) => row.index) : [];
                 visibility.set(area.sheetId, new Set([...filtered, ...hiddenRows]));
             }
-            const hidden = visibility.get(area.sheetId);
+            const hidden = visibility.get(area.sheetId)!;
             for (const cell of model.cells) {
                 if (!xlsxAreaContains(area, cell.row, cell.column) || hidden.has(cell.row)) continue;
                 const key = cellKey(area.sheetId, cell.reference);
@@ -2048,14 +2052,14 @@ function numericStatistic(result: number | string | undefined) {
     return typeof result === 'number' ? finiteNumber(result) : error(result!);
 }
 
-function evaluateCashFlow(name: string, operands: any, current: ReferenceSheet, context: CalculationContext): any {
+function evaluateCashFlow(name: string, operands: readonly FormulaExpression[], current: ReferenceSheet, context: CalculationContext): FormulaValue {
     const fixed = { IRR: [1, 2], MIRR: [3, 3], XIRR: [2, 3], XNPV: [3, 3], FVSCHEDULE: [2, 2], NPV: [2, 255] }[name]!;
     // An explicitly empty NPV cash-flow slot still consumes a period.
     // Only its rate is required to have a value before the variadic list.
     const required=name==='NPV'?1:fixed[0];
     if (operands.length < fixed[0]! || operands.length > fixed[1]! ||
-        operands.slice(0,required).some((item: Record<string, any>)=>item.kind==='missing')) return error('#VALUE!');
-    const read = (index: number) => scalar(evaluateAst(operands[index], current, context));
+        operands.slice(0,required).some((item)=>item.kind==='missing')) return error('#VALUE!');
+    const read = (index: number) => scalar(evaluateAst(formulaArgument(operands,index), current, context));
     const numeric = (index: number) => {
         const actual = read(index);
         if (actual.kind === 'error') return actual;
@@ -2080,7 +2084,7 @@ function evaluateCashFlow(name: string, operands: any, current: ReferenceSheet, 
         return finiteNumber(netPresentValue(rate, values));
     }
     const first = name === 'FVSCHEDULE' || name === 'XNPV' ? 1 : 0;
-    const grid = formulaGrid(operands[first], current, context);
+    const grid = formulaGrid(formulaArgument(operands,first), current, context);
     if (grid.kind === 'error') return grid;
     const cells = orderedCashCells(grid);
     const failure = cells.find(value => value.kind === 'error');
@@ -2103,16 +2107,16 @@ function evaluateCashFlow(name: string, operands: any, current: ReferenceSheet, 
     const option = dated ? name === 'XIRR' ? 2 : 0 : 1;
     const rate = operands[option] && operands[option].kind !== 'missing' ? numeric(option) : .1;
     if (typeof rate !== 'number') return rate;
-    const observe=(details: any)=>recordSolver(current,context,details);
+    const observe=(details: SolverReport)=>recordSolver(current,context,details);
     if (!dated) return numericStatistic(internalRate(amounts, rate, undefined, observe));
-    const dateGrid = formulaGrid(operands[first + 1], current, context);
+    const dateGrid = formulaGrid(formulaArgument(operands,first + 1), current, context);
     if (dateGrid.kind === 'error') return dateGrid;
     const calendar = orderedCashCells(dateGrid);
     const dateError = calendar.find(value => value.kind === 'error');
     if (dateError) return dateError;
     const count = grid.rows * grid.columns;
     if (count !== dateGrid.rows * dateGrid.columns || count !== calendar.length || count !== cells.length) return error('#NUM!');
-    if (amounts.length !== cells.length || calendar.some(cell => cell.kind !== 'number')) return error('#VALUE!');
+    if (amounts.length !== cells.length || !calendar.every(cell => cell.kind === 'number')) return error('#VALUE!');
     const dates = calendar.map(cell => Math.trunc(cell.value));
     try {
         for (const day of dates) {
@@ -2125,41 +2129,42 @@ function evaluateCashFlow(name: string, operands: any, current: ReferenceSheet, 
     return finiteNumber(netPresentValue(rate, amounts, dates));
 }
 
-function orderedCashCells(grid: Record<string, any>) {
+function orderedCashCells(grid: ValueGrid) {
     return [...grid.values].sort(([a], [b]) => a - b).map(([, value]) => value);
 }
 
-function evaluateProbabilityTest(kind: string | undefined, operands: any, current: ReferenceSheet, context: CalculationContext) {
+function evaluateProbabilityTest(kind: string | undefined, operands: readonly FormulaExpression[], current: ReferenceSheet, context: CalculationContext) {
     if (kind === 'z' ? operands.length < 2 || operands.length > 3 : operands.length !== (kind === 't' ? 4 : 2)) return error('#VALUE!');
-    const first = formulaGrid(operands[0], current, context);
-    const second = kind === 'z' ? undefined : formulaGrid(operands[1], current, context);
-    for (const grid of second ? [first, second] : [first]) {
-        if (grid.kind === 'error') return grid;
-        for (const value of grid.values.values()) if (value.kind === 'error') return value;
-    }
-    const numbers = (grid: Record<string, any>) => [...grid.values.values()].filter(value => value.kind === 'number').map(value => value.value);
+    const first = formulaGrid(formulaArgument(operands,0), current, context);
+    const second = kind === 'z' ? undefined : formulaGrid(formulaArgument(operands,1), current, context);
+    if (first.kind === 'error') return first;
+    for (const value of first.values.values()) if (value.kind === 'error') return value;
+    if (second?.kind === 'error') return second;
+    if (second) for (const value of second.values.values()) if (value.kind === 'error') return value;
+    const numbers = (grid: ValueGrid) => [...grid.values.values()].filter(value => value.kind === 'number').map(value => value.value);
     const parameters = operands.slice(kind === 'z' ? 1 : 2).map((node: FormulaExpression) => node.kind === 'missing' ? undefined
         : scalar(evaluateAst(node, current, context)));
-    const failure = parameters.find((value: Record<string, any>) => value?.kind === 'error');
+    const failure = parameters.find((value) => value?.kind === 'error');
     if (failure) return failure;
-    const numeric = parameters.map((value: any) => value && toNumber(value));
-    if (numeric.some((value: any, index: number) => value === undefined && parameters[index] !== undefined)) return error('#VALUE!');
+    const numeric = parameters.map((value) => value && toNumber(value));
+    if (numeric.some((value, index: number) => value === undefined && parameters[index] !== undefined)) return error('#VALUE!');
     if (kind === 'z') return numeric[0] === undefined ? error('#VALUE!') : numericStatistic(zTest(numbers(first), numeric[0], numeric[1]));
+    if (!second) return error('#VALUE!');
     if (kind === 'f') return numericStatistic(fTest(numbers(first), numbers(second)));
     if (kind === 'chi') {
         if (!sameGrid(first, second)) return error('#N/A');
         const pairs: [number,number][] = [];
         for (const position of gridKeys([first, second])) {
-            const observed = gridCell(first, position as number);
-            const expected = gridCell(second, position as number);
+            const observed = gridCell(first, position);
+            const expected = gridCell(second, position);
             if (observed.kind === 'blank' && expected.kind === 'blank') continue;
             if ([observed, expected].some(value => value.kind !== 'number' && value.kind !== 'blank')) continue;
-            pairs.push([toNumber(observed), toNumber(expected)]);
+            pairs.push([toNumber(observed)??0, toNumber(expected)??0]);
         }
-        return numericStatistic(chiSquareTest(pairs as Parameters<typeof chiSquareTest>[0], first.rows, first.columns));
+        return numericStatistic(chiSquareTest(pairs, first.rows, first.columns));
     }
-    if (numeric.includes(undefined)) return error('#VALUE!');
-    const [tails, testKind] = numeric.map(Math.trunc);
+    if (numeric[0]===undefined || numeric[1]===undefined) return error('#VALUE!');
+    const tails = Math.trunc(numeric[0]), testKind=Math.trunc(numeric[1]);
     if (![1, 2].includes(tails) || ![1, 2, 3].includes(testKind)) return error('#NUM!');
     if (testKind !== 1) return numericStatistic(tTest(numbers(first), numbers(second), tails, testKind));
     if (first.rows * first.columns !== second.rows * second.columns) return error('#N/A');
@@ -2190,49 +2195,49 @@ function evaluateRegression({ name, arguments: operands }: FormulaCall, current:
     if (x.rows * x.columns !== y.rows * y.columns) return error('#N/A');
     const pairs: [number,number][] = [];
     for (const index of gridKeys([y, x])) {
-        const dependent = gridCell(y, index as number);
-        const independent = gridCell(x, index as number);
+        const dependent = gridCell(y, index);
+        const independent = gridCell(x, index);
         if (dependent.kind === 'error') return dependent;
         if (independent.kind === 'error') return independent;
         if (dependent.kind === 'number' && independent.kind === 'number') pairs.push([dependent.value, independent.value]);
     }
-    return numericStatistic(regressionStatistic(name, pairs as Parameters<typeof regressionStatistic>[1], input));
+    return numericStatistic(regressionStatistic(name, pairs, input));
 }
 
-function evaluateMatrixFunction(ast: FormulaCall, args: any) {
+function evaluateMatrixFunction(ast: FormulaCall, args: FormulaValue[]) {
     const name = ast.name;
     const arity = args.length;
     // A failed operand has no matrix to transpose. An error contained
     // in a valid matrix, on the other hand, moves with its own element.
     if (name === 'TRANSPOSE') {
-        if (arity === 1 && args[0].kind === 'error') return args[0];
+        if (arity === 1 && requiredValue(args,0).kind === 'error') return requiredValue(args,0);
     } else {
         const fault = flatten(args).find(value => value.kind === 'error');
         if (fault) return fault;
     }
-    const grid = (value: Record<string, any>) => value?.kind === 'array' ? value.rows : value?.kind === 'sparse' || !value ? undefined : [[value]];
-    const numeric = (value: any) => {
+    const grid = (value: FormulaValue|undefined) => value?.kind === 'array' ? value.rows : value?.kind === 'sparse' || !value ? undefined : [[value]];
+    const numeric = (value: FormulaValue|undefined) => {
         const rows = grid(value);
-        return rows?.every((row: any[]) => row.every((cell: Record<string, any>) => cell.kind === 'number')) ? rows.map((row: any[]) => row.map((cell: Record<string, any>) => cell.value)) : undefined;
+        return rows?.every((row) => row.every((cell) => cell.kind === 'number')) ? rows.map((row) => row.map((cell) => cell.value)) : undefined;
     };
     const fromMatrix = (result: string | number | (string | number)[][]) => typeof result === 'string' ? error(result) : typeof result === 'number' ? finiteNumber(result)
         : array(result.map((row) => row.map((value) => typeof value === 'string' ? error(value) : finiteNumber(value))));
     if (name === 'TRANSPOSE') {
         const rows = grid(args[0]);
         if (arity !== 1 || !rows?.length || !rows[0]?.length) return error('#VALUE!');
-        return array(rows[0].map((_: unknown, column: number) => rows.map((row: any) => row[column].kind === 'blank' ? number(0) : row[column])));
+        return array(rows[0].map((_: unknown, column: number) => rows.map((row) => row[column]?.kind === 'blank' ? number(0) : requiredValue(row,column))));
     }
     if (name === 'FREQUENCY') {
         if (arity !== 2) return error('#VALUE!');
-        const numbers = (value: any) => flatten([value]).filter(cell => cell.kind === 'number').map(cell => cell.value);
-        return fromMatrix(frequencyDistribution(numbers(args[0]), numbers(args[1])));
+        const numbers = (value: FormulaValue) => flatten([value]).filter(cell => cell.kind === 'number').map(cell => cell.value);
+        return fromMatrix(frequencyDistribution(numbers(requiredValue(args,0)), numbers(requiredValue(args,1))));
     }
     if (name === 'PROB') {
         if (arity < 3 || arity > 4) return error('#VALUE!');
-        const data = numeric(args[0]);
-        const probabilities = numeric(args[1]);
-        const lower = toNumber(scalar(args[2]));
-        const upper = arity === 4 && formulaArgument(ast.arguments, 3).kind !== 'missing' ? toNumber(scalar(args[3])) : lower;
+        const data = numeric(requiredValue(args,0));
+        const probabilities = numeric(requiredValue(args,1));
+        const lower = toNumber(scalar(requiredValue(args,2)));
+        const upper = arity === 4 && formulaArgument(ast.arguments, 3).kind !== 'missing' ? toNumber(scalar(requiredValue(args,3))) : lower;
         return !data || !probabilities || lower === undefined || upper === undefined ? error('#VALUE!')
             : numericStatistic(probabilityBetween(data.flat(), probabilities.flat(), lower, upper));
     }
@@ -2246,17 +2251,17 @@ function evaluateMatrixFunction(ast: FormulaCall, args: any) {
     if (arity > 4 || !arity) return error('#VALUE!');
     const predict = name === 'TREND' || name === 'GROWTH';
     const option = (index: number, fallback: boolean) => ast.arguments[index] && ast.arguments[index].kind !== 'missing'
-        ? referenceFlag(scalar(args[index])) : fallback;
-    const newX = predict && arity >= 3 && formulaArgument(ast.arguments, 2).kind !== 'missing' ? numeric(args[2]) : undefined;
+        ? referenceFlag(scalar(requiredValue(args,index))) : fallback;
+    const newX = predict && arity >= 3 && formulaArgument(ast.arguments, 2).kind !== 'missing' ? numeric(requiredValue(args,2)) : undefined;
     if (predict && arity >= 3 && formulaArgument(ast.arguments, 2).kind !== 'missing' && !newX) return error('#VALUE!');
     return fromMatrix(regressionArray(name, {
         knownY: first, knownX: second, newX, constant: option(predict ? 3 : 2, true), statistics: !predict && option(3, false),
     }));
 }
 
-function evaluatePhonetic(arguments_: any, current: ReferenceSheet, context: CalculationContext) {
+function evaluatePhonetic(arguments_: readonly FormulaExpression[], current: ReferenceSheet, context: CalculationContext) {
     if (arguments_.length !== 1) return error('#VALUE!');
-    const source = arguments_[0];
+    const source = formulaArgument(arguments_,0);
     const areas = calculationReference(source, current, context);
     if (areas?.kind === 'error') return areas;
     if (areas?.length! > 1) return error('#N/A');
@@ -2270,26 +2275,26 @@ function evaluatePhonetic(arguments_: any, current: ReferenceSheet, context: Cal
     const content = cell?.content;
     const string = content?.kind === 'sharedString' ? context.sharedStrings[content.index]
         : content?.kind === 'inlineString' ? content.value : undefined;
-    if (string?.phoneticRuns?.length) return text(string.phoneticRuns.map((run: Record<string, any>) => run.text).join(''));
+    if (string?.phoneticRuns?.length) return text(string.phoneticRuns.map((run) => run.text).join(''));
     // Numeric cells have no phonetic text. Preserve an actual error value.
     if (!cell?.formula && content?.kind === 'number') return text('');
     const value = evaluateCell(cellKey(sheetId, reference), context);
     return value.kind === 'error' ? value : text(toText(value));
 }
 
-function evaluateTextFunction(name: string, args: any[], flattenedValues: any) {
+function evaluateTextFunction(name: string, args: FormulaValue[], flattenedValues: FormulaValue[]) {
     const values = args.map((value) => scalar(value));
     if (name === 'CONCAT' || name === 'CONCATENATE' || name === 'TEXTJOIN') {
         const join = name === 'TEXTJOIN';
         if (args.length < (join ? 3 : 1) || args.length > (join ? 254 : name === 'CONCAT' ? 253 : 255)) return error('#VALUE!');
-        const delimiters = join ? flatten([args[0]]).map(toText) : [''];
-        const ignore = join ? logicalOperand(values[1]) : boolean(false);
+        const delimiters = join ? flatten([requiredValue(args,0)]).map(toText) : [''];
+        const ignore = join ? logicalOperand(requiredValue(values,1)) : boolean(false);
         if (ignore.kind === 'error') return ignore;
         let result = '', count = 0;
         for (const value of join ? flatten(args.slice(2)) : flattenedValues) {
             const piece = toText(value);
-            if ((ignore as typeof ignore & { value: boolean }).value && !piece) continue;
-            const separator = count && delimiters.length ? delimiters[(count-1)%delimiters.length] : '';
+            if (ignore.value && !piece) continue;
+            const separator = count && delimiters.length ? delimiters[(count-1)%delimiters.length]! : '';
             // Avoid allocating very large intermediate strings for repeated ranges.
             if (result.length + piece.length + separator.length > 32767) return error('#VALUE!');
             result += separator + piece;
@@ -2298,10 +2303,10 @@ function evaluateTextFunction(name: string, args: any[], flattenedValues: any) {
         return text(result);
     }
     if (name === 'LEN')
-        return values.length === 1 ? number(textCharacters(toText(values[0])).length) : error('#VALUE!');
+        return values.length === 1 ? number(textCharacters(toText(requiredValue(values,0))).length) : error('#VALUE!');
     if (name === 'LOWER' || name === 'UPPER' || name === 'TRIM') {
         if (values.length !== 1) return error('#VALUE!');
-        const value = toText(values[0]);
+        const value = toText(requiredValue(values,0));
         if (name === 'LOWER') return text(value.toLocaleLowerCase('und'));
         if (name === 'UPPER') return text(value.toLocaleUpperCase('und'));
         return text(value.trim().replace(/\s+/gu, ' '));
@@ -2310,7 +2315,7 @@ function evaluateTextFunction(name: string, args: any[], flattenedValues: any) {
         if (values.length < 1 || values.length > 2) return error('#VALUE!');
         const count = values[1] === undefined ? 1 : integerTextArgument(values[1]);
         if (count === undefined || count < 0) return error('#VALUE!');
-        const characters = textCharacters(toText(values[0]));
+        const characters = textCharacters(toText(requiredValue(values,0)));
         return text(name === 'LEFT' ? characters.slice(0, count).join('') : characters.slice(-count || characters.length).join(''));
     }
     if (name === 'MID') {
@@ -2318,21 +2323,21 @@ function evaluateTextFunction(name: string, args: any[], flattenedValues: any) {
         const start = integerTextArgument(values[1]);
         const count = integerTextArgument(values[2]);
         if (start === undefined || count === undefined || start < 1 || count < 0) return error('#VALUE!');
-        return text(textCharacters(toText(values[0])).slice(start - 1, start - 1 + count).join(''));
+        return text(textCharacters(toText(requiredValue(values,0))).slice(start - 1, start - 1 + count).join(''));
     }
     if (name === 'EXACT') {
-        return values.length === 2 ? boolean(toText(values[0]) === toText(values[1])) : error('#VALUE!');
+        return values.length === 2 ? boolean(toText(requiredValue(values,0)) === toText(requiredValue(values,1))) : error('#VALUE!');
     }
     if (name === 'FIND' || name === 'SEARCH') {
         if (values.length < 2 || values.length > 3) return error('#VALUE!');
         const start = values[2] === undefined ? 1 : integerTextArgument(values[2]);
-        const within = toText(values[1]);
+        const within = toText(requiredValue(values,1));
         const characters = textCharacters(within);
         if (start === undefined || start < 1 || start > characters.length + 1) return error('#VALUE!');
         const remainder = characters.slice(start - 1).join('');
         const matchIndex = name === 'FIND'
-            ? remainder.indexOf(toText(values[0]))
-            : (wildcardSearchExpression(toText(values[0])).exec(remainder)?.index ?? -1);
+            ? remainder.indexOf(toText(requiredValue(values,0)))
+            : (wildcardSearchExpression(toText(requiredValue(values,0))).exec(remainder)?.index ?? -1);
         return matchIndex < 0 ? error('#VALUE!') : number(start + textCharacters(remainder.slice(0, matchIndex)).length);
     }
     if (name === 'REPLACE') {
@@ -2340,15 +2345,15 @@ function evaluateTextFunction(name: string, args: any[], flattenedValues: any) {
         const start = integerTextArgument(values[1]);
         const count = integerTextArgument(values[2]);
         if (start === undefined || count === undefined || start < 1 || count < 0) return error('#VALUE!');
-        const characters = textCharacters(toText(values[0]));
-        characters.splice(start - 1, count, ...textCharacters(toText(values[3])));
+        const characters = textCharacters(toText(requiredValue(values,0)));
+        characters.splice(start - 1, count, ...textCharacters(toText(requiredValue(values,3))));
         return text(characters.join(''));
     }
     if (name === 'SUBSTITUTE') {
         if (values.length < 3 || values.length > 4) return error('#VALUE!');
-        const original = toText(values[0]);
-        const source = toText(values[1]);
-        const replacement = toText(values[2]);
+        const original = toText(requiredValue(values,0));
+        const source = toText(requiredValue(values,1));
+        const replacement = toText(requiredValue(values,2));
         if (!source) return text(original);
         if (values[3] === undefined) return text(original.split(source).join(replacement));
         const instance = integerTextArgument(values[3]);
@@ -2368,7 +2373,8 @@ function evaluateTextFunction(name: string, args: any[], flattenedValues: any) {
     return error('#NAME?');
 }
 
-function integerTextArgument(value: any) {
+function integerTextArgument(value: FormulaValue|undefined) {
+    if(!value)return;
     const numeric = toNumber(value);
     return numeric === undefined || !Number.isFinite(numeric) ? undefined : Math.trunc(numeric);
 }
@@ -2390,7 +2396,7 @@ function wildcardSearchExpression(value: string) {
     return new RegExp(source, 'iu');
 }
 
-function evaluateInformationFunction(name: string, value: Record<string, any>, operand: FormulaExpression, current: ReferenceSheet, context: CalculationContext) {
+function evaluateInformationFunction(name: string, value: FormulaValue, operand: FormulaExpression, current: ReferenceSheet, context: CalculationContext) {
     if (name === 'TYPE' && (value.kind === 'array' || value.kind === 'sparse')) return number(64);
     const candidate = scalar(value);
     if (name === 'ISREF') return boolean(Array.isArray(calculationReference(operand, current, context)));
@@ -2406,7 +2412,7 @@ function evaluateInformationFunction(name: string, value: Record<string, any>, o
     if (name === 'ERROR.TYPE') {
         if (candidate.kind === 'error' && candidate.code === '#GETTING_DATA') return number(8);
         if (candidate.kind === 'error' && candidate.code === '#FIELD!') return number(13);
-        const index = ['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A'].indexOf(candidate.code);
+        const index = ['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A'].indexOf(candidate.code??'');
         return index < 0 ? error('#N/A') : number(index + 1);
     }
     return number(candidate.kind === 'number' ? 1 : candidate.kind === 'text' ? 2
@@ -2420,7 +2426,7 @@ function matchesComparison(operator: string, comparison: number) {
             : operator === '>' ? comparison > 0 : comparison >= 0;
 }
 
-function criteriaNumber(value: string) {
+function criteriaNumber(value: FormulaValue["value"]) {
     if (typeof value === 'number') return value;
     if (typeof value !== 'string') return;
     const lexical = value.trim();
@@ -2429,14 +2435,14 @@ function criteriaNumber(value: string) {
     if (Number.isFinite(numeric)) return lexical.endsWith('%') ? numeric / 100 : numeric;
 }
 
-function criterionPredicate(input: Record<string, any>, name: string, context: CalculationContext) {
+function criterionPredicate(input: FormulaValue, name: string, context: CalculationContext) {
     const criterion = input.kind === 'blank' ? number(0) : input;
     const expression = criterion.kind === 'text' ? /^(<=|>=|<>|=|<|>)([\s\S]*)$/u.exec(criterion.value) : undefined;
     const operator = expression?.[1] ?? '=';
     const target = expression ? expression[2] : criterion.value;
     const equality = operator === '=' || operator === '<>';
     if (target === '' && equality) {
-        return (candidate: Record<string, any>) => (operator === '=') === (candidate.kind === 'blank' || candidate.kind === 'text' && candidate.value === '');
+        return (candidate: FormulaValue) => (operator === '=') === (candidate.kind === 'blank' || candidate.kind === 'text' && candidate.value === '');
     }
     const expectedNumber = criteriaNumber(target) ?? (typeof target === 'string' && /[/:-]/u.test(target)
         ? parseDateText(target, xlsxCalendarSystem(context.workbook), () => (context.clock?.now?.() ?? new Date()).getFullYear()) : undefined);
@@ -2445,8 +2451,8 @@ function criterionPredicate(input: Record<string, any>, name: string, context: C
     const prefix = name === 'database' && !expression && typeof target === 'string'
         && expectedNumber === undefined && expectedBoolean === undefined;
     const wildcard = typeof target === 'string' && equality && (prefix || /[*?~]/u.test(target)) ? wildcardExpression(target, prefix) : undefined;
-    const compareText = (lexical: string) => matchesComparison(operator, lexical.localeCompare(target, 'und', { sensitivity: 'accent' }));
-    return (candidate: Record<string, any>) => {
+    const compareText = (lexical: string) => matchesComparison(operator, lexical.localeCompare(String(target), 'und', { sensitivity: 'accent' }));
+    return (candidate: FormulaValue) => {
         if (candidate.kind === 'error') return typeof target === 'string' && ERRORS.has(target.toUpperCase()) && compareText(candidate.code);
         if (candidate.kind === 'boolean' && name === 'AVERAGEIF') return false;
         const unequal = operator === '<>' && candidate.kind !== 'blank';
@@ -2464,7 +2470,7 @@ function criterionPredicate(input: Record<string, any>, name: string, context: C
 }
 
 export function wildcardExpression(value: string, prefix = false) {
-    const tokens: Record<string, any>[] = [];
+    const tokens: {literal?:string;wildcard?:"*"|"?"}[] = [];
     const characters = Array.from(value.toLocaleLowerCase('und'));
     for (let index = 0; index < characters.length; index++) {
         const character = characters[index];
@@ -2490,7 +2496,8 @@ export function wildcardExpression(value: string, prefix = false) {
     };
 }
 
-function formulaGrid(node: FormulaExpression, current: ReferenceSheet, context: CalculationContext, size?: Record<string, any>): any {
+type ValueGrid = {kind?:undefined;rows:number; columns:number; area?:ReferenceArea; values: Map<number,FormulaValue>; empty:FormulaValue};
+function formulaGrid(node: FormulaExpression, current: ReferenceSheet, context: CalculationContext, size?:ValueGrid): ValueGrid|ErrorValue {
     const areas = calculationReference(node, current, context);
     if (areas?.kind === 'error') return areas;
     if (areas?.length! > 1) return error('#VALUE!');
@@ -2499,7 +2506,7 @@ function formulaGrid(node: FormulaExpression, current: ReferenceSheet, context: 
         if (!area) return error('#REF!');
         const rows = area.bottom - area.top + 1;
         const columns = area.right - area.left + 1;
-        const values = new Map();
+        const values = new Map<number,FormulaValue>();
         const model = context.sheetById.get(area.sheetId)!.model;
         const read = (row: number, column: number, ref: string) => {
             const value = evaluateCell(cellKey(area.sheetId, ref), context);
@@ -2519,24 +2526,24 @@ function formulaGrid(node: FormulaExpression, current: ReferenceSheet, context: 
     if (value.kind === 'sparse') return error('#VALUE!');
     const matrix = valueMatrix(value);
     const columns = matrix[0]?.length ?? 0;
-    if (!columns || matrix.some((row: any) => row.length !== columns)) return error('#VALUE!');
-    const values = new Map();
+    if (!columns || matrix.some((row) => row.length !== columns)) return error('#VALUE!');
+    const values = new Map<number,FormulaValue>();
     for (const [row, items] of matrix.entries()) for (const [column, item] of items.entries()) {
         if (item.kind !== 'blank') values.set(row * columns + column, item);
     }
     return { rows: matrix.length, columns, values, empty: blank() };
 }
 
-const sameGrid = (a: Record<string, any>, b: Record<string, any>) => a.rows === b.rows && a.columns === b.columns;
+const sameGrid = (a:ValueGrid, b:ValueGrid) => a.rows === b.rows && a.columns === b.columns;
 function gridKeys(grids: {values: ReadonlyMap<number, unknown>}[]) {
-    const keys = new Set();
+    const keys = new Set<number>();
     for (const grid of grids) for (const index of grid.values.keys()) keys.add(index);
     return keys;
 }
-const gridCell = (grid: Record<string, any>, index: number) => grid.values.get(index) ?? grid.empty;
+const gridCell = (grid: ValueGrid, index: number) => grid.values.get(index) ?? grid.empty;
 
-function databaseFieldLabels(grid: Record<string, any>) {
-    const labels = new Map();
+function databaseFieldLabels(grid: ValueGrid) {
+    const labels = new Map<string,number>();
     for (const [index, value] of grid.values) {
         if (index >= grid.columns || value.kind !== 'text') continue;
         const heading = value.value.toLocaleLowerCase('und');
@@ -2545,7 +2552,7 @@ function databaseFieldLabels(grid: Record<string, any>) {
     return labels;
 }
 
-function databaseFormulaCriterion(criteria: Record<string, any>, index: number, context: CalculationContext) {
+function databaseFormulaCriterion(criteria: ValueGrid, index: number, context: CalculationContext) {
     const area = criteria.area;
     if (!area) return;
     const reference = formatXlsxCellReference({ row: area.top + Math.floor(index / criteria.columns), column: area.left + index % criteria.columns });
@@ -2582,7 +2589,7 @@ function evaluateDatabaseFunction({ name, arguments: args }: FormulaCall, curren
     if (!countRecords && (column === undefined || column < 0 || column >= database.columns)) return error('#VALUE!');
 
     // Each criteria row is an alternative. Repeated headings within it filter the same field.
-    const alternatives = new Map();
+    const alternatives = new Map<number,Array<(row:number)=>boolean>>();
     for (const [index, target] of criteria.values) {
         if (index < criteria.columns) continue;
         const heading = gridCell(criteria, index % criteria.columns);
@@ -2607,8 +2614,9 @@ function evaluateDatabaseFunction({ name, arguments: args }: FormulaCall, curren
     let failure;
     const numbers = [];
     for (let row = 1; row < database.rows; row++) {
-        if (!unrestricted && !clauses.some(tests => tests.every((matches: any) => matches(row)))) continue;
+        if (!unrestricted && !clauses.some(tests => tests.every((matches) => matches(row)))) continue;
         if (countRecords) { count++; continue; }
+        if (column===undefined) return error('#VALUE!');
         const value = gridCell(database, row * database.columns + column);
         if (name === 'DGET') {
             if (single) return error('#NUM!');
@@ -2623,14 +2631,14 @@ function evaluateDatabaseFunction({ name, arguments: args }: FormulaCall, curren
     return failure ?? evaluateNumericAggregate(databaseAggregates.get(name), numbers);
 }
 
-function evaluateCriteriaFunction({ name, arguments: args }: FormulaCall, current: ReferenceSheet, context: CalculationContext): any {
+function evaluateCriteriaFunction({ name, arguments: args }: FormulaCall, current: ReferenceSheet, context: CalculationContext): FormulaValue {
     const countOnly = name.startsWith('COUNT');
     const multiple = name.endsWith('S');
     const resultFirst = multiple && !countOnly;
     const pairs = multiple ? args.slice(resultFirst ? 1 : 0) : args.slice(0, 2);
     if (multiple ? pairs.length < 2 || pairs.length > 254 || pairs.length % 2
         : args.length < 2 || args.length > (countOnly ? 2 : 3)) return error('#VALUE!');
-    const filters: Record<string, any>[] = [];
+    const filters: {grid:ValueGrid;matches:ReturnType<typeof criterionPredicate>}[] = [];
     for (let index = 0; index < pairs.length; index += 2) {
         const grid = formulaGrid(formulaArgument(pairs, index), current, context);
         if (grid.kind === 'error') return grid;
@@ -2644,7 +2652,7 @@ function evaluateCriteriaFunction({ name, arguments: args }: FormulaCall, curren
     if (countOnly) {
         const keys = gridKeys(filters.map(filter => filter.grid));
         let count = matches(-1) ? size.rows * size.columns - keys.size : 0;
-        for (const index of keys) if (matches(index as number)) count++;
+        for (const index of keys) if (matches(index)) count++;
         return number(count);
     }
     const output = resultFirst ? args[0] : args[2];
@@ -2678,13 +2686,13 @@ function evaluateCriteriaFunction({ name, arguments: args }: FormulaCall, curren
     return finiteNumber(scaled.total());
 }
 
-function productGrid(node: FormulaExpression, current: ReferenceSheet, context: CalculationContext): any {
+function productGrid(node: FormulaExpression, current: ReferenceSheet, context: CalculationContext): ValueGrid|ErrorValue {
     if (node.kind === 'group') return productGrid(node.expression, current, context);
     if (node.kind === 'unary' && node.operator !== '@' || node.kind === 'percent') {
         const source = productGrid(node.operand, current, context);
         if (source.kind === 'error') return source;
         const factor = node.kind === 'percent' ? .01 : node.operator === '-' ? -1 : 1;
-        const apply = (value: Record<string, any>) => value.kind === 'error' ? value : numericResult(value, (number: number) => number * factor);
+        const apply = (value: FormulaValue) => value.kind === 'error' ? value : numericResult(value, (number: number) => number * factor);
         return { ...source, empty: apply(source.empty), values: new Map([...source.values].map(([index, value]) => [index, apply(value)])) };
     }
     if (node.kind !== 'binary') return formulaGrid(node, current, context);
@@ -2706,9 +2714,9 @@ function productGrid(node: FormulaExpression, current: ReferenceSheet, context: 
 function evaluateSumProduct(args: readonly FormulaExpression[], current: ReferenceSheet, context: CalculationContext) {
     if (!args.length || args.length > 255) return error('#VALUE!');
     const grids = args.map(node => productGrid(node, current, context));
-    const invalid = grids.find(grid => grid.kind === 'error');
-    if (invalid) return invalid;
+    if (!grids.every(grid=>grid.kind!=='error')) return grids.find(grid=>grid.kind==='error') ?? error('#VALUE!');
     const first = grids[0];
+    if(!first) return error('#VALUE!');
     // P1 §18.17.7.309. Office's #VALUE! deviation is documented in
     // MS-OI29500 §2.1.1049.
     if (!grids.every(grid => sameGrid(grid, first))) return error('#NUM!');
@@ -2728,7 +2736,7 @@ function evaluateSumProduct(args: readonly FormulaExpression[], current: Referen
     const sum = new NumericSum();
     sum.add(remaining * defaultProduct);
     for (const index of keys) {
-        const value = product(index as number);
+        const value = product(index);
         if (typeof value !== 'number') return value;
         sum.add(value);
     }
@@ -2737,7 +2745,8 @@ function evaluateSumProduct(args: readonly FormulaExpression[], current: Referen
 
 function evaluatePairedSquares(operation: (left:number, right:number) => number, args: readonly FormulaExpression[], current: ReferenceSheet, context: CalculationContext) {
     if (args.length !== 2) return error('#VALUE!');
-    const [left, right] = args.map(arg => productGrid(arg, current, context));
+    const left=productGrid(formulaArgument(args,0),current,context);
+    const right=productGrid(formulaArgument(args,1),current,context);
     if (left.kind === 'error') return left;
     if (right.kind === 'error') return right;
     const size = left.rows * left.columns;
@@ -2756,7 +2765,7 @@ function evaluatePairedSquares(operation: (left:number, right:number) => number,
     const result = new NumericSum();
     result.add(empty * remaining);
     for (const index of keys) {
-        const value = paired(index as number);
+        const value = paired(index);
         if (typeof value !== 'number') return value;
         result.add(value);
     }
@@ -2767,24 +2776,25 @@ function escapeRegularExpression(value: string) {
     return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 }
 
-function lookupResult(value: Record<string, any>) {
+function lookupResult(value: FormulaValue) {
     return value.kind === 'blank' ? number(0) : value;
 }
 
-function lookupVector(grid: Record<string, any>, horizontal: boolean, offset = 0) {
+function lookupVector(grid: ValueGrid, horizontal: boolean, offset = 0) {
     return { length: horizontal ? grid.columns : grid.rows,
         get: (index: number) => gridCell(grid, horizontal ? offset * grid.columns + index : index * grid.columns + offset) };
 }
 
-const lookupTypeOrder = { number: 0, text: 1, boolean: 2, blank: 3, error: 4 };
-function compareLookupValue(value: Record<string, any>, key: Record<string, any>) {
+const lookupTypeOrder:Record<FormulaValue['kind'],number> = { number:0,text:1,boolean:2,blank:3,error:4,
+    array:NaN,sparse:NaN,entity:NaN,lambda:NaN,reference:NaN };
+function compareLookupValue(value: FormulaValue, key: FormulaValue) {
     if (value.kind !== key.kind || value.kind === 'error') return undefined;
     if (value.kind === 'blank') return 0;
-    return value.kind === 'text' ? value.value.localeCompare(key.value, 'und', { sensitivity: 'accent' })
+    return value.kind === 'text' ? value.value.localeCompare(String(key.value), 'und', { sensitivity: 'accent' })
         : Number(value.value) - Number(key.value);
 }
 
-function lookupPosition(lookup: Record<string, any>, vector: Record<string, any>, matchMode: number, searchMode: number) {
+function lookupPosition(lookup: FormulaValue, vector:ReturnType<typeof lookupVector>, matchMode: number, searchMode: number) {
     const wildcard = matchMode === 2 && lookup.kind === 'text' ? wildcardExpression(lookup.value) : undefined;
     const direction = searchMode < 0 ? -1 : 1;
     const binary = Math.abs(searchMode) === 2 && !wildcard;
@@ -2796,18 +2806,22 @@ function lookupPosition(lookup: Record<string, any>, vector: Record<string, any>
         const value = vector.get(index);
         const comparison = compareLookupValue(value, lookup);
         if (wildcard ? value.kind === 'text' && wildcard(value.value) : comparison === 0) return index;
-        if ((matchMode === -1 && comparison < 0 || matchMode === 1 && comparison > 0)
-            && (best < 0 || matchMode * compareLookupValue(value, vector.get(best)) < 0)) best = index;
-        const order = comparison ?? lookupTypeOrder[value.kind as keyof typeof lookupTypeOrder] - lookupTypeOrder[lookup.kind as keyof typeof lookupTypeOrder];
+        if (comparison!==undefined && (matchMode === -1 && comparison < 0 || matchMode === 1 && comparison > 0)
+            && (best < 0 || matchMode * (compareLookupValue(value, vector.get(best))??NaN) < 0)) best = index;
+        const order = comparison ?? lookupTypeOrder[value.kind] - lookupTypeOrder[lookup.kind];
         if (binary ? direction * order < 0 : direction > 0) low = index + 1;
         else high = index - 1;
     }
     return best;
 }
 
-function evaluateLookupFunction({ name, arguments: args }: FormulaCall, current: ReferenceSheet, context: CalculationContext, asReference=false): any {
-    const limits = { MATCH: [2, 3], XMATCH: [2, 4], LOOKUP: [2, 3], VLOOKUP: [3, 4], HLOOKUP: [3, 4], XLOOKUP: [3, 6] };
-    const [minimum, maximum] = limits[name as keyof typeof limits];
+function evaluateLookupFunction(call: FormulaCall, current: ReferenceSheet, context: CalculationContext, asReference: true): Exclude<ReferenceResult,string>;
+function evaluateLookupFunction(call: FormulaCall, current: ReferenceSheet, context: CalculationContext, asReference?: false): FormulaValue;
+function evaluateLookupFunction({ name, arguments: args }: FormulaCall, current: ReferenceSheet, context: CalculationContext, asReference=false): Exclude<ReferenceResult,string>|FormulaValue {
+    const limits: Record<string,[number,number]> = { MATCH: [2, 3], XMATCH: [2, 4], LOOKUP: [2, 3], VLOOKUP: [3, 4], HLOOKUP: [3, 4], XLOOKUP: [3, 6] };
+    const bounds=limits[name];
+    if (!bounds) return error('#NAME?');
+    const [minimum,maximum]=bounds;
     if (args.length < minimum! || args.length > maximum! || formulaArgument(args, 1).kind === 'missing') return error('#VALUE!');
     const key = lookupArgument(args[0], current, context) ?? blank();
     if (key.kind === 'error') return key;
@@ -2851,13 +2865,13 @@ function evaluateLookupFunction({ name, arguments: args }: FormulaCall, current:
     if (mode?.kind === 'error' || direction?.kind === 'error') return mode?.kind === 'error' ? mode : direction;
     const match = integerArgument(mode, name === 'MATCH' ? 1 : 0);
     if (name === 'MATCH') {
-        if (![0, 1, -1].includes(match as number)) return error('#NUM!');
+        if (match===undefined || ![0, 1, -1].includes(match)) return error('#NUM!');
         const position = lookupPosition(lookup, vector, match === 0 ? 2 : -match!, match === 0 ? 1 : -1);
         return position < 0 ? error('#N/A') : number(position + 1);
     }
     const search = integerArgument(direction, 1);
-    if (![0, 1, -1, 2].includes(match as number) || ![1, -1, 2, -2].includes(search as number)) return error('#VALUE!');
-    const position = lookupPosition(lookup, vector, match as number, search as number);
+    if (match===undefined || search===undefined || ![0, 1, -1, 2].includes(match) || ![1, -1, 2, -2].includes(search)) return error('#VALUE!');
+    const position = lookupPosition(lookup, vector, match, search);
     if (name === 'XMATCH') return position < 0 ? error('#N/A') : number(position + 1);
     if (formulaArgument(args, 2).kind === 'missing') return error('#VALUE!');
     // Resolve the selected row/column before dereferencing. This preserves the
@@ -2891,7 +2905,7 @@ function evaluateLookupFunction({ name, arguments: args }: FormulaCall, current:
         : [Array.from({ length: result.columns }, (_, column) => lookupResult(gridCell(result, position * result.columns + column)))]);
 }
 
-function evaluateLet(args: readonly FormulaExpression[], sheet: ReferenceSheet, context: CalculationContext): any {
+function evaluateLet(args: readonly FormulaExpression[], sheet: ReferenceSheet, context: CalculationContext): FormulaValue {
     if (args.length < 3 || args.length > 253 || args.length % 2 === 0) return evaluatedError('#VALUE!');
     const lexical = new Map(context.lexical);
     const inside = { ...context, lexical };
@@ -2903,34 +2917,34 @@ function evaluateLet(args: readonly FormulaExpression[], sheet: ReferenceSheet, 
     return evaluateAst(formulaArgument(args,args.length-1),sheet,inside);
 }
 
-function createLambda(args: readonly FormulaExpression[],sheet: ReferenceSheet,context: CalculationContext) {
+function createLambda(args: readonly FormulaExpression[],sheet: ReferenceSheet,context: CalculationContext): FormulaValue {
     if (!args.length || args.length > 254) return evaluatedError('#VALUE!');
     const params = args.slice(0,-1).map(xlsxParameterName);
-    if (params.includes(undefined) || new Set(params).size !== params.length) return evaluatedError('#VALUE!');
-    return {kind:'lambda',params,body:args.at(-1),sheet,lexical:new Map(context.lexical)};
+    if (params.some(param=>param===undefined) || new Set(params).size !== params.length) return evaluatedError('#VALUE!');
+    return {kind:'lambda',params:params.filter(param=>param!==undefined),body:formulaArgument(args,args.length-1),sheet,lexical:new Map(context.lexical)};
 }
 
-function invokeLambda(closure: Record<string, any>, values: any[], context: CalculationContext): any {
+function invokeLambda(closure: FormulaValue, values: FormulaValue[], context: CalculationContext): FormulaValue {
     if (closure.kind === 'error') return closure;
     if (closure.kind !== 'lambda' || values.length !== closure.params.length) return evaluatedError('#VALUE!');
     const depth = (context.lambdaDepth ?? 0) + 1;
     if (depth > 128) return evaluatedError('#NUM!');
     const lexical = new Map<string,FormulaValue>(closure.lexical);
-    closure.params.forEach((name: string,index: number) => lexical.set(name,values[index]));
+    closure.params.forEach((name: string,index: number) => lexical.set(name,requiredValue(values,index)));
     return evaluateAst(closure.body,closure.sheet,{ ...context,lexical,lambdaDepth:depth });
 }
 
-function evaluateLambdaArray(ast: FormulaCall, sheet: ReferenceSheet, context: CalculationContext): any {
+function evaluateLambdaArray(ast: FormulaCall, sheet: ReferenceSheet, context: CalculationContext): FormulaValue {
     const { name, arguments: args } = ast;
     const map = name === 'MAP';
     if (args.length < 2 || !map && args.length !== 2) return evaluatedError('#VALUE!');
     const closure = evaluateAst(formulaArgument(args,args.length-1),sheet,context);
     if (closure.kind === 'error') return closure;
     if (closure.kind !== 'lambda' || closure.params.length !== (map ? args.length-1 : 1)) return evaluatedError('#VALUE!');
-    const inputs = args.slice(0,-1).map((argument: any) => evaluateAst(argument,sheet,{ ...context,arrayMode:true }));
-    const failure = inputs.find((value: Record<string, any>) => value.kind === 'error');
+    const inputs = args.slice(0,-1).map((argument) => evaluateAst(argument,sheet,{ ...context,arrayMode:true }));
+    const failure = inputs.find((value) => value.kind === 'error');
     if (failure) return failure;
-    if (inputs.some((value: Record<string, any>) => value.kind === 'sparse')) return evaluatedError('#CALC!');
+    if (inputs.some((value) => value.kind === 'sparse')) return evaluatedError('#CALC!');
     const matrices = inputs.map(valueRows);
     const first = matrices[0];
     if (!first) return evaluatedError('#VALUE!');
@@ -2938,21 +2952,21 @@ function evaluateLambdaArray(ast: FormulaCall, sheet: ReferenceSheet, context: C
     const firstRow = first[0];
     const columns = firstRow?.length;
     if (!rows || !columns || rows * columns > MAX_DENSE_CELLS
-        || matrices.some((matrix: any) => matrix.length !== rows || matrix[0]?.length !== columns)) return evaluatedError('#VALUE!');
-    const invoke = (values: any[]) => {
+        || matrices.some((matrix) => matrix.length !== rows || matrix[0]?.length !== columns)) return evaluatedError('#VALUE!');
+    const invoke = (values: FormulaValue[]) => {
         const value = invokeLambda(closure,values,context);
         return value.kind === 'array' || value.kind === 'sparse' || value.kind === 'lambda' ? evaluatedError('#CALC!') : value;
     };
-    if (map) return array(first.map((row,rowId) => row.map((_value,columnId) => invoke(matrices.map((input: any) => input[rowId][columnId])))));
-    if (name === 'BYROW') return array(first.map((row: any) => [invoke([array([row])])]));
-    return array([firstRow.map((_value,columnId) => invoke([array(first.map((row: any) => [row[columnId]]))]))]);
+    if (map) return array(first.map((row,rowId) => row.map((_value,columnId) => invoke(matrices.map((input) => requiredValue(input[rowId]!,columnId))))));
+    if (name === 'BYROW') return array(first.map((row) => [invoke([array([row])])]));
+    return array([firstRow.map((_value,columnId) => invoke([array(first.map((row) => [requiredValue(row,columnId)]))]))]);
 }
 
-function valueMatrix(value: Record<string, any>) {
+function valueMatrix(value: FormulaValue) {
     return value.kind === 'array' ? value.rows : [[value]];
 }
 
-function integerArgument(value: any, fallback?: number) {
+function integerArgument(value: FormulaValue|undefined, fallback?: number) {
     if (value === undefined) return fallback;
     const numeric = toNumber(scalar(value));
     return numeric === undefined || !Number.isFinite(numeric) ? undefined : Math.trunc(numeric);
@@ -2994,9 +3008,10 @@ function contentValue(content: CellContent | undefined, sharedStrings: StringTab
     if (content.kind === 'time') return number(xlsxTimeToSerial(content.value));
     return blank();
 }
-function dateFunction(values: any[], dateSystem: any) {
-    if (values.length !== 3 || values.includes(undefined)) return error('#VALUE!');
-    const [year, month, day] = (values.map(Math.trunc)) as [number, number, number];
+function dateFunction(values: (number|undefined)[], dateSystem: XlsxDateSystem) {
+    const [y,m,d]=values;
+    if (values.length !== 3 || y===undefined || m===undefined || d===undefined) return error('#VALUE!');
+    const year=Math.trunc(y), month=Math.trunc(m), day=Math.trunc(d);
     if (year < 0 || year >= 10_000) return error('#NUM!');
     // P1 §18.17.7.74 maps only 0..99 in the Strict 1900 calendar.
     // The compatibility calendar and 1904 preserve Office's 0..1899 rule.
@@ -3015,10 +3030,11 @@ function dateFunction(values: any[], dateSystem: any) {
     }
     catch { return error('#NUM!'); }
 }
-function timeFunction(values: any[]) {
-    if (values.length !== 3 || values.includes(undefined)) return error('#VALUE!');
-    if (values.some((value: number) => value < 0 || value > 32767)) return error('#NUM!');
-    const seconds = Math.trunc(values[0]) * 3600 + Math.trunc(values[1]) * 60 + Math.trunc(values[2]);
+function timeFunction(values: (number|undefined)[]) {
+    const [hour,minute,second]=values;
+    if (values.length !== 3 || hour===undefined || minute===undefined || second===undefined) return error('#VALUE!');
+    if ([hour,minute,second].some(value=>value<0 || value>32767)) return error('#NUM!');
+    const seconds = Math.trunc(hour) * 3600 + Math.trunc(minute) * 60 + Math.trunc(second);
     return number((seconds % 86400) / 86400);
 }
 function volatileDate(kind: string, context: CalculationContext) {
@@ -3049,32 +3065,37 @@ function randomBetween(minimum: number, maximum: number, context: CalculationCon
 function finiteNumber(value: number) {
     return Number.isFinite(value) ? number(value === 0 ? 0 : value) : error('#NUM!');
 }
-function flatten(values: any[]) {
+function requiredValue(values:readonly FormulaValue[],index:number):FormulaValue {
+    const value=values[index];
+    if(!value)throw new RangeError('Missing XLSX function operand');
+    return value;
+}
+function flatten(values: FormulaValue[]) {
     return values.flatMap((value) => value.kind === 'array' ? value.rows.flat() : value.kind === 'sparse' ? value.values : [value]);
 }
-function scalar(value: Record<string, any>) {
+function scalar(value: FormulaValue):FormulaValue {
     return value.kind === 'array' ? value.rows[0]?.[0] ?? blank() : value.kind === 'sparse' ? value.first : value;
 }
-function numericResult(value: any, operation: (...args: any[]) => any) {
+function numericResult(value: FormulaValue, operation:(n:number)=>number) {
     const numeric = toNumber(value);
     if (numeric === undefined) return error('#VALUE!');
     const result = operation(numeric);
     return Number.isFinite(result) ? number(result) : error('#NUM!');
 }
-function toNumber(value: Record<string, any>) {
+function toNumber(value: FormulaValue) {
     if (value.kind === 'number') return value.value;
     if (value.kind === 'boolean') return value.value ? 1 : 0;
     if (value.kind === 'blank') return 0;
     if (value.kind === 'text' && value.value.trim() && Number.isFinite(Number(value.value))) return Number(value.value);
     return undefined;
 }
-function toBoolean(value: Record<string, any>) {
+function toBoolean(value: FormulaValue) {
     if (value.kind === 'boolean') return value.value;
     if (value.kind === 'number') return value.value !== 0;
     if (value.kind === 'text') return value.value.length > 0;
     return false;
 }
-function toText(value: Record<string, any>) {
+function toText(value: FormulaValue) {
     if (value.kind === 'text' || value.kind === 'entity') return value.value;
     if (value.kind === 'number') return String(value.value);
     if (value.kind === 'boolean') return value.value ? 'TRUE' : 'FALSE';
@@ -3087,7 +3108,7 @@ function compareNumbers(a: number, b: number) {
     const difference = a - b;
     return Math.abs(difference) <= 2e-15 * Math.max(Math.abs(a), Math.abs(b)) ? 0 : difference;
 }
-function compareValues(left: Record<string, any>, right: Record<string, any>) {
+function compareValues(left: FormulaValue, right: FormulaValue) {
     const leftNumber = toNumber(left);
     const rightNumber = toNumber(right);
     if (leftNumber !== undefined && rightNumber !== undefined) return compareNumbers(leftNumber, rightNumber);
@@ -3096,25 +3117,25 @@ function compareValues(left: Record<string, any>, right: Record<string, any>) {
 function blank() { return Object.freeze({ kind: 'blank' }); }
 // FORMATNUMBER carries presentation on the numeric value. Arithmetic
 // creates a fresh number and therefore does not inherit this preference.
-function withPreferredFormat(value: Record<string, any>, format: Record<string, any>) {
+function withPreferredFormat(value: FormulaValue, format?:FormulaValue) {
     if (format?.kind === 'error') return format;
     if (value.kind === 'sparse') return evaluatedError('#CALC!');
     const code = format?.kind === 'blank' ? undefined : format?.value;
     if (code !== undefined) {
-        if (format.kind !== 'text') return error('#VALUE!');
+        if (format?.kind !== 'text' || typeof code!=='string') return error('#VALUE!');
         try { parseXlsxNumberFormat(code); } catch { return error('#VALUE!'); }
     }
-    const apply = (item: Record<string, any>) => {
+    const apply = (item: FormulaValue) => {
         if (item.kind === 'blank') item = number(0);
         if (item.kind !== 'number') return item;
         const { preferredFormat, ...original } = item;
         return Object.freeze(code === undefined ? original : { ...original, preferredFormat: code });
     };
-    return value.kind === 'array' ? array(value.rows.map((row: any[]) => row.map(apply))) : apply(value);
+    return value.kind === 'array' ? array(value.rows.map((row) => row.map(apply))) : apply(value);
 }
 function number(value: number) { return Object.freeze({ kind: 'number', value }); }
 function text(value: string) { return Object.freeze({ kind: 'text', value }); }
 function boolean(value: boolean) { return Object.freeze({ kind: 'boolean', value }); }
 function error(code: string) { return Object.freeze({ kind: 'error', code }); }
 function evaluatedError(code: string) { const value = error(code); evaluatedErrors.add(value); return value; }
-function array(rows: readonly (readonly any[])[]) { return Object.freeze({ kind: 'array', rows: Object.freeze(rows.map((row) => Object.freeze(row))) }); }
+function array<T extends FormulaValue>(rows: readonly (readonly T[])[]) { return Object.freeze({ kind: 'array', rows: Object.freeze(rows.map((row) => Object.freeze(row))) }); }

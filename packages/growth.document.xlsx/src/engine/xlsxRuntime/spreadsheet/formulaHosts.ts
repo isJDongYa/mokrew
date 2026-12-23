@@ -19,17 +19,15 @@ const attribute=(node:Element,name:string)=>node.attributes.find(a=>!a.name.name
 const containers=new Set<string>([...sheetNamespaces,...chartNamespaces,xm,ns.markupCompatibility,
   ns.drawingml,ns.strictDrawingml,ns.spreadsheetDrawing,ns.strictSpreadsheetDrawing,ns.drawing2010]);
 const extensionData=new Set(['dataValidations','conditionalFormattings','sparklineGroups']);
-type XmlName=Name & {prefix:string;qualifiedName:string};
-type XmlNode={kind:'element';name:XmlName;attributes:{name:XmlName;value:string}[];
-  children:(XmlNode | {kind:'text'|'cdata'|'comment'|'processingInstruction';value:string})[]};
-export function visitFormulaElements(parent:{children:Text[];name?:Name},visit:(node:XmlNode)=>void) {
+import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
+export function visitFormulaElements(parent:{children:OoxmlXmlNode[];name?:Name;attributes?:Attribute[]},visit:(node:OoxmlXmlElement)=>void) {
   const extension=parent.name?.localName==='ext';
   for (const child of parent.children) {
     if(child.kind!=='element')continue;
-    const node=child as XmlNode;
+    const node=child;
     const {namespaceUri,localName}=node.name;
     if(extension&&namespaceUri===x15Namespace&&localName==='webExtensions'&&
-      sheetNamespaces.has(parent.name!.namespaceUri)&&attribute(parent as Element,'uri')?.toUpperCase()===webBindingUri){
+      sheetNamespaces.has(parent.name!.namespaceUri)&&parent.attributes?.find(a=>!a.name.namespaceUri&&a.name.localName==='uri')?.value?.toUpperCase()===webBindingUri){
       for(const binding of node.children)if(binding.kind==='element'&&binding.name.namespaceUri===x15Namespace&&
         binding.name.localName==='webExtension')for(const field of binding.children)
         if(field.kind==='element'&&field.name.namespaceUri===xm&&field.name.localName==='f')visit(field);

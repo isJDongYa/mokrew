@@ -50,7 +50,7 @@ export function applyXlsxWorksheetCellPropertiesEdit(entries: Map<string, Uint8A
         return Object.freeze([]);
     return Object.freeze([sheet.partPath]);
 }
-export function applyXlsxWorksheetTypedCellEdit(entries: Map<string, Uint8Array>, edit: XlsxWorksheetTypedCellEdit, nativeMetadata?: any): readonly string[] {
+export function applyXlsxWorksheetTypedCellEdit(entries: Map<string, Uint8Array>, edit: XlsxWorksheetTypedCellEdit, nativeMetadata?:import('./metadataEditor.js').MetadataPlan): readonly string[] {
     const before = snapshotXlsxPartState(entries);
     if (!edit.sheetId)
         throw new TypeError('XLSX worksheet sheetId must not be empty');
@@ -76,7 +76,7 @@ export function applyXlsxWorksheetTypedCellEdit(entries: Map<string, Uint8Array>
     const cell = ensureXlsxCell(row, inspection.profile.spreadsheetml, reference);
     const existingCell = existingModel.cells.find(({ reference: candidate }) => candidate === edit.cell);
     if (existingCell?.formula?.kind === 'shared') {
-        expandXlsxSharedFollowers(sheetData,inspection.profile.spreadsheetml,existingModel,new Set([edit.cell]),undefined,(edit.formula as { sharedIndex: number })?.sharedIndex);
+        expandXlsxSharedFollowers(sheetData,inspection.profile.spreadsheetml,existingModel,new Set([edit.cell]),undefined,edit.formula?.kind==='shared'?edit.formula.sharedIndex:undefined);
     }
     if (edit.formula?.kind === 'dynamicArray') {
         const metadata = ensureXlsxDynamicArrayMetadata(entries, inspection);

@@ -138,7 +138,7 @@ function applyColumnAttributes(root: OoxmlXmlElement, column: OoxmlXmlElement, e
 }
 // Both schemas allow multiple cols sections. Keep the owning section
 // (including local namespaces and extension metadata) when splitting runs.
-export function rewriteWorksheetColumns(root: OoxmlXmlElement, ns: string, edits: readonly XlsxWorksheetColumnPropertiesEdit[], coordinate = (index: number) => index) {
+export function rewriteWorksheetColumns(root: OoxmlXmlElement, ns: string, edits: readonly XlsxWorksheetColumnPropertiesEdit[], coordinate:(index:number)=>number|undefined = index=>index) {
     const sections = childOoxmlElements(root, ns, 'cols');
     if (!sections.length) return;
     const output = new Map(sections.map(group => [group, [] as OoxmlXmlElement[]]));

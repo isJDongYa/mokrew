@@ -177,7 +177,7 @@ export function applyXlsxWorksheetRichValueEdit(entries: Map<string, Uint8Array>
     future.children.push(createRichValueBinding(root, richValueIndex));
     setOoxmlAttribute(future, ooxmlName('', 'count', ''), String(blocks.length + 1));
     const vmIndex = internXlsxMetadataBlock(root, 'valueMetadata', metadata.valueMetadata, [
-        ...retainedRecords, { typeIndex: metadataType.index, valueIndex: blocks.length },
+        ...retainedRecords, { typeIndex: metadataType.index, valueIndex: blocks.length, type: metadataType },
     ], metadata.indexBase);
     writeXlsxPartTree(entries, metadata.partPath, document);
     setOoxmlAttribute(target.cell, ooxmlName('', 'vm', ''), String(vmIndex));

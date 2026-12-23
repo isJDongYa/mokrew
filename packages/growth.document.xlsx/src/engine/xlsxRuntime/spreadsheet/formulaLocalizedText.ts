@@ -1,10 +1,8 @@
-type Scalar = {kind:'blank'} | {kind:'number';value:number} | {kind:'text';value:string}
-  | {kind:'boolean';value:boolean} | {kind:'error';code:string};
-type Value = Scalar | {kind:'array';rows:readonly (readonly Scalar[])[]};
+import type { FormulaValue as Value } from './calculationTypes.js';
 type Values = {
-  number:(n:number)=>Scalar; error:(code:string)=>Scalar; text:(text:string)=>Scalar;
-  array:(rows:Scalar[][])=>Value; numeric:(s:Scalar)=>number|undefined;
-  string:(s:Scalar)=>string; maximumCells:number;
+  number:(n:number)=>Value; error:(code:string)=>Value; text:(text:string)=>Value;
+  array:(rows:Value[][])=>Value; numeric:(s:Value)=>number|undefined;
+  string:(s:Value)=>string; maximumCells:number;
 };
 export const localizedText = new Set(['NUMBERVALUE','UNICHAR','UNICODE','TEXTBEFORE','TEXTAFTER','TEXTSPLIT']);
 const quote = (s:string)=>s.replace(/[.*+?^${}()|[\]\\]/gu,'\\$&');
@@ -29,7 +27,7 @@ function numericText(source:string, decimal:string, group:string):number|undefin
 
 export function evaluateLocalizedText(name:string,args:Value[],api:Values,locale?:string):Value {
   const invalid=()=>api.error('#VALUE!');
-  const first=(index:number):Scalar=>{
+  const first=(index:number):Value=>{
     const item=args[index];
     return (item?.kind==='array' ? item.rows[0]?.[0] : item) ?? {kind:'blank'};
   };

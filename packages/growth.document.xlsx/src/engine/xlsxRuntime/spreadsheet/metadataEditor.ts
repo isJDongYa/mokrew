@@ -28,7 +28,7 @@ const METADATA_PASTE_BEHAVIOR = Object.freeze({
     numberFormats: 'pasteNumberFormats',
 });
 
-export function preserveXlsxMetadataIndexDialect(entries: Map<string, Uint8Array>, originalBase: any) {
+export function preserveXlsxMetadataIndexDialect(entries: Map<string, Uint8Array>, originalBase: number|undefined) {
     if (originalBase !== 0) return;
     const { profile, parts } = inspectXlsxPackage(entries);
     if (!parts.metadata || profile.conformance === 'strict'
@@ -109,9 +109,9 @@ export function applyXlsxFormulaMetadataAssignment(entries: Map<string, Uint8Arr
     if (destinationRaw !== undefined && !destinationRecords) {
         throw new Error(`XLSX valueMetadata index is out of range: ${destinationRaw}`);
     }
-    const incomingTypes = new Set(records.map(({ typeIndex }: Record<string, any>) => typeIndex));
+    const incomingTypes = new Set(records.map(({ typeIndex }) => typeIndex));
     const merged = [
-        ...(destinationRecords ?? []).filter(({ typeIndex }: Record<string, any>) => !incomingTypes.has(typeIndex)),
+        ...(destinationRecords ?? []).filter(({ typeIndex }) => !incomingTypes.has(typeIndex)),
         ...records,
     ];
     setOoxmlAttribute(cell, ooxmlName('', 'vm', ''), merged.length === 0 ? undefined : String(internXlsxMetadataBlock(metadataRoot, 'valueMetadata', metadata.valueMetadata, merged)));
@@ -225,7 +225,7 @@ function metadataSurvives(behaviors: XlsxMetadataBehaviors, operation: XlsxMetad
  * whose copy and matching paste flags are true replace records of the same type.
  */
 export function copyXlsxCellMetadataAttributes(source: OoxmlXmlElement | undefined, destinationBefore: OoxmlXmlElement | undefined, destinationAfter: OoxmlXmlElement, metadata: XlsxMetadataModel, metadataRoot: OoxmlXmlElement, operation: XlsxMetadataPasteOperation): boolean {
-    const behavior = METADATA_PASTE_BEHAVIOR[operation as keyof typeof METADATA_PASTE_BEHAVIOR];
+    const behavior = METADATA_PASTE_BEHAVIOR[operation==='validation'?'dataValidation':operation];
     let changed = false;
     changed = copyMetadataAttribute(source, destinationBefore, destinationAfter, 'cm', 'cellMetadata', metadata.cellMetadata, metadataRoot, behavior) || changed;
     changed = copyMetadataAttribute(source, destinationBefore, destinationAfter, 'vm', 'valueMetadata', metadata.valueMetadata, metadataRoot, behavior) || changed;
@@ -288,7 +288,14 @@ export function internXlsxMetadataBlock(root: OoxmlXmlElement, containerName: 'c
     return blocks.length + indexBase;
 }
 /** Writes the block numbers and cell bindings already chosen by the workbook AST. */
-export function writeXlsxCacheBindings(entries: Map<string, Uint8Array>, {partPath,metadataPlan}: Record<string, any>) {
+export type MetadataPlan = {
+    partPath:string;
+    indexBase:number;
+    additions:readonly {kind:'cellMetadata'|'valueMetadata';blockIndex:number;records:XlsxMetadataBlockModel['records']}[];
+    patches:readonly {ref:string;cm?:number;vm?:number}[];
+};
+export function writeXlsxCacheBindings(entries: Map<string, Uint8Array>, {partPath,metadataPlan}: {kind?:string;partPath?:string;metadataPlan?:MetadataPlan}) {
+    if(!partPath || !metadataPlan)throw new Error('Missing XLSX metadata cache binding');
     const document=readXlsxPartTree(entries,partPath);
     const root=document.children.find(node=>node.kind==='element');
     const ns=root!.name.namespaceUri;
@@ -297,7 +304,7 @@ export function writeXlsxCacheBindings(entries: Map<string, Uint8Array>, {partPa
     writeXlsxPlannedMetadata(entries,sheetData,ns,metadataPlan);
     writeXlsxPartTree(entries,partPath,document);
 }
-export function writeXlsxPlannedMetadata(entries: Map<string, Uint8Array>, sheetData: OoxmlXmlElement, namespaceUri: string, plan: Record<string, any>) {
+export function writeXlsxPlannedMetadata(entries: Map<string, Uint8Array>, sheetData: OoxmlXmlElement, namespaceUri: string, plan: MetadataPlan) {
     if (plan.additions.length) {
         const document = readXlsxPartTree(entries, plan.partPath);
         const root = requiredRoot(document, namespaceUri, 'metadata', plan.partPath);

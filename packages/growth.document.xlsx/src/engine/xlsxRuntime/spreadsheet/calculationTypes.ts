@@ -5,7 +5,7 @@ import type {
 } from './spreadsheetTypes.js';
 import type { ReferenceArea, createXlsxReferenceContext } from './formulaAreas.js';
 import type { XlsxFormulaEnvironment } from './formulaInformation.js';
-import type { Scalar } from './formulaDynamicArrays.js';
+import type { ScalarLiteral } from './formulaDynamicArrays.js';
 import type { TrialRules } from '../compatibility/calculationTrial.js';
 import type { ForecastInput } from './formulaForecast.js';
 import type { createXlsxLocalCubeEvaluator } from './localCubeFormula.js';
@@ -24,7 +24,9 @@ export type CalendarWorkbook = {
 };
 export type CalculationCell = Pick<XlsxWorksheetCellModel,'row'|'column'|'reference'|'displayImage'|'metadata'|'valueMetadataIndex'|'formulaMembership'> & {content?:CellContent;formula?:CellFormula};
 type CellFormula = XlsxCellFormulaModel | {kind:'normal';text:string};
-export type CalculationSheet = Pick<XlsxWorksheetModel,'partPath'|'protection'|'rows'|'mergedRanges'|'views'|'format'|'cellPresentations'|'autoFilter'> & {
+export type CalculationSheet = Pick<XlsxWorksheetModel,'partPath'|'protection'|'rows'|'mergedRanges'|'views'|'format'|'autoFilter'> & {
+    cellPresentations:ReadonlyMap<string,{resolvedStyle?:{protection?:{locked?:boolean; hidden?:boolean};
+        alignment?:{horizontal?:string}; numberFormat?:{code?:string}}}>;
     tables?:readonly (Omit<import('./formulaAreas.js').ReferenceTable,'columns'> & {
         id:string; numericId:number; columns:readonly {id:number;name:string}[];
         filter?:{reference:string;columns:readonly {columnId:number;criteria?:unknown}[]};
@@ -49,7 +51,7 @@ type ValueProperties = {
     linked?: boolean;
     omitted?: boolean;
 };
-export type Atom = ValueProperties & (Scalar | {kind:'entity'; value:string}
+export type Atom = ValueProperties & (ScalarLiteral | {kind:'entity'; value:string}
     | {kind:'lambda'; params:string[]; body:FormulaExpression; sheet:ReferenceSheet; lexical: Map<string, FormulaValue>});
 export type FormulaValue = Atom | ValueProperties & (
     | {kind:'array'; rows:readonly (readonly FormulaValue[])[]}

@@ -594,7 +594,7 @@ function parseRows(sheetData: OoxmlXmlElement, stableSheetId: string, namespaceU
             const styleDiagnostic = rawStyleIndex !== undefined && cellStyleIndex === undefined
                 ? Object.freeze({ code:'invalid-style-index', value:rawStyleIndex, styleCount, fallback:effectiveStyleIndex })
                 : styleContext.styles.invalidReferences?.get(effectiveStyleIndex);
-            const content = resolveRichError(parsedContent.content!, resolvedMetadata);
+            const content = resolveRichError(parsedContent.content, resolvedMetadata);
             const displayImage = displayImageBinding(styleContext.displayImages, parsedContent.formula);
             const display = xlsxCellDisplayPresentation(content, resolvedStyle.numberFormat.code, styleContext.dateSystem);
             presentations.set(cell.address, Object.freeze({
@@ -796,11 +796,11 @@ export function bindXlsxPreferredFormats(workbook: ReturnType<typeof parseXlsxWo
     }
 }
 
-export function xlsxCellDisplayPresentation(content: Record<string, any>, formatCode: string | ReturnType<typeof parseXlsxNumberFormat>, dateSystem: '1900' | '1904' | 'strict1900') {
+export function xlsxCellDisplayPresentation(content: {kind:string;value?:unknown;preferredFormat?:string;iso?:string}|undefined, formatCode: string | ReturnType<typeof parseXlsxNumberFormat>, dateSystem: '1900' | '1904' | 'strict1900') {
     if (!content)
         return {};
-    if (content.kind === 'number') {
-        if (content.preferredFormat !== undefined && /^general$/iu.test((formatCode as ReturnType<typeof parseXlsxNumberFormat>)?.source ?? formatCode ?? 'General'))
+    if (content.kind === 'number' && typeof content.value==='number') {
+        if (content.preferredFormat !== undefined && /^general$/iu.test(typeof formatCode==='object'?formatCode?.source??'General':formatCode??'General'))
             formatCode = content.preferredFormat;
         let numberFormatEvaluation;
         try {
@@ -815,12 +815,12 @@ export function xlsxCellDisplayPresentation(content: Record<string, any>, format
         if (numberFormatEvaluation.kind === 'dateTime') {
             const style = xlsxTemporalFormatKind(formatCode, numberFormatEvaluation.sectionIndex);
             const value = style === 'elapsed' ? xlsxSerialToDuration(content.value) : xlsxSerialToDateTime(content.value,dateSystem);
-            const kind = style === 'calendar' && (value as typeof value & { kind: string }).kind ? (value as typeof value & { kind: string }).kind : style;
+            const kind = style === 'calendar' && 'kind' in value && value.kind ? value.kind : style;
             temporal = Object.freeze({ kind, dateSystem:dateSystem==='strict1900'?'1900':dateSystem, serial:content.value, value });
         }
         return { displayValue: numberFormatEvaluation.text, numberFormatEvaluation, ...(temporal ? { temporal } : {}) };
     }
-    if (content.kind === 'date') {
+    if (content.kind === 'date' && typeof content.iso==='string') {
         const temporal=Object.freeze({kind:'isoDate',iso:content.iso});
         // Keep the ISO value for editing while displaying the chosen calendar format.
         if (dateSystem && formatCode && formatCode!=='General') {
@@ -837,7 +837,8 @@ export function xlsxCellDisplayPresentation(content: Record<string, any>, format
     if (content.kind === 'boolean')
         return { displayValue: content.value ? 'TRUE' : 'FALSE' };
     if (content.kind === 'inlineString' || content.kind === 'formulaString')
-        return { displayValue: content.value?.text ?? content.value };
+        return {displayValue:typeof content.value==='string' ? content.value : content.value && typeof content.value==='object'
+            && 'text' in content.value && typeof content.value.text==='string' ? content.value.text : undefined};
     return {};
 }
 

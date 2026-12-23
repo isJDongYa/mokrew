@@ -6,7 +6,7 @@ export const localCubeFunctions = new Set(['CUBEKPIMEMBER', 'CUBEMEMBER', 'CUBEM
 type ScalarValue = {kind: 'text'; value: string} | {kind: 'number'; value: number} | {kind: 'boolean'; value: boolean};
 type ErrorValue = {kind: 'error'; code: string};
 type CubeValue = ScalarValue | ErrorValue;
-type Input = CubeValue | {kind: 'blank'} | {kind: 'array'; rows: Input[][]} | {kind: 'sparse'; values: Input[]; implicitBlanks: number};
+import type { FormulaValue as Input } from './calculationTypes.js';
 type Tuple = CubeMember[];
 type Token = {cube: LocalCube; tuples: Tuple[]; kind: 'member' | 'set'};
 const error = (code: string): ErrorValue => ({kind: 'error', code});

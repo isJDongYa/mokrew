@@ -1,8 +1,7 @@
 import { xlsxMinimumSerial, xlsxDateTimeToSerial, xlsxSerialToDateTime } from './dateSerial.js';
 
 export type DateSystem = '1900' | '1904' | 'strict1900';
-type Value = { kind: 'blank' } | { kind: 'number'; value: number } | { kind: 'boolean'; value: boolean }
-  | { kind: 'text'; value: string } | { kind: 'error' } | { kind: 'array'; rows: readonly (readonly Value[])[] };
+import type { FormulaValue as Value } from './calculationTypes.js';
 export type CivilDate = { year: number; month: number; day: number };
 type DateError = '#NUM!' | '#VALUE!';
 type CalendarResult = number | DateError;

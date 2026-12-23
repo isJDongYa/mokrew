@@ -235,8 +235,9 @@ export function recalculateXlsxAst(ast: SpreadsheetSnapshot, selection: Record<s
       // resurrect the previous rich error on reopen. Retain unrelated cm and vm records.
       // Direct references can inherit the source's vm via assign. Replace
       // only a resolved field error when recording its propagated value.
-      const inherited = (fieldError as Exclude<typeof fieldError, "" | false | 0>)?.propagated && cell.metadata?.richValue &&
-        resolveRichError({kind:'error',code:'#VALUE!'},cell.metadata).errorType === 12;
+      const priorErrorValue = fieldError && fieldError.propagated && cell.metadata?.richValue
+        ? resolveRichError({kind:'error',code:'#VALUE!'},cell.metadata) : undefined;
+      const inherited=priorErrorValue && 'errorType' in priorErrorValue && priorErrorValue.errorType===12;
       if (!sameCache && (cell.content?.fallbackCode || inherited) && metadataCatalog) {
         bindings??=createMetadataBindingPlanner(metadataCatalog);
         const records=bindings.filter(cell,()=>true);

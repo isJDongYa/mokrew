@@ -1012,7 +1012,11 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
           if(!locator)return view;
           const condition=(sheetId: string,cell: string)=>({sheetId,cell,locator:cellLocator(sheetId,cell)});
           const guards=selection.scope==='search'
-            ? {items:view.xlsx.items!.map(hit=>({...hit,precondition:condition(hit.sheetId,hit.reference)}))}
+            ? {items:view.xlsx.items?.map(hit=>{
+                if (!hit || typeof hit!=='object' || !('sheetId' in hit) || typeof hit.sheetId!=='string'
+                    || !('reference' in hit) || typeof hit.reference!=='string') throw new Error('Invalid XLSX search result');
+                return {...hit,precondition:condition(hit.sheetId,hit.reference)};
+              })}
             : {precondition:condition(selection.sheetId,(view.xlsx as { cell: Record<string, any> }).cell.reference)};
           return {...view,xlsx:{...view.xlsx,...guards,generation:validationGeneration}};
         }

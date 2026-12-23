@@ -619,8 +619,8 @@ export interface XlsxRichValueModel {
   readonly entries: readonly XlsxRichValueEntryModel[];
   readonly displayText?: string;
   readonly icon?: Readonly<{ readonly kind: 'named'; readonly value: string }>;
-  webImage?: Record<string, any>;
-  localImage?: Record<string, any>;
+  webImage?: import('./richImageData.js').RichWebImage;
+  localImage?: import('../compatibility/displayImages.js').EmbeddedPicture;
 }
 
 export interface XlsxRichValueEntryModel {
@@ -1721,6 +1721,7 @@ export interface XlsxDirectFormulaReference {
 export interface XlsxFormulaGridMutation {
   readonly axis: 'row' | 'column';
   readonly mutation: 'insert' | 'delete' | 'move';
+  readonly overwrite?:boolean;
   readonly start: number;
   readonly count: number;
   before?: number;
@@ -1796,7 +1797,7 @@ export interface XlsxMetadataModel {
   readonly cellMetadata: readonly XlsxMetadataBlockModel[];
   readonly valueMetadata: readonly XlsxMetadataBlockModel[];
   readonly richValues?: XlsxRichValueCatalogModel;
-  mdxMetadata?: Record<string, any>;
+  mdxMetadata?: ReturnType<typeof import('./metadataMdx.js').parseMetadataMdx>['mdxMetadata'];
   indexBase?: number;
 }
 
@@ -1819,6 +1820,9 @@ export interface XlsxRichValueCatalogModel {
     readonly arrays?: string;
     readonly supportingPropertyBags?: string;
     readonly supportingPropertyBagStructures?: string;
+    readonly relations?:string;
+    readonly webImages?:string;
+    readonly richStyles?:string;
   };
   readonly structures: readonly XlsxRichValueStructureModel[];
   readonly values: readonly XlsxRichValueModel[];
@@ -1826,7 +1830,7 @@ export interface XlsxRichValueCatalogModel {
   readonly supportingPropertyBagStructures: readonly XlsxSupportingPropertyBagStructureModel[];
   readonly supportingPropertyBagArrays: readonly XlsxSupportingPropertyBagArrayModel[];
   readonly supportingPropertyBags: readonly XlsxSupportingPropertyBagModel[];
-  imageIssues?: Record<string, any>;
+  imageIssues?: readonly string[];
 }
 
 export interface XlsxRichValueStructureModel {

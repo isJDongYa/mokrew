@@ -1,17 +1,24 @@
-import type { SpreadsheetSnapshot, XlsxMetadataModel, XlsxWorksheetCellModel } from '../spreadsheet/spreadsheetTypes.js';
+import type { XlsxMetadataModel, XlsxWorksheetCellModel, XlsxMetadataRecordModel, XlsxMetadataBehaviors, XlsxFormulaEdit } from '../spreadsheet/spreadsheetTypes.js';
 import type { XlsxCellRangeReference } from '@mokrew/document/opc/ooxml/index';
 import { parseXlsxDirectFormulaReference } from '../spreadsheet/formulaReferences.js';
 import { formatXlsxCellReference } from '../spreadsheet/cellReference.js';
 import { resolveXlsxCellMetadata } from '../spreadsheet/metadata.js';
 
-const kinds = ['cellMetadata', 'valueMetadata'];
-const signature = (records: any[]) => records.map(({ typeIndex, valueIndex }) => `${typeIndex}:${valueIndex}`).join('/');
+const kinds = ['cellMetadata', 'valueMetadata'] as const;
+type Kind = typeof kinds[number];
+type Records = readonly XlsxMetadataRecordModel[];
+type Bindings = Record<Kind,Records>;
+type MetadataCell = Pick<XlsxWorksheetCellModel,'reference'|'id'|'row'|'column'|'cellMetadataIndex'|'valueMetadataIndex'|'metadata'>;
+type PlannerInput = {metadataCatalog?:XlsxMetadataModel;worksheets:ReadonlyMap<string, {cells:readonly XlsxWorksheetCellModel[]}>;
+    workbook:{sheets:readonly {id:string;name:string}[]}};
+type MetadataPlan = import('../spreadsheet/metadataEditor.js').MetadataPlan;
+const signature = (records: Records) => records.map(({ typeIndex, valueIndex }) => `${typeIndex}:${valueIndex}`).join('/');
 
-export function planXlsxMergedMetadata(catalog: any, worksheet: Record<string, any>, range: XlsxCellRangeReference, covered: any, split: boolean) {
+export function planXlsxMergedMetadata(catalog: XlsxMetadataModel|undefined, worksheet: {id:string; cells:readonly XlsxWorksheetCellModel[]}, range: XlsxCellRangeReference, covered: readonly XlsxWorksheetCellModel[], split: boolean) {
     if (!catalog) return undefined;
     const catalogPlan = createMetadataBindingPlanner(catalog);
     const existing = new Map(worksheet.cells.map((cell: XlsxWorksheetCellModel) => [cell.reference, cell]));
-    const anchor = existing.get(range.startCell) as Record<string, any>;
+    const anchor = existing.get(range.startCell);
     if (split) {
         if (!anchor?.metadata) return undefined;
         const first = catalogPlan.filter(anchor, flags => flags.splitFirst || flags.splitAll);
@@ -22,8 +29,11 @@ export function planXlsxMergedMetadata(catalog: any, worksheet: Record<string, a
                 for (let column = range.start.column; column <= range.end.column; column += 1) {
                     const ref = formatXlsxCellReference({ row, column });
                     if (ref === range.startCell) continue;
-                    const cell = existing.get(ref) ?? { id: `${worksheet.id}:cell:${ref}`, reference: ref, row, column, phonetic: false, storageType: 'n' };
-                    catalogPlan.update(ref, cell, Object.fromEntries(kinds.map(kind => [kind, combineMetadataRecords(cellRecords(cell, kind), all[kind])])));
+                    const cell:XlsxWorksheetCellModel = existing.get(ref) ?? { id: `${worksheet.id}:cell:${ref}`, reference: ref, row, column, phonetic: false, storageType: 'n' };
+                    catalogPlan.update(ref, cell, {
+                        cellMetadata:combineMetadataRecords(cellRecords(cell,'cellMetadata'),all.cellMetadata),
+                        valueMetadata:combineMetadataRecords(cellRecords(cell,'valueMetadata'),all.valueMetadata),
+                    });
                 }
             }
         }
@@ -36,9 +46,10 @@ export function planXlsxMergedMetadata(catalog: any, worksheet: Record<string, a
     return catalogPlan.result();
 }
 
-export function planXlsxScalarMetadata(ast: SpreadsheetSnapshot, sheetId: string, previous: Record<string, any>, cell: XlsxWorksheetCellModel, content: Record<string, any>, formula: Record<string, any>) {
+export function planXlsxScalarMetadata(ast: PlannerInput, sheetId: string, previous: MetadataCell|undefined, cell: MetadataCell, content: import('../spreadsheet/spreadsheetTypes.js').XlsxTypedCellContentEdit, formula?:XlsxFormulaEdit) {
     const catalog = ast.metadataCatalog;
-    const planner = createMetadataBindingPlanner(catalog);
+    if (!catalog)return;
+    const planner = createMetadataBindingPlanner<MetadataCell>(catalog);
     const operation = content.kind === 'blank' ? 'clearContents' : 'edit';
     const records = planner.filter(previous, flags => flags[operation]);
     let coercedContent = content;
@@ -47,19 +58,19 @@ export function planXlsxScalarMetadata(ast: SpreadsheetSnapshot, sheetId: string
         const resolvedSheet = direct.sheetName === undefined ? sheetId : ast.workbook.sheets.find(({ name }) =>
             name.toLocaleLowerCase('und') === direct.sheetName!.toLocaleLowerCase('und'))?.id;
         if (resolvedSheet && (resolvedSheet !== sheetId || direct.cell !== cell.reference)) {
-            const source = ast.worksheets.get(resolvedSheet)?.cells.find(({ reference }: Record<string, any>) => reference === direct.cell);
-            const assigned = cellRecords(source, 'valueMetadata').filter(({ type }: { type: { behaviors: Record<string, any> } }) => type.behaviors.assign);
+            const source = ast.worksheets.get(resolvedSheet)?.cells.find(({ reference }) => reference === direct.cell);
+            const assigned = cellRecords(source, 'valueMetadata').filter(({ type }) => type.behaviors.assign);
             const coercion = metadataCategory(source?.content) !== metadataCategory(content);
-            if (coercion && assigned.some(({ type }: { type: { behaviors: Record<string, any> } }) => !type.behaviors.coerce)) coercedContent = { kind: 'error', code: '#VALUE!' };
+            if (coercion && assigned.some(({ type }) => !type.behaviors.coerce)) coercedContent = { kind: 'error', code: '#VALUE!' };
             records.valueMetadata = combineMetadataRecords(records.valueMetadata,
-                assigned.filter(({ type }: { type: { behaviors: Record<string, any> } }) => !coercion || type.behaviors.coerce));
+                assigned.filter(({ type }) => !coercion || type.behaviors.coerce));
         }
     }
     planner.update(cell.reference, { ...cell, ...previous }, records);
     return { content: coercedContent, ...planner.result() };
 }
 
-function metadataCategory(content: Record<string, unknown>) {
+function metadataCategory(content: {kind:string}|undefined) {
     if (!content) return 'blank';
     switch (content.kind) {
         case 'blank': case 'boolean': case 'error': return content.kind;
@@ -68,44 +79,45 @@ function metadataCategory(content: Record<string, unknown>) {
     }
 }
 
-export function createMetadataBindingPlanner(catalog: Record<string, any>) {
-    const lookup = new Map();
-    const additions: any[] = [];
-    const changed = new Map();
-    const patches: any[] = [];
+export function createMetadataBindingPlanner<C extends MetadataCell=XlsxWorksheetCellModel>(catalog: XlsxMetadataModel) {
+    const lookup = new Map<Kind,Map<string,number>>();
+    const indexBase=catalog.indexBase??1;
+    const additions: MetadataPlan['additions'][number][] = [];
+    const pending = new Map<string,{cell:C;cm?:number;vm?:number}>();
+    const patches: MetadataPlan['patches'][number][] = [];
     const counts = { cellMetadata: catalog.cellMetadata.length, valueMetadata: catalog.valueMetadata.length };
-    function intern(kind: string, records: any[], originalIndex: number) {
+    function intern(kind: Kind, records: Records, originalIndex?: number) {
         if (!records.length) return undefined;
         const blocks = catalog[kind];
-        const source = blocks[originalIndex - catalog.indexBase];
+        const source = originalIndex===undefined ? undefined : blocks[originalIndex - indexBase];
         const key = signature(records);
         if (source && signature(source.records) === key) return originalIndex;
         if (!lookup.has(kind)) {
-            const mapped = new Map();
+            const mapped = new Map<string,number>();
             for (const block of blocks) {
                 const signatureKey = signature(block.records);
                 if (!mapped.has(signatureKey)) mapped.set(signatureKey, block.blockIndex);
             }
             lookup.set(kind, mapped);
         }
-        const registered = lookup.get(kind);
+        const registered = lookup.get(kind)!;
         if (registered.has(key)) return registered.get(key);
-        const blockIndex = counts[kind as keyof typeof counts]++ + catalog.indexBase;
+        const blockIndex = counts[kind]++ + indexBase;
         additions.push(Object.freeze({ kind, blockIndex, records: Object.freeze(records) }));
         registered.set(key, blockIndex);
         return blockIndex;
     }
     return {
-        filter(cell: Record<string, unknown>, predicate: (...args: any[]) => any) {
-            return Object.fromEntries(kinds.map(kind =>
-                [kind, cellRecords(cell, kind).filter(({ type }: { type: { behaviors: Record<string, any> } }) => predicate(type.behaviors, kind))]));
+        filter(cell: MetadataCell|undefined, predicate:(flags:XlsxMetadataBehaviors,kind:Kind)=>boolean):Bindings {
+            const retained=(kind:Kind)=>cellRecords(cell,kind).filter(({type})=>predicate(type.behaviors,kind));
+            return {cellMetadata:retained('cellMetadata'),valueMetadata:retained('valueMetadata')};
         },
-        update(ref: string, previous: Record<string, any>, records: Record<string, any>) {
+        update(ref: string, previous: C, records: Bindings) {
             const cm = intern('cellMetadata', records.cellMetadata, previous?.cellMetadataIndex);
             const vm = intern('valueMetadata', records.valueMetadata, previous?.valueMetadataIndex);
             if (cm === previous?.cellMetadataIndex && vm === previous?.valueMetadataIndex) return;
             patches.push(Object.freeze({ ref, cm, vm }));
-            changed.set(ref, Object.freeze({ ...previous, cellMetadataIndex: cm, valueMetadataIndex: vm }));
+            pending.set(ref,{cell:previous,cm,vm});
         },
         result() {
             if (!patches.length) return undefined;
@@ -117,9 +129,11 @@ export function createMetadataBindingPlanner(catalog: Record<string, any>) {
                         .map(({ blockIndex, records }) => Object.freeze({ blockIndex, records }))]),
                 ])),
             }) : catalog;
-            for (const [ref, cell] of changed) {
-                const { cellMetadataIndex, valueMetadataIndex, metadata: _discard, ...rest } = cell;
-                const resolved = resolveXlsxCellMetadata(next as XlsxMetadataModel | undefined, cellMetadataIndex, valueMetadataIndex);
+            type Updated = 'metadata'|'cellMetadataIndex'|'valueMetadataIndex';
+            const changed = new Map<string,Readonly<Omit<C,Updated> & Pick<MetadataCell,Updated>>>();
+            for (const [ref, {cell,cm:cellMetadataIndex,vm:valueMetadataIndex}] of pending) {
+                const {cellMetadataIndex:_cm,valueMetadataIndex:_vm,metadata:_discard,...rest}=cell;
+                const resolved = resolveXlsxCellMetadata(next, cellMetadataIndex, valueMetadataIndex);
                 changed.set(ref, Object.freeze({
                     ...rest,
                     ...(cellMetadataIndex === undefined ? {} : { cellMetadataIndex }),
@@ -129,18 +143,18 @@ export function createMetadataBindingPlanner(catalog: Record<string, any>) {
             }
             return {
                 catalog: next, cells: changed,
-                write: Object.freeze({ partPath: catalog.partPath, indexBase: catalog.indexBase,
+                write: Object.freeze({ partPath: catalog.partPath, indexBase,
                     additions: Object.freeze(additions), patches: Object.freeze(patches) }),
             };
         },
     };
 }
 
-function cellRecords(cell: Record<string, any>, kind: string) {
+function cellRecords(cell: MetadataCell|undefined, kind: Kind):Records {
     return cell?.metadata?.[kind === 'cellMetadata' ? 'cell' : 'value']?.records ?? [];
 }
 
-export function combineMetadataRecords(existing: any[], incoming: any[]) {
+export function combineMetadataRecords(existing: Records, incoming: Records) {
     if (!incoming.length) return existing;
     const types = new Set(incoming.map(({ typeIndex }) => typeIndex));
     return Object.freeze([...existing.filter(({ typeIndex }) => !types.has(typeIndex)), ...incoming]);

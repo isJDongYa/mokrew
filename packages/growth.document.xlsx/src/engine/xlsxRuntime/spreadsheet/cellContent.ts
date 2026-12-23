@@ -143,7 +143,7 @@ export function validateXlsxTypedCellContent(content: XlsxTypedCellContentEdit, 
 }
 // Date/time components and formatted runs are input forms. Calculators,
 // agent reads and preview must observe the scalar that reopening would read.
-export function canonicalXlsxCellContent(content: Record<string, any>, dateSystem: XlsxDateSystem) {
+export function canonicalXlsxCellContent(content: XlsxTypedCellContentEdit, dateSystem: XlsxDateSystem) {
     let value;
     switch (content.kind) {
         case 'serialDateTime': value = xlsxDateTimeToSerial(content.value, dateSystem); break;
@@ -151,7 +151,7 @@ export function canonicalXlsxCellContent(content: Record<string, any>, dateSyste
         case 'duration': value = xlsxDurationToSerial(content.value); break;
         case 'inlineString': {
             if (content.value.kind !== 'rich') return content;
-            const text = content.value.runs.map((run: Record<string, any>) => run.text).join('');
+            const text = content.value.runs.map((run) => run.text).join('');
             return Object.freeze({kind:'inlineString', value:Object.freeze({...content.value, text})});
         }
         default: return content;

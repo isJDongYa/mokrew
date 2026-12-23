@@ -5,7 +5,7 @@ import type {
   XlsxRichValueScalar, XlsxRichValueStructureModel, XlsxRichValueValueType, XlsxRichValueVisibility,
   XlsxSupportingPropertyBagArrayModel, XlsxSupportingPropertyBagModel,
   XlsxSupportingPropertyBagStructureModel, XlsxSupportingPropertyBagValue,
-  XlsxSupportingPropertyBagValueType,
+  XlsxSupportingPropertyBagValueType, XlsxCellContentModel, XlsxRichValueEntryModel,
 } from './spreadsheetTypes.js';
 import type {
   OoxmlArchiveEntries, OoxmlPackageModel, OoxmlPackageRelationship, OoxmlXmlElement, OoxmlXmlNode,
@@ -44,9 +44,9 @@ export const XLSX_SUPPORTING_PROPERTY_BAG_STRUCTURE_CONTENT_TYPE = 'application/
 export const RICH_RELATIONS_TYPE = 'http://schemas.microsoft.com/office/2022/10/relationships/richValueRel';
 export const RICH_RELATIONS_CONTENT = 'application/vnd.ms-excel.richvaluerel+xml';
 export const RICH_RELATIONS_NAMESPACE = 'http://schemas.microsoft.com/office/spreadsheetml/2022/richvaluerel';
-const metadataIndexBases = new WeakMap();
+const metadataIndexBases = new WeakMap<OoxmlArchiveEntries,number>();
 
-export function setXlsxMetadataIndexBaseHint(entries: OoxmlArchiveEntries, indexBase: any) {
+export function setXlsxMetadataIndexBaseHint(entries: OoxmlArchiveEntries, indexBase: number|undefined) {
     if (indexBase === undefined) metadataIndexBases.delete(entries);
     else metadataIndexBases.set(entries, indexBase);
 }
@@ -58,8 +58,8 @@ export function parseXlsxMetadataModel(entries: OoxmlArchiveEntries): XlsxMetada
     if (!partPath)
         return undefined;
     const root = parseRoot(entries, partPath, inspection.profile.spreadsheetml, 'metadata');
-    const mdx = parseMetadataMdx(directSingle(root, inspection.profile.spreadsheetml, 'metadataStrings') as Parameters<typeof parseMetadataMdx>[0],
-        directSingle(root, inspection.profile.spreadsheetml, 'mdxMetadata') as Parameters<typeof parseMetadataMdx>[1]);
+    const mdx = parseMetadataMdx(directSingle(root, inspection.profile.spreadsheetml, 'metadataStrings'),
+        directSingle(root, inspection.profile.spreadsheetml, 'mdxMetadata'));
     const typeContainer = directSingle(root, inspection.profile.spreadsheetml, 'metadataTypes');
     const typeElements = typeContainer
         ? childOoxmlElements(typeContainer, inspection.profile.spreadsheetml, 'metadataType')
@@ -129,43 +129,48 @@ const richErrorCodes = new Map([
     [12, '#FIELD!'], [13, '#CALC!'], [14, '#BUSY!'], [17, '#BUSY!'], [19, '#TIMEOUT!'],
 ]);
 
-export function resolveRichError(content: Record<string, any>, metadata: XlsxResolvedCellMetadataModel | undefined) {
+export function resolveRichError(content: XlsxCellContentModel|undefined, metadata: XlsxResolvedCellMetadataModel | undefined) {
     const rich = metadata?.richValue;
     if (content?.kind !== 'error' || content.code !== '#VALUE!' || rich?.type !== '_error') return content;
-    const entries = new Map();
+    const entries = new Map<string,XlsxRichValueEntryModel>();
     for (const entry of rich.entries) {
         if (entries.has(entry.key)) return content;
         entries.set(entry.key, entry);
     }
-    const typed = (key: string, type: string) => entries.get(key)?.valueType === type ? entries.get(key).value : undefined;
+    const typed = (key: string, type: string) => {
+        const entry=entries.get(key);
+        return entry?.valueType===type ? entry.value : undefined;
+    };
     const errorType = typed('errorType', 'integer');
+    if(typeof errorType!=='number')return content;
     const code = richErrorCodes.get(errorType);
     if (!code) return content;
     const subType = typed('subType', 'integer');
-    if (entries.has('subType') && !Number.isInteger(subType)) return content;
+    if (entries.has('subType') && (typeof subType!=='number' || !Number.isInteger(subType))) return content;
     // External stores dependent #FIELD! and #SPILL! errors with propagated=true
     // instead of copying field names or the source array's dimensions.
     const flag = typed('propagated', 'boolean');
     if (entries.has('propagated') && typeof flag !== 'boolean') return content;
     const propagated = flag === true;
     if (errorType === 12 && !propagated && typeof typed('field', 'string') !== 'string') return content;
-    if (errorType === 17 && typed('targetValue', 'richValueReference')?.kind !== 'richValueReference') return content;
+    const target=typed('targetValue','richValueReference');
+    if (errorType === 17 && (typeof target!=='object' || target.kind !== 'richValueReference')) return content;
     let spill;
     if (errorType === 8 && (!propagated || entries.has('colOffset') || entries.has('rwOffset'))) {
         const columns = typed('colOffset', 'integer'), rows = typed('rwOffset', 'integer');
-        if (!Number.isInteger(columns) || columns < 0 || columns >= MAX_XLSX_COLUMN
-            || !Number.isInteger(rows) || rows < 0 || rows >= MAX_XLSX_ROW) return content;
+        if (typeof columns!=='number' || !Number.isInteger(columns) || columns < 0 || columns >= MAX_XLSX_COLUMN
+            || typeof rows!=='number' || !Number.isInteger(rows) || rows < 0 || rows >= MAX_XLSX_ROW) return content;
         spill = Object.freeze({ rows: rows + 1, columns: columns + 1 });
     }
     return Object.freeze({kind:'error', code, fallbackCode:content.code, errorType, propagated, propagatedPresent:flag !== undefined,
-        ...(subType !== undefined ? {subType} : {}), ...(spill ? {spill} : {})});
+        ...(typeof subType==='number' ? {subType} : {}), ...(spill ? {spill} : {})});
 }
 
-export function xlsxMetadataBlock(blocks: readonly any[], index: number | undefined) {
+export function xlsxMetadataBlock(blocks: readonly XlsxMetadataBlockModel[], index: number | undefined) {
     return index === undefined ? undefined : blocks[index - (blocks[0]?.blockIndex ?? 1)];
 }
 
-export function xlsxRichValueIndex(metadata: XlsxMetadataModel, record: Record<string, any>) {
+export function xlsxRichValueIndex(metadata: XlsxMetadataModel, record: Pick<import('./spreadsheetTypes.js').XlsxMetadataRecordModel,'valueIndex'>) {
     const future = metadata.futureMetadata.find(({ name }) => name === XLSX_RICH_VALUE_METADATA_NAME);
     if (!future) throw new Error('XLSX XLRICHVALUE requires a future metadata binding');
     const block = future.blocks[record.valueIndex];
@@ -173,7 +178,7 @@ export function xlsxRichValueIndex(metadata: XlsxMetadataModel, record: Record<s
     return block.richValueIndex!;
 }
 
-export function xlsxWorksheetMetadataIndexBase(entries: OoxmlArchiveEntries, inspection: Record<string, any>) {
+export function xlsxWorksheetMetadataIndexBase(entries: OoxmlArchiveEntries, inspection: Pick<XlsxPackageInspection,'profile'|'parts'>) {
     const { spreadsheetml, conformance } = inspection.profile;
     for (const sheet of inspection.parts.sheets) {
         if (sheet.kind !== 'worksheet') continue;
@@ -301,15 +306,15 @@ export function validateXlsxRichParts(entries: OoxmlArchiveEntries, model: Ooxml
     const parts = metadata?.richValues?.parts;
     if (metadata?.richValues?.imageIssues?.length) throw new Error(metadata.richValues.imageIssues[0]);
     const owner = inspection.parts;
-    const bindings = [
+    const bindings: [string,string,(string|undefined),...(string|undefined)[]][] = [
         [XLSX_RICH_VALUE_RELATIONSHIP, XLSX_RICH_VALUE_CONTENT_TYPE, parts?.data, owner.metadata, owner.workbook],
         [XLSX_RICH_VALUE_STRUCTURE_RELATIONSHIP, XLSX_RICH_VALUE_STRUCTURE_CONTENT_TYPE, parts?.structure, parts?.data, owner.workbook],
         [XLSX_RICH_ARRAY_RELATIONSHIP, XLSX_RICH_ARRAY_CONTENT_TYPE, parts?.arrays, parts?.data],
         [XLSX_SUPPORTING_PROPERTY_BAG_RELATIONSHIP, XLSX_SUPPORTING_PROPERTY_BAG_CONTENT_TYPE, parts?.supportingPropertyBags, parts?.data],
         [XLSX_SUPPORTING_PROPERTY_BAG_STRUCTURE_RELATIONSHIP, XLSX_SUPPORTING_PROPERTY_BAG_STRUCTURE_CONTENT_TYPE, parts?.supportingPropertyBagStructures, parts?.supportingPropertyBags],
-        [webImageRelationship, webImageContent, (parts as typeof parts & { webImages: any })?.webImages, parts?.data],
-        [RICH_RELATIONS_TYPE, RICH_RELATIONS_CONTENT, (parts as typeof parts & { relations: any })?.relations, parts?.data, owner.workbook],
-        [XLSX_RICH_STYLES_RELATIONSHIP, XLSX_RICH_STYLES_CONTENT_TYPE, (parts as typeof parts & { richStyles: any })?.richStyles, parts?.supportingPropertyBags],
+        [webImageRelationship, webImageContent, parts?.webImages, parts?.data],
+        [RICH_RELATIONS_TYPE, RICH_RELATIONS_CONTENT, parts?.relations, parts?.data, owner.workbook],
+        [XLSX_RICH_STYLES_RELATIONSHIP, XLSX_RICH_STYLES_CONTENT_TYPE, parts?.richStyles, parts?.supportingPropertyBags],
         [XLSX_RICH_VALUE_TYPES_RELATIONSHIP, XLSX_RICH_VALUE_TYPES_CONTENT_TYPE, parts?.types, parts?.structure, owner.workbook],
     ];
     const byRelationship = new Map(bindings.map(binding => [binding[0], binding]));
@@ -322,11 +327,11 @@ export function validateXlsxRichParts(entries: OoxmlArchiveEntries, model: Ooxml
             if (targetMode !== 'Internal' || !sourcePart || !sources.includes(sourcePart)
                 || (resolvedTarget !== part && !(type === XLSX_RICH_VALUE_TYPES_RELATIONSHIP && !part)))
                 throw new Error(`XLSX rich data relationship has an invalid owner or target: ${sourcePart} → ${resolvedTarget}`);
-            if (!part) requiredRelatedPart(entries, model, {targetMode, resolvedTarget} as OoxmlPackageRelationship, binding[1], 'rich value types');
+            if (!part) requiredRelatedPart(entries, model, {targetMode, resolvedTarget}, binding[1], 'rich value types');
         }
     }
     for (const path of entries.keys()) {
-        const binding = byContent.get(contentTypeForPart(model, path)?.toLowerCase());
+        const binding = byContent.get(contentTypeForPart(model, path)?.toLowerCase()??'');
         if (!binding || path === binding[2]) continue;
         // §2.1.16 allows type information even without any rich values.
         if (binding[0] === XLSX_RICH_VALUE_TYPES_RELATIONSHIP) parseRichValueTypeFlags(entries, path);
@@ -789,7 +794,7 @@ function requiredSingleRelationship(packageModel: OoxmlPackageModel, sourcePart:
         throw new Error(`XLSX ${label} relationship is missing from ${sourcePart}`);
     return relationship;
 }
-function requiredRelatedPart(entries: OoxmlArchiveEntries, packageModel: OoxmlPackageModel, relationship: OoxmlPackageRelationship, contentType: string, label: string): string {
+function requiredRelatedPart(entries: OoxmlArchiveEntries, packageModel: OoxmlPackageModel, relationship: Pick<OoxmlPackageRelationship,'targetMode'|'resolvedTarget'>, contentType: string, label: string): string {
     if (relationship.targetMode !== 'Internal')
         throw new Error(`XLSX ${label} relationship must be internal`);
     if (!entries.has(relationship.resolvedTarget))

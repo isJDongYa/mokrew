@@ -1,4 +1,4 @@
-import type { SpreadsheetEdit, SpreadsheetSnapshot, XlsxSetConditionalFormattingRuleEdit, XlsxWorksheetCellModel } from '../spreadsheet/spreadsheetTypes.js';
+import type { SpreadsheetEdit, SpreadsheetSnapshot, XlsxSetConditionalFormattingRuleEdit, XlsxWorksheetCellModel, XlsxFormulaEdit, XlsxCellStorageType, XlsxCellContentModel } from '../spreadsheet/spreadsheetTypes.js';
 import type { XlsxCellReference } from '@mokrew/document/opc/ooxml/index';
 import { refuseChainRewrite } from '../spreadsheet/chainPayload.js';
 import { refuseOpaqueValue } from '../spreadsheet/opaqueCell.js';
@@ -1401,12 +1401,12 @@ function planCellMutation(ast: SpreadsheetSnapshot, mutation: Record<string, any
   if (mutation.content.kind === 'date' && ast.workbook.conformance !== 'strict')
     xlsxIsoDateSerial(mutation.content.iso, xlsxCalendarSystem(ast.workbook));
   assertCellDestination(ast, worksheet, reference, mutation.cell);
-  const previous: Record<string, any> = cellAt(worksheet.cells,reference)!;
+  const previous = cellAt<XlsxWorksheetCellModel & {opaqueValue?:boolean}>(worksheet.cells,reference);
   const cellIdentity = { id: `${sheet.id}:cell:${mutation.cell}`, reference: mutation.cell, row: reference.row, column: reference.column };
-  const metadata = ast.metadataCatalog ? planXlsxScalarMetadata(ast, sheet.id, previous, cellIdentity as XlsxWorksheetCellModel, mutation.content, mutation.formula) : undefined;
+  const metadata = ast.metadataCatalog ? planXlsxScalarMetadata(ast, sheet.id, previous, cellIdentity, mutation.content, mutation.formula) : undefined;
   const content = canonicalXlsxCellContent(metadata?.content ?? mutation.content, xlsxCalendarSystem(ast.workbook));
   const nextSemantic = semanticCell(ast.workbook, sheet.id, mutation.cell, reference, content, mutation.formula, metadata?.cells?.get(mutation.cell) ?? previous);
-  if (!metadata?.write && sameCell(previous, nextSemantic!, mutation.materializeKind)) return noChange(ast);
+  if (!metadata?.write && sameCell(previous, nextSemantic, mutation.materializeKind)) return noChange(ast);
   if (previous?.opaqueValue) refuseOpaqueValue(mutation.cell);
   const chain=ast.workbook.calculationChain;
   if (chain?.opaquePayload && (previous?.formula || nextSemantic?.formula)) refuseChainRewrite(chain.partPath);
@@ -1595,7 +1595,7 @@ function typedContent(value: number | boolean | string, formula?: string) {
     : Object.freeze({ kind: 'formulaString', value });
 }
 
-function semanticCell(workbook: Record<string, any>, sheetId: string, address: string, reference: XlsxCellReference, content: Record<string, any>, formula: {kind:string; text?:string} | undefined, previous: Record<string, any>) {
+function semanticCell(workbook: Record<string, any>, sheetId: string, address: string, reference: XlsxCellReference, content: CanonicalContent, formula: XlsxFormulaEdit | undefined, previous?: Partial<XlsxWorksheetCellModel> & {formulaResultSource?:string}) {
   const {conformance,displayImages}=workbook;
   const displayImage=displayImageBinding(displayImages,formula);
   if (content.kind === 'blank' && formula === undefined && !previous?.metadata && previous?.styleIndex === undefined && !previous?.phonetic) return undefined;
@@ -1693,23 +1693,27 @@ function rawPreviewValue(content: Record<string, any>) {
   return String(content.value ?? '');
 }
 
-function storageType(content: Record<string, any>) {
-  return (({ inlineString: 'inlineStr', boolean: 'b', sharedString: 's', error: 'e', formulaString: 'str', date: 'd' }) as Record<string, any>)[content.kind] ?? 'n';
+type CanonicalContent=ReturnType<typeof canonicalXlsxCellContent>;
+const storageTypes:Record<CanonicalContent['kind'],XlsxCellStorageType>={
+  inlineString:'inlineStr', boolean:'b', sharedString:'s', error:'e', formulaString:'str', date:'d',blank:'n',number:'n',
+};
+function storageType(content: CanonicalContent) {
+  return storageTypes[content.kind];
 }
 
-function sameCell(left: Record<string, any>, right: Record<string, any>, editKind: string) {
+function sameCell(left: XlsxWorksheetCellModel|undefined, right: ReturnType<typeof semanticCell>, editKind: string) {
   if (right?.content?.kind === 'date' && left?.storageType !== right.storageType) return false;
   const before = left?.formula;
   const after = right?.formula;
   if (before?.kind === 'normal' && after?.kind === 'normal') {
     if (!sameNormalFormula(before, after)) return false;
     // Entering the current formula again does not discard its existing cache.
-    if (editKind === 'sheet.setCell' && right.content === undefined) return true;
+    if (editKind === 'sheet.setCell' && right?.content === undefined) return true;
   } else if (!isDeepStrictEqual(before, after)) return false;
   return sameCellContent(left?.content, right?.content);
 }
 
-function sameNormalFormula(before: Record<string, any>, after: Record<string, any>) {
+function sameNormalFormula(before: Extract<NonNullable<XlsxWorksheetCellModel['formula']>,{kind:'normal'}>, after: Extract<XlsxFormulaEdit,{kind:'normal'}>) {
   const text = xlsxStoredFormulaText(after.text);
   return xlsxStoredFormulaText(before.text) === text
     && (before.preserveSpace ?? false) === (after.preserveSpace === true || /^\s|\s$/u.test(text))
@@ -1717,14 +1721,18 @@ function sameNormalFormula(before: Record<string, any>, after: Record<string, an
     && (before.assignsValueToName ?? false) === (after.assignsValueToName ?? false);
 }
 
-function sameCellContent(before: Record<string, any>, after: Record<string, any>) {
-  if (before?.kind === 'number' && after?.kind === 'number') return before.value === after.value;
-  const simpleInline = (content: Record<string, any>) => content?.kind === 'inlineString' && content.value?.kind === 'plain'
-    && !content.value.phoneticRuns?.length && !content.value.phoneticProperties;
-  if (simpleInline(before) && simpleInline(after)) {
-    return before.value.text === after.value.text
-      && (before.value.preserveSpace === true || /^\s|\s$/u.test(before.value.text))
-        === (after.value.preserveSpace === true || /^\s|\s$/u.test(after.value.text));
+function sameCellContent(before?:XlsxCellContentModel,after?:CanonicalContent) {
+  if (before?.kind==='number' && after?.kind==='number') return before.value===after.value;
+  function simpleInline(content?:XlsxCellContentModel|CanonicalContent) {
+    if(content?.kind!=='inlineString' || content.value.kind!=='plain' ||
+      content.value.phoneticRuns?.length || content.value.phoneticProperties)return;
+    return content.value;
+  }
+  const oldText=simpleInline(before),newText=simpleInline(after);
+  if(oldText && newText) {
+    return oldText.text===newText.text
+      && (oldText.preserveSpace===true || /^\s|\s$/u.test(oldText.text))
+        === (newText.preserveSpace===true || /^\s|\s$/u.test(newText.text));
   }
   return isDeepStrictEqual(before, after);
 }

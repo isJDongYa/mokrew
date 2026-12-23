@@ -12,7 +12,7 @@ const FORMULA_ATTRIBUTES = new Set([
     'aca', 'bx', 'ca', 'del1', 'del2', 'dt2D', 'dtr', 'r1', 'r2', 'ref', 'si', 't',
 ]);
 const MAX_FORMULA_CHARACTERS = 8_192;
-export function readXlsxFormulaSpace(element: any) {
+export function readXlsxFormulaSpace(element: OoxmlXmlElement) {
     return readXlsxXmlSpace(element, 'formula');
 }
 export function parseXlsxCellFormula(element: OoxmlXmlElement, cellReference: string, dynamicMetadata: XlsxDynamicArrayMetadataModel | undefined): XlsxCellFormulaModel {

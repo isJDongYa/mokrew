@@ -1,10 +1,6 @@
 // Field operations on calculation values. Field maps never point to mutable
 // worksheet cells. A method returns a copy and does not alter its receiver.
-type Value = {
-  kind:string; value?:string|number|boolean; code?:string;
-  fields?:Map<string,Value>; fieldNames?:Map<string,string>; rows?:readonly (readonly Value[])[];
-  linked?:boolean; iconIndex?:number; preferredFormat?:string;
-};
+import type { FormulaValue as Value } from './calculationTypes.js';
 type Runtime = {
   error:(code:string)=>Value; text:(value:string)=>Value; array:(rows:Value[][])=>Value;
   boolean:(value:boolean)=>Value; toText:(arg:Value)=>string; toNumber:(arg:Value)=>number|undefined;
@@ -12,7 +8,7 @@ type Runtime = {
 };
 
 function rows(value:Value):readonly (readonly Value[])[] {
-  return value.kind==='array' ? value.rows! : [[value]];
+  return value.kind==='array' ? value.rows : [[value]];
 }
 
 function setFields(target:Value, pairs:Value[], api:Runtime):Value {
@@ -32,8 +28,8 @@ function setFields(target:Value, pairs:Value[], api:Runtime):Value {
       continue;
     }
     const data=rows(values);
-    if (names.rows!.length!==data.length) return api.error('#VALUE!');
-    for(const [r,line] of names.rows!.entries()) {
+    if (names.rows.length!==data.length) return api.error('#VALUE!');
+    for(const [r,line] of names.rows.entries()) {
       if (data[r]!.length!==line.length) return api.error('#VALUE!');
       for(const [c,name] of line.entries()) {
         const issue=put(name,data[r]![c]!);
@@ -139,7 +135,7 @@ export function entityMember(name:string,target:Value,args:Value[],api:Runtime):
     // A single selection still produces a one-row array for a scalar
     // receiver. Flatten only this singleton when mapping a spilled column.
     if (name==='GETFIELDVALUES' && value.kind==='array' &&
-        value.rows!.length===1 && value.rows![0]!.length===1) return value.rows![0]![0]!;
+        value.rows.length===1 && value.rows[0]!.length===1) return value.rows[0]![0]!;
     return value.kind==='array'?api.error('#CALC!'):value;
   })));
 }

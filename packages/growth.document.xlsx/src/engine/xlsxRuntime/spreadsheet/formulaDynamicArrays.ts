@@ -1,12 +1,12 @@
-export type Scalar = { kind: 'blank' } | { kind:'error'; code:string } | { kind:'number'; value:number }
+export type ScalarLiteral = { kind: 'blank' } | { kind:'error'; code:string } | { kind:'number'; value:number }
   | { kind:'boolean'; value:boolean } | { kind:'text'; value:string };
-export type Value = Scalar | { kind:'array'; rows:readonly (readonly Scalar[])[] };
+import type { FormulaValue as Value } from './calculationTypes.js';
 type Values = {
-  number: (value:number) => Scalar;
-  error: (code:string) => Scalar;
-  array: (rows:readonly (readonly Scalar[])[]) => Value;
-  numeric: (value:Scalar) => number | undefined;
-  boolean: (value:Scalar) => boolean;
+  number: (value:number) => Value;
+  error: (code:string) => Value;
+  array: (rows:readonly (readonly Value[])[]) => Value;
+  numeric: (value:Value) => number | undefined;
+  boolean: (value:Value) => boolean;
   maximumCells: number;
 };
 
@@ -15,7 +15,7 @@ const arities: Record<string, readonly [number,number]> = { TEXTSPLIT:[2,6], FIL
   TOCOL:[1,3], TOROW:[1,3], WRAPROWS:[2,3], WRAPCOLS:[2,3], EXPAND:[2,4] };
 export const dynamicXlsxFunctions = new Set(Object.keys(arities));
 
-export function valueRows(value: Value): readonly (readonly Scalar[])[] {
+export function valueRows(value: Value): readonly (readonly Value[])[] {
   return value.kind === 'array' ? value.rows : [[value]];
 }
 
@@ -114,7 +114,7 @@ export function evaluateXlsxDynamicArray(name:string, args:Value[], api:Values):
   }
   if (name === 'SORTBY') {
     let horizontal:boolean|undefined;
-    const levels:{keys:Scalar[]; order:number}[] = [];
+    const levels:{keys:Value[]; order:number}[] = [];
     for (let i=1; i<args.length; i+=2) {
       const keys = valueRows(args[i]!);
       const order = arg(i+1,1);
@@ -152,7 +152,7 @@ export function evaluateXlsxDynamicArray(name:string, args:Value[], api:Values):
   if (byArgument?.kind === 'error') return byArgument;
   const byColumn = byArgument && api.boolean(byArgument);
   const entries = byColumn ? transpose(values) : values;
-  const finish = (data:readonly (readonly Scalar[])[]) => api.array(byColumn ? transpose(data) : data);
+  const finish = (data:readonly (readonly Value[])[]) => api.array(byColumn ? transpose(data) : data);
   if (name === 'SORT') {
     const id = arg(1,1);
     const order = arg(2,1);
@@ -162,7 +162,7 @@ export function evaluateXlsxDynamicArray(name:string, args:Value[], api:Values):
   const uniqueArgument = optional(2);
   if (uniqueArgument?.kind === 'error') return uniqueArgument;
   const onlyOnce = uniqueArgument && api.boolean(uniqueArgument);
-  const key = (cells:readonly Scalar[]) => JSON.stringify(cells.map(item => item.kind === 'text'
+  const key = (cells:readonly Value[]) => JSON.stringify(cells.map(item => item.kind === 'text'
     ? ['text',item.value.toLocaleLowerCase('und')] : item.kind === 'error' ? ['error',item.code]
       : item.kind === 'blank' ? [item.kind] : [item.kind,item.value]));
   const groups = Map.groupBy(entries,key);
@@ -170,7 +170,7 @@ export function evaluateXlsxDynamicArray(name:string, args:Value[], api:Values):
   return distinct.length ? finish(distinct) : api.error('#CALC!');
 }
 
-function booleanMask(value:Scalar, api:Values) {
+function booleanMask(value:Value, api:Values) {
   if (value.kind === 'text') {
     if (/^TRUE$/iu.test(value.value)) return true;
     if (/^FALSE$/iu.test(value.value)) return false;
@@ -179,12 +179,13 @@ function booleanMask(value:Scalar, api:Values) {
   return api.boolean(value);
 }
 
-function transpose(values:readonly (readonly Scalar[])[]): Scalar[][] {
+function transpose(values:readonly (readonly Value[])[]): Value[][] {
   return values[0]!.map((_cell,index) => values.map(row => row[index]!));
 }
 
-const sortRank = { number:0, text:1, boolean:2, error:3, blank:4 };
-function compareSort(a:Scalar,b:Scalar,order:number):number {
+const sortRank:Record<Value['kind'],number> = { number:0, text:1, boolean:2, error:3, blank:4,
+  array:NaN, sparse:NaN, entity:NaN, lambda:NaN, reference:NaN };
+function compareSort(a:Value,b:Value,order:number):number {
   if (a.kind === 'blank' || b.kind === 'blank') return sortRank[a.kind] - sortRank[b.kind];
   const type = sortRank[a.kind] - sortRank[b.kind];
   if (type) return type * order;

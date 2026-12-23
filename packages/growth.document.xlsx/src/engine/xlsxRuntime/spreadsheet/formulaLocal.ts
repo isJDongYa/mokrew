@@ -1,21 +1,22 @@
 import { Script } from 'node:vm';
-import { valueRows, type Scalar, type Value } from './formulaDynamicArrays.js';
+import { valueRows } from './formulaDynamicArrays.js';
+import type { FormulaValue as Value } from './calculationTypes.js';
 import { sumNumbers } from '../ast/accumulator.js';
 
-type Matrix=Scalar[][];
+type Matrix=Value[][];
 type Runtime={
-  scalar:(v:Value)=>Scalar;
-  toNumber:(v:Scalar)=>number|undefined;
-  toText:(v:Scalar)=>string;
-  toBoolean:(v:Scalar)=>boolean;
-  compare:(a:Scalar,b:Scalar)=>number;
-  number:(n:number)=>Scalar;
-  boolean:(v:boolean)=>Scalar;
-  text:(s:string)=>Scalar;
-  error:(s:string)=>Scalar;
+  scalar:(v:Value)=>Value;
+  toNumber:(v:Value)=>number|undefined;
+  toText:(v:Value)=>string;
+  toBoolean:(v:Value)=>boolean;
+  compare:(a:Value,b:Value)=>number;
+  number:(n:number)=>Value;
+  boolean:(v:boolean)=>Value;
+  text:(s:string)=>Value;
+  error:(s:string)=>Value;
   array:(v:Matrix)=>Value;
   maximumCells:number;
-  aggregate?:(rows:Matrix,total?:Matrix)=>Scalar;
+  aggregate?:(rows:Matrix,total?:Matrix)=>Value;
   relativeAggregate?:boolean;
   sheetNames?:string[];
   documentPath?:string;
@@ -85,7 +86,7 @@ function regexFunction(name:string, input:string, pattern:string, replacement:st
     if (name==='REGEXTEST') return boolean(re.test(input));
     if (name==='REGEXEXTRACT') {
       if (option===1) {
-        const hits:Scalar[]=[];
+        const hits:Value[]=[];
         for (const match of input.matchAll(re)) {
           if (hits.length>=16384) return error('#NUM!');
           hits.push(text(match[0]));
@@ -122,7 +123,11 @@ function regexFunction(name:string, input:string, pattern:string, replacement:st
     return result.length<=32767 ? text(result) : invalid();
   }
   try {
-    return boundedMatch.runInNewContext({scan},{timeout:100,contextCodeGeneration:{strings:false,wasm:false}});
+    let result:Value|undefined;
+    // The VM is an untyped boundary. Accept only the object returned by this scan.
+    const returned:unknown=boundedMatch.runInNewContext({scan:()=>result=scan()},
+      {timeout:100,contextCodeGeneration:{strings:false,wasm:false}});
+    return result && returned===result ? result : invalid();
   } catch {
     return invalid();
   }
@@ -194,9 +199,9 @@ export function localCall(name:string,args:(Value|undefined)[],api:Runtime):Valu
     if (issue?.kind==='error') return issue;
     const mode=num(1,0);
     if (!rows.length || ![0,1].includes(mode)) return invalid();
-    const stringify=(v:Scalar)=>mode && v.kind==='text' ? '"'+v.value.replaceAll('"','""')+'"' : toText(v);
+    const stringify=(v:Value)=>mode && v.kind==='text' ? '"'+v.value.replaceAll('"','""')+'"' : toText(v);
     if (name==='VALUETOTEXT') {
-      const convert=(v:Scalar)=>{
+      const convert=(v:Value)=>{
         const output=stringify(v);
         return output.length>32767 ? invalid() : text(output);
       };
@@ -292,7 +297,7 @@ function groupTable(pivot:boolean,args:(Value|undefined)[],api:Runtime):Value {
 
   // Keep the source row numbers. Recomputing a subtotal from the underlying
   // records (not a sum of displayed children) matters for AVERAGE and lambdas.
-  type Group={label:readonly Scalar[];members:number[];parent?:Group;index?:Set<number>};
+  type Group={label:readonly Value[];members:number[];parent?:Group;index?:Set<number>};
   const active:number[]=[];
   for (let i=headers%2;i<rows.length;i++) {
     const flag=filters[i]?.[0];
@@ -310,7 +315,7 @@ function groupTable(pivot:boolean,args:(Value|undefined)[],api:Runtime):Value {
     if (!result) columns.set(column,result=pick(members,column));
     return result;
   };
-  const axis=(data:readonly (readonly Scalar[])[],width:number,depth:number,orders:number[])=>{
+  const axis=(data:readonly (readonly Value[])[],width:number,depth:number,orders:number[])=>{
     const root:Group={label:Array.from({length:width},(_,i)=>text(i?'':'总计')),members:active};
     if (!width) return [root];
     const flat:Group[]=[];
@@ -373,7 +378,7 @@ function groupTable(pivot:boolean,args:(Value|undefined)[],api:Runtime):Value {
     return left.members.filter(i=>index.has(i));
   };
   const output:Matrix=[];
-  const titles=(data:readonly (readonly Scalar[])[],caption:string)=>headers===3 ? data[0]! : data[0]!.map((_,i)=>text(caption+' '+(i+1)));
+  const titles=(data:readonly (readonly Value[])[],caption:string)=>headers===3 ? data[0]! : data[0]!.map((_,i)=>text(caption+' '+(i+1)));
   const blanks=()=>Array.from({length:rw},()=>text(''));
   if (pivot) {
     if (headers>1) output.push([...blanks(),...colGroups.flatMap((_,i)=>values[0]!.map((_,j)=>!i && !j ? titles(columns,'列字段')[0]! : text('')))]);

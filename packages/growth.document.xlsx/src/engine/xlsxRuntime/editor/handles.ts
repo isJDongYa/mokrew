@@ -66,6 +66,8 @@ function transform(addr:Address, command:Operation):Address|undefined {
       start = area.start[axis];
       count = area.end[axis]-area.start[axis]+1;
     }
+    if(typeof start!=='number'||count===undefined ||
+      mutation!=='move' && mutation!=='insert' && mutation!=='delete')throw new TypeError('Invalid XLSX grid transform');
     const value = transformXlsxGridItem(point[axis],{axis,mutation,start,count,before:command.before,overwrite:command.overwrite});
     if (value === undefined) return;
     return {sheetId:addr.sheetId,cell:formatXlsxCellReference({...point,[axis]:value})};

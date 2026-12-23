@@ -14,9 +14,7 @@ import { retainXlsxConditionalRuleIdentities } from './conditionalFormattingEdit
 import { retainXlsxValidationIdentities, writeValidationUid } from './dataValidationEditor.js';
 import { retainXlsxSparklineGroupIdentities } from './sparklineEditor.js';
 
-type QualifiedName = { prefix: string; localName: string; namespaceUri: string; qualifiedName: string };
-type Element = { kind: 'element'; name: QualifiedName; attributes: { name: QualifiedName; value: string }[];
-  children: (Element | { kind: 'text' | 'cdata' | 'comment' | 'processingInstruction'; value: string })[] };
+type Element = OoxmlXmlElement;
 type Address = { row: number; column: number };
 type Rectangle = { start: Address; end: Address };
 export type XlsxRangeMovement = { source: Rectangle; destination: Rectangle; rowDelta: number; columnDelta: number;
@@ -31,8 +29,8 @@ const x14 = XLSX_DATA_VALIDATION_X14_NAMESPACE;
 const xm = XLSX_DATA_VALIDATION_XM_NAMESPACE;
 const cfExtension = '{78C0D931-6437-407D-A8EE-F0AAD7539E65}';
 const key = (name: string) => ooxmlName('', name, '');
-const children = (root: Element, name: string) => childOoxmlElements(root, root.name.namespaceUri, name) as Element[];
-const attr = (element: Element, name: string) => getOoxmlAttribute(element, undefined, name) as string | undefined;
+const children = (root: Element, name: string) => childOoxmlElements(root, root.name.namespaceUri, name);
+const attr = (element: Element, name: string) => getOoxmlAttribute(element, undefined, name);
 const isValidation = (type: RuleType) => type === 'validation' || type === 'extendedValidation';
 const nodeText = (element: Element) => element.children.flatMap(node => node.kind === 'text' || node.kind === 'cdata' ? [node.value] : []).join('');
 
@@ -66,7 +64,7 @@ function rangeText(ranges: readonly Rectangle[]): string {
 function rangesOf(element: Element): Rectangle[] {
   const extended = element.name.namespaceUri === x14;
   const reference = extended ? firstOoxmlElement(element, xm, 'sqref') : undefined;
-  const raw = reference ? nodeText(reference as Element) : attr(element,'sqref');
+  const raw = reference ? nodeText(reference) : attr(element,'sqref');
   return raw?.trim().split(/\s+/u).filter(Boolean).map(parseXlsxCellRangeReference) ?? [];
 }
 function setRanges(element: Element, ranges: readonly Rectangle[]): void {
@@ -99,7 +97,7 @@ function locations(root: Element): RuleLocation[] {
   ] as const) {
     const { list,extension } = sheetExt(root,uri);
     const parent = extension && firstOoxmlElement(extension,x14,containerName);
-    if (list && extension && parent) add(type,parent as Element,nodeName,[root,list,extension,parent as Element]);
+    if (list && extension && parent) add(type,parent,nodeName,[root,list,extension,parent]);
   }
   return result;
 }
@@ -119,7 +117,7 @@ function insertOrdered(root: Element, child: Element) {
   root.children.splice(next < 0 ? root.children.length : next,0,child);
 }
 function nativeChild(root: Element, local: string): Element {
-  return ooxmlElement(ooxmlName(root.name.prefix,local,root.name.namespaceUri)) as Element;
+  return ooxmlElement(ooxmlName(root.name.prefix,local,root.name.namespaceUri));
 }
 function targetParent(root: Element, location: RuleLocation): Element {
   if (location.type === 'conditional') return root;
@@ -143,7 +141,7 @@ function targetParent(root: Element, location: RuleLocation): Element {
     list.children.push(extension);
   }
   const current = firstOoxmlElement(extension,x14,location.parent.name.localName);
-  if (current) return current as Element;
+  if (current) return current;
   const value = cloneOoxmlNode(location.parent);
   value.children = [];
   retainBindings(value,location.ancestors);
@@ -174,9 +172,9 @@ function conditionalUsesFormula(group: Element): boolean {
 export function retainXlsxRuleIdentities(root: Element, model: { conditionalFormattingRules: readonly unknown[];
   dataValidations: readonly {index: number; uid?: string; source: string}[]; sparklineGroups: readonly {index:number; uid?:string}[] }): void {
   const namespace = root.name.namespaceUri;
-  retainXlsxConditionalRuleIdentities(root as OoxmlXmlElement, namespace, model.conditionalFormattingRules);
-  retainXlsxValidationIdentities(root as OoxmlXmlElement, namespace, model.dataValidations);
-  retainXlsxSparklineGroupIdentities(root as OoxmlXmlElement, model.sparklineGroups, undefined);
+  retainXlsxConditionalRuleIdentities(root, namespace, model.conditionalFormattingRules);
+  retainXlsxValidationIdentities(root, namespace, model.dataValidations);
+  retainXlsxSparklineGroupIdentities(root, model.sparklineGroups, undefined);
 }
 function adjustCloneIds(group: Element, generated: Map<string,string>, allocateIdentity: () => string): void {
   const newId = (old: string) => {
@@ -228,7 +226,7 @@ function cleanRuleContainers(root: Element, moved: Set<Element>): void {
     const { list,extension } = sheetExt(root,uri);
     const container = extension && firstOoxmlElement(extension,x14,name);
     if (!list || !extension || !container) continue;
-    updateContainer(extension,container as Element,child,count);
+    updateContainer(extension,container,child,count);
     if (!childOoxmlElements(extension,undefined,undefined).length) list.children.splice(list.children.indexOf(extension),1);
     if (!childOoxmlElements(list,undefined,undefined).length) root.children.splice(root.children.indexOf(list),1);
   }
@@ -269,7 +267,7 @@ export function moveXlsxRangeRules(sheets: readonly XmlContents[], move: XlsxRan
         if (sheet !== target) retainBindings(copy, location.ancestors);
         if (isValidation(type)) {
           const uid = getOoxmlAttribute(copy, XLSX_DATA_VALIDATION_REVISION_NAMESPACE, 'uid');
-          if (uid) writeValidationUid(target.root as OoxmlXmlElement, copy as OoxmlXmlElement, uid);
+          if (uid) writeValidationUid(target.root, copy, uid);
         }
         setRanges(copy,shifted);
         rewriteFormulas(copy,move,sheet.name,target.name,anchor,transfer[0]!.start);

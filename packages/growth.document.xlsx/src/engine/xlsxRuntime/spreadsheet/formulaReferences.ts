@@ -1,5 +1,5 @@
 import type {
-  DecoratedA1Reference, SpreadsheetSnapshot, XlsxDirectFormulaReference, XlsxFormulaGridMutation,
+  DecoratedA1Reference, XlsxDirectFormulaReference, XlsxFormulaGridMutation,
   XlsxFormulaGridRewriteOptions,
 } from './spreadsheetTypes.js';
 import type { OoxmlXmlDocument, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
@@ -152,7 +152,10 @@ export function rewriteXlsxFormulaGridReferences(formula: string, mutation: Xlsx
     return output;
 }
 /** Retargets A1 dependencies on cells moved by Cut while preserving absolute markers. */
-export function rewriteXlsxMovedFormulaReferences(formula: string, move: Record<string, any>, previousSheet: string | undefined, currentSheet: string | undefined) {
+type Move = {sourceName:string;destinationName:string;sheetNames?:readonly string[];
+    source:{start:{row:number;column:number};end:{row:number;column:number}};rowDelta:number;columnDelta:number};
+type OrderChange={sheets:readonly {name:string}[]} & ({move:true;position:number}|{move?:false;position?:undefined});
+export function rewriteXlsxMovedFormulaReferences(formula: string, move: Move, previousSheet: string | undefined, currentSheet: string | undefined) {
     let output = '';
     let index = 0;
     while (index < formula.length) {
@@ -197,9 +200,10 @@ export function rewriteXlsxMovedFormulaReferences(formula: string, move: Record<
     }
     return output;
 }
-function movedSheetSpan(referenceSheet: string, token: string, endpoints: DecoratedA1Reference[], move: Record<string, any>) {
+function movedSheetSpan(referenceSheet: string, token: string, endpoints: DecoratedA1Reference[], move: Move) {
     if (!move.sheetNames?.length || !endpoints.length) return;
-    const [start,end]=(referenceSheet.split(':',2)) as [string, string];
+    const [start,end]=referenceSheet.split(':',2);
+    if (start===undefined || end===undefined)return;
     const first=move.sheetNames.findIndex((name: string)=>sameSheetName(name,start));
     const last=move.sheetNames.findIndex((name: string)=>sameSheetName(name,end));
     if (first<0 || last<0) return;
@@ -212,7 +216,7 @@ function movedSheetSpan(referenceSheet: string, token: string, endpoints: Decora
     const ranges=sheets.map((name: string)=>sameSheetName(name,move.sourceName) ? relocated : quoteSheetToken(name)+'!'+token);
     return '('+ranges.join(',')+')';
 }
-function movedA1Areas(endpoints: DecoratedA1Reference[], move: Record<string, any>, previousPrefix: string, nextPrefix: string) {
+function movedA1Areas(endpoints: DecoratedA1Reference[], move: Move, previousPrefix: string, nextPrefix: string) {
     const [first,last] = endpoints;
     const end = last ?? first;
     const top = Math.min(first!.row,end!.row), bottom = Math.max(first!.row,end!.row);
@@ -225,7 +229,7 @@ function movedA1Areas(endpoints: DecoratedA1Reference[], move: Record<string, an
     if (movedTop===top && movedBottom===bottom && movedLeft===left && movedRight===right) {
         return area(nextPrefix,first!.row+move.rowDelta,first!.column+move.columnDelta,end!.row+move.rowDelta,end!.column+move.columnDelta);
     }
-    const movedRange = [movedTop+move.rowDelta,movedLeft+move.columnDelta,movedBottom+move.rowDelta,movedRight+move.columnDelta];
+    const movedRange:[number, number, number, number] = [movedTop+move.rowDelta,movedLeft+move.columnDelta,movedBottom+move.rowDelta,movedRight+move.columnDelta];
     const pieces=[];
     const append=(r1: number,c1: number,r2: number,c2: number)=>{
         if (r1>r2 || c1>c2) return;
@@ -242,7 +246,7 @@ function movedA1Areas(endpoints: DecoratedA1Reference[], move: Record<string, an
     };
     append(top,left,movedTop-1,right);
     append(movedTop,left,movedBottom,movedLeft-1);
-    pieces.push(area(nextPrefix,...movedRange as [number, number, number, number]));
+    pieces.push(area(nextPrefix,...movedRange));
     append(movedTop,movedRight+1,movedBottom,right);
     append(movedBottom+1,left,bottom,right);
     if (pieces.length===1) return pieces[0];
@@ -279,13 +283,14 @@ function a1RangeToken(formula: string, start: number): { readonly value: string;
         return first;
     return { value: formula.slice(start, second.end), end: second.end };
 }
-function rewriteGridReference(value: string, mutation: XlsxFormulaGridMutation, orthogonal: any, qualifier = ''): string {
+function rewriteGridReference(value: string, mutation: XlsxFormulaGridMutation, orthogonal: XlsxFormulaGridRewriteOptions['orthogonal'], qualifier = ''): string {
     if (orthogonal) return rewriteBandedGridReference(value, mutation, orthogonal, qualifier)!;
     return qualifier + rewriteWholeGridReference(value, mutation);
 }
-function rewriteBandedGridReference(value: string, mutation: XlsxFormulaGridMutation, orthogonal: Record<string, any>, qualifier: string) {
+function rewriteBandedGridReference(value: string, mutation: XlsxFormulaGridMutation, orthogonal: NonNullable<XlsxFormulaGridRewriteOptions['orthogonal']>, qualifier: string) {
     if (a1RangeToken(value, 0)?.end !== value.length) return qualifier + value;
     const [first, last] = value.split(':').map(parseDecoratedA1Reference);
+    if(!first)return qualifier+value;
     const end = last ?? first;
     const axis = mutation.axis;
     const opposite = axis === 'row' ? 'column' : 'row';
@@ -297,8 +302,8 @@ function rewriteBandedGridReference(value: string, mutation: XlsxFormulaGridMuta
     const parts: string[] = [];
     const append = (min: number, max: number, from: number, to: number) => {
         if (min>max || from>to || from>maximum) return;
-        const start = formatDecoratedA1Reference({ ...first,[opposite]:min } as DecoratedA1Reference,axis,from);
-        const finish = formatDecoratedA1Reference({ ...end,[opposite]:max } as DecoratedA1Reference,axis,Math.min(to,maximum));
+        const start = formatDecoratedA1Reference({ ...first,[opposite]:min },axis,from);
+        const finish = formatDecoratedA1Reference({ ...end,[opposite]:max },axis,Math.min(to,maximum));
         parts.push(qualifier+(last ? start+':'+finish : start));
     };
     append(first![opposite],overlapStart-1,first![axis],end![axis]);
@@ -311,7 +316,8 @@ function rewriteWholeGridReference(value: string, mutation: XlsxFormulaGridMutat
     if (/^\$?[A-Z]{1,3}:\$?[A-Z]{1,3}$/iu.test(value)) {
         if (mutation.axis !== 'column')
             return value;
-        const [left, right] = (value.split(':')) as [string, string];
+        const [left,right]=value.split(':');
+        if(!left || !right)return value;
         const start = parseWholeColumn(left);
         const end = parseWholeColumn(right);
         const transformed = transformXlsxGridInterval(start.coordinate, end.coordinate, mutation);
@@ -322,7 +328,8 @@ function rewriteWholeGridReference(value: string, mutation: XlsxFormulaGridMutat
     if (/^\$?[1-9]\d*:\$?[1-9]\d*$/u.test(value)) {
         if (mutation.axis !== 'row')
             return value;
-        const [left, right] = (value.split(':')) as [string, string];
+        const [left,right]=value.split(':');
+        if(!left || !right)return value;
         const start = parseWholeRow(left);
         const end = parseWholeRow(right);
         const transformed = transformXlsxGridInterval(start.coordinate, end.coordinate, mutation);
@@ -442,25 +449,37 @@ function bracketEnd(formula: string, start: number): number {
 // Three-dimensional references are positional. Plain moves can stay on
 // the sheet-order fast path, while moving an endpoint across the other
 // endpoint also changes OOXML formula hosts.
-const sheetSpanWorkbooks = new WeakMap();
-export function hasXlsxSheetSpans(ast: SpreadsheetSnapshot) {
-    if (sheetSpanWorkbooks.has(ast)) return sheetSpanWorkbooks.get(ast);
-    const span = (value: string) => typeof value === 'string' && value.includes('!') && value.includes(':')
+type SpanSheet = {
+    pages?:{formulas:number};
+    cells?:readonly {formula?:{text?:string}}[];
+    tables?:readonly {columns:readonly {calculatedColumnFormula?:{text?:string};totalsRowFormula?:{text?:string}}[]}[];
+    sparklines?:readonly {dataFormula?:string}[];
+    sparklineGroups?:readonly {dateAxisFormula?:string}[];
+    dataValidations?:readonly {formula1?:string;formula2?:string}[];
+    conditionalFormattingRules?:readonly {formulas?:readonly string[]}[];
+    drawings?:readonly {chart?:{plots?:readonly {series?:readonly Record<string,unknown>[]}[]}}[];
+};
+type SpanSource={worksheets:ReadonlyMap<string,SpanSheet>;workbook:{definedNames:readonly {formula:string}[]}};
+const sheetSpanWorkbooks = new WeakMap<SpanSource,boolean>();
+export function hasXlsxSheetSpans(ast: SpanSource) {
+    const cached=sheetSpanWorkbooks.get(ast);
+    if (cached!==undefined)return cached;
+    const span = (value: unknown) => typeof value === 'string' && value.includes('!') && value.includes(':')
         && /(?:'(?:[^']|'')+:(?:[^']|'')+'|[\p{L}\p{N}_.]+:[\p{L}\p{N}_.]+)!/u.test(value);
     const found = ast.workbook.definedNames.some((name: {formula:string}) => span(name.formula))
         || [...ast.worksheets.values()].some(sheet =>
-            (!sheet.pages || sheet.pages.formulas) && sheet.cells?.some((cell: Record<string, any>) => span(cell.formula?.text))
-            || sheet.tables?.some((t: Record<string, any>) => t.columns.some((c: Record<string, any>) => span(c.calculatedColumnFormula?.text) || span(c.totalsRowFormula?.text)))
-            || sheet.sparklines?.some((line: Record<string, any>) => span(line.dataFormula))
-            || sheet.sparklineGroups?.some((group: Record<string, any>) => span(group.dateAxisFormula))
-            || sheet.dataValidations?.some((rule: Record<string, any>) => span(rule.formula1) || span(rule.formula2))
-            || sheet.conditionalFormattingRules?.some((rule: Record<string, any>) => rule.formulas?.some(span))
-            || sheet.drawings?.some((drawing: Record<string, any>) => drawing.chart?.plots?.some((plot: Record<string, any>) => plot.series?.some((series: any) =>
-                Object.entries(series).some(([key,text]) => key.endsWith('Formula') && span(text as string))))));
+            (!sheet.pages || sheet.pages.formulas) && sheet.cells?.some(cell => span(cell.formula?.text))
+            || sheet.tables?.some(t => t.columns.some(c => span(c.calculatedColumnFormula?.text) || span(c.totalsRowFormula?.text)))
+            || sheet.sparklines?.some(line => span(line.dataFormula))
+            || sheet.sparklineGroups?.some(group => span(group.dateAxisFormula))
+            || sheet.dataValidations?.some(rule => span(rule.formula1) || span(rule.formula2))
+            || sheet.conditionalFormattingRules?.some(rule => rule.formulas?.some(span))
+            || sheet.drawings?.some(drawing => drawing.chart?.plots?.some(plot => plot.series?.some(series =>
+                Object.entries(series).some(([key,text]) => key.endsWith('Formula') && span(text))))));
     sheetSpanWorkbooks.set(ast, found);
     return found;
 }
-export function rewriteXlsxSheetReferences(entries: Map<string, Uint8Array>, oldName: string, newName: string | null, partPaths?: ReadonlySet<string>, orderChange: Record<string, any> | undefined = undefined): readonly string[] {
+export function rewriteXlsxSheetReferences(entries: Map<string, Uint8Array>, oldName: string, newName: string | null, partPaths?: ReadonlySet<string>, orderChange?: OrderChange): readonly string[] {
     const changedParts: string[] = [];
     const passive=detachedFormulaParts(entries);
     for (const partPath of [...entries.keys()].sort()) {
@@ -473,7 +492,7 @@ export function rewriteXlsxSheetReferences(entries: Map<string, Uint8Array>, old
         let changed = !partPaths && !orderChange && newName !== undefined &&
             renameDashboardCaption(document.children.find(node=>node.kind==='element'),oldName,newName!);
         visitFormulaElements(document, (element) => {
-            if (!orderChange?.move && element.name.localName==='dataRefs') changed = rewriteConsolidationSources(element as Parameters<typeof rewriteConsolidationSources>[0],oldName,newName) || changed;
+            if (!orderChange?.move && element.name.localName==='dataRefs') changed = rewriteConsolidationSources(element,oldName,newName) || changed;
             changed = rewriteFormulaHost(element, text => rewriteXlsxFormulaSheetReference(text, oldName, newName, orderChange)) || changed;
         });
         if (!changed)
@@ -518,7 +537,7 @@ function freezeLinkedCells(document: OoxmlXmlDocument, ns: string, removedIndex:
     }
     return changed;
 }
-export function rewriteXlsxExternalReferenceIndexes(entries: Map<string, Uint8Array>, removedOneBasedIndex: number, freeze: Record<string, any>): readonly string[] {
+export function rewriteXlsxExternalReferenceIndexes(entries: Map<string, Uint8Array>, removedOneBasedIndex: number, freeze?: {namespace:string;worksheets:ReadonlySet<string>}): readonly string[] {
     if (!Number.isSafeInteger(removedOneBasedIndex) || removedOneBasedIndex <= 0) {
         throw new TypeError(`XLSX external reference index must be positive: ${removedOneBasedIndex}`);
     }
@@ -543,7 +562,7 @@ export function rewriteXlsxExternalReferenceIndexes(entries: Map<string, Uint8Ar
     }
     return Object.freeze(changedParts);
 }
-export function rewriteXlsxFormulaExternalReferenceIndex(formula: string, removedOneBasedIndex: number, onRemoved: any): string {
+export function rewriteXlsxFormulaExternalReferenceIndex(formula: string, removedOneBasedIndex: number, onRemoved?:()=>void): string {
     let output = '';
     let index = 0;
     while (index < formula.length) {
@@ -576,7 +595,7 @@ export function rewriteXlsxFormulaExternalReferenceIndex(formula: string, remove
     }
     return output;
 }
-function rewriteExternalToken(value: string, removedIndex: number, quoted: boolean, onRemoved: (...args: any[]) => any): string {
+function rewriteExternalToken(value: string, removedIndex: number, quoted: boolean, onRemoved?:()=>void): string {
     const match = /^\[(\d+)\](.*)$/u.exec(value);
     if (!match)
         return quoted ? quoteSheetToken(value) : value;
@@ -599,7 +618,7 @@ function unquotedExternalToken(formula: string, start: number): { value: string;
         return undefined;
     return { value: formula.slice(start, index), end: index };
 }
-export function rewriteXlsxFormulaSheetReference(formula: string, oldName: string, newName: string | null, orderChange: Record<string, any> | undefined = undefined): string {
+export function rewriteXlsxFormulaSheetReference(formula: string, oldName: string, newName: string | null, orderChange?: OrderChange): string {
     if (!formula.includes('!')) return formula;
     let output = '';
     let index = 0;
@@ -632,7 +651,7 @@ export function rewriteXlsxFormulaSheetReference(formula: string, oldName: strin
         const quoted = character === "'" ? quotedSheetToken(formula, index) : undefined;
         const token = quoted ?? unquotedSheetToken(formula, index);
         if (token) {
-            const qualifier = rewriteSheetToken(token.value, oldName, newName, Boolean(quoted), orderChange!);
+            const qualifier = rewriteSheetToken(token.value, oldName, newName, Boolean(quoted), orderChange);
             const begin = token.end + 1;
             output += qualifier + '!';
             if (qualifier === '#REF') {
@@ -649,7 +668,7 @@ export function rewriteXlsxFormulaSheetReference(formula: string, oldName: strin
     }
     return output;
 }
-function rewriteSheetToken(value: string, oldName: string, newName: string | null, wasQuoted: boolean, orderChange: Record<string, any>): string {
+function rewriteSheetToken(value: string, oldName: string, newName: string | null, wasQuoted: boolean, orderChange?: OrderChange): string {
     if (value.includes('['))
         return wasQuoted ? quoteSheetToken(value) : value;
     const endpoints = value.split(':');
@@ -661,15 +680,15 @@ function rewriteSheetToken(value: string, oldName: string, newName: string | nul
         if (endpoints.length === 2 && !sameSheetName(endpoints[0]!, endpoints[1]!)) {
             const match = sameSheetName(endpoints[0]!, oldName) ? 0 : 1;
             const { sheets, position, move } = orderChange;
-            const first = sheets.findIndex((s: Record<string, any>) => sameSheetName(s.name, oldName));
-            const other = sheets.findIndex((s: Record<string, any>) => sameSheetName(s.name, endpoints[1 - match]!));
+            const first = sheets.findIndex((s) => sameSheetName(s.name, oldName));
+            const other = sheets.findIndex((s) => sameSheetName(s.name, endpoints[1 - match]!));
             if (first >= 0 && other >= 0) {
                 if (move && (first < other ? position < other : position > other)) return same;
                 // Delete an endpoint, or move it across its opposite endpoint.
                 // Retain the remaining interval in its original direction.
                 const neighbor = first + Math.sign(other - first);
-                endpoints[match] = sheets[neighbor].name;
-                return quoteSheetToken(neighbor === other ? sheets[other].name : endpoints.join(':'));
+                endpoints[match] = sheets[neighbor]!.name;
+                return quoteSheetToken(neighbor === other ? sheets[other]!.name : endpoints.join(':'));
             }
         }
         if (orderChange.move) return same;

@@ -12,7 +12,7 @@ export type XlsxFormulaEnvironment = { externalVersion?:string|number;clockVersi
 type CellDetails = {
   row: number; column: number; value: () => import('./calculationTypes.js').FormulaValue; hasFormula: boolean; columnWidth: number;
   worksheet: string; path?: string;
-  style?: { numberFormat?: { code: string }; alignment?: { horizontal?: string }; protection?: { locked?: boolean } };
+  style?: { numberFormat?: { code?: string }; alignment?: { horizontal?: string }; protection?: { locked?: boolean } };
 };
 
 const number = (value: number): Value => ({ kind: 'number', value });
