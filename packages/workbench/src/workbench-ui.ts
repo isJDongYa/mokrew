@@ -515,6 +515,7 @@ export const words = {
   executionCount: ['{count} 项操作', '{count} actions'],
   executionSingle: ['1 项操作', '1 action'],
   executionFailures: ['{count} 项未完成', '{count} unsuccessful'],
+  turnEndedAt: ['结束于 {time}', 'Ended at {time}'],
   executionElapsed: ['用时 {seconds} 秒', '{seconds}s'],
   executionTool: ['正在{action}', 'Running · {action}'],
   executionTools: ['正在执行操作', 'Running actions'],

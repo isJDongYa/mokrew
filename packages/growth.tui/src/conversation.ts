@@ -1,7 +1,7 @@
 import type { Input, Session, Turn } from '@mokrew/contracts/schema';
 import { questionHistory } from '@mokrew/contracts/questions';
 import { referenceLabel } from '@mokrew/contracts/references';
-import { terminalReply, turnOutcomeLabel } from '@mokrew/workbench/session-ui';
+import { localCalendarDay, terminalReply, turnEndTime, turnOutcomeLabel } from '@mokrew/workbench/session-ui';
 import type { TuiLineViewport, TuiMarkdownRow, TuiSurface } from '@mokrew/contracts/tui';
 import type { Label, Snapshot } from '@mokrew/workbench/workbench-ui';
 import type { Tone } from './view.js';
@@ -41,7 +41,7 @@ function sameInput(a: Input, b: Input): boolean {
 }
 
 function sameTranscript(a: Turn, b: Turn): boolean {
-  return a === b || a.id === b.id && a.status === b.status && sameInput(a.input, b.input)
+  return a === b || a.id === b.id && a.status === b.status && a.endedAt === b.endedAt && sameInput(a.input, b.input)
     && a.interruptedText === b.interruptedText && a.failureCode === b.failureCode
     && a.steps.length === b.steps.length && a.steps.every((step, index) => {
       const other = b.steps[index];
@@ -57,6 +57,7 @@ function sameTranscript(a: Turn, b: Turn): boolean {
 
 interface ConversationHistory {
   turns: readonly Turn[];
+  today: string;
   settled: number;
   width: number;
   language: string;
@@ -98,7 +99,7 @@ export class ConversationBody {
     return rows;
   }
 
-  private rows(snapshot: Snapshot, session: Session, turn: Turn, width: number, tr: Translator): Row[] {
+  private rows(snapshot: Snapshot, session: Session, turn: Turn, width: number, tr: Translator, today: string): Row[] {
     const rows: Row[] = [];
     const block = (id: string, content: Row[], separate = false) => {
       if (!content.length) return;
@@ -140,6 +141,11 @@ export class ConversationBody {
     if (turn.goalCheck?.status === 'failed') {
       block(turn.id + ':check-error', this.prose(tr('goalCheckUnavailable'), inner, 'danger'), true);
     }
+    const end = turnEndTime(turn, today);
+    if (end) {
+      const label = tr('turnEndedAt', { time: end.short });
+      block(turn.id + ':end', this.prose(this.surface.textWidth(label) <= inner ? label : end.short, inner, 'muted'));
+    }
     rows.push({ text: '' });
     return rows;
   }
@@ -154,11 +160,12 @@ export class ConversationBody {
   }
 
   private history(snapshot: Snapshot, session: Session, width: number, language: string, tr: Translator): ConversationHistory {
+    const today = localCalendarDay();
     const cached = this.caches.get(session.id);
-    if (cached?.turns === session.turns && cached.width === width && cached.language === language) return cached;
+    if (cached?.turns === session.turns && cached.today === today && cached.width === width && cached.language === language) return cached;
     // Runtime snapshots can contain new objects after a draft or settings write.
     // Retain the completed display blocks if the transcript prefix is identical.
-    const reuse = cached?.width === width && cached.language === language
+    const reuse = cached?.width === width && cached.today === today && cached.language === language
       && session.turns.length >= cached.settled && cached.offsets.every((_offset, i) => {
         const turn = session.turns[i]!;
         return settled(turn, session.activeTurnId) && sameTranscript(cached.turns[i]!, turn);
@@ -171,13 +178,13 @@ export class ConversationBody {
     for (; count < session.turns.length; count++) {
       const turn = session.turns[count]!;
       if (!settled(turn, session.activeTurnId)) break;
-      const rows = this.rows(snapshot, session, turn, width, tr);
+      const rows = this.rows(snapshot, session, turn, width, tr, today);
       offsets.push({ id: turn.id, line: index.length });
       this.indexBlocks(blocks, rows, index.length);
       index.append(rows);
       for (const row of rows) if (row.wide) columns = Math.max(columns, this.surface.textWidth(row.text));
     }
-    const history = { turns: session.turns, settled: count, width, language, columns, index, offsets, blocks };
+    const history = { turns: session.turns, today, settled: count, width, language, columns, index, offsets, blocks };
     this.caches.delete(session.id);
     this.caches.set(session.id, history);
     if (this.caches.size > 8) this.caches.delete(this.caches.keys().next().value!);
@@ -192,7 +199,7 @@ export class ConversationBody {
     let columns = history.columns;
     for (const turn of session.turns.slice(history.settled)) {
       offsets.push({ id: turn.id, line: history.index.length + tail.length });
-      const rows = this.rows(snapshot, session, turn, width, tr);
+      const rows = this.rows(snapshot, session, turn, width, tr, history.today);
       this.indexBlocks(blocks, rows, history.index.length + tail.length);
       tail.push(...rows);
       for (const row of rows) if (row.wide) columns = Math.max(columns, this.surface.textWidth(row.text));

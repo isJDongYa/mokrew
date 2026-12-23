@@ -46,6 +46,17 @@ try {
   const workspace = host.runtime.snapshot().defaultWorkspaceId;
   const sessions = await Promise.all(['First terminal', 'Second terminal'].map(name =>
     host.runtime.dispatch('session.new', { name, workspace })));
+  const endedAt = new Date(2024, 8, 5, 7, 8, 9).toISOString();
+  host.runtime.store.write(state => {
+    for (const { id } of sessions) {
+      state.sessions.find(item => item.id === id).turns.push({
+        id: 'turn-' + id, status: 'complete', stage: 'model', startedAt: endedAt, endedAt,
+        supplements: [], cancelledSupplements: [], children: [],
+        input: { requestId: 'request-' + id, source: { kind: 'user' }, at: endedAt, prompt: '', references: [], text: 'Shell test' },
+        steps: [{ kind: 'assistant', tools: [], text: 'Shell response' }],
+      });
+    }
+  });
   const terminals = sessions.map((session, index) => openShell(session.id, 'draft-' + index));
   try {
     await Promise.all(terminals.map(terminal => terminal.waitFor('draft-ready')));
@@ -69,7 +80,7 @@ function openShell(sessionId, body) {
   const script = [
     'mk ss new', 'mk msg ' + body, 'printf "draft-ready\\n"', 'read -r line',
     'mk message --json', 'mk session use ' + sessionId, 'printf "focus-ready\\n"', 'read -r line',
-    'mk status --json',
+    'mk ss ct', 'mk ss ct | cat', 'mk ss ct --json', 'mk status --json',
   ].join('\n');
   const terminal = spawnTerminal('bash', ['--noprofile', '--norc', '-ec', script], {
     env: { ...env, MOKREW_CLI_CONTEXT: '' }, name: 'xterm-256color', cols: 120, rows: 24,
@@ -92,6 +103,8 @@ function openShell(sessionId, body) {
     async result() {
       await until(() => exit !== undefined);
       assert.equal(exit, 0, output);
+      assert.equal(output.match(/Shell response\r?\n结束于 2024-09-05 07:08/gu)?.length, 1, output);
+      assert.equal(output.match(/结束于/gu)?.length, 1, 'Piped and JSON output must not contain the display clock');
       return output.split(/\r?\n/u).filter(line => line.startsWith('{')).map(line => JSON.parse(line));
     },
   };

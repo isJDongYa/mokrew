@@ -485,9 +485,23 @@ export async function checkConversation(web, project, navigation, markdown, fixt
   await shot('conversation-execution');
   const footer = 'document.querySelector(".turn:last-child .turn-actions")';
   await until(() => evaluate(`${footer}?.querySelectorAll('button').length === 2`), 'one copy row follows the whole answer');
+  const finished = (await runtime.dispatch('session.show', { id: initial.sessionId })).turns.at(-1);
+  const time = await evaluate(`(() => {
+    const nodes = ${footer}.closest('.turn').querySelectorAll('time.turn-ended-at');
+    const node = nodes[0];
+    return { count: nodes.length, iso: node?.dateTime, text: node?.textContent, title: node?.title,
+      label: node?.getAttribute('aria-label'), visible: !!node?.getClientRects().length };
+  })()`);
+  assert.equal(time.count, 1);
+  assert.equal(time.iso, new Date(finished.endedAt).toISOString());
+  assert.ok(time.visible);
+  assert.match(time.text, /\d\d:\d\d$/u);
+  assert.match(time.title, /^Ended at .*\d\d:\d\d:\d\d$/u);
+  assert.equal(time.label, time.title);
   assert.equal(await evaluate('document.querySelector(".response .message-actions")'), null);
   await evaluate(`${footer}.querySelector('[aria-label="Copy turn as plain text"]').click()`);
   const copiedText = await evaluate('navigator.clipboard.readText()');
+  assert.ok(!copiedText.includes(time.text));
   assert.match(copiedText, /Review complete[\s\S]*Fixture complete/);
   assert.doesNotMatch(copiedText, /### Review complete|\x60{3}|Check the execution before composing the answer|raw terminal|Preview hit/);
   await evaluate(`${footer}.querySelector('[aria-label="Copy turn as Markdown"]').click()`);

@@ -140,6 +140,7 @@ try {
   await wait('切换会话');
   terminal.write('Paged history\r');
   await top('Paged history');
+  await screen.wait(frame => /结束于 \d{4}-\d\d-\d\d \d\d:\d\d/u.test(frame), 'Historical turns include their local end date');
   terminal.write(':copy\r');
   await wait('模型回复');
   terminal.write('\r');
@@ -392,6 +393,7 @@ try {
   assert.ok(screen.text().includes('仅此文件 · 当前会话'), 'reopening defaults to a narrow grant');
   click('允许并记住');
   await wait('Complete answer', 'The reply is visible before the final event');
+  assert.doesNotMatch(screen.text().split('Complete answer').at(-1), /结束于 \d/u);
   assert.equal(activity().length, 1);
   assert.doesNotMatch(screen.text(), /Hidden live thought|思考过程|ok\.txt/u);
   const streamed = screen.lines().findIndex(line => line.includes('Complete answer'));
@@ -405,6 +407,7 @@ try {
   release.resolve();
   await wait(answer, 'Full final reply');
   await wait('Queue drained.');
+  await screen.wait(frame => /Queue drained\.[\s\S]*结束于 \d\d:\d\d/u.test(frame), 'Queued turn ends with a clock time');
   assert.ok(prompts.every(body => body.includes('TUI review for ' + project.name + '.')));
   assert.ok(!screen.text().includes(selectedPrompt + ' ▾'));
   click('输入详情');

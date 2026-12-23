@@ -1,7 +1,7 @@
 import type { Input, MediaBlock, Receipt, Session, ToolCall, Turn } from '@mokrew/contracts/schema';
 import { referenceLabel } from '@mokrew/contracts/references';
 import { canAssociateWorkspace, checkingGoal, resumableTurn } from '@mokrew/contracts/schema';
-import { confirmSubmission, turnOutcomeLabel, withoutSubmission } from '@mokrew/workbench/session-ui';
+import { confirmSubmission, localCalendarDay, turnEndTime, turnOutcomeLabel, withoutSubmission } from '@mokrew/workbench/session-ui';
 import { approvalForSession } from '@mokrew/workbench/approval-ui';
 import type { TurnDiagnostic } from '@mokrew/workbench/session-ui';
 import { sessionTreeRows } from '@mokrew/workbench/workbench';
@@ -286,7 +286,7 @@ function renderReply(app: Workbench, text: string): RenderedMarkdown {
   return rendered;
 }
 
-function turnActions(app: Workbench, turn: Turn, diagnostics: readonly TurnDiagnostic[] = [],
+function turnActions(app: Workbench, turn: Turn, today: string, diagnostics: readonly TurnDiagnostic[] = [],
   resume?: HTMLButtonElement): HTMLElement | undefined {
   const copyable = ['complete', 'failed', 'stopped'].includes(turn.status)
     && (turn.interruptedText?.trim() || turn.steps.some(step => step.kind === 'assistant'
@@ -295,7 +295,8 @@ function turnActions(app: Workbench, turn: Turn, diagnostics: readonly TurnDiagn
   if (outcome && !diagnostics.some(item => item.level === 'error')) {
     diagnostics = [{ level: turn.status === 'failed' ? 'error' : 'warning', message: app.tr(outcome) }, ...diagnostics];
   }
-  if (!copyable && !resume && !diagnostics.length) return undefined;
+  const end = turnEndTime(turn, today);
+  if (!copyable && !resume && !diagnostics.length && !end) return undefined;
 
   function copy(markdown: boolean): void {
     const parts: string[] = [];
@@ -329,6 +330,13 @@ function turnActions(app: Workbench, turn: Turn, diagnostics: readonly TurnDiagn
       notices.append(row);
     }
     footer.append(notices);
+  }
+  if (end) {
+    const time = element('time', 'turn-ended-at', end.short);
+    time.dateTime = end.iso;
+    time.title = app.tr('turnEndedAt', { time: end.full });
+    time.setAttribute('aria-label', time.title);
+    footer.append(time);
   }
   return footer;
 }
@@ -495,7 +503,8 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
     const stream = id ? app.state?.streams[id] : undefined;
     const terminal = id ? app.state?.terminalStreams[id] : undefined;
     const openPages = app.state?.browser.filter(page => page.sessionId === id).map(page => page.id) ?? [];
-    const stamp = JSON.stringify([app.language, session?.workspaceId, session?.turns, session?.queue, session?.goal?.id, session?.goal?.status, stream, terminal, openPages,
+    const today = localCalendarDay();
+    const stamp = JSON.stringify([app.language, today, session?.workspaceId, session?.turns, session?.queue, session?.goal?.id, session?.goal?.status, stream, terminal, openPages,
       retryableTurnId, diagnostics && [...diagnostics]]);
     if (stamp === latest && !older) return;
     latest = stamp;
@@ -516,7 +525,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
         const retryable = turn.id === retryableTurnId;
         const notices = diagnostics?.get(turn.id);
         const edit = turn.input.directive === 'goal' ? Boolean(turn.goalId && turn.goalId === session.goal?.id) : turn === editable;
-        const turnStamp = JSON.stringify([app.language, turn, session.workspaceId, edit, turn === completed, stream?.turnId === turn.id ? stream : undefined,
+        const turnStamp = JSON.stringify([app.language, today, turn, session.workspaceId, edit, turn === completed, stream?.turnId === turn.id ? stream : undefined,
           terminal?.turnId === turn.id ? terminal : undefined, turnPages, retryable, notices]);
         const last = renderedTurns.get(turn.id);
         if (last?.stamp === turnStamp) { groups.push(last.group); continue }
@@ -587,7 +596,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
           rows.push(mediaStatus(app, stream.media));
         }
         if (turn.interruptedText) reply('interrupted', turn.interruptedText, false);
-        const actions = turnActions(app, turn, notices, retryable ? resume : undefined);
+        const actions = turnActions(app, turn, today, notices, retryable ? resume : undefined);
         if (actions) rows.push(actions);
         if (turn.goalCheck) {
           current.goalCheck = goalFooter(app, session, turn.goalCheck, last?.goalCheck, turn === completed ? composer.viewGoal : undefined);

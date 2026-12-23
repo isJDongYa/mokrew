@@ -125,6 +125,26 @@ const failureLabels = {
   'model-rate-limit': 'turnRateLimit', 'model-http': 'turnServiceError', 'system-prompt': 'turnPromptError',
 } as const satisfies Record<NonNullable<Turn['failureCode']>, Label>;
 
+const twoDigits = (value: number) => String(value).padStart(2, '0');
+
+export function localCalendarDay(date = new Date()): string {
+  return [date.getFullYear(), twoDigits(date.getMonth() + 1), twoDigits(date.getDate())].join('-');
+}
+
+/** The runtime records the end of the whole turn, including tool calls and interruptions. */
+export function turnEndTime(turn: Pick<Turn, 'status' | 'endedAt'>, today = localCalendarDay()) {
+  if (!turn.endedAt || (turn.status !== 'complete' && turn.status !== 'failed' && turn.status !== 'stopped')) return;
+  const end = new Date(turn.endedAt);
+  if (!Number.isFinite(end.getTime())) return;
+  const day = localCalendarDay(end);
+  const clock = twoDigits(end.getHours()) + ':' + twoDigits(end.getMinutes());
+  return {
+    iso: end.toISOString(),
+    short: day === today ? clock : day + ' ' + clock,
+    full: day + ' ' + clock + ':' + twoDigits(end.getSeconds()),
+  };
+}
+
 export function turnOutcomeLabel(turn: Turn): Label | undefined {
   if (turn.status !== 'failed' && turn.status !== 'stopped') return;
   if (turn.steps.some(step => step.kind === 'assistant' && step.tools.some(tool => tool.uncertainty))) return 'turnUncertain';

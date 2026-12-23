@@ -405,6 +405,15 @@
 .message-actions { display: inline-flex; align-items: center; gap: 2px }
 .turn-actions { flex-wrap: wrap; align-items: flex-start; max-inline-size: 100%; gap: 4px }
 .turn-actions > .message-action { flex: none }
+.turn-ended-at {
+  align-self: center;
+  color: var(--muted);
+  font-size: var(--ui-font-size);
+  font-variant-numeric: tabular-nums;
+  line-height: 24px;
+  white-space: nowrap;
+}
+.message-action + .turn-ended-at { margin-inline-start: 4px }
 .message-action {
   --control-size: 24px;
   color: var(--muted);

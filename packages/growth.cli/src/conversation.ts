@@ -5,7 +5,7 @@ import { diagnosticMessage, sendConfirmationMs } from '@mokrew/contracts/diagnos
 import { pendingMessages } from '@mokrew/contracts/pending';
 import { checkingGoal, sessionPermissionMode } from '@mokrew/contracts/schema';
 import { executionElapsed, executionLabel } from '@mokrew/workbench/tool-ui';
-import { sessionInputs, terminalReply, turnOutcomeLabel } from '@mokrew/workbench/session-ui';
+import { sessionInputs, terminalReply, turnEndTime, turnOutcomeLabel } from '@mokrew/workbench/session-ui';
 import { approvalForSession } from '@mokrew/workbench/approval-ui';
 import { say, type Label, type Snapshot } from '@mokrew/workbench/workbench-ui';
 import { connectionInterrupted, type Client } from '@mokrew/tree/transport';
@@ -121,6 +121,12 @@ function deliveredReply(turn?: Turn): string {
 
 export function interactiveTerminal(json: boolean) {
   return !json && Boolean(process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY);
+}
+
+export function terminalTurnText(text: string, turn: Turn | undefined, json: boolean): string {
+  if (!turn || !interactiveTerminal(json)) return text;
+  const end = turnEndTime(turn);
+  return end ? [text, tr('turnEndedAt', { time: end.short })].filter(Boolean).join('\n') : text;
 }
 
 function liveDisplay(controller: AbortController, json: boolean) {
@@ -247,7 +253,7 @@ export async function waitForReply(client: Client, receipt: Receipt, json: boole
           const reply = replyText(turn);
           const label = { complete: '已完成', partial: '部分完成', paused: '已暂停', blocked: '已阻塞' }[goal.status];
           return { data: { ...progress.receipt, state: goal.status, goal, reply, diagnostic: progress.diagnostic },
-            text: ['目标 · ' + label, goal.reason, progress.diagnostic?.message, deliveredReply(turn)].filter(Boolean).join('\n'),
+            text: terminalTurnText(['目标 · ' + label, goal.reason, progress.diagnostic?.message, deliveredReply(turn)].filter(Boolean).join('\n'), turn, json),
             exit: goal.status === 'complete' ? 0 : 1 };
         }
       }
@@ -257,9 +263,9 @@ export async function waitForReply(client: Client, receipt: Receipt, json: boole
         const diagnostic = progress.diagnostic;
         const outcome = turnOutcome(result.turn);
         const detail = { ...result.receipt, reply, diagnostic, outcome };
-        if (state === 'failed') return { data: detail, notice: diagnostic?.message ?? outcome ?? '轮次失败', exit: 1 };
-        if (state === 'cancelled') return { data: detail, notice: outcome ?? '轮次已停止' };
-        return { data: detail, text: deliveredReply(result.turn) };
+        if (state === 'failed') return { data: detail, notice: terminalTurnText(diagnostic?.message ?? outcome ?? '轮次失败', result.turn, json), exit: 1 };
+        if (state === 'cancelled') return { data: detail, notice: terminalTurnText(outcome ?? '轮次已停止', result.turn, json) };
+        return { data: detail, text: terminalTurnText(deliveredReply(result.turn), result.turn, json) };
       }
       if (!display.keyboard && reviewKey || progress.toolName?.startsWith('mcp_') || progress.toolName === 'subtask_wait') {
         const snapshot = await read<Snapshot>('runtime.snapshot', {});

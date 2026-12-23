@@ -19,7 +19,7 @@ import { Context } from './context.js';
 import { answerQuestions, listQuestions } from './questions.js';
 import { pendingQuestions, questionHistory } from '@mokrew/contracts/questions';
 import { activeTurn, approvalTarget, interactiveTerminal, pendingApprovals, progressLabels, readProgress, replyText,
-  safeTerminal, sessionStatus, turnOutcome, waitForReply } from './conversation.js';
+  safeTerminal, sessionStatus, terminalTurnText, turnOutcome, waitForReply } from './conversation.js';
 import type { RequestState, Result } from './conversation.js';
 import { selectNumber } from './profile.js';
 
@@ -213,7 +213,7 @@ async function sessionContent(context: Context, input: Input, archive?: Session)
       const outcome = turnOutcome(turn);
       if (outcome) lines.push(outcome);
       if (turn.goalCheck?.status === 'failed') lines.push(say('zh-CN', 'goalCheckUnavailable'));
-      return lines.filter(Boolean).join('\n');
+      return terminalTurnText(lines.filter(Boolean).join('\n'), turn, input.json);
     });
     return show(undefined, transcript.join('\n\n'));
   }

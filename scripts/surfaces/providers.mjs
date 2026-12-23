@@ -104,6 +104,8 @@ export async function checkProviders(web, project, openChat, composer, fixtures,
   assert.equal(await evaluate(`${retry}.textContent`), '');
   assert.equal(await evaluate(`${retry}.hasAttribute('data-hint')`), false);
   assert.equal(await diagnostic(failedTurnId), 'Turn failed', 'a reopened turn retains its outcome without the provider message');
+  const turnTimes = () => evaluate(`[...document.querySelectorAll('.turn[data-turn="${failedTurnId}"] time.turn-ended-at')].map(node => node.dateTime)`);
+  assert.deepEqual(await turnTimes(), [new Date(failedChat.turns.at(-1).endedAt).toISOString()]);
   assert.doesNotMatch(await evaluate('document.querySelector(".messages").innerText'), /has been removed|is unsupported/u);
   await evaluate(`document.querySelector('.composer-thinking').click()`);
   await evaluate(`document.querySelector(${JSON.stringify(menuAction('max'))}).click()`);
@@ -122,6 +124,8 @@ export async function checkProviders(web, project, openChat, composer, fixtures,
   await until(async () => !(await diagnostic(failedTurnId))
     && await evaluate(`!document.querySelector(${JSON.stringify(retryButton)})`),
   'the completed turn clears both the inline retry and its diagnostic');
+  const retried = (await runtime.dispatch('session.show', { id: errorChat.id })).turns.at(-1);
+  assert.deepEqual(await turnTimes(), [new Date(retried.endedAt).toISOString()]);
   assert.equal(replies.modelDirectoryLookups, 0);
   await sendFromComposer(groupedToolInput);
   await until(() => evaluate(`${activityButton}?.textContent.includes('3 actions')
