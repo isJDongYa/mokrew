@@ -478,6 +478,7 @@ export interface XlsxWorksheetModel {
   readonly tables: readonly import('./table.js').WorksheetTable[];
   reviewConversations: ThreadedReview['conversations'];
   cellPresentations: ReadonlyMap<string, XlsxCellPresentation>;
+  readonly dataConsolidate?:import('./consolidation.js').DataConsolidation;
   conditionalFormattingExtensionPriorities?: readonly number[];
   threadedComments: ThreadedReview['comments'];
   drawings: readonly XlsxWorksheetDrawing[];

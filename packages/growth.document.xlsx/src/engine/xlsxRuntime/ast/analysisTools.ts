@@ -1,6 +1,6 @@
-import type { CalculationContext, SpreadsheetSnapshot, XlsxWorkbookSheetModel, XlsxWorksheetCellModel } from '../spreadsheet/spreadsheetTypes.js';
+import type { CalculationContext, SpreadsheetDataToolView, XlsxWorkbookSheetModel, XlsxWorksheetCellModel } from '../spreadsheet/spreadsheetTypes.js';
 import type { XlsxCellRangeReference } from '@mokrew/document/opc/ooxml/index';
-import { containsSubtotal, dataToolContext } from './dataToolsView.js';
+import { containsSubtotal, dataToolContext, type RangeInput } from './dataToolsView.js';
 import { inPlaceSubtotalSettings, planInPlaceSubtotal } from './inPlaceSubtotal.js';
 import { assertXlsxPasteValues } from './foreignClipboard.js';
 import { XLSX_CELL_ERROR_CODES } from '../spreadsheet/cellContent.js';
@@ -9,20 +9,39 @@ import { xlsxFilterEffectRows } from './worksheetFilters.js';
 import { formatXlsxCellReference, MAX_XLSX_COLUMN, MAX_XLSX_ROW, parseXlsxCellRangeReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
 import { evaluateNumericAggregate } from '../spreadsheet/formulaCalculation.js';
 
+import { isList } from '../spreadsheet/array.js';
+import type { FormulaValue as Value } from '../spreadsheet/calculationTypes.js';
+
+export type SubtotalQuery = RangeInput & {
+  operation?:string; columns?:readonly number[]; groupColumn?:number; excludeHidden?:boolean;
+  replace?:boolean; pageBreaks?:boolean; summaryBelow?:boolean; remove?:boolean; language?:string;
+  destination?:string; allowOverwrite?:boolean; inPlace?:boolean; settingsOnly?:boolean;
+};
+type Snapshot = {book:string;name:string;values:readonly Value[]};
+type Source = {sheetId?:string;range?:string;snapshot?:Snapshot};
+type Consolidation = RangeInput & {operation?:string;destination?:string;sources?:readonly Source[];
+  useLeftColumn?:boolean;useTopRow?:boolean;link?:boolean;captureRange?:string};
+type CleanupRule = {kind:'trim'|'collapse-space'|'remove-controls'|'upper'|'lower'} |
+  {kind:'replace';find:string;replace:string} | {kind:'convert-number';preserveLeadingZeros?:boolean};
+type Cleanup = RangeInput & {rules?:readonly CleanupRule[];columns?:readonly number[];hasHeader?:boolean};
+type Analysis = SubtotalQuery & Consolidation & Cleanup & {view?:string};
+type Detail = {row:number;target?:number;values:Value[]};
+type Axis = Map<string,{index:number;label:Value}>;
+
 const maximumCells = 50_000;
 const ref = (row: number,column: number) => formatXlsxCellReference({row,column});
 const span = (start: string,end: string) => start===end ? start : start+':'+end;
-const text = (value: unknown) => ({kind:'text',value});
-const blank = () => ({kind:'blank'});
+const text = (value: string): Value => ({kind:'text',value});
+const blank = (): Value => ({kind:'blank'});
 const intersects = (a: XlsxCellRangeReference,b: XlsxCellRangeReference) => a.start.row<=b.end.row && a.end.row>=b.start.row && a.start.column<=b.end.column && a.end.column>=b.start.column;
-const occupied = (cell: XlsxWorksheetCellModel) => cell?.formula || cell?.content && (cell.content.kind as string | undefined)!=='blank' || cell?.metadata || cell?.phonetic;
-const display = (cell: Record<string, unknown>) => cell.kind==='error' ? cell.code : cell.value ?? null;
-const identity = (cell: Record<string, any>) => JSON.stringify([cell.kind,cell.kind==='text' ? cell.value.normalize('NFC').toLocaleLowerCase('und') : display(cell)]);
+const occupied = (cell: XlsxWorksheetCellModel|undefined) => cell?.formula || cell?.content || cell?.metadata || cell?.phonetic;
+const display = (cell: Value) => cell.kind==='error' ? cell.code : cell.value ?? null;
+const identity = (cell: Value) => JSON.stringify([cell.kind,cell.kind==='text' ? cell.value.normalize('NFC').toLocaleLowerCase('und') : display(cell)]);
 const qualify = (sheet: Pick<XlsxWorkbookSheetModel,'name'>,cell: string) => "'"+sheet.name.replaceAll("'","''")+"'!"+cell;
-const typed = (result: Record<string, unknown>,formula: string) => result.kind === 'text' ? formula
+const typed = (result: Value,formula?: string) => result.kind === 'text' ? formula
   ? {kind:'formulaString',value:result.value} : {kind:'inlineString',value:{kind:'plain',text:result.value}} : result;
 
-function aggregate(operation: string,values: any[]) {
+function aggregate(operation: string,values: Value[]): Value {
   if (operation === 'COUNTA') return {kind:'number',value:values.filter(value=>value.kind!=='blank').length};
   if (operation !== 'COUNT') {
     const error=values.find(value=>value.kind==='error');
@@ -31,14 +50,16 @@ function aggregate(operation: string,values: any[]) {
   return evaluateNumericAggregate(operation,values.filter(value=>value.kind==='number').map(value=>value.value));
 }
 
-function destinationFor(ast: SpreadsheetSnapshot,query: Record<string, any>) {
+function destinationFor(ast: SpreadsheetDataToolView,query: {sheetId?:string;destination?:string}) {
+  if (!query.sheetId || !query.destination) throw new Error('Destination worksheet is unavailable');
   const sheet=ast.worksheets.get(query.sheetId);
   if (!sheet || sheet.opaqueSource) throw new Error('Destination worksheet is unavailable');
   if (sheet.protection?.sheet) throw new Error('Destination worksheet is protected');
   return {sheet,point:parseXlsxCellReference(query.destination)};
 }
 
-function outputPlan(ast: SpreadsheetSnapshot,query: Record<string, any>,matrix: any[],meta: Record<string, any>,inputs: any[],schema: any) {
+function outputPlan<M>(ast: SpreadsheetDataToolView,query: {sheetId?:string;destination?:string},matrix: ReturnType<typeof item>[],
+  meta:M,inputs:readonly {sheet:{id:string};range:XlsxCellRangeReference}[],schema: ReturnType<typeof display>[]) {
   const {sheet,point}=destinationFor(ast,query);
   const width=matrix[0]?.fields.length ?? 0;
   const height=matrix.length;
@@ -48,22 +69,22 @@ function outputPlan(ast: SpreadsheetSnapshot,query: Record<string, any>,matrix: 
   const destination=span(ref(point.row,point.column),ref(point.row+height-1,point.column+width-1));
   const range=parseXlsxCellRangeReference(destination);
   const participants=inputs.filter(input=>input.sheet.id===sheet.id);
-  const blockers: any[]=[];
+  const blockers: string[]=[];
   if (participants.some(input=>intersects(input.range,range))) blockers.push('The output overlaps a source range');
-  for (const [structures,label] of [[sheet.mergedRanges,'merged range'],[sheet.tables,'native table']]) {
-    if (structures?.some((item: Record<string, any>)=>intersects(parseXlsxCellRangeReference(item.reference ?? item.range),range))) blockers.push('The output overlaps a '+label);
+  for (const [structures,label] of [[sheet.mergedRanges,'merged range'],[sheet.tables,'native table']] as const) {
+    if (structures?.some((item)=>intersects(parseXlsxCellRangeReference('reference' in item ? item.reference : item.range),range))) blockers.push('The output overlaps a '+label);
   }
   for (const table of ast.workbook.advancedData?.pivotTables ?? []) {
     if (table.sourcePart===sheet.partPath && table.location?.reference
         && intersects(parseXlsxCellRangeReference(table.location.reference),range)) blockers.push('The output overlaps a PivotTable');
   }
   const cells=new Map(sheet.cells.map((cell: XlsxWorksheetCellModel)=>[cell.reference,cell]));
-  const collisions: any[]=[];
-  const rows=matrix.map(({fields,kind}: Record<string, any>,index)=>({
-    kind,fields:fields.map(({value=blank(),formula}: Record<string, any>,offset: number)=>{
+  const collisions: string[]=[];
+  const rows=matrix.map(({fields,kind},index)=>({
+    kind,fields:fields.map(({value=blank(),formula},offset: number)=>{
       const cell=ref(point.row+index,point.column+offset);
-      const previous=cells.get(cell) as Record<string, any>;
-      if (occupied(previous as XlsxWorksheetCellModel)) collisions.push(cell);
+      const previous=cells.get(cell);
+      if (occupied(previous)) collisions.push(cell);
       if (previous?.formulaMembership || previous?.formula && previous.formula.kind!=='normal') {
         if (!blockers.includes('The output overlaps a grouped formula')) blockers.push('The output overlaps a grouped formula');
       }
@@ -73,13 +94,13 @@ function outputPlan(ast: SpreadsheetSnapshot,query: Record<string, any>,matrix: 
   return {sheet,rows,destination,collisions,blockers,meta,schema};
 }
 
-const field = (value: unknown,formula?: string) => ({value,formula});
-const item = (kind: string,fields: any[]) => ({kind,fields});
-const numberList = (values: any[],width: number) => Array.isArray(values) && values.length && new Set(values).size===values.length
+const field = (value: Value,formula?: string) => ({value,formula});
+const item = (kind: string,fields: ReturnType<typeof field>[]) => ({kind,fields});
+const numberList = (values: readonly number[],width: number) => isList(values) && values.length && new Set(values).size===values.length
   && values.every(value=>Number.isSafeInteger(value) && value>=1 && value<=width);
 
 function summaryReferences(entries: readonly {row:number}[],column: number) {
-  const spans: any[]=[];
+  const spans: {start:number;end:number}[]=[];
   for (const {row} of entries) {
     const previous=spans.at(-1);
     if (previous && previous.end===row-1) previous.end=row;
@@ -89,7 +110,7 @@ function summaryReferences(entries: readonly {row:number}[],column: number) {
   return spans.map(({start,end})=>span(ref(start,column),ref(end,column))).join(',');
 }
 
-export function planCategorizedSubtotal(ast: SpreadsheetSnapshot, query: Record<string, any>, formulaEnvironment: CalculationContext) {
+export function planCategorizedSubtotal(ast: SpreadsheetDataToolView, query: SubtotalQuery, formulaEnvironment: CalculationContext) {
   const {name:operation, code:baseCode}=subtotalFunction(query.operation ?? 'SUM');
   const source=dataToolContext(ast,query);
   const {sheet,range,value,width,height}=source;
@@ -103,8 +124,8 @@ export function planCategorizedSubtotal(ast: SpreadsheetSnapshot, query: Record<
   const columns=query.columns ?? Array.from({length:width},(_,i)=>i+1).filter(i=>i!==groupColumn).slice(0,1);
   if (!numberList(columns,width) || columns.includes(groupColumn)) throw new Error('Select at least one different summary column');
   const {point}=destinationFor(ast,query);
-  const groups=new Map();
-  const details=[];
+  const groups=new Map<string,{label:ReturnType<typeof display>;entries:Detail[]}>();
+  const details:Detail[]=[];
   let contiguous=true, prior;
   const summaryBelow=sheet.properties?.summaryBelow!==false;
   const excludeHidden=query.excludeHidden===true;
@@ -114,7 +135,7 @@ export function planCategorizedSubtotal(ast: SpreadsheetSnapshot, query: Record<
     if (values.every(item=>item.kind==='blank')) continue;
     const valueIdentity=identity(values[groupColumn-1]!);
     if (!groups.has(valueIdentity)) groups.set(valueIdentity,{label:display(values[groupColumn-1]!),entries:[]});
-    const owner=groups.get(valueIdentity);
+    const owner=groups.get(valueIdentity)!;
     if (owner!==prior && owner.entries.length) contiguous=false;
     prior=owner;
     const entry={row,values};
@@ -129,10 +150,10 @@ export function planCategorizedSubtotal(ast: SpreadsheetSnapshot, query: Record<
   const hidden=new Set(sheet.rows.filter(row=>row.hidden).map(row=>row.index));
   const hasFilter=[sheet.autoFilter,...sheet.tables.map(table=>table.filter)].some(filter=>filter?.reference
     && intersects(parseXlsxCellRangeReference(filter.reference),range));
-  const nested=new Set();
+  const nested=new Set<string>();
   for (const {row} of details) for (const column of columns) {
     const address=ref(row,range.start.column+column-1);
-    if (containsSubtotal(source.cells.get(address) as XlsxWorksheetCellModel)) nested.add(address);
+    if (containsSubtotal(source.cells.get(address))) nested.add(address);
   }
   // A grouped source can be referenced directly, keeping later filtering and
   // newly populated blanks live. Mixed categories use the existing linked,
@@ -140,25 +161,25 @@ export function planCategorizedSubtotal(ast: SpreadsheetSnapshot, query: Record<
   const sourceRefs=contiguous || hasFilter || nested.size>0 || excludeHidden ||
     details.some(entry=>filtered.has(entry.row));
   const basis=sourceRefs?'source':'report';
-  const totals=(label: string,entries: any[],start: number,end: number)=>headers.map((_,index)=>{
+  const totals=(label: string,entries: Detail[],start: number,end: number)=>headers.map((_,index)=>{
     if (groupColumn===index+1) return field(text(label));
     if (!columns.includes(index+1)) return field(blank());
     const src=range.start.column+index, dest=point.column+index;
     const refs=sourceRefs?summaryReferences(entries,src):span(ref(start,dest),ref(end,dest));
     const values=entries.filter(({row,target})=>{
-      const at=sourceRefs?row:target;
+      const at=sourceRefs?row:target!;
       return !filtered.has(at) && !(excludeHidden && hidden.has(at)) && !nested.has(ref(row,src));
-    }).map(({values})=>values[index]);
+    }).map(({values})=>values[index]!);
     return field(aggregate(operation,values),'SUBTOTAL('+code+','+refs+')');
   });
-  const matrix: any[]=[item('header',headers.map(value=>field(value)))];
-  if (!summaryBelow) matrix.push(null);
+  const matrix=[item('header',headers.map(value=>field(value)))];
+  if (!summaryBelow) matrix.push(item('grand-total',[]));
   for (const {label,entries} of groups.values()) {
     const start=point.row+matrix.length+Number(!summaryBelow);
     const end=start+entries.length-1;
-    const lines=entries.map((entry: Record<string, any>,index: number)=>{
+    const lines=entries.map((entry,index: number)=>{
       entry.target=start+index;
-      return item('detail',entry.values.map((cell: Record<string, any>,i: number)=>field(cell,cell.kind==='blank' ? undefined :
+      return item('detail',entry.values.map((cell,i: number)=>field(cell,cell.kind==='blank' ? undefined :
         qualify(sheet,ref(entry.row,range.start.column+i)))));
     });
     const subtotal=item('subtotal',totals((label ?? '(Blank)')+' Total',entries,start,end));
@@ -172,38 +193,38 @@ export function planCategorizedSubtotal(ast: SpreadsheetSnapshot, query: Record<
   else matrix[1]=grand;
   const plan=outputPlan(ast,query,matrix,{groups:groups.size,operation,summaryBelow,excludeHidden,basis},[source],headers.map(display));
   const levels=new Map(matrix.map(({kind},i)=>[point.row+i,kind==='detail'?2:kind==='subtotal'?1:0]));
-  const conflict=sheet.rows.some((row: Record<string, any>)=>levels.has(row.index) && row.outlineLevel && levels.get(row.index)!==row.outlineLevel);
+  const conflict=sheet.rows.some((row)=>levels.has(row.index) && row.outlineLevel && levels.get(row.index)!==row.outlineLevel);
   if (conflict) plan.blockers.push('The output overlaps an existing row outline');
   return {...plan,levels};
 }
 
 // The source document service projects a bounded rectangle of typed values.
 // Neither filenames nor external formulas are resolved by the target workbook.
-function snapshotValue(item: Record<string, any>) {
-  const {kind,value,code}=item ?? {};
-  if (kind==='blank') return blank();
-  if (kind==='error' && XLSX_CELL_ERROR_CODES.includes(code)) return {kind,code};
-  if (kind==='number' && Number.isFinite(value) || kind==='boolean' && typeof value==='boolean' ||
-      kind==='text' && typeof value==='string' && value.length<=32767) return {kind,value};
+function snapshotValue(item: Value|undefined): Value {
+  if (item?.kind==='blank') return blank();
+  if (item?.kind==='error' && XLSX_CELL_ERROR_CODES.some(code=>code===item.code)) return {kind:item.kind,code:item.code};
+  if (item?.kind==='number' && Number.isFinite(item.value)) return {kind:item.kind,value:item.value};
+  if (item?.kind==='boolean' && typeof item.value==='boolean') return {kind:item.kind,value:item.value};
+  if (item?.kind==='text' && typeof item.value==='string' && item.value.length<=32767) return {kind:item.kind,value:item.value};
   throw new TypeError('Invalid consolidation snapshot value');
 }
 
-function capturedSource(from: Record<string, any>) {
+function capturedSource(from: {sheetId:string;range:string;snapshot:Snapshot}) {
   const range=parseXlsxCellRangeReference(from.range);
   const width=range.end.column-range.start.column+1, height=range.end.row-range.start.row+1;
   const {book,name,values}=from.snapshot ?? {};
   if (typeof book!=='string'||!book||typeof name!=='string'||!name||width*height>maximumCells||
-      !Array.isArray(values)||values.length!==width*height) throw new TypeError('Invalid consolidation snapshot');
-  const cells=new Map();
+      !isList(values)||values.length!==width*height) throw new TypeError('Invalid consolidation snapshot');
+  const cells=new Map<string,Value>();
   for (let i=0;i<values.length;i++)
     cells.set(ref(range.start.row+Math.floor(i/width),range.start.column+i%width),snapshotValue(values[i]));
   const sheet={id:JSON.stringify([book,from.sheetId]),name};
-  return {sheet,range,width,height,external:true,value:(address: string)=>cells.get(address)};
+  return {sheet,range,width,height,external:true,value:(address: string)=>cells.get(address)!};
 }
 
-function sourceFor(ast: SpreadsheetSnapshot,from: Record<string, unknown>,formulaEnvironment: CalculationContext) {
+function sourceFor(ast: SpreadsheetDataToolView,from: Source,formulaEnvironment: CalculationContext) {
   if (typeof from?.sheetId!=='string' || typeof from.range!=='string') throw new TypeError('Invalid consolidation source');
-  if (from.snapshot!==undefined) return capturedSource(from);
+  if (from.snapshot!==undefined) return capturedSource({sheetId:from.sheetId,range:from.range,snapshot:from.snapshot});
   const sheet=ast.workbook.sheets.find(sheet=>sheet.id===from.sheetId) ?? ast.workbook.sheets.find(sheet=>sheet.name===from.sheetId);
   if (!sheet) throw new Error('Unknown source worksheet: '+from.sheetId);
   const context=dataToolContext(ast,{sheetId:sheet.id,range:from.range});
@@ -211,10 +232,10 @@ function sourceFor(ast: SpreadsheetSnapshot,from: Record<string, unknown>,formul
   return context;
 }
 
-export function planMultiRangeConsolidation(ast: SpreadsheetSnapshot,query: Record<string, any>,formulaEnvironment: CalculationContext) {
+export function planMultiRangeConsolidation(ast: SpreadsheetDataToolView,query: Consolidation,formulaEnvironment: CalculationContext) {
   const {name:operation, consolidation}=subtotalFunction(query.operation ?? 'SUM');
-  if (!Array.isArray(query.sources) || query.sources.length<1) throw new Error('Add at least one source range');
-  for (const flag of ['useLeftColumn','useTopRow','link']) if (query[flag]!==undefined && typeof query[flag]!=='boolean')
+  if (!isList(query.sources) || query.sources.length<1) throw new Error('Add at least one source range');
+  for (const flag of ['useLeftColumn','useTopRow','link'] as const) if (query[flag]!==undefined && typeof query[flag]!=='boolean')
     throw new TypeError('Invalid consolidation option: '+flag);
   const inputs=[];
   let total=0;
@@ -225,22 +246,22 @@ export function planMultiRangeConsolidation(ast: SpreadsheetSnapshot,query: Reco
     inputs.push(source);
   }
   if (new Set(inputs.map(({sheet,range})=>sheet.id+'!'+range.reference)).size!==inputs.length) throw new Error('Source ranges must be distinct');
-  const external=inputs.some(source=>(source as Record<string, any>).external);
+  const external=inputs.some(source=>'external' in source && source.external);
   if (external && query.link===true) throw new Error('An external snapshot cannot supply live references');
   const linked=!external && query.link!==false;
   const left=query.useLeftColumn===true;
   const top=query.useTopRow===true;
-  const rowAxes=new Map();
-  const columnAxes=new Map();
-  const matching=new Map();
+  const rowAxes:Axis=new Map();
+  const columnAxes:Axis=new Map();
+  const matching=new Map<string,{value:Value;source:string}[]>();
   let corner;
-  function indexFor(axes: Map<string, any>,label: Record<string, any>,index: number,useLabel: boolean,source: string) {
+  function indexFor(axes: Axis,label: Value,index: number,useLabel: boolean,source: string) {
     if (useLabel && (label.kind==='blank' || label.kind==='error' || label.kind==='text' && !label.value.trim())) {
       throw new Error('Missing consolidation label at '+source);
     }
     const key=useLabel ? identity(label) : String(index);
     if (!axes.has(key)) axes.set(key,{index:axes.size,label});
-    return axes.get(key).index;
+    return axes.get(key)!.index;
   }
   for (const {sheet,range,value,width,height} of inputs) {
     if (width<=Number(left) || height<=Number(top)) throw new Error('Each consolidation range needs at least one value');
@@ -271,10 +292,10 @@ export function planMultiRangeConsolidation(ast: SpreadsheetSnapshot,query: Reco
     matrix.push(item('consolidated',[...(left ? [field(label)] : []),...columns.map(({index:colIndex})=>{
       const items=matching.get(rowIndex+'!'+colIndex);
       if (!items?.length) return field(blank());
-      if (!linked) return field(aggregate(operation,items.map((item: Record<string, unknown>)=>item.value)));
-      const formula=operation+'('+items.map((item: Record<string, unknown>)=>item.source).join(',')+')';
+      if (!linked) return field(aggregate(operation,items.map((item)=>item.value)));
+      const formula=operation+'('+items.map((item)=>item.source).join(',')+')';
       if (items.length>255 || formula.length>8192) throw new RangeError('Too many references for one consolidation result');
-      return field(aggregate(operation,items.map((item: Record<string, unknown>)=>item.value)),formula);
+      return field(aggregate(operation,items.map((item)=>item.value)),formula);
     })]));
   }
   const plan=outputPlan(ast,query,matrix,{sources:inputs.length,operation},inputs,columns.map(({label})=>display(label)));
@@ -286,10 +307,10 @@ export function planMultiRangeConsolidation(ast: SpreadsheetSnapshot,query: Reco
   return {...plan,dataConsolidate};
 }
 
-export function planCleanupPreview(ast: SpreadsheetSnapshot,query: Record<string, any>) {
+export function planCleanupPreview(ast: SpreadsheetDataToolView,query: Cleanup) {
   const {sheet,cells,range,width,height,value}=dataToolContext(ast,query);
   if (width*height>maximumCells) throw new RangeError('The cleanup preview range contains too many cells');
-  if (!Array.isArray(query.rules) || !query.rules.length || query.rules.length>32) throw new Error('Choose at least one cleanup rule');
+  if (!isList(query.rules) || !query.rules.length || query.rules.length>32) throw new Error('Choose at least one cleanup rule');
   const supported=new Set(['trim','collapse-space','remove-controls','upper','lower','replace','convert-number']);
   const columns=query.columns;
   if (columns!==undefined && !numberList(columns,width)) throw new Error('Cleanup columns must belong to the source range');
@@ -323,7 +344,7 @@ export function planCleanupPreview(ast: SpreadsheetSnapshot,query: Record<string
   return {sheetId:sheet.id,range:range.reference,changes:changes.slice(0,300),totalChanges:changes.length};
 }
 
-export function readXlsxAnalysisTool(ast: SpreadsheetSnapshot,query: Record<string, any>,formulaEnvironment: CalculationContext) {
+export function readXlsxAnalysisTool(ast: SpreadsheetDataToolView,query: Analysis,formulaEnvironment: CalculationContext) {
   if (query.view==='categorizedSubtotal' && query.inPlace===true) {
     if (query.settingsOnly===true) return inPlaceSubtotalSettings(ast,query,formulaEnvironment);
     const plan=planInPlaceSubtotal(ast,query,formulaEnvironment);
@@ -340,6 +361,6 @@ export function readXlsxAnalysisTool(ast: SpreadsheetSnapshot,query: Record<stri
   const plan=query.view==='categorizedSubtotal' ? planCategorizedSubtotal(ast,query,formulaEnvironment) : planMultiRangeConsolidation(ast,query,formulaEnvironment);
   return {...plan.meta,schema:plan.schema,destination:plan.destination,rowCount:plan.rows.length,collisions:plan.collisions.slice(0,80),
     collisionCount:plan.collisions.length,blockers:plan.blockers,rows:plan.rows.slice(0,150).map(({kind,fields})=>({
-      kind,fields:fields.map(({cell,value,formula}: Record<string, any>)=>({cell,value,formula:formula?.text})),
+      kind,fields:fields.map(({cell,value,formula})=>({cell,value,formula:formula?.text})),
     }))};
 }

@@ -1,7 +1,7 @@
 import type { XlsxCellReference, XlsxCellRangeReference } from '@mokrew/document/opc/ooxml/index';
 import type {
     FormulaExpression, XlsxCellContentModel, XlsxTypedCellContentEdit, XlsxWorkbookSheetModel,
-    XlsxWorksheetCellModel, XlsxWorksheetModel, XlsxFormulaMembershipModel, XlsxCellFormulaModel,
+    XlsxWorksheetCellModel, XlsxWorksheetModel, XlsxWorksheetRowModel, XlsxFormulaMembershipModel, XlsxCellFormulaModel,
 } from './spreadsheetTypes.js';
 import type { ReferenceArea, createXlsxReferenceContext } from './formulaAreas.js';
 import type { XlsxFormulaEnvironment } from './formulaInformation.js';
@@ -24,7 +24,8 @@ export type CalendarWorkbook = {
 };
 export type CalculationCell = Pick<XlsxWorksheetCellModel,'row'|'column'|'reference'|'displayImage'|'metadata'|'valueMetadataIndex'|'formulaMembership'> & {content?:CellContent;formula?:CellFormula};
 type CellFormula = XlsxCellFormulaModel | {kind:'normal';text:string};
-export type CalculationSheet = Pick<XlsxWorksheetModel,'partPath'|'protection'|'rows'|'mergedRanges'|'views'|'format'|'autoFilter'> & {
+export type CalculationSheet = Pick<XlsxWorksheetModel,'partPath'|'protection'|'mergedRanges'|'views'|'format'|'autoFilter'> & {
+    rows:readonly (Pick<XlsxWorksheetRowModel,'id'|'index'> & Partial<XlsxWorksheetRowModel>)[];
     cellPresentations:ReadonlyMap<string,{resolvedStyle?:{protection?:{locked?:boolean; hidden?:boolean};
         alignment?:{horizontal?:string}; numberFormat?:{code?:string}}}>;
     tables?:readonly (Omit<import('./formulaAreas.js').ReferenceTable,'columns'> & {

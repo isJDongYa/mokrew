@@ -256,7 +256,7 @@ function identity(value: FormulaValue, caseSensitive?: boolean) {
   return [value.kind, value.kind === 'text' && !caseSensitive ? value.value.toLocaleLowerCase('und') : result] as const;
 }
 
-export function containsSubtotal(cell: XlsxWorksheetCellModel) {
+export function containsSubtotal(cell: XlsxWorksheetCellModel|undefined) {
   const text = cell?.formula?.text;
   if (!text || !/\bSUBTOTAL\s*\(/iu.test(text)) return false;
   let found = false;

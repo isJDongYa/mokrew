@@ -1,28 +1,49 @@
-import type { SpreadsheetEdit, SpreadsheetSnapshot, XlsxWorksheetCellModel } from '../spreadsheet/spreadsheetTypes.js';
+import type { CalculationContext, SpreadsheetDataToolView, XlsxPageBreakEdit, XlsxWorksheetCellModel } from '../spreadsheet/spreadsheetTypes.js';
+import type { FormulaValue } from '../spreadsheet/calculationTypes.js';
+import type { SubtotalQuery } from './analysisTools.js';
+import { isList } from '../spreadsheet/array.js';
 import { subtotalFunction, subtotalFunctions } from '../spreadsheet/subtotalFunctions.js';
 import { dataToolContext } from './dataToolsView.js';
 import { assertXlsxPasteValues } from './foreignClipboard.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, MAX_XLSX_COLUMN, MAX_XLSX_ROW } from '../spreadsheet/cellReference.js';
 import { projectXlsxWorksheetOutline } from '../spreadsheet/worksheetOutline.js';
 
+type Source = ReturnType<typeof dataToolContext>;
+type Detail = {row:number;level:number;target:number;summary?:boolean;grand?:boolean;first?:number;last?:number;fresh?:false};
+type Section = {first:Detail;last:Detail;label:ReturnType<typeof display>;identity:string};
+type Total = {first:Detail;last:Detail;level:number;grand?:boolean;fresh:true;label?:ReturnType<typeof display>;summary?:false};
+type Actions = {
+  setOutline:{action:'expand';axis:'row';first:number;last:number;level:number};
+  setPrintSettings:{rowBreaks:readonly XlsxPageBreakEdit[]|null};
+  deleteRows:{startRow:number;count:number};insertColumns:{beforeColumn:number;count:number};
+  setProperties:{summaryBelow:boolean};insertRows:{beforeRow:number;count:number};
+  setRowProperties:{row:number;outlineLevel:number|null};
+  setRangeStyle:{range:string;additionalRanges:string[];style:{font:{bold:true}}};
+  setViewState:{workbookViewId:number;selections:{ranges:string[];activeCell:string}[]};
+};
+type SubtotalCommand =
+  | { [K in keyof Actions]: {kind:`sheet.${K}`;sheetId:string}&Actions[K] }[keyof Actions]
+  | {kind:'sheet.copyRange';sourceSheetId:string;destinationSheetId:string;range:string;destinationCell:string;paste:'formats'}
+  | {kind:'sheet.setCell';sheet:string;cell:string;value:string|null;formula?:{kind:'normal';text:string}};
+
 const ref = (row: number,column: number) => formatXlsxCellReference({row,column});
 const area = (row: number,column: number,last: number,right: number) => row===last && column===right ? ref(row,column) : ref(row,column)+':'+ref(last,right);
-const metadata = (cell: Record<string, any>) => cell?.metadata || cell?.phonetic || cell?.cellMetadataIndex!=null || cell?.valueMetadataIndex!=null;
-const occupied = (cell: XlsxWorksheetCellModel) => cell?.formula || metadata(cell) || cell?.content && (cell.content.kind as string | undefined)!=='blank';
-const display = (cell: Record<string, unknown>) => cell.kind==='error' ? cell.code : cell.value ?? '';
-const key = (cell: Record<string, any>) => JSON.stringify([cell.kind,cell.kind==='text' ? cell.value.normalize('NFC').toLowerCase() : display(cell)]);
+const metadata = (cell: XlsxWorksheetCellModel | undefined) => cell?.metadata || cell?.phonetic || cell?.cellMetadataIndex!=null || cell?.valueMetadataIndex!=null;
+const occupied = (cell: XlsxWorksheetCellModel|undefined) => cell?.formula || metadata(cell) || cell?.content;
+const display = (cell: FormulaValue) => cell.kind==='error' ? cell.code : cell.value ?? '';
+const key = (cell: FormulaValue) => JSON.stringify([cell.kind,cell.kind==='text' ? cell.value.normalize('NFC').toLowerCase() : display(cell)]);
 const labels = {
   SUM:['汇总','总计','Total'], COUNTA:['计数','总计数','Count'], AVERAGE:['平均值','总平均值','Average'],
   MAX:['最大值','总最大值','Max'], MIN:['最小值','总最小值','Min'], PRODUCT:['乘积','总乘积','Product'],
   COUNT:['计数值','总计数值','Count Numbers'], STDEV:['标准偏差','总标准偏差','StdDev'],
   STDEVP:['总体标准偏差','总总体标准偏差','StdDevp'], VAR:['方差','总方差','Var'], VARP:['总体方差','总总体方差','Varp'],
-};
+} as const;
 const budget=50_000;
 const conflict=()=>new Error('选区有其他分级、汇总或已编辑的汇总行。请先选中完整数据区域，并保留原汇总公式与标签。');
 
 // A single active cell expands to the contiguous region. Explicit selections
 // are exact, including blank headers or blank cells at the edges.
-function region(source: Record<string, any>) {
+function region(source: Source) {
   const {range,cells}=source;
   if (source.width!==1 || source.height!==1 || !occupied(cells.get(range.startCell))) return range.reference;
   let top=range.start.row, left=range.start.column, bottom=top, right=left;
@@ -42,7 +63,7 @@ function region(source: Record<string, any>) {
   }
 }
 
-function sourceFor(ast: SpreadsheetSnapshot,query: SpreadsheetEdit,environment: any) {
+function sourceFor(ast: SpreadsheetDataToolView,query: SubtotalQuery,environment: CalculationContext) {
   let source=dataToolContext(ast,query);
   const range=region(source);
   if (range!==source.range.reference) source=dataToolContext(ast,{...query,range});
@@ -53,44 +74,44 @@ function sourceFor(ast: SpreadsheetSnapshot,query: SpreadsheetEdit,environment: 
   const {start,end}=source.range;
   const schema=Array.from({length:width},(_,i)=>display(value(ref(start.row,start.column+i))));
   const below=sheet.properties?.summaryBelow!==false;
-  const settings={range,schema,summaryBelow:below,hasSubtotals:sheet.rows.some((r: Record<string, any>)=>r.index>start.row && r.index<=end.row && r.outlineLevel)};
+  const settings={range,schema,summaryBelow:below,hasSubtotals:sheet.rows.some((r)=>r.index>start.row && r.index<=end.row && r.outlineLevel)};
   return {source,settings};
 }
 
 // Totals are native workbook rows. Recognize them from the stored outline,
 // label and single-column SUBTOTAL formulas after reopening, never from hidden
 // app state. A partial selection or an edited summary must not drop user data.
-function readRows(source: Record<string, any>,below: boolean) {
+function readRows(source: Source,below: boolean) {
   const {sheet,range:{start,end},value}=source;
-  const rows=new Map(sheet.rows.map((r: Record<string, any>)=>[r.index,r]));
-  const level=(row: number)=>(rows.get(row) as Record<string, any>)?.outlineLevel ?? 0;
-  const columns=new Map();
+  const rows=new Map(sheet.rows.map((r)=>[r.index,r]));
+  const level=(row: number)=>rows.get(row)?.outlineLevel ?? 0;
+  const columns=new Map<number,XlsxWorksheetCellModel[]>();
   for(const cell of sheet.cells) {
     if (cell.row<=start.row || cell.row>end.row || !occupied(cell)) continue;
     const list=columns.get(cell.row) ?? [];
     list.push(cell);
     columns.set(cell.row,list);
   }
-  const detail: any[]=[], summaries=[], all=[];
+  const detail:Detail[]=[], summaries:Detail[]=[], all:Detail[]=[];
   let depth=0;
   for(let row=start.row+1;row<=end.row;row++) {
     const data=columns.get(row)??[];
-    const fields=data.filter((c: Record<string, any>)=>c.column>=start.column && c.column<=end.column);
-    const formulas=fields.filter((c: Record<string, any>)=>/^SUBTOTAL\s*\(/iu.test(c.formula?.text ?? ''));
-    const record: Record<string, any>={row,level:level(row)};
+    const fields=data.filter((c)=>c.column>=start.column && c.column<=end.column);
+    const formulas=fields.filter((c)=>/^SUBTOTAL\s*\(/iu.test(c.formula?.text ?? ''));
+    const record:Detail={row,level:level(row),target:row};
     all.push(record);
     if(!formulas.length) {
       depth=Math.max(depth,record.level);
       detail.push(record);
       continue;
     }
-    const label=fields.find((c: Record<string, unknown>)=>!c.formula);
+    const label=fields.find((c)=>!c.formula);
     if (!label || formulas.length+1!==fields.length || fields.length!==data.length ||
-        data.some((c: Record<string, unknown>)=>metadata(c)||c.formulaMembership)) throw conflict();
+        data.some((c)=>metadata(c)||c.formulaMembership)) throw conflict();
     const title=display(value(label.reference));
     let code;
     for(const cell of formulas) {
-      const match=/^SUBTOTAL\((\d+),([A-Z]+)(\d+)(?::\2(\d+))?\)$/iu.exec(cell.formula.text);
+      const match=/^SUBTOTAL\((\d+),([A-Z]+)(\d+)(?::\2(\d+))?\)$/iu.exec(cell.formula!.text);
       if (!match || match[2]!.toUpperCase()!==cell.reference.replace(/\d+$/u,'') ||
           code!==undefined && code!==Number(match[1])) throw conflict();
       code=Number(match[1]);
@@ -108,24 +129,24 @@ function readRows(source: Record<string, any>,below: boolean) {
     summaries.push(record);
   }
   const grands=summaries.filter(r=>r.grand);
-  if(!detail.length || !detail.some(r=>columns.get(r.row)?.some((c: Record<string, any>)=>c.column>=start.column && c.column<=end.column))) {
+  if(!detail.length || !detail.some(r=>columns.get(r.row)?.some((c)=>c.column>=start.column && c.column<=end.column))) {
     throw Error('请选择包含标题和明细行的区域。');
   }
   if (depth || summaries.length) {
     if (!grands.length || !summaries.some(r=>!r.grand) || depth!==grands.length+1 ||
         detail.some(r=>r.level!==depth) || summaries.some(r=>r.level>=depth) ||
         grands.some((r,i)=>r.row!==(below?end.row-grands.length+1:start.row+1)+i ||
-          r.first>detail[0].row || r.last<detail.at(-1).row)) throw conflict();
+          r.first!>detail[0]!.row || r.last!<detail.at(-1)!.row)) throw conflict();
   }
   return {all,detail,summaries,grands};
 }
 
-export function inPlaceSubtotalSettings(ast: SpreadsheetSnapshot,query: SpreadsheetEdit,environment: unknown) {
+export function inPlaceSubtotalSettings(ast: SpreadsheetDataToolView,query: SubtotalQuery,environment: CalculationContext) {
   return sourceFor(ast,query,environment).settings;
 }
 
-export function planInPlaceSubtotal(ast: SpreadsheetSnapshot,query: Record<string, any>,environment: any) {
-  for (const flag of ['replace','pageBreaks','summaryBelow','remove']) if (query[flag]!==undefined && typeof query[flag]!=='boolean')
+export function planInPlaceSubtotal(ast: SpreadsheetDataToolView,query: SubtotalQuery,environment: CalculationContext) {
+  for (const flag of ['replace','pageBreaks','summaryBelow','remove'] as const) if (query[flag]!==undefined && typeof query[flag]!=='boolean')
     throw TypeError('Invalid subtotal option: '+flag);
   if (query.destination!==undefined || query.allowOverwrite!==undefined || query.excludeHidden!==undefined)
     throw TypeError('A separate destination is not valid for in-place subtotals');
@@ -136,9 +157,9 @@ export function planInPlaceSubtotal(ast: SpreadsheetSnapshot,query: Record<strin
     return range.start.row<=end.row && range.end.row>=start.row && range.start.column<=end.column && range.end.column>=start.column;
   };
   if (height<2) throw Error('请选择包含标题和明细行的区域。');
-  if (sheet.tables.some((t: Record<string, any>)=>intersect(t.range)) || sheet.mergedRanges.some((m: Record<string, any>)=>intersect(m.reference)) ||
+  if (sheet.tables.some((t)=>intersect(t.range)) || sheet.mergedRanges.some((m)=>intersect(m.reference)) ||
       sheet.autoFilter?.reference && intersect(sheet.autoFilter.reference) ||
-      ast.workbook.advancedData?.pivotTables?.some((t: Record<string, any>)=>t.sourcePart===sheet.partPath && t.location?.reference && intersect(t.location.reference)) ||
+      ast.workbook.advancedData?.pivotTables?.some((t)=>t.sourcePart===sheet.partPath && t.location?.reference && intersect(t.location.reference)) ||
       sheet.cells.some((c: XlsxWorksheetCellModel)=>c.row>=start.row && c.row<=end.row && (c.formulaMembership || c.formula && c.formula.kind!=='normal')))
     throw Error('分类汇总需要不含合并单元格、筛选、表格、透视表或成组公式的普通区域。');
   const {all,detail,summaries,grands}=readRows(source,settings.summaryBelow);
@@ -148,11 +169,10 @@ export function planInPlaceSubtotal(ast: SpreadsheetSnapshot,query: Record<strin
   const {name:operation, code}=subtotalFunction(query.operation ?? 'SUM');
   const group=query.groupColumn??1, fields=query.columns??[width];
   const valid=(i: number)=>Number.isSafeInteger(i)&&i>=1&&i<=width;
-  if(!remove && (!valid(group)||!Array.isArray(fields)||!fields.length||!fields.every(valid)||new Set(fields).size!==fields.length))
+  if(!remove && (!valid(group)||!isList(fields)||!fields.length||!fields.every(valid)||new Set(fields).size!==fields.length))
     throw Error('请选择分类字段和至少一项汇总列。');
   if (keep && grands.length>=6) throw Error('工作表最多允许七级分级显示。');
-  const sheetId=sheet.id, commands: any[]=[];
-  const add=(action: string,params: any)=>commands.push({kind:'sheet.'+action,sheetId,...params});
+  const sheetId=sheet.id, commands: SubtotalCommand[]=[];
   const noEdit={commands,range:settings.range,groups:0,settings};
   if(remove && !summaries.length)return noEdit;
   if (!keep && summaries.length) {
@@ -178,9 +198,9 @@ export function planInPlaceSubtotal(ast: SpreadsheetSnapshot,query: Record<strin
   const index=(i: number)=>start.column+i-1;
   const left=index(group),right=end.column+Number(insertLabel);
   if (right>MAX_XLSX_COLUMN) throw RangeError('新增标签列将超出工作表边界。');
-  const selected=fields.map((i: any)=>index(i)+Number(insertLabel && i>=group));
+  const selected=fields.map((i)=>index(i)+Number(insertLabel && i>=group));
   const before=keep ? all : detail;
-  const segments: any[]=[];
+  const segments:Section[]=[];
   if(!remove) for(const row of detail){
     const grouping=value(ref(row.row,left));
     const identity=key(grouping), prev=segments.at(-1);
@@ -196,7 +216,7 @@ export function planInPlaceSubtotal(ast: SpreadsheetSnapshot,query: Record<strin
   // Do not leave hidden detail rows behind when removing a collapsed report.
   for (const g of projectXlsxWorksheetOutline(sheet)) if (g.axis==='row' && g.last>start.row && g.first<=end.row) {
     if (g.first<=start.row || g.last>end.row || g.summary<=start.row || g.summary>end.row) throw conflict();
-    if (g.collapsed) add('setOutline',{action:'expand',axis:'row',first:g.first,last:g.last,level:g.level});
+    if (g.collapsed) commands.push({kind:'sheet.setOutline',sheetId,action:'expand',axis:'row',first:g.first,last:g.last,level:g.level});
   }
   const breaks=sheet.rowBreaks?.breaks??[];
   const boundaries=new Set(summaries.map(s=>settings.summaryBelow ? s.row : s.row-1));
@@ -206,29 +226,35 @@ export function planInPlaceSubtotal(ast: SpreadsheetSnapshot,query: Record<strin
   const asBreak=(b:typeof breaks[number])=>({id:b.position,min:b.min,max:b.max,manual:b.manual,pivotCreated:b.pivotCreated});
   // Let the ordinary axis rewriter move unrelated breaks and all dependent
   // references. Only the breaks at former subtotal boundaries are retired.
-  if(oldBreaks.length) add('setPrintSettings',{rowBreaks:retained.length?retained.map(asBreak):null});
+  if(oldBreaks.length) commands.push({kind:'sheet.setPrintSettings',sheetId,rowBreaks:retained.length?retained.map(asBreak):null});
   if(!keep) for(let i=summaries.length-1;i>=0;i--){
     let first=summaries[i]!.row,last=first;
     while(i>0 && summaries[i-1]!.row===first-1)first=summaries[--i]!.row;
-    add('deleteRows',{startRow:first,count:last-first+1});
+    commands.push({kind:'sheet.deleteRows',sheetId,startRow:first,count:last-first+1});
   }
-  if(insertLabel) add('insertColumns',{beforeColumn:left,count:1});
-  if (!remove && below!==settings.summaryBelow) add('setProperties',{summaryBelow:below});
+  if(insertLabel) commands.push({kind:'sheet.insertColumns',sheetId,beforeColumn:left,count:1});
+  if (!remove && below!==settings.summaryBelow) commands.push({kind:'sheet.setProperties',sheetId,summaryBelow:below});
 
   // Preserve input order. Equal keys separated by another key belong to
   // distinct runs. Additional summaries are adjacent to the same details.
   const byBoundary=new Map(segments.map(s=>[below?s.last:s.first,s]));
-  const out: any[]=[], fresh: any[]=[];
-  const emit=(item: Record<string, unknown>)=>{
-    item.target=start.row+1+out.length;
-    out.push(item);
-    if(item.fresh) fresh.push(item);
+  const out:(Detail | Total & {target:number})[]=[], fresh:(Total & {target:number})[]=[];
+  const emit=(item:Detail|Total)=>{
+    const target=start.row+1+out.length;
+    if (item.fresh) {
+      const total={...item,target};
+      fresh.push(total);
+      out.push(total);
+    } else {
+      item.target=target;
+      out.push(item);
+    }
   };
-  const grand={fresh:true,grand:true,level:0,first:detail[0],last:detail.at(-1)};
+  const grand:Total={fresh:true,grand:true,level:0,first:detail[0]!,last:detail.at(-1)!};
   const depth=remove?0:keep?grands.length+2:2;
   for(const row of before){
     const segment=byBoundary.get(row);
-    const total=segment && {...segment,level:1,fresh:true};
+    const total:Total|undefined=segment && {...segment,level:1,fresh:true};
     if (!remove && !below && row===before[grands.length*Number(keep)]) emit(grand);
     if (total && !below) emit(total);
     if(!row.summary)row.level=depth;
@@ -237,12 +263,12 @@ export function planInPlaceSubtotal(ast: SpreadsheetSnapshot,query: Record<strin
     if (!remove && below && row===before[before.length-1-grands.length*Number(keep)]) emit(grand);
   }
   for(let i=0;i<fresh.length;i++){
-    const beforeRow=fresh[i].target;
+    const beforeRow=fresh[i]!.target;
     let count=1;
     while (fresh[i+1]?.target===beforeRow+count) {count++;i++}
-    add('insertRows',{beforeRow,count});
+    commands.push({kind:'sheet.insertRows',sheetId,beforeRow,count});
   }
-  for(const row of out) if (!row.summary) add('setRowProperties',{row:row.target,outlineLevel:row.level||null});
+  for(const row of out) if (!row.summary) commands.push({kind:'sheet.setRowProperties',sheetId,row:row.target,outlineLevel:row.level||null});
   const [suffix,grandName,en]=labels[operation];
   const english=query.language==='en';
   const bold=[];
@@ -262,7 +288,7 @@ export function planInPlaceSubtotal(ast: SpreadsheetSnapshot,query: Record<strin
       commands.push({kind:'sheet.setCell',sheet:sheetId,cell:ref(rowIndex,column),value:null,formula:{kind:'normal',text}});
     }
   }
-  if (bold.length) add('setRangeStyle',{range:bold[0],additionalRanges:bold.slice(1),style:{font:{bold:true}}});
+  if (bold.length) commands.push({kind:'sheet.setRangeStyle',sheetId,range:bold[0]!,additionalRanges:bold.slice(1),style:{font:{bold:true}}});
   if(!remove && query.pageBreaks){
     const updated: {id:number;min?:number;max?:number;manual?:boolean;pivotCreated?:boolean}[]=retained.map((b)=>{
       let id=b.position;
@@ -274,11 +300,11 @@ export function planInPlaceSubtotal(ast: SpreadsheetSnapshot,query: Record<strin
     });
     const ids=segments.slice(1).map(s=>below?s.first.target-1:s.first.target-2);
     ids.push(resultEnd);
-    for(const id of ids) if (!updated.some((b: Record<string, unknown>)=>b.id===id)) updated.push({id,min:0,max:16383,manual:true});
-    add('setPrintSettings',{rowBreaks:updated.sort((a: Record<string, any>,b: Record<string, any>)=>a.id-b.id)});
+    for(const id of ids) if (!updated.some((b)=>b.id===id)) updated.push({id,min:0,max:16383,manual:true});
+    commands.push({kind:'sheet.setPrintSettings',sheetId,rowBreaks:updated.sort((a,b)=>a.id-b.id)});
   }
   const view=sheet.views.find(v=>v.workbookViewId===0);
   if(!view?.pane && (view?.selections?.length??0)<=1)
-    add('setViewState',{workbookViewId:0,selections:[{ranges:[resultRange],activeCell:ref(start.row,start.column)}]});
+    commands.push({kind:'sheet.setViewState',sheetId,workbookViewId:0,selections:[{ranges:[resultRange],activeCell:ref(start.row,start.column)}]});
   return {commands,range:resultRange,groups:segments.length,settings};
 }
