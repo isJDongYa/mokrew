@@ -1,3 +1,4 @@
+import { readWordPreference, wordValues } from './word-values.js';
 import { wordFieldTarget } from '@mokrew/docx-shared/bookmark-fields';
 import { captionReferenceParts, referenceNumber } from '@mokrew/docx-shared/reference-number';
 import { button, element } from '@mokrew/workbench/ui/elements';
@@ -67,9 +68,9 @@ export function wordCaptionDialog(tools:OfficeTools,anchor:HTMLElement,word:Fiel
   const custom=new Set<string>();
   const removed=new Set<string>();
   try {
-    const saved=JSON.parse(localStorage.getItem(key)??'{}');
+    const saved=object(readWordPreference(key));
     for(const [items,target] of [[saved.labels,custom],[saved.removed,removed]] as const)
-      if(Array.isArray(items))for(const item of items)if(typeof item==='string'&&valid(item))target.add(item);
+      for(const item of wordValues(items))if(typeof item==='string'&&valid(item))target.add(item);
   } catch { /* A damaged local preference must not prevent inserting a caption. */ }
   const labels=[...new Set([...categories,tools.label(['图表','Chart']),...custom,...blocks.map(captionLabel)
     .filter((s):s is string=>!!s && !removed.has(normalize(s)))])];
@@ -190,7 +191,7 @@ export function wordContentsDialog(tools:OfficeTools,anchor:HTMLElement,word:Fie
     {name:figures?['图表目录','Table of figures']:['目录','Contents'],fields:[
       {key:'caption',disabled:d=>d.fromEntry==='true'||d.fromStyle==='true',title:figures?['题注标签','Caption label']:['收录内容','Entries'],value:options.caption??(figures?figureLabels[0]:''),
         options:[['',figures?['无','None']:['标题和样式','Headings and styles']],...(figures?figureLabels:captions).map((s):OfficeOption=>[s,labelOf(s)])]},
-      {key:'depth',visible:()=>!figures,title:['显示级数','Show levels'],value:Array.isArray(options.levels)?options.levels[1]:3,options:levels,disabled:v=>!!v.caption},
+      {key:'depth',visible:()=>!figures,title:['显示级数','Show levels'],value:wordValues(options.levels)[1]??3,options:levels,disabled:v=>!!v.caption},
       flag('pages',['显示页码','Show page numbers'],!options.omit),
       flag('right',['页码右对齐','Right align page numbers'],table?.alignRight!==false,v=>v.pages!=='true'),
       {key:'leader',title:['制表符前导符','Tab leader'],value:table?.leader??'dot',

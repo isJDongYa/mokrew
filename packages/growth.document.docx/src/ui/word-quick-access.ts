@@ -1,3 +1,4 @@
+import { readWordPreference, wordValues } from './word-values.js';
 import type { WordEditorHost } from './word-editor.js';
 import type { createWordFileSession } from './word-file-session.js';
 import type { createWordPrinter } from './word-printer.js';
@@ -5,6 +6,8 @@ import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { QuickAction } from '@mokrew/document/ui/office-ribbon';
 import { button, element, field, icon, type MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
+
+import { object } from '@mokrew/contracts/field-values';
 
 type Preferences = {order:string[]; names:boolean; center:boolean; auto:boolean};
 
@@ -15,7 +18,7 @@ export function wordQuickAccess(app:Workbench, ribbon:HTMLElement, firstPin:HTML
   const storage=app.storage(':word-quick-toolbar');
   const usable=buttons.filter(b=>!b.unavailable);
   const defaults=usable.filter(b=>b.standard).map(b=>b.id);
-  const known=(id:string)=>usable.some(b=>b.id===id);
+  const known=(id:unknown):id is string=>typeof id==='string' && usable.some(b=>b.id===id);
   const name=(b:QuickAction)=>b.label??b.control.getAttribute('aria-label')!;
   const fresh=():Preferences=>({order:[...defaults],names:false,center:true,auto:true});
   let state=fresh();
@@ -24,8 +27,8 @@ export function wordQuickAccess(app:Workbench, ribbon:HTMLElement, firstPin:HTML
     state=fresh();
     lastPositions.clear();
     try {
-      const data:Partial<Preferences>=JSON.parse(localStorage.getItem(storage)??'{}');
-      if(Array.isArray(data.order))state.order=[...new Set(data.order.filter(known))];
+      const data=object(readWordPreference(storage));
+      if(Array.isArray(data.order))state.order=[...new Set(wordValues(data.order).filter(known))];
       for(const key of ['names','center','auto'] as const)
         if(typeof data[key]==='boolean')state[key]=data[key];
     } catch { /* Keep the default toolbar when the saved preference is invalid. */ }

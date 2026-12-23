@@ -1,3 +1,4 @@
+import { wordDictionary } from './word-values.js';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
@@ -205,7 +206,7 @@ export function createWordMailMerge(view: WordWorkbench, actions: WordMergeActio
     if (!prompts.length) return tools.app.act(() => finish());
     const repeated = prompts.filter(f => !object(f.interactive).once);
     const total = prompts.length + repeated.length * (rows.length - 1);
-    const answers: Record<string,string[]> = Object.create(null);
+    const answers: Record<string,string[]> = wordDictionary();
     for (const field of prompts) answers[stringValue(field.id)] = [];
     let position = 0;
     const panel = element('div','menu form-popover');

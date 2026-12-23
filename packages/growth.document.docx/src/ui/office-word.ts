@@ -689,10 +689,10 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
       return clear;
     };
   const borderOptions = (values: Record<string, string>): Fields => {
-    const sides = values.side === 'box' ? ['top', 'left', 'bottom', 'right'] : [values.side];
+    const sides = values.side === 'box' ? ['top', 'left', 'bottom', 'right'] : [values.side ?? ''];
     const border = values.style === 'inherit' ? null : values.style === 'nil' ? { style: 'nil' }
       : { style: values.style, size: Number(values.size), space: Number(values.space), color: values.color };
-    return { borders: Object.fromEntries(sides.map(side => [side, border])) };
+    return { borders: Object.fromEntries(sides.map(side => [side, border] as const)) };
   };
   const shadeOptions = (values: Record<string, string>): Fields => ({ shading: values.pattern === 'inherit' ? null : values.pattern === 'nil'
     ? { pattern: 'nil' } : { pattern: values.pattern, fill: values.fill, color: values.color } });

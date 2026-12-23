@@ -1,3 +1,5 @@
+import { readWordPreference } from './word-values.js';
+import { records } from '@mokrew/contracts/field-values';
 import type { WordMenuEntry } from './word-native-menu.js';
 import { button, element, field, icon, input, resourceIcon } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
@@ -12,12 +14,12 @@ interface RecentFile { path: string; size?: number; modifiedAt?: string }
 function savedFiles(app: Workbench, workspace?: string): RecentFile[] {
   if (!app.localRuntime) return [];
   try {
-    const saved: unknown = JSON.parse(localStorage.getItem(historyKey(app, workspace)) ?? '[]');
+    const saved: unknown = readWordPreference(historyKey(app, workspace));
     if (!Array.isArray(saved)) return [];
     const files: RecentFile[] = [];
-    for (const entry of saved.slice(0, historyLimit)) {
+    for (const entry of records(saved.slice(0, historyLimit))) {
       if (typeof entry?.path !== 'string' || !entry.path) continue;
-      const size = Number.isSafeInteger(entry.size) && entry.size >= 0 ? entry.size : undefined;
+      const size = typeof entry.size === 'number' && Number.isSafeInteger(entry.size) && entry.size >= 0 ? entry.size : undefined;
       const modifiedAt = typeof entry.modifiedAt === 'string' && Number.isFinite(Date.parse(entry.modifiedAt))
         ? entry.modifiedAt : undefined;
       files.push({ path: entry.path, size, modifiedAt });

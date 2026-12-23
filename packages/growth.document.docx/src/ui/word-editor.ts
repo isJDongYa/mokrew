@@ -1,3 +1,4 @@
+import { wordValues } from './word-values.js';
 import { wordViewRevisions } from './word-view-revisions.js';
 import { wordFontStatus } from './word-typography.js';
 import { wordFinalNotice } from './word-final.js';
@@ -666,7 +667,7 @@ export function createWordEditor(shell: WordEditorHost) {
   outlineTools = createWordOutlineTools(documentRoot, tools, toggleOutline, anchor=>{
     const tables=list(obj(shell.snapshot.word).contentsTables);
     const visit=(table:Fields)=>{
-      const first=Array.isArray(table.paragraphIds) && text(table.paragraphIds[0]);
+      const first=text(wordValues(table.paragraphIds)[0]);
       if (!first) return;
       beforeContents=currentWordRange();
       toggleOutline();

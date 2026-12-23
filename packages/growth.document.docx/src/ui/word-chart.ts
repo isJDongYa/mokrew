@@ -1,3 +1,4 @@
+import { wordValues } from './word-values.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { renderOfficeChart, type OfficeChartRegion } from './word-chart-render.js';
 import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
@@ -9,15 +10,16 @@ import { bindWordChartParts, type WordChartPartOptions } from './word-chart-part
 // The DOCX AST keeps sparse caches compact. Restore their original slots
 // only for rendering and the editable grid, never as a workbook write.
 function pointSlots(series:Fields, axis:'category'|'value'|'x'|'y'|'bubbleSize'):unknown[] {
-  const values = series[axis === 'category' ? 'categories' : axis==='value' ? 'values' : axis==='bubbleSize'?'bubbleSizes':axis+'Values'];
-  if (!Array.isArray(values)) return [];
+  const raw = series[axis === 'category' ? 'categories' : axis==='value' ? 'values' : axis==='bubbleSize'?'bubbleSizes':axis+'Values'];
+  if (!Array.isArray(raw)) return [];
+  const values = wordValues(raw);
   const indexes = series[axis+'Indexes'];
-  if (!Array.isArray(indexes)) return values;
+  if (!Array.isArray(indexes)) return [...values];
   const count = Number(series[axis+'PointCount']);
   if (!Number.isSafeInteger(count) || count < 0 || count > 100_000) return [];
   const data = new Array<unknown>(count).fill(null);
-  indexes.forEach((index,i) => {
-    if (Number.isInteger(index) && index >= 0 && index < count) data[index] = values[i];
+  indexes.forEach((index: unknown,i) => {
+    if (typeof index === 'number' && Number.isInteger(index) && index >= 0 && index < count) data[index] = values[i];
   });
   return data;
 }

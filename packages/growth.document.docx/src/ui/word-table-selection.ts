@@ -1,3 +1,4 @@
+import { wordDictionary } from './word-values.js';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import { isWordTextEditable } from './word-format-controls.js';
 import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
@@ -47,7 +48,7 @@ function wordAutoTextHeight(row:HTMLTableRowElement,pointFactor:number) {
 export function wordTableMetrics(table: HTMLTableElement | null, forRibbon=false): WordTableMetrics | undefined {
   if (!table) return;
   const pointFactor = wordTablePointFactor(table);
-  const autoHeights:Record<string,number>=Object.create(null);
+  const autoHeights:Record<string,number>=wordDictionary();
   if (forRibbon && table.style.borderCollapse!=='separate') {
     for (const p of table.querySelectorAll('[data-word-east-asian-cell-line]')) {
       const row=p.closest('tr'),id=row?.dataset.wordRow;

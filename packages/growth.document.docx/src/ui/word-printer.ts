@@ -162,7 +162,10 @@ export function createWordPrinter(context: WordEditingContext, printPreviews: Pr
           const resolved = await (images ?? context.images).ready();
           if (images) {
             const failed = resolved.find(image => image.status === 'rejected');
-            if (failed) throw failed.reason;
+            if (failed) {
+              const reason: unknown = failed.reason;
+              throw reason;
+            }
           }
           signal.throwIfAborted();
           wordReadingOrder(sheets, item.id + '-print', local);

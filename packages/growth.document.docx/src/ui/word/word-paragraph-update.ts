@@ -1,5 +1,6 @@
 type Fields = Record<string, unknown>;
 type PaperChange = { baseRevision?:number; revision?:number; documentId?:string; paragraphUpdate?:unknown };
+function isArray(value: unknown): value is unknown[] { return Array.isArray(value) }
 function record(value:unknown): value is Fields {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
@@ -11,12 +12,12 @@ export function patchWordProjection(snapshot: Fields, id: string, base: number, 
   if (change?.documentId !== id || change.baseRevision !== base || change.revision !== revision
     || revision !== base + 1 || !record(change.paragraphUpdate) || !record(snapshot.word)) return;
   const { path, paragraph, schemaFamilies } = change.paragraphUpdate;
-  if (!Array.isArray(path) || !path.length || path.length % 6 !== 1 || path.length > 601
+  if (!isArray(path) || !path.length || path.length % 6 !== 1 || path.length > 601
     || !record(schemaFamilies) || !record(paragraph) || paragraph.type !== 'paragraph' || paragraph.id !== paragraphId) return;
   const keys = ['rows', 'cells', 'blocks'];
   const replace = (array:unknown, at:number): unknown[] | undefined => {
     const index = path[at];
-    if (!Array.isArray(array) || !Number.isSafeInteger(index) || index < 0 || index >= array.length) return;
+    if (!isArray(array) || typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0 || index >= array.length) return;
     const old = array[index];
     if (!record(old)) return;
     const next = array.slice();

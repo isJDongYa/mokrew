@@ -141,7 +141,8 @@ export function bindWordPen(root:HTMLElement,ribbon:HTMLElement,signal:AbortSign
     root.toggleAttribute('data-word-pen',active);
     ribbon.querySelector('[data-word-pen-switch]')?.setAttribute('aria-pressed',String(active));
   }
-  ribbon.addEventListener('word-tab-change',e=>toggle((e as CustomEvent).detail==='draw'),{signal});
+  const isDrawTab = (event: CustomEvent<unknown>) => event.detail==='draw';
+  ribbon.addEventListener('word-tab-change',e=>toggle(e instanceof CustomEvent && isDrawTab(e)),{signal});
   window.addEventListener('keydown',e=>{
     if(!active||e.key!=='Escape'||document.querySelector('dialog[open],.form-popover'))return;
     e.stopImmediatePropagation();e.preventDefault();toggle(false);exit();

@@ -1,3 +1,4 @@
+import { readWordPreference, wordValues } from './word-values.js';
 import { wordReviewBalloons } from './word-review-balloons.js';
 import { wordRevisionAuthors, wordRevisionForMember, wordRevisionMembers, wordLogicalRevisions } from '@mokrew/docx-shared/revision-selection';
 import { button, element } from '@mokrew/workbench/ui/elements';
@@ -69,7 +70,7 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
   const label = (value: Caption) => officeLabel(app, value);
   const unknownAuthor = label(['未知作者', 'Unknown author']);
   let preferred: { mode?: unknown; hidden?: unknown; colors?: unknown; hiddenKinds?:unknown } = {};
-  try { preferred = JSON.parse(localStorage.getItem(key) ?? '{}') ?? {} } catch { /* Use defaults. */ }
+  try { preferred = object(readWordPreference(key)) } catch { /* Use defaults. */ }
   let mode: WordReviewMode = wordReviewModes.find(([value]) => value === preferred.mode)?.[0] ?? 'markup';
   let fromDate='',toDate='';
   const dayOf=(date:unknown)=>{
@@ -88,10 +89,10 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
   };
   let activeId: string | undefined;
   let resolvedIndex: number | undefined;
-  const hidden = new Set(Array.isArray(preferred.hidden) ? preferred.hidden.filter((author): author is string => typeof author === 'string') : []);
-  const hiddenKinds=new Set(Array.isArray(preferred.hiddenKinds)?preferred.hiddenKinds.filter((v):v is string=>typeof v==='string'):[]);
-  const colors = new Map<string, string>(preferred.colors && typeof preferred.colors === 'object' && !Array.isArray(preferred.colors)
-    ? Object.entries(preferred.colors).filter((entry): entry is [string, string] => isColor(entry[1])) : []);
+  const hidden = new Set(wordValues(preferred.hidden).filter(author => typeof author === 'string'));
+  const hiddenKinds=new Set(wordValues(preferred.hiddenKinds).filter(v=>typeof v==='string'));
+  const colors = new Map<string, string>(Object.entries(object(preferred.colors))
+    .filter((entry): entry is [string, string] => isColor(entry[1])));
   const save = () => localStorage.setItem(key, JSON.stringify({ mode, hidden: [...hidden], hiddenKinds:[...hiddenKinds], colors: Object.fromEntries(colors) }));
   const caption = (kind: string, author: string) => (author || unknownAuthor) + ' · ' + label(kinds[kind] ?? ['修订', 'Change']);
 

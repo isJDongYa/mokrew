@@ -1,3 +1,4 @@
+import { readWordPreference, wordValues } from './word-values.js';
 import { button, element, type MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -115,8 +116,8 @@ export function wordEquationRecipes(tools:OfficeTools,at:Fields,slot?:Fields):Me
   const templates=items.flatMap(([,tiles])=>tiles);
   const storage='mokrew.docx.math.favorites.v1';
   let saved:unknown=[];
-  try{saved=JSON.parse(localStorage.getItem(storage)??'[]')}catch{/* corrupt optional preference */}
-  const favorites=new Set(templates.filter(t=>Array.isArray(saved)&&saved.includes(t.name)).map(t=>t.name));
+  try{saved=readWordPreference(storage)}catch{/* corrupt optional preference */}
+  const favorites=new Set(templates.filter(t=>wordValues(saved).includes(t.name)).map(t=>t.name));
   const option=(t:Tile)=>({
     label:t.name,shortcut:t.view,run:()=>tools.app.act(()=>tools.dispatch(slot?
       {...slot,expression:t.value}:{kind:'word.insertMath',...at,expression:t.value})),

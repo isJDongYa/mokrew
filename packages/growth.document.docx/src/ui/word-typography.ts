@@ -1,3 +1,4 @@
+import { records } from '@mokrew/contracts/field-values';
 import { wordLigatureSettings } from '@mokrew/docx-shared/open-type';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { isGenericOfficeFont, officeFontAvailable, officeFontFamily, readOfficeTypography,
@@ -226,7 +227,7 @@ export function paintWordRunFonts(span: HTMLElement, run: FontFields, typography
 
 export async function readWordTypography(fonts:readonly FontFields[],read:(resource:string)=>Promise<FontAsset>,previous?:OfficeTypography){
   const key=JSON.stringify(fonts);
-  const versioned=fonts.every(f=>!Array.isArray(f.embeddings)||f.embeddings.every(v=>v?.sha256));
+  const versioned=fonts.every(f=>records(f.embeddings).every(v=>v.sha256));
   if(versioned && previous?.fontKey===key && !previous.failedFaces?.length)return previous;
   const result=await readOfficeTypography(fonts,read,'Word');
   if(versioned)result.fontKey=key;

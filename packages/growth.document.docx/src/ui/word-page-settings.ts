@@ -244,7 +244,7 @@ export function wordPageControls(view:WordWorkbench, sections:Fields[], id:strin
           Math.max(pts(Number(d.headerDistance)),m.top!+(top?gutter:0)) + Math.max(pts(Number(d.footerDistance)),m.bottom!) >= tall)
         throw new Error(tools.label(['页眉和页脚之间必须保留正文空间。','Leave space for text between the header and footer.']));
       for (const key of ['orientation','sectionStart','verticalAlignment']) if (dirty.has(key)) changed[key] = d[key];
-      const update = sides.filter(([s])=>dirty.has(s)).map(([s])=>[s,m[s]]);
+      const update = sides.filter(([s])=>dirty.has(s)).map(([s])=>[s,m[s]] as const);
       if (update.length) changed.margins = Object.fromEntries(update);
       // A gutter that fits the current sheet can leave no text area in another section.
       // Position is document-wide, while width and margins only apply to the target range.

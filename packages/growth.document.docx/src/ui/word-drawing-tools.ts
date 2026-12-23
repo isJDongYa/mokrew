@@ -125,7 +125,8 @@ export function createWordDrawingTools(context: WordEditingContext, wordEditing:
   }
   function leaveWordTool(event: Event): void {
     if (!(event instanceof CustomEvent)) return;
-    const active = event.detail;
+    const change: CustomEvent<unknown> = event;
+    const active = change.detail;
     if (active !== ribbon.querySelector<HTMLElement>('[role=tab][aria-selected=true]')?.dataset.officeTab)
       cancelWordObjectBox();
     context.formatBar?.();

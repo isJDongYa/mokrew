@@ -23,8 +23,8 @@ function elements(ns: string, prefix = '') {
 }
 
 function part(path: string, root: Element): DocxXmlPart {
-  const tree = { kind: 'document', declaration: { version: '1.0', encoding: 'UTF-8', standalone: 'yes' }, children: [root] };
-  return changedDocxXmlPart(path, tree as unknown as DocxXmlPart['tree']);
+  const tree: DocxXmlPart['tree'] = { kind: 'document', declaration: { version: '1.0', encoding: 'UTF-8', standalone: 'yes' }, children: [root] };
+  return changedDocxXmlPart(path, tree);
 }
 
 /** Blank documents start as native nodes, using exactly the same semantic model as an opened document. */

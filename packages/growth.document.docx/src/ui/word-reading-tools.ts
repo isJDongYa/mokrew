@@ -131,7 +131,7 @@ export function findWordText(roots: readonly PageRoot[], query: string, previous
     const cursor = waitingForCursor && chunks.find(({ node }) => node === previous?.endContainer);
     const from = cursor ? cursor.start + previous!.endOffset : 0;
     if (cursor) waitingForCursor = false;
-    let match;
+    let match: { start: number; end: number } | undefined;
     for (const hit of wordSearchRanges(value, expression, {exactWidth:true})) {
       if (hit.start >= from) { match = hit; break }
     }

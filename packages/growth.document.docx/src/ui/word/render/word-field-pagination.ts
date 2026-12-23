@@ -1,3 +1,4 @@
+import { wordDictionary } from '../../word-values.js';
 import { wordPageFieldText, wordRunningHeading, wordPageAt, type WordPageFragment } from '@mokrew/docx-shared/pagination';
 import { wordFragmentStart, wordFragmentEnd } from './word-paragraph-flow.js';
 import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
@@ -19,9 +20,9 @@ export function wordFieldPagination(pages: readonly HTMLElement[], sections: rea
 
 function paragraphPositions(pages: readonly HTMLElement[], { counts, sectionIndices }: ReturnType<typeof pageSections>) {
   type Position = { label: string; section: number; sectionPages: number; physical: number };
-  const paragraphs: Record<string, Position> = Object.create(null);
-  const fields: Record<string, Position> = Object.create(null);
-  const fragments: Record<string, WordPageFragment[]> = Object.create(null);
+  const paragraphs: Record<string, Position> = wordDictionary();
+  const fields: Record<string, Position> = wordDictionary();
+  const fragments: Record<string, WordPageFragment[]> = wordDictionary();
   const first = new Map<string, HTMLElement>();
   for (const [index, page] of pages.entries()) for (const element of page.querySelectorAll<HTMLElement>('p[data-paragraph]')) {
     const id = element.dataset.paragraph!;

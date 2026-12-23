@@ -166,7 +166,7 @@ export function wordThemeTools(tools: OfficeTools, source: Fields, editable: boo
       fonts:Object.fromEntries(schemes.flatMap(group => {
         const changes=fontRoles.flatMap(role => {
           const input=values[group+'-'+role.id]?.trim() ?? '';
-          return input === stringValue(object(fonts[group])[role.model]) ? [] : [[role.key,input]];
+          return input === stringValue(object(fonts[group])[role.model]) ? [] : [[role.key,input] as const];
         });
         return changes.length ? [[group,Object.fromEntries(changes)]] : [];
       })),

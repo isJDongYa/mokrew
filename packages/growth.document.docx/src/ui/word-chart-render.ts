@@ -1,3 +1,4 @@
+import { wordValues } from './word-values.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { renderOfficeChart as renderSlideChart } from '@mokrew/document/ui/office-chart';
@@ -40,7 +41,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
   }))) : records(chart.series);
   const blank = stringValue(chart.displayBlanksAs);
   const preserveGaps = chart.format === 'classic' && (blank === 'gap' || blank === 'span');
-  const varied = Array.isArray(chart.pointPalette) ? chart.pointPalette : [];
+  const varied = wordValues(chart.pointPalette);
   const series = source.map((item,index) => {
     const points = object(item.pointColors);
     const raw = dataPoints(Array.isArray(item.yValues) && item.yValues.length ? item.yValues : item.values);

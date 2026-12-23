@@ -1,3 +1,4 @@
+import { readWordPreference } from './word-values.js';
 import { object as obj, numeric as number } from '@mokrew/contracts/field-values';
 import type { WordTabPosition } from '@mokrew/growth.web/ui/web';
 import type { WordEditorHost } from './word-editor.js';
@@ -23,7 +24,7 @@ export function wordViewRanges(wordViewSelectionKey: string) {
   }
   function recoverWordRange(revision: number): WordHistorySelection | undefined {
     try {
-      const record = obj(JSON.parse(localStorage.getItem(wordViewSelectionKey) ?? 'null'));
+      const record = obj(readWordPreference(wordViewSelectionKey));
       const selection = obj(record.selection);
       const start = obj(selection.start), end = obj(selection.end);
       if (record.revision === revision && typeof start.paragraphId === 'string' && typeof end.paragraphId === 'string'

@@ -32,13 +32,40 @@ export function docxCheckpointIdentity(word:unknown, revision:number, environmen
   if (!Number.isSafeInteger(revision) || revision<0) throw new RangeError('Invalid Word layout revision');
   return sha256Hex(JSON.stringify([word,revision,environment]));
 }
+// The persisted representation drops optional properties set to undefined.
+// Verify the round trip against the typed cursor, including generic outlines,
+// before returning the detached JSON data. Metrics must be finite.
+function matchesCursorValue(input: unknown, parsed: unknown): boolean {
+  if (input === parsed) return true;
+  if (!input || !parsed || typeof input !== 'object' || typeof parsed !== 'object') return false;
+  if (Array.isArray(input) !== Array.isArray(parsed)) return false;
+  const source: [string, unknown][] = Object.entries(input);
+  const target = new Map<string, unknown>(Object.entries(parsed));
+  for (const [key, value] of source) {
+    if (value === undefined && !Array.isArray(input)) continue;
+    if (!target.has(key) || !matchesCursorValue(value, target.get(key))) return false;
+    target.delete(key);
+  }
+  return target.size === 0;
+}
+
+function sameCursor<T>(input: DocxPageCursor<T>, parsed: unknown): parsed is DocxPageCursor<T> {
+  return matchesCursorValue(input, parsed);
+}
+
+function unpackCursor<T>(state: DocxPageCursor<T>, data: string): DocxPageCursor<T> {
+  const parsed: unknown = JSON.parse(data);
+  if (!sameCursor(state, parsed)) throw new TypeError('Invalid DOCX page checkpoint data');
+  return parsed;
+}
+
 export function saveDocxPageCheckpoint<T>(identity:string, state:DocxPageCursor<T>):DocxPageCheckpoint<T> {
   const data=JSON.stringify(state);
-  return {schema:1,identity,state:structuredClone(state),checksum:sha256Hex(identity+data)};
+  return {schema:1,identity,state:unpackCursor(state,data),checksum:sha256Hex(identity+data)};
 }
 export function resumeDocxPageCheckpoint<T>(identity:string, checkpoint:DocxPageCheckpoint<T>):DocxPageCursor<T> {
   const data=JSON.stringify(checkpoint.state);
   if (checkpoint.schema!==1 || identity!==checkpoint.identity || sha256Hex(identity+data)!==checkpoint.checksum)
     throw Object.assign(new Error('此分页断点不再适用于当前文档或设备，请重新分页。'),{code:'docx-checkpoint-stale'});
-  return structuredClone(checkpoint.state);
+  return unpackCursor(checkpoint.state,data);
 }

@@ -8,10 +8,20 @@ type InlineStyle = { css: string; leader?: string };
 const pt = (value: number) => value * 4 / 3;
 const tabsIn = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('[data-word-tab]')];
 
-export function prepareWordTabs(paragraph: HTMLElement, format: Fields, settings: Fields): void {
-  const stops: Stop[] = records(format.tabStops).flatMap(stop => typeof stop.alignment === 'string'
+function readLayout(paragraph: HTMLElement): TabLayout {
+  const parsed: unknown = JSON.parse(paragraph.dataset.wordTabLayout!);
+  const layout = object(parsed);
+  return { stops: readStops(layout.stops), distance: numeric(layout.distance) || 36,
+    separator: typeof layout.separator === 'string' ? layout.separator : '.' };
+}
+function readStops(value: unknown): Stop[] {
+  return records(value).flatMap(stop => typeof stop.alignment === 'string'
     && typeof stop.position === 'number' && Number.isFinite(stop.position) ? [{ position: stop.position, alignment: stop.alignment,
       ...(typeof stop.leader === 'string' ? { leader: stop.leader } : {}) }] : []);
+}
+
+export function prepareWordTabs(paragraph: HTMLElement, format: Fields, settings: Fields): void {
+  const stops = readStops(format.tabStops);
   const hanging = numeric(format.hangingIndent);
   const hangingStop = numeric(format.bidi === true ? format.rightIndent : format.leftIndent);
   if (hanging > 0 && !stops.some(stop => stop.position === hangingStop)) stops.push({ position: hangingStop, alignment: 'start' });
@@ -61,7 +71,7 @@ export function layoutWordTabs(root: HTMLElement): void {
   if (fields.length) layoutWordAdvancePositions(fields);
   if (leading.length) trimWordLineStarts(leading);
   for (const paragraph of paragraphs) {
-    const layout = JSON.parse(paragraph.dataset.wordTabLayout!) as TabLayout;
+    const layout = readLayout(paragraph);
     const tabs = tabsIn(paragraph);
     if (!tabs.length) continue;
     const direction = getComputedStyle(paragraph).direction;
@@ -198,7 +208,7 @@ export function restoreWordInlineStyles(root:HTMLElement, styles:readonly Inline
 
 export function paintWordTabBars(root: HTMLElement): void {
   for (const paragraph of root.querySelectorAll<HTMLElement>('p[data-word-tab-layout]')) {
-    const { stops } = JSON.parse(paragraph.dataset.wordTabLayout!) as TabLayout;
+    const { stops } = readLayout(paragraph);
     for (const tab of stops) if (tab.alignment === 'bar') {
       const indent = parseFloat(paragraph.style[paragraph.dir === 'rtl' ? 'marginRight' : 'marginLeft']) || 0;
       const line = document.createElement('span');

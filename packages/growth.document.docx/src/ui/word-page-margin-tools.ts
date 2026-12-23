@@ -37,9 +37,9 @@ export function wordPageBorderTools(tools: OfficeTools, sectionId: string, layou
     ], writable ? data => ({
       kind: 'word.setSectionPageBorders', sectionId,
       borders: { display: data.display, offsetFrom: data.offset, zOrder: data.layer,
-        edges: Object.fromEntries((data.edge === 'all' ? ['top','left','bottom','right'] : [data.edge]).map(edge => [edge,
+        edges: Object.fromEntries((data.edge === 'all' ? ['top','left','bottom','right'] : [data.edge ?? '']).map(edge => [edge,
           data.style === 'none' ? null : { style: data.style, size: Number(data.width), space: Number(data.space), color: data.color },
-        ])) },
+        ] as const)) },
     }) : undefined),
     tools.command(['清除页边框', 'Remove page borders'], 'eraser', writable && Object.keys(edges).length
       ? { kind: 'word.setSectionPageBorders', sectionId, borders: null } : undefined),

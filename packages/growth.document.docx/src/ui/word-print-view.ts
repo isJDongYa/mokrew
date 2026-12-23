@@ -755,7 +755,7 @@ export function openWordPrintPreview(app: Workbench, options: WordPrintOptions):
       range.removeAttribute('aria-invalid');
       await content.prepare?.(selected);
       if (controller.signal.aborted || ticket !== generation) return;
-      const comments = notes.checked ? commentsByPage(content) : new Map();
+      const comments = notes.checked ? commentsByPage(content) : new Map<number, PrintThread[]>();
       const pageOrder = reverse.checked && paperLayout !== 'booklet' ? selected.toReversed() : selected;
       const logical = pageOrder.map(index => previewPage(content.pages[index - 1]!, index, background.checked, markup,
         comments.get(index - 1) ?? [], title('未知作者', 'Unknown author')));

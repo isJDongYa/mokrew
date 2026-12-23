@@ -42,7 +42,8 @@ export function paintWordShading(paragraph: HTMLElement, shade: Fields): void {
 export function paintWordParagraphBorders(root: HTMLElement): void {
   for (const paragraph of root.querySelectorAll<HTMLElement>('p[data-word-borders]')) {
     const key = paragraph.dataset.wordBorders!;
-    const borders = JSON.parse(key) as Fields;
+    const parsed: unknown = JSON.parse(key);
+    const borders = object(parsed);
     const same = (neighbor: Element | null) => neighbor instanceof HTMLElement && neighbor.dataset.wordBorders === key;
     for (const side of sides) {
       if (side === 'top' && same(paragraph.previousElementSibling)) continue;

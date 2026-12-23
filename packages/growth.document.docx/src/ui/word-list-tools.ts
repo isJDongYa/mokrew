@@ -1,3 +1,4 @@
+import { wordValues } from './word-values.js';
 import { formatListCounter } from '@mokrew/docx-shared/list-numbering';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
@@ -164,6 +165,7 @@ export function wordListGallery(tools:OfficeTools,range:Fields,styles:OfficeOpti
   function custom(anchor:HTMLElement,name:string) {
     const initial=preset(name);
     const {current,same,marker,font,symbol}=selection();
+    const counters=wordValues(marker.fieldCounters);
     if (kind==='bullet' && same && current?.listType==='bullet' && symbol && !marker.resourceId) {
       initial[0]!.pattern=symbol;
       initial[0]!.font=font;
@@ -189,7 +191,7 @@ export function wordListGallery(tools:OfficeTools,range:Fields,styles:OfficeOpti
         {key:'pattern'+key,title:['编号格式','Number format'],value:l.pattern,required:true},
         {...unit('start'+key,['起始值','Start at'],1,0,2147483647),step:1,
           derive:(v:Values)=>v.scope==='following' && i<Number(current?.numberingLevel)
-            && Array.isArray(marker.fieldCounters) ? marker.fieldCounters[i]??1 : 1},
+            && typeof counters[i]==='number' ? counters[i] : 1},
         {key:'restart'+key,title:['重新开始于','Restart after'],value:i,options:[['0',['从不','Never']],
           ...earlier],disabled:()=>!i},
         {key:'style'+key,title:['链接样式','Link to style'],value:'',options:styles},

@@ -1,3 +1,4 @@
+import { readWordPreference, wordValues } from './word-values.js';
 import { wordThemeTone } from '@mokrew/docx-shared/theme-tone';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import type { WordColorSampler } from './word-color-sample.js';
@@ -81,10 +82,10 @@ export function wordColorPalette(tools: OfficeTools, word: Fields, value: unknow
       left.themeColor === right.themeColor && left.tint===right.tint && left.shade===right.shade &&
       left.color.toUpperCase() === right.color.toUpperCase();
     try {
-      const saved = JSON.parse(localStorage.getItem(storage) ?? '[]');
+      const saved = wordValues(readWordPreference(storage));
       // Older histories contain only RGB strings. A recent theme choice follows
       // the active document's palette, independently of an equal fixed RGB.
-      if (Array.isArray(saved)) for (const entry of saved.slice(0,8)) {
+      for (const entry of saved.slice(0,8)) {
         const token = object(entry).themeColor;
         const theme = !surface && typeof token==='string' && fontTones.find(item=>item.themeColor===token &&
           item.tint===object(entry).tint && item.shade===object(entry).shade);

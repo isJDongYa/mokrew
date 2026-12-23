@@ -1,3 +1,4 @@
+import { readWordPreference, wordValues } from './word-values.js';
 import { svgNamespace } from '@mokrew/docx-shared/static-svg';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { galleryTabs, insertGallery } from './word-insert-gallery.js';
@@ -82,8 +83,8 @@ export function wordIconGallery(tools:OfficeTools,anchor:HTMLElement,quick:Categ
   const storage='mokrew.docx.icon.favorites.v1';
   const all=[...categories,...quick].flatMap(([,items])=>items);
   let saved:unknown;
-  try {saved=JSON.parse(localStorage.getItem(storage)??'[]')} catch { /* Ignore invalid local settings. */ }
-  const favorites=new Set(all.map(([name])=>name).filter(name=>Array.isArray(saved)&&saved.includes(name)));
+  try {saved=readWordPreference(storage)} catch { /* Ignore invalid local settings. */ }
+  const favorites=new Set(all.map(([name])=>name).filter(name=>wordValues(saved).includes(name)));
   let category=0,onlyFavorites=false;
   const favorite=button(tools.label(['我的收藏','Favorites']),()=>{
     onlyFavorites=!onlyFavorites;

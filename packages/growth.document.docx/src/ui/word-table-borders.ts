@@ -1,3 +1,4 @@
+import { wordValues } from './word-values.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { numeric, object, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
@@ -304,7 +305,7 @@ function remainingEdge(edge: Edge): { from: number; to: number }[] {
 
 function partialBorder(edge: Edge, from: number, to: number, value: Border, table: Fields, rows: HTMLTableRowElement[]): void {
   const across = edge.side === 'top' || edge.side === 'bottom';
-  const columns = Array.isArray(table.columnWidths) ? table.columnWidths : [];
+  const columns = wordValues(table.columnWidths);
   const track = (at: number) => across ? numeric(columns[table.bidiVisual ? columns.length - at - 1 : at]) || 1 : parseFloat(rows[at]?.style.height ?? '') || 1;
   const sum = (a: number, b: number) => Array.from({ length: b - a }, (_, i) => track(a + i)).reduce((total, size) => total + size, 0);
   const whole = sum(edge.first, edge.last);
