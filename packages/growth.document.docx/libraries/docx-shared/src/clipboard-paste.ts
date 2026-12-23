@@ -16,8 +16,9 @@ export function serializeList(block:Fields | undefined) {
   if (!block?.numberingId || !block.numberingDefinition) return;
   const level = object(block.numberingDefinition);
   const format = object(level.paragraphFormat);
-  const counters = object(block.listMarker).fieldCounters;
-  const visible = block.listValue ?? (Array.isArray(counters)?counters[Number(block.numberingLevel??0)]:undefined);
+  const raw = object(block.listMarker).fieldCounters;
+  const counters: readonly unknown[] = Array.isArray(raw) ? raw : [];
+  const visible = block.listValue ?? counters[Number(block.numberingLevel??0)];
   return JSON.stringify({group:block.numberingId, level:block.numberingLevel ?? 0,
     format:level.format, pattern:level.levelText, start:visible??level.start, suffix:level.suffix,
     restart:level.restartAfterLevel === null ? 0 : typeof level.restartAfterLevel === 'number' ? level.restartAfterLevel+1 : undefined,
@@ -26,7 +27,7 @@ export function serializeList(block:Fields | undefined) {
 export function clipboardList(value:string|null):ClipboardList | undefined {
   if (!value || value.length>2048) return;
   let data:Fields;
-  try { data=object(JSON.parse(value)) } catch { return }
+  try { const parsed: unknown = JSON.parse(value); data=object(parsed) } catch { return }
   const group=stringValue(data.group), level=Number(data.level);
   if (!/^\d{1,12}$/u.test(group) || !Number.isInteger(level) || level<0 || level>8) return;
   const within=(n:unknown,max:number,fallback:number)=>typeof n==='number' && Number.isFinite(n) && n>=0 && n<=max ? n : fallback;

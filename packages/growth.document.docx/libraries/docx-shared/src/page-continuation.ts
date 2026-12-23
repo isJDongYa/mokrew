@@ -34,11 +34,11 @@ export function docxCheckpointIdentity(word:unknown, revision:number, environmen
 }
 export function saveDocxPageCheckpoint<T>(identity:string, state:DocxPageCursor<T>):DocxPageCheckpoint<T> {
   const data=JSON.stringify(state);
-  return {schema:1,identity,state:JSON.parse(data),checksum:sha256Hex(identity+data)};
+  return {schema:1,identity,state:structuredClone(state),checksum:sha256Hex(identity+data)};
 }
 export function resumeDocxPageCheckpoint<T>(identity:string, checkpoint:DocxPageCheckpoint<T>):DocxPageCursor<T> {
   const data=JSON.stringify(checkpoint.state);
   if (checkpoint.schema!==1 || identity!==checkpoint.identity || sha256Hex(identity+data)!==checkpoint.checksum)
     throw Object.assign(new Error('此分页断点不再适用于当前文档或设备，请重新分页。'),{code:'docx-checkpoint-stale'});
-  return JSON.parse(data);
+  return structuredClone(checkpoint.state);
 }
